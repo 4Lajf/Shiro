@@ -117,45 +117,29 @@
     <label for='library-hoist-ondisk'>{settings.libraryHoistOnDisk ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<p class='text-muted mt-20 mb-10'>What clicking an episode in a show's Library panel does.</p>
+<p class='text-muted mt-20 mb-10'>What clicking an episode in a show's Library panel does. Right-clicking an episode opens its menu, which lists these too.</p>
 <SettingCard title='Click' description='Default: search for releases.'>
   <select class='form-control bg-dark mw-250 w-250 text-truncate' bind:value={settings.libraryEpClick}>
     <option value='torrentSearch'>Search for releases</option>
-    <option value='playOnline'>Play this episode</option>
-    <option value='playLatest'>Play latest episode</option>
     <option value='download'>Download this episode</option>
-    <option value='downloadLatest'>Download latest episode</option>
+    <option value='playOnline'>Play this episode</option>
     <option value='animeInfo'>Open show page</option>
   </select>
 </SettingCard>
-<SettingCard title='Double Click' description='Default: download the latest episode.'>
+<SettingCard title='Double Click' description='Default: download this episode.'>
   <select class='form-control bg-dark mw-250 w-250 text-truncate' bind:value={settings.libraryEpDblClick}>
-    <option value='downloadLatest'>Download latest episode</option>
-    <option value='download'>Download this episode</option>
     <option value='torrentSearch'>Search for releases</option>
+    <option value='download'>Download this episode</option>
     <option value='playOnline'>Play this episode</option>
-    <option value='playLatest'>Play latest episode</option>
     <option value='animeInfo'>Open show page</option>
   </select>
 </SettingCard>
-<SettingCard title='Middle Click' description='Default: play the latest episode, from disk when it is there.'>
+<SettingCard title='Middle Click' description='Default: play this episode, from disk when it is there.'>
   <select class='form-control bg-dark mw-250 w-250 text-truncate' bind:value={settings.libraryEpMiddleClick}>
-    <option value='playLatest'>Play latest episode</option>
-    <option value='playOnline'>Play this episode</option>
     <option value='torrentSearch'>Search for releases</option>
     <option value='download'>Download this episode</option>
-    <option value='downloadLatest'>Download latest episode</option>
-    <option value='animeInfo'>Open show page</option>
-  </select>
-</SettingCard>
-<SettingCard title='Right Click' description='Default: open the show page. Replaces the right-click menu on episodes.'>
-  <select class='form-control bg-dark mw-250 w-250 text-truncate' bind:value={settings.libraryEpRightClick}>
-    <option value='animeInfo'>Open show page</option>
-    <option value='torrentSearch'>Search for releases</option>
     <option value='playOnline'>Play this episode</option>
-    <option value='playLatest'>Play latest episode</option>
-    <option value='download'>Download this episode</option>
-    <option value='downloadLatest'>Download latest episode</option>
+    <option value='animeInfo'>Open show page</option>
   </select>
 </SettingCard>
 

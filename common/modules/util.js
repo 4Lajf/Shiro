@@ -708,12 +708,13 @@ export const defaults = {
   /** Library list: keep shows with on-disk episodes at the top. */
   libraryHoistOnDisk: true,
   /**
-   * Library episode list mouse bindings.
-   * Actions: torrentSearch | download | downloadLatest | playOnline | playLatest | animeInfo
+   * Library episode list mouse bindings; each acts on the episode clicked (owner 2026-11-10), and the right-click menu names them.
+   * Actions: torrentSearch | download | playOnline | animeInfo. Right-click always opens that menu: libraryEpRightClick is read
+   * by nothing (left for the settings-cut list).
    */
   libraryEpClick: 'torrentSearch',
-  libraryEpDblClick: 'downloadLatest',
-  libraryEpMiddleClick: 'playLatest',
+  libraryEpDblClick: 'download',
+  libraryEpMiddleClick: 'playOnline',
   libraryEpRightClick: 'animeInfo',
   donate: true,
   /** Shows Lobby (Watch Together) in the sidebar. */

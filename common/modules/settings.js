@@ -54,6 +54,13 @@ const initialSettings = { ...defaults, ...scopedDefaults, ...storedSettings }
 // A stored tracker list keeps what the defaults once held, including trackers that no longer exist (retiredTrackers.js).
 initialSettings.trackers = withoutRetiredTrackers(initialSettings.trackers)
 
+// Library episode gestures act on the episode clicked (owner 2026-11-10: "double-click acts on the row that was clicked"): a stored
+// "latest episode" choice, no longer offered, reads as the same action on the clicked episode.
+for (const key of ['libraryEpClick', 'libraryEpDblClick', 'libraryEpMiddleClick']) {
+  if (initialSettings[key] === 'downloadLatest') initialSettings[key] = 'download'
+  else if (initialSettings[key] === 'playLatest') initialSettings[key] = 'playOnline'
+}
+
 /** @type {import('simple-store-svelte').Writable<typeof defaults>} */
 export const settings = writable(initialSettings)
 

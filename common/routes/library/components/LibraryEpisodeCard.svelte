@@ -22,8 +22,8 @@
   export let onAutoGrab = () => {}
   /** @type {() => void} middle click — configured in Settings → Client */
   export let onMiddleClick = () => {}
-  /** @type {() => void} right click — configured in Settings → Client */
-  export let onContextInfo = () => {}
+  /** @type {(e: MouseEvent) => void} right click: the episode's menu, which names what each gesture does */
+  export let onContextInfo = (_e) => {}
   /** @type {() => void} delete this episode's on-disk file(s) */
   export let onDelete = () => {}
 
@@ -67,7 +67,7 @@
   function handleContextMenu (e) {
     e.preventDefault()
     e.stopPropagation()
-    onContextInfo()
+    onContextInfo(e)
   }
 
   function handleDelete (e) {
