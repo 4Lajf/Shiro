@@ -434,6 +434,13 @@ export async function startApp ({ buildDir = buildDirDefault, profileDir, settin
       await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code: name, windowsVirtualKeyCode: code })
     },
     type: (text) => cdp.send('Input.insertText', { text }),
+    /** Crash the torrent engine's process as a fault would (reason "crashed" in the app's log). */
+    async crashWorker () {
+      if (!workerCdp || workerCdp.ws.readyState !== 1) await attachWorker()
+      const gone = workerCdp
+      workerCdp = null
+      await Promise.race([gone.send('Page.crash').catch(() => {}), sleep(1500)])
+    },
     /** Every toast the window showed since it loaded, oldest first. */
     toasts: () => app.evaluate('window.__walkToasts || []'),
     /**
@@ -1692,6 +1699,60 @@ points.preload = async () => {
   note(`${reload ? 'after a window reload' : 'with no reload'}: ${lines.length ? `the engine's process died ${seen} s later: ${lines[0].slice(0, 220)}` : "the engine's process stayed up for 70 s"}; toasts ${JSON.stringify(toasts)}`)
   check(`the torrent engine's process stayed up (${reload ? 'window reloaded once' : 'no reload'}, nothing connected to it)`, !lines.length, lines.map((l) => l.slice(0, 200)))
   console.log(`PRELOAD ${reload ? 'reload' : 'no-reload'} ${defaultNetwork ? 'default-network' : 'walk-network'} ${lines.length ? 'CRASHED' : 'stayed-up'} ${seen ?? ''}`)
+  await finish([app])
+}
+
+// The torrent engine's process is made to crash (the debugger's own "crash this page"); downloads are then asked for while it
+// is away, with the call the release list makes (window.torrent.stage). Each must be in the new engine, the engine must come
+// back by itself, and the app must not be left saying "Torrent engine unavailable".
+// `--busy`: every core is kept busy from the crash on, so the reconnect needs several tries: the case in which, on 2026-11-10,
+// what was asked in the gap never arrived and the app gave up after five tries.
+// `--probe-build <dir>`: another build (the one from before the fix) instead of this checkout's.
+points.pgap = async () => {
+  const busy = process.argv.includes('--busy')
+  const buildDir = arg('--probe-build') ? resolve(arg('--probe-build')) : null
+  const ids = ['many01', 'many02', 'many03', 'many04', 'many05', 'many06']
+  const { app, swarm } = await setup('pgap', { only: ids, buildDir })
+  const rel = ids.map((id) => swarm.releases[id])
+  const stage = (r) => app.evaluate(`window.torrent.stage(${JSON.stringify(`${swarm.stubUrl}/t/${r.id}.torrent`)}, ${JSON.stringify(r.infoHash)}, undefined, [1])`)
+  const up = () => app.worker('!!globalThis.client && !globalThis.client.destroyed').catch(() => false)
+  await stage(rel[0])
+  await until(() => tor(app, rel[0]), 'the engine has the first one (before the crash)', 30_000)
+
+  const burners = []
+  const stopBurners = () => { for (const b of burners.splice(0)) stopTree(b) }
+  closers.push(async () => stopBurners())
+  if (busy) {
+    const { spawn } = await import('node:child_process')
+    const { cpus } = await import('node:os')
+    for (let i = 0; i < cpus().length; i++) burners.push(spawn(process.execPath, ['-e', 'const end = Date.now() + 150000; while (Date.now() < end) {}'], { stdio: 'ignore' }))
+    await sleep(1500)
+  }
+  await app.crashWorker()
+  const t0 = Date.now()
+  const asked = []
+  for (const r of rel.slice(1)) {
+    await stage(r).catch(() => {})
+    asked.push({ name: r.name, hash: r.infoHash, atMs: Date.now() - t0 })
+    await sleep(busy ? 5000 : 800)
+  }
+  let backMs = null
+  for (; Date.now() - t0 < 240_000; await sleep(500)) if (await up()) { backMs = Date.now() - t0; break }
+  stopBurners()
+  const arrived = []
+  for (const a of asked) {
+    const got = await until(async () => (await engine(app).catch(() => [])).some((t) => t.hash === a.hash), `${a.name} is in the engine`, 40_000).catch(() => false)
+    if (got) arrived.push(a)
+  }
+  await sleep(2000)
+  const toasts = await app.toasts().catch(() => [])
+  const missing = asked.filter((a) => !arrived.includes(a))
+  note(`the engine was back ${backMs === null ? 'never (240 s)' : `after ${(backMs / 1000).toFixed(1)} s`}; asked at ${asked.map((a) => (a.atMs / 1000).toFixed(1)).join(', ')} s after the crash; toasts ${JSON.stringify(toasts)}`)
+  check('the engine came back by itself', backMs !== null)
+  check('every download asked for while the engine was away reached it', asked.length > 0 && !missing.length, missing.map((a) => `${a.name} (asked ${(a.atMs / 1000).toFixed(1)} s after the crash)`))
+  const last = toasts.at(-1) || ''
+  check('the app is not left on "Torrent engine unavailable"', !/unavailable/i.test(JSON.stringify(last)), [JSON.stringify(last)])
+  console.log(`PGAP ${buildDir ? 'probe-build' : 'this-build'} ${busy ? 'busy' : 'quiet'} back=${backMs === null ? 'never' : Math.round(backMs / 100) / 10 + 's'} asked=${asked.length} arrived=${arrived.length} unavailable-toast=${toasts.some((t) => /unavailable/i.test(JSON.stringify(t)))}`)
   await finish([app])
 }
 
