@@ -81,7 +81,8 @@ export function makePost ({ name = 'Show - 01.mkv', size = 300_000, parts = 5, s
  *   missing?: string[],
  *   dropOnce?: string[], dropAlways?: string[],
  *   delayMs?: number,
- *   maxLogins?: number
+ *   maxLogins?: number,
+ *   slotHoldMs?: number
  * }} o
  */
 export async function startFakeServer (o) {
@@ -96,7 +97,11 @@ export async function startFakeServer (o) {
     let counted = false
     let buf = ''
     socket.on('error', () => {})
-    socket.on('close', () => { sockets.delete(socket); if (counted) loggedIn-- })
+    socket.on('close', () => {
+      sockets.delete(socket)
+      // A real server frees an account's slot a moment after the line closes, not at once.
+      if (counted) setTimeout(() => { loggedIn-- }, o.slotHoldMs || 0)
+    })
     socket.write('200 fake news ready\r\n')
     socket.on('data', async (chunk) => {
       buf += chunk.toString('latin1')

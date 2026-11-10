@@ -166,6 +166,18 @@ try {
     checks++
   }
 
+  // A one-connection account, two connections asked, and the line drops once: the second connection is turned away and retires, the
+  // first reconnects (turned away too while the server still counts its old line), waits for its slot, and finishes the file.
+  {
+    const fake = await startFakeServer({ articles: release.articles, ...account, maxLogins: 1, slotHoldMs: 300, dropOnce: [`<${release.ids[1]}>`] })
+    const dir = folder()
+    const result = await downloadNzb({ nzb: release.nzb, destDir: dir, server: serverFor(fake, { connections: 2 }) })
+    await fake.close()
+    assert.equal(result.ok, true, `a single-connection account still completes: ${JSON.stringify(result)}`)
+    assert.ok(readFileSync(result.path).equals(release.data))
+    checks++
+  }
+
   // The connection drops once in the middle of an article: that article is fetched again on a fresh connection and the file completes.
   {
     const fake = await startFakeServer({ articles: release.articles, ...account, dropOnce: [`<${release.ids[2]}>`] })

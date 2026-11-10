@@ -29,6 +29,8 @@ const DEFAULT_CONNECTIONS = 8
 
 /** A dropped connection retries the article it was fetching on a fresh connection this many times before the download fails. */
 export const ARTICLE_RETRIES = 2
+/** The last connection turned away at login while others got in waits this long for a free slot before asking again. */
+const LOGIN_RETRY_MS = 1_000
 
 /**
  * The words a viewer sees for each way a download can end without a file (no technical terms: owner rule). The renderer shows
@@ -249,6 +251,8 @@ async function downloadNzbFile (file, opts, progress) {
   let written = 0
   let loggedIn = 0
   let refusedLogins = 0
+  /** Workers still running. */
+  let active = connections
   /** @type {null | { reason: string, missing?: number }} */
   let failure = null
   const stop = (f) => {
@@ -330,7 +334,15 @@ async function downloadNzbFile (file, opts, progress) {
             drop()
             refusedLogins++
             queue.unshift(i)
-            return
+            if (active > 1 || !loggedIn) return
+            // The last worker left, after others did get in: their slots free up, so it tries again like a dropped connection.
+            attempts[i]++
+            if (attempts[i] > ARTICLE_RETRIES) {
+              stop({ reason: 'connection' })
+              break
+            }
+            await new Promise((resolve) => setTimeout(resolve, LOGIN_RETRY_MS))
+            continue
           }
           // A dropped or refused connection: the same article again on a fresh connection, a fixed number of times.
           drop()
@@ -344,6 +356,7 @@ async function downloadNzbFile (file, opts, progress) {
         }
       }
     } finally {
+      active--
       if (conn) {
         live.delete(conn)
         await conn.quit().catch(() => {})
