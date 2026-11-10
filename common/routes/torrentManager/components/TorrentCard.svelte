@@ -7,6 +7,7 @@
   import { episodeRowsForCard, episodePickerCandidate, pickerAutoOpenKey, shouldAutoOpenPicker, isEpisodeNumber, rowEpisodeLabelFor } from '@/modules/torrentEpisodes.js'
   import { click } from '@/modules/lib/click.js'
   import { eta, createListener } from '@/modules/util.js'
+  import { notSharedWhy } from '@/modules/downloadCounts.js'
   import { mediaCache } from '@/modules/cache.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import AnimeResolver from '@/modules/anime/animeresolver.js'
@@ -488,7 +489,7 @@
       <span class='row-fill' class:done={progressPct >= 100 && !isPausedState} class:paused={isPausedState} style='width: {progressPct}%'></span>
     </span>
     <span class='row-stat pct'>{progressLabel}</span>
-    <span class='row-stat status'>{statusLabel}</span>
+    <span class='row-stat status' title={notSharedWhy(data) || undefined}>{statusLabel}</span>
     <span class='row-stat speed'>{downLabel}</span>
     <span class='row-stat eta'>{etaLabel}</span>
     <!-- Keeps a click or Enter on these buttons from also unfolding the row. -->
