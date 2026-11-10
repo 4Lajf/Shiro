@@ -30,7 +30,10 @@ const modules = ['node_modules', ...fallbacks.map((d) => path.join(d, 'node_modu
 configs.forEach((c, i) => {
   c.output = { ...c.output, path: out }
   c.devtool = false
-  c.cache = { type: 'filesystem', cacheDirectory: path.join(root, '.local/smoke-cache/webpack'), name: `smoke-${i}-${c.target || 'web'}` }
+  // The cache entry is per place the packages come from: an entry built with the main checkout's packages names their files by
+  // other paths than one built through this checkout's own (junctioned) node_modules, and webpack then fails on "conflicting
+  // asset info" (jassub-worker.wasm, 2026-11-10).
+  c.cache = { type: 'filesystem', cacheDirectory: path.join(root, '.local/smoke-cache/webpack'), name: `smoke-${i}-${c.target || 'web'}-${require('crypto').createHash('sha1').update(modules.join('|') + '|own:' + fs.existsSync(path.join(root, 'node_modules'))).digest('hex').slice(0, 8)}` }
   // An import of a name a module does not export fails the build instead of warning (coordinator 2026-11-10: a planted
   // missing export gave exit 1 with this, 0 without); electron/package.json web:build passes the same flag.
   c.module = { ...(c.module || {}), parser: { ...(c.module?.parser || {}), javascript: { ...(c.module?.parser?.javascript || {}), exportsPresence: 'error' } } }
