@@ -783,10 +783,16 @@ export default class TorrentClient extends WebTorrent {
     let interval
     let torrentProgress = torrent.progress
     let savedRecord = ''
+    // A piece counts toward progress from its last byte and is held a moment later, once it is checked and written. A save
+    // between the two would be the last one of a paused download (its progress never moves again) and leave that piece out,
+    // to be fetched again after a restart. So a piece that became held since the last save is a reason to save too.
+    let heldSinceSave = false
+    torrent.on('verified', () => { heldSinceSave = true })
     const cacheBitfield = async (task = true) => {
       if (torrent.destroyed) clearInterval(interval)
       const record = JSON.stringify(this.savedRecord(torrent))
-      if (torrent.destroyed || (task && torrentProgress === torrent.progress && savedRecord === record)) return
+      if (torrent.destroyed || (task && !heldSinceSave && torrentProgress === torrent.progress && savedRecord === record)) return
+      heldSinceSave = false
       torrentProgress = torrent.progress
       savedRecord = record
       await this.saveTorrent(torrent)

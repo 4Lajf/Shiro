@@ -674,6 +674,41 @@ const scenarios = {
     await second.destroy()
   },
 
+  // A piece counts toward a download's progress from its last byte, and is held a moment later, once it is checked and
+  // written. The regular save looked at progress alone, so a save that fell between the two was the last one while paused:
+  // the piece was held, was not in the saved entry, and was fetched again after a restart (walk 2026-11-10, Sintel: 21 pieces
+  // held, 20 in the saved entry 7 s into the pause, 20 after the restart).
+  async 'paused-saves-every-piece' () {
+    const dir = path.join(root, 'pause-saves')
+    const single = await seedSingle('Solo Nine - 01')
+    const { stage, send, destroy } = makeWorker({ dir })
+    const torrent = await stage(single)
+    const held = () => { let n = 0; for (let i = 0; i < torrent.pieces.length; i++) if (torrent.bitfield.get(i)) n++; return n }
+    // A piece waits here between "received" and "written" until it is let through.
+    const waiting = []
+    const put = torrent.store.put.bind(torrent.store)
+    let hold = true
+    torrent.store.put = (index, buf, cb) => { if (hold) waiting.push(() => put(index, buf, cb)); else put(index, buf, cb) }
+    connect(torrent)
+    // (The engine asks for the next piece once this one is written, so one piece waits and the rest have not come.)
+    await until(() => waiting.length === 1, 'a piece arrives')
+    await send('pause', single.infoHash)
+    // A regular save (every 5 s) passes: progress counts the received pieces, the entry holds none of them yet.
+    await pause(6_000)
+    assert.equal(held(), 0, 'nothing is held while the piece waits to be written')
+    // It is written now. The download is paused and far from finished (finishing saves by itself).
+    hold = false
+    for (const write of waiting.splice(0)) write()
+    await until(() => held() === 1, 'the piece is checked and written')
+    await pause(6_000)
+    assert.equal(held(), 1, 'paused, nothing more arrives')
+    const entry = bencode.decode(await readFile(path.join(dir, 'shiru-cache', single.infoHash)))
+    let saved = 0
+    for (const byte of entry._bitfield) for (let bits = byte; bits; bits >>= 1) saved += bits & 1
+    assert.equal(saved, 1, 'paused, the piece it holds is in its saved entry at the next regular save')
+    await destroy()
+  },
+
   // Finding 3: a paused download stays loaded and in its list, fetches nothing, is still paused after a restart, and resumes
   // where it is.
   async 'pause-in-place' () {
