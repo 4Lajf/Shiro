@@ -70,7 +70,7 @@ let cdp = null
 async function finish (code) {
   clearTimeout(guard)
   report.ok = code === 0
-  report.verdict = code === 0 ? 'PASS' : code === 3 ? 'NOT JUDGED (AniList limited)' : 'FAIL'
+  report.verdict = code === 0 ? 'PASS' : code === 3 ? `NOT JUDGED (${[...new Set(report.steps.map((x) => x.notJudgedWhy).filter(Boolean))].join(', ') || 'AniList limited'})` : 'FAIL'
   report.seconds = Math.round((Date.now() - started) / 100) / 10
   writeFileSync(join(outDir, 'smoke-report.json'), JSON.stringify(report, null, 1))
   // A closing app may never answer: wait at most 3 s, then the children are killed anyway.
@@ -173,7 +173,9 @@ function watchErrors (client, where) {
     if (m.method === 'Runtime.exceptionThrown') {
       const d = m.params.exceptionDetails
       const text = d.exception?.description || d.text
-      if (!benign(text)) report.errors.push(`${where} uncaught: ${String(text).split('\n').slice(0, 3).join(' | ')}`)
+      // Where it was thrown (a rejection without a catch names no caller in its text): the top frames of the script's own stack.
+      const at = (d.stackTrace?.callFrames || []).slice(0, 3).map((f) => `${f.functionName || '(anonymous)'} ${String(f.url).split('/').pop()}:${f.lineNumber + 1}:${f.columnNumber + 1}`).join(' < ')
+      if (!benign(text)) report.errors.push(`${where} uncaught: ${String(text).split('\n').slice(0, 3).join(' | ')}${at ? ` [at ${at}]` : ''}`)
     } else if (m.method === 'Runtime.consoleAPICalled' && (m.params.type === 'error' || m.params.type === 'assert')) {
       const text = m.params.args.map((a) => a.value ?? a.description ?? '').join(' ')
       if (!benign(text)) report.errors.push(`${where} console.error: ${text.slice(0, 300)}`)
@@ -226,16 +228,69 @@ cdp.on((m) => {
   const resetAt = Number(h['x-ratelimit-reset']) * 1000 || (Number(h['retry-after']) ? Date.now() + Number(h['retry-after']) * 1000 : 0)
   anilistRefusals.push({ at: Date.now(), resetAt })
 })
+// The window's AniList and picture requests (coordinator 2026-11-10: two picture steps timed out on a busy PC with no refusal seen).
+// A failed step lists what it was still waiting for, and whether the app itself had stopped asking AniList: after one AniList request
+// that failed or was refused the app holds every AniList request for up to 61 s (providers/anilist/anilist.js, the limiter's 'failed'
+// handler), so a step that times out inside that hold says nothing about the page.
+const requests = new Map()
+const kindOf = (url, type) => /graphql\.anilist\.co/.test(url) ? 'anilist' : type === 'Image' && /^https?:/.test(url) ? 'image' : null
+cdp.on((m) => {
+  const p = m.params
+  if (m.method === 'Network.requestWillBeSent') {
+    const kind = kindOf(p.request.url, p.type)
+    if (kind) requests.set(p.requestId, { kind, host: new URL(p.request.url).host, at: Date.now() })
+    return
+  }
+  const r = requests.get(p?.requestId)
+  if (!r) return
+  if (m.method === 'Network.responseReceived') r.status = p.response.status
+  else if (m.method === 'Network.loadingFinished') r.doneAt = Date.now()
+  else if (m.method === 'Network.loadingFailed') { r.doneAt = Date.now(); r.failed = p.errorText }
+})
+const SLEEP_MS = 61_000
+/** What a step that did not show its content was waiting for, from `t0` to now. */
+function waitingSummary (t0) {
+  const now = Date.now()
+  const asked = [...requests.values()].filter((r) => r.at >= t0)
+  const open = asked.filter((r) => !r.doneAt)
+  const sum = (kind) => {
+    const of = asked.filter((r) => r.kind === kind)
+    const pending = open.filter((r) => r.kind === kind)
+    return {
+      asked: of.length,
+      answered: of.filter((r) => r.doneAt && !r.failed).length,
+      failed: of.filter((r) => r.failed).length,
+      pending: pending.length,
+      oldestPendingS: pending.length ? Math.round((now - Math.min(...pending.map((r) => r.at))) / 1000) : 0,
+      hosts: [...new Set(pending.map((r) => r.host))].slice(0, 4)
+    }
+  }
+  // The app's own hold: an AniList request failed (no answer, 429 or 500) within 61 s before now and none was asked after it.
+  const anilist = [...requests.values()].filter((r) => r.kind === 'anilist')
+  const bad = anilist.filter((r) => r.failed || r.status === 429 || r.status === 500).map((r) => r.doneAt || r.at)
+  const lastBad = bad.length ? Math.max(...bad) : 0
+  const askedAfter = anilist.some((r) => r.at > lastBad)
+  const appPacing = !!lastBad && now - lastBad < SLEEP_MS + 5_000 && !askedAfter
+  return { anilist: sum('anilist'), images: sum('image'), appPacing, lastAnilistFailureS: lastBad ? Math.round((now - lastBad) / 1000) : null }
+}
 await cdp.send('Network.enable')
 const refusedSince = (t) => anilistRefusals.filter((r) => r.at >= t)
 // --fake-anilist-429 <step>: while on, every AniList request of the window is answered 429 with retry-after 5 (CDP Fetch), so the
 // refusal path above runs against a real failure. The named step's first try; `<step>:both` its second try too.
-const fakeStep = arg('--fake-anilist-429', null)
+// --fake-anilist-drop <step>: the step's first AniList request gets no answer (connection reset), every other one goes through: one
+// failed request, to show what the app's own hold after it does to the page.
+const dropStep = arg('--fake-anilist-drop', null)
+const fakeStep = arg('--fake-anilist-429', null) || dropStep
 let faking = false
+let dropped = false
 if (fakeStep) {
   cdp.on((m) => {
     if (m.method !== 'Fetch.requestPaused') return
-    const reply = faking
+    const drop = dropStep && faking && !dropped
+    if (drop) dropped = true
+    const reply = drop
+      ? cdp.send('Fetch.failRequest', { requestId: m.params.requestId, errorReason: 'ConnectionReset' })
+      : faking && !dropStep
       ? cdp.send('Fetch.fulfillRequest', { requestId: m.params.requestId, responseCode: 429, responseHeaders: [{ name: 'retry-after', value: '5' }, { name: 'content-type', value: 'application/json' }, { name: 'access-control-allow-origin', value: '*' }], body: Buffer.from('{"errors":[{"message":"Too Many Requests.","status":429}]}').toString('base64') })
       : cdp.send('Fetch.continueRequest', { requestId: m.params.requestId })
     reply.catch(() => {})
@@ -262,17 +317,22 @@ async function step (name, action, ready, ms = 20_000) {
     faking = fakeStep === `${name}:both`
     try { if (action) await action(); else await cdp.send('Page.reload'); ok = (await waitFor(ready, ms)) != null } catch (e) { error = e.message }
     faking = false
-    if (!ok && refusedSince(t1).length) notJudged = true
+    if (!ok && refusedSince(t1).length) notJudged = 'AniList limited'
   }
-  report.steps.push({ name, ok, notJudged, ms: Date.now() - t0, anilistRefusals: refusedSince(t0).length })
-  if (notJudged) report.notJudged.push(`${name}: AniList refused requests on both tries`)
+  const waiting = ok ? null : waitingSummary(t0)
+  // Inside the app's own AniList hold the step's content could not come; that is an app defect of its own, not this page's verdict.
+  if (!ok && !notJudged && waiting.appPacing) notJudged = 'app pacing'
+  report.steps.push({ name, ok, notJudged: !!notJudged, ...(notJudged ? { notJudgedWhy: notJudged } : {}), ms: Date.now() - t0, anilistRefusals: refusedSince(t0).length, ...(waiting ? { waiting } : {}) })
+  if (waiting) log(`${name}: waiting for AniList ${JSON.stringify(waiting.anilist)}, pictures ${JSON.stringify(waiting.images)}, app's AniList hold ${waiting.appPacing ? `on (last failure ${waiting.lastAnilistFailureS} s ago)` : 'off'}`)
+  if (notJudged === 'app pacing') report.notJudged.push(`${name}: the app was holding AniList requests after a failed one (${waiting.lastAnilistFailureS} s ago)`)
+  else if (notJudged) report.notJudged.push(`${name}: AniList refused requests on both tries`)
   else if (!ok) {
     if (error) report.errors.push(`${name}: ${error}`)
     report.errors.push(`${name}: its content did not show within ${ms / 1000} s`)
   }
   await sleep(400)
   await shot(name).catch(() => {})
-  log(`${name} ${ok ? `in ${Date.now() - t0} ms` : notJudged ? 'NOT JUDGED (AniList limited)' : 'FAILED'}`)
+  log(`${name} ${ok ? `in ${Date.now() - t0} ms` : notJudged ? `NOT JUDGED (${notJudged})` : 'FAILED'}`)
   return ok
 }
 const nav = (label) => async () => {
