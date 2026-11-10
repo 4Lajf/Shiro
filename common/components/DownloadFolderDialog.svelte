@@ -25,15 +25,20 @@
     document.body.appendChild(node)
     return { destroy () { node.parentNode?.removeChild(node) } }
   }
+  // Escape closes this question only: caught before the window behind it (a release search, a show page) hears the key.
   function onKey (/** @type {KeyboardEvent} */ e) {
-    if ($folderQuestion && e.key === 'Escape') { e.stopPropagation(); close() }
+    if ($folderQuestion && e.key === 'Escape') { e.stopImmediatePropagation(); close() }
+  }
+  /** Keyboard and remote start on the dialog's own button, not on the page behind. */
+  function focusFirst (node) {
+    node.focus()
   }
 </script>
 
-<svelte:window on:keydown={onKey} />
+<svelte:window on:keydown|capture={onKey} />
 {#if $folderQuestion}
   <div class='dialog-layer' use:portal>
-    <button type='button' class='dialog-scrim' aria-label='Close' on:click={close}></button>
+    <button type='button' class='dialog-scrim' tabindex='-1' aria-label='Close' on:click={close}></button>
     <div class='dialog' role='dialog' aria-modal='true' aria-label='Download folder'>
       <div class='font-size-18 font-weight-semi-bold mb-10'>Where should downloads go?</div>
       <div class='text-muted font-size-14'>Choose a folder for the episodes you download.</div>
@@ -42,7 +47,7 @@
       </div>
       <div class='d-flex justify-content-end align-items-center flex-wrap mt-20 gap-10'>
         <button type='button' class='btn btn-link text-muted' disabled={busy} on:click={temporary}>Use the temporary folder for now</button>
-        <button type='button' class='btn bg-dark-light shadow-none border-0' disabled={busy} on:click={choose}>Choose folder…</button>
+        <button type='button' class='btn bg-dark-light shadow-none border-0' disabled={busy} on:click={choose} use:focusFirst>Choose folder…</button>
       </div>
     </div>
   </div>
