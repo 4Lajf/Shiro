@@ -33,7 +33,8 @@ export async function loadDefaultDownloadFolder () {
 export function getLibraryRoots () {
   const roots = []
   if (settings.value.torrentPathNew) roots.push(settings.value.torrentPathNew)
-  else if (defaultDownloadFolder) roots.push(defaultDownloadFolder)
+  // Also once a folder is chosen: what was downloaded before stays where it is (nothing is moved) and stays in the Library.
+  if (defaultDownloadFolder) roots.push(defaultDownloadFolder)
   for (const folder of settings.value.libraryFolders || []) {
     if (folder) roots.push(folder)
   }

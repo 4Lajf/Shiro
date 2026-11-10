@@ -10,6 +10,7 @@
   import Bottombar from '@/components/navigation/Bottombar.svelte'
   import Sidebar from '@/components/navigation/Sidebar.svelte'
   import Router from '@/routes/Router.svelte'
+  import DownloadFolderDialog from '@/components/DownloadFolderDialog.svelte'
   import DetailsModal from '@/modals/details/DetailsModal.svelte'
   import TorrentModal from '@/modals/torrent/TorrentModal.svelte'
   import OverridesModal from '@/modals/OverridesModal.svelte'
@@ -71,6 +72,7 @@
   <Menubar />
   <Sidebar />
   <Bottombar />
+  <DownloadFolderDialog />
   <div class='overflow-hidden content-wrapper h-full d-flex flex-column' class:status-transition={$statusTransition}>
     <Toaster visibleToasts={2} position='top-right' theme='dark' richColors duration={10_000} closeButton toastOptions={{class: `${$page === page.SETTINGS ? 'mt-70 mt-lg-0' : ''} ${isFullscreen && (!$modal || !modal.length) ? 'd-none' : ''}`}} />
     <DetailsModal />

@@ -34,6 +34,8 @@
   import LibraryShowCard from '@/routes/library/components/LibraryShowCard.svelte'
   import LibraryDetailsPanel from '@/routes/library/components/LibraryDetailsPanel.svelte'
   import DeleteFilesDialog from '@/routes/library/components/DeleteFilesDialog.svelte'
+  import { settings as appSettings } from '@/modules/settings.js'
+  import { temporaryFolder, usesTemporaryFolder, pickDownloadFolder } from '@/modules/downloadFolder.js'
   import { formatBytes, showBytes, libraryBytes, otherDownloadBytes, watchedAndFinished, driveUsage } from '@/modules/library/storage.js'
   import { drawerRequest } from '@/modules/library/drawerRequest.js'
 
@@ -493,6 +495,13 @@
     {:else if listsError}
       <div class='text-muted py-40 text-center'>Could not load your lists: {listsError?.message || listsError}</div>
     {:else}
+      {#if usesTemporaryFolder($appSettings)}
+        <!-- No download folder chosen (owner 2026-11-10): say where downloads go, that it is temporary, and offer the choice. -->
+        <div class='temp-folder d-flex align-items-center flex-wrap text-muted font-size-13 mb-10'>
+          <span>Downloads go to a temporary folder{#if $temporaryFolder}&nbsp;(<span class='text-white'>{$temporaryFolder}</span>){/if}. Files there are not kept safely: your system or a clean-up tool can delete them.</span>
+          <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' on:click={pickDownloadFolder}>Choose a folder</button>
+        </div>
+      {/if}
       <!-- Space on disk: what the Library's shows take (each file once), each drive's free space, and downloads no show claims
            (opens the download bar, biggest first). In select mode the line is the selection's bar. -->
       <div class='storage-line d-flex align-items-center flex-wrap text-muted font-size-13 mb-10'>
@@ -703,6 +712,9 @@
   .storage-line {
     gap: 0.6rem 1.6rem;
     min-height: 3rem;
+  }
+  .temp-folder {
+    gap: 0.6rem 1.2rem;
   }
   .drive {
     display: inline-flex;

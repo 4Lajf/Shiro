@@ -9,6 +9,7 @@
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
   import { loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents } from '@/modules/torrent.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { temporaryFolder } from '@/modules/downloadFolder.js'
   export let settings
   export let requestFileAccess = () => {}
 
@@ -35,20 +36,24 @@
         })
       }
       else if (SUPPORTS.isAndroid) requestFileAccess(path, () => settings.torrentPathNew = path)
-      else settings.torrentPathNew = path
+      else {
+        settings.torrentPathNew = path
+        // Chosen here: the "where should downloads go" question is answered.
+        settings.downloadFolderAsked = true
+      }
     })
   }
 </script>
 <h4 class='mb-10 font-weight-bold'>Downloads</h4>
-<SettingCard title='Download Location' description='Where episodes are saved. The default is a temporary folder your system may empty.'>
+<SettingCard title='Download Location' description={settings.torrentPathNew ? 'Where episodes are saved.' : `Where episodes are saved. No folder is chosen: downloads go to a temporary folder${$temporaryFolder ? ` (${$temporaryFolder})` : ''}, where your system or a clean-up tool can delete them. Choose your own folder to keep them.`}>
   <div class='input-group mw-100 w-400 flex-nowrap'>
     <div class='input-group-prepend'>
       <button type='button' use:click={setTorrentPath} class='btn btn-primary input-group-append d-flex align-items-center justify-content-center'><span>Select Folder</span></button>
     </div>
     {#if !SUPPORTS.isAndroid}
-      <input type='url' class='form-control bg-dark mw-100 text-truncate' readonly bind:value={settings.torrentPathNew} placeholder='Default temporary folder' />
+      <input type='url' class='form-control bg-dark mw-100 text-truncate' readonly bind:value={settings.torrentPathNew} placeholder="Temporary folder" />
     {:else}
-      <input type='text' class='form-control bg-dark mw-100 text-truncate' bind:value={settings.torrentPathNew} disabled={true} placeholder='Default temporary folder' />
+      <input type='text' class='form-control bg-dark mw-100 text-truncate' bind:value={settings.torrentPathNew} disabled={true} placeholder="Temporary folder" />
     {/if}
     <div class='input-group-prepend'>
       <button type='button' use:click={() => { settings.torrentPathNew = undefined; if (SUPPORTS.isAndroid) toast.dismiss() }} disabled={!settings.torrentPathNew} class='btn btn-danger btn-square input-group-append px-5 d-flex align-items-center' title='Use the default folder'><Eraser size='1.8rem' /></button>

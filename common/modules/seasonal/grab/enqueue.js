@@ -298,6 +298,8 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
       downloadPath,
       deliveryPlan.wantedEpisodes,
       {
+        // AutoGrab's own download: never held by the "where should downloads go" question (downloadFolder.js).
+        unattended: true,
         targetMediaId: target.anilistId,
         targetEpisode: target.nextEpisode,
         ...(deliveryPlan.seasonHint ? { seasonHint: deliveryPlan.seasonHint } : {}),
