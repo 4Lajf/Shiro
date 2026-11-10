@@ -328,6 +328,13 @@ function readAllFrom(source, storeKey) {
  * @returns {Object} Batch writer with methods {@link enqueue}, {@link flushNow}, and {@link pendingCount}.
  */
 function createBatchWriter(dbName, firstFlushDelay = 10_000, subsequentFlushDelay = 1_500, resetDelay = 5_000) {
+  // The viewer's own decisions (the `general` store: settings, the download lists, what was played last) do not wait for the
+  // batch. The first batch of a session is written 10 s late and nothing writes it when the app closes, so a setting changed
+  // just before closing was lost (2026-11-10: 9.9 s to reach the profile; an app closed 7 s after the change started without
+  // it). A write to that store is flushed a quarter of a second later, with whatever else is waiting.
+  const QUICK_STORE = 'general'
+  const QUICK_FLUSH_MS = 250
+  let quickTimer = null
   const pending = new Map()
   const retryMap = new Map()
   let flushTimer = null
@@ -362,6 +369,8 @@ function createBatchWriter(dbName, firstFlushDelay = 10_000, subsequentFlushDela
         const transaction = database.transaction(cacheKey, 'readwrite')
         const store = transaction.objectStore(cacheKey)
         for (const [key, value] of kvMap.entries()) store.put({ key, value })
+        // Asked to commit now: a transaction left to commit by itself is dropped when the window closes first.
+        transaction.commit?.()
         await waitForTransaction(transaction)
         debug(`Flushed ${kvMap.size} entries to ${cacheKey}`)
       } catch (error) {
@@ -391,6 +400,16 @@ function createBatchWriter(dbName, firstFlushDelay = 10_000, subsequentFlushDela
       const cacheKey = cache.key
       if (!pending.has(cacheKey)) pending.set(cacheKey, new Map())
       pending.get(cacheKey).set(String(key), value)
+      if (cacheKey === QUICK_STORE) {
+        if (!quickTimer) {
+          quickTimer = setTimeout(() => {
+            quickTimer = null
+            flush().catch(() => {})
+          }, QUICK_FLUSH_MS)
+          quickTimer?.unref?.()
+        }
+        return
+      }
       if (!batchAt) {
         batchAt = Date.now()
         flushTimer = setTimeout(() => {
