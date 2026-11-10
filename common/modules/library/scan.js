@@ -33,8 +33,10 @@ export async function loadDefaultDownloadFolder () {
 export function getLibraryRoots () {
   const roots = []
   if (settings.value.torrentPathNew) roots.push(settings.value.torrentPathNew)
-  // Also once a folder is chosen: what was downloaded before stays where it is (nothing is moved) and stays in the Library.
-  if (defaultDownloadFolder) roots.push(defaultDownloadFolder)
+  // The temporary folder only while no folder is chosen (owner 2026-11-10: the default is only the fallback). Scanning it beside a
+  // chosen folder looked up every file left there on AniList each time the Library opened: on this PC that is D:/tmp/webtorrent, and
+  // the app check's next step ran into AniList's refusals three times in a row.
+  else if (defaultDownloadFolder) roots.push(defaultDownloadFolder)
   for (const folder of settings.value.libraryFolders || []) {
     if (folder) roots.push(folder)
   }
