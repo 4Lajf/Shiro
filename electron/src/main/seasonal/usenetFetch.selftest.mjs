@@ -303,8 +303,26 @@ try {
     assert.doesNotMatch(text, /NNTP|IPC|yEnc|segment|article|socket|transport|provider|ENOSPC|NZB|CRC|checksum/i, `${reason}: "${text}"`)
   }
   checks++
+
+  // The search window's side: it downloads into the folder torrents use (`torrentPathNew`; `torrentPath` does not exist), follows
+  // progress and offers cancel, and shows the same words as the main process for every reason.
+  {
+    const modal = readFileSync(new URL('../../../../common/modals/torrent/components/TorrentResults.svelte', import.meta.url), 'utf8')
+    assert.doesNotMatch(modal, /\$settings\.torrentPath\b(?!New)/, 'no read of a download-folder setting that does not exist')
+    assert.match(modal, /const destDir = String\(\$settings\.torrentPathNew \|\| ''\)\.trim\(\)/)
+    assert.match(modal, /SEASONAL\.onNzbProgress\(/)
+    assert.match(modal, /SEASONAL\.cancelNzbDirect\(id\)/)
+    const block = modal.slice(modal.indexOf('const DIRECT_FAILURE = {'), modal.indexOf('}', modal.indexOf('const DIRECT_FAILURE = {')))
+    for (const [reason, text] of Object.entries(FAILURE_TEXT)) {
+      if (reason === 'aborted') continue
+      const line = new RegExp(`\\b${reason}: ['"]([^\\r\\n]*)['"],?\\r?\\n`).exec(block)
+      assert.ok(line, `the window has words for ${reason}`)
+      assert.equal(line[1], text, `${reason}: the window and the main process say the same`)
+    }
+    checks++
+  }
 } finally {
   rmSync(base, { recursive: true, force: true })
 }
 
-console.log(`usenetFetch: all checks passed (${checks} download cases against a local server)`)
+console.log(`usenetFetch: all checks passed (${checks} groups: downloads against a local server and the window wiring)`)

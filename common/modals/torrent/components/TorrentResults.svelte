@@ -1,6 +1,6 @@
 <script context='module'>
   import { settings } from '@/modules/settings.js'
-  import { debounce, matchPhrase } from '@/modules/util.js'
+  import { debounce, matchPhrase, fastPrettyBytes } from '@/modules/util.js'
   import { add, stage } from '@/modules/torrent.js'
   import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
   import { displayCardType, modalResolution, scrapeableHash, releasePageUrl, modalDeliveryRoute, readSeederChecks, saveSeederChecks, releaseHostLabel } from '@/modules/seasonal/grab/modalView.js'
@@ -749,14 +749,52 @@
     toast.error("This Usenet copy can't be downloaded", { description: 'Try the torrent instead.' })
   }
 
-  /** Why a direct download could not finish, in words a user can act on. */
+  /** Why a direct download could not finish, in words a user can act on (the main process's FAILURE_TEXT, usenetFetch.js). */
   const DIRECT_FAILURE = {
-    no_provider: 'No Usenet provider is set up.',
-    needs_extraction: 'This release is packed in an archive.',
-    incomplete: 'Part of this release is missing.',
-    corrupt: 'Part of this release is damaged.',
-    bad_nzb: "This NZB couldn't be read.",
-    transport: "Couldn't reach the Usenet provider."
+    no_provider: 'No Usenet account is set up.',
+    no_folder: 'Choose a download folder first: Settings → Client → Download Location.',
+    login_refused: 'Your Usenet server refused the login. Check the user name and password.',
+    incomplete: 'Parts of this release are no longer on your Usenet server.',
+    corrupt: 'Part of this release arrived damaged.',
+    no_space: 'Not enough free space on the disk.',
+    cannot_write: "The file couldn't be saved in the download folder.",
+    connection: "The connection to your Usenet server dropped or couldn't be made.",
+    needs_extraction: 'This release is packed in an archive, which needs a download program to unpack.',
+    bad_nzb: "This Usenet release couldn't be read."
+  }
+  /** The failures a download program (SABnzbd / NZBGet) gets past: it repairs damaged or missing parts and unpacks archives. */
+  const CLIENT_HELPS = new Set(['needs_extraction', 'incomplete', 'corrupt', 'no_provider'])
+
+  /**
+   * The built-in download with a progress notice the viewer can cancel from. Resolves with the main process's result.
+   * @param {object} opts `seasonal:downloadNzbDirect` options
+   * @param {string} title
+   */
+  async function directDownload (opts, title) {
+    const id = `nzb-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    let cancelled = false
+    // The notice's Cancel button closes the notice itself; later progress must not bring it back.
+    const action = { label: 'Cancel', onClick: () => { cancelled = true; SEASONAL.cancelNzbDirect(id) } }
+    const toastId = toast.loading('Downloading from Usenet', { duration: Infinity, description: title, action })
+    const stopProgress = SEASONAL.onNzbProgress((p) => {
+      if (p?.id !== id || cancelled) return
+      const description = p.total ? `${fastPrettyBytes(p.received)} of ${fastPrettyBytes(p.total)} (${Math.floor((p.received / p.total) * 100)}%)` : title
+      toast.loading('Downloading from Usenet', { id: toastId, duration: Infinity, description, action })
+    })
+    let result
+    try {
+      result = await SEASONAL.downloadNzbDirect({ ...opts, id })
+    } catch {
+      result = { ok: false, reason: 'connection' }
+    } finally {
+      stopProgress?.()
+    }
+    toast.dismiss(toastId)
+    // "Downloaded" only for a file the main process finished and checked (every part's checksum, the declared size) and renamed.
+    if (result?.ok) toast.success('Downloaded', { description: title })
+    else if (result?.reason === 'aborted') toast.message('Download cancelled', { description: title })
+    else toast.error("Usenet download didn't finish", { description: DIRECT_FAILURE[result?.reason] || DIRECT_FAILURE.connection })
+    return result
   }
 
   /**
@@ -781,25 +819,27 @@
 
     let direct = { ok: false, reason: 'no_provider' }
     if (usenet.provider?.host) {
-      toast.message('Direct download started')
-      try {
-        direct = await SEASONAL.downloadNzbDirect({
+      // The folder torrents download into (Settings → Client → Download Location), never a temporary one: with none chosen the
+      // download does not start and the viewer is told where to choose it.
+      const destDir = String($settings.torrentPathNew || '').trim()
+      if (!destDir) toast.error("Usenet download didn't start", { description: DIRECT_FAILURE.no_folder })
+      direct = !destDir
+        ? { ok: false, reason: 'no_folder' }
+        : await directDownload({
           nzbUrl,
           ...nzbFetchAuth(nzbUrl, usenet),
           provider: usenet.provider,
-          destDir: $settings.torrentPath || undefined,
+          destDir,
           name: result.title,
           ...(selection ? { selection } : {})
-        })
-      } catch (e) {
-        direct = { ok: false, reason: 'transport', detail: e?.message || String(e) }
-      }
+        }, result.title)
       if (direct?.ok) {
         rememberGroup(search?.media?.id, result?.parseObject?.release_group, search?.episode, releaseLineOf(result))
-        toast.success('Downloaded')
         close()
         return
       }
+      // A cancel is the viewer's choice: nothing else is tried.
+      if (direct?.reason === 'aborted') return
     }
 
     // Second route: hand the NZB to a download client, which can repair and extract.
@@ -1047,19 +1087,21 @@
         <div class='flex-grow-1 font-size-14 mb-10 mb-sm-0 mr-sm-15'>
           <div class='font-weight-bold mb-5 d-flex align-items-center'>
             <AlertTriangle size='1.5rem' class='mr-5 flex-shrink-0' />
-            Direct download unavailable
+            Usenet download didn't finish
           </div>
           <div class='text-white-50'>
             {DIRECT_FAILURE[directFailure.reason] || "This release couldn't be downloaded directly."}
-            Set up a client in Settings &rarr; Seasonal.
+            {#if CLIENT_HELPS.has(directFailure.reason)}A download program can finish it: set one up in Settings &rarr; Seasonal.{/if}
           </div>
         </div>
-        <a
-          class='btn btn-sm bg-primary text-white flex-shrink-0 d-flex align-items-center text-decoration-none'
-          href='https://sabnzbd.org/downloads'
-          target='_blank'
-          rel='noreferrer noopener'
-        >Get SABnzbd</a>
+        {#if CLIENT_HELPS.has(directFailure.reason)}
+          <a
+            class='btn btn-sm bg-primary text-white flex-shrink-0 d-flex align-items-center text-decoration-none'
+            href='https://sabnzbd.org/downloads'
+            target='_blank'
+            rel='noreferrer noopener'
+          >Get SABnzbd</a>
+        {/if}
       </div>
     {/if}
     {#await errors then errorResult}
