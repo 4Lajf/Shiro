@@ -31,6 +31,9 @@ configs.forEach((c, i) => {
   c.output = { ...c.output, path: out }
   c.devtool = false
   c.cache = { type: 'filesystem', cacheDirectory: path.join(root, '.local/smoke-cache/webpack'), name: `smoke-${i}-${c.target || 'web'}` }
+  // An import of a name a module does not export fails the build instead of warning (coordinator 2026-11-10: a planted
+  // missing export gave exit 1 with this, 0 without); electron/package.json web:build passes the same flag.
+  c.module = { ...(c.module || {}), parser: { ...(c.module?.parser || {}), javascript: { ...(c.module?.parser?.javascript || {}), exportsPresence: 'error' } } }
   c.resolve = { ...(c.resolve || {}), modules }
   c.resolveLoader = { ...(c.resolveLoader || {}), modules }
 })
