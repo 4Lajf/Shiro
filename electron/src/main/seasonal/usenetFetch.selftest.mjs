@@ -324,6 +324,25 @@ try {
     assert.match(modal, /const destDir = String\(\$settings\.torrentPathNew \|\| ''\)\.trim\(\)/)
     assert.match(modal, /SEASONAL\.onNzbProgress\(/)
     assert.match(modal, /SEASONAL\.cancelNzbDirect\(id\)/)
+
+    // After a failed built-in download nothing starts by itself (coordinator decision #135): the Usenet route ends by showing the
+    // failure, and the torrent and the download program each start only from their button's click.
+    const queueNzb = modal.slice(modal.indexOf('async function queueNzb ('), modal.indexOf('async function sendToDownloadProgram ('))
+    assert.ok(queueNzb.length > 500, 'the Usenet route was found')
+    assert.doesNotMatch(queueNzb, /\b(?:play|queue|stage|add)\(/, 'the Usenet route starts no torrent itself')
+    assert.doesNotMatch(queueNzb, /Playing a torrent instead/)
+    assert.match(queueNzb, /torrent: \(lookup \|\| \[\]\)\.find\(/, 'the torrent is only offered')
+    const handOffs = queueNzb.match(/sendToDownloadProgram\(/g) || []
+    assert.equal(handOffs.length, 1, 'one automatic hand-off to the download program')
+    assert.match(queueNzb, /if \(!usenet\.provider\?\.host && programSet\) \{\s*await sendToDownloadProgram\(nzb\)/,
+      'and only when no built-in download was tried')
+    const panel = modal.slice(modal.indexOf('{#if directFailure}'), modal.indexOf('{/if}', modal.indexOf('Download the torrent instead')))
+    assert.match(panel, /use:click=\{\(\) => queue\(directFailure\.torrent, 'torrent'\)\}>Download the torrent instead<\/button>/)
+    assert.match(panel, /\{#if directFailure\.nzb\}\s*<button[^>]*use:click=\{\(\) => sendToDownloadProgram\(directFailure\.nzb\)\}>Open the \.nzb<\/button>/)
+    const torrentStarts = [...modal.matchAll(/directFailure\.torrent/g)].map((m) => modal.slice(Math.max(0, m.index - 60), m.index))
+    assert.ok(torrentStarts.every((before) => !/(?:play|queue|stage|add)\($/.test(before) || /use:click=\{\(\) => (?:queue)\($/.test(before)),
+      'the offered torrent is started from a click only')
+
     const block = modal.slice(modal.indexOf('const DIRECT_FAILURE = {'), modal.indexOf('}', modal.indexOf('const DIRECT_FAILURE = {')))
     for (const [reason, text] of Object.entries(FAILURE_TEXT)) {
       if (reason === 'aborted') continue

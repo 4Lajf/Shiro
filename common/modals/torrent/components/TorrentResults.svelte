@@ -842,45 +842,54 @@
       if (direct?.reason === 'aborted') return
     }
 
-    // Second route: hand the NZB to a download client, which can repair and extract.
-    if (usenet.clientUrl && usenet.enabled) {
-      try {
-        const res = await SEASONAL.enqueueNzb({
-          client: usenet.client || 'sabnzbd',
-          url: usenet.clientUrl,
-          apiKey: usenet.clientApiKey,
-          password: usenet.clientApiKey,
-          category: usenet.category,
-          nzbUrl,
-          ...nzbFetchAuth(nzbUrl, usenet),
-          name: result.title,
-          ...(selection ? { selection } : {})
-        })
-        if (res?.ok) {
-          toast.success('NZB queued')
-          close()
-          return
-        }
-        toast.error("Download couldn't start", { description: res?.error || undefined })
-        return
-      } catch (e) {
-        toast.error("Download couldn't start", { description: e?.message || String(e) })
-        return
-      }
+    const programSet = !!(usenet.clientUrl && usenet.enabled)
+    const nzb = { nzbUrl, selection, title: result.title }
+    // No built-in download was tried (no Usenet account): the download program is the route the viewer set up for this copy.
+    if (!usenet.provider?.host && programSet) {
+      await sendToDownloadProgram(nzb)
+      return
     }
 
-    // Neither route worked. Say which one would have, and offer the torrent instead —
-    // a dead-end here would leave the user on a result they cannot act on at all.
+    // The built-in download failed, or nothing is set up. The failure stays on screen with what the viewer can do next, and nothing
+    // else starts by itself: the viewer picked this Usenet copy, and a different release starting silently would download something
+    // they did not ask for (coordinator decision #135). The torrent and the download program each start only on a click.
     directFailure = {
       reason: direct?.reason || 'no_provider',
       detail: direct?.detail || '',
-      title: result.title
+      title: result.title,
+      torrent: (lookup || []).find((r) => r.kind !== 'nzb' && swarmAlive(r)) || null,
+      nzb: programSet ? nzb : null
     }
-    const fallback = (lookup || []).find((r) => r.kind !== 'nzb' && swarmAlive(r))
-    if (fallback) {
-      // The torrent closes the modal, so its notice is never seen: short feedback instead.
-      toast.message('Playing a torrent instead')
-      play(fallback)
+  }
+
+  /**
+   * Hand a Usenet copy to the viewer's download program (SABnzbd / NZBGet), which can repair and unpack.
+   * @param {{ nzbUrl: string, selection: any, title: string }} nzb
+   */
+  async function sendToDownloadProgram (nzb) {
+    const usenet = $settings.seasonal?.usenet || {}
+    const { nzbUrl, selection, title } = nzb
+    try {
+      const res = await SEASONAL.enqueueNzb({
+        client: usenet.client || 'sabnzbd',
+        url: usenet.clientUrl,
+        apiKey: usenet.clientApiKey,
+        password: usenet.clientApiKey,
+        category: usenet.category,
+        nzbUrl,
+        ...nzbFetchAuth(nzbUrl, usenet),
+        name: title,
+        ...(selection ? { selection } : {})
+      })
+      if (res?.ok) {
+        toast.success('NZB queued')
+        directFailure = null
+        close()
+        return
+      }
+      toast.error("Download couldn't start", { description: res?.error || undefined })
+    } catch (e) {
+      toast.error("Download couldn't start", { description: e?.message || String(e) })
     }
   }
 
@@ -1091,17 +1100,25 @@
           </div>
           <div class='text-white-50'>
             {DIRECT_FAILURE[directFailure.reason] || "This release couldn't be downloaded directly."}
-            {#if CLIENT_HELPS.has(directFailure.reason)}A download program can finish it: set one up in Settings &rarr; Seasonal.{/if}
+            {#if CLIENT_HELPS.has(directFailure.reason) && !directFailure.nzb}A download program can finish it: set one up in Settings &rarr; Seasonal.{/if}
           </div>
         </div>
-        {#if CLIENT_HELPS.has(directFailure.reason)}
-          <a
-            class='btn btn-sm bg-primary text-white flex-shrink-0 d-flex align-items-center text-decoration-none'
-            href='https://sabnzbd.org/downloads'
-            target='_blank'
-            rel='noreferrer noopener'
-          >Get SABnzbd</a>
-        {/if}
+        <!-- Each choice starts only on its click: nothing downloads in place of the picked copy by itself (decision #135). -->
+        <div class='d-flex flex-wrap flex-shrink-0'>
+          {#if directFailure.nzb}
+            <button type='button' class='btn btn-sm bg-primary text-white d-flex align-items-center mr-5 mb-5 mb-sm-0' use:click={() => sendToDownloadProgram(directFailure.nzb)}>Open the .nzb</button>
+          {:else if CLIENT_HELPS.has(directFailure.reason)}
+            <a
+              class='btn btn-sm bg-primary text-white d-flex align-items-center text-decoration-none mr-5 mb-5 mb-sm-0'
+              href='https://sabnzbd.org/downloads'
+              target='_blank'
+              rel='noreferrer noopener'
+            >Get SABnzbd</a>
+          {/if}
+          {#if directFailure.torrent}
+            <button type='button' class='btn btn-sm d-flex align-items-center' use:click={() => queue(directFailure.torrent, 'torrent')}>Download the torrent instead</button>
+          {/if}
+        </div>
       </div>
     {/if}
     {#await errors then errorResult}
