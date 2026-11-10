@@ -1,7 +1,8 @@
 import { toast } from 'svelte-sonner'
 import { writable } from 'simple-store-svelte'
 import { alToken, settings } from '@/modules/settings.js'
-import { codes, throttle, getRandomInt } from '@/modules/util.js'
+import { codes, getRandomInt } from '@/modules/util.js'
+import { patientAbort } from '@/modules/patientAbort.js'
 import Debug from 'debug'
 const trace = Debug('net:networking')
 
@@ -94,8 +95,9 @@ const networkPing = (timeout = 2_000) => pingWith({
   timeout
 })
 
-// quick-check connection on initial startup
-networkPing(300).then(success => {
+// Check the connection at start. The usual 2 s, not 300 ms: at start the window is at its busiest, and a check cut short there left
+// the app offline with the network up. A PC with no network at all still answers at once (navigator.onLine, in pingWith).
+networkPing().then(success => {
   if (!success) isOffline({ message: 'failed to fetch: client is offline' })
 })
 
@@ -185,7 +187,8 @@ export const isAnilistDown = newOutageChecker({
 async function pingWith({ url, options, timeout = 2_000, validate }) {
   if (!navigator.onLine) return false
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeout)
+  // A limit the app cannot trip by being busy itself (patientAbort.js).
+  const cancel = patientAbort(controller, timeout)
   trace(`Pinging ${url} to check for connection within ${timeout}ms`)
   try {
     const res = await fetch(url, { ...options, signal: controller.signal })
@@ -202,7 +205,7 @@ async function pingWith({ url, options, timeout = 2_000, validate }) {
     trace(`Ping to ${url} failed, network or host is likely offline...`)
     return false
   } finally {
-    clearTimeout(timer)
+    cancel()
   }
 }
 
@@ -212,82 +215,81 @@ function newOutageChecker({ key, ping, detect, offlineEvent, onlineEvent, retryR
   let resolvePromise
   let throttleWait = false
 
-  const throttledCheck = (() => {
-    const fn = throttle(async (error) => {
-      if (status.value === offlineEvent) {
-        resolvePromise?.(true)
-        return
-      }
-      trace(`Detected error during fetch(), checking for ${key} outage...`)
-      if (!detect(error)) {
-        resolvePromise?.(false)
-        return
-      }
-      trace(`Verified suspicious error, navigator.onLine=${navigator.onLine}, verifying with ${key} ping...`)
-      const result = await ping()
-      if (!result) {
-        trace(`${key} confirmed offline, starting up periodic checks...`)
-        status.value = offlineEvent
-        window.dispatchEvent(new CustomEvent(offlineEvent))
-        if (outageToast) {
-          const opts = typeof outageToast === 'function' ? outageToast(error) : outageToast
-          if (opts) {
-            const { title, description, duration, action } = opts
-            const detail = description != null
-              ? description
-              : `${error.status || 429} - ${error.message || codes[error.status || 429]}`
-            toast.error(title, {
-              description: detail,
-              duration: duration ?? 45_000,
-              ...(action ? { action } : {})
-            })
-          }
-        }
-        if (!monitor) {
-          monitor = (() => {
-            let stop = false
-            async function checkLoop() {
-              if (stop) return
-              const result = await ping(status.value === offlineEvent ? 500 : 2_000)
-              if (result && status.value === offlineEvent) {
-                status.value = 'online'
-                window.dispatchEvent(new CustomEvent(onlineEvent))
-                trace(`Detected that the ${key} connection restored!`)
-                stop = true
-                monitor = null
-              } else if (!result) {
-                trace(`${key} still offline...`)
-              }
-              if (!stop) {
-                const [min, max] = retryRange
-                setTimeout(checkLoop, getRandomInt(min, max) * 1_000)
-              }
-            }
-            checkLoop()
-            return () => (stop = true)
-          })()
-        }
-        resolvePromise?.(true)
-      } else {
-        if (status.value === offlineEvent) {
-          status.value = 'online'
-          window.dispatchEvent(new CustomEvent(onlineEvent))
-        }
-        trace(`${key} ping succeeded, online.`)
-        resolvePromise?.(false)
-      }
-    }, 5_000)
-
-    return (error) => {
-      if (throttleWait) {
-        resolvePromise?.(false)
-        return
-      }
-      throttleWait = true
-      setTimeout(() => { throttleWait = false }, 5_000).unref?.()
-      fn(error)
+  // One check at a time and at most one every 5 s; a check that is not run answers "not offline" at once, so a caller waiting on
+  // the answer always gets one (two separate 5 s gates could drop a call between them and leave every later caller waiting).
+  const runCheck = async (error) => {
+    if (status.value === offlineEvent) {
+      resolvePromise?.(true)
+      return
     }
-  })()
+    trace(`Detected error during fetch(), checking for ${key} outage...`)
+    if (!detect(error)) {
+      resolvePromise?.(false)
+      return
+    }
+    trace(`Verified suspicious error, navigator.onLine=${navigator.onLine}, verifying with ${key} ping...`)
+    const result = await ping()
+    if (!result) {
+      trace(`${key} confirmed offline, starting up periodic checks...`)
+      status.value = offlineEvent
+      window.dispatchEvent(new CustomEvent(offlineEvent))
+      if (outageToast) {
+        const opts = typeof outageToast === 'function' ? outageToast(error) : outageToast
+        if (opts) {
+          const { title, description, duration, action } = opts
+          const detail = description != null
+            ? description
+            : `${error.status || 429} - ${error.message || codes[error.status || 429]}`
+          toast.error(title, {
+            description: detail,
+            duration: duration ?? 45_000,
+            ...(action ? { action } : {})
+          })
+        }
+      }
+      if (!monitor) {
+        monitor = (() => {
+          let stop = false
+          async function checkLoop () {
+            if (stop) return
+            const result = await ping()
+            if (result && status.value === offlineEvent) {
+              status.value = 'online'
+              window.dispatchEvent(new CustomEvent(onlineEvent))
+              trace(`Detected that the ${key} connection restored!`)
+              stop = true
+              monitor = null
+            } else if (!result) {
+              trace(`${key} still offline...`)
+            }
+            if (!stop) {
+              const [min, max] = retryRange
+              setTimeout(checkLoop, getRandomInt(min, max) * 1_000)
+            }
+          }
+          checkLoop()
+          return () => (stop = true)
+        })()
+      }
+      resolvePromise?.(true)
+    } else {
+      if (status.value === offlineEvent) {
+        status.value = 'online'
+        window.dispatchEvent(new CustomEvent(onlineEvent))
+      }
+      trace(`${key} ping succeeded, online.`)
+      resolvePromise?.(false)
+    }
+  }
+  const throttledCheck = (error) => {
+    if (throttleWait) {
+      resolvePromise?.(false)
+      return
+    }
+    throttleWait = true
+    setTimeout(() => { throttleWait = false }, 5_000).unref?.()
+    runCheck(error).catch(() => resolvePromise?.(false))
+  }
 
   return async function check(error) {
     if (status.value === offlineEvent) return true

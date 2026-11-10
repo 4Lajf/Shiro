@@ -4,6 +4,7 @@ import { cache, caches } from '@/modules/cache.js'
 import { malDubs } from '@/modules/anime/animedubs.js'
 import { writable } from 'simple-store-svelte'
 import { settings } from '@/modules/settings.js'
+import { status } from '@/modules/networking.js'
 import { RSSManager } from '@/modules/rss.js'
 import { releaseFeedSection } from '@/modules/releaseFeed.js'
 import { debounce, uniqueStore } from '@/modules/util.js'
@@ -380,6 +381,23 @@ function refreshSections(list, sections, schedule = false) {
     }
   })
 }
+
+// Back online: rows loaded while the app was offline (or thought it was) hold nothing or older picks, and they stayed that way until
+// the app was restarted (2026-11-10). Each row already loaded is loaded again; one not loaded yet loads when it scrolls into view.
+let wasOffline = /offline/i.test(status.value)
+status.subscribe((value) => {
+  const offline = /offline/i.test(value)
+  if (wasOffline && !offline) {
+    for (const section of manager.sections) {
+      try {
+        if (!section.hide && section.preview.value) section.preview.value = section.load(1, 50, section.variables)
+      } catch (error) {
+        debug(`Failed to reload ${section.title} after coming back online:`, error)
+      }
+    }
+  }
+  wasOffline = offline
+})
 
 // update AniSchedule 'Releases' feeds when a change is detected for the specified feed(s).
 export function updateSections(updateFeeds, manifest) {

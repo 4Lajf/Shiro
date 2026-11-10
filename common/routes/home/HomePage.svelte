@@ -6,6 +6,7 @@
   import { manager as _manager } from '@/modules/sections.js'
   import { writable } from 'simple-store-svelte'
   import { onDestroy } from 'svelte'
+  import { status } from '@/modules/networking.js'
 
   const manager = _manager
 
@@ -13,6 +14,13 @@
   // Refresh the banner every 5 minutes while Home is shown; the page is re-created on every visit, so the timer stops with it.
   const bannerRefresh = setInterval(() => getTitles(true), 5 * 60 * 1_000)
   onDestroy(() => clearInterval(bannerRefresh))
+  // Back online: the banner asked for while offline is asked for again (the rows reload in sections.js).
+  let wasOffline = /offline/i.test(status.value)
+  onDestroy(status.subscribe((value) => {
+    const offline = /offline/i.test(value)
+    if (wasOffline && !offline) getTitles(true).catch(() => {})
+    wasOffline = offline
+  }))
 
   async function getTitles(refresh) {
     const res = anilistClient.search({ method: 'Search', ...(settings.value.adult === 'hentai' && settings.value.hentaiBanner ? { genre: ['Hentai'] } : {}), sort: 'TRENDING_DESC', perPage: 50, onList: false, ...(settings.value.adult !== 'hentai' || !settings.value.hentaiBanner ? { season: currentSeason } : {}), year: currentYear, status_not: 'NOT_YET_RELEASED' })
