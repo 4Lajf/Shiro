@@ -853,7 +853,7 @@ class AnilistClient {
       if (!res?.data?.Page.pageInfo.hasNextPage) break
       currentPage++
     }
-    return cache.cacheEntry(caches.QUERY_SEARCH_IDS, JSON.stringify(variables), { ...variables, ...(malClient.userID ? { fillLists: malClient.userLists.value } : {}) }, ({ ...(failedRes || failedRes?.errors ? {errors: failedRes?.errors ? failedRes.errors : failedRes} : {}), data: { Page: {  pageInfo: { hasNextPage: false }, media: fetchedIDS } }, ...(fromFallback ? { fromFallback } : {}) }), Date.now() + getRandomInt(34, 46) * 60 * 1_000)
+    return cache.cacheEntry(caches.QUERY_SEARCH_IDS, JSON.stringify(variables), { ...variables, ...(malClient.userID ? { fillLists: malClient.userLists.value } : {}) }, ({ ...(failedRes || failedRes?.errors ? { errors: failedRes?.errors ? failedRes.errors : failedRes } : {}), data: { Page: { pageInfo: { hasNextPage: false }, media: fetchedIDS } }, ...(fromFallback ? { fromFallback } : {}) }), Date.now() + getRandomInt(34, 46) * 60 * 1_000)
   }
 
   /** @returns {Promise<import('./al.d.ts').PagedQuery<{ airingSchedules: { airingAt: number, episode: number }[]}>>} */
@@ -1170,7 +1170,8 @@ class AnilistClient {
     const end = start + perPage
     // `fromFallback`: shown in place of AniList's answer, never stored as one (cache.js cacheEntry). Stored for the query's 75-100
     // minutes, an empty fallback after a burst of refusals kept Home's rows at "Nothing here." even after a restart (2026-11-10).
-    return Promise.resolve(single ? { data: { Media: media[0] || null }, fromFallback: true } : {
+    if (single) return Promise.resolve({ data: { Media: media[0] || null }, fromFallback: true })
+    return Promise.resolve({
       data: {
         Page: {
           pageInfo: { hasNextPage: end < media.length },
