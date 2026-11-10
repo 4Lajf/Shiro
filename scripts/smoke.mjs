@@ -230,10 +230,24 @@ await step('release-list', async () => {
   await clickAt(input.x, input.y)
   await cdp.send('Input.insertText', { text: 'Sousou no Frieren' })
   if ((await waitFor('[...document.querySelectorAll("*")].some((e) => e.children.length === 0 && e.textContent.trim() === "Sousou no Frieren" && e.getBoundingClientRect().width > 0)', 20_000)) == null) throw new Error('Search found no "Sousou no Frieren"')
-  await sleep(500)
-  const card = await centreOf('Sousou no Frieren')
-  await clickAt(card.x, card.y)
-  if ((await waitFor('[...document.querySelectorAll(".modal.show button")].some((b) => /Watch Now|Continue Now|Rewatch Now/.test(b.textContent))', 20_000)) == null) throw new Error('the show page did not open')
+  // The results for the typed title replace what the page listed before, and that list can already hold a card of this name
+  // (2026-11-10: it did; the card found half a second later was gone, or the click fell into the reload). The card is pressed
+  // once it stands still, and again when the show page does not open.
+  const showPage = '[...document.querySelectorAll(".modal.show button")].some((b) => /Watch Now|Continue Now|Rewatch Now/.test(b.textContent))'
+  let opened = null
+  for (let attempt = 0; attempt < 4 && opened == null; attempt++) {
+    let card = null
+    for (let i = 0; i < 50; i++) {
+      await sleep(300)
+      const now = await centreOf('Sousou no Frieren')
+      if (now && card && Math.abs(now.x - card.x) < 1 && Math.abs(now.y - card.y) < 1) break
+      card = now
+    }
+    if (!card) throw new Error('Search lost its "Sousou no Frieren" card')
+    await clickAt(card.x, card.y)
+    opened = await waitFor(showPage, attempt < 3 ? 8_000 : 20_000)
+  }
+  if (opened == null) throw new Error('the show page did not open')
   // The show page slides in: click its play button only once it stands still (same place twice, 300 ms apart).
   const playAt = '(() => { const b = [...document.querySelectorAll(".modal.show button")].find((x) => /Watch Now|Continue Now|Rewatch Now/.test(x.textContent)); const r = b.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()'
   let play = await evaluate(playAt)
