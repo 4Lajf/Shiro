@@ -87,7 +87,7 @@ assert.equal(t.staged.length, 1)
 const [id, search, hash, downloadPath, episodes, opts] = t.staged[0]
 assert.deepEqual(id, TORRENT_BYTES, 'the proven bytes are what is staged, not the link')
 assert.deepEqual([search.media.id, search.episode, hash, downloadPath, episodes], [7, 3, HASH, undefined, [3]])
-assert.deepEqual(opts, { targetMediaId: 7, targetEpisode: 3, seasonHint: 2, fileIndexHints: opts.fileIndexHints })
+assert.deepEqual(opts, { unattended: true, targetMediaId: 7, targetEpisode: 3, seasonHint: 2, fileIndexHints: opts.fileIndexHints }, "AutoGrab's own download is never held by the download-folder question")
 assert.equal(opts.fileIndexHints.length, 1)
 assert.deepEqual(lastRow(), { anilistId: 7, episode: 3, status: 'queued', group: 'Group', hash: HASH, title: item.title, link: URL_, displayTitle: 'Show', cover: 'cover.jpg' })
 
