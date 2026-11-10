@@ -12,6 +12,7 @@ import { clearSeasonalRuntimeProofs, replaceSeasonalFileMappings, setHash } from
 import { TORRENT, ELECTRON } from '@/modules/bridge.js'
 import { playbackEpisode, stagedEpisodeList, createEpisodeRowMemory, createOnceGate, createStagedTargetMemory } from '@/modules/torrentEpisodes.js'
 import { normalizeFileIndexHints, manualDeliveryOpts } from '@/modules/torrentDelivery.js'
+import { makeEngineConnect } from '@/modules/engineConnect.js'
 import { get } from 'svelte/store'
 import Debug from 'debug'
 const debug = Debug('ui:torrent')
@@ -147,26 +148,31 @@ _settings = clientSettings(settings.value)
 
 export const torrentPortReady = writable(false)
 
-async function connectTorrentPort (attempts = 8) {
-  let lastError = null
-  for (let i = 1; i <= attempts; i++) {
-    try {
-      await TORRENT.portRequest(_settings)
-      torrentPortReady.value = true
-      return true
-    } catch (e) {
-      lastError = e
-      debug(`torrent portRequest failed (attempt ${i}/${attempts})`, e)
-      await new Promise((r) => setTimeout(r, Math.min(3000, 400 * i)))
-    }
-  }
-  torrentPortReady.value = false
-  console.error('WebTorrent port failed to connect:', lastError)
-  toast.error('Torrent engine unavailable', {
-    description: 'It failed to start. Restart the app.',
-    duration: 12000
-  })
-  throw lastError || new Error('WebTorrent port failed')
+const ENGINE_NOTICE = 'torrent-engine-unavailable'
+// The tries never stop (engineConnect.js): on a busy PC the engine can need a minute to come back after a crash, and giving up
+// left the app without an engine although it did start. After `noticeAfter` failed tries the viewer is told once; the notice is
+// taken down when the engine answers.
+const engineConnect = makeEngineConnect({
+  request: async () => {
+    await TORRENT.portRequest(_settings)
+    torrentPortReady.value = true
+  },
+  onFail: (error, tries) => debug(`torrent portRequest failed (try ${tries})`, error),
+  onNotice: () => {
+    torrentPortReady.value = false
+    console.error('WebTorrent port has not connected yet; still trying')
+    toast.error('Torrent engine unavailable', {
+      id: ENGINE_NOTICE,
+      description: 'Still trying to start it. If this stays, restart the app.',
+      duration: Infinity
+    })
+  },
+  onUp: () => toast.dismiss(ENGINE_NOTICE)
+})
+
+/** @param {number} [noticeAfter] failed tries before the viewer is told */
+function connectTorrentPort (noticeAfter = 8) {
+  return engineConnect.connect(noticeAfter)
 }
 
 connectTorrentPort().then(() => {
@@ -191,7 +197,8 @@ connectTorrentPort().then(() => {
     // Reject any buffered File#done payload from the crashed worker before reconnecting.
     rotateSeasonalProofSession()
     _settings = clientSettings(settings.value)
-    connectTorrentPort(5).then(() => setupTorrentClient()).catch(() => {})
+    // A second crash while the reconnect is still running: that run goes on (with the new settings) and sets the client up once.
+    if (!engineConnect.connecting) connectTorrentPort(5).then(() => setupTorrentClient()).catch(() => {})
   })
   TORRENT.onRequest(opts => {
     ELECTRON.showAndFocus()

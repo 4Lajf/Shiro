@@ -19,6 +19,8 @@ import {
 import { buildLibraryCard } from './aggregate.js'
 import { verifyMapEntries, mergeDiskEntries, groupFilesByMedia } from './diskMapVerify.js'
 import { flattenUserLists, BUCKET_STATUSES, STATUSES, watchingMedia, libraryTabCounts } from './lists.js'
+import { formatBytes, showBytes, libraryBytes, otherDownloadBytes, watchedAndFinished, driveUsage } from './storage.js'
+import { fileNameOf } from './paths.js'
 import { nextPlayEpisode, nextDownloadEpisode, availableEpisodes, episodeHasDownload, hashReferencesOtherMedia, hashEpisodesForMedia, pathInsideDownload, planRemoval, episodesGone, torrentInfoByMedia } from './actions.js'
 
 let passed = 0
@@ -465,6 +467,49 @@ ok('episodesGone (one episode): reports that episode only, and only when it went
   const failedPlan = planRemoval({ mediaId: 1, episode: 9, files: showFiles, torrents: [] })
   assert.deepEqual(episodesGone({ plan: failedPlan, files: showFiles, deleted: [], episode: 9 }), [])
   assert.deepEqual(episodesGone({ plan: failedPlan, files: showFiles, deleted: ['E:\\library\\Show\\09.mkv'], episode: 9 }), [9])
+})
+
+// Space tools (owner 2026-11-10: "proper tools to manage space"; coordinator's changes: files counted once in the total, other
+// downloads shown).
+{
+  const GB = 1024 ** 3
+  const shared = { path: 'D:\\dl\\[G] Pack S1+S2\\08.mkv', size: 2 * GB }
+  const a = { media: { id: 1, status: 'FINISHED', episodes: 12, mediaListEntry: { status: 'COMPLETED' } }, watched: 12, total: 12, files: [{ path: 'D:\\dl\\a01.mkv', size: 1 * GB }, shared] }
+  const b = { media: { id: 2, status: 'FINISHED', episodes: 12, mediaListEntry: { status: 'CURRENT' } }, watched: 5, total: 12, files: [shared] }
+  const c = { media: { id: 3, status: 'RELEASING', episodes: 24, mediaListEntry: { status: 'CURRENT' } }, watched: 24, total: 24, files: [{ path: 'E:\\lib\\c.mkv', size: GB / 2 }] }
+  const d = { media: { id: 4, status: 'FINISHED', episodes: 1, mediaListEntry: { status: 'CURRENT' } }, watched: 1, total: 1, files: [] }
+  ok('showBytes counts a shared file for each show; libraryBytes counts it once', () => {
+    assert.equal(showBytes(a), 3 * GB)
+    assert.equal(showBytes(b), 2 * GB)
+    assert.equal(libraryBytes([a, b, c]), 3.5 * GB)
+  })
+  ok('watchedAndFinished: finished airing, watched to the end, files on disk', () => {
+    assert.deepEqual(watchedAndFinished([a, b, c, d]), [1])
+  })
+  ok('otherDownloadBytes: downloads no show claims, each once, by what is on disk', () => {
+    const torrents = [{ infoHash: 'AA', size: 4 * GB, progress: 1 }, { infoHash: 'bb', size: 2 * GB, progress: 0.5 }, { infoHash: 'cc', size: 1 * GB, downloaded: GB / 4 }, { infoHash: 'bb', size: 2 * GB, progress: 0.5 }]
+    assert.equal(otherDownloadBytes(torrents, ['aa']), GB + GB / 4)
+  })
+  ok('driveUsage: the Library part of each drive, files once, by the drive in their path', () => {
+    const drives = driveUsage([{ drive: 'D:\\', free: 100 * GB, total: 1000 * GB }, { drive: 'E:\\', free: 5 * GB, total: 50 * GB }], [a, b, c])
+    assert.equal(drives[0].library, 3 * GB)
+    assert.equal(drives[1].library, GB / 2)
+  })
+  ok('formatBytes: one decimal from GB up, whole numbers below', () => {
+    assert.equal(formatBytes(0), '0 B')
+    assert.equal(formatBytes(820 * 1024 ** 2), '820 MB')
+    assert.equal(formatBytes(41.24 * GB), '41.2 GB')
+    assert.equal(formatBytes(1.5 * 1024 ** 4), '1.5 TB')
+  })
+}
+
+// The folder scan names a file to the resolver by its own name, never its whole path (on Windows the path became the title and
+// no scanned file matched, 2026-11-10).
+ok('fileNameOf: a Windows path, a forward-slash path and a bare name give the file name', () => {
+  assert.equal(fileNameOf('C:\\Users\\me\\Anime\\[Test] Angel Beats! - 01.mkv'), '[Test] Angel Beats! - 01.mkv')
+  assert.equal(fileNameOf('/home/me/Anime/Show/[SubsPlease] Show - 05 (1080p).mkv'), '[SubsPlease] Show - 05 (1080p).mkv')
+  assert.equal(fileNameOf('Show - 01.mkv'), 'Show - 01.mkv')
+  assert.equal(fileNameOf(''), '')
 })
 
 if (!process.exitCode) console.log(`\n${passed} passed`)

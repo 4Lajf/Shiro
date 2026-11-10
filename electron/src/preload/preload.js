@@ -1,10 +1,12 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import { makePortGate } from './portGate.js'
 
 const listeners = {}
 let _port = null
 let _portConnected = false
-let _resolvePort = null
-let _portReady = new Promise(resolve => { _resolvePort = resolve })
+// What a message to the engine waits on until a port is attached (portGate.js: messages sent while the engine is away go out when
+// it is back, however many reconnect tries that takes).
+const _portGate = makePortGate()
 let _portEpoch = 0
 let _portListener = null
 let _portRequest = null
@@ -17,7 +19,7 @@ function addListener(type, callback) {
 }
 
 function send(type, data, transfer) {
-  _portReady.then(() => {
+  _portGate.ready.then(() => {
     if (!_port) return
     _port.postMessage({ type, data }, transfer)
   })
@@ -44,8 +46,9 @@ function detachPort () {
   }
   try { previous?.close?.() } catch (_) {}
   // A reconnect must not let sends await an already-resolved port promise from the old
-  // worker. New callers wait for the newly attached MessagePort instead.
-  _portReady = new Promise(resolve => { _resolvePort = resolve })
+  // worker. New callers wait for the newly attached MessagePort instead; callers already
+  // waiting (no port was attached) keep waiting for it.
+  _portGate.close()
 }
 
 function attachPort (port) {
@@ -64,8 +67,7 @@ function attachPort (port) {
   _portListener = onMessage
   _port.addEventListener('message', onMessage)
   _port.start()
-  _resolvePort?.()
-  _resolvePort = null
+  _portGate.open()
 }
 
 function clearPendingPortRequestListener (listener = _portRequestListener) {
@@ -251,7 +253,7 @@ contextBridge.exposeInMainWorld('torrent', {
   whenPortReady: (timeoutMs = 8000) => {
     if (_portConnected && _port) return Promise.resolve(true)
     return Promise.race([
-      _portReady.then(() => true),
+      _portGate.ready.then(() => true),
       new Promise((_, reject) => {
         setTimeout(() => reject(new Error('WebTorrent port not ready')), timeoutMs)
       })
@@ -283,6 +285,7 @@ contextBridge.exposeInMainWorld('common', {
   listVideoFiles: (roots) => ipcRenderer.invoke('common:listVideoFiles', roots),
   // Only inside folders picked with pickFolder on this computer (the main process keeps the list, libraryFs.js).
   deleteFiles: (paths) => ipcRenderer.invoke('common:deleteFiles', paths),
+  diskSpace: () => ipcRenderer.invoke('common:diskSpace'),
   revealInFolder: (filePath) => ipcRenderer.invoke('common:revealInFolder', filePath),
   pathExists: (filePath) => ipcRenderer.invoke('common:pathExists', filePath),
   linkAccount: (uri) => ipcRenderer.invoke('common:linkAccount', uri),

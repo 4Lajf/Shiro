@@ -109,9 +109,10 @@
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
   import { onDestroy, tick } from 'svelte'
-  import { page, requestedSettingsTab } from '@/modules/navigation.js'
+  import { page, requestedSettingsTab, modal } from '@/modules/navigation.js'
   import { writable } from 'simple-store-svelte'
   import { SEASONAL } from '@/modules/bridge.js'
+  import { officialStreams } from '@/modules/anime/showVideos.js'
   import { grabQueue } from '@/modules/seasonal/grab/client.js'
   import { privatelyAvailableFor, privatelyAvailableNote } from '@/modules/seasonal/grab/privateAvailability.js'
   import {
@@ -375,6 +376,15 @@
   $: queries = rankMode ? null : queryExtensions({ ...search })
   $: if (rankMode && search) rankList({ ...search }, wantRes)
   $: errors = rankMode ? rankErrors(ranked) : getErrors({ ...search }, queries)
+  $: streams = officialStreams(search?.media)
+  /** The show's info page, opened on its videos (trailers and the official streams). */
+  function openShowVideos () {
+    const media = search?.media
+    if (!media) return
+    modal.close(modal.TORRENT_MENU)
+    modal.open(modal.ANIME_DETAILS, media)
+    setTimeout(() => modal.open(modal.TRAILER), 400)
+  }
 
   /**
    * A row never jumps to another section at the moment of an action (owner, 2026-11-01): the sections are the server's and only
@@ -1126,6 +1136,15 @@
         <div class='mt-80'>
           {hideErrors()}
           <ErrorCard promise={Promise.resolve(errorResult)} />
+          <!-- No download of the episode at all, but the show streams officially (coordinator 2026-11-10: 10 of 30 sampled episodes with
+               no release exist only as official streams). The streams themselves are listed only on the show's info page, beside the
+               trailers (owner rule R27, 2026-11-03: "reserved for the anime info page"): this says so and opens it there. -->
+          {#if errorResult.errors?.[0]?.message === 'found no results' && streams.length}
+            <div class='text-center text-muted font-size-16 official-streams'>
+              <div>This show is streamed officially.</div>
+              <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 mt-10' on:click={openShowVideos}>Open the show's page</button>
+            </div>
+          {/if}
         </div>
       {/if}
     {/await}
@@ -1340,6 +1359,11 @@
 {/if}
 
 <style>
+  /* Right under "No results found." (the card above is a fixed-height box with that one line in its middle). */
+  .official-streams {
+    margin-top: -17rem;
+    position: relative;
+  }
 
   .mirror-layer {
     position: fixed;

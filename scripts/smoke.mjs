@@ -1,7 +1,7 @@
 // `pnpm smoke`: build the desktop app, start it on a fresh throwaway profile, open the main screens and a release list, and fail on
 // any error. The selftests never build or start the app (a Svelte parse error reached master on 2026-11-09); this does both.
 //
-//   node scripts/smoke.mjs [--skip-build] [--keep] [--out <dir>]
+//   node scripts/smoke.mjs [--skip-build] [--keep] [--out <dir>] [--fake-anilist-429 <step>]
 //
 // Steps: production webpack build into .local/smoke/build (scripts/smoke-webpack.cjs, cached under .local/smoke-cache); the release
 // list stub (scripts/rank-stub-server.mjs) on a free port; Electron on a new temp profile with a debug port. Over that port it
@@ -10,8 +10,10 @@
 // autoplay off, the stub as the release list, downloads in a temp folder),
 // Schedule, Library, Settings, Search, the release list of Sousou no Frieren episode 1 (AniList 154587, which the stub answers), and
 // last the Seasonal home of a made-up signed-in account with a stored list (scripts/smoke-fixture.json; see "signed in" below).
-// One screenshot each and smoke-report.json go to --out (default .local/smoke/<time>). Exit 0 only when every screen showed its
-// content in time and no error was recorded. Needs the internet for AniList (Home, Search).
+// One screenshot each and smoke-report.json go to --out (default .local/smoke/<time>). Exit 0 (PASS) only when every screen showed its
+// content in time and no error was recorded. Needs the internet for AniList (Home, Search). A step whose content did not show while
+// AniList answered "too many requests" is tried once more after AniList's reset; refused again, it is NOT JUDGED: exit 3, never a PASS.
+// --fake-anilist-429 <step> (a test of that path): the app's AniList requests are answered 429 during that step's first try.
 import { spawn, execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
@@ -31,7 +33,7 @@ const buildDir = join(root, '.local/smoke/build')
 mkdirSync(outDir, { recursive: true })
 const started = Date.now()
 const HARD_LIMIT_MS = 10 * 60_000
-const report = { commit: null, steps: [], errors: [], ok: false }
+const report = { commit: null, steps: [], errors: [], notJudged: [], ok: false }
 try { report.commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root }).toString().trim() } catch {}
 const log = (m) => console.log(`${((Date.now() - started) / 1000).toFixed(1).padStart(6)}s ${m}`)
 
@@ -68,6 +70,7 @@ let cdp = null
 async function finish (code) {
   clearTimeout(guard)
   report.ok = code === 0
+  report.verdict = code === 0 ? 'PASS' : code === 3 ? 'NOT JUDGED (AniList limited)' : 'FAIL'
   report.seconds = Math.round((Date.now() - started) / 100) / 10
   writeFileSync(join(outDir, 'smoke-report.json'), JSON.stringify(report, null, 1))
   // A closing app may never answer: wait at most 3 s, then the children are killed anyway.
@@ -76,7 +79,8 @@ async function finish (code) {
   cleanup()
   if (profileDir && !flag('--keep')) { await sleep(1000); try { rmSync(profileDir, { recursive: true, force: true }) } catch {} }
   for (const e of report.errors.slice(0, 20)) console.log(`  ERROR ${e}`)
-  log(`${report.ok ? 'PASS' : 'FAIL'} — ${report.steps.map((s) => `${s.name} ${s.ok ? s.ms + 'ms' : 'FAILED'}`).join(', ')}; report ${join(outDir, 'smoke-report.json')}`)
+  for (const n of report.notJudged) console.log(`  NOT JUDGED ${n}`)
+  log(`${report.verdict} — ${report.steps.map((s) => `${s.name} ${s.ok ? s.ms + 'ms' : s.notJudged ? 'NOT JUDGED' : 'FAILED'}`).join(', ')}; report ${join(outDir, 'smoke-report.json')}`)
   process.exit(code)
 }
 
@@ -212,15 +216,63 @@ async function shot (name) {
   const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' })
   writeFileSync(join(outDir, `${name}.png`), Buffer.from(data, 'base64'))
 }
+// AniList's "too many requests" (429) answers to the window, with when AniList says to ask again. A step whose content did not show
+// while AniList refused is not a verdict on the app (coordinator 2026-11-10: other sessions' bursts land during runs): it is tried
+// once more after AniList's reset time, and if AniList refuses again it is "not judged (AniList limited)": never a pass, never a FAIL.
+const anilistRefusals = []
+cdp.on((m) => {
+  if (m.method !== 'Network.responseReceived' || m.params.response.status !== 429 || !/graphql\.anilist\.co/.test(m.params.response.url)) return
+  const h = Object.fromEntries(Object.entries(m.params.response.headers || {}).map(([k, v]) => [k.toLowerCase(), v]))
+  const resetAt = Number(h['x-ratelimit-reset']) * 1000 || (Number(h['retry-after']) ? Date.now() + Number(h['retry-after']) * 1000 : 0)
+  anilistRefusals.push({ at: Date.now(), resetAt })
+})
+await cdp.send('Network.enable')
+const refusedSince = (t) => anilistRefusals.filter((r) => r.at >= t)
+// --fake-anilist-429 <step>: while on, every AniList request of the window is answered 429 with retry-after 5 (CDP Fetch), so the
+// refusal path above runs against a real failure. The named step's first try; `<step>:both` its second try too.
+const fakeStep = arg('--fake-anilist-429', null)
+let faking = false
+if (fakeStep) {
+  cdp.on((m) => {
+    if (m.method !== 'Fetch.requestPaused') return
+    const reply = faking
+      ? cdp.send('Fetch.fulfillRequest', { requestId: m.params.requestId, responseCode: 429, responseHeaders: [{ name: 'retry-after', value: '5' }, { name: 'content-type', value: 'application/json' }, { name: 'access-control-allow-origin', value: '*' }], body: Buffer.from('{"errors":[{"message":"Too Many Requests.","status":429}]}').toString('base64') })
+      : cdp.send('Fetch.continueRequest', { requestId: m.params.requestId })
+    reply.catch(() => {})
+  })
+  await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*graphql.anilist.co*' }] })
+}
+
 async function step (name, action, ready, ms = 20_000) {
   const t0 = Date.now()
   let ok = false
-  try { if (action) await action(); ok = (await waitFor(ready, ms)) != null } catch (e) { report.errors.push(`${name}: ${e.message}`) }
-  report.steps.push({ name, ok, ms: Date.now() - t0 })
-  if (!ok) report.errors.push(`${name}: its content did not show within ${ms / 1000} s`)
+  let error = null
+  faking = fakeStep === name || fakeStep === `${name}:both`
+  try { if (action) await action(); ok = (await waitFor(ready, ms)) != null } catch (e) { error = e.message }
+  faking = false
+  let notJudged = false
+  if (!ok && refusedSince(t0).length) {
+    const resetAt = Math.max(...refusedSince(t0).map((r) => r.resetAt || 0))
+    const waitMs = Math.min(90_000, Math.max(5_000, resetAt - Date.now() + 2_000))
+    log(`${name}: AniList refused ${refusedSince(t0).length} request(s) during the step: not judged yet, trying once more in ${Math.round(waitMs / 1000)} s`)
+    await sleep(waitMs)
+    const t1 = Date.now()
+    error = null
+    // The app holds AniList requests after a refusal; a reload (or the step's own action) asks again.
+    faking = fakeStep === `${name}:both`
+    try { if (action) await action(); else await cdp.send('Page.reload'); ok = (await waitFor(ready, ms)) != null } catch (e) { error = e.message }
+    faking = false
+    if (!ok && refusedSince(t1).length) notJudged = true
+  }
+  report.steps.push({ name, ok, notJudged, ms: Date.now() - t0, anilistRefusals: refusedSince(t0).length })
+  if (notJudged) report.notJudged.push(`${name}: AniList refused requests on both tries`)
+  else if (!ok) {
+    if (error) report.errors.push(`${name}: ${error}`)
+    report.errors.push(`${name}: its content did not show within ${ms / 1000} s`)
+  }
   await sleep(400)
   await shot(name).catch(() => {})
-  log(`${name} ${ok ? `in ${Date.now() - t0} ms` : 'FAILED'}`)
+  log(`${name} ${ok ? `in ${Date.now() - t0} ms` : notJudged ? 'NOT JUDGED (AniList limited)' : 'FAILED'}`)
   return ok
 }
 const nav = (label) => async () => {
@@ -344,4 +396,5 @@ await step('seasonal-home-signed-in', null, `document.body.innerText.includes(${
 await sleep(5000)
 if (await evaluate('/401 - Unauthorized/.test(document.body.innerText)').catch(() => false)) report.errors.push('seasonal-home-signed-in: "401 - Unauthorized" on screen: a query that needs a sign-in went out without one')
 
-await finish(report.errors.length || report.steps.some((s) => !s.ok) ? 1 : 0)
+// 0 PASS; 1 FAIL (an error, or a step that failed with AniList answering); 3 NOT JUDGED: only steps AniList refused twice failed.
+await finish(report.errors.length || report.steps.some((s) => !s.ok && !s.notJudged) ? 1 : report.notJudged.length ? 3 : 0)

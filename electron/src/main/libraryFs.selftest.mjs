@@ -89,6 +89,10 @@ await okAsync('scanning a wide renderer-supplied root via listVideoFiles does no
   await fs.access(outsideFile) // still exists
 })
 
+await okAsync('diskSpace reads the drives of the picked folders only (none picked: nothing)', async () => {
+  assert.deepEqual(await libraryFs.diskSpace(), [])
+})
+
 await okAsync('addLibraryRoots (simulated pickFolder) unlocks delete for that root only', async () => {
   libraryFs.addLibraryRoots([tmpRoot])
   assert.deepEqual(libraryFs.getRegisteredRoots(), [path.resolve(tmpRoot)])
@@ -97,6 +101,13 @@ await okAsync('addLibraryRoots (simulated pickFolder) unlocks delete for that ro
   assert.deepEqual(deleted, [insideFile])
   assert.deepEqual(failed, [])
   await assert.rejects(fs.access(insideFile))
+})
+
+await okAsync('diskSpace: one entry for the picked folder\'s drive, with free and total from the system', async () => {
+  const drives = await libraryFs.diskSpace()
+  assert.equal(drives.length, 1)
+  assert.deepEqual(drives[0].roots, [path.resolve(tmpRoot)])
+  assert.ok(drives[0].total > 0 && drives[0].free >= 0 && drives[0].free <= drives[0].total)
 })
 
 await okAsync('path outside registered roots still fails even after registration', async () => {

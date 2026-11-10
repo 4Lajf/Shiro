@@ -3,7 +3,7 @@
   // the same in the same places"): the seasonal poster's menu, item for item. A surface adds its own items only below,
   // in the `extra` slot. No mouse-button glyphs beside the items (owner 2026-11-03: usage hints removed).
   import { tick } from 'svelte'
-  import { Search, Download, Play, MonitorPlay } from 'lucide-svelte'
+  import { Search, Download, Play } from 'lucide-svelte'
   import { toast } from 'svelte-sonner'
   import { modal } from '@/modules/navigation.js'
   import { openAnimeDetails } from '@/modules/seasonal/hooks.js'
@@ -227,10 +227,6 @@
         <Play size='1.4rem' class='menu-icon' />
         <span class='menu-item-text'>{grabTargetEp != null ? `Play episode ${grabTargetEp}` : 'Play best'}</span>
         {#if gestures.play}<span class='menu-gesture'>{gestures.play}</span>{/if}
-      </button>
-      <button type='button' class='card-menu-item' disabled title='Coming soon'>
-        <MonitorPlay size='1.4rem' class='menu-icon' />
-        <span class='menu-item-text'>Watch online</span>
       </button>
       <div class='menu-sep'></div>
       <button type='button' class='card-menu-item' on:click={openDetails}>

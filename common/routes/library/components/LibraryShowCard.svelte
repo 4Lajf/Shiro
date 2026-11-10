@@ -11,6 +11,7 @@
   import Helper from '@/modules/providers/helper.js'
   import { formatMap } from '@/modules/anime/anime.js'
   import { formatMediaSeason, availableEpisodes } from '@/modules/library/index.js'
+  import { formatBytes, showBytes } from '@/modules/library/storage.js'
   import { UNLINKED_NOTES } from '@/modules/library/lists.js'
   import { status } from '@/modules/networking.js'
   import { COMMON } from '@/modules/bridge.js'
@@ -29,6 +30,13 @@
   export let onEpisodeChange = () => {}
   /** @type {(e: MouseEvent) => void} */
   export let onContextMenu = () => {}
+  /** Select mode (space tools): a box before the title ticks the show for a delete of several. */
+  export let selectable = false
+  export let checked = false
+  /** @type {(card: any, on: boolean, e?: MouseEvent) => void} */
+  export let onCheck = () => {}
+
+  $: bytes = showBytes(card)
 
   $: media = card?.media
   $: title = media ? anilistClient.title(media) : ''
@@ -189,6 +197,11 @@
 
   <div class='col col-title'>
     <div class='title-cell d-flex align-items-center mw-0'>
+      {#if selectable}
+        <!-- Its own click, so ticking never opens the side panel; Shift-click ticks a range (named in the page's Select bar). -->
+        <input type='checkbox' class='row-check flex-shrink-0' checked={checked} disabled={!bytes} aria-label='Select {title}'
+          on:click|stopPropagation={(e) => onCheck(card, e.currentTarget.checked, e)} />
+      {/if}
       <div class='poster-ct flex-shrink-0'>
         <SmartImage
           class='cover-img cover-ratio d-inline-block rounded w-full h-full'
@@ -231,6 +244,9 @@
   <div class='col col-episodes text-muted'>
     {episodeLabel}
   </div>
+  <div class='col col-size text-muted'>
+    {bytes ? formatBytes(bytes) : '—'}
+  </div>
   <div class='col col-score text-muted'>
     {userScoreLabel != null ? userScoreLabel : '—'}
   </div>
@@ -272,6 +288,7 @@
     padding: 0.55rem 1rem;
   }
   .col-episodes,
+  .col-size,
   .col-score {
     white-space: nowrap;
     font-size: 1.3rem;
@@ -280,8 +297,15 @@
   .col-episodes {
     text-align: center;
   }
-  .col-score {
+  .col-score,
+  .col-size {
     text-align: right;
+  }
+  .row-check {
+    width: 1.6rem;
+    height: 1.6rem;
+    cursor: pointer;
+    accent-color: var(--tertiary-color);
   }
   .title-cell {
     gap: 1.1rem;

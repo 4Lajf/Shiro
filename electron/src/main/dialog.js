@@ -33,6 +33,7 @@ export default class Dialog {
     ipcMain.handle('common:deleteFiles', (_e, paths) => libraryFs.deleteFiles(paths))
     ipcMain.handle('common:revealInFolder', (_e, filePath) => libraryFs.revealInFolder(filePath))
     ipcMain.handle('common:pathExists', (_e, filePath) => libraryFs.pathExists(filePath))
+    ipcMain.handle('common:diskSpace', () => libraryFs.diskSpace())
     ipcMain.handle('common:exportLog', async () => {
       try {
         const log = await debug.getLogContents()
