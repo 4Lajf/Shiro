@@ -9,6 +9,7 @@
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import Helper from '@/modules/providers/helper.js'
   import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
+  import { modal } from '@/modules/navigation.js'
   import Debug from 'debug'
   import { loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents, untrack } from '@/modules/torrent.js'
   import { declineGrab } from '@/modules/seasonal/grab/client.js'
@@ -246,7 +247,15 @@
       shows: plans.map(({ card, plan }) => ({ title: anilistClient.title(card.media), bytes: sizeOf(card, plan.paths) })).filter((s) => s.bytes > 0),
       keptBytes: plans.reduce((sum, { card, plan }) => sum + sizeOf(card, plan.keptPaths), 0)
     }
+    modal.open(modal.DELETE_FILES, { shows: deleteAsk.shows.length })
   }
+  function cancelDelete () {
+    deleteAsk = null
+    modal.close(modal.DELETE_FILES)
+  }
+  // Back (Android, a mouse's back button) closes the question through the modal store: the page lets it go, unless the delete is
+  // already running, which then finishes and closes it itself.
+  $: if (deleteAsk && !deleting && !$modal[modal.DELETE_FILES]) deleteAsk = null
   async function confirmDelete () {
     if (!deleteAsk) return
     deleting = true
@@ -261,6 +270,7 @@
     } finally {
       deleting = false
       deleteAsk = null
+      modal.close(modal.DELETE_FILES)
       endSelect()
     }
     await refreshDrives()
@@ -610,7 +620,7 @@
     </div>
   {/if}
   {#if deleteAsk}
-    <DeleteFilesDialog shows={deleteAsk.shows} keptBytes={deleteAsk.keptBytes} busy={deleting} onConfirm={confirmDelete} onCancel={() => { deleteAsk = null }} />
+    <DeleteFilesDialog shows={deleteAsk.shows} keptBytes={deleteAsk.keptBytes} busy={deleting} onConfirm={confirmDelete} onCancel={cancelDelete} />
   {/if}
 </div>
 
