@@ -1761,6 +1761,29 @@ points.pgap = async () => {
   await finish([app])
 }
 
+// A setting changed in Settings: how soon it is in the stored settings, and whether one changed a second before the app is closed
+// is still there at the next start. (The store wrote the first change of a session 10 s late and nothing wrote it at quit:
+// measured 9.9 s on 2026-11-10, and an app closed 7 s after the change started without it.)
+points.psettings = async () => {
+  const { app, dir } = await setup('psettings', { only: ['single1'] })
+  await clientSettings(app)
+  const sessionAge = Math.round(await app.evaluate('performance.now()') / 1000)
+  const setAt = Date.now()
+  await setNumber(app, 'Seeding Limit', 5)
+  let storedAfter = null
+  for (const t0 = Date.now(); Date.now() - t0 < 20_000 && storedAfter === null; await sleep(100)) if ((await storedSetting(app, 'seedingLimit')) === 5) storedAfter = Date.now() - setAt
+  note(`Seeding Limit set to 5 in a session ${sessionAge} s old: in the stored settings after ${storedAfter ?? 'more than 20 000'} ms (from just before the number was typed)`)
+  check('a setting changed in Settings is in the stored settings within 3 s', storedAfter !== null && storedAfter < 3000 + 1500, storedAfter)
+  await setNumber(app, 'Seeding Limit', 7)
+  await sleep(1000)
+  note(`quit one second after setting it to 7: ${JSON.stringify(await app.quit())}`)
+  const again = await startApp({ profileDir: dir, settings: null, workerDebug: false })
+  const kept = await storedSetting(again, 'seedingLimit')
+  check('a setting changed one second before the app was closed is there at the next start', kept === 7, kept)
+  console.log(`PSETTINGS stored-after=${storedAfter ?? 'never'}ms kept-after-quit=${kept}`)
+  await finish([again])
+}
+
 // Sintel from the public swarm for two minutes: whether the torrent worker stays up (it crashed once on this walk).
 points.pcrash = async () => {
   const buildDir = arg('--probe-build') ? resolve(arg('--probe-build')) : null
