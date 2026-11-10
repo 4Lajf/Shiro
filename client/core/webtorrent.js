@@ -16,6 +16,7 @@ import { dirname } from 'node:path'
 import Metadata from '@client/lib/metadata.js'
 import Cache from '@client/lib/torrentcache.js'
 import { removeTorrentFiles, filesOnDisk } from '@client/lib/torrentFiles.js'
+import FinishedShelf from '@client/lib/finishedShelf.js'
 import Debug from 'debug'
 import { TRACKER_ATTEMPT_MS, TRACKER_OUTAGE_COOLDOWN_MS, trackerHealth, trackerKey } from '@/modules/seasonal/grab/trackerHealth.js'
 const debug = Debug('torrent:worker')
@@ -276,6 +277,8 @@ export default class TorrentClient extends WebTorrent {
     this.TMPDIR = this.settings.TMPDIR
     this.torrentPath = this.settings.torrentPathNew || (SUPPORTS.isAndroid ? this.TMPDIR : TMP) || ''
     this.torrentCache = new Cache(this.torrentPath)
+    // Finished downloads are listed from a small summary and loaded into the engine only to be shared (finishedShelf.js).
+    this.finished = new FinishedShelf(this)
     this.restoreDHT()
     const dhtSaveInterval = setInterval(() => {
       if (!this.destroyed) this.saveDHT()
@@ -348,7 +351,8 @@ export default class TorrentClient extends WebTorrent {
           selectionVetoedTargets: currentTorrent?._seasonalSelectionVetoedTargets || [],
           selectionVetoReason: currentTorrent?._seasonalSelectionVetoReason || null
         },
-        staging: this.torrents.filter(torrent => torrent.staging).map(torrent => ({
+        // A finished download being loaded to be shared keeps its row among the finished ones.
+        staging: this.torrents.filter(torrent => torrent.staging && !torrent._restoringFinished).map(torrent => ({
           infoHash: torrent.infoHash,
           name: torrent.name,
           size: torrent.length,
@@ -374,7 +378,8 @@ export default class TorrentClient extends WebTorrent {
           selectionVetoedTargets: torrent._seasonalSelectionVetoedTargets || [],
           selectionVetoReason: torrent._seasonalSelectionVetoReason || null
         })),
-        seeding: this.torrents.filter(torrent => torrent.seeding).map(torrent => ({
+        // Every finished download, loaded or not (finishedShelf.js); a loaded one is described here.
+        seeding: this.finished.listRows(torrent => ({
           infoHash: torrent.infoHash,
           name: torrent.name,
           size: torrent.length,
@@ -669,6 +674,9 @@ export default class TorrentClient extends WebTorrent {
     const path = cacheText(cache?.downloadPath) || ((typeof downloadPath === 'string' && downloadPath.trim())
       ? downloadPath.trim()
       : (this.settings.torrentPathNew || undefined))
+    // A finished download from the shelf: its pause is in its row, and it stays in the finished list while it loads.
+    const shelved = this.finished.get(infoHash)
+    const paused = shelved ? !!shelved.paused : !!cache?.paused
     const added = this.add(structuredClone(cache ?? id), {
       path,
       // Dangerous files never touch the disk, even through a boundary piece (`enforceTorrentSafety`).
@@ -677,7 +685,7 @@ export default class TorrentClient extends WebTorrent {
       bitfield: cache?._bitfield,
       // Nothing downloads until `applySelection` has decided which files should.
       deselect: true,
-      paused: !!cache?.paused
+      paused
     })
     // A cached torrent, a .torrent file or a magnet brings its own tracker list. It is complete here, before anything announces.
     added.once('infoHash', () => {
@@ -688,7 +696,8 @@ export default class TorrentClient extends WebTorrent {
     torrent.staging = !current
     torrent.date = new Date(Date.now() - 1_000).toUTCString()
     torrent._downloadPriority = torrent._downloadPriority || 'normal'
-    torrent._userPaused = !!cache?.paused
+    torrent._userPaused = paused
+    torrent._restoringFinished = !!shelved && !current && episodes == null && !opts
     const bound = this.bindSeasonalProofRun(torrent, opts)
     const acceptedOpts = acceptedSeasonalProofOptions(opts, bound
       ? normalizedSeasonalProofBinding({
@@ -709,7 +718,7 @@ export default class TorrentClient extends WebTorrent {
     this.bumpTorrent(torrent)
     // Publish staging as soon as the torrent object exists — don't wait for metadata ready.
     // Otherwise AutoGrab/UI never see the hash while magnets/HTTP resolve.
-    if (torrent.staging && torrent.infoHash) this.dispatch('staging', torrent.infoHash)
+    if (torrent.staging && torrent.infoHash && !torrent._restoringFinished) this.dispatch('staging', torrent.infoHash)
     const timeout = setTimeout(() => {
       const seeders = torrent?.wires?.filter(wire => wire.isSeeder)?.length
       if (!this.destroyed && !torrent.destroyed && torrent.current && !torrent.progress && !torrent.ready && torrent.numPeers === 0 && this.networking !== 'offline') this.dispatchError('No peers found, try using a different torrent.')
@@ -745,6 +754,12 @@ export default class TorrentClient extends WebTorrent {
     if (this.destroyed || torrent.destroyed) return
     torrent._downloadReady = true
     this.applySelectionAll()
+    // Listed as finished, but its files say otherwise: it is a download again.
+    if (torrent._restoringFinished && !this.wantedDone(torrent)) {
+      torrent._restoringFinished = false
+      this.dispatch('staging', torrent.infoHash)
+      this.applySelectionAll()
+    }
 
     let interval
     let torrentProgress = torrent.progress
@@ -758,11 +773,14 @@ export default class TorrentClient extends WebTorrent {
       await this.saveTorrent(torrent)
     }
     // Everything it is wanted for is here: it moves on to seeding (or, past the seeding limit, to the finished list).
+    let fromShelf = !!torrent._restoringFinished
     const finish = async () => {
       await cacheBitfield(false)
       await this.promoteTorrent(torrent)
-      // The app drops the row from the downloading list when told it is seeding: send the lists so it shows up there.
-      this.reportSoon()
+      // The app drops the row from the downloading list when told it is seeding: send the lists so it shows up there. A
+      // finished download loaded to be shared was in the finished list all along: the regular report says it is shared now.
+      if (fromShelf) fromShelf = false
+      else this.reportSoon()
     }
     const wrapTorrent  = async () => {
       clearInterval(interval)
@@ -826,8 +844,8 @@ export default class TorrentClient extends WebTorrent {
   downloadState (torrent) {
     if (!torrent || torrent.destroyed) return {}
     const paused = !!torrent._userPaused
-    // `stopped`: finished and past the seeding limit, so it is on disk and not shared.
-    const stopped = !!torrent._seedStopped
+    // `stopped` marks a finished download that is not shared; a loaded one is.
+    const stopped = false
     if (torrent.done) return { paused, stopped, progress: 1, eta: 0 }
     if (!torrent.ready || !(torrent._wantedFileIndexes instanceof Set)) return { paused, stopped, progress: torrent.progress, eta: torrent.timeRemaining }
     const { size, downloaded, progress, done } = wantedProgress(torrent.files, torrent._wantedFileIndexes)
@@ -848,10 +866,10 @@ export default class TorrentClient extends WebTorrent {
       streamOnly: !!cache.streamOnly,
       streamedDownload: !!this.settings.torrentStreamedDownload
     })
-    const { progress, done } = wantedProgress(files, wanted)
+    const { progress, done, size: wantedSize } = wantedProgress(files, wanted)
     const verified = await filesOnDisk(this.folderOf(cache), files, wanted)
     const stats = { infoHash: cache.infoHash, name: cache.name, size: cache.length || 0, progress, magnetURI: cache.magnetURI, date: new Date(Date.now() - 1_000).toUTCString(), incomplete: !done || !verified }
-    return { stats, done, verified }
+    return { stats, done, verified, wantedSize }
   }
 
   /** Free bytes in a folder; while it does not exist yet, in the nearest folder above it that does. Null when it cannot be told. */
@@ -962,8 +980,8 @@ export default class TorrentClient extends WebTorrent {
   }
 
   /**
-   * A finished torrent joins the seeding list. With a seeding limit of N, the N most recently added share; older ones stop
-   * (no upload, no connections) and keep their files and their place in the list (`applySelectionAll`). No limit: all share.
+   * A finished torrent joins the finished downloads. With a seeding limit of N, the N most recently added share; an older one
+   * leaves the engine and keeps its files and its row (finishedShelf.js `rebalance`). No limit: all share.
    *
    * "Persist Files" off, for a release that was only ever played: it is deleted once it is past the limit, and without a
    * limit above 1 as soon as it leaves the player, as it always was.
@@ -973,6 +991,7 @@ export default class TorrentClient extends WebTorrent {
   async seedTorrent(torrent) {
     if (!torrent || torrent.destroyed) return
     if (!this.keepsFiles(torrent) && !(this.settings.seedingLimit > 1)) return this.completeTorrent(torrent)
+    torrent._restoringFinished = false
     if (!torrent.seeding) {
       torrent.current = false
       torrent.staging = false
@@ -982,9 +1001,6 @@ export default class TorrentClient extends WebTorrent {
       debug(`Seeding torrent: ${torrent.infoHash}`, torrent.magnetURI)
     }
     this.applySelectionAll()
-    for (const stale of this.torrents.filter(_torrent => _torrent.seeding && _torrent._seedStopped && !_torrent.destroyed && !this.keepsFiles(_torrent))) {
-      await this.completeTorrent(stale)
-    }
   }
 
   /**
@@ -1094,19 +1110,14 @@ export default class TorrentClient extends WebTorrent {
     const tier = torrent => rank[torrent._downloadPriority || 'normal'] || 2
     const fetching = torrents.filter(torrent => torrent.staging && !torrent._userPaused && !this.wantedDone(torrent))
     const top = Math.max(0, ...fetching.map(tier))
-    // A seeding limit of N: the N most recently added finished downloads share. Older ones stop and stay as they are.
-    const limit = Number(this.settings.seedingLimit) > 0 ? Number(this.settings.seedingLimit) : Infinity
-    const seeding = torrents.filter(torrent => torrent.seeding).sort((a, b) => (b._cachedAt || 0) - (a._cachedAt || 0))
     const watched = this.watchedFile()
     for (const torrent of torrents) {
       torrent._priorityPaused = fetching.includes(torrent) && tier(torrent) < top
-      torrent._seedStopped = seeding.indexOf(torrent) >= limit
       this.applySelection(torrent, watched)
       try {
         const tracker = torrent.discovery?.tracker
-        if (torrent._userPaused || torrent._seedStopped) {
-          // Paused by the viewer, or past the seeding limit: no new connections, the open ones go, and it stops announcing
-          // itself to trackers.
+        if (torrent._userPaused) {
+          // Paused by the viewer: no new connections, the open ones go, and it stops announcing itself to trackers.
           torrent.pause()
           for (const wire of [...(torrent.wires || [])]) wire.destroy()
           if (tracker && !torrent._announcesStopped) {
@@ -1124,6 +1135,7 @@ export default class TorrentClient extends WebTorrent {
         }
       } catch (_) {}
     }
+    this.finished.sync()
   }
 
   /**
@@ -1280,6 +1292,7 @@ export default class TorrentClient extends WebTorrent {
     }
     debug(`Completed torrent: ${torrent.infoHash}:${keep}`)
     torrent._removal = true
+    this.finished.remove(torrent.infoHash)
     await this.remove(torrent, { destroyStore: !keep })
   }
 
@@ -1303,7 +1316,7 @@ export default class TorrentClient extends WebTorrent {
         break
       } case 'rescan': {
         this.dispatch('info', 'Rescanning the torrent cache, this will take a moment...')
-        const excludeHashes = new Set([...this.torrents.map(torrent => torrent.infoHash), ...(this.completed || []).map(torrent => torrent.infoHash)].filter(Boolean))
+        const excludeHashes = new Set([...this.torrents.map(torrent => torrent.infoHash), ...this.finished.rows.keys(), ...(this.completed || []).map(torrent => torrent.infoHash)].filter(Boolean))
         const torrents = []
         for await (const torrent of this.torrentCache.entries()) {
           if (!excludeHashes.has(torrent.infoHash)) torrents.push(torrent)
@@ -1337,8 +1350,9 @@ export default class TorrentClient extends WebTorrent {
         this.player = this.settings.playerPath
         this.torrentPath = this.settings.torrentPathNew || (SUPPORTS.isAndroid ? this.TMPDIR : TMP) || ''
         this.torrentCache = new Cache(this.torrentPath)
-        // "Streamed Download" decides what a played torrent wants.
+        // "Streamed Download" decides what a played torrent wants, the seeding limit which finished downloads share.
         this.applySelectionAll()
+        this.finished.rebalanceSoon()
         break
       } case 'current': {
         if (data.data) {
@@ -1457,7 +1471,15 @@ export default class TorrentClient extends WebTorrent {
         break
       } case 'complete': {
         const completed = this.torrents.find(torrent => torrent.infoHash === data.data)
+        const row = this.finished.get(data.data)
         if (completed) await this.completeTorrent(completed)
+        else if (row) {
+          // Not loaded: it only changes lists.
+          const stats = { infoHash: data.data, name: row.name, size: row.size, progress: 1, magnetURI: `magnet:?xt=urn:btih:${data.data}`, date: new Date(Date.now() - 1_000).toUTCString(), incomplete: false }
+          this.completed = Array.from(new Map([...(this.completed || []), stats].map(item => [item.infoHash, item])).values())
+          this.dispatch('completed', stats)
+          this.finished.remove(data.data)
+        }
         break
       } case 'stage_all': {
         for (const hash of data.data) {
@@ -1468,12 +1490,9 @@ export default class TorrentClient extends WebTorrent {
         debug('Loaded staging torrents:', JSON.stringify(data.data))
         break
       } case 'seed_all': {
-        for (const hash of data.data) {
-          const cache = await this.torrentCache.get(hash)
-          if (cache && await this.torrentCache.exists(cache.name, this.folderOf(cache))) this.addTorrent(cache, cache)
-          else this.dispatch('untrack', hash)
-        }
-        debug('Loaded seeding torrents:', JSON.stringify(data.data))
+        // Listed at once from the summary; loaded afterwards, a few a second, and only the ones that share (finishedShelf.js).
+        await this.finished.restore(data.data)
+        debug('Listed finished torrents:', JSON.stringify(data.data))
         break
       } case 'complete_all': {
         const stats = await Promise.all(data.data.map(async (hash) => {
@@ -1530,6 +1549,10 @@ export default class TorrentClient extends WebTorrent {
         // The torrent stays where it is, paused (`setPaused`). One that is not loaded is already stopped.
         const torrent = this.torrents.find(t => t.infoHash === data.data)
         if (torrent && !torrent.destroyed) await this.setPaused(torrent, true)
+        else if (this.finished.has(data.data)) {
+          this.finished.setPaused(data.data, true)
+          this.reportActivity()
+        }
         break
       } case 'resume': {
         const hash = data.data
@@ -1538,7 +1561,8 @@ export default class TorrentClient extends WebTorrent {
           torrent._userPaused = false
           if (!(await this.pauseIfNoSpace(torrent))) await this.setPaused(torrent, false)
         } else {
-          // Not loaded (stopped at the seeding limit, or the app started without loading its downloads): load it again.
+          // Not loaded (past the seeding limit, or the app started without loading its downloads): load it again.
+          this.finished.setPaused(hash, false)
           const cache = await this.torrentCache.get(hash)
           // It counts as added now, so a seeding limit lets it share.
           if (cache?.infoHash) await this.addTorrent(cache, { ...cache, paused: 0, cachedAt: Date.now() })
@@ -1572,7 +1596,8 @@ export default class TorrentClient extends WebTorrent {
         const hash = data.data?.hash
         const index = Number(data.data?.index)
         if (!hash || !Number.isFinite(index)) break
-        const torrent = this.torrents.find(t => t.infoHash === hash)
+        // A finished download that is not loaded is loaded for this.
+        const torrent = this.torrents.find(t => t.infoHash === hash) || (this.finished.has(hash) ? await this.finished.load(hash) : null)
         if (!torrent || torrent.destroyed || !Array.isArray(torrent.files)) break
         const file = torrent.files[index]
         if (!file || file._destroyed) break
@@ -1608,15 +1633,17 @@ export default class TorrentClient extends WebTorrent {
         const files = active?.files?.length ? active.files.map(file => ({ path: file.path })) : cache?.files
         const folder = active?.path || this.folderOf(cache)
         const name = active?.name || cache?.name
-        const listed = !active && !!this.completed?.find(torrent => torrent.infoHash === hash)
+        const listed = !active && (this.finished.has(hash) || !!this.completed?.find(torrent => torrent.infoHash === hash))
         if (active) {
           if (active.current) {
             this.currentFile = null
             this.dispatch('loaded', {})
           }
+          this.finished.remove(active.infoHash)
           await this.torrentCache.delete(active.infoHash)
           await this.unloadTorrent(active)
         } else if (listed) {
+          this.finished.remove(hash)
           await this.torrentCache.delete(hash)
           this.completed = (this.completed || []).filter(torrent => torrent.infoHash !== hash)
         }
@@ -1862,6 +1889,7 @@ export default class TorrentClient extends WebTorrent {
       return
     }
     this.saveDHT() // best effort — the periodic save is what we actually rely on
+    this.finished.destroy()
     clearTimeout(this._reportTimer)
     this.intervals.forEach(clearInterval)
     this.timeouts.forEach(clearTimeout)

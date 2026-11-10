@@ -387,8 +387,8 @@ const scenarios = {
   },
 
   // Finding 2 (owner 2026-11-10: "just seed only newest added torrents when limit hit"): with a seeding limit of 2 the two most
-  // recently added finished downloads share. Older ones stop (no connections) and keep their files and their place in the
-  // list; a newer download rotates which ones share. Nothing is deleted, with "Persist Files" off too.
+  // recently added finished downloads share. Older ones leave the engine and keep their files and their row in the list; a
+  // newer download rotates which ones share. Nothing is deleted, with "Persist Files" off too.
   async 'seeding-limit-rotates' () {
     const dir = path.join(root, 'limit-rotates')
     const [a, b, c, d] = [await seedSingle('Solo Limit - 01'), await seedSingle('Solo Limit - 02'), await seedSingle('Solo Limit - 03'), await seedSingle('Solo Limit - 04')]
@@ -408,9 +408,8 @@ const scenarios = {
     await finish(c)
     await until(() => stopped(a), 'a third finishes: the oldest stops sharing')
     assert.ok(shared(b) && shared(c), 'the two newest are shared')
-    assert.ok(worker.torrents.includes(oldest) && !oldest.destroyed, 'the stopped one keeps its place in the list')
-    await until(() => oldest.wires.length === 0, 'its connections are closed')
-    assert.equal(connect(oldest), false, 'and it takes no new one')
+    await until(() => !worker.torrents.includes(oldest), 'the stopped one leaves the engine, so it holds no connection and announces nothing', 8_000)
+    assert.ok(listed(messages, 'seeding', a), 'and keeps its row in the list')
     await finish(d)
     await until(() => stopped(b), 'a fourth finishes: the next oldest stops sharing')
     assert.ok(stopped(a) && shared(c) && shared(d), 'the two newest are shared, the two oldest are not')
@@ -421,6 +420,128 @@ const scenarios = {
     await until(() => shared(b), 'with the newest gone, the one before it is shared again', 8_000)
     assert.ok(stopped(a) && shared(c), 'and the rest are as they were')
     assert.ok((await readFile(path.join(dir, `${d.name}.mkv`))).equals(d.content), 'the removed download kept its file')
+    await destroy()
+  },
+
+  // App start with 30 finished downloads and no seeding limit: all 30 are listed within a second, from the summary, before
+  // anything is loaded; then they are loaded to be shared, the newest first and a few a second, and the list never reorders.
+  // Each download is announced twice per tracker (started, completed), not three times.
+  async 'finished-list-at-start' () {
+    const dir = path.join(root, 'shelf-start')
+    const releases = await fabricateFinished(dir, 30, 'Shelf')
+    const hashes = releases.map(release => release.infoHash)
+    const newestFirst = [...hashes].reverse()
+    const perSecond = (await import('../client/lib/finishedShelf.js').catch(() => ({}))).FINISHED_LOADS_PER_SECOND ?? 4
+    // An earlier run of the app, which leaves the summary behind.
+    const first = makeWorker({ dir })
+    await first.send('seed_all', hashes)
+    await until(() => summarySaved(dir, 30), 'the summary is saved', 8_000).catch(() => {})
+    await first.destroy()
+
+    const tracker = await startTracker()
+    const { worker, send, messages, destroy } = makeWorker({ dir, trackers: [tracker.url] })
+    const firstSeen = new Map()
+    const watch = setInterval(() => {
+      for (const torrent of worker.torrents) if (!firstSeen.has(torrent.infoHash)) firstSeen.set(torrent.infoHash, Date.now())
+    }, 10)
+    try {
+      const started = Date.now()
+      await send('seed_all', hashes)
+      await until(() => finishedRows(messages).length === 30, 'all 30 finished downloads are listed within a second', 1_000)
+      assert.ok(Date.now() - started < 1_000, `listed after ${Date.now() - started} ms`)
+      assert.ok(worker.torrents.length <= 2, `the list is on screen with at most 2 of them loaded (${worker.torrents.length} are)`)
+      await until(() => firstSeen.size === 30 && finishedRows(messages).every(row => !row.stopped), 'all 30 are loaded and shared', 40_000)
+    } finally {
+      clearInterval(watch)
+    }
+    assert.deepEqual([...firstSeen.keys()], newestFirst, 'they are loaded the newest first')
+    const times = [...firstSeen.values()]
+    for (let i = 0; i + perSecond < times.length; i++) {
+      assert.ok(times[i + perSecond] - times[i] >= 900, `no more than ${perSecond} are loaded in a second (${times[i + perSecond] - times[i]} ms for ${perSecond + 1})`)
+    }
+    for (const message of messages.filter(message => message.type === 'activity' && message.data.seeding.length === 30)) {
+      assert.deepEqual(message.data.seeding.map(row => row.infoHash), newestFirst, 'the rows keep their order while they load')
+    }
+    await pause(1_500)
+    for (const release of releases) assert.deepEqual([...tracker.events(release)].sort(), ['complete', 'start'], `${release.name} is announced twice, not three times`)
+    await destroy()
+  },
+
+  // App start with 30 finished downloads and a seeding limit of 2: exactly the two newest are loaded and announced. The other
+  // 28 keep their row and their file and the tracker never hears of them. One of them plays at once when asked, and "Remove
+  // from disk" on one deletes its file, without loading it.
+  async 'limit-loads-only-newest' () {
+    const dir = path.join(root, 'shelf-limit')
+    const releases = await fabricateFinished(dir, 30, 'Limit')
+    const hashes = releases.map(release => release.infoHash)
+    const newest = hashes.slice(-2).sort()
+    const first = makeWorker({ dir, seedingLimit: 2 })
+    await first.send('seed_all', hashes)
+    await until(() => summarySaved(dir, 30), 'the summary is saved', 8_000).catch(() => {})
+    await first.destroy()
+
+    const tracker = await startTracker()
+    const { worker, send, messages, loaded, destroy } = makeWorker({ dir, seedingLimit: 2, trackers: [tracker.url] })
+    await send('seed_all', hashes)
+    await until(() => worker.torrents.filter(torrent => torrent.seeding).length >= 2, 'the two newest are loaded', 10_000)
+    await pause(2_500)
+    assert.deepEqual(worker.torrents.map(torrent => torrent.infoHash).sort(), newest, 'exactly the two newest are in the engine')
+    assert.deepEqual([...tracker.heard.keys()].sort(), newest, 'the tracker hears of those two only')
+    for (const release of releases.slice(-2)) assert.deepEqual([...tracker.events(release)].sort(), ['complete', 'start'], 'each announced twice, not three times')
+    assert.equal(finishedRows(messages).length, 30, 'all 30 are listed')
+    await until(() => String(finishedRows(messages).filter(row => !row.stopped).map(row => row.infoHash).sort()) === String(newest), 'the two newest as shared, the other 28 as not', 8_000)
+    for (const release of releases) assert.ok(existsSync(release.file), `${release.name} is on disk`)
+
+    const asked = releases[3]
+    assert.ok(!worker.torrents.some(torrent => torrent.infoHash === asked.infoHash), 'an older one is not loaded')
+    const clicked = Date.now()
+    await send('torrent', { id: asked.infoHash, hash: asked.infoHash })
+    const playing = await loaded(asked)
+    await send('current', { current: { infoHash: asked.infoHash, path: playing.files[0].path }, external: true })
+    assert.ok(playing.current && playing.files[0].done, 'played, it is loaded with its file complete')
+    assert.ok(Buffer.from(await playing.files[0].arrayBuffer()).equals(asked.content), 'and the file reads back')
+    assert.ok(Date.now() - clicked < 3_000, `at once (${Date.now() - clicked} ms)`)
+
+    const removed = releases[5]
+    await send('untrack', removed.infoHash)
+    assert.ok(!existsSync(removed.file), '"Remove from disk" on one that is not loaded deletes its file')
+    assert.ok(messages.some(message => message.type === 'untrack' && message.data === removed.infoHash), 'and it leaves the list')
+    await until(() => !finishedRows(messages).some(row => row.infoHash === removed.infoHash), 'its row is gone', 8_000)
+    assert.ok(!tracker.heard.has(removed.infoHash), 'without ever being loaded')
+    await destroy()
+  },
+
+  // A download past the seeding limit is loaded when something is asked of it: queuing another episode of its pack downloads
+  // that episode; paused and resumed while unloaded, it is shared again and the other one makes room.
+  async 'unloaded-download-on-demand' () {
+    const dir = path.join(root, 'shelf-demand')
+    const pack = await seedPack('Pack Twelve')
+    const single = await seedSingle('Solo Seven - 01')
+    const { stage, send, messages, worker, destroy } = makeWorker({ dir, seedingLimit: 1 })
+    const inEngine = release => worker.torrents.some(torrent => torrent.infoHash === release.infoHash && !torrent.destroyed)
+    const first = await stage(pack, { episodes: [1] })
+    connect(first)
+    await until(() => first.files[0].done, 'the first episode of the pack downloads')
+    await until(() => listed(messages, 'seeding', pack), 'the pack is listed as finished')
+    const newer = await stage(single)
+    connect(newer)
+    await until(() => newer.done, 'a newer download finishes')
+    await until(() => !inEngine(pack), 'with a limit of 1 the older download leaves the engine', 8_000)
+    await until(() => listed(messages, 'seeding', pack)?.stopped === true, 'and keeps its row', 8_000)
+
+    const again = await stage(pack, { episodes: [2] })
+    connect(again)
+    await until(() => again.files[1].done, 'queuing another episode of it loads it and downloads that episode')
+    assert.ok(again.files[0].done && await onDisk(dir, pack, 'Pack Twelve - 01.mkv'), 'the first episode is still there')
+    assert.ok(untouched(again.files[2]), 'and the third was not downloaded')
+    await until(() => !inEngine(pack), 'finished again, it leaves the engine again', 8_000)
+
+    await send('pause', pack.infoHash)
+    assert.equal(listed(messages, 'seeding', pack)?.paused, true, 'paused while unloaded, its row says so')
+    await send('resume', pack.infoHash)
+    await until(() => worker.torrents.some(torrent => torrent.infoHash === pack.infoHash && torrent.seeding), 'resumed, it is loaded and shared')
+    await until(() => !inEngine(single), 'and with a limit of 1 the other one makes room', 8_000)
+    assert.ok((await readFile(path.join(dir, `${single.name}.mkv`))).equals(single.content), 'keeping its file')
     await destroy()
   },
 
