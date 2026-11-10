@@ -440,6 +440,24 @@ const scenarios = {
     await destroy()
   },
 
+  // Ten downloads finishing together make a few list reports, not one each.
+  async 'one-report-per-burst' () {
+    const dir = path.join(root, 'burst')
+    const releases = await fabricateFinished(dir, 10, 'Burst')
+    const { worker, send, messages, destroy } = makeWorker({ dir })
+    const before = messages.filter(message => message.type === 'activity').length
+    const started = Date.now()
+    // Restored as downloads, all at once: each is found complete on disk.
+    await send('stage_all', releases.map(release => release.infoHash))
+    await until(() => worker.torrents.length === 10 && worker.torrents.every(torrent => torrent.seeding), 'all ten are found complete')
+    const took = Date.now() - started
+    const reports = messages.filter(message => message.type === 'activity').length - before
+    // One report per 150 ms of the burst at most, however long this machine takes over the ten.
+    assert.ok(reports <= Math.floor(took / 150) + 3, `${reports} list reports for ten downloads finishing within ${took} ms`)
+    await until(() => finishedRows(messages).length === 10, 'and the list ends up with all ten', 2_000)
+    await destroy()
+  },
+
   // Finding 3: a paused download stays loaded and in its list, fetches nothing, is still paused after a restart, and resumes
   // where it is.
   async 'pause-in-place' () {

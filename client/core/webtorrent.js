@@ -311,7 +311,16 @@ export default class TorrentClient extends WebTorrent {
     }, 200)
     this.intervals.push(statsInterval)
     statsInterval.unref?.()
-    /** Tell the app what every loaded torrent is doing: every 5 s, and at once after a pause or a resume. */
+    /** One list report for a burst of changes (ten downloads finishing together), a moment after the first of them. */
+    this.reportSoon = () => {
+      if (this._reportTimer || this.destroyed) return
+      this._reportTimer = setTimeout(() => {
+        this._reportTimer = null
+        this.reportActivity()
+      }, 150)
+      this._reportTimer.unref?.()
+    }
+    /** Tell the app what every download is doing: every 5 s, and at once after a pause or a resume. */
     this.reportActivity = () => {
       if (this.destroyed) return
       const currentTorrent = this.torrents.find(torrent => torrent.current)
@@ -322,7 +331,6 @@ export default class TorrentClient extends WebTorrent {
           name: currentTorrent?.name,
           size: currentTorrent?.length,
           current: currentTorrent?.current,
-          progress: currentTorrent?.progress,
           numSeeders: currentTorrent?.wires?.filter(wire => wire.isSeeder).length || 0,
           totalSeeders: currentTorrent?.seeders || 0,
           numLeechers: (currentTorrent?.wires?.length - currentTorrent?.wires?.filter(wire => wire.isSeeder).length) || 0,
@@ -332,7 +340,6 @@ export default class TorrentClient extends WebTorrent {
           uploadSpeed: currentTorrent?.uploadSpeed || 0,
           magnetURI: currentTorrent?.magnetURI,
           date: currentTorrent?.date ?? new Date(Date.now() - 1_000).toUTCString(),
-          eta: currentTorrent?.timeRemaining,
           ratio: currentTorrent?.ratio,
           episodes: currentTorrent ? this.episodeRows(currentTorrent) : [],
           ...this.downloadState(currentTorrent),
@@ -346,7 +353,6 @@ export default class TorrentClient extends WebTorrent {
           name: torrent.name,
           size: torrent.length,
           staging: torrent.staging,
-          progress: torrent.progress,
           priority: torrent._downloadPriority || 'normal',
           priorityPaused: !!torrent._priorityPaused,
           numSeeders: torrent.wires.filter(wire => wire.isSeeder).length || 0,
@@ -358,7 +364,6 @@ export default class TorrentClient extends WebTorrent {
           uploadSpeed: torrent.uploadSpeed,
           magnetURI: torrent.magnetURI,
           date: torrent.date ?? new Date(Date.now() - 1_000).toUTCString(),
-          eta: torrent.timeRemaining,
           ratio: torrent.ratio,
           // Staging is where a batch spends its whole download, so this is the list that
           // matters: the pack is one swarm, but the thing being fetched is a set of episodes.
@@ -374,7 +379,6 @@ export default class TorrentClient extends WebTorrent {
           name: torrent.name,
           size: torrent.length,
           seeding: torrent.seeding,
-          progress: torrent.progress,
           numSeeders: torrent.wires.filter(wire => wire.isSeeder).length || 0,
           totalSeeders: torrent?.seeders || 0,
           numLeechers: (torrent.wires.length - torrent.wires.filter(wire => wire.isSeeder).length) || 0,
@@ -757,8 +761,8 @@ export default class TorrentClient extends WebTorrent {
     const finish = async () => {
       await cacheBitfield(false)
       await this.promoteTorrent(torrent)
-      // The app drops the row from the downloading list when told it is seeding: send the lists so it shows up there at once.
-      this.reportActivity()
+      // The app drops the row from the downloading list when told it is seeding: send the lists so it shows up there.
+      this.reportSoon()
     }
     const wrapTorrent  = async () => {
       clearInterval(interval)
@@ -822,12 +826,13 @@ export default class TorrentClient extends WebTorrent {
   downloadState (torrent) {
     if (!torrent || torrent.destroyed) return {}
     const paused = !!torrent._userPaused
-    if (!torrent.ready || !(torrent._wantedFileIndexes instanceof Set)) return { paused }
     // `stopped`: finished and past the seeding limit, so it is on disk and not shared.
-    if (torrent.done) return { paused, stopped: !!torrent._seedStopped, progress: 1, eta: 0 }
+    const stopped = !!torrent._seedStopped
+    if (torrent.done) return { paused, stopped, progress: 1, eta: 0 }
+    if (!torrent.ready || !(torrent._wantedFileIndexes instanceof Set)) return { paused, stopped, progress: torrent.progress, eta: torrent.timeRemaining }
     const { size, downloaded, progress, done } = wantedProgress(torrent.files, torrent._wantedFileIndexes)
     const speed = torrent.downloadSpeed
-    return { paused, stopped: !!torrent._seedStopped, progress, eta: done ? 0 : speed ? ((size - downloaded) / speed) * 1000 : Infinity }
+    return { paused, stopped, progress, eta: done ? 0 : speed ? ((size - downloaded) / speed) * 1000 : Infinity }
   }
 
   /**
@@ -929,7 +934,7 @@ export default class TorrentClient extends WebTorrent {
       this.bumpTorrent(torrent)
       this.dispatch('staging', torrent.infoHash)
       this.applySelectionAll()
-      this.reportActivity()
+      this.reportSoon()
     }
   }
 
@@ -1540,7 +1545,7 @@ export default class TorrentClient extends WebTorrent {
         if (!torrent || torrent.destroyed) break
         torrent._downloadPriority = priority
         this.applySelectionAll()
-        this.reportActivity()
+        this.reportSoon()
         break
       } case 'drop_episode': {
         /**
@@ -1849,6 +1854,7 @@ export default class TorrentClient extends WebTorrent {
       return
     }
     this.saveDHT() // best effort — the periodic save is what we actually rely on
+    clearTimeout(this._reportTimer)
     this.intervals.forEach(clearInterval)
     this.timeouts.forEach(clearTimeout)
     if (this.playerProcess) {
