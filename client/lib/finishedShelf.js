@@ -213,9 +213,10 @@ export default class FinishedShelf {
   async load (hash) {
     const client = this.client
     const cache = await client.torrentCache.get(hash)
+    // A saved entry that cannot be read right now changes nothing: the download keeps its row and its files and is not shared
+    // this time. Only the viewer takes a download off the list.
     if (!cache?.infoHash) {
-      this.remove(hash)
-      client.dispatch('untrack', hash)
+      debug(`The saved entry of ${hash} could not be read; it stays listed and is not loaded`)
       return null
     }
     await client.addTorrent(cache, cache)

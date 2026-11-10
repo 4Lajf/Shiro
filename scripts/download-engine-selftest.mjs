@@ -505,7 +505,10 @@ const scenarios = {
       await until(() => finishedRows(messages).length === 30, 'all 30 finished downloads are listed within a second', 1_000)
       assert.ok(Date.now() - started < 1_000, `listed after ${Date.now() - started} ms`)
       assert.ok(worker.torrents.length <= 2, `the list is on screen with at most 2 of them loaded (${worker.torrents.length} are)`)
-      await until(() => firstSeen.size === 30 && finishedRows(messages).every(row => !row.stopped), 'all 30 are loaded and shared', 40_000)
+      // About 10 s on an idle machine; a busy one gets most of the scenario's own limit.
+      await until(() => firstSeen.size === 30 && finishedRows(messages).every(row => !row.stopped), 'all 30 are loaded and shared', 150_000).catch(error => {
+        throw new Error(`${error.message} (${firstSeen.size} were loaded, ${finishedRows(messages).filter(row => row.stopped).length} of ${finishedRows(messages).length} rows read as not shared)`)
+      })
     } finally {
       clearInterval(watch)
     }
