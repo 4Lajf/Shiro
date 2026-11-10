@@ -105,6 +105,26 @@ if (!flag('--skip-build')) {
 }
 if (!existsSync(join(buildDir, 'main.js'))) { report.errors.push('no build: run without --skip-build'); await finish(1) }
 
+// ---------- AniList's allowance ----------
+// Home and Search read AniList, which allows a fixed number of requests a minute per address (30 on 2026-11-10), shared with any
+// other app or run on this machine. A run started on a spent minute showed only placeholders for 30 s and failed for that reason
+// alone (library-bar 5936bcc9). So the app starts once the minute is full again (or after 3 minutes, saying so in the report).
+{
+  const t0 = Date.now()
+  let ready = false
+  while (!ready && Date.now() - t0 < 180_000) {
+    try {
+      const res = await fetch('https://graphql.anilist.co', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ query: '{ Media(id: 1) { id } }' }) })
+      const limit = Number(res.headers.get('x-ratelimit-limit'))
+      const left = Number(res.headers.get('x-ratelimit-remaining'))
+      ready = res.ok && (!limit || left >= limit - 3)
+      if (!ready) log(`waiting for AniList's allowance (${left} of ${limit} left)`)
+    } catch { ready = true }
+    if (!ready) await sleep(15_000)
+  }
+  if (!ready) report.anilistNote = 'started with AniList\'s allowance not full after 3 minutes'
+}
+
 // ---------- release list stub + app ----------
 const stubPort = await freePort()
 const stub = spawn(process.execPath, [join(root, 'scripts/rank-stub-server.mjs'), '--port', String(stubPort)], { stdio: 'ignore' })
