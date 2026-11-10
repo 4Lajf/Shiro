@@ -488,6 +488,14 @@
   </div>
 
   <div class='content flex-1 overflow-hidden px-20 pb-20 d-flex flex-column min-h-0'>
+    {#if usesTemporaryFolder($appSettings)}
+      <!-- No download folder chosen (owner 2026-11-10): say where downloads go, that it is temporary, and offer the choice; signed
+         in or not (a signed-out viewer downloads too). -->
+      <div class='temp-folder d-flex align-items-center flex-wrap text-muted font-size-13 mb-10'>
+        <span>Downloads go to a temporary folder{#if $temporaryFolder}&nbsp;(<span class='text-white'>{$temporaryFolder}</span>){/if}. Files there are not kept safely: your system or a clean-up tool can delete them.</span>
+        <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' on:click={pickDownloadFolder}>Choose a folder</button>
+      </div>
+    {/if}
     {#if !isAuthorized()}
       <div class='text-muted py-40 text-center'>Sign in to see your library.</div>
     {:else if loadingLists}
@@ -495,13 +503,6 @@
     {:else if listsError}
       <div class='text-muted py-40 text-center'>Could not load your lists: {listsError?.message || listsError}</div>
     {:else}
-      {#if usesTemporaryFolder($appSettings)}
-        <!-- No download folder chosen (owner 2026-11-10): say where downloads go, that it is temporary, and offer the choice. -->
-        <div class='temp-folder d-flex align-items-center flex-wrap text-muted font-size-13 mb-10'>
-          <span>Downloads go to a temporary folder{#if $temporaryFolder}&nbsp;(<span class='text-white'>{$temporaryFolder}</span>){/if}. Files there are not kept safely: your system or a clean-up tool can delete them.</span>
-          <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' on:click={pickDownloadFolder}>Choose a folder</button>
-        </div>
-      {/if}
       <!-- Space on disk: what the Library's shows take (each file once), each drive's free space, and downloads no show claims
            (opens the download bar, biggest first). In select mode the line is the selection's bar. -->
       <div class='storage-line d-flex align-items-center flex-wrap text-muted font-size-13 mb-10'>
