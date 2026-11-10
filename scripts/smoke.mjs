@@ -43,16 +43,16 @@ const cleanup = () => { for (const c of children) { try { c.kill() } catch {} } 
 process.on('exit', cleanup)
 const guard = setTimeout(() => { report.errors.push(`smoke took over ${HARD_LIMIT_MS / 60000} min`); finish(1) }, HARD_LIMIT_MS)
 
-const freePort = () => new Promise((res) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)) }) })
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const freePort = () => new Promise((resolve) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)) }) })
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function run (cmd, args, opts) {
-  return new Promise((res) => {
+  return new Promise((resolve) => {
     const c = spawn(cmd, args, { ...opts, stdio: ['ignore', 'pipe', 'pipe'] })
     let tail = ''
     const keep = (d) => { tail = (tail + d.toString()).slice(-4000) }
     c.stdout.on('data', keep); c.stderr.on('data', keep)
-    c.on('close', (code) => res({ code, tail }))
+    c.on('close', (code) => resolve({ code, tail }))
   })
 }
 
@@ -107,7 +107,7 @@ log(`app started (debug port ${debugPort}, stub ${stubPort}, profile ${profileDi
 async function targets () { try { return await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json() } catch { return [] } }
 async function connect (url) {
   const ws = new WebSocket(url)
-  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej })
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject })
   let id = 0
   const pending = new Map()
   const handlers = []
@@ -115,7 +115,7 @@ async function connect (url) {
     const m = JSON.parse(ev.data)
     if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id) } else if (m.method) for (const h of handlers) h(m)
   }
-  const send = (method, params = {}) => new Promise((res, rej) => { const n = ++id; pending.set(n, (m) => m.error ? rej(new Error(`${method}: ${m.error.message}`)) : res(m.result)); ws.send(JSON.stringify({ id: n, method, params })) })
+  const send = (method, params = {}) => new Promise((resolve, reject) => { const n = ++id; pending.set(n, (m) => m.error ? reject(new Error(`${method}: ${m.error.message}`)) : resolve(m.result)); ws.send(JSON.stringify({ id: n, method, params })) })
   return { send, on: (h) => handlers.push(h), ws }
 }
 // Errors that say nothing about the app: Chromium's resize-loop notice, remote images and pages that failed to load.
@@ -201,24 +201,24 @@ await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: seed })
 await cdp.send('Page.reload')
 await step('seasonal-home', null, `document.body.innerText.includes('Seasonal') && ${visibleText(50)}`, 30_000)
 await step('schedule', nav('Schedule'), `/Mon|Tue|Wed/.test(document.body.innerText) && ${visibleText(200)}`)
-await step('library', nav('Library'), `!!document.querySelector('.library-page')`)
-await step('settings', nav('Settings'), `document.body.innerText.includes('Settings') && document.body.innerText.includes('Player')`)
+await step('library', nav('Library'), '!!document.querySelector(".library-page")')
+await step('settings', nav('Settings'), 'document.body.innerText.includes("Settings") && document.body.innerText.includes("Player")')
 await step('search', nav('Search'), picturesOnScreen(6), 30_000)
 
 // The release list for Sousou no Frieren episode 1: Search for it, open the show, press Watch Now (autoplay is off, so the list stays).
-const listReady = `[...document.querySelectorAll('.modal-soft .card.bg-dark.p-15')].filter((c) => c.getBoundingClientRect().width > 0 && c.innerText.trim().length > 20).length > 0`
+const listReady = '[...document.querySelectorAll(".modal-soft .card.bg-dark.p-15")].filter((c) => c.getBoundingClientRect().width > 0 && c.innerText.trim().length > 20).length > 0'
 await step('release-list', async () => {
-  const input = await evaluate(`(() => { const i = [...document.querySelectorAll('input')].find((x) => x.getBoundingClientRect().width > 0); if (!i) return null; const r = i.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+  const input = await evaluate('(() => { const i = [...document.querySelectorAll("input")].find((x) => x.getBoundingClientRect().width > 0); if (!i) return null; const r = i.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()')
   if (!input) throw new Error('no search field')
   await clickAt(input.x, input.y)
   await cdp.send('Input.insertText', { text: 'Sousou no Frieren' })
-  if ((await waitFor(`[...document.querySelectorAll('*')].some((e) => e.children.length === 0 && e.textContent.trim() === 'Sousou no Frieren' && e.getBoundingClientRect().width > 0)`, 20_000)) == null) throw new Error('Search found no "Sousou no Frieren"')
+  if ((await waitFor('[...document.querySelectorAll("*")].some((e) => e.children.length === 0 && e.textContent.trim() === "Sousou no Frieren" && e.getBoundingClientRect().width > 0)', 20_000)) == null) throw new Error('Search found no "Sousou no Frieren"')
   await sleep(500)
   const card = await centreOf('Sousou no Frieren')
   await clickAt(card.x, card.y)
-  if ((await waitFor(`[...document.querySelectorAll('.modal.show button')].some((b) => /Watch Now|Continue Now|Rewatch Now/.test(b.textContent))`, 20_000)) == null) throw new Error('the show page did not open')
+  if ((await waitFor('[...document.querySelectorAll(".modal.show button")].some((b) => /Watch Now|Continue Now|Rewatch Now/.test(b.textContent))', 20_000)) == null) throw new Error('the show page did not open')
   // The show page slides in: click its play button only once it stands still (same place twice, 300 ms apart).
-  const playAt = `(() => { const b = [...document.querySelectorAll('.modal.show button')].find((x) => /Watch Now|Continue Now|Rewatch Now/.test(x.textContent)); const r = b.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()`
+  const playAt = '(() => { const b = [...document.querySelectorAll(".modal.show button")].find((x) => /Watch Now|Continue Now|Rewatch Now/.test(x.textContent)); const r = b.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()'
   let play = await evaluate(playAt)
   for (let i = 0; i < 20; i++) { await sleep(300); const now = await evaluate(playAt); if (now.x === play.x && now.y === play.y) break; play = now }
   await clickAt(play.x, play.y)
