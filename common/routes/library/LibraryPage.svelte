@@ -499,8 +499,8 @@
         {#if selectMode}
           <span class='text-white'>{checked.size} {checked.size === 1 ? 'show' : 'shows'} · {formatBytes(checkedBytes)}</span>
           <span class='storage-hint'>Shift-click ticks a range.</span>
-          <button type='button' class='btn btn-sm btn-secondary' on:click={selectWatchedFinished}>Select watched and finished</button>
-          <button type='button' class='btn btn-sm btn-danger-dim' disabled={!checked.size} on:click={askDelete}>Delete files…</button>
+          <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' on:click={selectWatchedFinished}>Select watched and finished</button>
+          <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' disabled={!checked.size} on:click={askDelete}>Delete files…</button>
           <button type='button' class='btn btn-sm btn-link text-muted' on:click={endSelect}>Cancel</button>
         {:else}
           <span>Library: {formatBytes(usedBytes)}</span>
@@ -515,7 +515,7 @@
           {#if otherBytes > 0}
             <button type='button' class='btn btn-link btn-sm text-muted p-0 other-link' on:click={() => { drawerRequest.value = { sort: 'size' } }}>Other downloads: {formatBytes(otherBytes)}</button>
           {/if}
-          <button type='button' class='btn btn-sm btn-secondary ml-auto' disabled={!usedBytes} on:click={() => { selectMode = true }}>Select</button>
+          <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 ml-auto' disabled={!usedBytes} on:click={() => { selectMode = true }}>Select</button>
         {/if}
       </div>
       <div class='library-split flex-1 min-h-0 d-flex'>
