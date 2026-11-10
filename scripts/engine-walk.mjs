@@ -11,13 +11,14 @@
 // - a release list stand-in that answers POST /rank for Sousou no Frieren (AniList 154587) with those releases, and serves their
 //   .torrent files, so every play and download starts from the release list like a viewer's;
 // - in the throwaway profile the app's DHT and peer exchange are off and its tracker list (Settings -> Client -> Custom Trackers) is
-//   the local tracker alone, so nothing leaves this machine. A download loaded again after a restart asks only that list.
+//   one local tracker, so nothing leaves this machine. The releases name a second local tracker of their own, where the
+//   seeder is; each tracker's announces are kept, so a point can say who heard of which release.
 //   µTP is off as well: the local seeder speaks TCP only, and with µTP on the app dials a peer over µTP for most of a minute
 //   before it tries TCP (on this walk a release then sat without a connection for minutes, four times; cause not found).
 // Nothing of the owner's profile, download folders or accounts is used: every folder is under --work (default: the OS temp dir).
 import { spawn, execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, readdirSync, statSync, lstatSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, readdirSync, statSync, lstatSync, openSync, closeSync } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
 import { gunzipSync } from 'node:zlib'
 import { tmpdir } from 'node:os'
@@ -111,9 +112,13 @@ export const RELEASES = {
   ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => [`single${n}`, { group: `WalkS${n}`, file: ep(`WalkS${n}`, 1), seconds: 60 }])),
   other7: { group: 'WalkT', file: ep('WalkT', 7), seconds: 120 },
   half: { group: 'WalkH', file: ep('WalkH', 1), seconds: 300 },
-  paused: { group: 'WalkP', file: ep('WalkP', 1), seconds: 300 }
+  paused: { group: 'WalkP', file: ep('WalkP', 1), seconds: 300 },
+  // A private release: its torrent file carries the private flag.
+  private1: { group: 'WalkPrv', file: ep('WalkPrv', 1), seconds: 60, private: true },
+  // Forty small finished downloads for the start of the app with many of them.
+  ...Object.fromEntries(Array.from({ length: 40 }, (_, i) => String(i + 1).padStart(2, '0')).map((n) => [`many${n}`, { group: `WalkM${n}`, file: ep(`WalkM${n}`, 1), seconds: 8 }]))
 }
-const fixtureDir = join(WORK, 'fixtures')
+const fixtureDir = resolve(arg('--fixtures', join(WORK, 'fixtures')))
 async function makeVideo (file, seconds, variant) {
   if (existsSync(file) && statSync(file).size > 10_000) return
   mkdirSync(dirname(file), { recursive: true })
@@ -123,13 +128,16 @@ async function makeVideo (file, seconds, variant) {
     '-b:v', '200k', '-maxrate', '220k', '-bufsize', '400k', '-g', '48', '-c:a', 'aac', '-b:a', '48k', file], {})
   if (r.code !== 0) throw new Error(`ffmpeg failed for ${file}:\n${r.tail}`)
 }
-export async function makeFixtures () {
+export async function makeFixtures (only = null) {
   let variant = 0
   for (const [id, release] of Object.entries(RELEASES)) {
     release.id = id
     release.source = release.folder ? join(fixtureDir, id, release.folder) : join(fixtureDir, id, release.file)
     release.name = release.folder || release.file
-    for (const name of release.files || [release.file]) await makeVideo(release.folder ? join(release.source, name) : release.source, release.seconds, ++variant)
+    for (const name of release.files || [release.file]) {
+      variant++
+      if (!only || only.includes(id)) await makeVideo(release.folder ? join(release.source, name) : release.source, release.seconds, variant)
+    }
   }
   log(`fixtures in ${fixtureDir}`)
 }
@@ -151,21 +159,33 @@ function hugeTorrent (announce, bytes) {
 // ---------- the local swarm: tracker, seeder, release list ----------
 /** @returns {Promise<any>} tracker + seeder + the release list stand-in, with every release's hash and files */
 export async function startSwarm ({ uploadLimit = -1, hugeBytes = 0, only = null, sintel = false } = {}) {
-  await makeFixtures()
+  await makeFixtures(only)
   const { default: WebTorrent } = await import(pathToFileURL(join(clientRoot, 'client/node_modules/webtorrent/index.js')).href)
   const { default: TrackerServer } = await import(pathToFileURL(join(clientRoot, 'client/node_modules/bittorrent-tracker/server.js')).href)
-  const tracker = new TrackerServer({ udp: false, ws: false, http: true, stats: false, interval: 15_000 })
-  tracker.on('error', (e) => log(`tracker error: ${e.message}`))
-  tracker.on('warning', () => {})
-  const trackerPort = await freePort()
-  await new Promise((resolve) => tracker.listen(trackerPort, '127.0.0.1', resolve))
-  const announce = `http://127.0.0.1:${trackerPort}/announce`
+  // Two trackers: the releases' own (in their torrent files; the seeder is there) and the one in the app's Settings list (where
+  // nobody seeds). Every announce either hears is kept: which release, from whom, started / update / completed / stopped.
+  /** @type {Array<{ at: number, tracker: 'own' | 'settings', event: string, infoHash: string, peerId: string }>} */
+  const heard = []
+  const trackerOn = async (name) => {
+    const server = new TrackerServer({ udp: false, ws: false, http: true, stats: false, interval: 15_000 })
+    server.on('error', (e) => log(`tracker error: ${e.message}`))
+    server.on('warning', () => {})
+    for (const event of ['start', 'update', 'complete', 'stop']) server.on(event, (addr, params) => heard.push({ at: Date.now(), tracker: name, event, infoHash: String(params?.info_hash || ''), peerId: String(params?.peer_id || '') }))
+    const port = await freePort()
+    await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve))
+    return { server, port, url: `http://127.0.0.1:${port}/announce` }
+  }
+  const own = await trackerOn('own')
+  const inSettings = await trackerOn('settings')
+  const tracker = own.server
+  const trackerPort = own.port
+  const announce = own.url
   const seeder = new WebTorrent({ dht: false, lsd: false, utp: false, natUpnp: false, natPmp: false, uploadLimit })
   seeder.on('error', (e) => log(`seeder error: ${e.message}`))
   const releases = {}
   for (const release of Object.values(RELEASES)) {
     if (only && !only.includes(release.id)) continue
-    const torrent = await new Promise((resolve) => seeder.seed(release.source, { announce: [announce], pieceLength: 65536, name: release.name }, resolve))
+    const torrent = await new Promise((resolve) => seeder.seed(release.source, { announce: [announce], pieceLength: 65536, name: release.name, ...(release.private ? { private: true } : {}) }, resolve))
     releases[release.id] = { ...release, title: release.name.replace(/\.mkv$/, ''), infoHash: torrent.infoHash, torrentFile: Buffer.from(torrent.torrentFile), size: torrent.length, files: torrent.files.map((f) => f.path.replace(/\\/g, '/')), lengths: torrent.files.map((f) => f.length), torrent }
   }
   if (hugeBytes) releases.huge = hugeTorrent(announce, hugeBytes)
@@ -211,9 +231,13 @@ export async function startSwarm ({ uploadLimit = -1, hugeBytes = 0, only = null
     send(404, JSON.stringify({ error: 'not served by the walk' }))
   })
   await new Promise((resolve) => stub.listen(stubPort, '127.0.0.1', resolve))
-  closers.push(() => new Promise((resolve) => { stub.close(); tracker.close(() => {}); seeder.destroy(() => resolve()); setTimeout(resolve, 3000) }))
-  log(`swarm up: tracker ${trackerPort}, release list ${stubPort}, ${Object.keys(releases).length} releases`)
-  return { releases, seeder, tracker, announce, WebTorrent, stubUrl: `http://127.0.0.1:${stubPort}`, setListed: (ids) => { listed = ids }, throttle: (rate) => seeder.throttleUpload(rate) }
+  closers.push(() => new Promise((resolve) => { stub.close(); tracker.close(() => {}); inSettings.server.close(() => {}); seeder.destroy(() => resolve()); setTimeout(resolve, 3000) }))
+  log(`swarm up: trackers ${trackerPort} (the releases' own) and ${inSettings.port} (the app's Settings list), release list ${stubPort}, ${Object.keys(releases).length} releases`)
+  /** What a tracker heard of a release from anyone but the seeder: the app. */
+  const fromApp = (release, { tracker: which = null, since = 0, event = null } = {}) => heard.filter((h) => h.infoHash === release.infoHash && h.peerId !== seeder.peerId && (!which || h.tracker === which) && h.at >= since && (!event || h.event === event))
+  /** Every release the app announced since `since`, per tracker. */
+  const appAnnounced = (since = 0) => { const out = { own: new Set(), settings: new Set() }; for (const h of heard) if (h.peerId !== seeder.peerId && h.at >= since) out[h.tracker].add(h.infoHash); return out }
+  return { releases, seeder, tracker, announce, settingsAnnounce: inSettings.url, heard, fromApp, appAnnounced, WebTorrent, stubUrl: `http://127.0.0.1:${stubPort}`, setListed: (ids) => { listed = ids }, throttle: (rate) => seeder.throttleUpload(rate) }
 }
 
 // ---------- the app (smoke.mjs's start and debug-port client) ----------
@@ -302,20 +326,50 @@ function closeWindowScript () {
  * @param {{ buildDir?: string, profileDir: string, settings?: object | null }} opts `settings`: merged into the profile's settings
  *   (the app's own store) before the screens are used; pass null to leave the profile's settings as they are.
  */
-export async function startApp ({ buildDir = buildDirDefault, profileDir, settings = {} }) {
+/**
+ * AniList allows a fixed number of requests a minute per address, shared with every other app or run on this machine. As
+ * smoke.mjs does, the app starts once the minute is full again (or after 3 minutes).
+ */
+async function anilistAllowance () {
+  const t0 = Date.now()
+  while (Date.now() - t0 < 180_000) {
+    try {
+      const res = await fetch('https://graphql.anilist.co', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ query: '{ Media(id: 1) { id } }' }) })
+      const limit = Number(res.headers.get('x-ratelimit-limit'))
+      const left = Number(res.headers.get('x-ratelimit-remaining'))
+      if (res.ok && (!limit || left >= limit - 3)) return true
+      log(`waiting for AniList's allowance (${left} of ${limit} left)`)
+    } catch (e) { log(`AniList did not answer (${e.message}); asking again`) }
+    await sleep(15_000)
+  }
+  log('starting with AniList\'s allowance not full after 3 minutes')
+  return false
+}
+
+export async function startApp ({ buildDir = buildDirDefault, profileDir, settings = {}, quick = false, workerDebug = true }) {
   buildDir ||= buildDirDefault
   mkdirSync(profileDir, { recursive: true })
+  startApp.profiles = [...new Set([...(startApp.profiles || []), profileDir])]
+  await anilistAllowance()
   const debugPort = await freePort()
-  const electron = spawn(req('electron'), [join(buildDir, 'main.js'), `--remote-debugging-port=${debugPort}`, `--user-data-dir=${join(profileDir, 'profile')}`], {
-    env: { ...process.env, NODE_ENV: 'production', NODE_PATH: [join(pkgRoot, 'electron/node_modules'), join(pkgRoot, 'node_modules')].join(process.platform === 'win32' ? ';' : ':') },
-    stdio: 'ignore'
+  // What the app's processes write to their error output is kept beside the profile, and a process that dies writes where it
+  // died there (ELECTRON_ENABLE_STACK_DUMPING): the torrent engine's process has ended with 0xC0000005 in some runs.
+  const errOut = openSync(join(profileDir, 'app-stderr.log'), 'a')
+  // Electron keeps a dump of a process that dies only when its crash reporter is on, and the app does not turn it on. A module
+  // loaded before the app (`electron -r`) turns it on, keeping dumps in the throwaway profile and sending them nowhere.
+  const dumpsOn = join(profileDir, 'keep-crash-dumps.cjs')
+  writeFileSync(dumpsOn, "require('electron').crashReporter.start({ uploadToServer: false, submitURL: '', compress: false })\n")
+  const electron = spawn(req('electron'), ['-r', dumpsOn, join(buildDir, 'main.js'), `--remote-debugging-port=${debugPort}`, `--user-data-dir=${join(profileDir, 'profile')}`, '--enable-logging'], {
+    env: { ...process.env, NODE_ENV: 'production', ELECTRON_ENABLE_STACK_DUMPING: '1', NODE_PATH: [join(pkgRoot, 'electron/node_modules'), join(pkgRoot, 'node_modules')].join(process.platform === 'win32' ? ';' : ':') },
+    stdio: ['ignore', errOut, errOut]
   })
+  closeSync(errOut)
   children.push(electron)
   const exited = new Promise((resolve) => electron.once('exit', resolve))
   log(`app started from ${buildDir} (pid ${electron.pid}, debug port ${debugPort}, profile ${profileDir})`)
   const targets = async () => { try { return await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json() } catch { return [] } }
   let page = null
-  for (let t0 = Date.now(); !page && Date.now() - t0 < 60_000; await sleep(200)) page = (await targets()).find((t) => t.type === 'page' && /\/app\.html/.test(t.url))
+  for (let t0 = Date.now(); !page && Date.now() - t0 < 60_000; await sleep(quick ? 50 : 200)) page = (await targets()).find((t) => t.type === 'page' && /\/app\.html/.test(t.url))
   if (!page) throw new Error('the window never opened (60 s)')
   const cdp = await connect(page.webSocketDebuggerUrl)
   watchErrors(cdp, 'window')
@@ -336,7 +390,7 @@ export async function startApp ({ buildDir = buildDirDefault, profileDir, settin
     await workerCdp.send('Runtime.enable'); await workerCdp.send('Log.enable')
     return workerCdp
   }
-  for (let t0 = Date.now(); !workerCdp && Date.now() - t0 < 20_000; await sleep(300)) await attachWorker()
+  for (let t0 = Date.now(); workerDebug && !workerCdp && Date.now() - t0 < 20_000; await sleep(300)) await attachWorker()
   const evalIn = async (client, expr) => {
     const r = await client.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text)
@@ -347,6 +401,7 @@ export async function startApp ({ buildDir = buildDirDefault, profileDir, settin
     evaluate: (expr) => evalIn(cdp, expr),
     /** Read-only looks into the torrent worker (`globalThis.client`). */
     async worker (expr) {
+      if (!workerDebug) throw new Error('this start does not look into the torrent worker')
       if (!workerCdp || workerCdp.ws.readyState !== 1) {
         workerCdp = null
         for (let t0 = Date.now(); !workerCdp && Date.now() - t0 < 10_000; await sleep(300)) await attachWorker().catch(() => null)
@@ -447,7 +502,7 @@ export async function startApp ({ buildDir = buildDirDefault, profileDir, settin
   await app.evaluate(toastWatch).catch(() => {})
   if (settings) {
     // The app writes its first settings a moment after start (smoke.mjs); seed, then reload so every screen reads them.
-    await app.waitFor('document.body.innerText.length > 200 && !document.body.innerText.includes("Migrating Your Data")', 45_000)
+    await app.waitFor('document.body.innerText.includes("Settings") && document.body.innerText.includes("Library") && !document.body.innerText.includes("Migrating Your Data")', 45_000)
     await sleep(3000)
     const seed = `(() => { const open = indexedDB.open('default'); open.onsuccess = () => { const db = open.result; if (!db.objectStoreNames.contains('general')) return db.close()
       const tx = db.transaction('general', 'readwrite'); const st = tx.objectStore('general'); const get = st.get('settings')
@@ -458,12 +513,15 @@ export async function startApp ({ buildDir = buildDirDefault, profileDir, settin
     await cdp.send('Page.reload')
     await sleep(1500)
   }
+  // For timing what the first seconds show: the caller takes over as soon as the window is there.
+  if (quick) { startApp.last = app; return app }
   await app.waitFor('document.body.innerText.includes("Settings") && document.body.innerText.includes("Library")', 45_000)
   await sleep(4000)
   // The window's reload gives the worker a new torrent client: wait until it is there.
   // On a busy machine this takes a while: the app's own start of the worker timed out twice before a client was there
   // ("WebTorrent heartbeat timeout" in the main process), about 25 s in. Loading the window again only restarts that.
   let client = false
+  if (!workerDebug) { await sleep(8000); startApp.last = app; return app }
   for (let t0 = Date.now(); !client && Date.now() - t0 < 120_000; await sleep(500)) client = await app.worker('!!globalThis.client && !globalThis.client.destroyed').catch(() => false)
   if (!client) log('  the torrent worker has no client 120 s after the window loaded')
   startApp.last = app
@@ -472,8 +530,8 @@ export async function startApp ({ buildDir = buildDirDefault, profileDir, settin
 
 /** The settings every walk profile starts from: the local release list, AutoGrab off, no public network, no Discord presence. */
 export const walkSettings = (swarm, downloads, extra = {}) => ({
-  releaseIndexUrl: swarm.stubUrl, rssAutoplay: false, torrentPathNew: downloads.replace(/\\/g, '/'), torrentDHT: true, torrentPeX: true, torrentUTP: true, trackers: [swarm.announce], enableRPC: 'disabled',
-  seasonal: { enabled: true, autoGrab: false, homeMode: 'seasonal', scheduleView: 'week' }, ...extra
+  releaseIndexUrl: swarm.stubUrl, rssAutoplay: false, torrentPathNew: downloads.replace(/\\/g, '/'), torrentDHT: true, torrentPeX: true, torrentUTP: true, trackers: [swarm.settingsAnnounce], enableRPC: 'disabled',
+  seasonal: { enabled: true, autoGrab: false }, ...extra
 })
 
 // ---------- screen helpers ----------
@@ -510,7 +568,7 @@ export { root, shutdown, freePort, buildDirDefault, flag, arg }
 // ---------- what a viewer does on the screens ----------
 const PIECE = 65536
 const mode = argv[0]
-const result = { point: mode, checks: [], notes: [], shots: [], toasts: [], errors: [] }
+const result = { point: mode, checks: [], notes: [], shots: [], toasts: [], errors: [], engineEnded: [] }
 function check (label, ok, detail) {
   result.checks.push({ label, ok: !!ok, ...(detail !== undefined ? { detail } : {}) })
   log(`  ${ok ? 'ok  ' : 'FAIL'} ${label}${detail !== undefined ? ` — ${typeof detail === 'string' ? detail : JSON.stringify(detail)}` : ''}`)
@@ -545,7 +603,7 @@ function safeRemove (dir) {
 }
 
 /** A fresh profile, a download folder, the swarm and the app. */
-async function setup (name, { settings = {}, upload = -1, huge = 0, only = null, sintel = false, publicNetwork = false, buildDir = null } = {}) {
+async function setup (name, { settings = {}, upload = -1, huge = 0, only = null, sintel = false, publicNetwork = false, buildDir = null, workerDebug = true } = {}) {
   const dir = join(WORK, name)
   safeRemove(dir)
   const downloads = join(dir, 'downloads')
@@ -554,7 +612,7 @@ async function setup (name, { settings = {}, upload = -1, huge = 0, only = null,
   const seed = walkSettings(swarm, downloads, settings)
   // The public swarm needs the app's own way of finding peers: its default trackers, DHT and peer exchange.
   if (publicNetwork) { delete seed.trackers; delete seed.torrentDHT; delete seed.torrentPeX; delete seed.torrentUTP }
-  const app = await startApp({ buildDir, profileDir: dir, settings: seed })
+  const app = await startApp({ buildDir, profileDir: dir, settings: seed, workerDebug })
   setup.swarm = swarm
   return { dir, downloads, swarm, app }
 }
@@ -564,6 +622,29 @@ async function finish (apps = []) {
     try { const quit = await app.quit(); note(`quit at the end: ${JSON.stringify(quit)}`) } catch {}
   }
   await shutdown()
+  // The app's own log names why its torrent engine's process ended, when it did (electron/src/main/workerExit.js).
+  for (const profileDir of startApp.profiles || []) {
+    try {
+      for (const line of readFileSync(join(profileDir, 'profile', 'logs', 'main.log'), 'utf8').split('\n')) {
+        if (/torrent engine's process ended|heartbeat timeout/.test(line) && !result.engineEnded.includes(line.trim())) result.engineEnded.push(line.trim())
+      }
+    } catch {}
+  }
+  for (const line of result.engineEnded) console.log(`  APP LOG: ${line.slice(0, 600)}`)
+  if (result.engineEnded.length) {
+    for (const profileDir of startApp.profiles || []) {
+      try {
+        const lines = readFileSync(join(profileDir, 'app-stderr.log'), 'utf8').split('\n')
+        const at = lines.findIndex((l) => /Backtrace|Received fatal exception|CONTEXT|Access violation|exception code/i.test(l))
+        if (at >= 0) for (const line of lines.slice(Math.max(0, at - 3), at + 45)) console.log(`  APP STDERR: ${line.slice(0, 300)}`)
+        else console.log(`  APP STDERR: no stack in ${join(profileDir, 'app-stderr.log')} (${lines.length} lines)`)
+      } catch {}
+      try {
+        const reports = join(profileDir, 'profile', 'Crashpad', 'reports')
+        for (const name of readdirSync(reports)) console.log(`  CRASH DUMP: ${join(reports, name)} (${statSync(join(reports, name)).size} bytes)`)
+      } catch { console.log(`  CRASH DUMP: none under ${join(profileDir, 'profile', 'Crashpad')}`) }
+    }
+  }
   result.errors = [...errors].map(([text, count]) => ({ text, count }))
   result.ok = result.checks.every((c) => c.ok)
   writeFileSync(join(WORK, `report-${mode}.json`), JSON.stringify(result, null, 1))
@@ -578,7 +659,7 @@ async function engine (app) {
   return JSON.parse(await app.worker(`JSON.stringify((globalThis.client?.torrents || []).map((t) => ({ hash: t.infoHash, name: t.name, current: !!t.current, staging: !!t.staging, seeding: !!t.seeding,
     userPaused: !!t._userPaused, held: !!t._priorityPaused, seedStopped: !!t._seedStopped, enginePaused: !!t.paused, streamOnly: !!t._streamOnly, done: !!t.done, wanted: [...(t._wantedFileIndexes || [])],
     peers: t.numPeers || 0, wires: (t.wires || []).map((w) => w.type), down: Math.round(t.downloadSpeed || 0), path: t.path, pieceLength: t.pieceLength || 0,
-    announce: t.announce || [], watched: !!globalThis.client.currentFile && (t.files || []).indexOf(globalThis.client.currentFile),
+    announce: t.announce || [], private: !!t.private, watched: !!globalThis.client.currentFile && (t.files || []).indexOf(globalThis.client.currentFile),
     files: (t.files || []).map((f) => ({ name: f.name, length: f.length, downloaded: f.downloaded, done: !!f.done })) })))`))
 }
 const tor = async (app, release) => (await engine(app)).find((t) => t.hash === release.infoHash) || null
@@ -653,11 +734,20 @@ async function playFromList (app, episode, release) {
   await until(async () => (await tor(app, release))?.current, `${release.name} is loaded in the player`, 30_000)
   log(`  playing ${release.name}, episode ${episode}`)
 }
-async function queueFromList (app, episode, release) {
-  await releaseList(app, episode)
-  await fromList(app, release, 'Download as torrent')
-  log(`  queued ${release.name} for episode ${episode}`)
-  await app.key('Escape'); await sleep(300)
+async function queueFromList (app, episode, release, { seen = true } = {}) {
+  for (let attempt = 1; ; attempt++) {
+    await releaseList(app, episode)
+    await fromList(app, release, 'Download as torrent')
+    log(`  queued ${release.name} for episode ${episode}`)
+    if (!seen) { await app.key('Escape'); return }
+    await app.key('Escape'); await sleep(300)
+    // The engine has it within moments. When it does not (seen: the torrent engine's process had just crashed and was being
+    // started again, and the request went nowhere while the app said "Queued for download"), that is noted and it is queued again.
+    const taken = await until(() => tor(app, release), 'the engine has it', 20_000).catch(() => null)
+    if (taken || attempt === 2) return
+    note(`the engine's side of its link to the window: ${await app.worker('JSON.stringify({ client: !!globalThis.client, destroyed: !!globalThis.client?.destroyed, connectedToTheWindow: typeof globalThis.client?.message === "function" })').catch((e) => e.message)}`)
+    note(`"${release.name}" was queued and never reached the torrent engine (toasts so far: ${JSON.stringify(await app.toasts().catch(() => []))}); queued again`)
+  }
 }
 
 /** Library, with the Downloads drawer open. */
@@ -842,9 +932,22 @@ const points = {
     check('on disk: file 3 whole, the others hold at most an edge piece of data', disk[L.files[2]] === L.lengths[2] && [0, 1, 3, 4, 5].every((i) => edgeOnly(downloads, L, i)), L.files.map((f) => dataBytes(join(downloads, f))))
     // What each file really takes (Explorer's "Size on disk"): a file that was not wanted takes the room of its edge pieces,
     // not its whole length. A file system keeps such a file in units of up to 64 KiB per piece written.
-    const room = L.files.map((f) => { try { return statSync(join(downloads, f)).blocks * 512 } catch { return 0 } })
-    note(`room each file of pack L takes on disk: ${JSON.stringify(room)}`)
-    check('on disk: a file that was not wanted takes the room of its edge pieces, not its length', [0, 1, 3, 4, 5].every((i) => room[i] <= 4 * 65_536), room)
+    // Node's `blocks` is not the room on Windows (it gave 70 MB for a 9 MB file), so Windows is asked: whether the file is
+    // marked sparse, and which ranges of it hold room (`fsutil sparse`). A file not marked sparse takes its whole length.
+    const roomOf = (path) => {
+      if (!existsSync(path)) return { length: 0, room: 0, sparse: false, there: false }
+      const length = statSync(path).size
+      if (process.platform !== 'win32') return { length, room: statSync(path).blocks * 512, sparse: false, there: true }
+      const win = path.replace(/\//g, '\\')
+      const sparse = /is set as sparse/i.test(execFileSync('fsutil', ['sparse', 'queryflag', win], { encoding: 'utf8' }))
+      if (!sparse) return { length, room: length, sparse, there: true }
+      const ranges = execFileSync('fsutil', ['sparse', 'queryrange', win], { encoding: 'utf8' })
+      return { length, room: [...ranges.matchAll(/Length:\s*0x([0-9a-f]+)/gi)].reduce((sum, m) => sum + parseInt(m[1], 16), 0), sparse, there: true }
+    }
+    const room = L.files.map((f) => roomOf(join(downloads, f)))
+    note(`room each file of pack L takes on disk (length / room taken / marked sparse): ${JSON.stringify(room.map((r) => r.there ? `${r.length} / ${r.room} / ${r.sparse}` : 'no file'))}`)
+    check('on disk: a file that was not wanted takes the room of its edge pieces, not its length', [0, 1, 3, 4, 5].every((i) => room[i].room <= 4 * 65_536) && room[2].room === L.lengths[2], room.map((r) => r.room))
+    check('a not-wanted neighbour that has its full length is marked sparse', [1, 3].every((i) => !room[i].there || room[i].length < L.lengths[i] || room[i].sparse) && [1, 3].some((i) => room[i].there && room[i].length === L.lengths[i] && room[i].sparse), room.map((r) => `${r.length}:${r.sparse}`))
     await openDrawer(app)
     note(`Downloads: ${JSON.stringify(await cards(app))}`)
     check('the pack reads finished', /100%/.test(await card(app, L) || ''), await card(app, L))
@@ -854,8 +957,8 @@ const points = {
 
   // 3. A pack queued for one episode reads finished at 100% of what was wanted; a second episode queued later downloads.
   async p3 () {
-    const { app, swarm, downloads } = await setup('p3', { only: ['packA'] })
-    const { packA: A } = swarm.releases
+    const { app, swarm, downloads } = await setup('p3', { only: ['packA', 'single1'], upload: 1_000_000 })
+    const { packA: A, single1: S } = swarm.releases
     await queueFromList(app, 1, A)
     await until(async () => { const t = await tor(app, A); return t?.seeding && t.files[0].done }, 'the pack is finished with episode 1', 60_000)
     await openDrawer(app)
@@ -878,6 +981,37 @@ const points = {
     await until(async () => /100%/.test(await card(app, A) || ''), 'the row reads 100% again', 15_000)
     check('the row reads 100% and Seeding again', /100% \| Seeding/.test(await card(app, A)), await card(app, A))
     await shot(app, '03b-second-episode-of-the-pack')
+
+    // The same from a finished row that is not loaded in the engine: a newer download and a seeding limit of 1 take the pack
+    // out of the engine (its row and files stay); then its third episode is queued from the release list.
+    await queueFromList(app, 1, S)
+    await until(async () => (await tor(app, S))?.seeding, 'a newer download finishes', 60_000)
+    await clientSettings(app)
+    await setNumber(app, 'Seeding Limit', 1)
+    await until(async () => !(await tor(app, A)), 'the pack is no longer loaded in the engine', 20_000)
+    await openDrawer(app)
+    await until(async () => /Completed/.test(await card(app, A) || ''), 'the pack\'s row reads Completed', 15_000)
+    check('past the limit the pack is not loaded, and its row reads 100% Completed', !(await tor(app, A)) && /100% \| Completed/.test(await card(app, A)), await card(app, A))
+    await shot(app, '03c-pack-not-loaded')
+    // Past the limit the pack is in the engine only while it fetches.
+    await queueFromList(app, 3, A, { seen: false })
+    const loadedFor3 = await until(() => tor(app, A), 'the pack is loaded again for episode 3', 15_000, 60).catch(() => null)
+    check('the pack is back in the engine while episode 3 downloads', !!loadedFor3, loadedFor3 ? `wants files ${JSON.stringify(loadedFor3.wanted)}` : 'never seen in the engine in 15 s')
+    await openDrawer(app)
+    const during = await until(async () => { const c = await card(app, A); return /Downloading|Queued/.test(c || '') ? c : null }, 'the row reads Downloading', 6_000, 150).catch(() => null)
+    note(`the pack's row while episode 3 downloads: ${JSON.stringify(during || await card(app, A))}`)
+    if (during) await shot(app, '03d-third-episode-downloading')
+    await until(async () => { const t = await tor(app, A); return !t ? existsSync(join(downloads, A.files[2])) && statSync(join(downloads, A.files[2])).size === A.lengths[2] && dataBytes(join(downloads, A.files[2])) > A.lengths[2] * 0.9 : t.files[2].done }, 'episode 3 downloads', 90_000)
+    await sleep(3000)
+    const disk3 = sizesOf(downloads, A)
+    check('queued from a row that was not loaded: episode 3 is on disk whole, beside 1 and 2', [0, 1, 2].every((i) => disk3[A.files[i]] === A.lengths[i]) && readFileSync(join(downloads, A.files[2])).equals(readFileSync(join(A.source, A.files[2].split('/').pop()))), disk3)
+    note(`${loadedFor3 ? `when it was loaded for episode 3 it wanted files ${JSON.stringify(loadedFor3.wanted)}` : 'it was not seen in the engine while it fetched episode 3'}; now ${JSON.stringify((await tor(app, A))?.wanted ?? 'not loaded')}`)
+    await openDrawer(app)
+    await sleep(5500)
+    note(`Downloads after episode 3: ${JSON.stringify(await cards(app))}; bar "${await drawerLabel(app)}"`)
+    check('its row reads 100% again', /100%/.test(await card(app, A) || ''), await card(app, A))
+    check('and names the three episodes it now holds', /^1 ~ 3 /.test(await card(app, A) || ''), await card(app, A))
+    await shot(app, '03e-third-episode-from-a-row-not-loaded')
     await finish([app])
   },
 
@@ -895,35 +1029,43 @@ const points = {
 
   // 5. "Remove from disk": a single file, a folder release, and a folder release that holds a file and a link of the viewer's.
   async p5 () {
-    const { app, swarm, downloads, dir } = await setup('p5', { only: ['single6', 'packC', 'folderF'] })
-    const { single6: S, packC: C, folderF: F } = swarm.releases
+    const { app, swarm, downloads, dir } = await setup('p5', { only: ['single6', 'packC', 'folderF', 'single5'] })
+    const { single6: S, packC: C, folderF: F, single5: N } = swarm.releases
     for (const release of [S, C, F]) {
       await queueFromList(app, 1, release)
       await until(async () => (await tor(app, release))?.seeding, `${release.name} is finished`, 60_000)
+      await sleep(1200)
     }
     const mine = join(downloads, 'my own notes.txt')
     writeFileSync(mine, 'mine')
+    // A seeding limit of 1: only the newest finished download stays in the engine; the two older rows are not loaded.
+    await clientSettings(app)
+    await setNumber(app, 'Seeding Limit', 1)
+    await until(async () => !(await tor(app, S)) && !(await tor(app, C)) && !!(await tor(app, F)), 'the two older ones are no longer loaded', 20_000)
     await openDrawer(app)
-    note(`before: ${JSON.stringify(await cards(app))}`)
+    await sleep(5500)
+    note(`before: ${JSON.stringify(await cards(app))}; bar "${await drawerLabel(app)}"`)
     note(`disk before: ${JSON.stringify(diskOf(downloads))}`)
     await shot(app, '05a-before-remove')
 
-    // A single-file download, still loaded.
-    note(`row menu: ${JSON.stringify(await cardMenu(app, S, 'Remove from disk'))}`)
+    // A single-file download whose row is not loaded.
+    note(`menu of a finished row that is not loaded: ${JSON.stringify(await cardMenu(app, S, 'Remove from disk'))}`)
     await until(async () => !(await card(app, S)), 'the single-file row is gone', 15_000)
     await sleep(1000)
-    check('single file: the question names the release and the deletion', /delete its files from disk/.test(app.dialogs.at(-1) || ''), app.dialogs.at(-1))
-    check('single file: its file is gone', !existsSync(join(downloads, S.name)), Object.keys(diskOf(downloads)))
+    check('not loaded, single file: the question names the release and the deletion', /delete its files from disk/.test(app.dialogs.at(-1) || ''), app.dialogs.at(-1))
+    check('not loaded, single file: its file is gone', !existsSync(join(downloads, S.name)), Object.keys(diskOf(downloads)))
 
-    // A folder release with nothing else in its folder.
+    // A folder release whose row is not loaded, with nothing else in its folder.
     await cardMenu(app, C, 'Remove from disk')
     await until(async () => !(await card(app, C)), 'the folder release row is gone', 15_000)
     await sleep(1000)
-    check('folder release: its files and its folder are gone', !existsSync(join(downloads, C.folder)), Object.keys(diskOf(downloads)).filter((p) => p.startsWith(C.folder)))
+    check('not loaded, folder release: its files and its folder are gone', !existsSync(join(downloads, C.folder)), Object.keys(diskOf(downloads)).filter((p) => p.startsWith(C.folder)))
 
-    // A folder release in the finished list, with the viewer's own file inside and a link where its Extras folder was.
-    await cardMenu(app, F, 'Stop Seeding')
-    await until(async () => !(await tor(app, F)) && /Completed/.test(await card(app, F) || ''), 'the folder release is stopped and listed as Completed', 20_000)
+    // A newer download takes the folder release F out of the engine; then the viewer's own file goes inside F's folder and a
+    // link takes the place of its Extras folder.
+    await queueFromList(app, 1, N)
+    await until(async () => (await tor(app, N))?.seeding, 'a newer download finishes', 60_000)
+    await until(async () => !(await tor(app, F)), 'the folder release is no longer loaded', 20_000)
     const folder = join(downloads, F.folder)
     const outside = join(dir, 'outside')
     mkdirSync(outside, { recursive: true })
@@ -934,14 +1076,22 @@ const points = {
     if (existsSync(extras)) rmSync(extras, { recursive: true })
     const { symlinkSync } = await import('node:fs')
     symlinkSync(outside, extras, 'junction')
+    await openDrawer(app)
     await cardMenu(app, F, 'Remove from disk')
     await until(async () => !(await card(app, F)), 'the row is gone', 15_000)
     await sleep(1000)
     const after = diskOf(downloads)
     note(`disk after: ${JSON.stringify(after)}`)
-    check('folder with a link: the episode it downloaded is gone', !existsSync(join(folder, ep('WalkF', 1))), after)
+    check('not loaded, folder with a link: the episode it downloaded is gone', !existsSync(join(folder, ep('WalkF', 1))), after)
     check("the viewer's file inside the release folder stays", existsSync(join(folder, 'my subtitle notes.txt')) && readFileSync(join(folder, 'my subtitle notes.txt'), 'utf8') === 'mine')
     check('the link stays and is not followed', lstatSync(extras).isSymbolicLink() && readFileSync(join(outside, `[WalkF] ${SHOW} - NCOP [720p].mkv`), 'utf8') === 'mine, outside the download folder')
+
+    // A finished download that is loaded (the newest, sharing).
+    check('the newest is loaded and reads Seeding', !!(await tor(app, N)) && /Seeding/.test(await card(app, N) || ''), await card(app, N))
+    await cardMenu(app, N, 'Remove from disk')
+    await until(async () => !(await card(app, N)), 'the loaded row is gone', 15_000)
+    await sleep(1500)
+    check('loaded, single file: its file is gone and it left the engine', !existsSync(join(downloads, N.name)) && !(await tor(app, N)), Object.keys(diskOf(downloads)))
     check('the file placed beside the releases stays', readFileSync(mine, 'utf8') === 'mine')
     check('the download folder itself stays', existsSync(downloads))
     note(`questions asked: ${JSON.stringify(app.dialogs)}`)
@@ -1046,15 +1196,20 @@ const points = {
   async p8 () {
     const oldBuild = resolve(arg('--old-build', join(WORK, 'old-build')))
     if (!existsSync(join(oldBuild, 'app.html'))) throw new Error(`no old build in ${oldBuild} (node scripts/engine-walk.mjs build-old --old-checkout <worktree>)`)
-    const { app: old, swarm, downloads, dir } = await setup('p8', { only: ['single1', 'half', 'paused'], upload: 100_000, buildDir: oldBuild })
-    const { single1: S, half: H, paused: P } = swarm.releases
+    const { app: old, swarm, downloads, dir } = await setup('p8', { only: ['single1', 'single2', 'single3', 'half', 'paused'], upload: 100_000, buildDir: oldBuild })
+    const { single1: S, single2: S2, single3: S3, half: H, paused: P } = swarm.releases
     note(`old build settings in a fresh profile: ${await old.worker('JSON.stringify({ persist: globalThis.client.settings.torrentPersist, seedingLimit: globalThis.client.settings.seedingLimit, streamed: globalThis.client.settings.torrentStreamedDownload })')}`)
     await queueFromList(old, 1, S)
     await until(async () => (await tor(old, S))?.done, 'old engine: one download finishes', 90_000)
+    for (const more of [S2, S3]) {
+      await queueFromList(old, 1, more)
+      await until(async () => (await tor(old, more))?.done, 'old engine: another download finishes', 90_000)
+    }
     await queueFromList(old, 1, P)
     await until(async () => (await tor(old, P))?.files[0].downloaded > 2_500_000, 'old engine: the one to pause is a quarter done', 90_000)
     await openDrawer(old)
     const pausedAt = (await tor(old, P)).files[0].downloaded
+    const heldOldP = await heldPieces(old, P)
     await cardMenu(old, P, 'Pause Download')
     await until(async () => !(await tor(old, P)), 'old engine: the paused one is unloaded', 15_000)
     await queueFromList(old, 1, H)
@@ -1063,6 +1218,7 @@ const points = {
     await sleep(5500)
     const oldRows = await cards(old)
     const halfAt = (await tor(old, H)).files[0].downloaded
+    const heldOldH = await heldPieces(old, H)
     note(`old build Downloads: ${JSON.stringify(oldRows)}; bar "${await drawerLabel(old)}"`)
     note(`old engine: paused at ${pausedAt} bytes, half-done at ${halfAt} bytes when quitting`)
     await shot(old, '08a-old-build-before-update')
@@ -1070,54 +1226,78 @@ const points = {
     const quit = await old.quit()
     note(`old build quit: ${JSON.stringify(quit)}`)
     const diskOld = diskOf(downloads)
-    const uploadedOld = Object.fromEntries([S, H, P].map((r) => [r.id, r.torrent.uploaded]))
+    const uploadedOld = Object.fromEntries([S, S2, S3, H, P].map((r) => [r.id, r.torrent.uploaded]))
+    const savedOld = { half: savedPieces(downloads, H).pieces, paused: savedPieces(downloads, P).pieces }
+    note(`whole pieces: the old engine held ${heldOldH} of the half-done one a moment before quitting and ${heldOldP} of the other when it was paused; the entries it saved hold ${savedOld.half} and ${savedOld.paused}`)
+    note(`the old build left no summary of finished downloads: ${existsSync(join(downloads, 'shiru-cache', 'finished.json')) ? 'finished.json is there' : 'no finished.json'}`)
     note(`disk after the old build: ${JSON.stringify(diskOld)}`)
     note(`the seeder had sent: ${JSON.stringify(uploadedOld)}`)
 
     // The update: this build on the same profile and the same download folder.
     swarm.throttle(40_000)
-    const app = await startApp({ profileDir: dir, settings: null })
-    await sleep(4000)
+    const app = await startApp({ profileDir: dir, settings: null, quick: true })
+    // Straight to Library and its Downloads bar: when all five rows are listed, counted from the start of the window's page.
+    await app.waitFor('document.body.innerText.includes("Library")', 30_000)
     await openDrawer(app)
-    await sleep(5500)
-    const rows = { finished: await card(app, S), half: await card(app, H), paused: await card(app, P) }
-    note(`new build Downloads at start: ${JSON.stringify(await cards(app))}; bar "${await drawerLabel(app)}"`)
+    const listedAt = await until(async () => (await Promise.all([S, S2, S3, H, P].map((r) => card(app, r)))).every(Boolean) && app.evaluate('Math.round(performance.now())'), 'all five rows are listed', 60_000, 100)
+    const firstRows = await cards(app)
+    note(`new build, first start: all five rows listed ${listedAt} ms after the window's page began to load: ${JSON.stringify(firstRows)}`)
     await shot(app, '08b-new-build-first-start')
+    await until(async () => await app.worker('!!globalThis.client && !globalThis.client.destroyed').catch(() => false), 'the worker has its client', 120_000)
+    await sleep(8000)
+    check('the summary of finished downloads is written on this first start', existsSync(join(downloads, 'shiru-cache', 'finished.json')), existsSync(join(downloads, 'shiru-cache', 'finished.json')) ? Object.keys(JSON.parse(readFileSync(join(downloads, 'shiru-cache', 'finished.json'), 'utf8'))).length + ' rows' : 'missing')
+    const rows = { finished: await card(app, S), half: await card(app, H), paused: await card(app, P) }
+    check('the two other finished ones are listed at 100% too', /100%/.test(await card(app, S2) || '') && /100%/.test(await card(app, S3) || ''), [await card(app, S2), await card(app, S3)])
+    check('no finished download had a piece fetched again', [S, S2, S3].every((r) => r.torrent.uploaded - uploadedOld[r.id] < 16 * 1024), Object.fromEntries([S, S2, S3].map((r) => [r.id, r.torrent.uploaded - uploadedOld[r.id]])))
+    note(`new build Downloads a few seconds in: ${JSON.stringify(await cards(app))}; bar "${await drawerLabel(app)}"`)
     check('every download is listed', rows.finished && rows.half && rows.paused, rows)
     const s = await tor(app, S)
     const h = await tor(app, H)
     check('the finished one reads 100%', /100%/.test(rows.finished || ''), rows.finished)
     // (The seeder counts what it sends in all: a new connection's greeting is about a kilobyte.)
     check('the finished one is whole in the engine with no piece fetched again', (!s || s.done) && S.torrent.uploaded - uploadedOld.single1 < 16 * 1024, { loaded: !!s, sentBefore: uploadedOld.single1, sentNow: S.torrent.uploaded })
-    check('the half-done one goes on from what it had, not from zero', h && h.files[0].downloaded >= halfAt - 16 * PIECE, { before: halfAt, now: h?.files[0].downloaded })
+    // In whole pieces: the byte count also holds pieces that were still arriving, which no restart keeps.
+    const heldNewH = h ? await heldPieces(app, H) : null
+    check('the half-done one goes on from the pieces it had, not from zero', h && heldNewH >= savedOld.half && heldNewH >= heldOldH - 10, { heldByTheOldEngine: heldOldH, savedByIt: savedOld.half, heldNow: heldNewH, bytesBefore: halfAt, bytesNow: h?.files[0].downloaded })
     check('the one paused the old way reads Paused and is not downloading', /Paused/.test(rows.paused || '') && !(await tor(app, P)), rows.paused)
     const diskNew = diskOf(downloads)
     check('nothing was deleted or shrunk', Object.entries(diskOld).every(([path, size]) => path.endsWith('/') || (diskNew[path] ?? -1) >= size), { missing: Object.keys(diskOld).filter((p) => !(p in diskNew)) })
-    const offered = await cardMenu(app, P, 'Resume')
+    // The old build's settings stay in the profile (Persist Files off, a limit of 5): with three finished downloads and one
+    // downloading the Downloads screen says the seeding limit is reached. The paused download must still offer Resume.
+    const screen = await app.evaluate('document.body.innerText')
+    note(`on the old profile the Downloads screen ${/Seeding limit reached/.test(screen) ? 'says "Seeding limit reached. Stop seeding some torrents, raise the limit, or turn on Persist Files in Settings → Client."' : 'shows no seeding-limit message'}`)
+    await shot(app, '08c-old-profile-paused-row')
+    const offered = await cardMenu(app, P, 'Resume').catch((e) => { check('the paused download offers Resume', false, e.message); throw e })
+    check('the paused download offers Resume', offered.includes('Resume'), offered)
     note(`paused row menu: ${JSON.stringify(offered)}`)
     const p = await until(() => tor(app, P), 'the paused one loads again on Resume', 20_000)
     await sleep(1500)
     const resumedAt = (await tor(app, P)).files[0].downloaded
-    check('Resume goes on from the bytes it had', resumedAt >= pausedAt - 16 * PIECE, { before: pausedAt, now: resumedAt, first: p.files[0].downloaded })
+    const heldNewP = await heldPieces(app, P)
+    check('Resume goes on from the pieces it had', heldNewP >= savedOld.paused && heldNewP >= heldOldP - 10, { heldByTheOldEngine: heldOldP, savedByIt: savedOld.paused, heldNow: heldNewP, bytesBefore: pausedAt, bytesNow: resumedAt, first: p.files[0].downloaded })
     swarm.throttle(-1)
     await until(async () => (await tor(app, H))?.files[0].done && (await tor(app, P))?.files[0].done, 'both finish', 180_000)
     await sleep(6000)
     const sent = Object.fromEntries([S, H, P].map((r) => [r.id, r.torrent.uploaded]))
     note(`the seeder sent in all: ${JSON.stringify(sent)} (sizes ${S.size}, ${H.size}, ${P.size})`)
-    check('across both builds no download was fetched twice', sent.single1 <= S.size * 1.1 && sent.half <= H.size * 1.15 && sent.paused <= P.size * 1.15, sent)
+    // Pieces that were still arriving when the old build quit (or paused) are not kept by any restart and come again; nothing
+    // that was held does. So each download costs its size, those arriving bytes, and a few percent of protocol.
+    const arriving = { half: halfAt - heldOldH * PIECE, paused: pausedAt - heldOldP * PIECE }
+    note(`bytes that were still arriving (in pieces not yet whole) when the old build let go: ${JSON.stringify(arriving)}`)
+    check('across both builds nothing that was held was fetched again', sent.single1 <= S.size * 1.1 && sent.half <= H.size * 1.05 + arriving.half && sent.paused <= P.size * 1.05 + arriving.paused, { sent, sizes: { half: H.size, paused: P.size }, arriving })
     await openDrawer(app)
     note(`new build Downloads at the end: ${JSON.stringify(await cards(app))}`)
     check('all three are on disk whole', [S, H, P].every((r) => statSync(join(downloads, r.name)).size === r.size), diskOf(downloads))
     await clientSettings(app)
     note(`settings this profile has after the update: Persist Files ${(await settingText(app, 'Persist Files')).value ? 'On' : 'Off'}, Seeding Limit ${(await settingText(app, 'Seeding Limit')).value}, Streamed Download ${(await settingText(app, 'Streamed Download')).value ? 'On' : 'Off'}`)
     await openDrawer(app)
-    await shot(app, '08c-new-build-all-finished')
+    await shot(app, '08d-new-build-all-finished')
     await finish([app])
   },
 
   // 9. Persist Files: on in a fresh profile, and what its description says when it is off.
   async p9 () {
-    const { app, swarm, downloads } = await setup('p9', { only: ['packA', 'packB', 'packC', 'packL', 'single1'] })
+    const { app, swarm, downloads, dir } = await setup('p9', { only: ['packA', 'packB', 'packC', 'packL', 'single1'] })
     const { packA: A, packB: B, packC: C, packL: L, single1: S } = swarm.releases
     await clientSettings(app)
     const persist = await settingText(app, 'Persist Files')
@@ -1145,11 +1325,18 @@ const points = {
     await until(async () => (await tor(app, B)).files[0].done, 'the played episode of B is whole', 200_000)
     await sleep(3000)
     note(`off, after playing B: C (played before B) on disk: ${JSON.stringify(sizesOf(downloads, C))}; loaded: ${!!(await tor(app, C))}`)
-    check('off: the release played before (C) is deleted once something else is played', !existsSync(join(downloads, C.folder, ep('WalkC', 1))) && !(await tor(app, C)), sizesOf(downloads, C))
+    check('off: the release played before (C) is deleted once something else is played, and its emptied folder with it', !existsSync(join(downloads, C.folder)) && !(await tor(app, C)), sizesOf(downloads, C))
+    // The viewer's link inside the played release B's folder, to a folder outside the download folder.
+    const outside = join(dir, 'outside')
+    mkdirSync(outside, { recursive: true })
+    writeFileSync(join(outside, 'kept.txt'), 'mine, outside the download folder')
+    const { symlinkSync } = await import('node:fs')
+    symlinkSync(outside, join(downloads, B.folder, 'my link'), 'junction')
     await playFromList(app, 1, L)
     await until(async () => (await tor(app, L)).files[0].done, 'the played episode of L is whole', 200_000)
     await sleep(3000)
     check('off: B, played only, is deleted once L is played', !existsSync(join(downloads, B.folder, ep('WalkB', 1))) && !(await tor(app, B)), sizesOf(downloads, B))
+    check('off: the link inside B\'s folder stays and is not followed', lstatSync(join(downloads, B.folder, 'my link')).isSymbolicLink() && readFileSync(join(outside, 'kept.txt'), 'utf8') === 'mine, outside the download folder', diskOf(join(downloads, B.folder)))
     check('off: the queued download is kept on disk', statSync(join(downloads, S.name)).size === S.size)
     await openDrawer(app)
     const rows = await cards(app)
@@ -1160,6 +1347,195 @@ const points = {
     await shot(app, '09d-persist-off-played-deleted-queued-kept')
     await finish([app])
   }
+}
+
+// 10. Forty finished downloads: at start all forty rows are listed at once and read Completed, then turn to Seeding in groups,
+// the newest first, in an order that never changes. With a seeding limit of 5 only the five newest are ever loaded or announced.
+// Playing one that is not loaded works at once.
+points.p10 = async () => {
+  const ids = Array.from({ length: 40 }, (_, i) => `many${String(i + 1).padStart(2, '0')}`)
+  const { app, swarm, dir } = await setup('p10', { only: ids })
+  const many = ids.map((id) => swarm.releases[id])
+  const hashOf = new Map(many.map((r, i) => [r.infoHash, i + 1]))
+  // The first through the release list, like a viewer. The other 39 through the call the release list itself makes
+  // (window.torrent.stage), one after the other, so each is newer than the one before.
+  await queueFromList(app, 1, many[0])
+  await until(async () => (await tor(app, many[0]))?.seeding, 'the first finishes', 60_000)
+  for (const r of many.slice(1)) {
+    await app.evaluate(`window.torrent.stage(${JSON.stringify(`${swarm.stubUrl}/t/${r.id}.torrent`)}, ${JSON.stringify(r.infoHash)}, undefined, [1])`)
+    await until(async () => JSON.parse(await app.worker(`JSON.stringify(!!globalThis.client.torrents.find((t) => t.infoHash === '${r.infoHash}')?.seeding)`)), `${r.name} finishes`, 60_000, 150)
+  }
+  await openDrawer(app)
+  await sleep(5500)
+  check('all forty are listed as finished', (await cards(app)).length === 40 && (await cards(app)).every((text) => /100%/.test(text)), `${(await cards(app)).length} rows; bar "${await drawerLabel(app)}"`)
+  await shot(app, '10a-forty-finished')
+  result.toasts.push(...await app.toasts())
+  note(`quit: ${JSON.stringify(await app.quit())}`)
+
+  // One look at the rows: [number of the release, S(eeding) / C(ompleted)] in the order on screen, and the page's own clock.
+  const look = (a) => a.evaluate(`(() => ({ at: Math.round(performance.now()), rows: [...document.querySelectorAll('.torrent-card')].filter((c) => c.getBoundingClientRect().width > 0).map((c) => { const text = c.innerText; const n = /\\[WalkM(\\d\\d)\\]/.exec(text); return [n ? Number(n[1]) : 0, /Seeding/.test(text) ? 'S' : /Completed/.test(text) ? 'C' : '?'] }) }))()`)
+  /** Start, go straight to Library, open the Downloads bar; times are ms since the window's page began to load. */
+  const startAndOpen = async () => {
+    const a = await startApp({ profileDir: dir, settings: null, quick: true })
+    const at = () => a.evaluate('Math.round(performance.now())')
+    const times = {}
+    // Where the time to the first rows goes, on the window's clock: when the engine's process began to load, when it had its
+    // torrent client, and when that client knew the finished downloads.
+    const engineSeen = { client: null, rows: null, pageStart: null }
+    const engineWatch = (async () => {
+      for (const t0 = Date.now(); Date.now() - t0 < 60_000 && engineSeen.rows === null; await sleep(100)) {
+        const seen = await a.worker('JSON.stringify({ client: !!globalThis.client && !globalThis.client.destroyed, rows: globalThis.client?.finished?.rows?.size || 0, origin: performance.timeOrigin })').then(JSON.parse).catch(() => null)
+        if (!seen) continue
+        const now = await at().catch(() => null)
+        if (now === null) continue
+        if (engineSeen.pageStart === null) engineSeen.pageStart = Math.round(seen.origin - await a.evaluate('performance.timeOrigin'))
+        if (seen.client && engineSeen.client === null) engineSeen.client = now
+        if (seen.rows > 0) engineSeen.rows = now
+      }
+    })()
+    const libraryAt = `(() => { const e = [...document.querySelectorAll('body *')].find((x) => x.children.length === 0 && x.textContent.trim() === 'Library' && x.getBoundingClientRect().left < 80 && x.getBoundingClientRect().width > 0); if (!e) return null; const r = (e.closest('a,button,[role=button]') || e.parentElement).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`
+    const where = await until(() => a.evaluate(libraryAt), 'the sidebar is there', 60_000, 50)
+    times.sidebar = await at()
+    await a.clickAt(where.x, where.y)
+    const bar = await until(() => a.evaluate('(() => { const b = document.querySelector(".drawer-bar"); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, label: b.innerText.trim() } })()'), 'the Downloads bar is there', 30_000, 50)
+    times.bar = await at()
+    times.barSaid = bar.label
+    await a.clickAt(bar.x, bar.y)
+    const first = await until(async () => { const seen = await look(a); return seen.rows.length ? seen : null }, 'rows are listed', 30_000, 50)
+    times.firstRows = first.at
+    times.firstRowCount = first.rows.length
+    const all = first.rows.length >= 40 ? first : await until(async () => { const seen = await look(a); return seen.rows.length >= 40 ? seen : null }, 'all forty rows are listed', 60_000, 50)
+    times.allRows = all.at
+    await engineWatch
+    times.enginePageStart = engineSeen.pageStart
+    times.engineHasClient = engineSeen.client
+    times.engineKnowsRows = engineSeen.rows
+    return { a, times, first: all }
+  }
+  /** Looks every 400 ms for `ms`: how many read Seeding, and whether the order ever changed. */
+  const watch = async (a, ms) => {
+    const seen = []
+    for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(400)) seen.push(await look(a))
+    return seen
+  }
+  const newestFirst = Array.from({ length: 40 }, (_, i) => 40 - i).join()
+
+  // ---- no limit ----
+  const one = await startAndOpen()
+  await shot(one.a, '10b-start-all-rows-at-once')
+  note(`start with no limit, ms since the window's page began to load: sidebar ${one.times.sidebar}, Downloads bar ${one.times.bar} ("${one.times.barSaid}"), first rows ${one.times.firstRows} (${one.times.firstRowCount} rows), all forty ${one.times.allRows}; the engine's process began to load at ${one.times.enginePageStart}, had its client by ${one.times.engineHasClient}, knew the finished downloads by ${one.times.engineKnowsRows} (looked at every 100 ms)`)
+  note(`rows on screen ${one.times.firstRows - one.times.sidebar} ms after the sidebar showed`)
+  check('at start all forty rows are listed at once (the first look that shows rows shows forty)', one.times.firstRowCount === 40, one.times)
+  note(`the first look: ${one.first.rows.filter((r) => r[1] === 'C').length} read Completed, ${one.first.rows.filter((r) => r[1] === 'S').length} Seeding`)
+  check('at start they read Completed', one.first.rows.filter((r) => r[1] === 'C').length >= 36, one.first.rows.map((r) => r[1]).join(''))
+  const seenOne = [one.first, ...await watch(one.a, 30_000)]
+  const steps = []
+  for (const look1 of seenOne) { const n = look1.rows.filter((r) => r[1] === 'S').length; if (!steps.length || steps.at(-1)[1] !== n) steps.push([look1.at, n]) }
+  note(`how many read Seeding, as it changed [ms, rows]: ${JSON.stringify(steps)}`)
+  check('the order never changes: newest first in every look', seenOne.every((l) => l.rows.map((r) => r[0]).join() === newestFirst), seenOne.find((l) => l.rows.map((r) => r[0]).join() !== newestFirst)?.rows.map((r) => r[0]).join())
+  check('they turn to Seeding newest first: the Seeding rows are always the top of the list', seenOne.every((l) => /^S*C*$/.test(l.rows.map((r) => r[1]).join(''))), seenOne.find((l) => !/^S*C*$/.test(l.rows.map((r) => r[1]).join('')))?.rows.map((r) => r[1]).join(''))
+  check('in groups, and all forty within 30 s', steps.length >= 3 && steps.at(-1)[1] === 40, steps)
+  await shot(one.a, '10c-all-seeding')
+  await until(() => one.a.worker('!!globalThis.client && !globalThis.client.destroyed').catch(() => false), 'the worker has its client', 60_000)
+  const heardOne = swarm.appAnnounced(Date.now() - 120_000)
+  note(`with no limit the releases' own tracker heard ${heardOne.own.size} of the forty from the app in this start, the Settings one ${heardOne.settings.size}`)
+  await clientSettings(one.a)
+  await setNumber(one.a, 'Seeding Limit', 5)
+  await until(async () => JSON.parse(await one.a.worker('JSON.stringify(globalThis.client.torrents.filter((t) => !t.destroyed).length)')) === 5, 'only five stay in the engine', 30_000)
+  const setAt = Date.now()
+  const storedAtOnce = await storedSetting(one.a, 'seedingLimit')
+  const storedLater = await until(async () => (await storedSetting(one.a, 'seedingLimit')) === 5, 'the limit is in the stored settings', 15_000, 250).then(() => 5).catch(() => storedSetting(one.a, 'seedingLimit'))
+  note(`Seeding Limit 5: the engine has ${await one.a.worker('globalThis.client.settings.seedingLimit')}; the stored settings said ${JSON.stringify(storedAtOnce)} right after, ${JSON.stringify(storedLater)} after ${Math.round((Date.now() - setAt) / 100) / 10} s`)
+  check('the limit set in Settings is in the stored settings within 15 s', storedLater === 5, storedLater)
+  result.toasts.push(...await one.a.toasts())
+  note(`quit: ${JSON.stringify(await one.a.quit())}`)
+
+  // ---- a seeding limit of 5 ----
+  const startedTwo = Date.now()
+  const two = await startAndOpen()
+  note(`start with a limit of 5, ms since the window's page began to load: sidebar ${two.times.sidebar}, Downloads bar ${two.times.bar} ("${two.times.barSaid}"), first rows ${two.times.firstRows} (${two.times.firstRowCount} rows), all forty ${two.times.allRows}; the engine's process began to load at ${two.times.enginePageStart}, had its client by ${two.times.engineHasClient}, knew the finished downloads by ${two.times.engineKnowsRows}`)
+  note(`rows on screen ${two.times.firstRows - two.times.sidebar} ms after the sidebar showed`)
+  const seenTwo = [two.first, ...await watch(two.a, 30_000)]
+  const everSeeding = [...new Set(seenTwo.flatMap((l) => l.rows.filter((r) => r[1] === 'S').map((r) => r[0])))].sort((x, y) => y - x)
+  check('limit 5: only the five newest ever read Seeding', everSeeding.join() === '40,39,38,37,36', everSeeding)
+  check('limit 5: the order is the same', seenTwo.every((l) => l.rows.map((r) => r[0]).join() === newestFirst))
+  await until(() => two.a.worker('!!globalThis.client && !globalThis.client.destroyed').catch(() => false), 'the worker has its client', 60_000)
+  const loaded = JSON.parse(await two.a.worker('JSON.stringify(globalThis.client.torrents.filter((t) => !t.destroyed).map((t) => t.infoHash))')).map((h) => hashOf.get(h)).sort((x, y) => y - x)
+  note(`after the restart: the stored settings say Seeding Limit ${JSON.stringify(await storedSetting(two.a, 'seedingLimit'))}, the engine has ${await two.a.worker('globalThis.client.settings.seedingLimit')}`)
+  check('limit 5: only those five are loaded in the engine', loaded.join() === '40,39,38,37,36', loaded)
+  const heardTwo = swarm.appAnnounced(startedTwo)
+  const heardNumbers = (set) => [...set].map((h) => hashOf.get(h) ?? h).sort((x, y) => y - x)
+  note(`limit 5: since this start the releases' own tracker heard ${JSON.stringify(heardNumbers(heardTwo.own))}, the Settings one ${JSON.stringify(heardNumbers(heardTwo.settings))}`)
+  check('limit 5: the trackers heard only those five', heardNumbers(heardTwo.own).join() === '40,39,38,37,36' && heardNumbers(heardTwo.settings).every((n) => n >= 36), { own: heardNumbers(heardTwo.own), settings: heardNumbers(heardTwo.settings) })
+  await shot(two.a, '10d-limit-5-only-five-seed')
+
+  // Play the oldest, which is not loaded.
+  const oldest = many[0]
+  const pressed = Date.now()
+  note(`menu of the oldest row (not loaded): ${JSON.stringify(await cardMenu(two.a, oldest, 'Play'))}`)
+  await until(async () => (await tor(two.a, oldest))?.current, 'the oldest is loaded in the player', 30_000, 100)
+  const inPlayer = Date.now() - pressed
+  // What the player's video says on the way: [ms since Play, how much it has loaded (0-4), paused, seconds played].
+  const stages = []
+  let playing = null
+  let shotWaiting = false
+  for (const t0 = Date.now(); Date.now() - t0 < 150_000 && playing === null; await sleep(200)) {
+    const v = await video(two.a).catch(() => null)
+    const now = [Date.now() - pressed, v?.ready ?? -1, v?.paused ?? null, Math.round((v?.t ?? 0) * 10) / 10]
+    const last = stages.at(-1)
+    if (!last || last[1] !== now[1] || last[2] !== now[2]) stages.push(now)
+    if (v?.t > 0.3) playing = Date.now() - pressed
+    else if (!shotWaiting && Date.now() - pressed > 6000) {
+      shotWaiting = true
+      await shot(two.a, '10e0-six-seconds-after-play')
+      note(`6 s after Play the screen reads: ${(await two.a.evaluate('document.body.innerText')).replace(/\s*\n\s*/g, ' | ').slice(0, 400)}; toasts ${JSON.stringify(await two.a.toasts())}`)
+    }
+  }
+  note(`playing a finished download that was not loaded: in the player after ${inPlayer} ms, the picture moving after ${playing ?? 'more than 150 000'} ms; the video on the way ${JSON.stringify(stages)}; ${JSON.stringify(await video(two.a))}`)
+  check('playing one that is not loaded: it is in the player within 3 s and plays', inPlayer < 3000 && playing != null, { inPlayer, playing })
+  await shot(two.a, '10e-playing-one-that-was-not-loaded')
+  await finish([two.a])
+}
+
+// 11. A private release (its torrent file says so) with a tracker of its own, while the app's Settings list names another
+// tracker: the Settings tracker never hears of it, when it is added and after a restart.
+points.p11 = async () => {
+  const { app, swarm, dir } = await setup('p11', { only: ['private1', 'single1'] })
+  const { private1: P, single1: S } = swarm.releases
+  for (const release of [S, P]) {
+    await queueFromList(app, 1, release)
+    await until(async () => (await tor(app, release))?.seeding, `${release.name} is finished`, 60_000)
+  }
+  // One more round of announces (the trackers ask every 15 s).
+  await sleep(18_000)
+  const said = (release, since = 0) => Object.fromEntries(['own', 'settings'].map((which) => [which, swarm.fromApp(release, { tracker: which, since }).map((h) => h.event)]))
+  let t = await tor(app, P)
+  note(`as added: the private release has trackers ${JSON.stringify(t.announce)} (private: ${t.private}); the ordinary one ${JSON.stringify((await tor(app, S)).announce)}`)
+  note(`heard as added: private ${JSON.stringify(said(P))}; ordinary ${JSON.stringify(said(S))}`)
+  check('the engine has it as private', t.private === true)
+  check('as added: it downloaded, by its own tracker', said(P).own.length > 0 && statSync(join(dir, 'downloads', P.name)).size === P.size, said(P))
+  check('as added: the tracker from Settings never heard of it', said(P).settings.length === 0, said(P).settings)
+  check('as added: the tracker from Settings did hear of the ordinary release', said(S).settings.length > 0, said(S).settings)
+  check('as added: its tracker list is its own tracker alone', JSON.stringify(t.announce) === JSON.stringify([swarm.announce]), t.announce)
+  await openDrawer(app)
+  await shot(app, '11a-private-release-added')
+  result.toasts.push(...await app.toasts())
+  note(`quit: ${JSON.stringify(await app.quit())}`)
+
+  const restartedAt = Date.now()
+  const again = await startApp({ profileDir: dir, settings: null })
+  await until(() => tor(again, P), 'the private release is loaded again', 60_000)
+  await sleep(20_000)
+  t = await tor(again, P)
+  note(`after the restart: the private release has trackers ${JSON.stringify(t.announce)} (private: ${t.private}); the ordinary one ${JSON.stringify((await tor(again, S))?.announce)}`)
+  note(`heard after the restart: private ${JSON.stringify(said(P, restartedAt))}; ordinary ${JSON.stringify(said(S, restartedAt))}`)
+  check('after a restart: its own tracker hears it again', said(P, restartedAt).own.length > 0, said(P, restartedAt))
+  check('after a restart: the tracker from Settings still never heard of it', said(P, restartedAt).settings.length === 0 && said(P).settings.length === 0, said(P, restartedAt).settings)
+  check('after a restart: the tracker from Settings hears the ordinary release', said(S, restartedAt).settings.length > 0, said(S, restartedAt).settings)
+  check('after a restart: its tracker list is its own tracker alone', JSON.stringify(t.announce) === JSON.stringify([swarm.announce]), t.announce)
+  await openDrawer(again)
+  await shot(again, '11b-private-release-after-restart')
+  await finish([again])
 }
 
 // How long the process lives after "Exit", with nothing downloaded, with a finished download, and with a paused one
@@ -1183,6 +1559,39 @@ points.pquit = async () => {
   await sleep(4000)
   note(`one finished and one paused: ${JSON.stringify(await again.quit(180_000))}`)
   await finish([])
+}
+
+// Does the torrent engine's process die by itself, or only while this walk looks into it? The same minute both ways: an
+// episode of a pack is played from the release list and a release is queued; with `--no-worker-debug` nothing connects to the
+// engine's process (what the engine did is read from the window and the app's log), without it the walk reads the engine three
+// times a second as its points do.
+points.pdebugger = async () => {
+  const workerDebug = !process.argv.includes('--no-worker-debug')
+  const { app, swarm, dir } = await setup('pdebugger', { only: ['packL', 'single1'], upload: 100_000, workerDebug })
+  const { packL: L, single1: S } = swarm.releases
+  await releaseList(app, 3)
+  await fromList(app, L, 'Play now')
+  log(`  asked to play ${L.name}, episode 3 (${workerDebug ? 'reading the engine as the walk does' : 'no debug connection to the engine'})`)
+  const t0 = Date.now()
+  let queued = false
+  while (Date.now() - t0 < 50_000) {
+    if (workerDebug) await tor(app, L).catch(() => null)
+    await sleep(300)
+    if (!queued && Date.now() - t0 > 12_000) {
+      queued = true
+      await releaseList(app, 1)
+      await fromList(app, S, 'Download as torrent')
+      await app.key('Escape')
+    }
+  }
+  const v = await video(app).catch(() => null)
+  const toasts = await app.toasts().catch(() => [])
+  let ended = []
+  try { ended = readFileSync(join(dir, 'profile', 'logs', 'main.log'), 'utf8').split('\n').filter((l) => /torrent engine's process ended/.test(l)) } catch {}
+  note(`${workerDebug ? 'with' : 'without'} the walk's debug connection: video ${JSON.stringify(v)}, toasts ${JSON.stringify(toasts)}`)
+  check(`the torrent engine's process stayed up (${workerDebug ? 'walk reading it' : 'left alone'})`, !ended.length && !toasts.some((text) => /crashed/.test(text)), ended.map((l) => l.slice(0, 200)))
+  console.log(`PDEBUGGER ${workerDebug ? 'debug' : 'alone'} ${ended.length || toasts.some((text) => /crashed/.test(text)) ? 'CRASHED' : 'stayed-up'} playing=${!!(v && v.t > 1)}`)
+  await finish([app])
 }
 
 // Sintel from the public swarm for two minutes: whether the torrent worker stays up (it crashed once on this walk).
@@ -1210,10 +1619,36 @@ points.pcrash = async () => {
 }
 
 /** Point 4's steps for one release. */
+/** A setting as the app has it stored (its settings record in the profile), read from the window. */
+const storedSetting = (app, key) => app.evaluate(`new Promise((resolve) => { const open = indexedDB.open('default'); open.onerror = () => resolve('no store'); open.onsuccess = () => { const db = open.result
+  if (!db.objectStoreNames.contains('general')) { db.close(); return resolve('no store') }
+  const get = db.transaction('general').objectStore('general').get('settings'); get.onsuccess = () => { db.close(); resolve(get.result?.value?.[${JSON.stringify(key)}] ?? null) }; get.onerror = () => { db.close(); resolve('unreadable') } } })`)
+
+/** How many pieces a download's saved entry says it holds (`shiru-cache/<hash>`, its `_bitfield`), and when it was written. */
+function savedPieces (downloads, release) {
+  try {
+    const path = join(downloads, 'shiru-cache', release.infoHash)
+    const data = readFileSync(path)
+    const head = /^d9:_bitfield(\d+):/.exec(data.subarray(0, 40).toString('latin1'))
+    if (!head) return { pieces: null, writtenSecondsAgo: Math.round((Date.now() - statSync(path).mtimeMs) / 1000) }
+    let pieces = 0
+    for (const byte of data.subarray(head[0].length, head[0].length + Number(head[1]))) for (let bit = byte; bit; bit >>= 1) pieces += bit & 1
+    return { pieces, writtenSecondsAgo: Math.round((Date.now() - statSync(path).mtimeMs) / 1000) }
+  } catch (e) { return { pieces: null, error: e.code || e.message } }
+}
+/** How many pieces the engine holds of a loaded download. */
+const heldPieces = async (app, release) => JSON.parse(await app.worker(`JSON.stringify((() => { const t = globalThis.client.torrents.find((t) => t.infoHash === '${release.infoHash}'); if (!t?.bitfield) return null; let n = 0; for (let i = 0; i < t.pieces.length; i++) if (t.bitfield.get(i)) n++; return n })())`))
+
 async function pauseQuitResume (app, swarm, dir, downloads, release, { pauseAt, shots, publicSwarm = false }) {
   await queueFromList(app, 1, release)
   await until(async () => fetched(await tor(app, release) || { files: [] }) > pauseAt, `${release.name} has downloaded ${pauseAt} bytes`, 240_000, 150)
   await openDrawer(app)
+  if (!publicSwarm) {
+    // Each tracker hears of a new download once (it was twice: a second tracker client only read the seeder counts).
+    const starts = { own: swarm.fromApp(release, { tracker: 'own', event: 'start' }).length, settings: swarm.fromApp(release, { tracker: 'settings', event: 'start' }).length }
+    check('added: its own tracker and the one from Settings each heard it start once', starts.own === 1 && starts.settings === 1, starts)
+  }
+  const pausedAt = Date.now()
   const offered = await cardMenu(app, release, 'Pause Download')
   note(`row menu: ${JSON.stringify(offered)}`)
   await until(async () => (await tor(app, release))?.userPaused, 'the engine has it paused', 10_000)
@@ -1227,12 +1662,25 @@ async function pauseQuitResume (app, swarm, dir, downloads, release, { pauseAt, 
   await sleep(5500)
   t = await tor(app, release)
   check('paused: the row reads Paused and nothing more is fetched', /Paused/.test(await card(app, release) || '') && fetched(t) === before, { row: await card(app, release), bytes: fetched(t) })
+  // The engine saves what a download holds every 5 s while that changes; 7 s into the pause the saved entry holds it all.
+  const held = await heldPieces(app, release)
+  const savedPaused = savedPieces(downloads, release)
+  check('paused: every piece it holds is in its saved entry 7 s later', savedPaused.pieces !== null && savedPaused.pieces >= held, { held, saved: savedPaused })
   await shot(app, `${shots}a-paused`)
+  if (!publicSwarm) {
+    // The trackers ask for an announce every 15 s: over 35 s a download that still announced would be heard twice more.
+    await sleep(Math.max(0, 35_000 - (Date.now() - pausedAt)))
+    const since = swarm.fromApp(release, { since: pausedAt }).map((h) => `${h.tracker}:${h.event}`)
+    check('paused: it tells its trackers it stopped and announces nothing more (35 s)', since.length > 0 && since.every((e) => /:stop$/.test(e)), since)
+  }
   const diskBefore = sizesOf(downloads, release)
   result.toasts.push(...await app.toasts())
+  const savedBeforeQuit = savedPieces(downloads, release)
   const quit = await app.quit()
   check('the app asks "Minimize or Exit?" and exits by itself after Exit', quit.asked && quit.gone, quit)
+  note(`pieces: the engine held ${held}; its saved entry held ${savedPaused.pieces} 7 s into the pause, ${savedBeforeQuit.pieces} before the quit (written ${savedBeforeQuit.writtenSecondsAgo} s earlier), ${savedPieces(downloads, release).pieces} after the quit`)
 
+  const restartedAt = Date.now()
   const again = await startApp({ profileDir: dir, settings: null })
   await sleep(3000)
   await openDrawer(again)
@@ -1241,17 +1689,33 @@ async function pauseQuitResume (app, swarm, dir, downloads, release, { pauseAt, 
   t = await tor(again, release)
   const after = t ? fetched(t) : null
   check('after the restart the row is there and reads Paused', /Paused/.test(await card(again, release) || ''), await card(again, release))
-  check('it kept the bytes it had (but for pieces that were still arriving)', t && after >= before - allowance && after > 0, { before, after, pieceLength: t?.pieceLength })
+  const heldAfter = t ? await heldPieces(again, release) : null
+  check('it kept every whole piece it had (pieces still arriving when it was paused are not kept)', t && heldAfter >= held && after > 0, { piecesBefore: held, piecesAfter: heldAfter, bytesBefore: before, bytesAfter: after, pieceLength: t?.pieceLength })
   await sleep(4000)
   check('and fetches nothing until resumed', fetched(await tor(again, release)) === after)
-  note(`trackers it asks after the restart: ${await again.worker(`JSON.stringify(globalThis.client.torrents.find((t) => t.infoHash === '${release.infoHash}')?.announce || [])`)}`)
+  const asks = JSON.parse(await again.worker(`JSON.stringify(globalThis.client.torrents.find((t) => t.infoHash === '${release.infoHash}')?.announce || [])`))
+  note(`trackers it has after the restart: ${JSON.stringify(asks)}`)
+  if (publicSwarm) check('after the restart it has the release\'s own trackers again, beside the list from Settings', asks.some((url) => /explodie|btorrent|fastcast|leechers-paradise|empire-js/.test(url)) && asks.some((url) => /opentrackr|stealth\.si/.test(url)), asks)
+  else {
+    check('after the restart it has the release\'s own tracker again, beside the one from Settings', asks.includes(swarm.announce) && asks.includes(swarm.settingsAnnounce), asks)
+    // Still paused: 20 s more with no announce (what it said while loading is noted).
+    const quietFrom = Date.now()
+    await sleep(20_000)
+    note(`heard from it since the restart, while paused: ${JSON.stringify(swarm.fromApp(release, { since: restartedAt }).map((h) => `${h.tracker}:${h.event}@${Math.round((h.at - restartedAt) / 1000)}s`))}`)
+    check('after the restart, paused: no announce in 20 s', swarm.fromApp(release, { since: quietFrom }).length === 0, swarm.fromApp(release, { since: quietFrom }).map((h) => `${h.tracker}:${h.event}`))
+  }
   note(`on disk before the quit ${JSON.stringify(diskBefore)}, after the restart ${JSON.stringify(sizesOf(downloads, release))}`)
   await shot(again, `${shots}b-after-restart-paused`)
+  const resumedAt = Date.now()
   const offered2 = await cardMenu(again, release, 'Resume')
   note(`row menu after the restart: ${JSON.stringify(offered2)} (first row text: ${row})`)
   let least = Infinity
   await until(async () => { const now = fetched(await tor(again, release)); least = Math.min(least, now); return now > after + 4 * PIECE }, 'Resume downloads more', publicSwarm ? 180_000 : 60_000, 200)
   check('Resume continues from the bytes it had (the count never fell back)', least >= after, { after, least })
+  if (!publicSwarm) {
+    const said = swarm.fromApp(release, { since: resumedAt }).map((h) => `${h.tracker}:${h.event}`)
+    check('Resume: it announces itself again, to its own tracker too (the seeder is only there)', said.includes('own:start'), said)
+  }
   t = await tor(again, release)
   if (publicSwarm) {
     note(`after Resume: ${t.peers} peers (${JSON.stringify(t.wires)}), ${t.down} B/s`)
@@ -1311,6 +1775,7 @@ if (mode === 'fixtures') {
       if (app) {
         await app.shot(`stopped-${mode}`)
         console.log(`  video ${JSON.stringify(await video(app))}; engine ${JSON.stringify(await engine(app))}`)
+        console.log(`  the engine's side of its link to the window: ${await app.worker('JSON.stringify({ client: !!globalThis.client, destroyed: !!globalThis.client?.destroyed, connectedToTheWindow: typeof globalThis.client?.message === "function" })').catch((e) => e.message)}`)
         console.log(`  screen: ${(await app.evaluate('document.body.innerText')).replace(/\n+/g, ' | ').slice(0, 600)}`)
         console.log(`  toasts: ${JSON.stringify(await app.toasts())}`)
         // The local swarm's side: who the seeder is connected to, and who the tracker lists, for each release.
