@@ -7,6 +7,7 @@
   import { TORRENT, COMMON } from '@/modules/bridge.js'
   import { loadingSession, loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents } from '@/modules/torrent.js'
   import { scanLibraryFolders, verifyDiskMap } from '@/modules/library/index.js'
+  import { drawerRequest } from '@/modules/library/drawerRequest.js'
   import { page } from '@/modules/navigation.js'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
   import TorrentCard from '@/routes/torrentManager/components/TorrentCard.svelte'
@@ -24,6 +25,17 @@
   let scanErrors = []
 
   const PRIORITY_RANK = { high: 0, normal: 1, low: 2 }
+
+  // Opened from the Library's "Other downloads" figure: the biggest first, until the bar is folded again (space tools).
+  let sortBySize = false
+  const bySize = (list, on) => on ? [...list].sort((a, b) => (Number(b.size) || 0) - (Number(a.size) || 0)) : list
+  $: if ($drawerRequest) {
+    sortBySize = $drawerRequest.sort === 'size'
+    if (onLibrary) libraryOpen = true
+    else { open = true; pinnedClosed = false }
+    drawerRequest.value = null
+  }
+  $: if (!expanded) sortBySize = false
 
   function filterResults (results, searchText) {
     const dedupe = results.filter((torrent, index, arr) => arr.findIndex(_torrent => _torrent.infoHash === torrent.infoHash) === index)
@@ -106,9 +118,9 @@
   $: disableRescan = ($seedingTorrents?.length + $stagingTorrents?.length + 1) >= settings.value.seedingLimit && !settings.value.torrentPersist
   $: hasLoaded = !!$loadedTorrent?.infoHash
   $: filteredLoaded = hasLoaded && matchPhrase(searchText, $loadedTorrent?.name, 0.4, false, true)
-  $: filteredStaging = sortByPriority(filterResults($stagingTorrents, searchText) || [])
-  $: filteredSeeding = filterResults($seedingTorrents, searchText) || []
-  $: filteredCompleted = filterResults($completedTorrents, searchText) || []
+  $: filteredStaging = bySize(sortByPriority(filterResults($stagingTorrents, searchText) || []), sortBySize)
+  $: filteredSeeding = bySize(filterResults($seedingTorrents, searchText) || [], sortBySize)
+  $: filteredCompleted = bySize(filterResults($completedTorrents, searchText) || [], sortBySize)
   $: foundResults = !(searchText?.length && !filteredLoaded && !filteredStaging.length && !filteredSeeding.length && !filteredCompleted.length)
 
   $: staging = $stagingTorrents?.length || 0

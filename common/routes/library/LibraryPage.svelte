@@ -33,16 +33,21 @@
   import StatusTabs from '@/routes/library/components/StatusTabs.svelte'
   import LibraryShowCard from '@/routes/library/components/LibraryShowCard.svelte'
   import LibraryDetailsPanel from '@/routes/library/components/LibraryDetailsPanel.svelte'
+  import DeleteFilesDialog from '@/routes/library/components/DeleteFilesDialog.svelte'
+  import { formatBytes, showBytes, libraryBytes, otherDownloadBytes, watchedAndFinished, driveUsage } from '@/modules/library/storage.js'
+  import { drawerRequest } from '@/modules/library/drawerRequest.js'
 
   const debug = Debug('ui:library:page')
 
-  /** @typedef {'title' | 'progress' | 'episodes' | 'score'} SortKey */
+  /** @typedef {'title' | 'progress' | 'episodes' | 'size' | 'score'} SortKey */
 
   /** @type {Array<{ key: SortKey, label: string, align: 'start' | 'center' | 'end' }>} */
   const SORT_COLUMNS = [
     { key: 'title', label: 'Title', align: 'start' },
     { key: 'progress', label: 'Progress', align: 'start' },
     { key: 'episodes', label: 'Episodes', align: 'center' },
+    // Space on disk (owner 2026-11-10: "proper tools to manage space"): a shared download counts for each show it holds.
+    { key: 'size', label: 'Size', align: 'end' },
     { key: 'score', label: 'Score', align: 'end' }
   ]
 </script>
@@ -159,6 +164,8 @@
       cmp = ap - bp || a.watched - b.watched
     } else if (key === 'episodes') {
       cmp = (a.total || 0) - (b.total || 0) || a.watched - b.watched
+    } else if (key === 'size') {
+      cmp = showBytes(a) - showBytes(b)
     } else if (key === 'score') {
       cmp = (Number(a.media?.mediaListEntry?.score) || 0) - (Number(b.media?.mediaListEntry?.score) || 0)
     }
@@ -172,6 +179,80 @@
       sortKey = key
       sortAsc = key === 'title'
     }
+  }
+
+  // ---- Space tools (owner 2026-11-10; .local/app-audit-2026-11-10/space-tools-spec.md, approved with the coordinator's changes) ----
+  // Every show on every tab, for the totals and "Select watched and finished".
+  $: allMedia = [...new Map(STATUSES.flatMap((st) => mediaForLibraryTab(st, lists)).map((m) => [m.id, m])).values()]
+  $: allCards = buildCards(allMedia, $libraryDiskMap, torrentSet)
+  /** @type {Array<{ drive: string, free: number, total: number, library: number }>} */
+  let drives = []
+  async function refreshDrives () {
+    try { drives = driveUsage(await COMMON.diskSpace(), allCards) } catch { drives = [] }
+  }
+  $: if (allCards) refreshDrives()
+  $: usedBytes = libraryBytes(allCards)
+  $: libraryHashes = allCards.flatMap((c) => c.torrentHashes || [])
+  $: otherBytes = otherDownloadBytes([$loadedTorrent, ...($stagingTorrents || []), ...($seedingTorrents || []), ...($completedTorrents || [])].filter(Boolean), libraryHashes)
+
+  let selectMode = false
+  /** @type {Set<number>} */
+  let checked = new Set()
+  /** @type {number | null} the last row ticked, for Shift-click ranges */
+  let lastChecked = null
+  $: checkedCards = allCards.filter((c) => checked.has(c.media.id))
+  $: checkedBytes = checkedCards.reduce((sum, c) => sum + showBytes(c), 0)
+  function onCheck (card, on, e) {
+    const next = new Set(checked)
+    const ids = filteredCards.map((c) => c.media.id)
+    if (e?.shiftKey && lastChecked != null && ids.includes(lastChecked)) {
+      const [from, to] = [ids.indexOf(lastChecked), ids.indexOf(card.media.id)].sort((x, y) => x - y)
+      for (const c of filteredCards.slice(from, to + 1)) if (showBytes(c)) on ? next.add(c.media.id) : next.delete(c.media.id)
+    } else on ? next.add(card.media.id) : next.delete(card.media.id)
+    lastChecked = card.media.id
+    checked = next
+  }
+  function selectWatchedFinished () {
+    checked = new Set([...checked, ...watchedAndFinished(allCards)])
+  }
+  function endSelect () {
+    selectMode = false
+    checked = new Set()
+    lastChecked = null
+  }
+
+  /** @type {null | { shows: Array<{ title: string, bytes: number }>, keptBytes: number, plans: Array<{ card: any, plan: any }> }} */
+  let deleteAsk = null
+  let deleting = false
+  function askDelete () {
+    const plans = checkedCards.map((card) => ({ card, plan: removalPlanFor(card) }))
+    const sizeOf = (card, paths) => paths.reduce((sum, p) => sum + (Number(card.files.find((f) => f.path === p)?.size) || 0), 0)
+    deleteAsk = {
+      plans,
+      shows: plans.map(({ card, plan }) => ({ title: anilistClient.title(card.media), bytes: sizeOf(card, plan.paths) })).filter((s) => s.bytes > 0),
+      keptBytes: plans.reduce((sum, { card, plan }) => sum + sizeOf(card, plan.keptPaths), 0)
+    }
+  }
+  async function confirmDelete () {
+    if (!deleteAsk) return
+    deleting = true
+    let freed = 0
+    let failedCount = 0
+    try {
+      for (const { card, plan } of deleteAsk.plans) {
+        const { deleted, failed } = await carryOutRemoval(card, plan, { quiet: true })
+        freed += deleted.reduce((sum, p) => sum + (Number(card.files.find((f) => f.path === p)?.size) || 0), 0)
+        failedCount += failed.length
+      }
+    } finally {
+      deleting = false
+      deleteAsk = null
+      endSelect()
+    }
+    await refreshDrives()
+    const free = drives.length === 1 ? ` Free on ${drives[0].drive.replace(/\\$/, '')}: ${formatBytes(drives[0].free)}.` : ''
+    if (failedCount) toast.error('Some files were not deleted', { description: `Deleted ${formatBytes(freed)}. ${failedCount} file${failedCount === 1 ? '' : 's'} could not be deleted: one may be open in the player or another program.`, duration: 9000 })
+    else toast.success(`Deleted ${formatBytes(freed)}`, { description: free.trim() || undefined, duration: 6000 })
   }
 
   $: filteredCards = cards
@@ -257,9 +338,10 @@
    * show, and tells AutoGrab not to fetch back the episodes that really went.
    * @param {any} card
    * @param {ReturnType<typeof removalPlanFor>} plan
-   * @param {{ episode?: number | null, label?: string }} [opts]
+   * @param {{ episode?: number | null, label?: string, quiet?: boolean }} [opts] `quiet`: no message (a delete of several shows says one)
+   * @returns {Promise<{ deleted: string[], failed: any[] }>}
    */
-  async function carryOutRemoval (card, plan, { episode = null, label = '' } = {}) {
+  async function carryOutRemoval (card, plan, { episode = null, label = '', quiet = false } = {}) {
     let deleted = []
     let failed = []
     if (plan.paths.length) {
@@ -269,6 +351,7 @@
     for (const hash of plan.removeHashes) await untrack(hash, { destroyStore: true })
     await declineDeletedEpisodes(card.media.id, episodesGone({ plan, files: card.files, deleted, episode }))
 
+    if (quiet) return { deleted: deleted || [], failed: failed || [] }
     if (failed?.length) {
       debug('Files not deleted:', failed)
       const count = `${failed.length} file${failed.length === 1 ? '' : 's'} could not be deleted.`
@@ -284,6 +367,7 @@
         duration: 5000
       })
     }
+    return { deleted: deleted || [], failed: failed || [] }
   }
 
   // A download that also holds another show is never removed from here (`planRemoval`): its files stay, and the viewer is told
@@ -409,6 +493,31 @@
     {:else if listsError}
       <div class='text-muted py-40 text-center'>Could not load your lists: {listsError?.message || listsError}</div>
     {:else}
+      <!-- Space on disk: what the Library's shows take (each file once), each drive's free space, and downloads no show claims
+           (opens the download bar, biggest first). In select mode the line is the selection's bar. -->
+      <div class='storage-line d-flex align-items-center flex-wrap text-muted font-size-13 mb-10'>
+        {#if selectMode}
+          <span class='text-white'>{checked.size} {checked.size === 1 ? 'show' : 'shows'} · {formatBytes(checkedBytes)}</span>
+          <span class='storage-hint'>Shift-click ticks a range.</span>
+          <button type='button' class='btn btn-sm btn-secondary' on:click={selectWatchedFinished}>Select watched and finished</button>
+          <button type='button' class='btn btn-sm btn-danger-dim' disabled={!checked.size} on:click={askDelete}>Delete files…</button>
+          <button type='button' class='btn btn-sm btn-link text-muted' on:click={endSelect}>Cancel</button>
+        {:else}
+          <span>Library: {formatBytes(usedBytes)}</span>
+          {#each drives as drive (drive.drive)}
+            <span class='drive' title={`Library ${formatBytes(drive.library)} · other files ${formatBytes(Math.max(0, drive.total - drive.free - drive.library))} · free ${formatBytes(drive.free)}`}>
+              <span class='drive-bar' aria-hidden='true'>
+                <span class='drive-lib' style='width: {Math.min(100, (drive.library / drive.total) * 100)}%'></span><span class='drive-other' style='width: {Math.max(0, Math.min(100, ((drive.total - drive.free - drive.library) / drive.total) * 100))}%'></span>
+              </span>
+              Free on {drive.drive.replace(/\\$/, '')} {formatBytes(drive.free)} of {formatBytes(drive.total)}
+            </span>
+          {/each}
+          {#if otherBytes > 0}
+            <button type='button' class='btn btn-link btn-sm text-muted p-0 other-link' on:click={() => { drawerRequest.value = { sort: 'size' } }}>Other downloads: {formatBytes(otherBytes)}</button>
+          {/if}
+          <button type='button' class='btn btn-sm btn-secondary ml-auto' disabled={!usedBytes} on:click={() => { selectMode = true }}>Select</button>
+        {/if}
+      </div>
       <div class='library-split flex-1 min-h-0 d-flex'>
         <!-- The torrent modal's Raw list table: one framed block, a sticky shaded header, dense rows. -->
         <div class='list-pane flex-1 min-h-0 d-flex flex-column overflow-hidden'>
@@ -432,6 +541,9 @@
                 {#each filteredCards.slice(0, renderLimit) as card (card.media.id)}
                   <LibraryShowCard
                     {card}
+                    selectable={selectMode}
+                    checked={checked.has(card.media.id)}
+                    {onCheck}
                     selected={card.media.id === selectedMediaId}
                     onSelect={selectCard}
                     onPlay={handlePlay}
@@ -475,12 +587,15 @@
       </div>
     </div>
   {/if}
+  {#if deleteAsk}
+    <DeleteFilesDialog shows={deleteAsk.shows} keptBytes={deleteAsk.keptBytes} busy={deleting} onConfirm={confirmDelete} onCancel={() => { deleteAsk = null }} />
+  {/if}
 </div>
 
 <style>
   /* Title / Progress / Episodes / Score, read by the header here and by each LibraryShowCard row. */
   .library-page {
-    --library-cols: minmax(0, 1.25fr) minmax(12rem, 1fr) 9rem 7rem;
+    --library-cols: minmax(0, 1.25fr) minmax(12rem, 1fr) 9rem 8rem 7rem;
   }
   .toolbar {
     gap: 1.6rem;
@@ -578,11 +693,41 @@
   }
   @media (max-width: 1100px) {
     .library-page {
-      --library-cols: minmax(0, 1.2fr) minmax(10rem, 1fr) 8rem 6rem;
+      --library-cols: minmax(0, 1.2fr) minmax(10rem, 1fr) 8rem 7rem 6rem;
     }
     .details-pane {
       width: min(44%, 40rem);
       min-width: 26rem;
     }
+  }
+  .storage-line {
+    gap: 0.6rem 1.6rem;
+    min-height: 3rem;
+  }
+  .drive {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+  }
+  /* One flat bar per drive: the Library's part brighter, other files dim, free empty. */
+  .drive-bar {
+    display: inline-flex;
+    width: 8rem;
+    height: 0.6rem;
+    border-radius: 0.3rem;
+    overflow: hidden;
+    background: hsla(0, 0%, 100%, 0.08);
+  }
+  .drive-lib {
+    background: hsla(0, 0%, 100%, 0.55);
+  }
+  .drive-other {
+    background: hsla(0, 0%, 100%, 0.22);
+  }
+  .storage-hint {
+    font-size: 1.2rem;
+  }
+  .other-link {
+    text-decoration: underline dotted;
   }
 </style>
