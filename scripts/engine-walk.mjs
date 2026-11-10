@@ -1703,13 +1703,15 @@ points.preload = async () => {
 }
 
 // The torrent engine's process is made to crash (the debugger's own "crash this page"); downloads are then asked for while it
-// is away, with the call the release list makes (window.torrent.stage). Each must be in the new engine, the engine must come
-// back by itself, and the app must not be left saying "Torrent engine unavailable".
+// is away, from the release list as a viewer does ("Download as torrent"). Each must be in the new engine, the engine must
+// come back by itself, and the app must not be left saying "Torrent engine unavailable".
+// `--direct`: the call under the release list instead (window.torrent.stage), which skips the app's own keeping of asks.
 // `--busy`: every core is kept busy from the crash on, so the reconnect needs several tries: the case in which, on 2026-11-10,
 // what was asked in the gap never arrived and the app gave up after five tries.
 // `--probe-build <dir>`: another build (the one from before the fix) instead of this checkout's.
 points.pgap = async () => {
   const busy = process.argv.includes('--busy')
+  const direct = process.argv.includes('--direct')
   const buildDir = arg('--probe-build') ? resolve(arg('--probe-build')) : null
   const ids = ['many01', 'many02', 'many03', 'many04', 'many05', 'many06']
   const { app, swarm } = await setup('pgap', { only: ids, buildDir })
@@ -1732,9 +1734,12 @@ points.pgap = async () => {
   const t0 = Date.now()
   const asked = []
   for (const r of rel.slice(1)) {
-    await stage(r).catch(() => {})
-    asked.push({ name: r.name, hash: r.infoHash, atMs: Date.now() - t0 })
-    await sleep(busy ? 5000 : 800)
+    const atMs = Date.now() - t0
+    const done = direct
+      ? await stage(r).then(() => true).catch(() => false)
+      : await queueFromList(app, 1, r, { seen: false }).then(() => true).catch((e) => { note(`could not queue ${r.name} from the list: ${String(e.message).slice(0, 120)}`); return false })
+    if (done) asked.push({ name: r.name, hash: r.infoHash, atMs })
+    await sleep(direct ? (busy ? 5000 : 800) : 500)
   }
   let backMs = null
   for (; Date.now() - t0 < 240_000; await sleep(500)) if (await up()) { backMs = Date.now() - t0; break }
@@ -1752,7 +1757,7 @@ points.pgap = async () => {
   check('every download asked for while the engine was away reached it', asked.length > 0 && !missing.length, missing.map((a) => `${a.name} (asked ${(a.atMs / 1000).toFixed(1)} s after the crash)`))
   const last = toasts.at(-1) || ''
   check('the app is not left on "Torrent engine unavailable"', !/unavailable/i.test(JSON.stringify(last)), [JSON.stringify(last)])
-  console.log(`PGAP ${buildDir ? 'probe-build' : 'this-build'} ${busy ? 'busy' : 'quiet'} back=${backMs === null ? 'never' : Math.round(backMs / 100) / 10 + 's'} asked=${asked.length} arrived=${arrived.length} unavailable-toast=${toasts.some((t) => /unavailable/i.test(JSON.stringify(t)))}`)
+  console.log(`PGAP ${buildDir ? 'probe-build' : 'this-build'} ${busy ? 'busy' : 'quiet'} ${direct ? 'direct' : 'list'} back=${backMs === null ? 'never' : Math.round(backMs / 100) / 10 + 's'} asked=${asked.length} arrived=${arrived.length} unavailable-toast=${toasts.some((t) => /unavailable/i.test(JSON.stringify(t)))}`)
   await finish([app])
 }
 
