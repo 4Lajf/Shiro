@@ -81,7 +81,6 @@ function fakeIndex (routes) {
   assert.equal(client.status(T), 'idle', 'past the TTL the answer is not used')
   await client.prefetch(T)
   assert.equal(idx.calls.length, 2)
-  assert.deepEqual(client.sharedSeederChecks(), { [hex('a')]: { seeders: 9, at: Date.parse('2026-11-01T11:00:00.000Z') } })
   // A target without an id or episode is never asked.
   await client.prefetch({ anilistId: 70 })
   assert.equal(idx.calls.length, 2)
@@ -195,8 +194,7 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
 
 // 4b. One layout (owner 2026-11-03: no backwards compatibility): an episode is read from /anime/anilist/{id}/{ep}.json only, never a
 // bucket or the whole-show file. The server answers POST /requests itself: 200 { episode } is kept at once; 202 { retryAfterSeconds,
-// poll, queue } re-reads `poll` once after the wait (5-300 s) and keeps the queue for the screen; 503 is not asked again before
-// its retry-after.
+// poll, queue } re-reads `poll` once after the wait (5-300 s); 503 is not asked again before its retry-after.
 {
   const T5 = { anilistId: 2118, nextEpisode: 5 }
   // 200: the answer itself.
@@ -207,7 +205,7 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   assert.deepEqual(client.releases(T5).map((r) => r.btih[0]), ['a', 'b'], '200 { episode }: used at once')
   assert.deepEqual(idx.bucketCalls, [], 'no bucket or health.json read, ever')
   assert.deepEqual(idx.calls.map((c) => `${c.method} ${new URL(c.url).pathname}`), ['GET /anime/anilist/2118/5.json', 'POST /requests'])
-  // 202: the poll file after the server's wait, clamped to 5-300 s; the queue is kept until the answer lands.
+  // 202: the poll file after the server's wait, clamped to 5-300 s.
   for (const [seconds, ms] of [[40, 40000], [1, 5000], [9999, 300000], [undefined, 5000]]) {
     const routes = { '/requests': { status: 202, body: { queued: true, retryAfterSeconds: seconds, poll: '/anime/anilist/2118/5.json', queue: { position: 3, estimatedWaitSeconds: 40 } } } }
     const idx2 = fakeIndex(routes)
@@ -216,12 +214,11 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
     await client2.prefetch(T5)
     await settle(); await settle()
     assert.deepEqual(timers.map((t) => t.wait), [ms], `retryAfterSeconds ${seconds}`)
-    assert.deepEqual(client2.queue(T5), { position: 3, estimatedWaitSeconds: 40 })
+    assert.deepEqual(client2.releases(T5), [], 'queued: no rows until the poll file answers')
     routes['/anime/anilist/2118/5.json'] = { status: 200, body: { count: 2, releases: answer.releases } }
     timers[0].fn()
     await settle(); await settle()
     assert.deepEqual(client2.releases(T5).map((r) => r.btih[0]), ['a', 'b'], 'the poll file answers the episode')
-    assert.equal(client2.queue(T5), null, 'answered: no queue any more')
     assert.ok(idx2.calls.filter((c) => c.url === 'http://index.test/anime/anilist/2118/5.json').length === 2, 'the poll path the server named')
   }
   // A poll naming the old whole-show file is not followed: the episode's own file is read.
@@ -356,7 +353,7 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   for (const k of ['episodeTitles', 'loadEpisodeTitles']) assert.equal(k in client, false, k)
 }
 
-// 9. The server's whole answer per episode: kept as served, its pool read from the pool file once per bucket.
+// 9. The server's whole answer per episode: kept as served. Its candidate pool file is never read: no screen shows it.
 {
   const now = Date.parse('2026-11-01T12:00:00Z')
   const served = {
@@ -378,15 +375,8 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   assert.deepEqual(client.answer(T), served)
   assert.equal(client.answer(T).handoff.torrentUrl, 'https://nyaa.si/download/11.torrent')
   assert.equal(client.answer({ anilistId: 70, nextEpisode: 4 }), null, 'an episode without an answer has none')
-  const [pool, again] = await Promise.all([client.loadPool(T), client.loadPool(T)])
-  assert.deepEqual(pool.map((r) => r.title), ['A', 'B'])
-  assert.deepEqual(again, pool)
-  assert.equal(idx.calls.filter((c) => new URL(c.url).pathname === '/anime/pool/7.json').length, 1, 'one read of the pool file')
-  assert.deepEqual(await client.loadPool({ anilistId: 70, nextEpisode: 4 }), [], 'no answer, no pool')
-  const down = createReleaseIndexClient({ base: 'http://index.test', schedule: () => {}, now: () => now,
-    fetch: async (url, init) => new URL(url).pathname.startsWith('/anime/pool/') ? Promise.reject(new Error('down')) : idx.fetch(url, init) })
-  await down.prefetch(T)
-  assert.equal(await down.loadPool(T), null, 'an unreachable pool file is null, never a throw')
+  assert.deepEqual(idx.calls.filter((c) => new URL(c.url).pathname.startsWith('/anime/pool/')), [], 'the pool file is not read')
+  for (const k of ['loadPool', 'sharedSeederChecks', 'queue']) assert.equal(k in client, false, k)
 }
 
 // 10. No whole-show file is read by any client here, and the app's code names none (owner: no backwards compatibility; the server

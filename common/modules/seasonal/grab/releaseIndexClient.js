@@ -77,9 +77,6 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
 
   const fresh = (key) => { const a = answers.get(key); return a && now() - a.at < ttlMs ? a : null }
 
-  /** @type {Map<string, any>} `${id}:${ep}` -> the server's queue for an asked episode (position, wait), while it is queued */
-  const queued = new Map()
-
   /** Keep one episode's answer. @param {string} id @param {string} n @param {any} e */
   function storeEpisode (id, n, e) {
     // Stale rows are the episode's own (`episodes[n].possiblyInaccurate`); private-tracker-only rows are the pipeline answer's
@@ -91,14 +88,13 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       // pick{winner,ranked}, attempts, selectedFiles, deliveryPlan, handoff{torrentUrl,...}, usenet, failureReason, retry, flags, pool ref.
       answer: e?.answer && typeof e.answer === 'object' ? e.answer : null })
     failed.delete(`${id}:${n}`)
-    queued.delete(`${id}:${n}`)
   }
 
   /**
    * Ask the index server to judge an episode its file does not list (`POST /requests`, docs/coolify.md in the index repo):
    * - 200 `{ episode }`: the answer itself, kept at once;
    * - 202 `{ queued, retryAfterSeconds, poll, queue }`: queued; `poll` (the episode's own file) is read once after
-   *   `retryAfterSeconds` (5-300 s), and `queue` (position, wait) is kept for the screen;
+   *   `retryAfterSeconds` (5-300 s); `queue` (position, wait) is not kept: no screen shows it;
    * - 503 `{ reasons }`: the server's publish guard refuses; not asked again before its `retry-after` (an hour);
    * - 429: too many requests (busy); not asked again before its `retry-after` or the usual gap, whichever is later.
    * @param {any} target @param {string} id @param {string} ep
@@ -122,7 +118,6 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
         return
       }
       if (res.status === 202) {
-        if (body?.queue) queued.set(key, body.queue)
         const seconds = Number(body?.retryAfterSeconds)
         const wait = Math.min(300, Math.max(5, Number.isFinite(seconds) ? seconds : 5))
         // Only the per-episode file is read: a `poll` naming anything else reads the episode's own path.
@@ -206,9 +201,6 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
 
   /** The releases of the target's episode in hand now (none while pending or after an outage). */
   const releases = (target) => { const key = keyOf(target); return (key && fresh(key)?.releases) || [] }
-
-  /** @type {Map<string, { at: number, pools: Record<string, any[]> } | Promise<any>>} by pool file path */
-  const poolFiles = new Map()
 
   /** The served answer of the target's episode in hand now, or null. */
   const answerOf = (target) => { const key = keyOf(target); return (key && fresh(key)?.answer) || null }
@@ -306,29 +298,6 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
      * The download hand-off is `handoff` (`torrentUrl`: the listing's public .torrent), the delivered release `delivered.hash`.
      */
     answer: answerOf,
-    /**
-     * The answer's candidate pool (served apart, `answer.pool.file` keyed by `answer.pool.key`): each row's hash, title, group, host,
-     * kind, size, seeders, trusted, SeaDex marks and why the pick refused it. [] when the answer has none; null when unreachable.
-     * Never rejects.
-     */
-    async loadPool (target) {
-      const ref = answerOf(target)?.pool
-      if (!ref?.file || !ref.key || !String(ref.file).startsWith('/anime/pool/')) return []
-      let entry = poolFiles.get(ref.file)
-      if (entry && !(entry instanceof Promise) && now() - entry.at >= ttlMs) entry = undefined
-      if (!entry) {
-        const controller = new AbortController()
-        const timer = setTimeout(() => controller.abort(), timeoutMs)
-        entry = getJson(ref.file, controller.signal)
-          .then((body) => { const kept = { at: now(), pools: body?.pools && typeof body.pools === 'object' ? body.pools : {} }; poolFiles.set(ref.file, kept); return kept })
-          .catch(() => { poolFiles.delete(ref.file); return null })
-          .finally(() => clearTimeout(timer))
-        poolFiles.set(ref.file, entry)
-      }
-      const kept = await entry
-      if (!kept) return null
-      return Array.isArray(kept.pools[ref.key]) ? kept.pools[ref.key] : []
-    },
     /** `releaseIndexSearch.js` rows: what the search's name stage and the walk read, plus the index's checks of the release. */
     rows: (target) => releases(target).map((r) => ({
       btih: r.btih,
@@ -363,8 +332,6 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       return key && failed.has(key) ? 'outage' : 'idle'
     },
     outages: () => ({ ...outages }),
-    /** The server's queue for an asked episode (position, estimated wait), or null once answered or never queued. */
-    queue: (target) => { const key = keyOf(target); return (key && queued.get(key)) || null },
     /**
      * The index's check of a release's nyaa listing (`GET /releases/{btih}/existence?maxAge=`): `{ nyaa, status: 'present' |
      * 'deleted' | null, checkedAt, stale? }`: the server rechecks Nyaa within the request; `stale: true` means it could not ask
@@ -430,20 +397,6 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       } finally {
         clearTimeout(timer)
       }
-    },
-    /** The shared seeder counts of every answer in hand, as the modal's hand checks: `{ hash: { seeders, at } }`. */
-    sharedSeederChecks () {
-      /** @type {Record<string, { seeders: number, at: number }>} */
-      const out = {}
-      for (const a of answers.values()) {
-        for (const r of a.releases) {
-          const s = r?.seedersShared
-          const at = Date.parse(s?.checkedAt || '')
-          if (!s || !Number.isSafeInteger(s.seeders) || !Number.isFinite(at) || !/^[a-f0-9]{40}$/.test(String(r.btih))) continue
-          if (!out[r.btih] || out[r.btih].at < at) out[r.btih] = { seeders: s.seeders, at }
-        }
-      }
-      return out
     },
     /**
      * Post a measured seeder count (only for a release the index listed: the index refuses others). Fire and forget; never rejects.
