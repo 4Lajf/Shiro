@@ -1,4 +1,3 @@
-import { nextAiring } from '@/modules/anime/anime.js'
 import { getSeasonalListEntries } from '../listTargets.js'
 import { getSeasonalSettings } from '../settings.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
@@ -59,16 +58,13 @@ export async function todayAiringMediaIds (dayAnchor = Date.now()) {
 }
 
 /**
- * Build AutoGrab work queue.
- * Default: one target per show at progress+1.
- * With backfillMax>1: also queue subsequent missing aired eps.
- * @param {{ forceEpisode?: Record<number, number>, includeUpcoming?: boolean, backfillMax?: number, todayOnly?: boolean }} [opts]
+ * Build AutoGrab work queue: one target per show, its next aired episode (progress+1) or the forced one.
+ * @param {{ forceEpisode?: Record<number, number>, todayOnly?: boolean, preferredGroup?: string }} [opts]
  * @returns {Promise<import('./types.js').GrabTarget[]>}
  */
 export async function buildGrabWorkQueue (opts = {}) {
   const settings = getSeasonalSettings()
   const entries = await getSeasonalListEntries()
-  const backfillMax = Math.max(1, Number(opts.backfillMax) || 1)
   const todayOnly = !!opts.todayOnly
   const todayIds = todayOnly ? await todayAiringMediaIds() : null
   if (todayOnly) debug(`todayOnly: ${todayIds?.size || 0} shows airing today`)
@@ -105,22 +101,14 @@ export async function buildGrabWorkQueue (opts = {}) {
 
     const latestAired = latestAiredFromSchedule(media)
     const forced = opts.forceEpisode?.[media.id]
-    const upcoming = nextAiring(media?.airingSchedule?.nodes)
-    const upcomingEp = upcoming?.episode
 
     /** @type {number[]} */
     const episodes = []
     if (forced != null) {
       episodes.push(forced)
     } else {
-      for (let i = 0; i < backfillMax; i++) {
-        const ep = progress + 1 + i
-        if (ep < 1) continue
-        const neededAired = ep <= latestAired
-        const neededUpcoming = opts.includeUpcoming && upcomingEp != null && ep === upcomingEp
-        if (!neededAired && !neededUpcoming) break
-        episodes.push(ep)
-      }
+      const ep = progress + 1
+      if (ep >= 1 && ep <= latestAired) episodes.push(ep)
     }
 
     for (const nextEpisode of episodes) {

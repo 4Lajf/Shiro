@@ -509,9 +509,9 @@ async function runSweep ({ manual = false, anilistId, episode, preferredGroup = 
       debug('prune failed', e)
     }
 
-    // One missed episode per show per check (fixed since the settings cut of 2026-11-10).
-    /** @type {{ forceEpisode?: Record<number, number>, backfillMax?: number, todayOnly?: boolean, preferredGroup?: string }} */
-    const queueOpts = { backfillMax: 1 }
+    // One missed episode per show per check (the work queue's only mode since the settings cut of 2026-11-10).
+    /** @type {{ forceEpisode?: Record<number, number>, todayOnly?: boolean, preferredGroup?: string }} */
+    const queueOpts = {}
     // Holds a multi-episode run to one group once the first episode has settled it.
     if (preferredGroup) queueOpts.preferredGroup = preferredGroup
     if (anilistId != null && episode != null) {
