@@ -100,6 +100,8 @@ export default class FinishedShelf {
       if (!done) client.addTorrent(cache, cache)
       else {
         this.rows.set(hash, savedRow({ name: cache.name, size: cache.length || 0, wantedSize, addedAt: Number(cache.cachedAt) || Date.now(), folder: client.folderOf(cache), paused: cache.paused, streamOnly: cache.streamOnly }))
+        // Rows appear as they are read, a few at a time.
+        client.reportSoon()
       }
     }
     // A download whose files are gone leaves the list, as it always did.

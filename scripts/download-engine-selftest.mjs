@@ -668,11 +668,14 @@ const scenarios = {
 
 const only = process.argv[2]
 if (only && !scenarios[only]) throw new Error(`No scenario named ${only}. Known: ${Object.keys(scenarios).join(', ')}`)
-const timeout = setTimeout(() => rejectFailure(new Error('Download engine test exceeded 4 minutes')), 240_000)
+// A time limit per scenario: one that hangs is named, and the list can grow without one limit for all of it.
+let timeout
 try {
   await Promise.race([failure, (async () => {
     for (const [name, run] of Object.entries(scenarios)) {
       if (only && name !== only) continue
+      clearTimeout(timeout)
+      timeout = setTimeout(() => rejectFailure(new Error(`Download engine scenario ${name} exceeded 4 minutes`)), 240_000)
       await run()
       console.log(`passed: ${name}`)
     }
