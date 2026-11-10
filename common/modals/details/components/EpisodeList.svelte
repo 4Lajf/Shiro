@@ -111,6 +111,8 @@
   }
 
   let requestId = 0
+  // ani.zip's answer is waited for this long; then the episodes are listed without it and the list is built again when it comes.
+  const ANIZIP_WAIT_MS = 2500
   // The app sources episode titles itself (owner 2026-11-04; `episodeTitle.js`): ani.zip's row, TVmaze's title (one cached
   // show list), AniList's streaming title, MyAnimeList's row (never the index server: release search only). Filler and
   // recap marks are MyAnimeList's (its own page, one per 100 episodes, cached); a card waits for it at most MAL_WAIT_MS.
@@ -121,8 +123,21 @@
     const _requestId = ++requestId
     const cancelled = () => _requestId !== requestId
 
-    const mappings = await getAniMappings(id).then((m) => m || {})
+    // The list does not wait for ani.zip without a limit: a slow or failing ani.zip (its requests queue behind a pause after one
+    // failure) left the page with no episode at all for as long as it took (seen twice on 2026-11-10). After ANIZIP_WAIT_MS the
+    // episodes are listed from AniList's count, and when the answer arrives the list is built again with its titles and pictures.
+    const asked = Promise.resolve(getAniMappings(id)).then((m) => m || {}).catch(() => ({}))
+    const early = await Promise.race([asked, new Promise((resolve) => setTimeout(() => resolve(null), ANIZIP_WAIT_MS))])
     if (cancelled()) return null
+    if (early === null) {
+      asked.then((late) => {
+        if (cancelled() || !late?.episodes) return
+        const again = load()
+        // Rows already on screen stay until the new list is ready; an empty page keeps its placeholder rows meanwhile.
+        if (!episodeList?.length) episodeLoad = again
+      })
+    }
+    const mappings = early || {}
     const tvmaze = await loadTvmazeEpisodeTitles(id, mappings)
     if (cancelled()) return null
     let usedTvmaze = false
