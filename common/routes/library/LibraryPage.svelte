@@ -34,6 +34,8 @@
   import LibraryShowCard from '@/routes/library/components/LibraryShowCard.svelte'
   import LibraryDetailsPanel from '@/routes/library/components/LibraryDetailsPanel.svelte'
   import DeleteFilesDialog from '@/routes/library/components/DeleteFilesDialog.svelte'
+  import { settings as appSettings } from '@/modules/settings.js'
+  import { temporaryFolder, usesTemporaryFolder, pickDownloadFolder } from '@/modules/downloadFolder.js'
   import { formatBytes, showBytes, libraryBytes, otherDownloadBytes, watchedAndFinished, driveUsage } from '@/modules/library/storage.js'
   import { drawerRequest } from '@/modules/library/drawerRequest.js'
 
@@ -486,6 +488,14 @@
   </div>
 
   <div class='content flex-1 overflow-hidden px-20 pb-20 d-flex flex-column min-h-0'>
+    {#if usesTemporaryFolder($appSettings)}
+      <!-- No download folder chosen (owner 2026-11-10): say where downloads go, that it is temporary, and offer the choice; signed
+         in or not (a signed-out viewer downloads too). -->
+      <div class='temp-folder d-flex align-items-center flex-wrap text-muted font-size-13 mb-10'>
+        <span>Downloads go to a temporary folder{#if $temporaryFolder}&nbsp;(<span class='text-white'>{$temporaryFolder}</span>){/if}. Files there are not kept safely: your system or a clean-up tool can delete them.</span>
+        <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' on:click={pickDownloadFolder}>Choose a folder</button>
+      </div>
+    {/if}
     {#if !isAuthorized()}
       <div class='text-muted py-40 text-center'>Sign in to see your library.</div>
     {:else if loadingLists}
@@ -703,6 +713,9 @@
   .storage-line {
     gap: 0.6rem 1.6rem;
     min-height: 3rem;
+  }
+  .temp-folder {
+    gap: 0.6rem 1.2rem;
   }
   .drive {
     display: inline-flex;

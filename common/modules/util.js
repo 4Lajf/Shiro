@@ -701,6 +701,8 @@ export const defaults = {
   showLabels: true,
   expandingSidebar: false,
   torrentPathNew: undefined,
+  // The viewer answered where downloads go (a folder, or the temporary one for now): the question is not asked again.
+  downloadFolderAsked: false,
   libraryFolders: [],
   donate: true,
   /** Shows Lobby (Watch Together) in the sidebar. */

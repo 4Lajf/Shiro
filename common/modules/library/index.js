@@ -11,7 +11,7 @@ import { loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents } fr
 import { planRemoval, torrentInfoByMedia } from './actions.js'
 import { COMMON } from '@/modules/bridge.js'
 import { SUPPORTS } from '@/modules/support.js'
-import { getLibraryRoots, scanLibraryFolders } from './scan.js'
+import { getLibraryRoots, scanLibraryFolders, loadDefaultDownloadFolder } from './scan.js'
 import { loadDiskMap, verifyDiskMap } from './diskMap.js'
 import Debug from 'debug'
 const debug = Debug('ui:library:index')
@@ -103,6 +103,7 @@ export function removalPlanFor (card, episode = null) {
  */
 export async function initLibrary () {
   loadDiskMap()
+  await loadDefaultDownloadFolder()
 
   const roots = getLibraryRoots()
   if (roots.length) {

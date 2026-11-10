@@ -20,6 +20,10 @@
     document.body.appendChild(node)
     return { destroy () { node.parentNode?.removeChild(node) } }
   }
+  /** Keyboard and remote start on Cancel, not on the page behind. */
+  function focusFirst (node) {
+    node.focus()
+  }
   function onKey (/** @type {KeyboardEvent} */ e) {
     if (e.key === 'Escape' && !busy) { e.stopPropagation(); onCancel() }
   }
@@ -27,7 +31,7 @@
 
 <svelte:window on:keydown={onKey} />
 <div class='dialog-layer' use:portal>
-  <button type='button' class='dialog-scrim' aria-label='Cancel' on:click={() => !busy && onCancel()}></button>
+  <button type='button' class='dialog-scrim' tabindex='-1' aria-label='Cancel' on:click={() => !busy && onCancel()}></button>
   <div class='dialog' role='dialog' aria-modal='true' aria-label='Delete files'>
     <div class='font-size-18 font-weight-semi-bold mb-10'>Delete {formatBytes(freed)} from {shows.length} {shows.length === 1 ? 'show' : 'shows'}?</div>
     <div class='show-list'>
@@ -44,7 +48,7 @@
     <div class='text-muted font-size-13 mt-5'>Your list does not change.</div>
     <div class='d-flex justify-content-end mt-20 gap-10'>
       <!-- Muted, as the app's other dialogs: the brightest thing on screen was Cancel (owner 2026-11-09: no blinding buttons). -->
-      <button type='button' class='btn bg-dark-light shadow-none border-0' disabled={busy} on:click={onCancel}>Cancel</button>
+      <button type='button' class='btn bg-dark-light shadow-none border-0' disabled={busy} on:click={onCancel} use:focusFirst>Cancel</button>
       <button type='button' class='btn bg-dark-light shadow-none border-0' disabled={busy || !freed} on:click={onConfirm}>{busy ? 'Deleting…' : `Delete ${formatBytes(freed)}`}</button>
     </div>
   </div>

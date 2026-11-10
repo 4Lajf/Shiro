@@ -14,6 +14,7 @@ import { playbackEpisode, stagedEpisodeList, createEpisodeRowMemory, createOnceG
 import { normalizeFileIndexHints, manualDeliveryOpts } from '@/modules/torrentDelivery.js'
 import { makeEngineConnect } from '@/modules/engineConnect.js'
 import { makeStageReplay } from '@/modules/stageReplay.js'
+import { askDownloadFolderOnce } from '@/modules/downloadFolder.js'
 import { get } from 'svelte/store'
 import Debug from 'debug'
 const debug = Debug('ui:torrent')
@@ -156,7 +157,7 @@ const stageReplay = makeStageReplay()
 /** The engine is connected (first start, or again after a crash): its client is set up, then what it never acknowledged is asked for again. */
 function afterEngineConnected () {
   setupTorrentClient()
-  for (const args of stageReplay.toAskAgain()) stage(...args)
+  for (const [torrentID, search, hash, downloadPath, episodes, opts] of stageReplay.toAskAgain()) stage(torrentID, search, hash, downloadPath, episodes, { ...(opts || {}), unattended: true })
 }
 // The tries never stop (engineConnect.js): on a busy PC the engine can need a minute to come back after a crash, and giving up
 // left the app without an engine although it did start. After `noticeAfter` failed tries the viewer is told once; the notice is
@@ -316,6 +317,8 @@ connectTorrentPort().then(() => {
 
 export async function add(torrentID, search, hash, magnet, base64 = false) {
   if (torrentID) {
+    // A play downloads too: the viewer is asked once where downloads go (downloadFolder.js).
+    await askDownloadFolderOnce()
     debug('Adding torrent', JSON.stringify({ torrentID, search, hash, magnet }))
     files.set([])
     page.navigateTo(page.PLAYER)
@@ -355,6 +358,9 @@ export async function add(torrentID, search, hash, magnet, base64 = false) {
  */
 export async function stage(torrentID, search, hash, downloadPath, episodes, opts) {
   if (torrentID) {
+    // A download the viewer started: asked once where downloads go. One the app starts by itself (AutoGrab, an ask repeated after
+    // the engine came back) never waits on a question.
+    if (!opts?.unattended) await askDownloadFolderOnce()
     // Kept until the engine acknowledges it. While the engine is known to be away (starting, or restarting after a crash)
     // nothing is sent: the ask is made when it is connected (afterEngineConnected).
     stageReplay.asked([torrentID, search, hash, downloadPath, episodes, opts])
@@ -378,7 +384,8 @@ export async function stage(torrentID, search, hash, downloadPath, episodes, opt
     // delivery field (AutoGrab) is left exactly as it was. `skipDeliveryHints` is the re-stage
     // after the picker answered for a pack whose derived hint matched no file
     // (`restageAfterChoice`): deriving the same hint again would veto it again.
-    if (search?.media?.format && !opts?.skipDeliveryHints && (opts == null || !Object.values(opts).some(value => value !== undefined))) {
+    // (`unattended` says who started the download, not what to deliver: it does not count as a delivery field.)
+    if (search?.media?.format && !opts?.skipDeliveryHints && (opts == null || !Object.entries(opts).some(([key, value]) => key !== 'unattended' && value !== undefined))) {
       opts = manualDeliveryOpts(search, opts)
     }
     // The index server's proven files (`source: 'index'`, torrentDelivery.js); anything else never selects a file.
