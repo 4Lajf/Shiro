@@ -312,5 +312,9 @@ try {
 } catch (e) { report.errors.push(`signed-in setup: ${e.message}`) }
 // The cards of both shows on the list that are airing, and not the page's "Couldn't load your anime list".
 await step('seasonal-home-signed-in', null, `document.body.innerText.includes(${JSON.stringify(fixture.longRunner.title.userPreferred)}) && document.body.innerText.includes(${JSON.stringify(fixture.airing.title.userPreferred)}) && !/load your anime list/i.test(document.body.innerText) && ${picturesOnScreen(2)}`, 45_000)
+// The account's sign-in has expired: no AniList error may follow (the notifications check sent its sign-in-only query without a
+// sign-in, and "Search Failed ... 401 - Unauthorized" came up at every launch until 2026-11-10).
+await sleep(5000)
+if (await evaluate('/401 - Unauthorized/.test(document.body.innerText)').catch(() => false)) report.errors.push('seasonal-home-signed-in: "401 - Unauthorized" on screen: a query that needs a sign-in went out without one')
 
 await finish(report.errors.length || report.steps.some((s) => !s.ok) ? 1 : 0)
