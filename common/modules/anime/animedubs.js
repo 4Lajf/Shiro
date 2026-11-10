@@ -1,3 +1,4 @@
+/* eslint-disable indent -- this file keeps upstream's 4-space indentation; a changed line in its class reads wrong at 2 */
 import { getRandomInt, matchPhrase } from '@/modules/util.js'
 import { printError,  status } from '@/modules/networking.js'
 import { cache, caches } from '@/modules/cache.js'
@@ -13,7 +14,12 @@ class MALDubs {
      dubLists = writable(Promise.resolve([]))
 
     constructor() {
-        this.dubLists.value = this.getMALDubs()
+        // A first load that fails with nothing stored (a new profile offline, or the app deciding it is offline while it loads) is no
+        // dub information, not an error nobody catches: "AbortedOffline: client is offline" reached the window uncaught (smoke, 2026-11-10).
+        this.dubLists.value = this.getMALDubs().catch((error) => {
+            debug('Failed to load the dubbed anime list at start, trying again within the hour:', error?.message || error)
+            return []
+        })
         //  update dubLists every hour
         setInterval(async () => {
             try {

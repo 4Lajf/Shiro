@@ -30,7 +30,8 @@
     $: getDubEpisodes($dubAiredLists, media?.id)
     async function getDubEpisodes(dubAiredLists, _) {
       if (banner) return
-      const aired = await dubAiredLists
+      // A feed that failed to load (the app offline) is no dub episode count, not an error on every card on screen.
+      const aired = await Promise.resolve(dubAiredLists).catch(() => null)
       const airing = dubAiring.value?.find(entry => entry.unaired && entry.media?.media?.id === media.id)
       const airedEpisodes = aired?.filter(ep => ep.id === media.id)?.map(ep => ep.episode.aired) || []
       const episodes = String((($isDubbed || $isPartial) && airedEpisodes.length > 0 && airedEpisodes.length) || (aired?.find(entry => entry.media?.media?.id === media.id)?.episodeNumber && '0') || (!$isPartial && media.status !== 'RELEASING' && media.status !== 'NOT_YET_RELEASED' && Number(media.seasonYear || 0) < 2025 && !airing && getMediaMaxEp(media)) || '')
@@ -39,12 +40,12 @@
 
     $: setLabel($dubLists, media?.id)
     async function setLabel(dubLists, _) {
-        const _dubLists = await dubLists
+        const _dubLists = await Promise.resolve(dubLists).catch(() => null)
         if (media?.idMal && _dubLists?.dubbed) {
             const episodeOrMedia = !episode || await malDubs.isDubMedia(data?.parseObject)
             isDubbed.set(episodeOrMedia && _dubLists.dubbed.includes(media.idMal))
             isPartial.set(episodeOrMedia && _dubLists.incomplete.includes(media.idMal))
-            getDubEpisodes(await dubAiredLists.value)
+            getDubEpisodes(dubAiredLists.value)
         }
     }
 

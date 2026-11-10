@@ -252,12 +252,12 @@ cdp.on((m) => {
   const resetAt = Number(h['x-ratelimit-reset']) * 1000 || (Number(h['retry-after']) ? Date.now() + Number(h['retry-after']) * 1000 : 0)
   anilistRefusals.push({ at: Date.now(), resetAt })
 })
-// The window's AniList and picture requests (coordinator 2026-11-10: two picture steps timed out on a busy PC with no refusal seen).
-// A failed step lists what it was still waiting for, and whether the app itself had stopped asking AniList: after one AniList request
-// that failed or was refused the app holds every AniList request for up to 61 s (providers/anilist/anilist.js, the limiter's 'failed'
-// handler), so a step that times out inside that hold says nothing about the page.
+// The window's requests to the outside: AniList, pictures, everything else (coordinator 2026-11-10: two picture steps timed out on
+// a busy PC with no refusal seen). A failed step lists what it was still waiting for, whether the app thought it was offline (its
+// own status bar), and whether the app had stopped asking AniList: after a refusal (429) it holds every AniList request for the time
+// AniList names (providers/anilist/retryWait.js), so a step that times out inside that hold says nothing about the page.
 const requests = new Map()
-const kindOf = (url, type) => /graphql\.anilist\.co/.test(url) ? 'anilist' : type === 'Image' && /^https?:/.test(url) ? 'image' : null
+const kindOf = (url, type) => /graphql\.anilist\.co/.test(url) ? 'anilist' : !/^https?:/.test(url) || /^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(url) ? null : type === 'Image' ? 'image' : 'other'
 cdp.on((m) => {
   const p = m.params
   if (m.method === 'Network.requestWillBeSent') {
@@ -289,13 +289,13 @@ function waitingSummary (t0) {
       hosts: [...new Set(pending.map((r) => r.host))].slice(0, 4)
     }
   }
-  // The app's own hold: an AniList request failed (no answer, 429 or 500) within 61 s before now and none was asked after it.
+  // The app's own hold: AniList refused a request (429) within 61 s before now and none was asked after it.
   const anilist = [...requests.values()].filter((r) => r.kind === 'anilist')
-  const bad = anilist.filter((r) => r.failed || r.status === 429 || r.status === 500).map((r) => r.doneAt || r.at)
+  const bad = anilist.filter((r) => r.status === 429).map((r) => r.doneAt || r.at)
   const lastBad = bad.length ? Math.max(...bad) : 0
   const askedAfter = anilist.some((r) => r.at > lastBad)
   const appPacing = !!lastBad && now - lastBad < SLEEP_MS + 5_000 && !askedAfter
-  return { anilist: sum('anilist'), images: sum('image'), appPacing, lastAnilistFailureS: lastBad ? Math.round((now - lastBad) / 1000) : null }
+  return { anilist: sum('anilist'), images: sum('image'), other: sum('other'), appPacing, lastAnilistFailureS: lastBad ? Math.round((now - lastBad) / 1000) : null }
 }
 await cdp.send('Network.enable')
 const refusedSince = (t) => anilistRefusals.filter((r) => r.at >= t)
@@ -303,13 +303,27 @@ const refusedSince = (t) => anilistRefusals.filter((r) => r.at >= t)
 // refusal path above runs against a real failure. The named step's first try; `<step>:both` its second try too.
 // --fake-anilist-drop <step>: the step's first AniList request gets no answer (connection reset), every other one goes through: one
 // failed request, to show what the app's own hold after it does to the page.
+// --fake-offline <step>: for the step's first 12 s nothing outside answers AniList or the app's connection check, then all is
+// normal again: the app goes offline and must come back and show the step's content by itself, with no reload.
 const dropStep = arg('--fake-anilist-drop', null)
 const fakeStep = arg('--fake-anilist-429', null) || dropStep
+const offlineStep = arg('--fake-offline', null)
+const OFFLINE_MS = 12_000
+let offlineUntil = 0
+let checksUnanswered = 0
+let sawAppOffline = false
+const appOffline = () => evaluate('!!document.querySelector(".status-bar.offline")').catch(() => false)
 let faking = false
 let dropped = false
-if (fakeStep) {
+if (fakeStep || offlineStep) {
   cdp.on((m) => {
     if (m.method !== 'Fetch.requestPaused') return
+    const isAnilist = /graphql\.anilist\.co/.test(m.params.request.url)
+    if (Date.now() < offlineUntil) {
+      if (!isAnilist) checksUnanswered++
+      return cdp.send('Fetch.failRequest', { requestId: m.params.requestId, errorReason: 'InternetDisconnected' }).catch(() => {})
+    }
+    if (!isAnilist || !fakeStep) return cdp.send('Fetch.continueRequest', { requestId: m.params.requestId }).catch(() => {})
     const drop = dropStep && faking && !dropped
     if (drop) { dropped = true; log(`${dropStep}: the step's first AniList request is left unanswered (connection reset)`) }
     const reply = drop
@@ -319,7 +333,7 @@ if (fakeStep) {
       : cdp.send('Fetch.continueRequest', { requestId: m.params.requestId })
     reply.catch(() => {})
   })
-  await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*graphql.anilist.co*' }] })
+  await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*graphql.anilist.co*' }, ...(offlineStep ? [{ urlPattern: '*cp.cloudflare.com*' }] : [])] })
 }
 
 async function step (name, action, ready, ms = 20_000) {
@@ -327,8 +341,18 @@ async function step (name, action, ready, ms = 20_000) {
   let ok = false
   let error = null
   faking = fakeStep === name || fakeStep === `${name}:both`
+  if (offlineStep === name) {
+    offlineUntil = Date.now() + OFFLINE_MS
+    log(`${name}: nothing outside answers AniList or the connection check for ${OFFLINE_MS / 1000} s`)
+    setTimeout(async () => { sawAppOffline = await appOffline() }, OFFLINE_MS - 1_500)
+  }
   try { if (action) await action(); ok = (await waitFor(ready, ms)) != null } catch (e) { error = e.message }
   faking = false
+  if (offlineStep === name) {
+    log(`${name}: ${checksUnanswered} connection check(s) left unanswered; the app showed "offline" at ${(OFFLINE_MS - 1_500) / 1000} s: ${sawAppOffline}`)
+    // A fake that did not take the app offline proves nothing about coming back.
+    if (!sawAppOffline) report.errors.push(`${name}: --fake-offline did not take the app offline`)
+  }
   let notJudged = false
   if (!ok && refusedSince(t0).length) {
     const resetAt = Math.max(...refusedSince(t0).map((r) => r.resetAt || 0))
@@ -343,16 +367,18 @@ async function step (name, action, ready, ms = 20_000) {
     faking = false
     if (!ok && refusedSince(t1).length) notJudged = 'AniList limited'
   }
-  const waiting = ok ? null : waitingSummary(t0)
-  // Inside the app's own AniList hold the step's content could not come; that is an app defect of its own, not this page's verdict.
+  const waiting = ok ? null : { ...waitingSummary(t0), appOffline: await appOffline() }
+  // Inside the app's own AniList hold the step's content could not come; that is not this page's verdict.
   if (!ok && !notJudged && waiting.appPacing) notJudged = 'app pacing'
   report.steps.push({ name, ok, notJudged: !!notJudged, ...(notJudged ? { notJudgedWhy: notJudged } : {}), ms: Date.now() - t0, anilistRefusals: refusedSince(t0).length, ...(waiting ? { waiting } : {}) })
-  if (waiting) log(`${name}: waiting for AniList ${JSON.stringify(waiting.anilist)}, pictures ${JSON.stringify(waiting.images)}, app's AniList hold ${waiting.appPacing ? `on (last failure ${waiting.lastAnilistFailureS} s ago)` : 'off'}`)
-  if (notJudged === 'app pacing') report.notJudged.push(`${name}: the app was holding AniList requests after a failed one (${waiting.lastAnilistFailureS} s ago)`)
+  if (waiting) log(`${name}: waiting for AniList ${JSON.stringify(waiting.anilist)}, pictures ${JSON.stringify(waiting.images)}, other ${JSON.stringify(waiting.other)}, app's AniList hold ${waiting.appPacing ? `on (refused ${waiting.lastAnilistFailureS} s ago)` : 'off'}, the app thinks it is offline: ${waiting.appOffline}`)
+  if (notJudged === 'app pacing') report.notJudged.push(`${name}: the app was holding AniList requests after a refusal (${waiting.lastAnilistFailureS} s ago)`)
   else if (notJudged) report.notJudged.push(`${name}: AniList refused requests on both tries`)
   else if (!ok) {
     if (error) report.errors.push(`${name}: ${error}`)
-    report.errors.push(`${name}: its content did not show within ${ms / 1000} s`)
+    // With the network answering, an app that says it is offline is the defect itself, named as such.
+    const answered = waiting.anilist.answered + waiting.images.answered + waiting.other.answered
+    report.errors.push(waiting.appOffline ? `${name}: the app thinks it is offline (${answered} outside request(s) were answered during the step) and its content did not show within ${ms / 1000} s` : `${name}: its content did not show within ${ms / 1000} s`)
   }
   await sleep(400)
   await shot(name).catch(() => {})
