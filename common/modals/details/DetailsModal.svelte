@@ -80,6 +80,15 @@
   function checkClose ({ keyCode }) {
     if (keyCode === 27) close()
   }
+  // Escape closes the show page wherever keyboard focus is: opened by a click, focus stays on the page behind (viewer walk
+  // 2026-11-10: document.activeElement was BODY and Escape did nothing). Keys inside the page reach checkClose; a text field keeps
+  // its Escape; another modal on top takes it first.
+  function windowEscape (event) {
+    if (event.key !== 'Escape' || !staticMedia || modal.focused !== modal.ANIME_DETAILS) return
+    const target = event.target
+    if (_modal?.contains(target) || target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable) return
+    close()
+  }
   function getPlayButtonText (media) {
     if (media?.mediaListEntry) {
       const { status, progress } = media.mediaListEntry
@@ -165,6 +174,7 @@
   })
 </script>
 
+<svelte:window on:keydown={windowEscape} />
 <div class='modal modal-full z-50' class:show={staticMedia} on:keydown={checkClose} tabindex='-1' role='button' bind:this={_modal}>
   <div class='h-full modal-content bg-dark p-0 overflow-y-auto position-relative overflow-x-hidden' bind:this={container}>
     {#if staticMedia}

@@ -411,6 +411,12 @@ ok('planRemoval (whole show): a download shared with another show stays, with th
   assert.deepEqual(plan.torrentEpisodes, [1, 2, 3, 7])
   assert.deepEqual(plan.alsoEpisodes, [])
 })
+ok('planRemoval: a shared download the client no longer lists (Persist Files off) still keeps its files, by their recorded names', () => {
+  const unlisted = { hash: 'shared', item: { mediaId: 1, files: [{ mediaId: 1, episode: 8, parseObject: { file_name: '08.mkv' } }, { mediaId: 2, episode: 1, parseObject: { file_name: '01.mkv' } }] } }
+  const plan = planRemoval({ mediaId: 1, files: showFiles, torrents: [unlisted] })
+  assert.deepEqual(plan.keptPaths, ['D:\\dl\\[G] Show S1+S2\\S1\\08.mkv'])
+  assert.ok(!plan.paths.includes('D:\\dl\\[G] Show S1+S2\\S1\\08.mkv'), 'the question says it stays, so it is not deleted')
+})
 ok('planRemoval (whole show): a download with no record of what it holds stays', () => {
   const plan = planRemoval({ mediaId: 1, files: [], torrents: [{ hash: 'unknown', name: 'x', item: null }] })
   assert.deepEqual(plan.removeHashes, [])

@@ -11,7 +11,7 @@
     "start": "cross-env NODE_ENV=development webpack build && concurrently --kill-others \"pnpm run web:watch\" \"pnpm run electron:start\"",
     "dev": "pnpm run start",
     "web:watch": "webpack serve",
-    "web:build": "cross-env NODE_ENV=production webpack build",
+    "web:build": "cross-env NODE_ENV=production webpack build --module-parser-javascript-exports-presence error",
     "electron:start": "electron ./build/main.js",
     "build": "pnpm run web:build && electron-builder",
     "electron:build": "electron-builder",

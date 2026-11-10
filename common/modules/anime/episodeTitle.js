@@ -31,6 +31,9 @@ export function usableEpisodeTitle (text) {
   if (typeof text !== 'string') return null
   // A dangling separator ("Episode 3 - " once its title is dropped) is never shown.
   const title = text.replace(/\s+/g, ' ').trim().replace(/\s*[-–:|]+$/, '').trim()
+    // A grave accent or acute accent used as an apostrophe ("They`re One and the Same", "I`ll Set You Free": ani.zip/TVmaze rows) shows
+    // as the app's typographic apostrophe (viewer walk 2026-11-10).
+    .replace(/(\p{L})[`´](\p{L})/gu, '$1’$2')
   if (!title || PLACEHOLDER_TITLE.test(title) || UNKNOWN_TITLE.test(title)) return null
   return title
 }

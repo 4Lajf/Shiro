@@ -174,17 +174,30 @@ export function pathInsideDownload (filePath, downloadName) {
  *   torrentEpisodes: number[], alsoEpisodes: number[]
  * }} `torrentEpisodes`: this show's episodes in the downloads being removed
  */
+/** A path's last part, compared without case (Windows paths). @param {string} path */
+const fileNameOf = (path) => String(path || '').split(/[\\/]+/).pop().toLowerCase()
+
 export function planRemoval ({ mediaId, episode = null, files = [], torrents = [] }) {
   const ep = episode == null ? null : Number(episode)
   const removeHashes = []
   const keptHashes = []
   const keptNames = []
+  // The kept downloads' own file names, from their resolved-hash records: a finished download is no longer in the client
+  // when Persist Files is off (the default), so its folder name is unknown, and without these its files would be deleted
+  // although the question says they stay (live check 2026-11-10).
+  const keptFileNames = new Set()
   const torrentEpisodes = new Set()
   for (const torrent of torrents) {
     if (!torrent?.hash) continue
     if (hashReferencesOtherMedia(torrent.item, mediaId)) {
       keptHashes.push(torrent.hash)
       if (torrent.name) keptNames.push(torrent.name)
+      // Only this show's files in it: another show's "01.mkv" must not keep this show's own "01.mkv" from going.
+      for (const f of torrent.item?.files || []) {
+        if (f?.mediaId !== mediaId) continue
+        const name = fileNameOf(f?.parseObject?.file_name || f?.seasonalFilePath || '')
+        if (name) keptFileNames.add(name)
+      }
     } else {
       removeHashes.push(torrent.hash)
       for (const n of hashEpisodesForMedia(torrent.item, mediaId)) torrentEpisodes.add(n)
@@ -194,7 +207,7 @@ export function planRemoval ({ mediaId, episode = null, files = [], torrents = [
   const keptPaths = []
   for (const file of files) {
     if (!file?.path || (ep != null && Number(file.episode) !== ep)) continue
-    if (keptNames.some(name => pathInsideDownload(file.path, name))) keptPaths.push(file.path)
+    if (keptNames.some(name => pathInsideDownload(file.path, name)) || keptFileNames.has(fileNameOf(file.path))) keptPaths.push(file.path)
     else paths.push(file.path)
   }
   const sorted = [...torrentEpisodes].sort((a, b) => a - b)
