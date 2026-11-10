@@ -4,16 +4,20 @@
 //
 // One scenario by name: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/download-engine-selftest.mjs <name>
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { EventEmitter, once } from 'node:events'
 import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, lstat } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { register } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import bencode from 'bencode'
+import { Server as TrackerServer } from 'bittorrent-tracker'
 import WebTorrent from '../client/node_modules/webtorrent/index.js'
 
 register(new URL('./torrent-worker-node-hook.mjs', import.meta.url))
 const { default: TorrentClient } = await import('../client/core/webtorrent.js')
+const { default: Cache } = await import('../client/lib/torrentcache.js')
 
 const root = await mkdtemp(path.join(tmpdir(), 'shiru-engine-test-'))
 const localOnly = { dht: false, tracker: false, lsd: false, utp: false, natUpnp: false, natPmp: false }
@@ -59,16 +63,16 @@ async function seedSingle (name) {
 
 /**
  * The real worker, with the settings the app would hand it.
- * @param {{ dir: string, streamed?: boolean, persist?: boolean, seedingLimit?: number, freeSpace?: () => Promise<number> }} opts
+ * @param {{ dir: string, streamed?: boolean, persist?: boolean, seedingLimit?: number, freeSpace?: () => Promise<number>, trackers?: string[] }} opts
  */
-function makeWorker ({ dir, streamed = true, persist = true, seedingLimit = 0, freeSpace = async () => Infinity }) {
+function makeWorker ({ dir, streamed = true, persist = true, seedingLimit = 0, freeSpace = async () => Infinity, trackers = [] }) {
   const ipc = new EventEmitter()
   ipc.send = () => {}
   const messages = []
   const worker = new TorrentClient(ipc, freeSpace, 'node', {
     dht: false, torrentUTP: false, torrentPeX: false, maxConns: 20, downloadLimit: -1, uploadLimit: -1, torrentPort: 0, dhtPort: 0,
     // A player path makes "play in an external player" the path taken, so no media is parsed out of the synthetic bytes.
-    torrentPersist: persist, torrentStreamedDownload: streamed, torrentPathNew: dir, trackers: [], seedingLimit, playerPath: 'player'
+    torrentPersist: persist, torrentStreamedDownload: streamed, torrentPathNew: dir, trackers, seedingLimit, playerPath: 'player'
   }, null)
   worker.lsd = false
   ipc.emit('torrent:port', { ports: [{ postMessage: message => messages.push(message) }] })
@@ -102,6 +106,59 @@ function makeWorker ({ dir, streamed = true, persist = true, seedingLimit = 0, f
   }
   return { worker, messages, destroy, send, loaded, stage, play }
 }
+
+/**
+ * Finished downloads without a swarm: small all-zero files with matching torrent metadata, and their saved entries in the shape
+ * the worker writes (`saveTorrent`), oldest first. For what the worker does at start with many finished downloads.
+ * @param {string} dir the download folder @param {number} count @param {string} label
+ */
+async function fabricateFinished (dir, count, label) {
+  const size = 200_003
+  const pieceCount = Math.ceil(size / PIECE)
+  const sha1 = bytes => createHash('sha1').update(bytes).digest()
+  const pieces = Buffer.concat([...Array(pieceCount - 1).fill(sha1(Buffer.alloc(PIECE))), sha1(Buffer.alloc(size - (pieceCount - 1) * PIECE))])
+  const bitfield = new Uint8Array(Math.ceil(pieceCount / 8))
+  for (let i = 0; i < pieceCount; i++) bitfield[i >> 3] |= 0x80 >> (i & 7)
+  await mkdir(dir, { recursive: true })
+  const cache = new Cache(dir)
+  const content = Buffer.alloc(size)
+  const base = Date.now() - count * 60_000
+  const made = []
+  for (let n = 1; n <= count; n++) {
+    const name = `${label} - ${String(n).padStart(2, '0')}.mkv`
+    await writeFile(path.join(dir, name), content)
+    const info = { length: size, name, 'piece length': PIECE, pieces }
+    const infoHash = sha1(bencode.encode(info)).toString('hex')
+    await cache.set(infoHash, { info, 'url-list': [], 'announce-list': [], _bitfield: bitfield.buffer, streamOnly: 0, downloadPath: dir, cachedAt: base + n * 60_000, updatedAt: base + n * 60_000 })
+    made.push({ infoHash, name, content, file: path.join(dir, name) })
+  }
+  return made
+}
+
+/** A tracker on this machine that remembers every announce it gets, by info hash. */
+async function startTracker () {
+  const server = new TrackerServer({ udp: false, http: true, ws: false, stats: false })
+  const heard = new Map()
+  for (const event of ['start', 'complete', 'update', 'stop']) {
+    server.on(event, (addr, params) => heard.set(params.info_hash, [...(heard.get(params.info_hash) || []), event]))
+  }
+  server.on('error', error => rejectFailure(error))
+  server.on('warning', () => {})
+  await new Promise(resolve => server.listen(0, { http: '127.0.0.1' }, resolve))
+  clients.set(server, () => new Promise(resolve => server.close(resolve)))
+  return { url: `http://127.0.0.1:${server.http.address().port}/announce`, heard, events: release => heard.get(release.infoHash) || [] }
+}
+
+/** The summary of finished downloads the worker keeps beside its saved entries, once it holds `count` rows. */
+const summarySaved = (dir, count) => {
+  try {
+    return Object.keys(JSON.parse(readFileSync(path.join(dir, 'shiru-cache', 'finished.json'), 'utf8'))).length === count
+  } catch {
+    return false
+  }
+}
+/** The finished rows of the last list the worker sent the app. */
+const finishedRows = messages => messages.filter(message => message.type === 'activity').at(-1)?.data.seeding || []
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 async function until (check, label, ms = 20_000) {
@@ -364,6 +421,22 @@ const scenarios = {
     await until(() => shared(b), 'with the newest gone, the one before it is shared again', 8_000)
     assert.ok(stopped(a) && shared(c), 'and the rest are as they were')
     assert.ok((await readFile(path.join(dir, `${d.name}.mkv`))).equals(d.content), 'the removed download kept its file')
+    await destroy()
+  },
+
+  // A download announces itself once per tracker: "started" when it is added, "completed" when it finishes. A second tracker
+  // client of ours used to send every announce twice.
+  async 'one-tracker-client' () {
+    const dir = path.join(root, 'one-client')
+    const single = await seedSingle('Solo Nine - 01')
+    const tracker = await startTracker()
+    const { stage, destroy } = makeWorker({ dir, trackers: [tracker.url] })
+    const torrent = await stage(single)
+    connect(torrent)
+    await until(() => torrent.done, 'the download finishes')
+    await until(() => tracker.events(single).includes('complete'), 'the tracker hears it finished')
+    await pause(1_000)
+    assert.deepEqual(tracker.events(single), ['start', 'complete'], 'one "started" and one "completed"')
     await destroy()
   },
 

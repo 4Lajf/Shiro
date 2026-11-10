@@ -1,6 +1,5 @@
 import WebTorrent from 'webtorrent'
 import HTTPTracker from 'http-tracker'
-import Client from 'bittorrent-tracker'
 import { hex2bin, arr2hex, text2arr } from 'uint8-util'
 import { makeHash, fileHashFor, getInfoHash, stringifyQuery, errorToString, TMP } from '@client/lib/util.js'
 import { fontRx, sleep, subRx, videoRx, isValidNumber, fastPrettyBytes } from '@/modules/util.js'
@@ -1617,7 +1616,7 @@ export default class TorrentClient extends WebTorrent {
         break
       } case 'reannounce': {
         const reannounce = this.torrents.find(torrent => torrent.infoHash === data.data)
-        if (!this.destroyed && !reannounce.destroyed) {
+        if (!this.destroyed && reannounce && !reannounce.destroyed) {
           reannounce.discovery?.tracker?.start()
           this.dispatch('info', `Reannounce successful for ${reannounce.name}`)
         }
@@ -1645,16 +1644,9 @@ export default class TorrentClient extends WebTorrent {
    * @param {import('webtorrent').Torrent} torrent - Torrent to bind the tracker to.
    */
   bindTracker(torrent) {
-    if (!torrent?.infoHash || torrent.destroyed || torrent.tracker || !torrent.client?.peerId || !(torrent.announce || []).length) return
-
-    const client = new Client({
-      infoHash: torrent.infoHash,
-      announce: torrent.announce,
-      peerId: torrent.client.peerId,
-      port: this.torrentPort
-    })
-
-    client.on('update', (data) => {
+    if (!torrent?.infoHash || torrent.destroyed || torrent._trackerBound) return
+    torrent._trackerBound = true
+    const onUpdate = (data) => {
       // Only update if it's a new/better tracker report, typically it will lean toward favoring a specific url and sticking with it.
       if (!torrent.trackerUrl || (torrent.trackerUrl === data.announce) || (torrent.seeders <= data.complete)) {
         torrent.seeders = data.complete
@@ -1662,21 +1654,17 @@ export default class TorrentClient extends WebTorrent {
         torrent.trackerUrl = data.announce
         debug(`Updated seeders and leechers:`, JSON.stringify({ name: torrent.name, infoHash: torrent.infoHash, seeders: torrent.seeders, leechers: torrent.leechers, trackerUrl: torrent.trackerUrl, complete: data.complete, incomplete: data.incomplete }))
       }
-    })
-    client.start()
-
-    torrent.tracker = client
-    const _destroy = torrent.destroy.bind(torrent)
-    torrent.destroy = (opts, cb) => {
-      if (torrent.tracker) {
-        torrent.tracker.stop()
-        torrent.tracker.destroy()
-        torrent.tracker = null
-      }
-      return _destroy(opts, cb)
     }
-    torrent.once('done', () => client.complete())
-    torrent.once('close', () => client.complete())
+    // The torrent's own tracker client already announces it; the counts are read off its answers. A second client here sent
+    // every announce twice. The torrent replaces its client when its port changes, so the listener follows it.
+    const listen = () => {
+      const client = torrent.discovery?.tracker
+      if (!client || client === torrent.tracker) return
+      torrent.tracker = client
+      client.on('update', onUpdate)
+    }
+    listen()
+    torrent.on('trackerAnnounce', listen)
     debug(`Successfully bound tracker:`, { name: torrent.name, infoHash: torrent.infoHash })
   }
 
