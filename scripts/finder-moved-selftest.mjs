@@ -12,7 +12,7 @@
  *   node --experimental-default-type=module scripts/finder-moved-selftest.mjs
  * Exit 0 = clean, 1 = a finding.
  */
-import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs'
+import { readFileSync, readdirSync, existsSync } from 'node:fs'
 import { join, dirname, resolve, relative, basename, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 

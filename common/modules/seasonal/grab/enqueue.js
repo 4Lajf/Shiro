@@ -92,15 +92,26 @@ export async function isAlreadyLocal (anilistId, episode, expectedHash) {
 }
 
 /**
- * Renderer-facing alias for the pure, fail-closed direct-metadata resolver. Keeping this
- * export lets focused tests and existing importers exercise the exact stage boundary.
- * @param {string} torrentID
- * @param {string | null | undefined} expectedInfoHash selected item identity
- * @param {Parameters<typeof resolveVerifiedTorrentStagePayload>[2]} [deps]
- * @returns {Promise<{ payload: string | Uint8Array, kind: string, bytes?: number, error?: string, expectedInfoHash?: string | null, observedInfoHash?: string | null, parseError?: string }>}
+ * A hand-off that failed: its cause goes on the episode's row (`detail.cause`, which reasons.js words for the poster's mark) and
+ * back to the caller. The technical particulars are logged by the caller, not stored: nothing reads them from a row. The one
+ * exception is `error`, a single short line of why, kept for whoever looks at the row after the log is gone.
+ * @param {any} target
+ * @param {{ cause: string, hash?: string, message?: string, error?: string }} detail
+ * @param {Record<string, any>} [row] what else the row carries (the release's hash, title and link, or the earlier event)
  */
-export async function resolveStagePayload (torrentID, expectedInfoHash, deps = {}) {
-  return resolveVerifiedTorrentStagePayload(torrentID, expectedInfoHash, deps)
+async function failed (target, detail, row = {}) {
+  await SEASONAL.upsertGrab({
+    ...row,
+    anilistId: target.anilistId,
+    episode: target.nextEpisode,
+    status: 'failed',
+    reason: 'enqueue_failed',
+    detail,
+    displayTitle: target.displayTitle,
+    cover: target.cover,
+    updatedAt: Date.now()
+  })
+  return { ok: false, reason: /** @type {const} */ ('enqueue_failed'), detail }
 }
 
 /**
@@ -156,21 +167,11 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
   const torrentID = directMetadataUrls[0] || normalizeTorrentId(item, trackers)
 
   if (!torrentID) {
-    const detail = { cause: 'missing_torrent_id', hash: hash || undefined }
-    debug('no magnet or torrent link on the served release', detail)
-    await SEASONAL.upsertGrab({
-      ...(event || {}),
-      anilistId: target.anilistId,
-      episode: target.nextEpisode,
-      status: 'failed',
-      reason: 'enqueue_failed',
-      detail,
-      displayTitle: target.displayTitle,
-      cover: target.cover,
-      updatedAt: Date.now()
-    })
-    return { ok: false, reason: 'enqueue_failed', detail }
+    debug('no magnet or torrent link on the served release', hash)
+    return failed(target, { cause: 'missing_torrent_id', hash: hash || undefined }, { ...(event || {}) })
   }
+  /** What a failed row of this release carries. */
+  const release = { hash: hash || undefined, title: item.title, link: torrentID }
 
   if (await isAlreadyLocal(target.anilistId, target.nextEpisode)) {
     const ready = {
@@ -226,58 +227,16 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
       portReady = false
     }
     if (!portReady) {
-      const detail = { cause: 'webtorrent_unavailable', hash: hash || undefined }
-      debug('the torrent worker is not connected yet; nothing staged', detail)
-      await SEASONAL.upsertGrab({
-        anilistId: target.anilistId,
-        episode: target.nextEpisode,
-        status: 'failed',
-        reason: 'enqueue_failed',
-        detail,
-        hash: hash || undefined,
-        title: item.title,
-        link: torrentID,
-        displayTitle: target.displayTitle,
-        cover: target.cover,
-        updatedAt: Date.now()
-      })
-      return { ok: false, reason: 'enqueue_failed', detail }
+      debug('the torrent worker is not connected yet; nothing staged', hash)
+      return failed(target, { cause: 'webtorrent_unavailable', hash: hash || undefined }, release)
     }
 
-    // The metadata's swarm identity is proven at this boundary (the bytes' hash is the selected one); the worker checks it again.
-    const resolved = await resolveStagePayload(torrentID, hash, {
-      directUrls: directMetadataUrls,
-      trackers,
-      title: item.title
-    })
+    // The release's own .torrent, proven by its info hash, or a magnet for that hash (torrentPayload.js); the worker checks it again.
+    const resolved = await resolveVerifiedTorrentStagePayload(torrentID, hash, { directUrls: directMetadataUrls, trackers, title: item.title })
     const stageId = resolved.payload
     if (!stageId) {
-      const detail = {
-        cause: 'torrent_metadata_identity_failed',
-        hash: hash || undefined,
-        expectedInfoHash: resolved.expectedInfoHash || hash || undefined,
-        observedInfoHash: resolved.observedInfoHash || undefined,
-        stageKind: resolved.kind,
-        stageError: resolved.error,
-        ...(Number.isFinite(resolved.bytes) ? { bytes: resolved.bytes } : {}),
-        ...(resolved.parseError ? { parseError: resolved.parseError } : {}),
-        ...(Array.isArray(resolved.directAttempts) ? { directAttempts: resolved.directAttempts } : {})
-      }
-      debug('no .torrent or magnet proved to be the picked release; nothing staged', detail)
-      await SEASONAL.upsertGrab({
-        anilistId: target.anilistId,
-        episode: target.nextEpisode,
-        status: 'failed',
-        reason: 'enqueue_failed',
-        detail,
-        hash: hash || undefined,
-        title: item.title,
-        link: torrentID,
-        displayTitle: target.displayTitle,
-        cover: target.cover,
-        updatedAt: Date.now()
-      })
-      return { ok: false, reason: 'enqueue_failed', detail }
+      debug('no .torrent or magnet proved to be the picked release; nothing staged', hash, resolved.error)
+      return failed(target, { cause: 'torrent_metadata_identity_failed', hash: hash || undefined, error: resolved.error }, release)
     }
     const stageLink = typeof stageId === 'string' ? stageId : torrentID
     const seasonalPath = String(getSeasonalSettings().downloadPath || '').trim()
@@ -315,28 +274,8 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
     if (hash) {
       const landed = await waitUntilStaged(hash, api, STAGE_WAIT_MS)
       if (!landed) {
-        const detail = {
-          cause: 'stage_timeout',
-          hash,
-          magnetPreview: String(stageLink).slice(0, 140),
-          waitedMs: STAGE_WAIT_MS,
-          stageKind: resolved.kind
-        }
-        debug(`the torrent did not appear within ${STAGE_WAIT_MS / 1000} s of staging it`, detail)
-        await SEASONAL.upsertGrab({
-          anilistId: target.anilistId,
-          episode: target.nextEpisode,
-          status: 'failed',
-          reason: 'enqueue_failed',
-          detail,
-          hash,
-          title: item.title,
-          link: stageLink,
-          displayTitle: target.displayTitle,
-          cover: target.cover,
-          updatedAt: Date.now()
-        })
-        return { ok: false, reason: 'enqueue_failed', detail }
+        debug(`the torrent did not appear within ${STAGE_WAIT_MS / 1000} s of staging it`, hash, resolved.kind, String(stageLink).slice(0, 140))
+        return failed(target, { cause: 'stage_timeout', hash }, { ...release, link: stageLink })
       }
     }
 
@@ -356,27 +295,8 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
     debug(`queued ${target.displayTitle} ep${target.nextEpisode}`)
     return { ok: true, event: queued }
   } catch (e) {
-    const detail = {
-      cause: 'stage_exception',
-      error: e?.stack || e?.message || String(e),
-      hash: hash || undefined,
-      magnetPreview: torrentID?.slice?.(0, 140)
-    }
-    debug('stage failed', detail)
-    await SEASONAL.upsertGrab({
-      anilistId: target.anilistId,
-      episode: target.nextEpisode,
-      status: 'failed',
-      reason: 'enqueue_failed',
-      detail,
-      hash: hash || undefined,
-      title: item.title,
-      link: torrentID,
-      displayTitle: target.displayTitle,
-      cover: target.cover,
-      updatedAt: Date.now()
-    })
-    return { ok: false, reason: 'enqueue_failed', detail }
+    debug('stage failed', hash, e?.stack || e?.message || String(e))
+    return failed(target, { cause: 'stage_exception', hash: hash || undefined, error: String(e?.message || e).slice(0, 180) }, release)
   }
 }
 
@@ -386,43 +306,17 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
  */
 async function enqueueNzbCandidate ({ item, target, event, served }) {
   const usenet = getSeasonalSettings().usenet || {}
-  if (!usenet.enabled) {
-    const detail = { cause: 'usenet_disabled' }
-    await SEASONAL.upsertGrab({
-      ...(event || {}),
-      anilistId: target.anilistId,
-      episode: target.nextEpisode,
-      status: 'failed',
-      reason: 'enqueue_failed',
-      detail,
-      displayTitle: target.displayTitle,
-      cover: target.cover,
-      updatedAt: Date.now()
-    })
-    return { ok: false, reason: 'enqueue_failed', detail }
-  }
+  if (!usenet.enabled) return failed(target, { cause: 'usenet_disabled' }, { ...(event || {}) })
 
   // An index-served post carries its identity only: the link is the indexer's own, keyed with the user's key at fetch time; a served
   // row's own link is never used (nzbDelivery.js, the modal's hand queue reads the same).
   const nzbUrl = nzbDownloadUrl(item, usenet)
   if (!nzbUrl) {
     // The one stored message the poster shows (reasons.js): it names the site that needs a key.
-    const detail = {
+    return failed(target, {
       cause: 'usenet_key_missing',
       message: `This release is on ${item.nzb?.indexer || 'a Usenet site'}; add your key for that site in Seasonal settings to download it.`
-    }
-    await SEASONAL.upsertGrab({
-      ...(event || {}),
-      anilistId: target.anilistId,
-      episode: target.nextEpisode,
-      status: 'failed',
-      reason: 'enqueue_failed',
-      detail,
-      displayTitle: target.displayTitle,
-      cover: target.cover,
-      updatedAt: Date.now()
-    })
-    return { ok: false, reason: 'enqueue_failed', detail }
+    }, { ...(event || {}) })
   }
   const res = await SEASONAL.enqueueNzb({
     client: usenet.client || 'sabnzbd',
@@ -440,22 +334,8 @@ async function enqueueNzbCandidate ({ item, target, event, served }) {
   })
 
   if (!res?.ok) {
-    const detail = { cause: 'nzb_client_error' }
     debug('the Usenet download client refused the NZB', res?.error)
-    await SEASONAL.upsertGrab({
-      ...(event || {}),
-      anilistId: target.anilistId,
-      episode: target.nextEpisode,
-      status: 'failed',
-      reason: 'enqueue_failed',
-      detail,
-      title: item.title,
-      link: nzbUrl,
-      displayTitle: target.displayTitle,
-      cover: target.cover,
-      updatedAt: Date.now()
-    })
-    return { ok: false, reason: 'enqueue_failed', detail }
+    return failed(target, { cause: 'nzb_client_error' }, { ...(event || {}), title: item.title, link: nzbUrl })
   }
 
   const queued = {

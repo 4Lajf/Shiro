@@ -1,0 +1,172 @@
+// The hand-off of a picked release to the torrent engine or the Usenet client (common/modules/seasonal/grab/enqueue.js): what is
+// staged, and what the episode's row says afterwards. The engine, the ledger and the settings are stand-ins; the payload check
+// (torrentPayload.js) and the link rules (torrentId.js) are the real ones, over a real .torrent built here.
+// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/enqueue-selftest.mjs
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { register } from 'node:module'
+import bencode from 'bencode'
+
+const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
+const stubs = {
+  '/common/modules/cache.js': stub('const t = globalThis.__t; export const cache = { getEntry: () => t.cached, getMedia: () => ({ id: 7 }), requestMedia: async () => ({ id: 7 }) }; export const caches = { GENERAL: "general" }'),
+  '/common/modules/settings.js': stub('export const settings = { value: { trackers: ["udp://tracker.example/announce"] } }'),
+  '/common/modules/bridge.js': stub('const t = globalThis.__t; export const SEASONAL = t.seasonal; export const TORRENT = t.bridge'),
+  '/common/modules/seasonal/settings.js': stub('export const getSeasonalSettings = () => globalThis.__t.seasonalSettings'),
+  '/common/modules/torrent.js': stub('const t = globalThis.__t; export const stage = (...a) => t.stage(...a); export const stagingTorrents = t.lists.staging, seedingTorrents = t.lists.seeding, completedTorrents = t.lists.completed, loadedTorrent = t.lists.loaded'),
+  '/common/modules/anime/animehash.js': stub('export const getHash = (...a) => globalThis.__t.localHashes'),
+  '/common/modules/seasonal/grab/releaseIndexClient.js': stub('export const releaseIndexClient = () => ({ answer: () => globalThis.__t.answer })'),
+  '/common/modules/seasonal/grab/usenetIndexers.js': stub('export const nzbFetchAuth = () => ({})'),
+  '/common/modules/seasonal/grab/nzbDelivery.js': stub('export const nzbDownloadUrl = () => globalThis.__t.nzbUrl; export const servedNzbSelection = () => null'),
+  '/common/modules/seasonal/grab/notify.js': stub('export const notifyGrabReady = async () => {}')
+}
+register(stub(`
+const stubs = ${JSON.stringify(stubs)}
+export async function resolve (specifier, context, next) {
+  // The test hooks give every module their own stand-in for the settings (scripts/shiru-resolve-hook.mjs); this test needs its own.
+  if (specifier === '@/modules/settings.js') return { shortCircuit: true, url: stubs['/common/modules/settings.js'] }
+  const resolved = await next(specifier, context)
+  for (const [suffix, url] of Object.entries(stubs)) if (resolved.url.endsWith(suffix)) return { shortCircuit: true, url }
+  return resolved
+}`))
+
+const sha1 = (data) => createHash('sha1').update(data).digest()
+const info = { length: 16384, name: 'Show - 03.mkv', 'piece length': 16384, pieces: sha1(Buffer.alloc(16384)) }
+const TORRENT_BYTES = new Uint8Array(bencode.encode({ info }))
+const HASH = sha1(bencode.encode(info)).toString('hex')
+const OTHER = 'b'.repeat(40)
+const URL_ = 'https://nyaa.si/download/42.torrent'
+
+const t = globalThis.__t = {
+  rows: [], staged: [], seen: [], nzbs: [],
+  cached: [], localHashes: [], answer: null, nzbUrl: null, portReady: true, stageThrows: false,
+  seasonalSettings: { downloadPath: '', usenet: { enabled: false } },
+  lists: { staging: { value: [] }, seeding: { value: [] }, completed: { value: [] }, loaded: { value: {} } },
+  seasonal: {
+    upsertGrab: async (row) => { t.rows.push(row) },
+    markSeen: async (seen) => { t.seen.push(seen) },
+    enqueueNzb: async (job) => { t.nzbs.push(job); return t.nzbAnswer }
+  },
+  bridge: { whenPortReady: async () => { if (!t.portReady) throw new Error('not connected') } },
+  // The engine takes it: the release appears in the staging list.
+  stage: async (...args) => {
+    if (t.stageThrows) throw new Error('engine fault')
+    t.staged.push(args)
+    t.lists.staging.value = [{ infoHash: args[2] }]
+  }
+}
+let fetched = []
+globalThis.fetch = async (url) => { fetched.push(url); return new Response(t.fetchBody ?? TORRENT_BYTES, { status: t.fetchStatus ?? 200 }) }
+
+const { enqueueCandidate, isAlreadyLocal } = await import('../common/modules/seasonal/grab/enqueue.js')
+
+const target = { anilistId: 7, nextEpisode: 3, displayTitle: 'Show', cover: 'cover.jpg' }
+const item = { title: '[Group] Show - 03', infoHash: HASH, link: URL_, guid: 'g1' }
+const served = { handoff: { wantedEpisodes: [3], seasonHint: 2 }, selectedFiles: [{ index: 0, path: 'Show - 03.mkv' }] }
+const event = { group: 'Group' }
+const reset = () => {
+  Object.assign(t, { rows: [], staged: [], seen: [], nzbs: [], cached: [], localHashes: [], portReady: true, stageThrows: false, fetchBody: undefined, fetchStatus: undefined, nzbUrl: null, nzbAnswer: { ok: true } })
+  t.lists.staging.value = []
+  t.seasonalSettings = { downloadPath: '', usenet: { enabled: false } }
+  fetched = []
+}
+const lastRow = () => { const { updatedAt, ...row } = t.rows.at(-1); assert.ok(Number.isFinite(updatedAt)); return row }
+const failedRow = (cause, extra) => ({ anilistId: 7, episode: 3, status: 'failed', reason: 'enqueue_failed', detail: cause, displayTitle: 'Show', cover: 'cover.jpg', ...extra })
+const release = { hash: HASH, title: item.title, link: URL_ }
+
+// Nothing to hand over.
+assert.deepEqual(await enqueueCandidate({ item, target }), { ok: false, reason: 'enqueue_failed', detail: { cause: 'missing_candidate' } })
+assert.equal(t.rows.length, 0)
+
+// The release's .torrent is fetched, proven by its hash and staged as bytes, with the server's plan; the row reads queued.
+reset()
+let res = await enqueueCandidate({ item, target, event, served, matchedEpisode: 3 })
+assert.equal(res.ok, true)
+assert.deepEqual(fetched, [URL_])
+assert.equal(t.staged.length, 1)
+const [id, search, hash, downloadPath, episodes, opts] = t.staged[0]
+assert.deepEqual(id, TORRENT_BYTES, 'the proven bytes are what is staged, not the link')
+assert.deepEqual([search.media.id, search.episode, hash, downloadPath, episodes], [7, 3, HASH, undefined, [3]])
+assert.deepEqual(opts, { unattended: true, targetMediaId: 7, targetEpisode: 3, seasonHint: 2, fileIndexHints: opts.fileIndexHints }, "AutoGrab's own download is never held by the download-folder question")
+assert.equal(opts.fileIndexHints.length, 1)
+assert.deepEqual(lastRow(), { anilistId: 7, episode: 3, status: 'queued', group: 'Group', hash: HASH, title: item.title, link: URL_, displayTitle: 'Show', cover: 'cover.jpg' })
+
+// The link answers with something else: the picked hash's magnet is staged, and the row's link is that magnet.
+reset()
+t.fetchBody = 'an error page'
+res = await enqueueCandidate({ item, target, event, served })
+assert.equal(res.ok, true)
+assert.match(t.staged[0][0], new RegExp(`^magnet:\\?xt=urn:btih:${HASH}&dn=.*&tr=udp`))
+assert.equal(lastRow().link, t.staged[0][0])
+assert.equal(lastRow().status, 'queued')
+
+// AutoGrab's own folder is passed on.
+reset()
+t.seasonalSettings.downloadPath = ' D:/Anime '
+await enqueueCandidate({ item, target, event, served })
+assert.equal(t.staged[0][3], 'D:/Anime')
+
+// Already on disk for this very episode: nothing is staged, the row reads ready.
+reset()
+t.localHashes = [HASH]
+res = await enqueueCandidate({ item, target, event, served })
+assert.deepEqual([res.ok, res.alreadyLocal, t.staged.length, fetched.length], [true, true, 0, 0])
+assert.deepEqual(lastRow(), { anilistId: 7, episode: 3, status: 'ready', reason: 'already_local', group: 'Group', hash: HASH, title: item.title, link: URL_, displayTitle: 'Show', cover: 'cover.jpg' })
+assert.deepEqual(t.seen, [{ infoHash: HASH, guid: 'g1' }])
+assert.equal(await isAlreadyLocal(7, 3, OTHER), false, 'another release of the episode is not this one')
+assert.equal(await isAlreadyLocal(7, 3, HASH.toUpperCase()), true)
+
+// Each failure writes its cause on the row and stages nothing. Only the cause and the hash are stored.
+reset()
+res = await enqueueCandidate({ item: { title: 'no link', infoHash: '' }, target, event, served })
+assert.deepEqual(res, { ok: false, reason: 'enqueue_failed', detail: { cause: 'missing_torrent_id', hash: undefined } })
+assert.deepEqual(lastRow(), failedRow({ cause: 'missing_torrent_id', hash: undefined }, { group: 'Group' }))
+
+reset()
+t.portReady = false
+res = await enqueueCandidate({ item, target, event, served })
+assert.deepEqual(res.detail, { cause: 'webtorrent_unavailable', hash: HASH })
+assert.deepEqual(lastRow(), failedRow({ cause: 'webtorrent_unavailable', hash: HASH }, release))
+assert.deepEqual([t.staged.length, fetched.length], [0, 0])
+
+// A row whose magnet names another release than its stated hash: what is staged is a magnet of the stated hash, never that one.
+reset()
+res = await enqueueCandidate({ item: { title: item.title, infoHash: HASH, link: `magnet:?xt=urn:btih:${OTHER}` }, target, event, served })
+assert.equal(res.ok, true)
+assert.ok(t.staged[0][0].startsWith(`magnet:?xt=urn:btih:${HASH}`))
+assert.ok(!t.staged[0][0].includes(OTHER))
+// A row with no usable hash at all: nothing is staged.
+reset()
+res = await enqueueCandidate({ item: { title: item.title, infoHash: 'not-a-hash', link: URL_ }, target, event, served })
+assert.deepEqual(res.detail, { cause: 'torrent_metadata_identity_failed', hash: undefined, error: 'expected_infohash_missing' })
+assert.deepEqual(lastRow(), failedRow({ cause: 'torrent_metadata_identity_failed', hash: undefined, error: 'expected_infohash_missing' }, { hash: undefined, title: item.title, link: URL_ }))
+assert.deepEqual([t.staged.length, fetched.length], [0, 0])
+
+reset()
+t.stageThrows = true
+res = await enqueueCandidate({ item, target, event, served })
+assert.deepEqual(res.detail, { cause: 'stage_exception', hash: HASH, error: 'engine fault' })
+assert.deepEqual(lastRow(), failedRow({ cause: 'stage_exception', hash: HASH, error: 'engine fault' }, release))
+
+// Usenet: off, no key for the post's site, the client refusing, and queued.
+const nzb = { kind: 'nzb', title: '[Group] Show - 03 (nzb)', infoHash: HASH, nzb: { indexer: 'ExampleNZB', id: '1' } }
+reset()
+res = await enqueueCandidate({ item: nzb, target, event, served })
+assert.deepEqual(lastRow(), failedRow({ cause: 'usenet_disabled' }, { group: 'Group' }))
+reset()
+t.seasonalSettings.usenet = { enabled: true, client: 'sabnzbd', clientUrl: 'http://127.0.0.1:8080', clientApiKey: 'k' }
+res = await enqueueCandidate({ item: nzb, target, event, served })
+const keyMissing = { cause: 'usenet_key_missing', message: 'This release is on ExampleNZB; add your key for that site in Seasonal settings to download it.' }
+assert.deepEqual(res.detail, keyMissing)
+assert.deepEqual(lastRow(), failedRow(keyMissing, { group: 'Group' }))
+t.nzbUrl = 'https://nzb.example/get/1'
+t.nzbAnswer = { ok: false, error: 'refused' }
+res = await enqueueCandidate({ item: nzb, target, event, served })
+assert.deepEqual(lastRow(), failedRow({ cause: 'nzb_client_error' }, { group: 'Group', title: nzb.title, link: t.nzbUrl }))
+t.nzbAnswer = { ok: true }
+res = await enqueueCandidate({ item: nzb, target, event, served })
+assert.deepEqual([res.ok, res.queuedNzb, lastRow().status, lastRow().detail.cause], [true, true, 'queued_nzb', 'nzb_queued'])
+assert.equal(t.nzbs.at(-1).nzbUrl, t.nzbUrl)
+
+console.log('enqueue selftest: ok')
+process.exit(0)

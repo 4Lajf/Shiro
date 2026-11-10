@@ -1,7 +1,7 @@
 import WebTorrent from 'webtorrent'
 import HTTPTracker from 'http-tracker'
 import { hex2bin, arr2hex, text2arr } from 'uint8-util'
-import { makeHash, fileHashFor, getInfoHash, stringifyQuery, errorToString, TMP } from '@client/lib/util.js'
+import { fileHashFor, getInfoHash, stringifyQuery, errorToString, TMP } from '@client/lib/util.js'
 import { fontRx, sleep, subRx, videoRx, isValidNumber, fastPrettyBytes } from '@/modules/util.js'
 import { describeEpisodeFiles } from '@/modules/anime/episodeFiles.js'
 import { normalizeFileIndexHints, normalizeSeasonalTargetReference, intentFileSelection, servedTargetFileMappings, storedDeliveryIntent } from '@/modules/torrentDelivery.js'

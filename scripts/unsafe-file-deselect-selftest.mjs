@@ -15,13 +15,12 @@
 // guard here is the app's: a dangerous file is never written, whatever was staged.
 import assert from 'node:assert/strict'
 import { EventEmitter, once } from 'node:events'
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises'
 import { readFileSync, existsSync } from 'node:fs'
 import { register } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import WebTorrent from '../client/node_modules/webtorrent/index.js'
-import UnsafeFileGuardStore from '../client/lib/unsafeFileStore.js'
 import { dangerousTorrentFileIndexes, isDangerousTorrentFileName } from '../common/modules/torrentSafety.js'
 
 register(new URL('./torrent-worker-node-hook.mjs', import.meta.url))
