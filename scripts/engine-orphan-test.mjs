@@ -23,7 +23,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true } catch (e) { r
 const mainCheckout = (() => { try { return resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..') } catch { return root } })()
 const pkgRoot = [root, mainCheckout].find((d) => existsSync(join(d, 'electron/node_modules'))) || root
 const req = createRequire(join(pkgRoot, 'electron/package.json'))
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const t0 = Date.now()
 const log = (m) => console.log(`${((Date.now() - t0) / 1000).toFixed(1).padStart(6)}s ${m}`)
 
