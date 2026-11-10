@@ -11,12 +11,22 @@ import { fileURLToPath } from 'node:url'
 const repo = fileURLToPath(new URL('..', import.meta.url))
 const roots = ['common/routes', 'common/components', 'common/modals']
 const LEECH = /leech/i
+// Upstream's own files, kept as upstream has them only so its changes merge without conflict, and imported by nothing (so never shown:
+// asserted below). Owner 2026-11-10: prepare the app to take upstream's upgrades.
+const UPSTREAM_ONLY = ['common/routes/torrentManager/components/TorrentCard.svelte']
 
 /** @param {string} dir @returns {string[]} */
 function svelteFiles (dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory()
     ? (e.name === 'node_modules' ? [] : svelteFiles(join(dir, e.name)))
     : (e.name.endsWith('.svelte') ? [join(dir, e.name)] : []))
+}
+
+/** @param {string} dir @returns {string[]} every .svelte, .js and .mjs file under it */
+function sourceFiles (dir) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory()
+    ? (e.name === 'node_modules' ? [] : sourceFiles(join(dir, e.name)))
+    : (/\.(svelte|m?js)$/.test(e.name) ? [join(dir, e.name)] : []))
 }
 
 /** Every "leech" a user could read in one Svelte file: quoted strings anywhere, and the markup's own text. */
@@ -47,6 +57,7 @@ try {
     const found = []
     for (const root of roots) {
       for (const file of svelteFiles(join(repo, root))) {
+        if (UPSTREAM_ONLY.includes(relative(repo, file).replace(/\\/g, '/'))) continue
         const hits = leechText(readFileSync(file, 'utf8'))
         if (hits.length) found.push(`${relative(repo, file).replace(/\\/g, '/')}: ${hits.join(', ')}`)
       }
@@ -54,8 +65,23 @@ try {
     assert.deepEqual(found, [], `leecher text shown to the user:\n${found.join('\n')}`)
   })
 
+  ok('the upstream-only files left out above are imported by nothing, so no viewer can see them', () => {
+    const importers = []
+    for (const dir of ['common', 'web/src', 'electron/src', 'capacitor/src']) {
+      for (const file of sourceFiles(join(repo, dir))) {
+        const src = readFileSync(file, 'utf8')
+        for (const upstream of UPSTREAM_ONLY) {
+          // As an import names it: '@/routes/torrentManager/components/TorrentCard.svelte', or by a relative path ending the same way.
+          const tail = upstream.replace(/^common\//, '')
+          if (src.includes(tail) && !file.replace(/\\/g, '/').endsWith(upstream)) importers.push(`${relative(repo, file).replace(/\\/g, '/')} names ${upstream}`)
+        }
+      }
+    }
+    assert.deepEqual(importers, [], 'an upstream-only file is shown again: it must pass the leech check, or leave UPSTREAM_ONLY')
+  })
+
   ok('the Downloads card keeps Seeders and the ratio words without "leech"', () => {
-    const card = readFileSync(join(repo, 'common/routes/torrentManager/components/TorrentCard.svelte'), 'utf8')
+    const card = readFileSync(join(repo, 'common/routes/library/components/DownloadRow.svelte'), 'utf8')
     assert.match(card, /<span class='adv-label'>Seeders<\/span>/)
     assert.match(card, /return 'Downloading'/)
     assert.match(card, /return 'Low'/)

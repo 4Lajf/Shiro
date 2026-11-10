@@ -11,7 +11,7 @@
   import { drawerRequest } from '@/modules/library/drawerRequest.js'
   import { page } from '@/modules/navigation.js'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
-  import TorrentCard from '@/routes/torrentManager/components/TorrentCard.svelte'
+  import TorrentCard from '@/routes/library/components/DownloadRow.svelte'
   import { Search, RefreshCw, TriangleAlert, ChevronUp, ChevronDown } from 'lucide-svelte'
 </script>
 <script>
