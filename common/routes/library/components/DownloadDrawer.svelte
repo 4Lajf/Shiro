@@ -32,7 +32,7 @@
   $: if ($drawerRequest) {
     sortBySize = $drawerRequest.sort === 'size'
     if (onLibrary) libraryOpen = true
-    else { open = true; pinnedClosed = false }
+    else open = true
     drawerRequest.value = null
   }
   $: if (!expanded) sortBySize = false
