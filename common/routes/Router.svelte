@@ -3,7 +3,7 @@
   import SeasonalHomePage from '@/routes/seasonal/SeasonalHomePage.svelte'
   import MediaHandler, { nowPlaying as media } from '@/components/MediaHandler.svelte'
   import SettingsPage from '@/routes/settings/SettingsPage.svelte'
-  import WatchTogetherPage from '@/routes/w2g/WatchTogetherPage.svelte'
+  import WatchTogether from '@/routes/w2g/WatchTogether.svelte'
   import SchedulePage from '@/routes/SchedulePage.svelte'
   import WeekSchedulePage from '@/routes/seasonal/WeekSchedulePage.svelte'
   import LibraryPage from '@/routes/library/LibraryPage.svelte'
@@ -55,7 +55,7 @@
         {:else if $page === page.SCHEDULE}
           <SchedulePage />
         {:else if $page === page.WATCH_TOGETHER}
-          <WatchTogetherPage />
+          <WatchTogether />
         {:else if $page === page.TORRENT_MANAGER}
           <LibraryPage />
         {:else if $page === page.UI_SHOWCASE && ShowcasePage}
