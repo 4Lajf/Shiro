@@ -42,6 +42,9 @@
     removeFromList
   } from '@/modules/syncplay/presets.js'
 
+  /** Inside the Watch Together page (WatchTogether.svelte), which shows the title and the title-bar space. */
+  export let bare = false
+
   function initialServer () {
     return $settings.syncplayServer || 'syncplay.pl:8997'
   }
@@ -189,12 +192,7 @@
       return
     }
 
-    if (typeof payload === 'string') {
-      toast.error('Watch Together now uses Syncplay', {
-        description: 'Lobby codes are no longer supported. Use a Syncplay server + room.',
-        duration: 20_000
-      })
-    }
+    // A lobby code or link (a string) is the online lobby's (OnlineLobby.svelte).
   })
 
   async function connect () {
@@ -293,8 +291,8 @@
 
 <div class='wt-page bg-dark d-flex flex-column h-full w-full overflow-hidden'>
   <!-- One toolbar row, as on the Library page: title, then the room (connected) or the invite paste field. -->
-  <div class='toolbar w-full status-transition px-20 pb-10 flex-shrink-0 d-flex align-items-center' class:pt-28px={!$status.match(/offline/i)} class:pt-15={$status.match(/offline/i)}>
-    <h2 class='m-0 font-weight-semi-bold font-size-24 flex-shrink-0'>Watch Together</h2>
+  <div class='toolbar w-full status-transition px-20 pb-10 flex-shrink-0 d-flex align-items-center' class:pt-28px={!bare && !$status.match(/offline/i)} class:pt-15={!bare && $status.match(/offline/i)}>
+    {#if !bare}<h2 class='m-0 font-weight-semi-bold font-size-24 flex-shrink-0'>Watch Together</h2>{/if}
     {#if connected}
       <div class='room-status flex-1 mw-0 d-flex align-items-center'>
         <span class='room-name font-weight-semi-bold text-truncate'>{$syncplayState.room}</span>

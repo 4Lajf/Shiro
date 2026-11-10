@@ -23,6 +23,7 @@ export default class Protocol {
     torrent: magnet => this.add(magnet),
     search: id => this.play(id),
     syncplay: link => this.window.webContents.send('common:onLobbyInvite', { syncplay: true, query: link }),
+    w2g: link => this.window.webContents.send('common:onLobbyInvite', link), // the online lobby's invite (upstream's)
     schedule: () => this.window.webContents.send('common:onRequestPage', 'schedule'),
     donate: () => shell.openExternal('https://github.com/sponsors/RockinChaos/'),
     update: () => ipcMain.emit('common:quitAndInstall'),

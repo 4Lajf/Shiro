@@ -23,6 +23,8 @@
   import Helper from '@/modules/providers/helper.js'
 
   import { syncplayEmitter as w2gEmitter, syncplayState as state, reportLocalPlayer, reportFile, isLoadedTorrentComplete } from '@/modules/syncplay/session.js'
+  // The online lobby (upstream's Watch Together, back beside Syncplay: owner 2026-11-10 "we can have both").
+  import { w2gEmitter as lobbyEmitter, state as lobbyState } from '@/routes/w2g/OnlineLobby.svelte'
   import ManagerModal from '@/modals/manager/ManagerModal.svelte'
   import Keybinds, { loadWithDefaults, condition } from 'svelte-keybinds'
   import { SUPPORTS } from '@/modules/support.js'
@@ -42,6 +44,14 @@
     paused = detail.paused
   })
 
+  lobbyEmitter.addEventListener('playerupdate', ({ detail }) => {
+    currentTime = detail.time
+    paused = detail.paused
+  })
+  lobbyEmitter.addEventListener('setindex', ({ detail }) => {
+    playFile(detail)
+  })
+
   export function playFile (file) {
     if (isValidNumber(file)) handleCurrent(videos?.[file])
     else handleCurrent(file)
@@ -51,6 +61,7 @@
     saveAnimeProgress()
     const doSeek = e?.type === 'seeked'
     reportLocalPlayer({ time: currentTime, paused, doSeek })
+    lobbyEmitter.dispatchEvent(new CustomEvent('player', { detail: { time: Math.floor(currentTime), paused } }))
     if (isLoadedTorrentComplete() && duration > 0) {
       const name = media?.title || loadedTorrent.value?.name || 'episode'
       const size = Number(loadedTorrent.value?.length) || Number(loadedTorrent.value?.files?.[0]?.length) || 0
@@ -529,7 +540,7 @@
   })
   function tryPlayNext () {
     currentSkippable = null
-    if ($settings.playerAutoplay && !state.value?.connected) playNext()
+    if ($settings.playerAutoplay && !state.value?.connected && !lobbyState.value) playNext()
   }
   function playNext () {
     if (hasNext) {
@@ -537,6 +548,7 @@
       if (index + 1 < videos.length) {
         const target = (index + 1) % videos.length
         handleCurrent(videos[target])
+        lobbyEmitter.dispatchEvent(new CustomEvent('index', { detail: target }))
       } else if (media?.media?.nextAiringEpisode?.episode - 1 || ((media?.media?.episodes || getMediaMaxEp(media?.media)) > media?.episode)) {
         playAnime(media.media, media.episode + 1)
       }
@@ -547,6 +559,7 @@
       const index = videos.indexOf(current)
       if (index > 0) {
         handleCurrent(videos[index - 1])
+        lobbyEmitter.dispatchEvent(new CustomEvent('index', { detail: index - 1 }))
       } else if (media?.episode > 1 || (media?.zeroEpisode && media?.episode === 1)) {
         playAnime(media.media, media.episode - 1)
       }
