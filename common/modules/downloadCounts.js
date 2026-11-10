@@ -47,6 +47,14 @@ export function seedingLimitReached (counts, settings) {
   return ((counts?.downloading || 0) + (counts?.paused || 0) + (counts?.seeding || 0)) >= limit
 }
 
+/**
+ * Why a finished download is not being shared, for its row; '' when it is shared, or when the viewer paused it.
+ * @param {any} row a torrent as the worker lists it
+ */
+export function notSharedWhy (row) {
+  return row?.stopped && row.stoppedByLimit ? 'Not shared: your sharing limit is used by rarer downloads' : ''
+}
+
 /** @param {{ downloading: number, paused: number, seeding: number, completed: number }} counts */
 export function downloadsHeading (counts) {
   const parts = ['downloading', 'paused', 'seeding', 'completed'].filter((state) => counts?.[state] > 0).map((state) => `${counts[state]} ${state}`)

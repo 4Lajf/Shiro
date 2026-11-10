@@ -603,6 +603,92 @@ const scenarios = {
     await destroy()
   },
 
+  // Owner 2026-11-10: with a seeding limit, the downloads that keep sharing are the ones the fewest others share, not the newest.
+  // Five finished downloads counted 1, 14, 0, 1 and never (oldest to newest), limit 2. A count stands in for a tracker's answer:
+  // it is written where the engine keeps it and handed to the same call the tracker's answer makes. The clock of the two rules
+  // against flipping is this scenario's own, and every choice is read from the engine, so nothing here waits a fixed time.
+  async 'limit-shares-rarest' () {
+    const dir = path.join(root, 'shelf-rarest')
+    const releases = await fabricateFinished(dir, 5, 'Rare')
+    const [a, b, c, d, e] = releases
+    const hashes = releases.map(release => release.infoHash)
+    const newestFirst = [...hashes].reverse()
+    const first = makeWorker({ dir })
+    await first.send('seed_all', hashes)
+    await until(() => summarySaved(dir, 5), 'the summary is saved')
+    await first.destroy()
+    // The counts of an earlier run: 1, 14, 0, 1, and the newest never counted.
+    const summaryFile = path.join(dir, 'shiru-cache', 'finished.json')
+    const summary = JSON.parse(await readFile(summaryFile, 'utf8'))
+    let clock = Date.now()
+    for (const [release, others] of [[a, 1], [b, 14], [c, 0], [d, 1]]) Object.assign(summary[release.infoHash], { seeders: others, seedersAt: clock })
+    await writeFile(summaryFile, JSON.stringify(summary))
+
+    const { worker, send, messages, destroy } = makeWorker({ dir, seedingLimit: 2 })
+    const shelf = worker.finished
+    shelf.now = () => clock
+    const sharing = () => worker.torrents.filter(torrent => torrent.seeding && !torrent.destroyed).map(torrent => torrent.infoHash).sort()
+    const chosen = () => [...shelf.shared].sort()
+    const names = chosenHashes => chosenHashes.map(hash => releases.find(release => release.infoHash === hash).name.slice(7, 9)).join(' ')
+    const pair = (x, y) => [x.infoHash, y.infoHash].sort()
+    await send('seed_all', hashes)
+    await until(() => String(sharing()) === String(pair(c, d)), 'the one nobody else shares and the newer of the two that one other shares are loaded').catch(error => {
+      throw new Error(`${error.message} (chosen: ${names(chosen())}; in the engine: ${names(sharing())})`)
+    })
+    assert.deepEqual(finishedRows(messages).map(row => row.infoHash), newestFirst, 'the rows are listed the newest first, as before')
+    const notShared = () => finishedRows(messages).filter(row => row.stopped).map(row => row.infoHash).sort()
+    await until(() => String(notShared()) === String([a, b, e].map(release => release.infoHash).sort()), 'the other three read as not shared')
+    assert.ok(finishedRows(messages).filter(row => row.stopped).every(row => row.stoppedByLimit === true), 'because of the limit')
+
+    // A tracker's answer about a download that is sharing: `others` besides this app.
+    const counted = (release, others) => {
+      const torrent = worker.torrents.find(entry => entry.infoHash === release.infoHash)
+      torrent.trackerUrl = 'stand-in'
+      torrent.seeders = others + 1
+      shelf.noteSeeders(torrent)
+    }
+    const choiceMade = async () => { await until(() => !shelf.rebalanceTimer, 'the choice is re-made') }
+    // The same answer, the way the engine receives one: from the tracker client it bound to the download (bindTracker). A stand-in
+    // client, since a real tracker on this machine would count only this app.
+    const trackerSays = (release, others) => {
+      const client = new EventEmitter()
+      worker.bindTracker({ infoHash: release.infoHash, destroyed: false, seeding: true, done: true, wires: [], discovery: { tracker: client }, on () {} })
+      client.emit('update', { announce: 'stand-in', complete: others + 1, incomplete: 0 })
+    }
+    // One more shares it (1 -> 2): the other download with 1 is rarer by one only. No swap.
+    counted(d, 2)
+    assert.ok(shelf.rebalanceTimer, 'a changed count re-makes the choice')
+    await choiceMade()
+    assert.deepEqual(chosen(), pair(c, d), 'a difference of one changes nothing')
+    // Now many share it (2 -> 14), a moment later: the choice was just re-made for a count, so not yet again.
+    clock += 60_000
+    counted(d, 14)
+    assert.equal(shelf.rebalanceTimer, null, 'a count alone re-makes the choice at most once in ten minutes')
+    assert.deepEqual(chosen(), pair(c, d))
+    // Ten minutes on, the next answer: the download one other shares takes the place of the one fourteen share.
+    clock += 10 * 60_000
+    trackerSays(d, 15)
+    await choiceMade()
+    assert.deepEqual(chosen(), pair(c, a), `the rarer download takes the place (chosen: ${names(chosen())})`)
+    await until(() => String(sharing()) === String(pair(c, a)), 'it is loaded and the other leaves the engine')
+    await until(() => String(notShared()) === String([b, d, e].map(release => release.infoHash).sort()), 'and the rows say so')
+    for (const message of messages.filter(message => message.type === 'activity' && message.data.seeding.length === 5)) {
+      assert.deepEqual(message.data.seeding.map(row => row.infoHash), newestFirst, 'no row moved: each changed where it is')
+    }
+    // The never-counted one counts as rare: it goes before the one fourteen share. With a third place it is the one that joins.
+    await send('updateSettings', { ...worker.settings, seedingLimit: 3 })
+    await until(() => String(sharing()) === String([c, a, e].map(release => release.infoHash).sort()), 'with a third place, the never-counted one joins before the well-shared ones')
+    // No limit: all five share.
+    await send('updateSettings', { ...worker.settings, seedingLimit: 0 })
+    await until(() => sharing().length === 5, 'the limit taken away, all five are shared')
+    assert.ok(finishedRows(messages).length === 5)
+    await until(() => finishedRows(messages).every(row => !row.stopped), 'and none reads as not shared')
+    // A limit never deletes anything.
+    for (const release of releases) assert.ok((await readFile(release.file)).equals(release.content), `${release.name} is on disk, untouched`)
+    assert.ok(!messages.some(message => message.type === 'untrack'), 'nothing left the list')
+    await destroy()
+  },
+
   // A download past the seeding limit is loaded when something is asked of it: queuing another episode of its pack downloads
   // that episode; paused and resumed while unloaded, it is shared again and the other one makes room.
   async 'unloaded-download-on-demand' () {

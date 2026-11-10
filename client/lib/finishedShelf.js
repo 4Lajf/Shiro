@@ -16,6 +16,30 @@ export const FINISHED_LOADS_PER_SECOND = 4
 /** The first load waits this long after the list was sent, so the first screen is drawn before anything else is done. */
 const FIRST_LOAD_DELAY_MS = 1_500
 const SAVE_DELAY_MS = 500
+/**
+ * With a seeding limit, which finished downloads keep sharing (owner 2026-11-10: the rarest, "this could work"; before, the
+ * newest): the ones the fewest others share, the newest first among equals. Against flipping downloads in and out:
+ * - a download that is sharing gives its place only to one with at least SWAP_MARGIN fewer others sharing it. A tracker's count
+ *   moves by one or two between two answers with nothing really changing, and each swap costs a load and a round of announces;
+ * - a changed count alone re-makes the choice at most once in RERANK_MIN_MS. Anything the viewer does (a download finishing,
+ *   pausing, removing, a changed limit) re-makes it at once, as before, under the same margin.
+ */
+export const SWAP_MARGIN = 2
+export const RERANK_MIN_MS = 10 * 60_000
+/** A download nobody has counted counts as rare: it goes after the ones known to have fewer than this many others, before the rest. */
+export const UNKNOWN_COUNTS_AS = 5
+/** A count this old says nothing any more (a download that is not loaded is not counted again): it is unknown. */
+const COUNT_STALE_MS = 7 * 24 * 60 * 60_000
+
+/**
+ * How many others share a download, as far as the engine can tell: what a tracker counted as complete, less this app (a tracker
+ * counts it too once the download is whole), or the complete ones connected right now if that is more. Null when neither says.
+ */
+function othersSharing (torrent) {
+  const tracked = torrent.trackerUrl && Number.isFinite(torrent.seeders) ? Math.max(0, torrent.seeders - (torrent.done ? 1 : 0)) : null
+  const connected = torrent.wires?.filter(wire => wire.isSeeder).length || 0
+  return tracked == null && !connected ? null : Math.max(tracked ?? 0, connected)
+}
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms).unref?.())
 
@@ -26,7 +50,11 @@ function savedRow (raw) {
   const addedAt = Number(raw.addedAt)
   if (!Number.isFinite(size) || size < 0 || !Number.isFinite(addedAt)) return null
   const wantedSize = Number(raw.wantedSize)
+  const seeders = Number(raw.seeders)
   return {
+    // How many others shared it when it was last counted, and when; null while nobody has counted.
+    seeders: raw.seeders != null && Number.isInteger(seeders) && seeders >= 0 ? seeders : null,
+    seedersAt: Number(raw.seedersAt) || 0,
     name: raw.name,
     size,
     wantedSize: Number.isFinite(wantedSize) && wantedSize >= 0 ? wantedSize : size,
@@ -42,8 +70,8 @@ function savedRow (raw) {
  *
  * A finished download costs nothing until it is shared: its row in the app's list comes from a one-line summary (name, size, when
  * it was added, folder), saved in one small file, so the list is on screen at start without reading any torrent's saved entry.
- * Loading into the engine happens afterwards, the newest first and a few a second, and only for the ones that share: with a
- * seeding limit of N the N most recently added. The others keep their row and their files, are never loaded and announce
+ * Loading into the engine happens afterwards, a few a second, and only for the ones that share: with a seeding limit of N the N
+ * that the fewest others share (`rebalance`). The others keep their row and their files, are never loaded and announce
  * nothing. Playing one, resuming it, removing it or queuing more of its pack loads it then.
  */
 export default class FinishedShelf {
@@ -59,6 +87,34 @@ export default class FinishedShelf {
     this.loadsPerSecond = FINISHED_LOADS_PER_SECOND
     this.saveTimer = null
     this.rebalanceTimer = null
+    /** @type {Set<string>} the downloads chosen to share at the last choice (loaded or still queued to load) */
+    this.shared = new Set()
+    this.lastCountRerank = -Infinity
+    /** The clock of the two time rules above (a test gives its own). */
+    this.now = () => Date.now()
+  }
+
+  /** How many others share this row's download, for the choice: its last count, or UNKNOWN_COUNTS_AS when none or an old one. */
+  othersOf (row) {
+    return row.seeders == null || this.now() - row.seedersAt > COUNT_STALE_MS ? UNKNOWN_COUNTS_AS : row.seeders
+  }
+
+  /**
+   * A tracker answered about a torrent, or its connections say something new: a finished download's count is kept in its row.
+   * With a limit set, a changed count re-makes the choice of what shares, at most once in RERANK_MIN_MS.
+   */
+  noteSeeders (torrent) {
+    const row = this.rows.get(torrent?.infoHash)
+    const others = row && torrent.seeding ? othersSharing(torrent) : null
+    if (others == null) return
+    const changed = row.seeders !== others
+    row.seeders = others
+    row.seedersAt = this.now()
+    if (!changed) return
+    this.saveSoon()
+    if (!(Number(this.client.settings.seedingLimit) > 0) || this.now() - this.lastCountRerank < RERANK_MIN_MS) return
+    this.lastCountRerank = this.now()
+    this.rebalanceSoon()
   }
 
   has (hash) { return this.rows.has(hash) }
@@ -131,7 +187,10 @@ export default class FinishedShelf {
         const paused = torrent._userPaused ? 1 : 0
         const addedAt = Number(torrent._cachedAt) || Date.now()
         if (row && row.paused === paused && row.addedAt === addedAt) continue
+        const others = othersSharing(torrent)
         this.rows.set(hash, {
+          seeders: others ?? row?.seeders ?? null,
+          seedersAt: others != null ? this.now() : (row?.seedersAt || 0),
           name: torrent.name,
           size: torrent.length,
           wantedSize: row?.wantedSize ?? (torrent._wantedFileIndexes instanceof Set ? wantedProgress(torrent.files, torrent._wantedFileIndexes).size : torrent.length),
@@ -153,7 +212,8 @@ export default class FinishedShelf {
   }
 
   /**
-   * Decide which finished downloads share. With a seeding limit of N, the N most recently added; without one, all of them.
+   * Decide which finished downloads share. Without a seeding limit, all of them. With a limit of N, the N that the fewest
+   * others share, the newest first among equals; the ones sharing now keep their place unless another is rarer by SWAP_MARGIN.
    * One past the limit leaves the engine (its row and files stay); one within it is queued to load. A paused one is left as it is.
    */
   rebalance () {
@@ -162,7 +222,8 @@ export default class FinishedShelf {
     const limit = Number(client.settings.seedingLimit) > 0 ? Number(client.settings.seedingLimit) : Infinity
     const loaded = this.loaded()
     const ranked = [...this.rows].filter(([, row]) => !row.paused).sort((a, b) => b[1].addedAt - a[1].addedAt)
-    const share = new Set(ranked.slice(0, limit).map(([hash]) => hash))
+    const share = new Set(limit === Infinity ? ranked.map(([hash]) => hash) : this.rarest(ranked, limit, loaded))
+    this.shared = share
     for (const [hash, row] of ranked) {
       if (share.has(hash)) continue
       const torrent = loaded.get(hash)
@@ -174,6 +235,33 @@ export default class FinishedShelf {
     }
     this.queue = ranked.filter(([hash]) => share.has(hash) && !loaded.has(hash)).map(([hash]) => hash)
     this.pump()
+  }
+
+  /**
+   * The N downloads to share under a limit. @param {Array<[string, any]>} ranked the unpaused rows, the newest first
+   * @param {number} limit @param {Map<string, any>} loaded @returns {string[]} their hashes
+   */
+  rarest (ranked, limit, loaded) {
+    const others = ([, row]) => this.othersOf(row)
+    // The fewest others first; the sort keeps the newest first among equals.
+    const rarestFirst = (a, b) => others(a) - others(b)
+    // Sharing now: chosen at the last choice, or in the engine sharing (one that just finished joins here).
+    const inside = ranked.filter(([hash]) => this.shared.has(hash) || loaded.get(hash)?.seeding).sort(rarestFirst)
+    let outside = ranked.filter(entry => !inside.includes(entry)).sort(rarestFirst)
+    // Too many (a download finished, the limit came down): the ones the most others share leave.
+    while (inside.length > limit) outside.push(inside.pop())
+    outside = outside.sort((a, b) => b[1].addedAt - a[1].addedAt).sort(rarestFirst)
+    // Room: the rarest of the rest join.
+    while (inside.length < limit && outside.length) inside.push(outside.shift())
+    inside.sort((a, b) => b[1].addedAt - a[1].addedAt).sort(rarestFirst)
+    // A place changes hands only for a clear difference.
+    while (outside.length && inside.length && others(outside[0]) + SWAP_MARGIN <= others(inside[inside.length - 1])) {
+      outside.push(inside.pop())
+      inside.push(outside.shift())
+      inside.sort((a, b) => b[1].addedAt - a[1].addedAt).sort(rarestFirst)
+      outside.sort((a, b) => b[1].addedAt - a[1].addedAt).sort(rarestFirst)
+    }
+    return inside.map(([hash]) => hash)
   }
 
   rebalanceSoon () {
@@ -291,7 +379,9 @@ export default class FinishedShelf {
           ratio: 0,
           eta: 0,
           paused: !!row.paused,
-          stopped: true
+          stopped: true,
+          // Not shared because the limit's places went to rarer downloads (the card says so); a paused one is the viewer's own.
+          stoppedByLimit: !row.paused && Number(this.client.settings.seedingLimit) > 0
         })
       }
     }
