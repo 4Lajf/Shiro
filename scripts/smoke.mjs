@@ -423,6 +423,9 @@ await step('release-list', async () => {
   const input = await evaluate('(() => { const i = [...document.querySelectorAll("input")].find((x) => x.getBoundingClientRect().width > 0); if (!i) return null; const r = i.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()')
   if (!input) throw new Error('no search field')
   await clickAt(input.x, input.y)
+  // A second try of this step (after an AniList refusal) finds the first try's text still in the box: select it, so typing
+  // replaces it instead of adding to it ("Sousou No FriSousou No Frierenen", 2026-11-11 00:50).
+  await evaluate('(() => { const i = document.activeElement; if (i && typeof i.select === "function") i.select() })()')
   await cdp.send('Input.insertText', { text: 'Sousou no Frieren' })
   if ((await waitFor('[...document.querySelectorAll("*")].some((e) => e.children.length === 0 && e.textContent.trim() === "Sousou no Frieren" && e.getBoundingClientRect().width > 0)', 20_000)) == null) throw new Error('Search found no "Sousou no Frieren"')
   await sleep(500)
