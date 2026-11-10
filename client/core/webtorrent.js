@@ -3,7 +3,7 @@ import HTTPTracker from 'http-tracker'
 import Client from 'bittorrent-tracker'
 import { hex2bin, arr2hex, text2arr } from 'uint8-util'
 import { makeHash, fileHashFor, getInfoHash, stringifyQuery, errorToString, TMP } from '@client/lib/util.js'
-import { fontRx, sleep, subRx, videoRx, isValidNumber } from '@/modules/util.js'
+import { fontRx, sleep, subRx, videoRx, isValidNumber, fastPrettyBytes } from '@/modules/util.js'
 import { describeEpisodeFiles } from '@/modules/anime/episodeFiles.js'
 import { normalizeFileIndexHints, normalizeSeasonalTargetReference, intentFileSelection, servedTargetFileMappings, storedDeliveryIntent } from '@/modules/torrentDelivery.js'
 import { wantedFiles, selectedFiles, wantedProgress, savedFiles } from '@/modules/torrentSelection.js'
@@ -13,6 +13,7 @@ import UnsafeFileGuardStore from '@client/lib/unsafeFileStore.js'
 import { normalizeTorrentInfoHash, validateAutoGrabStagePayload } from '@/modules/seasonal/grab/torrentPayload.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { spawn } from 'node:child_process'
+import { dirname } from 'node:path'
 import Metadata from '@client/lib/metadata.js'
 import Cache from '@client/lib/torrentcache.js'
 import { removeTorrentFiles, filesOnDisk } from '@client/lib/torrentFiles.js'
@@ -645,6 +646,8 @@ export default class TorrentClient extends WebTorrent {
         this.dispatch('loaded', { id: existing.magnetURI, ...(existing.local ? { local: true } : {}), infoHash: existing.infoHash })
         if (existing.ready) this.torrentReady(existing)
       } else if (!rescan) this.dispatch('info', 'This torrent is already queued and downloading in the background...')
+      // More was asked of it: that has to fit too. Not while it is being watched: playback is not cut off for a queue.
+      if (deliveryIntentChanged && !existing.current) await this.pauseIfNoSpace(existing)
       this.applySelectionAll()
       if (deliveryIntentChanged || play) await this.saveTorrent(existing)
       await this.settle(existing)
@@ -725,7 +728,6 @@ export default class TorrentClient extends WebTorrent {
       const again = await this.enforceTorrentSafety(torrent)
       if (!again.ok) return
       if (torrent.current && !torrent.ready && torrent.progress < 1 && !cache?.infoHash) this.dispatch('info', 'Detected already downloaded files. Verifying file integrity. This might take a minute...')
-      if (!rescan && torrent.progress < 1 && (!this.settings.torrentStreamedDownload || torrent.staging) && (torrent.length > await this.storageQuota(torrent.path))) this.dispatchError('File Too Big! This File Exceeds The Selected Drive\'s Available Space. Change Download Location In Torrent Settings To A Drive With More Space And Restart The App!')
     })
     if (!torrent.ready) await new Promise(resolve => {
       if (torrent.destroyed) return resolve()
@@ -735,6 +737,9 @@ export default class TorrentClient extends WebTorrent {
 
     // The files are known: from here `applySelection` decides what downloads, and decides again whenever a file finishes.
     for (const file of torrent.files) file.once('done', () => this.onFileDone(torrent))
+    // A download that does not fit on disk is not started.
+    await this.pauseIfNoSpace(torrent)
+    if (this.destroyed || torrent.destroyed) return
     torrent._downloadReady = true
     this.applySelectionAll()
 
@@ -842,6 +847,48 @@ export default class TorrentClient extends WebTorrent {
     const verified = await filesOnDisk(this.folderOf(cache), files, wanted)
     const stats = { infoHash: cache.infoHash, name: cache.name, size: cache.length || 0, progress, magnetURI: cache.magnetURI, date: new Date(Date.now() - 1_000).toUTCString(), incomplete: !done || !verified }
     return { stats, done, verified }
+  }
+
+  /** Free bytes in a folder; while it does not exist yet, in the nearest folder above it that does. Null when it cannot be told. */
+  async freeSpace (folder) {
+    let dir = String(folder || '')
+    while (dir) {
+      try {
+        const free = Number(await this.storageQuota(dir))
+        return Number.isFinite(free) ? free : null
+      } catch (_) {}
+      const parent = dirname(dir)
+      if (parent === dir) break
+      dir = parent
+    }
+    return null
+  }
+
+  /** What a torrent still has to fetch of the files it is wanted for, in bytes. */
+  bytesLeft (torrent) {
+    if (!torrent?.ready || torrent.destroyed || !(torrent._wantedFileIndexes instanceof Set)) return 0
+    const { size, downloaded } = wantedProgress(torrent.files, torrent._wantedFileIndexes)
+    return Math.max(0, size - downloaded)
+  }
+
+  /**
+   * A download whose wanted files do not fit in its folder is not started: it is paused, and the viewer is told why and what
+   * to do. What the other downloads in the same folder still have to fetch counts against the free space.
+   * @returns {Promise<boolean>} true when it was paused for lack of space
+   */
+  async pauseIfNoSpace (torrent) {
+    if (this.destroyed || !torrent || torrent.destroyed || !torrent.ready || torrent._userPaused) return false
+    this.resolveWanted(torrent)
+    const need = this.bytesLeft(torrent)
+    if (!need) return false
+    const free = await this.freeSpace(torrent.path)
+    if (free == null || this.destroyed || torrent.destroyed) return false
+    const others = this.torrents.reduce((sum, other) =>
+      other === torrent || other.destroyed || other._userPaused || other.path !== torrent.path ? sum : sum + this.bytesLeft(other), 0)
+    if (need + others <= free) return false
+    await this.setPaused(torrent, true)
+    this.dispatchError(`Not enough free space for ${torrent.name}: it needs ${fastPrettyBytes(need)} and ${fastPrettyBytes(Math.max(0, free - others))} is free. It is paused. Free up space, then resume it.`)
+    return true
   }
 
   /**
@@ -1051,7 +1098,7 @@ export default class TorrentClient extends WebTorrent {
    */
   applySelectionAll () {
     if (this.destroyed) return
-    const torrents = this.torrents.filter(torrent => !torrent.destroyed)
+    const torrents = this.torrents.filter(torrent => !torrent.destroyed && !torrent._removal)
     for (const torrent of torrents) if (torrent._downloadReady) this.resolveWanted(torrent)
     const rank = { high: 3, normal: 2, low: 1 }
     const tier = torrent => rank[torrent._downloadPriority || 'normal'] || 2
@@ -1310,9 +1357,10 @@ export default class TorrentClient extends WebTorrent {
           // The file being watched is wanted from now on, and with "Streamed Download" on nothing else downloads until it is
           // whole (`applySelection`).
           this.markPlayed(torrent, torrent.files.indexOf(found))
+          // An episode that does not fit on disk cannot play to its end: it is paused and the viewer is told.
+          if (await this.pauseIfNoSpace(torrent)) break
           this.applySelectionAll()
           this.saveTorrent(torrent)
-          if (this.settings.torrentStreamedDownload && (found.length > await this.storageQuota(torrent.path))) this.dispatchError('File Too Big! This File Exceeds The Selected Drive\'s Available Space. Change Download Location In Torrent Settings To A Drive With More Space And Restart The App!')
           if (!(data.data.external && (SUPPORTS.isAndroid || this.player))) {
             this.metadata = new Metadata(this, found)
             this.findSubtitleFiles(found)
@@ -1475,8 +1523,10 @@ export default class TorrentClient extends WebTorrent {
       } case 'resume': {
         const hash = data.data
         const torrent = this.torrents.find(t => t.infoHash === hash)
-        if (torrent && !torrent.destroyed) await this.setPaused(torrent, false)
-        else {
+        if (torrent && !torrent.destroyed) {
+          torrent._userPaused = false
+          if (!(await this.pauseIfNoSpace(torrent))) await this.setPaused(torrent, false)
+        } else {
           // Not loaded (stopped at the seeding limit, or the app started without loading its downloads): load it again.
           const cache = await this.torrentCache.get(hash)
           if (cache?.infoHash) await this.addTorrent(cache, { ...cache, paused: 0 })

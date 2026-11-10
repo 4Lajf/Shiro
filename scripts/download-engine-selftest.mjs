@@ -177,6 +177,35 @@ const scenarios = {
     await destroy()
   },
 
+  // Finding 1: a download is checked against the free space before it starts, by the size of what is wanted from it. One that
+  // does not fit is paused with nothing fetched; one whose wanted episode fits downloads, however large the pack around it.
+  async 'free-space' () {
+    const pack = await seedPack('Pack Ten')
+    const other = await seedPack('Pack Eleven')
+    const tight = makeWorker({ dir: path.join(root, 'space-tight'), freeSpace: async () => 200_000 })
+    const refused = await tight.stage(pack, { episodes: [1] })
+    connect(refused)
+    await pause(1_000)
+    assert.equal(refused.downloaded, 0, 'an episode larger than the free space is not started')
+    assert.equal(listed(tight.messages, 'staging', pack)?.paused, true, 'it is listed as paused')
+    assert.ok(tight.messages.some(message => message.type === 'error'), 'and the viewer is told')
+    await tight.destroy()
+
+    // 2 MB free: less than the pack (3.8 MB), more than its first episode (1 MB).
+    const roomy = makeWorker({ dir: path.join(root, 'space-roomy'), freeSpace: async () => 2_000_000 })
+    const fits = await roomy.stage(pack, { episodes: [1] })
+    // A second download into the same folder: with the first still to fetch, its 1.3 MB episode no longer fits.
+    const second = await roomy.stage(other, { episodes: [2] })
+    assert.equal(listed(roomy.messages, 'staging', other)?.paused, true, 'what the first download still needs counts against the free space')
+    assert.ok(!listed(roomy.messages, 'staging', pack)?.paused, 'the first download is not paused')
+    assert.equal(roomy.messages.filter(message => message.type === 'error').length, 1, 'one message, for the download that does not fit')
+    connect(fits)
+    connect(second)
+    await until(() => fits.files[0].done, 'the episode that fits downloads')
+    assert.equal(second.downloaded, 0, 'the one that does not fit fetched nothing')
+    await roomy.destroy()
+  },
+
   // Finding 1: a restart keeps a narrow request narrow. The file the server proved is still the only one after the app restarts,
   // here in a pack whose file names state no episode.
   async 'restart-keeps-proven-file' () {
