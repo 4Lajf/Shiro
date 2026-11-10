@@ -43,7 +43,16 @@ const clients = new Map([[seeder, () => new Promise(resolve => seeder.destroy(re
 let rejectFailure
 const failure = new Promise((resolve, reject) => { rejectFailure = reject })
 seeder.on('error', error => rejectFailure(error))
-const timeout = setTimeout(() => rejectFailure(new Error('Unsafe file swarm test exceeded 90 seconds')), 90_000)
+// A run that ends without having said so is a failed run. The worker under test takes over the process's uncaught errors, so
+// a time-out here was printed and then lost: the run ended with exit code 0 and `pnpm test` went on (seen 2026-11-10 on a
+// busy machine).
+let finished = false
+process.on('exit', () => {
+  if (finished) return
+  console.error('unsafe-file-deselect selftest: stopped before its end')
+  process.exitCode = 1
+})
+const timeout = setTimeout(() => rejectFailure(new Error('Unsafe file swarm test exceeded 3 minutes')), 180_000)
 
 // Dangerous bytes carry a marker no kept file contains, so a stray write anywhere on disk shows up as the marker.
 const MARKER = Buffer.from('SHIRU-DANGER-0xE')
@@ -236,6 +245,7 @@ try {
       console.log('A torrent with no other video is still destroyed whole.')
     }
   })()])
+  finished = true
   console.log('unsafe-file-deselect selftest: all checks passed')
 } finally {
   clearTimeout(timeout)
