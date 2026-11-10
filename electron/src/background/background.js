@@ -1,9 +1,19 @@
 import { ipcRenderer } from 'electron'
 import { statfs } from 'fs/promises'
 import { reportUncaught } from '../main/workerExit.js'
+import { watchParent } from '../main/parentWatch.js'
 
 // For the app's log, should this process end: the main process names the last error nothing caught here.
 reportUncaught(process, (channel, text) => ipcRenderer.send(channel, text))
+
+// The app's main process gone (killed, crashed): this window has nobody to download for and must not stay behind using a
+// processor. The client gets a moment to close its files, then the process ends.
+watchParent({
+  exit: () => {
+    try { globalThis.client?.destroy() } catch (_) {}
+    setTimeout(() => process.exit(0), 1_500)
+  }
+})
 
 async function storageQuota (directory) {
   const { bsize, bavail } = await statfs(directory)
