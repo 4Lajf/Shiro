@@ -162,7 +162,12 @@ const summarySaved = (dir, count) => {
 const finishedRows = messages => messages.filter(message => message.type === 'activity').at(-1)?.data.seeding || []
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
-async function until (check, label, ms = 20_000) {
+// The limits of a wait and of a scenario are no times a check depends on: they only end a run in which the awaited thing never
+// happens, and name it. As 20 s a wait and 4 minutes a scenario they were times a busy machine did not keep: with every core in use,
+// "restart-keeps-folder" (11 s alone) took over 3 minutes and one of 8 copies ran out of its 20 s on a download (2026-11-10).
+const WAIT_LIMIT_MS = 10 * 60_000
+const SCENARIO_LIMIT_MS = 30 * 60_000
+async function until (check, label, ms = WAIT_LIMIT_MS) {
   const end = Date.now() + ms
   while (Date.now() < end) {
     if (await check()) return
@@ -411,7 +416,7 @@ const scenarios = {
       connect(torrent)
       await until(() => torrent.done, `${release.name} finishes`)
     }
-    await until(() => releases.every(release => listed(messages, 'seeding', release)), 'all six are listed as seeding', 8_000)
+    await until(() => releases.every(release => listed(messages, 'seeding', release)), 'all six are listed as seeding')
     assert.ok(releases.every(release => !listed(messages, 'seeding', release).stopped), 'and all six are shared')
     assert.ok(!messages.some(message => message.type === 'completed' || message.type === 'untrack'), 'none left its list')
     for (const release of releases) assert.ok((await readFile(path.join(dir, `${release.name}.mkv`))).equals(release.content), `${release.name} is on disk`)
@@ -440,7 +445,7 @@ const scenarios = {
     await finish(c)
     await until(() => stopped(a), 'a third finishes: the oldest stops sharing')
     assert.ok(shared(b) && shared(c), 'the two newest are shared')
-    await until(() => !worker.torrents.includes(oldest), 'the stopped one leaves the engine, so it holds no connection and announces nothing', 8_000)
+    await until(() => !worker.torrents.includes(oldest), 'the stopped one leaves the engine, so it holds no connection and announces nothing')
     assert.ok(listed(messages, 'seeding', a), 'and keeps its row in the list')
     await finish(d)
     await until(() => stopped(b), 'a fourth finishes: the next oldest stops sharing')
@@ -449,7 +454,7 @@ const scenarios = {
     assert.ok(!messages.some(message => message.type === 'completed' || message.type === 'untrack'), 'none left its list')
     // The newest is removed from the list (its file kept): the next older one is shared again.
     await send('untrack', { hash: d.infoHash, destroyStore: false })
-    await until(() => shared(b), 'with the newest gone, the one before it is shared again', 8_000)
+    await until(() => shared(b), 'with the newest gone, the one before it is shared again')
     assert.ok(stopped(a) && shared(c), 'and the rest are as they were')
     assert.ok((await readFile(path.join(dir, `${d.name}.mkv`))).equals(d.content), 'the removed download kept its file')
     await destroy()
@@ -471,10 +476,10 @@ const scenarios = {
     assert.ok([a, b, c].every(release => listed(messages, 'seeding', release).stopped === false), 'no limit: all three are shared')
     // The message the app sends when a setting changes.
     await send('updateSettings', { ...worker.settings, seedingLimit: 2 })
-    await until(() => listed(messages, 'seeding', a)?.stopped === true, 'a seeding limit of 2 set while the app runs stops the oldest', 4_000)
+    await until(() => listed(messages, 'seeding', a)?.stopped === true, 'a seeding limit of 2 set while the app runs stops the oldest')
     assert.ok(listed(messages, 'seeding', b).stopped === false && listed(messages, 'seeding', c).stopped === false, 'the two newest are still shared')
     await send('updateSettings', { ...worker.settings, seedingLimit: 0 })
-    await until(() => listed(messages, 'seeding', a)?.stopped === false, 'the limit taken away again, all three are shared', 4_000)
+    await until(() => listed(messages, 'seeding', a)?.stopped === false, 'the limit taken away again, all three are shared')
     for (const release of [a, b, c]) assert.ok((await readFile(path.join(dir, `${release.name}.mkv`))).equals(release.content), `${release.name} is still on disk`)
     await destroy()
   },
@@ -491,29 +496,28 @@ const scenarios = {
     // An earlier run of the app, which leaves the summary behind.
     const first = makeWorker({ dir })
     await first.send('seed_all', hashes)
-    await until(() => summarySaved(dir, 30), 'the summary is saved', 8_000).catch(() => {})
+    await until(() => summarySaved(dir, 30), 'the summary is saved').catch(() => {})
     await first.destroy()
 
     const tracker = await startTracker()
     const { worker, send, messages, destroy } = makeWorker({ dir, trackers: [tracker.url] })
+    // When the engine took each one in, noted as it happens. (A look every 10 ms noted them late on a busy machine, and two
+    // loads a quarter of a second apart could read as one moment.)
+    const taken = []
+    worker.on('add', torrent => taken.push({ torrent, at: Date.now() }))
+    await send('seed_all', hashes)
+    // "Within a second" without a clock: the list is sent while the engine handles the app's message, before it has loaded
+    // anything. Measured against the clock (under 1,000 ms) this failed on a busy machine, 1,238 and 1,410 ms in 2 of 6 copies.
+    assert.equal(finishedRows(messages).length, 30, 'all 30 finished downloads are listed as soon as the engine has handled the message')
+    assert.ok(taken.length <= 2, `the list is on screen with at most 2 of them loaded (${taken.length} are)`)
+    // About 10 s on an idle machine.
+    await until(() => new Set(taken.map(({ torrent }) => torrent.infoHash)).size === 30 && finishedRows(messages).every(row => !row.stopped), 'all 30 are loaded and shared').catch(error => {
+      throw new Error(`${error.message} (${taken.length} were loaded, ${finishedRows(messages).filter(row => row.stopped).length} of ${finishedRows(messages).length} rows read as not shared)`)
+    })
     const firstSeen = new Map()
-    const watch = setInterval(() => {
-      for (const torrent of worker.torrents) if (!firstSeen.has(torrent.infoHash)) firstSeen.set(torrent.infoHash, Date.now())
-    }, 10)
-    try {
-      const started = Date.now()
-      await send('seed_all', hashes)
-      await until(() => finishedRows(messages).length === 30, 'all 30 finished downloads are listed within a second', 1_000)
-      assert.ok(Date.now() - started < 1_000, `listed after ${Date.now() - started} ms`)
-      assert.ok(worker.torrents.length <= 2, `the list is on screen with at most 2 of them loaded (${worker.torrents.length} are)`)
-      // About 10 s on an idle machine; a busy one gets most of the scenario's own limit.
-      await until(() => firstSeen.size === 30 && finishedRows(messages).every(row => !row.stopped), 'all 30 are loaded and shared', 150_000).catch(error => {
-        throw new Error(`${error.message} (${firstSeen.size} were loaded, ${finishedRows(messages).filter(row => row.stopped).length} of ${finishedRows(messages).length} rows read as not shared)`)
-      })
-    } finally {
-      clearInterval(watch)
-    }
+    for (const { torrent, at } of taken) if (!firstSeen.has(torrent.infoHash)) firstSeen.set(torrent.infoHash, at)
     assert.deepEqual([...firstSeen.keys()], newestFirst, 'they are loaded the newest first')
+    // A lower bound the engine keeps by waiting between loads: a busy machine only makes the gaps longer.
     const times = [...firstSeen.values()]
     for (let i = 0; i + perSecond < times.length; i++) {
       assert.ok(times[i + perSecond] - times[i] >= 900, `no more than ${perSecond} are loaded in a second (${times[i + perSecond] - times[i]} ms for ${perSecond + 1})`)
@@ -536,36 +540,37 @@ const scenarios = {
     const newest = hashes.slice(-2).sort()
     const first = makeWorker({ dir, seedingLimit: 2 })
     await first.send('seed_all', hashes)
-    await until(() => summarySaved(dir, 30), 'the summary is saved', 8_000).catch(() => {})
+    await until(() => summarySaved(dir, 30), 'the summary is saved').catch(() => {})
     await first.destroy()
 
     const tracker = await startTracker()
     const { worker, send, messages, loaded, destroy } = makeWorker({ dir, seedingLimit: 2, trackers: [tracker.url] })
     await send('seed_all', hashes)
-    await until(() => worker.torrents.filter(torrent => torrent.seeding).length >= 2, 'the two newest are loaded', 10_000)
+    await until(() => worker.torrents.filter(torrent => torrent.seeding).length >= 2, 'the two newest are loaded')
     await pause(2_500)
     assert.deepEqual(worker.torrents.map(torrent => torrent.infoHash).sort(), newest, 'exactly the two newest are in the engine')
     assert.deepEqual([...tracker.heard.keys()].sort(), newest, 'the tracker hears of those two only')
     for (const release of releases.slice(-2)) assert.deepEqual([...tracker.events(release)].sort(), ['complete', 'start'], 'each announced twice, not three times')
     assert.equal(finishedRows(messages).length, 30, 'all 30 are listed')
-    await until(() => String(finishedRows(messages).filter(row => !row.stopped).map(row => row.infoHash).sort()) === String(newest), 'the two newest as shared, the other 28 as not', 8_000)
+    await until(() => String(finishedRows(messages).filter(row => !row.stopped).map(row => row.infoHash).sort()) === String(newest), 'the two newest as shared, the other 28 as not')
     for (const release of releases) assert.ok(existsSync(release.file), `${release.name} is on disk`)
 
     const asked = releases[3]
     assert.ok(!worker.torrents.some(torrent => torrent.infoHash === asked.infoHash), 'an older one is not loaded')
-    const clicked = Date.now()
     await send('torrent', { id: asked.infoHash, hash: asked.infoHash })
+    // "At once" without a clock: it is in the engine by the time the engine has handled the click, not waiting in a queue behind
+    // anything. Measured against the clock (under 3 s to the file read back) this failed on a busy machine, 5 of 6 copies.
+    assert.ok(worker.torrents.some(torrent => torrent.infoHash === asked.infoHash), 'asked for, it is taken into the engine at once')
     const playing = await loaded(asked)
     await send('current', { current: { infoHash: asked.infoHash, path: playing.files[0].path }, external: true })
     assert.ok(playing.current && playing.files[0].done, 'played, it is loaded with its file complete')
     assert.ok(Buffer.from(await playing.files[0].arrayBuffer()).equals(asked.content), 'and the file reads back')
-    assert.ok(Date.now() - clicked < 3_000, `at once (${Date.now() - clicked} ms)`)
 
     const removed = releases[5]
     await send('untrack', removed.infoHash)
     assert.ok(!existsSync(removed.file), '"Remove from disk" on one that is not loaded deletes its file')
     assert.ok(messages.some(message => message.type === 'untrack' && message.data === removed.infoHash), 'and it leaves the list')
-    await until(() => !finishedRows(messages).some(row => row.infoHash === removed.infoHash), 'its row is gone', 8_000)
+    await until(() => !finishedRows(messages).some(row => row.infoHash === removed.infoHash), 'its row is gone')
     assert.ok(!tracker.heard.has(removed.infoHash), 'without ever being loaded')
     await destroy()
   },
@@ -585,21 +590,21 @@ const scenarios = {
     const newer = await stage(single)
     connect(newer)
     await until(() => newer.done, 'a newer download finishes')
-    await until(() => !inEngine(pack), 'with a limit of 1 the older download leaves the engine', 8_000)
-    await until(() => listed(messages, 'seeding', pack)?.stopped === true, 'and keeps its row', 8_000)
+    await until(() => !inEngine(pack), 'with a limit of 1 the older download leaves the engine')
+    await until(() => listed(messages, 'seeding', pack)?.stopped === true, 'and keeps its row')
 
     const again = await stage(pack, { episodes: [2] })
     connect(again)
     await until(() => again.files[1].done, 'queuing another episode of it loads it and downloads that episode')
     assert.ok(again.files[0].done && await onDisk(dir, pack, 'Pack Fourteen - 01.mkv'), 'the first episode is still there')
     assert.ok(untouched(again.files[2]), 'and the third was not downloaded')
-    await until(() => !inEngine(pack), 'finished again, it leaves the engine again', 8_000)
+    await until(() => !inEngine(pack), 'finished again, it leaves the engine again')
 
     await send('pause', pack.infoHash)
     assert.equal(listed(messages, 'seeding', pack)?.paused, true, 'paused while unloaded, its row says so')
     await send('resume', pack.infoHash)
     await until(() => worker.torrents.some(torrent => torrent.infoHash === pack.infoHash && torrent.seeding), 'resumed, it is loaded and shared')
-    await until(() => !inEngine(single), 'and with a limit of 1 the other one makes room', 8_000)
+    await until(() => !inEngine(single), 'and with a limit of 1 the other one makes room')
     assert.ok((await readFile(path.join(dir, `${single.name}.mkv`))).equals(single.content), 'keeping its file')
     await destroy()
   },
@@ -634,7 +639,7 @@ const scenarios = {
     const reports = messages.filter(message => message.type === 'activity').length - before
     // One report per 150 ms of the burst at most, however long this machine takes over the ten.
     assert.ok(reports <= Math.floor(took / 150) + 3, `${reports} list reports for ten downloads finishing within ${took} ms`)
-    await until(() => finishedRows(messages).length === 10, 'and the list ends up with all ten', 2_000)
+    await until(() => finishedRows(messages).length === 10, 'and the list ends up with all ten')
     await destroy()
   },
 
@@ -649,9 +654,9 @@ const scenarios = {
     await until(() => torrent.done, 'the download finishes')
     await until(() => tracker.events(single).includes('complete'), 'the tracker hears it finished')
     await send('pause', single.infoHash)
-    await until(() => tracker.events(single).includes('stop'), 'paused, the tracker is told it stopped', 5_000)
+    await until(() => tracker.events(single).includes('stop'), 'paused, the tracker is told it stopped')
     await send('resume', single.infoHash)
-    await until(() => tracker.events(single).filter(event => event === 'start').length === 2, 'resumed, it announces itself again', 5_000)
+    await until(() => tracker.events(single).filter(event => event === 'start').length === 2, 'resumed, it announces itself again')
     await destroy()
 
     // Paused for longer than the tracker's interval (walk 2026-11-10: the tracker's answer to the stop named its interval, the
@@ -662,15 +667,15 @@ const scenarios = {
     const again = await second.stage(other)
     connect(again)
     await until(() => again.done, 'the second download finishes')
-    await until(() => often.events(other).includes('update'), 'while it shares it announces itself at the tracker\'s interval', 8_000)
+    await until(() => often.events(other).includes('update'), 'while it shares it announces itself at the tracker\'s interval')
     await second.send('pause', other.infoHash)
-    await until(() => often.events(other).includes('stop'), 'paused, the tracker is told it stopped', 5_000)
+    await until(() => often.events(other).includes('stop'), 'paused, the tracker is told it stopped')
     await pause(3_500)
     const afterStop = often.events(other).slice(often.events(other).lastIndexOf('stop') + 1)
     assert.deepEqual(afterStop, [], 'paused for three intervals, it announces nothing more')
     await second.send('resume', other.infoHash)
-    await until(() => often.events(other).filter(event => event === 'start').length === 2, 'resumed, it announces itself again', 5_000)
-    await until(() => often.events(other).slice(often.events(other).lastIndexOf('start') + 1).includes('update'), 'and at the tracker\'s interval again', 8_000)
+    await until(() => often.events(other).filter(event => event === 'start').length === 2, 'resumed, it announces itself again')
+    await until(() => often.events(other).slice(often.events(other).lastIndexOf('start') + 1).includes('update'), 'and at the tracker\'s interval again')
     await second.destroy()
   },
 
@@ -729,7 +734,7 @@ const scenarios = {
     await second.send('stage_all', [pack.infoHash])
     const again = await second.loaded(pack)
     connect(again)
-    await until(() => listed(second.messages, 'staging', pack)?.paused === true, 'after a restart it is listed as paused', 8_000)
+    await until(() => listed(second.messages, 'staging', pack)?.paused === true, 'after a restart it is listed as paused')
     assert.equal(again.downloaded, 0, 'and still fetches nothing')
     await second.send('resume', pack.infoHash)
     assert.equal(listed(second.messages, 'staging', pack)?.paused, false, 'resumed, the app is told at once')
@@ -786,7 +791,7 @@ const scenarios = {
     assert.equal(behind.downloaded, 0, 'a normal-priority download waits behind a high-priority one')
     connect(torrent)
     await until(() => torrent.files[1].done, 'the wanted episode of the pack finishes')
-    await until(() => listed(first.messages, 'seeding', pack)?.progress === 1, 'the pack is listed as finished at 100%', 8_000)
+    await until(() => listed(first.messages, 'seeding', pack)?.progress === 1, 'the pack is listed as finished at 100%')
     assert.ok(!listed(first.messages, 'staging', pack), 'and no longer as downloading')
     assert.ok(torrent.progress < 0.5, 'though most of the pack was never fetched')
     connect(behind)
@@ -877,7 +882,7 @@ const scenarios = {
     // Playing the next release retires the first.
     const second = await play(clean, { episodes: [1] }, episode(clean))
     await until(() => !worker.torrents.includes(first), 'the first release leaves the engine')
-    await until(() => !existsSync(path.join(dir, 'Pack Sixteen', 'Season 1', 'Pack Sixteen - 01.mkv')), 'its played episode is deleted', 8_000)
+    await until(() => !existsSync(path.join(dir, 'Pack Sixteen', 'Season 1', 'Pack Sixteen - 01.mkv')), 'its played episode is deleted')
     await pause(500)
     assert.equal(await readFile(path.join(outside, 'Pack Sixteen - NCOP.mkv'), 'utf8').catch(() => 'deleted'), 'mine', 'a link is not followed')
     assert.ok((await lstat(extras)).isSymbolicLink(), 'and the link itself stays')
@@ -914,7 +919,7 @@ const scenarios = {
     await second.send('stage_all', [single.infoHash])
     await second.loaded(single)
     await until(() => startedAgain(kept), 'after the restart the tracker from Settings hears the download again')
-    await until(() => startedAgain(own), 'and so does the tracker of the release', 8_000)
+    await until(() => startedAgain(own), 'and so does the tracker of the release')
     await pause(1_000)
     assert.ok(!startedAgain(removed), 'a tracker taken out of Settings is not asked again')
     await second.destroy()
@@ -1032,7 +1037,7 @@ try {
     for (const [name, run] of Object.entries(scenarios)) {
       if (only && name !== only) continue
       clearTimeout(timeout)
-      timeout = setTimeout(() => rejectFailure(new Error(`Download engine scenario ${name} exceeded 4 minutes`)), 240_000)
+      timeout = setTimeout(() => rejectFailure(new Error(`Download engine scenario ${name} exceeded ${SCENARIO_LIMIT_MS / 60_000} minutes`)), SCENARIO_LIMIT_MS)
       await run()
       console.log(`passed: ${name}`)
     }
