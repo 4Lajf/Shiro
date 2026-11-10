@@ -13,6 +13,7 @@ import { TORRENT, ELECTRON } from '@/modules/bridge.js'
 import { playbackEpisode, stagedEpisodeList, createEpisodeRowMemory, createOnceGate, createStagedTargetMemory } from '@/modules/torrentEpisodes.js'
 import { normalizeFileIndexHints, manualDeliveryOpts } from '@/modules/torrentDelivery.js'
 import { makeEngineConnect } from '@/modules/engineConnect.js'
+import { makeStageReplay } from '@/modules/stageReplay.js'
 import { get } from 'svelte/store'
 import Debug from 'debug'
 const debug = Debug('ui:torrent')
@@ -149,6 +150,14 @@ _settings = clientSettings(settings.value)
 export const torrentPortReady = writable(false)
 
 const ENGINE_NOTICE = 'torrent-engine-unavailable'
+// Downloads asked for and not yet acknowledged by the engine (stageReplay.js): asked again once the engine is connected.
+const stageReplay = makeStageReplay()
+
+/** The engine is connected (first start, or again after a crash): its client is set up, then what it never acknowledged is asked for again. */
+function afterEngineConnected () {
+  setupTorrentClient()
+  for (const args of stageReplay.toAskAgain()) stage(...args)
+}
 // The tries never stop (engineConnect.js): on a busy PC the engine can need a minute to come back after a crash, and giving up
 // left the app without an engine although it did start. After `noticeAfter` failed tries the viewer is told once; the notice is
 // taken down when the engine answers.
@@ -176,7 +185,7 @@ function connectTorrentPort (noticeAfter = 8) {
 }
 
 connectTorrentPort().then(() => {
-  setupTorrentClient()
+  afterEngineConnected()
   status.subscribe(value => TORRENT.updateNetwork(value))
   settings.subscribe(value => {
     let settingsVal = clientSettings(value)
@@ -198,7 +207,7 @@ connectTorrentPort().then(() => {
     rotateSeasonalProofSession()
     _settings = clientSettings(settings.value)
     // A second crash while the reconnect is still running: that run goes on (with the new settings) and sets the client up once.
-    if (!engineConnect.connecting) connectTorrentPort(5).then(() => setupTorrentClient()).catch(() => {})
+    if (!engineConnect.connecting) connectTorrentPort(5).then(() => afterEngineConnected()).catch(() => {})
   })
   TORRENT.onRequest(opts => {
     ELECTRON.showAndFocus()
@@ -262,6 +271,7 @@ connectTorrentPort().then(() => {
   })
 
   TORRENT.onStage(detail => {
+    stageReplay.taken(detail)
     debug(`Staging torrent:`, JSON.stringify(detail))
     const torrents = cache.getEntry(caches.GENERAL, 'stagingTorrents') || []
     if (!torrents.includes(detail)) {
@@ -274,6 +284,7 @@ connectTorrentPort().then(() => {
   })
 
   TORRENT.onSeed(detail => {
+    stageReplay.taken(detail)
     debug(`Seeding torrent:`, JSON.stringify(detail))
     const torrents = cache.getEntry(caches.GENERAL, 'seedingTorrents') || []
     if (!torrents.includes(detail)) cache.setEntry(caches.GENERAL, 'seedingTorrents', Array.from(new Set([...torrents, detail])))
@@ -281,6 +292,7 @@ connectTorrentPort().then(() => {
   })
 
   TORRENT.onComplete(detail => {
+    stageReplay.taken(detail?.infoHash)
     debug(`Completed torrent:`, JSON.stringify(detail))
     const completedHash = normalizedSeasonalProofHash(detail?.infoHash)
     // Keep a proof long enough for the exact target to transition ready, but never reuse its
@@ -343,6 +355,13 @@ export async function add(torrentID, search, hash, magnet, base64 = false) {
  */
 export async function stage(torrentID, search, hash, downloadPath, episodes, opts) {
   if (torrentID) {
+    // Kept until the engine acknowledges it. While the engine is known to be away (starting, or restarting after a crash)
+    // nothing is sent: the ask is made when it is connected (afterEngineConnected).
+    stageReplay.asked([torrentID, search, hash, downloadPath, episodes, opts])
+    if (!torrentPortReady.value) {
+      debug('The torrent engine is away; this download is asked for when it is back')
+      return
+    }
     const idKind = torrentID instanceof Uint8Array
       ? `bytes:${torrentID.byteLength}`
       : (typeof torrentID === 'string' ? torrentID.slice(0, 120) : typeof torrentID)
