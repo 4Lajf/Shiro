@@ -18,7 +18,7 @@
 // Nothing of the owner's profile, download folders or accounts is used: every folder is under --work (default: the OS temp dir).
 import { spawn, execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, readdirSync, statSync, lstatSync, openSync, closeSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, readdirSync, statSync, lstatSync, openSync, closeSync, copyFileSync } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
 import { gunzipSync } from 'node:zlib'
 import { tmpdir } from 'node:os'
@@ -346,7 +346,7 @@ async function anilistAllowance () {
   return false
 }
 
-export async function startApp ({ buildDir = buildDirDefault, profileDir, settings = {}, quick = false, workerDebug = true, env = {} }) {
+export async function startApp ({ buildDir = buildDirDefault, profileDir, settings = {}, quick = false, workerDebug = true, env = {}, cwd = undefined }) {
   buildDir ||= buildDirDefault
   mkdirSync(profileDir, { recursive: true })
   startApp.profiles = [...new Set([...(startApp.profiles || []), profileDir])]
@@ -361,7 +361,8 @@ export async function startApp ({ buildDir = buildDirDefault, profileDir, settin
   writeFileSync(dumpsOn, "require('electron').crashReporter.start({ uploadToServer: false, submitURL: '', compress: false })\n")
   const electron = spawn(req('electron'), ['-r', dumpsOn, join(buildDir, 'main.js'), `--remote-debugging-port=${debugPort}`, `--user-data-dir=${join(profileDir, 'profile')}`, '--enable-logging'], {
     env: { ...process.env, ...env, NODE_ENV: 'production', ELECTRON_ENABLE_STACK_DUMPING: '1', NODE_PATH: [join(pkgRoot, 'electron/node_modules'), join(pkgRoot, 'node_modules')].join(process.platform === 'win32' ? ';' : ':') },
-    stdio: ['ignore', errOut, errOut]
+    stdio: ['ignore', errOut, errOut],
+    ...(cwd ? { cwd } : {})
   })
   closeSync(errOut)
   children.push(electron)
@@ -603,7 +604,7 @@ function safeRemove (dir) {
 }
 
 /** A fresh profile, a download folder, the swarm and the app. */
-async function setup (name, { settings = {}, upload = -1, huge = 0, only = null, sintel = false, publicNetwork = false, buildDir = null, workerDebug = true } = {}) {
+async function setup (name, { settings = {}, upload = -1, huge = 0, only = null, sintel = false, publicNetwork = false, buildDir = null, workerDebug = true, sameSession = false } = {}) {
   const dir = join(WORK, name)
   safeRemove(dir)
   const downloads = join(dir, 'downloads')
@@ -612,7 +613,19 @@ async function setup (name, { settings = {}, upload = -1, huge = 0, only = null,
   const seed = walkSettings(swarm, downloads, settings)
   // The public swarm needs the app's own way of finding peers: its default trackers, DHT and peer exchange.
   if (publicNetwork) { delete seed.trackers; delete seed.torrentDHT; delete seed.torrentPeX; delete seed.torrentUTP }
-  const app = await startApp({ buildDir, profileDir: dir, settings: seed, workerDebug })
+  // The settings are written into the new profile, the app is closed, and the walk starts it again as a viewer would: on a
+  // profile that exists, with nothing loaded twice. Writing them needs the window loaded again a few seconds into the profile's
+  // first start, and in sessions that began that way the torrent engine's process died (0xC0000005, 20 to 90 s in) in about
+  // four of ten on 2026-11-10; in sessions started on an existing profile it never did. `sameSession` keeps the old way (the
+  // runs that are about that crash).
+  let app
+  if (sameSession) app = await startApp({ buildDir, profileDir: dir, settings: seed, workerDebug })
+  else {
+    const first = await startApp({ buildDir, profileDir: dir, settings: seed, workerDebug: false })
+    await sleep(1500)
+    await first.quit().catch(() => {})
+    app = await startApp({ buildDir, profileDir: dir, settings: null, workerDebug })
+  }
   setup.swarm = swarm
   return { dir, downloads, swarm, app }
 }
@@ -1576,23 +1589,45 @@ points.pdebugger = async () => {
   // `--utp-on`: uTP stays on, as in the app's defaults (the walk's settings turn it off, so the engine's second torrent client of
   // a fresh profile, made when the seeded settings are loaded, has no uTP while its first one had).
   const utpOn = process.argv.includes('--utp-on')
-  const { app, swarm, dir } = await setup('pdebugger', { only: ['packL', 'single1'], upload: 100_000, workerDebug, settings: utpOn ? { torrentUTP: false } : {} })
+  // `--probe-build <dir>`: another build (master's, the old engine's). Its app log has no line about the engine's process ending,
+  // so a crash is also read from the window's "WebTorrent Crashed" in the app log and from the dumps the crash reporter kept.
+  const buildDir = arg('--probe-build') ? resolve(arg('--probe-build')) : null
+  const { app, swarm, dir } = await setup('pdebugger', { only: ['packL', 'single1'], upload: 100_000, workerDebug, buildDir, sameSession: true, settings: utpOn ? { torrentUTP: false } : {} })
   const { packL: L, single1: S } = swarm.releases
   await releaseList(app, 3)
   await fromList(app, L, 'Play now')
   log(`  asked to play ${L.name}, episode 3 (${workerDebug ? 'reading the engine as the walk does' : 'no debug connection to the engine'})`)
   const t0 = Date.now()
-  while (Date.now() - t0 < 50_000) {
+  // What the viewer has on screen, once a second: [s since Play, seconds of video played, paused, how much is loaded (0-4)], and
+  // when the message about the engine first shows.
+  const seenOnScreen = []
+  let crashSaidAt = null
+  let lastLook = 0
+  while (Date.now() - t0 < 60_000) {
     if (workerDebug) await tor(app, L).catch(() => null)
     await sleep(300)
+    if (Date.now() - lastLook < 1000) continue
+    lastLook = Date.now()
+    const now = await video(app).catch(() => null)
+    seenOnScreen.push([Math.round((Date.now() - t0) / 1000), Math.round((now?.t ?? 0) * 10) / 10, now?.paused ?? null, now?.ready ?? -1])
+    if (crashSaidAt === null && (await app.toasts().catch(() => [])).some((text) => /crashed/.test(text))) crashSaidAt = Math.round((Date.now() - t0) / 1000)
   }
   const v = await video(app).catch(() => null)
   const toasts = await app.toasts().catch(() => [])
   let ended = []
-  try { ended = readFileSync(join(dir, 'profile', 'logs', 'main.log'), 'utf8').split('\n').filter((l) => /torrent engine's process ended/.test(l)) } catch {}
+  try { ended = readFileSync(join(dir, 'profile', 'logs', 'main.log'), 'utf8').split(String.fromCharCode(10)).filter((l) => /torrent engine's process ended: reason "crashed"|WebTorrent Crashed/.test(l)) } catch {}
+  let dumps = []
+  try { dumps = readdirSync(join(dir, 'profile', 'Crashpad', 'reports')).filter((name) => name.endsWith('.dmp')) } catch {}
+  if (dumps.length && !ended.length) ended = dumps.map((name) => `a process of the app died (dump ${name})`)
+  // The profile is wiped by the next run: its dumps are kept beside the walk's other folders.
+  try {
+    mkdirSync(join(WORK, 'dumps'), { recursive: true })
+    for (const name of dumps) copyFileSync(join(dir, 'profile', 'Crashpad', 'reports', name), join(WORK, 'dumps', `cmp-${buildDir ? 'probe' : 'this'}-${name}`))
+  } catch {}
+  if (crashSaidAt !== null) note(`the screen said the engine crashed ${crashSaidAt} s after Play; the video before and after [s, played, paused, loaded]: ${JSON.stringify(seenOnScreen.filter((row) => row[0] >= crashSaidAt - 3 && row[0] <= crashSaidAt + 25))}; at the end ${JSON.stringify(v)}; screen: ${(await app.evaluate('document.body.innerText').catch(() => '')).replace(/\s*\n\s*/g, ' | ').slice(0, 300)}`)
   note(`${workerDebug ? 'with' : 'without'} the walk's debug connection: video ${JSON.stringify(v)}, toasts ${JSON.stringify(toasts)}`)
   check(`the torrent engine's process stayed up (${workerDebug ? 'walk reading it' : 'left alone'})`, !ended.length && !toasts.some((text) => /crashed/.test(text)), ended.map((l) => l.slice(0, 200)))
-  console.log(`PDEBUGGER ${workerDebug ? 'debug' : 'alone'}${utpOn ? ' utp-on' : ''} ${ended.length || toasts.some((text) => /crashed/.test(text)) ? 'CRASHED' : 'stayed-up'} playing=${!!(v && v.t > 1)}`)
+  console.log(`PDEBUGGER ${buildDir ? 'probe-build' : 'this-build'} ${workerDebug ? 'debug' : 'alone'}${utpOn ? ' utp-on' : ''} ${ended.length || toasts.some((text) => /crashed/.test(text)) ? 'CRASHED' : 'stayed-up'} dumps=${dumps.length} playing=${!!(v && v.t > 1)}`)
   await finish([app])
 }
 
@@ -1603,17 +1638,30 @@ points.pdebugger = async () => {
 points.pfresh = async () => {
   const dir = join(WORK, 'pfresh')
   safeRemove(dir)
-  const temp = join(dir, 'temp')
+  // The app's default download folder is `\tmp\webtorrent` on the drive it is started from when that drive has a `\tmp`, else
+  // `webtorrent` in the system's temp folder. So it is started from a folder on the system drive's temp (no `\tmp` there on
+  // this PC) with the temp folder pointed into the walk's folder: its default download folder is then a throwaway one.
+  // `--reload`: the window is loaded again once, three seconds after it first shows its sidebar, as the walk's seeding of
+  // settings does and as the app does itself after a sign-in.
+  const reload = process.argv.includes('--reload')
+  const temp = join(tmpdir(), `shiru-walk-pfresh-${Date.now()}`)
   mkdirSync(temp, { recursive: true })
-  const app = await startApp({ profileDir: dir, settings: null, workerDebug: false, env: { TEMP: temp, TMP: temp } })
+  closers.push(async () => { try { rmSync(temp, { recursive: true, force: true }) } catch {} })
+  const app = await startApp({ profileDir: dir, settings: null, workerDebug: false, quick: reload, env: { TEMP: temp, TMP: temp }, cwd: temp })
+  if (reload) {
+    await app.waitFor('document.body.innerText.includes("Settings") && document.body.innerText.includes("Library")', 45_000).catch(() => {})
+    await sleep(3000)
+    await app.evaluate('location.reload()').catch(() => {})
+    log('  the window was loaded again once')
+  }
   const ended = () => { try { return readFileSync(join(dir, 'profile', 'logs', 'main.log'), 'utf8').split(String.fromCharCode(10)).filter((l) => /torrent engine's process ended: reason "crashed"/.test(l)) } catch { return [] } }
   const t0 = Date.now()
   while (Date.now() - t0 < 100_000 && !ended().length) await sleep(1000)
   const lines = ended()
   const toasts = await app.toasts().catch(() => [])
-  note(`a new profile, nothing seeded: ${lines.length ? lines[0].slice(0, 230) : "the engine's process stayed up for 100 s"}; toasts ${JSON.stringify(toasts)}; in the temp folder: ${JSON.stringify(readdirSync(temp))}`)
+  note(`a new profile, nothing seeded${reload ? ', the window loaded again once' : ''}: ${lines.length ? lines[0].slice(0, 230) : "the engine's process stayed up for 100 s"}; toasts ${JSON.stringify(toasts)}; in the temp folder: ${JSON.stringify(readdirSync(temp))}${existsSync(join(temp, 'webtorrent')) ? `; its webtorrent folder: ${JSON.stringify(readdirSync(join(temp, 'webtorrent')))}` : ''}`)
   check("a first start: the torrent engine's process stayed up for 100 s", !lines.length, lines.map((l) => l.slice(0, 200)))
-  console.log(`PFRESH ${lines.length ? 'CRASHED' : 'stayed-up'}`)
+  console.log(`PFRESH ${reload ? 'reload' : 'no-reload'} ${lines.length ? 'CRASHED' : 'stayed-up'} default-folder-in-temp=${existsSync(join(temp, 'webtorrent'))}`)
   await finish([app])
 }
 
@@ -1628,7 +1676,7 @@ points.preload = async () => {
   // `--default-network`: the app's own network settings (uTP, DHT and peer exchange on, its default trackers), as a viewer has
   // them; without it the walk's (all three off, one local tracker). No torrent is added either way.
   const defaultNetwork = process.argv.includes('--default-network')
-  const first = await setup('preload', { only: ['single1'], workerDebug: false, publicNetwork: defaultNetwork })
+  const first = await setup('preload', { only: ['single1'], workerDebug: false, publicNetwork: defaultNetwork, sameSession: true })
   await sleep(2000)
   await first.app.quit()
   const ended = () => { try { return readFileSync(join(first.dir, 'profile', 'logs', 'main.log'), 'utf8').split(String.fromCharCode(10)).filter((l) => /torrent engine's process ended: reason "crashed"/.test(l)) } catch { return [] } }
@@ -1723,8 +1771,11 @@ async function pauseQuitResume (app, swarm, dir, downloads, release, { pauseAt, 
   if (!publicSwarm) {
     // The trackers ask for an announce every 15 s: over 35 s a download that still announced would be heard twice more.
     await sleep(Math.max(0, 35_000 - (Date.now() - pausedAt)))
+    // (A regular announce can fall in the second between this walk opening the row's menu and the pause itself: what counts is
+    // that each tracker is told it stopped and hears nothing after that.)
     const since = swarm.fromApp(release, { since: pausedAt }).map((h) => `${h.tracker}:${h.event}`)
-    check('paused: it tells its trackers it stopped and announces nothing more (35 s)', since.length > 0 && since.every((e) => /:stop$/.test(e)), since)
+    const firstStop = since.findIndex((e) => /:stop$/.test(e))
+    check('paused: it tells its trackers it stopped and announces nothing more (35 s)', firstStop >= 0 && since.slice(firstStop).every((e) => /:stop$/.test(e)) && since.slice(0, firstStop).every((e) => /:update$/.test(e)), since)
   }
   const diskBefore = sizesOf(downloads, release)
   result.toasts.push(...await app.toasts())
