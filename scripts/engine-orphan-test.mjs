@@ -1,8 +1,9 @@
 // A killed app must leave nothing running. Starts a build of the app on a fresh temp profile, waits for its windows (the main one
 // and the hidden download engine), kills the MAIN process outright (as a crash or the task manager would), and watches the app's
-// other processes, found by the profile folder in their command lines: all must be gone within LIMIT seconds. Anything still
-// alive after that is ended and the test fails naming it.
-// usage: node scripts/engine-orphan-test.mjs [--build .local/smoke/build] [--limit 15]
+// other processes (listed once by the profile folder in their command lines, then each asked every 100 ms whether it still
+// exists): the windows must be gone within WINDOWS seconds and everything within LIMIT seconds. Anything still alive after that
+// is ended and the test fails naming it. Chromium's own helpers (gpu, network) end by themselves and are slow on a busy PC.
+// usage: node scripts/engine-orphan-test.mjs [--build .local/smoke/build] [--windows 6] [--limit 60]
 // exit 0: nothing left; 1: something was left (and ended); 2: the app did not start
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -16,7 +17,9 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const argv = process.argv.slice(2)
 const arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d }
 const build = resolve(arg('--build', join(root, '.local/smoke/build')))
-const LIMIT_S = Number(arg('--limit', 15))
+const LIMIT_S = Number(arg('--limit', 60))
+const WINDOWS_S = Number(arg('--windows', 6))
+const alive = (pid) => { try { process.kill(pid, 0); return true } catch (e) { return e?.code === 'EPERM' } }
 const mainCheckout = (() => { try { return resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..') } catch { return root } })()
 const pkgRoot = [root, mainCheckout].find((d) => existsSync(join(d, 'electron/node_modules'))) || root
 const req = createRequire(join(pkgRoot, 'electron/package.json'))
@@ -52,15 +55,17 @@ log(`main process ${app.pid} killed`)
 const goneAt = new Map()
 let left = procs.filter((p) => p.pid !== app.pid)
 while (left.length && Date.now() - killedAt < LIMIT_S * 1000) {
-  await sleep(1000)
-  const now = new Set((await processesMatching(marker)).map((p) => p.pid))
-  for (const p of left) if (!now.has(p.pid)) goneAt.set(p.pid, Date.now() - killedAt)
-  left = left.filter((p) => now.has(p.pid))
+  await sleep(100)
+  for (const p of left) if (!alive(p.pid)) goneAt.set(p.pid, Date.now() - killedAt)
+  left = left.filter((p) => !goneAt.has(p.pid))
 }
-for (const p of procs) if (goneAt.has(p.pid)) log(`${p.kind} ${p.pid} gone within ${(goneAt.get(p.pid) / 1000).toFixed(1)} s`)
+for (const p of procs) if (goneAt.has(p.pid)) log(`${p.kind} ${p.pid} gone ${(goneAt.get(p.pid) / 1000).toFixed(1)} s after the kill`)
 const ended = left.length ? await endLeftovers(marker) : []
 for (const p of ended) log(`${p.kind} ${p.pid} STILL RUNNING ${LIMIT_S} s after the main process was killed: ended`)
+const slowWindows = procs.filter((p) => p.kind === 'renderer' && (goneAt.get(p.pid) ?? Infinity) > WINDOWS_S * 1000)
+for (const p of slowWindows) if (goneAt.has(p.pid)) log(`window ${p.pid} took over ${WINDOWS_S} s to end`)
 await sleep(1500)
 try { rmSync(profile, { recursive: true, force: true }) } catch {}
-log(ended.length ? `FAIL: ${ended.length} process(es) outlived the app` : `PASS: nothing left ${((Math.max(0, ...goneAt.values())) / 1000).toFixed(1)} s after the main process was killed`)
-process.exit(ended.length ? 1 : 0)
+const windowsS = Math.max(0, ...procs.filter((p) => p.kind === 'renderer' && goneAt.has(p.pid)).map((p) => goneAt.get(p.pid))) / 1000
+log(ended.length || slowWindows.length ? `FAIL: ${ended.length} process(es) outlived the app, ${slowWindows.length} window(s) over ${WINDOWS_S} s` : `PASS: windows gone ${windowsS.toFixed(1)} s, everything ${((Math.max(0, ...goneAt.values())) / 1000).toFixed(1)} s after the main process was killed`)
+process.exit(ended.length || slowWindows.length ? 1 : 0)
