@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { downloadNzb, fileNameFromSubject, FAILURE_TEXT, ARTICLE_RETRIES } from './usenetFetch.js'
 import { crc32 } from './yenc.js'
-import { makePost, startFakeServer, deadPort } from './nntpFake.testkit.mjs'
+import { makePost, startFakeServer, deadPort, TEST_CERT } from './nntpFake.testkit.mjs'
 
 /**
  * A minimal single-file NZB. Quotes are entity-escaped because an NZB writes the file name
@@ -201,6 +201,24 @@ try {
     assert.equal(result.detail, FAILURE_TEXT.connection)
     assert.equal(fake.stats.drops, ARTICLE_RETRIES + 1, 'first try plus the fixed retries, then it stops')
     assert.deepEqual(leftover(dir), [])
+    checks++
+  }
+
+  // Encrypted, as providers serve on port 563: the server's certificate is checked. Trusted through the test's own authority (`ca`)
+  // the file completes; without it the self-signed certificate is refused (nothing turns the check off) and nothing is fetched.
+  {
+    const fake = await startFakeServer({ articles: release.articles, ...account, tls: true })
+    const dir = folder()
+    const result = await downloadNzb({ nzb: release.nzb, destDir: dir, server: serverFor(fake, { tls: true, ca: TEST_CERT }) })
+    assert.equal(result.ok, true, `encrypted download completes: ${JSON.stringify(result)}`)
+    assert.ok(readFileSync(result.path).equals(release.data))
+    assert.deepEqual(leftover(dir), ['Show - 01.mkv'])
+    const untrusted = folder()
+    const refused = await downloadNzb({ nzb: release.nzb, destDir: untrusted, server: serverFor(fake, { tls: true }) })
+    await fake.close()
+    assert.equal(refused.reason, 'connection', 'an untrusted certificate is refused')
+    assert.ok(fake.stats.refusedHandshakes >= 1, 'the refusal was the certificate check')
+    assert.deepEqual(leftover(untrusted), [])
     checks++
   }
 

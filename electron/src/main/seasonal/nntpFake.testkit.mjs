@@ -5,7 +5,12 @@
  * Shared by usenetFetch.selftest.mjs (the downloader) and ipc.selftest.mjs (progress and cancel through the window channel).
  */
 import net from 'node:net'
+import tls from 'node:tls'
 import { crc32 } from './yenc.js'
+import { TEST_KEY, TEST_CERT } from './nntpFake.testcert.mjs'
+
+/** The fake server's self-signed certificate, for a client that is told to trust it (`ca`). */
+export { TEST_CERT }
 
 /**
  * yEnc-encode one part of a file the way posters do (128-character lines, critical bytes escaped).
@@ -82,15 +87,17 @@ export function makePost ({ name = 'Show - 01.mkv', size = 300_000, parts = 5, s
  *   dropOnce?: string[], dropAlways?: string[],
  *   delayMs?: number,
  *   maxLogins?: number,
- *   slotHoldMs?: number
+ *   slotHoldMs?: number,
+ *   tls?: boolean
  * }} o
  */
 export async function startFakeServer (o) {
   const dropped = new Set()
-  const stats = { connections: 0, bodies: 0, drops: 0, refusedLogins: 0 }
+  const stats = { connections: 0, bodies: 0, drops: 0, refusedLogins: 0, refusedHandshakes: 0 }
   let loggedIn = 0
   const sockets = new Set()
-  const server = net.createServer((socket) => {
+  /** @param {any} socket */
+  const onConnection = (socket) => {
     stats.connections++
     sockets.add(socket)
     let authed = !o.user
@@ -140,7 +147,10 @@ export async function startFakeServer (o) {
         socket.write('500 what\r\n')
       }
     })
-  })
+  }
+  // Encrypted like a real provider's port 563, with the self-signed test certificate.
+  const server = o.tls ? tls.createServer({ key: TEST_KEY, cert: TEST_CERT }, onConnection) : net.createServer(onConnection)
+  server.on('tlsClientError', () => { stats.refusedHandshakes++ })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   const port = /** @type {import('node:net').AddressInfo} */ (server.address()).port
   return {

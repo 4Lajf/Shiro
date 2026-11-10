@@ -40,7 +40,7 @@ function nntpError (message, code) {
 
 export class NntpConnection {
   /**
-   * @param {{ host: string, port?: number, tls?: boolean, user?: string, pass?: string, connectTimeoutMs?: number, idleTimeoutMs?: number }} opts
+   * @param {{ host: string, port?: number, tls?: boolean, user?: string, pass?: string, connectTimeoutMs?: number, idleTimeoutMs?: number, ca?: string | Buffer }} opts
    */
   constructor (opts) {
     this.opts = opts
@@ -59,8 +59,10 @@ export class NntpConnection {
       const port = Number(this.opts.port) || (useTls ? 563 : 119)
       const onError = (e) => { this.destroy(); reject(e) }
 
+      // The certificate is always checked. `ca` adds a certificate authority to trust besides the system's (the selftest's own
+      // server); nothing turns the check off. A server named by its address is matched by that address, not by a server name.
       const socket = useTls
-        ? tls.connect({ host, port, servername: host })
+        ? tls.connect({ host, port, ...(net.isIP(host) ? {} : { servername: host }), ...(this.opts.ca ? { ca: this.opts.ca } : {}) })
         : net.connect({ host, port })
       this.socket = socket
       socket.setTimeout(Number(this.opts.connectTimeoutMs) || CONNECT_TIMEOUT_MS)
