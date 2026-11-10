@@ -1784,6 +1784,31 @@ points.psettings = async () => {
   await finish([again])
 }
 
+// The show page while ani.zip (the outside episode data) does not answer: its requests are held for 40 s. The episodes must
+// still be listed (from AniList's own count) and the release list of episode 1 must open. Twice on 2026-11-10, on a busy PC,
+// "the show page lists no episode 1": the list waited for ani.zip with no limit.
+points.pepisodes = async () => {
+  const HOLD_MS = 40_000
+  const { app } = await setup('pepisodes', { only: ['single1'] })
+  let held = 0
+  app.cdp.on((m) => {
+    if (m.method !== 'Fetch.requestPaused') return
+    held++
+    setTimeout(() => { app.cdp.send('Fetch.continueRequest', { requestId: m.params.requestId }).catch(() => {}) }, HOLD_MS)
+  })
+  await app.cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*api.ani.zip*' }] })
+  const t0 = Date.now()
+  let failure = null
+  await releaseList(app, 1).catch((e) => { failure = String(e.message) })
+  const seconds = Math.round((Date.now() - t0) / 100) / 10
+  const rows = await app.evaluate(`[...document.querySelectorAll('.title')].filter((x) => /^\\d+\\. /.test(x.textContent.trim()) && x.getBoundingClientRect().width > 0).length`).catch(() => null)
+  note(`ani.zip held for ${HOLD_MS / 1000} s (${held} request(s) held): from Search to the release list of episode 1 in ${seconds} s${failure ? `, stopped: ${failure}` : ''}; episode rows on the page behind: ${rows}`)
+  check('the show page lists its episodes and episode 1 opens while ani.zip does not answer', !failure && held > 0, failure || (held ? '' : 'no ani.zip request was seen: nothing was held'))
+  console.log(`PEPISODES held=${held} ${failure ? 'FAILED' : 'listed'} seconds=${seconds}`)
+  await app.cdp.send('Fetch.disable').catch(() => {})
+  await finish([app])
+}
+
 // Sintel from the public swarm for two minutes: whether the torrent worker stays up (it crashed once on this walk).
 points.pcrash = async () => {
   const buildDir = arg('--probe-build') ? resolve(arg('--probe-build')) : null
