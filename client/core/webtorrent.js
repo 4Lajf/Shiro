@@ -656,7 +656,7 @@ export default class TorrentClient extends WebTorrent {
         this.bumpTorrent(existing)
         this.dispatch('loaded', { id: existing.magnetURI, ...(existing.local ? { local: true } : {}), infoHash: existing.infoHash })
         if (existing.ready) this.torrentReady(existing)
-      } else if (!rescan) this.dispatch('info', 'This torrent is already queued and downloading in the background...')
+      } else if (!rescan) this.dispatch('info', this.alreadyHereMessage(existing))
       // More was asked of it: that has to fit too. Not while it is being watched: playback is not cut off for a queue.
       if (deliveryIntentChanged && !existing.current) await this.pauseIfNoSpace(existing)
       this.applySelectionAll()
@@ -1012,6 +1012,17 @@ export default class TorrentClient extends WebTorrent {
     await this.unloadTorrent(torrent)
     const { failed } = await removeTorrentFiles(folder, files)
     if (failed.length) debug(`Files of ${torrent.infoHash} that could not be deleted: ${failed.join(', ')}`)
+  }
+
+  /**
+   * What the viewer is told after queueing a release the engine already has. One that was only played, queued with no
+   * episode named, gets nothing more selected: it is not "queued and downloading", and the message says what is so.
+   */
+  alreadyHereMessage (torrent) {
+    if (torrent._streamOnly && !this.keepsFiles(torrent)) return 'This release is only being played and is not kept. Turn on Persist Files in Settings to keep what you play.'
+    // With "Streamed Download" off a played release downloads whole, so the usual words fit it.
+    if (torrent._streamOnly && this.settings.torrentStreamedDownload) return 'This release is already in your downloads: what you played from it is kept. Nothing more was added.'
+    return 'This torrent is already queued and downloading in the background...'
   }
 
   /** Write a loaded torrent's saved entry now, so a restart finds it as it is: a narrow request stays narrow. */

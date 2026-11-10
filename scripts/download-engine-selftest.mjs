@@ -921,6 +921,41 @@ const scenarios = {
     await pause(1_000)
     assert.deepEqual(fromSettings.events(secret), [], 'and the tracker from Settings does not')
     await third.destroy()
+  },
+
+  // Queueing a release that was only played, with no episode named, selects nothing more. The viewer is told what is so, not
+  // "This torrent is already queued and downloading in the background..." (nothing of it was).
+  async 'queueing-a-played-release-says-what-is-so' () {
+    const OLD = 'already queued and downloading'
+    const said = messages => messages.filter(message => message.type === 'info').map(message => String(message.data))
+    const pack = await seedPack('Pack Eighteen')
+    const kept = makeWorker({ dir: path.join(root, 'played-queued') })
+    const torrent = await kept.play(pack, { episodes: [3] }, 2)
+    connect(torrent)
+    await until(() => torrent.files[2].done, 'the watched episode finishes')
+    await kept.stage(pack)
+    await pause(300)
+    assert.deepEqual([...torrent._wantedFileIndexes], [2], 'nothing more is selected')
+    assert.ok(!said(kept.messages).some(text => text.includes(OLD)), `the played release is not called queued and downloading (${JSON.stringify(said(kept.messages))})`)
+    assert.ok(said(kept.messages).some(text => text.includes('what you played from it is kept')), 'the viewer is told it is kept with what was played')
+    // Queued for an episode it is a download, and queued once more the old words are true.
+    await kept.stage(pack, { episodes: [1] })
+    await kept.stage(pack, { episodes: [1] })
+    await pause(300)
+    assert.ok(said(kept.messages).some(text => text.includes(OLD)), 'a release that is queued is still said to be')
+    await kept.destroy()
+
+    // Persist Files off: it is not kept, and that is what is said.
+    const single = await seedSingle('Solo Thirteen - 01')
+    const passing = makeWorker({ dir: path.join(root, 'played-queued-off'), persist: false })
+    const played = await passing.play(single, { episodes: [1] }, 0)
+    connect(played)
+    await until(() => played.files[0].done, 'the played release finishes')
+    await passing.stage(single)
+    await pause(300)
+    assert.ok(!said(passing.messages).some(text => text.includes(OLD)), 'with Persist Files off it is not called queued either')
+    assert.ok(said(passing.messages).some(text => text.includes('is not kept')), 'the viewer is told it is not kept')
+    await passing.destroy()
   }
 }
 
