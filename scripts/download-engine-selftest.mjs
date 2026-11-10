@@ -648,6 +648,13 @@ const scenarios = {
       shelf.noteSeeders(torrent)
     }
     const choiceMade = async () => { await until(() => !shelf.rebalanceTimer, 'the choice is re-made') }
+    // The same answer, the way the engine receives one: from the tracker client it bound to the download (bindTracker). A stand-in
+    // client, since a real tracker on this machine would count only this app.
+    const trackerSays = (release, others) => {
+      const client = new EventEmitter()
+      worker.bindTracker({ infoHash: release.infoHash, destroyed: false, seeding: true, done: true, wires: [], discovery: { tracker: client }, on () {} })
+      client.emit('update', { announce: 'stand-in', complete: others + 1, incomplete: 0 })
+    }
     // One more shares it (1 -> 2): the other download with 1 is rarer by one only. No swap.
     counted(d, 2)
     assert.ok(shelf.rebalanceTimer, 'a changed count re-makes the choice')
@@ -660,7 +667,7 @@ const scenarios = {
     assert.deepEqual(chosen(), pair(c, d))
     // Ten minutes on, the next answer: the download one other shares takes the place of the one fourteen share.
     clock += 10 * 60_000
-    counted(d, 15)
+    trackerSays(d, 15)
     await choiceMade()
     assert.deepEqual(chosen(), pair(c, a), `the rarer download takes the place (chosen: ${names(chosen())})`)
     await until(() => String(sharing()) === String(pair(c, a)), 'it is loaded and the other leaves the engine')
