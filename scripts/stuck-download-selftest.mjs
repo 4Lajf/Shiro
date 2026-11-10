@@ -26,7 +26,7 @@ export async function resolve (specifier, context, next) {
 const store = (initial) => {
   let value = initial
   const subs = new Set()
-  return { get value () { return value }, set value (next) { value = next; for (const fn of subs) fn(value) }, subscribe (fn) { subs.add(fn); fn(value); return () => subs.delete(fn) } }
+  return { get value () { return value }, set value (next) { value = next; for (const fn of subs) fn(value) }, subscribe (fn) { subs.add(fn); fn(value); return () => subs.delete(fn) }, get watchers () { return subs.size } }
 }
 const stores = { staging: store([]), seeding: store([]), completed: store([]), loaded: store({}), loading: store(false), network: store('online') }
 globalThis.__stores = stores
@@ -63,6 +63,10 @@ const until = async (ok, what) => {
  * Wait until the tracker has finished a look at the lists that began after this call. A look begins by reading the episodes'
  * records (`looks`), and the tracker runs one look at a time: once a second look has begun, the first one has ended. Both begin after
  * the change the caller just made, so both see it, and the second finds nothing left to do.
+ *
+ * The second look may still be running when this returns. That is safe in the cases below: it read the same lists, records and
+ * clock as the first, and each case leaves a state the same look changes nothing in. A case that left work for a second look
+ * would need to wait for a third.
  */
 const settle = async () => {
   const before = looks
@@ -90,6 +94,9 @@ const verdicts = () => upserts.filter((e) => e.reason === 'dead_swarm').map((e) 
 const idle = (extra = {}) => ({ infoHash: HASH, progress: 0, numSeeders: 0, downloadSpeed: 0, ...extra })
 
 await startStatusBridge({ onGaveUp: (t) => gaveUp.push(t) })
+// The tracker follows each list by itself. Every look below is also asked for by this test (`settle`), so the cases alone would
+// pass with the tracker deaf to the lists; before, a look came only from a change of a list.
+for (const key of ['staging', 'seeding', 'completed', 'loaded', 'loading']) assert.equal(stores[key].watchers, 1, `the tracker follows changes of "${key}"`)
 
 // Queued ten minutes ago in an earlier run of the app, restored with no bytes and no peers yet: it gets its five minutes again.
 await fresh({ status: 'queued', updatedAt: Date.now() - 10 * MIN }, { staging: [idle()] })

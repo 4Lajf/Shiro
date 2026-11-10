@@ -633,13 +633,17 @@ await ok('G2: an NZB whose source torrent Nyaa confirms deleted is not taken; un
 
 await ok('G7: a 503 "build loading" with retry-after 30 is busy and brings the next poll to ~30 s; the guard\'s hour stays unavailable', async () => {
   freshPoll({ answer: null, rank: { status: 503, body: { error: 'the served build is loading', retryAfterSeconds: 30 }, headers: { 'retry-after': '30' } } })
+  const pollBegan = Date.now()
   const out = await poll()
+  const pollEnded = Date.now()
   const row = ledger.grabs[`${TARGET.anilistId}:1`]
   assert.deepEqual([row.status, row.reason, row.detail.retryAfterSeconds], ['skipped', 'index_busy', 30])
   assert.equal(out.retryAfterSeconds, 30)
   assert.equal(client.nextPollDelaySec(300, out.retryAfterSeconds), 30)
   const { grabMeta } = client
-  assert.ok(Math.abs(grabMeta.value.nextPollAt - Date.now() - 30_000) < 5_000, `next poll in ~30 s, not ${Math.round((grabMeta.value.nextPollAt - Date.now()) / 1000)} s`)
+  // 30 s from some moment of the poll itself, however long the poll and this check took (it was "within 5 s of now").
+  const nextIn = [grabMeta.value.nextPollAt - pollEnded, grabMeta.value.nextPollAt - pollBegan]
+  assert.ok(nextIn[0] <= 30_000 && nextIn[1] >= 30_000, `next poll 30 s after the poll, not ${nextIn.map((ms) => Math.round(ms / 1000))} s`)
   freshPoll({ answer: null, rank: { status: 503, body: { error: 'refused', reasons: ['parity'] }, headers: { 'retry-after': '3600' } } })
   const refused = await poll()
   assert.equal(ledger.grabs[`${TARGET.anilistId}:1`].reason, 'index_unavailable')

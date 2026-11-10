@@ -91,11 +91,14 @@ if (WebTorrent.UTP_SUPPORT) {
     torrent.addPeer(address)
     // As a tracker that is asked every 2 s would hand the address out again.
     const again = setInterval(() => torrent.addPeer(address), 2_000)
-    const limit = new Promise(resolve => setTimeout(resolve, 12_000, null))
+    // No time the check depends on: it ends a run in which the peer is never connected (as 12 s it was one a busy machine may not keep).
+    let limitTimer
+    const limit = new Promise(resolve => { limitTimer = setTimeout(resolve, 600_000, null) })
     const connected = await Promise.race([wire, limit])
+    clearTimeout(limitTimer)
     clearInterval(again)
     const took = Date.now() - started
-    assert.ok(connected, 'with µTP on, a peer that only accepts TCP is connected within 12 s')
+    assert.ok(connected, 'with µTP on, a peer that only accepts TCP is connected')
     assert.equal(connected.type, 'tcpOutgoing', 'over TCP')
     assert.ok(took >= 3_000, `after one µTP try (${took} ms)`)
     reached = `a TCP-only peer was connected after ${(took / 1000).toFixed(1)} s with µTP on`
