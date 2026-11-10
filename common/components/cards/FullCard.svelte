@@ -108,7 +108,7 @@
             {/if}
           </div>
           {#if airingInfo}
-            <div class='d-flex align-items-center pt-5 text-white' class:text-nowrap={$settings.airingTimeOneLine}>
+            <div class='d-flex align-items-center pt-5 text-white text-nowrap'>
               {airingInfo.episode}&nbsp;<span class='font-weight-bold {airingInfo.episode.match(/out for/i) ? `text-success` : `text-light`} d-inline'>{airingInfo.time}</span>
             </div>
           {/if}

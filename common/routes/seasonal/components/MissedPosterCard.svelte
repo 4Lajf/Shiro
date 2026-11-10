@@ -286,6 +286,8 @@
 
   let clickTimer = null
   const CLICK_DELAY_MS = 280
+  // What each gesture on the poster does, named in its right-click menu (owner 2026-11-10: "as long as context menu documents this").
+  const POSTER_GESTURES = { search: 'Click, Enter', download: 'Double-click', play: 'Middle-click' }
 
   /** @param {MouseEvent} [e] */
   function handlePosterClick (e) {
@@ -402,7 +404,7 @@
   }
 </script>
 
-<ShowContextMenu bind:this={showMenu} bind:menuOpen bind:grabbing card={menuCard} />
+<ShowContextMenu bind:this={showMenu} bind:menuOpen bind:grabbing card={menuCard} gestures={POSTER_GESTURES} />
 
 <div
   class="d-flex px-md-10 px-sm-5 px-5 py-10 position-relative small-card-ct seasonal-card-ct"
@@ -420,11 +422,11 @@
       </div>
     {/if}
     {#if airingInfo}
-      <div class="w-full text-center airing-line" class:text-nowrap={$settings.airingTimeOneLine} class:tight-top={previewMode === 'episode'}>
+      <div class="w-full text-center airing-line text-nowrap" class:tight-top={previewMode === 'episode'}>
         {airingInfo.episode}&nbsp;<span class="font-weight-bold" class:text-success={airingInfo.episode.match(/out for/i)} class:text-warning={!!airingInfo.live} class:text-light={!airingInfo.episode.match(/out for/i) && !airingInfo.live}>{airingInfo.time}</span>
       </div>
     {:else if behindCount > 0 && grabTargetEp != null}
-      <div class="w-full text-center airing-line text-muted" class:text-nowrap={$settings.airingTimeOneLine} class:tight-top={previewMode === 'episode'}>
+      <div class="w-full text-center airing-line text-muted text-nowrap" class:tight-top={previewMode === 'episode'}>
         Episode {grabTargetEp}
       </div>
     {:else}

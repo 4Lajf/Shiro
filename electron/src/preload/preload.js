@@ -339,6 +339,12 @@ contextBridge.exposeInMainWorld('seasonal', {
   getQueue: () => ipcRenderer.invoke('seasonal:getQueue'),
   enqueueNzb: (opts) => ipcRenderer.invoke('seasonal:enqueueNzb', opts),
   downloadNzbDirect: (opts) => ipcRenderer.invoke('seasonal:downloadNzbDirect', opts),
+  cancelNzbDirect: (id) => ipcRenderer.invoke('seasonal:cancelNzbDirect', id),
+  onNzbProgress: (callback) => {
+    const handler = (_event, progress) => callback(progress)
+    ipcRenderer.on('seasonal:nzbProgress', handler)
+    return () => ipcRenderer.removeListener('seasonal:nzbProgress', handler)
+  },
   ledgerFlags: (opts) => ipcRenderer.invoke('seasonal:ledgerFlags', opts),
   markSeen: (item) => ipcRenderer.invoke('seasonal:markSeen', item),
   upsertGrab: (event) => ipcRenderer.invoke('seasonal:upsertGrab', event),

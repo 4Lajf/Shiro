@@ -61,7 +61,7 @@
   $: delayed = !!delayNotice && (!delayNotice.episode || delayNotice.episode === entry.episode)
 </script>
 
-{#if menuCard}<ShowContextMenu bind:this={showMenu} card={menuCard} />{/if}
+{#if menuCard}<ShowContextMenu bind:this={showMenu} card={menuCard} gestures={{ search: 'Click, Enter' }} />{/if}
 <button
   type='button'
   class='week-entry w-full text-left pointer'

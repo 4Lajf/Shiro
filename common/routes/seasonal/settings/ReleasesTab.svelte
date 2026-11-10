@@ -1,0 +1,228 @@
+<script>
+  // Release preferences (the settings cut of 2026-11-10): one tab, shown with Seasonal mode on or off, since they choose the release
+  // of every download (by hand, from the release list, and AutoGrab's) and order the release list. Stored under settings.seasonal.
+  import { toast } from 'svelte-sonner'
+  import SettingCard from '@/routes/settings/components/SettingCard.svelte'
+  import { settings as settingsStore } from '@/modules/settings.js'
+  import { DEFAULT_SEASONAL } from '@/modules/seasonal/defaults.js'
+
+  /** @type {typeof import('@/modules/util.js').defaults & { seasonal?: import('@/modules/seasonal/types.js').SeasonalSettings }} */
+  export let settings
+
+  $: if (!settings.seasonal) settings.seasonal = { ...DEFAULT_SEASONAL }
+
+  /** The Trusted Releases list. A group is trusted by the name in the release alone (owner 2026-11-04 asked whether adding one warns
+   * that anyone can upload under it): each change that adds a name says so once. @param {string} text */
+  function setTrustedGroups (text) {
+    const before = new Set((settings.seasonal.trustedGroups || []).map((g) => g.toLowerCase()))
+    const list = text.split(',').map((g) => g.trim()).filter(Boolean)
+    const added = list.filter((g) => !before.has(g.toLowerCase()))
+    settings.seasonal.trustedGroups = list
+    persist()
+    if (added.length) {
+      toast(added.length === 1 ? `${added[0]} is trusted by name` : `${added.length} groups are trusted by name`, {
+        description: 'Anyone can upload under that name. Safety checks still run.',
+        duration: 5_000
+      })
+    }
+  }
+  /** Reassign so simple-store subscribers (feature flags, cache) see the change. */
+  function persist () {
+    settingsStore.value = {
+      ...settingsStore.value,
+      seasonal: {
+        ...settings.seasonal,
+        perShow: { ...(settings.seasonal.perShow || {}) },
+        usenet: { ...(settings.seasonal.usenet || {}) }
+      }
+    }
+  }
+</script>
+
+<h4 class="mb-10 font-weight-bold">Releases</h4>
+<p class="text-muted mb-15 wm-1200">Which release is taken when you download an episode, by hand or with AutoGrab, and the order of the release list.</p>
+<SettingCard title="Preferred Resolution" description="The resolution AutoGrab looks for first.">
+  <select
+    class="form-control bg-dark w-160 mw-full text-truncate"
+    value={settings.seasonal.resolution}
+    on:change={(e) => {
+      settings.seasonal.resolution = /** @type {any} */ (e.currentTarget.value)
+      persist()
+    }}
+  >
+    <option value="2160">2160p</option>
+    <option value="1080">1080p</option>
+    <option value="720">720p</option>
+    <option value="">Any</option>
+  </select>
+</SettingCard>
+
+<SettingCard title="Preferred Download Size" description="Size per 24-minute episode; a pack counts only the episodes taken from it. Other sizes are still taken when nothing else fits.">
+  <select
+    class="form-control bg-dark w-250 mw-full text-truncate"
+    value={settings.seasonal.autoGrabSize || ''}
+    on:change={(e) => {
+      settings.seasonal.autoGrabSize = /** @type {any} */ (e.currentTarget.value)
+      persist()
+    }}
+  >
+    <option value="standard">Standard, up to 1500 MB</option>
+    <option value="mini">Small, under 500 MB</option>
+    <option value="tiny">Tiny, under 300 MB</option>
+    <option value="huge">Highest quality, over 1500 MB</option>
+    <option value="">No preference</option>
+  </select>
+</SettingCard>
+
+<SettingCard
+  title="Preferred Groups"
+  description={settings.seasonal.groupPriority === 'ladder'
+    ? 'Fansub groups, comma-separated, best first. Blacklisted groups are never taken.'
+    : 'Fansub groups you like, comma-separated. Groups not listed rank lower but are still taken. Blacklisted groups are never taken.'}
+>
+  <input
+    class="form-control bg-dark w-md-400 w-full"
+    type="text"
+    aria-label="Preferred groups"
+    placeholder="e.g. SubsPlease, Erai-raws"
+    value={settings.seasonal.groups.join(', ')}
+    on:change={(e) => {
+      settings.seasonal.groups = e.currentTarget.value
+        .split(',')
+        .map((g) => g.trim())
+        .filter(Boolean)
+      persist()
+    }}
+  />
+</SettingCard>
+
+<SettingCard title="Group Priority" description="All equal ranks your preferred groups the same. Ladder gives each group, in listed order, time to release an episode before the next one is taken.">
+  <select
+    id="group-priority-mode"
+    class="form-control bg-dark w-160 mw-full text-truncate"
+    value={settings.seasonal.groupPriority || 'equivalent'}
+    on:change={(e) => {
+      settings.seasonal.groupPriority = /** @type {any} */ (e.currentTarget.value)
+      persist()
+    }}
+  >
+    <option value="equivalent">All equal</option>
+    <option value="ladder">Ladder</option>
+  </select>
+</SettingCard>
+
+{#if settings.seasonal.groupPriority === 'ladder'}
+  {@const step = settings.seasonal.groupLadderStepMins ?? 180}
+  {@const hours = (mins) => `${(mins / 60).toFixed(mins % 60 ? 1 : 0)} h`}
+  <SettingCard
+    title="Ladder Step"
+    description={settings.seasonal.groups.length > 1
+      ? `How long each group has an episode to itself before the next one joins. Now: ${settings.seasonal.groups[0]} first, then ${settings.seasonal.groups.slice(1).map((g, i) => `${g} after ${hours((i + 1) * step)}`).join(', ')}. An episode none of them releases waits for you to pick one.`
+      : settings.seasonal.groups.length === 1
+        ? `How long each group has an episode to itself before the next one joins. ${settings.seasonal.groups[0]} is the only group listed, so nothing else is taken.`
+        : 'How long each group has an episode to itself before the next one joins. No preferred groups are listed, so any group is taken.'}
+  >
+    <div class="input-group w-150 mw-full">
+      <input
+        id="group-ladder-step"
+        class="form-control text-right bg-dark"
+        type="number"
+        min="5"
+        max="1440"
+        step="5"
+        aria-label="Minutes per group"
+        value={step}
+        on:change={(e) => {
+          const n = Number(e.currentTarget.value)
+          settings.seasonal.groupLadderStepMins = Number.isFinite(n)
+            ? Math.min(1440, Math.max(5, Math.round(n)))
+            : 180
+          persist()
+        }}
+      />
+      <div class="input-group-append">
+        <span class="input-group-text bg-dark">min</span>
+      </div>
+    </div>
+  </SettingCard>
+{/if}
+
+<SettingCard title="Blacklist Groups" description="Fansub groups AutoGrab never takes, comma-separated. A group set for one show in Fix the search still wins for that show.">
+  <input
+    class="form-control bg-dark w-md-400 w-full"
+    type="text"
+    aria-label="Blacklisted groups"
+    value={(settings.seasonal.blacklistGroups || []).join(', ')}
+    placeholder="e.g. HorribleSubs, FFF"
+    on:change={(e) => {
+      settings.seasonal.blacklistGroups = e.currentTarget.value
+        .split(',')
+        .map((g) => g.trim())
+        .filter(Boolean)
+      persist()
+    }}
+  />
+</SettingCard>
+
+<!-- One trust setting (owner 2026-11-03: "only one level and one setting"): Nyaa's flag on the uploader, a release listed on SeaDex
+     (owner 2026-11-06: "SeaDex is trusted (also make that clear in the trust settings)"), plus the groups the user adds by name
+     ("a derived from name release group not like a trusted nyaa flag on an account"); safety checks run on all three. -->
+<SettingCard title="Trusted Releases" description="Trusted means a Nyaa trusted uploader, a release listed on SeaDex, or a group you add here. A group you add is matched only by the name in the release, so anyone can upload under it. Untrusted Downloads sets when AutoGrab takes the rest; safety checks run on every release.">
+  <div class="d-flex flex-column fields w-md-400 w-full">
+    <input
+      class="form-control bg-dark w-full"
+      type="text"
+      id="seasonal-trusted-groups"
+      aria-label="Trusted groups"
+      value={(settings.seasonal.trustedGroups || []).join(', ')}
+      placeholder="Trusted groups, e.g. ASW, Judas"
+      on:change={(e) => setTrustedGroups(e.currentTarget.value)}
+    />
+    <div class="field">
+      <label class="field-label mb-0" for="seasonal-allow-untrusted">Untrusted Downloads</label>
+      <select
+        class="form-control bg-dark w-full text-truncate"
+        id="seasonal-allow-untrusted"
+        value={settings.seasonal.untrustedDownloads || 'last'}
+        on:change={(e) => {
+          settings.seasonal.untrustedDownloads = /** @type {'allow' | 'last' | 'never'} */ (e.currentTarget.value)
+          persist()
+        }}
+      >
+        <option value="never">Never</option>
+        <option value="last">Last resort</option>
+        <option value="allow">Allowed</option>
+      </select>
+    </div>
+  </div>
+</SettingCard>
+
+<SettingCard title="Allow Re-encodes" description="Take a group's re-encode of another group's release. Often lower quality.">
+  <div class="custom-switch fit-content">
+    <input
+      type="checkbox"
+      id="seasonal-remake"
+      checked={settings.seasonal.allowRemake !== false}
+      on:change={(e) => {
+        settings.seasonal.allowRemake = e.currentTarget.checked
+        persist()
+      }}
+    />
+    <label for="seasonal-remake">{settings.seasonal.allowRemake !== false ? 'On' : 'Off'}</label>
+  </div>
+</SettingCard>
+
+<style>
+  .fields {
+    gap: 1rem;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+  .field-label {
+    font-size: 1.3rem;
+    color: var(--dm-muted-text-color);
+  }
+</style>

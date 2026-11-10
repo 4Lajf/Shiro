@@ -1,6 +1,6 @@
 <script>
   import { tick, onDestroy } from 'svelte'
-  import { Play, Trash2, FolderOpen } from 'lucide-svelte'
+  import { Play, Trash2, FolderOpen, PanelRight } from 'lucide-svelte'
   import { seasonalSettings } from '@/modules/seasonal/settings.js'
   import { groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
   import ShowContextMenu from '@/components/ShowContextMenu.svelte'
@@ -74,6 +74,11 @@
     closeMenu()
     const path = card?.files?.[0]?.path
     if (path) COMMON.revealInFolder(path)
+  }
+
+  function runSelect () {
+    closeMenu()
+    onSelect(card)
   }
 
   function runPlay () {
@@ -161,6 +166,10 @@
   {#if menuCard && menuMounted}
     <ShowContextMenu bind:this={showMenu} card={menuCard}>
       <svelte:fragment slot='extra'>
+        <!-- What a click or Enter on the row does, named (owner 2026-11-10: gestures "as long as context menu documents this"). -->
+        <button type='button' class='card-menu-item' on:click={runSelect}>
+          <PanelRight size='1.4rem' class='menu-icon' /><span class='menu-item-text'>Show episodes</span><span class='menu-gesture'>Click, Enter</span>
+        </button>
         {#if hasDownloads}
           <button type='button' class='card-menu-item' on:click={runPlay}>
             <Play size='1.4rem' class='menu-icon' /><span class='menu-item-text'>Play from disk</span>

@@ -148,6 +148,8 @@ const client = await import('../common/modules/seasonal/grab/client.js')
 const { connectReleaseIndex } = await import('../common/modules/seasonal/grab/releaseIndexClient.js')
 const { updateSeasonalSettings, getSeasonalSettings } = await import('../common/modules/seasonal/settings.js')
 const { rememberGroup, clearGroup } = await import('../common/modules/seasonal/grab/groupAffinity.js')
+// Automatic downloads start off on a new install (coordinator decision #130): this viewer turned them on.
+updateSeasonalSettings({ enabled: true, autoGrab: true })
 
 let passed = 0
 async function ok (name, fn) {

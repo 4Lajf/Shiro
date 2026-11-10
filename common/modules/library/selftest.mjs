@@ -13,6 +13,7 @@ import {
   episodeBarDiskRuns,
   episodeRanges,
   nextEpisodeRange,
+  pixelCells,
   UNKNOWN_EPISODE_TOTAL
 } from './episodeMath.js'
 import { buildLibraryCard } from './aggregate.js'
@@ -70,6 +71,23 @@ ok('nextAiringEpisode wins over inflated schedule (unknown totals)', () => {
 })
 ok('unique episodes', () => {
   assert.equal(uniqueEpisodeCount([{ episode: 1 }, { episode: 1 }, { episode: 2 }]), 2)
+})
+ok('pixelCells: whole screen pixels, equal gaps, flush with both ends, cells within one pixel (owner: sections not equal)', () => {
+  // The live 2.5 Jigen no Ririsa row: 24 cells across 465.3 CSS px at 125 %.
+  for (const [n, css, dpr] of [[24, 465.3, 1.25], [25, 465.3, 1.25], [11, 465.3, 1.25], [52, 300, 1], [13, 120.5, 2]]) {
+    const { width, cells } = pixelCells(n, css, dpr)
+    assert.equal(cells.length, n)
+    assert.equal(cells[0].x, 0, 'starts at the left end of the bar')
+    assert.equal(cells.at(-1).x + cells.at(-1).w, width, 'ends at the right end of the bar')
+    for (const c of cells) assert.ok(Number.isInteger(c.x) && Number.isInteger(c.w), 'whole pixels')
+    const gaps = new Set(cells.slice(1).map((c, i) => c.x - (cells[i].x + cells[i].w)))
+    assert.equal(gaps.size, 1, `one gap size for ${n}`)
+    const ws = cells.map((c) => c.w)
+    assert.ok(Math.max(...ws) - Math.min(...ws) <= 1, 'cells within one pixel')
+  }
+  assert.equal(pixelCells(0, 400), null)
+  assert.equal(pixelCells(10, 0), null, 'not measured yet')
+  assert.deepEqual(pixelCells(3, 3).cells.map((c) => c.w), [1, 1, 1], 'too narrow for gaps: no gaps')
 })
 ok('episodeBarSlots: sparse on-disk episodes light individual slots', () => {
   const { slots } = episodeBarSlots({ watched: 0, availableEpisodes: [3], aired: 5, total: 12 })

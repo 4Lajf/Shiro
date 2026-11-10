@@ -1,6 +1,6 @@
 <script>
   import { Plus, Minus } from 'lucide-svelte'
-  import { barWidths, episodeBarDiskRuns, episodeBarSlots, resolveBarTotal } from '@/modules/library/episodeMath.js'
+  import { barWidths, episodeBarDiskRuns, episodeBarSlots, pixelCells, resolveBarTotal } from '@/modules/library/episodeMath.js'
 
   // Past this many episodes a cell per episode gets too thin to read; the strip then draws merged on-disk runs.
   const SEGMENT_MAX = 52
@@ -23,6 +23,9 @@
   $: ({ runs: diskRuns } = episodeBarDiskRuns({ availableEpisodes, aired, total, watched }))
   $: segmented = barTotal <= SEGMENT_MAX
   $: slots = segmented ? episodeBarSlots({ watched, availableEpisodes, aired, total }).slots : []
+  // The strip's width, measured, so its cells sit on whole screen pixels (`pixelCells`).
+  let stripWidth = 0
+  $: cellLayout = segmented ? pixelCells(slots.length, stripWidth, typeof window !== 'undefined' ? window.devicePixelRatio : 1, CELL_GAP) : null
   $: maxEp = barTotal
   $: canDec = !disabled && watched > 0
   $: canInc = !disabled && watched < maxEp
@@ -60,11 +63,23 @@
       {#if segmented}
         <!-- One drawing scaled to the width, so every cell is the same width: boxes laid out in whole pixels came out a pixel
              apart on long series (owner 2026-11-09: "In longer series the section are not equeal"). -->
-        <svg class='lane-disk lane-cells w-full' viewBox='0 0 {slots.length} 1' preserveAspectRatio='none' aria-hidden='true'>
-          {#each slots as slot, i (slot.episode)}
-            <rect x={i + CELL_GAP / 2} y='0' width={1 - CELL_GAP} height='1' class='disk-cell' class:on-disk={slot.onDisk} class:unaired={slot.blank} />
-          {/each}
-        </svg>
+        <!-- Laid out in whole screen pixels once the strip is measured (equal gaps, flush with the bar's ends); until then, the
+             old even split. -->
+        <div class='lane-cells-wrap w-full' bind:clientWidth={stripWidth}>
+          {#if cellLayout}
+            <svg class='lane-disk lane-cells w-full' viewBox='0 0 {cellLayout.width} 1' preserveAspectRatio='none' shape-rendering='crispEdges' aria-hidden='true'>
+              {#each slots as slot, i (slot.episode)}
+                <rect x={cellLayout.cells[i].x} y='0' width={cellLayout.cells[i].w} height='1' class='disk-cell' class:on-disk={slot.onDisk} class:unaired={slot.blank} />
+              {/each}
+            </svg>
+          {:else}
+            <svg class='lane-disk lane-cells w-full' viewBox='0 0 {slots.length} 1' preserveAspectRatio='none' aria-hidden='true'>
+              {#each slots as slot, i (slot.episode)}
+                <rect x={i + CELL_GAP / 2} y='0' width={1 - CELL_GAP} height='1' class='disk-cell' class:on-disk={slot.onDisk} class:unaired={slot.blank} />
+              {/each}
+            </svg>
+          {/if}
+        </div>
       {:else}
         <div class='lane-disk position-relative w-full overflow-hidden'>
           <div class='bar-fill disk-aired position-absolute top-0 left-0 h-full' style='width: {airedPct || 100}%'></div>
@@ -137,6 +152,9 @@
   .lane-cells {
     display: block;
     background: transparent;
+  }
+  .lane-cells-wrap {
+    line-height: 0;
   }
   .disk-cell {
     fill: rgba(255, 255, 255, 0.24);

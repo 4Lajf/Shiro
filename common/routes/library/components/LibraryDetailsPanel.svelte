@@ -16,7 +16,6 @@
   import { getHash, getId } from '@/modules/anime/animehash.js'
   import { modal } from '@/modules/navigation.js'
   import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
-  import { settings } from '@/modules/settings.js'
   import { availableEpisodes, resolveBarTotal, UNKNOWN_EPISODE_TOTAL, episodeHasDownload, episodeRanges, nextEpisodeRange } from '@/modules/library/index.js'
   import { UNLINKED_NOTES } from '@/modules/library/lists.js'
   import { stagingTorrents, seedingTorrents, completedTorrents, loadedTorrent } from '@/modules/torrent.js'
@@ -24,6 +23,7 @@
   import { reasonLabel } from '@/modules/seasonal/grab/reasons.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import LibraryEpisodeCard from './LibraryEpisodeCard.svelte'
+  import EpisodeContextMenu from './EpisodeContextMenu.svelte'
 
   /** @type {import('@/modules/library/types.js').LibraryCard | null} */
   export let card = null
@@ -304,20 +304,35 @@
     }
   }
 
+  // Every gesture acts on the episode that was clicked (owner 2026-11-10: "double-click acts on the row that was clicked"), with one
+  // fixed meaning each (the settings cut of 2026-11-10); the right-click menu names them.
+  const clickAction = 'torrentSearch'
+  const dblClickAction = 'download'
+  const middleClickAction = 'playOnline'
+  // Which gesture does what, for the right-click menu (owner 2026-11-10: gestures are fine "as long as context menu documents this").
+  const episodeGestures = [['Click', clickAction], ['Double-click', dblClickAction], ['Middle-click', middleClickAction]]
+    .reduce((map, [name, action]) => ({ ...map, [action]: [...(map[action] || []), name] }), /** @type {Record<string, string[]>} */ ({}))
+
   function onEpClick (ep) {
-    runEpisodeAction($settings.libraryEpClick || 'torrentSearch', ep)
+    runEpisodeAction(clickAction, ep)
   }
 
   function onEpDblClick (ep) {
-    runEpisodeAction($settings.libraryEpDblClick || 'downloadLatest', ep)
+    runEpisodeAction(dblClickAction, ep)
   }
 
   function onEpMiddleClick (ep) {
-    runEpisodeAction($settings.libraryEpMiddleClick || 'playLatest', ep)
+    runEpisodeAction(middleClickAction, ep)
   }
 
-  function onEpRightClick (ep) {
-    runEpisodeAction($settings.libraryEpRightClick || 'animeInfo', ep)
+  /** @type {any} */
+  let episodeMenu = null
+  /** @type {number | null} */
+  let menuEpisode = null
+  /** @param {MouseEvent} e @param {number} ep */
+  function openEpisodeMenu (e, ep) {
+    menuEpisode = ep
+    episodeMenu?.open(e)
   }
 
   function viewDetails () {
@@ -459,11 +474,12 @@
               onSelect={() => onEpClick(ep)}
               onAutoGrab={() => onEpDblClick(ep)}
               onMiddleClick={() => onEpMiddleClick(ep)}
-              onContextInfo={() => onEpRightClick(ep)}
+              onContextInfo={(e) => openEpisodeMenu(e, ep)}
               onDelete={() => removeEpisode(ep)}
             />
           {/each}
         </div>
+        <EpisodeContextMenu bind:this={episodeMenu} episode={menuEpisode} canDelete={menuEpisode != null && episodeHasDownload(card, menuEpisode)} gestures={episodeGestures} onAction={(action) => menuEpisode != null && (action === 'delete' ? removeEpisode(menuEpisode) : runEpisodeAction(action, menuEpisode))} />
       </div>
       {/if}
     </div>

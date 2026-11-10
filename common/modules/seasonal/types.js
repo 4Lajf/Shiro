@@ -1,8 +1,6 @@
 /**
  * @typedef {Object} SeasonalSettings
  * @property {boolean} enabled
- * @property {'seasonal' | 'stock'} homeMode
- * @property {'week' | 'stock'} scheduleView
  * @property {Array<'CURRENT' | 'REPEATING' | 'PLANNING'>} listStatuses
  * @property {string[]} groups
  * @property {'equivalent' | 'ladder'} [groupPriority] How `groups` is read. `equivalent`
@@ -17,16 +15,14 @@
  * @property {string[]} [trustedGroups] Groups the user trusts by the name in the release (sent to the server, rankPrefs.js); not a
  *   Nyaa account. Trusted is a Nyaa trusted uploader, a release listed on SeaDex (owner 2026-11-06: "SeaDex is trusted") or one of
  *   these groups
- * @property {boolean} [allowUntrustedDownloads] When true, AutoGrab ranks untrusted torrents (none of the three) with the rest (`untrustedDownloads: 'allow'`)
  * @property {'allow' | 'last' | 'never'} [untrustedDownloads] Every automatic download, airing or finished show: 'last' (default) takes an untrusted
- *   torrent only after every trusted one, 'never' refuses it (per-show allowUntrusted overrides; `filters.js` untrustedPolicy)
+ *   torrent only after every trusted one, 'allow' ranks it with them, 'never' refuses it (per-show allowUntrusted overrides; `filters.js` untrustedPolicy)
  * @property {boolean} allowRemake
  * @property {'2160' | '1080' | '720' | '540' | '480' | ''} resolution
  * @property {'' | 'tiny' | 'mini' | 'standard' | 'huge'} [autoGrabSize] preferred download size band for unattended grabs
- * @property {number} pollIntervalSec
  * @property {{ start: string, end: string } | null} quietHours
  * @property {boolean} autoGrab
- * @property {number} [backfillMax]
+ * @property {boolean} [autoGrabOffered] the Seasonal home's one-time offer of automatic downloads was answered
  * @property {'recent' | 'behind' | 'title' | 'watched'} [catchUpSort]
  * @property {string} [downloadPath]
  * @property {boolean} [grabNotify]

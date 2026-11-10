@@ -240,7 +240,7 @@ class AnilistClient {
   handleRequest = this.limiter.wrap(async opts => {
     await this.rateLimitPromise
     // Skip using token if its expired, causes fetch to fail for queries that do not need a token.
-    if (opts.headers.Authorization && this.userID && this.userID.reauth && this.userID.token === opts.headers.Authorization && (!this.userID.expires_in || (Math.floor(Date.now() / 1_000) >= (this.userID.expires_in + 30 * 24 * 60 * 60)))) delete opts.headers.Authorization
+    if (opts.headers.Authorization && this.userID && this.userID.token === opts.headers.Authorization && this.tokenDropped()) delete opts.headers.Authorization
     validateToken(opts.headers.Authorization)
     if (status.value.match(/offline/i)) throw new Error('AniList API is temporarily disabled or network is offline')
     trace(`[${this.numberOfQueries}] requesting`, JSON.stringify({ ...opts, headers: { ...opts.headers, Authorization: opts.headers.Authorization ? '[redacted]' : undefined } }))
@@ -333,11 +333,22 @@ class AnilistClient {
     return this.alRequest(query, variables)
   }
 
+  /**
+   * An expired sign-in (marked for signing in again, a month past its expiry): requests go without its token (handleRequest), so a
+   * query only a signed-in viewer may make fails. The "Login Expired" message (settings.js validateToken) already told the viewer.
+   */
+  tokenDropped () {
+    const viewer = this.userID
+    return !!(viewer?.reauth && (!viewer.expires_in || Math.floor(Date.now() / 1_000) >= viewer.expires_in + 30 * 24 * 60 * 60))
+  }
+
   async findNewNotifications() {
     // Read after the block below, so both live at function scope.
     let lastNotified
     let newNotifications = []
-    if (settings.value.aniNotify !== 'none') {
+    // Notifications need the sign-in: with an expired one the query only failed, "Search Failed ... 401 - Unauthorized" at every
+    // launch and every 5 minutes (seen on the smoke account 2026-11-10).
+    if (settings.value.aniNotify !== 'none' && !this.tokenDropped()) {
       debug('Checking for new AniList notifications')
       const res = await this.getNotifications()
       const notifications = res?.data?.Page?.notifications

@@ -43,11 +43,7 @@
   } from '@/modules/syncplay/presets.js'
 
   function initialServer () {
-    if ($settings.syncplayServer) return $settings.syncplayServer
-    if ($settings.syncplayHost) {
-      return `${$settings.syncplayHost}:${$settings.syncplayPort || 8997}`
-    }
-    return 'syncplay.pl:8997'
+    return $settings.syncplayServer || 'syncplay.pl:8997'
   }
 
   let server = initialServer()
@@ -57,7 +53,8 @@
   let busy = false
   let joinText = ''
 
-  $: serverOptions = mergeServerList($settings.syncplayCustomServers || [])
+  // The public servers, plus the last server used when it is another one (the settings cut of 2026-11-10: no saved server list).
+  $: serverOptions = mergeServerList([$settings.syncplayServer].filter(Boolean))
   $: roomOptions = mergeStringList($settings.syncplayCustomRooms || [])
   $: userOptions = mergeStringList($settings.syncplayCustomUsernames || [])
 
@@ -86,18 +83,13 @@
     .sort((a, b) => (b.name === $syncplayState?.username) - (a.name === $syncplayState?.username) || a.name.localeCompare(b.name))
   $: ownFile = $syncplayState?.file?.name || ''
 
-  function persistLists ({ serverValue, roomValue, userValue, customServer = false, passwordValue } = {}) {
+  function persistLists ({ serverValue, roomValue, userValue, passwordValue } = {}) {
     const parsed = parseServerAddress(serverValue ?? server)
     settings.update((s) => {
-      let customServers = [...(s.syncplayCustomServers || [])]
       let customRooms = [...(s.syncplayCustomRooms || [])]
       let customUsernames = [...(s.syncplayCustomUsernames || [])]
       const passwords = { ...(s.syncplayServerPasswords || {}) }
 
-      if (parsed && customServer) {
-        const isDefault = mergeServerList([]).some((x) => x.value === parsed.value)
-        if (!isDefault) customServers = rememberInList(customServers, parsed.value)
-      }
       if (roomValue?.trim()) customRooms = rememberInList(customRooms, roomValue)
       if (userValue?.trim()) customUsernames = rememberInList(customUsernames, userValue)
 
@@ -110,11 +102,8 @@
       return {
         ...s,
         syncplayServer: parsed?.value || s.syncplayServer,
-        syncplayHost: parsed?.host || s.syncplayHost,
-        syncplayPort: parsed?.port || s.syncplayPort,
         syncplayRoom: (roomValue ?? room).trim(),
         syncplayUsername: (userValue ?? username).trim(),
-        syncplayCustomServers: customServers,
         syncplayCustomRooms: customRooms,
         syncplayCustomUsernames: customUsernames,
         syncplayServerPasswords: passwords
@@ -125,16 +114,7 @@
   function rememberServer (value) {
     const parsed = parseServerAddress(value)
     if (!parsed) return
-    const isDefault = mergeServerList([]).some((x) => x.value === parsed.value)
-    settings.update((s) => ({
-      ...s,
-      syncplayServer: parsed.value,
-      syncplayHost: parsed.host,
-      syncplayPort: parsed.port,
-      syncplayCustomServers: isDefault
-        ? (s.syncplayCustomServers || [])
-        : rememberInList(s.syncplayCustomServers || [], parsed.value)
-    }))
+    settings.update((s) => ({ ...s, syncplayServer: parsed.value }))
     password = passwordForServer(parsed.value)
   }
 
@@ -169,7 +149,7 @@
       delete passwords[value]
       return {
         ...s,
-        syncplayCustomServers: removeFromList(s.syncplayCustomServers || [], value),
+        syncplayServer: s.syncplayServer === value ? 'syncplay.pl:8997' : s.syncplayServer,
         syncplayServerPasswords: passwords
       }
     })
@@ -255,7 +235,6 @@
         serverValue: parsed.value,
         roomValue: room,
         userValue: username.trim() || defaultUsername(),
-        customServer: !isDefault,
         passwordValue: password
       })
       toast.success(`Joined ${room.trim()}`)
@@ -388,7 +367,7 @@
               on:blur={() => {
                 const parsed = parseServerAddress(server)
                 if (parsed) {
-                  persistLists({ serverValue: parsed.value, customServer: !mergeServerList([]).some((x) => x.value === parsed.value), passwordValue: password })
+                  persistLists({ serverValue: parsed.value, passwordValue: password })
                 }
               }} />
           </div>

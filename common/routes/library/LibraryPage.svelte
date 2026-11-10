@@ -4,7 +4,7 @@
   import { Search, ChevronUp, ChevronDown } from 'lucide-svelte'
   import { matchPhrase } from '@/modules/util.js'
   import { status } from '@/modules/networking.js'
-  import { settings, isAuthorized, ensureAniListScoreFormat } from '@/modules/settings.js'
+  import { isAuthorized, ensureAniListScoreFormat } from '@/modules/settings.js'
   import { COMMON } from '@/modules/bridge.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import Helper from '@/modules/providers/helper.js'
@@ -174,17 +174,14 @@
     }
   }
 
-  $: hoistOnDisk = $settings.libraryHoistOnDisk !== false
-
   $: filteredCards = cards
     .filter(card => cardMatches(card, searchText))
     .slice()
     .sort((a, b) => {
-      if (hoistOnDisk) {
-        const aDisk = (a.onDisk || 0) > 0 ? 0 : 1
-        const bDisk = (b.onDisk || 0) > 0 ? 0 : 1
-        if (aDisk !== bDisk) return aDisk - bDisk
-      }
+      // Shows with episodes on disk first in each tab (always, since the settings cut of 2026-11-10).
+      const aDisk = (a.onDisk || 0) > 0 ? 0 : 1
+      const bDisk = (b.onDisk || 0) > 0 ? 0 : 1
+      if (aDisk !== bDisk) return aDisk - bDisk
       return compareCards(a, b, sortKey, sortAsc)
     })
 

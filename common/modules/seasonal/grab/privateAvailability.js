@@ -34,33 +34,12 @@ export const MAX_PRIVATELY_AVAILABLE = 10
 const HOSTNAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/
 const IPV4 = /^\d{1,3}(?:\.\d{1,3}){3}$/
 const IPV6 = /^[0-9a-f:]{2,39}$/
-// Second-level labels under a two-letter country code that are not a registrant's own name.
-const SHARED_SECOND_LEVEL = new Set(['ac', 'co', 'com', 'edu', 'gov', 'ltd', 'me', 'net', 'or', 'org', 'ne'])
 const EPISODE_EVIDENCE = new Set(['verified_files', 'listing', 'unknown'])
 
 /** True when `value` is a bare host label as this module emits it (no scheme, port, path or query). */
 export function isTrackerHostLabel (value) {
   if (typeof value !== 'string' || !value) return false
   return HOSTNAME.test(value) || IPV4.test(value) || (value.includes(':') && IPV6.test(value))
-}
-
-/**
- * The registrable host of a tracker announce URL, or null when it has none. Only the host is
- * read; the path and query (where a passkey lives) are discarded.
- * @param {unknown} announce
- * @returns {string | null}
- */
-export function trackerHostLabel (announce) {
-  let host
-  try { host = new URL(String(announce ?? '').trim()).hostname.toLowerCase() } catch { return null }
-  host = host.replace(/^\[|\]$/g, '').replace(/\.$/, '')
-  if (IPV4.test(host)) return host
-  if (host.includes(':')) return IPV6.test(host) ? host : null
-  if (!HOSTNAME.test(host)) return null
-  const labels = host.split('.')
-  if (labels.length <= 2) return host
-  const take = labels.at(-1).length === 2 && SHARED_SECOND_LEVEL.has(labels.at(-2)) ? 3 : 2
-  return labels.slice(-take).join('.')
 }
 
 const boundedString = (value, max) => typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : null

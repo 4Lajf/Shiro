@@ -68,18 +68,6 @@ export function lastGroupFor (mediaId) {
 }
 
 /**
- * The rest of the release line the show was last taken in (resolution and size per episode, `releaseLine.js`), or null when
- * nothing was recorded beside the group.
- * @param {number|string} mediaId
- * @returns {import('./releaseLine.js').ReleaseLine | null}
- */
-export function lastLineFor (mediaId) {
-  const hit = lastGroupFor(mediaId)
-  if (!hit || (!hit.resolution && !(Number(hit.bytesPerEpisode) > 0))) return null
-  return { resolution: hit.resolution || null, bytesPerEpisode: Number(hit.bytesPerEpisode) || null }
-}
-
-/**
  * Record the group the user just took. Called on play *and* queue: both are the user
  * choosing this release over the others in front of them, which is the signal we want.
  * A release with no parseable group is ignored rather than stored blank — that would

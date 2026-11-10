@@ -45,12 +45,20 @@ const check = (prefs) => {
   const base = rankPrefsFor({ anilistId: 7, seasonal: DEFAULT_SEASONAL, app })
   assert.deepEqual(check(base), { ok: true, prefs: base })
   assert.deepEqual(base, {
-    resolution: '1080', allowUntrusted: false, trustedGroups: [], groups: ['SubsPlease', 'Erai-raws', 'ASW', 'New-raws'], groupPriority: 'equivalent',
+    resolution: '1080',
+    untrustedDownloads: 'last',
+    trustedGroups: [],
+    groups: ['SubsPlease', 'Erai-raws', 'ASW', 'New-raws'],
+    groupPriority: 'equivalent',
     groupLadderStepMins: 180, blacklist: [], size: 'standard', allowRemake: true, usenet: { enabled: false, preferDelivery: 'auto' },
     adult: 'none', audioLanguage: 'jpn', subtitleLanguage: 'eng', preferDubs: false, torrentStreamedDownload: true
   })
   const seasonal = {
-    ...DEFAULT_SEASONAL, resolution: '720', allowUntrustedDownloads: true, untrustedDownloads: 'never', trustedGroups: [' Judas ', 'Judas', ''], groups: ['A'],
+    ...DEFAULT_SEASONAL,
+    resolution: '720',
+    untrustedDownloads: 'never',
+    trustedGroups: [' Judas ', 'Judas', ''],
+    groups: ['A'],
     groupPriority: 'ladder', groupLadderStepMins: 60, blacklistGroups: ['B'], autoGrabSize: 'mini', allowRemake: false,
     usenet: { ...DEFAULT_SEASONAL.usenet, enabled: true, preferDelivery: 'usenet', clientApiKey: 'secret' },
     perShow: { 7: { preferredGroup: 'P', autoGrabGroup: 'Q', allowUntrusted: false, enabled: true, titleOverrides: ['Other Name', ''], episodeNumbering: 'offset', episodeOffset: -12 }, 8: { preferredGroup: 'X' } }
@@ -59,7 +67,12 @@ const check = (prefs) => {
     userInitiated: true, lastUsed: { group: 'L', at: 5, episode: 3, resolution: '1080', bytesPerEpisode: 734003200.4 }, lastSelected: hex('A'), excludeHashes: [hex('b'), hex('B'), 'nothex'] })
   assert.deepEqual(check(full), { ok: true, prefs: full })
   assert.deepEqual(full, {
-    resolution: '720', allowUntrusted: true, untrustedDownloads: 'never', trustedGroups: ['Judas'], groups: ['A'], groupPriority: 'ladder', groupLadderStepMins: 60,
+    resolution: '720',
+    untrustedDownloads: 'never',
+    trustedGroups: ['Judas'],
+    groups: ['A'],
+    groupPriority: 'ladder',
+    groupLadderStepMins: 60,
     blacklist: ['B'], size: 'mini', allowRemake: false, usenet: { enabled: true, preferDelivery: 'usenet' },
     show: { preferredGroup: 'P', autoGrabGroup: 'Q', allowUntrusted: false, enabled: true, titleOverrides: ['Other Name'], episodeNumbering: 'offset', episodeOffset: -12 },
     adult: 'hentai', audioLanguage: 'eng', subtitleLanguage: 'por', preferDubs: true, torrentStreamedDownload: false, torrentProvider: ['SubsPlease'],

@@ -133,7 +133,6 @@
   <select class='form-control bg-dark mw-220 w-220 text-truncate' bind:value={settings.torrentClickAction}>
     <option value='download' selected>Download</option>
     <option value='play'>Play now</option>
-    <option value='online'>Watch online (coming soon)</option>
   </select>
 </SettingCard>
 <SettingCard title='Preferred Audio' description='Audio language preferred in results and picked when a video loads.'>

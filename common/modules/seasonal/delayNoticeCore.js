@@ -64,14 +64,6 @@ const HOUR = 3600 * 1000
 const DAY = 24 * HOUR
 const JST = 9 * HOUR
 
-/** "Sun, Nov 8" in the viewer's locale. */
-const dayLabel = (date) => date.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
-/**
- * "Nov 7, 2:30 PM": the late-subs banner's due time (the hour matters for subs that come hours after airing; no weekday, so the
- * banner stays one line on a poster).
- */
-const dayTimeLabel = (date) => date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
-
 /** "in 2d 3h", "in 5h 12m", "in 12m": how long until a time, like the poster's countdown ("in 1d 21h"). */
 export function countdownLabel (ms) {
   const min = Math.max(1, Math.floor(ms / 60000))

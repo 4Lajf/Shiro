@@ -232,13 +232,6 @@
   </SettingCard>
 {/if}
 
-<SettingCard title='Airing Time On One Line' description='Keep countdowns like “Episode 3 in 2h 5m” on one line on narrow cards.'>
-  <div class='custom-switch fit-content'>
-    <input type='checkbox' id='airing-time-one-line' bind:checked={settings.airingTimeOneLine} />
-    <label for='airing-time-one-line'>{settings.airingTimeOneLine ? 'On' : 'Off'}</label>
-  </div>
-</SettingCard>
-
 <SettingCard title='RSS Feeds' description='Release feeds shown as rows on the home screen. More than 5 can get blocked for asking too often.' stacked={true}>
   <div>
     {#each settings.rssFeedsNew as _, i}

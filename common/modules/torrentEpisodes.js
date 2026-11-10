@@ -207,31 +207,6 @@ export function episodeRowsForCard ({ liveRows, remembered, mappingFiles, finish
 }
 
 /**
- * The toggle's text: what the list holds, in the torrent's own tense.
- *
- * A card on the completed list is not necessarily finished: clicking an active card pauses it,
- * and a paused torrent moves there at whatever progress it had. "1 episode downloaded" on a
- * 1.9% pack read as a download that had finished — or, once the drawer hid, one that was gone.
- * `finished` (the card's own all-pieces-done check) decides between downloaded and paused.
- *
- * @param {any[]} rows
- * @param {{ completed?: boolean, finished?: boolean }} [opts]
- */
-export function episodeListSummary (rows, opts = {}) {
-  const list = Array.isArray(rows) ? rows : []
-  const wanted = list.filter((row) => row.wanted).length
-  const skipped = list.length - wanted
-  const noun = `episode${wanted === 1 ? '' : 's'}`
-  const finished = opts.finished ?? opts.completed
-  const head = !opts.completed
-    ? `${wanted} ${noun} downloading`
-    : finished
-      ? `${wanted} ${noun} downloaded`
-      : `${wanted} ${noun} paused`
-  return { head, skipped: skipped ? `${skipped} skipped in this pack` : '', wanted, skippedCount: skipped }
-}
-
-/**
  * The row the picker should open on by itself, or null.
  *
  * Opens only for a decision the downloads side cannot make: a wanted file the parser could

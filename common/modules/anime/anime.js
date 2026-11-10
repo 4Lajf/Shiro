@@ -1,4 +1,5 @@
 import { codes, DOMPARSER, getRandomInt, countdown, sleep, isValidNumber } from '@/modules/util.js'
+import { nextAiring, lastAired, nextEpisodeLabel } from './airingEpisode.js'
 import { printError } from '@/modules/networking.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { anitomyscript as parseAnitomy } from '@/modules/anime/anitomyParse.js'
@@ -871,11 +872,7 @@ export function episode(media, variables) {
   if (entry?.delayedIndefinitely && nodes[0]) return dueDateOf(entry) ? `Episode ${nodes[0].episode} due` : `Episode ${nodes[0].episode}`
   if (nodes.length === 1) return `Episode ${nodes[0].episode} {suffix}`
 
-  const firstEpisode = nextAiring(nodes, variables)?.episode
-  const firstAiring = nodes.find(node => node.episode === firstEpisode)
-  const matchingNodes = nodes.filter(node => new Date(variables?.hideSubs ? node.airingAt : node.airingAt * 1000).getTime() === new Date(variables?.hideSubs ? firstAiring.airingAt : firstAiring.airingAt * 1000).getTime())
-  const lastEpisode = Math.max(...matchingNodes.map(node => node.episode))
-  return `Episode ${firstEpisode === lastEpisode ? `${firstEpisode}` : `${firstEpisode} ~ ${lastEpisode}`} {suffix}`
+  return nextEpisodeLabel({ nodes, nextAiringEpisode: media?.nextAiringEpisode, hideSubs: !!variables?.hideSubs })
 }
 
 export function airingAt(media, variables) {
@@ -893,19 +890,7 @@ export function airingAt(media, variables) {
   return { time: roundAiringDate(raw) || raw, episode: episode(media, variables) }
 }
 
-export function nextAiring(nodes, variables) {
-  const currentTime = new Date()
-  return nodes?.filter(node => new Date(variables?.hideSubs ? node.airingAt : (node.airingAt * 1000)) > currentTime)?.sort((a, b) => a.airingAt - b.airingAt)?.shift()
-}
-
-export function lastAired(nodes, variables) {
-  const currentTime = new Date()
-  return nodes?.filter(node => new Date(variables?.hideSubs ? node.airingAt : (node.airingAt * 1000)) < currentTime)?.sort((a, b) => {
-      const timeDiff = b.airingAt - a.airingAt
-      if (timeDiff !== 0) return timeDiff
-      return (b.episode || 0) - (a.episode || 0)
-    })?.shift()
-}
+export { nextAiring, lastAired }
 
 export async function isSubbedProgress(media) {
   if (!media) return true

@@ -60,6 +60,7 @@ globalThis.fetch = async () => { throw new Error('stub network: fetch disabled')
 
 const electron = await import(stubUrl)
 const { registerSeasonalIpc } = await import('./ipc.js')
+const { makePost, startFakeServer } = await import('./nntpFake.testkit.mjs')
 
 try {
   registerSeasonalIpc({ seasonal: {} })
@@ -113,7 +114,45 @@ try {
   assert.deepEqual(Object.keys(onDisk.grabs), ['8:1'])
   assert.deepEqual(readdirSync(ledgerDir), ['ledger.json'])
 
-  console.log(`ipc selftest ok (${electron.handlers.size} handlers, ${invoked.length} preload channels)`)
+
+  // The built-in Usenet download through the window's channel, against a local fake server: progress reaches the window under the
+  // download's id, cancel stops it and leaves the folder empty, and no download folder is said in words.
+  {
+    const download = electron.handlers.get('seasonal:downloadNzbDirect')
+    const cancel = electron.handlers.get('seasonal:cancelNzbDirect')
+    assert.ok(cancel, 'the cancel channel is registered')
+    const release = makePost({ size: 200_000, parts: 4, seed: 11 })
+    const account = { user: 'viewer', pass: 'right' }
+    const sent = []
+    const event = { sender: { send: (channel, payload) => sent.push({ channel, payload }) } }
+
+    const fake = await startFakeServer({ articles: release.articles, ...account })
+    const provider = { host: '127.0.0.1', port: fake.port, tls: false, connections: 2, ...account }
+    const done = mkdtempSync(join(userData, 'done-'))
+    const ok = await download(event, { id: 'dl-1', nzbContent: release.nzb, provider, destDir: done })
+    assert.equal(ok.ok, true, JSON.stringify(ok))
+    assert.ok(readFileSync(ok.path).equals(release.data))
+    const progress = sent.filter((s) => s.channel === 'seasonal:nzbProgress' && s.payload.id === 'dl-1').map((s) => s.payload)
+    assert.ok(progress.length >= 1, 'progress reached the window')
+    assert.equal(progress.at(-1).received, progress.at(-1).total, 'the last update is the whole file')
+
+    const noFolder = await download(event, { id: 'dl-2', nzbContent: release.nzb, provider, destDir: '' })
+    assert.equal(noFolder.reason, 'no_folder')
+    await fake.close()
+
+    const slow = await startFakeServer({ articles: release.articles, ...account, delayMs: 200 })
+    const cancelled = mkdtempSync(join(userData, 'cancel-'))
+    sent.length = 0
+    const running = download({ sender: { send: (channel, payload) => { if (payload?.id === 'dl-3') cancel(null, 'dl-3') } } },
+      { id: 'dl-3', nzbContent: release.nzb, provider: { ...provider, port: slow.port, connections: 1 }, destDir: cancelled })
+    const stopped = await running
+    await slow.close()
+    assert.equal(stopped.reason, 'aborted', JSON.stringify(stopped))
+    assert.deepEqual(readdirSync(cancelled), [], 'a cancelled download leaves no file and no .part')
+    assert.equal(await cancel(null, 'dl-3'), false, 'a finished download is no longer cancellable')
+  }
+
+  console.log(`ipc selftest ok (${electron.handlers.size} handlers, ${invoked.length} preload channels, built-in download progress and cancel)`)
 } finally {
   rmSync(userData, { recursive: true, force: true })
 }

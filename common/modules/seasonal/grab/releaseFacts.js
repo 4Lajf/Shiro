@@ -1,9 +1,6 @@
 /**
- * Facts about one release the display reads: its size per episode, the coarse size band of that, and what makes two rows the same
- * release. Ranks nothing. Pure.
+ * Facts about one release the display reads: its size per episode and the coarse size band of that. Ranks nothing. Pure.
  */
-import { foldAlnum } from './titleFold.js'
-
 const MB = 1000 * 1000
 const MIB = 1024 * 1024
 /**
@@ -93,16 +90,4 @@ export function bytesPerEpisode (candidate) {
   if (sizeMeasuresOneFile(candidate)) return size
   const eps = Number(candidate?.episodesCovered)
   return Number.isFinite(eps) && eps > 1 ? size / eps : size
-}
-
-/**
- * What makes two rows the same release: the info hash, else the folded title, within one kind (an NZB and a torrent of one release
- * are two ways of obtaining it).
- * @param {any} candidate
- * @returns {{ kind: string, hash: string, title: string }}
- */
-export function releaseIdentity (candidate) {
-  const kind = String(candidate?.kind || 'torrent').toLowerCase()
-  const hash = String(candidate?.infoHash ?? candidate?.hash ?? '').trim().toLowerCase()
-  return { kind, hash, title: foldAlnum(candidate?.title || '') }
 }

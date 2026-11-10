@@ -257,7 +257,7 @@ try {
 
   await ok('the trust setting says plainly what trusted means (owner 2026-11-06: "SeaDex is trusted (also make that clear in the trust settings)")', async () => {
     const { readFileSync } = await import('node:fs')
-    const tab = readFileSync(new URL('../common/routes/seasonal/settings/SeasonalTab.svelte', import.meta.url), 'utf8')
+    const tab = readFileSync(new URL('../common/routes/seasonal/settings/ReleasesTab.svelte', import.meta.url), 'utf8')
     const card = /<SettingCard title="Trusted Releases" description="([^"]*)"/.exec(tab)?.[1] || ''
     assert.match(card, /Nyaa trusted uploader/, 'Nyaa\'s trusted uploaders')
     assert.match(card, /listed on SeaDex/, 'SeaDex releases')

@@ -6,8 +6,10 @@
 // Steps: production webpack build into .local/smoke/build (scripts/smoke-webpack.cjs, cached under .local/smoke-cache); the release
 // list stub (scripts/rank-stub-server.mjs) on a free port; Electron on a new temp profile with a debug port. Over that port it
 // records every uncaught error, console.error and failed local file load in the window and in the torrent worker, then opens:
-// Home, the Seasonal home (Seasonal turned on, AutoGrab off, autoplay off, the stub as the release list, downloads in a temp folder),
-// Schedule, Library, Settings, Search, and the release list of Sousou no Frieren episode 1 (AniList 154587, which the stub answers).
+// what a new install opens on (the Seasonal home, asking to sign in), Home (Seasonal off), the Seasonal home (Seasonal on, AutoGrab off,
+// autoplay off, the stub as the release list, downloads in a temp folder),
+// Schedule, Library, Settings, Search, the release list of Sousou no Frieren episode 1 (AniList 154587, which the stub answers), and
+// last the Seasonal home of a made-up signed-in account with a stored list (scripts/smoke-fixture.json; see "signed in" below).
 // One screenshot each and smoke-report.json go to --out (default .local/smoke/<time>). Exit 0 only when every screen showed its
 // content in time and no error was recorded. Needs the internet for AniList (Home, Search).
 import { spawn, execFileSync } from 'node:child_process'
@@ -42,7 +44,10 @@ const req = createRequire(join(pkgRoot, 'electron/package.json'))
 const children = []
 const cleanup = () => { for (const c of children) { try { c.kill() } catch {} } }
 process.on('exit', cleanup)
-const guard = setTimeout(() => { report.errors.push(`smoke took over ${HARD_LIMIT_MS / 60000} min`); finish(1) }, HARD_LIMIT_MS)
+// The limit is for the app's part: started after the build, which takes over 6 minutes in a new worktree with no build cache (a run
+// on 2026-11-10 hit the limit while still building, next to the test suite).
+let guard = null
+const startGuard = () => { guard = setTimeout(() => { report.errors.push(`smoke took over ${HARD_LIMIT_MS / 60000} min after the build`); finish(1) }, HARD_LIMIT_MS) }
 
 const freePort = () => new Promise((resolve) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)) }) })
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -104,6 +109,28 @@ if (!flag('--skip-build')) {
   if (built !== codeState()) { report.errors.push('--skip-build: the build in .local/smoke/build is of other code; run without --skip-build'); await finish(1) }
 }
 if (!existsSync(join(buildDir, 'main.js'))) { report.errors.push('no build: run without --skip-build'); await finish(1) }
+
+startGuard()
+
+// ---------- AniList's allowance ----------
+// Home and Search read AniList, which allows a fixed number of requests a minute per address (30 on 2026-11-10), shared with any
+// other app or run on this machine. A run started on a spent minute showed only placeholders for 30 s and failed for that reason
+// alone (library-bar 5936bcc9). So the app starts once the minute is full again (or after 3 minutes, saying so in the report).
+{
+  const t0 = Date.now()
+  let ready = false
+  while (!ready && Date.now() - t0 < 180_000) {
+    try {
+      const res = await fetch('https://graphql.anilist.co', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ query: '{ Media(id: 1) { id } }' }) })
+      const limit = Number(res.headers.get('x-ratelimit-limit'))
+      const left = Number(res.headers.get('x-ratelimit-remaining'))
+      ready = res.ok && (!limit || left >= limit - 3)
+      if (!ready) log(`waiting for AniList's allowance (${left} of ${limit} left)`)
+    } catch (e) { log(`AniList did not answer (${e.message}); asking again`) } // a network blip, not a full allowance: the app started on one failed Home
+    if (!ready) await sleep(15_000)
+  }
+  if (!ready) report.anilistNote = 'started with AniList\'s allowance not full after 3 minutes'
+}
 
 // ---------- release list stub + app ----------
 const stubPort = await freePort()
@@ -205,16 +232,22 @@ const visibleText = (min) => `document.querySelector('.content-wrapper, main, #a
 const picturesOnScreen = (n) => `[...document.images].filter((i) => i.complete && i.naturalWidth > 40 && i.getBoundingClientRect().left > 70 && i.getBoundingClientRect().top < innerHeight && i.getBoundingClientRect().width > 60).length >= ${n}`
 
 // ---------- screens ----------
-await step('home', null, `${picturesOnScreen(6)} && !document.body.innerText.includes('Migrating Your Data')`, 45_000)
+// A new install opens on the Seasonal home with automatic downloads off (coordinator decision #130); signed out, it asks to sign in.
+await step('new-install', null, '/to see your seasonal list/.test(document.body.innerText) && !/Migrating Your Data/.test(document.body.innerText)', 45_000)
 
-// Seed this profile's settings (the app's own store, read at start), then reload: Seasonal on, AutoGrab off, autoplay off, the stub.
-const seed = `(() => { const open = indexedDB.open('default'); open.onsuccess = () => { const db = open.result; if (!db.objectStoreNames.contains('general')) return db.close()
+// Seed this profile's settings (the app's own store, read at start), then reload: autoplay off, the stub as the release list,
+// downloads in the temp folder, AutoGrab off, and Seasonal off (the original home) or on.
+const seedWith = (seasonalOn) => `(() => { const open = indexedDB.open('default'); open.onsuccess = () => { const db = open.result; if (!db.objectStoreNames.contains('general')) return db.close()
   const tx = db.transaction('general', 'readwrite'); const st = tx.objectStore('general'); const get = st.get('settings')
   get.onsuccess = () => { const v = get.result?.value || {}; st.put({ key: 'settings', value: { ...v, releaseIndexUrl: ${JSON.stringify(`http://127.0.0.1:${stubPort}`)}, rssAutoplay: false,
-    torrentPathNew: ${JSON.stringify(downloads.replace(/\\/g, '/'))}, seasonal: { ...(v.seasonal || {}), enabled: true, autoGrab: false, homeMode: 'seasonal', scheduleView: 'week' } } }) }
+    torrentPathNew: ${JSON.stringify(downloads.replace(/\\/g, '/'))}, seasonal: { ...(v.seasonal || {}), enabled: ${seasonalOn}, autoGrab: false } } }) }
   tx.oncomplete = () => db.close() } })()`
 await sleep(3000) // the app writes its first settings a moment after start
-await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: seed })
+let seeded = await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: seedWith(false) })
+await cdp.send('Page.reload')
+await step('home', null, picturesOnScreen(6), 45_000)
+await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: seeded.identifier })
+seeded = await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: seedWith(true) })
 await cdp.send('Page.reload')
 await step('seasonal-home', null, `document.body.innerText.includes('Seasonal') && ${visibleText(50)}`, 30_000)
 await step('schedule', nav('Schedule'), `/Mon|Tue|Wed/.test(document.body.innerText) && ${visibleText(200)}`)
@@ -230,29 +263,85 @@ await step('release-list', async () => {
   await clickAt(input.x, input.y)
   await cdp.send('Input.insertText', { text: 'Sousou no Frieren' })
   if ((await waitFor('[...document.querySelectorAll("*")].some((e) => e.children.length === 0 && e.textContent.trim() === "Sousou no Frieren" && e.getBoundingClientRect().width > 0)', 20_000)) == null) throw new Error('Search found no "Sousou no Frieren"')
-  // The results for the typed title replace what the page listed before, and that list can already hold a card of this name
-  // (2026-11-10: it did; the card found half a second later was gone, or the click fell into the reload). The card is pressed
-  // once it stands still, and again when the show page does not open.
-  const showPage = '[...document.querySelectorAll(".modal.show button")].some((b) => /Watch Now|Continue Now|Rewatch Now/.test(b.textContent))'
-  let opened = null
-  for (let attempt = 0; attempt < 4 && opened == null; attempt++) {
+  await sleep(500)
+  // The results re-render while AniList's answer loads and the grid moves into place (runs on 2026-11-10 measured null, or clicked
+  // where the card had been): click the result once it stands still (same place twice, 300 ms apart), and again if no page opens.
+  const showOpen = '[...document.querySelectorAll(".modal.show button")].some((b) => /Watch Now|Continue Now|Rewatch Now/.test(b.textContent))'
+  let opened = false
+  for (let attempt = 0; !opened && attempt < 3; attempt++) {
     let card = null
-    for (let i = 0; i < 50; i++) {
-      await sleep(300)
+    for (let i = 0; i < 80; i++) {
       const now = await centreOf('Sousou no Frieren')
       if (now && card && Math.abs(now.x - card.x) < 1 && Math.abs(now.y - card.y) < 1) break
       card = now
+      await sleep(300)
     }
-    if (!card) throw new Error('Search lost its "Sousou no Frieren" card')
+    if (!card) throw new Error('the "Sousou no Frieren" result went away before it could be clicked')
     await clickAt(card.x, card.y)
-    opened = await waitFor(showPage, attempt < 3 ? 8_000 : 20_000)
+    opened = (await waitFor(showOpen, 10_000)) != null
   }
-  if (opened == null) throw new Error('the show page did not open')
+  if (!opened) throw new Error('the show page did not open')
   // The show page slides in: click its play button only once it stands still (same place twice, 300 ms apart).
   const playAt = '(() => { const b = [...document.querySelectorAll(".modal.show button")].find((x) => /Watch Now|Continue Now|Rewatch Now/.test(x.textContent)); const r = b.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()'
   let play = await evaluate(playAt)
   for (let i = 0; i < 20; i++) { await sleep(300); const now = await evaluate(playAt); if (now.x === play.x && now.y === play.y) break; play = now }
   await clickAt(play.x, play.y)
 }, listReady, 40_000)
+
+// ---------- signed in, with a list ----------
+// The Seasonal home of a signed-in viewer is built from their list; a profile with no list never builds it (a long runner on the
+// owner's list blanked it on every launch from 945f0761 to 8111f2d5 and this run passed). So: a made-up signed-in state — a user id
+// AniList does not have and an invalid token marked expired (the app then sends no token: nothing can be written to any account) —
+// with a stored list of three shows from scripts/smoke-fixture.json: a long runner whose 50 listed air times are all past while its
+// next episode is two days ahead, an airing show (episode 7 in two days), a finished one. Air times are set here, relative to now.
+const FIXTURE_USER = 990001
+const fixture = JSON.parse(readFileSync(join(root, 'scripts/smoke-fixture.json'), 'utf8'))
+const nowS = Math.floor(Date.now() / 1000)
+const DAY = 86_400
+fixture.longRunner.airingSchedule = { nodes: Array.from({ length: 50 }, (_, i) => ({ episode: 1101 + i, airingAt: nowS - 7 * DAY * (50 - i) })) }
+fixture.longRunner.nextAiringEpisode = { episode: 1151, timeUntilAiring: 2 * DAY, airingAt: nowS + 2 * DAY }
+fixture.airing.airingSchedule = { nodes: Array.from({ length: 12 }, (_, i) => ({ episode: i + 1, airingAt: nowS + 2 * DAY + 7 * DAY * (i - 6) })) }
+fixture.airing.nextAiringEpisode = { episode: 7, timeUntilAiring: 2 * DAY, airingAt: nowS + 2 * DAY }
+const viewer = { token: 'smoke-fixture-invalid-token', expires_in: 1, reauth: true, viewer: { data: { Viewer: { id: FIXTURE_USER, name: 'Smoke', avatar: {}, mediaListOptions: { scoreFormat: 'POINT_10', animeList: { customLists: [] } } } } } }
+let signedIn = false
+try {
+  await evaluate(`localStorage.setItem('ALviewer', ${JSON.stringify(JSON.stringify(viewer))})`)
+  await cdp.send('Page.reload')
+  // The app makes the account's own store on its first start signed in.
+  for (let t0 = Date.now(); !signedIn && Date.now() - t0 < 30_000; await sleep(250)) signedIn = await evaluate(`indexedDB.databases().then((l) => l.some((d) => d.name === '${FIXTURE_USER}'))`).catch(() => false)
+  if (!signedIn) throw new Error(`the app made no store for the signed-in account ${FIXTURE_USER} within 30 s`)
+  await sleep(3000) // its first writes
+  await evaluate(`(async () => {
+    const req = (r) => new Promise((resolve, reject) => { r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error) })
+    const done = (tx) => new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onerror = () => reject(tx.error) })
+    const now = Date.now()
+    const shows = ${JSON.stringify(fixture)}
+    const shared = await req(indexedDB.open('shiru-shared'))
+    const stx = shared.transaction(['medias'], 'readwrite')
+    for (const m of Object.values(shows)) stx.objectStore('medias').put({ key: String(m.id), value: { ...m, cachedAt: now, expiry: now + 365 * 864e5 } })
+    await done(stx); shared.close()
+    const entry = (id, progress, status, ago) => ({ mediaListEntry: { id, progress, repeat: 0, status, customLists: [], score: 0, updatedAt: Math.floor(now / 1000) - ago } })
+    const entries = { [shows.longRunner.id]: entry(1, 1100, 'CURRENT', 0), [shows.airing.id]: entry(2, 5, 'CURRENT', 60), [shows.finished.id]: entry(3, 24, 'COMPLETED', 120) }
+    const lists = [{ status: 'CURRENT', entries: [{ media: shows.longRunner.id }, { media: shows.airing.id }] }, { status: 'COMPLETED', entries: [{ media: shows.finished.id }] }]
+    const user = await req(indexedDB.open('${FIXTURE_USER}'))
+    const fallback = await req(indexedDB.open('default'))
+    const defaults = await req(fallback.transaction('general').objectStore('general').get('settings')); fallback.close()
+    const tx = user.transaction(['user_lists', 'general'], 'readwrite')
+    tx.objectStore('user_lists').put({ key: 'entries', value: entries })
+    // the key the app reads the list under (anilist.js getUserLists: JSON of { sort, id })
+    tx.objectStore('user_lists').put({ key: JSON.stringify({ sort: 'UPDATED_TIME_DESC', id: ${FIXTURE_USER} }), value: { data: { data: { MediaListCollection: { lists } } }, expiry: now + 365 * 864e5, cachedAt: now } })
+    const v = defaults?.value || {}
+    tx.objectStore('general').put({ key: 'settings', value: { ...v, seasonal: { ...(v.seasonal || {}), enabled: true, autoGrab: false } } })
+    await done(tx); user.close()
+  })()`)
+  await cdp.send('Page.reload')
+} catch (e) { report.errors.push(`signed-in setup: ${e.message}`) }
+// The cards of both shows on the list that are airing, the one-time offer of automatic downloads (they are off), and not the page's
+// "Couldn't load your anime list".
+await step('seasonal-home-signed-in', null, `document.body.innerText.includes(${JSON.stringify(fixture.longRunner.title.userPreferred)}) && document.body.innerText.includes(${JSON.stringify(fixture.airing.title.userPreferred)}) && !/load your anime list/i.test(document.body.innerText) && document.body.innerText.includes('Download new episodes of the shows you are watching') && ${picturesOnScreen(2)}`, 45_000)
+// The account's sign-in has expired: no AniList error may follow (the notifications check sent its sign-in-only query without a
+// sign-in, and "Search Failed ... 401 - Unauthorized" came up at every launch until 2026-11-10).
+await sleep(5000)
+if (await evaluate('/401 - Unauthorized/.test(document.body.innerText)').catch(() => false)) report.errors.push('seasonal-home-signed-in: "401 - Unauthorized" on screen: a query that needs a sign-in went out without one')
 
 await finish(report.errors.length || report.steps.some((s) => !s.ok) ? 1 : 0)

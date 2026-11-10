@@ -1,7 +1,7 @@
 import { ipcMain } from 'electron'
 import { fetchNzbContent, reportNzbDownload } from './newznab.js'
 import { enqueueNzb, watchNzbJob } from './sabnzbd.js'
-import { downloadNzb } from './usenetFetch.js'
+import { downloadNzb, FAILURE_TEXT } from './usenetFetch.js'
 import { nzbManifestFromXml, nzbSelectionFor, trimNzb } from '@/modules/seasonal/grab/nzbManifest.js'
 import { nzbIndexerOf } from '@/modules/seasonal/grab/usenetIndexers.js'
 import {
@@ -21,6 +21,11 @@ import {
 } from './ledger.js'
 import Debug from 'debug'
 const debug = Debug('ui:seasonal:ipc')
+
+/** Built-in Usenet downloads in flight, by the renderer's id: what `seasonal:cancelNzbDirect` stops. */
+const directDownloads = new Map()
+/** How often a running download's progress reaches the window. */
+const PROGRESS_INTERVAL_MS = 250
 
 /**
  * @param {import('../app.js').default} appCtx
@@ -78,33 +83,66 @@ export function registerSeasonalIpc (appCtx) {
    * something useful, and "needs extraction" and "provider not configured" lead to very
    * different advice.
    */
-  ipcMain.handle('seasonal:downloadNzbDirect', async (_e, opts = {}) => {
+  ipcMain.handle('seasonal:downloadNzbDirect', async (e, opts = {}) => {
+    // The renderer names the download (`id`) so it can follow its progress (`seasonal:nzbProgress`) and cancel it
+    // (`seasonal:cancelNzbDirect`) while this call is still waiting.
+    const id = typeof opts.id === 'string' && opts.id ? opts.id : null
+    const controller = new AbortController()
+    if (id) directDownloads.set(id, controller)
+    let lastSent = 0
+    /** At most a few updates a second reach the window, and always the last one. */
+    const onProgress = (p) => {
+      if (!id) return
+      const now = Date.now()
+      if (now - lastSent < PROGRESS_INTERVAL_MS && p.done < p.segments) return
+      lastSent = now
+      try { e?.sender?.send?.('seasonal:nzbProgress', { id, received: p.received, total: p.total }) } catch (_) {}
+    }
     try {
       const provider = opts.provider || {}
-      if (!provider.host) {
-        return { ok: false, reason: 'no_provider', detail: 'No Usenet provider is configured.' }
+      if (!provider.host) return { ok: false, reason: 'no_provider', detail: FAILURE_TEXT.no_provider }
+      // Never a temporary folder: with no download folder chosen the viewer is told before anything is fetched.
+      if (!String(opts.destDir || '').trim()) return { ok: false, reason: 'no_folder', detail: FAILURE_TEXT.no_folder }
+      let nzb = opts.nzbContent || ''
+      if (!nzb && opts.nzbUrl) {
+        try {
+          nzb = await fetchNzbContent(opts.nzbUrl, opts.apikey)
+        } catch (error) {
+          debug('downloadNzbDirect: NZB fetch failed', error?.message)
+          nzb = ''
+        }
       }
-      const nzb = opts.nzbContent || (opts.nzbUrl ? await fetchNzbContent(opts.nzbUrl, opts.apikey) : '')
-      if (!nzb) {
-        return { ok: false, reason: 'bad_nzb', detail: 'The NZB could not be fetched.' }
-      }
+      if (!nzb) return { ok: false, reason: 'bad_nzb', detail: FAILURE_TEXT.bad_nzb }
+      if (controller.signal.aborted) return { ok: false, reason: 'aborted', detail: FAILURE_TEXT.aborted }
       // The selected episode's files, never the post's largest file, when the caller proved a selection or named the episode
       // (`{ episodes }`: that episode's files by name). With neither, the largest file.
-      let result
       const { keep, refused } = nzbSelectionFor(opts.selection ? nzbManifestFromXml(nzb, opts.name) : null, opts.selection)
-      if (refused) return { ok: false, reason: 'bad_nzb', detail: 'The NZB no longer holds the selected files.' }
-      if (keep) {
-        result = await downloadNzb({ nzb, destDir: opts.destDir, server: provider, selectedFiles: keep })
-      } else {
-        result = await downloadNzb({ nzb, destDir: opts.destDir, server: provider })
-      }
+      if (refused) return { ok: false, reason: 'bad_nzb', detail: FAILURE_TEXT.bad_nzb }
+      const result = await downloadNzb({
+        nzb,
+        destDir: opts.destDir,
+        server: provider,
+        ...(keep ? { selectedFiles: keep } : {}),
+        onProgress,
+        signal: controller.signal
+      })
       // The indexer that served the NZB hears how it downloaded (its Health indicator); never delays or changes the result.
       if (opts.nzbUrl) reportNzbDownload({ nzbUrl: opts.nzbUrl, nzb, result, apikey: opts.apikey }).catch(() => {})
       return result
     } catch (error) {
       debug('downloadNzbDirect failed', error)
-      return { ok: false, reason: 'transport', detail: error?.message || String(error) }
+      return { ok: false, reason: 'connection', detail: FAILURE_TEXT.connection }
+    } finally {
+      if (id) directDownloads.delete(id)
     }
+  })
+
+  /** Stops a running built-in download: its connections close and its unfinished file is deleted. */
+  ipcMain.handle('seasonal:cancelNzbDirect', (_e, id) => {
+    const controller = directDownloads.get(String(id || ''))
+    if (!controller) return false
+    controller.abort()
+    return true
   })
 
   ipcMain.handle('seasonal:ledgerFlags', (_e, { infoHash, anilistId, episode } = {}) => {

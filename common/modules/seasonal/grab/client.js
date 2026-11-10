@@ -62,11 +62,13 @@ let started = false
 let indexRetryAfterSec = null
 // The soonest a busy index's retry-after brings the next automatic poll forward to.
 const INDEX_RETRY_FLOOR_SEC = 15
+// How often AutoGrab looks for new episodes (fixed since the settings cut of 2026-11-10).
+const POLL_INTERVAL_SEC = 300
 
 /**
  * Seconds until the next automatic poll: the poll interval (at least a minute), or sooner when the index answered busy and said when
  * to ask again (its "served build is loading" 503 says 30 s; never later than the interval, never under 15 s).
- * @param {unknown} intervalSec `settings.pollIntervalSec` @param {unknown} [retryAfterSeconds] the sweep's `retryAfterSeconds`
+ * @param {unknown} intervalSec `POLL_INTERVAL_SEC` @param {unknown} [retryAfterSeconds] the sweep's `retryAfterSeconds`
  */
 export function nextPollDelaySec (intervalSec, retryAfterSeconds = null) {
   const sec = Math.max(60, Number(intervalSec) || 300)
@@ -483,7 +485,7 @@ async function runSweep ({ manual = false, anilistId, episode, preferredGroup = 
   grabMeta.value = { ...grabMeta.value, quiet }
   if (quiet && !manual) {
     debug('skip: quiet hours')
-    grabMeta.value = { ...grabMeta.value, nextPollAt: Date.now() + (settings.pollIntervalSec || 300) * 1000 }
+    grabMeta.value = { ...grabMeta.value, nextPollAt: Date.now() + POLL_INTERVAL_SEC * 1000 }
     return { ok: false, reason: 'quiet_hours' }
   }
 
@@ -507,10 +509,9 @@ async function runSweep ({ manual = false, anilistId, episode, preferredGroup = 
       debug('prune failed', e)
     }
 
+    // One missed episode per show per check (fixed since the settings cut of 2026-11-10).
     /** @type {{ forceEpisode?: Record<number, number>, backfillMax?: number, todayOnly?: boolean, preferredGroup?: string }} */
-    const queueOpts = {
-      backfillMax: Math.max(1, Number(settings.backfillMax) || 1)
-    }
+    const queueOpts = { backfillMax: 1 }
     // Holds a multi-episode run to one group once the first episode has settled it.
     if (preferredGroup) queueOpts.preferredGroup = preferredGroup
     if (anilistId != null && episode != null) {
@@ -529,7 +530,7 @@ async function runSweep ({ manual = false, anilistId, episode, preferredGroup = 
       grabMeta.value = {
         ...grabMeta.value,
         running: false,
-        nextPollAt: Date.now() + (settings.pollIntervalSec || 300) * 1000
+        nextPollAt: Date.now() + POLL_INTERVAL_SEC * 1000
       }
       await refreshGrabQueue()
       return { ok: true, ...stats }
@@ -548,7 +549,7 @@ async function runSweep ({ manual = false, anilistId, episode, preferredGroup = 
     grabMeta.value = {
       ...grabMeta.value,
       running: false,
-      nextPollAt: Date.now() + nextPollDelaySec(settings.pollIntervalSec, indexRetryAfterSec) * 1000
+      nextPollAt: Date.now() + nextPollDelaySec(POLL_INTERVAL_SEC, indexRetryAfterSec) * 1000
     }
     debug('sweep done', stats)
     return { ok: true, ...stats }
@@ -572,7 +573,7 @@ function scheduleNextPoll (afterSec = null) {
   clearPollTimer()
   const settings = getSeasonalSettings()
   if (!settings.autoGrab || !settings.enabled) return
-  const sec = afterSec ?? nextPollDelaySec(settings.pollIntervalSec, indexRetryAfterSec)
+  const sec = afterSec ?? nextPollDelaySec(POLL_INTERVAL_SEC, indexRetryAfterSec)
   indexRetryAfterSec = null
   grabMeta.value = { ...grabMeta.value, nextPollAt: Date.now() + sec * 1000 }
   pollTimer = setTimeout(() => {
@@ -597,7 +598,7 @@ export function startGrabClient () {
   let pollKey = null
   let on = false
   seasonalSettings.subscribe((s) => {
-    const key = `${!!(s.autoGrab && s.enabled)}:${s.pollIntervalSec}`
+    const key = `${!!(s.autoGrab && s.enabled)}`
     if (key === pollKey) return
     pollKey = key
     // At app start, and when AutoGrab is switched on, the first check comes soon: an episode released while the app was closed
