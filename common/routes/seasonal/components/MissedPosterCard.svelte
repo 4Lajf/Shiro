@@ -290,9 +290,31 @@
   const POSTER_GESTURES = { search: 'Click, Enter', download: 'Double-click', play: 'Middle-click' }
 
   /** @param {MouseEvent} [e] */
+  // A remote's OK can arrive as a key and then a click: the search opened by the key is not opened again by the click.
+  let keyOpenedAt = 0
+  function openFromKey (e) {
+    if (e.key !== 'Enter' && e.key !== ' ') return
+    e.preventDefault()
+    keyOpenedAt = Date.now()
+    openTorrentSearch()
+  }
+  // The AutoGrab mark opens its popover for keyboard and remote too (it opened on pointer hover only): focus opens it, focus
+  // leaving the mark and its popover closes it, Enter or Space toggles it; its keys are never the poster's.
+  function onGrabBadgeFocusOut (e) {
+    if (!e.currentTarget.contains(e.relatedTarget)) onGrabBadgeLeave()
+  }
+  function onGrabBadgeKey (e) {
+    if (e.key !== 'Enter' && e.key !== ' ') return
+    e.preventDefault()
+    e.stopPropagation()
+    if (grabHover) grabHover = false
+    else onGrabBadgeEnter()
+  }
+
   function handlePosterClick (e) {
     // A click inside the AutoGrab popover or on its mark is the popover's, never the poster's.
     if (e?.target instanceof Element && e.target.closest('.grab-mark-wrap, [data-popover]')) return
+    if (Date.now() - keyOpenedAt < 600) return
     if (clickTimer) clearTimeout(clickTimer)
     clickTimer = setTimeout(() => {
       clickTimer = null
@@ -445,7 +467,7 @@
       on:mousedown={handlePosterMouseDown}
       on:auxclick={handlePosterAuxClick}
       on:contextmenu={onContextMenu}
-      on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTorrentSearch() } }}
+      on:keydown={openFromKey}
       use:hoverTip={groupTip}
     >
       <SmartImage
@@ -466,8 +488,15 @@
           class="grab-mark-wrap"
           data-popover-trigger
           class:open={grabHover}
+          role="button"
+          tabindex="0"
+          aria-label={grabLabel}
+          aria-expanded={grabHover}
           on:pointerenter={onGrabBadgeEnter}
           on:pointerleave={onGrabBadgeLeave}
+          on:focusin={onGrabBadgeEnter}
+          on:focusout={onGrabBadgeFocusOut}
+          on:keydown={onGrabBadgeKey}
         >
           <div
             class="grab-mark"
@@ -597,7 +626,7 @@
       on:dblclick|preventDefault={handlePosterDblClick}
       on:mousedown={handlePosterMouseDown}
       on:auxclick={handlePosterAuxClick}
-      on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTorrentSearch() } }}
+      on:keydown={openFromKey}
     >
       {anilistClient.title(media)}
     </div>
