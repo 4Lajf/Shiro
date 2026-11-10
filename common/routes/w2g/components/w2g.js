@@ -15,15 +15,14 @@ const version = 1
  */
 
 export class W2GClient extends EventTarget {
-
   #listeners = []
 
-  addEventListener(type, listener, options) {
+  addEventListener (type, listener, options) {
     this.#listeners.push({ type, listener, options })
     super.addEventListener(type, listener, options)
   }
 
-  removeAllListeners() {
+  removeAllListeners () {
     for (const { type, listener, options } of this.#listeners) {
       super.removeEventListener(type, listener, options)
     }
