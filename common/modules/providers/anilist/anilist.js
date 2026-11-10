@@ -337,7 +337,7 @@ class AnilistClient {
    * An expired sign-in (marked for signing in again, a month past its expiry): requests go without its token (handleRequest), so a
    * query only a signed-in viewer may make fails. The "Login Expired" message (settings.js validateToken) already told the viewer.
    */
-  tokenDropped() {
+  tokenDropped () {
     const viewer = this.userID
     return !!(viewer?.reauth && (!viewer.expires_in || Math.floor(Date.now() / 1_000) >= viewer.expires_in + 30 * 24 * 60 * 60))
   }
