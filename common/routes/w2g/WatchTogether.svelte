@@ -15,8 +15,8 @@
 </script>
 
 <script>
-  import OnlineLobby from '@/routes/w2g/OnlineLobby.svelte'
   import WatchTogetherPage from '@/routes/w2g/WatchTogetherPage.svelte'
+  import SyncplayPage from '@/routes/w2g/SyncplayPage.svelte'
   import { status } from '@/modules/networking.js'
   import { click } from '@/modules/lib/click.js'
 
@@ -34,9 +34,9 @@
   </div>
   <div class='flex-1 mh-0'>
     {#if $lobbyKind === 'online'}
-      <OnlineLobby />
+      <WatchTogetherPage />
     {:else}
-      <WatchTogetherPage bare={true} />
+      <SyncplayPage bare={true} />
     {/if}
   </div>
 </div>

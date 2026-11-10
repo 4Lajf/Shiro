@@ -24,7 +24,7 @@
 
   import { syncplayEmitter as w2gEmitter, syncplayState as state, reportLocalPlayer, reportFile, isLoadedTorrentComplete } from '@/modules/syncplay/session.js'
   // The online lobby (upstream's Watch Together, back beside Syncplay: owner 2026-11-10 "we can have both").
-  import { w2gEmitter as lobbyEmitter, state as lobbyState } from '@/routes/w2g/OnlineLobby.svelte'
+  import { w2gEmitter as lobbyEmitter, state as lobbyState } from '@/routes/w2g/WatchTogetherPage.svelte'
   import ManagerModal from '@/modals/manager/ManagerModal.svelte'
   import Keybinds, { loadWithDefaults, condition } from 'svelte-keybinds'
   import { SUPPORTS } from '@/modules/support.js'
