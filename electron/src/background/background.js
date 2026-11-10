@@ -1,5 +1,9 @@
 import { ipcRenderer } from 'electron'
 import { statfs } from 'fs/promises'
+import { reportUncaught } from '../main/workerExit.js'
+
+// For the app's log, should this process end: the main process names the last error nothing caught here.
+reportUncaught(process, (channel, text) => ipcRenderer.send(channel, text))
 
 async function storageQuota (directory) {
   const { bsize, bavail } = await statfs(directory)

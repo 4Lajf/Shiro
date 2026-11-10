@@ -15,6 +15,8 @@ import Protocol from './protocol.js'
 import Updater from './updater.js'
 import Dialog from './dialog.js'
 import Debug from './debugger.js'
+import log from 'electron-log'
+import { createWorkerExitRecord } from './workerExit.js'
 import { attachSeasonal } from './seasonal/index.js'
 import { attachSyncplay } from './syncplay/index.js'
 
@@ -95,6 +97,10 @@ export default class App {
     ipcMain.on('minimize', () => this.mainWindow?.minimize())
     ipcMain.on('maximize', () => this.mainWindow?.isMaximized() ? this.mainWindow.unmaximize() : this.mainWindow.maximize())
     ipcMain.on('webtorrent-restart', () => this.setWebTorrentWindow(true))
+    ipcMain.on('webtorrent-uncaught', ({ sender }, text) => {
+      const engine = this.webtorrentWindow
+      if (engine && !engine.isDestroyed() && sender === engine.webContents) this.workerExit.noteError(text)
+    })
     this.mainWindow.on('maximize', () => this.mainWindow.webContents.send('isMaximized', true))
     this.mainWindow.on('unmaximize', () => {
       saveWindowState(this.mainWindow)
@@ -401,6 +407,8 @@ export default class App {
   }
 
   webTorrentCrashes = 0
+  /** Why the torrent engine's process ended, for the app's log (workerExit.js). It decides nothing. */
+  workerExit = createWorkerExitRecord()
 
   pageUrl (file) {
     return development ? `http://localhost:5000/${file}` : `file://${join(__dirname, `/${file}`)}`
@@ -421,6 +429,7 @@ export default class App {
   }
 
   setWebTorrentWindow(crashed = false) {
+    if (crashed) log.warn(this.workerExit.describeRestart(this.webTorrentCrashes + 1, this.webTorrentCrashes + 1 < 5))
     if (!crashed || ++this.webTorrentCrashes < 5) {
       if (crashed) {
         // A port handshake is bound to the old hidden window. Reject it before replacing the
@@ -448,6 +457,7 @@ export default class App {
         } catch {}
         this.webtorrentWindow = this.makeWebTorrentWindow()
       }
+      this.workerExit.noteStart()
       this.torrentLoad = this.ensureWebTorrentLoaded().then(() => {
         if (development && this.webtorrentWindow && !this.webtorrentWindow.isDestroyed()) {
           this.webtorrentWindow.webContents.openDevTools({ mode: 'detach' })
@@ -458,8 +468,10 @@ export default class App {
       })
       if (crashed) this.mainWindow.webContents.send('torrent:onCrash')
       this.webtorrentWindow.on('closed', () => this.destroy())
-      this.webtorrentWindow.webContents.on('render-process-gone', async (e, { reason }) => {
-        if (reason === 'crashed') this.setWebTorrentWindow(true)
+      this.webtorrentWindow.webContents.on('render-process-gone', async (e, details) => {
+        const restarts = details?.reason === 'crashed' && this.webTorrentCrashes + 1 < 5
+        log.error(this.workerExit.describeExit(details, restarts))
+        if (details?.reason === 'crashed') this.setWebTorrentWindow(true)
       })
     }
   }
