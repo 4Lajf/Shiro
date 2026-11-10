@@ -21,7 +21,7 @@ import { createRequire } from 'node:module'
 import { mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, readdirSync, statSync, lstatSync, openSync, closeSync, copyFileSync } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
 import { gunzipSync } from 'node:zlib'
-import { tmpdir } from 'node:os'
+import { tmpdir, cpus } from 'node:os'
 import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createServer as createNetServer } from 'node:net'
@@ -346,20 +346,26 @@ async function anilistAllowance () {
   return false
 }
 
-export async function startApp ({ buildDir = buildDirDefault, profileDir, settings = {}, quick = false, workerDebug = true, env = {}, cwd = undefined }) {
+export async function startApp ({ buildDir = buildDirDefault, profileDir, settings = {}, quick = false, workerDebug = true, env = {}, cwd = undefined, inspectMain = false, allowance = true }) {
   buildDir ||= buildDirDefault
   mkdirSync(profileDir, { recursive: true })
   startApp.profiles = [...new Set([...(startApp.profiles || []), profileDir])]
-  await anilistAllowance()
+  if (allowance) await anilistAllowance()
   const debugPort = await freePort()
+  // `inspectMain`: Node's inspector on the app's main process, for `app.main()` (what holds the process when an exit is slow).
+  const inspectPort = inspectMain ? await freePort() : 0
   // What the app's processes write to their error output is kept beside the profile, and a process that dies writes where it
   // died there (ELECTRON_ENABLE_STACK_DUMPING): the torrent engine's process has ended with 0xC0000005 in some runs.
   const errOut = openSync(join(profileDir, 'app-stderr.log'), 'a')
   // Electron keeps a dump of a process that dies only when its crash reporter is on, and the app does not turn it on. A module
   // loaded before the app (`electron -r`) turns it on, keeping dumps in the throwaway profile and sending them nowhere.
   const dumpsOn = join(profileDir, 'keep-crash-dumps.cjs')
-  writeFileSync(dumpsOn, "require('electron').crashReporter.start({ uploadToServer: false, submitURL: '', compress: false })\n")
-  const electron = spawn(req('electron'), ['-r', dumpsOn, join(buildDir, 'main.js'), `--remote-debugging-port=${debugPort}`, `--user-data-dir=${join(profileDir, 'profile')}`, '--enable-logging'], {
+  // WALK_DROP_SWITCHES (a comma list): Chromium switches the app would set are left out, for trying an exit without them.
+  writeFileSync(dumpsOn, ["require('electron').crashReporter.start({ uploadToServer: false, submitURL: '', compress: false })",
+    "const drop = (process.env.WALK_DROP_SWITCHES || '').split(',').filter(Boolean)",
+    "if (drop.length) { const line = require('electron').app.commandLine; const add = line.appendSwitch.bind(line); line.appendSwitch = (name, value) => (drop.includes(name) ? undefined : add(name, value)) }",
+    ''].join('\n'))
+  const electron = spawn(req('electron'), [...(inspectPort ? [`--inspect=${inspectPort}`] : []), '-r', dumpsOn, join(buildDir, 'main.js'), `--remote-debugging-port=${debugPort}`, `--user-data-dir=${join(profileDir, 'profile')}`, '--enable-logging'], {
     env: { ...process.env, ...env, NODE_ENV: 'production', ELECTRON_ENABLE_STACK_DUMPING: '1', NODE_PATH: [join(pkgRoot, 'electron/node_modules'), join(pkgRoot, 'node_modules')].join(process.platform === 'win32' ? ';' : ':') },
     stdio: ['ignore', errOut, errOut],
     ...(cwd ? { cwd } : {})
@@ -367,6 +373,7 @@ export async function startApp ({ buildDir = buildDirDefault, profileDir, settin
   closeSync(errOut)
   children.push(electron)
   const exited = new Promise((resolve) => electron.once('exit', resolve))
+  exited.then(() => { app.exitedAt = Date.now() })
   log(`app started from ${buildDir} (pid ${electron.pid}, debug port ${debugPort}, profile ${profileDir})`)
   const targets = async () => { try { return await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json() } catch { return [] } }
   let page = null
@@ -398,8 +405,15 @@ export async function startApp ({ buildDir = buildDirDefault, profileDir, settin
     return r.result.value
   }
   const app = {
-    pid: electron.pid, debugPort, cdp, profileDir, exited, dialogs, answer: true,
+    pid: electron.pid, debugPort, inspectPort, cdp, profileDir, exited, dialogs, answer: true,
     evaluate: (expr) => evalIn(cdp, expr),
+    /** Evaluate in the app's main process (`inspectMain`). Connects for the one question: Node waits at exit for an inspector that is still connected. */
+    async main (expr) {
+      if (!inspectPort) throw new Error('this start has no inspector on the main process')
+      const list = await (await fetch(`http://127.0.0.1:${inspectPort}/json/list`, { signal: AbortSignal.timeout(3000) })).json()
+      const client = await connect(list[0].webSocketDebuggerUrl)
+      try { return await Promise.race([evalIn(client, expr), sleep(5000).then(() => { throw new Error('the main process did not answer in 5 s') })]) } finally { try { client.ws.close() } catch {} }
+    },
     /** Read-only looks into the torrent worker (`globalThis.client`). */
     async worker (expr) {
       if (!workerDebug) throw new Error('this start does not look into the torrent worker')
@@ -447,7 +461,7 @@ export async function startApp ({ buildDir = buildDirDefault, profileDir, settin
      * Quit as a viewer does: the window's close button (the same close message Windows sends for it), then "Exit" in the
      * question the app asks. The worker saves and the process ends by itself; `true` when it did.
      */
-    async quit (patience = 40_000) {
+    async quit (patience = 40_000, slow = null) {
       // The close message is refused while Windows has the window disabled; it is sent again until it is taken (at most a minute).
       let said = ''
       let closing = true
@@ -485,8 +499,11 @@ export async function startApp ({ buildDir = buildDirDefault, profileDir, settin
       }
       try { closer.kill() } catch {}
       const pressed = Date.now()
-      const gone = await Promise.race([exited.then(() => true), sleep(patience).then(() => false)])
-      const seconds = Math.round((Date.now() - pressed) / 100) / 10
+      // `slow`: when the process is still there after `slow.after` ms, `slow.look()` reads what is left while the wait goes on.
+      let looked = null
+      if (slow && !(await Promise.race([exited.then(() => true), sleep(slow.after).then(() => false)]))) looked = await slow.look().catch((e) => ({ error: e.message }))
+      const gone = await Promise.race([exited.then(() => true), sleep(Math.max(0, patience - (Date.now() - pressed))).then(() => false)])
+      const seconds = Math.round(((gone && app.exitedAt ? app.exitedAt : Date.now()) - pressed) / 100) / 10
       let left = null
       if (!gone) {
         // What is still there, for the report: the windows the debug port lists and whether the worker's client was destroyed.
@@ -498,7 +515,7 @@ export async function startApp ({ buildDir = buildDirDefault, profileDir, settin
         await Promise.race([exited, sleep(5000)])
       }
       await sleep(1500)
-      return { asked: asked != null, presses, gone, secondsToExit: seconds, secondsToAsk: Math.round((pressed - t0) / 100) / 10, ...(refused ? { closeRefused: refused } : {}), ...(left ? { left } : {}) }
+      return { asked: asked != null, presses, gone, secondsToExit: seconds, secondsToAsk: Math.round((pressed - t0) / 100) / 10, ...(refused ? { closeRefused: refused } : {}), ...(left ? { left } : {}), ...(looked ? { looked } : {}) }
     }
   }
   // Toasts come and go: keep each one's text as it appears.
@@ -1587,6 +1604,239 @@ points.pquit = async () => {
   await finish([])
 }
 
+// How long the process lives after "Exit", over and over on one profile that holds a finished download:
+//   node scripts/engine-walk.mjs pexit [--exits 12] [--idle 15] [--patience 60] [--look-after 12] [--inspect-main] [--stacks <script>] [--minutes 30]
+// One line per exit: PEXIT n=<i> seconds=<s> gone=<bool>. An exit that is not done after 12 s is looked at while the wait goes
+// on: the processes under the app with their command lines, the end of the app's log, whether the debug port still answers.
+// `--inspect-main` starts the main process with Node's inspector and puts a recorder into it: each step of the exit (Exit
+// chosen, the engine's "destroyed", app.quit(), will-quit, quit, each window closing) with its time, a beat every half second
+// (a gap is the main process not running JavaScript), and what the process still holds (handles, requests, windows).
+// `--stacks scripts/engine-walk-thread-stacks.py` adds where every thread of the app's processes is at that moment, and
+// `--watch scripts/engine-walk-process-watch.py` when each process under the app lost its threads and went.
+// scripts/engine-walk-frame-strings.py names a frame inside electron.exe from the texts its function refers to.
+// `--drop-switches a,b` starts the app without those Chromium switches of its own.
+//
+// What the long exits were (2026-11-10, this PC with every processor busy with other work): the app's own part is over 1 to
+// 2 s after "Exit" (the engine saves, app.quit(); 5 s when the engine does not answer in time). After that the main process
+// waits inside Chromium for its GPU process to be gone, and each process is only gone once every one of its threads has run
+// one more time. Some of those threads have a low priority (the graphics driver's at 1, Chromium's own at 4), and while no
+// processor is idle Windows runs such a thread only once every few seconds. A window of bare Electron on the same PC took
+// 16 to 63 s (scripts/engine-walk-plain-exit.mjs --bare), a small Python program with low-priority threads up to 10 s, and
+// the two exits measured while a processor was idle 0.2 and 1.3 s. So each PEXIT line carries the machine's load during
+// the exit: a long exit at 100% says how busy the PC was, not what the app did.
+/** The whole machine's processor load between two readings, in percent. */
+const cpuNow = () => cpus().reduce((a, c) => { a.idle += c.times.idle; a.all += c.times.idle + c.times.user + c.times.sys + c.times.irq + c.times.nice; return a }, { idle: 0, all: 0 })
+const loadSince = (a) => { const b = cpuNow(); return Math.round(100 * (1 - (b.idle - a.idle) / Math.max(1, b.all - a.all))) }
+const processTreeScript = () => {
+  const file = join(WORK, 'process-tree.ps1')
+  if (!existsSync(file)) {
+    writeFileSync(file, [
+      'param([int]$Root)',
+      '$all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name, CommandLine',
+      '$ids = New-Object System.Collections.Generic.HashSet[int]',
+      '[void]$ids.Add($Root)',
+      'do { $added = $false; foreach ($p in $all) { if ($ids.Contains([int]$p.ParentProcessId) -and -not $ids.Contains([int]$p.ProcessId)) { [void]$ids.Add([int]$p.ProcessId); $added = $true } } } while ($added)',
+      'foreach ($p in $all) { if ($ids.Contains([int]$p.ProcessId)) { $c = [string]$p.CommandLine; if ($c.Length -gt 330) { $c = $c.Substring(0, 330) }; Write-Output ("{0} parent={1} {2} :: {3}" -f $p.ProcessId, $p.ParentProcessId, $p.Name, $c) } }',
+      // Is the main process working or waiting: its processor time, twice, a second apart.
+      '$a = Get-Process -Id $Root -ErrorAction SilentlyContinue',
+      'if ($a) { $t1 = $a.TotalProcessorTime.TotalMilliseconds; Start-Sleep -Milliseconds 1000; $b = Get-Process -Id $Root -ErrorAction SilentlyContinue; if ($b) { Write-Output ("main process: {0} threads, {1} ms of processor time in the last second" -f $b.Threads.Count, [int]($b.TotalProcessorTime.TotalMilliseconds - $t1)) } }',
+      ''
+    ].join('\n'))
+  }
+  return file
+}
+const tailOf = (file, lines = 12) => { try { return readFileSync(file, 'utf8').split('\n').filter((l) => l.trim()).slice(-lines).map((l) => l.trim().slice(0, 300)) } catch { return [] } }
+/** What is still there of an app that was told to exit (read only). The slow readers start at once, side by side. */
+async function stillAlive (app) {
+  const out = { at: new Date().toISOString() }
+  // The process list takes PowerShell 5 to 15 s on this machine; the exit may be over by then (then it lists nothing).
+  const processes = run('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', processTreeScript(), String(app.pid)], {})
+  // `--stacks <script>`: where each thread of the app's processes is (a script that prints it for a pid; kept with the screenshots).
+  let stacks = null
+  if (arg('--stacks')) {
+    out.stacks = join(SHOTS, `exit-stacks-${Date.now()}.txt`)
+    const to = openSync(out.stacks, 'w')
+    stacks = new Promise((done) => spawn(arg('--python', 'python'), [resolve(arg('--stacks')), String(app.pid), '60'], { stdio: ['ignore', to, to] }).on('close', done).on('error', done)).then(() => closeSync(to))
+  }
+  out.debugPort = await fetch(`http://127.0.0.1:${app.debugPort}/json/list`, { signal: AbortSignal.timeout(3000) }).then(async (r) => (await r.json()).map((t) => `${t.type} ${t.url.split('/').pop()}`)).catch((e) => `no answer (${e.message})`)
+  if (app.inspectPort) out.main = await app.main('globalThis.__walkExit ? globalThis.__walkExit.what() : "no recorder"').catch((e) => `no answer (${e.message})`)
+  out.mainLog = tailOf(join(app.profileDir, 'profile', 'logs', 'main.log'), 60).filter((l) => /^\[\d{4}-/.test(l)).slice(-6)
+  out.stderr = tailOf(join(app.profileDir, 'app-stderr.log'), 8)
+  await stacks
+  out.processes = (await processes).tail.split('\n').map((l) => l.trim()).filter(Boolean)
+  out.processesReadAfterMs = Date.now() - Date.parse(out.at)
+  return out
+}
+/** The recorder `--inspect-main` puts into the main process; it writes to `file` as things happen. */
+const exitRecorder = (file) => `(() => {
+  if (globalThis.__walkExit) return 'already there'
+  const need = process.mainModule ? process.mainModule.require.bind(process.mainModule) : require
+  const { app, BrowserWindow, ipcMain } = need('electron')
+  const fs = need('fs')
+  const nl = String.fromCharCode(10)
+  const mark = (m) => { try { fs.appendFileSync(${JSON.stringify(file)}, Date.now() + ' ' + m + nl) } catch (e) {} }
+  const one = (h) => { let s = h && h.constructor ? h.constructor.name : typeof h; try {
+    if (h.remoteAddress) s += ' to ' + h.remoteAddress + ':' + h.remotePort
+    else if (h._host) s += ' to ' + h._host
+    else if (h.connecting) s += ' connecting'
+    if (typeof h.address === 'function') { const a = h.address(); if (a && a.port) s += ' on ' + a.port }
+    if (h.hostname) s += ' ' + h.hostname
+    if (h.spawnfile) s += ' ' + h.spawnfile + ' pid ' + h.pid
+    if (h.destroyed) s += ' (destroyed)'
+  } catch (e) {} return s }
+  const count = (list) => { const n = {}; for (const k of list) n[k] = (n[k] || 0) + 1; return n }
+  const what = () => { try { return JSON.stringify({ windows: BrowserWindow.getAllWindows().map((w) => { try { return w.webContents.getURL().split('/').pop() } catch (e) { return 'window' } }), handles: process._getActiveHandles().map(one), requests: process._getActiveRequests().map(one), resources: process.getActiveResourcesInfo ? count(process.getActiveResourcesInfo()) : null }) } catch (e) { return 'could not read: ' + e.message } }
+  globalThis.__walkExit = { what }
+  let beat = null
+  const begin = (why) => { mark(why + ' ' + what()); if (beat) return; let n = 0; beat = setInterval(() => { n++; mark(n % 4 ? 'beat' : 'beat ' + what()) }, 500); if (beat.unref) beat.unref() }
+  ipcMain.on('electron:Exit', () => begin('Exit chosen'))
+  ipcMain.on('destroyed', () => mark('the engine said destroyed'))
+  ipcMain.on('torrent:reload', () => mark('the window asked for the engine to be reloaded'))
+  app.on('before-quit', () => begin('before-quit'))
+  app.on('will-quit', () => mark('will-quit ' + what()))
+  app.on('quit', () => mark('quit ' + what()))
+  process.on('exit', () => mark('process exit ' + what()))
+  for (const w of BrowserWindow.getAllWindows()) {
+    const name = w.webContents.getURL().split('/').pop()
+    for (const ev of ['close', 'closed', 'unresponsive', 'responsive']) w.on(ev, () => mark(name + ' window ' + ev))
+    w.webContents.on('destroyed', () => mark(name + ' contents destroyed'))
+    w.webContents.on('render-process-gone', (e, d) => mark(name + ' process gone: ' + (d && d.reason)))
+  }
+  const quit = app.quit
+  // Can the app's own code still act once app.quit() was called? Two timers say: one set then, one set at 'quit'.
+  try { app.quit = function () { mark('app.quit() called ' + what()); setTimeout(() => mark('a timer set when app.quit() was called ran, 3 s later'), 3000); return quit.apply(this, arguments) } } catch (e) { mark('app.quit could not be wrapped') }
+  app.on('quit', () => setTimeout(() => mark('a timer set at quit ran, 2 s later'), 2000))
+  return 'recording'
+})()`
+/** The recorder's file as steps since "Exit chosen", with how the beats went. */
+function exitRecord (file, exitedAt) {
+  let lines
+  try { lines = readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => { const at = l.indexOf(' '); return { at: Number(l.slice(0, at)), text: l.slice(at + 1) } }) } catch { return null }
+  const start = lines.find((l) => /^(Exit chosen|before-quit)/.test(l.text))
+  if (!start) return null
+  const off = (at) => `${at < start.at ? '' : '+'}${((at - start.at) / 1000).toFixed(1)}s`
+  const beats = lines.filter((l) => l.text.startsWith('beat'))
+  let gap = 0
+  for (let i = 1; i < beats.length; i++) gap = Math.max(gap, beats[i].at - beats[i - 1].at)
+  const steps = lines.filter((l) => !l.text.startsWith('beat'))
+  return {
+    startAt: start.at,
+    short: [...steps.map((l) => `${off(l.at)} ${l.text.split(' {')[0]}`), ...(exitedAt ? [`${off(exitedAt)} the process was gone`] : [])].join('; '),
+    full: steps.map((l) => `${off(l.at)} ${l.text}`),
+    beats: beats.length, lastBeat: beats.length ? off(beats.at(-1).at) : null, longestBeatGapMs: gap,
+    lastHeld: beats.filter((b) => b.text.length > 5).map((b) => `${off(b.at)} ${b.text.slice(5)}`).at(-1) || null
+  }
+}
+points.pexit = async () => {
+  const buildDir = resolve(arg('--probe-build', arg('--build-dir', buildDirDefault)))
+  const exits = Number(arg('--exits', 12))
+  const idle = Number(arg('--idle', 15)) * 1000
+  const patience = Number(arg('--patience', 60)) * 1000
+  const inspectMain = flag('--inspect-main')
+  const lookAfter = Number(arg('--look-after', 12)) * 1000
+  // `--watch <script>`: a script that prints, for a pid, each process under the app as it loses its threads and goes (kept
+  // beside the profile). `--reopen`: when an exit is slow, the app is started again while the old process is still there, as
+  // a viewer who closes it and opens it again would: does a window come, does the engine start.
+  const watchScript = arg('--watch') ? resolve(arg('--watch')) : null
+  const reopen = flag('--reopen')
+  // `--drop-switches a,b`: the app runs without those Chromium switches of its own (electron/src/main/util.js).
+  if (arg('--drop-switches')) process.env.WALK_DROP_SWITCHES = arg('--drop-switches')
+  const { app: first, swarm, dir } = await setup('pexit', { only: ['single1'], buildDir })
+  const S = swarm.releases.single1
+  // From the release list as a viewer does; when the show's page does not come up (AniList limiting this address), by the call under the list.
+  await queueFromList(first, 1, S).catch(async (e) => {
+    note(`queued by the call under the release list (${String(e.message).slice(0, 80)})`)
+    // What the screen showed when the list could not be reached, for the report.
+    note(`at that moment: toasts ${JSON.stringify(await first.toasts().catch(() => []))}; episode area: ${JSON.stringify(await first.evaluate("document.querySelector('.episode-list, [class*=episode]')?.innerText.slice(0, 300) ?? null").catch(() => null))}; screen: ${JSON.stringify(await first.evaluate('document.body.innerText.slice(0, 300)').catch(() => null))}`)
+    await shot(first, 'pexit-no-episode-list').catch(() => {})
+    await first.evaluate(`window.torrent.stage(${JSON.stringify(`${swarm.stubUrl}/t/${S.id}.torrent`)}, ${JSON.stringify(S.infoHash)}, undefined, [1])`)
+  })
+  await until(async () => (await tor(first, S))?.done, 'the download finishes', 90_000)
+  await sleep(3000)
+  note(`the exit after the download finished (not counted): ${JSON.stringify(await first.quit(patience))}`)
+  const seconds = []
+  const loads = []
+  let notEnded = 0
+  for (let i = 1; i <= exits; i++) {
+    const app = await startApp({ buildDir, profileDir: dir, settings: null, inspectMain })
+    const record = join(dir, `exit-${i}.log`)
+    if (inspectMain) note(`exit ${i}: recorder in the main process: ${await app.main(exitRecorder(record)).catch((e) => `not placed (${e.message})`)}`)
+    if (inspectMain && i === 1) note(`switches: ${await app.main(`JSON.stringify(Object.fromEntries(['disable-gpu-sandbox', 'force_high_performance_gpu', 'ignore-gpu-blocklist', 'enable-zero-copy', 'double-buffer-compositing', 'enable-hardware-overlays', 'in-process-gpu', 'disable-gpu'].map((k) => [k, process.mainModule.require('electron').app.commandLine.hasSwitch(k)])))`).catch((e) => e.message)}`)
+    await sleep(idle)
+    const held = await tor(app, S).then((t) => (t ? (t.seeding ? 'seeding' : t.done ? 'done' : 'loaded') : 'not loaded')).catch(() => 'engine did not answer')
+    let watching = null
+    const watched = join(dir, `exit-watch-${i}.txt`)
+    if (watchScript) {
+      const to = openSync(watched, 'w')
+      watching = new Promise((done) => spawn(arg('--python', 'python'), [watchScript, String(app.pid), String(patience / 1000 + 90)], { stdio: ['ignore', to, to] }).on('close', done).on('error', done)).then(() => closeSync(to))
+    }
+    let second = null
+    const loadAt = cpuNow()
+    const quit = await app.quit(patience, { after: lookAfter, look: async () => {
+      // The second start comes first: reading what is left takes longer than most slow exits last.
+      const reading = stillAlive(app)
+      if (reopen && app.exitedAt == null) {
+        const t0 = Date.now()
+        const again = await startApp({ buildDir, profileDir: dir, settings: null, quick: true, allowance: false }).catch((e) => e)
+        if (again instanceof Error) second = { window: false, why: again.message, oldStillThere: app.exitedAt == null }
+        else {
+          second = { window: true, startedAt: t0, windowAfterMs: Date.now() - t0, oldStillThereWhenItOpened: app.exitedAt == null, app: again }
+          second.screen = (await again.waitFor('document.body.innerText.includes("Settings") && document.body.innerText.includes("Library")', 45_000)) != null
+          let client = false
+          for (let c0 = Date.now(); !client && Date.now() - c0 < 60_000; await sleep(500)) client = await again.worker('!!globalThis.client && !globalThis.client.destroyed').catch(() => false)
+          second.engine = client
+          second.download = client ? await tor(again, S).then((t) => (t ? (t.seeding ? 'seeding' : 'loaded') : 'not loaded')).catch(() => 'engine did not answer') : null
+          second.toasts = await again.toasts().catch(() => [])
+        }
+      }
+      return reading
+    } })
+    await watching
+    if (second) {
+      const { app: again, ...seen } = second
+      if (seen.startedAt && app.exitedAt) seen.oldProcessLivedOnForMs = app.exitedAt - seen.startedAt
+      console.log(`PEXIT n=${i} opened again while the old process was still there: ${JSON.stringify(seen)}`)
+      if (again) { await sleep(5000); note(`exit ${i}: the second start's own exit (not counted): ${JSON.stringify(await again.quit(patience))}`) }
+    }
+    seconds.push(quit.secondsToExit)
+    loads.push(loadSince(loadAt))
+    if (!quit.gone) notEnded++
+    console.log(`PEXIT n=${i} seconds=${quit.secondsToExit} gone=${quit.gone} asked=${quit.asked} presses=${quit.presses} finishedDownload=${held} machineLoad=${loads.at(-1)}%`)
+    const rec = inspectMain ? exitRecord(record, app.exitedAt) : null
+    if (rec) console.log(`PEXIT n=${i} steps: ${rec.short} (beats ${rec.beats}, last ${rec.lastBeat}, longest gap ${rec.longestBeatGapMs} ms)`)
+    // When each process under the app lost its threads and went, in seconds since "Exit" was chosen (or since the watch began).
+    const watchLines = watchScript ? tailOf(watched, 200) : []
+    if (watchLines.length) {
+      const first = Number(watchLines[0].split(' ')[0])
+      const zero = rec?.startAt ?? first
+      const shown = watchLines.filter((l) => Number(l.split(' ')[0]) >= zero - 1500).map((l) => { const at = l.indexOf(' '); return `${((Number(l.slice(0, at)) - zero) / 1000).toFixed(1)}s ${l.slice(at + 1)}` })
+      console.log(`PEXIT n=${i} processes (${rec ? 'since Exit was chosen' : 'since the watch began'}): ${shown.join('; ')}`)
+    }
+    if (quit.looked) {
+      console.log(`PEXIT n=${i} still there ${lookAfter / 1000} s after Exit (${quit.looked.at}):`)
+      console.log(`  debug port: ${JSON.stringify(quit.looked.debugPort)}`)
+      if (quit.looked.main !== undefined) console.log(`  main process holds: ${quit.looked.main}`)
+      for (const line of quit.looked.processes || []) console.log(`  process: ${line}`)
+      if (!(quit.looked.processes || []).length) console.log(`  process: none listed (the list was read ${quit.looked.processesReadAfterMs} ms after the look began)`)
+      if (quit.looked.stacks) {
+        // The main process's first thread (its main thread), and each other process's first threads; the file holds every thread.
+        const all = tailOf(quit.looked.stacks, 5000)
+        console.log(`  stacks in ${quit.looked.stacks}`)
+        for (let at = 0; at < all.length; at++) if (/^process \d/.test(all[at])) for (const line of all.slice(at, at + (at < 3 ? 36 : 14))) console.log(`  stack: ${line}`)
+      }
+      for (const line of quit.looked.mainLog || []) console.log(`  app log: ${line}`)
+      for (const line of quit.looked.stderr || []) console.log(`  app stderr: ${line}`)
+      if (quit.looked.error) console.log(`  could not look: ${quit.looked.error}`)
+      if (rec) { for (const line of rec.full) console.log(`  step: ${line.slice(0, 1500)}`); console.log(`  last held: ${rec.lastHeld}`) }
+      if (quit.left) console.log(`  when the wait ended: ${JSON.stringify(quit.left)}`)
+    }
+  }
+  const over = (s) => seconds.filter((x) => x > s).length
+  console.log(`PEXIT summary exits=${seconds.length} over5=${over(5)} over12=${over(12)} notEnded=${notEnded} longest=${Math.max(...seconds)} all=${JSON.stringify(seconds)} machineLoad=${JSON.stringify(loads)} inspectMain=${inspectMain}`)
+  check(`each of ${seconds.length} exits ended within 5 s of "Exit"`, over(5) === 0, seconds)
+  await finish([])
+}
+
 // Does the torrent engine's process die by itself, or only while this walk looks into it? The same minute both ways: an
 // episode of a pack is played from the release list; with `--no-worker-debug` nothing connects to the
 // engine's process (what the engine did is read from the window and the app's log), without it the walk reads the engine three
@@ -1981,7 +2231,8 @@ if (mode === 'fixtures') {
   await finish([app])
 } else if (points[mode]) {
   await build(root, resolve(arg('--build-dir', buildDirDefault)))
-  const guard = setTimeout(() => { console.log(`${mode}: took over 15 minutes`); process.exit(3) }, 15 * 60_000)
+  const minutes = Number(arg('--minutes', 15))
+  const guard = setTimeout(() => { console.log(`${mode}: took over ${minutes} minutes`); process.exit(3) }, minutes * 60_000)
   guard.unref()
   try {
     await points[mode]()
