@@ -1,5 +1,5 @@
 import { writable } from 'simple-store-svelte'
-import { SEASONAL, TORRENT } from '@/modules/bridge.js'
+import { SEASONAL } from '@/modules/bridge.js'
 import { getSeasonalSettings, seasonalSettings } from '../settings.js'
 import { buildGrabWorkQueue } from './workQueue.js'
 import { inQuietHours, groupPreferencesFor } from './grabPrefs.js'
@@ -18,7 +18,7 @@ import { takenLineOf } from './releaseLine.js'
 import { deadRetriesExhausted } from './hashRematch.js'
 import { settings as appSettings } from '@/modules/settings.js'
 import { defaults as appDefaults } from '@/modules/util.js'
-import { followShiruSource, releaseIndexClient, shareMeasuredSeeders, RELEASE_INDEX_DEFAULT_URL } from './releaseIndexClient.js'
+import { followShiruSource, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from './releaseIndexClient.js'
 import { servedPreflight } from './servedPreflight.js'
 import { usenetDownloadReady, nzbBlockedReason } from './usenetReady.js'
 import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
@@ -30,12 +30,9 @@ const MAX_SEARCHES_PER_SWEEP = 10
 const SEARCH_GAP_MS = 600
 
 const MAX_ENQUEUES_PER_SWEEP = 8
+/** Seconds from app start (or from switching AutoGrab on) to the first check. */
+const FIRST_POLL_SEC = 10
 
-/** Preflight refusals by info hash (preflightAndTake): 0 seeders asked again after 30 min, gone from Nyaa after a day. */
-const PREFLIGHT_REFUSAL_MEMO_MS = 30 * 60_000
-const PREFLIGHT_DELETED_MEMO_MS = 24 * 60 * 60_000
-/** Per connected index client (a new connection starts empty). @type {WeakMap<object, Map<string, { pre: any, until: number }>>} */
-const preflightRefusalsByClient = new WeakMap()
 
 /**
  * /rank answers by (show, episode, preferences), reused until the episode's file or a release event changes it, for at most
@@ -54,58 +51,13 @@ export const grabQueue = writable([])
 /** @type {import('simple-store-svelte').Writable<'idle' | 'running' | 'error'>} */
 export const grabStatus = writable('idle')
 
-/** @type {import('simple-store-svelte').Writable<string | null>} */
-export const grabError = writable(null)
-
-/** Show currently searched on seasonal home poster cards. */
-/** @type {import('simple-store-svelte').Writable<{ anilistId: number, episode: number } | null>} */
-export const grabSearching = writable(null)
-
 /** @type {import('simple-store-svelte').Writable<{ lastPollAt: number | null, nextPollAt: number | null, quiet: boolean, running: boolean }>} */
 export const grabMeta = writable({ lastPollAt: null, nextPollAt: null, quiet: false, running: false })
 
-/**
- * Last sweep debug log (Shift+Grab). Per-target queries, hit counts, skip tallies.
- * @type {import('simple-store-svelte').Writable<null | {
- *   at: number,
- *   stats: { matched: number, skipped: number, searched: number, enqueued: number },
- *   targets: Array<{
- *     anilistId: number,
- *     displayTitle: string,
- *     episode: number,
- *     queries: Array<{ q: string, ok: boolean, count: number, error?: string }>,
- *     itemCount: number,
- *     sampleTitles: string[],
- *     outcome: string,
- *     reason?: string,
- *     skipReasons?: Record<string, number>,
- *     skipSamples?: Array<{ reason: string, title?: string, group?: string }>
- *   }>
- * }>}
- */
-export const grabDebugLog = writable(null)
-
-/** Centered AutoGrab debug modal visibility (Shift+Grab / Shift+AutoGrab info). */
-export const grabDebugOpen = writable(false)
-
-/** Optional AniList id to focus when opening the debug modal from a poster. */
-export const grabDebugFocusId = writable(/** @type {number | null} */ (null))
-
-/** The poster's recorded miss the debug modal shows when no sweep captured that show (`openGrabDebug` with `event`). */
-export const grabDebugEvent = writable(/** @type {import('./types.js').GrabEvent | null} */ (null))
-
-/** @param {{ anilistId?: number | null, event?: import('./types.js').GrabEvent | null }} [opts] */
-export function openGrabDebug ({ anilistId = null, event = null } = {}) {
-  grabDebugFocusId.value = anilistId != null ? Number(anilistId) : null
-  grabDebugEvent.value = event || null
-  grabDebugOpen.value = true
-}
 
 let pollTimer = null
 let sweepPromise = null
 let started = false
-/** @type {null | any[]} */
-let activeDebugTargets = null
 /** The last sweep's soonest "ask again in" from a busy index, read once by the next poll's timer. @type {number | null} */
 let indexRetryAfterSec = null
 // The soonest a busy index's retry-after brings the next automatic poll forward to.
@@ -149,52 +101,31 @@ export async function refreshGrabQueue () {
 /**
  * @param {import('./types.js').GrabTarget} target
  * @param {import('../types.js').SeasonalSettings} settings
- * @param {{ manual?: boolean, debug?: boolean, thorough?: boolean }} opts
+ * @param {{ manual?: boolean }} opts
  * @param {{ matched: number, skipped: number, searched: number, enqueued: number, misses?: Array<{ anilistId: number, episode: number, reason: string }> }} stats
  */
 async function processTarget (target, settings, opts, stats) {
   if (stats.searched >= MAX_SEARCHES_PER_SWEEP) return
   if (stats.enqueued >= MAX_ENQUEUES_PER_SWEEP) return
 
-  grabSearching.value = { anilistId: target.anilistId, episode: target.nextEpisode }
   const before = { matched: stats.matched, enqueued: stats.enqueued }
-  try {
-    await processTargetBody(target, settings, opts, stats)
-    // A hand-asked episode that took nothing is the user's to pick (`grabShow` hands it to the
-    // search modal): matched counts a release taken or already on disk, so neither moving means
-    // the sweep ended at a skip or a failed delivery — whose reason the ledger row now holds.
-    if (opts.manual && stats.matched === before.matched && stats.enqueued === before.enqueued) {
-      const flags = await SEASONAL.ledgerFlags({ anilistId: target.anilistId, episode: target.nextEpisode })
-      ;(stats.misses ||= []).push({ anilistId: target.anilistId, episode: target.nextEpisode, reason: flags?.grabReason || 'no_match' })
-    }
-  } finally {
-    const cur = grabSearching.value
-    if (cur?.anilistId === target.anilistId && cur?.episode === target.nextEpisode) {
-      grabSearching.value = null
-    }
+  await processTargetBody(target, settings, opts, stats)
+  // A hand-asked episode that took nothing is the user's to pick (`grabShow` hands it to the
+  // search modal): matched counts a release taken or already on disk, so neither moving means
+  // the sweep ended at a skip or a failed delivery — whose reason the ledger row now holds.
+  if (opts.manual && stats.matched === before.matched && stats.enqueued === before.enqueued) {
+    const flags = await SEASONAL.ledgerFlags({ anilistId: target.anilistId, episode: target.nextEpisode })
+    ;(stats.misses ||= []).push({ anilistId: target.anilistId, episode: target.nextEpisode, reason: flags?.grabReason || 'no_match' })
   }
 }
 
 /**
  * @param {import('./types.js').GrabTarget} target
  * @param {import('../types.js').SeasonalSettings} settings
- * @param {{ manual?: boolean, debug?: boolean, thorough?: boolean }} opts
+ * @param {{ manual?: boolean }} opts
  * @param {{ matched: number, skipped: number, searched: number, enqueued: number }} stats
  */
 async function processTargetBody (target, settings, opts, stats) {
-  /** @type {any} */
-  const dbg = opts.debug
-    ? {
-        anilistId: target.anilistId,
-        displayTitle: target.displayTitle,
-        episode: target.nextEpisode,
-        queries: [],
-        itemCount: 0,
-        sampleTitles: [],
-        outcome: 'pending'
-      }
-    : null
-
   const flags = await SEASONAL.ledgerFlags({
     anilistId: target.anilistId,
     episode: target.nextEpisode
@@ -203,42 +134,22 @@ async function processTargetBody (target, settings, opts, stats) {
   // on a sweep. Only an explicit retry (which clears the decline) may override it.
   if (flags?.declined && !opts.manual) {
     debug(`skip declined ${target.anilistId}:${target.nextEpisode}`)
-    if (dbg) {
-      dbg.outcome = 'skipped_declined'
-      dbg.reason = 'declined'
-      activeDebugTargets?.push(dbg)
-    }
     return
   }
   // Manual grab may retry a false "queued" that never landed in Torrents
   if (flags?.claimedEpisode && !opts.manual) {
     debug(`skip claimed ${target.anilistId}:${target.nextEpisode}`)
-    if (dbg) {
-      dbg.outcome = 'skipped_claimed'
-      dbg.reason = 'claimed'
-      activeDebugTargets?.push(dbg)
-    }
     return
   }
   const hold = ['queued', 'downloading', 'ready']
   if (hold.includes(flags?.grabStatus) && !opts.manual) {
     debug(`skip active ${flags.grabStatus} ${target.anilistId}:${target.nextEpisode}`)
-    if (dbg) {
-      dbg.outcome = 'skipped_active'
-      dbg.reason = flags.grabStatus
-      activeDebugTargets?.push(dbg)
-    }
     return
   }
   // The dead-swarm cap: its last dead pick left the row `skipped`, which no sweep may search
   // again. It waits on the pending-decisions banner; a hand grab or retry still runs.
   if (deadRetriesExhausted({ status: flags?.grabStatus, reason: flags?.grabReason, deadRetries: flags?.deadRetries }) && !opts.manual) {
     debug(`skip dead-swarm cap ${target.anilistId}:${target.nextEpisode}`)
-    if (dbg) {
-      dbg.outcome = 'skipped_dead_swarm_cap'
-      dbg.reason = 'dead_swarm'
-      activeDebugTargets?.push(dbg)
-    }
     return
   }
 
@@ -253,10 +164,6 @@ async function processTargetBody (target, settings, opts, stats) {
       updatedAt: Date.now()
     })
     stats.matched++
-    if (dbg) {
-      dbg.outcome = 'already_local'
-      activeDebugTargets?.push(dbg)
-    }
     return
   }
 
@@ -275,16 +182,11 @@ async function processTargetBody (target, settings, opts, stats) {
       cover: target.cover,
       updatedAt: Date.now()
     })
-    if (dbg) {
-      dbg.outcome = 'adult_blocked'
-      dbg.reason = 'settings.adult blocks this media'
-      activeDebugTargets?.push(dbg)
-    }
     return
   }
 
   // AutoGrab picks from the Shiru source alone; with it turned off it records that and asks nothing (owner 2026-11-04 15:45).
-  if (!shiruSourceEnabled()) return recordNeedsShiruSource(target, stats, dbg)
+  if (!shiruSourceEnabled()) return recordNeedsShiruSource(target, stats)
 
   if (stats.searched >= MAX_SEARCHES_PER_SWEEP) return
   stats.searched++
@@ -303,7 +205,7 @@ async function processTargetBody (target, settings, opts, stats) {
   // 2. Otherwise POST /rank with this viewer's preferences, continuity (`lastUsed`) and the releases already tried (`excludeHashes`):
   //    its `pick` is taken (`rankedDeliveryFor`), with the served hand-off when the served answer delivered the same release.
   const indexClient = releaseIndexClient()
-  if (!indexClient) return recordIndexUnavailable(target, stats, dbg, { status: 'unreachable', cause: 'no_index_connected' })
+  if (!indexClient) return recordIndexUnavailable(target, stats, { status: 'unreachable', cause: 'no_index_connected' })
   await indexClient.prefetch(target)
   const answer = indexClient.answer(target)
   const rows = releaseIndexSearchRows(target, { primary: true })
@@ -315,6 +217,10 @@ async function processTargetBody (target, settings, opts, stats) {
       const f = await SEASONAL.ledgerFlags({ infoHash: h })
       if (f?.seenHash) tried.push(h)
     }
+    // The release whose download just moved nothing, also when the episode's rows do not list it (a /rank pick from outside them):
+    // without this the same stuck release would be picked again.
+    const stuck = flags?.grabReason === 'dead_swarm' ? String(flags.grabHash || '').toLowerCase() : ''
+    if (stuck && !tried.includes(stuck)) tried.push(stuck)
   }
   // Continuity: the group the show was last taken in (or a multi-episode run's lock) and its line, as AutoGrab's own gate reads them.
   const groupPrefs = groupPreferencesFor(target, settings)
@@ -331,18 +237,16 @@ async function processTargetBody (target, settings, opts, stats) {
   const served = picksDifferently(prefs, profile)
     ? { decision: /** @type {const} */ ('rank'), reason: 'own_preferences' }
     : servedDeliveryFor({ answer, rows, prefs: groupPrefs, excludeHashes: tried, nzbBlocked, episodeMinutes: target.duration ?? null })
-  if (dbg) dbg.served = served.decision === 'take' ? { decision: 'take', hash: served.item.infoHash, title: served.item.title } : served
   if (served.decision === 'take') {
-    return preflightAndTake(target, served, stats, dbg, indexClient, { privatelyAvailable: servedPrivatelyAvailable({ answer }) })
+    return preflightAndTake(target, served, stats, indexClient, { privatelyAvailable: servedPrivatelyAvailable({ answer }) })
   }
   if (served.decision === 'refuse') {
-    return recordRefusal(target, served, stats, dbg, { foreign: foreignOnlyMatches({ answer }), privatelyAvailable: servedPrivatelyAvailable({ answer }) })
+    return recordRefusal(target, served, stats, { foreign: foreignOnlyMatches({ answer }), privatelyAvailable: servedPrivatelyAvailable({ answer }) })
   }
 
   let ranked = await rankCached(indexClient, target, prefs, answer, rows)
-  if (dbg) dbg.rank = { status: ranked.status, reason: served.reason, ...(ranked.status === 'ok' ? { pick: ranked.body?.pick?.btih ?? null, pickReason: ranked.body?.pick?.reason ?? null } : {}) }
-  if (ranked.status === 'none') return recordRefusal(target, { reason: 'no_result', detail: { cause: 'index_no_target', ranked: true } }, stats, dbg)
-  if (ranked.status !== 'ok') return recordIndexUnavailable(target, stats, dbg, { status: ranked.status, retryAfterSeconds: ranked.retryAfterSeconds ?? null, error: ranked.error ?? null })
+  if (ranked.status === 'none') return recordRefusal(target, { reason: 'no_result', detail: { cause: 'index_no_target', ranked: true } }, stats)
+  if (ranked.status !== 'ok') return recordIndexUnavailable(target, stats, { status: ranked.status, retryAfterSeconds: ranked.retryAfterSeconds ?? null, error: ranked.error ?? null })
   let picked = rankedDeliveryFor({ body: ranked.body, answer, rows })
   // A Usenet pick this viewer cannot download (a post on an indexer it has no key for, which its Usenet-on request
   // may still get): asked once more with Usenet off, so the server's pick is its best torrent (or its reason when there is none).
@@ -350,9 +254,8 @@ async function processTargetBody (target, settings, opts, stats) {
   const blocked = picked.decision === 'take' && picked.item?.kind === 'nzb' ? nzbBlocked(picked.item) : null
   if (blocked && prefs.usenet?.enabled !== false) {
     ranked = await rankCached(indexClient, target, { ...prefs, usenet: { ...(prefs.usenet || {}), enabled: false } }, answer, rows)
-    if (dbg) dbg.rankWithoutUsenet = { status: ranked.status, because: blocked, ...(ranked.status === 'ok' ? { pick: ranked.body?.pick?.btih ?? null, pickReason: ranked.body?.pick?.reason ?? null } : {}) }
-    if (ranked.status === 'none') return recordRefusal(target, { reason: 'no_result', detail: { cause: 'index_no_target', ranked: true } }, stats, dbg)
-    if (ranked.status !== 'ok') return recordIndexUnavailable(target, stats, dbg, { status: ranked.status, retryAfterSeconds: ranked.retryAfterSeconds ?? null, error: ranked.error ?? null })
+    if (ranked.status === 'none') return recordRefusal(target, { reason: 'no_result', detail: { cause: 'index_no_target', ranked: true } }, stats)
+    if (ranked.status !== 'ok') return recordIndexUnavailable(target, stats, { status: ranked.status, retryAfterSeconds: ranked.retryAfterSeconds ?? null, error: ranked.error ?? null })
     picked = rankedDeliveryFor({ body: ranked.body, answer, rows })
   }
   const privatelyAvailable = servedPrivatelyAvailable({ answer, body: ranked.body })
@@ -361,13 +264,13 @@ async function processTargetBody (target, settings, opts, stats) {
   // "Usenet copy needs your key") instead of the walk's own reason, and asked again on the next check; the post stays in the
   // search modal's Usenet tab (owner 2026-11-06: "it should not impede the display of such media").
   const held = picked.decision === 'refuse' ? heldUsenetReason(ranked.body, blocked, nzbBlocked) : null
-  if (held) return recordRefusal(target, { reason: held, detail: { cause: `ranked_usenet_held_${held}`, ranked: true, transient: true } }, stats, dbg, { privatelyAvailable })
-  if (picked.decision === 'refuse') return recordRefusal(target, picked, stats, dbg, { foreign: foreignOnlyMatches({ body: ranked.body }), privatelyAvailable })
+  if (held) return recordRefusal(target, { reason: held, detail: { cause: `ranked_usenet_held_${held}`, ranked: true, transient: true } }, stats, { privatelyAvailable })
+  if (picked.decision === 'refuse') return recordRefusal(target, picked, stats, { foreign: foreignOnlyMatches({ body: ranked.body }), privatelyAvailable })
   // Still a post this viewer cannot download (a server that ignores `usenet.enabled: false`): never handed to enqueue, which would
   // fail it on every poll; recorded in plain words and asked again on the next check.
   const stillBlocked = picked.item?.kind === 'nzb' ? nzbBlocked(picked.item) : null
-  if (stillBlocked) return recordRefusal(target, { reason: stillBlocked, detail: { cause: `ranked_nzb_${stillBlocked}`, ranked: true, transient: true } }, stats, dbg, { privatelyAvailable })
-  return preflightAndTake(target, picked, stats, dbg, indexClient, { privatelyAvailable })
+  if (stillBlocked) return recordRefusal(target, { reason: stillBlocked, detail: { cause: `ranked_nzb_${stillBlocked}`, ranked: true, transient: true } }, stats, { privatelyAvailable })
+  return preflightAndTake(target, picked, stats, indexClient, { privatelyAvailable })
 }
 
 /**
@@ -418,30 +321,17 @@ async function rankCached (indexClient, target, prefs, answer, rows) {
 }
 
 /**
- * Every AutoGrab download, served answer or /rank pick, passes the app's own checks first: the server judged the
- * release earlier and its swarm may have died since, so the app scrapes the trackers itself (its own safety check, not an
- * owner rule) and asks the server whether the upload is still on Nyaa (servedPreflight.js). Never a wait past the check;
- * an unknown answer never blocks.
- * @param {any} target @param {any} delivery `servedDeliveryFor` / `rankedDeliveryFor` `take` @param {any} stats @param {any} dbg
+ * Every AutoGrab download, served answer or /rank pick, is taken as the server picked it. The one thing looked at first is whether
+ * the release is still listed on Nyaa (servedPreflight.js): the episode's own rows say so, and the server is asked only about a pick
+ * they do not describe. A confirmed deletion is not taken; unknown downloads anyway. No tracker is asked for seeders: a download
+ * that moves nothing is replaced by the next release (statusBridge.js).
+ * @param {any} target @param {any} delivery `servedDeliveryFor` / `rankedDeliveryFor` `take` @param {any} stats
  * @param {any} indexClient @param {{ privatelyAvailable?: any[] }} extra
  */
-async function preflightAndTake (target, delivery, stats, dbg, indexClient, extra) {
-  // An automatic sweep that finds the same release it refused a little earlier (0 seeders, gone from Nyaa) reuses that answer instead of
-  // scraping its trackers and asking the server again every 5 minutes; a viewer's own grab always checks afresh.
-  const memoKey = String(delivery.item?.infoHash || '').toLowerCase()
-  const preflightRefusals = mapFor(preflightRefusalsByClient, indexClient)
-  const remembered = !target.userInitiated && memoKey ? preflightRefusals.get(memoKey) : null
-  const pre = remembered && remembered.until > Date.now()
-    ? { ...remembered.pre, detail: { ...remembered.pre.detail, remembered: true } }
-    : await servedPreflight({ item: delivery.item, scrape: (id, hashes) => TORRENT.scrape(id, hashes), existence: (btih) => indexClient.existence(btih) })
-  if (!remembered && !pre.take && memoKey) {
-    preflightRefusals.set(memoKey, { pre, until: Date.now() + (pre.reason === 'nyaa_deleted' ? PREFLIGHT_DELETED_MEMO_MS : PREFLIGHT_REFUSAL_MEMO_MS) })
-    if (preflightRefusals.size > 500) preflightRefusals.delete(preflightRefusals.keys().next().value)
-  } else if (remembered && remembered.until <= Date.now()) preflightRefusals.delete(memoKey)
-  if (dbg) dbg.preflight = pre
-  if (!pre.take) return recordRefusal(target, { reason: pre.reason, detail: pre.detail }, stats, dbg, { privatelyAvailable: extra.privatelyAvailable })
-  if (pre.seeders != null) shareMeasuredSeeders(delivery.item.infoHash, pre.seeders)
-  return takeServedDelivery(target, delivery, stats, dbg, extra)
+async function preflightAndTake (target, delivery, stats, indexClient, extra) {
+  const pre = await servedPreflight({ item: delivery.item, rows: indexClient.rows(target), existence: (btih) => indexClient.existence(btih) })
+  if (!pre.take) return recordRefusal(target, { reason: pre.reason, detail: pre.detail }, stats, { privatelyAvailable: extra.privatelyAvailable })
+  return takeServedDelivery(target, delivery, stats, extra)
 }
 
 /**
@@ -449,12 +339,12 @@ async function preflightAndTake (target, delivery, stats, dbg, indexClient, extr
  *
  * When the server says only other-language or RAW releases matched (`foreignOnlyMatches`: the served answer's `foreign_only`, or a
  * /rank list of Other language rows and nothing else), the miss is recorded as `foreign_only` and notified once, so the poster and the
- * debug panel do not say "nothing found". The episode's private-tracker-only copies the server lists are kept on the record
+ * pending-decisions list do not say "nothing found". The episode's private-tracker-only copies the server lists are kept on the record
  * (`privatelyAvailable`, hosts only).
- * @param {any} target @param {{ reason: string, detail?: any }} refusal @param {any} stats @param {any} dbg
+ * @param {any} target @param {{ reason: string, detail?: any }} refusal @param {any} stats
  * @param {{ foreign?: Array<{ hash: string | null, title: string | null, languageLabel: string | null, seeders: number | null }> | null, privatelyAvailable?: any[] }} [server]
  */
-async function recordRefusal (target, refusal, stats, dbg, { foreign = null, privatelyAvailable = [] } = {}) {
+async function recordRefusal (target, refusal, stats, { foreign = null, privatelyAvailable = [] } = {}) {
   stats.skipped++
   const foreignOnly = !!foreign?.length
   await SEASONAL.upsertGrab({
@@ -486,20 +376,14 @@ async function recordRefusal (target, refusal, stats, dbg, { foreign = null, pri
       debug('foreign notify failed', e)
     }
   }
-  if (dbg) {
-    dbg.outcome = foreignOnly ? 'foreign_only' : refusal.reason
-    dbg.reason = foreignOnly ? `Only non-English / RAW match(es): ${foreign.map((m) => m.languageLabel || 'Non-English / RAW').join(', ')}` : refusal.reason
-    if (foreignOnly) dbg.foreignOnly = foreign.map((m) => ({ title: m.title, languageLabel: m.languageLabel, seeders: m.seeders }))
-    activeDebugTargets?.push(dbg)
-  }
 }
 
 /**
  * The index could not pick right now (owner 2026-11-01: "dont wait on any source just note the outage"): nothing is taken, the
  * episode is asked again on the next poll. No search of the app's own runs in its place.
- * @param {any} target @param {any} stats @param {any} dbg @param {Record<string, any>} detail
+ * @param {any} target @param {any} stats @param {Record<string, any>} detail
  */
-async function recordIndexUnavailable (target, stats, dbg, detail) {
+async function recordIndexUnavailable (target, stats, detail) {
   console.warn(`[AutoGrab] release index unavailable for ${target.anilistId}:${target.nextEpisode} (${detail.status}), nothing picked`)
   stats.skipped++
   // Busy with a stated "ask again in": the sweep's soonest one brings the next poll forward (`nextPollDelaySec`).
@@ -517,20 +401,15 @@ async function recordIndexUnavailable (target, stats, dbg, detail) {
     ...airedAtField(target),
     updatedAt: Date.now()
   })
-  if (dbg) {
-    dbg.outcome = detail.status === 'busy' ? 'index_busy' : 'index_unavailable'
-    dbg.reason = `index ${detail.status}`
-    activeDebugTargets?.push(dbg)
-  }
 }
 
 /**
  * The Shiru source is off: AutoGrab cannot pick (the server is its only finder, owner 2026-11-03 "Finder only in the API"), so the
  * episode says so on its poster and in the log ("Needs the Shiru source", reasons.js), and the next check after it is turned back
  * on picks as usual. Nothing else runs: no request, no search.
- * @param {any} target @param {any} stats @param {any} dbg
+ * @param {any} target @param {any} stats
  */
-async function recordNeedsShiruSource (target, stats, dbg) {
+async function recordNeedsShiruSource (target, stats) {
   stats.skipped++
   await SEASONAL.upsertGrab({
     anilistId: target.anilistId,
@@ -542,20 +421,15 @@ async function recordNeedsShiruSource (target, stats, dbg) {
     ...airedAtField(target),
     updatedAt: Date.now()
   })
-  if (dbg) {
-    dbg.outcome = 'needs_shiru_source'
-    dbg.reason = 'the Shiru source is turned off'
-    activeDebugTargets?.push(dbg)
-  }
 }
 
 /**
  * Enqueue the release the index server delivered for the target's episode (`servedDeliveryFor` `take`): its own row, the server's
  * hand-off (.torrent URL, plan) and the files its walk proved. The worker's unsafe-file guard still screens it. The episode's
  * private-tracker-only copies the server lists are kept on the record (`privatelyAvailable`).
- * @param {any} target @param {any} served @param {any} stats @param {any} dbg @param {{ privatelyAvailable?: any[] }} [server]
+ * @param {any} target @param {any} served @param {any} stats @param {{ privatelyAvailable?: any[] }} [server]
  */
-async function takeServedDelivery (target, served, stats, dbg, { privatelyAvailable = [] } = {}) {
+async function takeServedDelivery (target, served, stats, { privatelyAvailable = [] } = {}) {
   const item = served.item
   stats.matched++
   const event = {
@@ -582,20 +456,11 @@ async function takeServedDelivery (target, served, stats, dbg, { privatelyAvaila
       rememberGroup(target.anilistId, served.group, target.nextEpisode, takenLineOf(item, served))
     }
   }
-  if (dbg) {
-    dbg.outcome = enq.ok ? (enq.alreadyLocal ? 'already_local' : (enq.queuedNzb ? 'queued_nzb' : 'enqueued')) : 'enqueue_failed'
-    dbg.reason = enq.ok ? item.title : (enq.detail?.message || enq.reason || 'enqueue_failed')
-    dbg.pickedTitle = item.title
-    dbg.pickedHash = item.infoHash
-    dbg.pickedGroup = served.group
-    dbg.enqueue = enq.ok ? { ok: true, alreadyLocal: !!enq.alreadyLocal, queuedNzb: !!enq.queuedNzb, served: true } : { ok: false, reason: enq.reason, ...(enq.detail || {}) }
-    activeDebugTargets?.push(dbg)
-  }
 }
 
 /**
  * One work-queue sweep: search → match → enqueue.
- * @param {{ manual?: boolean, anilistId?: number, episode?: number, debug?: boolean, thorough?: boolean, preferredGroup?: string }} [opts]
+ * @param {{ manual?: boolean, anilistId?: number, episode?: number, preferredGroup?: string }} [opts]
  */
 export async function checkNow (opts = {}) {
   if (sweepPromise) return sweepPromise
@@ -603,7 +468,7 @@ export async function checkNow (opts = {}) {
   return sweepPromise
 }
 
-async function runSweep ({ manual = false, anilistId, episode, debug: debugMode = false, thorough = false, preferredGroup = '' } = {}) {
+async function runSweep ({ manual = false, anilistId, episode, preferredGroup = '' } = {}) {
   const settings = getSeasonalSettings()
   if (!settings.autoGrab && !manual) {
     debug('skip: autoGrab off')
@@ -623,9 +488,7 @@ async function runSweep ({ manual = false, anilistId, episode, debug: debugMode 
   }
 
   grabStatus.value = 'running'
-  grabError.value = null
   grabMeta.value = { ...grabMeta.value, running: true, lastPollAt: Date.now() }
-  activeDebugTargets = debugMode ? [] : null
 
   /** @type {{ matched: number, skipped: number, searched: number, enqueued: number, retryAfterSeconds?: number }} */
   const stats = { matched: 0, skipped: 0, searched: 0, enqueued: 0 }
@@ -668,9 +531,6 @@ async function runSweep ({ manual = false, anilistId, episode, debug: debugMode 
         running: false,
         nextPollAt: Date.now() + (settings.pollIntervalSec || 300) * 1000
       }
-      if (debugMode) {
-        grabDebugLog.value = { at: Date.now(), stats, targets: [], note: 'no work-queue targets' }
-      }
       await refreshGrabQueue()
       return { ok: true, ...stats }
     }
@@ -678,7 +538,7 @@ async function runSweep ({ manual = false, anilistId, episode, debug: debugMode 
     for (let i = 0; i < targets.length; i++) {
       // Space out show searches on automatic polls so cascades don't back-to-back hammer APIs.
       if (!manual && i > 0) await sleep(SEARCH_GAP_MS)
-      await processTarget(targets[i], settings, { manual, debug: debugMode, thorough }, stats)
+      await processTarget(targets[i], settings, { manual }, stats)
     }
 
     await refreshGrabQueue()
@@ -690,33 +550,13 @@ async function runSweep ({ manual = false, anilistId, episode, debug: debugMode 
       running: false,
       nextPollAt: Date.now() + nextPollDelaySec(settings.pollIntervalSec, indexRetryAfterSec) * 1000
     }
-    if (debugMode) {
-      grabDebugLog.value = {
-        at: Date.now(),
-        stats: { ...stats },
-        targets: activeDebugTargets || []
-      }
-      debug('sweep debug', grabDebugLog.value)
-    }
-    activeDebugTargets = null
     debug('sweep done', stats)
-    return { ok: true, ...stats, debug: debugMode ? grabDebugLog.value : undefined }
+    return { ok: true, ...stats }
   } catch (e) {
     debug('sweep failed', e)
     grabStatus.value = 'error'
-    grabError.value = e?.message || String(e)
     grabMeta.value = { ...grabMeta.value, running: false }
-    grabSearching.value = null
-    if (debugMode) {
-      grabDebugLog.value = {
-        at: Date.now(),
-        stats: { ...stats },
-        targets: activeDebugTargets || [],
-        error: grabError.value
-      }
-    }
-    activeDebugTargets = null
-    return { ok: false, error: grabError.value, ...stats }
+    return { ok: false, error: e?.message || String(e), ...stats }
   }
 }
 
@@ -727,11 +567,12 @@ function clearPollTimer () {
   }
 }
 
-function scheduleNextPoll () {
+/** @param {number | null} [afterSec] seconds until the check, when not the usual interval */
+function scheduleNextPoll (afterSec = null) {
   clearPollTimer()
   const settings = getSeasonalSettings()
   if (!settings.autoGrab || !settings.enabled) return
-  const sec = nextPollDelaySec(settings.pollIntervalSec, indexRetryAfterSec)
+  const sec = afterSec ?? nextPollDelaySec(settings.pollIntervalSec, indexRetryAfterSec)
   indexRetryAfterSec = null
   grabMeta.value = { ...grabMeta.value, nextPollAt: Date.now() + sec * 1000 }
   pollTimer = setTimeout(() => {
@@ -743,7 +584,9 @@ export function startGrabClient () {
   if (started) return
   started = true
   refreshGrabQueue()
-  startStatusBridge()
+  // A download given up because it moved nothing: its episode is looked at again at once, so the next release starts without
+  // waiting for the timer (which only covers shows airing today).
+  startStatusBridge({ onGaveUp: checkEpisode })
 
   SEASONAL.onQueueUpdated((queue) => {
     grabQueue.value = Array.isArray(queue) ? queue : []
@@ -752,11 +595,16 @@ export function startGrabClient () {
   // The store follows the whole settings object: only a change to what the timer depends on re-arms it, so an unrelated settings
   // write does not push the next poll back by a full interval.
   let pollKey = null
+  let on = false
   seasonalSettings.subscribe((s) => {
     const key = `${!!(s.autoGrab && s.enabled)}:${s.pollIntervalSec}`
     if (key === pollKey) return
     pollKey = key
-    if (s.autoGrab && s.enabled) scheduleNextPoll()
+    // At app start, and when AutoGrab is switched on, the first check comes soon: an episode released while the app was closed
+    // (or while AutoGrab was off) should not wait a whole interval.
+    const justOn = !on && !!(s.autoGrab && s.enabled)
+    on = !!(s.autoGrab && s.enabled)
+    if (on) scheduleNextPoll(justOn ? FIRST_POLL_SEC : null)
     else {
       clearPollTimer()
       grabMeta.value = { ...grabMeta.value, nextPollAt: null, running: false }
@@ -778,13 +626,25 @@ function connectReleaseIndexEventStream () {
   })
 }
 
+/**
+ * Look at one episode now. A sweep already running is waited for first: `checkNow` would hand back that sweep and the episode
+ * would not be looked at.
+ * @param {{ anilistId: number, episode: number }} o
+ */
+async function checkEpisode ({ anilistId, episode }) {
+  while (sweepPromise) await sweepPromise.catch(() => {})
+  return checkNow({ manual: false, anilistId, episode })
+}
+
 /** @param {{ anilistId: number, episode: number }} lead */
 async function wakeForReleaseIndexEvent ({ anilistId, episode }) {
   const s = getSeasonalSettings()
   if (!s.enabled || !s.autoGrab || !Helper.isAuthorized()) return
   const entry = (await getSeasonalListEntries()).find((e) => Number(e.media?.id) === anilistId)
   if (!entry || Number(entry.progress || 0) >= episode) return
-  await checkNow({ manual: false, anilistId, episode })
+  // The event says the server has something new for this episode: what was read before it is dropped, so the check reads again.
+  releaseIndexClient()?.forget({ anilistId, nextEpisode: episode })
+  await checkEpisode({ anilistId, episode })
 }
 
 /**
@@ -796,14 +656,12 @@ async function wakeForReleaseIndexEvent ({ anilistId, episode }) {
  *
  * @param {{ anilistId: number, episode?: number }} opts
  */
-export async function grabShow ({ anilistId, episode, debug = false, thorough = false, preferredGroup = '' } = {}) {
+export async function grabShow ({ anilistId, episode, preferredGroup = '' } = {}) {
   if (anilistId == null) return { ok: false, reason: 'bad_args' }
   const res = await checkNow({
     manual: true,
     anilistId,
     episode: episode != null ? episode : undefined,
-    debug,
-    thorough,
     preferredGroup
   })
   return withManualPicker(res, anilistId, episode)
@@ -820,18 +678,18 @@ export async function grabShow ({ anilistId, episode, debug = false, thorough = 
  * user was avoiding by asking for the whole set at once. The lock only applies to episodes
  * *after* the first, so the first is still chosen on merit.
  *
- * @param {{ anilistId: number, progress: number, latestAired: number, max?: number, debug?: boolean }} opts
+ * @param {{ anilistId: number, progress: number, latestAired: number, max?: number }} opts
  */
-export async function grabMissing ({ anilistId, progress = 0, latestAired = 0, max = 8, debug = false } = {}) {
+export async function grabMissing ({ anilistId, progress = 0, latestAired = 0, max = 8 } = {}) {
   if (anilistId == null) return { ok: false, reason: 'bad_args' }
   const eps = missingEpisodeList(progress, latestAired, max)
-  const { results, group } = await runMissingSequence(eps, (episode, { preferredGroup, index }) =>
-    grabShow({ anilistId, episode, debug: debug && index === 0, thorough: true, preferredGroup })
+  const { results, group } = await runMissingSequence(eps, (episode, { preferredGroup }) =>
+    grabShow({ anilistId, episode, preferredGroup })
   )
   const enqueued = results.filter((r) => r?.ok && (r.enqueued > 0 || r.matched > 0)).length
   // The run's first miss opens the picker; the rest stay on the ledger for the banner.
   const picker = results.find((r) => r?.picker)?.picker
-  return { ok: true, episodes: eps, results, enqueued, group, debug: results[0]?.debug, ...(picker ? { picker } : {}) }
+  return { ok: true, episodes: eps, results, enqueued, group, ...(picker ? { picker } : {}) }
 }
 
 /**
@@ -854,6 +712,19 @@ export async function dismissGrab ({ anilistId, episode } = {}) {
 export async function declineGrab ({ anilistId, episode, reason = 'user' } = {}) {
   if (anilistId == null || episode == null) return false
   await SEASONAL.declineGrab({ anilistId, episode, reason })
+  await refreshGrabQueue()
+  return true
+}
+
+/**
+ * The viewer removed a torrent in Downloads, or stopped one of its episodes: what AutoGrab took from it is recorded as not
+ * wanted, like a file deleted in the Library, so the next check does not download it again. Retry and Download best still fetch it.
+ * @param {string} infoHash
+ * @param {{ episode?: number | null }} [o] `episode`: only that episode of the torrent
+ */
+export async function declineRemovedTorrent (infoHash, { episode = null } = {}) {
+  if (!infoHash) return false
+  await SEASONAL.declineGrab({ infoHash, ...(episode != null ? { episode } : {}), reason: 'removed' })
   await refreshGrabQueue()
   return true
 }

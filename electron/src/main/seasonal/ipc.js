@@ -14,6 +14,7 @@ import {
   upsertGrab,
   dismissGrab,
   declineGrab,
+  declineGrabsOfHash,
   undeclineGrab,
   isDeclined,
   pruneGrabsByProgress
@@ -115,6 +116,8 @@ export function registerSeasonalIpc (appCtx) {
       grabStatus: grab?.status || null,
       // With the status, enough for the sweep to tell a used-up dead-swarm cap (`deadRetriesExhausted`).
       grabReason: grab?.reason || null,
+      // The release the episode's last try took: after a download that moved nothing, the next pick is asked for without it.
+      grabHash: grab?.hash || null,
       deadRetries: Number(grab?.deadRetries) || 0
     }
   })
@@ -136,8 +139,10 @@ export function registerSeasonalIpc (appCtx) {
     return true
   })
 
-  ipcMain.handle('seasonal:declineGrab', (_e, { anilistId, episode, reason } = {}) => {
-    if (anilistId != null && episode != null) declineGrab(anilistId, episode, reason)
+  ipcMain.handle('seasonal:declineGrab', (_e, { anilistId, episode, infoHash, reason } = {}) => {
+    // By torrent (the viewer removed it in Downloads): every episode AutoGrab took from it, or the one named.
+    if (infoHash) declineGrabsOfHash(infoHash, { episode, reason })
+    else if (anilistId != null && episode != null) declineGrab(anilistId, episode, reason)
     broadcastQueue(appCtx)
     return true
   })

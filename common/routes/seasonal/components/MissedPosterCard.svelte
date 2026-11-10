@@ -15,15 +15,11 @@
   import { baseFontSize, resizeObserver } from '@/modules/util.js'
   import { settings } from '@/modules/settings.js'
   import { mediaCache, fromCache } from '@/modules/cache.js'
-  import { CalendarDays, Tv, Clock, Download, RotateCcw, AlertTriangle, Bug, Pause, Lock } from 'lucide-svelte'
+  import { CalendarDays, Tv, Clock, Download, RotateCcw, AlertTriangle, Pause, Lock } from 'lucide-svelte'
   import { privatelyAvailableNote } from '@/modules/seasonal/grab/privateAvailability.js'
   import { openAnimeDetails, canPlayOrGrabEpisode } from '@/modules/seasonal/hooks.js'
   import { modal } from '@/modules/navigation.js'
-  import {
-    grabQueue,
-    openGrabDebug,
-    retryGrab
-  } from '@/modules/seasonal/grab/client.js'
+  import { grabQueue, retryGrab } from '@/modules/seasonal/grab/client.js'
   import { eventReasonInfo, reasonLabel } from '@/modules/seasonal/grab/reasons.js'
   import { seasonalSettings } from '@/modules/seasonal/settings.js'
   import { openOverridesPanel } from '@/modules/seasonal/overridesPanel.js'
@@ -223,9 +219,8 @@
     if (ev.reason === 'paused') return `Paused · Ep ${ev.episode}`
     if (ev.status === 'downloading') return `Downloading · Ep ${ev.episode}`
     if (ev.status === 'queued' || ev.status === 'matched') return `Queued · Ep ${ev.episode}`
-    // The reason is the hover's own red line, so the title says only what happened to which episode.
-    if (ev.status === 'failed') return `Failed · Ep ${ev.episode}`
-    if (ev.status === 'skipped') return `Skipped · Ep ${ev.episode}`
+    // The reason is the hover's own red line, so the title says only which episode was not downloaded.
+    if (ev.status === 'failed' || ev.status === 'skipped') return `Not downloaded · Ep ${ev.episode}`
     return ev.status
   }
 
@@ -294,7 +289,7 @@
 
   /** @param {MouseEvent} [e] */
   function handlePosterClick (e) {
-    // A click inside the AutoGrab popover or on its mark is the popover's, never the poster's (Debug opened the search).
+    // A click inside the AutoGrab popover or on its mark is the popover's, never the poster's.
     if (e?.target instanceof Element && e.target.closest('.grab-mark-wrap, [data-popover]')) return
     if (clickTimer) clearTimeout(clickTimer)
     clickTimer = setTimeout(() => {
@@ -342,12 +337,11 @@
     $seasonalSettings.perShow?.[media?.id]?.autoGrabGroup
   ))
 
-  // Debug opens the debug panel on this show and its recorded miss; it starts nothing. A fresh check (a real grab that can
-  // download) is the panel's own button.
-  function openFailDebug () {
+  // See releases: the release list of the episode the mark is about, which shows what was found and in what order.
+  function openFailReleases () {
     grabHover = false
-    if (!media?.id) return
-    openGrabDebug({ anilistId: media.id, event: grabEvent })
+    if (!media?.id || !grabEvent) return
+    modal.open(modal.TORRENT_MENU, { media, episode: Number(grabEvent.episode) })
   }
 
   function openFailFixSearch () {
@@ -355,9 +349,9 @@
     openOverridesPanel({ anilistId: media?.id })
   }
 
-  /** Double-click: the menu's Download best (Shift: a debug grab). */
-  function grabNext (e) {
-    return showMenu?.downloadBest(e)
+  /** Double-click: the menu's Download best. */
+  function grabNext () {
+    return showMenu?.downloadBest()
   }
 
   function onGrabBadgeEnter () {
@@ -398,7 +392,7 @@
    */
   function openGrabPicker (picker) {
     if (!media?.id) return
-    toast.message(reasonLabel(picker.reason))
+    toast.message(`${anilistClient.title(media)} · Episode ${picker.episode}`, { description: reasonLabel(picker.reason) })
     modal.open(modal.TORRENT_MENU, { media, episode: picker.episode })
   }
 
@@ -499,13 +493,6 @@
               {#if grabReason && showFailActions}
                 <div class="grab-hover-fail text-danger">{grabReason.label}</div>
                 <div class="grab-hover-summary">{grabReason.summary}</div>
-                {#if grabReason.steps?.length}
-                  <ol class="grab-hover-steps">
-                    {#each grabReason.steps.slice(0, 1) as step}
-                      <li>{step}</li>
-                    {/each}
-                  </ol>
-                {/if}
               {:else}
                 <!-- The group only when the file name doesn't already start with it (owner 2026-11-09: "Do not duplicate information"). -->
                 {#if grabEvent.group && !String(grabEvent.title || '').toLowerCase().includes(`[${String(grabEvent.group).toLowerCase()}]`)}
@@ -525,8 +512,8 @@
               {/if}
               {#if showFailActions}
                 <div class="grab-hover-actions">
-                  <button type="button" class="grab-hover-btn primary" on:click|stopPropagation={openFailDebug}>
-                    <Bug size="1.2rem" /> Debug
+                  <button type="button" class="grab-hover-btn primary" on:click|stopPropagation={openFailReleases}>
+                    See releases
                   </button>
                   {#if showFixSearchHint(grabReason?.code)}
                     <button type="button" class="grab-hover-btn" on:click|stopPropagation={openFailFixSearch}>
@@ -809,16 +796,7 @@
     margin-top: 0.2rem;
     color: rgba(255, 255, 255, 0.78);
   }
-  .grab-hover-steps {
-    margin: 0.35rem 0 0;
-    padding-left: 1.15rem;
-    font-size: 1rem;
-    line-height: 1.35;
-    color: rgba(255, 255, 255, 0.68);
-  }
-  .grab-hover-steps li {
-    margin-bottom: 0.2rem;
-  }
+
   .grab-hover-actions {
     display: flex;
     flex-direction: column;

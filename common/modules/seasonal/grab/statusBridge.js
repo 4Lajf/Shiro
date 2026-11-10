@@ -5,7 +5,7 @@
 import { SEASONAL } from '@/modules/bridge.js'
 import Debug from 'debug'
 
-import { deadSwarmVerdict } from './hashRematch.js'
+import { createStallClock, deadSwarmVerdict } from './hashRematch.js'
 
 const debug = Debug('ui:seasonal:status')
 
@@ -21,8 +21,14 @@ let timeSensitive = true
 let lastSyncAt = 0
 /** With nothing in flight the quiet tick only re-checks ready rows (files deleted outside the app) this often. */
 const IDLE_SYNC_MS = 60_000
-/** @type {null | { stagingTorrents: any, seedingTorrents: any, completedTorrents: any, loadedTorrent: any, loadingSession: any }} */
+/** @type {null | { stagingTorrents: any, seedingTorrents: any, completedTorrents: any, loadedTorrent: any, loadingSession: any, network: any }} */
 let stores = null
+/** Called with `{ anilistId, episode }` when a download is given up for moving nothing, so the next release is asked for at once. */
+let onGaveUp = null
+/** Stops a given-up download where it is (its files stay, the viewer can resume it): set at start from torrent.js. */
+let pauseStuck = null
+/** When each torrent being downloaded last received bytes, as seen while the app runs (hashRematch.js). */
+const stallClock = createStallClock()
 
 function sessionReady () {
   // Avoid false "torrent_removed" while WebTorrent restores / reconnects (stores are empty).
@@ -61,10 +67,7 @@ async function nextState (ev, torrent) {
     return {
       status: 'failed',
       reason: 'delivery_unverified',
-      detail: {
-        cause: 'file_selection_vetoed',
-        message: 'Shiru could not safely select the requested episode from this torrent. No video was selected; inspect the release or choose another one.'
-      }
+      detail: { cause: 'file_selection_vetoed' }
     }
   }
   const progress = Number(torrent.progress) || 0
@@ -81,10 +84,7 @@ async function nextState (ev, torrent) {
     return {
       status: 'failed',
       reason: 'delivery_unverified',
-      detail: {
-        cause: 'delivery_unverified',
-        message: 'The torrent completed, but Shiru could not independently prove a completed file for this exact season and episode. It was not marked ready.'
-      }
+      detail: { cause: 'delivery_unverified' }
     }
   }
 
@@ -146,10 +146,7 @@ async function cleanupReadyOrphans (queue, byHash) {
         ...ev,
         status: 'failed',
         reason: 'delivery_unverified',
-        detail: {
-          cause: 'delivery_unverified',
-          message: 'The torrent is still available, but Shiru has no independently verified completed file for this exact season and episode.'
-        },
+        detail: { cause: 'delivery_unverified' },
         updatedAt: Date.now()
       })
       continue
@@ -168,7 +165,11 @@ async function cleanupReadyOrphans (queue, byHash) {
 async function syncOnce () {
   // During restore/reconnect the stores are deliberately empty. Do not transition a ledger
   // row based on a half-restored worker or a stale volatile proof witness.
-  if (!sessionReady()) return
+  if (!sessionReady()) {
+    // Torrents coming back after a restore start their stuck-download clock again.
+    stallClock.clear()
+    return
+  }
   let queue = []
   try {
     queue = await SEASONAL.getQueue()
@@ -181,6 +182,13 @@ async function syncOnce () {
   const byHash = new Map(torrents.map((t) => [String(t.infoHash || '').toLowerCase(), t]))
   const now = Date.now()
   const ready = sessionReady()
+  // Only what the engine is downloading can be stuck: the staging list. A paused download sits in the completed list, a playing
+  // one is the loaded torrent, and one queued behind higher-priority downloads (`priorityPaused`) is waiting, not stuck. With the
+  // computer offline nothing can arrive for any release, so nothing is judged and every wait starts again once it is back.
+  const offline = stores.network?.value === 'offline'
+  const staged = new Map((stores.stagingTorrents.value || []).map((t) => [String(t.infoHash || '').toLowerCase(), t]))
+  for (const [hash, t] of staged) stallClock.note(hash, t, now, { held: offline || !!t.priorityPaused })
+  stallClock.keepOnly(new Set(staged.keys()))
 
   const active = (queue || []).filter((ev) =>
     ev?.hash && (
@@ -204,14 +212,13 @@ async function syncOnce () {
         next = await nextState(ev, torrent)
         if (!next || !sessionReady()) return
       }
-      // A staged grab that joined a swarm and still moved nothing is abandoned so the
-      // next ranked candidate gets a turn — the alternative is an episode that sits
-      // queued forever behind a torrent nobody is seeding.
-      if (next.status !== 'ready' && next.status !== 'failed') {
-        const { dead, exhausted } = deadSwarmVerdict(torrent, ev, { now })
+      // A download that has received nothing for five minutes, whether it never started or stopped part-way, is given up so
+      // the next release gets a turn; the alternative is an episode that sits behind a torrent nobody is sending.
+      if (!offline && next.status !== 'ready' && next.status !== 'failed' && next.reason !== 'paused' && staged.has(hash) && !staged.get(hash).priorityPaused) {
+        const { dead, exhausted } = deadSwarmVerdict(ev, { now, idleSince: stallClock.idleSince(hash) })
         if (dead) {
           const deadRetries = (Number(ev.deadRetries) || 0) + 1
-          debug(`${ev.anilistId}:${ev.episode} dead swarm (try ${deadRetries}) → ${exhausted ? 'skipped' : 'failed'}`)
+          debug(`${ev.anilistId}:${ev.episode} no bytes for 5 min (try ${deadRetries}) → ${exhausted ? 'skipped' : 'failed'}`)
           await SEASONAL.upsertGrab({
             ...ev,
             // `skipped` stops the cycle; `failed` leaves the episode retriable with a
@@ -221,6 +228,9 @@ async function syncOnce () {
             deadRetries,
             updatedAt: now
           })
+          // Left running, it could wake up later and download the episode a second time beside the next release.
+          try { await pauseStuck?.(hash) } catch (e) { debug('pausing a stuck download failed', e) }
+          if (!exhausted) Promise.resolve().then(() => onGaveUp?.({ anilistId: ev.anilistId, episode: ev.episode })).catch((e) => debug('retry after a stuck download failed', e))
           continue
         }
       }
@@ -306,13 +316,18 @@ export function requestStatusBridgeSync () {
 
 /**
  * Start watching torrent stores. Idempotent.
+ * @param {{ onGaveUp?: (t: { anilistId: number, episode: number }) => any }} [o] `onGaveUp`: asked to look at an episode again
+ *   when its download is given up for moving nothing
  */
-export async function startStatusBridge () {
+export async function startStatusBridge ({ onGaveUp: gaveUp = null } = {}) {
   if (started) return
   started = true
+  onGaveUp = gaveUp
   try {
-    const mod = await import('@/modules/torrent.js')
+    const [mod, net] = await Promise.all([import('@/modules/torrent.js'), import('@/modules/networking.js')])
+    pauseStuck = mod.pause
     stores = {
+      network: net.status,
       stagingTorrents: mod.stagingTorrents,
       seedingTorrents: mod.seedingTorrents,
       completedTorrents: mod.completedTorrents,

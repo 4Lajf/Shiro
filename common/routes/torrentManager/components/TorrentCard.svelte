@@ -14,6 +14,7 @@
   import { getId } from '@/modules/anime/animehash.js'
   import { modal, page } from '@/modules/navigation.js'
   import { openEpisodePicker } from '@/modals/episode/EpisodePickerModal.svelte'
+  import { declineRemovedTorrent } from '@/modules/seasonal/grab/client.js'
 
   export let data
   export let current = false
@@ -69,8 +70,10 @@
     stage(infoHash, null, infoHash)
   }
 
+  // A torrent AutoGrab took and the viewer removes is not downloaded again by the next check.
   function removeFromList () {
     if (!infoHash) return
+    declineRemovedTorrent(infoHash)
     untrack(infoHash, { destroyStore: false })
   }
 
@@ -78,6 +81,7 @@
     if (!infoHash) return
     const label = data.name ? AnimeResolver.cleanFileName(data.name) : infoHash
     if (typeof window !== 'undefined' && !window.confirm(`Remove "${label}" from the list and delete its files from disk?`)) return
+    declineRemovedTorrent(infoHash)
     untrack(infoHash, { destroyStore: true })
   }
 
@@ -414,6 +418,8 @@
       ? `Stop downloading ${label}? It is the last one left, so the torrent is removed from the list. Files already downloaded are kept.`
       : `Stop downloading ${label}? Files already downloaded are kept.`
     if (typeof window !== 'undefined' && !window.confirm(question)) return
+    if (last) declineRemovedTorrent(infoHash)
+    else if (row.episode != null) declineRemovedTorrent(infoHash, { episode: row.episode })
     dropEpisode(infoHash, row.index)
   }
 </script>
