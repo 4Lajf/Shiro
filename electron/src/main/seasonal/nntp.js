@@ -8,6 +8,10 @@
  *
  * One connection per instance. Pooling lives a layer up in `usenetFetch.js`, so this file
  * stays a straight reading of the protocol.
+ *
+ * Every failure carries a `code` the downloader turns into words: `AUTH_FAILED` (the server refused the login: 481/482/502 to
+ * AUTHINFO, or 480 to a command), `ARTICLE_MISSING` (430), and the connection kinds (`ECONNREFUSED` and the other socket codes,
+ * `ETIMEDOUT`, `CONNECTION_CLOSED`, `SERVER_REFUSED` for a greeting or reply the server would not serve).
  */
 import net from 'node:net'
 import tls from 'node:tls'
@@ -17,23 +21,36 @@ const debug = Debug('ui:seasonal:nntp')
 
 /** Long enough for a slow provider handshake, short enough to fail a dead host fast. */
 const CONNECT_TIMEOUT_MS = 15_000
-const COMMAND_TIMEOUT_MS = 60_000
+/** A command fails when the server sends nothing for this long (reset by every chunk, so a slow long body is not cut off). */
+const IDLE_TIMEOUT_MS = 60_000
 
 /** Article bodies terminate with a lone dot on its own line. */
 const TERMINATOR = Buffer.from('\r\n.\r\n')
 
+/**
+ * @param {string} message
+ * @param {string} code
+ */
+function nntpError (message, code) {
+  const err = new Error(message)
+  // @ts-ignore
+  err.code = code
+  return err
+}
+
 export class NntpConnection {
   /**
-   * @param {{ host: string, port?: number, tls?: boolean, user?: string, pass?: string }} opts
+   * @param {{ host: string, port?: number, tls?: boolean, user?: string, pass?: string, connectTimeoutMs?: number, idleTimeoutMs?: number, ca?: string | Buffer }} opts
    */
   constructor (opts) {
     this.opts = opts
     this.socket = null
     /** Bytes received since the last command completed. */
     this.buffer = Buffer.alloc(0)
-    /** @type {null | { resolve: Function, reject: Function, wantsBody: boolean, timer: any }} */
+    /** @type {null | { resolve: Function, reject: Function, wantsBody: boolean, timer: any, line?: string, body?: { parts: Buffer[], len: number, tail: Buffer } }} */
     this.pending = null
     this.connected = false
+    this.idleTimeoutMs = Number(opts.idleTimeoutMs) || IDLE_TIMEOUT_MS
   }
 
   connect () {
@@ -42,13 +59,15 @@ export class NntpConnection {
       const port = Number(this.opts.port) || (useTls ? 563 : 119)
       const onError = (e) => { this.destroy(); reject(e) }
 
+      // The certificate is always checked. `ca` adds a certificate authority to trust besides the system's (the selftest's own
+      // server); nothing turns the check off. A server named by its address is matched by that address, not by a server name.
       const socket = useTls
-        ? tls.connect({ host, port, servername: host })
+        ? tls.connect({ host, port, ...(net.isIP(host) ? {} : { servername: host }), ...(this.opts.ca ? { ca: this.opts.ca } : {}) })
         : net.connect({ host, port })
       this.socket = socket
-      socket.setTimeout(CONNECT_TIMEOUT_MS)
+      socket.setTimeout(Number(this.opts.connectTimeoutMs) || CONNECT_TIMEOUT_MS)
       socket.once('error', onError)
-      socket.once('timeout', () => onError(new Error(`NNTP connect to ${host} timed out`)))
+      socket.once('timeout', () => onError(nntpError('NNTP connect timed out', 'ETIMEDOUT')))
 
       // The greeting arrives unsolicited, so it is read as if it were a command reply.
       this.pending = { resolve, reject, wantsBody: false, timer: null }
@@ -58,7 +77,8 @@ export class NntpConnection {
         if (this.pending) {
           const p = this.pending
           this.pending = null
-          p.reject(new Error('NNTP connection closed'))
+          clearTimeout(p.timer)
+          p.reject(nntpError('NNTP connection closed', 'CONNECTION_CLOSED'))
         }
       })
       socket.once(useTls ? 'secureConnect' : 'connect', () => {
@@ -68,9 +88,17 @@ export class NntpConnection {
       })
     }).then(async (greeting) => {
       if (!/^20[01]/.test(String(greeting.line))) {
-        throw new Error(`NNTP rejected connection: ${greeting.line}`)
+        this.destroy()
+        throw nntpError(`NNTP rejected connection: ${greeting.line}`, 'SERVER_REFUSED')
       }
-      if (this.opts.user) await this.#authenticate()
+      if (this.opts.user) {
+        try {
+          await this.#authenticate()
+        } catch (e) {
+          this.destroy()
+          throw e
+        }
+      }
       this.connected = true
       return this
     })
@@ -81,9 +109,9 @@ export class NntpConnection {
     // 381 = "password required", 281 = already accepted on the username alone.
     if (/^381/.test(user.line)) {
       const pass = await this.command(`AUTHINFO PASS ${this.opts.pass || ''}`)
-      if (!/^281/.test(pass.line)) throw new Error(`NNTP auth failed: ${pass.line}`)
+      if (!/^281/.test(pass.line)) throw authError(pass.line)
     } else if (!/^281/.test(user.line)) {
-      throw new Error(`NNTP auth failed: ${user.line}`)
+      throw authError(user.line)
     }
   }
 
@@ -93,18 +121,18 @@ export class NntpConnection {
    * @returns {Promise<{ line: string, body: Buffer | null }>}
    */
   command (line, wantsBody = false) {
-    if (!this.socket || this.socket.destroyed) return Promise.reject(new Error('NNTP not connected'))
+    if (!this.socket || this.socket.destroyed) return Promise.reject(nntpError('NNTP not connected', 'CONNECTION_CLOSED'))
     if (this.pending) return Promise.reject(new Error('NNTP command already in flight'))
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending = null
         this.destroy()
-        reject(new Error(`NNTP command timed out: ${line.split(' ')[0]}`))
-      }, COMMAND_TIMEOUT_MS)
+        reject(nntpError(`NNTP command timed out: ${line.split(' ')[0]}`, 'ETIMEDOUT'))
+      }, this.idleTimeoutMs)
       timer.unref?.()
       this.pending = { resolve, reject, wantsBody, timer }
       // Credentials must never reach the log.
-      debug(`> ${/^AUTHINFO PASS/i.test(line) ? 'AUTHINFO PASS ***' : line}`)
+      debug(`> ${/^AUTHINFO (PASS|USER)/i.test(line) ? line.split(' ').slice(0, 2).join(' ') + ' ***' : line}`)
       this.socket.write(line + '\r\n')
     })
   }
@@ -120,43 +148,64 @@ export class NntpConnection {
     // 430 = no such article. That is the normal "this segment is missing" answer, and the
     // caller needs to tell it apart from a transport failure to decide whether to retry
     // on another provider or give up on the download.
-    if (/^430/.test(res.line)) {
-      const err = new Error(`article missing: ${id}`)
-      err.code = 'ARTICLE_MISSING'
-      throw err
-    }
-    if (!/^22[02]/.test(res.line)) throw new Error(`NNTP BODY failed: ${res.line}`)
+    if (/^430/.test(res.line)) throw nntpError(`article missing: ${id}`, 'ARTICLE_MISSING')
+    // 480 = this connection is not logged in (no account given, or the login lapsed).
+    if (/^480/.test(res.line)) throw nntpError(`NNTP BODY needs login: ${res.line}`, 'AUTH_FAILED')
+    if (!/^22[02]/.test(res.line)) throw nntpError(`NNTP BODY failed: ${res.line}`, 'SERVER_REFUSED')
     return res.body || Buffer.alloc(0)
   }
 
   /** @param {Buffer} chunk */
   #onData (chunk) {
-    this.buffer = this.buffer.length ? Buffer.concat([this.buffer, chunk]) : chunk
     const p = this.pending
+    p?.timer?.refresh?.()
+    if (p?.body) {
+      this.#onBodyData(chunk)
+      return
+    }
+    this.buffer = this.buffer.length ? Buffer.concat([this.buffer, chunk]) : chunk
     if (!p) return
 
     const nl = this.buffer.indexOf('\r\n')
     if (nl < 0) return
     const line = this.buffer.subarray(0, nl).toString('latin1')
 
-    if (!p.wantsBody) {
+    // A single-line reply, or a failure status on a multi-line command (it has no body to wait for).
+    if (!p.wantsBody || !/^2\d\d/.test(line)) {
       this.buffer = this.buffer.subarray(nl + 2)
       this.#settle({ line, body: null })
       return
     }
 
-    // A failure status on a multi-line command has no body to wait for.
-    if (!/^2\d\d/.test(line)) {
-      this.buffer = this.buffer.subarray(nl + 2)
-      this.#settle({ line, body: null })
+    // The body is collected as a list of chunks and joined once (re-joining on every chunk copies an article many times over).
+    // The stream kept starts at the status line's CRLF, so an empty body is the terminator alone.
+    p.line = line
+    p.body = { parts: [], len: 0, tail: Buffer.alloc(0) }
+    const rest = this.buffer.subarray(nl)
+    this.buffer = Buffer.alloc(0)
+    this.#onBodyData(rest)
+  }
+
+  /** @param {Buffer} chunk */
+  #onBodyData (chunk) {
+    const p = this.pending
+    const b = p.body
+    // The terminator can straddle two chunks: search the previous chunk's last bytes together with this one.
+    const window = b.tail.length ? Buffer.concat([b.tail, chunk]) : chunk
+    const at = window.indexOf(TERMINATOR)
+    b.parts.push(chunk)
+    const before = b.len
+    b.len += chunk.length
+    if (at < 0) {
+      b.tail = Buffer.from(window.subarray(Math.max(0, window.length - (TERMINATOR.length - 1))))
       return
     }
-
-    const end = this.buffer.indexOf(TERMINATOR, nl)
-    if (end < 0) return
-    const body = this.buffer.subarray(nl + 2, end)
-    this.buffer = this.buffer.subarray(end + TERMINATOR.length)
-    this.#settle({ line, body: unstuffDots(body) })
+    const end = before - b.tail.length + at
+    const all = Buffer.concat(b.parts, b.len)
+    const body = end > 2 ? all.subarray(2, end) : Buffer.alloc(0)
+    const after = all.subarray(end + TERMINATOR.length)
+    this.buffer = after.length ? Buffer.from(after) : Buffer.alloc(0)
+    this.#settle({ line: p.line, body: unstuffDots(body) })
   }
 
   /** @param {{ line: string, body: Buffer | null }} value */
@@ -178,6 +227,17 @@ export class NntpConnection {
     try { this.socket?.destroy() } catch { /* already gone */ }
     this.socket = null
   }
+}
+
+/**
+ * A refused login. 481/482/502 to AUTHINFO are the server saying no to these credentials; any other reply (a busy or broken
+ * server) is a server refusal, not a wrong password.
+ * @param {string} line
+ */
+function authError (line) {
+  return /^(481|482|502)/.test(String(line))
+    ? nntpError(`NNTP auth failed: ${line}`, 'AUTH_FAILED')
+    : nntpError(`NNTP auth not accepted: ${line}`, 'SERVER_REFUSED')
 }
 
 /**
