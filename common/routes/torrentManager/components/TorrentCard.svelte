@@ -270,7 +270,7 @@
       : isPausedState
         ? 'Paused'
         : 'Completed')
-    : data.paused ? 'Paused' : data.priorityPaused
+    : data.paused ? 'Paused' : (data.priorityPaused || data.waiting)
       ? 'Queued'
       : data.progress === 1
         ? (data.stopped ? 'Completed' : 'Seeding')

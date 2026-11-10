@@ -142,16 +142,23 @@ const scenarios = {
     const dir = path.join(root, 'watching')
     const pack = await seedPack('Pack Two')
     const single = await seedSingle('Solo One - 01')
-    const { stage, play, destroy } = makeWorker({ dir })
+    const { stage, play, destroy, worker, messages } = makeWorker({ dir })
     // The watched episode has no peer yet, so it stays unfinished.
     const watched = await play(single, { episodes: [1] }, 0)
     const queued = await stage(pack, { episodes: [1] })
     connect(queued)
     await pause(1_500)
     assert.ok(queued.downloaded < 4 * PIECE, `the queued pack waits while an episode is watched (${queued.downloaded} bytes fetched)`)
+    // Its row says it waits its turn ("Queued"); with nothing said it read "Stalled" (walk in the app, 2026-11-10).
+    worker.reportActivity()
+    await until(() => listed(messages, 'staging', pack), 'the queued pack is listed')
+    assert.equal(listed(messages, 'staging', pack).waiting, true, 'the app is told the queued pack waits for the watched episode')
     connect(watched)
     await until(() => watched.files[0].done, 'the watched episode finishes')
     await until(() => queued.files[0].done, 'the queued episode downloads once the watched one is whole')
+    worker.reportActivity()
+    await pause(100)
+    assert.ok(!listed(messages, 'staging', pack)?.waiting, 'and no longer waits once the watched episode is whole')
     await pause(1_000)
     assert.ok(untouched(queued.files[1]) && untouched(queued.files[2]), 'the rest of the queued pack was not downloaded')
     await destroy()
@@ -174,6 +181,30 @@ const scenarios = {
     assert.ok(worker.torrents.includes(first) && !first.destroyed, 'the pack is still loaded')
     assert.ok(untouched(first.files[0]) && untouched(first.files[1]), 'the episodes of the pack that were never watched were not downloaded')
     assert.ok(await onDisk(dir, pack, 'Pack Three - 03.mkv'), 'the watched episode is on disk byte for byte')
+    await destroy()
+  },
+
+  // Walk in the app, 2026-11-10: half a minute into an episode played from a pack, with the episode whole and no peer connected,
+  // the viewer was told "No peers found, try using a different torrent." The check looked at the whole pack, which is never
+  // whole when one episode is wanted. A torrent with everything it is wanted for needs no peer.
+  async 'watched-episode-needs-no-peers' () {
+    const dir = path.join(root, 'no-peers')
+    const pack = await seedPack('Pack Thirteen')
+    const { play, messages, destroy } = makeWorker({ dir })
+    const started = Date.now()
+    const torrent = await play(pack, { episodes: [3] }, 2)
+    connect(torrent)
+    await until(() => torrent.files[2].done, 'the watched episode of the pack finishes')
+    // The only seeder leaves the swarm.
+    await new Promise(resolve => seeder.remove(pack.infoHash, { destroyStore: false }, resolve))
+    for (const wire of [...torrent.wires]) wire.destroy()
+    await until(() => torrent.numPeers === 0, 'no peer is connected')
+    // The worker looks 30 s after the torrent is loaded.
+    await pause(Math.max(0, 31_500 - (Date.now() - started)))
+    assert.equal(torrent.numPeers, 0, 'still no peer when the worker looks')
+    const said = messages.filter(message => message.type === 'error' || message.type === 'info').map(message => String(message.data))
+    assert.ok(!said.some(text => /No peers found/.test(text)), `a watched episode that is whole is no "No peers found" (${JSON.stringify(said)})`)
+    assert.ok(!said.some(text => /Availability Warning/.test(text)), 'nor a warning that the release is poorly seeded')
     await destroy()
   },
 
@@ -367,6 +398,30 @@ const scenarios = {
     await destroy()
   },
 
+  // Walk in the app, 2026-11-10: a setting changed in Settings reaches the worker while the app runs. The app sends the change
+  // as 'updateSettings' (electron and capacitor preload.js); the worker knew only 'settings', so a new seeding limit did nothing
+  // until the next start.
+  async 'settings-apply-while-running' () {
+    const dir = path.join(root, 'settings-live')
+    const [a, b, c] = [await seedSingle('Solo Live - 01'), await seedSingle('Solo Live - 02'), await seedSingle('Solo Live - 03')]
+    const { stage, send, messages, worker, destroy } = makeWorker({ dir })
+    for (const release of [a, b, c]) {
+      const torrent = await stage(release)
+      connect(torrent)
+      await until(() => torrent.done, `${release.name} finishes`)
+      await until(() => listed(messages, 'seeding', release), `${release.name} is listed as seeding`)
+    }
+    assert.ok([a, b, c].every(release => listed(messages, 'seeding', release).stopped === false), 'no limit: all three are shared')
+    // The message the app sends when a setting changes.
+    await send('updateSettings', { ...worker.settings, seedingLimit: 2 })
+    await until(() => listed(messages, 'seeding', a)?.stopped === true, 'a seeding limit of 2 set while the app runs stops the oldest', 4_000)
+    assert.ok(listed(messages, 'seeding', b).stopped === false && listed(messages, 'seeding', c).stopped === false, 'the two newest are still shared')
+    await send('updateSettings', { ...worker.settings, seedingLimit: 0 })
+    await until(() => listed(messages, 'seeding', a)?.stopped === false, 'the limit taken away again, all three are shared', 4_000)
+    for (const release of [a, b, c]) assert.ok((await readFile(path.join(dir, `${release.name}.mkv`))).equals(release.content), `${release.name} is still on disk`)
+    await destroy()
+  },
+
   // Finding 3: a paused download stays loaded and in its list, fetches nothing, is still paused after a restart, and resumes
   // where it is.
   async 'pause-in-place' () {
@@ -394,6 +449,39 @@ const scenarios = {
     connect(again)
     await until(() => again.files[0].done, 'and it downloads what it was queued for')
     await second.destroy()
+  },
+
+  // Walk in the app, 2026-11-10: a peer that connects to a paused download is turned away, and the worker throws nothing. Other
+  // clients open the connection encrypted, as this seeder does by default; WebTorrent destroyed such a peer and then finished its
+  // encrypted handshake on it, which threw in the worker for every attempt ("Cannot read properties of null (reading 'private')").
+  async 'paused-turns-peers-away' () {
+    const dir = path.join(root, 'paused-peers')
+    const pack = await seedPack('Pack Twelve')
+    const { stage, send, messages, worker, destroy } = makeWorker({ dir })
+    const torrent = await stage(pack, { episodes: [1] })
+    await send('pause', pack.infoHash)
+    const thrown = []
+    const onThrown = error => thrown.push(error)
+    process.prependListener('uncaughtException', onThrown)
+    try {
+      const seed = seeder.torrents.find(candidate => candidate.infoHash === pack.infoHash)
+      await until(() => worker.torrentPort, 'the worker listens for peers')
+      for (let attempt = 0; attempt < 3; attempt++) {
+        seed.addPeer(`127.0.0.1:${worker.torrentPort}`)
+        await pause(700)
+      }
+      assert.deepEqual(thrown.map(error => error?.message), [], 'a peer turned away from a paused download throws nothing in the worker')
+      assert.ok(!messages.some(message => message.type === 'error'), 'and the viewer is shown no error')
+      assert.equal(torrent.downloaded, 0, 'nothing is fetched while it is paused')
+      assert.equal(torrent.wires.length, 0, 'and no connection stays open')
+      await send('resume', pack.infoHash)
+      seed.addPeer(`127.0.0.1:${worker.torrentPort}`)
+      await until(() => torrent.files[0].done, 'resumed, the same peer is let in and the episode downloads')
+      assert.deepEqual(thrown.map(error => error?.message), [], 'and still nothing was thrown')
+    } finally {
+      process.removeListener('uncaughtException', onThrown)
+    }
+    await destroy()
   },
 
   // Finding 3: a pack taken for one episode is finished when that episode is. It is listed as finished (100%), the download
@@ -439,7 +527,16 @@ const scenarios = {
 
 const only = process.argv[2]
 if (only && !scenarios[only]) throw new Error(`No scenario named ${only}. Known: ${Object.keys(scenarios).join(', ')}`)
-const timeout = setTimeout(() => rejectFailure(new Error('Download engine test exceeded 4 minutes')), 240_000)
+// A run that ends without having said so is a failed run, whatever ended it (2026-11-10: under load one stopped between two
+// scenarios with nothing printed, and `pnpm test` ended there with exit code 0).
+let finished = false
+process.on('exit', () => {
+  if (finished) return
+  console.error('download-engine selftest: stopped before its end')
+  process.exitCode = 1
+})
+const startedAt = Date.now()
+const timeout = setTimeout(() => rejectFailure(new Error('Download engine test exceeded 8 minutes')), 480_000)
 try {
   await Promise.race([failure, (async () => {
     for (const [name, run] of Object.entries(scenarios)) {
@@ -448,7 +545,8 @@ try {
       console.log(`passed: ${name}`)
     }
   })()])
-  console.log('download-engine selftest: all checks passed')
+  finished = true
+  console.log(`download-engine selftest: all checks passed (${Math.round((Date.now() - startedAt) / 1000)} s)`)
 } finally {
   clearTimeout(timeout)
   await Promise.all([...clients.values()].map(destroy => destroy()))
