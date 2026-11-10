@@ -359,6 +359,8 @@ export default class TorrentClient extends WebTorrent {
           staging: torrent.staging,
           priority: torrent._downloadPriority || 'normal',
           priorityPaused: !!torrent._priorityPaused,
+          // Held while an episode is watched ("Streamed Download"): the row says it waits its turn, not that it stalled.
+          waiting: !!torrent._watchHeld,
           numSeeders: torrent.wires.filter(wire => wire.isSeeder).length || 0,
           totalSeeders: torrent?.seeders || 0,
           numLeechers: (torrent.wires.length - torrent.wires.filter(wire => wire.isSeeder).length) || 0,
@@ -512,7 +514,8 @@ export default class TorrentClient extends WebTorrent {
     this.dispatch('magnet', { magnet: torrent.magnetURI, hash: torrent.infoHash })
     const timeout = setTimeout(() => {
       if (this.destroyed || torrent.destroyed) return
-      if (torrent.progress !== 1) {
+      // A torrent with everything it is wanted for needs no peer: a pack played for one episode is never whole.
+      if (!this.wantedDone(torrent)) {
         if (torrent.numPeers === 0 && this.networking !== 'offline') this.dispatchError('No peers found, try using a different torrent.')
       }
     }, 30_000)
@@ -692,6 +695,7 @@ export default class TorrentClient extends WebTorrent {
       added.announce = withoutRetiredTrackers(added.announce)
     })
     const torrent = await added
+    this.turnPeersAwayQuietly(torrent)
     torrent.current = current
     torrent.staging = !current
     torrent.date = new Date(Date.now() - 1_000).toUTCString()
@@ -722,7 +726,7 @@ export default class TorrentClient extends WebTorrent {
     const timeout = setTimeout(() => {
       const seeders = torrent?.wires?.filter(wire => wire.isSeeder)?.length
       if (!this.destroyed && !torrent.destroyed && torrent.current && !torrent.progress && !torrent.ready && torrent.numPeers === 0 && this.networking !== 'offline') this.dispatchError('No peers found, try using a different torrent.')
-      else if (!this.destroyed && !torrent.destroyed && torrent.current && torrent.progress < .95 && isValidNumber(seeders) && seeders < 5 && isValidNumber(torrent.numPeers) && torrent.numPeers < 25 && this.networking !== 'offline') this.dispatch('info', 'Availability Warning! This release is poorly seeded and likely will have playback issues such as buffering!')
+      else if (!this.destroyed && !torrent.destroyed && torrent.current && !this.wantedDone(torrent) && torrent.progress < .95 && isValidNumber(seeders) && seeders < 5 && isValidNumber(torrent.numPeers) && torrent.numPeers < 25 && this.networking !== 'offline') this.dispatch('info', 'Availability Warning! This release is poorly seeded and likely will have playback issues such as buffering!')
     }, 30_000)
     this.timeouts.push(timeout)
     timeout.unref?.()
@@ -956,6 +960,24 @@ export default class TorrentClient extends WebTorrent {
     }
   }
 
+  /**
+   * A peer that connects to a torrent that takes none (paused by the viewer, held behind a priority, past the seeding limit)
+   * is turned away without an error. WebTorrent turns it away by destroying it and then still finishes its encrypted handshake,
+   * and that handshake reads the torrent the destroyed peer no longer has: an uncaught TypeError in the worker for every such
+   * connection (webtorrent/lib/conn-pool.js `onCryptoInfoHash`, lib/peer.js `handshake`). Marked as having sent its handshake
+   * before it is destroyed, the peer sends nothing more.
+   * @param {import('webtorrent').Torrent} torrent
+   */
+  turnPeersAwayQuietly (torrent) {
+    if (!torrent || torrent._turnsPeersAwayQuietly || typeof torrent._addIncomingPeer !== 'function') return
+    torrent._turnsPeersAwayQuietly = true
+    const addIncomingPeer = torrent._addIncomingPeer.bind(torrent)
+    torrent._addIncomingPeer = (peer) => {
+      if (peer && (torrent.destroyed || torrent.paused)) peer.sentHandshake = true
+      return addIncomingPeer(peer)
+    }
+  }
+
   /** Take a torrent out of the engine; resolves once its files are closed. */
   unloadTorrent (torrent) {
     torrent._removal = true
@@ -1113,6 +1135,8 @@ export default class TorrentClient extends WebTorrent {
     const watched = this.watchedFile()
     for (const torrent of torrents) {
       torrent._priorityPaused = fetching.includes(torrent) && tier(torrent) < top
+      // "Streamed Download": the watched file has the whole connection until it is complete (`selectedFiles`).
+      torrent._watchHeld = !!this.settings.torrentStreamedDownload && !!watched && !watched.done && fetching.includes(torrent) && !torrent.files?.includes(watched)
       this.applySelection(torrent, watched)
       try {
         const tracker = torrent.discovery?.tracker
@@ -1343,7 +1367,10 @@ export default class TorrentClient extends WebTorrent {
         this.dispatch('rescan_done')
         this.dispatch('info', `Rescan complete: ${missingCount} missing torrents found, ${removedCount} removed from cache.`)
         break
-      } case 'settings': {
+      } case 'settings':
+      // The name the app sends it under (electron and capacitor preload.js `updateSettings`). Under 'settings' alone a change
+      // made in Settings never arrived: a new seeding limit, "Persist Files" or "Streamed Download" waited for the next start.
+      case 'updateSettings': {
         this.settings = { ...data.data }
         this.throttleDownload(this.settings.downloadLimit)
         this.throttleUpload(this.settings.uploadLimit)
@@ -1353,6 +1380,7 @@ export default class TorrentClient extends WebTorrent {
         // "Streamed Download" decides what a played torrent wants, the seeding limit which finished downloads share.
         this.applySelectionAll()
         this.finished.rebalanceSoon()
+        this.reportActivity()
         break
       } case 'current': {
         if (data.data) {

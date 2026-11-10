@@ -189,6 +189,7 @@ export default class FinishedShelf {
   async pump () {
     if (this.pumping) return
     this.pumping = true
+    let loadedAny = false
     try {
       while (!this.client.destroyed && this.queue.length) {
         const hold = this.holdUntil - Date.now()
@@ -197,11 +198,14 @@ export default class FinishedShelf {
         if (!hash) continue
         if (!this.rows.has(hash) || this.loaded().has(hash)) continue
         await this.load(hash).catch(error => debug('Failed to load a finished download', error))
+        loadedAny = true
         // The pause comes after each load, so the rate holds however long a load takes.
         if (this.queue.length) await sleep(1_000 / this.loadsPerSecond)
       }
     } finally {
       this.pumping = false
+      // The last of them is loaded: the app is told now, not with the next regular report.
+      if (loadedAny) this.client.reportSoon()
     }
   }
 
