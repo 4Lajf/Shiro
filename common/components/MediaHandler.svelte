@@ -451,7 +451,7 @@
     })
     if (missing != null) {
       // Nothing plays, so nothing should download either: the client would otherwise fill the pack's first file (One Piece
-      // 783, ~4.8 MB/s measured live). Pause keeps whatever is already on disk and moves the release to the finished list.
+      // 783, ~4.8 MB/s measured live). Pause keeps whatever is already on disk; the release waits, paused, in the download list.
       const infoHash = result.find((f) => f.infoHash)?.infoHash || videoFiles.find((f) => f.infoHash)?.infoHash
       if (infoHash) TORRENT.pause(infoHash)
       const notice = missingEpisodeNotice(missing)

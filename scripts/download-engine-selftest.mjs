@@ -116,6 +116,8 @@ const connect = torrent => torrent.addPeer(`127.0.0.1:${seeder.torrentPort}`)
 /** An episode that was not wanted: not complete, and at most a few stray pieces of it fetched. */
 const untouched = file => !file.done && file.downloaded < file.length / 2
 const onDisk = async (dir, release, fileName) => (await readFile(path.join(dir, release.name, fileName))).equals(release.content[fileName])
+/** A release's row in the lists the worker last sent the app (`list`: staging, seeding). */
+const listed = (messages, list, release) => messages.filter(message => message.type === 'activity').at(-1)?.data[list].find(entry => entry.infoHash === release.infoHash)
 /** The worker told the app this release moved to the finished list. */
 const listedFinished = (messages, release) => messages.some(message => message.type === 'completed' && message.data?.infoHash === release.infoHash)
 
@@ -291,6 +293,72 @@ const scenarios = {
     await pause(500)
     assert.ok((await readFile(path.join(dir, 'Solo Four - 01.mkv'))).equals(older.content), 'and its file is still on disk')
     await destroy()
+  },
+
+  // Finding 3: a paused download stays loaded and in its list, fetches nothing, is still paused after a restart, and resumes
+  // where it is.
+  async 'pause-in-place' () {
+    const dir = path.join(root, 'pause')
+    const pack = await seedPack('Pack Eight')
+    const first = makeWorker({ dir })
+    const torrent = await first.stage(pack, { episodes: [1] })
+    await first.send('pause', pack.infoHash)
+    assert.ok(first.worker.torrents.includes(torrent) && !torrent.destroyed, 'a paused download stays loaded')
+    assert.equal(listed(first.messages, 'staging', pack)?.paused, true, 'and the app is told at once that it is paused, in the downloading list')
+    assert.ok(!listedFinished(first.messages, pack), 'it did not move to the finished list')
+    connect(torrent)
+    await pause(1_000)
+    assert.equal(torrent.downloaded, 0, 'nothing is fetched while it is paused')
+    await first.destroy()
+
+    const second = makeWorker({ dir })
+    await second.send('stage_all', [pack.infoHash])
+    const again = await second.loaded(pack)
+    connect(again)
+    await until(() => listed(second.messages, 'staging', pack)?.paused === true, 'after a restart it is listed as paused', 8_000)
+    assert.equal(again.downloaded, 0, 'and still fetches nothing')
+    await second.send('resume', pack.infoHash)
+    assert.equal(listed(second.messages, 'staging', pack)?.paused, false, 'resumed, the app is told at once')
+    connect(again)
+    await until(() => again.files[0].done, 'and it downloads what it was queued for')
+    await second.destroy()
+  },
+
+  // Finding 3: a pack taken for one episode is finished when that episode is. It is listed as finished (100%), the download
+  // waiting behind it by priority starts, and after a restart it is still listed as complete.
+  async 'pack-episode-shows-done' () {
+    const dir = path.join(root, 'pack-done')
+    const pack = await seedPack('Pack Nine')
+    const single = await seedSingle('Solo Six - 01')
+    const first = makeWorker({ dir })
+    const torrent = await first.stage(pack, { episodes: [2] })
+    await first.send('set_priority', { hash: pack.infoHash, priority: 'high' })
+    const behind = await first.stage(single)
+    connect(behind)
+    await pause(1_000)
+    assert.equal(behind.downloaded, 0, 'a normal-priority download waits behind a high-priority one')
+    connect(torrent)
+    await until(() => torrent.files[1].done, 'the wanted episode of the pack finishes')
+    await until(() => listed(first.messages, 'seeding', pack)?.progress === 1, 'the pack is listed as finished at 100%', 8_000)
+    assert.ok(!listed(first.messages, 'staging', pack), 'and no longer as downloading')
+    assert.ok(torrent.progress < 0.5, 'though most of the pack was never fetched')
+    connect(behind)
+    await until(() => behind.done, 'the download that waited behind it starts and finishes')
+    await first.destroy()
+
+    const second = makeWorker({ dir })
+    await second.send('complete_all', [pack.infoHash])
+    const entry = second.messages.find(message => message.type === 'completedStats')?.data.find(item => item.infoHash === pack.infoHash)
+    assert.ok(entry && !entry.incomplete && entry.progress === 1, `after a restart the finished list shows it complete (${JSON.stringify(entry)})`)
+    await second.destroy()
+
+    // Past the seeding limit it moves to the finished list as complete, not as an unfinished download.
+    const limited = makeWorker({ dir: path.join(root, 'pack-done-limit'), seedingLimit: 1 })
+    connect(await limited.stage(pack, { episodes: [2] }))
+    await until(() => listedFinished(limited.messages, pack), 'the pack moves to the finished list')
+    const moved = limited.messages.find(message => message.type === 'completed' && message.data.infoHash === pack.infoHash).data
+    assert.ok(!moved.incomplete && moved.progress === 1, 'as complete')
+    await limited.destroy()
   }
 }
 

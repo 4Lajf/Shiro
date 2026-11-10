@@ -3,7 +3,7 @@
   import { onDestroy, onMount, tick } from 'svelte'
   import { settings } from '@/modules/settings.js'
   import { fastPrettyBytes } from '@/modules/util.js'
-  import { add, stage, unload, untrack, complete, reannounce, pause, setDownloadPriority, dropEpisode, episodeRowMemory, episodePickerGate, stagedTargetMemory } from '@/modules/torrent.js'
+  import { add, unload, untrack, complete, reannounce, pause, resume, setDownloadPriority, dropEpisode, episodeRowMemory, episodePickerGate, stagedTargetMemory } from '@/modules/torrent.js'
   import { episodeRowsForCard, episodePickerCandidate, pickerAutoOpenKey, shouldAutoOpenPicker, isEpisodeNumber } from '@/modules/torrentEpisodes.js'
   import { click } from '@/modules/lib/click.js'
   import { eta, createListener } from '@/modules/util.js'
@@ -66,7 +66,7 @@
 
   function resumeTorrent () {
     if (!infoHash) return
-    stage(infoHash, null, infoHash)
+    resume(infoHash)
   }
 
   function removeFromList () {
@@ -93,8 +93,8 @@
   let pressed = false
   let pressTimer
 
-  /** Soft-stopped / incomplete completed torrents are treated as paused. */
-  $: isPausedState = !!(completed && (data.paused || data.incomplete))
+  /** Paused by the viewer where it is, or stopped before it finished and waiting in the finished list. */
+  $: isPausedState = !!(data.paused || (completed && data.incomplete))
 
   function ensureBody (node) {
     if (node && node.parentNode !== document.body) document.body.appendChild(node)
@@ -134,8 +134,8 @@
   function togglePaused () {
     if (!infoHash) return
     setPressed(true)
-    // Let the press paint before the row moves lists.
-    requestAnimationFrame(() => setTimeout(() => (completed ? resumeTorrent() : pauseTorrent()), 90))
+    // Let the press paint first.
+    requestAnimationFrame(() => setTimeout(() => (canPause ? pauseTorrent() : resumeTorrent()), 90))
   }
 
   /** The ⋮ button opens the same menu as a right-click, under the button. @param {MouseEvent} e */
@@ -221,8 +221,8 @@
     tick().then(() => clampMenu(lastMenuX, lastMenuY))
   }
 
-  $: canResume = completed && !!infoHash && !disableRescan && (data.incomplete || data.paused || settings.value.seedingLimit > 1)
-  $: canPause = !completed && !!infoHash
+  $: canResume = !!infoHash && (completed ? !disableRescan && (data.incomplete || data.paused || settings.value.seedingLimit > 1) : !!data.paused)
+  $: canPause = !completed && !!infoHash && !data.paused
   $: currentPriority = data.priority || 'normal'
   $: canSetPriority = !completed && !!infoHash && (data.progress ?? 0) < 1
   $: menuItems = [
@@ -266,7 +266,7 @@
       : isPausedState
         ? 'Paused'
         : 'Completed')
-    : data.priorityPaused
+    : data.paused ? 'Paused' : data.priorityPaused
       ? 'Queued'
       : data.progress === 1
         ? 'Seeding'

@@ -199,6 +199,7 @@ contextBridge.exposeInMainWorld('torrent', {
   unload: (data) => send('unload', data),
   untrack: (hash) => send('untrack', hash),
   pause: (hash) => send('pause', hash),
+  resume: (hash) => send('resume', hash),
   setPriority: (hash, priority) => send('set_priority', { hash, priority }),
   dropEpisode: (hash, index) => send('drop_episode', { hash, index }),
   reannounce: (hash) => send('reannounce', hash),
