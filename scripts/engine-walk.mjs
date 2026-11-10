@@ -346,7 +346,7 @@ async function anilistAllowance () {
   return false
 }
 
-export async function startApp ({ buildDir = buildDirDefault, profileDir, settings = {}, quick = false, workerDebug = true }) {
+export async function startApp ({ buildDir = buildDirDefault, profileDir, settings = {}, quick = false, workerDebug = true, env = {} }) {
   buildDir ||= buildDirDefault
   mkdirSync(profileDir, { recursive: true })
   startApp.profiles = [...new Set([...(startApp.profiles || []), profileDir])]
@@ -360,7 +360,7 @@ export async function startApp ({ buildDir = buildDirDefault, profileDir, settin
   const dumpsOn = join(profileDir, 'keep-crash-dumps.cjs')
   writeFileSync(dumpsOn, "require('electron').crashReporter.start({ uploadToServer: false, submitURL: '', compress: false })\n")
   const electron = spawn(req('electron'), ['-r', dumpsOn, join(buildDir, 'main.js'), `--remote-debugging-port=${debugPort}`, `--user-data-dir=${join(profileDir, 'profile')}`, '--enable-logging'], {
-    env: { ...process.env, NODE_ENV: 'production', ELECTRON_ENABLE_STACK_DUMPING: '1', NODE_PATH: [join(pkgRoot, 'electron/node_modules'), join(pkgRoot, 'node_modules')].join(process.platform === 'win32' ? ';' : ':') },
+    env: { ...process.env, ...env, NODE_ENV: 'production', ELECTRON_ENABLE_STACK_DUMPING: '1', NODE_PATH: [join(pkgRoot, 'electron/node_modules'), join(pkgRoot, 'node_modules')].join(process.platform === 'win32' ? ';' : ':') },
     stdio: ['ignore', errOut, errOut]
   })
   closeSync(errOut)
@@ -1440,13 +1440,19 @@ points.p10 = async () => {
   const heardOne = swarm.appAnnounced(Date.now() - 120_000)
   note(`with no limit the releases' own tracker heard ${heardOne.own.size} of the forty from the app in this start, the Settings one ${heardOne.settings.size}`)
   await clientSettings(one.a)
-  await setNumber(one.a, 'Seeding Limit', 5)
-  await until(async () => JSON.parse(await one.a.worker('JSON.stringify(globalThis.client.torrents.filter((t) => !t.destroyed).length)')) === 5, 'only five stay in the engine', 30_000)
+  const sessionAge = Math.round(await one.a.evaluate('performance.now()') / 1000)
   const setAt = Date.now()
-  const storedAtOnce = await storedSetting(one.a, 'seedingLimit')
-  const storedLater = await until(async () => (await storedSetting(one.a, 'seedingLimit')) === 5, 'the limit is in the stored settings', 15_000, 250).then(() => 5).catch(() => storedSetting(one.a, 'seedingLimit'))
-  note(`Seeding Limit 5: the engine has ${await one.a.worker('globalThis.client.settings.seedingLimit')}; the stored settings said ${JSON.stringify(storedAtOnce)} right after, ${JSON.stringify(storedLater)} after ${Math.round((Date.now() - setAt) / 100) / 10} s`)
-  check('the limit set in Settings is in the stored settings within 15 s', storedLater === 5, storedLater)
+  await setNumber(one.a, 'Seeding Limit', 5)
+  // How long the change takes to reach the profile: a setting changed just before the app is closed is kept only if it did.
+  let engineHadItAfter = null
+  let storedAfter = null
+  for (const t0 = Date.now(); Date.now() - t0 < 40_000 && storedAfter === null; await sleep(200)) {
+    if (engineHadItAfter === null && (await one.a.worker('globalThis.client.settings.seedingLimit').catch(() => null)) === 5) engineHadItAfter = Date.now() - setAt
+    if ((await storedSetting(one.a, 'seedingLimit')) === 5) storedAfter = Date.now() - setAt
+  }
+  note(`Seeding Limit set to 5 in a session ${sessionAge} s old: the engine had it after ${engineHadItAfter} ms, the stored settings after ${storedAfter ?? 'more than 40 000'} ms (measured from just before the number was typed; typing and leaving the field take about 1 s)`)
+  check('a setting changed in Settings is in the stored settings within 3 s', storedAfter !== null && storedAfter < 3000 + 1500, storedAfter)
+  await until(async () => JSON.parse(await one.a.worker('JSON.stringify(globalThis.client.torrents.filter((t) => !t.destroyed).length)')) === 5, 'only five stay in the engine', 30_000)
   result.toasts.push(...await one.a.toasts())
   note(`quit: ${JSON.stringify(await one.a.quit())}`)
 
@@ -1562,27 +1568,23 @@ points.pquit = async () => {
 }
 
 // Does the torrent engine's process die by itself, or only while this walk looks into it? The same minute both ways: an
-// episode of a pack is played from the release list and a release is queued; with `--no-worker-debug` nothing connects to the
+// episode of a pack is played from the release list; with `--no-worker-debug` nothing connects to the
 // engine's process (what the engine did is read from the window and the app's log), without it the walk reads the engine three
-// times a second as its points do.
+// times a second as its points do. (The engine's process has died in runs where nothing was played or queued too.)
 points.pdebugger = async () => {
   const workerDebug = !process.argv.includes('--no-worker-debug')
-  const { app, swarm, dir } = await setup('pdebugger', { only: ['packL', 'single1'], upload: 100_000, workerDebug })
+  // `--utp-on`: uTP stays on, as in the app's defaults (the walk's settings turn it off, so the engine's second torrent client of
+  // a fresh profile, made when the seeded settings are loaded, has no uTP while its first one had).
+  const utpOn = process.argv.includes('--utp-on')
+  const { app, swarm, dir } = await setup('pdebugger', { only: ['packL', 'single1'], upload: 100_000, workerDebug, settings: utpOn ? { torrentUTP: false } : {} })
   const { packL: L, single1: S } = swarm.releases
   await releaseList(app, 3)
   await fromList(app, L, 'Play now')
   log(`  asked to play ${L.name}, episode 3 (${workerDebug ? 'reading the engine as the walk does' : 'no debug connection to the engine'})`)
   const t0 = Date.now()
-  let queued = false
   while (Date.now() - t0 < 50_000) {
     if (workerDebug) await tor(app, L).catch(() => null)
     await sleep(300)
-    if (!queued && Date.now() - t0 > 12_000) {
-      queued = true
-      await releaseList(app, 1)
-      await fromList(app, S, 'Download as torrent')
-      await app.key('Escape')
-    }
   }
   const v = await video(app).catch(() => null)
   const toasts = await app.toasts().catch(() => [])
@@ -1590,7 +1592,58 @@ points.pdebugger = async () => {
   try { ended = readFileSync(join(dir, 'profile', 'logs', 'main.log'), 'utf8').split('\n').filter((l) => /torrent engine's process ended/.test(l)) } catch {}
   note(`${workerDebug ? 'with' : 'without'} the walk's debug connection: video ${JSON.stringify(v)}, toasts ${JSON.stringify(toasts)}`)
   check(`the torrent engine's process stayed up (${workerDebug ? 'walk reading it' : 'left alone'})`, !ended.length && !toasts.some((text) => /crashed/.test(text)), ended.map((l) => l.slice(0, 200)))
-  console.log(`PDEBUGGER ${workerDebug ? 'debug' : 'alone'} ${ended.length || toasts.some((text) => /crashed/.test(text)) ? 'CRASHED' : 'stayed-up'} playing=${!!(v && v.t > 1)}`)
+  console.log(`PDEBUGGER ${workerDebug ? 'debug' : 'alone'}${utpOn ? ' utp-on' : ''} ${ended.length || toasts.some((text) => /crashed/.test(text)) ? 'CRASHED' : 'stayed-up'} playing=${!!(v && v.t > 1)}`)
+  await finish([app])
+}
+
+// A first start as a new install has it: a new profile, the app's own settings, nothing seeded, no reload, nothing of this walk
+// connected to the engine's process, no torrent. The app is left alone for 100 s; whether its torrent engine's process died is
+// read from the app's own log. (The system's temp folder is pointed into the walk's folder for the app, so the default download
+// folder is a throwaway one.)
+points.pfresh = async () => {
+  const dir = join(WORK, 'pfresh')
+  safeRemove(dir)
+  const temp = join(dir, 'temp')
+  mkdirSync(temp, { recursive: true })
+  const app = await startApp({ profileDir: dir, settings: null, workerDebug: false, env: { TEMP: temp, TMP: temp } })
+  const ended = () => { try { return readFileSync(join(dir, 'profile', 'logs', 'main.log'), 'utf8').split(String.fromCharCode(10)).filter((l) => /torrent engine's process ended: reason "crashed"/.test(l)) } catch { return [] } }
+  const t0 = Date.now()
+  while (Date.now() - t0 < 100_000 && !ended().length) await sleep(1000)
+  const lines = ended()
+  const toasts = await app.toasts().catch(() => [])
+  note(`a new profile, nothing seeded: ${lines.length ? lines[0].slice(0, 230) : "the engine's process stayed up for 100 s"}; toasts ${JSON.stringify(toasts)}; in the temp folder: ${JSON.stringify(readdirSync(temp))}`)
+  check("a first start: the torrent engine's process stayed up for 100 s", !lines.length, lines.map((l) => l.slice(0, 200)))
+  console.log(`PFRESH ${lines.length ? 'CRASHED' : 'stayed-up'}`)
+  await finish([app])
+}
+
+// Does the torrent engine's process die after the window reloads? The app reloads its own window when the viewer signs in or out,
+// resets or imports settings, or clears its caches (`location.reload()`); the engine then ends its torrent client and makes a new
+// one in the same process. (Every fresh profile of this walk has such a reload: the settings are seeded, then the window is
+// loaded again.) Here a profile is made and the app quit; it is started again with nothing of this walk connected to the engine's
+// process; then the window is reloaded once (`--reload`) or not, and the app is left alone for 70 s. What happened is read from
+// the app's own log.
+points.preload = async () => {
+  const reload = process.argv.includes('--reload')
+  // `--default-network`: the app's own network settings (uTP, DHT and peer exchange on, its default trackers), as a viewer has
+  // them; without it the walk's (all three off, one local tracker). No torrent is added either way.
+  const defaultNetwork = process.argv.includes('--default-network')
+  const first = await setup('preload', { only: ['single1'], workerDebug: false, publicNetwork: defaultNetwork })
+  await sleep(2000)
+  await first.app.quit()
+  const ended = () => { try { return readFileSync(join(first.dir, 'profile', 'logs', 'main.log'), 'utf8').split(String.fromCharCode(10)).filter((l) => /torrent engine's process ended: reason "crashed"/.test(l)) } catch { return [] } }
+  const before = ended().length
+  const app = await startApp({ profileDir: first.dir, settings: null, workerDebug: false })
+  await sleep(10_000)
+  if (reload) { await app.evaluate('location.reload()').catch(() => {}); log('  the window was reloaded (as the app does after a sign-in)') }
+  const t0 = Date.now()
+  let seen = null
+  while (Date.now() - t0 < 70_000 && seen === null) { await sleep(1000); if (ended().length > before) seen = Math.round((Date.now() - t0) / 1000) }
+  const lines = ended().slice(before)
+  const toasts = await app.toasts().catch(() => [])
+  note(`${reload ? 'after a window reload' : 'with no reload'}: ${lines.length ? `the engine's process died ${seen} s later: ${lines[0].slice(0, 220)}` : "the engine's process stayed up for 70 s"}; toasts ${JSON.stringify(toasts)}`)
+  check(`the torrent engine's process stayed up (${reload ? 'window reloaded once' : 'no reload'}, nothing connected to it)`, !lines.length, lines.map((l) => l.slice(0, 200)))
+  console.log(`PRELOAD ${reload ? 'reload' : 'no-reload'} ${defaultNetwork ? 'default-network' : 'walk-network'} ${lines.length ? 'CRASHED' : 'stayed-up'} ${seen ?? ''}`)
   await finish([app])
 }
 
