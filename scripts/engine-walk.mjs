@@ -461,14 +461,11 @@ export async function startApp ({ buildDir = buildDirDefault, profileDir, settin
   await app.waitFor('document.body.innerText.includes("Settings") && document.body.innerText.includes("Library")', 45_000)
   await sleep(4000)
   // The window's reload gives the worker a new torrent client: wait until it is there.
-  // (Seen on this walk: now and then the worker has none after the reload; the window is loaded once more.)
-  for (let round = 1; round <= 3; round++) {
-    let there = false
-    for (let t0 = Date.now(); !there && Date.now() - t0 < 25_000; await sleep(300)) there = await app.worker('!!globalThis.client && !globalThis.client.destroyed').catch(() => false)
-    if (there) break
-    log(`  the torrent worker has no client ${round * 25} s after the window loaded${round < 3 ? '; loading the window again' : ''}`)
-    if (round < 3) { await cdp.send('Page.reload'); await sleep(5000) }
-  }
+  // On a busy machine this takes a while: the app's own start of the worker timed out twice before a client was there
+  // ("WebTorrent heartbeat timeout" in the main process), about 25 s in. Loading the window again only restarts that.
+  let client = false
+  for (let t0 = Date.now(); !client && Date.now() - t0 < 120_000; await sleep(500)) client = await app.worker('!!globalThis.client && !globalThis.client.destroyed').catch(() => false)
+  if (!client) log('  the torrent worker has no client 120 s after the window loaded')
   startApp.last = app
   return app
 }
@@ -1084,7 +1081,8 @@ const points = {
     const s = await tor(app, S)
     const h = await tor(app, H)
     check('the finished one reads 100%', /100%/.test(rows.finished || ''), rows.finished)
-    check('the finished one is whole in the engine without a byte fetched again', (!s || s.done) && S.torrent.uploaded === uploadedOld.single1, { loaded: !!s, sentBefore: uploadedOld.single1, sentNow: S.torrent.uploaded })
+    // (The seeder counts what it sends in all: a new connection's greeting is about a kilobyte.)
+    check('the finished one is whole in the engine with no piece fetched again', (!s || s.done) && S.torrent.uploaded - uploadedOld.single1 < 16 * 1024, { loaded: !!s, sentBefore: uploadedOld.single1, sentNow: S.torrent.uploaded })
     check('the half-done one goes on from what it had, not from zero', h && h.files[0].downloaded >= halfAt - 16 * PIECE, { before: halfAt, now: h?.files[0].downloaded })
     check('the one paused the old way reads Paused and is not downloading', /Paused/.test(rows.paused || '') && !(await tor(app, P)), rows.paused)
     const diskNew = diskOf(downloads)
