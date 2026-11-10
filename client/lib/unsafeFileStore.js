@@ -1,5 +1,6 @@
 import FSChunkStore from 'fs-chunk-store'
 import { dangerousTorrentFileIndexes } from '../../common/modules/torrentSafety.js'
+import { keepSmallOnDisk } from './sparseFiles.js'
 
 /**
  * The chunk store every worker torrent writes through: fs-chunk-store with the files Shiru never downloads
@@ -17,10 +18,16 @@ import { dangerousTorrentFileIndexes } from '../../common/modules/torrentSafety.
  *
  * WebTorrent builds the store (and passes `opts.torrent`) before it makes any selection, so the guard is in place before the
  * first piece is requested.
+ *
+ * It also keeps an episode the viewer did not ask for from taking its whole length on disk for the few bytes of a piece it
+ * shares with a wanted neighbour (`prepare`).
  */
 export default class UnsafeFileGuardStore extends FSChunkStore {
   constructor (chunkLength, opts = {}) {
     super(chunkLength, opts)
+    this.torrent = opts.torrent || null
+    // The torrent's own number of each file: the list below loses the refused ones.
+    this.files.forEach((file, index) => { file.index = index })
     const refusedIndexes = Array.isArray(opts.files) ? dangerousTorrentFileIndexes(opts.files) : []
     /** @type {number[]} */
     this.refusedFileIndexes = refusedIndexes
@@ -73,7 +80,24 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
     }
   }
 
+  /**
+   * Before the first bytes go into a file: one that is not wanted right now (it only gets the ends of pieces it shares with
+   * its neighbours) is set up to take the room of those bytes, not of its whole length. A wanted file is left as it is; it
+   * fills its length anyway.
+   * @param {{ path: string, index: number, prepared?: boolean }} file
+   */
+  async prepare (file) {
+    if (!(this.torrent?._wantedFileIndexes instanceof Set && this.torrent._wantedFileIndexes.has(file.index))) await keepSmallOnDisk(file.path)
+    file.prepared = true
+  }
+
   put (index, buf, cb) {
+    const fresh = this.closed ? [] : (this.chunkMap[index] || []).filter(({ file, from, to }) => to > from && !file.prepared && !this.refusedFiles.has(file))
+    if (!fresh.length) return this.write(index, buf, cb)
+    Promise.all(fresh.map(({ file }) => (file.preparing ??= this.prepare(file)))).then(() => this.write(index, buf, cb))
+  }
+
+  write (index, buf, cb) {
     if (!this.guardedPieces.has(index)) return super.put(index, buf, cb)
     if (typeof cb !== 'function') cb = () => {}
     if (this.closed) return queueMicrotask(() => cb(new Error('Storage is closed')))

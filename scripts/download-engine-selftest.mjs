@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { EventEmitter, once } from 'node:events'
-import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, lstat } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, lstat, stat } from 'node:fs/promises'
 import { existsSync, readFileSync } from 'node:fs'
 import { register } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -754,6 +754,42 @@ const scenarios = {
     const moved = third.messages.find(message => message.type === 'completed' && message.data.infoHash === pack.infoHash).data
     assert.ok(!moved.incomplete && moved.progress === 1, 'as complete')
     await third.destroy()
+  },
+
+  // A not-wanted neighbour of a played episode holds only the few bytes of the piece the two share, and takes about that much
+  // room on disk: not its whole length (2026-11-10 walk: 9,474,102 bytes on disk for 5,879 bytes held).
+  async 'neighbour-file-stays-small' () {
+    const dir = path.join(root, 'neighbour')
+    const pack = await seedPack('Pack Fifteen')
+    const { play, stage, destroy } = makeWorker({ dir })
+    const torrent = await play(pack, { episodes: [3] }, 2)
+    connect(torrent)
+    await until(() => torrent.files[2].done, 'the watched episode finishes')
+    await pause(500)
+    assert.ok(await onDisk(dir, pack, 'Pack Fifteen - 03.mkv'), 'the watched episode is on disk byte for byte')
+    const shared = torrent.files[2].offset % PIECE
+    const neighbour = path.join(dir, pack.name, 'Pack Fifteen - 02.mkv')
+    assert.ok(shared > 0 && (await readFile(neighbour)).subarray(-shared).equals(pack.content['Pack Fifteen - 02.mkv'].subarray(-shared)), 'the episode before it holds the end of the piece they share')
+    // What a file takes on disk: `blocks` counts 512-byte units really allocated (on Windows the same figure Explorer shows as
+    // "Size on disk"). A file system keeps a file with gaps in units of up to 64 KiB.
+    const UNIT = 64 * 1024
+    for (const index of [0, 1]) {
+      const file = torrent.files[index]
+      assert.ok(untouched(file), `episode ${index + 1} was not wanted`)
+      const info = await stat(path.join(dir, file.path)).catch(() => null)
+      if (!info) continue
+      let held = 0
+      for (let piece = file._startPiece; piece <= file._endPiece; piece++) if (torrent.bitfield.get(piece)) held++
+      const allocated = info.blocks * 512
+      assert.ok(allocated <= (held + 1) * UNIT, `episode ${index + 1} holds ${file.downloaded} bytes in ${held} piece(s) and takes ${allocated} bytes on disk (its length is ${file.length})`)
+    }
+    // Wanted later, the same file fills up and is whole.
+    await stage(pack, { episodes: [2] })
+    connect(torrent)
+    await until(() => torrent.files[1].done, 'the episode before it finishes once it is queued')
+    await pause(500)
+    assert.ok(await onDisk(dir, pack, 'Pack Fifteen - 02.mkv') && await onDisk(dir, pack, 'Pack Fifteen - 03.mkv'), 'both are on disk byte for byte')
+    await destroy()
   }
 }
 
