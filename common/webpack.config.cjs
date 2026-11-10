@@ -24,7 +24,10 @@ module.exports = (parentDir, alias = {}, aliasFields = 'browser', filename = 'ap
           loader: 'svelte-loader',
           options: {
             compilerOptions: {
-              dev: isDev
+              dev: isDev,
+              // No inline source maps in the style files: they were 1.67 MB of the 1.80 MB the window's style files weigh, read and
+              // parsed at every start (speed climb round 3, 2026-11-11). Scripts keep their maps.
+              enableSourcemap: { js: true, css: isDev }
             },
             emitCss: !isDev,
             hotReload: isDev
