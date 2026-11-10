@@ -21,7 +21,7 @@ import { createRequire } from 'node:module'
 import { mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, readdirSync, statSync, lstatSync, openSync, closeSync, copyFileSync } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
 import { gunzipSync } from 'node:zlib'
-import { tmpdir } from 'node:os'
+import { tmpdir, cpus } from 'node:os'
 import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createServer as createNetServer } from 'node:net'
@@ -360,7 +360,11 @@ export async function startApp ({ buildDir = buildDirDefault, profileDir, settin
   // Electron keeps a dump of a process that dies only when its crash reporter is on, and the app does not turn it on. A module
   // loaded before the app (`electron -r`) turns it on, keeping dumps in the throwaway profile and sending them nowhere.
   const dumpsOn = join(profileDir, 'keep-crash-dumps.cjs')
-  writeFileSync(dumpsOn, "require('electron').crashReporter.start({ uploadToServer: false, submitURL: '', compress: false })\n")
+  // WALK_DROP_SWITCHES (a comma list): Chromium switches the app would set are left out, for trying an exit without them.
+  writeFileSync(dumpsOn, ["require('electron').crashReporter.start({ uploadToServer: false, submitURL: '', compress: false })",
+    "const drop = (process.env.WALK_DROP_SWITCHES || '').split(',').filter(Boolean)",
+    "if (drop.length) { const line = require('electron').app.commandLine; const add = line.appendSwitch.bind(line); line.appendSwitch = (name, value) => (drop.includes(name) ? undefined : add(name, value)) }",
+    ''].join('\n'))
   const electron = spawn(req('electron'), [...(inspectPort ? [`--inspect=${inspectPort}`] : []), '-r', dumpsOn, join(buildDir, 'main.js'), `--remote-debugging-port=${debugPort}`, `--user-data-dir=${join(profileDir, 'profile')}`, '--enable-logging'], {
     env: { ...process.env, ...env, NODE_ENV: 'production', ELECTRON_ENABLE_STACK_DUMPING: '1', NODE_PATH: [join(pkgRoot, 'electron/node_modules'), join(pkgRoot, 'node_modules')].join(process.platform === 'win32' ? ';' : ':') },
     stdio: ['ignore', errOut, errOut],
@@ -1610,6 +1614,19 @@ points.pquit = async () => {
 // `--stacks scripts/engine-walk-thread-stacks.py` adds where every thread of the app's processes is at that moment, and
 // `--watch scripts/engine-walk-process-watch.py` when each process under the app lost its threads and went.
 // scripts/engine-walk-frame-strings.py names a frame inside electron.exe from the texts its function refers to.
+// `--drop-switches a,b` starts the app without those Chromium switches of its own.
+//
+// What the long exits were (2026-11-10, this PC with every processor busy with other work): the app's own part is over 1 to
+// 2 s after "Exit" (the engine saves, app.quit(); 5 s when the engine does not answer in time). After that the main process
+// waits inside Chromium for its GPU process to be gone, and each process is only gone once every one of its threads has run
+// one more time. Some of those threads have a low priority (the graphics driver's at 1, Chromium's own at 4), and while no
+// processor is idle Windows runs such a thread only once every few seconds. A window of bare Electron on the same PC took
+// 16 to 63 s (scripts/engine-walk-plain-exit.mjs --bare), a small Python program with low-priority threads up to 10 s, and
+// the two exits measured while a processor was idle 0.2 and 1.3 s. So each PEXIT line carries the machine's load during
+// the exit: a long exit at 100% says how busy the PC was, not what the app did.
+/** The whole machine's processor load between two readings, in percent. */
+const cpuNow = () => cpus().reduce((a, c) => { a.idle += c.times.idle; a.all += c.times.idle + c.times.user + c.times.sys + c.times.irq + c.times.nice; return a }, { idle: 0, all: 0 })
+const loadSince = (a) => { const b = cpuNow(); return Math.round(100 * (1 - (b.idle - a.idle) / Math.max(1, b.all - a.all))) }
 const processTreeScript = () => {
   const file = join(WORK, 'process-tree.ps1')
   if (!existsSync(file)) {
@@ -1686,7 +1703,9 @@ const exitRecorder = (file) => `(() => {
     w.webContents.on('render-process-gone', (e, d) => mark(name + ' process gone: ' + (d && d.reason)))
   }
   const quit = app.quit
-  try { app.quit = function () { mark('app.quit() called ' + what()); return quit.apply(this, arguments) } } catch (e) { mark('app.quit could not be wrapped') }
+  // Can the app's own code still act once app.quit() was called? Two timers say: one set then, one set at 'quit'.
+  try { app.quit = function () { mark('app.quit() called ' + what()); setTimeout(() => mark('a timer set when app.quit() was called ran, 3 s later'), 3000); return quit.apply(this, arguments) } } catch (e) { mark('app.quit could not be wrapped') }
+  app.on('quit', () => setTimeout(() => mark('a timer set at quit ran, 2 s later'), 2000))
   return 'recording'
 })()`
 /** The recorder's file as steps since "Exit chosen", with how the beats went. */
@@ -1720,6 +1739,8 @@ points.pexit = async () => {
   // a viewer who closes it and opens it again would: does a window come, does the engine start.
   const watchScript = arg('--watch') ? resolve(arg('--watch')) : null
   const reopen = flag('--reopen')
+  // `--drop-switches a,b`: the app runs without those Chromium switches of its own (electron/src/main/util.js).
+  if (arg('--drop-switches')) process.env.WALK_DROP_SWITCHES = arg('--drop-switches')
   const { app: first, swarm, dir } = await setup('pexit', { only: ['single1'], buildDir })
   const S = swarm.releases.single1
   // From the release list as a viewer does; when the show's page does not come up (AniList limiting this address), by the call under the list.
@@ -1734,11 +1755,13 @@ points.pexit = async () => {
   await sleep(3000)
   note(`the exit after the download finished (not counted): ${JSON.stringify(await first.quit(patience))}`)
   const seconds = []
+  const loads = []
   let notEnded = 0
   for (let i = 1; i <= exits; i++) {
     const app = await startApp({ buildDir, profileDir: dir, settings: null, inspectMain })
     const record = join(dir, `exit-${i}.log`)
     if (inspectMain) note(`exit ${i}: recorder in the main process: ${await app.main(exitRecorder(record)).catch((e) => `not placed (${e.message})`)}`)
+    if (inspectMain && i === 1) note(`switches: ${await app.main(`JSON.stringify(Object.fromEntries(['disable-gpu-sandbox', 'force_high_performance_gpu', 'ignore-gpu-blocklist', 'enable-zero-copy', 'double-buffer-compositing', 'enable-hardware-overlays', 'in-process-gpu', 'disable-gpu'].map((k) => [k, process.mainModule.require('electron').app.commandLine.hasSwitch(k)])))`).catch((e) => e.message)}`)
     await sleep(idle)
     const held = await tor(app, S).then((t) => (t ? (t.seeding ? 'seeding' : t.done ? 'done' : 'loaded') : 'not loaded')).catch(() => 'engine did not answer')
     let watching = null
@@ -1748,6 +1771,7 @@ points.pexit = async () => {
       watching = new Promise((done) => spawn(arg('--python', 'python'), [watchScript, String(app.pid), String(patience / 1000 + 90)], { stdio: ['ignore', to, to] }).on('close', done).on('error', done)).then(() => closeSync(to))
     }
     let second = null
+    const loadAt = cpuNow()
     const quit = await app.quit(patience, { after: lookAfter, look: async () => {
       // The second start comes first: reading what is left takes longer than most slow exits last.
       const reading = stillAlive(app)
@@ -1775,8 +1799,9 @@ points.pexit = async () => {
       if (again) { await sleep(5000); note(`exit ${i}: the second start's own exit (not counted): ${JSON.stringify(await again.quit(patience))}`) }
     }
     seconds.push(quit.secondsToExit)
+    loads.push(loadSince(loadAt))
     if (!quit.gone) notEnded++
-    console.log(`PEXIT n=${i} seconds=${quit.secondsToExit} gone=${quit.gone} asked=${quit.asked} presses=${quit.presses} finishedDownload=${held}`)
+    console.log(`PEXIT n=${i} seconds=${quit.secondsToExit} gone=${quit.gone} asked=${quit.asked} presses=${quit.presses} finishedDownload=${held} machineLoad=${loads.at(-1)}%`)
     const rec = inspectMain ? exitRecord(record, app.exitedAt) : null
     if (rec) console.log(`PEXIT n=${i} steps: ${rec.short} (beats ${rec.beats}, last ${rec.lastBeat}, longest gap ${rec.longestBeatGapMs} ms)`)
     // When each process under the app lost its threads and went, in seconds since "Exit" was chosen (or since the watch began).
@@ -1807,7 +1832,7 @@ points.pexit = async () => {
     }
   }
   const over = (s) => seconds.filter((x) => x > s).length
-  console.log(`PEXIT summary exits=${seconds.length} over5=${over(5)} over12=${over(12)} notEnded=${notEnded} longest=${Math.max(...seconds)} all=${JSON.stringify(seconds)} inspectMain=${inspectMain}`)
+  console.log(`PEXIT summary exits=${seconds.length} over5=${over(5)} over12=${over(12)} notEnded=${notEnded} longest=${Math.max(...seconds)} all=${JSON.stringify(seconds)} machineLoad=${JSON.stringify(loads)} inspectMain=${inspectMain}`)
   check(`each of ${seconds.length} exits ended within 5 s of "Exit"`, over(5) === 0, seconds)
   await finish([])
 }
