@@ -28,7 +28,7 @@ index 212f038d9ef74198ff063841351e6d141423ffe6..84704f0cda047253b5a3399996ab82f6
        peer.conn.removeListener('error', onError)
      }
 diff --git a/lib/torrent.js b/lib/torrent.js
-index 771a87fa5004f5ff82e9b5c3d9d8b0d70e110dbf..42ef9fbf7fec33d394122107aaf3e5546595811b 100644
+index 771a87fa5004f5ff82e9b5c3d9d8b0d70e110dbf..8aee94b5b184071778460d5989f3aeeca1345173 100644
 --- a/lib/torrent.js
 +++ b/lib/torrent.js
 @@ -224,6 +224,8 @@ export default class Torrent extends EventEmitter {
@@ -40,7 +40,17 @@ index 771a87fa5004f5ff82e9b5c3d9d8b0d70e110dbf..42ef9fbf7fec33d394122107aaf3e554
          downloaded += (piece.length - piece.missing)
        }
      }
-@@ -1938,6 +1940,8 @@ export default class Torrent extends EventEmitter {
+@@ -417,7 +419,8 @@ export default class Torrent extends EventEmitter {
+       tracker: trackerOpts,
+       port: this.client.torrentPort,
+       userAgent: this.client.userAgent,
+-      lsd: this.client.lsd
++      // Shiru: a private torrent is not announced on the local network either (as with the DHT above).
++      lsd: !this.private && this.client.lsd
+     })
+ 
+     this.discovery.on('error', (err) => {
+@@ -1938,6 +1941,8 @@ export default class Torrent extends EventEmitter {
      // var endGame = (wire.requests.length === 0 && self.store.numMissing < 30)
  
      const piece = self.pieces[index]
@@ -49,7 +59,7 @@ index 771a87fa5004f5ff82e9b5c3d9d8b0d70e110dbf..42ef9fbf7fec33d394122107aaf3e554
      let reservation = isWebSeed ? piece.reserveRemaining() : piece.reserve()
  
      if (reservation === -1 && hotswap && self._hotswap(wire, index)) {
-@@ -2130,8 +2134,11 @@ export default class Torrent extends EventEmitter {
+@@ -2130,8 +2135,11 @@ export default class Torrent extends EventEmitter {
      this._numPending += 1
      const donePending = once(() => { this._numPending -= 1 })
  
@@ -61,7 +71,7 @@ index 771a87fa5004f5ff82e9b5c3d9d8b0d70e110dbf..42ef9fbf7fec33d394122107aaf3e554
        if (!this.destroyed) peer.onConnect()
      })
      conn.once('error', err => {
-@@ -2145,6 +2152,15 @@ export default class Torrent extends EventEmitter {
+@@ -2145,6 +2153,15 @@ export default class Torrent extends EventEmitter {
      conn.on('close', () => {
        if (this.destroyed) return
  
