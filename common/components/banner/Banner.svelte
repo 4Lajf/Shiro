@@ -25,10 +25,12 @@
   {#await data}
     <BannerSk />
   {:then res}
-    {#if !res.errors}
-      <FullBanner mediaList={shuffleAndFilter(res?.data?.Page?.media?.filter(media => media))} />
+    <!-- No show with a banner (or nothing came back, as offline): the banner had nothing to show and threw reading its description. -->
+    {@const mediaList = res?.errors ? [] : shuffleAndFilter(res?.data?.Page?.media?.filter(media => media) || [])}
+    {#if mediaList.length}
+      <FullBanner {mediaList} />
     {:else}
-      <ErrorCard promise={res} />
+      <ErrorCard promise={res?.errors ? res : null} />
     {/if}
   {/await}
 </div>
