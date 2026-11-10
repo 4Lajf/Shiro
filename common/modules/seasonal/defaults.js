@@ -3,9 +3,8 @@
 
 /** @type {SeasonalSettings} */
 export const DEFAULT_SEASONAL = {
-  enabled: false,
-  homeMode: 'seasonal',
-  scheduleView: 'week',
+  /** The Seasonal home and the week schedule; off is the original home and schedule. On for a new install (coordinator decision #130). */
+  enabled: true,
   listStatuses: ['CURRENT', 'REPEATING'],
   groups: ['SubsPlease', 'Erai-raws', 'ASW', 'New-raws'],
   /**
@@ -78,7 +77,13 @@ export const DEFAULT_SEASONAL = {
    */
   autoGrabSize: 'standard',
   quietHours: null,
-  autoGrab: true,
+  /**
+   * Automatic downloads. Off on a new install and offered once on the Seasonal home (`autoGrabOffered` records that it was), so
+   * nothing downloads by itself before the viewer says so (coordinator decision #130). An install that has run before keeps its own
+   * value: the full Seasonal settings are written at every start (settings.js ensureSeasonalSettings).
+   */
+  autoGrab: false,
+  autoGrabOffered: false,
   /** Continue Watching: recent (on-disk then last watch) | behind | title | watched */
   catchUpSort: 'recent',
   /** Optional AutoGrab download folder; falls back to settings.torrentPathNew */

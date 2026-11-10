@@ -78,34 +78,6 @@
 </SettingCard>
 
 {#if settings.seasonal.enabled}
-  <SettingCard title="Home Mode" description="Seasonal shows your list as posters to catch up on. Normal keeps the usual home sections.">
-    <select
-      class="form-control bg-dark w-160 mw-full text-truncate"
-      value={settings.seasonal.homeMode}
-      on:change={(e) => {
-        settings.seasonal.homeMode = /** @type {'seasonal' | 'stock'} */ (e.currentTarget.value)
-        persist()
-      }}
-    >
-      <option value="seasonal">Seasonal</option>
-      <option value="stock">Normal</option>
-    </select>
-  </SettingCard>
-
-  <SettingCard title="Schedule View" description="Week shows a Monday to Sunday timetable of your list. Normal keeps the usual schedule.">
-    <select
-      class="form-control bg-dark w-160 mw-full text-truncate"
-      value={settings.seasonal.scheduleView}
-      on:change={(e) => {
-        settings.seasonal.scheduleView = /** @type {'week' | 'stock'} */ (e.currentTarget.value)
-        persist()
-      }}
-    >
-      <option value="week">Week</option>
-      <option value="stock">Normal</option>
-    </select>
-  </SettingCard>
-
   <SettingCard title="List Statuses" description="Which of your lists appear on the Seasonal home.">
     <div class="d-flex flex-column status-list">
       {#each [['CURRENT', 'Watching'], ['REPEATING', 'Rewatching'], ['PLANNING', 'Planning']] as [value, label]}

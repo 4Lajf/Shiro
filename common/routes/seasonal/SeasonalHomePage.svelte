@@ -77,6 +77,8 @@
   $: dayLabel = formatDayLabel($todayDayStart)
   $: isToday = startOfDayMs($todayDayStart) === startOfDayMs(Date.now())
   $: autoOn = !!$seasonalSettings?.autoGrab
+  // Automatic downloads start off on a new install and are offered here once (coordinator decision #130, 2026-11-10).
+  $: offerAutoGrab = !autoOn && !$seasonalSettings?.autoGrabOffered
   $: grabBusy = checking || $grabStatus === 'running'
 
   $: catchUpSort = $seasonalSettings?.catchUpSort || 'recent'
@@ -176,6 +178,13 @@
         </button>
       </div>
     {:else}
+      {#if offerAutoGrab}
+        <div class="autograb-offer d-flex align-items-center flex-wrap mb-20">
+          <span>Download new episodes of the shows you are watching as they come out?</span>
+          <button type="button" class="btn btn-sm bg-dark-light shadow-none border-0" use:click={() => updateSeasonalSettings({ autoGrab: true, autoGrabOffered: true })}>Turn on</button>
+          <button type="button" class="btn btn-sm btn-link text-muted" use:click={() => updateSeasonalSettings({ autoGrabOffered: true })}>Not now</button>
+        </div>
+      {/if}
       <section class="mb-30 day-section">
         <div class="d-flex align-items-center justify-content-between mb-10">
           <div class="d-flex align-items-center">
@@ -287,6 +296,13 @@
     height: 2.6rem;
     padding: 0.2rem 0.55rem;
     font-size: 1.15rem;
+  }
+  .autograb-offer {
+    gap: 0.5rem 1rem;
+    padding: 0.8rem 1.2rem;
+    border-radius: 0.6rem;
+    background: rgba(255, 255, 255, 0.05);
+    font-size: 1.4rem;
   }
   .status-chip {
     font-size: 1.1rem;

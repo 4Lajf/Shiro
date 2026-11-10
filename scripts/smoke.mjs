@@ -6,7 +6,8 @@
 // Steps: production webpack build into .local/smoke/build (scripts/smoke-webpack.cjs, cached under .local/smoke-cache); the release
 // list stub (scripts/rank-stub-server.mjs) on a free port; Electron on a new temp profile with a debug port. Over that port it
 // records every uncaught error, console.error and failed local file load in the window and in the torrent worker, then opens:
-// Home, the Seasonal home (Seasonal turned on, AutoGrab off, autoplay off, the stub as the release list, downloads in a temp folder),
+// what a new install opens on (the Seasonal home, asking to sign in), Home (Seasonal off), the Seasonal home (Seasonal on, AutoGrab off,
+// autoplay off, the stub as the release list, downloads in a temp folder),
 // Schedule, Library, Settings, Search, the release list of Sousou no Frieren episode 1 (AniList 154587, which the stub answers), and
 // last the Seasonal home of a made-up signed-in account with a stored list (scripts/smoke-fixture.json; see "signed in" below).
 // One screenshot each and smoke-report.json go to --out (default .local/smoke/<time>). Exit 0 only when every screen showed its
@@ -231,16 +232,22 @@ const visibleText = (min) => `document.querySelector('.content-wrapper, main, #a
 const picturesOnScreen = (n) => `[...document.images].filter((i) => i.complete && i.naturalWidth > 40 && i.getBoundingClientRect().left > 70 && i.getBoundingClientRect().top < innerHeight && i.getBoundingClientRect().width > 60).length >= ${n}`
 
 // ---------- screens ----------
-await step('home', null, `${picturesOnScreen(6)} && !document.body.innerText.includes('Migrating Your Data')`, 45_000)
+// A new install opens on the Seasonal home with automatic downloads off (coordinator decision #130); signed out, it asks to sign in.
+await step('new-install', null, `document.body.innerText.includes('to see your seasonal list') && !document.body.innerText.includes('Migrating Your Data')`, 45_000)
 
-// Seed this profile's settings (the app's own store, read at start), then reload: Seasonal on, AutoGrab off, autoplay off, the stub.
-const seed = `(() => { const open = indexedDB.open('default'); open.onsuccess = () => { const db = open.result; if (!db.objectStoreNames.contains('general')) return db.close()
+// Seed this profile's settings (the app's own store, read at start), then reload: autoplay off, the stub as the release list,
+// downloads in the temp folder, AutoGrab off, and Seasonal off (the original home) or on.
+const seedWith = (seasonalOn) => `(() => { const open = indexedDB.open('default'); open.onsuccess = () => { const db = open.result; if (!db.objectStoreNames.contains('general')) return db.close()
   const tx = db.transaction('general', 'readwrite'); const st = tx.objectStore('general'); const get = st.get('settings')
   get.onsuccess = () => { const v = get.result?.value || {}; st.put({ key: 'settings', value: { ...v, releaseIndexUrl: ${JSON.stringify(`http://127.0.0.1:${stubPort}`)}, rssAutoplay: false,
-    torrentPathNew: ${JSON.stringify(downloads.replace(/\\/g, '/'))}, seasonal: { ...(v.seasonal || {}), enabled: true, autoGrab: false, homeMode: 'seasonal', scheduleView: 'week' } } }) }
+    torrentPathNew: ${JSON.stringify(downloads.replace(/\\/g, '/'))}, seasonal: { ...(v.seasonal || {}), enabled: ${seasonalOn}, autoGrab: false } } }) }
   tx.oncomplete = () => db.close() } })()`
 await sleep(3000) // the app writes its first settings a moment after start
-await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: seed })
+let seeded = await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: seedWith(false) })
+await cdp.send('Page.reload')
+await step('home', null, picturesOnScreen(6), 45_000)
+await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: seeded.identifier })
+seeded = await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: seedWith(true) })
 await cdp.send('Page.reload')
 await step('seasonal-home', null, `document.body.innerText.includes('Seasonal') && ${visibleText(50)}`, 30_000)
 await step('schedule', nav('Schedule'), `/Mon|Tue|Wed/.test(document.body.innerText) && ${visibleText(200)}`)
@@ -314,13 +321,14 @@ try {
     // the key the app reads the list under (anilist.js getUserLists: JSON of { sort, id })
     tx.objectStore('user_lists').put({ key: JSON.stringify({ sort: 'UPDATED_TIME_DESC', id: ${FIXTURE_USER} }), value: { data: { data: { MediaListCollection: { lists } } }, expiry: now + 365 * 864e5, cachedAt: now } })
     const v = defaults?.value || {}
-    tx.objectStore('general').put({ key: 'settings', value: { ...v, seasonal: { ...(v.seasonal || {}), enabled: true, autoGrab: false, homeMode: 'seasonal' } } })
+    tx.objectStore('general').put({ key: 'settings', value: { ...v, seasonal: { ...(v.seasonal || {}), enabled: true, autoGrab: false } } })
     await done(tx); user.close()
   })()`)
   await cdp.send('Page.reload')
 } catch (e) { report.errors.push(`signed-in setup: ${e.message}`) }
-// The cards of both shows on the list that are airing, and not the page's "Couldn't load your anime list".
-await step('seasonal-home-signed-in', null, `document.body.innerText.includes(${JSON.stringify(fixture.longRunner.title.userPreferred)}) && document.body.innerText.includes(${JSON.stringify(fixture.airing.title.userPreferred)}) && !/load your anime list/i.test(document.body.innerText) && ${picturesOnScreen(2)}`, 45_000)
+// The cards of both shows on the list that are airing, the one-time offer of automatic downloads (they are off), and not the page's
+// "Couldn't load your anime list".
+await step('seasonal-home-signed-in', null, `document.body.innerText.includes(${JSON.stringify(fixture.longRunner.title.userPreferred)}) && document.body.innerText.includes(${JSON.stringify(fixture.airing.title.userPreferred)}) && !/load your anime list/i.test(document.body.innerText) && document.body.innerText.includes('Download new episodes of the shows you are watching') && ${picturesOnScreen(2)}`, 45_000)
 // The account's sign-in has expired: no AniList error may follow (the notifications check sent its sign-in-only query without a
 // sign-in, and "Search Failed ... 401 - Unauthorized" came up at every launch until 2026-11-10).
 await sleep(5000)

@@ -15,6 +15,8 @@ export function ensureSeasonalSettings () {
     usenet: { ...DEFAULT_SEASONAL.usenet, ...(current?.usenet || {}) }
   }
   if (merged.allowRemake == null) merged.allowRemake = true
+  // Settings the app no longer has (the cut of 2026-11-10): dropped from the stored copy.
+  for (const key of ['homeMode', 'scheduleView', 'pollIntervalSec', 'backfillMax', 'allowUntrustedDownloads']) delete merged[key]
   if (!current || JSON.stringify(current) !== JSON.stringify(merged)) {
     settings.value = { ...settings.value, seasonal: merged }
   }

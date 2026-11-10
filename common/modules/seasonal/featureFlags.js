@@ -1,8 +1,8 @@
 import { derived } from 'svelte/store'
 import { seasonalSettings } from './settings.js'
 
-/** Use seasonal home instead of stock HomePage */
-export const useSeasonalHome = derived(seasonalSettings, ($s) => !!$s.enabled && $s.homeMode === 'seasonal')
+/** Seasonal on: the Seasonal home and the week schedule; off: the original home and schedule (the settings cut of 2026-11-10). */
+export const useSeasonalHome = derived(seasonalSettings, ($s) => !!$s.enabled)
 
-/** Use week timetable instead of stock SchedulePage */
-export const useWeekSchedule = derived(seasonalSettings, ($s) => !!$s.enabled && $s.scheduleView === 'week')
+/** Week timetable instead of the original schedule page. */
+export const useWeekSchedule = derived(seasonalSettings, ($s) => !!$s.enabled)

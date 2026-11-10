@@ -1,8 +1,6 @@
 /**
  * @typedef {Object} SeasonalSettings
  * @property {boolean} enabled
- * @property {'seasonal' | 'stock'} homeMode
- * @property {'week' | 'stock'} scheduleView
  * @property {Array<'CURRENT' | 'REPEATING' | 'PLANNING'>} listStatuses
  * @property {string[]} groups
  * @property {'equivalent' | 'ladder'} [groupPriority] How `groups` is read. `equivalent`
@@ -24,6 +22,7 @@
  * @property {'' | 'tiny' | 'mini' | 'standard' | 'huge'} [autoGrabSize] preferred download size band for unattended grabs
  * @property {{ start: string, end: string } | null} quietHours
  * @property {boolean} autoGrab
+ * @property {boolean} [autoGrabOffered] the Seasonal home's one-time offer of automatic downloads was answered
  * @property {'recent' | 'behind' | 'title' | 'watched'} [catchUpSort]
  * @property {string} [downloadPath]
  * @property {boolean} [grabNotify]
