@@ -67,6 +67,8 @@ const commonDefaults = {
   pickFolder: noopAsyncString,
   listVideoFiles: async () => ({ files: [], errors: [] }),
   deleteFiles: async () => ({ deleted: [], failed: [] }),
+  /** Free/total space per drive holding a picked folder; none where the platform cannot tell (the storage line hides). */
+  diskSpace: async () => [],
   revealInFolder: noopAsyncVoid,
   pathExists: noopAsyncBool,
   linkAccount: noopAsyncVoid,

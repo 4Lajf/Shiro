@@ -282,6 +282,7 @@ contextBridge.exposeInMainWorld('common', {
   listVideoFiles: (roots) => ipcRenderer.invoke('common:listVideoFiles', roots),
   // Only inside folders picked with pickFolder on this computer (the main process keeps the list, libraryFs.js).
   deleteFiles: (paths) => ipcRenderer.invoke('common:deleteFiles', paths),
+  diskSpace: () => ipcRenderer.invoke('common:diskSpace'),
   revealInFolder: (filePath) => ipcRenderer.invoke('common:revealInFolder', filePath),
   pathExists: (filePath) => ipcRenderer.invoke('common:pathExists', filePath),
   linkAccount: (uri) => ipcRenderer.invoke('common:linkAccount', uri),

@@ -124,6 +124,29 @@ export async function deleteFiles (paths = []) {
   return { deleted, failed }
 }
 
+/**
+ * Free and total space on each drive that holds a picked folder (the registered roots only: the window cannot name a path).
+ * One entry per drive, with the picked folders on it, for the Library's storage line.
+ *
+ * @returns {Promise<Array<{ drive: string, roots: string[], free: number, total: number }>>}
+ */
+export async function diskSpace () {
+  const byDrive = new Map()
+  for (const root of registeredRoots) {
+    const drive = path.parse(path.resolve(root)).root || root
+    if (!byDrive.has(drive)) byDrive.set(drive, { drive, roots: [] })
+    byDrive.get(drive).roots.push(root)
+  }
+  const out = []
+  for (const entry of byDrive.values()) {
+    try {
+      const st = await fs.statfs(entry.roots[0])
+      out.push({ ...entry, free: st.bavail * st.bsize, total: st.blocks * st.bsize })
+    } catch {}
+  }
+  return out
+}
+
 export async function revealInFolder (filePath) {
   const shell = await getShell()
   shell.showItemInFolder(filePath)
