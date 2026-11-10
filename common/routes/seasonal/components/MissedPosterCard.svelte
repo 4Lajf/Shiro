@@ -590,7 +590,7 @@
     <div
       class="text-white font-weight-very-bold font-size-16 title overflow-hidden pointer"
       role="button"
-      tabindex="0"
+      tabindex="-1"
       on:click={handlePosterClick}
       on:dblclick|preventDefault={handlePosterDblClick}
       on:mousedown={handlePosterMouseDown}
