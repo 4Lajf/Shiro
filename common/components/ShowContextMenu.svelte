@@ -13,6 +13,8 @@
   import { updateSeasonalSettings, seasonalSettings } from '@/modules/seasonal/settings.js'
   import { openOverridesPanel } from '@/modules/seasonal/overridesPanel.js'
   import { openAirDates, hasAirDates } from '@/modules/seasonal/airDatesPanel.js'
+  import { askedFrom, coveredByList, WHEN_AVAILABLE_WORDS } from '@/modules/seasonal/grab/whenAvailableCore.js'
+  import { askWhenAvailable, stopWhenAvailable } from '@/modules/seasonal/grab/whenAvailable.js'
   import { effectivePreferredGroup, clearGroup, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
 
   /** @type {import('@/modules/seasonal/types.js').MissedCard & { targetEpisode?: number | null }} */
@@ -189,6 +191,23 @@
     openAnimeDetails(media)
   }
 
+  // "Download when available" (owner 2026-11-11): for a show that is not downloaded for by itself, one click and its episodes
+  // are downloaded when a release exists; a second click stops it.
+  $: askedShow = askedFrom($seasonalSettings.perShow, media?.id) != null
+  $: coveredShow = coveredByList({ status: media?.mediaListEntry?.status || null, automatic: !!($seasonalSettings.autoGrab && $seasonalSettings.enabled !== false) })
+  function toggleWhenAvailable () {
+    close()
+    if (!media?.id) return
+    if (askedShow) {
+      stopWhenAvailable(media.id)
+      toast.message(showName(), { description: 'Shiru stopped looking for new episodes of this show.' })
+    } else {
+      // From the next episode not watched, else the next one to air.
+      askWhenAvailable({ anilistId: media.id, episode: grabTargetEp ?? ((Number(card?.latestAired) || 0) + 1), title: anilistClient.title(media) || null })
+      toast.message(showName(), { description: 'Shiru will download its episodes when they are there.' })
+    }
+  }
+
   /** The show's episodes with the day each aired or airs, and the weeks that had none (owner 2026-11-11). */
   function showAirDates () {
     close()
@@ -248,6 +267,11 @@
       {#if hasAirDates(media)}
         <button type='button' class='card-menu-item' on:click={showAirDates}>
           <span class='menu-item-text'>Air dates</span>
+        </button>
+      {/if}
+      {#if askedShow || !coveredShow}
+        <button type='button' class='card-menu-item' on:click={toggleWhenAvailable}>
+          <span class='menu-item-text'>{askedShow ? WHEN_AVAILABLE_WORDS.stopShow : WHEN_AVAILABLE_WORDS.ask}</span>
         </button>
       {/if}
       <button type='button' class='card-menu-item' on:click={() => toggleAutoGrabForShow(!showEnabled)}>

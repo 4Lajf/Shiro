@@ -6,6 +6,7 @@
   import { noteLinkMismatch, mismatchDetail, LINK_MISMATCH_LINE } from '@/modules/seasonal/grab/linkMismatch.js'
   import { airsLine, humanDayTime } from '@/modules/humanDate.js'
   import ErrorDetails from '@/components/ErrorDetails.svelte'
+  import WhenAvailableButton from '@/components/WhenAvailableButton.svelte'
   import { debounce, matchPhrase, fastPrettyBytes } from '@/modules/util.js'
   import { plainUsenetError, ownLines, WORDS } from '@/modules/plainWords.js'
   import { add, stage } from '@/modules/torrent.js'
@@ -1256,6 +1257,13 @@
             <ErrorCard promise={Promise.resolve(errorResult)} />
           {/if}
           <ErrorDetails raw={errorResult.raw} />
+          <!-- Nothing to download for this episode (not aired yet, or nobody uploaded it): one click and it is downloaded when a
+               release exists, for a show that is not downloaded for by itself (owner 2026-11-11). -->
+          {#if rankMode && search?.media?.id && (errorResult.notAired || emptyEnding === 'none')}
+            <div class='text-center when-available' class:after-streams={errorResult.officialOnly && streams.length}>
+              <WhenAvailableButton media={search.media} episode={search.episode} aired={!errorResult.notAired} offer={promised === 'note'} on:change={() => { promisedFor = null }} />
+            </div>
+          {/if}
           <!-- No download of the episode at all, but the show streams officially (coordinator 2026-11-10: 10 of 30 sampled episodes with
                no release exist only as official streams). The streams themselves are listed only on the show's info page, beside the
                trailers (owner rule R27, 2026-11-03: "reserved for the anime info page"): this says so and opens it there. -->
@@ -1296,6 +1304,7 @@
     {#if emptyEnding === 'unshared'}
       <div class='text-center text-muted font-size-16 py-20 px-20'>
         {#each emptyWindowLines('unshared', promised) as line}<div>{line}</div>{/each}
+        <div class='mt-10'><WhenAvailableButton media={search.media} episode={search.episode} aired={true} offer={promised === 'note'} on:change={() => { promisedFor = null }} /></div>
       </div>
     {/if}
     <!--
@@ -1487,6 +1496,14 @@
   .official-streams {
     margin-top: -17rem;
     position: relative;
+  }
+  /* Under the card's lines (the card is a tall box with its text in the middle), as the official-streams line is. */
+  .when-available {
+    margin-top: -15rem;
+    position: relative;
+  }
+  .when-available.after-streams {
+    margin-top: 1rem;
   }
 
   .mirror-layer {

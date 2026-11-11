@@ -13,6 +13,7 @@
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
   import Following from '@/modals/details/components/Following.svelte'
+  import WhenAvailableButton from '@/components/WhenAvailableButton.svelte'
   import { COMMON } from '@/modules/bridge.js'
   import SmallCard from '@/components/cards/SmallCard.svelte'
   import SmallCardSk from '@/components/skeletons/SmallCardSk.svelte'
@@ -271,6 +272,7 @@
                     </button>
                   </div>
                 </div>
+                <div class='mt-15'><WhenAvailableButton media={staticMedia} /></div>
                 <Following media={staticMedia} />
               </div>
             </div>

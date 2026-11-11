@@ -480,13 +480,16 @@ export async function checkNow (opts = {}) {
   return sweepPromise
 }
 
-async function runSweep ({ manual = false, anilistId, episode, preferredGroup = '', statuses = null } = {}) {
+async function runSweep ({ manual = false, anilistId, episode, preferredGroup = '', statuses = null, askedMedia = null } = {}) {
   const settings = getSeasonalSettings()
-  if (!settings.autoGrab && !manual) {
+  const asked = !!askedMedia
+  // `askedMedia` (the app's stored data of the show): one episode of a show the viewer asked for with "Download when available" (whenAvailableCore.js). The click is the
+  // consent for that show: it is checked with automatic downloads off and signed out too, from the app's stored data of the show.
+  if (!settings.autoGrab && !manual && !asked) {
     debug('skip: autoGrab off')
     return { ok: false, reason: 'disabled' }
   }
-  if (!Helper.isAuthorized()) {
+  if (!Helper.isAuthorized() && !asked) {
     debug('skip: not authorized')
     return { ok: false, reason: 'unauthorized' }
   }
@@ -520,7 +523,7 @@ async function runSweep ({ manual = false, anilistId, episode, preferredGroup = 
     }
 
     // One missed episode per show per check (the work queue's only mode since the settings cut of 2026-11-10).
-    /** @type {{ forceEpisode?: Record<number, number>, todayOnly?: boolean, preferredGroup?: string, statuses?: string[] }} */
+    /** @type {{ forceEpisode?: Record<number, number>, todayOnly?: boolean, preferredGroup?: string, statuses?: string[], askedMedia?: Record<number, any> }} */
     const queueOpts = {}
     // Holds a multi-episode run to one group once the first episode has settled it.
     if (preferredGroup) queueOpts.preferredGroup = preferredGroup
@@ -528,6 +531,7 @@ async function runSweep ({ manual = false, anilistId, episode, preferredGroup = 
       queueOpts.forceEpisode = { [anilistId]: episode }
       // A waited-for episode of a show on another list than AutoGrab's own (waitingForRelease.js).
       if (statuses) queueOpts.statuses = statuses
+      if (asked) queueOpts.askedMedia = { [anilistId]: askedMedia }
     } else {
       // List sweeps (auto poll + Manual Check): only shows with an episode on today's schedule.
       queueOpts.todayOnly = true
@@ -606,7 +610,7 @@ export function startGrabClient () {
   // waiting for the timer (which only covers shows airing today).
   startStatusBridge({ onGaveUp: checkEpisode })
   // Episodes that could not be got arrive by themselves (owner 2026-11-10, always on): checked here when automatic downloads are on.
-  startWaitingForRelease({ check: (ep) => checkEpisode({ ...ep, statuses: WAITED_STATUSES }), grabQueue })
+  startWaitingForRelease({ check: (ep) => checkEpisode({ anilistId: ep.anilistId, episode: ep.episode, statuses: WAITED_STATUSES, askedMedia: ep.asked ? ep.media : null }), grabQueue })
 
   SEASONAL.onQueueUpdated((queue) => {
     grabQueue.value = Array.isArray(queue) ? queue : []
@@ -652,11 +656,11 @@ const WAITED_STATUSES = CHECKED_STATUSES
 /**
  * Look at one episode now. A sweep already running is waited for first: `checkNow` would hand back that sweep and the episode
  * would not be looked at.
- * @param {{ anilistId: number, episode: number, statuses?: string[] | null }} o
+ * @param {{ anilistId: number, episode: number, statuses?: string[] | null, askedMedia?: any }} o
  */
-async function checkEpisode ({ anilistId, episode, statuses = null }) {
+async function checkEpisode ({ anilistId, episode, statuses = null, askedMedia = null }) {
   while (sweepPromise) await sweepPromise.catch(() => {})
-  return checkNow({ manual: false, anilistId, episode, statuses })
+  return checkNow({ manual: false, anilistId, episode, statuses, askedMedia })
 }
 
 /**

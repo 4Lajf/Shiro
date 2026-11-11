@@ -1,0 +1,47 @@
+<script>
+  /**
+   * "Download when available" / "Stop looking" for one show (modules/seasonal/grab/whenAvailableCore.js has the rules and the
+   * owner's words). One component for its places: the release window of an episode with nothing to download, and the show's page.
+   */
+  import { createEventDispatcher } from 'svelte'
+  import { settings } from '@/modules/settings.js'
+  import { anilistClient } from '@/modules/providers/anilist/anilist.js'
+  import { askedFrom, coveredByList, WHEN_AVAILABLE_WORDS } from '@/modules/seasonal/grab/whenAvailableCore.js'
+  import { askWhenAvailable, stopWhenAvailable } from '@/modules/seasonal/grab/whenAvailable.js'
+  import { click } from '@/modules/lib/click.js'
+
+  /** The show (AniList media). */
+  export let media
+  /** The episode the place is about; none on the show's page (the next episode to air, else the first). */
+  export let episode = null
+  /** The episode has aired and has nothing to download now. */
+  export let aired = false
+  /** Whether the place offers the button when the show is not asked for yet. The show's page decides by itself (`offer` unset). */
+  export let offer = undefined
+
+  const dispatch = createEventDispatcher()
+
+  $: seasonal = $settings.seasonal || {}
+  $: asked = askedFrom(seasonal.perShow, media?.id) != null
+  $: offered = offer !== undefined
+    ? !!offer
+    : !coveredByList({ status: media?.mediaListEntry?.status || null, automatic: !!(seasonal.autoGrab && seasonal.enabled !== false) })
+  $: from = Number(episode) > 0 ? Number(episode) : (Number(media?.nextAiringEpisode?.episode) || 1)
+
+  function ask () {
+    askWhenAvailable({ anilistId: media.id, episode: from, title: anilistClient.title(media) || null, aired })
+    dispatch('change', { asked: true })
+  }
+  function stop () {
+    stopWhenAvailable(media.id)
+    dispatch('change', { asked: false })
+  }
+</script>
+
+{#if media?.id}
+  {#if asked}
+    <button type='button' class='btn btn-sm btn-link text-muted' use:click={stop}>{WHEN_AVAILABLE_WORDS.stop}</button>
+  {:else if offered}
+    <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' use:click={ask}>{WHEN_AVAILABLE_WORDS.ask}</button>
+  {/if}
+{/if}

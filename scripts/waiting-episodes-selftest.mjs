@@ -128,7 +128,7 @@ assert.equal(waitPromise({ status: 'CURRENT', autoGrab: true, adultRefused: fals
   const app = readFileSync(new URL('../common/modules/seasonal/grab/waitingForRelease.js', import.meta.url), 'utf8')
   // The window's promise, the Downloads list and what a change does all read the same rule (AutoGrab's own: classifyNsfwMode).
   assert.ok(app.includes("return !!m?.id && classifyNsfwMode(m, { adult: appSettings.value?.adult || 'none' }) == null"))
-  assert.ok(app.includes('autoGrab: automaticDownloads(), adultRefused: adultRefused(anilistId, entry?.media) })'), 'the window: no promise, so nothing stored')
+  assert.ok(app.includes('autoGrab: automaticDownloads(), adultRefused: adultRefused(anilistId, entry?.media), asked: asked(anilistId) != null })'), 'the window: no promise, so nothing stored')
   assert.ok(app.includes('.filter((row) => !adultRefused(row.anilistId, row.media))'), 'the Downloads list')
   assert.ok(app.includes('const waited = adultRefused(ep.anilistId, entryOf?.media) ? null : waitedFor('), 'a change: no check, no note')
 }

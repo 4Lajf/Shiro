@@ -61,12 +61,21 @@ export async function todayAiringMediaIds (dayAnchor = Date.now()) {
  * Build AutoGrab work queue: one target per show, its next aired episode (progress+1) or the forced one.
  * `statuses`: list statuses other than AutoGrab's own, for a forced episode only (a waited-for episode of a Planning or Paused show,
  * waitingForRelease.js).
- * @param {{ forceEpisode?: Record<number, number>, todayOnly?: boolean, preferredGroup?: string, statuses?: string[] }} [opts]
+ * `askedMedia`: for a forced episode of a show the viewer asked for by hand ("Download when available", whenAvailableCore.js), the
+ * app's stored data of the show: it is a target with or without a list entry, signed in or not.
+ * @param {{ forceEpisode?: Record<number, number>, todayOnly?: boolean, preferredGroup?: string, statuses?: string[], askedMedia?: Record<number, any> }} [opts]
  * @returns {Promise<import('./types.js').GrabTarget[]>}
  */
 export async function buildGrabWorkQueue (opts = {}) {
   const settings = getSeasonalSettings()
-  const entries = await getSeasonalListEntries({ statuses: opts.forceEpisode && opts.statuses ? opts.statuses : null })
+  let entries = []
+  try {
+    entries = await getSeasonalListEntries({ statuses: opts.forceEpisode && opts.statuses ? opts.statuses : null })
+  } catch (error) {
+    // A list that cannot be read stops a list sweep; an episode asked for by hand needs no list.
+    if (!opts.askedMedia) throw error
+    debug('list unavailable, asked-for episode only', error)
+  }
   const todayOnly = !!opts.todayOnly
   const todayIds = todayOnly ? await todayAiringMediaIds() : null
   if (todayOnly) debug(`todayOnly: ${todayIds?.size || 0} shows airing today`)
@@ -127,6 +136,20 @@ export async function buildGrabWorkQueue (opts = {}) {
         preferredGroup: opts.preferredGroup || perShow.autoGrabGroup
       }))
     }
+  }
+
+  for (const [id, media] of Object.entries(opts.askedMedia || {})) {
+    const forced = opts.forceEpisode?.[Number(id)]
+    if (forced == null || !media?.id || media.format === 'MUSIC' || targets.some((t) => t.anilistId === Number(id))) continue
+    targets.push(workTarget(media, {
+      episode: forced,
+      perShow: settings.perShow?.[media.id] || {},
+      settings,
+      progress: Math.max(0, forced - 1),
+      latestAired: Math.max(latestAiredFromSchedule(media) || 0, forced),
+      displayTitle: anilistClient.title(media),
+      preferredGroup: opts.preferredGroup || settings.perShow?.[media.id]?.autoGrabGroup
+    }))
   }
 
   return targets.sort((a, b) => {
