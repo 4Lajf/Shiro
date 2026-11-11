@@ -1,5 +1,5 @@
 import FSChunkStore from 'fs-chunk-store'
-import { dangerousTorrentFileIndexes } from '../../common/modules/torrentSafety.js'
+import { dangerousTorrentFileIndexes, isDangerousTorrentFileName } from '../../common/modules/torrentSafety.js'
 import { keepSmallOnDisk } from './sparseFiles.js'
 
 /**
@@ -28,7 +28,12 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
     this.torrent = opts.torrent || null
     // The torrent's own number of each file: the list below loses the refused ones.
     this.files.forEach((file, index) => { file.index = index })
-    const refusedIndexes = Array.isArray(opts.files) ? dangerousTorrentFileIndexes(opts.files) : []
+    // Judged twice, refused on either: by the name the torrent gives the file, and by the path this store itself made for it
+    // (`super` above), so the file that would really be written is the one judged, whatever the library does with a name
+    // (security audit 2026-11-11, second pass: a name ending in a separator was written as the program before it).
+    const byName = Array.isArray(opts.files) ? dangerousTorrentFileIndexes(opts.files) : []
+    const byWrittenPath = this.files.flatMap((file, index) => isDangerousTorrentFileName(file.path) ? [index] : [])
+    const refusedIndexes = [...new Set([...byName, ...byWrittenPath])].sort((a, b) => a - b)
     /** @type {number[]} */
     this.refusedFileIndexes = refusedIndexes
     /** @type {Set<number>} Pieces holding some refused byte. */

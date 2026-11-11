@@ -5,7 +5,7 @@ import { fileHashFor, getInfoHash, stringifyQuery, errorToString, TMP } from '@c
 import { fontRx, sleep, subRx, videoRx, isValidNumber, fastPrettyBytes } from '@/modules/util.js'
 import { describeEpisodeFiles } from '@/modules/anime/episodeFiles.js'
 import { normalizeFileIndexHints, normalizeSeasonalTargetReference, intentFileSelection, servedTargetFileMappings, storedDeliveryIntent } from '@/modules/torrentDelivery.js'
-import { wantedFiles, selectedFiles, wantedProgress, savedFiles, otherFileRows } from '@/modules/torrentSelection.js'
+import { wantedFiles, selectedFiles, wantedProgress, savedFiles, otherFileRows, canBeBroughtIn } from '@/modules/torrentSelection.js'
 import { withoutRetiredTrackers } from '@/modules/retiredTrackers.js'
 import { dangerousTorrentFileIndexes, findDangerousTorrentFiles, formatDangerousFilesMessage, formatSkippedDangerousFilesMessage } from '@/modules/torrentSafety.js'
 import UnsafeFileGuardStore from '@client/lib/unsafeFileStore.js'
@@ -1744,7 +1744,8 @@ export default class TorrentClient extends WebTorrent {
         const torrent = this.torrents.find(t => t.infoHash === hash) || (this.finished.has(hash) ? await this.finished.load(hash) : null)
         if (!torrent || torrent.destroyed || !Array.isArray(torrent.files)) break
         const file = torrent.files[index]
-        if (!file || file._destroyed || dangerousTorrentFileIndexes(torrent.files).includes(index)) break
+        // The same check a written file passes, on the torrent's name for it and on the path the store made for it.
+        if (!file || file._destroyed || !canBeBroughtIn(file.path || file.name || '') || torrent._unsafeFileGuard?.fileIndexes?.includes(index)) break
         if (!(torrent._broughtInFileIndexes instanceof Set)) torrent._broughtInFileIndexes = new Set()
         const isVideo = videoRx.test(file.path || file.name || '')
         if (data.type === 'bring_file') {
