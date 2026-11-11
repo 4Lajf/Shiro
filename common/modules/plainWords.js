@@ -31,9 +31,70 @@ export function plainErrorDescription (description, error) {
   const lines = String(description || '').split('\n').map((l) => l.trim()).filter(Boolean)
   const named = lines.map((l) => l.match(/^Failed making request to ([A-Za-z]+)/i)?.[1]).find(Boolean)
   const site = named ? (/myanimelist/i.test(named) ? 'MyAnimeList' : /anilist/i.test(named) ? 'AniList' : named) : null
-  const kept = lines.filter((l) => !/^Failed making request to /i.test(l) && !/^Try again in a minute\.?$/i.test(l))
+  const kept = lines.filter((l) => !/^Failed making request to /i.test(l) && !/^Try again in a minute\.?$/i.test(l)).map(plainErrorLine)
   const status = plainStatusLine(error, site || 'The site')
   return joinLines(...kept, status || (site ? `${site} did not answer. Try again in a minute.` : ''))
+}
+
+/**
+ * Upstream callers' error titles and lines (extensions/manager.js, anime.js, animedubs.js, animeschedule.js, episodes.js), in plain
+ * words. Applied where the note is shown (networking.js printError), so upstream's text stays as upstream wrote it (coordinator
+ * 2026-11-11: our code in our own files, smallest seams). Each: [pattern, words or (match) => words]; a line not listed stays.
+ */
+const ERROR_TITLES = /** @type {Array<[RegExp, string | ((m: RegExpMatchArray) => string)]>} */ ([
+  [/^Failed to fetch Source$/i, 'This source could not be loaded'],
+  [/^Failed to load source$/i, 'This source could not be loaded'],
+  [/^Failed to load extension (.+)$/i, (m) => `The extension ${m[1]} could not be loaded`],
+  [/^Failed to fetch Extension$/i, 'An extension could not be downloaded'],
+  [/^Failed to Update Extensions$/i, 'Extensions could not be updated'],
+  [/^Invalid extension format$/i, 'This is not a valid extension'],
+  [/^Unexpected error initializing extensions$/i, 'Extensions could not start'],
+  [/^Failed to update Source Repository$/i, 'This source could not be updated'],
+  [/^Extension update check failed$/i, 'Extension updates could not be checked'],
+  [/^Dub Caching Failed$/i, 'Dub list not loaded'],
+  [/^Episode Fetching Failed$/i, 'Episode list not loaded']
+])
+const ERROR_LINES = /** @type {Array<[RegExp, string]>} */ ([
+  [/^Unable to load manifest for: /i, 'Check the address and try again.'],
+  [/^An unexpected error occurred loading: /i, 'Check the address and try again.'],
+  [/^Unable to update repository for: /i, 'Check the address and try again.'],
+  [/^Unable to fetch extension code$/i, 'Its file could not be downloaded. Try again later.'],
+  [/^Unable to load extension for: /i, 'Its file could not be downloaded. Try again later.'],
+  [/^Validation has failed$/i, 'It is not a valid extension, so it was skipped.'],
+  [/^Initialization has failed$/i, 'It could not start.'],
+  [/^Unable to check for updates or update extensions\.?$/i, 'Try again later.'],
+  [/^The previously cached version will be used if available$/i, 'The extensions you have keep working.'],
+  [/^Failed to fetch the .* anime mappings!?$/i, 'Show details could not be loaded.'],
+  [/^Failed to load dub information!?$/i, 'The dub list could not be loaded.'],
+  [/^Failed to fetch the anime schedule\(s\)!?$/i, 'The schedule could not be loaded.'],
+  [/^Failed to fetch jikan anime episodes!?$/i, 'The episode list could not be loaded.']
+])
+/** Titles whose description is the code's own error text (manager.js passes error.message): the description is not shown. */
+const RAW_DESCRIPTION_TITLES = /^Unexpected error initializing extensions$/i
+
+/** @param {string} line */
+function plainErrorLine (line) {
+  for (const [pattern, words] of ERROR_LINES) if (pattern.test(line)) return words
+  return line
+}
+
+/** An error note's title in plain words. @param {string | null | undefined} title */
+export function plainErrorTitle (title) {
+  const text = String(title ?? '')
+  for (const [pattern, words] of ERROR_TITLES) {
+    const m = text.match(pattern)
+    if (m) return typeof words === 'function' ? words(m) : words
+  }
+  return text
+}
+
+/**
+ * The whole note printError shows: title and description in plain words, each said once.
+ * @param {string} title @param {string | null | undefined} description @param {{ status?: number } | null | undefined} error
+ * @returns {{ title: string, description: string }}
+ */
+export function plainErrorNote (title, description, error) {
+  return { title: plainErrorTitle(title), description: plainErrorDescription(RAW_DESCRIPTION_TITLES.test(String(title ?? '')) ? '' : description, error) }
 }
 
 /** Description lines joined, empty ones left out. @param {...(string | null | undefined)} lines */

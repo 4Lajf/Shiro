@@ -3,7 +3,7 @@
 // technical word. Owner rule: no technical terms in anything a viewer reads.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { plainStatusLine, joinLines, plainTorrentNotice, plainUsenetError, plainSyncplayError, plainFileError, plainErrorDescription } from '../common/modules/plainWords.js'
+import { plainStatusLine, joinLines, plainTorrentNotice, plainUsenetError, plainSyncplayError, plainFileError, plainErrorDescription, plainErrorNote } from '../common/modules/plainWords.js'
 
 const TECHNICAL = /torrent|magnet|tracker|seeder|cache|reannounce|engine|webtorrent|\bport\b|\bhttp\b|\b\d{3}\b|too many requests|unavailable/i
 
@@ -57,4 +57,21 @@ for (const raw of ['No playable files were detected in this torrent. Choose anot
   const line = plainFileError(raw)
   assert.ok(line && !TECHNICAL.test(line) && !/properties|undefined/i.test(line), `file "${raw}" -> "${line}"`)
 }
-console.log(`plain-words selftest: ok (${notices.length} engine notices checked)`)
+// Every error title and line upstream's callers pass to printError, read from their files (so a new one is checked too): the note
+// shown has no technical word and no address.
+const callers = ['common/modules/extensions/manager.js', 'common/modules/anime/anime.js', 'common/modules/anime/animedubs.js', 'common/modules/anime/animeschedule.js', 'common/modules/episodes.js']
+const NOTE_TECHNICAL = /manifest|validation|initiali[sz]|repositor|cached|caching|jikan|mappings|fetch|config|Unable to/i
+let notes = 0
+for (const file of callers) {
+  const src = readFileSync(new URL('../' + file, import.meta.url), 'utf8')
+  for (const m of src.matchAll(/printError\(\s*(['`])((?:\\.|(?!\1).)*)\1\s*,\s*(['`])((?:\\.|(?!\3).)*)\3/g)) {
+    const title = m[2].replace(/\$\{[^}]*\}/g, 'Name')
+    const description = m[4].replace(/\$\{url\}/g, 'https://example.org/x.json').replace(/\$\{[^}]*\}/g, 'Name')
+    const note = plainErrorNote(title, description, { status: 503 })
+    notes++
+    assert.ok(!NOTE_TECHNICAL.test(note.title) && !NOTE_TECHNICAL.test(note.description) && !/https?:/.test(note.description), `${file}: "${title}" / "${description}" -> "${note.title}" / "${note.description}"`)
+  }
+}
+assert.ok(notes >= 12, `read ${notes} printError calls; the pattern no longer reads the callers`)
+assert.deepEqual(plainErrorNote('Unexpected error initializing extensions', 'TypeError: x is not a function', {}), { title: 'Extensions could not start', description: '' })
+console.log(`plain-words selftest: ok (${notes} error notes checked)`)

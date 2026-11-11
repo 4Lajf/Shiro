@@ -2,7 +2,7 @@ import { toast } from 'svelte-sonner'
 import { writable } from 'simple-store-svelte'
 import { alToken, settings } from '@/modules/settings.js'
 import { codes, getRandomInt } from '@/modules/util.js'
-import { plainStatusLine, plainErrorDescription } from '@/modules/plainWords.js'
+import { plainStatusLine, plainErrorNote } from '@/modules/plainWords.js'
 import { patientAbort } from '@/modules/patientAbort.js'
 import Debug from 'debug'
 const trace = Debug('net:networking')
@@ -26,8 +26,9 @@ export async function printError(title, description, error) {
   if (error.status !== 429 && (await isOffline(error) || await isAnilistDown(error))) return
   trace(`Error: ${error.status || 429} - ${error.message || codes[error.status || 429]}`)
   if (settings.value.toasts.includes('All') || settings.value.toasts.includes('Errors')) {
-    toast.error(title, {
-      description: plainErrorDescription(description, error),
+    const note = plainErrorNote(title, description, error)
+    toast.error(note.title, {
+      description: note.description,
       duration: 10_000
     })
   }
