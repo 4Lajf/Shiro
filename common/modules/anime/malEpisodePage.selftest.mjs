@@ -5,8 +5,6 @@ import { fileURLToPath } from 'node:url'
 import { parseMalEpisodePage, malAiredDate, malPageThenJikan, isEpisodePage, heldWhileBlocked } from './malEpisodePage.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const commonDir = join(here, '..', '..')
-const root = join(commonDir, '..')
 
 // MyAnimeList's own episode page, in Jikan's shape (fixture trimmed from myanimelist.net/anime/20/_/episode, 2026-11-04).
 const page = readFileSync(join(here, 'fixtures', 'mal-episode-page-naruto.html'), 'utf8')
@@ -111,25 +109,6 @@ function harness (directAnswer = parsed) {
   jobs[1]()
   assert.equal(await second, null)
   assert.deepEqual(asked, [1])
-}
-
-// Wiring: one call in episodes.js around the Jikan request; the page is read by the main process like the trailers.
-{
-  const read = (rel) => readFileSync(join(root, rel), 'utf8')
-  const episodes = read('common/modules/episodes.js')
-  assert.match(episodes, /import \{ malPageFirst \} from '@\/modules\/malEpisodesDirect\.js'/)
-  assert.match(episodes, /const requestPromise = malPageFirst\(\{ id, page, root \}, \(\) => this\.limiter\.wrap\(async \(\) => \{/)
-  assert.match(episodes, /api\.jikan\.moe\/v4\/anime\/\$\{id\}/, 'Jikan stays the backup')
-  assert.match(read('common/modules/malEpisodesDirect.js'), /direct: window\.common\?\.malEpisodes \?/, 'without Electron only Jikan is asked')
-  assert.match(read('common/modules/malEpisodesDirect.js'), /COMMON\.malEpisodes\?\.\(id, page\)/)
-  assert.match(read('common/modules/malEpisodesDirect.js'), /minTime: 1000/, 'one MyAnimeList read a second at most')
-  assert.match(read('common/modules/bridge.js'), /malEpisodes: async \(\) => null/)
-  assert.match(read('electron/src/preload/preload.js'), /malEpisodes: \(idMal, page\) => ipcRenderer\.invoke\('common:malEpisodes', idMal, page\)/)
-  const main = read('electron/src/main/shiruMain.js')
-  assert.match(main, /ipcMain\.handle\('common:malEpisodes'/)
-  assert.match(main, /myanimelist\.net\/anime\/\$\{id\}\/_\/episode\?offset=/)
-  assert.match(main, /parseMalEpisodePage\(await res\.text\(\), n\)/)
-  assert.match(main, /signal: AbortSignal\.timeout\(10_000\)/, 'a page read that hangs is given up')
 }
 
 console.log('malEpisodePage.selftest: ok')

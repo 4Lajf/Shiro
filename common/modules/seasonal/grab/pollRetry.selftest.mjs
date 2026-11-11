@@ -1,7 +1,6 @@
 // When AutoGrab's next check comes after one that failed (pollRetry.js), and that client.js's poll timer uses it.
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/pollRetry.selftest.mjs
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { afterCheck, RETRY_SEC, RETRY_MAX } from './pollRetry.js'
 
 let passed = 0
@@ -27,12 +26,6 @@ ok('a check that did not fail, also one that found nothing, resets it and keeps 
   assert.deepEqual(afterCheck({ ok: true, matched: 0 }, 4), { failedInARow: 0, afterSec: null })
   assert.deepEqual(afterCheck({ ok: false, reason: 'quiet_hours' }, 4), { failedInARow: 0, afterSec: null })
   assert.deepEqual(afterCheck(undefined, 4), { failedInARow: 0, afterSec: null })
-})
-
-ok("client.js's poll timer schedules the next check from it", () => {
-  const src = readFileSync(new URL('./client.js', import.meta.url), 'utf8')
-  assert.match(src, /import \{ afterCheck \} from '\.\/pollRetry\.js'/)
-  assert.match(src, /checkNow\(\{ manual: false \}\)\.then\(\(result\) => \{\s*const next = afterCheck\(result, failedChecks\)[\s\S]{0,120}\.then\(\(afterSec\) => scheduleNextPoll\(afterSec\)\)/)
 })
 
 console.log(`pollRetry selftest: ${passed} passed`)

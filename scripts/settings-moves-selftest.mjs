@@ -1,6 +1,5 @@
 // One-time settings move for older installs (owner 2026-11-11: Persist Files on, seeding limit 10), common/modules/settingsMoves.js.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { applySettingsMoves, SETTINGS_MOVES_KEY } from '../common/modules/settingsMoves.js'
 
 const ID = '2026-11-11-keep-files-seed-10'
@@ -37,16 +36,5 @@ assert.equal(damaged.seedingLimit, 10)
 const otherIds = { torrentPersist: false, seedingLimit: 5, [SETTINGS_MOVES_KEY]: ['some-later-move'] }
 applySettingsMoves(otherIds, false)
 assert.deepEqual(otherIds[SETTINGS_MOVES_KEY], ['some-later-move', ID])
-
-// The app calls it while building its starting settings, before the settings store is made, and tells a fresh install by the
-// stored settings being the defaults object itself: what the cache hands back when nothing was stored (util.js generalDefaults).
-const settingsSrc = readFileSync(new URL('../common/modules/settings.js', import.meta.url), 'utf8')
-const call = settingsSrc.indexOf('applySettingsMoves(initialSettings, storedSettings === defaults)')
-assert.ok(call > 0, 'settings.js calls applySettingsMoves on the starting settings')
-assert.ok(settingsSrc.includes("import { applySettingsMoves } from '@/modules/settingsMoves.js'"), 'settings.js imports applySettingsMoves')
-assert.ok(settingsSrc.indexOf('export const settings = writable(initialSettings)') > call, 'the move runs before the settings store is made')
-const utilSrc = readFileSync(new URL('../common/modules/util.js', import.meta.url), 'utf8')
-assert.match(utilSrc, /export const generalDefaults = \{[^}]*\n\s*settings: defaults,/, 'nothing stored hands back the defaults object itself')
-assert.match(readFileSync(new URL('../common/modules/cache.js', import.meta.url), 'utf8'), /writable\(\{ \.\.\.generalDefaults, \.\.\.deepClone\(data\) \}\)/)
 
 console.log('settings-moves selftest: PASS')

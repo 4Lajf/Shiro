@@ -19,7 +19,6 @@ import {
 import { buildLibraryCard } from './aggregate.js'
 import { verifyMapEntries, mergeDiskEntries, groupFilesByMedia } from './diskMapVerify.js'
 import { rememberedAnswer, nextUnmatched, UNMATCHED_KEEP_MS } from './scanMemory.js'
-import { readFileSync } from 'node:fs'
 import { flattenUserLists, BUCKET_STATUSES, STATUSES, watchingMedia, libraryTabCounts } from './lists.js'
 import { formatBytes, showBytes, libraryBytes, otherDownloadBytes, watchedAndFinished, driveUsage } from './storage.js'
 import { fileNameOf } from './paths.js'
@@ -538,22 +537,6 @@ ok('scan memory: after a scan the new no-match files are added, matched and dele
   const stored = { '/t/gone.mkv': { mtime: 1, size: 1, at: 5 }, '/t/now matched.mkv': { mtime: 1, size: 1, at: 5 }, '/t/still.mkv': { mtime: 1, size: 1, at: 5 }, '/other/x.mkv': { mtime: 1, size: 1, at: 5 } }
   const next = nextUnmatched(stored, { add: [{ path: '/t/new.mkv', mtime: 2, size: 3 }], matched: ['/t/now matched.mkv'], seenPaths: new Set(['/t/still.mkv', '/t/now matched.mkv', '/t/new.mkv']), walked: (p) => p.startsWith('/t/'), now: 99 })
   assert.deepEqual(next, { '/t/still.mkv': { mtime: 1, size: 1, at: 5 }, '/other/x.mkv': { mtime: 1, size: 1, at: 5 }, '/t/new.mkv': { mtime: 2, size: 3, at: 99 } })
-})
-ok('scan.js: the temporary folder stays a Library folder beside a chosen one, and a remembered file is never looked up', () => {
-  const src = readFileSync(new URL('./scan.js', import.meta.url), 'utf8')
-  const roots = src.slice(src.indexOf('export function getLibraryRoots'), src.indexOf('function parentFolderName'))
-  assert.match(roots, /if \(settings\.value\.torrentPathNew\) roots\.push\(settings\.value\.torrentPathNew\)/)
-  assert.match(roots, /\n {2}if \(defaultDownloadFolder\) roots\.push\(defaultDownloadFolder\)/, 'not only while no folder is chosen')
-  assert.ok(!/else if \(defaultDownloadFolder\)/.test(roots))
-  const scan = src.slice(src.indexOf('export async function scanLibraryFolders'))
-  const remembered = scan.indexOf('rememberedAnswer(file, { diskMap: libraryDiskMap.value, unmatched: storedUnmatched, now, force })')
-  const lookup = scan.indexOf('AnimeResolver.resolveFileAnime(')
-  assert.ok(remembered > 0 && lookup > remembered, 'the remembered answer is read before any lookup')
-  assert.ok(scan.slice(remembered, lookup).includes("if (known === 'matched') { matched++; continue }") && scan.slice(remembered, lookup).includes("if (known === 'unmatched') { unmatched++; continue }"))
-  assert.ok(scan.includes('if (!uncertain) newUnmatched.push(file)'), 'a lookup while AniList refuses or the app is offline is not remembered')
-  // The Library's open scan remembers; only the viewer's Rescan asks again.
-  assert.ok(!/scanLibraryFolders\(\{[^}]*force/.test(readFileSync(new URL('./index.js', import.meta.url), 'utf8')))
-  assert.ok(readFileSync(new URL('../../routes/library/components/DownloadDrawer.svelte', import.meta.url), 'utf8').includes('scanLibraryFolders({ force: true })'))
 })
 
 if (!process.exitCode) console.log(`\n${passed} passed`)

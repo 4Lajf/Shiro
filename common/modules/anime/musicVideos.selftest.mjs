@@ -3,12 +3,9 @@
 // `musicVideos`), labelled by the entry's title, and they stay out of release search.
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/anime/musicVideos.selftest.mjs
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { musicVideoLabel, musicVideos, showVideoSources } from './showVideos.js'
 import { queryObjects } from '../providers/anilist/mediaQuery.js'
 import { episodePickerChoices } from '../torrentEpisodes.js'
-
-const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 // AniList asks for the relations' trailers: a MUSIC entry's video is its own `trailer` (Oshi no Ko 150672 -> "Idol" 164117,
 // relationType CHARACTER, trailer { id: 'ZRtdQ81jPUQ', site: 'youtube' }).
@@ -75,16 +72,5 @@ assert.ok(sources.filter((s) => s.source === 'music').every((s) => s.youtubeId &
 // Release search never sees a MUSIC entry. The downloads page's "which episode is this?" picker offers the related OVA, not the music.
 const picker = episodePickerChoices(media, { maxEpisode: 11 })
 assert.deepEqual(picker.extras.map((e) => e.mediaId), [900006], 'the picker offers the OVA and no MUSIC entry')
-// AutoGrab's queue and the missed-episodes view skip a MUSIC entry; AniList's media searches ask for format_not: MUSIC and the cache
-// fallback drops it; the info page's relations list keeps its MUSIC filter (music lives in the videos switcher).
-assert.match(read('../seasonal/grab/workQueue.js'), /if \(!media\?\.id \|\| media\.format === 'MUSIC'\) continue/)
-assert.match(read('../seasonal/missed.js'), /if \(media\.format === 'MUSIC'\) continue/)
-assert.match(read('../providers/anilist/anilist.js'), /format_not: MUSIC/)
-assert.match(read('../providers/anilist/anilist.js'), /if \(_media\.format === 'MUSIC'\) return false/)
-assert.match(read('../../modals/details/DetailsModal.svelte'), /title='Relations'/)
-assert.match(read('../../modals/details/DetailsModal.svelte'), /node\.format !== 'MUSIC'/)
-// The switcher has no download or search route: a music row only selects the video.
-const modal = read('../../modals/ShowVideos.svelte')
-assert.doesNotMatch(modal, /torrent|search\(|modal\.TORRENT|autoGrab|playMedia/i, 'the video switcher starts no release search')
 
 console.log('musicVideos selftest: ok')

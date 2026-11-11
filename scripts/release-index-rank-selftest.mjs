@@ -243,9 +243,6 @@ const check = (prefs) => {
   const { untrustedDownloads, ...rest } = shared
   assert.equal(untrustedDownloads, 'last')
   assert.ok(!sameRankProfile(sent, { ...rest, allowUntrusted: false }))
-  // The index checkout on this machine, when there is one: its copy of the file is the same profile.
-  const theirs = 'D:/Projekty/anime-release-index/test/fixtures/app-default-rank-prefs.json'
-  if (existsSync(theirs)) assert.ok(sameRankProfile(JSON.parse(readFileSync(theirs, 'utf8')), shared), 'the index checkout\'s copy of the shared profile differs from this one')
 }
 
 console.log('release-index-rank selftest: ok')

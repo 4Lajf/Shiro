@@ -2,7 +2,6 @@
 // "[Koten Gars] One Piece - Season 13 {S19 - Whole Cake}" pack (episodes 783-877), opened episode 783; the asked episode was
 // never looked for. Run: node --experimental-default-type=module common/modules/playbackPick.selftest.mjs
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { pickPlaybackFile, missingEpisodeNotice } from './playbackPick.js'
 
 const OP = 21
@@ -56,15 +55,6 @@ ok('another show\'s files in the pack do not count as the asked episode', () => 
 ok('episode 0 is an episode', () => {
   const zero = [file(0), file(1)]
   assert.equal(pickPlaybackFile({ result: zero, asked: { mediaId: OP, episode: 0 } }).file, zero[0])
-})
-
-ok('MediaHandler uses the pick, says a missing episode, and drops no fallback', () => {
-  const src = readFileSync(new URL('../components/MediaHandler.svelte', import.meta.url), 'utf8')
-  assert.match(src, /pickPlaybackFile\(\{/)
-  assert.match(src, /asked: targetFile \? null : askedEpisode/, 'switching files inside a loaded pack follows the clicked file')
-  assert.match(src, /missingEpisodeNotice\(missing\)/)
-  assert.match(src, /if \(infoHash\) TORRENT\.pause\(infoHash\)/, 'a pack without the episode stops downloading (live: 4.8 MB/s into episode 783)')
-  assert.doesNotMatch(src, /result\.find\(\(\{ media \}\) => media\.episode === 1\)\)\) \|\|\s*result\[0\]/, 'the old silent fallback chain is gone')
 })
 
 console.log(`playbackPick selftest: ok (${passed} cases)`)

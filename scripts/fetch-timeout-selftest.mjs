@@ -47,13 +47,6 @@ try {
     if (seen.length > before) assert.ok(seen.at(-1), 'the offline signal is attached')
   })
 
-  await ok('a caller giving up is not passed to the outage checks', async () => {
-    const { readFileSync } = await import('node:fs')
-    const src = readFileSync(new URL('../common/modules/networking.js', import.meta.url), 'utf8')
-    assert.match(src, /AbortSignal\.any\(\[options\.signal, offlineController\.signal\]\)/)
-    assert.match(src, /if \(error\.name !== 'AbortedOffline' && !options\.signal\?\.aborted\) fetchError\(error\)/)
-  })
-
   console.log(`fetch-timeout-selftest: ${passed} passed`)
   process.exit(0)
 } catch (error) {

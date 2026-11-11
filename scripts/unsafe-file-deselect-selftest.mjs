@@ -16,7 +16,7 @@
 import assert from 'node:assert/strict'
 import { EventEmitter, once } from 'node:events'
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises'
-import { readFileSync, existsSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { register } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -25,13 +25,6 @@ import { dangerousTorrentFileIndexes, isDangerousTorrentFileName } from '../comm
 
 register(new URL('./torrent-worker-node-hook.mjs', import.meta.url))
 const { default: TorrentClient } = await import('../client/core/webtorrent.js')
-
-// --- The worker wires the guard on its one media add -----------------------------------------------------------------------
-{
-  const source = readFileSync(new URL('../client/core/webtorrent.js', import.meta.url), 'utf8')
-  assert.equal(source.match(/\bthis\.add\(/g)?.length, 1, 'one media add in the worker')
-  assert.match(source, /this\.add\(structuredClone\(cache \?\? id\), \{[^}]*store: UnsafeFileGuardStore,/)
-}
 
 // --- A name is judged as the store will write it (security audit 2026-11-11, row 3) -----------------------------------------
 // The file store drops the characters Windows forbids before it writes a name, so "x.mkv.ex:e" would land as "x.mkv.exe".

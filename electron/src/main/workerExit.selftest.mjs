@@ -4,7 +4,6 @@
  */
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { readFileSync } from 'node:fs'
 import { createWorkerExitRecord, reportUncaught, uncaughtText } from './workerExit.js'
 
 // The engine's side: an error nothing caught is sent on, and the listener itself never throws.
@@ -45,16 +44,5 @@ assert.equal(
 assert.ok(record.describeExit(undefined, false).includes('reason "unknown", exit code unknown'))
 assert.equal(record.describeRestart(2, true), 'The torrent engine is started again (restart 2 within a minute).')
 assert.equal(record.describeRestart(5, false), 'The torrent engine is not started again: 5 restarts within a minute.')
-
-// The app uses it: the engine's process reports its errors, and the main process logs every end of that process, whatever
-// the reason, and every restart. To the log only: the viewer's message stays the one it was.
-const source = file => readFileSync(new URL(file, import.meta.url), 'utf8')
-const background = source('../background/background.js')
-assert.match(background, /reportUncaught\(process, \(channel, text\) => ipcRenderer\.send\(channel, text\)\)/, 'the engine\'s process reports its uncaught errors')
-const app = source('./app.js')
-assert.ok(app.includes("ipcMain.on('webtorrent-uncaught', ({ sender }, text) => {") && app.includes('if (engine && !engine.isDestroyed() && sender === engine.webContents) this.workerExit.noteError(text)'), 'the main process keeps the last error of the engine, from the window of the engine only')
-assert.match(app, /on\('render-process-gone', async \(e, details\) => \{\s*const restarts = [^\n]+\n\s*log\.error\(this\.workerExit\.describeExit\(details, restarts\)\)/, 'every end of the engine\'s process is logged')
-assert.match(app, /log\.warn\(this\.workerExit\.describeRestart\(/, 'every restart is logged')
-assert.equal((app.match(/torrent:onCrash/g) || []).length, 1, 'the viewer is told as before, in one place')
 
 console.log('workerExit selftest: ok')

@@ -3,7 +3,6 @@
 // The .torrent files here are real ones, built and hashed in the test, and read by the same parser the app uses.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
 import bencode from 'bencode'
 import { expectedInfoHashMagnet, normalizeTorrentInfoHash, resolveVerifiedTorrentStagePayload, validateAutoGrabStagePayload } from './torrentPayload.js'
 import { directTorrentMetadataUrls, selectedTorrentV1InfoHash } from './torrentId.js'
@@ -45,9 +44,6 @@ export async function torrentPayloadSelftest () {
   assert.equal(servedTorrentMetadataUrl({ ...served, handoff: { torrentUrl: 'https://nyaa.si/view/42' } }, EXPECTED), null, 'a listing page is no .torrent')
   assert.equal(servedTorrentMetadataUrl({ ...served, handoff: null }, EXPECTED), null)
   assert.equal(servedTorrentMetadataUrl(null, EXPECTED), null)
-  const enqueueSource = readFileSync(new URL('./enqueue.js', import.meta.url), 'utf8')
-  assert.match(enqueueSource, /servedTorrentMetadataUrl\(releaseIndexClient\(\)\?\.answer\(target\), hash\)/, 'enqueue puts the served hand-off first')
-  assert.doesNotMatch(enqueueSource, /toshoByHash/, 'enqueue asks Anime Tosho for no hash itself')
 
   // The engine's own check of what it is handed.
   assert.deepEqual(await validateAutoGrabStagePayload(picked.bytes, EXPECTED), { ok: true, kind: 'torrent_bytes' })

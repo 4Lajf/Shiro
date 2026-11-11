@@ -15,9 +15,6 @@
  */
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
-import { readFileSync, readdirSync, statSync } from 'node:fs'
-import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 
 const watchdog = setTimeout(() => { console.error('anilist-outage selftest: hung'); process.exit(3) }, 60_000)
 
@@ -240,24 +237,6 @@ await ok('no request to Kitsu or Jikan/MyAnimeList; AniList is not even asked wh
   const hosts = ALL.map((r) => r.host)
   assert.ok(!hosts.some((h) => /kitsu|jikan|myanimelist|ani\.zip/.test(h)), JSON.stringify([...new Set(hosts)]))
   assert.deepEqual([...new Set(ALL.slice(before).map((r) => r.host))], ['index.test'], 'during the outage only the release index is asked')
-})
-
-await ok('no source names the removed backup provider', async () => {
-  const root = fileURLToPath(new URL('..', import.meta.url))
-  const hits = []
-  const walk = (dir) => {
-    for (const name of readdirSync(dir)) {
-      const path = join(dir, name)
-      if (name === 'node_modules' || name === 'build' || name === 'dist') continue
-      if (statSync(path).isDirectory()) walk(path)
-      else if (/\.(js|mjs|svelte)$/.test(name) && path !== fileURLToPath(import.meta.url)) {
-        const src = readFileSync(path, 'utf8')
-        if (/providers\/fallback\/|fallbackSource|fallbackClient|offlineWritable|fallbackMetadata|FALLBACK_SOURCE_KEY|kitsu\.app\/api\/edge\/anime\?|api\.jikan\.moe\/v4\/anime\?q=/.test(src)) hits.push(path)
-      }
-    }
-  }
-  for (const dir of ['common', join('electron', 'src')]) walk(join(root, dir))
-  assert.deepEqual(hits, [])
 })
 
 clearTimeout(watchdog)

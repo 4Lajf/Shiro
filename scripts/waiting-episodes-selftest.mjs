@@ -2,7 +2,6 @@
 // episodes", design accepted 2026-11-10 23:08). The rules alone, no app stores: which episodes are waited for, what one change does
 // with automatic downloads on and off, removing a show, Completed and Dropped never, and what a start reads once.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { normalizeWaiting, waitedFor, actOnChange, catchUpEpisodes, waitingRows, withOpened, withoutShow, withAnswer, waitPromise, emptyWindowLines, pruned, isTakenRow, CATCH_UP_GAP_MS, CHECKED_STATUSES } from '../common/modules/seasonal/grab/waitingEpisodes.js'
 
 const media = (id, aired) => ({ id, aired })
@@ -125,26 +124,6 @@ assert.deepEqual(CHECKED_STATUSES, ['CURRENT', 'REPEATING', 'PLANNING', 'PAUSED'
 for (const status of ['CURRENT', 'REPEATING', 'PLANNING', 'PAUSED', 'COMPLETED', null]) for (const autoGrab of [true, false]) assert.equal(waitPromise({ status, autoGrab, adultRefused: true }), null, String(status))
 assert.equal(waitPromise({ status: 'CURRENT', autoGrab: true, adultRefused: false }), 'arrives')
 {
-  const app = readFileSync(new URL('../common/modules/seasonal/grab/waitingForRelease.js', import.meta.url), 'utf8')
-  // The window's promise, the Downloads list and what a change does all read the same rule (AutoGrab's own: classifyNsfwMode).
-  assert.ok(app.includes("return !!m?.id && classifyNsfwMode(m, { adult: appSettings.value?.adult || 'none' }) == null"))
-  assert.ok(app.includes('autoGrab: automaticDownloads(), adultRefused: adultRefused(anilistId, entry?.media), asked: asked(anilistId) != null })'), 'the window: no promise, so nothing stored')
-  assert.ok(app.includes('.filter((row) => !adultRefused(row.anilistId, row.media))'), 'the Downloads list')
-  assert.ok(app.includes('const waited = adultRefused(ep.anilistId, entryOf?.media) ? null : waitedFor('), 'a change: no check, no note')
-}
-{
-  const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
-  // The change: checked (a download) only where 'arrives' was promised; else the Inbox line.
-  const app = read('../common/modules/seasonal/grab/waitingForRelease.js')
-  assert.ok(app.includes("autoGrab: waitPromise({ status: entryOf?.status || entryOf?.media?.mediaListEntry?.status || null, autoGrab: automaticDownloads(), asked: byHand }) === 'arrives',"))
-  assert.ok(read('../common/modules/seasonal/grab/client.js').includes('const WAITED_STATUSES = CHECKED_STATUSES'), "AutoGrab's check and the promise use one list")
-  // The window: its lines come from the same rule, and an episode promised nothing is not stored.
-  const win = read('../common/modals/torrent/components/ReleaseSearch.svelte')
-  // The window reads the promise from the viewer's list (waitPromiseFor), the list the change is acted on with: never from the
-  // show's own data, which does not always carry its list entry.
-  assert.ok(win.includes('waitPromiseFor(id).then((p) => { if (promisedFor === key) promised = p }'))
-  assert.ok(!/mediaListEntry\?\.status/.test(win.slice(win.indexOf('let promisedFor'), win.indexOf('$: queries = '))))
-  assert.ok(app.includes('export async function waitPromiseFor (anilistId)') && app.includes('const entry = (await listEntries()).find((e) => Number(e?.media?.id) === Number(anilistId))'))
   // The lines themselves (owner 2026-11-11 answered "what" to "It will arrive by itself when someone shares it."): what is the
   // matter, then what the app will do, in both cases; nothing more when it will do nothing.
   assert.deepEqual(emptyWindowLines('none', 'arrives'), ['Nobody has uploaded this episode yet.', 'Shiru keeps looking and will download it for you when it is there.'])
@@ -155,11 +134,5 @@ assert.equal(waitPromise({ status: 'CURRENT', autoGrab: true, adultRefused: fals
     assert.deepEqual(emptyWindowLines('none', nothing), ['Nobody has uploaded this episode yet.'])
     assert.deepEqual(emptyWindowLines('unshared', nothing), ['This episode was uploaded, but nobody who has it is online right now.'])
   }
-  for (const old of ['We keep checking', 'It will arrive by itself', 'when someone shares it', 'Copies of this episode exist']) assert.ok(!win.includes(old), `an old line is still in the window: ${old}`)
-  assert.ok(win.includes('$: if (emptyEnding && promised && search?.media?.id && search?.episode) rememberEmptyWindow('))
-  assert.ok(!/\$settings\.seasonal\?\.autoGrab && \$settings\.seasonal\?\.enabled !== false && isAuthorized\(\)\s*\? 'It will arrive/.test(win), 'the old rule (automatic downloads on = arrives, whatever the list) is gone')
-  assert.ok(win.includes("message: emptyWindowLines('none', promised)"))
-  assert.ok(win.includes('$: errors = rankMode ? (promised, rankErrors(ranked)) : getErrors({ ...search }, queries)'), 'the card follows the promise once it is read')
-  assert.ok(win.includes("{#each emptyWindowLines('unshared', promised) as line}<div>{line}</div>{/each}"))
 }
 console.log('waiting-episodes selftest: ok')

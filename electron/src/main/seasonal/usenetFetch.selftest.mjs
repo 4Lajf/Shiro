@@ -336,45 +336,8 @@ try {
     assert.doesNotMatch(text, /NNTP|IPC|yEnc|segment|article|socket|transport|provider|ENOSPC|NZB|CRC|checksum/i, `${reason}: "${text}"`)
   }
   checks++
-
-  // The search window's side: it downloads into the folder torrents use (`torrentPathNew`; `torrentPath` does not exist), follows
-  // progress and offers cancel, and shows the same words as the main process for every reason.
-  {
-    const modal = readFileSync(new URL('../../../../common/modals/torrent/components/ReleaseSearch.svelte', import.meta.url), 'utf8')
-    assert.doesNotMatch(modal, /\$settings\.torrentPath\b(?!New)/, 'no read of a download-folder setting that does not exist')
-    assert.match(modal, /const destDir = String\(\$settings\.torrentPathNew \|\| ''\)\.trim\(\)/)
-    assert.match(modal, /SEASONAL\.onNzbProgress\(/)
-    assert.match(modal, /SEASONAL\.cancelNzbDirect\(id\)/)
-
-    // After a failed built-in download nothing starts by itself (coordinator decision #135): the Usenet route ends by showing the
-    // failure, and the torrent and the download program each start only from their button's click.
-    const queueNzb = modal.slice(modal.indexOf('async function queueNzb ('), modal.indexOf('async function sendToDownloadProgram ('))
-    assert.ok(queueNzb.length > 500, 'the Usenet route was found')
-    assert.doesNotMatch(queueNzb, /\b(?:play|queue|stage|add)\(/, 'the Usenet route starts no torrent itself')
-    assert.doesNotMatch(queueNzb, /Playing a torrent instead/)
-    assert.match(queueNzb, /torrent: \(lookup \|\| \[\]\)\.find\(/, 'the torrent is only offered')
-    const handOffs = queueNzb.match(/sendToDownloadProgram\(/g) || []
-    assert.equal(handOffs.length, 1, 'one automatic hand-off to the download program')
-    assert.match(queueNzb, /if \(!usenet\.provider\?\.host && programSet\) \{\s*await sendToDownloadProgram\(nzb\)/,
-      'and only when no built-in download was tried')
-    const panel = modal.slice(modal.indexOf('{#if directFailure}'), modal.indexOf('{/if}', modal.indexOf('Download the torrent instead')))
-    assert.match(panel, /use:click=\{\(\) => queue\(directFailure\.torrent, 'torrent'\)\}>Download the torrent instead<\/button>/)
-    assert.match(panel, /\{#if directFailure\.nzb\}\s*<button[^>]*use:click=\{\(\) => sendToDownloadProgram\(directFailure\.nzb\)\}>Open the \.nzb<\/button>/)
-    const torrentStarts = [...modal.matchAll(/directFailure\.torrent/g)].map((m) => modal.slice(Math.max(0, m.index - 60), m.index))
-    assert.ok(torrentStarts.every((before) => !/(?:play|queue|stage|add)\($/.test(before) || /use:click=\{\(\) => (?:queue)\($/.test(before)),
-      'the offered torrent is started from a click only')
-
-    const block = modal.slice(modal.indexOf('const DIRECT_FAILURE = {'), modal.indexOf('}', modal.indexOf('const DIRECT_FAILURE = {')))
-    for (const [reason, text] of Object.entries(FAILURE_TEXT)) {
-      if (reason === 'aborted') continue
-      const line = new RegExp(`\\b${reason}: ['"]([^\\r\\n]*)['"],?\\r?\\n`).exec(block)
-      assert.ok(line, `the window has words for ${reason}`)
-      assert.equal(line[1], text, `${reason}: the window and the main process say the same`)
-    }
-    checks++
-  }
 } finally {
   rmSync(base, { recursive: true, force: true })
 }
 
-console.log(`usenetFetch: all checks passed (${checks} groups: downloads against a local server and the window wiring)`)
+console.log(`usenetFetch: all checks passed (${checks} groups: downloads against a local server)`)

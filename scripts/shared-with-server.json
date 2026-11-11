@@ -1,5 +1,5 @@
 {
-  "about": "Files the app shares with the release index server (coordinator decision #387, 2026-11-11). `files`: the server's, byte for byte, copied by scripts/shared-from-server.mjs and checked by scripts/shared-with-server-selftest.mjs. `waitingForServer`: the app's copy is the right one and the server's changes in its next certified pin; then they move to `files`. `notShared`: same name, two different modules; each repo keeps its own.",
+  "about": "Files the app shares with the release index server (coordinator decision #387, 2026-11-11). `files`: the server's, byte for byte, copied by scripts/shared-from-server.mjs, which records each one's fingerprint here. `waitingForServer`: the app's copy is the right one and the server's changes in its next certified pin; then they move to `files`. `notShared`: same name, two different modules; each repo keeps its own.",
   "serverCommit": "5909b4176d48a0aa8b3f330ce7c4305b9894df1c",
   "files": {
     "common/modules/anime/episodeFromName.js": "4db0985687d2c534b85be9dfeecf495d74eed7501ce467f1b62bf5e977f4d0aa",

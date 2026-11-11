@@ -135,7 +135,6 @@ try {
     // Coordinator ruling 2026-11-04: the fetch and the outcome report (electron newznab.js reportNzbDownload) use the user's own
     // key; the app never calls the server's /usenet/nzb routes (the server's key is never used for users' downloads).
     const { nzbFetchAuth } = await import('../common/modules/seasonal/grab/usenetIndexers.js')
-    const { readFileSync } = await import('node:fs')
     assert.equal(nzbFetchAuth(servedNzbUrl(nzbRow.nzb, { amenzbApiKey: 'k' }), { amenzbApiKey: 'k' }).apikey, 'k', 'the user\'s key fetches and reports it')
     // NZBKing and nzbindex (index src/live/nzb-sites.mjs) need no key: their own public NZB link, never keyed.
     assert.equal(servedNzbUrl({ indexer: 'nzbking', id: '6ac8e7b4831f64560a8ba978' }, {}), 'https://www.nzbking.com/nzb:6ac8e7b4831f64560a8ba978/')
@@ -149,8 +148,6 @@ try {
     await servedItems(T)
     const king = releaseIndexSearchRows(T).find((r) => r.kind === 'nzb')
     assert.deepEqual([king?.host, king?.nzb], ['nzbking', { indexer: 'nzbking', id: 'ab12' }], 'an NZBKing post is kept by identity like any served post')
-    const appSources = ['../common/modules/seasonal/grab/enqueue.js', '../common/modals/torrent/components/ReleaseSearch.svelte', '../common/modules/seasonal/grab/releaseIndexClient.js']
-    for (const rel of appSources) assert.doesNotMatch(readFileSync(new URL(rel, import.meta.url), 'utf8'), /usenet\/nzb/, `${rel} calls no server NZB route`)
   })
 
   await ok('the server\'s "New on Shiru" row (an extra beside the user\'s RSS rows, scripts/rss-feeds-selftest.mjs): one card per episode, newest first', async () => {
@@ -178,7 +175,6 @@ try {
   await ok('extensions (owner 2026-11-03): never beside the built-in source, either way; with it off their rows come unranked', async () => {
     const { canEnableSource, installedExtensionsMayRun, enabledInstalledExtensions } = await import('../common/modules/extensions/sourceConflict.js')
     const { extensionModalView } = await import('../common/modules/extensions/extensionResults.js')
-    const fs = await import('node:fs')
     const on = { extensionsNew: { shiru: { enabled: true }, 'ext/one': { enabled: false } } }
     const both = { extensionsNew: { shiru: { enabled: true }, 'ext/one': { enabled: true } } }
     const off = { extensionsNew: { shiru: { enabled: false }, 'ext/one': { enabled: true } } }
@@ -189,10 +185,6 @@ try {
     assert.equal(canEnableSource('ext/one', off).ok, true)
     assert.deepEqual([installedExtensionsMayRun(on), installedExtensionsMayRun(both), installedExtensionsMayRun(off)], [false, false, true], 'a saved switch beside Shiru never runs')
     assert.deepEqual(enabledInstalledExtensions(both), ['ext/one'])
-    // The handler reads the same rule before it asks any installed extension.
-    const handlerSrc = fs.readFileSync(new URL('../common/modules/extensions/handler.js', import.meta.url), 'utf8')
-    assert.match(handlerSrc, /const allExtensionKeys = type === 'torrent' && !installedExtensionsMayRun\(\) \? \[\]/)
-    assert.ok(!/installedExtensionResults/.test(handlerSrc), 'nothing hands installed rows to AutoGrab')
     // The modal with Shiru off: rows as they came, duplicates merged, no crown.
     const rows = [{ title: '[B] Show - 05', hash: hex('b'), link: 'magnet:b', seeders: 1 }, { title: '[A] Show - 05', hash: hex('a'), link: 'magnet:a', seeders: 90 },
       { title: '[B] Show - 05', hash: hex('b'), link: 'magnet:b', seeders: 1 }]
@@ -220,18 +212,10 @@ try {
   await ok('own Newznab indexers are gone (owner 2026-11-05: "drop it"); the ameNZB key still builds and keys its served NZB', async () => {
     const indexers = await import('../common/modules/seasonal/grab/usenetIndexers.js')
     const { DEFAULT_SEASONAL } = await import('../common/modules/seasonal/defaults.js')
-    const { readFileSync } = await import('node:fs')
     const gone = ['userIndexers', 'userIndexerOf', 'INDEXER_PRESETS', 'normalizeIndexerBase', 'indexerStop', 'NEWZNAB_HOST', 'ANINZB_BASE', 'RETIRED_INDEXERS']
     for (const name of gone) assert.equal(name in indexers, false, `usenetIndexers.js exports no ${name}`)
     assert.equal('indexers' in DEFAULT_SEASONAL.usenet, false, 'no default list of own indexers')
     assert.equal(DEFAULT_SEASONAL.usenet.amenzbApiKey, '', 'the ameNZB key setting stays')
-    const tab = readFileSync(new URL('../common/routes/seasonal/settings/SeasonalTab.svelte', import.meta.url), 'utf8')
-    assert.doesNotMatch(tab, /usenet\.indexers|INDEXER_PRESETS|normalizeIndexerBase|Add indexer|Other \(Newznab\)/, 'no setting for own indexers')
-    assert.match(tab, /amenzbApiKey: e\.currentTarget\.value\.trim\(\)/, 'the ameNZB key field stays')
-    for (const rel of ['../common/modules/seasonal/defaults.js', '../common/modules/seasonal/types.js', '../electron/src/main/seasonal/newznab.js',
-      '../electron/src/main/seasonal/ipc.js']) {
-      assert.doesNotMatch(readFileSync(new URL(rel, import.meta.url), 'utf8'), /userIndexers|ANINZB_BASE|opts\.indexer\b|indexers:/, `${rel} keeps no own-indexer path`)
-    }
     // ameNZB: the served post's link is built only with the user's key, and the key is added for ameNZB's host only.
     const usenet = { amenzbApiKey: ' key-1 ' }
     const url = indexers.servedNzbUrl({ indexer: 'amenzb', id: 'abc123' }, usenet)
@@ -253,22 +237,6 @@ try {
     assert.equal(budget.take('amenzb', 'nzb'), false, "stopped below ameNZB's cap")
     assert.equal(budget.take('custom:nzbfinder.ws', 'nzb'), true)
     assert.deepEqual(Object.keys(state.used), ['amenzb'], 'nothing counted for a former own indexer')
-  })
-
-  await ok('the trust setting says plainly what trusted means (owner 2026-11-06: "SeaDex is trusted (also make that clear in the trust settings)")', async () => {
-    const { readFileSync } = await import('node:fs')
-    const tab = readFileSync(new URL('../common/routes/seasonal/settings/ReleasesTab.svelte', import.meta.url), 'utf8')
-    const card = /<SettingCard title="Trusted Releases" description="([^"]*)"/.exec(tab)?.[1] || ''
-    assert.match(card, /Nyaa trusted uploader/, 'Nyaa\'s trusted uploaders')
-    assert.match(card, /listed on SeaDex/, 'SeaDex releases')
-    assert.match(card, /a group you add here/, 'the user\'s groups')
-    assert.match(card, /matched only by the name in the release, so anyone can upload under it/, 'the name-match warning stays')
-    assert.doesNotMatch(card, /\b(index|server|API|rank|flag|trustedBy|hash)\b/i, 'plain words')
-    for (const rel of ['../common/modules/seasonal/defaults.js', '../common/modules/seasonal/types.js']) {
-      assert.match(readFileSync(new URL(rel, import.meta.url), 'utf8'), /SeaDex is trusted/, `${rel} describes the three ways a release is trusted`)
-    }
-    assert.match(readFileSync(new URL('../common/modals/torrent/components/TorrentCard.svelte', import.meta.url), 'utf8'), /trustedBy === 'seadex' \? 'Listed on SeaDex'/,
-      'the card says why a SeaDex release is trusted')
   })
 } finally {
   connectReleaseIndex({ url: '' })

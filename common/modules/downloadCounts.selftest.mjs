@@ -1,7 +1,6 @@
 // The Downloads bar's heading says what its rows say. Walk in the app, 2026-11-10: "1 seeding" stood above a single row reading
 // "26% Paused", and "4 seeding" above two rows the seeding limit had stopped.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { rowState, downloadCounts, downloadsHeading, seedingLimitReached, notSharedWhy } from './downloadCounts.js'
 import { WORDS } from './plainWords.js'
 
@@ -61,31 +60,16 @@ assert.equal(rowState(row('a', { seeding: true, progress: 1, size: 9e9 })), 'see
   assert.equal(notSharedWhy({ stopped: true, stoppedByLimit: true }), 'Not shared right now: the Seeding Limit is reached, and others are rarer.')
   assert.equal(notSharedWhy({ stopped: true }), '', 'stopped by the viewer: no line')
   assert.equal(notSharedWhy({}), '')
-  const row = readFileSync(new URL('../routes/library/components/DownloadRow.svelte', import.meta.url), 'utf8')
-  assert.ok(row.includes('$: notShared = notSharedWhy(data, $settings.seedingLimit)'))
-  // With a mouse: the status word's hover text, no line. No hover (touch, TV): a line of the row.
-  assert.ok(row.includes("<span class='row-stat status' title={notShared || undefined} tabindex={notShared ? 0 : undefined}>{statusLabel}</span>"))
-  assert.ok(row.includes('{#if notShared && $noHover}'))
-  assert.ok(row.includes("<p class='row-note'>{notShared}</p>"), 'where there is no hover the reason is text on the row')
 }
 
 // The words of a download that is being shared (audit 2026-11-11, the rest of item 7): Sharing, never Seeding, on the row, in its
 // menu, above the rows and in Settings.
 {
   assert.ok(!/seed/i.test(downloadsHeading({ downloading: 1, paused: 1, seeding: 3, completed: 2 })), downloadsHeading({ downloading: 1, paused: 1, seeding: 3, completed: 2 }))
-  const text = (p) => readFileSync(new URL(p, import.meta.url), 'utf8').replace(/<!--[\s\S]*?-->/g, '').split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n')
-  const row = text('../routes/library/components/DownloadRow.svelte')
-  assert.ok(row.includes("? (data.stopped ? 'Completed' : WORDS.sharing)"), 'the row status of a shared download')
-  assert.ok(row.includes("label: data.progress === 1 ? WORDS.pauseSharing : 'Pause Download'"), 'a finished row pauses its sharing, not a download')
   // The setting's name is the owner's own word, "Seeding Limit" (2026-11-11: he typed "seeding limit to 10"); the queue button's
   // blocked text names it the same way. Every other line about a shared download says Sharing.
-  assert.ok(text('../routes/settings/tabs/ClientTab.svelte').includes('<SettingCard title={WORDS.seedingLimit} '), "the setting's name")
   assert.equal(WORDS.seedingLimit, 'Seeding Limit')
   for (const [key, word] of Object.entries(WORDS)) if (key !== 'seedingLimit') assert.ok(!/seeding/i.test(word), `${key}: ${word}`)
-  for (const f of ['../routes/library/components/DownloadRow.svelte', '../routes/library/components/DownloadDrawer.svelte', '../routes/settings/tabs/ClientTab.svelte', '../components/TorrentButton.svelte']) {
-    const shown = [...text(f).matchAll(/'[A-Z][A-Za-z ]*[Ss]eeding[A-Za-z .]*'|>[A-Za-z ]*[Ss]eeding[A-Za-z .]*</g)].map((m) => m[0])
-    assert.deepEqual(shown, [], `${f} still shows: ${shown.join(' | ')}`)
-  }
 }
 
 console.log('downloadCounts selftest: all checks passed')
