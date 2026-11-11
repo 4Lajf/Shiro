@@ -109,7 +109,10 @@ export default class App {
         const checkInterval = setInterval(() => {
           if (this.handleNotify) {
             clearInterval(checkInterval)
-            window.location.href = url
+            // The app's own download button: handed over as the app's own, not as a link opened from outside (which is asked about
+            // or refused, common/modules/linkDownload.js).
+            if (/^shiru:\/\/torrent\//i.test(url)) this.protocol.handleProtocol(url, true)
+            else window.location.href = url
           }
         }, 50)
       }

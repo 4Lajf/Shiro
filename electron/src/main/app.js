@@ -21,6 +21,7 @@ import log from 'electron-log'
 import { createWorkerExitRecord } from './workerExit.js'
 import { attachSeasonal } from './seasonal/index.js'
 import { attachSyncplay } from './syncplay/index.js'
+import { ownLinks } from './ownLinks.js'
 
 // Electron's own warnings, printed only by a development build: its web security is off on purpose below (webSecurity: !development)
 // and the page's two extra browser features are in use. A packaged app never prints them.
@@ -165,6 +166,7 @@ export default class App {
     fs.rmSync(this.imageDir, { recursive: true, force: true })
     ipcMain.on('electron:setUnreadCount', async (e, notificationCount) => this.setTrayIcon(notificationCount))
     ipcMain.on('common:notify', async (e, opts) => {
+      opts = ownLinks.mark(opts) // its own download buttons become one-time passes (common/modules/ownLinks.js)
       opts.icon = opts.icon ? ((await this.getImage(opts.id, opts.icon)) || this.icon) : this.icon
       let notification
       if (process.platform === 'win32') {
