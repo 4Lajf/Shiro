@@ -16,9 +16,10 @@
 import { setReleaseIndexCandidateSource } from './releaseIndexSearch.js'
 import { connectReleaseIndexEvents } from './releaseIndexEvents.js'
 
-// The index server (owner 2026-11-03: the Cloudflare index is deleted; no fallback, no backwards compatibility). Its address until a
-// real domain exists; the `releaseIndexUrl` setting overrides it, '' disconnects.
-export const RELEASE_INDEX_DEFAULT_URL = 'http://ebl2u8cobyrxce0fkvj11nss.13.140.153.84.sslip.io'
+// The index server, by its own name over TLS (owner 2026-11-11, security audit row 4: "fix it"): picks, links and fingerprints
+// are no longer readable or changeable on the viewer's network path. No fallback to the old plain-http address (owner 2026-11-03:
+// no backwards compatibility). The `releaseIndexUrl` setting overrides it, '' disconnects.
+export const RELEASE_INDEX_DEFAULT_URL = 'https://anime.anithing.moe'
 // How long one read of the index waits (a per-episode file, an existence check) before it counts as an outage. Measured on the live
 // server 2026-11-06 (14:5xZ, .local/jobs/sa06-latency-2026-11-06.jsonl): episode files p90 0.22 s, max 0.27 s (n 40); existence
 // checks, each a live Nyaa recheck, p90 3.2 s, max 3.7 s (n 12).

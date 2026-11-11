@@ -169,7 +169,8 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
 
 // 4. Connected: the search rows read the client's answer; the events stream is the same base; an empty url disconnects.
 {
-  assert.equal(RELEASE_INDEX_DEFAULT_URL, 'http://ebl2u8cobyrxce0fkvj11nss.13.140.153.84.sslip.io', 'the index server (owner 2026-11-03: the Cloudflare index is deleted)')
+  assert.equal(new URL(RELEASE_INDEX_DEFAULT_URL).protocol, 'https:', 'the app talks to the index server over TLS (owner 2026-11-11)')
+  assert.equal(releaseIndexBase(RELEASE_INDEX_DEFAULT_URL), 'https://anime.anithing.moe', 'the address the client really uses')
   assert.deepEqual(['', 'ftp://x', 'not a url', ' http://index.test/ '].map(releaseIndexBase), ['', '', '', 'http://index.test'])
   assert.equal(connectReleaseIndex({ url: '' }), null)
   assert.equal(releaseIndexClient(), null)
