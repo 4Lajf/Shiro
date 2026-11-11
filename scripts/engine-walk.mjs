@@ -438,6 +438,11 @@ export async function startApp ({ buildDir = buildDirDefault, profileDir, settin
       while (Date.now() - t0 < ms) { try { if (await app.evaluate(`!!(${expr})`)) return Date.now() - t0 } catch {} await sleep(150) }
       return null
     },
+    /** Rest the pointer on a spot (coming in from beside it, as a hand does). */
+    async hoverAt (x, y) {
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x - 8, y })
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+    },
     async clickAt (x, y, button = 'left') {
       await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
       await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount: 1 })
@@ -1212,6 +1217,16 @@ const points = {
     const tips = await Promise.all([s1, s4].map((r) => cardStatusTip(app, r)))
     check('limit 2: a stopped row\'s status word says why on hover ("Not shared right now: the Seeding Limit is 2 downloads at a time, and others are rarer."); a sharing row says nothing',
       tips[0] === 'Not shared right now: the Seeding Limit is 2 downloads at a time, and others are rarer.' && tips[1] == null, tips)
+    // With a mouse the reason takes no room: no line under the row (owner 2026-11-11), and the pointer on the status word shows it.
+    const lines = await app.evaluate(`[...document.querySelectorAll('.torrent-card .row-note')].filter((n) => n.getBoundingClientRect().width > 0).length`)
+    check('limit 2: no row carries the reason as a line of text', lines === 0, lines)
+    const word = await app.evaluate(`(() => { const c = [...document.querySelectorAll('.torrent-card')].find((c) => c.getBoundingClientRect().width > 0 && c.innerText.includes(${JSON.stringify(cardKey(s1))})); const w = c?.querySelector('.row-stat.status'); if (!w) return null; w.scrollIntoView({ block: 'center' }); const r = w.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+    if (word) {
+      await app.hoverAt(word.x, word.y)
+      await sleep(1800)
+      await shot(app, '06c-not-shared-hover')
+      await app.hoverAt(6, 6)
+    }
     const older = await leech(swarm, app, s1)
     const newer = await leech(swarm, app, s4)
     check('limit 2: another peer gets nothing of an older one and all of a newer one', older === 0 && newer === s4.size, { older, newer })
