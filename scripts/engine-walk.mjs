@@ -830,6 +830,8 @@ const cardKey = (release) => release.cardKey || `[${release.group}]`
 const drawerLabel = (app) => app.evaluate('document.querySelector(".drawer-bar")?.innerText.trim() || null')
 const cards = (app) => app.evaluate('[...document.querySelectorAll(".torrent-card")].filter((c) => c.getBoundingClientRect().width > 0).map((c) => c.innerText.replace(/\\n+/g, " | "))')
 const card = async (app, release) => (await cards(app)).find((text) => text.includes(cardKey(release))) || null
+/** What a download's row says when its status is pointed at (the status's tooltip), or null. */
+const cardStatusTip = (app, release) => app.evaluate(`(() => { const c = [...document.querySelectorAll('.torrent-card')].find((c) => c.getBoundingClientRect().width > 0 && c.innerText.includes(${JSON.stringify(cardKey(release))})); return c?.querySelector('.row-stat.status')?.getAttribute('title') ?? null })()`)
 /** Right-click a download's row and take a menu entry; returns the entries the menu offered. */
 async function cardMenu (app, release, label) {
   const p = await app.evaluate(`(() => { const c = [...document.querySelectorAll('.torrent-card')].find((c) => c.getBoundingClientRect().width > 0 && c.innerText.includes(${JSON.stringify(cardKey(release))})); if (!c) return null
@@ -1193,6 +1195,10 @@ const points = {
     note(`limit 2: ${JSON.stringify(rows)}; bar "${await drawerLabel(app)}"`)
     check('limit 2: the two newest read Seeding, the two older read Completed', /Completed/.test(rows[0]) && /Completed/.test(rows[1]) && /Seeding/.test(rows[2]) && /Seeding/.test(rows[3]), rows)
     check('limit 2: all four files are on disk', allThere([s1, s2, s3, s4]), diskOf(downloads))
+    // Owner 2026-11-10 (seeding limit keeps the rarest sharing): a row the limit stopped says why; one that shares says nothing extra.
+    const tips = await Promise.all([s1, s4].map((r) => cardStatusTip(app, r)))
+    check('limit 2: a stopped row says "Not shared: your sharing limit is used by rarer downloads"; a sharing row has no such line',
+      tips[0] === 'Not shared: your sharing limit is used by rarer downloads' && tips[1] == null, tips)
     const older = await leech(swarm, app, s1)
     const newer = await leech(swarm, app, s4)
     check('limit 2: another peer gets nothing of an older one and all of a newer one', older === 0 && newer === s4.size, { older, newer })

@@ -2,7 +2,7 @@
   import { Search, ChevronUp, ChevronDown } from 'lucide-svelte'
   import { matchPhrase } from '@/modules/util.js'
   import { loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents } from '@/modules/torrent.js'
-  import TorrentCard from '@/routes/torrentManager/components/TorrentCard.svelte'
+  import TorrentCard from '@/routes/library/components/DownloadRow.svelte'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
   import SceneShell from '../SceneShell.svelte'
 
