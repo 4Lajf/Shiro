@@ -17,13 +17,26 @@
 </script>
 
 <script>
-  import WatchTogetherPage from '@/routes/w2g/WatchTogetherPage.svelte'
+  import WatchTogetherPage, { state as lobbyState } from '@/routes/w2g/WatchTogetherPage.svelte'
   import SyncplayPage from '@/routes/w2g/SyncplayPage.svelte'
+  import { onDestroy, tick } from 'svelte'
   import { status } from '@/modules/networking.js'
   import { click } from '@/modules/lib/click.js'
 
 
   const KINDS = [['online', 'Online lobby'], ...(SUPPORTS.isAndroid ? [] : [['syncplay', 'Syncplay']])]
+
+  // Create Lobby and Join swap upstream's page for the lobby and take the pressed button with them: keyboard and remote focus goes
+  // to the lobby's first button instead of being lost (TV-remote audit 2026-11-10). Kept here, beside upstream's page, not in it.
+  let pageRoot
+  let hadLobby = !!lobbyState.value
+  onDestroy(lobbyState.subscribe(async (value) => {
+    const opened = !!value && !hadLobby
+    hadLobby = !!value
+    if (!opened) return
+    await tick()
+    if (!document.activeElement || document.activeElement === document.body) pageRoot?.querySelector('button:not([disabled])')?.focus()
+  }))
 </script>
 
 <div class='bg-dark d-flex flex-column h-full w-full overflow-hidden'>
@@ -35,7 +48,7 @@
       {/each}
     </div>
   </div>
-  <div class='flex-1 mh-0'>
+  <div class='flex-1 mh-0' bind:this={pageRoot}>
     {#if $lobbyKind === 'online'}
       <WatchTogetherPage />
     {:else}
