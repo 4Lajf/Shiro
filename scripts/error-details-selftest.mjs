@@ -65,7 +65,7 @@ assert.ok(!/raw|stack|exception|debug|log\b/i.test(appTab.match(/<SettingCard ti
 // Pop-ups: every error and warning pop-up goes through the rules, wherever it is raised.
 const side = read('common/modules/errorDetails.js')
 assert.ok(side.includes("for (const kind of ['error', 'warning']) {") && side.includes('popupOptions(title, opts, { on: errorDetailsOn(), copy: copyErrorDetails })'))
-assert.ok(side.includes("settings.value?.showErrorDetails === true"))
+assert.ok(side.includes('settings.value?.showErrorDetails === true'))
 assert.ok(read('common/modules/networking.js').includes("import '@/modules/errorDetails.js'"), 'loaded with the module every screen loads')
 // Pages: the one component, shown only while the switch is on, under the own line.
 const comp = read('common/components/ErrorDetails.svelte')
@@ -115,6 +115,6 @@ for (const [file, n] of Object.entries(passes)) {
 }
 // The release window's own outage lines carry what the server answered, shown by the component under the card.
 const win = read('common/modals/torrent/components/ReleaseSearch.svelte')
-assert.ok(win.includes('<ErrorDetails raw={errorResult.raw} />') && win.includes('raw: `release list: ${got.status}'))
+assert.ok(win.includes('<ErrorDetails raw={errorResult.raw} />') && win.includes('raw: `release list: $' + '{got.status}'))
 
 console.log('error-details selftest: PASS')

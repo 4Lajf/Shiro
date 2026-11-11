@@ -88,7 +88,7 @@ for (const path of sources(join(root, 'common'))) {
 assert.ok(scanned > 250, `only ${scanned} source files were read: the scan no longer walks common/`)
 assert.deepEqual(found, [], `a raw Date string in a viewer line:\n${found.join('\n')}`)
 // The scan itself: it catches each way of printing a Date raw.
-for (const bad of ['`airs ${when.toDateString()}`', 'Checked {new Date(at).toLocaleString()}', '{time.toLocaleTimeString()}', 'label = String(new Date(at))', '`at ${new Date(at)}`', 'due.toLocaleDateString()', 'new Date(at).toString()', 'x.toUTCString()']) assert.ok(RAW_CALL.test(bad), bad)
+for (const bad of ['`airs $' + '{when.toDateString()}`', 'Checked {new Date(at).toLocaleString()}', '{time.toLocaleTimeString()}', 'label = String(new Date(at))', '`at $' + '{new Date(at)}`', 'due.toLocaleDateString()', 'new Date(at).toString()', 'x.toUTCString()']) assert.ok(RAW_CALL.test(bad), bad)
 for (const fine of ["date.toLocaleDateString(undefined, { weekday: 'short' })", 'humanDay(date)', 'new Date(at).getTime()', 'date.toISOString().slice(0, 10)']) assert.ok(!RAW_CALL.test(fine), fine)
 
 // The release window uses the helper for its two dated lines.
