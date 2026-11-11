@@ -340,7 +340,7 @@ try {
   // The search window's side: it downloads into the folder torrents use (`torrentPathNew`; `torrentPath` does not exist), follows
   // progress and offers cancel, and shows the same words as the main process for every reason.
   {
-    const modal = readFileSync(new URL('../../../../common/modals/torrent/components/TorrentResults.svelte', import.meta.url), 'utf8')
+    const modal = readFileSync(new URL('../../../../common/modals/torrent/components/ReleaseSearch.svelte', import.meta.url), 'utf8')
     assert.doesNotMatch(modal, /\$settings\.torrentPath\b(?!New)/, 'no read of a download-folder setting that does not exist')
     assert.match(modal, /const destDir = String\(\$settings\.torrentPathNew \|\| ''\)\.trim\(\)/)
     assert.match(modal, /SEASONAL\.onNzbProgress\(/)

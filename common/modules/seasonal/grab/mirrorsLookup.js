@@ -1,5 +1,5 @@
 /**
- * What the release search's Mirrors dialog lists for a row (TorrentResults.svelte `openMirrors`). The row's own links come first; a
+ * What the release search's Mirrors dialog lists for a row (ReleaseSearch.svelte `openMirrors`). The row's own links come first; a
  * row with none asks the index (`GET /releases/{btih}/mirrors`, releaseIndexClient `mirrors`), which looks the release up on Anime
  * Tosho. Only while the Shiru source is on: off, the app asks the server nothing (owner 2026-11-04 15:45).
  *

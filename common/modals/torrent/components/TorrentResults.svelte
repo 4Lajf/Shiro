@@ -1,42 +1,24 @@
 <script context='module'>
-  import { settings, isAuthorized } from '@/modules/settings.js'
-  import { rememberEmptyWindow } from '@/modules/seasonal/grab/waitingForRelease.js'
-  import { debounce, matchPhrase, fastPrettyBytes } from '@/modules/util.js'
-  import { plainUsenetError } from '@/modules/plainWords.js'
-  import { add, stage } from '@/modules/torrent.js'
-  import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
-  import { displayCardType, modalResolution, scrapeableHash, releasePageUrl, modalDeliveryRoute, readSeederChecks, saveSeederChecks, releaseHostLabel } from '@/modules/seasonal/grab/modalView.js'
-  import { loadRankedModal, rankedViewIsEmpty, withLocalRows, forgetLastUsedInPlace } from '@/modules/seasonal/grab/rankedModal.js'
-  import { extensionModalView } from '@/modules/extensions/extensionResults.js'
-  import { releaseIndexClient, shareMeasuredSeeders } from '@/modules/seasonal/grab/releaseIndexClient.js'
-  import { mirrorsFor, rowMirrors } from '@/modules/seasonal/grab/mirrorsLookup.js'
-  import { rowDeliveryStage } from '@/modules/torrentDelivery.js'
-  import { usenetDownloadReady, nzbRowBlocked } from '@/modules/seasonal/grab/usenetReady.js'
-  import { nzbFetchAuth, servedNzbIdentity } from '@/modules/seasonal/grab/usenetIndexers.js'
-  import { nzbDownloadUrl, handQueueNzbSelection } from '@/modules/seasonal/grab/nzbDelivery.js'
+  import { settings } from '@/modules/settings.js'
+  import { debounce, matchPhrase } from '@/modules/util.js'
+  import { sanitiseTerms } from '@/modals/torrent/components/TorrentCard.svelte'
+  import { add } from '@/modules/torrent.js'
   import { nowPlaying as currentMedia } from '@/components/MediaHandler.svelte'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { cache, caches } from '@/modules/cache.js'
   import { status } from '@/modules/networking.js'
-  import { TORRENT } from '@/modules/bridge.js'
-  import { anitomyscript, getMediaMaxEp, getKitsuMappings, getEpisodeMetadataForMedia, getAniMappings } from '@/modules/anime/anime.js'
+  import { anitomyscript, getMediaMaxEp, getKitsuMappings, getEpisodeMetadataForMedia } from '@/modules/anime/anime.js'
   import { loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents } from '@/modules/torrent.js'
-  import { getTorrentResults } from '@/modules/extensions/handler.js'
+  import { dedupe, getTorrentResults, updatePeerCounts } from '@/modules/extensions/handler.js'
   import { getId, getHash } from '@/modules/anime/animehash.js'
   import AnimeResolver from '@/modules/anime/animeresolver.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { click } from '@/modules/lib/click.js'
   import { toast } from 'svelte-sonner'
   import NestedDropdown from '@/components/overlays/NestedDropdown.svelte'
-  import Spinner from '@/components/Spinner.svelte'
-  import { X, Search, Timer, Clapperboard, MonitorCog, ChevronUp, ChevronDown, RefreshCw, AlertTriangle, RotateCcw, ExternalLink, Lock } from 'lucide-svelte'
-  import { hoverTip } from '@/modules/lib/hoverTip.js'
-  import { tabsRow } from '@/modules/lib/tabsRow.js'
-  import { POSSIBLY_INACCURATE_TITLE } from '@/modules/seasonal/grab/possiblyInaccurate.js'
+  import { X, Search, EllipsisVertical, Timer, Clapperboard, MonitorCog, ArrowDownWideNarrow, Paintbrush, ListMusic, ChevronUp, ChevronDown, Radio, RefreshCw } from 'lucide-svelte'
   import Debug from 'debug'
   const debug = Debug('ui:torrents')
-  /** How long a hand queue waits for the episode's served answer (the files it proved) before it reads the files by name. */
-  const SERVED_ANSWER_WAIT_MS = 3000
 
   /** @typedef {import('@/modules/providers/anilist/al.d.ts').Media} Media */
   /** @typedef {import('anitomyscript').AnitomyResult} AnitomyResult */
@@ -46,42 +28,111 @@
   function isMovie (media) {
     if (!media) return false
     if (media.format === 'MOVIE') return true
-    const titles = [...Object.values(media.title || {}), ...(media.synonyms || [])]
-    if (titles.some(title => title?.toLowerCase().includes('movie') && !title?.toLowerCase().includes('short'))) return true // TODO: revisit this, it causes false positives since the term "movie" is used randomly on shorts that are clearly not movie length.
+    if ([...Object.values(media.title), ...media.synonyms].some(title => title?.toLowerCase().includes('movie') && !title?.toLowerCase().includes('short'))) return true // TODO: revisit this, it causes false positives since the term "movie" is used randomly on shorts that are clearly not movie length.
     // if (!getParentForSpecial(media)) return true // TODO: this is good for checking movies, but false positives with normal TV shows
     return media.duration > 80 && media.episodes === 1
   }
 
   /**
-   * Whether a row's swarm may still deliver: an explicit count of zero is dead; an unmeasured count, an NZB or a local copy is not.
-   * Read for the click's route (`modalDeliveryRoute`) and the torrent offered when an NZB cannot download; never to order the list.
-   * @param {any} r
+   * @param {Object} search
+   * @param {AnitomyResult} result
+   * @param {string} audioLang
+   * @param {boolean} exactMatch
    */
-  function swarmAlive (r) {
-    if (r?.source?.managed || r?.kind === 'nzb') return true
-    return r?.seeders == null || Number(r.seeders) > 0
+  async function getRequestedAudio(search, result, audioLang, exactMatch = true) {
+    const terms = [...new Map((await sanitiseTerms(search, result))?.map(term => [term.term.text, term.term])).values()]
+    const checkTerm = (term, keyword) => (Array.isArray(term.text) ? term.text : [term.text]).some(text => text.toLowerCase().includes(keyword.toLowerCase()))
+    const exactAudio = terms.some(term => checkTerm(term, audioLang))
+    const dualAudio = terms.some(term => checkTerm(term, 'dual'))
+    return exactAudio || (exactMatch ? exactAudio : dualAudio)
   }
 
-  /** The card type a row shows: the server's for a served row (`POST /rank`), else the row's own. @param {any} r */
-  const cardTypeOf = (r) => (r?.served ? r.served.cardType : displayCardType(r))
-
   /**
-   * Move a dialog layer to <body> while it is open, and close it on Esc.
-   * @param {HTMLElement} node @param {() => void} onEscape
+   * @param {Object} search
+   * @param {Result[]} results
+   * @param {string} audioLang
+   * @param {string[]} torrentProvider
    */
-  function onBody (node, onEscape) {
-    document.body.appendChild(node)
-    const onKey = (/** @type {KeyboardEvent} */ e) => { if (e.key === 'Escape') { e.stopPropagation(); onEscape?.() } }
-    window.addEventListener('keydown', onKey, true)
-    return { destroy () { window.removeEventListener('keydown', onKey, true); node.remove() } }
+  async function getBest(search, results, audioLang, torrentProvider = []) {
+    if (!results || !results.length) return null
+    const candidates = []
+    if (audioLang !== 'jpn') {
+      const checks = await Promise.all(
+        results.map(async result => ({
+          result,
+          exactBest: (await getRequestedAudio(search, result.parseObject, audioLang)) && result.seeders > 9,
+          exactAlt: (await getRequestedAudio(search, result.parseObject, audioLang, false)) && result.seeders > 9,
+          dualBest: (await getRequestedAudio(search, result.parseObject, audioLang)) && result.seeders > 1,
+          dualAlt: (await getRequestedAudio(search, result.parseObject, audioLang, false)) && result.seeders > 1
+        })))
+      candidates.push(...checks.filter(check => check.exactBest).map(check => check.result), ...checks.filter(check => check.exactAlt).map(check => check.result), ...checks.filter(check => check.dualBest).map(check => check.result), ...checks.filter(check => check.dualAlt).map(check => check.result))
+    }
+    candidates.push(...results.filter(result => (result.type === 'best' || result.type === 'alt') && result.seeders > 9))
+    const uniqueCandidates = Array.from(new Set(candidates))
+    const toConsider = uniqueCandidates.length ? uniqueCandidates : results
+    if (torrentProvider?.length) {
+      const filteredByProvider = toConsider.filter(result => result.parseObject?.release_group && torrentProvider.some(provider => result.parseObject.release_group.toLowerCase().includes(provider.toLowerCase())))
+      if (filteredByProvider.length) return filteredByProvider[0]
+    }
+    return toConsider[0] || results[0]
   }
 
   function filterResults(results, searchText) {
-    // No list yet (the server's answer still on its way): an empty one, never undefined to an {#each}.
-    if (!Array.isArray(results)) return []
     if (!searchText?.length) return results
     return results.filter(({ title }) => matchPhrase(searchText, title, 0.4, false, true)) || []
   }
+
+  /**
+   * @param {Result[]} results
+   * @param {string} sort
+   */
+  function sortResults(results, sort) {
+    if (!results) return { results: [], hiddenResults: [] }
+    const deduped = Array.from(dedupe(results)).map(result => {
+      if (!(result.parseObject?.release_group && result.parseObject.release_group.length < 20)) result.parseObject = { ...result.parseObject, release_group: 'No Group' }
+      return result
+    })
+    return {
+      results: deduped.filter(entry => entry.seeders > 0 || entry.source?.managed).sort((a, b) => {
+        switch (sort) {
+          case 'smallest': return a.size - b.size
+          case 'best': return (b.type === 'best') - (a.type === 'best') || (b.type === 'alt') - (a.type === 'alt')
+          case 'batch': return (b.type === 'batch') - (a.type === 'batch')
+          case 'new': return new Date(b.date) - new Date(a.date)
+          case 'old': return new Date(a.date) - new Date(b.date)
+          case 'seeders':
+          default: return b.seeders - a.seeders
+        }
+      }),
+      hiddenResults: deduped.filter(entry => !entry.seeders && !entry.source?.managed)
+    }
+  }
+
+  const languages = [
+    { value: 'jpn', label: 'Japanese' },
+    { value: 'eng', label: 'English' },
+    { value: 'chi', label: 'Chinese' },
+    { value: 'por', label: 'Portuguese' },
+    { value: 'spa', label: 'Spanish' },
+    { value: 'ger', label: 'German' },
+    { value: 'pol', label: 'Polish' },
+    { value: 'cze', label: 'Czech' },
+    { value: 'dan', label: 'Danish' },
+    { value: 'gre', label: 'Greek' },
+    { value: 'fin', label: 'Finnish' },
+    { value: 'fre', label: 'French' },
+    { value: 'hun', label: 'Hungarian' },
+    { value: 'ita', label: 'Italian' },
+    { value: 'kor', label: 'Korean' },
+    { value: 'dut', label: 'Dutch' },
+    { value: 'nor', label: 'Norwegian' },
+    { value: 'rum', label: 'Romanian' },
+    { value: 'rus', label: 'Russian' },
+    { value: 'slo', label: 'Slovak' },
+    { value: 'swe', label: 'Swedish' },
+    { value: 'ara', label: 'Arabic' },
+    { value: 'idn', label: 'Indonesian' }
+  ]
 
   /**
    * Clean error messages by removing extension path prefixes and getting the correct error line(s)
@@ -95,14 +146,6 @@
     if (failedMatch) cleaned = failedMatch[1]
     return cleaned.replace(/\\n/g, ' ').trim() || 'Unknown error occurred'
   }
-
-  const QUALITY_OPTIONS = [
-    { value: '1080', label: '1080p' },
-    { value: '720', label: '720p' },
-    { value: '540', label: '540p' },
-    { value: '480', label: '480p' },
-    { value: '', label: 'Any' }
-  ]
 </script>
 
 <script>
@@ -110,71 +153,28 @@
   import TorrentCardSk from '@/components/skeletons/TorrentCardSk.svelte'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
-  import { onDestroy, tick } from 'svelte'
-  import { page, requestedSettingsTab, modal } from '@/modules/navigation.js'
+  import { onDestroy } from 'svelte'
   import { writable } from 'simple-store-svelte'
-  import { SEASONAL } from '@/modules/bridge.js'
-  import { officialStreams } from '@/modules/anime/showVideos.js'
-  import { grabQueue } from '@/modules/seasonal/grab/client.js'
-  import { privatelyAvailableFor, privatelyAvailableNote } from '@/modules/seasonal/grab/privateAvailability.js'
-  import {
-    rememberGroup,
-    clearGroup,
-    lastGroupFor,
-    effectivePreferredGroup,
-    groupAffinityVersion
-  } from '@/modules/seasonal/grab/groupAffinity.js'
-  import { releaseLineOf } from '@/modules/seasonal/grab/releaseLine.js'
 
-  /** @type {{ media: Media, episode?: number, autoplayBest?: boolean }} */
+  /** @type {{ media: Media, episode?: number }} */
   export let search
   export let close
-
-  /** Close the search and open Settings -> Seasonal, where Usenet is set up. */
-  function openUsenetSettings () {
-    requestedSettingsTab.set('Seasonal')
-    close()
-    page.navigateTo(page.SETTINGS)
-  }
-
 
   let containerEl
   let countdown = 5
   let timeoutHandle
   const maxEpisode = 10_000
   const updateEpisode = debounce((value) => { if (search.episode !== value) search.episode = value }, 500)
-  /**
-   * The Quality menu's choice for this modal only; `null` follows AutoGrab's resolution
-   * (Seasonal settings), which is what the list applies by default so the two never drift.
-   * @type {string | null}
-   */
-  let resolutionOverride = null
-  $: wantRes = modalResolution($settings, resolutionOverride)
-  $: qualityLabel = QUALITY_OPTIONS.find((o) => o.value === wantRes)?.label || 'Any'
-  $: qualityMenuItems = QUALITY_OPTIONS.map((o) => ({
-    label: o.label,
-    value: wantRes === o.value ? '✓' : undefined,
-    valueCSS: 'text-primary font-weight-very-bold',
-    close: true,
-    onSelect: () => chooseResolution(o.value)
-  }))
-  /** Back to following AutoGrab when the choice is AutoGrab's own value. @param {string} value */
-  function chooseResolution (value) {
-    resolutionOverride = value === modalResolution(settings.value) ? null : value
-  }
-
   $: episodeSearch = search?.episode
-  /** One-shot from middle-click, or persistent RSS autoplay setting. */
-  $: autoplayEnabled = !!search?.autoplayBest || $settings.rssAutoplay
 
   /**
-   * @param {any} best the row the player starts on (the server's `autoplay` row; an installed extension's first row)
+   * @param {ReturnType<typeof getBest>} promise
    * @param {boolean} ready
-   * @param {boolean} enabled
    */
-  function autoPlay (best, ready, enabled) {
+  async function autoPlay (promise, ready) {
+    const best = await promise
     if (!search || !best || !ready) return
-    if (enabled) {
+    if ($settings.rssAutoplay) {
       clearTimeout(timeoutHandle)
       const decrement = () => {
         countdown--
@@ -209,29 +209,8 @@
     return ''
   }
 
-  /**
-   * The viewer's own copies of this episode in the torrent client (Completed, Seeding, Staging, Now Playing), as card rows. Both
-   * sources show them: the extensions' list lists them first, and the Shiru source's list puts them into the server's view
-   * (rankedModal.js `withLocalRows`).
-   * @param {{ media?: any, episode?: number }} request
-   */
-  async function localRowsFor (request) {
-    const cachedHashes = []
-    for (const resolvedHash of getHash(request?.media?.id, { episode: request?.episode, client: true, batchGuess: true }, false, true, true) ?? []) {
-      if (resolvedHash) {
-        const cachedFile = getId(resolvedHash, { fileHash: resolvedHash }, true)
-        if (cachedFile) cachedHashes.push(cachedFile)
-        else {
-          const cachedTorrent = getId(resolvedHash, {}, true)
-          if (cachedTorrent) cachedHashes.push(cachedTorrent)
-        }
-      }
-    }
-    return cachedRows(cachedHashes, request)
-  }
-
-  async function cachedRows(cachedHashes, search) {
-    if (!cachedHashes?.length) return []
+  async function addCachedHashes(cachedHashes) {
+    if (!cachedHashes?.length) return
     const cachedTorrents = []
     const torrents = [...completedTorrents.value, ...seedingTorrents.value, ...stagingTorrents.value, loadedTorrent.value].filter(Boolean)
     for (const cached of cachedHashes) {
@@ -248,9 +227,8 @@
       cachedTorrents.push({
         title,
         link: torrent.magnetURI,
-        // Unknown stays unknown: a local torrent with no swarm count shows a dash, not 0 (owner: no made-up numbers).
-        seeders: torrent.totalSeeders ?? null,
-        leechers: torrent.totalLeechers ?? null,
+        seeders: torrent.totalSeeders ?? 0,
+        leechers: torrent.totalLeechers ?? 0,
         hash: torrent.infoHash,
         size: torrent.size,
         date: torrent.date,
@@ -259,17 +237,27 @@
         source: { managed: true, name: `Local (${torrent.staging ? 'Staging' : torrent.seeding ? 'Seeding' : torrent.current ? 'Now Playing' : 'Completed'})` }
       })
     }
-    return cachedTorrents
+    if (cachedTorrents.length) results.update(result => ({ ...result, torrents: [...(result?.torrents ?? []), ...cachedTorrents] }))
   }
 
-  async function queryExtensions (request) {
+  async function queryExtensions(request, resolution) {
     $results = {}
-    const cachedTorrents = await localRowsFor(request)
-    if (cachedTorrents.length) results.update(result => ({ ...result, torrents: [...(result?.torrents ?? []), ...cachedTorrents] }))
+    const cachedHashes = []
+    for (const resolvedHash of getHash(search?.media?.id, { episode: search?.episode, client: true, batchGuess: true }, false, true, true) ?? []) {
+      if (resolvedHash) {
+        const cachedFile = getId(resolvedHash, { fileHash: resolvedHash }, true)
+        if (cachedFile) cachedHashes.push(cachedFile)
+        else {
+          const cachedTorrent = getId(resolvedHash, {}, true)
+          if (cachedTorrent) cachedHashes.push(cachedTorrent)
+        }
+      }
+    }
+    await addCachedHashes(cachedHashes)
     debug(`Querying extensions for torrent sources for ${search?.media?.id}`)
     let promises
     try {
-      promises = await getTorrentResults({ ...request, batch, movie, resolution: '' })
+      promises = await getTorrentResults({ ...request, batch, movie, resolution })
     } catch (error) {
       if (search != null && search.media?.id === request?.media?.id && search.episode === request?.episode) {
         errors = Promise.resolve({ errors: [error] })
@@ -295,711 +283,79 @@
     debug(`All query promises have successfully been resolved for ${search?.media?.id}:E${search?.episode}`, JSON.stringify(Array.from(uniqueErrors)))
     const errorsArray = Array.from(uniqueErrors)
     if (errorsArray.some(msg => msg?.includes('sources configured') || msg?.includes('Sources are inactive'))) return { errors: errorsArray.map((message) => ({ message })), errorCardOnly: true }
-    const emptyResult = (msg) => /found no results|no matching releases|none were usable/i.test(String(msg || ''))
-    if (errorsArray.some(emptyResult)) {
-      const notAired = notAiredMessage()
-      if (notAired) return { errors: [{ message: notAired }], errorCardOnly: true }
-    }
-    // Empty-source replies → readable ErrorCard, not striped extension error rows
-    if (errorsArray.length && errorsArray.every(emptyResult)) {
-      return { errors: [{ message: 'found no results' }], errorCardOnly: true }
+    if ($status !== 'offline' && JSON.stringify(Array.from(uniqueErrors)).match(/found no results/i) && (search?.media?.status !== 'FINISHED' || !search?.media?.episodes) && (getMediaMaxEp(search?.media, true) < search?.episode)) {
+      return { errors: [ { message: `${anilistClient.title(search.media)} ${search.media?.format !== 'MOVIE' || (getMediaMaxEp(search?.media, false) > 1) ? `Episode ${search.media.nextAiringEpisode?.episode || search.episode}` : ``} hasn't released yet! ${search?.media?.nextAiringEpisode?.timeUntilAiring ? `\n${search.media?.format !== 'MOVIE' || (getMediaMaxEp(search?.media, false) > 1) ? `This episode` : `This movie`} will be released on ${new Date(Date.now() + search.media.nextAiringEpisode?.timeUntilAiring * 1000).toDateString()}` : ''}` }], errorCardOnly: true }
     }
     return { errors: Array.from(uniqueErrors).map((message) => ({ message })) }
   }
 
-  /** "Episode N airs <date>." for an episode that has not aired yet (online only), else null. */
-  function notAiredMessage () {
-    if ($status === 'offline' || !((search?.media?.status !== 'FINISHED' || !search?.media?.episodes) && (getMediaMaxEp(search?.media, true) < search?.episode))) return null
-    const what = search.media?.format !== 'MOVIE' || (getMediaMaxEp(search?.media, false) > 1) ? `Episode ${search.media.nextAiringEpisode?.episode || search.episode}` : 'It'
-    const airs = search?.media?.nextAiringEpisode?.timeUntilAiring ? new Date(Date.now() + search.media.nextAiringEpisode.timeUntilAiring * 1000).toDateString() : null
-    return airs ? `${what} airs ${airs}.` : `${what} hasn't aired yet.`
-  }
-
-  /**
-   * The built-in Shiru source's list is the index server's (`POST /rank`, rankedModal.js; owner 2026-11-03 "Finder only in the
-   * API"): its sections, order, crowns and autoplay row, ranked with this viewer's settings, the modal's resolution, the group the
-   * show was last taken in and the release last selected for this episode. The app ranks nothing, and when the server cannot answer
-   * the modal says so in plain words (no list of its own). Installed extensions run only while the Shiru source is off
-   * (sourceConflict.js) and list their rows as they came (extensionResults.js).
-   */
-  const rankMode = shiruSourceEnabled()
-  /** @type {Awaited<ReturnType<typeof loadRankedModal>> | null} the latest list the server gave (or why it gave none) */
-  let ranked = null
-  let rankRun = 0
-
-  /** The hash of the release last selected for this episode (or the show's batch), or ''. @param {{ media: any, episode?: number }} request */
-  function lastSelectedHash (request) {
-    const byShow = cache.getEntry(caches.HISTORY, 'lastMagnet')?.[`${request?.media?.id}`]
-    const hit = byShow?.[`${request?.episode}`] || byShow?.batch
-    return String(hit?.hash || '')
-  }
-
-  /**
-   * Ask the server for this episode's list. A newer request (another episode, resolution or a refresh) supersedes it.
-   * @param {{ media: any, episode?: number }} request @param {string} resolution the modal's effective resolution
-   */
-  async function rankList (request, resolution) {
-    const run = ++rankRun
-    ranked = null
-    results.set({})
-    // The viewer's own copies, looked up while the server answers: shown as Shiru showed them, whatever the server says.
-    const local = localRowsFor(request).catch((error) => { debug('local copies', error); return [] })
-    let got
-    if ($status === 'offline') got = { status: 'unreachable', message: 'Shiru is unavailable offline.' }
-    else {
-      got = await loadRankedModal({
-        client: releaseIndexClient(),
-        anilistId: request.media.id,
-        episode: Number(request.episode) || 1,
-        resolution,
-        seasonal: settings.value?.seasonal,
-        app: settings.value,
-        lastUsed: lastGroupFor(request.media.id),
-        lastSelected: lastSelectedHash(request),
-        checks: readSeederChecks()
-      })
-    }
-    const localRows = await local
-    if (run !== rankRun || search == null) return
-    debug(`list ${request.media.id}:${request.episode} ${got.status} from ${got.source || 'none'}, ${localRows.length} local`)
-    // A local copy of a listed release marks the server's row; an unlisted one leads Recommended; with no list, they are the list.
-    ranked = localRows.length ? { ...got, view: withLocalRows(got.status === 'ok' ? got.view : null, localRows) } : got
-    results.set({ resolved: true })
-  }
-
-  /** The modal's empty state for the server's answer: the episode not aired yet, nothing found, or the outage in plain words. */
-  function rankErrors (got) {
-    if (!got) return Promise.resolve(null)
-    if (got.view && !rankedViewIsEmpty(got.view)) return Promise.resolve(null)
-    if (got.status === 'ok' || got.status === 'none') {
-      const notAired = notAiredMessage()
-      if (notAired) return Promise.resolve({ errors: [{ message: notAired }], errorCardOnly: true })
-      // Only streamed officially: "No results found." and the line under it that opens the show's page.
-      if (officialStreams(search?.media).length) return Promise.resolve({ errors: [{ message: 'found no results' }], errorCardOnly: true })
-      // No release ever found (design accepted 2026-11-10 23:08): the episode is waited for (`emptyEnding`) and the card says so.
-      return Promise.resolve({ errors: [{ message: ['No release of this episode has been found yet.', 'We keep checking.'] }], errorCardOnly: true })
-    }
-    return Promise.resolve({ errors: [{ message: got.message }], errorCardOnly: true })
-  }
-
-  /**
-   * Nothing in the server's answer can be downloaded (design accepted 2026-11-10 23:08): 'none' when no release was ever found,
-   * 'unshared' when copies exist but nobody shares any (only the Unseeded list has rows); null otherwise, and for an episode not
-   * aired yet. Either way the episode is waited for and arrives by itself (waitingForRelease.js;
-   * owner 2026-11-10: "you should always search for new episodes").
-   * @param {any} got
-   * @returns {'none' | 'unshared' | null}
-   */
-  function endingOf (got) {
-    if (!got || !(got.status === 'ok' || got.status === 'none')) return null
-    // A show that also streams officially is still waited for: most airing shows do, and their missing episodes are what arrives
-    // by itself. Only its card for 'none' stays the official-streams one (rankErrors); 'unshared' shows the same line as any show.
-    if (notAiredMessage()) return null
-    const view = got.view
-    if (!view || rankedViewIsEmpty(view)) return 'none'
-    const others = ['results', 'unmeasuredResults', 'usenetResults', 'privateResults', 'foreignResults', 'possibleResults']
-    return view.deadResults?.length && !others.some((k) => view[k]?.length) ? 'unshared' : null
-  }
-  $: emptyEnding = rankMode && $results?.resolved ? endingOf(ranked) : null
-  $: if (emptyEnding && search?.media?.id && search?.episode) rememberEmptyWindow({ anilistId: search.media.id, episode: Number(search.episode) })
-  // How a waited-for episode arrives: by itself with automatic downloads on, else a note in the Inbox (waitingForRelease.js).
-  $: arrivesLine = $settings.seasonal?.autoGrab && $settings.seasonal?.enabled !== false && isAuthorized()
-    ? 'It will arrive by itself when someone shares it.'
-    : 'You will get a note in your Inbox when someone shares it.'
-
-  $: queries = rankMode ? null : queryExtensions({ ...search })
-  $: if (rankMode && search) rankList({ ...search }, wantRes)
-  $: errors = rankMode ? rankErrors(ranked) : getErrors({ ...search }, queries)
-  $: streams = officialStreams(search?.media)
-  /** The show's info page, opened on its videos (trailers and the official streams). */
-  function openShowVideos () {
-    const media = search?.media
-    if (!media) return
-    modal.close(modal.TORRENT_MENU)
-    modal.open(modal.ANIME_DETAILS, media)
-    setTimeout(() => modal.open(modal.TRAILER), 400)
-  }
-
-  /**
-   * A row never jumps to another section at the moment of an action (owner, 2026-11-01): the sections are the server's and only
-   * a new request (another episode or resolution, Refresh, reopening the modal) replaces them. An action (Check seeders, Mirrors,
-   * Reset group) writes onto the row in place; `rowsTouched` redraws the cards.
-   */
-  let rowsTouched = 0
-  $: queryResults = (rowsTouched, rankMode ? (ranked?.view || null) : extensionModalView($results?.torrents))
-  $: lookup = queryResults?.results
-  // Private-tracker copies AutoGrab recorded for this episode. Never offered for download; the row only says they exist.
-  $: privateCopies = privatelyAvailableFor($grabQueue, search?.media?.id, search?.episode)
-  $: privateNote = privatelyAvailableNote(privateCopies)
-  $: resolutionView = queryResults?.resolution
-
-  // The row the player starts on: the server's `autoplay` row (its audio language and providers first); an extension's first row.
-  $: best = queryResults?.autoplay || null
-
-  $: lookupUsenet = queryResults?.usenetResults
-  $: lookupDead = queryResults?.deadResults
-  $: lookupUnmeasured = queryResults?.unmeasuredResults
-  $: lookupForeign = queryResults?.foreignResults
-  $: lookupPossible = queryResults?.possibleResults
-  $: lookupPrivate = queryResults?.privateResults
-  /**
-   * Enabled and configured, the same test AutoGrab uses to decide an NZB is downloadable at all. The section's fold state keys
-   * on it too, so the setup steps stay visible exactly while they are still needed.
-   */
-  $: usenetConfigured = usenetDownloadReady($settings.seasonal?.usenet)
-  /**
-   * The list's tabs (owner 2026-11-02: "4 stacked headers just dont look good"): the ladder, each section beside it, and every
-   * release in one dense listing ("Raw list", like a Nyaa listing). Only tabs with rows show; a tab that empties falls back
-   * to the ladder. Sections change only with a new request, so a row acted on stays in its tab.
-   */
-  let tab = 'main'
-  /** The tabs in the "More" menu: the ones their own row has no room for (tabsRow.js `tabsoverflow`). @type {string[]} */
-  let hiddenTabs = []
-  $: moreItems = sectionTabs.filter((t) => hiddenTabs.includes(t.id)).map((t) => ({
-    label: `${t.label} ${t.count}`,
-    close: true,
-    onSelect: () => selectTab(t.id, null)
-  }))
-  // Every row once (the server's Raw list); its columns sort here, on the viewer's click.
-  $: rawRows = queryResults?.rawResults || []
-  $: sectionTabs = [
-    { id: 'main', label: 'Recommended', rows: [...(lookup || []), ...(lookupUnmeasured || [])] },
-    { id: 'usenet', label: 'Usenet', rows: lookupUsenet },
-    // Shown only when the episode has some (owner 2026-11-03: "shown after usenet if such torrents exist").
-    { id: 'private', label: 'Private trackers', rows: lookupPrivate },
-    { id: 'foreign', label: 'Other language', rows: lookupForeign },
-    { id: 'possible', label: POSSIBLY_INACCURATE_TITLE, rows: lookupPossible },
-    { id: 'dead', label: 'Unseeded', rows: lookupDead },
-    { id: 'raw', label: 'Raw list', rows: rawRows }
-  ].map((t) => ({ ...t, count: filterResults(t.rows || [], searchText)?.length || 0 }))
-    .filter((t) => t.id === 'main' || t.count)
-  $: if (!sectionTabs.some((t) => t.id === tab)) tab = 'main'
-
-  /** @param {string} id @param {Event} e */
-  function selectTab (id, e) {
-    tab = id
-    // A tab starts at its top, under the toolbar the tabs sit in.
-    const scroller = /** @type {HTMLElement | null} */ ((e?.currentTarget || e?.target)?.closest?.('.overflow-y-scroll'))
-    if (scroller) scroller.scrollTop = 0
-  }
-
-  /**
-   * Fill the Raw list's Completed column once per episode (owner 2026-11-02: "get the data on downloads"): one ask of the Nyaa
-   * tracker for every torrent row without a count. Its `downloaded` is the number Nyaa lists (29 of 30 hashes equal, measured
-   * 2026-11-02); a hash it does not know stays a dash. Only `downloads` is written: seeders and sections never move from this.
-   */
-  let completedAskedFor = ''
-  $: if ($results?.resolved && rawRows?.length) fillCompleted(`${search?.media?.id}:${search?.episode}`)
-  /** @param {string} key */
-  async function fillCompleted (key) {
-    if (completedAskedFor === key) return
-    completedAskedFor = key
-    const rows = rawRows.filter((r) => r.kind !== 'nzb' && !Number.isSafeInteger(r.downloads))
-    const hashes = [...new Set(rows.map(scrapeableHash).filter(Boolean))]
-    if (!hashes.length) return
-    try {
-      const result = await TORRENT.scrape(`completed-${Date.now()}`, hashes)
-      const count = (v) => (v != null && v !== '' && Number.isSafeInteger(Number(v)) && Number(v) >= 0 ? Number(v) : null)
-      /** @type {Record<string, { downloads: number, seeders: number | null }>} */
-      const byHash = {}
-      for (const row of result || []) {
-        const h = String(row.hash || row.infoHash || '').toLowerCase()
-        const downloads = count(row.downloaded)
-        if (h && downloads != null) byHash[h] = { downloads, seeders: count(row.complete) }
-      }
-      if (completedAskedFor !== key) return
-      let filled = 0
-      for (const r of rows) {
-        const hit = byHash[String(scrapeableHash(r) || '').toLowerCase()]
-        if (hit) { r.downloads = hit.downloads; filled++ }
-      }
-      for (const [h, hit] of Object.entries(byHash)) {
-        if (hit.seeders != null) shareMeasuredSeeders(h, hit.seeders, { downloads: hit.downloads })
-      }
-      if (filled) rawRows = rawRows
-    } catch (e) {
-      console.warn('[completed] scrape failed', e)
-    }
-  }
-
-  /** Widths in rem; the name takes what is left (owner 2026-11-02: "sortable and resizable and also provide much space for title"). */
-  const RAW_COLUMNS = [
-    { key: 'source', label: 'Source', width: 7.5 },
-    { key: 'title', label: 'Name' },
-    { key: 'size', label: 'Size', num: true, width: 8 },
-    { key: 'date', label: 'Date', num: true, width: 12.5 },
-    { key: 'seeders', label: 'Seeders', num: true, width: 8 },
-    { key: 'downloads', label: 'Completed', num: true, width: 9 }
-  ]
-  const RAW_WIDTHS_KEY = 'shiru.rawListColumns'
-  /** @type {Record<string, number>} column widths the viewer dragged, remembered on this device */
-  let rawWidths = {}
-  try { rawWidths = JSON.parse(localStorage.getItem(RAW_WIDTHS_KEY) || '{}') || {} } catch { rawWidths = {} }
-  /** @param {{ key: string, width?: number }} col */
-  const rawWidth = (col) => rawWidths[col.key] ?? col.width
-  $: rawCols = RAW_COLUMNS.map((col) => col.width == null ? `minmax(${rawWidths.title ?? 20}rem, 1fr)` : `${rawWidth(col)}rem`).join(' ')
-
-  /**
-   * Drag a header's right edge to resize its column. The name column's drag sets its least width; the rest of the row is its.
-   * @param {PointerEvent} e @param {{ key: string, width?: number }} col
-   */
-  function startRawResize (e, col) {
-    e.preventDefault()
-    e.stopPropagation()
-    const cell = /** @type {HTMLElement} */ (e.currentTarget).parentElement
-    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10
-    const startX = e.clientX
-    const startW = cell.getBoundingClientRect().width / rem
-    const move = (/** @type {PointerEvent} */ ev) => {
-      const w = Math.max(col.key === 'title' ? 12 : 4, Math.min(60, startW + (ev.clientX - startX) / rem))
-      rawWidths = { ...rawWidths, [col.key]: Math.round(w * 10) / 10 }
-    }
-    const up = () => {
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', up)
-      try { localStorage.setItem(RAW_WIDTHS_KEY, JSON.stringify(rawWidths)) } catch {}
-    }
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', up)
-  }
-  /**
-   * The same with the arrow keys, half a rem a press.
-   * @param {KeyboardEvent} e @param {{ key: string, width?: number }} col
-   */
-  function keyRawResize (e, col) {
-    const step = e.key === 'ArrowRight' ? 0.5 : e.key === 'ArrowLeft' ? -0.5 : 0
-    if (!step) return
-    e.preventDefault()
-    e.stopPropagation()
-    const cell = /** @type {HTMLElement} */ (e.currentTarget).parentElement
-    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10
-    const w = Math.max(col.key === 'title' ? 12 : 4, Math.min(60, cell.getBoundingClientRect().width / rem + step))
-    rawWidths = { ...rawWidths, [col.key]: Math.round(w * 10) / 10 }
-    try { localStorage.setItem(RAW_WIDTHS_KEY, JSON.stringify(rawWidths)) } catch {}
-  }
-  /** Newest first, like a Nyaa listing; a header click sorts by that column, again flips it. */
-  let rawSort = { key: 'date', desc: true }
-  /** @param {string} key */
-  function sortRaw (key) {
-    rawSort = rawSort.key === key ? { key, desc: !rawSort.desc } : { key, desc: key !== 'title' && key !== 'source' }
-  }
-  /** @param {any} r @param {string} key */
-  function rawValue (r, key) {
-    if (key === 'date') return new Date(r.date).getTime() || 0
-    if (key === 'source') return releaseHostLabel(r).toLowerCase()
-    if (key === 'title') return String(r.title || '').toLowerCase()
-    const n = Number(r[key])
-    return Number.isFinite(n) ? n : -1
-  }
-  $: sortedRaw = filterResults(rawRows, searchText).slice().sort((a, b) => {
-    const x = rawValue(a, rawSort.key)
-    const y = rawValue(b, rawSort.key)
-    const order = x < y ? -1 : x > y ? 1 : 0
-    return rawSort.desc ? -order : order
-  })
   let scraping = false
-  /** Hashes measured this session: hash -> seeders. */
-  let scrapedSeeders = {}
-
-  function scrapePool () {
-    return queryResults?.rawResults || []
-  }
-
-  /**
-   * One row's seeder badge, clicked. Scrapes that torrent alone, measured or not, since a stale count is as worth refreshing as
-   * a missing one.
-   * @param {Result} row
-   */
-  async function scrapeRow (row) {
-    const hash = scrapeableHash(row)
-    if (!hash) {
-      toast.message('Cannot check seeders')
-      return
-    }
-    await scrapeHashes([hash], scrapePool())
-  }
-
-  /** @param {string[]} hashes @param {Result[]} pool */
-  async function scrapeHashes (hashes, pool) {
-    if (scraping || !hashes.length) return
-    scraping = true
-    try {
-      const result = await TORRENT.scrape(`scrape-${Date.now()}`, hashes)
-      const next = { ...scrapedSeeders }
-      /** @type {Record<string, number | null>} */
-      const leechers = {}
-      /** @type {Record<string, number | null>} the swarm's completed count, as the tracker states it */
-      const downloads = {}
-      const count = (v) => (v != null && v !== '' && Number.isSafeInteger(Number(v)) && Number(v) >= 0 ? Number(v) : null)
-      for (const row of result || []) {
-        const h = String(row.hash || row.infoHash || '').toLowerCase()
-        // A tracker that gave no count leaves the hash unmeasured (the dash, never 0; owner: no made-up numbers).
-        if (h) next[h] = count(row.complete ?? row.seeders)
-        if (h) leechers[h] = count(row.incomplete ?? row.leechers)
-        if (h) downloads[h] = count(row.downloaded ?? row.downloads)
-      }
-      scrapedSeeders = next
-      // Saved, stamped (owner: "save the new seeders"): the next search of this episode starts from the hand check.
-      const checkedAt = Date.now()
-      saveSeederChecks(Object.fromEntries(hashes.filter((h) => next[h] != null).map((h) => [h, next[h]])), checkedAt)
-      // Shared with everyone through the release index (only for releases it listed; fire and forget).
-      for (const h of hashes) if (next[h] != null) releaseIndexClient()?.postSeeders(h, { seeders: next[h], leechers: leechers[h] ?? null, downloads: downloads[h] ?? null, checkedAt: new Date(checkedAt).toISOString() })
-      // Write the measurement onto the rows themselves: the seeder badge and the click's route read `seeders`. The row stays in
-      // its section until the next request (owner 2026-11-01: rows never jump mid-action).
-      for (const row of pool) {
-        const h = String(row.hash || row.infoHash || '').toLowerCase()
-        if (h && next[h] != null) {
-          row.seeders = next[h]
-          if (downloads[h] != null) row.downloads = downloads[h]
-          if (hashes.includes(h)) row.seedersCheckedAt = checkedAt
+  async function handleScrape() {
+    if (!$results?.resolved || !$results?.torrents?.length || scraping) return
+    toast.promise(
+      (async () => {
+        try {
+          scraping = true
+          const beforeScrape = $results.torrents.map(torrent => ({ hash: torrent.hash, seeders: torrent.seeders, leechers: torrent.leechers}))
+          const updatedResults = await updatePeerCounts($results.torrents)
+          results.update(result => ({ ...result, torrents: updatedResults }))
+          const changedCount = updatedResults.filter((torrent, index) => {
+            const before = beforeScrape[index]
+            return before && (torrent.seeders !== before.seeders || torrent.leechers !== before.leechers)
+          }).length
+          return { total: updatedResults.length, changed: changedCount }
+        } finally {
+          scraping = false
         }
+      })(), {
+        loading: `Scraping peer data for ${$results.torrents.length} torrent${$results.torrents.length === 1 ? '' : 's'}...`,
+        success: (data) => {
+          if (data.changed === 0) return `Peer counts are up to date! All ${data.total} torrent${data.total === 1 ? '' : 's'} checked, no changes detected.`
+          if (data.changed === data.total) return `Successfully refreshed peer counts for ${data.total} torrent${data.total === 1 ? '' : 's'}!`
+          return `Successfully refresh peer counts and found differences for ${data.changed} of ${data.total} torrent${data.total === 1 ? '' : 's'}`
+        },
+        error: (error) => `Failed to scrape peer data: ${error?.message || 'Please try again later.'}`
       }
-      rowsTouched++
-    } catch (e) {
-      console.warn('[scrape] failed', e)
-    } finally {
-      scraping = false
-    }
+    )
   }
 
-  $: if (!autoplayEnabled) clearTimeout(timeoutHandle)
-  $: autoPlay(best, $results?.resolved, autoplayEnabled)
+  $: resolution = $settings.rssQuality
+  $: queries = queryExtensions({...search}, resolution)
+  $: errors = getErrors({...search}, queries)
 
-  let searchText = ''
+  $: queryResults = sortResults($results?.torrents, $settings.torrentSort)
+  $: lookup = queryResults?.results
 
-  $: searchFoldKey = `${search?.media?.id ?? ''}:${search?.episode ?? ''}`
-  // A new episode opens on the ladder.
+  $: best = null
+  let current = 0
+  let bestPromiseId = current
   $: {
-    searchFoldKey
-    tab = 'main'
+    bestPromiseId = ++current
+    resolveBest(search, lookup, $settings.audioLanguage, $settings.torrentProvider)
+  }
+  async function resolveBest(search, lookup, audioLanguage, torrentProvider = []) {
+    const result = await getBest(search, lookup, audioLanguage, torrentProvider)
+    if (bestPromiseId === current) best = result
   }
 
-  function refreshSearch () {
-    if (rankMode) rankList({ ...search }, wantRes)
-    else queries = queryExtensions({ ...search })
-  }
+  $: lookupHidden = queryResults?.hiddenResults
+  $: viewHidden = false
 
-  // What the list is currently pinning to the top, and why. Recomputed on every write to
-  // the affinity store so the button disappears the moment the preference is cleared.
-  $: groupPref = ($groupAffinityVersion, effectivePreferredGroup(
-    search?.media?.id,
-    $settings.seasonal?.perShow?.[search?.media?.id]?.preferredGroup
-  ))
-  $: learnedGroup = ($groupAffinityVersion, lastGroupFor(search?.media?.id))
+  $: if (!$settings.rssAutoplay) clearTimeout(timeoutHandle)
+  $: autoPlay(best, $results?.resolved)
 
-  /**
-   * Drop the learned group so this list ranks on quality alone.
-   *
-   * Deliberately does not touch a group set in Fix the search: that one is configuration,
-   * and this button exists to undo an accidental click, not to erase settings. When both
-   * are present, clearing the learned one changes nothing visible — so say so instead of
-   * leaving the user to wonder why the order did not move.
-   *
-   * The open list never moves (owner 2026-11-05: "never jump mid-action"; rows never jump wins over the 11-04 reset re-ranking
-   * at once): its rows keep their places and only stop saying "Last used" (`forgetLastUsedInPlace`), as a seeder check writes
-   * onto its row. The next request (reopening the modal, another episode or resolution, Refresh) goes out without the group,
-   * and that list is ordered without it. An installed extension's cards read the group themselves (TorrentCard `groupPref`).
-   */
-  function resetGroupPreference () {
-    const had = clearGroup(search?.media?.id)
-    if (!had) return
-    if (rankMode && forgetLastUsedInPlace(ranked?.view)) rowsTouched++
-    const pinned = $settings.seasonal?.perShow?.[search?.media?.id]?.preferredGroup
-    // Short click feedback (owner 2026-11-02: "we want visual feedback for things user clicked").
-    if (pinned) toast.message(`${pinned} is still pinned in Fix the search`)
-    else toast.success('Group reset')
-  }
+  const lastMagnet = cache.getEntry(caches.HISTORY, 'lastMagnet')?.[`${search?.media?.id}`]?.[`${search?.episode}`] || cache.getEntry(caches.HISTORY, 'lastMagnet')?.[`${search?.media?.id}`]?.batch
+  let searchText = ''
 
   /** @param {import('../../../../extensions').TorrentResult} result */
   function play (result) {
-    const blocked = nzbRowBlocked(result, $settings.seasonal?.usenet)
-    if (blocked) {
-      nzbRefused(blocked, result)
-      return
-    }
-    if (result?.kind === 'nzb') {
-      queueNzb(result)
-      return
-    }
     $currentMedia = search
     $currentMedia.accuracy = result.accuracy
-    rememberGroup(search?.media?.id, result?.parseObject?.release_group, search?.episode, releaseLineOf(result))
     const existingMagnets = cache.getEntry(caches.HISTORY, 'lastMagnet') || {}
     cache.setEntry(caches.HISTORY, 'lastMagnet', { ...existingMagnets, [search?.media?.id]: !result.parseObject?.episode_number || Array.isArray(result.parseObject.episode_number) ? { [`batch`]: result } : { ...(existingMagnets[search?.media?.id] || {}), [`${search.episode}`]: result } })
-    // The row's proven file is the one played, when the server named exactly one.
-    const served = rowDeliveryStage(result.delivery)
-    add(result.link, { media: search?.media, episode: search?.episode, ...(served?.paths.length ? { servedFiles: served.paths } : {}), ...(served ? { delivery: served } : {}) }, result.hash)
+    add(result.link, { media: search?.media, episode: search?.episode }, result.hash)
     close()
   }
-
-  /**
-   * The route a click on a row downloads by: the delivery setting AutoGrab's tie-break reads (`modalDeliveryRoute`). Right-click
-   * on a card picks either route explicitly (owner 2026-11-01).
-   */
-  $: routeOf = (/** @type {any} */ result) => modalDeliveryRoute(result, {
-    usenetReady: usenetConfigured,
-    prefer: $settings.seasonal?.usenet?.preferDelivery,
-    alive: swarmAlive(result)
-  })
-
-  /**
-   * @param {import('../../../../extensions').TorrentResult} result
-   * @param {'torrent' | 'nzb'} [route] the card's right-click choice; a click takes the delivery setting's route
-   */
-  function queue (result, route = routeOf(result)) {
-    if (route === 'nzb' && result?.kind !== 'nzb') {
-      if (!usenetConfigured) {
-        usenetNotSetUp()
-        return
-      }
-      queueNzb(result)
-      return
-    }
-    const blocked = nzbRowBlocked(result, $settings.seasonal?.usenet)
-    if (blocked) {
-      nzbRefused(blocked, result)
-      return
-    }
-    if (result?.kind === 'nzb') {
-      queueNzb(result)
-      return
-    }
-    if (!result?.link) return
-    rememberGroup(search?.media?.id, result?.parseObject?.release_group, search?.episode, releaseLineOf(result))
-    const existingMagnets = cache.getEntry(caches.HISTORY, 'lastMagnet') || {}
-    cache.setEntry(caches.HISTORY, 'lastMagnet', { ...existingMagnets, [search?.media?.id]: !result.parseObject?.episode_number || Array.isArray(result.parseObject.episode_number) ? { [`batch`]: result } : { ...(existingMagnets[search?.media?.id] || {}), [`${search.episode}`]: result } })
-    // The row's own delivery: the files the server proved, as AutoGrab's served take stages them; none: the file-name selection
-    // of a hand stage.
-    const served = rowDeliveryStage(result.delivery)
-    stage(result.link, { media: search?.media, episode: search?.episode }, result.hash, undefined, served?.episodes, served?.opts)
-    toast.success('Queued for download')
-    // A picked release ends the search (owner 2026-11-02: "after clicking an episode the modal should close").
-    close()
-  }
-
-  /** One toast for every NZB action without a Usenet setup. */
-  function usenetNotSetUp () {
-    toast.warning("Usenet isn't set up", { description: 'Settings → Seasonal → Usenet' })
-  }
-
-  /**
-   * A Usenet release this app cannot download (owner 2026-11-06: it stays listed, its card says why): the download is refused with the
-   * card's words, and nothing is fetched.
-   * @param {{ reason: string, label: string }} blocked `nzbRowBlocked` @param {any} result
-   */
-  function nzbRefused (blocked, result) {
-    if (blocked.reason === 'usenet_not_ready') return usenetNotSetUp()
-    if (blocked.reason === 'usenet_key_missing') return toast.error('Add your ameNZB key', { description: 'This Usenet release needs your ameNZB key in Settings → Seasonal → Usenet.' })
-    toast.error("This Usenet copy can't be downloaded", { description: 'Try the torrent instead.' })
-  }
-
-  /** Why a direct download could not finish, in words a user can act on (the main process's FAILURE_TEXT, usenetFetch.js). */
-  const DIRECT_FAILURE = {
-    no_provider: 'No Usenet account is set up.',
-    no_folder: 'Choose a download folder first: Settings → Client → Download Location.',
-    login_refused: 'Your Usenet server refused the login. Check the user name and password.',
-    incomplete: 'Parts of this release are no longer on your Usenet server.',
-    corrupt: 'Part of this release arrived damaged.',
-    no_space: 'Not enough free space on the disk.',
-    cannot_write: "The file couldn't be saved in the download folder.",
-    connection: "The connection to your Usenet server dropped or couldn't be made.",
-    needs_extraction: 'This release is packed in an archive, which needs a download program to unpack.',
-    bad_nzb: "This Usenet release couldn't be read."
-  }
-  /** The failures a download program (SABnzbd / NZBGet) gets past: it repairs damaged or missing parts and unpacks archives. */
-  const CLIENT_HELPS = new Set(['needs_extraction', 'incomplete', 'corrupt', 'no_provider'])
-
-  /**
-   * The built-in download with a progress notice the viewer can cancel from. Resolves with the main process's result.
-   * @param {object} opts `seasonal:downloadNzbDirect` options
-   * @param {string} title
-   */
-  async function directDownload (opts, title) {
-    const id = `nzb-${Date.now()}-${Math.random().toString(36).slice(2)}`
-    let cancelled = false
-    // The notice's Cancel button closes the notice itself; later progress must not bring it back.
-    const action = { label: 'Cancel', onClick: () => { cancelled = true; SEASONAL.cancelNzbDirect(id) } }
-    const toastId = toast.loading('Downloading from Usenet', { duration: Infinity, description: title, action })
-    const stopProgress = SEASONAL.onNzbProgress((p) => {
-      if (p?.id !== id || cancelled) return
-      const description = p.total ? `${fastPrettyBytes(p.received)} of ${fastPrettyBytes(p.total)} (${Math.floor((p.received / p.total) * 100)}%)` : title
-      toast.loading('Downloading from Usenet', { id: toastId, duration: Infinity, description, action })
-    })
-    let result
-    try {
-      result = await SEASONAL.downloadNzbDirect({ ...opts, id })
-    } catch {
-      result = { ok: false, reason: 'connection' }
-    } finally {
-      stopProgress?.()
-    }
-    toast.dismiss(toastId)
-    // "Downloaded" only for a file the main process finished and checked (every part's checksum, the declared size) and renamed.
-    if (result?.ok) toast.success('Downloaded', { description: title })
-    else if (result?.reason === 'aborted') toast.message('Download cancelled', { description: title })
-    else toast.error("Usenet download didn't finish", { description: DIRECT_FAILURE[result?.reason] || DIRECT_FAILURE.connection })
-    return result
-  }
-
-  /**
-   * Take a Usenet result. Tries the built-in downloader first (no extra software or download client) and falls back to
-   * SABnzbd / NZBGet only for the cases it does not handle (missing parts, archives). If neither route is available the user is
-   * told what to install, and the best remaining torrent is offered so the episode is still reachable.
-   * @param {import('../../../../extensions').TorrentResult} result
-   */
-  async function queueNzb (result) {
-    const usenet = $settings.seasonal?.usenet || {}
-    // An index-served post carries its identity only: the link the app builds for its site, keyed with the user's key at fetch
-    // time; a served row's own `nzbUrl` / `link` is never used (nzbDelivery.js, as AutoGrab's enqueue).
-    const nzbUrl = nzbDownloadUrl(result, usenet)
-    if (!nzbUrl) {
-      // Only ameNZB needs the viewer's own key (usenetIndexers.js USENET_INDEXERS); plain words, no "indexer" (owner 2026-11-06).
-      if (servedNzbIdentity(result.nzb)) toast.error('Add your ameNZB key', { description: 'This Usenet release needs your ameNZB key in Settings → Seasonal → Usenet.' })
-      else toast.error("This Usenet copy can't be downloaded", { description: 'Try the torrent instead.' })
-      return
-    }
-    // The files AutoGrab would take of this post for this episode, never the whole post when it holds several episodes.
-    const selection = await handQueueSelection(result)
-
-    let direct = { ok: false, reason: 'no_provider' }
-    if (usenet.provider?.host) {
-      // The folder torrents download into (Settings → Client → Download Location), never a temporary one: with none chosen the
-      // download does not start and the viewer is told where to choose it.
-      const destDir = String($settings.torrentPathNew || '').trim()
-      if (!destDir) toast.error("Usenet download didn't start", { description: DIRECT_FAILURE.no_folder })
-      direct = !destDir
-        ? { ok: false, reason: 'no_folder' }
-        : await directDownload({
-          nzbUrl,
-          ...nzbFetchAuth(nzbUrl, usenet),
-          provider: usenet.provider,
-          destDir,
-          name: result.title,
-          ...(selection ? { selection } : {})
-        }, result.title)
-      if (direct?.ok) {
-        rememberGroup(search?.media?.id, result?.parseObject?.release_group, search?.episode, releaseLineOf(result))
-        close()
-        return
-      }
-      // A cancel is the viewer's choice: nothing else is tried.
-      if (direct?.reason === 'aborted') return
-    }
-
-    const programSet = !!(usenet.clientUrl && usenet.enabled)
-    const nzb = { nzbUrl, selection, title: result.title }
-    // No built-in download was tried (no Usenet account): the download program is the route the viewer set up for this copy.
-    if (!usenet.provider?.host && programSet) {
-      await sendToDownloadProgram(nzb)
-      return
-    }
-
-    // The built-in download failed, or nothing is set up. The failure stays on screen with what the viewer can do next, and nothing
-    // else starts by itself: the viewer picked this Usenet copy, and a different release starting silently would download something
-    // they did not ask for (coordinator decision #135). The torrent and the download program each start only on a click.
-    directFailure = {
-      reason: direct?.reason || 'no_provider',
-      detail: direct?.detail || '',
-      title: result.title,
-      torrent: (lookup || []).find((r) => r.kind !== 'nzb' && swarmAlive(r)) || null,
-      nzb: programSet ? nzb : null
-    }
-  }
-
-  /**
-   * Hand a Usenet copy to the viewer's download program (SABnzbd / NZBGet), which can repair and unpack.
-   * @param {{ nzbUrl: string, selection: any, title: string }} nzb
-   */
-  async function sendToDownloadProgram (nzb) {
-    const usenet = $settings.seasonal?.usenet || {}
-    const { nzbUrl, selection, title } = nzb
-    try {
-      const res = await SEASONAL.enqueueNzb({
-        client: usenet.client || 'sabnzbd',
-        url: usenet.clientUrl,
-        apiKey: usenet.clientApiKey,
-        password: usenet.clientApiKey,
-        category: usenet.category,
-        nzbUrl,
-        ...nzbFetchAuth(nzbUrl, usenet),
-        name: title,
-        ...(selection ? { selection } : {})
-      })
-      if (res?.ok) {
-        toast.success('Sent to your Usenet app')
-        directFailure = null
-        close()
-        return
-      }
-      debug('Usenet hand-off refused', res?.error)
-      toast.error("Download couldn't start", { description: plainUsenetError(res?.error) })
-    } catch (e) {
-      debug('Usenet hand-off failed', e)
-      toast.error("Download couldn't start", { description: plainUsenetError(e?.message || String(e)) })
-    }
-  }
-
-  /**
-   * What of a post queued by hand downloads (nzbDelivery.js `handQueueNzbSelection`): the files the server proved
-   * for it (this list's pick, else the episode's served answer, read for at most a few seconds), else the asked episode's files.
-   * @param {any} result
-   */
-  async function handQueueSelection (result) {
-    const ask = { item: result, episode: search?.episode, search, pick: ranked?.view?.pick ?? null }
-    const first = handQueueNzbSelection(ask)
-    const client = releaseIndexClient()
-    if (!client || !servedNzbIdentity(result?.nzb) || (first && 'files' in first)) return first
-    const target = { anilistId: search?.media?.id, nextEpisode: Number(search?.episode) }
-    await Promise.race([client.prefetch(target), new Promise((resolve) => setTimeout(resolve, SERVED_ANSWER_WAIT_MS))])
-    return handQueueNzbSelection({ ...ask, answer: client.answer(target) })
-  }
-
-  /** Set when a Usenet result could not be downloaded by any configured route. */
-  let directFailure = null
-
-  /** Release whose third-party mirrors are being shown, and its links. */
-  let mirrorFor = null
-  let mirrors = []
-  /** Nyaa removed the upload (the index's mirror lookup answered 410): no links are offered. */
-  let mirrorsRemoved = false
-  let mirrorsLoading = false
-  /** The release's Anime Tosho page, when the index's lookup named one. */
-  let mirrorViewPage = null
-
-  /**
-   * The release's mirrors: the row's own list, or, when it has none, the index's lookup (mirrorsLookup.js). A row with none
-   * still offers its listing page, where the host lists them.
-   * @param {any} result
-   */
-  async function openMirrors (result) {
-    mirrorFor = result
-    mirrorsRemoved = false
-    mirrorViewPage = null
-    mirrors = rowMirrors(result)
-    mirrorsLoading = !mirrors.length
-    if (!mirrorsLoading) return
-    const found = await mirrorsFor(result)
-    if (mirrorFor !== result) return
-    mirrors = found.mirrors
-    mirrorsRemoved = found.removed
-    mirrorViewPage = found.viewPage
-    mirrorsLoading = false
-  }
-
-  /**
-   * Hand a third-party URL to the system browser.
-   *
-   * Never opened in-app. These are file hosts we do not control and cannot vouch for —
-   * the user's browser has the ad-blocking, sandboxing and phishing protection that an
-   * Electron window does not, and the warning above the list says so before they click.
-   * @param {string} url
-   */
-  function openExternal (url) {
-    if (!/^https?:\/\//i.test(String(url || ''))) return
-    window.open(url, '_blank', 'noreferrer,noopener')
-    mirrorFor = null
-  }
-  $: { searchFoldKey; directFailure = null }
 
   function episodeInput ({ target }) {
     const episode = Math.floor(Number(target.value))
@@ -1022,10 +378,13 @@
 
   onDestroy(() => {
     clearTimeout(timeoutHandle)
+    viewHidden = false
     $results = {}
     search = null
     best = null
-    rankRun++
+    current = 0
+    bestPromiseId = 0
+    scraping = false
     errorCardOnly = false
   })
 </script>
@@ -1034,20 +393,18 @@
     <div class='d-flex'>
       <h3 class='mb-0 font-weight-bold text-white title mr-5 font-scale-40'>{anilistClient.title(search?.media)}</h3>
       <button type='button' class='btn btn-square bg-dark-very-light mt-20 ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
-      <div class='position-absolute top-0 left-0 w-full h-full z--1 pointer-events-none'>
+      <div class='position-absolute top-0 left-0 w-full h-full z--1'>
         <div class='position-absolute w-full h-full overflow-hidden' >
-          <!-- Widest artwork first (owner 2026-11-02: "the image in the background is low quality"). The header is ~1440 device px wide:
-               AniList's banner is 1900 and TVDB fanart (via ani.zip) 1920, Kitsu's cover original 1400-3000 wide, while a trailer frame
-               is 1280, an episode still 640 and the poster 460, each stretched across it. -->
           <SmartImage class='img-cover w-full h-full' images={[
             search.media.bannerImage,
-            () => getAniMappings(search.media.id).then(mappings => mappings?.images?.find(image => image?.coverType === 'Fanart')?.url),
-            () => getKitsuMappings(search.media.id).then(metadata =>
-              [metadata?.included?.[0]?.attributes?.coverImage?.original,
-              metadata?.included?.[0]?.attributes?.coverImage?.large]),
             ...(search.media.trailer?.id ? [
               `https://i.ytimg.com/vi/${search.media.trailer.id}/maxresdefault.jpg`,
               `https://i.ytimg.com/vi/${search.media.trailer.id}/hqdefault.jpg`] : []),
+            () => getKitsuMappings(search.media.id).then(metadata =>
+              [metadata?.included?.[0]?.attributes?.coverImage?.original,
+              metadata?.included?.[0]?.attributes?.coverImage?.large,
+              metadata?.included?.[0]?.attributes?.coverImage?.small,
+              metadata?.included?.[0]?.attributes?.coverImage?.tiny]),
             () => getEpisodeMetadataForMedia(search.media).then(metadata => metadata?.[1]?.image),
             search.media.coverImage?.extraLarge]}
           />
@@ -1063,11 +420,36 @@
         autocomplete='off'
         spellcheck='false'
         data-option='search'
-        placeholder='Filter, or paste a magnet link' bind:value={searchText} />
+        placeholder='Filter torrents by text, or manually specify one by pasting a magnet link or torrent file' bind:value={searchText} />
+      <div class='position-absolute right-0 h-full d-flex'>
+        <NestedDropdown direction='left' panelHeightPadding={6.5} title='More Filters' alignStart={true} {containerEl} items={[
+            {
+              icon: Paintbrush,
+              label: 'Auto-Scrape Results',
+              value: $settings.torrentAutoScrape ? 'On' : 'Off',
+              onSelect: () => $settings.torrentAutoScrape = !$settings.torrentAutoScrape
+            },
+            {
+              icon: ListMusic,
+              label: 'Preferred Audio',
+              value: languages.find(language => language.value === $settings.audioLanguage)?.label,
+              children: languages.map(language => ({
+                label: language.label,
+                value: language.value === $settings.audioLanguage ? '✓' : undefined,
+                valueCSS: 'text-primary font-size-18 font-weight-very-bold',
+                onSelect: () => $settings.audioLanguage = language.value
+              })),
+            }
+          ]}>
+          <button type='button' class='options h-full bg-transparent shadow-none border-0 pointer p-0 pr-10 muted d-flex align-items-center' title='More Options'>
+            <EllipsisVertical size='2rem' />
+          </button>
+        </NestedDropdown>
+      </div>
     </div>
-    <div class='toolbar-row d-flex flex-wrap align-items-center mt-10' use:tabsRow on:tabsoverflow={(e) => { hiddenTabs = e.detail.hidden }}>
-      <div class='toolbar-left d-flex align-items-center flex-shrink-0'>
-        <div class='d-flex align-items-center mr-5'>
+    <div class='row mt-10'>
+      <div class='col-12 col-sm-6 d-flex align-items-center justify-content-center justify-content-sm-start'>
+        <div class='d-flex align-items-center mr-5' title='Toggle Autoplay'>
           <Timer size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' />
           <button type='button' class='form-control w-full bg-dark-very-light pointer control text-nowrap {!$settings.rssAutoplay ? `pl-15` : `px-25`}' use:click={() => autoPlayToggle()}>
           <span class:ml-20={!$settings.rssAutoplay} class:ml-10={$settings.rssAutoplay}>
@@ -1084,238 +466,94 @@
           <input type='number' inputmode='numeric' pattern='[0-9]*' max={maxEpisode} class='form-control bg-dark-very-light pl-40 control' placeholder='5' step='1' value={episodeSearch} on:input={episodeInput} disabled={(!search.episode && search.episode !== 0) || movie} />
         </div>
       </div>
-      <!-- The section tabs share the controls' row (owner 2026-11-02: "the 3 levels of buttons 2 is fine but not 3"); when they
-           don't fit there they take the second toolbar row, and the ones that don't fit that row go into "More" (tabsRow.js). -->
-      {#if sectionTabs.length > 1}
-        <div class='section-tabs d-flex flex-nowrap align-items-center' role='tablist'>
-          {#each sectionTabs as t (t.id)}
-            <button type='button' role='tab' data-tab={t.id} aria-selected={tab === t.id} class='form-control control pointer text-nowrap section-tab' class:bg-dark-very-light={tab !== t.id} class:active={tab === t.id} class:tab-overflowed={hiddenTabs.includes(t.id)} tabindex={hiddenTabs.includes(t.id) ? -1 : 0} aria-hidden={hiddenTabs.includes(t.id) || undefined} on:click={(e) => selectTab(t.id, e)}>
-              {t.label}<span class='tab-count'>{t.count}</span>
-            </button>
-          {/each}
-          <!-- Always rendered so it can be measured; shown only while some tabs are in it. -->
-          <div class='tab-more' class:tab-overflowed={!moreItems.length}>
-            <NestedDropdown direction='left' panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={moreItems}>
-              <button type='button' class='form-control control pointer text-nowrap section-tab bg-dark-very-light' tabindex={moreItems.length ? 0 : -1}>
-                More<ChevronDown size='1.6rem' />
-              </button>
-            </NestedDropdown>
-          </div>
+      <div class='col-12 col-sm-6 d-flex align-items-center mt-5 justify-content-center mt-sm-0 justify-content-sm-end'>
+        <div class='d-flex align-items-center mr-5' data-toggle='tooltip' data-placement='top' data-title='Scrape Peer Data'>
+          <button type='button' class='btn btn-square bg-dark-very-light ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0' use:click={handleScrape} disabled={!$results?.resolved || !$results?.torrents?.length || scraping}><Radio size='1.8rem' class={scraping ? 'pulsing' : ''} /></button>
         </div>
-      {/if}
-      <div class='toolbar-right d-flex align-items-center flex-shrink-0 ml-auto'>
-        <!-- Only offered once something has been learned: a reset for a preference that does not exist is noise. -->
-        {#if learnedGroup}
-          <div
-            class='d-flex align-items-center mr-5'
-            use:hoverTip={`Reset ${groupPref?.group}`}
-          >
-            <button
-              type='button'
-              class='btn btn-square bg-dark-very-light ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0'
-              use:click={resetGroupPreference}
-              aria-label='Reset group'
-            >
-              <RotateCcw size='1.8rem' />
-            </button>
-          </div>
-        {/if}
-        <div class='d-flex align-items-center mr-5' title='Refresh'>
-          <button type='button' class='btn btn-square bg-dark-very-light ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0' use:click={refreshSearch} disabled={!$results?.resolved}>{#if !$results?.resolved}<Spinner size='1.8rem' />{:else}<RefreshCw size='1.8rem' />{/if}</button>
+        <div class='d-flex align-items-center mr-5' data-toggle='tooltip' data-placement='top' data-title='Refresh Search Results'>
+          <button type='button' class='btn btn-square bg-dark-very-light ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0' use:click={() => queries = queryExtensions({...search}, resolution)} disabled={!$results?.resolved}><RefreshCw size='1.8rem' class={!$results?.resolved ? 'spinning' : ''} /></button>
         </div>
-        <div class='d-flex align-items-center position-relative'>
+        <div class='d-flex align-items-center pr-5' title='Sorting Preference'>
+          <ArrowDownWideNarrow size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' />
+          <select class='form-control w-full bg-dark-very-light pl-40 control' bind:value={$settings.torrentSort}>
+            <option value='seeders' selected>Seeders</option>
+            <option value='smallest' selected>Smallest</option>
+            <option value='new' selected>Newest</option>
+            <option value='old' selected>Oldest</option>
+            <option value='batch' selected>Batch</option>
+            <option value='best' selected>Best</option>
+          </select>
+        </div>
+        <div class='d-flex align-items-center' title='Video Quality'>
           <MonitorCog size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' />
-          <NestedDropdown direction='left' panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={qualityMenuItems}>
-            <button type='button' class='form-control w-full bg-dark-very-light pl-40 pr-25 control text-nowrap text-start pointer'>
-              {qualityLabel}
-            </button>
-          </NestedDropdown>
+          <select class='form-control w-full bg-dark-very-light pl-40 control' bind:value={$settings.rssQuality}>
+            <option value='1080' selected>1080p</option>
+            <option value='720'>720p</option>
+            <option value='540'>540p</option>
+            <option value='480'>480p</option>
+            <option value=''>Any</option>
+          </select>
         </div>
       </div>
     </div>
   </div>
   <div class='mt-15 mb-sm-15 px-30'>
-    <!-- A Usenet row could not be downloaded by any route the user has set up. Names the
-         missing piece and links straight to it, rather than saying "failed". -->
-    {#if directFailure}
-      <div class='timeout-notice d-flex flex-column flex-sm-row align-items-sm-center mb-15 px-15 py-12 rounded-3'>
-        <div class='flex-grow-1 font-size-14 mb-10 mb-sm-0 mr-sm-15'>
-          <div class='font-weight-bold mb-5 d-flex align-items-center'>
-            <AlertTriangle size='1.5rem' class='mr-5 flex-shrink-0' />
-            Usenet download didn't finish
-          </div>
-          <div class='text-white-50'>
-            {DIRECT_FAILURE[directFailure.reason] || "This release couldn't be downloaded directly."}
-            {#if CLIENT_HELPS.has(directFailure.reason) && !directFailure.nzb}A download program can finish it: set one up in Settings &rarr; Seasonal.{/if}
-          </div>
-        </div>
-        <!-- Each choice starts only on its click: nothing downloads in place of the picked copy by itself (decision #135). -->
-        <div class='d-flex flex-wrap flex-shrink-0'>
-          {#if directFailure.nzb}
-            <button type='button' class='btn btn-sm bg-primary text-white d-flex align-items-center mr-5 mb-5 mb-sm-0' use:click={() => sendToDownloadProgram(directFailure.nzb)}>Open the .nzb</button>
-          {:else if CLIENT_HELPS.has(directFailure.reason)}
-            <a
-              class='btn btn-sm bg-primary text-white d-flex align-items-center text-decoration-none mr-5 mb-5 mb-sm-0'
-              href='https://sabnzbd.org/downloads'
-              target='_blank'
-              rel='noreferrer noopener'
-            >Get SABnzbd</a>
-          {/if}
-          {#if directFailure.torrent}
-            <button type='button' class='btn btn-sm d-flex align-items-center' use:click={() => queue(directFailure.torrent, 'torrent')}>Download the torrent instead</button>
-          {/if}
-        </div>
-      </div>
-    {/if}
     {#await errors then errorResult}
       {#if errorResult?.errorCardOnly && $results?.resolved && !$results?.torrents?.length}
         <div class='mt-80'>
           {hideErrors()}
           <ErrorCard promise={Promise.resolve(errorResult)} />
-          <!-- No download of the episode at all, but the show streams officially (coordinator 2026-11-10: 10 of 30 sampled episodes with
-               no release exist only as official streams). The streams themselves are listed only on the show's info page, beside the
-               trailers (owner rule R27, 2026-11-03: "reserved for the anime info page"): this says so and opens it there. -->
-          {#if errorResult.errors?.[0]?.message === 'found no results' && streams.length}
-            <div class='text-center text-muted font-size-16 official-streams'>
-              <div>This show is streamed officially.</div>
-              <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 mt-10' on:click={openShowVideos}>Open the show's page</button>
-            </div>
-          {/if}
         </div>
       {/if}
     {/await}
-    {#if $results?.torrents?.length && !$results?.resolved && (!best || !Object.values(best)?.length)}
+    {#if $results?.torrents?.length && !$results?.resolved && ($results?.torrents?.length !== lookupHidden?.length) && (!best || !Object.values(best)?.length)}
       <TorrentCardSk />
+    {:else if $results?.torrents?.length}
+      {#if best}<TorrentCard type='best' countdown={$settings.rssAutoplay && $results?.resolved ? countdown : -1} result={best} {play} media={search.media} episode={search.episode} />{/if}
+      {#if lastMagnet}
+        {#each filterResults(lookup, searchText) as result}
+          {#if ((result.link === lastMagnet.link) || (result.hash === lastMagnet.hash)) && (result.seeders ?? 0) > 1 && ((best?.link !== lastMagnet.link) && (best?.hash !== lastMagnet.hash)) }
+            <TorrentCard type='magnet' result={result} {play} media={search.media} episode={search.episode} />
+          {/if}
+        {/each}
+      {/if}
     {/if}
-    {#if tab === 'main'}
-    <!--
-      Too few releases at the chosen resolution: every resolution is shown, ranked with the chosen one first, and the list says so
-      rather than going blank.
-    -->
-    {#if resolutionView?.relaxed && $results?.resolved && lookup?.length}
-      <div class='relax-note d-flex align-items-center mb-10 px-15 py-10 rounded-3 font-size-13'>
-        <MonitorCog size='1.6rem' class='mr-10 flex-shrink-0' />
-        <span>
-          {resolutionView.matched ? `Only ${resolutionView.matched}` : 'No'} release{resolutionView.matched === 1 ? '' : 's'} at {resolutionView.wanted}p &mdash;
-          showing all resolutions.
-        </span>
-      </div>
-    {/if}
-    <!-- AutoGrab's own record of private copies; the index's private rows have their own tab, so the note gives way to it. -->
-    {#if privateNote && $results?.resolved && !lookupPrivate?.length}
-      <div class='relax-note d-flex align-items-center mb-10 px-15 py-10 rounded-3 font-size-13' title={privateCopies.map((r) => r.name).filter(Boolean).join('\n')}>
-        <Lock size='1.6rem' class='mr-10 flex-shrink-0' />
-        <span class='text-truncate'>
-          {privateNote}{privateCopies[0]?.name ? `: ${privateCopies[0].name}` : ''}{privateCopies.length > 1 ? ` and ${privateCopies.length - 1} more` : ''}.
-        </span>
-      </div>
-    {/if}
-    {#if emptyEnding === 'unshared'}
-      <div class='text-center text-muted font-size-16 py-20 px-20'>
-        <div>Copies of this episode exist, but nobody is sharing them right now.</div>
-        <div>We keep checking. {arrivesLine}</div>
-      </div>
-    {/if}
-    <!--
-      The ladder in its own order: recently selected, SeaDex, fansubs, the disc
-      pair, rippers, then the comparator's order. The "Best Release" badge sits on the row
-      autoplay would take, in its place, never as a separate first card.
-    -->
     {#each filterResults(lookup, searchText) as result}
-      <TorrentCard {result} type={cardTypeOf(result)} countdown={result === best && autoplayEnabled && $results?.resolved ? countdown : -1} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
+      {#if ((best?.link !== result.link) && (best?.hash !== result.hash)) && (!lastMagnet || (((result.link !== lastMagnet.link) || (result.hash !== lastMagnet.hash)) || (result.seeders ?? 0) <= 1))}
+        <TorrentCard {result} {play} media={search.media} episode={search.episode} />
+      {/if}
     {/each}
-    {/if}
     {#if queries}
       {#await queries then queries}
         {#each queries as [key, extension] (key)}
           {@const extensionName = `${(extension.name).slice(0, 25)}${extension?.name?.length > 25 ? '...' : ''}`}
           {#await extension.promise}
-            {#if tab === 'main'}<TorrentCardSk name={extensionName} icon={extension.icon || 'none'} />{/if}
+            <TorrentCardSk name={extensionName} icon={extension.icon || 'none'} />
           {:then resolved}
             {#if !resolved?.errors?.length}
-              {addResults(Array.isArray(resolved) ? resolved : (resolved?.results || []), { name: extensionName, icon: extension.icon })}
+              {addResults(resolved, { name: extensionName, icon: extension.icon })}
             {/if}
           {/await}
         {/each}
       {/await}
     {/if}
-    {#if !$results?.resolved && tab === 'main'}
+    {#if !$results?.resolved}
       {#each Array.from({ length: $results?.torrents?.length ? Math.max(15 - $results.torrents.length, 0) : 15 }) as _}
         <TorrentCardSk />
       {/each}
     {/if}
-    <!-- Proven releases nobody could count follow the list with no header of their own (owner 2026-11-06: "This should not be
-         hidden but instead just shown as seeders unknown"); each card says "Seeders unknown" until checked by hand. -->
-    {#if tab === 'main' && lookupUnmeasured?.length && filterResults(lookupUnmeasured, searchText)?.length}
-      {#each filterResults(lookupUnmeasured, searchText) as result}
-        <div class='unmeasured-row'>
-          <TorrentCard {result} seedersUnknown={!result.seedersCheckedAt} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
-          {#if result.seedersCheckedAt}
-            <div class='d-flex align-items-center px-20 mb-10 font-size-12 text-muted'>
-              <span>Checked {new Date(result.seedersCheckedAt).toLocaleString()}: {result.seeders ?? '–'} seeder{Number(result.seeders) === 1 ? '' : 's'}</span>
-            </div>
+    {#if lookupHidden?.length && $results?.torrents?.length && filterResults(lookupHidden, searchText)?.length}
+      <button type='button' class='long-button mb-10 control bd-highlight h-50 btn w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden' class:bg-dark={!viewHidden} class:bg-primary={viewHidden} use:click={()=> { viewHidden = !viewHidden }}>
+        <span class='ml-20'>{lookupHidden?.length} Unseeded Result{lookupHidden?.length > 1 ? 's' : ''} (Unavailable)</span>
+        <svelte:component this={ viewHidden ? ChevronUp : ChevronDown } class='ml-auto mr-10' size='2.2rem' />
+      </button>
+      {#if viewHidden}
+        {#each filterResults(lookupHidden, searchText) as result}
+          {#if (!best || ((best.link !== result.link) && (best.hash !== result.hash))) && (!lastMagnet || (((result.link !== lastMagnet.link) || (result.hash !== lastMagnet.hash)) || (result.seeders ?? 0) <= 1))}
+            <div class='unavailable'><TorrentCard {result} {play} media={search.media} episode={search.episode} /></div>
           {/if}
-        </div>
-      {/each}
-    {/if}
-    {#if tab === 'usenet'}
-      {#if !usenetConfigured}
-        <!-- One line and the way to the settings (owner 2026-11-02: "route the user to settings"); the setup steps live there. -->
-        <div class='section-note d-flex align-items-center text-muted font-size-12 px-20 mb-10'>
-          <span class='mr-10'>Usenet isn't set up.</span>
-          <button type='button' class='btn btn-sm flex-shrink-0 d-flex align-items-center' use:click={openUsenetSettings}>Set up Usenet</button>
-        </div>
-      {/if}
-      <!-- Every Usenet release is listed (owner 2026-11-06); one this app cannot download is dimmed and its card says why. -->
-      {#each filterResults(lookupUsenet, searchText) as result}
-        {#if !nzbRowBlocked(result, $settings.seasonal?.usenet)}
-          <TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
-        {:else}
-          <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} /></div>
-        {/if}
-      {/each}
-    {:else if tab === 'private'}
-      <p class='section-note text-muted font-size-12 px-20 mb-10'>Only on private trackers. Shiru can't download these.</p>
-      {#each filterResults(lookupPrivate, searchText) as result}
-        <div class='unavailable'><TorrentCard {result} reason={{ badge: result.privateTracker, cls: 'chip-neutral' }} {play} {queue} openMirrors={null} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} /></div>
-      {/each}
-    {:else if tab === 'foreign'}
-      {#if !queryResults?.results?.length}
-        <p class='section-note text-muted font-size-12 px-20 mb-10'>No English release found.</p>
-      {/if}
-      {#each filterResults(lookupForeign, searchText) as result}
-        <TorrentCard {result} reason={result.languageLabel ? { badge: result.languageLabel } : null} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
-      {/each}
-    {:else if tab === 'possible'}
-      <p class='section-note text-muted font-size-12 px-20 mb-10'>
-        AutoGrab skips these.
-      </p>
-      {#each filterResults(lookupPossible, searchText) as result}
-        <!-- The row's reason is among its served labels (the server's possiblyInaccurate.js badge and words). -->
-        <TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
-      {/each}
-    {:else if tab === 'dead'}
-      {#each filterResults(lookupDead, searchText) as result}
-        <div class='unavailable'><TorrentCard {result} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} /></div>
-      {/each}
-    {:else if tab === 'raw'}
-      <!-- Every release found for the episode, one line each (owner 2026-11-02: "sparse and fit as many releases on as small
-           area as possible"). The row's click and right-click are the card's. -->
-      <div class='raw-table' role='table' style='--raw-cols: {rawCols}'>
-        <div class='raw-head' role='row'>
-          {#each RAW_COLUMNS as col (col.key)}
-            <div class='raw-head-cell-wrap' role='columnheader' aria-sort={rawSort.key === col.key ? (rawSort.desc ? 'descending' : 'ascending') : 'none'}>
-              <button type='button' class='raw-head-cell' class:num={col.num} class:sorted={rawSort.key === col.key} on:click={() => sortRaw(col.key)}>
-                {col.label}{#if rawSort.key === col.key}<svelte:component this={rawSort.desc ? ChevronDown : ChevronUp} size='1.3rem' class='ml-5 flex-shrink-0' />{/if}
-              </button>
-              <button type='button' class='raw-resize' aria-label='Resize {col.label}' on:pointerdown={(e) => startRawResize(e, col)} on:keydown={(e) => keyRawResize(e, col)} on:click|stopPropagation />
-            </div>
-          {/each}
-        </div>
-        {#each sortedRaw as result}
-          <TorrentCard {result} type='raw' {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
         {/each}
-      </div>
+      {/if}
     {/if}
     {#if queries && !errorCardOnly}
       {#await queries then queries}
@@ -1334,261 +572,9 @@
   </div>
 </div>
 
-<!-- Third-party mirrors. Deliberately a blocking dialog rather than a row of links: the
-     user is about to leave the app for a file host we do not control, and that should be
-     a decision, not a stray click. -->
-{#if mirrorFor}
-  <!-- On <body> (owner 2026-11-01: it scrolled with the list and its text broke at source line ends): the modal's scroller is
-       transformed, which pins a fixed layer to it, and it inherits the app's pre-line. Esc closes it. -->
-  <div class='mirror-layer' role='dialog' aria-modal='true' aria-label='Mirrors' use:onBody={() => { mirrorFor = null }}>
-    <button type='button' class='mirror-scrim' aria-label='Close' on:click={() => { mirrorFor = null }}></button>
-    <div class='mirror-box bg-very-dark rounded-3 p-20'>
-      <h4 class='font-weight-bold mb-5'>Mirrors</h4>
-      <p class='font-size-12 text-white-50 mb-10 text-truncate' title={mirrorFor.title}>{mirrorFor.title}</p>
-      {#if mirrorsRemoved}
-        <div class='mirror-warn rounded-2 px-15 py-10 font-size-13'>
-          <div class='font-weight-bold mb-5 d-flex align-items-center'>
-            <AlertTriangle size='1.4rem' class='mr-5 flex-shrink-0' />
-            Removed from Nyaa
-          </div>
-          <div class='text-white-50'>This release was taken down, possibly because it was unsafe. No links are offered.</div>
-        </div>
-      {:else}
-      <div class='mirror-warn rounded-2 px-15 py-10 mb-15 font-size-13'>
-        <div class='font-weight-bold mb-5 d-flex align-items-center'>
-          <AlertTriangle size='1.4rem' class='mr-5 flex-shrink-0' />
-          These open in your browser
-        </div>
-        <div class='text-white-50'>Third-party sites. Watch for fake download buttons and installers.</div>
-      </div>
-      {#if mirrorsLoading}
-        <p class='text-white-50 font-size-13'>Looking for mirrors…</p>
-      {:else if !mirrors.length}
-        <p class='text-white-50 font-size-13'>No mirrors found.</p>
-      {:else}
-        <div class='mirror-list'>
-          {#each mirrors as m}
-            <button type='button' class='mirror-item rounded-2 px-15 py-10' use:click={() => openExternal(m.url)}>
-              <span class='font-weight-semi-bold'>{m.label}</span>
-              <span class='font-size-11 text-white-50 text-truncate'>{m.url}</span>
-            </button>
-          {/each}
-        </div>
-      {/if}
-      {#if mirrorViewPage && !mirrorsLoading}
-        <button type='button' class='btn btn-link p-0 mt-10 font-size-13 d-flex align-items-center' use:click={() => openExternal(mirrorViewPage)}>
-          <ExternalLink size='1.4rem' class='mr-5' />
-          View on Anime Tosho
-        </button>
-      {/if}
-      {/if}
-      <div class='d-flex justify-content-end mt-15'>
-        <!--
-          The manual route: the release's own listing page, where the user can
-          read the description, the file list and the comments, and take a link from there.
-          Offered whether or not any mirror was published; not for an upload Nyaa removed.
-        -->
-        {#if releasePageUrl(mirrorFor) && !mirrorsRemoved}
-          <button type='button' class='btn btn-primary d-flex align-items-center mr-10' use:click={() => openExternal(releasePageUrl(mirrorFor))}>
-            <ExternalLink size='1.5rem' class='mr-5' />
-            Open listing page
-          </button>
-        {/if}
-        <button type='button' class='btn btn-secondary' use:click={() => { mirrorFor = null }}>Close</button>
-      </div>
-    </div>
-  </div>
-{/if}
-
 <style>
-  /* Right under "No results found." (the card above is a fixed-height box with that one line in its middle). */
-  .official-streams {
-    margin-top: -17rem;
-    position: relative;
-  }
-
-  .mirror-layer {
-    position: fixed;
-    inset: 0;
-    z-index: 100010;
-    white-space: normal;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .mirror-scrim {
-    position: absolute;
-    inset: 0;
-    border: 0;
-    padding: 0;
-    background: hsla(var(--black-color-hsl), 0.7);
-  }
-  .mirror-box {
-    position: relative;
-    width: min(52rem, calc(100vw - 4rem));
-    max-height: calc(100vh - 6rem);
-    overflow-y: auto;
-    border: 0.1rem solid hsla(0, 0%, 100%, 0.12);
-    box-shadow: 0 1.2rem 3rem hsla(var(--black-color-hsl), 0.6);
-  }
-  /* Amber, not red: this is a caution about where the link goes, not an error. */
-  .mirror-warn {
-    background: hsla(38, 80%, 45%, 0.16);
-    border: 0.1rem solid hsla(38, 80%, 55%, 0.42);
-  }
-  .mirror-list {
-    display: flex;
-    flex-direction: column;
-    gap: 0.4rem;
-  }
-  .mirror-item {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.15rem;
-    width: 100%;
-    text-align: left;
-    border: 0.1rem solid hsla(0, 0%, 100%, 0.12);
-    background: hsla(0, 0%, 100%, 0.04);
-    color: inherit;
-    cursor: pointer;
-    min-width: 0;
-  }
-  .mirror-item:hover {
-    background: hsla(0, 0%, 100%, 0.1);
-  }
-  .mirror-item span:last-child {
-    max-width: 100%;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
   .unavailable {
     opacity: 0.6;
-  }
-
-  .toolbar-row {
-    row-gap: 0.5rem;
-  }
-  /* Between the left and right controls while they fit (tabsRow.js measures); otherwise the second toolbar row, wrapping there.
-     Never scrolled or clipped: every tab stays visible (owner 2026-11-02, UI main 2026-11-05). */
-  .section-tabs {
-    position: relative;
-    gap: 0.4rem;
-    flex: 1 1 0;
-    min-width: 0;
-    margin: 0 1rem;
-  }
-  .section-tabs:global(.own-row) {
-    order: 3;
-    flex: 1 1 100%;
-    flex-wrap: wrap !important;
-    margin: 0;
-  }
-  .section-tab {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.6rem;
-    width: auto;
-    flex-shrink: 0;
-    padding: 0 1.4rem;
-  }
-  /* A plain lighter fill (owner 2026-11-02: no accent underlines, "prefer just plain highlights"). */
-  .section-tab.active {
-    background: var(--gray-color-light);
-    color: #fff;
-  }
-  /* In the "More" menu: out of the flow and unseen, but still measured (tabsRow.js reads every tab's width). */
-  .section-tabs :global(.tab-overflowed) {
-    position: absolute !important;
-    visibility: hidden;
-    pointer-events: none;
-  }
-  .tab-count {
-    font-size: 1.15rem;
-    opacity: 0.75;
-    font-variant-numeric: tabular-nums;
-  }
-
-  /* Shared by the header here and each row (TorrentCard type='raw'): source, name, size, date, seeders, completed. */
-  .raw-table {
-    border: 1px solid hsla(0, 0%, 100%, 0.08);
-    border-radius: 0.4rem;
-    overflow: hidden;
-    font-size: 1.25rem;
-  }
-  .raw-head {
-    display: grid;
-    grid-template-columns: var(--raw-cols);
-    background: hsla(0, 0%, 100%, 0.06);
-    position: sticky;
-    top: 0;
-    z-index: 2;
-  }
-  .raw-head-cell-wrap {
-    position: relative;
-    min-width: 0;
-  }
-  /* The drag handle on each header's right edge. */
-  .raw-resize {
-    position: absolute;
-    top: 0;
-    right: -0.3rem;
-    width: 0.6rem;
-    height: 100%;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    cursor: col-resize;
-    z-index: 1;
-  }
-  .raw-resize:hover {
-    background: hsla(0, 0%, 100%, 0.2);
-  }
-  .raw-head-cell {
-    width: 100%;
-    overflow: hidden;
-    display: flex;
-    align-items: center;
-    padding: 0.45rem 0.8rem;
-    border: none;
-    background: transparent;
-    color: var(--dm-muted-color, #aaa);
-    font-weight: 700;
-    font-size: 1.2rem;
-    text-align: left;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-  .raw-head-cell.num {
-    justify-content: flex-end;
-  }
-  .raw-head-cell.sorted,
-  .raw-head-cell:hover {
-    color: #fff;
-  }
-
-  .section-note {
-    white-space: normal;
-  }
-
-  /* Amber, not red: a caveat, not a failure. */
-  .timeout-notice {
-    background: hsla(38, 80%, 45%, 0.16);
-    border: 1px solid hsla(38, 80%, 55%, 0.42);
-    color: #fff;
-  }
-
-  .extended-cta {
-    background: hsla(210, 70%, 45%, 0.18);
-    border: 1px solid hsla(210, 70%, 60%, 0.4);
-  }
-
-  /* Information, not a warning: the list is complete, just wider than asked. */
-  .relax-note {
-    background: hsla(0, 0%, 100%, 0.05);
-    border: 1px solid hsla(0, 0%, 100%, 0.14);
-    color: hsla(0, 0%, 100%, 0.8);
   }
 
   .controls {
@@ -1615,5 +601,16 @@
   @keyframes pulse {
     0%, 100% { opacity: 1; }
     50% { opacity: 0.4; }
+  }
+  :global(.spinning) {
+    animation: spin 1s linear infinite;
+  }
+  @keyframes spin {
+    from {
+      transform: rotate(0deg);
+    }
+    to {
+      transform: rotate(360deg);
+    }
   }
 </style>

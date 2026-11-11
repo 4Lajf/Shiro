@@ -1,5 +1,5 @@
 /**
- * The search modal's section tabs (TorrentResults.svelte) share the toolbar row with the controls while they fit, and take a
+ * The search modal's section tabs (ReleaseSearch.svelte) share the toolbar row with the controls while they fit, and take a
  * second toolbar row of their own when they don't (owner: the tabs live in the Autoplay row, "the 3 levels of buttons
  * 2 is fine but not 3"). When even their own row is too narrow (seven tabs took a third row below a ~900 px wide window and a
  * fourth at 400 px), the tabs that don't fit go into a "More" menu at the row's end; the selected tab always stays
@@ -57,7 +57,7 @@ export function tabsRow (node) {
     const left = /** @type {HTMLElement | null} */ (node.querySelector('.toolbar-left'))
     const right = /** @type {HTMLElement | null} */ (node.querySelector('.toolbar-right'))
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
-    // Every tab is measured, those in the menu too (they keep their width, out of the flow: TorrentResults.svelte .tab-overflowed).
+    // Every tab is measured, those in the menu too (they keep their width, out of the flow: ReleaseSearch.svelte .tab-overflowed).
     const tabEls = /** @type {HTMLElement[]} */ ([...tabs.querySelectorAll('[data-tab]')])
     const tabWidths = tabEls.map((t) => t.offsetWidth)
     const gap = parseFloat(getComputedStyle(tabs).columnGap) || 0
@@ -67,7 +67,7 @@ export function tabsRow (node) {
       rightWidth: right?.offsetWidth || 0,
       tabWidths,
       gap,
-      // .section-tabs' own side margins (TorrentResults.svelte: 1rem each)
+      // .section-tabs' own side margins (ReleaseSearch.svelte: 1rem each)
       margin: 2 * rem
     })
     tabs.classList.toggle('own-row', !fits)

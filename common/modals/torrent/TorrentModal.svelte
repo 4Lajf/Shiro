@@ -1,6 +1,6 @@
 <script context='module'>
   import SoftModal from '@/components/modals/SoftModal.svelte'
-  import TorrentResults from '@/modals/torrent/components/TorrentResults.svelte'
+  import TorrentResults from '@/modals/torrent/components/ReleaseSearch.svelte'
   import { findInCurrent } from '@/components/MediaHandler.svelte'
   import { page, modal } from '@/modules/navigation.js'
 

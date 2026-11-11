@@ -4,7 +4,7 @@
  *
  * Both sides are served the same recorded /rank answers (scripts/rank-stub.fixture.json.gz: real answers of index master e2e96e4's
  * server for Sousou no Frieren, AniList 154587, episodes 1 and 4, and episode 4 ranked at 720p), and each case is listed twice:
- *   app  in Node, through the modal's own call (`loadRankedModal`, as TorrentResults.svelte `rankList` makes it: the app's /rank
+ *   app  in Node, through the modal's own call (`loadRankedModal`, as ReleaseSearch.svelte `rankList` makes it: the app's /rank
  *        client, `rankPrefsFor` over the app's settings, the modal's resolution, no group last used, no release last selected, no
  *        hand checks). Fresh install, signed out, default settings, the case's resolution.
  *   web  the built page (web/dist) in headless Chrome with the same resolution saved in its own settings, every outside request
@@ -127,7 +127,7 @@ const { lastGroupFor } = await import('../common/modules/seasonal/grab/groupAffi
 // The app connects the index at start (client.js).
 connectReleaseIndex({ url: RELEASE_INDEX_DEFAULT_URL })
 
-/** The modal's list for one episode: TorrentResults.svelte `rankList`'s call, signed out. */
+/** The modal's list for one episode: ReleaseSearch.svelte `rankList`'s call, signed out. */
 async function appList (episode, resolution) {
   updateSeasonalSettings({ resolution })
   const got = await loadRankedModal({

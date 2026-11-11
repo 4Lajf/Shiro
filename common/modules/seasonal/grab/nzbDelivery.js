@@ -1,5 +1,5 @@
 /**
- * How a Usenet post is downloaded, for AutoGrab (enqueue.js) and a post queued by hand from the search modal (TorrentResults.svelte):
+ * How a Usenet post is downloaded, for AutoGrab (enqueue.js) and a post queued by hand from the search modal (ReleaseSearch.svelte):
  * its link and the files of it that download. Pure.
  *
  * - The link: a post the release index names (`{ indexer, id }`) downloads from the link the app builds for that

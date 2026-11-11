@@ -121,7 +121,7 @@ for (const [k, { body }] of Object.entries(fixture.answers)) {
   assert.equal(withLocalRows(served, []), served, 'no local copies, the view as served')
   assert.deepEqual(withLocalRows(rankedModalView(null), [{ hash: 'nothex', source: {} }]).results, [], 'a row without a hash is not a release')
   // The modal runs the same lookup in rank mode: the local rows are built for both paths and merged into the server's view.
-  const modal = readFileSync(new URL('../../../modals/torrent/components/TorrentResults.svelte', import.meta.url), 'utf8')
+  const modal = readFileSync(new URL('../../../modals/torrent/components/ReleaseSearch.svelte', import.meta.url), 'utf8')
   const rankBody = modal.slice(modal.indexOf('async function rankList'), modal.indexOf('function rankErrors'))
   assert.match(rankBody, /localRowsFor\(/, 'rankList looks up the local copies')
   assert.match(rankBody, /withLocalRows\(/, 'rankList merges them into the served view')
@@ -186,7 +186,7 @@ for (const [k, { body }] of Object.entries(fixture.answers)) {
   assert.ok(!('lastUsed' in asked[1]), 'after the reset no group is sent')
 
   // The modal's handler: clears the group, updates the rows in place, and asks nothing and clears nothing.
-  const src = readFileSync(new URL('../../../modals/torrent/components/TorrentResults.svelte', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+  const src = readFileSync(new URL('../../../modals/torrent/components/ReleaseSearch.svelte', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
   const start = src.indexOf('function resetGroupPreference')
   const reset = src.slice(start, src.indexOf('\n  }\n', start))
   assert.ok(start >= 0 && src.indexOf('\n  }\n', start) > start, 'the reset handler is found')
@@ -248,7 +248,7 @@ for (const [k, { body }] of Object.entries(fixture.answers)) {
   assert.match(card, /\{:else if blocked\}<span class='route-default'>\{blocked\.label\.toLowerCase\(\)\}<\/span>/)
   assert.match(card, /class:raw-dead=\{\(result\.seeders != null && Number\(result\.seeders\) === 0\) \|\| !!blocked\}/)
   // The modal: play and queue refuse a blocked row with its words before anything is fetched; the Usenet tab lists every row, dimmed when blocked.
-  const modal = readFileSync(new URL('../../../modals/torrent/components/TorrentResults.svelte', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+  const modal = readFileSync(new URL('../../../modals/torrent/components/ReleaseSearch.svelte', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
   const refusals = modal.match(/const blocked = nzbRowBlocked\(result, \$settings\.seasonal\?\.usenet\)\n\s+if \(blocked\) \{\n\s+nzbRefused\(blocked, result\)\n\s+return\n\s+\}/g) || []
   assert.equal(refusals.length, 2, 'play and queue')
   assert.ok(modal.indexOf('nzbRefused(blocked, result)') < modal.indexOf('queueNzb(result)'), 'before any NZB is fetched')

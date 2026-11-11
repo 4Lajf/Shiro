@@ -241,7 +241,7 @@ await ok('library: AniList media with MAL progress and score; the modal\'s POST 
   assert.deepEqual([watching[0].mediaListEntry.progress, watching[0].mediaListEntry.status, watching[0].mediaListEntry.score], [1, 'CURRENT', 8])
   const index = connectReleaseIndex({ url: 'http://index.test', fetch: globalThis.fetch })
   const from = ALL.length
-  // TorrentResults.svelte rankList: `anilistId: request.media.id` of the card's media.
+  // ReleaseSearch.svelte rankList: `anilistId: request.media.id` of the card's media.
   const modal = await loadRankedModal({ client: index, anilistId: watching[0].id, episode: 2, resolution: '1080' })
   assert.equal(modal.status, 'ok')
   // The prebuilt list's file, then /rank (no file here): both by the AniList id.

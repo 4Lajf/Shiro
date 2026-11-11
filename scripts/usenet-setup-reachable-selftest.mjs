@@ -26,7 +26,7 @@ ok('the detector: a heading inside an {#if} is at depth 1, after its {/if} at de
 })
 
 ok('"Set up Usenet" in the release list asks for the Seasonal settings tab', () => {
-  const src = source('common/modals/torrent/components/TorrentResults.svelte')
+  const src = source('common/modals/torrent/components/ReleaseSearch.svelte')
   const fn = src.slice(src.indexOf('function openUsenetSettings'), src.indexOf('}', src.indexOf('function openUsenetSettings')))
   assert.match(fn, /requestedSettingsTab\.set\('Seasonal'\)/)
   assert.match(src, /use:click=\{openUsenetSettings\}>Set up Usenet</)

@@ -54,7 +54,7 @@
     })
   }
 
-  /** The reason chip a "Possibly inaccurate" row carries, as TorrentResults builds it. @param {string} why @param {any} [row] */
+  /** The reason chip a "Possibly inaccurate" row carries, as ReleaseSearch builds it. @param {string} why @param {any} [row] */
   const reasonOf = (why, row = null) => ({ badge: possiblyInaccurateBadge(why), why: possiblyInaccurateWhy(why, [], row), cls: possiblyInaccurateTone(why) })
   const lastSeenAt = new Date(Date.now() - 23 * 86_400_000).toISOString()
 

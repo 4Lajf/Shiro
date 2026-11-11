@@ -25,7 +25,7 @@
   let query = media.title.userPreferred
   let results = createTorrentResults()
   let usenetResults = createUsenetResults()
-  /** Mirrors TorrentResults' section tabs (owner 2026-11-02): the ladder, or the Usenet tab. */
+  /** Mirrors ReleaseSearch's section tabs (owner 2026-11-02): the ladder, or the Usenet tab. */
   let tab = 'main'
 
   $: if (state === 'results' || state === 'usenet-hidden' || state === 'usenet-visible' || state === 'usenet-inline') {
@@ -183,7 +183,7 @@
   .unavailable {
     opacity: 0.6;
   }
-  /* The modal's tab look (TorrentResults .section-tab): its controls, the chosen one a plain lighter fill. */
+  /* The modal's tab look (ReleaseSearch .section-tab): its controls, the chosen one a plain lighter fill. */
   .section-tabs {
     gap: 0.4rem;
   }

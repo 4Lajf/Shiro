@@ -291,7 +291,7 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   const row = applySeederCheck({ infoHash: hex('a'), seeders: null }, { [hex('a')]: { seeders: 9, at: now } }, now)
   assert.deepEqual([row.seeders, row.seedersCheckedAt], [9, now])
   assert.equal(applySeederCheck({ infoHash: hex('a'), seeders: 40 }, { [hex('a')]: { seeders: 9, at: now } }, now).seeders, 40)
-  const modal = readFileSync(new URL('../common/modals/torrent/components/TorrentResults.svelte', import.meta.url), 'utf8')
+  const modal = readFileSync(new URL('../common/modals/torrent/components/ReleaseSearch.svelte', import.meta.url), 'utf8')
   // The modal's list is the index server's (POST /rank, rankedModal.js): the shared counts are in its rows; the viewer's own hand
   // checks are laid on the rows that have no count of their own.
   const ranked = readFileSync(new URL('../common/modules/seasonal/grab/rankedModal.js', import.meta.url), 'utf8')

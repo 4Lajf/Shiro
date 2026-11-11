@@ -8,7 +8,7 @@
   export let css = ''
   export let innerCss = ''
   /** 'scroll' (default) always reserves the scrollbar track; 'auto' shows it only when the content overflows, for a shell that is as tall
-   *  as its content (OverridesModal), where a reserved track is an empty gutter. TorrentResults finds its scroller by `.overflow-y-scroll`,
+   *  as its content (OverridesModal), where a reserved track is an empty gutter. ReleaseSearch finds its scroller by `.overflow-y-scroll`,
    *  so the default stays. */
   export let overflowY = 'scroll'
 

@@ -149,7 +149,7 @@ try {
     await servedItems(T)
     const king = releaseIndexSearchRows(T).find((r) => r.kind === 'nzb')
     assert.deepEqual([king?.host, king?.nzb], ['nzbking', { indexer: 'nzbking', id: 'ab12' }], 'an NZBKing post is kept by identity like any served post')
-    const appSources = ['../common/modules/seasonal/grab/enqueue.js', '../common/modals/torrent/components/TorrentResults.svelte', '../common/modules/seasonal/grab/releaseIndexClient.js']
+    const appSources = ['../common/modules/seasonal/grab/enqueue.js', '../common/modals/torrent/components/ReleaseSearch.svelte', '../common/modules/seasonal/grab/releaseIndexClient.js']
     for (const rel of appSources) assert.doesNotMatch(readFileSync(new URL(rel, import.meta.url), 'utf8'), /usenet\/nzb/, `${rel} calls no server NZB route`)
   })
 

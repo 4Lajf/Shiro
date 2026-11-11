@@ -92,7 +92,7 @@ assert.equal(servedNzbSelection([]), null)
 
 // Wiring: the modal's hand queue, AutoGrab's enqueue and both IPC handlers read these helpers.
 {
-  const modal = read('../../../modals/torrent/components/TorrentResults.svelte')
+  const modal = read('../../../modals/torrent/components/ReleaseSearch.svelte')
   const queueNzb = modal.slice(modal.indexOf('async function queueNzb ('), modal.indexOf('/** Set when a Usenet result could not be downloaded'))
   assert.doesNotMatch(queueNzb, /result\.nzbUrl\s*\|\|\s*result\.link/, 'no row link first')
   assert.match(queueNzb, /const nzbUrl = nzbDownloadUrl\(result, usenet\)/)

@@ -164,7 +164,7 @@ let passed = 0
 async function ok (name, fn) { await fn(); passed++; console.log(`  ok ${name}`) }
 
 /**
- * What the app asks the index for the show, as the modal (TorrentResults.svelte rankList: the show's media from the AniList client,
+ * What the app asks the index for the show, as the modal (ReleaseSearch.svelte rankList: the show's media from the AniList client,
  * `loadRankedModal` with its id) and AutoGrab (client.js grabShow: the work queue's target, the episode file, POST /rank) ask it.
  */
 async function releaseSearch () {
