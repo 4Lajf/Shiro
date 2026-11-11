@@ -1,0 +1,50 @@
+// Home's list rows (sections.js, upstream's lines) never read a list off an answer that has neither data nor an error: such an
+// answer reaches them as an error in the app's own words, and the card shows that line as written (audit 2026-11-11, item 4).
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { userListAnswer, LIST_NOT_LOADED } from '../common/modules/providers/userListAnswer.js'
+import { plainShownError } from '../common/modules/plainWords.js'
+
+const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
+
+// Upstream's own lines of a row, as sections.js has them: what a row does with the answer.
+const row = (res) => {
+  if (!res?.data && res?.errors) throw res.errors[0]
+  return (res.data.MediaListCollection?.lists || []).find(({ status }) => status === 'COMPLETED')?.entries
+}
+const sections = read('../common/modules/sections.js')
+assert.ok((sections.match(/if \(!res\?\.data && res\?\.errors\) throw res\.errors\[0\]/g) || []).length >= 9, "the rows still have upstream's line this test copies")
+assert.ok(sections.includes('res.data.MediaListCollection?.lists'))
+
+// An answer with neither: before, the row threw a raw TypeError (or, for an empty error list, `undefined`).
+for (const empty of [undefined, null, {}, { errors: [] }, { data: null }, { data: undefined, errors: null }]) {
+  // (an empty error list makes upstream's line throw nothing at all: `undefined`)
+  assert.throws(() => row(empty), (e) => e === undefined || e instanceof TypeError, `upstream's line alone reads a list off ${JSON.stringify(empty)}`)
+  const answer = userListAnswer(empty)
+  assert.deepEqual(answer, { errors: [{ message: LIST_NOT_LOADED }] })
+  assert.throws(() => row(answer), (e) => !(e instanceof TypeError) && e.message === LIST_NOT_LOADED, 'the row throws the plain line, not a TypeError')
+}
+// An answer with data or with the site's own error is left as it is.
+const withData = { data: { MediaListCollection: { lists: [{ status: 'COMPLETED', entries: [1] }] } } }
+assert.equal(userListAnswer(withData), withData)
+assert.deepEqual(row(userListAnswer(withData)), [1])
+const emptyList = { data: { MediaListCollection: null } }
+assert.equal(userListAnswer(emptyList), emptyList)
+assert.equal(row(userListAnswer(emptyList)), undefined)
+const siteError = { errors: [{ message: 'Too Many Requests.', status: 429 }] }
+assert.equal(userListAnswer(siteError), siteError)
+assert.throws(() => row(userListAnswer(siteError)), (e) => e.message === 'Too Many Requests.')
+
+// The card shows the app's own line as written; the site's raw text still gets the general line.
+assert.equal(plainShownError(LIST_NOT_LOADED), LIST_NOT_LOADED)
+assert.notEqual(plainShownError("Cannot read properties of undefined (reading 'MediaListCollection')"), "Cannot read properties of undefined (reading 'MediaListCollection')")
+assert.ok(!/TypeError|undefined|MediaList/.test(LIST_NOT_LOADED))
+
+// helper.js hands every list answer through it, on both of its paths, and keeps one copy of the line.
+const helper = read('../common/modules/providers/helper.js')
+assert.ok(helper.includes("import { userListAnswer, LIST_NOT_LOADED } from '@/modules/providers/userListAnswer.js'"))
+assert.ok(helper.includes('if (!useCached) return userListAnswer(res)') && helper.includes('return userListAnswer(fresh)'))
+assert.ok(!/if \(this\.hasUserListData\(res\) \|\| !useCached\) return res/.test(helper), 'no path returns the raw answer unchecked')
+assert.ok(!helper.includes("'Failed to load your anime list."), 'the line lives in userListAnswer.js only')
+
+console.log('user-list-answer selftest: PASS')

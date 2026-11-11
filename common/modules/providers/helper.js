@@ -9,6 +9,7 @@ import { resetAnimeProgress } from '@/modules/anime/animeprogress.js'
 import { readNotification } from '@/modules/notification/manager.js'
 import { matchKeys, isValidNumber } from '@/modules/util.js'
 import { plainStatusLine } from '@/modules/plainWords.js'
+import { userListAnswer, LIST_NOT_LOADED } from '@/modules/providers/userListAnswer.js'
 import { toast } from 'svelte-sonner'
 import Debug from 'debug'
 const debug = Debug('ui:helper')
@@ -156,11 +157,13 @@ export default class Helper {
       ? (client.userLists.value ?? client.getUserLists({ sort: defaultSort }))
       : client.getUserLists({ sort: (this.isAniAuth() ? variables.sort : this.sortMap(variables.sort)) })
     return Promise.resolve(pending).then(async res => {
-      if (this.hasUserListData(res) || !useCached) return res
+      if (this.hasUserListData(res)) return res
+      // An answer with neither data nor an error becomes one with the app's own line (userListAnswer.js): Home's rows show it.
+      if (!useCached) return userListAnswer(res)
       // Live store can hold a failed/empty payload after a bad fetch — force one recovery attempt.
       const fresh = await client.getUserLists({ sort: defaultSort }, true, true)
       if (this.hasUserListData(fresh)) client.userLists.value = Promise.resolve(fresh)
-      return fresh
+      return userListAnswer(fresh)
     })
   }
 
@@ -177,7 +180,7 @@ export default class Helper {
   static requireUserListBuckets (res) {
     if (!this.hasUserListData(res)) {
       const apiMessage = res?.errors?.[0]?.message
-      throw new Error(apiMessage || 'Failed to load your anime list. Try refreshing or signing in again from Profiles.')
+      throw new Error(apiMessage || LIST_NOT_LOADED)
     }
     return this.isAniAuth() ? res.data.MediaListCollection.lists : res.data.MediaList
   }

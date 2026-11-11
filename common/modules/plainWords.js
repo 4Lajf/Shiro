@@ -4,6 +4,8 @@
  * these through one-line seams, so their own code stays as upstream wrote it; the raw text still goes to the debug log there.
  */
 
+import { LIST_NOT_LOADED } from './providers/userListAnswer.js'
+
 /**
  * One plain line for a failed request, from its HTTP status (no number, no status text). Empty when there is nothing useful to add.
  * @param {{ status?: number } | null | undefined} error
@@ -204,6 +206,9 @@ export function ownLines (text) {
   return String(text ?? '').split(/(?<=[.!?…])\s+(?=[A-Z])/).map((s) => s.trim()).filter(Boolean)
 }
 
+/** The app's own lines that reach the card as a thrown error's text (Home's list rows): shown as written. */
+const OWN_SHOWN = new Set([LIST_NOT_LOADED])
+
 /**
  * An error the empty-state card shows (ErrorCard.svelte via ErrorLine.svelte): the code's or a source's own text, in plain words.
  * The raw text stays behind a "Details" fold there. The app's own messages never come here: they are handed over as `ownLines`.
@@ -213,6 +218,7 @@ export function ownLines (text) {
 export function plainShownError (raw) {
   const text = String(raw ?? '').trim()
   if (!text) return ''
+  if (OWN_SHOWN.has(text)) return text
   if (/offline/i.test(text)) return 'You seem to be offline. Check your connection.'
   if (/too many requests|\b429\b|rate.?limit/i.test(text)) return 'The site is busy right now. Try again in a minute.'
   if (/timed? ?out|timeout/i.test(text)) return 'This took too long. Try again.'
