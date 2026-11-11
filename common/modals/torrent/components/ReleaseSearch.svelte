@@ -791,7 +791,8 @@
     cache.setEntry(caches.HISTORY, 'lastMagnet', { ...existingMagnets, [search?.media?.id]: !result.parseObject?.episode_number || Array.isArray(result.parseObject.episode_number) ? { [`batch`]: result } : { ...(existingMagnets[search?.media?.id] || {}), [`${search.episode}`]: result } })
     // The row's proven file is the one played, when the server named exactly one.
     const served = rowDeliveryStage(result.delivery)
-    const asked = { media: search?.media, episode: search?.episode, ...(served?.paths.length ? { servedFiles: served.paths } : {}), ...(served ? { delivery: served } : {}) }
+    // `listed`: this row is the release list's own; `add` does not ask the server about it again.
+    const asked = { media: search?.media, episode: search?.episode, listed: true, ...(served?.paths.length ? { servedFiles: served.paths } : {}), ...(served ? { delivery: served } : {}) }
     starting = true
     const payload = await clickedRowPayload(result).finally(() => { starting = false })
     if (!payload.id) { startError = `${payload.error || 'rejected'} (${result.hash || 'no hash'}, ${result.link || 'no link'})`; return rowNotStarted() }

@@ -115,7 +115,7 @@ for (const rel of ['./torrentDelivery.js', '../../client/core/webtorrent.js', '.
   // (What they are handed is the clicked release's checked .torrent or magnet, no longer the row's link as listed: clickedRow.js,
   // scripts/clicked-row-selftest.mjs. The proven files and the row's delivery go with it as before.)
   assert.match(results, /const asked = \{ media: search\?\.media, episode: search\?\.episode \}\r?\n(?:[^\n]*\r?\n){3,4}\s*stage\(payload\.id, asked, result\.hash, undefined, served\?\.episodes, served\?\.opts\)/)
-  assert.match(results, /const asked = \{ media: search\?\.media, episode: search\?\.episode, \.\.\.\(served\?\.paths\.length \? \{ servedFiles: served\.paths \} : \{\}\), \.\.\.\(served \? \{ delivery: served \} : \{\}\) \}/)
+  assert.match(results, /const asked = \{ media: search\?\.media, episode: search\?\.episode, listed: true, \.\.\.\(served\?\.paths\.length \? \{ servedFiles: served\.paths \} : \{\}\), \.\.\.\(served \? \{ delivery: served \} : \{\}\) \}/)
   assert.match(results, /add\(bytes \? bytesToBase64\(payload\.id\) : payload\.id, asked, result\.hash, undefined, bytes\)/)
   assert.match(readFileSync(new URL('./seasonal/grab/rankedModal.js', import.meta.url), 'utf8'), /delivery: row\?\.delivery && typeof row\.delivery === 'object' \? row\.delivery : null/)
   assert.match(readFileSync(new URL('../components/MediaHandler.svelte', import.meta.url), 'utf8'), /servedPlaybackFile\(videoFiles, servedPin\)/)

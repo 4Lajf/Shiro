@@ -17,6 +17,7 @@ import { normalizeFileIndexHints, manualDeliveryOpts } from '@/modules/torrentDe
 import { makeEngineConnect } from '@/modules/engineConnect.js'
 import { makeStageReplay } from '@/modules/stageReplay.js'
 import { askDownloadFolderOnce } from '@/modules/downloadFolder.js'
+import { servedChoiceOf, withServed } from '@/modules/servedChoice.js'
 import { get } from 'svelte/store'
 import Debug from 'debug'
 const debug = Debug('ui:torrent')
@@ -321,6 +322,12 @@ connectTorrentPort().then(() => {
 
 export async function add(torrentID, search, hash, magnet, base64 = false) {
   if (torrentID) {
+    // A play that names a link and an episode, with no file choice yet (a feed notification's click: rss.js is upstream's file
+    // and calls this directly): the server's file choice is taken when the episode's list has the release (servedChoice.js).
+    // A row played from the release window says so (`listed`) and is not asked about again.
+    if (!base64 && typeof torrentID === 'string' && /^(https?:|magnet:)/i.test(torrentID) && search && !search.delivery && !search.listed) {
+      search = withServed(search, await servedChoiceOf(search, hash))
+    }
     // A play downloads too: the viewer is asked once where downloads go (downloadFolder.js).
     await askDownloadFolderOnce()
     debug('Adding torrent', JSON.stringify({ torrentID, search, hash, magnet }))
