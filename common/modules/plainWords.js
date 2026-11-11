@@ -92,8 +92,9 @@ export const WORDS = Object.freeze({
   // A finished download that is being shared: its row's status, and the count above the rows ("2 sharing").
   sharing: 'Sharing',
   sharingCount: 'sharing',
-  sharingLimit: 'Sharing Limit',
-  limitBlocksQueue: 'Turn on Persist Files or raise the Sharing Limit',
+  // The setting keeps the owner's own word for it (2026-11-10 "no seeding limit by default", 2026-11-11 "seeding limit to 10").
+  seedingLimit: 'Seeding Limit',
+  limitBlocksQueue: 'Turn on Persist Files or raise the Seeding Limit',
   nobodySharing: 'Nobody sharing',
   filterOrPaste: 'Filter, or paste a download link',
   scheduleNotLoaded: 'Schedule not loaded',

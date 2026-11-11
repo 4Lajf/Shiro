@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { rowState, downloadCounts, downloadsHeading, seedingLimitReached, notSharedWhy } from './downloadCounts.js'
+import { WORDS } from './plainWords.js'
 
 const row = (infoHash, fields) => ({ infoHash, ...fields })
 const heading = (lists) => downloadsHeading(downloadCounts(lists))
@@ -72,7 +73,12 @@ assert.equal(rowState(row('a', { seeding: true, progress: 1, size: 9e9 })), 'see
   const row = text('../routes/library/components/DownloadRow.svelte')
   assert.ok(row.includes("? (data.stopped ? 'Completed' : WORDS.sharing)"), 'the row status of a shared download')
   assert.ok(row.includes("label: data.progress === 1 ? WORDS.pauseSharing : 'Pause Download'"), 'a finished row pauses its sharing, not a download')
-  assert.ok(text('../routes/settings/tabs/ClientTab.svelte').includes('<SettingCard title={WORDS.sharingLimit} '), "the setting's name")
+  // The setting's name is the owner's own word, "Seeding Limit" (2026-11-11: he typed "seeding limit to 10"); the queue button's
+  // blocked text names it the same way. Every other line about a shared download says Sharing.
+  assert.ok(text('../routes/settings/tabs/ClientTab.svelte').includes('<SettingCard title={WORDS.seedingLimit} '), "the setting's name")
+  assert.equal(WORDS.seedingLimit, 'Seeding Limit')
+  assert.equal(WORDS.limitBlocksQueue, 'Turn on Persist Files or raise the Seeding Limit')
+  for (const [key, word] of Object.entries(WORDS)) if (!['seedingLimit', 'limitBlocksQueue'].includes(key)) assert.ok(!/seeding/i.test(word), `${key}: ${word}`)
   assert.ok(text('../components/TorrentButton.svelte').includes('WORDS.limitBlocksQueue'))
   for (const f of ['../routes/library/components/DownloadRow.svelte', '../routes/library/components/DownloadDrawer.svelte', '../routes/settings/tabs/ClientTab.svelte', '../components/TorrentButton.svelte']) {
     const shown = [...text(f).matchAll(/'[A-Z][A-Za-z ]*[Ss]eeding[A-Za-z .]*'|>[A-Za-z ]*[Ss]eeding[A-Za-z .]*</g)].map((m) => m[0])

@@ -124,7 +124,8 @@ for (const file of ['providers/anilist/anilist.js', 'providers/myanimelist/myani
 }
 // The download screens' words (item 7): one wording for sharing, none of the technical ones left on those screens.
 {
-  for (const word of Object.values(WORDS)) assert.ok(!/seed|reannounce|magnet|migrat|cache/i.test(word), word)
+  // (The setting's name is the owner's own word, "Seeding Limit", and the queue button's blocked text names it: the two exceptions.)
+  for (const [key, word] of Object.entries(WORDS)) assert.ok(!(['seedingLimit', 'limitBlocksQueue'].includes(key) ? /reannounce|magnet|migrat|cache/i : /seed|reannounce|magnet|migrat|cache/i).test(word), word)
   const screens = ['../common/routes/library/components/DownloadRow.svelte', '../common/routes/library/components/DownloadDrawer.svelte', '../common/modals/torrent/components/ReleaseSearch.svelte', '../common/Migration.svelte']
   for (const f of screens) {
     const markup = readFileSync(new URL(f, import.meta.url), 'utf8').replace(/<!--[\s\S]*?-->/g, '').split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n')
