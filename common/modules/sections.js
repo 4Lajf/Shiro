@@ -176,9 +176,9 @@ function createSections () {
       load: (page = 1, perPage = 50, variables = {}) => {
         if (Helper.isMalAuth()) return {} // not going to bother handling this, see below.
         const res = Helper.userLists(variables).then(res => {
-          const lists = Helper.requireUserListBuckets(res)
-          const mediaList = lists.find(({ status }) => status === 'COMPLETED')?.entries
-          const excludeIds = lists.reduce((filtered, { status, entries }) => { return (['CURRENT', 'REPEATING', 'COMPLETED', 'DROPPED', 'PAUSED'].includes(status)) ? filtered.concat(entries) : filtered}, []).map(({ media }) => media?.id).filter(Boolean) || []
+          if (!res?.data && res?.errors) throw res.errors[0]
+          const mediaList = (res.data.MediaListCollection?.lists || []).find(({ status }) => status === 'COMPLETED')?.entries
+          const excludeIds = (res.data.MediaListCollection?.lists || []).reduce((filtered, { status, entries }) => { return (['CURRENT', 'REPEATING', 'COMPLETED', 'DROPPED', 'PAUSED'].includes(status)) ? filtered.concat(entries) : filtered }, []).map(({ media }) => media.id).filter(Boolean) || []
           if (!mediaList) return {}
           const ids = mediaList.flatMap(({ media }) => media.relations.edges.filter(edge => edge.relationType === 'SEQUEL')).map(({ node }) => node.id).filter(Boolean)
           if (!ids.length) return {}
@@ -191,9 +191,9 @@ function createSections () {
       load: (page = 1, perPage = 50, variables = {}) => {
         if (Helper.isMalAuth()) return {} // same as Sequels You Missed
         const res = Helper.userLists(variables).then(res => {
-          const lists = Helper.requireUserListBuckets(res)
-          const mediaList = lists.find(({ status }) => status === 'COMPLETED')?.entries
-          const excludeIds = lists.reduce((filtered, { status, entries }) => { return (['CURRENT', 'REPEATING', 'COMPLETED', 'DROPPED', 'PAUSED'].includes(status)) ? filtered.concat(entries) : filtered}, []).map(({ media }) => media?.id).filter(Boolean) || []
+          if (!res?.data && res?.errors) throw res.errors[0]
+          const mediaList = (res.data.MediaListCollection?.lists || []).find(({ status }) => status === 'COMPLETED')?.entries
+          const excludeIds = (res.data.MediaListCollection?.lists || []).reduce((filtered, { status, entries }) => { return (['CURRENT', 'REPEATING', 'COMPLETED', 'DROPPED', 'PAUSED'].includes(status)) ? filtered.concat(entries) : filtered }, []).map(({ media }) => media.id).filter(Boolean) || []
           if (!mediaList) return {}
           const ids = mediaList.flatMap(({ media }) => media.relations.edges.filter(edge => !['SEQUEL', 'CHARACTER', 'OTHER'].includes(edge.relationType))).map(({ node }) => node.id).filter(Boolean)
           if (!ids.length) return {}
@@ -205,8 +205,8 @@ function createSections () {
     createSection({ title: 'Continue Watching', sort: 'UPDATED_TIME_DESC', format: [], hide: !Helper.isAuthorized(),
       load: (page = 1, perPage = 50, variables = {}) => {
         const res = Helper.userLists(variables).then(res => {
-          const targetLists = Helper.requireUserListBuckets(res)
-          let mediaList = Helper.isAniAuth() ? targetLists.reduce((filtered, { status, entries }) => (status === 'CURRENT' || status === 'REPEATING') ? filtered.concat(entries) : filtered, []) : targetLists.filter(({ node }) => (node.my_list_status.status === Helper.statusMap('CURRENT') || node.my_list_status.is_rewatching))
+          if (!res?.data && res?.errors) throw res.errors[0]
+          let mediaList = Helper.isAniAuth() ? (res.data.MediaListCollection?.lists || []).reduce((filtered, { status, entries }) => (status === 'CURRENT' || status === 'REPEATING') ? filtered.concat(entries) : filtered, []) : (res.data.MediaList || []).filter(({ node }) => (node.my_list_status.status === Helper.statusMap('CURRENT') || node.my_list_status.is_rewatching))
           if (!mediaList) return {}
           return animeSchedule.dubAiringLists.value.then(airing => {
             if (settings.value.preferDubs) {
@@ -254,10 +254,10 @@ function createSections () {
     createSection({ title: 'Watching List', sort: 'UPDATED_TIME_DESC', format: [], hide: !Helper.isAuthorized(),
       load: (page = 1, perPage = 50, variables = {}) => {
         const res = Helper.userLists(variables).then(res => {
-          const targetLists = Helper.requireUserListBuckets(res)
+          if (!res?.data && res?.errors) throw res.errors[0]
           const mediaList = Helper.isAniAuth()
-            ? targetLists.find(({ status }) => status === 'CURRENT')?.entries
-            : targetLists.filter(({ node }) => node.my_list_status.status === Helper.statusMap('CURRENT'))
+            ? (res.data.MediaListCollection?.lists || []).find(({ status }) => status === 'CURRENT')?.entries
+            : (res.data.MediaList || []).filter(({ node }) => node.my_list_status.status === Helper.statusMap('CURRENT'))
           if (!mediaList) return {}
           return Helper.getPaginatedMediaList(page, perPage, variables, mediaList)
         })
@@ -267,10 +267,10 @@ function createSections () {
     createSection({ title: 'Rewatching List', sort: 'UPDATED_TIME_DESC', format: [], hide: !Helper.isAuthorized(),
       load: (page = 1, perPage = 50, variables = {}) => {
         const res = Helper.userLists(variables).then(res => {
-          const targetLists = Helper.requireUserListBuckets(res)
+          if (!res?.data && res?.errors) throw res.errors[0]
           const mediaList = Helper.isAniAuth()
-            ? targetLists.find(({ status }) => status === 'REPEATING')?.entries
-            : targetLists.filter(({ node }) => node.my_list_status.status === Helper.statusMap('REPEATING'))
+            ? (res.data.MediaListCollection?.lists || []).find(({ status }) => status === 'REPEATING')?.entries
+            : (res.data.MediaList || []).filter(({ node }) => node.my_list_status.status === Helper.statusMap('REPEATING'))
           if (!mediaList) return {}
           return Helper.getPaginatedMediaList(page, perPage, variables, mediaList)
         })
@@ -280,10 +280,10 @@ function createSections () {
     createSection({ title: 'Completed List', sort: 'UPDATED_TIME_DESC', format: [], hide: !Helper.isAuthorized(),
       load: (page = 1, perPage = 50, variables = {}) => {
         const res = Helper.userLists(variables).then(res => {
-          const targetLists = Helper.requireUserListBuckets(res)
+          if (!res?.data && res?.errors) throw res.errors[0]
           const mediaList = Helper.isAniAuth()
-            ? targetLists.find(({ status }) => status === 'COMPLETED')?.entries
-            : targetLists.filter(({ node }) => node.my_list_status.status === Helper.statusMap('COMPLETED'))
+            ? (res.data.MediaListCollection?.lists || []).find(({ status }) => status === 'COMPLETED')?.entries
+            : (res.data.MediaList || []).filter(({ node }) => node.my_list_status.status === Helper.statusMap('COMPLETED'))
           if (!mediaList) return {}
           return Helper.getPaginatedMediaList(page, perPage, variables, mediaList)
         })
@@ -293,10 +293,10 @@ function createSections () {
     createSection({ title: 'Planning List', sort: 'POPULARITY_DESC', format: [], hide: !Helper.isAuthorized(),
       load: (page = 1, perPage = 50, variables = {}) => {
         const res = Helper.userLists(variables).then(res => {
-          const targetLists = Helper.requireUserListBuckets(res)
+          if (!res?.data && res?.errors) throw res.errors[0]
           const mediaList = Helper.isAniAuth()
-            ? targetLists.find(({ status }) => status === 'PLANNING')?.entries
-            : targetLists.filter(({ node }) => node.my_list_status.status === Helper.statusMap('PLANNING'))
+            ? (res.data.MediaListCollection?.lists || []).find(({ status }) => status === 'PLANNING')?.entries
+            : (res.data.MediaList || []).filter(({ node }) => node.my_list_status.status === Helper.statusMap('PLANNING'))
           if (!mediaList) return {}
           return Helper.getPaginatedMediaList(page, perPage, variables, mediaList)
         })
@@ -306,10 +306,10 @@ function createSections () {
     createSection({ title: 'Paused List', sort: 'UPDATED_TIME_DESC', format: [], hide: !Helper.isAuthorized(),
       load: (page = 1, perPage = 50, variables = {}) => {
         const res = Helper.userLists(variables).then(res => {
-          const targetLists = Helper.requireUserListBuckets(res)
+          if (!res?.data && res?.errors) throw res.errors[0]
           const mediaList = Helper.isAniAuth()
-            ? targetLists.find(({ status }) => status === 'PAUSED')?.entries
-            : targetLists.filter(({ node }) => node.my_list_status.status === Helper.statusMap('PAUSED'))
+            ? (res.data.MediaListCollection?.lists || []).find(({ status }) => status === 'PAUSED')?.entries
+            : (res.data.MediaList || []).filter(({ node }) => node.my_list_status.status === Helper.statusMap('PAUSED'))
           if (!mediaList) return {}
           return Helper.getPaginatedMediaList(page, perPage, variables, mediaList)
         })
@@ -319,10 +319,10 @@ function createSections () {
     createSection({ title: 'Dropped List', sort: 'UPDATED_TIME_DESC', format: [], hide: !Helper.isAuthorized(),
       load: (page = 1, perPage = 50, variables = {}) => {
         const res = Helper.userLists(variables).then(res => {
-          const targetLists = Helper.requireUserListBuckets(res)
+          if (!res?.data && res?.errors) throw res.errors[0]
           const mediaList = Helper.isAniAuth()
-            ? targetLists.find(({ status }) => status === 'DROPPED')?.entries
-            : targetLists.filter(({ node }) => node.my_list_status.status === Helper.statusMap('DROPPED'))
+            ? (res.data.MediaListCollection?.lists || []).find(({ status }) => status === 'DROPPED')?.entries
+            : (res.data.MediaList || []).filter(({ node }) => node.my_list_status.status === Helper.statusMap('DROPPED'))
           if (!mediaList) return {}
           return Helper.getPaginatedMediaList(page, perPage, variables, mediaList)
         })
