@@ -755,8 +755,12 @@ const scenarios = {
     const again = await stage(pack, { episodes: [2] })
     connect(again)
     await until(() => again.files[1].done, 'queuing another episode of it loads it and downloads that episode')
-    assert.ok(again.files[0].done && await onDisk(dir, pack, 'Pack Fourteen - 01.mkv'), 'the first episode is still there')
-    assert.ok(untouched(again.files[2]), 'and the third was not downloaded')
+    // Read at once: finished again, the pack leaves the engine (its file list goes with it) while the disk is being read below
+    // (seen once under full load, 2026-11-11: `again.files[2]` was gone by the next line).
+    const firstDone = again.files[0].done
+    const thirdUntouched = untouched(again.files[2])
+    assert.ok(firstDone && await onDisk(dir, pack, 'Pack Fourteen - 01.mkv'), 'the first episode is still there')
+    assert.ok(thirdUntouched, 'and the third was not downloaded')
     await until(() => !inEngine(pack), 'finished again, it leaves the engine again')
 
     await send('pause', pack.infoHash)
