@@ -17,6 +17,7 @@
 import { spawn, execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
+import { emptyBuildDir } from './smoke-build-dir.mjs'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join, resolve, dirname, basename } from 'node:path'
@@ -123,6 +124,8 @@ if (!flag('--skip-build')) {
   log('building (production) into .local/smoke/build')
   const t0 = Date.now()
   const state = codeState()
+  // Nothing of an earlier build stays beside this one (smoke-build-dir.mjs).
+  emptyBuildDir(buildDir)
   const r = await run(process.execPath, [req.resolve('webpack-cli/bin/cli.js'), 'build', '--config', join(root, 'scripts/smoke-webpack.cjs')], {
     cwd: join(pkgRoot, 'electron'),
     env: { ...process.env, NODE_ENV: 'production', SMOKE_OUT: buildDir, SMOKE_MAIN_CHECKOUT: mainCheckout }

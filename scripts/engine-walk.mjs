@@ -19,6 +19,7 @@
 import { spawn, execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, readdirSync, statSync, lstatSync, openSync, closeSync, copyFileSync } from 'node:fs'
+import { emptyBuildDir } from './smoke-build-dir.mjs'
 import { createHash, randomBytes } from 'node:crypto'
 import { gunzipSync } from 'node:zlib'
 import { tmpdir, cpus } from 'node:os'
@@ -94,6 +95,8 @@ export async function build (checkout = root, buildDir = buildDirDefault) {
   if (built === state && existsSync(join(buildDir, 'main.js')) && existsSync(join(buildDir, 'app.html'))) { log(`build of ${state.slice(0, 8)} is in ${buildDir}`); return buildDir }
   if (flag('--skip-build')) throw new Error(`--skip-build: ${buildDir} holds a build of other code`)
   log(`building ${checkout} (production) into ${buildDir}`)
+  // Nothing of an earlier build stays beside this one (smoke-build-dir.mjs).
+  emptyBuildDir(buildDir)
   const packages = [checkout, mainCheckout].find((d) => existsSync(join(d, 'electron/node_modules'))) || checkout
   const r = await run(process.execPath, [req.resolve('webpack-cli/bin/cli.js'), 'build', '--config', join(checkout, 'scripts/smoke-webpack.cjs')], {
     cwd: join(packages, 'electron'),
