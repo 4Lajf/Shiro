@@ -21,6 +21,7 @@ import { NntpConnection } from './nntp.js'
 import { decodeYenc } from './yenc.js'
 import { isDangerousTorrentFileName, formatDangerousFilesMessage, writtenFileName } from '@/modules/torrentSafety.js'
 import { parseNzb, fileNameFromSubject, isPar2Name } from '@/modules/seasonal/grab/nzbManifest.js'
+import { nzbProblem } from '@/modules/seasonal/grab/nzbLimits.js'
 
 const debug = Debug('ui:seasonal:usenetFetch')
 
@@ -118,6 +119,8 @@ export function reasonOfError (e) {
  * @returns {Promise<{ ok: true, path: string, paths: string[], bytes: number } | { ok: false, reason: string, detail: string, missing?: number }>}
  */
 export async function downloadNzb (opts) {
+  // Too large, or not shaped like an NZB: not read at all (nzbLimits.js).
+  if (nzbProblem(opts.nzb)) return fail('bad_nzb')
   const files = parseNzb(opts.nzb)
   if (!files.length) return fail('bad_nzb')
   const selected = Array.isArray(opts.selectedFiles) ? opts.selectedFiles.map((index) => files[index]) : null

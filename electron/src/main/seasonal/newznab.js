@@ -9,6 +9,7 @@
  * Keys: a request is built on its indexer's own base URL, and an NZB link gets a key only when its host is that indexer's host
  * (usenetIndexers.js `keyedNzbUrl`), so a key handed over with another host's link goes nowhere.
  */
+import { MAX_NZB_CHARS } from '@/modules/seasonal/grab/nzbLimits.js'
 import { app } from 'electron'
 import { join } from 'node:path'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
@@ -52,14 +53,15 @@ export async function fetchNzbContent (url, apikey) {
   const u = String(url || '')
   if (!u) throw new Error('missing nzb url')
   const indexer = indexerForUrl(u)
-  if (!indexer) return fetchText(u)
+  // An NZB longer than the app reads (nzbLimits.js) is given up while it arrives.
+  if (!indexer) return fetchText(u, { maxResponseBytes: MAX_NZB_CHARS })
   const key = `${indexer.id}|${stripApiKey(u)}`
   const cached = nzbCache.get(key)
   if (cached) return cached
   if (!indexerBudget.take(indexer.id, 'nzb')) throw dailyLimit(indexer.id, 'nzb')
   try {
     // One request per budget unit: a retry here would spend the indexer's own daily cap (ameNZB 100 NZB/day) without being counted.
-    const xml = await fetchText(keyedNzbUrl(u, apikey), { retries: 0 })
+    const xml = await fetchText(keyedNzbUrl(u, apikey), { retries: 0, maxResponseBytes: MAX_NZB_CHARS })
     nzbCache.set(key, xml)
     return xml
   } catch (e) {

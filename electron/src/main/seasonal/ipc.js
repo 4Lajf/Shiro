@@ -5,6 +5,7 @@ import { downloadNzb, FAILURE_TEXT } from './usenetFetch.js'
 import { nzbManifestFromXml, trimNzb } from '@/modules/seasonal/grab/nzbManifest.js'
 import { nzbSelectionFor, withoutRepairFiles } from '@/modules/seasonal/grab/nzbSelection.js'
 import { nzbIndexerOf } from '@/modules/seasonal/grab/usenetIndexers.js'
+import { nzbProblem } from '@/modules/seasonal/grab/nzbLimits.js'
 import {
   loadLedger,
   getGrabs,
@@ -41,6 +42,11 @@ export function registerSeasonalIpc (appCtx) {
       let nzbContent = opts.nzbContent
       if (!nzbContent && opts.nzbUrl) {
         nzbContent = await fetchNzbContent(opts.nzbUrl, opts.apikey)
+      }
+      // An NZB that is too large, or not shaped like one, is not read and not handed on (nzbLimits.js).
+      if (nzbContent && nzbProblem(nzbContent)) {
+        debug(`enqueueNzb: NZB not read (${nzbProblem(nzbContent)})`)
+        return { ok: false, error: FAILURE_TEXT.bad_nzb }
       }
       // A selection the screen proved (`nzbSelection`): the download client gets an NZB of those files and their repair sets only,
       // never the whole post. A post whose files no longer carry the selected names is not the one proven: nothing is queued.
@@ -132,7 +138,7 @@ export function registerSeasonalIpc (appCtx) {
           nzb = ''
         }
       }
-      if (!nzb) return { ok: false, reason: 'bad_nzb', detail: FAILURE_TEXT.bad_nzb }
+      if (!nzb || nzbProblem(nzb)) return { ok: false, reason: 'bad_nzb', detail: FAILURE_TEXT.bad_nzb }
       if (controller.signal.aborted) return { ok: false, reason: 'aborted', detail: FAILURE_TEXT.aborted }
       // The selected episode's files, never the post's largest file, when the caller proved a selection or named the episode
       // (`{ episodes }`: that episode's files by name). With neither, the largest file.
