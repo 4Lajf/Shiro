@@ -441,7 +441,9 @@ a[href]:active, button:not([disabled], .not-reactive):active:not([data-sonner-to
   /* --error-text: hsl(358, 100%, 81%); */
 }
 
-[data-sonner-toast] > button {
+/* The close button only. A pop-up's own buttons (Copy; Add / Don't add) are direct children too, and this rule squeezed them into
+   a strip at the right edge, one letter a line (seen in the app 2026-11-11). */
+[data-sonner-toast] > button[data-close-button] {
   position: absolute !important;
   margin-left: 94% !important;
   right: 0 !important;
@@ -452,7 +454,26 @@ a[href]:active, button:not([disabled], .not-reactive):active:not([data-sonner-to
   color: hsla(var(--white-color-hsl), 0.93) !important;
 }
 
-[data-sonner-toast] > button svg {
+/* A pop-up's own buttons: beside the text, clear of the close button, quiet like the app's other small buttons (the library's
+   default is a white button on the dark pop-up). */
+[data-sonner-toast] > button[data-button] {
+  height: 2.8rem !important;
+  padding: 0 1.2rem !important;
+  font-size: 1.3rem !important;
+  border-radius: .4rem !important;
+  white-space: nowrap;
+  color: hsla(var(--white-color-hsl), 0.93) !important;
+  background: hsl(var(--dark-color-light-hsl)) !important;
+}
+[data-sonner-toast] > button[data-button]:last-of-type {
+  margin-right: 3rem !important;
+}
+[data-sonner-toast] > button[data-button][data-cancel] {
+  color: hsla(var(--white-color-hsl), 0.6) !important;
+  background: transparent !important;
+}
+
+[data-sonner-toast] > button[data-close-button] svg {
   width: 2rem !important;
   height: 2rem !important;
   stroke-width: 2.5 !important;
