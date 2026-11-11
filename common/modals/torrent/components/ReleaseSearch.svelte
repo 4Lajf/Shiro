@@ -257,7 +257,7 @@
         date: torrent.date,
         accuracy: isLocked ? 'high' : 'medium',
         parseObject: (await anitomyscript(title))?.[0],
-        source: { managed: true, name: `Local (${torrent.staging ? 'Staging' : torrent.seeding ? 'Seeding' : torrent.current ? 'Now Playing' : 'Completed'})` }
+        source: { managed: true, name: `Local (${torrent.staging ? 'Staging' : torrent.seeding ? WORDS.sharing : torrent.current ? 'Now Playing' : 'Completed'})` }
       })
     }
     return cachedTorrents

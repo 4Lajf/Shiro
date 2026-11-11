@@ -864,7 +864,9 @@ async function clientSettings (app) {
 /** A setting's card: its title and description as shown, its switch or number. */
 // The limit's setting is named "Sharing Limit" since 2026-11-11 and "Seeding Limit" in the older build this walk also starts:
 // either name finds it.
-const titleIs = (title) => (title === 'Seeding Limit' ? `['Seeding Limit', 'Sharing Limit'].includes(e.textContent.trim())` : `e.textContent.trim() === ${JSON.stringify(title)}`)
+const titleIs = (title) => (title === 'Seeding Limit' ? "['Seeding Limit', 'Sharing Limit'].includes(e.textContent.trim())" : `e.textContent.trim() === ${JSON.stringify(title)}`)
+// A shared download's row reads "Sharing" now and "Seeding" in the older build.
+const SHARED_WORD = 'Sharing|Seeding'
 const settingText = (app, title) => app.evaluate(`(() => { const t = [...document.querySelectorAll('*')].find((e) => e.children.length === 0 && ${titleIs(title)} && e.getBoundingClientRect().width > 0); if (!t) return null
   const cardEl = t.parentElement.parentElement; t.scrollIntoView({ block: 'center' }); const box = cardEl.querySelector('input'); return { text: t.parentElement.innerText.replace(/\\n+/g, ' | '), value: box ? (box.type === 'checkbox' ? box.checked : box.value) : null } })()`)
 async function setSwitch (app, id, on) {
@@ -1454,7 +1456,7 @@ points.p10 = async () => {
   note(`quit: ${JSON.stringify(await app.quit())}`)
 
   // One look at the rows: [number of the release, S(eeding) / C(ompleted)] in the order on screen, and the page's own clock.
-  const look = (a) => a.evaluate(`(() => ({ at: Math.round(performance.now()), rows: [...document.querySelectorAll('.torrent-card')].filter((c) => c.getBoundingClientRect().width > 0).map((c) => { const text = c.innerText; const n = /\\[WalkM(\\d\\d)\\]/.exec(text); return [n ? Number(n[1]) : 0, /Sharing|Seeding/.test(text) ? 'S' : /Completed/.test(text) ? 'C' : '?'] }) }))()`)
+  const look = (a) => a.evaluate(`(() => ({ at: Math.round(performance.now()), rows: [...document.querySelectorAll('.torrent-card')].filter((c) => c.getBoundingClientRect().width > 0).map((c) => { const text = c.innerText; const n = /\\[WalkM(\\d\\d)\\]/.exec(text); return [n ? Number(n[1]) : 0, /${SHARED_WORD}/.test(text) ? 'S' : /Completed/.test(text) ? 'C' : '?'] }) }))()`)
   /** Start, go straight to Library, open the Downloads bar; times are ms since the window's page began to load. */
   const startAndOpen = async () => {
     const a = await startApp({ profileDir: dir, settings: null, quick: true })
