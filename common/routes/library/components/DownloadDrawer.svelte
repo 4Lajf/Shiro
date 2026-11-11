@@ -182,7 +182,7 @@
           <div class='d-none' class:d-inline-block={disableRescan}>
             <div class='alert bg-warning border-warning-dim text-warning-very-dim p-10 pl-15 mb-15 d-flex'>
               <TriangleAlert class='flex-shrink-0' size='1.8rem' />
-              <span class='ml-10'>Seeding limit reached. Stop seeding some torrents, raise the limit, or turn on Persist Files in Settings → Client.</span>
+              <span class='ml-10'>You are sharing as many downloads as your limit allows. Stop sharing some, raise the limit, or turn on Persist Files in Settings → Client.</span>
             </div>
           </div>
           {#if scanErrors?.length}
