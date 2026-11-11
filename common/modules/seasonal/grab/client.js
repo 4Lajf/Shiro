@@ -10,6 +10,7 @@ import { releaseIndexSearchRows } from './releaseIndexSearch.js'
 import { missingEpisodeList, runMissingSequence, withManualPicker } from './runMissing.js'
 import { enqueueCandidate, isAlreadyLocal } from './enqueue.js'
 import { startStatusBridge } from './statusBridge.js'
+import { afterCheck } from './pollRetry.js'
 import { getSeasonalListEntries } from '../listTargets.js'
 import Helper from '@/modules/providers/helper.js'
 import { classifyNsfwMode } from './nsfwHosts.js'
@@ -57,6 +58,8 @@ export const grabMeta = writable({ lastPollAt: null, nextPollAt: null, quiet: fa
 
 let pollTimer = null
 let sweepPromise = null
+/** Automatic checks that failed in a row (pollRetry.js). */
+let failedChecks = 0
 let started = false
 /** The last sweep's soonest "ask again in" from a busy index, read once by the next poll's timer. @type {number | null} */
 let indexRetryAfterSec = null
@@ -577,7 +580,12 @@ function scheduleNextPoll (afterSec = null) {
   indexRetryAfterSec = null
   grabMeta.value = { ...grabMeta.value, nextPollAt: Date.now() + sec * 1000 }
   pollTimer = setTimeout(() => {
-    checkNow({ manual: false }).finally(() => scheduleNextPoll())
+    // A failed check (at start: the list not loaded yet) is tried again soon, not a whole interval later (pollRetry.js).
+    checkNow({ manual: false }).then((result) => {
+      const next = afterCheck(result, failedChecks)
+      failedChecks = next.failedInARow
+      return next.afterSec
+    }, () => null).then((afterSec) => scheduleNextPoll(afterSec))
   }, sec * 1000)
 }
 
