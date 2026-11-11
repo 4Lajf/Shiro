@@ -211,6 +211,15 @@
     menuStack = []
   }
 
+  /** Esc closes the menu, as every other menu of the app does (owner 2026-11-01: "the context meni doesnt close on ESC"). Seen
+   *  2026-11-11: this row's menu stayed open, and the next click anywhere only closed it. */
+  function onWindowKey (/** @type {KeyboardEvent} */ e) {
+    if (menuOpen && e.key === 'Escape') {
+      e.stopPropagation()
+      closeMenu()
+    }
+  }
+
   function runMenu (item) {
     if (item?.disabled || item?.type === 'separator') return
     if (item?.children?.length) {
@@ -441,6 +450,7 @@
   }
 </script>
 
+<svelte:window on:keydown={onWindowKey} />
 <div
   role='button'
   tabindex='0'
