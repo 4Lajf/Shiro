@@ -310,10 +310,10 @@ assert.equal(delayNoticeFrom({ mediaId: 1, scheduled: [sched('dub', 9, '2026-10-
   }
   const eps = [1, 2, 3, 4].map((episode) => ({ episode, airedAt: episode }))
   const arrivalsOf = (out) => out.map((e) => e.arrivals)
-  // A show the index hasn't judged: one request.
+  // A show the index hasn't judged: the episode before the newest, then the newest.
   let r = reader({})
   assert.deepEqual(arrivalsOf(await readArrivals(eps, r.read)), [null, null, null, null])
-  assert.deepEqual(r.asked, [3])
+  assert.deepEqual(r.asked, [3, 4])
   // Everything there: all read, in the episodes' own order.
   r = reader({ 1: 'a', 2: 'b', 3: 'c', 4: 'd' })
   const whole = await readArrivals(eps, r.read)
@@ -325,8 +325,12 @@ assert.equal(delayNoticeFrom({ mediaId: 1, scheduled: [sched('dub', 9, '2026-10-
   assert.deepEqual(arrivalsOf(await readArrivals(eps, r.read)), ['a', 'b', 'c', null])
   // Older episodes from before the index knew the show (Ranma 1/2 3rd Season, 2026-11-09): one miss, and the newest still read.
   r = reader({ 3: 'c', 4: 'd' })
-  assert.deepEqual(arrivalsOf(await readArrivals(eps, r.read)), [null, null, 'c', null])
-  assert.deepEqual(r.asked, [3, 2], 'a 404 ends the reading')
+  assert.deepEqual(arrivalsOf(await readArrivals(eps, r.read)), [null, null, 'c', 'd'])
+  assert.deepEqual(r.asked, [3, 2, 4], 'a 404 ends the reading of the older ones; the newest is read all the same')
+  // The episode before the newest has no file, the newest has: the newest is read (it was not, until 2026-11-11).
+  r = reader({ 4: 'd' })
+  assert.deepEqual(arrivalsOf(await readArrivals(eps, r.read)), [null, null, null, 'd'])
+  assert.deepEqual(r.asked, [3, 4])
   // A failure that isn't a 404 says nothing about the others.
   r = reader({ 1: 'a', 2: 'error', 3: 500, 4: 'd' })
   const errors = []
