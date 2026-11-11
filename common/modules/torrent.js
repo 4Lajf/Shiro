@@ -9,6 +9,8 @@ import { toast } from 'svelte-sonner'
 import { capitalize } from '@/modules/util.js'
 import { plainTorrentNotice } from '@/modules/plainWords.js'
 import { askLinkDownload, ownDownload } from '@/modules/linkDownload.js'
+import { showLinkQuestion } from '@/modules/linkQuestion.js'
+import { errorDetailsOn } from '@/modules/errorDetails.js'
 import clipboard from '@/modules/lib/clipboard.js'
 import { clearSeasonalRuntimeProofs, replaceSeasonalFileMappings, setHash } from '@/modules/anime/animehash.js'
 import { TORRENT, ELECTRON } from '@/modules/bridge.js'
@@ -217,7 +219,10 @@ connectTorrentPort().then(() => {
     ELECTRON.showAndFocus()
     debug(`Got torrent request for:`, JSON.stringify(opts))
     // A link opened outside the app asks first, and only a magnet link is taken (linkDownload.js).
-    if (opts.outside) return void askLinkDownload(opts.magnet, { add: (magnet) => add(magnet), show: toast })
+    if (opts.outside) {
+      askLinkDownload(opts.magnet, { add: (magnet) => add(magnet), show: showLinkQuestion, details: errorDetailsOn() })
+      return
+    }
     // The app's own notification button, with the fingerprint it was shown for: only that very release is added (linkDownload.js).
     if (opts.own) {
       return void ownDownload(opts.magnet, opts.own, { trackers: settings.value?.trackers || [] })
