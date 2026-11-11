@@ -5,6 +5,7 @@
   import { tick } from 'svelte'
   import { Search, Download, Play } from 'lucide-svelte'
   import { toast } from 'svelte-sonner'
+  import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { modal } from '@/modules/navigation.js'
   import { openAnimeDetails } from '@/modules/seasonal/hooks.js'
   import { grabShow, grabMissing } from '@/modules/seasonal/grab/client.js'
@@ -142,9 +143,12 @@
    */
   function openGrabPicker (picker) {
     if (!media?.id) return
-    toast.message(reasonLabel(picker.reason))
+    toast.message(`${showName()} · Episode ${picker.episode}`, { description: reasonLabel(picker.reason) })
     modal.open(modal.TORRENT_MENU, { media, episode: picker.episode })
   }
+
+  // Every toast here names the show: the menu is gone when it shows, and several shows can be asked for at once.
+  const showName = () => anilistClient.title(media) || 'This show'
 
   async function runGrab (fn, okMsg) {
     close()
@@ -153,12 +157,12 @@
     try {
       const res = await fn()
       if (res?.picker) openGrabPicker(res.picker)
-      else if (res?.ok) toast.success(okMsg)
-      else toast.message(reasonLabel(res?.reason || 'no_match'))
+      else if (res?.ok) toast.success(showName(), { description: okMsg })
+      else toast.message(showName(), { description: reasonLabel(res?.reason || 'no_match') })
     } catch (err) {
       // The error's own text is for the log, not the viewer (plain-words sweep 2026-11-11).
       console.error('grab failed', err)
-      toast.error('Could not get this episode', { description: 'Try again, or pick a release yourself.' })
+      toast.error(showName(), { description: 'Could not get this episode. Try again, or pick a release yourself.' })
     } finally {
       grabbing = false
     }
@@ -191,13 +195,13 @@
     const perShow = { ...(cur.perShow || {}) }
     perShow[media.id] = { ...(perShow[media.id] || {}), enabled }
     updateSeasonalSettings({ perShow })
-    toast.message(enabled ? 'AutoGrab on for this show' : 'AutoGrab off for this show')
+    toast.message(showName(), { description: enabled ? 'AutoGrab on for this show' : 'AutoGrab off for this show' })
   }
 
   function resetGroupPreference () {
     close()
     if (!clearGroup(media?.id)) return
-    toast.success('Group reset')
+    toast.success(showName(), { description: 'Group reset' })
   }
 
   function openFixTheSearch () {
