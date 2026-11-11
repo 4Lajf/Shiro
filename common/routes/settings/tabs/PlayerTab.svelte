@@ -65,8 +65,8 @@
     } catch (error) {
       removeFont()
       debug('File Error:', error.message)
-      toast.error('File Error', {
-        description: `${error.message}\nTry using a different font.`,
+      toast.error('That font could not be used', {
+        description: 'Try a different font file.',
         duration: 8_000
       })
     }

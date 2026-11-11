@@ -306,7 +306,7 @@ class AnimeSchedule {
         res.catch(error => {
             if (settings.value.toasts.includes('All') || settings.value.toasts.includes('Errors')) {
                 toast.error('Search Failed', {
-                    description: `Failed to load media for home feed for ${type}!\n` + error.message
+                    description: 'The schedule could not be loaded. Try again in a minute.'
                 })
             }
             debug(`Failed to load media for home feed for ${type}`, error.stack)

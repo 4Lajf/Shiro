@@ -3,7 +3,7 @@
 // technical word. Owner rule: no technical terms in anything a viewer reads.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { plainStatusLine, joinLines, plainTorrentNotice, plainUsenetError, plainSyncplayError } from '../common/modules/plainWords.js'
+import { plainStatusLine, joinLines, plainTorrentNotice, plainUsenetError, plainSyncplayError, plainFileError } from '../common/modules/plainWords.js'
 
 const TECHNICAL = /torrent|magnet|tracker|seeder|cache|reannounce|engine|webtorrent|\bport\b|\bhttp\b|\b\d{3}\b|too many requests|unavailable/i
 
@@ -42,4 +42,8 @@ for (const raw of ['Could not reach syncplay.pl:8997 — check firewall or try a
   assert.ok(line && !TECHNICAL.test(line) && !/tls|hello|handshake|econn|etimedout/i.test(line), `syncplay "${raw}" -> "${line}"`)
 }
 assert.equal(plainSyncplayError(''), '')
+for (const raw of ['No playable files were detected in this torrent. Choose another release.', "Cannot read properties of undefined (reading 'name')", '']) {
+  const line = plainFileError(raw)
+  assert.ok(line && !TECHNICAL.test(line) && !/properties|undefined/i.test(line), `file "${raw}" -> "${line}"`)
+}
 console.log(`plain-words selftest: ok (${notices.length} engine notices checked)`)

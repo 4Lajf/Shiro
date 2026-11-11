@@ -82,3 +82,14 @@ export function plainSyncplayError (raw) {
   if (/reach|blocked|ETIMEDOUT|ENETUNREACH|timed out|handshake/i.test(text)) return 'Could not connect to that server. Check the address, or try another server or network.'
   return text ? 'Could not connect to that server.' : ''
 }
+
+/**
+ * Why the player could not open a download's files (MediaHandler.svelte handleFiles), in plain words; anything else it throws is
+ * the code's own text, which goes to the debug log.
+ * @param {string | null | undefined} raw
+ * @returns {string}
+ */
+export function plainFileError (raw) {
+  if (/No playable files/i.test(String(raw || ''))) return 'This download has no video Shiru can play. Pick another release.'
+  return 'Shiru could not open this download. Try again, or pick another release.'
+}
