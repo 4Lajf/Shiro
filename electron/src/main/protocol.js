@@ -2,6 +2,7 @@ import { app, net, protocol, shell, ipcMain } from 'electron'
 import { readFile } from 'fs/promises'
 import { development } from './util.js'
 import path from 'path'
+import { ownLinks } from './ownLinks.js'
 
 if (process.defaultApp) {
   if (process.argv.length >= 2) {
@@ -21,6 +22,7 @@ export default class Protocol {
     anime: id => this.window.webContents.send('common:onRequestModal', 'anime_details', { id }),
     malanime: id => this.window.webContents.send('common:onRequestModal', 'anime_details', { id, isMal: true}),
     torrent: (magnet, outside) => this.add(magnet, outside),
+    notified: pass => this.openNotified(pass), // the app's own notification button (ownLinks.js): its download, not an outside link
     search: id => this.play(id),
     syncplay: link => this.window.webContents.send('common:onLobbyInvite', { syncplay: true, query: link }),
     w2g: (link, outside) => this.window.webContents.send('common:onLobbyInvite', link, !outside), // the online lobby's invite (upstream's); the last value says the viewer pasted it in the app: any other invite asks before it joins (common/modules/lobbyAsks.js)
@@ -137,6 +139,18 @@ export default class Protocol {
    */
   add(magnet, outside = false) { // outside: a link opened outside the app; the app asks first (common/modules/linkDownload.js)
     this.window.webContents.send('torrent:onRequest', { magnet, ...(outside ? { outside: true } : {}) })
+  }
+
+  /**
+   * A notification's own download button was clicked (common/modules/ownLinks.js): the link its pass stands for is added as the
+   * app's own; a pass that is not held opens the show's page, or just the window.
+   * @param {string} pass
+   */
+  openNotified (pass) {
+    const { link, id } = ownLinks.take(pass)
+    if (link) this.add(link)
+    else if (id) this.protocolMap.anime(id)
+    else ipcMain.emit('electron:showAndFocus')
   }
 
   /**

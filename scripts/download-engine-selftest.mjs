@@ -328,7 +328,8 @@ const scenarios = {
   // Owner 2026-11-11: "by default you should only download the episode and thats it / But if the release has other files than
   // they should be visible in the downloads tab ... with option to bring them in too". A pack queued for episode 1 brings that
   // episode, its subtitle and the font; the other episodes, the archive and episode 2's subtitle stay out and are listed; the
-  // picture downloads once the viewer brings it in, and stays brought in after a restart; the archive cannot be brought in.
+  // picture downloads once the viewer brings it in, and stays brought in after a restart; the archive comes only after the viewer
+  // confirmed it.
   async 'download-brings-the-episode-only' () {
     const names = ['Pack Media - 01.mkv', 'Pack Media - 02.mkv', 'Pack Media - 03.mkv', 'Pack Media - 01.ass', 'Fonts/Sans.ttf', 'Extras.zip', 'Pack Media - 02.ass', 'Scans/cover.jpg']
     const leftOut = ['Pack Media - 02.mkv', 'Pack Media - 03.mkv', 'Extras.zip', 'Pack Media - 02.ass', 'Scans/cover.jpg']
@@ -346,7 +347,7 @@ const scenarios = {
     assert.deepEqual(others(first.worker, torrent), {
       'Pack Media - 01.ass': 'downloaded with the episode',
       'Sans.ttf': 'downloaded with the episode',
-      'Extras.zip': 'blocked',
+      'Extras.zip': 'ask',
       'Pack Media - 02.ass': 'not_downloaded',
       'cover.jpg': 'not_downloaded'
     }, 'the Downloads list is told what came with the episode and what was left out')
@@ -356,8 +357,12 @@ const scenarios = {
     await until(() => torrent.files[at(torrent, 'Scans/cover.jpg')].done, 'a file the viewer brings in downloads')
     assert.equal(others(first.worker, torrent)['cover.jpg'], 'downloaded brought in')
     await pause(500)
-    assert.ok(untouched(torrent.files[at(torrent, 'Extras.zip')]), 'an archive is not downloaded even when asked for')
-    assert.equal(others(first.worker, torrent)['Extras.zip'], 'blocked')
+    assert.ok(untouched(torrent.files[at(torrent, 'Extras.zip')]), 'an archive is not downloaded when asked for without the confirmation')
+    assert.equal(others(first.worker, torrent)['Extras.zip'], 'ask')
+    // The viewer was asked and said yes.
+    await first.send('bring_file', { hash: pack.infoHash, index: at(torrent, 'Extras.zip'), confirmed: true })
+    await until(() => torrent.files[at(torrent, 'Extras.zip')].done, 'the archive downloads once confirmed')
+    assert.equal(others(first.worker, torrent)['Extras.zip'], 'downloaded brought in')
     assert.ok(untouched(torrent.files[at(torrent, 'Pack Media - 02.mkv')]), 'bringing one file in brings nothing else')
     await first.destroy()
     // After a restart: still only the episode, and the archive is still the viewer's own choice.

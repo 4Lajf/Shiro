@@ -49,7 +49,7 @@ const found = {
 try {
   await ok('client: 200 lists the http(s) links with their host labels; 410 is "deleted"; 404/503/502/unreachable/timeout are null', async () => {
     const path = `/releases/${H}/mirrors`
-    const ask = async (route) => createReleaseIndexClient({ base: 'http://index.test', fetch: index({ [path]: route }).fetch, timeoutMs: 30, mirrorsTimeoutMs: 30, schedule: () => {} }).mirrors(H)
+    const ask = async (route) => createReleaseIndexClient({ base: 'https://index.test', fetch: index({ [path]: route }).fetch, timeoutMs: 30, mirrorsTimeoutMs: 30, schedule: () => {} }).mirrors(H)
     assert.deepEqual(await ask({ status: 200, body: found }), { status: 'ok', mirrors: [{ label: 'Gofile', host: 'gofile.io', url: 'https://gofile.io/d/x1' }], viewPage: 'https://animetosho.net/view/show-01-1080p.n1234567' })
     const view = async (viewPage) => (await ask({ status: 200, body: { ...found, viewPage } }))?.viewPage
     for (const host of ['animetosho.org', 'animetosho.xyz']) assert.equal(await view({ url: `https://${host}/view/a.n1` }), `https://${host}/view/a.n1`, host)
@@ -65,11 +65,11 @@ try {
     const idx = index({})
     // A lookup the server answers after the read limit (Anime Tosho asked live: measured up to 17.3 s on 2026-11-06) still arrives:
     // mirrors waits on its own, longer limit.
-    const slow = createReleaseIndexClient({ base: 'http://index.test', fetch: index({ [path]: { status: 200, body: found, delayMs: 80 } }).fetch, timeoutMs: 30, mirrorsTimeoutMs: 300, schedule: () => {} })
+    const slow = createReleaseIndexClient({ base: 'https://index.test', fetch: index({ [path]: { status: 200, body: found, delayMs: 80 } }).fetch, timeoutMs: 30, mirrorsTimeoutMs: 300, schedule: () => {} })
     assert.equal((await slow.mirrors(H))?.status, 'ok', 'an answer slower than the read limit but inside the mirrors limit arrives')
     assert.ok(RELEASE_INDEX_MIRRORS_TIMEOUT_MS >= 20_000, 'the mirrors limit covers the measured 17.3 s lookup')
     assert.ok(RELEASE_INDEX_MIRRORS_TIMEOUT_MS > RELEASE_INDEX_TIMEOUT_MS, 'mirrors waits longer than a file read')
-    assert.equal(await createReleaseIndexClient({ base: 'http://index.test', fetch: idx.fetch, schedule: () => {} }).mirrors('not-a-hash'), null)
+    assert.equal(await createReleaseIndexClient({ base: 'https://index.test', fetch: idx.fetch, schedule: () => {} }).mirrors('not-a-hash'), null)
     assert.deepEqual(idx.asked, [], 'a bad hash asks nothing')
   })
 
@@ -86,11 +86,11 @@ try {
     }
     const pending = { status: 202, body: { btih: H, pending: true, mirrors: [], retryAfterSeconds: 1 } }
     const s = scripted([pending, { status: 200, body: found }])
-    const got = await createReleaseIndexClient({ base: 'http://index.test', fetch: s.fetch, mirrorsTimeoutMs: 5000, schedule: () => {} }).mirrors(H)
+    const got = await createReleaseIndexClient({ base: 'https://index.test', fetch: s.fetch, mirrorsTimeoutMs: 5000, schedule: () => {} }).mirrors(H)
     assert.equal(got?.status, 'ok')
     assert.deepEqual(s.asked, [path, path], 'asked twice: the 202, then the cached answer')
     const never = scripted([pending])
-    assert.equal(await createReleaseIndexClient({ base: 'http://index.test', fetch: never.fetch, mirrorsTimeoutMs: 1500, schedule: () => {} }).mirrors(H), null,
+    assert.equal(await createReleaseIndexClient({ base: 'https://index.test', fetch: never.fetch, mirrorsTimeoutMs: 1500, schedule: () => {} }).mirrors(H), null,
       'a lookup still pending at the limit is null (the row keeps its own list), never an empty list')
   })
 

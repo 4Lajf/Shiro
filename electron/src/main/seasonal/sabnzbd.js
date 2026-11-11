@@ -3,7 +3,7 @@
  */
 import Debug from 'debug'
 import { fetchRaw } from './http.js'
-import { nzbgetAuth, watchNzbJob as watchNzbJobWith } from './nzbClientHistory.js'
+import { nzbgetAuth, watchNzbJob as watchNzbJobWith, nzbJobOutcome as nzbJobOutcomeWith } from './nzbClientHistory.js'
 
 const debug = Debug('ui:seasonal:sabnzbd')
 
@@ -151,4 +151,13 @@ async function enqueueNzbGet (base, opts) {
  */
 export function watchNzbJob (watch) {
   return watchNzbJobWith({ ...watch, request: fetchRaw })
+}
+
+/**
+ * Ask the download client once how a job ended (nzbClientHistory.js `nzbJobOutcome`, over the main process's HTTP): its outcome,
+ * or null while it runs or when the client does not answer.
+ * @param {any} opts the client settings `enqueueNzb` was given @param {string} id the job id it returned
+ */
+export function nzbJobOutcome (opts, id) {
+  return nzbJobOutcomeWith(opts, id, fetchRaw)
 }

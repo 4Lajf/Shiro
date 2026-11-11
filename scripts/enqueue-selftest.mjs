@@ -168,6 +168,13 @@ t.nzbAnswer = { ok: true }
 res = await enqueueCandidate({ item: nzb, target, event, served })
 assert.deepEqual([res.ok, res.queuedNzb, lastRow().status, lastRow().detail.cause], [true, true, 'queued_nzb', 'nzb_queued'])
 assert.equal(t.nzbs.at(-1).nzbUrl, t.nzbUrl)
+// The download program's own number for the job is kept on the record, with the post it was for: the next checks ask the program
+// how that job ended (nzbJobRetry.js). A program that gives no number back leaves nothing to ask about.
+assert.equal(lastRow().nzbJob, null)
+t.nzbAnswer = { ok: true, id: 'SABnzbd_nzo_abc' }
+res = await enqueueCandidate({ item: { ...nzb, guid: 'nzb:amenzb:post-9' }, target, event, served })
+assert.deepEqual(lastRow().nzbJob, { client: 'sabnzbd', id: 'SABnzbd_nzo_abc', post: 'nzb:amenzb:post-9' })
+t.nzbAnswer = { ok: true }
 // AutoGrab's own Usenet download of a post nobody vouches for is handed over without repair data (security audit 2026-11-11,
 // row 7): a repair set can rebuild a file that is not in the post's list at all. A post whose torrent twin Nyaa flags or SeaDex
 // lists keeps it; a group the viewer trusts by name does not count.

@@ -5,11 +5,14 @@
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 import { linkedMagnet, askLinkDownload } from './linkDownload.js'
+import { createOwnLinks } from './ownLinks.js'
 
 let passed = 0
 const ok = async (name, fn) => { await fn(); passed++; console.log(`  ok ${name}`) }
 const HASH = 'c12fe1c06bba254a9dc9f519b335aa7c1367a88a'
 const MAGNET = `magnet:?xt=urn:btih:${HASH}&dn=%5BGroup%5D+Show+-+05+%281080p%29.mkv&tr=udp%3A%2F%2Ftracker.example%3A1337`
+// What is added for it: built anew from the fingerprint, the name and the tracker.
+const REBUILT = `magnet:?xt=urn:btih:${HASH}&dn=${encodeURIComponent('[Group] Show - 05 (1080p).mkv')}&tr=${encodeURIComponent('udp://tracker.example:1337')}`
 
 /** A stand-in for the app's toast that records what was shown. */
 function display () {
@@ -20,12 +23,38 @@ function display () {
 }
 
 await ok('a magnet link is read: its fingerprint and its name as one line of text', () => {
-  assert.deepEqual(linkedMagnet(MAGNET), { magnet: MAGNET, hash: HASH, name: '[Group] Show - 05 (1080p).mkv' })
+  assert.deepEqual(linkedMagnet(MAGNET), { magnet: REBUILT, hash: HASH, name: '[Group] Show - 05 (1080p).mkv' })
   assert.equal(linkedMagnet(`magnet:?dn=x&xt=urn:btih:${HASH.toUpperCase()}`).hash, HASH)
-  assert.equal(linkedMagnet('magnet:?xt=urn:btih:YEX6DQDLXISUVHOJ6UM3GNNKPQJWPKEK').hash, 'yex6dqdlxisuvhoj6um3gnnkpqjwpkek', 'the 32-letter form')
+  assert.deepEqual(linkedMagnet('magnet:?xt=urn:btih:YEX6DQDLXISUVHOJ6UM3GNNKPQJWPKEK'), { magnet: `magnet:?xt=urn:btih:${HASH}`, hash: HASH, name: '' },
+    'the 32-letter form names the same 20 bytes, and is shown and added in the 40-character form')
   assert.equal(linkedMagnet(encodeURIComponent(MAGNET)).hash, HASH, 'percent-encoded, as shiru://torrent/ may carry it')
   assert.equal(linkedMagnet(`magnet:?xt=urn:btih:${HASH}&dn=a%0Ab%09c`).name, 'a b c', 'no line break reaches the question')
   assert.equal(linkedMagnet(`magnet:?xt=urn:btih:${HASH}&dn=${'x'.repeat(500)}`).name.length, 120)
+})
+
+await ok('what is added is built anew: nothing but the fingerprint, the name and ordinary trackers is passed on', () => {
+  const extras = [
+    'xs=' + encodeURIComponent('http://evil.example/other.torrent'), // an address to fetch the torrent from
+    'as=' + encodeURIComponent('http://evil.example/again.torrent'),
+    'ws=' + encodeURIComponent('http://192.168.1.1/admin'), // a web seed: an address the engine would request
+    'x.pe=10.0.0.5:6881', // a peer address
+    'so=0,2', // a file choice
+    'kt=x', 'xl=5',
+    'tr=' + encodeURIComponent('wss://tracker.example'), // a tracker reached like a web page
+    'tr=' + encodeURIComponent('http://ok.example/announce'),
+    'tr.1=' + encodeURIComponent('udp://ok.example:6969'),
+    'tr=' + encodeURIComponent('https://ok.example/announce'),
+    'tr=' + encodeURIComponent('http://ok.example/announce'), // a repeat
+    'tr=' + encodeURIComponent('javascript:alert(1)'),
+    'tr=' + encodeURIComponent('file:///C:/x'),
+    'tr=' + encodeURIComponent('http://user:secret@ok.example/announce'),
+    'tr=not-an-address', 'tr=%E0%A4%A'
+  ]
+  const link = linkedMagnet(`magnet:?xt=urn:btih:${HASH.toUpperCase()}&dn=Show&${extras.join('&')}`)
+  assert.equal(link.magnet, `magnet:?xt=urn:btih:${HASH}&dn=Show` + ['http://ok.example/announce', 'udp://ok.example:6969', 'https://ok.example/announce'].map((t) => `&tr=${encodeURIComponent(t)}`).join(''))
+  for (const gone of ['evil.example', '192.168.1.1', '10.0.0.5', 'wss', 'javascript', 'file:', 'secret', 'so=', 'xs=', 'ws=', 'as=', 'x.pe']) assert.ok(!link.magnet.includes(gone), gone)
+  const many = linkedMagnet(`magnet:?xt=urn:btih:${HASH}` + Array.from({ length: 60 }, (_, i) => `&tr=${encodeURIComponent(`udp://t${i}.example:1`)}`).join(''))
+  assert.equal(many.magnet.split('&tr=').length - 1, 24, 'at most 24 trackers')
 })
 
 await ok('anything that is not a magnet link with a fingerprint is no download', () => {
@@ -41,12 +70,16 @@ await ok('the viewer is asked, and nothing is added until they choose Add', () =
   assert.equal(askLinkDownload(MAGNET, { add: (magnet) => added.push(magnet), show }), 'asked')
   assert.equal(shown.length, 1)
   assert.equal(shown[0].title, 'Add this download?')
-  assert.match(shown[0].description, /^\[Group\] Show - 05 \(1080p\)\.mkv\. /, 'the question names the download')
+  assert.equal(shown[0].description, `[Group] Show - 05 (1080p).mkv. Fingerprint ${HASH}. A link outside Shiru asked to add it.`, 'the question names the download and shows its fingerprint')
   assert.deepEqual(added, [], 'asking adds nothing')
   shown[0].cancel.onClick()
   assert.deepEqual(added, [], 'declining adds nothing')
   shown[0].action.onClick()
-  assert.deepEqual(added, [MAGNET], 'Add adds that magnet')
+  assert.deepEqual(added, [REBUILT], 'Add adds the magnet built anew')
+  // A link with no name: the fingerprint alone.
+  const bare = display()
+  askLinkDownload(`magnet:?xt=urn:btih:${HASH}`, { add: () => {}, show: bare.show })
+  assert.equal(bare.shown[0].description, `Fingerprint ${HASH}. A link outside Shiru asked to add it.`)
 })
 
 await ok('a link that is not a magnet is refused and said so; nothing can be added from it', () => {
@@ -84,7 +117,8 @@ await ok('the main process marks a link from outside (opened by the system, a se
   const electron = await import(stubUrl)
   const { default: Protocol } = await import('../../electron/src/main/protocol.js')
   const requests = []
-  const window = { webContents: { send: (channel, data) => { if (channel === 'torrent:onRequest') requests.push(data) } } }
+  const other = []
+  const window = { webContents: { send: (channel, ...data) => { if (channel === 'torrent:onRequest') requests.push(data[0]); else other.push([channel, ...data]) } } }
   // eslint-disable-next-line no-new
   new Protocol(window)
   const take = () => requests.splice(0)
@@ -100,6 +134,49 @@ await ok('the main process marks a link from outside (opened by the system, a se
   // The app's own request (the viewer pasted a magnet): not marked, added as before.
   electron.ipc.get('common:handleProtocol')({}, MAGNET)
   assert.deepEqual(take(), [{ magnet: MAGNET }], 'what the viewer does inside the app is not asked about')
+
+  // The app's own "Watch Now" button in a notification. The system opens its address like any outside link, so before the
+  // notification is shown the download link is swapped for a one-time pass (ownLinks.js, the main process's one set).
+  const { ownLinks } = await import('../../electron/src/main/ownLinks.js')
+  const TORRENT_URL = 'https://nyaa.si/download/2104724.torrent'
+  for (const [kind, link] of [['a magnet', MAGNET], ['a .torrent address', TORRENT_URL]]) {
+    const notification = { id: 4242, title: 'Show', button: [{ text: 'Watch Now', activation: `shiru://torrent/${link}` }, { text: 'View Anime', activation: 'shiru://anime/4242' }] }
+    const shown = ownLinks.mark(notification)
+    assert.equal(notification.button[0].activation, `shiru://torrent/${link}`, 'the notification given is not changed')
+    assert.match(shown.button[0].activation, /^shiru:\/\/notified\/[0-9a-f]{48}\/4242$/, 'the shown button carries a pass, not the link')
+    assert.ok(!JSON.stringify(shown).includes(link), `${kind} is not in what the system is given`)
+    assert.equal(shown.button[1].activation, 'shiru://anime/4242', 'other buttons as they were')
+    // The system opens the button's address (Windows starts the app a second time with it).
+    electron.appEvents.get('second-instance')({}, ['shiru.exe', shown.button[0].activation])
+    assert.deepEqual(take(), [{ magnet: link }], `${kind}: added as the app's own, with no question and no refusal`)
+    // A pass works once: the same address again opens the show's page and adds nothing.
+    other.length = 0
+    electron.appEvents.get('open-url')({ preventDefault () {} }, shown.button[0].activation)
+    assert.deepEqual(take(), [])
+    assert.deepEqual(other, [['common:onRequestModal', 'anime_details', { id: '4242' }]])
+  }
+  // A pass a web page makes up names nothing: no download.
+  other.length = 0
+  electron.appEvents.get('open-url')({ preventDefault () {} }, `shiru://notified/${'ab'.repeat(24)}`)
+  electron.appEvents.get('open-url')({ preventDefault () {} }, `shiru://notified/${MAGNET}`)
+  electron.appEvents.get('open-url')({ preventDefault () {} }, 'shiru://notified/')
+  assert.deepEqual(take(), [])
+  assert.deepEqual(other, [], 'and nothing else happens in the window')
+  // The same link opened from outside is still an outside link.
+  electron.appEvents.get('open-url')({ preventDefault () {} }, `shiru://torrent/${TORRENT_URL}`)
+  assert.deepEqual(take(), [{ magnet: TORRENT_URL, outside: true }])
+})
+
+await ok('passes: random, one per button, held in memory up to a limit', () => {
+  const links = createOwnLinks({ max: 3 })
+  const marked = [1, 2, 3, 4].map((n) => links.mark({ id: 'not-a-number', button: [{ activation: `shiru://torrent/magnet:?xt=urn:btih:${HASH}&n=${n}` }] }).button[0].activation)
+  assert.equal(new Set(marked).size, 4, 'every pass differs')
+  for (const address of marked) assert.match(address, /^shiru:\/\/notified\/[0-9a-f]{48}$/, 'no show id when the notification has none')
+  assert.equal(links.size, 3)
+  assert.deepEqual(links.take(marked[0].slice('shiru://notified/'.length)), { link: null, id: null }, 'the oldest pass was let go')
+  assert.equal(links.take(marked[3].slice('shiru://notified/'.length) + '/').link, `magnet:?xt=urn:btih:${HASH}&n=4`, 'a trailing slash the system adds is fine')
+  assert.equal(links.mark({ title: 'no buttons' }).title, 'no buttons')
+  assert.deepEqual(links.mark({ button: [{ activation: 'https://example.com' }, { activation: 'shiru://search/7' }, {}] }).button, [{ activation: 'https://example.com' }, { activation: 'shiru://search/7' }, {}])
 })
 
 console.log(`linkDownload selftest: ${passed} passed`)

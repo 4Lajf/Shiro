@@ -14,6 +14,7 @@ import { servedFileIndexHints } from '../../torrentDelivery.js'
 import { nzbFetchAuth } from './usenetIndexers.js'
 import { nzbDownloadUrl, servedNzbSelection } from './nzbDelivery.js'
 import { vouchedForPost } from './nzbSelection.js'
+import { nzbJobOf, postOf } from './nzbJobRetry.js'
 import { releaseIndexClient } from './releaseIndexClient.js'
 import Debug from 'debug'
 
@@ -354,7 +355,9 @@ async function enqueueNzbCandidate ({ item, target, event, served }) {
     displayTitle: target.displayTitle,
     cover: target.cover,
     updatedAt: Date.now(),
-    detail: { message: `NZB queued in ${usenet.client || 'sabnzbd'}`, cause: 'nzb_queued' }
+    detail: { message: `NZB queued in ${usenet.client || 'sabnzbd'}`, cause: 'nzb_queued' },
+    // The program's own number for the job: the next checks ask it how the job ended (nzbJobRetry.js).
+    nzbJob: nzbJobOf({ client: usenet.client || 'sabnzbd', id: res.id, post: postOf(item) })
   }
   await SEASONAL.upsertGrab(queued)
   if (item.infoHash) {

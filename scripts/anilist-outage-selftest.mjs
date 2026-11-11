@@ -168,7 +168,7 @@ async function ok (name, fn) { await fn(); passed++; console.log(`  ok ${name}`)
  * `loadRankedModal` with its id) and AutoGrab (client.js grabShow: the work queue's target, the episode file, POST /rank) ask it.
  */
 async function releaseSearch () {
-  const index = connectReleaseIndex({ url: 'http://index.test', fetch: globalThis.fetch })
+  const index = connectReleaseIndex({ url: 'https://index.test', fetch: globalThis.fetch })
   const from = ALL.length
   const media = (await anilistClient.searchIDSingle({ id: SHOW.id }))?.data?.Media
   const modal = await loadRankedModal({ client: index, anilistId: media?.id, episode: 2, resolution: '1080' })
@@ -178,7 +178,7 @@ async function releaseSearch () {
   const answer = index.answer(target)
   const rows = releaseIndexSearchRows(target, { primary: true })
   const ranked = await index.rank(target, rankPrefsFor({ anilistId: target.anilistId, seasonal: {}, app: {} }))
-  const indexAsked = ALL.slice(from).filter((r) => r.host === 'index.test' && r.url !== 'http://index.test/latest.json')
+  const indexAsked = ALL.slice(from).filter((r) => r.host === 'index.test' && r.url !== 'https://index.test/latest.json')
     .map((r) => `${r.method} ${new URL(r.url).pathname} ${r.body ?? ''}`)
   connectReleaseIndex({ url: '' })
   return { media, modal, queue, answer, rows, ranked, indexAsked }

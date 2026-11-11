@@ -122,11 +122,11 @@ const check = (prefs) => {
   }
   const okBody = { anilistId: 70, episode: 5, sections: { recommended: [], usenet: [], private: [], foreign: [], possible: [], unseeded: [], unconfirmed: [], raw: [] },
     pick: { btih: null, pass: false, unknownSwarm: false, reason: 'no_match' }, autoplay: null, hiddenRevisions: 0, resolution: null, shiru: { commit: 'c' } }
-  const client = (fetch) => createReleaseIndexClient({ base: 'http://index.test', fetch })
+  const client = (fetch) => createReleaseIndexClient({ base: 'https://index.test', fetch })
   const T = { anilistId: 70, nextEpisode: 5 }
 
   assert.deepEqual(await client(reply(200, okBody)).rank(T, { resolution: '720' }), { status: 'ok', body: okBody })
-  assert.equal(calls[0].url, 'http://index.test/rank')
+  assert.equal(calls[0].url, 'https://index.test/rank')
   assert.equal(calls[0].init.method, 'POST')
   assert.deepEqual(JSON.parse(calls[0].init.body), { anilistId: 70, episode: 5, prefs: { resolution: '720' } })
   await client(reply(200, okBody)).rank({ anilistId: 70, episode: 6 }, {})

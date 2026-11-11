@@ -521,11 +521,12 @@ export function dropEpisode(hash, index) {
  * list shows the rest (`otherFiles` on a download row). A blocked file is never brought in; leaving out deletes nothing.
  * @param {string} hash info hash of the torrent
  * @param {number} index file index within the torrent
+ * @param {boolean} [confirmed] the viewer said yes to an archive (a row reported as `state: 'ask'`); without it such a file is not brought in
  */
-export function bringFile (hash, index) {
+export function bringFile (hash, index, confirmed = false) {
   if (!hash || !Number.isInteger(Number(index))) return
   debug('Bringing a file in', hash, index)
-  TORRENT.bringFile(hash, Number(index))
+  TORRENT.bringFile(hash, Number(index), confirmed === true)
 }
 
 /** @param {string} hash @param {number} index */

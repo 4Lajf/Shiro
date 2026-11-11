@@ -49,14 +49,35 @@ export const NEVER_BROUGHT_IN_EXTENSIONS = Object.freeze([
   'prf', 'crt', 'cer', 'ins', 'isp', 'its', 'mad', 'maf', 'mag', 'mam', 'maq', 'mar', 'mas', 'mat', 'mau', 'mav', 'maw', 'mda',
   'mdb', 'mdt', 'mdw', 'mdz', 'ops', 'pcd', 'plg', 'prg', 'pst', 'tmp', 'vsmacros', 'vsw', 'wim', 'xnk', 'udl', 'grp', 'bas',
   'cla', 'class', 'csh', 'ksh', 'der', 'fxp', 'mcf', 'osd', 'printerexport', 'vbp', 'vsto', 'webpnp', 'iso',
-  'zip', 'rar', '7z', 'arj', 'zipx', 'tar', 'gz', 'ace', 'lzh', 'one', 'onepkg', 'desktop', 'mjs',
+  'arj', 'zipx', 'tar', 'gz', 'ace', 'lzh', 'one', 'onepkg', 'desktop', 'mjs',
   'cjs', 'lua', 'ahk', 'au3', 'rdp', 'contact', 'wsb', 'cdxml', 'xaml', 'xsl', 'xslt'
 ])
 const NEVER_BROUGHT_IN = new Set(NEVER_BROUGHT_IN_EXTENSIONS)
 
 /**
+ * Archives a viewer may bring in after being asked once (owner 2026-11-11: other files come "with option to bring them in too").
+ * The app cannot look inside one, so it says so first; it never opens or unpacks it.
+ */
+export const ASKED_BEFORE_BRINGING_IN_EXTENSIONS = Object.freeze(['zip', 'rar', '7z'])
+const ASKED_FIRST = new Set(ASKED_BEFORE_BRINGING_IN_EXTENSIONS)
+
+/**
+ * What the app answers when the viewer wants a file of a release brought in: 'no' (a type it never writes, or one Windows acts
+ * on), 'ask' (an archive: only after the viewer confirmed), 'yes'.
+ * @param {string} path a file's path inside a release
+ * @returns {'no' | 'ask' | 'yes'}
+ */
+export function bringInAnswer (path) {
+  if (!canBeBroughtIn(path)) return 'no'
+  const name = writtenFileName(path).toLowerCase()
+  const dot = name.lastIndexOf('.')
+  return dot >= 0 && ASKED_FIRST.has(name.slice(dot + 1)) ? 'ask' : 'yes'
+}
+
+/**
  * Whether the viewer may bring this file of a release in by hand: its name, read as it would be written (torrentSafety.js
- * `writtenFileName`), is neither a type the app never writes nor one of `NEVER_BROUGHT_IN_EXTENSIONS`.
+ * `writtenFileName`), is neither a type the app never writes nor one of `NEVER_BROUGHT_IN_EXTENSIONS`. An archive may, once the
+ * viewer confirmed (`bringInAnswer`: the engine takes it into the brought-in set only then).
  * @param {string} path a file's path inside a release
  */
 export function canBeBroughtIn (path) {
@@ -198,7 +219,7 @@ export function wantedFiles (files, record = {}) {
  * (`episodeCompanions`), and the files the viewer brought in. Every other file of the release is left out. Nothing when neither a
  * video is wanted nor a file brought in. A dangerous file is never held, brought in or not, and a file of a type Windows acts on
  * (`canBeBroughtIn`) is never brought in.
- * A torrent with no video at all is no episode: every safe file of it, as before.
+ * A torrent with no video at all is held the same way: its subtitle, font and audio files, and what the viewer brings in.
  * @param {any[]} files @param {Iterable<number>} wanted
  * @param {{ broughtIn?: Iterable<number> }} [opts] `broughtIn`: files the viewer asked for by hand in the Downloads list
  * @returns {Set<number>}
@@ -209,9 +230,9 @@ export function deliveredFiles (files, wanted, opts = {}) {
   const keep = new Set(indexList(wanted))
   const live = list.flatMap((file, index) => file && !file._destroyed && !refused.has(index) ? [index] : [])
   const hasVideo = live.some((index) => isVideoFilePath(pathOf(list[index])))
-  if (!hasVideo) return new Set(live)
   const alive = new Set(live)
-  const held = new Set(live.filter((index) => keep.has(index)))
+  // No video at all (music, pictures, a pasted torrent of anything): its subtitle, font and audio files, and what is brought in.
+  const held = hasVideo ? new Set(live.filter((index) => keep.has(index))) : new Set(live.filter((index) => sideFileKind(pathOf(list[index]))))
   for (const index of episodeCompanions(list, held)) held.add(index)
   for (const index of indexList(opts?.broughtIn)) if (alive.has(index) && canBeBroughtIn(pathOf(list[index]))) held.add(index)
   return held
@@ -223,7 +244,8 @@ export function deliveredFiles (files, wanted, opts = {}) {
  * @param {Array<{ path?: string, name?: string, length?: number, downloaded?: number, done?: boolean }>} files
  * @param {Iterable<number>} wanted @param {{ broughtIn?: Iterable<number>, limit?: number }} [opts]
  * @returns {{ rows: Array<{ index: number, path: string, name: string, size: number, kind: 'subtitle' | 'font' | 'audio' | 'other',
- *   state: 'blocked' | 'downloaded' | 'downloading' | 'not_downloaded', withEpisode: boolean, broughtIn: boolean, downloaded: number }>, more: number }}
+ *   state: 'blocked' | 'downloaded' | 'downloading' | 'ask' | 'not_downloaded', withEpisode: boolean, broughtIn: boolean, downloaded: number }>, more: number }}
+ *   `ask`: not downloaded, and brought in only after the viewer confirmed (an archive).
  *   `more`: how many rows past `limit` (300) were left off.
  */
 export function otherFileRows (files, wanted, opts = {}) {
@@ -247,10 +269,11 @@ export function otherFileRows (files, wanted, opts = {}) {
     rows.push({
       index,
       path,
-      name: path.split('/').pop() || path,
+      // The name it will be written under ("evil.exe/:" is the file evil.exe), so the list never shows another name than the disk.
+      name: writtenFileName(path) || path.split('/').pop() || path,
       size,
       kind: sideFileKind(path) || 'other',
-      state: blocked ? 'blocked' : file.done ? 'downloaded' : held.has(index) ? 'downloading' : 'not_downloaded',
+      state: blocked ? 'blocked' : file.done ? 'downloaded' : held.has(index) ? 'downloading' : bringInAnswer(path) === 'ask' ? 'ask' : 'not_downloaded',
       withEpisode: !blocked && companions.has(index),
       broughtIn: !blocked && brought.has(index),
       downloaded

@@ -116,6 +116,9 @@
  * @property {string} [cover]
  * @property {number} updatedAt
  * @property {number} [deadRetries] picks abandoned for this episode after the swarm moved no bytes
+ * @property {{ client: string, id: string, post: string, ended?: 'done' } | null} [nzbJob] the Usenet download program's job for the
+ *   post handed to it (nzbJobRetry.js)
+ * @property {string[]} [nzbFailed] posts (`nzb:<site>:<id>`) the download program failed on for this episode: never handed over again
  * @property {number} [airedAt] the episode's AniList airing time, as the sweep that wrote the row knew it
  * @property {number} [firstAttemptAt] when this episode's row was first written (the ledger keeps it)
  * @property {Array<import('./privateAvailability.js').PrivatelyAvailable>} [privatelyAvailable] releases refused as
