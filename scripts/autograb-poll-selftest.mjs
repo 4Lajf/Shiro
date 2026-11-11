@@ -399,6 +399,26 @@ await ok('whether the pick is still on Nyaa is read from the episode\'s own rows
   nothingSearched()
 })
 
+await ok('a pick Nyaa confirmed deleted does not hold its episode: the next check asks /rank without it and takes its pick', async () => {
+  freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiru', kind: 'torrent', selectedFiles: [] }) } })
+  index.existence = { [HASH_A]: { nyaa: 2104724, status: 'deleted', checkedAt: '2026-11-05T00:00:00Z' } }
+  await poll()
+  const row = ledger.grabs[`${TARGET.anilistId}:1`]
+  assert.deepEqual([row.status, row.reason, row.hash], ['failed', 'nyaa_deleted', HASH_A], 'the deleted release is on the record')
+  assert.deepEqual(taken(), [])
+  // The next check, the server still serving the deleted release as its pick.
+  index.asked = []
+  try {
+    await poll()
+    assert.deepEqual(index.asked.map((a) => a.prefs.excludeHashes), [[HASH_A]], 'asked without the deleted release')
+    assert.deepEqual(taken(), [HASH_B])
+    nothingSearched()
+  } finally {
+    // Taking B remembered its group for the show; the next cases start without it.
+    clearGroup(TARGET.anilistId)
+  }
+})
+
 await ok('rows that say nothing about the pick: the server is asked (G3); gone is not taken and asked again; unknown is taken', async () => {
   freshPoll()
   index.existence = { [HASH_A]: { nyaa: 2104724, status: 'deleted', checkedAt: '2026-11-05T00:00:00Z' } }
