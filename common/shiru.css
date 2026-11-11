@@ -1,7 +1,7 @@
 /* Shiru's own styles over upstream's common/css.css (loaded after it, themes.css and typography.css in main.js). What we added, and
    the places where one of upstream's rules is undone as a whole, live here, so upstream's file merges without our lines inside it.
    Edits inside upstream's own rules that no later rule can undo exactly (the press effect's selector list, the focus ring, the
-   hover-zoom selector lists) stay in css.css. */
+   hover zoom), and the link hover rules that scripts/plain-highlights-selftest.mjs reads in css.css, stay there. */
 
 :root {
   /* Every tooltip and hover card wears the app's dropdown panel (owner 2026-11-03: tooltips in the app's style). */
