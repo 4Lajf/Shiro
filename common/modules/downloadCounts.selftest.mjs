@@ -1,7 +1,8 @@
 // The Downloads bar's heading says what its rows say. Walk in the app, 2026-11-10: "1 seeding" stood above a single row reading
 // "26% Paused", and "4 seeding" above two rows the seeding limit had stopped.
 import assert from 'node:assert/strict'
-import { rowState, downloadCounts, downloadsHeading, seedingLimitReached } from './downloadCounts.js'
+import { readFileSync } from 'node:fs'
+import { rowState, downloadCounts, downloadsHeading, seedingLimitReached, notSharedWhy } from './downloadCounts.js'
 
 const row = (infoHash, fields) => ({ infoHash, ...fields })
 const heading = (lists) => downloadsHeading(downloadCounts(lists))
@@ -49,6 +50,18 @@ assert.equal(rowState(row('a', { seeding: true, progress: 1, size: 9e9 })), 'see
   // No limit, or files kept: never.
   assert.equal(seedingLimitReached(downloadCounts({ seeding: sharing }), { seedingLimit: 0, torrentPersist: false }), false)
   assert.equal(seedingLimitReached(downloadCounts({ seeding: sharing }), { seedingLimit: 2, torrentPersist: true }), false)
+}
+
+// Why a finished download is not shared is a line of its row, never a hover text: a TV remote and a touch screen have no hover
+// (audit 2026-11-11, item 6; owner: Android/TV matters).
+{
+  assert.equal(notSharedWhy({ stopped: true, stoppedByLimit: true }), 'Not shared: your sharing limit is used by rarer downloads')
+  assert.equal(notSharedWhy({ stopped: true }), '', 'stopped by the viewer: no line')
+  assert.equal(notSharedWhy({}), '')
+  const row = readFileSync(new URL('../routes/library/components/DownloadRow.svelte', import.meta.url), 'utf8')
+  assert.ok(row.includes('$: notShared = notSharedWhy(data)'))
+  assert.ok(row.includes("{#if notShared}") && row.includes("<p class='row-note'>{notShared}</p>"), 'the reason is text on the row')
+  assert.ok(!/title=\{[^}]*notShared/.test(row), 'the reason is not a hover text')
 }
 
 console.log('downloadCounts selftest: all checks passed')

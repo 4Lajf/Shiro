@@ -272,6 +272,7 @@
 
   $: progressPct = data.size && !data.missing_pieces ? Math.min(100, Math.max(0, (data.progress || 0) * 100)) : 0
   $: progressLabel = data.size && !data.missing_pieces ? `${Math.floor(progressPct)}%` : '—'
+  $: notShared = notSharedWhy(data)
   $: statusLabel = completed
     ? (data.missing_pieces
       ? 'Missing Pieces'
@@ -493,7 +494,7 @@
       <span class='row-fill' class:done={progressPct >= 100 && !isPausedState} class:paused={isPausedState} style='width: {progressPct}%'></span>
     </span>
     <span class='row-stat pct'>{progressLabel}</span>
-    <span class='row-stat status' title={notSharedWhy(data) || undefined}>{statusLabel}</span>
+    <span class='row-stat status'>{statusLabel}</span>
     <span class='row-stat speed'>{downLabel}</span>
     <span class='row-stat eta'>{etaLabel}</span>
     <!-- Keeps a click or Enter on these buttons from also unfolding the row. -->
@@ -508,6 +509,12 @@
       </button>
     </div>
   </div>
+
+  {#if notShared}
+    <!-- Why a finished download is not shared, as a line of the row: a hover text is not there for a TV remote or a touch screen
+         (audit 2026-11-11; owner: Android/TV matters). -->
+    <div class='row-detail'><p class='row-note'>{notShared}</p></div>
+  {/if}
 
   {#if wholePackFallback || (!completed && data.selectionVetoed)}
     <div class='row-detail' on:click|stopPropagation on:keydown|stopPropagation role='presentation'>
@@ -803,6 +810,11 @@
     flex-direction: column;
     gap: 0.35rem;
     padding: 0 0 0.7rem 2.8rem;
+  }
+  .row-note {
+    margin: 0;
+    font-size: 1.2rem;
+    color: rgba(255, 255, 255, 0.55);
   }
   .row-advanced {
     display: flex;
