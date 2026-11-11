@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { RANK_OUTAGE_MESSAGES } from '../common/modules/seasonal/grab/rankedModal.js'
+import { formatDangerousFilesMessage, formatSkippedDangerousFilesMessage } from '../common/modules/torrentSafety.js'
 import { plainStatusLine, joinLines, plainTorrentNotice, plainUsenetError, plainSyncplayError, plainFileError, plainErrorDescription, plainErrorNote, plainShownError, plainMigrationStatus, ownLines } from '../common/modules/plainWords.js'
 
 const TECHNICAL = /torrent|magnet|tracker|seeder|cache|reannounce|engine|webtorrent|\bport\b|\bhttp\b|\b\d{3}\b|too many requests|unavailable/i
@@ -36,6 +37,16 @@ assert.ok(notices.length >= 8, `found ${notices.length} engine notices; the patt
 for (const { type, text } of notices) {
   const shown = plainTorrentNotice(type, text)
   assert.ok(!TECHNICAL.test(shown.title) && !TECHNICAL.test(shown.description), `${type} "${text}" -> "${shown.title}: ${shown.description}"`)
+}
+// What the engine words itself for the viewer is shown as written (2026-11-11: each of these had become "A download ran into a
+// problem."). Read from the engine's own dispatchError calls and from torrentSafety.js, so a reworded one is still checked.
+const ownErrors = [...src.matchAll(/this\.dispatchError\((['`])((?:\\.|(?!\1).)*)\1\)/g)].map((m) => m[2].replace(/\$\{[^}]*\}/g, 'X'))
+assert.ok(ownErrors.length >= 4, `found ${ownErrors.length} of the engine's own error lines; the pattern no longer reads webtorrent.js`)
+for (const text of [...ownErrors, formatDangerousFilesMessage(['setup.exe']), formatDangerousFilesMessage([]), formatSkippedDangerousFilesMessage(['run.bat'])]) {
+  for (const type of ['error', 'warn', 'info']) assert.deepEqual(plainTorrentNotice(type, text), { title: 'Downloads', description: text }, text)
+}
+for (const fact of ['Not enough free space for', 'It is paused. Free up space, then resume it.', 'could not be deleted', 'No peers found']) {
+  assert.ok(ownErrors.some((t) => t.includes(fact)), `the engine no longer says "${fact}": update TORRENT_OWN in plainWords.js with its new words`)
 }
 // The release window's own messages reach the empty-state card as lists of their sentences, which the card shows as written
 // (2026-11-11: "Episode 5 airs Sat Nov 14 2026." and the outage lines were shown as "Something went wrong. Try again in a minute.").

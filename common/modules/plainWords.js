@@ -125,8 +125,16 @@ const TORRENT_NOTICES = /** @type {Array<[RegExp, string | ((m: RegExpMatchArray
 ])
 
 /**
- * A download engine notice as the viewer sees it: a plain title and line. A known notice is reworded; an unknown warning or error
- * (a library's own text) becomes one fixed line, since its words are not the viewer's; an unknown information line is kept.
+ * Warnings and errors the engine words itself for the viewer (client/core/webtorrent.js: no free space, files that could not be
+ * deleted, no one to download from; common/modules/torrentSafety.js: an unsafe release). They say what happened and what to do, so
+ * they are shown as written (2026-11-11: each had become "A download ran into a problem.").
+ */
+const TORRENT_OWN = [/^Not enough free space for /, /^Some files of .+ could not be deleted/, /^Blocked unsafe torrent/, /^Skipped unsafe files/, /^No peers found/]
+
+/**
+ * A download engine notice as the viewer sees it: a plain title and line. A known notice is reworded; one the engine words itself
+ * for the viewer (`TORRENT_OWN`) is kept as written; any other warning or error (a library's own text) becomes one fixed line,
+ * since its words are not the viewer's; an unknown information line is kept.
  * @param {string} type 'info' | 'warn' | 'error' | other
  * @param {string} message the engine's text
  * @returns {{ title: string, description: string }}
@@ -137,6 +145,7 @@ export function plainTorrentNotice (type, message) {
     const m = text.match(pattern)
     if (m) return { title: 'Downloads', description: typeof words === 'function' ? words(m) : words }
   }
+  if (TORRENT_OWN.some((pattern) => pattern.test(text))) return { title: 'Downloads', description: text }
   if (type === 'warn' || type === 'error') return { title: 'Downloads', description: 'A download ran into a problem.' }
   return { title: 'Downloads', description: text }
 }
