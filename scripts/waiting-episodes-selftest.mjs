@@ -120,11 +120,23 @@ assert.equal(waitPromise({}), 'note')
 // D2: a Completed or Dropped show is promised nothing.
 for (const status of ['COMPLETED', 'DROPPED']) for (const autoGrab of [true, false]) assert.equal(waitPromise({ status, autoGrab }), null, status)
 assert.deepEqual(CHECKED_STATUSES, ['CURRENT', 'REPEATING', 'PLANNING', 'PAUSED'])
+// A show the viewer's adult-content setting refuses is promised nothing, whatever its list and whether automatic downloads are on
+// (2026-11-11: an adult show opened from the viewer's own list with adult content off read "We keep checking." and was stored).
+for (const status of ['CURRENT', 'REPEATING', 'PLANNING', 'PAUSED', 'COMPLETED', null]) for (const autoGrab of [true, false]) assert.equal(waitPromise({ status, autoGrab, adultRefused: true }), null, String(status))
+assert.equal(waitPromise({ status: 'CURRENT', autoGrab: true, adultRefused: false }), 'arrives')
+{
+  const app = readFileSync(new URL('../common/modules/seasonal/grab/waitingForRelease.js', import.meta.url), 'utf8')
+  // The window's promise, the Downloads list and what a change does all read the same rule (AutoGrab's own: classifyNsfwMode).
+  assert.ok(app.includes("return !!m?.id && classifyNsfwMode(m, { adult: appSettings.value?.adult || 'none' }) == null"))
+  assert.ok(app.includes('autoGrab: automaticDownloads(), adultRefused: adultRefused(anilistId, entry?.media) })'), 'the window: no promise, so nothing stored')
+  assert.ok(app.includes('.filter((row) => !adultRefused(row.anilistId, row.media))'), 'the Downloads list')
+  assert.ok(app.includes('const waited = adultRefused(ep.anilistId, entryOf?.media) ? null : waitedFor('), 'a change: no check, no note')
+}
 {
   const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
   // The change: checked (a download) only where 'arrives' was promised; else the Inbox line.
   const app = read('../common/modules/seasonal/grab/waitingForRelease.js')
-  assert.ok(app.includes("autoGrab: waitPromise({ status: entry?.status || entry?.media?.mediaListEntry?.status || null, autoGrab: automaticDownloads() }) === 'arrives',"))
+  assert.ok(app.includes("autoGrab: waitPromise({ status: entryOf?.status || entryOf?.media?.mediaListEntry?.status || null, autoGrab: automaticDownloads() }) === 'arrives',"))
   assert.ok(read('../common/modules/seasonal/grab/client.js').includes('const WAITED_STATUSES = CHECKED_STATUSES'), "AutoGrab's check and the promise use one list")
   // The window: its lines come from the same rule, and an episode promised nothing is not stored.
   const win = read('../common/modals/torrent/components/ReleaseSearch.svelte')

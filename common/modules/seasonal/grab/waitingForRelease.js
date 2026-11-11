@@ -13,6 +13,8 @@ import { getSeasonalListEntries } from '../listTargets.js'
 import { latestAiredEpisode } from './airing.js'
 import { releaseIndexClient } from './releaseIndexClient.js'
 import { notifyCanDownload } from './notify.js'
+import { classifyNsfwMode } from './nsfwHosts.js'
+import { settings as appSettings } from '@/modules/settings.js'
 import { normalizeWaiting, waitedFor, actOnChange, catchUpEpisodes, waitingRows, withOpened, withoutShow, withAnswer, waitPromise, pruned, isTakenRow, waitingKey } from './waitingEpisodes.js'
 import Debug from 'debug'
 
@@ -61,7 +63,18 @@ export const automaticDownloads = () => { const s = getSeasonalSettings(); retur
  */
 export async function waitPromiseFor (anilistId) {
   const entry = (await listEntries()).find((e) => Number(e?.media?.id) === Number(anilistId))
-  return waitPromise({ status: entry?.status || entry?.media?.mediaListEntry?.status || null, autoGrab: automaticDownloads() })
+  return waitPromise({ status: entry?.status || entry?.media?.mediaListEntry?.status || null, autoGrab: automaticDownloads(), adultRefused: adultRefused(anilistId, entry?.media) })
+}
+
+/**
+ * Whether the show is one the viewer's adult-content setting refuses (as AutoGrab decides it: nsfwHosts.js). Read from the list
+ * entry's show or the app's stored data; a show the app holds no data of is not refused here (its rows are still filtered by the
+ * release window and by AutoGrab).
+ * @param {number} anilistId @param {any} [media]
+ */
+function adultRefused (anilistId, media) {
+  const m = media?.id ? media : cache.getMedia(Number(anilistId))
+  return !!m?.id && classifyNsfwMode(m, { adult: appSettings.value?.adult || 'none' }) == null
 }
 
 /** Work out the drawer's rows again (and forget what is done). */
@@ -70,7 +83,8 @@ export async function refreshWaitingShows () {
   const ctx = { entries, latestAired: latestAiredEpisode, taken }
   const stored = pruned(load(), ctx)
   save(stored)
-  waitingShows.value = waitingRows({ stored, ...ctx })
+  // A show the adult-content setting refuses is not listed (it stays stored: switching the setting back on lists it again).
+  waitingShows.value = waitingRows({ stored, ...ctx }).filter((row) => !adultRefused(row.anilistId, row.media))
 }
 
 /**
@@ -104,15 +118,16 @@ export async function onWaitedChange (ep) {
   if (!deps) return 'ignored'
   const entries = await listEntries()
   const stored = load()
-  const waited = waitedFor(ep, { stored, entries, latestAired: latestAiredEpisode, taken })
+  const entryOf = entries.find((e) => Number(e?.media?.id) === Number(ep.anilistId))
+  // Nothing is done for a show the adult-content setting refuses: no check, no note.
+  const waited = adultRefused(ep.anilistId, entryOf?.media) ? null : waitedFor(ep, { stored, entries, latestAired: latestAiredEpisode, taken })
   const key = waitingKey(ep.anilistId, ep.episode)
   // A copy exists now: the episode leaves the "no release" list whatever happens next.
   if (stored.none.includes(key)) save(withAnswer(load(), ep, false))
-  const entry = entries.find((e) => Number(e?.media?.id) === Number(ep.anilistId))
   const result = await actOnChange(ep, {
     waited,
     // Checked only for a show AutoGrab can download for; a show on no list gets the Inbox line it was promised (waitPromise).
-    autoGrab: waitPromise({ status: entry?.status || entry?.media?.mediaListEntry?.status || null, autoGrab: automaticDownloads() }) === 'arrives',
+    autoGrab: waitPromise({ status: entryOf?.status || entryOf?.media?.mediaListEntry?.status || null, autoGrab: automaticDownloads() }) === 'arrives',
     notified: stored.notified.includes(key),
     check: (e) => deps?.check(e),
     notify: (e) => notifyCanDownload(e),

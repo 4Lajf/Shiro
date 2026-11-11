@@ -33,11 +33,15 @@ export const CHECKED_STATUSES = ['CURRENT', 'REPEATING', 'PLANNING', 'PAUSED']
  * note; a Completed or Dropped show was told "We keep checking" and is never waited for).
  * - 'arrives': automatic downloads are on and the show is on a list AutoGrab can download for: it is checked and downloads by itself;
  * - 'note': one Inbox line when a copy appears (automatic downloads off, signed out, or the show is on no list);
- * - null: not waited for (Completed, Dropped).
- * @param {{ status?: string | null, autoGrab?: boolean }} o `status`: the show's list status, if it is on a list
+ * - null: not waited for (Completed, Dropped; or a show the viewer's adult-content setting refuses: seen 2026-11-11, an adult
+ *   show opened from the viewer's own list with adult content off read "We keep checking." and was stored, so a later change could
+ *   have sent a note about a release this viewer may not see).
+ * @param {{ status?: string | null, autoGrab?: boolean, adultRefused?: boolean }} o `status`: the show's list status, if it is on a
+ *   list; `adultRefused`: the show is one the viewer's adult-content setting refuses (nsfwHosts.js `classifyNsfwMode` gives null)
  * @returns {'arrives' | 'note' | null}
  */
-export function waitPromise ({ status = null, autoGrab = false } = {}) {
+export function waitPromise ({ status = null, autoGrab = false, adultRefused = false } = {}) {
+  if (adultRefused) return null
   if (status && NEVER_STATUSES.has(status)) return null
   return autoGrab && status && CHECKED_STATUSES.includes(status) ? 'arrives' : 'note'
 }
