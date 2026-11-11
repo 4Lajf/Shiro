@@ -400,7 +400,7 @@ function cleanText(text) {
 /**
  * @param {Object} nest The nested Object to use for looking up the keys.
  * @param {String} phrase The key phrase to look for.
- * @param {Array} keys The dot-separated key paths in `nest` to search.
+ * @param {Array} keys Add the specified number of weeks regardless of the episodeDate having past.
  * @param {number} threshold The allowed tolerance, typically for misspellings.
  * @returns {boolean} If the target phrase has been found.
  */

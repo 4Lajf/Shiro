@@ -87,7 +87,6 @@
     <option value='hermit'>Hermit</option>
   </select>
 </SettingCard>
-
 {#if settings.spoilers !== 'off'}
   <SettingCard title='Spoiler Status' description='List statuses where spoilers are hidden.'>
     <ChoiceChips label='Spoiler Status' options={listStatus.filter(option => option[1] !== 'COMPLETED').map(([label, value]) => ({ value, label }))} values={settings.spoilerStatus} on:change={(e) => { settings.spoilerStatus = e.detail }} />
@@ -101,7 +100,6 @@
     <option value='hentai'>Hentai</option>
   </select>
 </SettingCard>
-
 {#if settings.adult === 'hentai'}
   <SettingCard title='Hentai Banner' description='Show only hentai in the home page banner.'>
     <div class='custom-switch fit-content'>
@@ -126,7 +124,6 @@
     <label for='disable-sidebar'>{settings.expandingSidebar ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-
 {#if SUPPORTS.isAndroid}
   <SettingCard title='Expandable Lists' description='Lists on a show page, like recommendations, open as dropdowns instead of scrolling sideways. Scrolling suits small screens better.'>
     <div class='custom-switch fit-content'>
@@ -144,7 +141,6 @@
     <label for='system-notify'>{settings.systemNotify ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-
 {#if Helper.isAniAuth()}
   <!-- On/Off: with AniList's "is out in Japan" airing notices dropped (owner 2026-11-09: "Notify only when subs are out"), All and
        Limited show the same thing. Stored values stay: off is 'none', on keeps a saved 'limited' and otherwise is 'all'. -->
