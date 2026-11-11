@@ -23,7 +23,7 @@
  */
 import { isVideoFilePath } from './anime/videoFiles.js'
 import { intentFileSelection } from './torrentDelivery.js'
-import { dangerousTorrentFileIndexes } from './torrentSafety.js'
+import { dangerousTorrentFileIndexes, isDangerousTorrentFileName, writtenFileName } from './torrentSafety.js'
 
 /** @param {any} file */
 const pathOf = (file) => String(file?.path || file?.name || '')
@@ -32,6 +32,39 @@ const pathOf = (file) => String(file?.path || file?.name || '')
 function indexList (values) {
   const list = values == null || typeof values[Symbol.iterator] !== 'function' ? [] : [...values]
   return [...new Set(list.map(Number).filter((index) => Number.isInteger(index) && index >= 0))]
+}
+
+/**
+ * File types that are never brought in by hand, beside the ones never written at all (torrentSafety.js): what Windows opens with
+ * a program, a script host, an installer or a shell handler, and containers that hide such files (archives, disk images, office
+ * files with macros). The security audit's list (2026-11-11, tools/secaudit-name-attack.mjs). A file of one of these types is
+ * listed as blocked.
+ */
+export const NEVER_BROUGHT_IN_EXTENSIONS = Object.freeze([
+  'psm1', 'psd1', 'ps1xml', 'psc1', 'ps2', 'ps2xml', 'psc2', 'msh', 'msh1', 'msh2', 'mshxml', 'msh1xml', 'msh2xml',
+  'wsc', 'sct', 'shb', 'shs', 'xbap', 'application', 'appref-ms', 'appinstaller', 'msixbundle', 'appxbundle', 'settingcontent-ms',
+  'library-ms', 'searchconnector-ms', 'search-ms', 'website', 'mht', 'mhtml', 'xhtml', 'shtml', 'svg', 'hlp', 'diagcab', 'diagcfg',
+  'diagpkg', 'jnlp', 'xll', 'xlam', 'xla', 'ppam', 'wll', 'docm', 'dotm', 'xlsm', 'xltm', 'pptm', 'potm', 'ppsm', 'sldm', 'ade',
+  'adp', 'mde', 'accde', 'accdr', 'iqy', 'slk', 'pyw', 'pyz', 'pyzw', 'pyc', 'theme', 'themepack', 'deskthemepack', 'msstyles',
+  'prf', 'crt', 'cer', 'ins', 'isp', 'its', 'mad', 'maf', 'mag', 'mam', 'maq', 'mar', 'mas', 'mat', 'mau', 'mav', 'maw', 'mda',
+  'mdb', 'mdt', 'mdw', 'mdz', 'ops', 'pcd', 'plg', 'prg', 'pst', 'tmp', 'vsmacros', 'vsw', 'wim', 'xnk', 'udl', 'grp', 'bas',
+  'cla', 'class', 'csh', 'ksh', 'der', 'fxp', 'mcf', 'osd', 'printerexport', 'vbp', 'vsto', 'webpnp', 'iso',
+  'zip', 'rar', '7z', 'arj', 'zipx', 'tar', 'gz', 'ace', 'lzh', 'one', 'onepkg', 'desktop', 'mjs',
+  'cjs', 'lua', 'ahk', 'au3', 'rdp', 'contact', 'wsb', 'cdxml', 'xaml', 'xsl', 'xslt'
+])
+const NEVER_BROUGHT_IN = new Set(NEVER_BROUGHT_IN_EXTENSIONS)
+
+/**
+ * Whether the viewer may bring this file of a release in by hand: its name, read as it would be written (torrentSafety.js
+ * `writtenFileName`), is neither a type the app never writes nor one of `NEVER_BROUGHT_IN_EXTENSIONS`.
+ * @param {string} path a file's path inside a release
+ */
+export function canBeBroughtIn (path) {
+  if (isDangerousTorrentFileName(path)) return false
+  const name = writtenFileName(path).toLowerCase()
+  if (!name) return false
+  const dot = name.lastIndexOf('.')
+  return dot < 0 || !NEVER_BROUGHT_IN.has(name.slice(dot + 1))
 }
 
 /** The kinds of file that can belong to an episode beside its video. Everything else is 'other'. */
@@ -163,7 +196,8 @@ export function wantedFiles (files, record = {}) {
 /**
  * Every file a download ends up holding: its wanted videos, the subtitle, font and audio files that belong to them
  * (`episodeCompanions`), and the files the viewer brought in. Every other file of the release is left out. Nothing when neither a
- * video is wanted nor a file brought in. A dangerous file is never held, brought in or not.
+ * video is wanted nor a file brought in. A dangerous file is never held, brought in or not, and a file of a type Windows acts on
+ * (`canBeBroughtIn`) is never brought in.
  * A torrent with no video at all is no episode: every safe file of it, as before.
  * @param {any[]} files @param {Iterable<number>} wanted
  * @param {{ broughtIn?: Iterable<number> }} [opts] `broughtIn`: files the viewer asked for by hand in the Downloads list
@@ -179,7 +213,7 @@ export function deliveredFiles (files, wanted, opts = {}) {
   const alive = new Set(live)
   const held = new Set(live.filter((index) => keep.has(index)))
   for (const index of episodeCompanions(list, held)) held.add(index)
-  for (const index of indexList(opts?.broughtIn)) if (alive.has(index)) held.add(index)
+  for (const index of indexList(opts?.broughtIn)) if (alive.has(index) && canBeBroughtIn(pathOf(list[index]))) held.add(index)
   return held
 }
 
@@ -204,7 +238,7 @@ export function otherFileRows (files, wanted, opts = {}) {
   for (const [index, file] of list.entries()) {
     if (!file || /** @type {any} */ (file)._destroyed) continue
     const path = pathOf(file).split('\\').join('/')
-    const blocked = refused.has(index)
+    const blocked = refused.has(index) || !canBeBroughtIn(pathOf(file))
     if (!blocked && isVideoFilePath(path)) continue
     if (rows.length >= limit) { more++; continue }
     const size = Number(file.length) || 0

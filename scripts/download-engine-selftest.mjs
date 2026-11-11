@@ -328,10 +328,10 @@ const scenarios = {
   // Owner 2026-11-11: "by default you should only download the episode and thats it / But if the release has other files than
   // they should be visible in the downloads tab ... with option to bring them in too". A pack queued for episode 1 brings that
   // episode, its subtitle and the font; the other episodes, the archive and episode 2's subtitle stay out and are listed; the
-  // archive downloads once the viewer brings it in, and stays brought in after a restart.
+  // picture downloads once the viewer brings it in, and stays brought in after a restart; the archive cannot be brought in.
   async 'download-brings-the-episode-only' () {
-    const names = ['Pack Media - 01.mkv', 'Pack Media - 02.mkv', 'Pack Media - 03.mkv', 'Pack Media - 01.ass', 'Fonts/Sans.ttf', 'Extras.zip', 'Pack Media - 02.ass']
-    const leftOut = ['Pack Media - 02.mkv', 'Pack Media - 03.mkv', 'Extras.zip', 'Pack Media - 02.ass']
+    const names = ['Pack Media - 01.mkv', 'Pack Media - 02.mkv', 'Pack Media - 03.mkv', 'Pack Media - 01.ass', 'Fonts/Sans.ttf', 'Extras.zip', 'Pack Media - 02.ass', 'Scans/cover.jpg']
+    const leftOut = ['Pack Media - 02.mkv', 'Pack Media - 03.mkv', 'Extras.zip', 'Pack Media - 02.ass', 'Scans/cover.jpg']
     const dir = path.join(root, 'episode-only')
     const pack = await seedPack('Pack Media', names)
     const at = (torrent, name) => torrent.files.findIndex(file => file.path.replace(/\\/g, '/').endsWith(name))
@@ -346,13 +346,18 @@ const scenarios = {
     assert.deepEqual(others(first.worker, torrent), {
       'Pack Media - 01.ass': 'downloaded with the episode',
       'Sans.ttf': 'downloaded with the episode',
-      'Extras.zip': 'not_downloaded',
-      'Pack Media - 02.ass': 'not_downloaded'
+      'Extras.zip': 'blocked',
+      'Pack Media - 02.ass': 'not_downloaded',
+      'cover.jpg': 'not_downloaded'
     }, 'the Downloads list is told what came with the episode and what was left out')
-    // The viewer brings the archive in.
+    // The viewer brings the picture in; asking for the archive does nothing.
     await first.send('bring_file', { hash: pack.infoHash, index: at(torrent, 'Extras.zip') })
-    await until(() => torrent.files[at(torrent, 'Extras.zip')].done, 'a file the viewer brings in downloads')
-    assert.equal(others(first.worker, torrent)['Extras.zip'], 'downloaded brought in')
+    await first.send('bring_file', { hash: pack.infoHash, index: at(torrent, 'Scans/cover.jpg') })
+    await until(() => torrent.files[at(torrent, 'Scans/cover.jpg')].done, 'a file the viewer brings in downloads')
+    assert.equal(others(first.worker, torrent)['cover.jpg'], 'downloaded brought in')
+    await pause(500)
+    assert.ok(untouched(torrent.files[at(torrent, 'Extras.zip')]), 'an archive is not downloaded even when asked for')
+    assert.equal(others(first.worker, torrent)['Extras.zip'], 'blocked')
     assert.ok(untouched(torrent.files[at(torrent, 'Pack Media - 02.mkv')]), 'bringing one file in brings nothing else')
     await first.destroy()
     // After a restart: still only the episode, and the archive is still the viewer's own choice.
@@ -362,11 +367,11 @@ const scenarios = {
     connect(again)
     await pause(1_500)
     for (const name of ['Pack Media - 02.mkv', 'Pack Media - 03.mkv', 'Pack Media - 02.ass']) assert.ok(untouched(again.files[at(again, name)]), `${name} was not downloaded after the restart`)
-    assert.match(others(second.worker, again)['Extras.zip'], /brought in$/, 'the brought-in file is remembered')
+    assert.match(others(second.worker, again)['cover.jpg'], /brought in$/, 'the brought-in file is remembered')
     // Leaving it out again forgets the choice and deletes nothing.
-    await second.send('leave_file', { hash: pack.infoHash, index: at(again, 'Extras.zip') })
-    assert.doesNotMatch(others(second.worker, again)['Extras.zip'], /brought in/)
-    assert.ok(await onDisk(dir, pack, 'Extras.zip'), 'the file is still on disk')
+    await second.send('leave_file', { hash: pack.infoHash, index: at(again, 'Scans/cover.jpg') })
+    assert.doesNotMatch(others(second.worker, again)['cover.jpg'], /brought in/)
+    assert.ok(await onDisk(dir, pack, 'Scans/cover.jpg'), 'the file is still on disk')
     await second.destroy()
   },
 

@@ -168,6 +168,15 @@ t.nzbAnswer = { ok: true }
 res = await enqueueCandidate({ item: nzb, target, event, served })
 assert.deepEqual([res.ok, res.queuedNzb, lastRow().status, lastRow().detail.cause], [true, true, 'queued_nzb', 'nzb_queued'])
 assert.equal(t.nzbs.at(-1).nzbUrl, t.nzbUrl)
+// AutoGrab's own Usenet download of a post nobody vouches for is handed over without repair data (security audit 2026-11-11,
+// row 7): a repair set can rebuild a file that is not in the post's list at all. A post whose torrent twin Nyaa flags or SeaDex
+// lists keeps it; a group the viewer trusts by name does not count.
+for (const [trust, noRepair] of [[{}, true], [{ trusted: false, trustedBy: null }, true], [{ trusted: true, trustedBy: 'group' }, true],
+  [{ trusted: true }, false], [{ trusted: true, trustedBy: 'tracker' }, false], [{ trusted: true, trustedBy: 'seadex' }, false], [{ trusted: false, seadex: true }, false]]) {
+  res = await enqueueCandidate({ item: { ...nzb, ...trust }, target, event, served })
+  assert.equal(res.ok, true)
+  assert.equal(t.nzbs.at(-1).noRepairData === true, noRepair, `${JSON.stringify(trust)}: ${noRepair ? 'no repair data' : 'repair data kept'}`)
+}
 
 console.log('enqueue selftest: ok')
 process.exit(0)

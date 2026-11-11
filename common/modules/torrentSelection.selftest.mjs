@@ -5,7 +5,7 @@
 // Run: node --experimental-default-type=module common/modules/torrentSelection.selftest.mjs
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { wantedFiles, deliveredFiles, selectedFiles, wantedProgress, episodeCompanions, otherFileRows, sideFileKind } from './torrentSelection.js'
+import { wantedFiles, deliveredFiles, selectedFiles, wantedProgress, episodeCompanions, otherFileRows, sideFileKind, canBeBroughtIn } from './torrentSelection.js'
 
 let passed = 0
 const ok = (name, fn) => { fn(); passed++; console.log(`  ok ${name}`) }
@@ -95,7 +95,7 @@ ok('the Downloads list gets every file that is not a video, with what it is and 
     [2, 'Show - 01.ass', 'subtitle', 'downloaded', true, false, 50],
     [3, 'Show - 02.ass', 'subtitle', 'not_downloaded', false, false, 0],
     [4, 'Sans.ttf', 'font', 'downloading', true, false, 5],
-    [5, 'Extras.zip', 'other', 'not_downloaded', false, false, 0],
+    [5, 'Extras.zip', 'other', 'blocked', false, false, 0],
     [6, 'Booklet.pdf', 'other', 'downloaded', false, true, 700],
     [7, 'Show - 01.mkv.ex:e', 'other', 'blocked', false, false, 0],
     [8, 'readme.txt', 'other', 'not_downloaded', false, false, 0]
@@ -104,6 +104,34 @@ ok('the Downloads list gets every file that is not a video, with what it is and 
   const capped = otherFileRows(files, [0], { limit: 3 })
   assert.equal(capped.rows.length, 3)
   assert.equal(capped.more, 4)
+})
+
+ok('bringing a file in by hand passes the same check as writing one: no program however its path is written, no type Windows acts on', () => {
+  const video = file('Show/Show - 01.mkv', 1000)
+  const refusedWhenBroughtIn = (path) => {
+    const files = [video, file(path)]
+    const held = deliveredFiles(files, [0], { broughtIn: [1] })
+    const row = otherFileRows(files, [0], { broughtIn: [1] }).rows.find((r) => r.index === 1)
+    return !held.has(1) && !canBeBroughtIn(path) && row?.state === 'blocked' && row?.broughtIn === false
+  }
+  // Every shape of the security audit's store tool (tools/secaudit-store-attack.mjs), for each program type it uses.
+  for (const ext of ['exe', 'lnk', 'scr', 'bat', 'apk', 'sh']) {
+    const n = `evil.${ext}`
+    for (const path of [n, `${n}/`, `${n}\\`, `${n}//`, `${n}/.`, `${n}/x/..`, `${n}:/`, `${n}/:`, `${n}/ `, `${n}/\u0001`, `${n}/?`, `sub/${n}`, `evil.${ext[0]}:${ext.slice(1)}`,
+      `${n}:`, `${n}.:`, `${n} :`, `a.mkv:${n}`, n.toUpperCase(), `${'a'.repeat(250)}.${ext}`, `${'a'.repeat(250)}.${ext}?`, `C:/${n}`, `../../${n}`, `sub\\${n}`, `sub\\${n}\\`]) {
+      assert.ok(refusedWhenBroughtIn(path), JSON.stringify(path))
+    }
+  }
+  // Device names, archives, disk images, office files with macros, script and shortcut types beyond the never-written list.
+  for (const path of ['aux.ass', 'prn.ttf', 'CON', 'NUL.mkv', 'Extras.zip', 'Scans.rar', 'Fonts.7z', 'Disc.iso', 'pack.tar', 'pack.gz', 'Booklet.docm', 'sheet.xlsm', 'x.psm1', 'x.svg',
+    'x.appinstaller', 'x.library-ms', 'x.settingcontent-ms', 'x.mht', 'x.jnlp', 'x.desktop', 'x.rdp', 'x.pyw', 'x.mjs', 'Extras.zip/', 'Extras.zi:p']) {
+    assert.ok(refusedWhenBroughtIn(path), path)
+  }
+  // What can still be brought in: pictures, plain documents, text, other subtitles and audio.
+  for (const path of ['Scans/cover.jpg', 'Scans/page 01.png', 'Booklet.pdf', 'readme.txt', 'info.nfo', 'Show - 02.ass', 'OST/01.flac', 'Show: notes?.txt']) {
+    const files = [video, file(path)]
+    assert.ok(canBeBroughtIn(path) && deliveredFiles(files, [0], { broughtIn: [1] }).has(1), path)
+  }
 })
 
 ok('what belongs to an episode, shape by shape', () => {

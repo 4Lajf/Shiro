@@ -206,6 +206,8 @@ export function itemOfRankRow (row) {
       infoHash: HEX40.test(hash) ? hash : '',
       size: Number(row?.size) > 0 ? Number(row.size) : '',
       trusted: !!row?.trusted,
+      ...(row?.trustedBy !== undefined ? { trustedBy: row.trustedBy } : {}),
+      ...(row?.seadex === true ? { seadex: true } : {}),
       remake: !!row?.remake,
       seeders: null,
       releaseIndex: true

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { nzbDownloadUrl, servedNzbSelection, handQueueNzbSelection } from './nzbDelivery.js'
 import { nzbManifestFromXml, trimNzb, parseNzb, fileNameFromSubject } from './nzbManifest.js'
-import { nzbSelectionByEpisodes, nzbSelectionFor } from './nzbSelection.js'
+import { nzbSelectionByEpisodes, nzbSelectionFor, withoutRepairFiles } from './nzbSelection.js'
 import { rankedModalView } from './rankedModal.js'
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8')
@@ -68,8 +68,35 @@ assert.equal(servedNzbSelection([]), null)
   const manifest = nzbManifestFromXml(xml)
   const keep = nzbSelectionByEpisodes(manifest, { episodes: [2] })
   const keptNames = parseNzb(trimNzb(xml, keep)).map((f) => fileNameFromSubject(f.subject))
-  assert.deepEqual(keptNames, ['[G] Show - 02 [1080p].mkv', '[G] Show - 02 [1080p].mkv.par2', '[G] Show - 02 [1080p].mkv.vol00+01.par2', 'Fonts.zip'],
-    'episode 2, its repair set and the non-video files; never episodes 1 and 3')
+  assert.deepEqual(keptNames, ['[G] Show - 02 [1080p].mkv', '[G] Show - 02 [1080p].mkv.par2', '[G] Show - 02 [1080p].mkv.vol00+01.par2'],
+    'episode 2 and its repair set; never episodes 1 and 3, never the archive beside them')
+  // What is handed to the download program is the episode and what belongs to it (security audit 2026-11-11, row 7): a proven
+  // episode's post that also carries an archive, a text file, a program hidden behind a forbidden character and another episode.
+  {
+    const posted = ['[G] Show - 05.mkv', '[G] Show - 05.ass', '[G] Show - 05.eng.srt', '[G] Show - 06.mkv', '[G] Show - 06.ass', 'Extras.rar', 'info.nfo', '[G] Show - 05.mkv.ex:e',
+      '[G] Show - 05.mkv.par2', '[G] Show - 05.mkv.vol00+02.par2', '[G] Show - 06.mkv.par2', 'Extras.rar.par2']
+    const post = `<nzb><head><meta type="title">[G] Show (05-06)</meta></head>${posted.map((n, i) => file(n, `p${i}`)).join('')}</nzb>`
+    const handed = (selection) => { const { keep, refused } = nzbSelectionFor(nzbManifestFromXml(post), selection); return refused ? 'refused' : parseNzb(trimNzb(post, keep)).map((f) => fileNameFromSubject(f.subject)) }
+    assert.deepEqual(handed({ files: ['[G] Show - 05.mkv'], archive: false }), ['[G] Show - 05.mkv', '[G] Show - 05.ass', '[G] Show - 05.eng.srt', '[G] Show - 05.mkv.par2', '[G] Show - 05.mkv.vol00+02.par2'],
+      "the proven episode, its two subtitle files and its own repair set: no archive, no text file, no hidden program, nothing of episode 6")
+    assert.deepEqual(handed({ episodes: [6] }), ['[G] Show - 06.mkv', '[G] Show - 06.ass', '[G] Show - 06.mkv.par2'], 'a hand queue by episode is narrowed the same way')
+    // One repair set over the whole post: handed over only when nothing of the post is left out (else the download program
+    // would rebuild the left-out files from it).
+    const whole = (names) => `<nzb><head><meta type="title">[G] Show - 07</meta></head>${names.map((n, i) => file(n, `w${i}`)).join('')}</nzb>`
+    const set = ['[G] Show - 07.par2', '[G] Show - 07.vol00+04.par2']
+    const clean = whole(['[G] Show - 07.mkv', '[G] Show - 07.ass', ...set])
+    const cleanKeep = nzbSelectionFor(nzbManifestFromXml(clean), { files: ['[G] Show - 07.mkv'], archive: false }).keep
+    assert.deepEqual(parseNzb(trimNzb(clean, cleanKeep)).map((f) => fileNameFromSubject(f.subject)), ['[G] Show - 07.mkv', '[G] Show - 07.ass', ...set], 'nothing left out: the repair set comes')
+    // An automatic download of a post nobody vouches for: no repair file at all, whatever it is named (the main process applies
+    // this after the selection). A post that is only repair data hands over nothing.
+    const bare = (xml) => parseNzb(trimNzb(xml, withoutRepairFiles(nzbManifestFromXml(xml)))).map((f) => fileNameFromSubject(f.subject))
+    assert.deepEqual(bare(clean), ['[G] Show - 07.mkv', '[G] Show - 07.ass'])
+    assert.deepEqual(bare(trimNzb(post, nzbSelectionFor(nzbManifestFromXml(post), { files: ['[G] Show - 05.mkv'], archive: false }).keep)), ['[G] Show - 05.mkv', '[G] Show - 05.ass', '[G] Show - 05.eng.srt'])
+    assert.deepEqual(withoutRepairFiles(nzbManifestFromXml(whole(set))), [])
+    const padded = whole(['[G] Show - 07.mkv', '[G] Show - 07.ass', 'setup.exe', ...set])
+    const paddedKeep = nzbSelectionFor(nzbManifestFromXml(padded), { files: ['[G] Show - 07.mkv'], archive: false }).keep
+    assert.deepEqual(parseNzb(trimNzb(padded, paddedKeep)).map((f) => fileNameFromSubject(f.subject)), ['[G] Show - 07.mkv', '[G] Show - 07.ass'], 'a program left out: the set that could rebuild it stays out too')
+  }
   assert.equal(nzbSelectionByEpisodes(manifest, { episodes: [7] }), null, 'no file states the episode: no opinion, the whole post')
   const unnamed = nzbManifestFromXml(`<nzb>${file('abc123.mkv', 'u1')}${file('def456.mkv', 'u2')}</nzb>`)
   assert.equal(nzbSelectionByEpisodes(unnamed, { episodes: [2] }), null, 'names that state no episode: the whole post')

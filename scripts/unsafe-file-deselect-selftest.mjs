@@ -44,10 +44,14 @@ const { default: TorrentClient } = await import('../client/core/webtorrent.js')
     { path: 'Show/Show - 01.mkv.ex:e', length: 20_000 },
     { path: 'Show/setup.l:nk', length: 500 },
     { path: 'Show/What?! - 01.ass', length: 500 },
-    { path: 'Show/run.bat|', length: 500 }
+    { path: 'Show/run.bat|', length: 500 },
+    // second pass: a path ending in a separator, or in a part that comes to nothing, is the file before it
+    { path: 'Show/evil.exe/', length: 500 },
+    { path: 'Show/evil.scr/:', length: 500 },
+    { path: 'Show/aux.ass', length: 500 }
   ]
   const store = new UnsafeFileGuardStore(16 * 1024, { files, path: path.join(tmpdir(), 'shiru-unsafe-name-test-never-written'), name: 'Show' })
-  assert.deepEqual(store.refusedFileIndexes, [1, 2, 4], 'the three hidden programs are refused')
+  assert.deepEqual(store.refusedFileIndexes, [1, 2, 4, 5, 6, 7], 'the hidden programs and the device name are refused')
   const written = store.files.map(file => path.basename(file.path))
   assert.deepEqual(written, ['Show - 01.mkv', 'What! - 01.ass'], 'only the video and the subtitle would be written, under their written names')
   for (const name of written) assert.ok(!isDangerousTorrentFileName(name), `${name} is not a program`)

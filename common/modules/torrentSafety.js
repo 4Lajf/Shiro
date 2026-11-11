@@ -31,16 +31,43 @@ const EXT_SET = new Set(DANGEROUS_TORRENT_EXTENSIONS)
 // The two slashes are path separators here and are split on first.
 const DROPPED_ON_WRITE = /[<>:"|?*\u0000-\u001F]/g
 
+// Names Windows opens as a device, not a file, whatever follows a dot (`aux.ass`, `CON.mkv`).
+const DEVICE_NAME = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)$/i
+
 /**
- * The last part of a torrent file's path as it ends up on disk: without the characters the file
- * store drops, and without the trailing dots and spaces Windows drops.
+ * The name a torrent file ends up under on disk, read from its path the way the file store and
+ * Windows read it (security audit 2026-11-11, row 3 and its second pass):
+ * - separators at the end are ignored, so `evil.exe/` is the file `evil.exe`;
+ * - the last part loses the characters the store drops;
+ * - a part that is `.` or comes to nothing (`:`, a space, `. .`) names nothing, and `..` takes the
+ *   part before it away, so `evil.exe/:` and `evil.exe/x/..` are the file `evil.exe`;
+ * - trailing dots and spaces are dropped, as Windows drops them.
+ * Never the whole path: a path with no name left is the empty string.
  * @param {string} fileName a file's name or path inside a torrent
  * @returns {string}
  */
 export function writtenFileName (fileName) {
-  const raw = String(fileName || '')
-  const base = raw.split(/[\x2f\x5c]/).pop() || raw
-  return base.replace(DROPPED_ON_WRITE, '').replace(/[.\s]+$/u, '')
+  const parts = String(fileName || '').split(/[\x2f\x5c]/)
+  let end = parts.length
+  while (end > 0 && parts[end - 1] === '') end--
+  if (!end) return ''
+  parts[end - 1] = parts[end - 1].replace(DROPPED_ON_WRITE, '')
+  const kept = []
+  for (const part of parts.slice(0, end)) {
+    if (part === '..') { kept.pop(); continue }
+    const name = part.replace(/[.\s]+$/u, '')
+    if (name) kept.push(name)
+  }
+  return kept.at(-1) || ''
+}
+
+/**
+ * Whether a written name is one Windows opens as a device (`CON`, `NUL`, `COM1`, `LPT1`, `AUX`,
+ * `PRN`, `CONIN$`, `CONOUT$`), with any extension.
+ * @param {string} name `writtenFileName(...)`
+ */
+function isDeviceName (name) {
+  return DEVICE_NAME.test(String(name || '').split('.')[0].replace(/\s+$/u, ''))
 }
 
 /**
@@ -57,6 +84,7 @@ export function writtenFileName (fileName) {
  * writes (`< > : " | ? *` and control characters; fs-chunk-store with
  * filename-reserved-regex), so `evil.ex:e`, `evil.exe?` and `setup.l:nk` land as
  * `evil.exe` and `setup.lnk`. They are dropped here first, then the trailing dots and spaces.
+ * A name Windows opens as a device (`aux.ass`, `CON.mkv`) is refused whatever its extension.
  *
  * @param {string} fileName
  * @returns {boolean}
@@ -65,6 +93,7 @@ export function isDangerousTorrentFileName (fileName) {
   const raw = String(fileName || '').trim()
   if (!raw) return false
   const base = writtenFileName(raw).toLowerCase()
+  if (isDeviceName(base)) return true
   const dot = base.lastIndexOf('.')
   if (dot < 0 || dot === base.length - 1) return false
   return EXT_SET.has(base.slice(dot + 1))
