@@ -1,7 +1,8 @@
 /**
  * A play or a download started outside the release window, with the server's file choice when its list has the release
- * (seasonal/grab/servedChoiceCore.js says why and when). The download / watch icon (TorrentButton.svelte) and a feed
- * notification's click (rss.js) start through these two instead of `add` / `stage` directly.
+ * (seasonal/grab/servedChoiceCore.js says why and when). The download / watch icon (TorrentButton.svelte) starts through these
+ * two instead of `add` / `stage` directly. A feed notification's click does not: rss.js stays upstream's file byte for byte
+ * (rss-feeds-selftest.mjs), so that click still starts as it always did.
  */
 import { add, stage } from '@/modules/torrent.js'
 import { settings } from '@/modules/settings.js'

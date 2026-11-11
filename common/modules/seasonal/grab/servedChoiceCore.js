@@ -1,7 +1,7 @@
 /**
  * The server's file choice for a release that is started outside the release window (coordinator 2026-11-11, on the owner's
  * "so that should never happen becuaseour server chooses for everything right?"): the download / watch icon on an episode card or
- * an Inbox row, and a feed notification's click. The show and the episode are known there, so the episode's list is read and,
+ * an Inbox row. The show and the episode are known there, so the episode's list is read and,
  * when it lists the release (by its hash), the files the server proved for it are what is downloaded or played, as for a row
  * clicked in the release window (torrentDelivery.js `rowDeliveryStage`). Not listed, no list, or no answer in time: as before
  * (the engine picks by file name).
