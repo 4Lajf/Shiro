@@ -299,6 +299,7 @@ class AnimeSchedule {
         res.catch(error => {
             if (settings.value.toasts.includes('All') || settings.value.toasts.includes('Errors')) {
                 toast.error('Schedule not loaded', {
+                    raw: error,
                     description: 'The schedule could not be loaded. Try again in a minute.'
                 })
             }

@@ -73,7 +73,7 @@
           duration: 10_000
         })
       } else {
-        toast.error('Login Failed', { description: error.message, duration: 10_000 })
+        toast.error('Login Failed', { description: 'Signing in did not work. Try again.', raw: error, duration: 10_000 })
       }
     })
   }

@@ -3,6 +3,7 @@ import { writable } from 'simple-store-svelte'
 import { alToken, settings } from '@/modules/settings.js'
 import { codes, getRandomInt } from '@/modules/util.js'
 import { plainStatusLine, plainErrorNote } from '@/modules/plainWords.js'
+import '@/modules/errorDetails.js' // every error pop-up takes `raw` (the "Show error details" switch)
 import { patientAbort } from '@/modules/patientAbort.js'
 import Debug from 'debug'
 const trace = Debug('net:networking')
@@ -29,6 +30,8 @@ export async function printError(title, description, error) {
     const note = plainErrorNote(title, description, error)
     toast.error(note.title, {
       description: note.description,
+      // The caller's own words and the error itself, for "Show error details" (errorDetails.js).
+      raw: [`${title}: ${String(description || '').trim().replace(/\n+/g, ' ')}`, error],
       duration: 10_000
     })
   }
@@ -244,6 +247,7 @@ function newOutageChecker({ key, ping, detect, offlineEvent, onlineEvent, retryR
             : plainStatusLine(error)
           toast.error(title, {
             description: detail,
+            raw: error,
             duration: duration ?? 45_000,
             ...(action ? { action } : {})
           })

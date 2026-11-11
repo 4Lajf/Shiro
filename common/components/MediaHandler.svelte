@@ -72,6 +72,7 @@
       handleFiles(fileList, targetFile).catch(e => {
             toast.error('Could not open the file', {
                 description: plainFileError(e?.message || String(e)),
+                raw: e,
                 duration: 30000
             })
           debug(e)
@@ -530,6 +531,7 @@
       handleFiles(files).catch(e => {
           toast.error('Could not open the file', {
               description: plainFileError(e?.message || String(e)),
+                raw: e,
               duration: 30000
           })
         debug(e)

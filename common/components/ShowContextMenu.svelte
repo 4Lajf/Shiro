@@ -162,7 +162,7 @@
     } catch (err) {
       // The error's own text is for the log, not the viewer (plain-words sweep 2026-11-11).
       console.error('grab failed', err)
-      toast.error(showName(), { description: 'Could not get this episode. Try again, or pick a release yourself.' })
+      toast.error(showName(), { description: 'Could not get this episode. Try again, or pick a release yourself.', raw: err })
     } finally {
       grabbing = false
     }

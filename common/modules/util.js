@@ -703,6 +703,8 @@ export const defaults = {
   torrentPathNew: undefined,
   // The viewer answered where downloads go (a folder, or the temporary one for now): the question is not asked again.
   downloadFolderAsked: false,
+  // Settings -> App -> Troubleshooting: the raw error under the app's own error lines, with a copy button (errorDetails.js).
+  showErrorDetails: false,
   libraryFolders: [],
   donate: true,
   /** Shows Lobby (Watch Together) in the sidebar. */

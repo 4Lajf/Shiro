@@ -481,6 +481,7 @@
     } catch (err) {
       console.error('progress update failed', err)
       toast.error('Your progress was not saved', {
+        raw: err,
         description: 'Try again in a moment.',
         duration: 5000
       })

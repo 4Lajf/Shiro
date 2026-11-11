@@ -3,6 +3,7 @@
   import { rememberEmptyWindow, waitPromiseFor } from '@/modules/seasonal/grab/waitingForRelease.js'
   import { clickedRowPayload, bytesToBase64 } from '@/modules/seasonal/grab/clickedRow.js'
   import { humanDay, humanDayTime } from '@/modules/humanDate.js'
+  import ErrorDetails from '@/components/ErrorDetails.svelte'
   import { debounce, matchPhrase, fastPrettyBytes } from '@/modules/util.js'
   import { plainUsenetError, ownLines, WORDS } from '@/modules/plainWords.js'
   import { add, stage } from '@/modules/torrent.js'
@@ -384,7 +385,7 @@
       return Promise.resolve({ errors: [{ message: promised ? ['No release of this episode has been found yet.', 'We keep checking.'] : ['No release of this episode has been found yet.'] }], errorCardOnly: true })
     }
     // The outage lines are the app's own (rankedModal.js RANK_OUTAGE_MESSAGES): shown as written.
-    return Promise.resolve({ errors: [{ message: ownLines(got.message) }], errorCardOnly: true })
+    return Promise.resolve({ errors: [{ message: ownLines(got.message) }], errorCardOnly: true, raw: `release list: ${got.status}${got.retryAfterSeconds ? `, asked to wait ${got.retryAfterSeconds} s` : ''}${got.error ? `, ${got.error}` : ''}` })
   }
 
   /**
@@ -730,8 +731,10 @@
   /** @param {import('../../../../extensions').TorrentResult} result */
   // A clicked release is checked before the engine gets it (clickedRow.js): its own .torrent, proven by its hash, or its magnet.
   let starting = false
+  /** Why the last clicked release was not started (clickedRow.js `error`), for "Show error details". */
+  let startError = ''
   function rowNotStarted () {
-    toast.error('This release was not started', { description: 'Its link leads to a different release. Pick another one.', duration: 8_000 })
+    toast.error('This release was not started', { description: 'Its link leads to a different release. Pick another one.', raw: startError, duration: 8_000 })
   }
 
   async function play (result) {
@@ -755,7 +758,7 @@
     const asked = { media: search?.media, episode: search?.episode, ...(served?.paths.length ? { servedFiles: served.paths } : {}), ...(served ? { delivery: served } : {}) }
     starting = true
     const payload = await clickedRowPayload(result).finally(() => { starting = false })
-    if (!payload.id) return rowNotStarted()
+    if (!payload.id) { startError = `${payload.error || 'rejected'} (${result.hash || 'no hash'}, ${result.link || 'no link'})`; return rowNotStarted() }
     const bytes = payload.id instanceof Uint8Array
     add(bytes ? bytesToBase64(payload.id) : payload.id, asked, result.hash, undefined, bytes)
     close()
@@ -804,7 +807,7 @@
     const asked = { media: search?.media, episode: search?.episode }
     starting = true
     const payload = await clickedRowPayload(result).finally(() => { starting = false })
-    if (!payload.id) return rowNotStarted()
+    if (!payload.id) { startError = `${payload.error || 'rejected'} (${result.hash || 'no hash'}, ${result.link || 'no link'})`; return rowNotStarted() }
     stage(payload.id, asked, result.hash, undefined, served?.episodes, served?.opts)
     toast.success('Queued for download')
     // A picked release ends the search (owner 2026-11-02: "after clicking an episode the modal should close").
@@ -966,10 +969,10 @@
         return
       }
       debug('Usenet hand-off refused', res?.error)
-      toast.error("Download couldn't start", { description: plainUsenetError(res?.error) })
+      toast.error("Download couldn't start", { description: plainUsenetError(res?.error), raw: res?.error })
     } catch (e) {
       debug('Usenet hand-off failed', e)
-      toast.error("Download couldn't start", { description: plainUsenetError(e?.message || String(e)) })
+      toast.error("Download couldn't start", { description: plainUsenetError(e?.message || String(e)), raw: e })
     }
   }
 
@@ -1206,6 +1209,7 @@
         <div class='mt-80'>
           {hideErrors()}
           <ErrorCard promise={Promise.resolve(errorResult)} />
+          <ErrorDetails raw={errorResult.raw} />
           <!-- No download of the episode at all, but the show streams officially (coordinator 2026-11-10: 10 of 30 sampled episodes with
                no release exist only as official streams). The streams themselves are listed only on the show's info page, beside the
                trailers (owner rule R27, 2026-11-03: "reserved for the anime info page"): this says so and opens it there. -->

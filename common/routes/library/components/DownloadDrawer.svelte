@@ -99,7 +99,7 @@
       if (!SUPPORTS.isAndroid) await verifyDiskMap((p) => COMMON.pathExists(p))
     } catch (err) {
       scanErrors = [{ root: '', message: err?.message || String(err) }]
-      toast.error('Your downloads could not be checked', { description: 'A folder could not be read. Check that it is still there.', duration: 6000 })
+      toast.error('Your downloads could not be checked', { description: 'A folder could not be read. Check that it is still there.', raw: err, duration: 6000 })
     } finally {
       $loadingSession = false
       scanning = false

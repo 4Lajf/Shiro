@@ -53,10 +53,12 @@ assert.ok(!/TypeError|undefined|MediaList/.test(LIST_NOT_LOADED))
   }
   assert.equal(plainShownError('Failed to load your AniList anime lists (HTTP 503). The request timed out or returned no data. Try again shortly.'), LIST_NOT_LOADED)
   assert.equal(plainShownError('Not signed in to AniList. Open Profiles and log in again.'), 'Not signed in to AniList. Open Profiles and log in again.')
-  // An own line is the whole message: the card shows no "Details" fold under it; a raw text keeps its fold.
+  // An own line is the whole message. The raw text behind a line is shown by the one "Show error details" component (off by
+  // default; scripts/error-details-selftest.mjs), never by a fold of the card's own.
   for (const text of [...own.filter((t) => /list|signed in|session/i.test(t) && plainShownError(t) !== 'Something went wrong. Try again in a minute.'), LIST_NOT_LOADED]) assert.equal(isOwnShownLine(text), true, text)
   for (const text of ['The request timed out', 'Too Many Requests.', "Cannot read properties of undefined (reading 'MediaListCollection')", '', null]) assert.equal(isOwnShownLine(text), false, String(text))
-  assert.ok(read('../common/components/cards/ErrorLine.svelte').includes('{#if raw && raw !== plain && !isOwnShownLine(raw)}'))
+  const errorLine = read('../common/components/cards/ErrorLine.svelte')
+  assert.ok(errorLine.includes('<ErrorDetails {raw} line={plain} />') && !errorLine.includes('<details'))
   // Nor a "Something went wrong." above it (owner 2026-11-02: restating what is already said is "ai sloppy"): the card's heading
   // for a thrown error is left out when the error's text is the app's own line.
   const card = read('../common/components/cards/ErrorCard.svelte').replace(/\r\n/g, '\n')

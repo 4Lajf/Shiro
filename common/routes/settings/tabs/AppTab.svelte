@@ -16,6 +16,7 @@
       location.reload()
     } catch (error) {
       toast.error('Import failed', {
+        raw: error,
         description: 'The clipboard does not hold copied settings.',
         duration: 5_000
       })
@@ -26,6 +27,7 @@
     COMMON.exportLog().then(({ error, cancelled = false }) => {
       if (error) {
         toast.error('Log Not Saved', {
+          raw: error,
           description: 'The log could not be saved there.',
           duration: 10_000
         })
@@ -225,6 +227,12 @@
   <button type='button' use:click={writeAppInfo} class='btn btn-primary d-flex align-items-center justify-content-center'><span class='text-truncate'>Copy to Clipboard</span></button>
 </SettingCard>
 
+<SettingCard title='Show Error Details' description="Adds the full error text under the app's error messages, with a button to copy it. Useful when reporting a problem.">
+  <div class='custom-switch fit-content'>
+    <input type='checkbox' id='show-error-details' bind:checked={settings.showErrorDetails} />
+    <label for='show-error-details'>{settings.showErrorDetails ? 'On' : 'Off'}</label>
+  </div>
+</SettingCard>
 <SettingCard title='Log Output' description='Save the log to a file, or clear it.'>
   <div class='d-inline-flex flex-column'>
     <button type='button' use:click={exportLog} class='btn btn-primary d-flex align-items-center justify-content-center px-40'><span class='text-truncate'>Save Log</span></button>

@@ -560,8 +560,10 @@ function notify(type, detail) {
       if ((detail.message || detail)?.toLowerCase()?.includes(exclude)) return
     }
     const { title, description } = plainTorrentNotice(type, '' + (detail.message || detail))
-    if (type === 'warn') toast.warning(title, { description })
-    else if (type === 'error') toast.error(title, { description })
+    // The engine's own text, for "Show error details" (errorDetails.js): shown under the plain line when it was reworded.
+    const raw = '' + (detail.message || detail)
+    if (type === 'warn') toast.warning(title, { description, raw })
+    else if (type === 'error') toast.error(title, { description, raw })
     else toast(title, { description })
   }
 }

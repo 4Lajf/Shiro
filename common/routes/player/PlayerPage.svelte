@@ -1503,6 +1503,7 @@
         debug('A network error caused the video download to fail part-way.', target.error)
         saveAnimeProgress(true)
         toast.error('The video stopped loading', {
+          raw: target.error,
           description: 'Close this message to try again.',
           duration: Infinity,
           onDismiss: () => target.load()
@@ -1512,6 +1513,7 @@
         debug('The video playback was aborted due to a corruption problem or because the video used features your browser did not support.', target.error)
         saveAnimeProgress(true)
         toast.error('This video stopped playing', {
+          raw: target.error,
           description: 'Part of the file is damaged. Close this message to try again.',
           duration: Infinity,
           onDismiss: () => target.load()
@@ -1522,6 +1524,7 @@
           debug('The video could not be loaded, either because the server or network failed or because the format is not supported.', target.error)
           saveAnimeProgress(true)
           toast.error('This video cannot be played', {
+            raw: target.error,
             description: 'It could not be loaded, or its format is not supported. Try another release, or turn off Auto-Select Torrents in Settings → Extensions.',
             duration: 30_000
           })

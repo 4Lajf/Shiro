@@ -9,6 +9,7 @@
 
 <script>
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
+  import ErrorDetails from '@/components/ErrorDetails.svelte'
   import { status } from '@/modules/networking.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { page } from '@/modules/navigation.js'
@@ -224,6 +225,7 @@
       if (!res?.ok) {
         console.error('Syncplay connect failed', res?.error)
         toast.error(plainSyncplayError(res?.error) || 'Could not connect to that server.', {
+          raw: res?.error,
           duration: 12_000
         })
         return
@@ -425,6 +427,7 @@
                 <CircleAlert class='flex-shrink-0' size='1.6rem' />
                 <span>{plainSyncplayError($syncplayState.lastError)}</span>
               </div>
+              <ErrorDetails raw={$syncplayState.lastError} line={plainSyncplayError($syncplayState.lastError)} />
             {/if}
           </div>
         </section>

@@ -297,5 +297,5 @@ export async function loadRankedModal ({ client, anilistId, episode, resolution 
   const got = await client.rank({ anilistId, episode }, prefs)
   if (got?.status === 'ok') return { status: 'ok', view: rankedModalView(got.body, { episode, checks, allowAdult }), source: 'rank' }
   const status = got?.status === 'none' || got?.status === 'refused' || got?.status === 'busy' ? got.status : 'unreachable'
-  return { status, message: status === 'none' ? null : RANK_OUTAGE_MESSAGES[status], ...(got?.retryAfterSeconds ? { retryAfterSeconds: got.retryAfterSeconds } : {}) }
+  return { status, message: status === 'none' ? null : RANK_OUTAGE_MESSAGES[status], ...(got?.retryAfterSeconds ? { retryAfterSeconds: got.retryAfterSeconds } : {}), ...(typeof got?.error === 'string' ? { error: got.error } : {}) }
 }
