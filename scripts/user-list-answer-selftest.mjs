@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { userListAnswer, LIST_NOT_LOADED } from '../common/modules/providers/userListAnswer.js'
-import { plainShownError } from '../common/modules/plainWords.js'
+import { plainShownError, isOwnShownLine } from '../common/modules/plainWords.js'
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
 
@@ -53,6 +53,10 @@ assert.ok(!/TypeError|undefined|MediaList/.test(LIST_NOT_LOADED))
   }
   assert.equal(plainShownError('Failed to load your AniList anime lists (HTTP 503). The request timed out or returned no data. Try again shortly.'), LIST_NOT_LOADED)
   assert.equal(plainShownError('Not signed in to AniList. Open Profiles and log in again.'), 'Not signed in to AniList. Open Profiles and log in again.')
+  // An own line is the whole message: the card shows no "Details" fold under it; a raw text keeps its fold.
+  for (const text of [...own.filter((t) => /list|signed in|session/i.test(t) && plainShownError(t) !== 'Something went wrong. Try again in a minute.'), LIST_NOT_LOADED]) assert.equal(isOwnShownLine(text), true, text)
+  for (const text of ['The request timed out', 'Too Many Requests.', "Cannot read properties of undefined (reading 'MediaListCollection')", '', null]) assert.equal(isOwnShownLine(text), false, String(text))
+  assert.ok(read('../common/components/cards/ErrorLine.svelte').includes('{#if raw && raw !== plain && !isOwnShownLine(raw)}'))
   // A site's or a library's raw text still gets the general line.
   assert.equal(plainShownError('The request timed out'), 'This took too long. Try again.')
   assert.equal(plainShownError('Too Many Requests.'), 'The site is busy right now. Try again in a minute.')

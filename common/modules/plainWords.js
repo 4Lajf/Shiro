@@ -234,6 +234,16 @@ const OWN_LIST_NOT_LOADED = /^Failed to load your (AniList |MyAnimeList )?anime 
 const OWN_SHOWN_AS_WRITTEN = [/^Not signed in to (AniList|MyAnimeList)\. /, /^(AniList|MyAnimeList) session has expired\. /]
 
 /**
+ * Whether a text the card is about to show is the app's own line (about the viewer's list or sign-in). Such a line is the whole
+ * message: no "Details" fold under it (seen 2026-11-11: the fold held the app's own longer wording of the same thing).
+ * @param {string | null | undefined} raw
+ */
+export function isOwnShownLine (raw) {
+  const text = String(raw ?? '').trim()
+  return text === LIST_NOT_LOADED || OWN_LIST_NOT_LOADED.test(text) || OWN_SHOWN_AS_WRITTEN.some((pattern) => pattern.test(text))
+}
+
+/**
  * An error the empty-state card shows (ErrorCard.svelte via ErrorLine.svelte): the code's or a source's own text, in plain words.
  * The raw text stays behind a "Details" fold there. The app's own messages never come here: they are handed over as `ownLines`.
  * @param {string | null | undefined} raw
