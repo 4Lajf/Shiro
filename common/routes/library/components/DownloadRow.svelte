@@ -460,7 +460,9 @@
   }
 </script>
 
-<svelte:window on:keydown={onWindowKey} />
+<!-- In the capture phase: the row's own parts stop key presses from leaving them (the "More" button's slot does), and after a click on
+     "More" the focus is on that button, so a listener further out never heard Esc (seen 2026-11-11: the menu stayed open). -->
+<svelte:window on:keydown|capture={onWindowKey} />
 <div
   role='button'
   tabindex='0'
