@@ -9,6 +9,7 @@
  * With no URL, `connectReleaseIndexEvents` does nothing.
  */
 import { addReleaseIndexCandidateSource } from './releaseIndexSearch.js'
+import { removedRelease } from './removedRelease.js'
 import { sukebeiIdOf } from './sukebei.js'
 
 export const LEAD_TTL_MS = 3 * 24 * 3600 * 1000
@@ -170,7 +171,7 @@ export function pollReleaseIndexLatest ({ url, fetch: fetchImpl = globalThis.fet
  * @param {{ url?: string | null, fetch?: typeof fetch, wake?: (t: { anilistId: number, episode: number }) => any, store?: ReturnType<typeof createLeadStore>,
  *   wakeGapMs?: number, now?: () => number, intervalMs?: number }} o `url` is the index's `latest.json`, re-read every `intervalMs`
  */
-export function connectReleaseIndexEvents ({ url = null, fetch: fetchImpl, wake = () => {}, store = createLeadStore(), wakeGapMs = 60000, now = Date.now, intervalMs } = {}) {
+export function connectReleaseIndexEvents ({ url = null, fetch: fetchImpl, wake = () => {}, removed = () => {}, store = createLeadStore(), wakeGapMs = 60000, now = Date.now, intervalMs } = {}) {
   if (!url) return { close () {}, store, connected: false }
   const removeSource = addReleaseIndexCandidateSource((target) => store.rowsFor(target))
   const woke = new Map()
@@ -183,6 +184,9 @@ export function connectReleaseIndexEvents ({ url = null, fetch: fetchImpl, wake 
   }
   /** @param {any} event */
   const onEvent = (event) => {
+    // A release its site removed (or found again): handed on as it is, never a lead (removedRelease.js).
+    const gone = removedRelease(event)
+    if (gone) return void Promise.resolve().then(() => removed(gone)).catch(() => {})
     const changed = answerChanged(event)
     if (changed) return wakeOnce(changed.anilistId, changed.episode, 'answer-changed')
     const lead = eventLead(event)

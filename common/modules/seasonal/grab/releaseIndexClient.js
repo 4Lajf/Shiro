@@ -487,7 +487,7 @@ function flushSharedSeeders () {
  * Connect the index at `url` to the search hooks and its events to AutoGrab (`wake`); an empty url disconnects. Returns the client.
  * @param {{ url?: string | null, fetch?: typeof fetch, wake?: (t: { anilistId: number, episode: number }) => any }} o
  */
-export function connectReleaseIndex ({ url, fetch: fetchImpl, wake } = {}) {
+export function connectReleaseIndex ({ url, fetch: fetchImpl, wake, removed } = {}) {
   events?.close()
   events = null
   connected = null
@@ -504,7 +504,7 @@ export function connectReleaseIndex ({ url, fetch: fetchImpl, wake } = {}) {
   const client = createReleaseIndexClient({ base, fetch: fetchImpl })
   setReleaseIndexCandidateSource(client.rows)
   // `latest.json`, re-read every few minutes (a static file: free).
-  events = connectReleaseIndexEvents({ url: `${base}/latest.json`, fetch: fetchImpl, wake })
+  events = connectReleaseIndexEvents({ url: `${base}/latest.json`, fetch: fetchImpl, wake, removed })
   connected = client
   connectedBase = base
   return client
@@ -518,9 +518,9 @@ export function connectReleaseIndex ({ url, fetch: fetchImpl, wake } = {}) {
  * every settings change; returns the client or null.
  * @param {{ enabled: boolean, url?: string | null, fetch?: typeof fetch, wake?: (t: { anilistId: number, episode: number }) => any }} o
  */
-export function followShiruSource ({ enabled, url, fetch: fetchImpl, wake }) {
+export function followShiruSource ({ enabled, url, fetch: fetchImpl, wake, removed }) {
   if (!enabled) return connected || events ? connectReleaseIndex({ url: '' }) : null
   const base = releaseIndexBase(url)
   if (connected && base && base === connectedBase) return connected
-  return connectReleaseIndex({ url, fetch: fetchImpl, wake })
+  return connectReleaseIndex({ url, fetch: fetchImpl, wake, removed })
 }

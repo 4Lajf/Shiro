@@ -308,7 +308,7 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
 // search of its own.
 {
   const client = readFileSync(new URL('../common/modules/seasonal/grab/client.js', import.meta.url), 'utf8')
-  assert.match(client, /appSettings\.subscribe\(\(s\) => \{\s*followShiruSource\(\{ enabled: shiruSourceEnabled\(s\), url: s\?\.releaseIndexUrl \?\? RELEASE_INDEX_DEFAULT_URL, wake: wakeForReleaseIndexEvent \}\)/,
+  assert.match(client, /appSettings\.subscribe\(\(s\) => \{\s*followShiruSource\(\{ enabled: shiruSourceEnabled\(s\), url: s\?\.releaseIndexUrl \?\? RELEASE_INDEX_DEFAULT_URL, wake: wakeForReleaseIndexEvent, removed: stopRemovedRelease \}\)/,
     'every settings change: connected while the switch is on, disconnected while it is off')
   assert.doesNotMatch(client, /connectReleaseIndex\(/, 'no connect of its own that ignores the switch')
   const source = readFileSync(new URL('../common/modules/extensions/shiruSource.js', import.meta.url), 'utf8')
