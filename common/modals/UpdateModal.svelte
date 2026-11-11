@@ -78,8 +78,7 @@
   const updateProgress = writable(0)
   COMMON.onUpdateProgress((progress) => updateProgress.set(progress))
   setTimeout(() => COMMON.checkForUpdates(updateChannel.value), 2_500).unref?.()
-  // Hourly after the start-up check: every check asks GitHub for the release feed, and releases do not come every five minutes.
-  setInterval(() => COMMON.checkForUpdates(updateChannel.value), 60 * 60_000).unref?.()
+  setInterval(() => COMMON.checkForUpdates(updateChannel.value), 30 * 60 * 1_000).unref?.()
 </script>
 <script>
   $: $updateState === 'ready' && modal.open(modal.UPDATE_PROMPT)
