@@ -50,7 +50,7 @@ for (const fact of ['Not enough free space for', 'It is paused. Free up space, t
 }
 // The release window's own messages reach the empty-state card as lists of their sentences, which the card shows as written
 // (2026-11-11: "Episode 5 airs Sat Nov 14 2026." and the outage lines were shown as "Something went wrong. Try again in a minute.").
-assert.deepEqual(ownLines('Episode 5 airs Sat Nov 14 2026.'), ['Episode 5 airs Sat Nov 14 2026.'])
+assert.deepEqual(ownLines('Episode 5 airs in 3d 5h 30m.'), ['Episode 5 airs in 3d 5h 30m.'])
 for (const line of Object.values(RANK_OUTAGE_MESSAGES)) {
   const lines = ownLines(line)
   assert.equal(lines.join(' '), line, 'nothing of the message is lost')
@@ -62,7 +62,8 @@ assert.deepEqual(ownLines("Shiru couldn't reach the release list. Check your con
 assert.deepEqual(ownLines(null), [])
 {
   const win = readFileSync(new URL('../common/modals/torrent/components/ReleaseSearch.svelte', import.meta.url), 'utf8')
-  assert.equal((win.match(/message: \[notAired\]/g) || []).length, 2, 'both "not aired yet" places hand the card a list')
+  // "Not aired yet" is the window's own line too (a countdown, humanDate.js `airsLine`), handed over as a list in both places.
+  assert.equal((win.match(/message: \[airsLine\(notAired\.what, notAired\.at\)\.line\]/g) || []).length, 2, 'both "not aired yet" places hand the card a list')
   assert.ok(win.includes('message: ownLines(got.message)'), "the outage line is handed over as the app's own")
   assert.ok(!/message: (notAired|got\.message)\b/.test(win), 'no own message is handed over as a plain string')
   const card = readFileSync(new URL('../common/components/cards/ErrorCard.svelte', import.meta.url), 'utf8')

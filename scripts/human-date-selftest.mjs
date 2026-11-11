@@ -93,7 +93,7 @@ for (const fine of ["date.toLocaleDateString(undefined, { weekday: 'short' })", 
 
 // The release window uses the helper for its two dated lines.
 const win = readFileSync(join(root, 'common/modals/torrent/components/ReleaseSearch.svelte'), 'utf8')
-assert.ok(win.includes("{@const airs = airsLine(errorResult.notAired.what, errorResult.notAired.at, { now: $minute })}"))
+assert.ok(win.includes('{@const airs = airsLine(errorResult.notAired.what, errorResult.notAired.at, { now: $minute })}'))
 assert.ok(win.includes("<div class='font-size-22 text-center text-muted' title={airs.date || undefined}>{airs.line}</div>"))
 
 // An episode that has not aired: a countdown in the line, the day for the hover text (owner 2026-11-11: "make it "Episode 5 airs
