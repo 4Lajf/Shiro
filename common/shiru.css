@@ -12,19 +12,6 @@
   --tip-divider: var(--dm-dropdown-divider-bg-color);
 }
 
-/* Plain highlights only (owner 2026-11-02): quartermoon underlines every link on hover (`a:hover`); no link here does. A link's
-   hover is its brighter colour alone. */
-a:hover {
-    text-decoration: none;
-}
-@media (hover: hover) and (pointer: fine) {
-  /* Plain highlight (owner 2026-11-02): hover is brighter text, never an underline (over css.css's .custom-link:hover). */
-  .custom-link:hover {
-      text-decoration: none;
-      color: var(--tertiary-color-light);
-  }
-}
-
 /* No coloured edge stripe: the fill carries the meaning (owner 2026-11-03, plain highlights only; over css.css's .alert). */
 .alert {
   border-left: 0;
