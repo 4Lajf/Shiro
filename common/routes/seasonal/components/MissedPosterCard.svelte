@@ -576,11 +576,16 @@
 
       <div
         class="progress-hit"
-        role="presentation"
+        role="button"
+        tabindex="0"
+        aria-label="Watched, on disk and missing episodes"
+        aria-expanded={progressHover}
         data-popover-trigger
         class:open={progressHover}
         on:pointerenter={onProgressEnter}
         on:pointerleave={onProgressLeave}
+        on:focusin={onProgressEnter}
+        on:focusout={onProgressLeave}
         on:click|stopPropagation
       >
         <div class="progress-track">

@@ -64,7 +64,7 @@ assert.equal(rowState(row('a', { seeding: true, progress: 1, size: 9e9 })), 'see
   const row = readFileSync(new URL('../routes/library/components/DownloadRow.svelte', import.meta.url), 'utf8')
   assert.ok(row.includes('$: notShared = notSharedWhy(data, $settings.seedingLimit)'))
   // With a mouse: the status word's hover text, no line. No hover (touch, TV): a line of the row.
-  assert.ok(row.includes("<span class='row-stat status' title={notShared || undefined}>{statusLabel}</span>"))
+  assert.ok(row.includes("<span class='row-stat status' title={notShared || undefined} tabindex={notShared ? 0 : undefined}>{statusLabel}</span>"))
   assert.ok(row.includes('{#if notShared && $noHover}'))
   assert.ok(row.includes("<p class='row-note'>{notShared}</p>"), 'where there is no hover the reason is text on the row')
 }
