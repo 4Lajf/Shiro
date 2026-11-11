@@ -2,6 +2,7 @@
   import { click } from '@/modules/lib/click.js'
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
   import ShiruSourceCard from '@/routes/settings/components/ShiruSourceCard.svelte'
+  import ExtensionQuestions from '@/routes/settings/components/ExtensionQuestions.svelte'
   import ConfirmButton from '@/components/inputs/ConfirmButton.svelte'
   import Spinner from '@/components/Spinner.svelte'
   import { stringToHex, capitalize, debounce } from '@/modules/util.js'
@@ -170,6 +171,7 @@
 {#if mainTab}
   <div class='wm-1200 w-full'>
     <div class='w-full d-flex flex-column mb-10'>
+      <ExtensionQuestions />
       <ShiruSourceCard bind:settings />
       {#if Object.values(availableExtensions)?.length}
         {#each Object.values(availableExtensions).sort((a, b) => (settings.extensionsNew[getKey(b)]?.enabled ? 1 : 0) - (settings.extensionsNew[getKey(a)]?.enabled ? 1 : 0)) as extension (getKey(extension))}
