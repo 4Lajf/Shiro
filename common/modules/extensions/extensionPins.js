@@ -17,7 +17,7 @@
  * `createExtensionPins` is pure (its storage, its question and its rerun are given); `extensionPins` at the end is the app's own.
  */
 import { cache, caches } from '@/modules/cache.js'
-import { toast } from 'svelte-sonner'
+import { extensionQuestions } from '@/modules/extensions/extensionQuestions.js'
 
 /** The fingerprint of an extension's code. @param {string} code @returns {Promise<string>} */
 export async function codeFingerprint (code) {
@@ -146,13 +146,14 @@ export function createExtensionPins ({ read, write, ask, updated, changed }) {
   }
 }
 
-/** The app's own: pins and approvals kept with the extensions' other records, the question as a toast with two buttons. */
+/**
+ * The app's own: pins and approvals kept with the extensions' other records, the question as a toast with two buttons that also
+ * waits in Settings > Extensions until it is answered (extensionQuestions.js).
+ */
 export const extensionPins = createExtensionPins({
   read: (name) => cache.getEntry(caches.EXTENSIONS, name) || {},
   write: (name, value) => cache.setEntry(caches.EXTENSIONS, name, value),
-  ask: ({ title, description, yes, no, onYes }) => {
-    toast(title, { description, duration: 120_000, action: { label: yes, onClick: () => onYes() }, cancel: { label: no, onClick: () => {} } })
-  },
+  ask: (question) => { extensionQuestions.put(question) },
   updated: (manager) => {
     const sources = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
     return manager.updateExtensions(sources, cache.getEntry(caches.EXTENSIONS, 'repositorySources') || {})
