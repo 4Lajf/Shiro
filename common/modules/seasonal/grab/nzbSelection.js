@@ -2,13 +2,44 @@
 // copied from it byte for byte (scripts/shared-with-server.json); what only the app's downloads use lives here.
 import { nzbSelectedFiles, nzbSelectionByNames } from './nzbManifest.js'
 import { wantedEpisodeFileIndexes } from '../../anime/episodeFromName.js'
+import { isVideoFilePath } from '../../anime/videoFiles.js'
+import { isDangerousTorrentFileName } from '../../torrentSafety.js'
+import { episodeCompanions } from '../../torrentSelection.js'
 
 const leafName = (/** @type {string} */ path) => String(path || '').split('/').at(-1) || ''
+const par2Stem = (/** @type {string} */ name) => name.toLowerCase().replace(/(?:\.vol\d+[+-]\d+)?\.par2$/, '')
+
+/**
+ * A kept set narrowed to the episode, as a torrent download is (torrentSelection.js; owner 2026-11-11 "by default you should only
+ * download the episode and thats it"; security audit row 7): the kept videos and the subtitle, font and audio files that belong
+ * to them. Never another file of the post (an archive, a picture, a text file: the download program would unpack or keep it
+ * unseen), never a file whose name is a program's (torrentSafety.js).
+ * Repair files: the sets named after the whole name of a file that is handed over. Any other repair set is handed over only when
+ * nothing of the post is left out: given to the download program with files missing, it would rebuild the missing files.
+ * An archive-only post (its content is inside the archive) and a set that keeps no video are returned as they are.
+ * @param {ReturnType<typeof import('./nzbManifest.js').nzbManifest>} manifest @param {number[] | null} keep NZB indexes
+ * @returns {number[] | null}
+ */
+export function episodeOnlyNzbFiles (manifest, keep) {
+  if (!manifest || manifest.archive || !Array.isArray(keep)) return keep
+  const kept = new Set(keep)
+  const files = manifest.files
+  const videos = files.flatMap((file, index) => kept.has(file.nzbIndex) && !isDangerousTorrentFileName(file.path) && isVideoFilePath(file.path) ? [index] : [])
+  if (!videos.length) return keep
+  const held = [...new Set([...videos, ...episodeCompanions(files, videos)])]
+  const out = new Set(held.map((index) => files[index].nzbIndex))
+  // A set named after a whole file name ("Show - 05.mkv.par2") is that file's; one named after less ("Show - 05.par2") may cover
+  // anything in the post.
+  const names = new Set(held.map((index) => leafName(files[index].path).toLowerCase()))
+  const nothingLeftOut = held.length === files.length
+  for (const file of manifest.par2) if (kept.has(file.nzbIndex) && (nothingLeftOut || names.has(par2Stem(file.name)))) out.add(file.nzbIndex)
+  return [...out].sort((a, b) => a - b)
+}
 
 /**
  * The NZB indexes a post queued by hand downloads for the asked episode when the server proved none of its files
  * (nzbDelivery.js `handQueueNzbSelection`): the files whose names state that episode, read as a torrent queued by hand is narrowed
- * (`wantedEpisodeFileIndexes`, with its extras and season hints), and what `nzbSelectedFiles` keeps beside them. null means no
+ * (`wantedEpisodeFileIndexes`, with its extras and season hints), and what belongs to them (`episodeOnlyNzbFiles`). null means no
  * opinion, the whole post: names that state no episode, or an archive-only post (its names are inside the archive).
  * @param {ReturnType<typeof import('./nzbManifest.js').nzbManifest>} manifest
  * @param {{ episodes?: Array<number | string>, extrasTarget?: boolean, extrasKind?: string | null, seasonHint?: number | null }} selection
@@ -22,7 +53,7 @@ export function nzbSelectionByEpisodes (manifest, selection) {
     extrasKind: selection?.extrasKind || null,
     seasonHint: Number(selection?.seasonHint) > 0 ? Number(selection?.seasonHint) : null
   })
-  return indexes.length ? nzbSelectedFiles(manifest, indexes) : null
+  return indexes.length ? episodeOnlyNzbFiles(manifest, nzbSelectedFiles(manifest, indexes)) : null
 }
 
 /**
@@ -36,6 +67,6 @@ export function nzbSelectionByEpisodes (manifest, selection) {
 export function nzbSelectionFor (manifest, selection) {
   if (!selection || typeof selection !== 'object') return { keep: null, refused: false }
   if (Array.isArray(selection.episodes)) return { keep: nzbSelectionByEpisodes(manifest, selection), refused: false }
-  const keep = nzbSelectionByNames(manifest, selection)
+  const keep = episodeOnlyNzbFiles(manifest, nzbSelectionByNames(manifest, selection))
   return { keep, refused: !keep }
 }
