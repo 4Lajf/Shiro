@@ -15,6 +15,7 @@ const version = 1
  */
 
 export class W2GClient extends EventTarget {
+
   #listeners = []
 
   addEventListener (type, listener, options) {

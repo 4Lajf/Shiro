@@ -1,5 +1,4 @@
 <script>
-
   export let variables = null
   let _variables = variables
 </script>

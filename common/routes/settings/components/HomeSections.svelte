@@ -182,7 +182,7 @@
       </select>
     </div>
     <div class='position-relative flex-shrink-1 w-150 bg-dark mw-full'>
-      {(homeSections[index][1]?.includes('N/A') && homeSections[index][1] !== 'N/A') ? (homeSections[index][1] = 'N/A') : ''} <!-- Normalises any value that contains 'N/A' to exactly 'N/A'. -->
+      {(homeSections[index][1]?.includes('N/A') && homeSections[index][1] !== 'N/A') ? (homeSections[index][1] = 'N/A') : ''} <!-- hack because shit be weird sometimes -->
       <select class='form-control bg-dark fix-border text-truncate' bind:value={homeSections[index][1]} disabled={homeSections[index][1]?.includes('N/A')}>
         <option value='N/A' selected hidden>–</option>
         <option value='TRENDING_DESC'>Trending</option>

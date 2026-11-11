@@ -1706,7 +1706,7 @@ export default class TorrentClient extends WebTorrent {
           await this.settle(torrent)
         }
         break
-      } case 'untrack': {
+      } case 'untrack': { // User really doesn't want this, delete from cache and remove the file. (Probably should implement a prompt asking if the user wants to keep the associated files).
         // Payload: hash string (destroy files) or { hash, destroyStore }.
         const payload = data.data
         const hash = typeof payload === 'string' ? payload : payload?.hash
