@@ -646,8 +646,16 @@ export function startGrabClient () {
  */
 function connectReleaseIndexEventStream () {
   appSettings.subscribe((s) => {
-    followShiruSource({ enabled: shiruSourceEnabled(s), url: s?.releaseIndexUrl ?? RELEASE_INDEX_DEFAULT_URL, wake: wakeForReleaseIndexEvent })
+    followShiruSource({ enabled: shiruSourceEnabled(s), url: s?.releaseIndexUrl ?? RELEASE_INDEX_DEFAULT_URL, wake: wakeForReleaseIndexEvent, removed: stopRemovedRelease })
   })
+  // A release its site removed while the app was closed: asked about at start and once a day (removedReleaseWatch.js).
+  import('./removedReleaseWatch.js').then(({ startRemovedReleaseChecks }) => startRemovedReleaseChecks(() => releaseIndexClient())).catch(() => {})
+}
+
+/** The server says a release was removed from its site: a download of it stops (removedReleaseWatch.js). @param {{ btih: string, site: string, restored: boolean }} removed */
+async function stopRemovedRelease (removed) {
+  const { onRemovedRelease } = await import('./removedReleaseWatch.js')
+  return onRemovedRelease(removed)
 }
 
 /** The lists a waited-for episode's show may be on (Completed and Dropped never are: waitingEpisodes.js). */
