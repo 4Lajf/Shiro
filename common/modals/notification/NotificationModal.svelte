@@ -1,7 +1,7 @@
 <script>
-  import NotificationCard from '@/modals/notification/components/NotificationCard.svelte'
+  import NotificationCard from '@/modals/notification/components/NotificationRow.svelte'
   import { localNotifications, unreadCount } from '@/modules/notification/manager.js'
-  import NotificationCardSk from '@/components/skeletons/NotificationCardSk.svelte'
+  import NotificationCardSk from '@/components/skeletons/NotificationRowSk.svelte'
   import { sort, filter } from '@/modules/notification/util.js'
   import { Search, MailCheck, X } from 'lucide-svelte'
   import { playActive } from '@/components/TorrentButton.svelte'

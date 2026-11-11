@@ -12,6 +12,7 @@
   import { click, hoverExit, blurExit } from '@/modules/lib/click.js'
   import { getFlags } from '@/modules/notification/util.js'
   import { getHash } from '@/modules/anime/animehash.js'
+  import { SUPPORTS } from '@/modules/support.js'
 
   /** @type {number} */
   export let index = -1
@@ -25,29 +26,9 @@
   /** @type {boolean} */
   let prompt = false
 
-  $: ({ delayed, announcement, behind, completed } = getFlags(notification, media))
+  $: ({ delayed, announcement, repeating, notWatching, behind, completed } = getFlags(notification, media))
   $: resolvedHash = getHash(notification.id, { episode: notification.episode, client: true }, false, true)
   $: isUnread = !($localNotifications.find((n) => n.uid === notification.uid)?.read)
-  $: chips = labelChips(notification, delayed, announcement)
-
-  /**
-   * The row's labels in the torrent modal's chip palette (amber = caution, the rest neutral). A label the message line
-   * already says is dropped (owner 2026-11-02: no chip that restates the line), so "Episode 6" never sits under
-   * "Episode 6 is ready to watch".
-   */
-  function labelChips(n, delayed, announcement) {
-    const list = []
-    if (announcement) list.push({ text: 'Announcement', match: 'announced', chip: 'neutral' })
-    else if (n.format === 'MOVIE') list.push({ text: 'Movie', chip: 'neutral' })
-    else if (isValidNumber(n.season)) list.push({ text: `Season ${n.season}`, chip: 'neutral' })
-    else {
-      // No "Delayed" chip: the message line gives the new date (owner: dates, not statuses).
-      if (!(Array.isArray(n.episode) || isValidNumber(n.episode))) list.push({ text: 'Batch', chip: 'neutral' })
-    }
-    list.push({ text: n.dub ? 'Dub' : 'Sub', chip: 'neutral' })
-    const said = String(n.message || '').toLowerCase()
-    return list.filter((c) => !said.includes((c.match || c.text).toLowerCase()))
-  }
 
   /** Handles primary click on notification card, plays content or opens continue prompt */
   function handleCardClick() {
@@ -90,166 +71,152 @@
 </script>
 
 <div
-    class='notification-item position-relative d-flex align-items-center pointer'
+    class='notification-item shadow-lg position-relative d-flex align-items-center mx-20 my-5 p-5 scale pointer'
+    style:--status-color={notWatching && !delayed ? 'var(--gray-color-very-dim)' : completed && !delayed ? 'var(--completed-color)' : announcement ? 'var(--duodenary-color)' : (behind && !notWatching) || delayed ? 'var(--dropped-color)' : !behind && !notWatching && !repeating ? 'var(--current-color)' : !behind && !notWatching && repeating ? 'var(--repeating-color)' : ''}
     role='button'
     tabindex='0'
-    class:unread={isUnread}
+    class:read={!isUnread}
+    class:behind={(behind && !notWatching) || delayed}
+    class:current={!behind && !notWatching && !repeating}
+    class:repeating={!behind && !notWatching && repeating}
+    class:not-watching={notWatching}
+    class:completed={completed}
+    class:announcement={announcement}
     class:not-reactive={!$reactive}
-    class:first={index === 0}
+    class:mt-15={index === 0}
     use:blurExit={dismissPrompt}
     use:hoverExit={dismissPrompt}
     use:click={handleCardClick}
     on:contextmenu|preventDefault={handleContextMenu}>
-  <div class='poster-ct flex-shrink-0'>
-    <SmartImage class='w-full' images={[notification.icon, notification.iconXL, media?.coverImage?.medium, media?.coverImage?.extraLarge, (!media ? './404_cover.jpg' : './no_image_cover.jpg')]} />
-  </div>
-  <div class='notification-content mw-0 flex-1'>
-    <div class='d-flex align-items-center title-line'>
-      <p class='notification-title text-truncate my-0'>{notification.title}</p>
-      {#each chips as c (c.text)}
-        <span class='chip chip-{c.chip} rounded flex-shrink-0'>{c.text}</span>
-      {/each}
+  {#if notification.heroImg}
+    <div class='position-absolute top-0 left-0 w-full h-full'>
+      <SmartImage class={`img-cover w-full h-full`} images={[notification.heroImg, media?.bannerImage, (media?.trailer?.id && `https://i.ytimg.com/vi/${media?.trailer?.id}/hqdefault.jpg`)]} style='border-radius: .75rem;'/>
+      <div class='position-absolute rounded-5 opacity-transition-hack' style='background: var(--notification-card-gradient)' />
     </div>
-    <p class='notification-message my-0'>{notification.message}</p>
+  {/if}
+  <div class='rounded-5 d-flex justify-content-center align-items-center overflow-hidden mr-10 z-10 icon-container'>
+    <SmartImage class={`rounded-5 w-auto`} images={[notification.iconXL, notification.icon, media?.coverImage?.extraLarge, media?.coverImage?.medium, (!media ? './404_cover.jpg' : './no_image_cover.jpg')]} color='var(--status-color)' style='height: 100%; object-fit: cover; object-position: center;'/>
   </div>
-  <span class='notification-time flex-shrink-0'>{since(new Date(notification.timestamp * 1_000))}</span>
-  <div class='actions position-relative d-flex align-items-center flex-shrink-0'>
-    <button type='button' tabindex='-1' class='n-safe-area position-absolute bg-transparent border-0 shadow-none not-reactive' use:click={() => {}}/> <!-- HACK: Prevents accidental tapping -->
-    {#if notification.hash || resolvedHash}
-      <TorrentButton
-          class='torrent-button btn btn-square shadow-none border-0 bg-transparent h-35 w-35 z-1'
-          hash={[...(notification.hash && notification.hash !== resolvedHash ? [notification.hash] : []), ...(resolvedHash ? [resolvedHash] : [])]}
-          torrentID={notification.magnet}
-          search={{ media: { id: notification.id }, episode: notification.episode }}
-          size='1.8rem'/>
-    {/if}
-    <button type='button' class='read-button btn btn-square shadow-none border-0 bg-transparent h-35 w-35 d-flex align-items-center justify-content-center z-1' class:not-allowed={completed} class:not-reactive={completed} title={isUnread ? 'Mark as read' : 'Mark as unread'} use:click={handleToggleRead}>
-      {#if !isUnread}
-        <MailOpen size='1.7rem' strokeWidth='2.5' />
-      {:else}
-        <MailCheck size='1.7rem' strokeWidth='2.5' />
-      {/if}
-    </button>
+  <div class='notification-content z-10 w-full'>
+    <div class='d-flex'>
+      <p class='notification-title overflow-hidden font-weight-bold my-0 mt-5 mr-10 font-scale-18 {SUPPORTS.isAndroid ? `line-clamp-1` : `line-clamp-2`}'>
+        {notification.title}
+      </p>
+      <div class='ml-auto d-flex '>
+        <button type='button' tabindex='-1' class='position-absolute n-safe-area top-0 right-0 h-50 bg-transparent border-0 shadow-none not-reactive z-1 {notification.hash || resolvedHash ? `w-90` : `w-50`}' use:click={() => {}}/> <!-- HACK: Prevents accidental tapping -->
+        {#if notification.hash || resolvedHash}
+          <TorrentButton
+              class='torrent-button btn btn-square mr-5 z-1'
+              hash={[...(notification.hash && notification.hash !== resolvedHash ? [notification.hash] : []), ...(resolvedHash ? [resolvedHash] : [])]}
+              torrentID={notification.magnet}
+              search={{ media: { id: notification.id }, episode: notification.episode }}/>
+        {/if}
+        <button type='button' class='read-button btn btn-square d-flex align-items-center justify-content-center z-1' class:not-allowed={completed} class:not-reactive={completed} use:click={handleToggleRead}>
+          {#if !isUnread}
+            <MailOpen size='1.7rem' strokeWidth='3' />
+          {:else}
+            <MailCheck size='1.7rem' strokeWidth='3' />
+          {/if}
+        </button>
+      </div>
+    </div>
+    <p class='font-size-12 my-0 mr-40' class:mr-80={notification.hash || resolvedHash}>{notification.message}</p>
+    <div class='d-flex justify-content-between align-items-center mt-5'>
+      <p class='font-size-10 text-muted my-0'>{since(new Date(notification.timestamp * 1_000))}</p>
+      <div class='badge-container'>
+        {#if announcement}
+          <span class='badge text-dark bg-duodenary mr-5'>Announcement</span>
+        {:else if notification.format === 'MOVIE'}
+          <span class='badge text-dark bg-undenary mr-5'>Movie</span>
+        {:else if !isValidNumber(notification.season)}
+          {#if delayed}<span class='badge text-dark bg-denary mr-5'>Delayed</span>{/if}
+          <span class='badge text-dark bg-undenary mr-5'>
+            {notification.episode != null && (Array.isArray(notification.episode) || isValidNumber(notification.episode))
+              ? `Episode ${Array.isArray(notification.episode) ? `${Number(notification.episode[0])} ~ ${Number(notification.episode[1])}` : Number(notification.episode)}`
+              : 'Batch'}
+          </span>
+        {:else if isValidNumber(notification.season)}
+          <span class='badge text-dark bg-undenary mr-5'>Season {notification.season}</span>
+        {/if}
+        {#if notification.dub}
+          <span class='badge text-dark bg-senary'>Dub</span>
+        {:else}
+          <span class='badge text-dark bg-septenary'>Sub</span>
+        {/if}
+      </div>
+    </div>
+    <div class='position-absolute bd-highlight rounded-5 opacity-transition-hack' style='left: -.5rem' />
   </div>
-  <div class='prompt position-absolute w-full h-full z-40 d-none align-items-center justify-content-center' class:d-flex={prompt}>
-    <p class='font-size-14 text-white my-0 mr-15'>
+  <div class='prompt position-absolute w-full h-full z-40 d-none flex-column align-items-center' class:d-flex={prompt}>
+    <p class='mx-20 font-scale-20 text-white text-center mt-auto mb-0'>
       {#if !media?.mediaListEntry?.progress}
-        You haven't watched any episodes yet
+        You Haven't Watched Any Episodes Yet!
       {:else}
-        You're at <b>Episode {media?.mediaListEntry?.progress}</b>
+        Your Current Progress Is At <b>Episode {media?.mediaListEntry?.progress}</b>
       {/if}
     </p>
-    <button type='button' class='continue-button btn btn-secondary text-dark font-weight-bold shadow-none border-0 d-flex align-items-center' use:click={handlePromptPlay}>
-      <Play class='mr-5' fill='currentColor' size='1.3rem' />
-      Continue anyway
+    <button type='button' class='continue-button btn btn-lg btn-secondary w-230 h-33 text-dark font-scale-16 font-weight-bold shadow-none border-0 d-flex align-items-center mt-10 mb-auto' use:click={handlePromptPlay}>
+      <Play class='mr-10' fill='currentColor' size='1.4rem' />
+      Continue Anyway?
     </button>
   </div>
 </div>
 
 <style>
-  /* A compact row like the Library's: hairline separators, poster thumb, one title line. Unread = a lighter fill and
-     white text, read = dimmer text; no status edge stripe (owner 2026-11-03, plain highlights only). */
+  .h-33 {
+    height: 3.3rem !important;
+  }
+  .mr-80 {
+    margin-right: 8rem !important;
+  }
+  .scale {
+    transition: transform .2s ease;
+    will-change: transform;
+  }
+  .scale:hover {
+    transform: scale(1.02);
+  }
+  .font-size-10 {
+    font-size: 1rem;
+  }
+
+  @keyframes slide-in {
+    from {
+      opacity: 0;
+      transform: translateY(1rem);
+    }
+    to { transform: translateY(0) }
+  }
   .notification-item {
-    gap: 1.1rem;
-    padding: 0.55rem 1rem;
-    border-bottom: 0.1rem solid hsla(0, 0%, 100%, 0.05);
-    background: transparent;
-    outline: none;
-    transition: background 0.12s ease;
+    background-color: var(--dark-color-light);
+    animation: slide-in .5s ease forwards;
+    border-radius: .75rem;
   }
-  .notification-item:last-child {
-    border-bottom: 0;
+  .notification-item {
+    border-left: .4rem solid var(--status-color);
   }
-  .notification-item.unread {
-    background: hsla(0, 0%, 100%, 0.045);
-  }
-  .notification-item:hover,
-  .notification-item:focus-visible {
-    background: hsla(0, 0%, 100%, 0.07);
-  }
-  .poster-ct {
-    width: 3.6rem;
-    border-radius: 0.3rem;
-    overflow: hidden;
-  }
-  .poster-ct :global(img) {
-    aspect-ratio: 152 / 220;
-    object-fit: cover;
-    display: block;
-    pointer-events: none;
-    transition: transform 0.18s ease;
-  }
-  .notification-item:hover .poster-ct :global(img) {
-    transform: scale(1.08);
-  }
-  .title-line {
-    gap: 0.6rem;
-    min-width: 0;
+  .notification-item.read {
+    opacity: .5;
   }
 
   .notification-title {
-    font-size: 1.4rem;
-    line-height: 1.25;
-    font-weight: 600;
-    min-width: 0;
-    color: hsla(0, 0%, 100%, 0.6);
-  }
-  .notification-message {
-    font-size: 1.2rem;
-    line-height: 1.3;
-    margin-top: 0.2rem;
-    color: hsla(0, 0%, 100%, 0.42);
     display: -webkit-box;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow: hidden;
+    text-overflow: ellipsis;
     word-wrap: break-word;
   }
-  .unread .notification-title {
-    color: #fff;
-    font-weight: 700;
+  .line-clamp-1 { line-height: 1.8; -webkit-line-clamp: 1; }
+  .line-clamp-2 { line-height: 1.2; -webkit-line-clamp: 2; }
+
+  .icon-container {
+    width: 6rem;
+    height: 8rem;
   }
-  .unread .notification-message {
-    color: hsla(0, 0%, 100%, 0.7);
-  }
-  .notification-time {
-    font-size: 1.15rem;
-    white-space: nowrap;
-    color: hsla(0, 0%, 100%, 0.42);
-  }
-  .actions {
-    gap: 0.2rem;
-    color: hsla(0, 0%, 100%, 0.7);
-  }
-  .actions :global(.btn:hover) {
-    background: hsla(0, 0%, 100%, 0.08) !important;
-    color: #fff;
-  }
-  .n-safe-area {
-    inset: -0.5rem;
-  }
-  .h-35 {
-    height: 3.5rem !important;
-  }
-  .w-35 {
-    width: 3.5rem !important;
-  }
-  /* The torrent modal's label chip (TorrentCard .chip): a soft fill of its colour, a light tint of it as text. */
-  .chip {
-    padding: 0.3rem 0.6rem;
-    font-size: 1.1rem;
-    font-weight: 700;
-    line-height: 1;
-    white-space: nowrap;
-    background: color-mix(in srgb, var(--chip, #ffffff) 20%, transparent);
-    color: color-mix(in srgb, var(--chip, #ffffff) 55%, #ffffff);
-  }
-  .chip-warn { --chip: #fbbf24; }
-  .chip-neutral { --chip: #94a3b8; }
 
   .prompt {
-    left: 0;
-    top: 0;
-    background-color: hsla(var(--black-color-hsl), .85) !important;
+    margin-left: -.9rem !important;
+    width: 100.6% !important;
+    border-radius: .62rem;
+    background-color: hsla(var(--black-color-hsl), .8) !important;
   }
 </style>
