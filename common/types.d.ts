@@ -73,7 +73,7 @@ declare global {
       onUpdateProgress: (callback: (progress: number) => void) => void
       onUpdateAborted: (callback: (aborted: boolean) => void) => void
       quitAndInstall: () => void
-      onLobbyInvite: (callback: (link: string) => void) => void
+      onLobbyInvite: (callback: (link: string, fromApp?: boolean) => void) => void
       onRequestPage: (callback: (page: any) => void) => void
       onRequestModal: (callback: (modal: any, opts: any) => void) => void
       onProviderToken: (callback: (provider: any, opts: any) => void) => void

@@ -12,6 +12,7 @@
   import { settings } from '@/modules/settings.js'
   import { toast } from 'svelte-sonner'
   import { registerLeave, claimWatchTogether } from '@/modules/watchTogetherKind.js'
+  import { askLobbyJoin } from '@/modules/lobbyAsks.js'
   import Debug from 'debug'
   const debug = Debug('ui:w2g')
 
@@ -67,11 +68,11 @@
   w2gEmitter.addEventListener('player', ({ detail }) => state.value?.playerStateChanged(detail))
   w2gEmitter.addEventListener('index', ({ detail }) => state.value?.mediaIndexChanged(detail))
 
-  COMMON.onLobbyInvite((link) => {
+  COMMON.onLobbyInvite((link, fromApp) => {
     if (typeof link !== 'string') return
     if (settings.value.syncplay || COMMON.getPlatformInfo().development) {
-      joinLobby(link)
-      page.navigateTo(page.WATCH_TOGETHER)
+      // A link opened outside the app asks before it joins; one pasted inside the app joins as before (lobbyAsks.js; security audit 2026-11-11).
+      askLobbyJoin(link, { fromApp: fromApp === true, show: toast, join: (code) => { joinLobby(code); page.navigateTo(page.WATCH_TOGETHER) } })
     }
   })
 

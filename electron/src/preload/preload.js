@@ -300,7 +300,7 @@ contextBridge.exposeInMainWorld('common', {
   onUpdateProgress: (callback) => {}, // Currently not used in updating for Electron...
   onUpdateAborted: (callback) => ipcRenderer.on('common:onUpdateAborted', (event, aborted) => callback(aborted)),
   quitAndInstall: () => ipcRenderer.send('common:quitAndInstall'),
-  onLobbyInvite: (callback) => ipcRenderer.on('common:onLobbyInvite', (event, link) => callback(link)),
+  onLobbyInvite: (callback) => ipcRenderer.on('common:onLobbyInvite', (event, link, fromApp) => callback(link, fromApp)),
   onRequestPage: (callback) => ipcRenderer.on('common:onRequestPage', (event, page) => callback(page)),
   onRequestModal: (callback) => ipcRenderer.on('common:onRequestModal',  (event, modal, opts) => callback(modal, opts)),
   onProviderToken: (callback) => ipcRenderer.on('common:onProviderToken', (event, provider, opts) => callback(provider, opts)),

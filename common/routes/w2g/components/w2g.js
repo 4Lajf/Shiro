@@ -4,6 +4,8 @@ import Event, { EventTypes } from '@/routes/w2g/components/events.js'
 import Helper from '@/modules/providers/helper.js'
 import { add } from '@/modules/torrent.js'
 import { generateRandomHexCode } from '@/modules/util.js'
+import { makeLobbyDownloads } from '@/modules/lobbyAsks.js'
+import { toast } from 'svelte-sonner'
 import { writable } from 'simple-store-svelte'
 import Debug from 'debug'
 const debug = Debug('ui:w2g')
@@ -49,6 +51,8 @@ export class W2GClient extends EventTarget {
   hostId = null
   #p2pt
   #announceInterval
+  // What the host names is downloaded only after the viewer agreed, once for this lobby (lobbyAsks.js; security audit 2026-11-11).
+  #downloads = makeLobbyDownloads({ add: (magnet) => add(magnet), show: toast })
   code
   /** @type {import('simple-store-svelte').Writable<{message: string, user: import('@/modules/providers/anilist/al.d.ts').Viewer | {id: string }, type: 'incoming' | 'outgoing', date: Date}[]>} */
   messages = writable([])
@@ -233,7 +237,8 @@ export class W2GClient extends EventTarget {
         if (hash !== this.magnet?.hash) {
           this.isHost = false
           this.magnet = data.payload
-          add(magnet)
+          // Asked about first; added only if it is still this lobby's choice when the viewer answers.
+          this.#downloads.offer(magnet, () => this.magnet?.hash === hash)
         }
 
         break
@@ -282,6 +287,7 @@ export class W2GClient extends EventTarget {
     debug('destroy')
     clearInterval(this.#announceInterval)
     this.#p2pt?.destroy()
+    this.#downloads.close()
     this.removeAllListeners()
     this.#p2pt = null
     this.magnet = null

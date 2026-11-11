@@ -188,7 +188,7 @@ window.common = {
   onUpdateProgress: (callback) => ipcWire.on('common:onUpdateProgress', (event, progress) => callback(progress)),
   onUpdateAborted: (callback) => ipcWire.on('common:onUpdateAborted', (event, aborted) => callback(aborted)),
   quitAndInstall: () => ipcWire.send('common:quitAndInstall'),
-  onLobbyInvite: (callback) => ipcWire.on('common:onLobbyInvite', (event, link) => callback(link)),
+  onLobbyInvite: (callback) => ipcWire.on('common:onLobbyInvite', (event, link, fromApp) => callback(link, fromApp)),
   onRequestPage: (callback) => ipcWire.on('common:onRequestPage', (event, page) => callback(page)),
   onRequestModal: (callback) => ipcWire.on('common:onRequestModal', (event, modal, opts) => callback(modal, opts)),
   onProviderToken: (callback) => ipcWire.on('common:onProviderToken', (event, provider, opts) => callback(provider, opts)),

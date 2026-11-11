@@ -1,0 +1,228 @@
+// Watch Together's online lobby asks before it joins from an outside link and before it adds what the host names (security
+// audit 2026-11-11, second pass, row 25). The real functions, with a stand-in for the app's toast; and the main process, driven
+// with a stand-in for Electron, says which invites the viewer pasted inside the app.
+// Run: node --experimental-default-type=module common/modules/lobbyAsks.selftest.mjs
+import assert from 'node:assert/strict'
+import { register } from 'node:module'
+import { lobbyCode, askLobbyJoin, makeLobbyDownloads } from './lobbyAsks.js'
+
+let passed = 0
+const ok = async (name, fn) => { await fn(); passed++; console.log(`  ok ${name}`) }
+const HASH = 'c12fe1c06bba254a9dc9f519b335aa7c1367a88a'
+const OTHER = '0123456789abcdef0123456789abcdef01234567'
+const MAGNET = `magnet:?xt=urn:btih:${HASH}&dn=%5BGroup%5D+Show+-+05.mkv&tr=udp%3A%2F%2Ftracker.example%3A1337`
+const MAGNET2 = `magnet:?xt=urn:btih:${OTHER}&dn=Show+-+06.mkv`
+const CODE = '0a1b2c3d4e5f6071'
+
+/** A stand-in for the app's toast that records what was shown and what was taken down. */
+function display () {
+  const shown = []
+  const dismissed = []
+  const show = (title, options) => { shown.push({ title, ...options }) }
+  show.error = (title, options) => { shown.push({ error: true, title, ...options }) }
+  show.dismiss = (id) => { dismissed.push(id) }
+  return { show, shown, dismissed }
+}
+
+await ok('a lobby code is letters and digits; anything else is no code', () => {
+  assert.equal(lobbyCode(CODE), CODE)
+  assert.equal(lobbyCode(`${CODE}/`), CODE, 'the slash some systems add')
+  for (const text of ['', 'abc', '../../etc/passwd', 'https://evil.example/', `${CODE} x`, `${CODE}?a=b`, 'x'.repeat(65), null, undefined, 42, { syncplay: true }]) assert.equal(lobbyCode(text), '', String(text))
+})
+
+await ok('a lobby link opened outside the app asks, and joins only on "Join"', () => {
+  const { show, shown } = display()
+  const joined = []
+  assert.equal(askLobbyJoin(CODE, { join: (code) => joined.push(code), show }), 'asked')
+  assert.equal(shown.length, 1)
+  assert.equal(shown[0].title, 'Join this lobby?')
+  assert.ok(shown[0].description.includes(CODE), 'the question names the lobby')
+  assert.deepEqual(joined, [], 'asking joins nothing')
+  shown[0].cancel.onClick()
+  assert.deepEqual(joined, [], 'declining joins nothing')
+  shown[0].action.onClick()
+  assert.deepEqual(joined, [CODE])
+})
+
+await ok('an invite the viewer pasted inside the app joins at once; an unmarked one is asked about', () => {
+  const { show, shown } = display()
+  const joined = []
+  assert.equal(askLobbyJoin(CODE, { fromApp: true, join: (code) => joined.push(code), show }), 'joined')
+  assert.deepEqual(joined, [CODE])
+  assert.equal(shown.length, 0)
+  for (const mark of [undefined, false, 'true', 1]) assert.equal(askLobbyJoin(CODE, { fromApp: mark, join: (code) => joined.push(code), show }), 'asked', `mark ${String(mark)}`)
+  assert.deepEqual(joined, [CODE], 'only the exact mark skips the question')
+})
+
+await ok('a link with no lobby code joins nothing and says so', () => {
+  const { show, shown } = display()
+  const joined = []
+  assert.equal(askLobbyJoin('../../x', { join: (code) => joined.push(code), show }), 'refused')
+  assert.equal(askLobbyJoin('https://evil.example/', { fromApp: true, join: (code) => joined.push(code), show }), 'refused')
+  assert.deepEqual(joined, [])
+  assert.equal(shown.length, 2)
+  assert.ok(shown.every((toast) => toast.error && !toast.action))
+})
+
+await ok('the host\'s first download is asked about; nothing is added before the answer', () => {
+  const { show, shown } = display()
+  const added = []
+  const lobby = makeLobbyDownloads({ add: (magnet) => added.push(magnet), show })
+  assert.equal(lobby.offer(MAGNET), 'asked')
+  assert.deepEqual(added, [])
+  assert.equal(shown.length, 1)
+  assert.equal(shown[0].title, 'Download what this lobby is watching?')
+  assert.match(shown[0].description, /^\[Group\] Show - 05\.mkv\. /, 'the question names the download')
+  assert.equal(shown[0].duration, Infinity, 'it stays until answered')
+})
+
+await ok('"Download" adds it, and the host\'s later choices in the same lobby without a second question', () => {
+  const { show, shown } = display()
+  const added = []
+  const lobby = makeLobbyDownloads({ add: (magnet) => added.push(magnet), show })
+  lobby.offer(MAGNET)
+  shown[0].action.onClick()
+  assert.deepEqual(added, [MAGNET])
+  assert.equal(lobby.offer(MAGNET2), 'added')
+  assert.deepEqual(added, [MAGNET, MAGNET2])
+  assert.equal(shown.length, 1, 'asked once for the lobby')
+  shown[0].action.onClick()
+  assert.deepEqual(added, [MAGNET, MAGNET2], 'a second press adds nothing more')
+})
+
+await ok('"Don\'t download" refuses this lobby\'s downloads, now and later, without asking again', () => {
+  const { show, shown } = display()
+  const added = []
+  const lobby = makeLobbyDownloads({ add: (magnet) => added.push(magnet), show })
+  lobby.offer(MAGNET)
+  shown[0].cancel.onClick()
+  assert.equal(lobby.offer(MAGNET2), 'declined')
+  shown[0].action.onClick()
+  assert.deepEqual(added, [])
+  assert.equal(shown.length, 1)
+})
+
+await ok('closing the question counts as "Don\'t download"', () => {
+  const { show, shown } = display()
+  const added = []
+  const lobby = makeLobbyDownloads({ add: (magnet) => added.push(magnet), show })
+  lobby.offer(MAGNET)
+  shown[0].onDismiss()
+  assert.equal(lobby.offer(MAGNET), 'declined')
+  assert.deepEqual(added, [])
+})
+
+await ok('only a magnet link with a fingerprint is taken from a host, asked or not', () => {
+  const { show, shown } = display()
+  const added = []
+  const lobby = makeLobbyDownloads({ add: (magnet) => added.push(magnet), show })
+  for (const text of ['https://evil.example/x.torrent', 'C:\\Users\\me\\x.torrent', '\\\\evil.example\\share\\x.torrent', HASH, 'magnet:?dn=name-only', '', null, undefined, { magnet: MAGNET }]) {
+    assert.equal(lobby.offer(text), 'refused', String(text))
+  }
+  assert.equal(shown.length, 0, 'no question for what can never be added')
+  lobby.offer(MAGNET)
+  shown[0].action.onClick()
+  assert.equal(lobby.offer('https://evil.example/x.torrent'), 'refused', 'also after the viewer agreed')
+  assert.deepEqual(added, [MAGNET])
+})
+
+await ok('the host changed its choice while the question was open: the question names the new one and "Download" adds only that', () => {
+  const { show, shown } = display()
+  const added = []
+  const lobby = makeLobbyDownloads({ add: (magnet) => added.push(magnet), show })
+  let current = HASH
+  lobby.offer(MAGNET, () => current === HASH)
+  current = OTHER
+  lobby.offer(MAGNET2, () => current === OTHER)
+  assert.equal(shown.length, 2)
+  assert.equal(shown[0].id, shown[1].id, 'the same question, updated in place')
+  assert.match(shown[1].description, /^Show - 06\.mkv\. /)
+  shown[0].action.onClick()
+  assert.deepEqual(added, [MAGNET2])
+})
+
+await ok('a download the lobby no longer wants when the viewer answers is not added', () => {
+  const { show, shown } = display()
+  const added = []
+  const lobby = makeLobbyDownloads({ add: (magnet) => added.push(magnet), show })
+  let current = HASH
+  lobby.offer(MAGNET, () => current === HASH)
+  current = null
+  shown[0].action.onClick()
+  assert.deepEqual(added, [])
+})
+
+await ok('leaving the lobby takes its question down and adds nothing afterwards', () => {
+  const { show, shown, dismissed } = display()
+  const added = []
+  const lobby = makeLobbyDownloads({ add: (magnet) => added.push(magnet), show })
+  lobby.offer(MAGNET)
+  lobby.close()
+  assert.deepEqual(dismissed, [shown[0].id])
+  shown[0].action.onClick()
+  assert.equal(lobby.offer(MAGNET2), 'declined')
+  assert.deepEqual(added, [])
+})
+
+await ok('each lobby asks for itself', () => {
+  const { show, shown } = display()
+  const added = []
+  const first = makeLobbyDownloads({ add: (magnet) => added.push(magnet), show })
+  const second = makeLobbyDownloads({ add: (magnet) => added.push(magnet), show })
+  first.offer(MAGNET)
+  shown[0].action.onClick()
+  assert.equal(second.offer(MAGNET2), 'asked', 'a yes in one lobby is no yes in the next')
+  assert.notEqual(shown[0].id, shown[1].id)
+  assert.deepEqual(added, [MAGNET])
+})
+
+// The main process, with a stand-in for Electron: a lobby link is passed on with a mark only when the app itself sent it.
+await ok('the main process marks a lobby invite the viewer pasted in the app, and no other', async () => {
+  const stub = `
+    export const ipc = new Map()
+    export const appEvents = new Map()
+    export const app = { setAsDefaultProtocolClient () {}, on: (name, fn) => { appEvents.set(name, fn) }, getPath: () => '', isPackaged: true, commandLine: { appendSwitch () {} } }
+    export const ipcMain = { on: (name, fn) => { ipc.set(name, fn) }, once () {}, emit () {}, handle () {} }
+    export const protocol = { handle () {} }
+    export const net = {}
+    export const shell = { openExternal () {} }
+    export default { app, ipcMain, protocol, net, shell }
+  `
+  const stubUrl = 'data:text/javascript,' + encodeURIComponent(stub)
+  const utilUrl = 'data:text/javascript,' + encodeURIComponent('export const development = false')
+  register('data:text/javascript,' + encodeURIComponent(`
+    export async function resolve (specifier, context, next) {
+      if (specifier === 'electron') return { shortCircuit: true, url: ${JSON.stringify(stubUrl)} }
+      if (specifier === './util.js' && /main\\/protocol\\.js$/.test(context.parentURL || '')) return { shortCircuit: true, url: ${JSON.stringify(utilUrl)} }
+      return next(specifier, context)
+    }
+  `))
+  const electron = await import(stubUrl)
+  const { default: Protocol } = await import('../../electron/src/main/protocol.js')
+  const invites = []
+  const window = { webContents: { send: (channel, ...args) => { if (channel === 'common:onLobbyInvite') invites.push(args) } } }
+  // eslint-disable-next-line no-new
+  new Protocol(window)
+  const take = () => invites.splice(0)
+  const asksFirst = ([link, fromApp]) => {
+    const { show, shown } = display()
+    const joined = []
+    askLobbyJoin(link, { fromApp: fromApp === true, join: (code) => joined.push(code), show })
+    return joined.length === 0 && shown.length === 1 && shown[0].title === 'Join this lobby?'
+  }
+
+  electron.appEvents.get('open-url')({ preventDefault () {} }, `shiru://w2g/${CODE}`)
+  let got = take()
+  assert.deepEqual(got, [[CODE, false]], 'a lobby link the system opened')
+  assert.equal(asksFirst(got[0]), true, 'and the app asks before joining it')
+  electron.appEvents.get('second-instance')({}, ['shiru.exe', `shiru://w2g/${CODE}`])
+  got = take()
+  assert.deepEqual(got, [[CODE, false]], 'a second start with the link')
+  assert.equal(asksFirst(got[0]), true)
+  electron.ipc.get('common:handleProtocol')({}, `shiru://w2g/${CODE}`)
+  got = take()
+  assert.deepEqual(got, [[CODE, true]], 'the viewer pasted it inside the app')
+  assert.equal(asksFirst(got[0]), false, 'which joins without a question')
+})
+
+console.log(`lobbyAsks selftest: ${passed} passed`)
