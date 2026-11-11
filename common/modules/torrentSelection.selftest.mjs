@@ -5,7 +5,7 @@
 // Run: node --experimental-default-type=module common/modules/torrentSelection.selftest.mjs
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { wantedFiles, deliveredFiles, selectedFiles, wantedProgress, episodeCompanions, otherFileRows, sideFileKind, canBeBroughtIn } from './torrentSelection.js'
+import { wantedFiles, deliveredFiles, selectedFiles, wantedProgress, episodeCompanions, otherFileRows, sideFileKind, canBeBroughtIn, bringInAnswer } from './torrentSelection.js'
 
 let passed = 0
 const ok = (name, fn) => { fn(); passed++; console.log(`  ok ${name}`) }
@@ -95,9 +95,9 @@ ok('the Downloads list gets every file that is not a video, with what it is and 
     [2, 'Show - 01.ass', 'subtitle', 'downloaded', true, false, 50],
     [3, 'Show - 02.ass', 'subtitle', 'not_downloaded', false, false, 0],
     [4, 'Sans.ttf', 'font', 'downloading', true, false, 5],
-    [5, 'Extras.zip', 'other', 'blocked', false, false, 0],
+    [5, 'Extras.zip', 'other', 'ask', false, false, 0],
     [6, 'Booklet.pdf', 'other', 'downloaded', false, true, 700],
-    [7, 'Show - 01.mkv.ex:e', 'other', 'blocked', false, false, 0],
+    [7, 'Show - 01.mkv.exe', 'other', 'blocked', false, false, 0],
     [8, 'readme.txt', 'other', 'not_downloaded', false, false, 0]
   ])
   assert.deepEqual(rows[0], { index: 2, path: 'Show/Show - 01.ass', name: 'Show - 01.ass', size: 50, kind: 'subtitle', state: 'downloaded', withEpisode: true, broughtIn: false, downloaded: 50 })
@@ -123,10 +123,25 @@ ok('bringing a file in by hand passes the same check as writing one: no program 
     }
   }
   // Device names, archives, disk images, office files with macros, script and shortcut types beyond the never-written list.
-  for (const path of ['aux.ass', 'prn.ttf', 'CON', 'NUL.mkv', 'Extras.zip', 'Scans.rar', 'Fonts.7z', 'Disc.iso', 'pack.tar', 'pack.gz', 'Booklet.docm', 'sheet.xlsm', 'x.psm1', 'x.svg',
-    'x.appinstaller', 'x.library-ms', 'x.settingcontent-ms', 'x.mht', 'x.jnlp', 'x.desktop', 'x.rdp', 'x.pyw', 'x.mjs', 'Extras.zip/', 'Extras.zi:p']) {
+  for (const path of ['aux.ass', 'prn.ttf', 'CON', 'NUL.mkv', 'Disc.iso', 'pack.tar', 'pack.gz', 'pack.zipx', 'Booklet.docm', 'sheet.xlsm', 'x.psm1', 'x.svg',
+    'x.appinstaller', 'x.library-ms', 'x.settingcontent-ms', 'x.mht', 'x.jnlp', 'x.desktop', 'x.rdp', 'x.pyw', 'x.mjs', 'Disc.iso/', 'Disc.is:o', 'Extras.zip.exe', 'Extras.zip/../setup.exe/']) {
     assert.ok(refusedWhenBroughtIn(path), path)
   }
+  // An archive (.zip, .rar, .7z) is asked about first: listed as 'ask', and held only once it is in the brought-in set, which
+  // the engine fills only after the viewer said yes. The list shows every file under the name it will be written as.
+  for (const [path, written] of [['Extras.zip', 'Extras.zip'], ['Scans.rar', 'Scans.rar'], ['Fonts.7z', 'Fonts.7z'], ['Extras.zip/', 'Extras.zip'], ['Extras.zi:p', 'Extras.zip'], ['EXTRAS.ZIP', 'EXTRAS.ZIP']]) {
+    const files = [video, file(path)]
+    assert.equal(bringInAnswer(path), 'ask', path)
+    const row = otherFileRows(files, [0]).rows.find((r) => r.index === 1)
+    assert.deepEqual([row.state, row.name, row.broughtIn], ['ask', written, false], path)
+    assert.ok(!deliveredFiles(files, [0]).has(1), `${path} never comes by itself`)
+    assert.ok(deliveredFiles(files, [0], { broughtIn: [1] }).has(1), `${path} comes once confirmed and brought in`)
+    assert.equal(otherFileRows(files, [0], { broughtIn: [1] }).rows.find((r) => r.index === 1).state, 'downloading')
+  }
+  for (const path of ['Scans/cover.jpg', 'Show - 02.ass', 'Booklet.pdf']) assert.equal(bringInAnswer(path), 'yes', path)
+  for (const path of ['setup.exe', 'evil.exe/', 'aux.ass', 'Disc.iso', 'x.docm']) assert.equal(bringInAnswer(path), 'no', path)
+  assert.deepEqual(otherFileRows([video, file('evil.scr/:'), file('Scans/cov?er.jpg')], [0]).rows.map((r) => [r.name, r.state]), [['evil.scr', 'blocked'], ['cover.jpg', 'not_downloaded']],
+    'a row is named as the file would be written')
   // What can still be brought in: pictures, plain documents, text, other subtitles and audio.
   for (const path of ['Scans/cover.jpg', 'Scans/page 01.png', 'Booklet.pdf', 'readme.txt', 'info.nfo', 'Show - 02.ass', 'OST/01.flac', 'Show: notes?.txt']) {
     const files = [video, file(path)]
@@ -153,9 +168,13 @@ ok('what belongs to an episode, shape by shape', () => {
   assert.deepEqual(sorted(deliveredFiles(files, [])), [], 'and nothing downloads')
 })
 
-ok('a release with no video is no episode: every safe file of it, as before', () => {
-  const files = ['Album/01.flac', 'Album/cover.jpg', 'Album/notes.txt', 'Album/rip.exe'].map((p) => file(p))
-  assert.deepEqual(sorted(deliveredFiles(files, [])), [0, 1, 2])
+ok('a release with no video is held the same way: its audio, subtitle and font files come, the rest only when brought in', () => {
+  const files = ['Album/01.flac', 'Album/cover.jpg', 'Album/notes.txt', 'Album/rip.exe', 'Album/evil.exe/', 'Album/Scans.zip'].map((p) => file(p))
+  assert.deepEqual(sorted(deliveredFiles(files, [])), [0], 'a pasted torrent with no video writes no program, no archive, no picture by itself')
+  assert.deepEqual(sorted(deliveredFiles(files, [], { broughtIn: [1, 2, 3, 4] })), [0, 1, 2], 'the picture and the text file once brought in; never the programs')
+  assert.deepEqual(otherFileRows(files, []).rows.map((r) => r.state), ['downloading', 'not_downloaded', 'not_downloaded', 'blocked', 'blocked', 'ask'])
+  const onlyPictures = ['Art/01.png', 'Art/02.png'].map((p) => file(p))
+  assert.deepEqual(sorted(deliveredFiles(onlyPictures, [])), [], 'nothing downloads until the viewer brings a file in')
 })
 
 ok('file kinds', () => {
