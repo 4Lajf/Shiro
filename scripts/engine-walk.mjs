@@ -1127,18 +1127,18 @@ const points = {
     const toggle = await app.evaluate(`(() => { const c = [...document.querySelectorAll('.torrent-card')].find((c) => c.getBoundingClientRect().width > 0 && c.innerText.includes(${JSON.stringify(cardKey(X))})); const b = c?.querySelector('.row-toggle'); if (!b) return null; b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
     check('the row can be unfolded', !!toggle, toggle)
     if (toggle) await app.clickAt(toggle.x, toggle.y)
-    const others = () => app.evaluate(`[...document.querySelectorAll('.other-row')].filter((r) => r.getBoundingClientRect().width > 0).map((r) => ({ name: r.querySelector('.other-name')?.innerText.trim(), kind: r.querySelector('.other-kind')?.innerText.trim(), status: r.querySelector('.other-status')?.innerText.trim(), button: r.querySelector('button')?.innerText.trim() ?? null }))`)
+    const others = () => app.evaluate("[...document.querySelectorAll('.other-row')].filter((r) => r.getBoundingClientRect().width > 0).map((r) => ({ name: r.querySelector('.other-name')?.innerText.trim(), kind: r.querySelector('.other-kind')?.innerText.trim(), status: r.querySelector('.other-status')?.innerText.trim(), button: r.querySelector('button')?.innerText.trim() ?? null }))")
     await until(async () => (await others()).length >= 3, 'the row lists its other files', 15_000)
     await sleep(5500) // the lists are sent every 5 s
     let rows = await others()
     const rowOf = (part) => rows.find((r) => (r.name || '').includes(part)) || null
     note(`other files: ${JSON.stringify(rows)}`)
-    check('the list has the three other files under "Other files of this release"', rows.length === 3 && (await app.evaluate(`document.querySelector('.other-head')?.innerText.trim()`)) === 'Other files of this release', rows.map((r) => r.name))
+    check('the list has the three other files under "Other files of this release"', rows.length === 3 && (await app.evaluate("document.querySelector('.other-head')?.innerText.trim()")) === 'Other files of this release', rows.map((r) => r.name))
     check('the subtitle that belongs to the episode came with it: "Downloaded", no button', rowOf('.eng.ass')?.status === 'Downloaded' && rowOf('.eng.ass')?.kind === 'Subtitles' && rowOf('.eng.ass')?.button === null, rowOf('.eng.ass'))
     check('the booklet was left out: "Not downloaded" with "Download this file too"', rowOf('Booklet.pdf')?.status === 'Not downloaded' && rowOf('Booklet.pdf')?.button === 'Download this file too', rowOf('Booklet.pdf'))
     const zip = rowOf('Scans.zip')
     check('the archive is blocked with no button, or left out and asked about first', (/^Blocked/.test(zip?.status || '') && zip.button === null) || (zip?.status === 'Not downloaded' && zip.button === 'Download this file too'), zip)
-    const episodes = await app.evaluate(`[...document.querySelectorAll('.episode-row')].filter((r) => r.getBoundingClientRect().width > 0).map((r) => r.innerText.replace(/\s+/g, ' ').trim())`)
+    const episodes = await app.evaluate("[...document.querySelectorAll('.episode-row')].filter((r) => r.getBoundingClientRect().width > 0).map((r) => r.innerText.replace(/\\s+/g, ' ').trim())")
     check('the left-out episode of the pack reads "Not downloaded" with the same button', episodes.some((e) => /Not downloaded/.test(e) && /Download this file too/.test(e)), episodes)
     await shot(app, 'files-a-other-files-listed')
 
@@ -1161,13 +1161,13 @@ const points = {
     if (rowOf('Scans.zip')?.button === 'Download this file too') {
       await press('Scans.zip', 'Download this file too')
       await sleep(800)
-      const question = await app.evaluate(`[...document.querySelectorAll('.other-ask')].filter((r) => r.getBoundingClientRect().width > 0).map((r) => ({ text: r.querySelector('span')?.innerText.trim(), buttons: [...r.querySelectorAll('button')].map((b) => b.innerText.trim()) }))[0] ?? null`)
+      const question = await app.evaluate("[...document.querySelectorAll('.other-ask')].filter((r) => r.getBoundingClientRect().width > 0).map((r) => ({ text: r.querySelector('span')?.innerText.trim(), buttons: [...r.querySelectorAll('button')].map((b) => b.innerText.trim()) }))[0] ?? null")
       await shot(app, 'files-c-archive-question')
       check('the archive asks first: "This is an archive. Shiru can\'t check what is inside it." with "Download it" / "Don\'t download"', question?.text === "This is an archive. Shiru can't check what is inside it." && question.buttons.join('|') === "Download it|Don't download", question)
-      const no = await app.evaluate(`(() => { const b = [...document.querySelectorAll('.other-ask button')].find((b) => b.innerText.trim() === "Don't download"); if (!b) return null; const q = b.getBoundingClientRect(); return { x: q.x + q.width / 2, y: q.y + q.height / 2 } })()`)
+      const no = await app.evaluate(`(() => { const b = [...document.querySelectorAll('.other-ask button')].find((b) => b.innerText.trim() === ${JSON.stringify("Don't download")}); if (!b) return null; const q = b.getBoundingClientRect(); return { x: q.x + q.width / 2, y: q.y + q.height / 2 } })()`)
       if (no) await app.clickAt(no.x, no.y)
       await sleep(6000)
-      check('"Don\'t download" closes the question and the archive is not written', (await app.evaluate(`document.querySelectorAll('.other-ask').length`)) === 0 && !onDiskWhole('Scans.zip'), sizesOf(downloads, X))
+      check('"Don\'t download" closes the question and the archive is not written', (await app.evaluate("document.querySelectorAll('.other-ask').length")) === 0 && !onDiskWhole('Scans.zip'), sizesOf(downloads, X))
     } else {
       note('the archive is reported as blocked by this build: no question to look at')
       check('a blocked file is not written', !onDiskWhole('Scans.zip'), sizesOf(downloads, X))
