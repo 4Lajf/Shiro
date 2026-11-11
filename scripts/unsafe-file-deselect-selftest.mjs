@@ -33,6 +33,26 @@ const { default: TorrentClient } = await import('../client/core/webtorrent.js')
   assert.match(source, /this\.add\(structuredClone\(cache \?\? id\), \{[^}]*store: UnsafeFileGuardStore,/)
 }
 
+// --- A name is judged as the store will write it (security audit 2026-11-11, row 3) -----------------------------------------
+// The file store drops the characters Windows forbids before it writes a name, so "x.mkv.ex:e" would land as "x.mkv.exe".
+// Such a file is refused like any program: never opened, never written. (No such name can be seeded from a Windows disk, so
+// this builds the store itself, as WebTorrent does, and reads what it would write.)
+{
+  const { default: UnsafeFileGuardStore } = await import('../client/lib/unsafeFileStore.js')
+  const files = [
+    { path: 'Show/Show - 01.mkv', length: 40_000 },
+    { path: 'Show/Show - 01.mkv.ex:e', length: 20_000 },
+    { path: 'Show/setup.l:nk', length: 500 },
+    { path: 'Show/What?! - 01.ass', length: 500 },
+    { path: 'Show/run.bat|', length: 500 }
+  ]
+  const store = new UnsafeFileGuardStore(16 * 1024, { files, path: path.join(tmpdir(), 'shiru-unsafe-name-test-never-written'), name: 'Show' })
+  assert.deepEqual(store.refusedFileIndexes, [1, 2, 4], 'the three hidden programs are refused')
+  const written = store.files.map(file => path.basename(file.path))
+  assert.deepEqual(written, ['Show - 01.mkv', 'What! - 01.ass'], 'only the video and the subtitle would be written, under their written names')
+  for (const name of written) assert.ok(!isDangerousTorrentFileName(name), `${name} is not a program`)
+}
+
 // --- Local swarm -----------------------------------------------------------------------------------------------------------
 const root = await mkdtemp(path.join(tmpdir(), 'shiru-unsafe-file-test-'))
 const localOnly = { dht: false, tracker: false, lsd: false, utp: false, natUpnp: false, natPmp: false }
@@ -204,11 +224,12 @@ try {
       await first.worker.addTorrent(seed.torrentFile, null, false, false, dir)
       const torrent = first.worker.torrents.find(entry => entry.infoHash === seed.infoHash)
       torrent.addPeer(seedPeer)
-      await doneTorrent(torrent)
+      // Finished is the videos (a download holds its episodes and what belongs to them; readme.txt is left out and listed).
+      while (!first.worker.wantedDone(torrent)) await new Promise(resolve => setTimeout(resolve, 25))
       // Finished and saved: the app is told it is seeding.
       while (!first.messages.some(message => message.type === 'seeding' && message.data === seed.infoHash)) await new Promise(resolve => setTimeout(resolve, 25))
       await first.destroy()
-      await assertKept(dir, ['Unsafe Show - 01.mkv', 'Unsafe Show - 02.mkv', 'readme.txt'], 'background')
+      await assertKept(dir, ['Unsafe Show - 01.mkv', 'Unsafe Show - 02.mkv'], 'background')
       await assertNoDangerOnDisk(dir, 'background, complete')
 
       const second = makeWorker(dir, false, 5)
@@ -222,7 +243,7 @@ try {
       assert.equal(episodeFile.done, true, 'the episode is complete from disk after a restart')
       assert.ok(Buffer.from(await episodeFile.arrayBuffer()).equals(layout['Unsafe Show - 01.mkv']), 'and reads back through the store')
       await second.destroy()
-      await assertKept(dir, ['Unsafe Show - 01.mkv', 'Unsafe Show - 02.mkv', 'readme.txt'], 'background, restarted')
+      await assertKept(dir, ['Unsafe Show - 01.mkv', 'Unsafe Show - 02.mkv'], 'background, restarted')
       await assertNoDangerOnDisk(dir, 'background, restarted')
       console.log('Background worker: torrent completed and seeded; after a restart with no peers the kept files are complete from disk.')
     }

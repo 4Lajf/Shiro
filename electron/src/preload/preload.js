@@ -204,6 +204,8 @@ contextBridge.exposeInMainWorld('torrent', {
   resume: (hash) => send('resume', hash),
   setPriority: (hash, priority) => send('set_priority', { hash, priority }),
   dropEpisode: (hash, index) => send('drop_episode', { hash, index }),
+  bringFile: (hash, index) => send('bring_file', { hash, index }),
+  leaveFile: (hash, index) => send('leave_file', { hash, index }),
   reannounce: (hash) => send('reannounce', hash),
   onStats: (callback) => addListener('activity', callback),
   onFiles: (callback) => addListener('files', callback),

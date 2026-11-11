@@ -11,6 +11,11 @@
  * A torrent that was only ever played (`streamOnly`) wants just the played files: watching one episode of a pack never turns into
  * downloading the pack.
  *
+ * Beside its wanted videos a download takes only the subtitle, font and audio files that belong to them (`episodeCompanions`), and
+ * the files the viewer brought in by hand (`broughtIn`). Every other file of the release is left out and listed (`otherFileRows`):
+ * owner 2026-11-11 "by default you should only download the episode and thats it / But if the release has other files than they
+ * should be visible in the downloads tab ... with option to bring them in too".
+ *
  * What is selected right now is the wanted files, narrowed by state: nothing while paused or waiting behind a higher priority, and
  * with "Streamed Download" on only the file being watched until that file is whole.
  *
@@ -27,6 +32,88 @@ const pathOf = (file) => String(file?.path || file?.name || '')
 function indexList (values) {
   const list = values == null || typeof values[Symbol.iterator] !== 'function' ? [] : [...values]
   return [...new Set(list.map(Number).filter((index) => Number.isInteger(index) && index >= 0))]
+}
+
+/** The kinds of file that can belong to an episode beside its video. Everything else is 'other'. */
+const SIDE_FILE_EXTENSIONS = {
+  // `.sub` comes with its `.idx`; `.sup` is a Blu-ray picture subtitle track
+  subtitle: ['ass', 'ssa', 'srt', 'vtt', 'sub', 'idx', 'sup'],
+  font: ['ttf', 'ttc', 'otf', 'otc', 'woff', 'woff2'],
+  audio: ['mka', 'flac', 'mp3', 'aac', 'ac3', 'eac3', 'dts', 'opus', 'ogg', 'wav']
+}
+const SIDE_KIND_BY_EXTENSION = new Map(Object.entries(SIDE_FILE_EXTENSIONS).flatMap(([kind, list]) => list.map((ext) => [ext, kind])))
+/** A folder that holds a release's fonts. */
+const FONT_FOLDER = /^(fonts?|attachments?)$/
+
+/**
+ * @param {string} path a file's path inside a release
+ * @returns {'subtitle' | 'font' | 'audio' | null} null: a video, or a file that never comes by itself
+ */
+export function sideFileKind (path) {
+  const match = /\.([^./\\]+)$/.exec(String(path || ''))
+  return /** @type {any} */ (match ? SIDE_KIND_BY_EXTENSION.get(match[1].toLowerCase()) : null) || null
+}
+
+/** @param {string} path @returns {string[]} its folders and name, lower-cased */
+const foldedParts = (path) => String(path || '').replace(/\\/g, '/').split('/').filter(Boolean).map((part) => part.toLocaleLowerCase())
+/** @param {string[]} parts @param {string[]} start */
+const startsWithParts = (parts, start) => start.length <= parts.length && start.every((part, at) => parts[at] === part)
+
+/**
+ * The files that belong to the wanted videos and come with them: by what a release looks like on disk, never by a file's claim.
+ * - A subtitle or audio file named after the video ("Show - 01.mkv": "Show - 01.ass", "Show - 01.eng.srt", "Show - 01 [5.1].mka"),
+ *   anywhere in the release, or lying in a folder named exactly like the video ("Subs/Show - 01/2_English.srt").
+ * - A font beside the video or beside one of its subtitles, or in a Fonts / Font / Attachments folder right under such a folder
+ *   ("ENG Subs/fonts/x.ttf" when "ENG Subs/Show - 01.eng.ass" is the episode's), or right under one of the folders above the video
+ *   ("Pack/Fonts/x.ttf" for "Pack/Season 1/01.mkv"; not "Pack/Extras/Fonts/x.ttf").
+ * - In a release with exactly one video: every subtitle, font and audio file.
+ * Never: an archive, a disk image, a picture, a document, a text file, another video.
+ * @param {any[]} files the torrent's files, in its own order @param {Iterable<number>} wanted the wanted videos
+ * @returns {Set<number>}
+ */
+export function episodeCompanions (files, wanted) {
+  const list = Array.isArray(files) ? files : []
+  const refused = new Set(dangerousTorrentFileIndexes(list))
+  const live = (index) => !!list[index] && !list[index]._destroyed && !refused.has(index)
+  const videos = list.flatMap((file, index) => live(index) && isVideoFilePath(pathOf(file)) ? [index] : [])
+  const kept = indexList(wanted).filter((index) => videos.includes(index)).map((index) => {
+    const parts = foldedParts(pathOf(list[index]))
+    return { dir: parts.slice(0, -1), stem: (parts.at(-1) || '').replace(/\.[^.]+$/, '') }
+  })
+  const companions = new Set()
+  if (!kept.length) return companions
+  const side = list.flatMap((file, index) => {
+    const kind = live(index) ? sideFileKind(pathOf(file)) : null
+    if (!kind) return []
+    const parts = foldedParts(pathOf(file))
+    return [{ index, kind, dir: parts.slice(0, -1), name: parts.at(-1) || '' }]
+  })
+  if (videos.length === 1) return new Set(side.map((file) => file.index))
+  // Where an episode's fonts may lie: the video's folder, and the folder of each subtitle that belongs to it.
+  const fontHomes = kept.map((video) => video.dir)
+  for (const file of side) {
+    if (file.kind === 'font') continue
+    const belongs = kept.some((video) => {
+      if (!video.stem) return false
+      // "01.mkv" owns "01.ass" and "01.eng.ass", never "010.ass": what follows the video's name is not a letter or a digit.
+      const named = file.name.startsWith(video.stem) && !/[\p{L}\p{N}]/u.test(file.name.charAt(video.stem.length))
+      return named || file.dir.includes(video.stem)
+    })
+    if (!belongs) continue
+    companions.add(file.index)
+    if (file.kind === 'subtitle') fontHomes.push(file.dir)
+  }
+  const sameParts = (a, b) => a.length === b.length && startsWithParts(a, b)
+  for (const file of side) {
+    if (file.kind !== 'font') continue
+    const belongs =
+      // beside the video or one of its subtitles, or in a fonts folder right under that folder
+      fontHomes.some((home) => sameParts(file.dir, home) || (file.dir.length > home.length && FONT_FOLDER.test(file.dir[home.length]) && startsWithParts(file.dir, home))) ||
+      // or in a fonts folder right under one of the folders above the video (a pack's own Fonts folder)
+      kept.some((video) => video.dir.some((_, depth) => file.dir.length > depth && FONT_FOLDER.test(file.dir[depth]) && startsWithParts(file.dir, video.dir.slice(0, depth))))
+    if (belongs) companions.add(file.index)
+  }
+  return companions
 }
 
 /**
@@ -74,27 +161,77 @@ export function wantedFiles (files, record = {}) {
 }
 
 /**
- * Every file a download ends up holding: its wanted videos and, beside them, the small files that carry no episode number (fonts,
- * subtitles). Nothing when no video is wanted; every safe file of a torrent that has no video at all.
+ * Every file a download ends up holding: its wanted videos, the subtitle, font and audio files that belong to them
+ * (`episodeCompanions`), and the files the viewer brought in. Every other file of the release is left out. Nothing when neither a
+ * video is wanted nor a file brought in. A dangerous file is never held, brought in or not.
+ * A torrent with no video at all is no episode: every safe file of it, as before.
  * @param {any[]} files @param {Iterable<number>} wanted
+ * @param {{ broughtIn?: Iterable<number> }} [opts] `broughtIn`: files the viewer asked for by hand in the Downloads list
  * @returns {Set<number>}
  */
-export function deliveredFiles (files, wanted) {
+export function deliveredFiles (files, wanted, opts = {}) {
   const list = Array.isArray(files) ? files : []
   const refused = new Set(dangerousTorrentFileIndexes(list))
   const keep = new Set(indexList(wanted))
   const live = list.flatMap((file, index) => file && !file._destroyed && !refused.has(index) ? [index] : [])
   const hasVideo = live.some((index) => isVideoFilePath(pathOf(list[index])))
-  if (hasVideo && !live.some((index) => keep.has(index))) return new Set()
-  return new Set(live.filter((index) => keep.has(index) || !isVideoFilePath(pathOf(list[index]))))
+  if (!hasVideo) return new Set(live)
+  const alive = new Set(live)
+  const held = new Set(live.filter((index) => keep.has(index)))
+  for (const index of episodeCompanions(list, held)) held.add(index)
+  for (const index of indexList(opts?.broughtIn)) if (alive.has(index)) held.add(index)
+  return held
+}
+
+/**
+ * The files of a release that are not its videos, for the Downloads list (the videos are its episode rows): what each is, whether
+ * it comes with the episode, was brought in, is left out, or is a kind the app never writes.
+ * @param {Array<{ path?: string, name?: string, length?: number, downloaded?: number, done?: boolean }>} files
+ * @param {Iterable<number>} wanted @param {{ broughtIn?: Iterable<number>, limit?: number }} [opts]
+ * @returns {{ rows: Array<{ index: number, path: string, name: string, size: number, kind: 'subtitle' | 'font' | 'audio' | 'other',
+ *   state: 'blocked' | 'downloaded' | 'downloading' | 'not_downloaded', withEpisode: boolean, broughtIn: boolean, downloaded: number }>, more: number }}
+ *   `more`: how many rows past `limit` (300) were left off.
+ */
+export function otherFileRows (files, wanted, opts = {}) {
+  const list = Array.isArray(files) ? files : []
+  const refused = new Set(dangerousTorrentFileIndexes(list))
+  const held = deliveredFiles(list, wanted, opts)
+  const companions = episodeCompanions(list, [...held].filter((index) => isVideoFilePath(pathOf(list[index]))))
+  const brought = new Set(indexList(opts?.broughtIn))
+  const limit = Number.isInteger(opts?.limit) && Number(opts?.limit) >= 0 ? Number(opts?.limit) : 300
+  const rows = []
+  let more = 0
+  for (const [index, file] of list.entries()) {
+    if (!file || /** @type {any} */ (file)._destroyed) continue
+    const path = pathOf(file).split('\\').join('/')
+    const blocked = refused.has(index)
+    if (!blocked && isVideoFilePath(path)) continue
+    if (rows.length >= limit) { more++; continue }
+    const size = Number(file.length) || 0
+    // A blocked file counts as complete inside the engine so the rest can finish; nothing of it is ever on disk.
+    const downloaded = blocked ? 0 : file.done ? size : Math.min(size, Math.max(0, Number(file.downloaded) || 0))
+    rows.push({
+      index,
+      path,
+      name: path.split('/').pop() || path,
+      size,
+      kind: sideFileKind(path) || 'other',
+      state: blocked ? 'blocked' : file.done ? 'downloaded' : held.has(index) ? 'downloading' : 'not_downloaded',
+      withEpisode: !blocked && companions.has(index),
+      broughtIn: !blocked && brought.has(index),
+      downloaded
+    })
+  }
+  return { rows, more }
 }
 
 /**
  * The files to select right now.
  * @param {any[]} files @param {Iterable<number>} wanted `wantedFiles(...).wanted`
- * @param {{ paused?: boolean, held?: boolean, current?: boolean, streamedDownload?: boolean, watchedIndex?: number, watching?: boolean }} [state]
+ * @param {{ paused?: boolean, held?: boolean, current?: boolean, streamedDownload?: boolean, watchedIndex?: number, watching?: boolean, broughtIn?: Iterable<number> }} [state]
  *   `paused`: the viewer paused it. `held`: a higher-priority download goes first. `current`: it is loaded in the player.
  *   `watchedIndex`: the file of this torrent being watched, else -1. `watching`: a watched file, of any torrent, is not whole yet.
+ *   `broughtIn`: files the viewer brought in by hand.
  * @returns {Set<number>}
  */
 export function selectedFiles (files, wanted, state = {}) {
@@ -105,7 +242,7 @@ export function selectedFiles (files, wanted, state = {}) {
   if (!state.current && state.held) return new Set()
   // Loaded in the player with nothing chosen to watch yet: wait for the choice.
   if (state.current && state.streamedDownload && watched < 0) return new Set()
-  const selected = deliveredFiles(files, wanted)
+  const selected = deliveredFiles(files, wanted, { broughtIn: state.broughtIn })
   if (watched >= 0) selected.add(watched)
   return selected
 }
@@ -114,11 +251,12 @@ export function selectedFiles (files, wanted, state = {}) {
  * How far a download is, over the files it is wanted for (`deliveredFiles`), not over the torrent: WebTorrent calls a torrent done
  * only when every file is, so a pack taken for one episode would never finish.
  * @param {Array<{ length?: number, downloaded?: number, done?: boolean }>} files @param {Iterable<number>} wanted
+ * @param {{ broughtIn?: Iterable<number> }} [opts] files the viewer brought in count too; files left out never count as missing
  * @returns {{ size: number, downloaded: number, progress: number, done: boolean }}
  */
-export function wantedProgress (files, wanted) {
+export function wantedProgress (files, wanted, opts = {}) {
   const list = Array.isArray(files) ? files : []
-  const delivered = [...deliveredFiles(list, wanted)]
+  const delivered = [...deliveredFiles(list, wanted, opts)]
   let size = 0
   let downloaded = 0
   let done = delivered.length > 0

@@ -505,6 +505,26 @@ export function dropEpisode(hash, index) {
   TORRENT.dropEpisode(hash, Number(index))
 }
 
+/**
+ * Bring one more file of a download's release in (a subtitle pack, a booklet, another episode), or leave a brought-in file out
+ * again. By default a download holds only its episode and the subtitle, font and audio files that belong to it; the Downloads
+ * list shows the rest (`otherFiles` on a download row). A blocked file is never brought in; leaving out deletes nothing.
+ * @param {string} hash info hash of the torrent
+ * @param {number} index file index within the torrent
+ */
+export function bringFile (hash, index) {
+  if (!hash || !Number.isInteger(Number(index))) return
+  debug('Bringing a file in', hash, index)
+  TORRENT.bringFile(hash, Number(index))
+}
+
+/** @param {string} hash @param {number} index */
+export function leaveFile (hash, index) {
+  if (!hash || !Number.isInteger(Number(index))) return
+  debug('Leaving a file out', hash, index)
+  TORRENT.leaveFile(hash, Number(index))
+}
+
 export async function complete(hash) {
   if (hash) {
     debug('Stopping Seeding torrent', hash)

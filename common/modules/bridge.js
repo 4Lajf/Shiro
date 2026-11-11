@@ -18,6 +18,8 @@ const torrentDefaults = {
   resume: noopVoid,
   setPriority: noopVoid,
   dropEpisode: noopVoid,
+  bringFile: noopVoid,
+  leaveFile: noopVoid,
   reannounce: noopVoid,
   onStats: noopVoid,
   onFiles: noopVoid,

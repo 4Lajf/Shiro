@@ -40,7 +40,7 @@ async function seedPack (name, fileNames = [1, 2, 3].map(n => `${name} - 0${n}.m
   await mkdir(dir, { recursive: true })
   const content = {}
   for (const [index, fileName] of fileNames.entries()) {
-    content[fileName] = Buffer.alloc(EPISODE_SIZES[index], fill + index)
+    content[fileName] = Buffer.alloc(EPISODE_SIZES[index] ?? 200_003 + index * 1_009, fill + index)
     await mkdir(path.dirname(path.join(dir, fileName)), { recursive: true })
     await writeFile(path.join(dir, fileName), content[fileName])
   }
@@ -322,6 +322,51 @@ const scenarios = {
     await until(() => torrent.files[1].done, 'the proven file downloads after the restart')
     await pause(1_000)
     assert.ok(untouched(torrent.files[0]) && untouched(torrent.files[2]), 'the other files were not downloaded after the restart')
+    await second.destroy()
+  },
+
+  // Owner 2026-11-11: "by default you should only download the episode and thats it / But if the release has other files than
+  // they should be visible in the downloads tab ... with option to bring them in too". A pack queued for episode 1 brings that
+  // episode, its subtitle and the font; the other episodes, the archive and episode 2's subtitle stay out and are listed; the
+  // archive downloads once the viewer brings it in, and stays brought in after a restart.
+  async 'download-brings-the-episode-only' () {
+    const names = ['Pack Media - 01.mkv', 'Pack Media - 02.mkv', 'Pack Media - 03.mkv', 'Pack Media - 01.ass', 'Fonts/Sans.ttf', 'Extras.zip', 'Pack Media - 02.ass']
+    const leftOut = ['Pack Media - 02.mkv', 'Pack Media - 03.mkv', 'Extras.zip', 'Pack Media - 02.ass']
+    const dir = path.join(root, 'episode-only')
+    const pack = await seedPack('Pack Media', names)
+    const at = (torrent, name) => torrent.files.findIndex(file => file.path.replace(/\\/g, '/').endsWith(name))
+    const others = (worker, torrent) => Object.fromEntries(worker.otherFiles(torrent).otherFiles.map(row => [row.name, `${row.state}${row.withEpisode ? ' with the episode' : ''}${row.broughtIn ? ' brought in' : ''}`]))
+    const first = makeWorker({ dir })
+    const torrent = await first.stage(pack, { episodes: [1] })
+    connect(torrent)
+    await until(() => ['Pack Media - 01.mkv', 'Pack Media - 01.ass', 'Fonts/Sans.ttf'].every(name => torrent.files[at(torrent, name)].done), 'the episode, its subtitle and the font download')
+    await until(() => first.worker.wantedDone(torrent), 'and the download counts as finished without the rest')
+    await pause(1_000)
+    for (const name of leftOut) assert.ok(untouched(torrent.files[at(torrent, name)]), `${name} was not downloaded`)
+    assert.deepEqual(others(first.worker, torrent), {
+      'Pack Media - 01.ass': 'downloaded with the episode',
+      'Sans.ttf': 'downloaded with the episode',
+      'Extras.zip': 'not_downloaded',
+      'Pack Media - 02.ass': 'not_downloaded'
+    }, 'the Downloads list is told what came with the episode and what was left out')
+    // The viewer brings the archive in.
+    await first.send('bring_file', { hash: pack.infoHash, index: at(torrent, 'Extras.zip') })
+    await until(() => torrent.files[at(torrent, 'Extras.zip')].done, 'a file the viewer brings in downloads')
+    assert.equal(others(first.worker, torrent)['Extras.zip'], 'downloaded brought in')
+    assert.ok(untouched(torrent.files[at(torrent, 'Pack Media - 02.mkv')]), 'bringing one file in brings nothing else')
+    await first.destroy()
+    // After a restart: still only the episode, and the archive is still the viewer's own choice.
+    const second = makeWorker({ dir })
+    await second.send('stage_all', [pack.infoHash])
+    const again = await second.loaded(pack)
+    connect(again)
+    await pause(1_500)
+    for (const name of ['Pack Media - 02.mkv', 'Pack Media - 03.mkv', 'Pack Media - 02.ass']) assert.ok(untouched(again.files[at(again, name)]), `${name} was not downloaded after the restart`)
+    assert.match(others(second.worker, again)['Extras.zip'], /brought in$/, 'the brought-in file is remembered')
+    // Leaving it out again forgets the choice and deletes nothing.
+    await second.send('leave_file', { hash: pack.infoHash, index: at(again, 'Extras.zip') })
+    assert.doesNotMatch(others(second.worker, again)['Extras.zip'], /brought in/)
+    assert.ok(await onDisk(dir, pack, 'Extras.zip'), 'the file is still on disk')
     await second.destroy()
   },
 
