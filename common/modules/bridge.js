@@ -120,33 +120,7 @@ const electronDefaults = {
   clearPresence: noopVoid,
   getYouTube: async () => 'https://www.youtube-nocookie.com'
 }
-const seasonalDefaults = {
-  getQueue: async () => [],
-  enqueueNzb: async () => ({ ok: false, error: 'seasonal IPC unavailable' }),
-  downloadNzbDirect: async () => ({ ok: false, reason: 'unavailable', detail: 'seasonal IPC unavailable' }),
-  cancelNzbDirect: async () => false,
-  onNzbProgress: () => noopVoid,
-  ledgerFlags: async () => ({ seenHash: false, claimedEpisode: false, declined: false, grabStatus: null, grabReason: null, grabHash: null, deadRetries: 0 }),
-  markSeen: noopAsyncVoid,
-  upsertGrab: noopAsyncVoid,
-  dismissGrab: noopAsyncVoid,
-  declineGrab: noopAsyncVoid,
-  undeclineGrab: noopAsyncVoid,
-  pruneByProgress: noopAsyncVoid,
-  onQueueUpdated: () => noopVoid
-}
-const syncplayDefaults = {
-  connect: async () => ({ ok: false, error: 'Syncplay is desktop-only' }),
-  disconnect: async () => ({ ok: true }),
-  getState: async () => ({ connected: false }),
-  setPlaystate: noopVoid,
-  setFile: noopVoid,
-  onEvent: () => noopVoid
-}
-
 export const TORRENT = window.torrent || torrentDefaults
 export const COMMON = window.common || commonDefaults
 export const ANDROID = window.android || androidDefaults
 export const ELECTRON = window.electron || electronDefaults
-export const SEASONAL = window.seasonal || seasonalDefaults
-export const SYNCPLAY = window.syncplay || syncplayDefaults

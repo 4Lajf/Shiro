@@ -2,7 +2,7 @@
  * Renderer-side Syncplay session state + player bridge.
  */
 import { writable } from 'simple-store-svelte'
-import { SYNCPLAY } from '@/modules/bridge.js'
+import { SYNCPLAY } from '@/modules/bridgeShiru.js'
 import { settings } from '@/modules/settings.js'
 import { loadedTorrent, completedTorrents, seedingTorrents } from '@/modules/torrent.js'
 import Helper from '@/modules/providers/helper.js'

@@ -11,7 +11,8 @@ const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
 const stubs = {
   '/common/modules/cache.js': stub('const t = globalThis.__t; export const cache = { getEntry: () => t.cached, getMedia: () => ({ id: 7 }), requestMedia: async () => ({ id: 7 }) }; export const caches = { GENERAL: "general" }'),
   '/common/modules/settings.js': stub('export const settings = { value: { trackers: ["udp://tracker.example/announce"] } }'),
-  '/common/modules/bridge.js': stub('const t = globalThis.__t; export const SEASONAL = t.seasonal; export const TORRENT = t.bridge'),
+  '/common/modules/bridge.js': stub('const t = globalThis.__t; export const TORRENT = t.bridge'),
+  '/common/modules/bridgeShiru.js': stub('const t = globalThis.__t; export const SEASONAL = t.seasonal'),
   '/common/modules/seasonal/settings.js': stub('export const getSeasonalSettings = () => globalThis.__t.seasonalSettings'),
   '/common/modules/torrent.js': stub('const t = globalThis.__t; export const stage = (...a) => t.stage(...a); export const stagingTorrents = t.lists.staging, seedingTorrents = t.lists.seeding, completedTorrents = t.lists.completed, loadedTorrent = t.lists.loaded'),
   '/common/modules/anime/animehash.js': stub('export const getHash = (...a) => globalThis.__t.localHashes'),
