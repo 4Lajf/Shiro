@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 import { lobbyCode, askLobbyJoin, makeLobbyDownloads } from './lobbyAsks.js'
+import { linkedMagnet } from './linkDownload.js'
 
 let passed = 0
 const ok = async (name, fn) => { await fn(); passed++; console.log(`  ok ${name}`) }
@@ -12,6 +13,9 @@ const HASH = 'c12fe1c06bba254a9dc9f519b335aa7c1367a88a'
 const OTHER = '0123456789abcdef0123456789abcdef01234567'
 const MAGNET = `magnet:?xt=urn:btih:${HASH}&dn=%5BGroup%5D+Show+-+05.mkv&tr=udp%3A%2F%2Ftracker.example%3A1337`
 const MAGNET2 = `magnet:?xt=urn:btih:${OTHER}&dn=Show+-+06.mkv`
+// What is added is the link built anew from the host's (same fingerprint, name and trackers), never the host's own text.
+const BUILT = linkedMagnet(MAGNET).magnet
+const BUILT2 = linkedMagnet(MAGNET2).magnet
 const CODE = '0a1b2c3d4e5f6071'
 
 /** A stand-in for the app's toast that records what was shown and what was taken down. */
@@ -82,12 +86,12 @@ await ok('"Download" adds it, and the host\'s later choices in the same lobby wi
   const lobby = makeLobbyDownloads({ add: (magnet) => added.push(magnet), show })
   lobby.offer(MAGNET)
   shown[0].action.onClick()
-  assert.deepEqual(added, [MAGNET])
+  assert.deepEqual(added, [BUILT])
   assert.equal(lobby.offer(MAGNET2), 'added')
-  assert.deepEqual(added, [MAGNET, MAGNET2])
+  assert.deepEqual(added, [BUILT, BUILT2])
   assert.equal(shown.length, 1, 'asked once for the lobby')
   shown[0].action.onClick()
-  assert.deepEqual(added, [MAGNET, MAGNET2], 'a second press adds nothing more')
+  assert.deepEqual(added, [BUILT, BUILT2], 'a second press adds nothing more')
 })
 
 await ok('"Don\'t download" refuses this lobby\'s downloads, now and later, without asking again', () => {
@@ -123,7 +127,7 @@ await ok('only a magnet link with a fingerprint is taken from a host, asked or n
   lobby.offer(MAGNET)
   shown[0].action.onClick()
   assert.equal(lobby.offer('https://evil.example/x.torrent'), 'refused', 'also after the viewer agreed')
-  assert.deepEqual(added, [MAGNET])
+  assert.deepEqual(added, [BUILT])
 })
 
 await ok('the host changed its choice while the question was open: the question names the new one and "Download" adds only that', () => {
@@ -138,7 +142,7 @@ await ok('the host changed its choice while the question was open: the question 
   assert.equal(shown[0].id, shown[1].id, 'the same question, updated in place')
   assert.match(shown[1].description, /^Show - 06\.mkv\. /)
   shown[0].action.onClick()
-  assert.deepEqual(added, [MAGNET2])
+  assert.deepEqual(added, [BUILT2])
 })
 
 await ok('a download the lobby no longer wants when the viewer answers is not added', () => {
@@ -173,7 +177,7 @@ await ok('each lobby asks for itself', () => {
   shown[0].action.onClick()
   assert.equal(second.offer(MAGNET2), 'asked', 'a yes in one lobby is no yes in the next')
   assert.notEqual(shown[0].id, shown[1].id)
-  assert.deepEqual(added, [MAGNET])
+  assert.deepEqual(added, [BUILT])
 })
 
 // The main process, with a stand-in for Electron: a lobby link is passed on with a mark only when the app itself sent it.
