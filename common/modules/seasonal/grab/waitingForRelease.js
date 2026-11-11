@@ -1,0 +1,156 @@
+/**
+ * The app's side of "episodes that could not be got arrive by themselves" (waitingEpisodes.js holds the rules and says why).
+ * Kept in the GENERAL store under `waitingEpisodes`. Started by AutoGrab's client (client.js `startGrabClient`), which hands in its
+ * own check of one episode and its record of grabs; the release window adds an episode that offered nothing; the Downloads drawer
+ * lists `waitingShows` and removes a show's row.
+ */
+import { writable } from 'simple-store-svelte'
+import { cache, caches } from '@/modules/cache.js'
+import Helper from '@/modules/providers/helper.js'
+import { status as networkStatus } from '@/modules/networking.js'
+import { getSeasonalSettings } from '../settings.js'
+import { getSeasonalListEntries } from '../listTargets.js'
+import { latestAiredEpisode } from './airing.js'
+import { releaseIndexClient } from './releaseIndexClient.js'
+import { notifyCanDownload } from './notify.js'
+import { normalizeWaiting, waitedFor, actOnChange, catchUpEpisodes, waitingRows, withOpened, withoutShow, pruned, isTakenRow, waitingKey } from './waitingEpisodes.js'
+import Debug from 'debug'
+
+const debug = Debug('ui:seasonal:waiting')
+const ENTRY = 'waitingEpisodes'
+/** Every list status: a stored episode of a Planning or Paused show is waited for too, and Completed / Dropped must be seen to be left out. */
+const ALL_STATUSES = ['CURRENT', 'REPEATING', 'PLANNING', 'PAUSED', 'COMPLETED', 'DROPPED']
+
+/** The Downloads drawer's rows: `[{ anilistId, episodes }]`, one per show. */
+export const waitingShows = writable(/** @type {Array<{ anilistId: number, episodes: number[] }>} */ ([]))
+
+/** @type {{ check: (ep: { anilistId: number, episode: number }) => Promise<any>, grabQueue: { value: any[], subscribe: Function } } | null} */
+let deps = null
+
+const load = () => normalizeWaiting(cache.getEntry(caches.GENERAL, ENTRY))
+/** @param {ReturnType<typeof normalizeWaiting>} value */
+const save = (value) => cache.setEntry(caches.GENERAL, ENTRY, value)
+
+/** Whether AutoGrab has the episode (downloading, downloaded or handed to Usenet). @param {number} anilistId @param {number} episode */
+function taken (anilistId, episode) {
+  const rows = deps?.grabQueue?.value || []
+  return rows.some((r) => Number(r?.anilistId) === anilistId && Number(r?.episode) === episode && isTakenRow(r))
+}
+
+/** The whole list, every status; empty when signed out or when it cannot be read now. */
+async function listEntries () {
+  if (!Helper.isAuthorized()) return []
+  try {
+    return await getSeasonalListEntries({ statuses: ALL_STATUSES })
+  } catch (e) {
+    debug('list unavailable', e)
+    return []
+  }
+}
+
+// Signed out, AutoGrab downloads nothing (client.js runSweep): a waited-for episode then gets the Inbox line.
+const automaticDownloads = () => { const s = getSeasonalSettings(); return !!(s.enabled && s.autoGrab) && Helper.isAuthorized() }
+
+/** Work out the drawer's rows again (and forget what is done). */
+export async function refreshWaitingShows () {
+  const entries = await listEntries()
+  const ctx = { entries, latestAired: latestAiredEpisode, taken }
+  const stored = pruned(load(), ctx)
+  save(stored)
+  waitingShows.value = waitingRows({ stored, ...ctx })
+}
+
+/**
+ * The release window offered nothing to download for this episode (nobody sharing it, or no release found): it is waited for.
+ * @param {{ anilistId: number, episode: number }} ep
+ */
+export function rememberEmptyWindow (ep) {
+  const before = load()
+  const after = withOpened(before, ep)
+  if (after === before) return
+  save(after)
+  debug('waiting for', waitingKey(ep.anilistId, ep.episode))
+  refreshWaitingShows().catch(() => {})
+}
+
+/**
+ * The viewer removed a show's row: its episodes are no longer waited for (one click, no question).
+ * @param {number} anilistId @param {number[]} episodes
+ */
+export function removeWaitingShow (anilistId, episodes) {
+  save(withoutShow(load(), anilistId, episodes))
+  waitingShows.value = waitingShows.value.filter((r) => r.anilistId !== Number(anilistId))
+}
+
+/**
+ * Something changed for one episode (a new release or an "answer changed" entry in the server's change file, or the start's read
+ * found it delivered). A waited-for episode is checked (automatic downloads on) or gets one Inbox line (off).
+ * @param {{ anilistId: number, episode: number }} ep
+ */
+export async function onWaitedChange (ep) {
+  if (!deps) return 'ignored'
+  const entries = await listEntries()
+  const stored = load()
+  const waited = waitedFor(ep, { stored, entries, latestAired: latestAiredEpisode, taken })
+  const key = waitingKey(ep.anilistId, ep.episode)
+  const result = await actOnChange(ep, {
+    waited,
+    autoGrab: automaticDownloads(),
+    notified: stored.notified.includes(key),
+    check: (e) => deps?.check(e),
+    notify: (e) => notifyCanDownload(e),
+    markNotified: () => { const now = load(); if (!now.notified.includes(key)) save({ ...now, notified: [...now.notified, key] }) }
+  })
+  if (result !== 'ignored') {
+    debug(result, key)
+    refreshWaitingShows().catch(() => {})
+  }
+  return result
+}
+
+let catchingUp = null
+/**
+ * Read each waited-for episode's own answer file once (no search) and act on one now delivered. At start and when the connection
+ * comes back (after the PC wakes from sleep it usually does): the server keeps its change entries for days, not forever.
+ */
+export function catchUpWaiting () {
+  if (catchingUp) return catchingUp
+  catchingUp = (async () => {
+    const client = releaseIndexClient()
+    if (!deps || !client) return 0
+    const entries = await listEntries()
+    let stored = load()
+    const now = Date.now()
+    const episodes = catchUpEpisodes({ stored, entries, latestAired: latestAiredEpisode, taken, now })
+    let acted = 0
+    for (const ep of episodes) {
+      const target = { anilistId: ep.anilistId, nextEpisode: ep.episode }
+      await client.peek(target)
+      stored = load()
+      save({ ...stored, readAt: { ...stored.readAt, [waitingKey(ep.anilistId, ep.episode)]: now } })
+      if (client.answer(target)?.delivered && (await onWaitedChange(ep)) !== 'ignored') acted++
+    }
+    debug(`caught up: ${episodes.length} read, ${acted} acted on`)
+    await refreshWaitingShows()
+    return acted
+  })().finally(() => { catchingUp = null })
+  return catchingUp
+}
+
+/**
+ * Called once by AutoGrab's client at start.
+ * @param {{ check: (ep: { anilistId: number, episode: number }) => Promise<any>, grabQueue: any }} d
+ */
+export function startWaitingForRelease (d) {
+  if (deps) return
+  deps = d
+  // The grab record changes when a download starts or finishes: the drawer's rows follow it.
+  d.grabQueue.subscribe(() => { refreshWaitingShows().catch(() => {}) })
+  let wasOnline = null
+  networkStatus.subscribe((value) => {
+    const online = value !== 'offline'
+    // The first call is the start itself; later, offline -> online.
+    if (online && wasOnline !== true) setTimeout(() => { catchUpWaiting().catch((e) => debug('catch-up failed', e)) }, wasOnline === null ? 15_000 : 5_000)
+    wasOnline = online
+  })
+}

@@ -59,12 +59,14 @@ export async function todayAiringMediaIds (dayAnchor = Date.now()) {
 
 /**
  * Build AutoGrab work queue: one target per show, its next aired episode (progress+1) or the forced one.
- * @param {{ forceEpisode?: Record<number, number>, todayOnly?: boolean, preferredGroup?: string }} [opts]
+ * `statuses`: list statuses other than AutoGrab's own, for a forced episode only (a waited-for episode of a Planning or Paused show,
+ * waitingForRelease.js).
+ * @param {{ forceEpisode?: Record<number, number>, todayOnly?: boolean, preferredGroup?: string, statuses?: string[] }} [opts]
  * @returns {Promise<import('./types.js').GrabTarget[]>}
  */
 export async function buildGrabWorkQueue (opts = {}) {
   const settings = getSeasonalSettings()
-  const entries = await getSeasonalListEntries()
+  const entries = await getSeasonalListEntries({ statuses: opts.forceEpisode && opts.statuses ? opts.statuses : null })
   const todayOnly = !!opts.todayOnly
   const todayIds = todayOnly ? await todayAiringMediaIds() : null
   if (todayOnly) debug(`todayOnly: ${todayIds?.size || 0} shows airing today`)

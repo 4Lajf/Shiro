@@ -22,6 +22,7 @@ import { followShiruSource, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from
 import { servedPreflight } from './servedPreflight.js'
 import { usenetDownloadReady, nzbBlockedReason } from './usenetReady.js'
 import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
+import { startWaitingForRelease, onWaitedChange } from './waitingForRelease.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:grab')
@@ -470,7 +471,7 @@ export async function checkNow (opts = {}) {
   return sweepPromise
 }
 
-async function runSweep ({ manual = false, anilistId, episode, preferredGroup = '' } = {}) {
+async function runSweep ({ manual = false, anilistId, episode, preferredGroup = '', statuses = null } = {}) {
   const settings = getSeasonalSettings()
   if (!settings.autoGrab && !manual) {
     debug('skip: autoGrab off')
@@ -510,12 +511,14 @@ async function runSweep ({ manual = false, anilistId, episode, preferredGroup = 
     }
 
     // One missed episode per show per check (the work queue's only mode since the settings cut of 2026-11-10).
-    /** @type {{ forceEpisode?: Record<number, number>, todayOnly?: boolean, preferredGroup?: string }} */
+    /** @type {{ forceEpisode?: Record<number, number>, todayOnly?: boolean, preferredGroup?: string, statuses?: string[] }} */
     const queueOpts = {}
     // Holds a multi-episode run to one group once the first episode has settled it.
     if (preferredGroup) queueOpts.preferredGroup = preferredGroup
     if (anilistId != null && episode != null) {
       queueOpts.forceEpisode = { [anilistId]: episode }
+      // A waited-for episode of a show on another list than AutoGrab's own (waitingForRelease.js).
+      if (statuses) queueOpts.statuses = statuses
     } else {
       // List sweeps (auto poll + Manual Check): only shows with an episode on today's schedule.
       queueOpts.todayOnly = true
@@ -588,6 +591,8 @@ export function startGrabClient () {
   // A download given up because it moved nothing: its episode is looked at again at once, so the next release starts without
   // waiting for the timer (which only covers shows airing today).
   startStatusBridge({ onGaveUp: checkEpisode })
+  // Episodes that could not be got arrive by themselves (owner 2026-11-10, always on): checked here when automatic downloads are on.
+  startWaitingForRelease({ check: (ep) => checkEpisode({ ...ep, statuses: WAITED_STATUSES }), grabQueue })
 
   SEASONAL.onQueueUpdated((queue) => {
     grabQueue.value = Array.isArray(queue) ? queue : []
@@ -627,25 +632,38 @@ function connectReleaseIndexEventStream () {
   })
 }
 
+/** The lists a waited-for episode's show may be on (Completed and Dropped never are: waitingEpisodes.js). */
+const WAITED_STATUSES = ['CURRENT', 'REPEATING', 'PLANNING', 'PAUSED']
+
 /**
  * Look at one episode now. A sweep already running is waited for first: `checkNow` would hand back that sweep and the episode
  * would not be looked at.
- * @param {{ anilistId: number, episode: number }} o
+ * @param {{ anilistId: number, episode: number, statuses?: string[] | null }} o
  */
-async function checkEpisode ({ anilistId, episode }) {
+async function checkEpisode ({ anilistId, episode, statuses = null }) {
   while (sweepPromise) await sweepPromise.catch(() => {})
-  return checkNow({ manual: false, anilistId, episode })
+  return checkNow({ manual: false, anilistId, episode, statuses })
 }
 
-/** @param {{ anilistId: number, episode: number }} lead */
+/**
+ * An entry of the server's change file: a new release of an episode, or (`kind: 'answer-changed'`) an episode the server could not
+ * deliver that it now delivers.
+ * @param {{ anilistId: number, episode: number, kind?: string }} lead
+ */
 async function wakeForReleaseIndexEvent ({ anilistId, episode }) {
-  const s = getSeasonalSettings()
-  if (!s.enabled || !s.autoGrab || !Helper.isAuthorized()) return
-  const entry = (await getSeasonalListEntries()).find((e) => Number(e.media?.id) === anilistId)
-  if (!entry || Number(entry.progress || 0) >= episode) return
   // The event says the server has something new for this episode: what was read before it is dropped, so the check reads again.
   releaseIndexClient()?.forget({ anilistId, nextEpisode: episode })
-  await checkEpisode({ anilistId, episode })
+  const s = getSeasonalSettings()
+  if (s.enabled && s.autoGrab && Helper.isAuthorized()) {
+    const entry = (await getSeasonalListEntries()).find((e) => Number(e.media?.id) === anilistId)
+    if (entry && Number(entry.progress || 0) < episode) {
+      await checkEpisode({ anilistId, episode })
+      return
+    }
+  }
+  // Any other waited-for episode: a Planning or Paused show's episode whose window offered nothing (checked), or, with automatic
+  // downloads off, one Inbox line.
+  await onWaitedChange({ anilistId, episode })
 }
 
 /**

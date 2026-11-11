@@ -47,7 +47,12 @@ export async function enqueueCandidate (args) { (globalThis.__enqueued ||= []).p
 export async function isAlreadyLocal () { return false }`),
   '/common/modules/seasonal/grab/notify.js': stub(`
 export async function notifyGrabReady (ev) { (globalThis.__notified ||= []).push({ kind: 'ready', ...ev }) }
-export async function notifyForeignOnly (ev) { (globalThis.__notified ||= []).push({ kind: 'foreign', ...ev }) }`)
+export async function notifyForeignOnly (ev) { (globalThis.__notified ||= []).push({ kind: 'foreign', ...ev }) }
+export async function notifyCanDownload (ev) { (globalThis.__notified ||= []).push({ kind: 'can-download', ...ev }); return true }`),
+  // Waiting for a release has its own selftest (waiting-episodes-selftest.mjs); here a change it would get is only recorded.
+  '/common/modules/seasonal/grab/waitingForRelease.js': stub(`
+export function startWaitingForRelease () {}
+export async function onWaitedChange (ep) { (globalThis.__waited ||= []).push(ep); return 'ignored' }`)
 }
 register(stub(`
 const stubs = ${JSON.stringify(stubs)}

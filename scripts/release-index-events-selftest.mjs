@@ -4,7 +4,7 @@
 // over only events newer than the last one seen, and closing removes the leads' source.
 import assert from 'node:assert/strict'
 import http from 'node:http'
-import { eventLead, createLeadStore, connectReleaseIndexEvents } from '../common/modules/seasonal/grab/releaseIndexEvents.js'
+import { eventLead, createLeadStore, connectReleaseIndexEvents, answerChanged } from '../common/modules/seasonal/grab/releaseIndexEvents.js'
 import { releaseIndexSearchRows, setReleaseIndexCandidateSource } from '../common/modules/seasonal/grab/releaseIndexSearch.js'
 
 const hex = (c) => c.repeat(40)
@@ -105,4 +105,27 @@ server.close()
 
 // 6. No URL: nothing connects.
 assert.equal(connectReleaseIndexEvents({}).connected, false)
+
+// 7. "Answer changed" entries (index branch claude/latest-answer-changed): no lead (they name no release), one wake per episode with
+// its kind, a second entry for the same episode within the gap wakes nothing, a malformed one is skipped.
+assert.deepEqual(answerChanged({ id: 1, at: 'x', kind: 'answer-changed', anilistId: 7, episode: 3 }), { anilistId: 7, episode: 3 })
+for (const bad of [{ kind: 'answer-changed', anilistId: 0, episode: 3 }, { kind: 'answer-changed', anilistId: 7 }, { kind: 'other', anilistId: 7, episode: 3 }, null]) assert.equal(answerChanged(bad), null)
+assert.equal(eventLead({ id: 1, kind: 'answer-changed', anilistId: 7, episode: 3 }), null, 'not a lead')
+{
+  const changedWoken = []
+  const body = { lastId: 4, events: [
+    { id: 1, at: '2026-11-11T00:00:00Z', kind: 'answer-changed', anilistId: 7, episode: 3 },
+    { id: 2, at: '2026-11-11T00:00:01Z', kind: 'answer-changed', anilistId: 7, episode: 3 },
+    { id: 3, at: '2026-11-11T00:00:02Z', kind: 'answer-changed', anilistId: -1, episode: 3 },
+    { id: 4, at: '2026-11-11T00:00:03Z', kind: 'answer-changed', anilistId: 8, episode: 1 }
+  ] }
+  const fakeFetch = async () => ({ ok: true, json: async () => body })
+  const c = connectReleaseIndexEvents({ url: 'http://stand-in/latest.json', fetch: fakeFetch, wake: (t) => changedWoken.push(t), wakeGapMs: 60000, intervalMs: 50 })
+  const end = Date.now() + 10_000
+  while (changedWoken.length < 2 && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 20))
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  c.close()
+  assert.deepEqual(changedWoken, [{ anilistId: 7, episode: 3, kind: 'answer-changed' }, { anilistId: 8, episode: 1, kind: 'answer-changed' }])
+  assert.equal(c.store.size(), 0, 'no lead kept')
+}
 console.log('release-index-events selftest: ok')

@@ -93,6 +93,42 @@ export async function notifyGrabReady (ev, opts = {}) {
 }
 
 /**
+ * A waited-for episode can be downloaded now and automatic downloads are off (waitingForRelease.js): one Inbox line, once per
+ * episode (the caller remembers it across restarts). False when nothing was sent (notes turned off, or quiet hours: the caller
+ * tries again on the next change).
+ * @param {{ anilistId: number, episode: number }} ev
+ * @returns {Promise<boolean>}
+ */
+export async function notifyCanDownload (ev) {
+  if (!ev?.anilistId || ev.episode == null) return false
+  const settings = getSeasonalSettings()
+  if (settings.grabNotify === false || inQuietHours(Date.now(), settings.quietHours)) return false
+  const { media, title, cover } = await mediaBits(ev.anilistId)
+  queueNotification({
+    id: ev.anilistId,
+    title,
+    message: `Episode ${ev.episode} can be downloaded now`,
+    icon: cover,
+    iconXL: media?.coverImage?.extraLarge || cover,
+    heroImg: media?.bannerImage,
+    episode: ev.episode,
+    timestamp: Math.floor(Date.now() / 1000),
+    format: media?.format,
+    click_action: 'TORRENT',
+    button: [
+      { text: 'View Releases', activation: `shiru://search/${ev.anilistId}` },
+      { text: 'View Anime', activation: `shiru://anime/${ev.anilistId}` }
+    ],
+    activation: {
+      type: 'protocol',
+      launch: `shiru://anime/${ev.anilistId}`
+    }
+  })
+  debug('queued can-download notify', ev.anilistId, ev.episode)
+  return true
+}
+
+/**
  * AutoGrab found matching releases, but every one is non-English / RAW.
  *
  * Never downloads them — notifies once per episode so the miss is not silent, and the
