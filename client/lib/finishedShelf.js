@@ -193,7 +193,7 @@ export default class FinishedShelf {
           seedersAt: others != null ? this.now() : (row?.seedersAt || 0),
           name: torrent.name,
           size: torrent.length,
-          wantedSize: row?.wantedSize ?? (torrent._wantedFileIndexes instanceof Set ? wantedProgress(torrent.files, torrent._wantedFileIndexes).size : torrent.length),
+          wantedSize: row?.wantedSize ?? (torrent._wantedFileIndexes instanceof Set ? wantedProgress(torrent.files, torrent._wantedFileIndexes, { broughtIn: torrent._broughtInFileIndexes }).size : torrent.length),
           addedAt,
           folder: String(torrent.path || ''),
           paused,

@@ -1,0 +1,139 @@
+// Which files a download holds (torrentSelection.js). Owner 2026-11-11: "by default you should only download the episode and
+// thats it / But if the release has other files than they should be visible in the downloads tab ... with option to bring them in
+// too". Checked on real release file lists (fixtures/realReleaseFiles.json, read from the releases' Nyaa pages) and on small
+// made-up ones for the shapes those two do not have.
+// Run: node --experimental-default-type=module common/modules/torrentSelection.selftest.mjs
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { wantedFiles, deliveredFiles, selectedFiles, wantedProgress, episodeCompanions, otherFileRows, sideFileKind } from './torrentSelection.js'
+
+let passed = 0
+const ok = (name, fn) => { fn(); passed++; console.log(`  ok ${name}`) }
+const real = JSON.parse(readFileSync(new URL('./fixtures/realReleaseFiles.json', import.meta.url), 'utf8')).releases
+const filesOf = (key) => real[key].files.map(([path, length]) => ({ path, name: path.split('/').pop(), length }))
+const file = (path, length = 100) => ({ path, name: path.split('/').pop(), length })
+const sorted = (set) => [...set].sort((a, b) => a - b)
+const pathsOf = (files, set) => sorted(set).map((index) => files[index].path)
+const under = (files, set, folder) => pathsOf(files, set).filter((path) => path.includes(`/${folder}/`))
+
+ok('real pack, [Kawaiika-Raws] Owarimonogatari (111 files): episode 1 brings its video, its two subtitle files with their fonts, and its commentary track', () => {
+  const files = filesOf('kawaiika-owarimonogatari-2015')
+  const episode = files.findIndex((f) => /S1E01 .*\.mkv$/.test(f.path) && !f.path.includes('/Bonus/'))
+  assert.ok(episode >= 0)
+  const { wanted } = wantedFiles(files, { intents: [{ wantedEpisodes: [1] }] })
+  assert.deepEqual(sorted(wanted), [episode], 'one video is wanted')
+  const held = deliveredFiles(files, wanted)
+  const paths = pathsOf(files, held)
+  assert.equal(paths.filter((p) => p.endsWith('.mkv')).length, 1, 'one video')
+  assert.deepEqual(paths.filter((p) => p.endsWith('.ass')).map((p) => p.split('/').slice(-2).join('/')), [
+    'ENG Subs/[Kawaiika-Raws] Owarimonogatari S1E01 [BDRip 1920x1080 HEVC FLAC].eng.[Commie].ass',
+    'RUS Subs/[Kawaiika-Raws] Owarimonogatari S1E01 [BDRip 1920x1080 HEVC FLAC].rus.[BRT].ass'
+  ], "the episode's own English and Russian subtitles, no other episode's")
+  assert.equal(under(files, held, 'ENG Subs/fonts').length, 34, 'every font of the English subtitles')
+  assert.equal(under(files, held, 'RUS Subs/fonts').length, 14, 'every font of the Russian subtitles')
+  assert.deepEqual(paths.filter((p) => p.endsWith('.mka')).map((p) => p.split('/').pop()), ['[Kawaiika-Raws] Owarimonogatari S1E01 [BDRip 1920x1080 HEVC FLAC].jpn.opus.mka'], "the episode's own commentary track")
+  assert.equal(held.size, 1 + 2 + 34 + 14 + 1)
+  // Left out: the 12 other episodes, the six creditless openings and endings, the five menu pictures, 24 other subtitle files, 12 other commentary tracks.
+  assert.equal(paths.filter((p) => p.includes('/Bonus/') && p.endsWith('.mkv')).length, 0, 'no creditless opening or ending')
+  assert.equal(paths.filter((p) => p.endsWith('.png')).length, 0, 'no menu picture')
+  assert.equal(files.length - held.size, 59)
+})
+
+ok('real pack, [OZR] Owarimonogatari (Extras/ with NCED and NCOP): episode 3 brings one file', () => {
+  const files = filesOf('ozr-owarimonogatari')
+  const { wanted } = wantedFiles(files, { intents: [{ wantedEpisodes: [3] }] })
+  const held = pathsOf(files, deliveredFiles(files, wanted))
+  assert.equal(held.length, 1)
+  assert.match(held[0], /Owarimonogatari - 03 \(BD 1080p HEVC FLAC\)/)
+  assert.ok(!held.some((p) => p.includes('/Extras/')), 'nothing from Extras')
+})
+
+ok('a file the viewer brings in comes too; a blocked one never does; leaving it out again takes it back out', () => {
+  const files = filesOf('kawaiika-owarimonogatari-2015')
+  const { wanted } = wantedFiles(files, { intents: [{ wantedEpisodes: [1] }] })
+  const picture = files.findIndex((f) => f.path.endsWith('BD menu/Vol.1.png'))
+  const otherSub = files.findIndex((f) => /S1E02 .*\.eng\.\[Commie\]\.ass$/.test(f.path))
+  const before = deliveredFiles(files, wanted)
+  assert.ok(!before.has(picture) && !before.has(otherSub))
+  const after = deliveredFiles(files, wanted, { broughtIn: [picture, otherSub] })
+  assert.deepEqual(sorted(after), sorted([...before, picture, otherSub]))
+  assert.deepEqual(sorted(selectedFiles(files, wanted, { broughtIn: [picture] })), sorted([...before, picture]), 'the engine selects it')
+  assert.deepEqual(sorted(deliveredFiles(files, wanted, { broughtIn: [] })), sorted(before), 'left out again')
+  const withProgram = [...files, file(`${files[0].path.split('/')[0]}/Bonus/setup.ex:e`, 5000)]
+  const program = withProgram.length - 1
+  assert.ok(!deliveredFiles(withProgram, wanted, { broughtIn: [program] }).has(program), 'a file the app never writes cannot be brought in')
+})
+
+ok('the download is finished when the episode and what belongs to it are here; a brought-in file counts until it is here too', () => {
+  const files = filesOf('ozr-owarimonogatari').map((f) => ({ ...f, done: false, downloaded: 0 }))
+  const { wanted } = wantedFiles(files, { intents: [{ wantedEpisodes: [3] }] })
+  const episode = sorted(wanted)[0]
+  files[episode].done = true
+  assert.equal(wantedProgress(files, wanted).done, true)
+  assert.equal(wantedProgress(files, wanted).size, files[episode].length, 'the size is the episode, not the pack')
+  const extra = files.findIndex((f) => f.path.includes('NCOP1'))
+  assert.equal(wantedProgress(files, wanted, { broughtIn: [extra] }).done, false)
+  files[extra].done = true
+  assert.equal(wantedProgress(files, wanted, { broughtIn: [extra] }).done, true)
+})
+
+ok('the Downloads list gets every file that is not a video, with what it is and where it stands', () => {
+  const files = [
+    { ...file('Show/Show - 01.mkv', 1000), done: true },
+    { ...file('Show/Show - 02.mkv', 1000) },
+    { ...file('Show/Show - 01.ass', 50), done: true },
+    { ...file('Show/Show - 02.ass', 50) },
+    { ...file('Show/Fonts/Sans.ttf', 20), downloaded: 5 },
+    { ...file('Show/Extras.zip', 9000) },
+    { ...file('Show/Booklet.pdf', 700), downloaded: 700, done: true },
+    { ...file('Show/Show - 01.mkv.ex:e', 400), done: true },
+    { ...file('Show/readme.txt', 10) }
+  ]
+  const { rows, more } = otherFileRows(files, [0], { broughtIn: [6, 7] })
+  assert.equal(more, 0)
+  assert.deepEqual(rows.map((r) => [r.index, r.name, r.kind, r.state, r.withEpisode, r.broughtIn, r.downloaded]), [
+    [2, 'Show - 01.ass', 'subtitle', 'downloaded', true, false, 50],
+    [3, 'Show - 02.ass', 'subtitle', 'not_downloaded', false, false, 0],
+    [4, 'Sans.ttf', 'font', 'downloading', true, false, 5],
+    [5, 'Extras.zip', 'other', 'not_downloaded', false, false, 0],
+    [6, 'Booklet.pdf', 'other', 'downloaded', false, true, 700],
+    [7, 'Show - 01.mkv.ex:e', 'other', 'blocked', false, false, 0],
+    [8, 'readme.txt', 'other', 'not_downloaded', false, false, 0]
+  ])
+  assert.deepEqual(rows[0], { index: 2, path: 'Show/Show - 01.ass', name: 'Show - 01.ass', size: 50, kind: 'subtitle', state: 'downloaded', withEpisode: true, broughtIn: false, downloaded: 50 })
+  const capped = otherFileRows(files, [0], { limit: 3 })
+  assert.equal(capped.rows.length, 3)
+  assert.equal(capped.more, 4)
+})
+
+ok('what belongs to an episode, shape by shape', () => {
+  const belongs = (paths, wantedPath) => {
+    const files = paths.map((p) => file(p))
+    return pathsOf(files, episodeCompanions(files, [paths.indexOf(wantedPath)]))
+  }
+  // a subtitle folder named after the video (scene style)
+  assert.deepEqual(belongs(['P/Show.S01E01.mkv', 'P/Show.S01E02.mkv', 'P/Subs/Show.S01E01/2_English.srt', 'P/Subs/Show.S01E02/2_English.srt'], 'P/Show.S01E01.mkv'), ['P/Subs/Show.S01E01/2_English.srt'])
+  // bare numbers: "01" owns "01.ass" and "01.eng.ass", never "010.ass"
+  assert.deepEqual(belongs(['P/01.mkv', 'P/010.mkv', 'P/01.ass', 'P/01.eng.ass', 'P/010.ass'], 'P/01.mkv'), ['P/01.ass', 'P/01.eng.ass'])
+  // a pack's own Fonts folder above the season folder; not the Extras' fonts
+  assert.deepEqual(belongs(['P/Season 1/01.mkv', 'P/Season 1/02.mkv', 'P/Fonts/a.ttf', 'P/Extras/Fonts/b.ttf', 'P/Season 1/c.otf', 'P/Season 2/d.ttf'], 'P/Season 1/01.mkv'), ['P/Fonts/a.ttf', 'P/Season 1/c.otf'])
+  // one video: every subtitle, font and audio file is its own, whatever it is called; nothing else
+  assert.deepEqual(belongs(['Show - 01.mkv', 'Subs/english.ass', 'attachments/x.ttf', 'OST/track.flac', 'cover.jpg', 'Extras.rar', 'notes.txt'], 'Show - 01.mkv'), ['Subs/english.ass', 'attachments/x.ttf', 'OST/track.flac'])
+  // no wanted video: nothing belongs to it
+  const files = ['P/01.mkv', 'P/01.ass'].map((p) => file(p))
+  assert.deepEqual(sorted(episodeCompanions(files, [])), [])
+  assert.deepEqual(sorted(deliveredFiles(files, [])), [], 'and nothing downloads')
+})
+
+ok('a release with no video is no episode: every safe file of it, as before', () => {
+  const files = ['Album/01.flac', 'Album/cover.jpg', 'Album/notes.txt', 'Album/rip.exe'].map((p) => file(p))
+  assert.deepEqual(sorted(deliveredFiles(files, [])), [0, 1, 2])
+})
+
+ok('file kinds', () => {
+  for (const [path, kind] of [['a.ass', 'subtitle'], ['a.SRT', 'subtitle'], ['a.sup', 'subtitle'], ['a.idx', 'subtitle'], ['f.ttf', 'font'], ['f.OTF', 'font'], ['f.woff2', 'font'],
+    ['c.mka', 'audio'], ['c.flac', 'audio'], ['c.ac3', 'audio']]) assert.equal(sideFileKind(path), kind, path)
+  for (const path of ['a.zip', 'a.rar', 'a.7z', 'a.iso', 'a.pdf', 'a.jpg', 'a.png', 'a.txt', 'a.nfo', 'a.svg', 'a.docm', 'a.mkv', 'a.ass.zip', 'ass', 'folder.ass/x']) assert.equal(sideFileKind(path), null, path)
+})
+
+console.log(`torrentSelection selftest: ${passed} passed`)

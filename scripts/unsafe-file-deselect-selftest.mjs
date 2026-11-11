@@ -224,11 +224,12 @@ try {
       await first.worker.addTorrent(seed.torrentFile, null, false, false, dir)
       const torrent = first.worker.torrents.find(entry => entry.infoHash === seed.infoHash)
       torrent.addPeer(seedPeer)
-      await doneTorrent(torrent)
+      // Finished is the videos (a download holds its episodes and what belongs to them; readme.txt is left out and listed).
+      while (!first.worker.wantedDone(torrent)) await new Promise(resolve => setTimeout(resolve, 25))
       // Finished and saved: the app is told it is seeding.
       while (!first.messages.some(message => message.type === 'seeding' && message.data === seed.infoHash)) await new Promise(resolve => setTimeout(resolve, 25))
       await first.destroy()
-      await assertKept(dir, ['Unsafe Show - 01.mkv', 'Unsafe Show - 02.mkv', 'readme.txt'], 'background')
+      await assertKept(dir, ['Unsafe Show - 01.mkv', 'Unsafe Show - 02.mkv'], 'background')
       await assertNoDangerOnDisk(dir, 'background, complete')
 
       const second = makeWorker(dir, false, 5)
@@ -242,7 +243,7 @@ try {
       assert.equal(episodeFile.done, true, 'the episode is complete from disk after a restart')
       assert.ok(Buffer.from(await episodeFile.arrayBuffer()).equals(layout['Unsafe Show - 01.mkv']), 'and reads back through the store')
       await second.destroy()
-      await assertKept(dir, ['Unsafe Show - 01.mkv', 'Unsafe Show - 02.mkv', 'readme.txt'], 'background, restarted')
+      await assertKept(dir, ['Unsafe Show - 01.mkv', 'Unsafe Show - 02.mkv'], 'background, restarted')
       await assertNoDangerOnDisk(dir, 'background, restarted')
       console.log('Background worker: torrent completed and seeded; after a restart with no peers the kept files are complete from disk.')
     }

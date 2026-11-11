@@ -5,7 +5,7 @@ import { fileHashFor, getInfoHash, stringifyQuery, errorToString, TMP } from '@c
 import { fontRx, sleep, subRx, videoRx, isValidNumber, fastPrettyBytes } from '@/modules/util.js'
 import { describeEpisodeFiles } from '@/modules/anime/episodeFiles.js'
 import { normalizeFileIndexHints, normalizeSeasonalTargetReference, intentFileSelection, servedTargetFileMappings, storedDeliveryIntent } from '@/modules/torrentDelivery.js'
-import { wantedFiles, selectedFiles, wantedProgress, savedFiles } from '@/modules/torrentSelection.js'
+import { wantedFiles, selectedFiles, wantedProgress, savedFiles, otherFileRows } from '@/modules/torrentSelection.js'
 import { withoutRetiredTrackers } from '@/modules/retiredTrackers.js'
 import { dangerousTorrentFileIndexes, findDangerousTorrentFiles, formatDangerousFilesMessage, formatSkippedDangerousFilesMessage } from '@/modules/torrentSafety.js'
 import UnsafeFileGuardStore from '@client/lib/unsafeFileStore.js'
@@ -345,6 +345,7 @@ export default class TorrentClient extends WebTorrent {
           date: currentTorrent?.date ?? new Date(Date.now() - 1_000).toUTCString(),
           ratio: currentTorrent?.ratio,
           episodes: currentTorrent ? this.episodeRows(currentTorrent) : [],
+          ...this.otherFiles(currentTorrent),
           ...this.downloadState(currentTorrent),
           wholePackFallback: !!currentTorrent?._wholePackFallback,
           selectionVetoed: !!currentTorrent?._seasonalSelectionVetoed,
@@ -374,6 +375,7 @@ export default class TorrentClient extends WebTorrent {
           // Staging is where a batch spends its whole download, so this is the list that
           // matters: the pack is one swarm, but the thing being fetched is a set of episodes.
           episodes: this.episodeRows(torrent),
+          ...this.otherFiles(torrent),
           ...this.downloadState(torrent),
           wholePackFallback: !!torrent._wholePackFallback,
           selectionVetoed: !!torrent._seasonalSelectionVetoed,
@@ -396,6 +398,7 @@ export default class TorrentClient extends WebTorrent {
           magnetURI: torrent.magnetURI,
           date: torrent.date ?? new Date(Date.now() - 1_000).toUTCString(),
           ratio: torrent.ratio,
+          ...this.otherFiles(torrent),
           ...this.downloadState(torrent)
         }))
       })
@@ -728,6 +731,7 @@ export default class TorrentClient extends WebTorrent {
     const droppedFromCache = stageEpisodes(cache?.seasonalDroppedFileIndexes)
     if (droppedFromCache.length) torrent._seasonalDroppedFileIndexes = new Set(droppedFromCache)
     torrent._playedFileIndexes = new Set(stageEpisodes(cache?.playedFileIndexes))
+    torrent._broughtInFileIndexes = new Set(stageEpisodes(cache?.broughtInFileIndexes))
     if (play) torrent._playRequests = [play]
     // Only ever played, never queued: it wants the played files, not the release (torrentSelection.js). An entry saved before
     // this was recorded counts as played only when it is loaded to be played and was queued for nothing.
@@ -838,10 +842,12 @@ export default class TorrentClient extends WebTorrent {
     const intents = serializableDeliveryIntents(torrent)
     const dropped = serializedDroppedFileIndexes(torrent)
     const played = stageEpisodes([...(torrent?._playedFileIndexes || [])])
+    const broughtIn = stageEpisodes([...(torrent?._broughtInFileIndexes || [])])
     return {
       ...(intents.length ? { seasonalDeliveryIntents: intents } : {}),
       ...(dropped.length ? { seasonalDroppedFileIndexes: dropped } : {}),
       ...(played.length ? { playedFileIndexes: played } : {}),
+      ...(broughtIn.length ? { broughtInFileIndexes: broughtIn } : {}),
       streamOnly: torrent?._streamOnly ? 1 : 0,
       ...(torrent?._userPaused ? { paused: 1 } : {}),
       ...(torrent?.path ? { downloadPath: String(torrent.path) } : {})
@@ -873,7 +879,7 @@ export default class TorrentClient extends WebTorrent {
     const stopped = false
     if (torrent.done) return { paused, stopped, progress: 1, eta: 0 }
     if (!torrent.ready || !(torrent._wantedFileIndexes instanceof Set)) return { paused, stopped, progress: torrent.progress, eta: torrent.timeRemaining }
-    const { size, downloaded, progress, done } = wantedProgress(torrent.files, torrent._wantedFileIndexes)
+    const { size, downloaded, progress, done } = wantedProgress(torrent.files, torrent._wantedFileIndexes, { broughtIn: torrent._broughtInFileIndexes })
     const speed = torrent.downloadSpeed
     return { paused, stopped, progress, eta: done ? 0 : speed ? ((size - downloaded) / speed) * 1000 : Infinity }
   }
@@ -891,9 +897,11 @@ export default class TorrentClient extends WebTorrent {
       streamOnly: !!cache.streamOnly,
       streamedDownload: !!this.settings.torrentStreamedDownload
     })
-    const { progress, done, size: wantedSize } = wantedProgress(files, wanted)
+    const broughtIn = stageEpisodes(cache.broughtInFileIndexes)
+    const { progress, done, size: wantedSize } = wantedProgress(files, wanted, { broughtIn })
     const verified = await filesOnDisk(this.folderOf(cache), files, wanted)
-    const stats = { infoHash: cache.infoHash, name: cache.name, size: cache.length || 0, progress, magnetURI: cache.magnetURI, date: new Date(Date.now() - 1_000).toUTCString(), incomplete: !done || !verified }
+    const other = otherFileRows(files, wanted, { broughtIn })
+    const stats = { infoHash: cache.infoHash, name: cache.name, size: cache.length || 0, progress, magnetURI: cache.magnetURI, date: new Date(Date.now() - 1_000).toUTCString(), incomplete: !done || !verified, otherFiles: other.rows, ...(other.more ? { otherFilesMore: other.more } : {}) }
     return { stats, done, verified, wantedSize }
   }
 
@@ -915,7 +923,7 @@ export default class TorrentClient extends WebTorrent {
   /** What a torrent still has to fetch of the files it is wanted for, in bytes. */
   bytesLeft (torrent) {
     if (!torrent?.ready || torrent.destroyed || !(torrent._wantedFileIndexes instanceof Set)) return 0
-    const { size, downloaded } = wantedProgress(torrent.files, torrent._wantedFileIndexes)
+    const { size, downloaded } = wantedProgress(torrent.files, torrent._wantedFileIndexes, { broughtIn: torrent._broughtInFileIndexes })
     return Math.max(0, size - downloaded)
   }
 
@@ -1139,7 +1147,7 @@ export default class TorrentClient extends WebTorrent {
   wantedDone (torrent) {
     if (!torrent || torrent.destroyed || !torrent.ready) return false
     if (torrent.done) return true
-    return torrent._wantedFileIndexes instanceof Set && wantedProgress(torrent.files, torrent._wantedFileIndexes).done
+    return torrent._wantedFileIndexes instanceof Set && wantedProgress(torrent.files, torrent._wantedFileIndexes, { broughtIn: torrent._broughtInFileIndexes }).done
   }
 
   /**
@@ -1156,7 +1164,8 @@ export default class TorrentClient extends WebTorrent {
       current: !!torrent.current,
       streamedDownload: !!this.settings.torrentStreamedDownload,
       watchedIndex: watched ? torrent.files.indexOf(watched) : -1,
-      watching: !!watched && !watched.done
+      watching: !!watched && !watched.done,
+      broughtIn: torrent._broughtInFileIndexes
     })
     // Everything off, then the chosen files whole. Files share boundary pieces: deselecting a neighbour after selecting a
     // file takes that file's last piece with it, and the file never finishes.
@@ -1340,6 +1349,17 @@ export default class TorrentClient extends WebTorrent {
    * @param {import('webtorrent').Torrent} torrent
    * @returns {import('@/modules/anime/episodeFiles.js').EpisodeFileRow[]}
    */
+  /**
+   * The release's files that are not its videos (torrentSelection.js `otherFileRows`): what comes with the episode, what the viewer
+   * brought in, what is left out, what is blocked. The Downloads list shows them and offers to bring a left-out one in.
+   * @param {import('webtorrent').Torrent} torrent
+   */
+  otherFiles (torrent) {
+    if (!torrent || torrent.destroyed || !Array.isArray(torrent.files)) return { otherFiles: [] }
+    const { rows, more } = otherFileRows(torrent.files, torrent._wantedFileIndexes, { broughtIn: torrent._broughtInFileIndexes })
+    return { otherFiles: rows, ...(more ? { otherFilesMore: more } : {}) }
+  }
+
   episodeRows(torrent) {
     if (!torrent || torrent.destroyed) return []
     return describeEpisodeFiles(torrent.files, {
@@ -1689,6 +1709,7 @@ export default class TorrentClient extends WebTorrent {
         const dropped = new Set(serializedDroppedFileIndexes(torrent))
         dropped.add(index)
         torrent._seasonalDroppedFileIndexes = dropped
+        torrent._broughtInFileIndexes?.delete(index)
         // The file itself is dropped, not an episode number read off it: provider numbering may call the first OVA S00E02, and
         // removing "episode 2" would leave the request for target 1 alive to select this exact file again.
         this.applySelectionAll()
@@ -1705,6 +1726,36 @@ export default class TorrentClient extends WebTorrent {
           await this.saveTorrent(torrent)
           await this.settle(torrent)
         }
+        break
+      } case 'bring_file':
+      case 'leave_file': {
+        /**
+         * The viewer brings one more file of a release in from the Downloads list, or leaves it out again (owner 2026-11-11: other
+         * files are listed "with option to bring them in too"). By default a download holds only its episode and what belongs to
+         * it (torrentSelection.js). A file the app never writes (torrentSafety.js) cannot be brought in. Leaving a file out stops
+         * fetching it and deletes nothing.
+         */
+        const hash = data.data?.hash
+        const index = Number(data.data?.index)
+        if (!hash || !Number.isInteger(index) || index < 0) break
+        const torrent = this.torrents.find(t => t.infoHash === hash) || (this.finished.has(hash) ? await this.finished.load(hash) : null)
+        if (!torrent || torrent.destroyed || !Array.isArray(torrent.files)) break
+        const file = torrent.files[index]
+        if (!file || file._destroyed || dangerousTorrentFileIndexes(torrent.files).includes(index)) break
+        if (!(torrent._broughtInFileIndexes instanceof Set)) torrent._broughtInFileIndexes = new Set()
+        const isVideo = videoRx.test(file.path || file.name || '')
+        if (data.type === 'bring_file') {
+          // A video is an episode the viewer asks for: wanted from now on, like one they played (and no longer dropped).
+          if (isVideo) this.markPlayed(torrent, index)
+          else torrent._broughtInFileIndexes.add(index)
+        } else if (isVideo) break // a video is left out with drop_episode
+        else torrent._broughtInFileIndexes.delete(index)
+        // More was asked of it: that has to fit too. Not while it is being watched.
+        if (data.type === 'bring_file' && !torrent.current) await this.pauseIfNoSpace(torrent)
+        this.applySelectionAll()
+        await this.saveTorrent(torrent)
+        await this.settle(torrent)
+        this.reportSoon()
         break
       } case 'untrack': { // User really doesn't want this, delete from cache and remove the file. (Probably should implement a prompt asking if the user wants to keep the associated files).
         // Payload: hash string (destroy files) or { hash, destroyStore }.
