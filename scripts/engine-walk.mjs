@@ -27,6 +27,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createServer as createNetServer } from 'node:net'
 import { createServer as createHttpServer } from 'node:http'
 
+// What the app says when the download engine crashed and came back, and while it is not there (common/modules/torrent.js; old and
+// new words, plain-words sweep 2026-11-11).
+const CRASH_SAID = /crashed|stopped and were started again/i
+const ENGINE_AWAY_SAID = /unavailable|not ready yet/i
+
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const argv = process.argv.slice(2)
 const flag = (k) => argv.includes(k)
@@ -1900,7 +1906,7 @@ points.pdebugger = async () => {
     lastLook = Date.now()
     const now = await video(app).catch(() => null)
     seenOnScreen.push([Math.round((Date.now() - t0) / 1000), Math.round((now?.t ?? 0) * 10) / 10, now?.paused ?? null, now?.ready ?? -1])
-    if (crashSaidAt === null && (await app.toasts().catch(() => [])).some((text) => /crashed/.test(text))) crashSaidAt = Math.round((Date.now() - t0) / 1000)
+    if (crashSaidAt === null && (await app.toasts().catch(() => [])).some((text) => CRASH_SAID.test(text))) crashSaidAt = Math.round((Date.now() - t0) / 1000)
   }
   const v = await video(app).catch(() => null)
   const toasts = await app.toasts().catch(() => [])
@@ -1916,8 +1922,8 @@ points.pdebugger = async () => {
   } catch {}
   if (crashSaidAt !== null) note(`the screen said the engine crashed ${crashSaidAt} s after Play; the video before and after [s, played, paused, loaded]: ${JSON.stringify(seenOnScreen.filter((row) => row[0] >= crashSaidAt - 3 && row[0] <= crashSaidAt + 25))}; at the end ${JSON.stringify(v)}; screen: ${(await app.evaluate('document.body.innerText').catch(() => '')).replace(/\s*\n\s*/g, ' | ').slice(0, 300)}`)
   note(`${workerDebug ? 'with' : 'without'} the walk's debug connection: video ${JSON.stringify(v)}, toasts ${JSON.stringify(toasts)}`)
-  check(`the torrent engine's process stayed up (${workerDebug ? 'walk reading it' : 'left alone'})`, !ended.length && !toasts.some((text) => /crashed/.test(text)), ended.map((l) => l.slice(0, 200)))
-  console.log(`PDEBUGGER ${buildDir ? 'probe-build' : 'this-build'} ${workerDebug ? 'debug' : 'alone'}${utpOn ? ' utp-on' : ''} ${ended.length || toasts.some((text) => /crashed/.test(text)) ? 'CRASHED' : 'stayed-up'} dumps=${dumps.length} playing=${!!(v && v.t > 1)}`)
+  check(`the torrent engine's process stayed up (${workerDebug ? 'walk reading it' : 'left alone'})`, !ended.length && !toasts.some((text) => CRASH_SAID.test(text)), ended.map((l) => l.slice(0, 200)))
+  console.log(`PDEBUGGER ${buildDir ? 'probe-build' : 'this-build'} ${workerDebug ? 'debug' : 'alone'}${utpOn ? ' utp-on' : ''} ${ended.length || toasts.some((text) => CRASH_SAID.test(text)) ? 'CRASHED' : 'stayed-up'} dumps=${dumps.length} playing=${!!(v && v.t > 1)}`)
   await finish([app])
 }
 
@@ -2039,7 +2045,7 @@ points.pgap = async () => {
   check('the engine came back by itself', backMs !== null)
   check('every download asked for while the engine was away reached it', asked.length > 0 && !missing.length, missing.map((a) => `${a.name} (asked ${(a.atMs / 1000).toFixed(1)} s after the crash)`))
   const last = toasts.at(-1) || ''
-  check('the app is not left on "Torrent engine unavailable"', !/unavailable/i.test(JSON.stringify(last)), [JSON.stringify(last)])
+  check('the app is not left saying the downloader is not ready', !ENGINE_AWAY_SAID.test(JSON.stringify(last)), [JSON.stringify(last)])
   console.log(`PGAP ${buildDir ? 'probe-build' : 'this-build'} ${busy ? 'busy' : 'quiet'} ${direct ? 'direct' : 'list'} back=${backMs === null ? 'never' : Math.round(backMs / 100) / 10 + 's'} asked=${asked.length} arrived=${arrived.length} unavailable-toast=${toasts.some((t) => /unavailable/i.test(JSON.stringify(t)))}`)
   await finish([app])
 }
@@ -2180,12 +2186,12 @@ points.pcrash = async () => {
     await sleep(3000)
     const t = await tor(app, S).catch(() => null)
     for (const kind of t?.wires || []) kinds.add(kind)
-    if ((await app.toasts()).some((text) => /crashed/.test(text))) break
+    if ((await app.toasts()).some((text) => CRASH_SAID.test(text))) break
   }
   const toasts = await app.toasts()
   const t = await tor(app, S).catch(() => null)
   note(`after ${Math.round((Date.now() - t0) / 1000)} s: ${t ? fetched(t) : 'no'} bytes, peer kinds seen ${JSON.stringify([...kinds])}, toasts ${JSON.stringify(toasts)}`)
-  check('the torrent worker did not crash', !toasts.some((text) => /crashed/.test(text)), toasts)
+  check('the torrent worker did not crash', !toasts.some((text) => CRASH_SAID.test(text)), toasts)
   await openDrawer(app)
   await cardMenu(app, S, 'Remove from disk').catch(() => {})
   await sleep(4000)

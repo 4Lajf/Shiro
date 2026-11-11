@@ -2,6 +2,7 @@ import { toast } from 'svelte-sonner'
 import { writable } from 'simple-store-svelte'
 import { alToken, settings } from '@/modules/settings.js'
 import { codes, getRandomInt } from '@/modules/util.js'
+import { plainStatusLine, joinLines } from '@/modules/plainWords.js'
 import { patientAbort } from '@/modules/patientAbort.js'
 import Debug from 'debug'
 const trace = Debug('net:networking')
@@ -26,7 +27,7 @@ export async function printError(title, description, error) {
   trace(`Error: ${error.status || 429} - ${error.message || codes[error.status || 429]}`)
   if (settings.value.toasts.includes('All') || settings.value.toasts.includes('Errors')) {
     toast.error(title, {
-      description: `${description ? description + '\n' : ''}${error.status || 429} - ${error.message || codes[error.status || 429]}`,
+      description: joinLines(description, plainStatusLine(error)),
       duration: 10_000
     })
   }
@@ -166,7 +167,7 @@ export const isAnilistDown = newOutageChecker({
     if (hasAniListSession()) {
       return {
         title: 'AniList Outage',
-        description: error?.message || codes[error?.status || 403],
+        description: 'AniList is not answering. Shiru keeps trying.',
         duration: 45_000
       }
     }
@@ -239,7 +240,7 @@ function newOutageChecker({ key, ping, detect, offlineEvent, onlineEvent, retryR
           const { title, description, duration, action } = opts
           const detail = description != null
             ? description
-            : `${error.status || 429} - ${error.message || codes[error.status || 429]}`
+            : plainStatusLine(error)
           toast.error(title, {
             description: detail,
             duration: duration ?? 45_000,
