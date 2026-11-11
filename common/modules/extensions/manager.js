@@ -6,6 +6,7 @@ import { settings } from '@/modules/settings.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { writable } from 'simple-store-svelte'
 import { toast } from 'svelte-sonner'
+import { extensionPins } from '@/modules/extensions/extensionPins.js'
 import { wrap } from 'comlink'
 import { parse } from 'tldts'
 import Debug from 'debug'
@@ -311,6 +312,7 @@ class ExtensionManager {
   async getExtensionCode(key, worker) {
     const extension = (cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {})[key]
     let newCode = await getExtension(extension?.name || extension?.id, [extension?.main].flat().map(main => !main || VALID_SCHEMES.test(main) ? main : `${extension?.locale || [extension?.update].flat()[0]}/${main}`))
+    newCode = await extensionPins.checkedCode(key, extension, newCode, this) // only the code the viewer added (extensionPins.js)
     if (newCode && typeof newCode === 'string' && newCode.trim().length > 0) {
       if (!extension.locale) {
         await cache.cacheEntry(caches.EXTENSIONS, key, { mappings: true }, newCode, Date.now() + getRandomInt(7, 14) * 24 * 60 * 60 * 1_000)
@@ -534,6 +536,7 @@ class ExtensionManager {
       this.whenReady.resolve(true)
       return false
     }
+    await extensionPins.pinStored(extensions, key => cache.cachedEntry(caches.EXTENSIONS, key, true)) // a stored copy with no pin yet gets one (extensionPins.js)
     const modules = !update ? Object.fromEntries(await Promise.all(extensionIds.map(async (id) => {
       try {
         const cachedModule = await cache.cachedEntry(caches.EXTENSIONS, getKey(extensions[id]), true)
@@ -554,6 +557,7 @@ class ExtensionManager {
         if (!modules[key]) {
           const extension = extensions[key]
           let newCode = await getExtension(extension?.name || extension?.id, [extension?.main].flat().map(main => !main || VALID_SCHEMES.test(main) ? main : `${extension?.locale || [extension?.update].flat()[0]}/${main}`))
+          newCode = await extensionPins.checkedCode(key, extension, newCode, this) // only the code the viewer added (extensionPins.js)
           if (newCode && typeof newCode === 'string' && newCode.trim().length > 0) {
             if (!extension.locale) {
               modules[key] = await cache.cacheEntry(caches.EXTENSIONS, key, { mappings: true }, newCode, Date.now() + getRandomInt(7, 14) * 24 * 60 * 60 * 1_000)
@@ -702,6 +706,7 @@ class ExtensionManager {
         if (!latest) continue
         if (latest.version !== current.version || JSON.stringify([latest.update].flat()) !== JSON.stringify([current.update].flat())) toUpdate.push({ oldId, latest })
       }
+      toUpdate.splice(0, toUpdate.length, ...await extensionPins.approvedUpdates(toUpdate, currentExtensions, this)) // an update waits for the viewer's yes (extensionPins.js)
       if (toUpdate.length) {
         debug(`Found ${toUpdate.length} extensions to update:`, toUpdate.map(update => update.oldId))
         toUpdate.forEach(({ oldId }) => {

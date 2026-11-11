@@ -909,6 +909,18 @@ export default class TorrentClient extends WebTorrent {
     return { stats, done, verified, wantedSize }
   }
 
+  /**
+   * The other-files list of a saved download that is not loaded, from its saved entry (`savedStats`): the Downloads list shows it
+   * for a finished download as for a running one. None when nothing is saved for it.
+   * @param {string} hash
+   */
+  async savedOtherFiles (hash) {
+    const cache = await this.torrentCache.get(hash)
+    if (!cache?.infoHash) return { otherFiles: [] }
+    const { stats } = await this.savedStats(cache)
+    return { otherFiles: stats.otherFiles || [], ...(stats.otherFilesMore ? { otherFilesMore: stats.otherFilesMore } : {}) }
+  }
+
   /** Free bytes in a folder; while it does not exist yet, in the nearest folder above it that does. Null when it cannot be told. */
   async freeSpace (folder) {
     let dir = String(folder || '')
@@ -1389,7 +1401,7 @@ export default class TorrentClient extends WebTorrent {
     else {
       await this.saveTorrent(torrent)
       const done = this.wantedDone(torrent)
-      const stats = { infoHash: torrent.infoHash, name: torrent.name, size: torrent.length, progress: done ? 1 : (this.downloadState(torrent).progress ?? torrent.progress), magnetURI: torrent.magnetURI, date: new Date(Date.now() - 1_000).toUTCString(), incomplete: !done }
+      const stats = { infoHash: torrent.infoHash, name: torrent.name, size: torrent.length, progress: done ? 1 : (this.downloadState(torrent).progress ?? torrent.progress), magnetURI: torrent.magnetURI, date: new Date(Date.now() - 1_000).toUTCString(), incomplete: !done, ...this.otherFiles(torrent) }
       this.completed = Array.from(new Map([...(this.completed || []), stats].map(item => [item.infoHash, item])).values())
       this.dispatch('completed', stats)
     }
@@ -1583,7 +1595,7 @@ export default class TorrentClient extends WebTorrent {
         if (completed) await this.completeTorrent(completed)
         else if (row) {
           // Not loaded: it only changes lists.
-          const stats = { infoHash: data.data, name: row.name, size: row.size, progress: 1, magnetURI: `magnet:?xt=urn:btih:${data.data}`, date: new Date(Date.now() - 1_000).toUTCString(), incomplete: false }
+          const stats = { infoHash: data.data, name: row.name, size: row.size, progress: 1, magnetURI: `magnet:?xt=urn:btih:${data.data}`, date: new Date(Date.now() - 1_000).toUTCString(), incomplete: false, ...await this.savedOtherFiles(data.data) }
           this.completed = Array.from(new Map([...(this.completed || []), stats].map(item => [item.infoHash, item])).values())
           this.dispatch('completed', stats)
           this.finished.remove(data.data)

@@ -20,6 +20,8 @@ import { EventEmitter } from 'node:events'
 export const handlers = new Map()
 export const listeners = new Map()
 export const requests = []
+// An address ending in too-big.nzb answers 200 with 1 MB pieces, up to 64 of them, for as long as the request is not given up.
+export const big = { sent: 0 }
 export const ipcMain = {
   handle: (channel, fn) => { handlers.set(channel, fn) },
   on: (channel, fn) => { listeners.set(channel, fn) }
@@ -30,9 +32,28 @@ export const net = {
     requests.push(opts.url)
     const req = new EventEmitter()
     req.setHeader = () => {}
-    req.abort = () => {}
+    let aborted = false
+    req.abort = () => { aborted = true }
     req.write = () => {}
     req.end = () => {
+      if (String(opts.url).endsWith('too-big.nzb')) {
+        const res = new EventEmitter()
+        res.statusCode = 200
+        res.headers = {}
+        setImmediate(() => {
+          req.emit('response', res)
+          const piece = Buffer.alloc(1024 * 1024, 0x20)
+          const more = () => {
+            if (aborted) return
+            if (big.sent >= 64) return res.emit('end')
+            big.sent++
+            res.emit('data', piece)
+            setImmediate(more)
+          }
+          more()
+        })
+        return
+      }
       setImmediate(() => {
         const res = new EventEmitter()
         res.statusCode = 404
@@ -128,6 +149,33 @@ try {
   assert.deepEqual(Object.keys(onDisk.grabs), ['8:1'])
   assert.deepEqual(readdirSync(ledgerDir), ['ledger.json'])
 
+
+  // An NZB is checked before it is read (nzbLimits.js; security audit 2026-11-11, second pass, row 27). One made to keep the reader
+  // busy, or one too large, is refused on both ways in, with the plain "couldn't be read" and with nothing sent anywhere.
+  {
+    const enqueue = electron.handlers.get('seasonal:enqueueNzb')
+    const direct = electron.handlers.get('seasonal:downloadNzbDirect')
+    const made = '<nzb>' + '<file subject="x">'.repeat(50_000)
+    const client = { client: 'sabnzbd', url: 'http://127.0.0.1:8080', apiKey: 'k', name: 'Show - 01' }
+    const provider = { host: '127.0.0.1', port: 9, tls: false, user: 'u', pass: 'p' }
+    const before = electron.requests.length
+    for (const nzbContent of [made, '<nzb>' + ' '.repeat(33 * 1024 * 1024) + '</nzb>']) {
+      const from = Date.now()
+      assert.deepEqual(await enqueue({}, { ...client, nzbContent }), { ok: false, error: "This Usenet release couldn't be read." })
+      assert.deepEqual(await enqueue({}, { ...client, nzbContent, selection: { files: ['a.mkv'] } }), { ok: false, error: "This Usenet release couldn't be read." })
+      assert.deepEqual(await enqueue({}, { ...client, nzbContent, noRepairData: true }), { ok: false, error: "This Usenet release couldn't be read." })
+      const refused = await direct({}, { nzbContent, provider, destDir: userData })
+      assert.deepEqual([refused.ok, refused.reason], [false, 'bad_nzb'])
+      assert.ok(Date.now() - from < 5000, `refused at once (${Date.now() - from} ms)`)
+    }
+    assert.equal(electron.requests.length, before, 'the download program was not handed anything')
+    // An NZB that keeps arriving is given up at the size the app reads, not kept whole: 32 MB, then one more piece.
+    const fetched = await enqueue({}, { ...client, nzbUrl: 'https://nzb.example/too-big.nzb' })
+    assert.equal(fetched.ok, false)
+    assert.match(fetched.error, /provider_response_too_large/)
+    assert.equal(electron.big.sent, 33, 'the request was given up at the first piece past 32 MB')
+    assert.deepEqual(electron.requests.slice(before), ['https://nzb.example/too-big.nzb'], 'and nothing was handed to the download program')
+  }
 
   // The built-in Usenet download through the window's channel, against a local fake server: progress reaches the window under the
   // download's id, cancel stops it and leaves the folder empty, and no download folder is said in words.

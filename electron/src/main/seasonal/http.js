@@ -47,7 +47,8 @@ async function withRetries (fn, opts = {}) {
 
 /**
  * @param {string} url
- * @param {{ headers?: Record<string, string>, timeoutMs?: number }} [opts]
+ * @param {{ headers?: Record<string, string>, timeoutMs?: number, maxResponseBytes?: number }} [opts] `maxResponseBytes`: an answer
+ *   longer than this is given up while it arrives (`provider_response_too_large`), never kept whole in memory
  * @returns {Promise<string>}
  */
 function fetchTextOnce (url, opts = {}) {
@@ -59,6 +60,7 @@ function fetchTextOnce (url, opts = {}) {
       request.setHeader(k, v)
     }
     let body = ''
+    let bodyBytes = 0
     let settled = false
     const timer = setTimeout(() => {
       if (settled) return
@@ -76,7 +78,18 @@ function fetchTextOnce (url, opts = {}) {
         }
         return
       }
-      response.on('data', (chunk) => { if (!settled) body += chunk.toString() })
+      response.on('data', (chunk) => {
+        if (settled) return
+        bodyBytes += Buffer.byteLength(chunk)
+        if (opts.maxResponseBytes != null && bodyBytes > opts.maxResponseBytes) {
+          settled = true
+          clearTimeout(timer)
+          try { request.abort() } catch (_) {}
+          reject(new Error('provider_response_too_large'))
+          return
+        }
+        body += chunk.toString()
+      })
       response.on('end', () => {
         if (settled) return
         settled = true
