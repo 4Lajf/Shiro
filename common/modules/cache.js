@@ -741,7 +741,12 @@ class Cache {
       const dbName = this.#getDatabase(key)
       const batchWriter = getBatchWriter(dbName)
       const store = key.key === caches.MEDIA_CACHE.key ? mediaCache : this[key.key]
+      // A store's subscriber is called once at once with what was just loaded from the same database: comparing every loaded entry
+      // with its own stored copy found nothing to write and cost the start ~0.35 s (speed climb, 2026-11-10). That first call is
+      // skipped; every later change still compares the whole store.
+      let first = true
       return store.subscribe(value => {
+        if (first) { first = false; return }
         const storeEntries = cacheMap.get(key.key) || {}
         // Sync user-specific fields into user_lists['entries'] when they change
         if (key.key === caches.MEDIA_CACHE.key) {
