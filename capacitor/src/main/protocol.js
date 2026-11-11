@@ -17,7 +17,8 @@ export default class Protocol {
     w2g: (link, outside) => ipcWire.send('common:onLobbyInvite', link, !outside), // the online lobby's invite (upstream's); the last value says the viewer pasted it in the app: any other invite asks before it joins (common/modules/lobbyAsks.js)
     schedule: () => ipcWire.send('common:onRequestPage', 'schedule'),
     donate: () => Browser.open({ url: 'https://github.com/sponsors/RockinChaos/' }),
-    update: () => ipcWire.emit('common:quitAndInstall'),
+    // No `update` link: a link (any web page can carry one) must not start an update. Updating is started from the app's own update
+    // window only (security audit 2026-11-11, second pass, row 22).
     changelog: () => Browser.open({ url: 'https://github.com/RockinChaos/Shiru/releases/latest' })
   }
 

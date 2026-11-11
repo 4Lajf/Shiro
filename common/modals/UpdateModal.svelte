@@ -64,7 +64,9 @@
           COMMON.notify({
             title: 'Update Available!',
             message: `An update to v${version}${semver.prerelease(version) ? ' (Nightly)' : ''} ${SUPPORTS.isAndroid || manualInstall ? 'is available for download and installation' : 'has been downloaded and is ready for installation'}.`,
-            button: [{ text: 'Update Now', activation: 'shiru://update/' }, { text: `What's New`, activation: 'shiru://changelog/' }],
+            // 'Update Now' brings the app forward with its update window open; the update itself starts from that window's button. A link
+            // that installs (shiru://update/) no longer exists: any web page could carry it (security audit 2026-11-11, second pass, row 22).
+            button: [{ text: 'Update Now', activation: 'shiru://show/' }, { text: `What's New`, activation: 'shiru://changelog/' }],
             activation: {
               type: 'protocol',
               launch: 'shiru://show/'

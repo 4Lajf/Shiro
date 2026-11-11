@@ -26,7 +26,8 @@ export default class Protocol {
     w2g: (link, outside) => this.window.webContents.send('common:onLobbyInvite', link, !outside), // the online lobby's invite (upstream's); the last value says the viewer pasted it in the app: any other invite asks before it joins (common/modules/lobbyAsks.js)
     schedule: () => this.window.webContents.send('common:onRequestPage', 'schedule'),
     donate: () => shell.openExternal('https://github.com/sponsors/RockinChaos/'),
-    update: () => ipcMain.emit('common:quitAndInstall'),
+    // No `update` link: a link (any web page can carry one) must not make the app quit and install an update. Installing is started
+    // from the app's own update window only (security audit 2026-11-11, second pass, row 22).
     changelog: () => shell.openExternal('https://github.com/RockinChaos/Shiru/releases/latest'),
     show: () => ipcMain.emit('electron:showAndFocus')
   }
