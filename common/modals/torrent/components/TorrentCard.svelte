@@ -2,6 +2,7 @@
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import { click } from '@/modules/lib/click.js'
   import { fastPrettyBytes, since, matchPhrase, createListener } from '@/modules/util.js'
+  import { humanDayTime } from '@/modules/humanDate.js'
   import { getEpisodeMetadataForMedia, getKitsuMappings } from '@/modules/anime/anime.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import { COMMON } from '@/modules/bridge.js'
@@ -898,7 +899,7 @@
             </svelte:element>
           {/if}
           <div class='text-light d-flex align-items-center text-nowrap'>&nbsp;•&nbsp;</div>
-          <div class='text-light d-flex align-items-center text-nowrap' title={result.dateKnown === false ? undefined : rawDate(result.date) || undefined}>{result.dateKnown === false || !Number.isFinite(new Date(result.date).getTime()) ? '–' : since(new Date(result.date))}</div>
+          <div class='text-light d-flex align-items-center text-nowrap' title={result.dateKnown === false ? undefined : humanDayTime(result.date) || undefined}>{result.dateKnown === false || !Number.isFinite(new Date(result.date).getTime()) ? '–' : since(new Date(result.date))}</div>
         </div>
         <div class='secondary-metadata d-flex flex-wrap ml-auto justify-content-end gap-5'>
           <!-- One fixed order, left to right (owner 2026-11-01: "places of badges predictable"): why the row is unsure, why it

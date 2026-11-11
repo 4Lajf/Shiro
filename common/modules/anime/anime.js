@@ -1,5 +1,6 @@
 import { codes, DOMPARSER, getRandomInt, countdown, sleep, isValidNumber } from '@/modules/util.js'
 import { nextAiring, lastAired, nextEpisodeLabel } from './airingEpisode.js'
+import { humanDay } from '@/modules/humanDate.js'
 import { printError } from '@/modules/networking.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { anitomyscript as parseAnitomy } from '@/modules/anime/anitomyParse.js'
@@ -852,7 +853,7 @@ export function dueDateOf (entry) {
 export function getAiringInfo(airingAt) {
   if (!airingAt) return null
   // No new date: the date it was due ("Episode 5 due Fri, Oct 30"), never a status such as "Suspended" (owner: dates, never a status).
-  if (airingAt.delayedIndefinitely) return { time: airingAt.dueAt instanceof Date ? airingAt.dueAt.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) : '', episode: airingAt.episode }
+  if (airingAt.delayedIndefinitely) return { time: airingAt.dueAt instanceof Date ? humanDay(airingAt.dueAt, { weekday: false }) : '', episode: airingAt.episode }
   const airingIn = (airingAt.time.getTime() - Date.now()) / 1000
   return { time: countdown(airingIn), episode: airingAt.episode.replace('{suffix}', (airingIn <= 0 ? 'out for' : 'in')) }
 }

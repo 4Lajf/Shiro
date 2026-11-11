@@ -1,5 +1,6 @@
 /* eslint-disable indent -- this file keeps upstream's 4-space indentation; a changed line in its class reads wrong at 2 */
 import { toast } from 'svelte-sonner'
+import { humanDay, humanDayTime } from '@/modules/humanDate.js'
 import { writable } from 'simple-store-svelte'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { malDubs } from '@/modules/anime/animedubs.js'
@@ -124,7 +125,7 @@ class AnimeSchedule {
                     id: media?.id,
                     title: anilistClient.title(media),
           // The episode and its new date; with none, the date it was due (owner: dates, never a status).
-          message: `Episode ${entry.episodeNumber} dub · ` + (entry?.delayedIndefinitely ? `due ${(dueDateOf(entry) || new Date(entry?.delayedFrom)).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}` : new Date(entry?.delayedUntil).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })),
+          message: `Episode ${entry.episodeNumber} dub · ` + (entry?.delayedIndefinitely ? `due ${humanDay(dueDateOf(entry) || new Date(entry?.delayedFrom))}` : humanDayTime(entry?.delayedUntil)),
                     icon: media?.coverImage?.medium,
                     iconXL: media?.coverImage?.extraLarge,
                     heroImg: media?.bannerImage || (media?.trailer?.id && `https://i.ytimg.com/vi/${media?.trailer?.id}/hqdefault.jpg`),
@@ -174,15 +175,7 @@ class AnimeSchedule {
                         queueNotification({
                             id: media?.id,
                             title: anilistClient.title(media),
-                            message: `${type === 'Dub' ? 'A dub has just been' : 'Was recently'} announced for ` + (new Date(type === 'Dub' ? media?.airingSchedule?.nodes?.[0]?.airingAt : media?.airingSchedule?.nodes?.[0]?.airingAt * 1000).toLocaleString('en-US', {
-                                weekday: 'long',
-                                year: 'numeric',
-                                month: 'short',
-                                day: '2-digit',
-                                hour: '2-digit',
-                                minute: '2-digit',
-                                hour12: true
-                            })) + '!',
+                            message: `${type === 'Dub' ? 'A dub has just been' : 'Was recently'} announced for ` + humanDayTime(new Date(type === 'Dub' ? media?.airingSchedule?.nodes?.[0]?.airingAt : media?.airingSchedule?.nodes?.[0]?.airingAt * 1000)) + '!',
                             icon: media?.coverImage?.medium,
                             iconXL: media?.coverImage?.extraLarge,
                             heroImg: media?.bannerImage || (media?.trailer?.id && `https://i.ytimg.com/vi/${media?.trailer?.id}/hqdefault.jpg`),

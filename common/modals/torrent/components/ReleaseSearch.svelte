@@ -2,6 +2,7 @@
   import { settings } from '@/modules/settings.js'
   import { rememberEmptyWindow, waitPromiseFor } from '@/modules/seasonal/grab/waitingForRelease.js'
   import { clickedRowPayload, bytesToBase64 } from '@/modules/seasonal/grab/clickedRow.js'
+  import { humanDay, humanDayTime } from '@/modules/humanDate.js'
   import { debounce, matchPhrase, fastPrettyBytes } from '@/modules/util.js'
   import { plainUsenetError, ownLines, WORDS } from '@/modules/plainWords.js'
   import { add, stage } from '@/modules/torrent.js'
@@ -312,7 +313,8 @@
   function notAiredMessage () {
     if ($status === 'offline' || !((search?.media?.status !== 'FINISHED' || !search?.media?.episodes) && (getMediaMaxEp(search?.media, true) < search?.episode))) return null
     const what = search.media?.format !== 'MOVIE' || (getMediaMaxEp(search?.media, false) > 1) ? `Episode ${search.media.nextAiringEpisode?.episode || search.episode}` : 'It'
-    const airs = search?.media?.nextAiringEpisode?.timeUntilAiring ? new Date(Date.now() + search.media.nextAiringEpisode.timeUntilAiring * 1000).toDateString() : null
+    // The day as a person writes it ("Saturday, 14 November", "tomorrow"): humanDate.js, owner 2026-11-11.
+    const airs = search?.media?.nextAiringEpisode?.timeUntilAiring ? humanDay(Date.now() + search.media.nextAiringEpisode.timeUntilAiring * 1000) : null
     return airs ? `${what} airs ${airs}.` : `${what} hasn't aired yet.`
   }
 
@@ -1284,7 +1286,7 @@
           <TorrentCard {result} seedersUnknown={!result.seedersCheckedAt} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
           {#if result.seedersCheckedAt}
             <div class='d-flex align-items-center px-20 mb-10 font-size-12 text-muted'>
-              <span>Checked {new Date(result.seedersCheckedAt).toLocaleString()}: {result.seeders ?? '–'} seeder{Number(result.seeders) === 1 ? '' : 's'}</span>
+              <span>Checked {humanDayTime(result.seedersCheckedAt)}: {result.seeders ?? '–'} seeder{Number(result.seeders) === 1 ? '' : 's'}</span>
             </div>
           {/if}
         </div>

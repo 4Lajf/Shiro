@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte'
+  import { humanDay } from '@/modules/humanDate.js'
   import { RefreshCw, ChevronLeft, ChevronRight, Download } from 'lucide-svelte'
   import { click } from '@/modules/lib/click.js'
   import { status } from '@/modules/networking.js'
@@ -101,14 +102,8 @@
 
   function formatDayLabel (d) {
     if (!d) return ''
-    const date = new Date(d)
-    const today = startOfDayMs(Date.now())
-    const that = startOfDayMs(date)
-    const day = 24 * 60 * 60 * 1000
-    if (that === today) return 'Today'
-    if (that === today - day) return 'Yesterday'
-    if (that === today + day) return 'Tomorrow'
-    return date.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
+    // "Today", "Tomorrow", else the day as a person writes it (humanDate.js).
+    return humanDay(new Date(d), { capital: true })
   }
 </script>
 

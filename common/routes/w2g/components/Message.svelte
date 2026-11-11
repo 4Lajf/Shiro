@@ -1,6 +1,7 @@
 <script>
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import { getAvatar } from '@/modules/util.js'
+  import { humanTime } from '@/modules/humanDate.js'
 
   /** @type {import('@/modules/providers/anilist/al.d.ts').Viewer | import('@/modules/providers/myanimelist/mal.d.ts').Viewer | {}} */
   export let user = {}
@@ -24,7 +25,7 @@
         {user?.name || 'Anonymous'}
       </div>
       <div class='text-muted pl-10 font-size-12 line-height-normal'>
-        {time.toLocaleTimeString()}
+        {humanTime(time)}
       </div>
     </div>
     {#each messages as message, messageIndex (messageIndex)}

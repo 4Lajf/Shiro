@@ -1,6 +1,7 @@
 <script context='module'>
   import { animeSchedule, feedOrNull } from '@/modules/anime/animeschedule.js'
   import { malDubs } from '@/modules/anime/animedubs.js'
+  import { humanDay } from '@/modules/humanDate.js'
   import { settings } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { createListener, past } from '@/modules/util.js'
@@ -10,7 +11,7 @@
   init(true)
 
   /** "Mon, Nov 23" in the viewer's locale. */
-  const dayDate = (date) => date.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
+  const dayDate = (date) => humanDay(date, { weekday: false })
 
   async function dubbedEpisode(i, media) {
     if (!settings.value.cardAudio) return
