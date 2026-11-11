@@ -1262,7 +1262,8 @@
           {:else}
             <ErrorCard promise={Promise.resolve(errorResult)} />
           {/if}
-          <ErrorDetails raw={errorResult.raw} />
+          <!-- `line`: the window's own line(s) above, so Copy takes them with the raw error (a report then says what the viewer read). -->
+          <ErrorDetails raw={errorResult.raw} line={[errorResult.errors?.[0]?.message].flat().filter((l) => typeof l === 'string').join('\n')} />
           <!-- Nothing to download for this episode (not aired yet, or nobody uploaded it): one click and it is downloaded when a
                release exists, for a show that is not downloaded for by itself (owner 2026-11-11). -->
           {#if rankMode && search?.media?.id && (errorResult.notAired || emptyEnding === 'none')}
