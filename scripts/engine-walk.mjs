@@ -1218,7 +1218,7 @@ const points = {
     check('limit 2: a stopped row\'s status word says why on hover ("Not shared right now: the Seeding Limit is 2 downloads at a time, and others are rarer."); a sharing row says nothing',
       tips[0] === 'Not shared right now: the Seeding Limit is 2 downloads at a time, and others are rarer.' && tips[1] == null, tips)
     // With a mouse the reason takes no room: no line under the row (owner 2026-11-11), and the pointer on the status word shows it.
-    const lines = await app.evaluate(`[...document.querySelectorAll('.torrent-card .row-note')].filter((n) => n.getBoundingClientRect().width > 0).length`)
+    const lines = await app.evaluate("[...document.querySelectorAll('.torrent-card .row-note')].filter((n) => n.getBoundingClientRect().width > 0).length")
     check('limit 2: no row carries the reason as a line of text', lines === 0, lines)
     const word = await app.evaluate(`(() => { const c = [...document.querySelectorAll('.torrent-card')].find((c) => c.getBoundingClientRect().width > 0 && c.innerText.includes(${JSON.stringify(cardKey(s1))})); const w = c?.querySelector('.row-stat.status'); if (!w) return null; w.scrollIntoView({ block: 'center' }); const r = w.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
     if (word) {
