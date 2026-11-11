@@ -1,5 +1,6 @@
 <script context='module'>
-  import { settings } from '@/modules/settings.js'
+  import { settings, isAuthorized } from '@/modules/settings.js'
+  import { rememberEmptyWindow } from '@/modules/seasonal/grab/waitingForRelease.js'
   import { debounce, matchPhrase, fastPrettyBytes } from '@/modules/util.js'
   import { plainUsenetError } from '@/modules/plainWords.js'
   import { add, stage } from '@/modules/torrent.js'
@@ -370,9 +371,41 @@
   function rankErrors (got) {
     if (!got) return Promise.resolve(null)
     if (got.view && !rankedViewIsEmpty(got.view)) return Promise.resolve(null)
-    if (got.status === 'ok' || got.status === 'none') return Promise.resolve({ errors: [{ message: notAiredMessage() || 'found no results' }], errorCardOnly: true })
+    if (got.status === 'ok' || got.status === 'none') {
+      const notAired = notAiredMessage()
+      if (notAired) return Promise.resolve({ errors: [{ message: notAired }], errorCardOnly: true })
+      // Only streamed officially: "No results found." and the line under it that opens the show's page.
+      if (officialStreams(search?.media).length) return Promise.resolve({ errors: [{ message: 'found no results' }], errorCardOnly: true })
+      // No release ever found (design accepted 2026-11-10 23:08): the episode is waited for (`emptyEnding`) and the card says so.
+      return Promise.resolve({ errors: [{ message: ['No release of this episode has been found yet.', 'We keep checking.'] }], errorCardOnly: true })
+    }
     return Promise.resolve({ errors: [{ message: got.message }], errorCardOnly: true })
   }
+
+  /**
+   * Nothing in the server's answer can be downloaded (design accepted 2026-11-10 23:08): 'none' when no release was ever found,
+   * 'unshared' when copies exist but nobody shares any (only the Unseeded list has rows); null otherwise, and for an episode not
+   * aired yet. Either way the episode is waited for and arrives by itself (waitingForRelease.js;
+   * owner 2026-11-10: "you should always search for new episodes").
+   * @param {any} got
+   * @returns {'none' | 'unshared' | null}
+   */
+  function endingOf (got) {
+    if (!got || !(got.status === 'ok' || got.status === 'none')) return null
+    // A show that also streams officially is still waited for: most airing shows do, and their missing episodes are what arrives
+    // by itself. Only its card for 'none' stays the official-streams one (rankErrors); 'unshared' shows the same line as any show.
+    if (notAiredMessage()) return null
+    const view = got.view
+    if (!view || rankedViewIsEmpty(view)) return 'none'
+    const others = ['results', 'unmeasuredResults', 'usenetResults', 'privateResults', 'foreignResults', 'possibleResults']
+    return view.deadResults?.length && !others.some((k) => view[k]?.length) ? 'unshared' : null
+  }
+  $: emptyEnding = rankMode && $results?.resolved ? endingOf(ranked) : null
+  $: if (emptyEnding && search?.media?.id && search?.episode) rememberEmptyWindow({ anilistId: search.media.id, episode: Number(search.episode) })
+  // How a waited-for episode arrives: by itself with automatic downloads on, else a note in the Inbox (waitingForRelease.js).
+  $: arrivesLine = $settings.seasonal?.autoGrab && $settings.seasonal?.enabled !== false && isAuthorized()
+    ? 'It will arrive by itself when someone shares it.'
+    : 'You will get a note in your Inbox when someone shares it.'
 
   $: queries = rankMode ? null : queryExtensions({ ...search })
   $: if (rankMode && search) rankList({ ...search }, wantRes)
@@ -1175,6 +1208,12 @@
         <span class='text-truncate'>
           {privateNote}{privateCopies[0]?.name ? `: ${privateCopies[0].name}` : ''}{privateCopies.length > 1 ? ` and ${privateCopies.length - 1} more` : ''}.
         </span>
+      </div>
+    {/if}
+    {#if emptyEnding === 'unshared'}
+      <div class='text-center text-muted font-size-16 py-20 px-20'>
+        <div>Copies of this episode exist, but nobody is sharing them right now.</div>
+        <div>We keep checking. {arrivesLine}</div>
       </div>
     {/if}
     <!--

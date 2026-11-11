@@ -14,12 +14,15 @@ const debug = Debug('ui:seasonal:listTargets')
  * `media.id` (workQueue.js `workTarget` -> `target.anilistId`). A MyAnimeList row is used through the AniList entry whose `idMal`
  * is its MAL id (malAniListIds.js); its progress and status stay MyAnimeList's. A MAL row with no AniList entry is skipped, never
  * passed on with its MAL id in the AniList id's place.
+ * @param {{ statuses?: string[] | null }} [o]
  * @returns {Promise<Array<{ media: import('@/modules/providers/anilist/al.d.ts').Media, progress: number, status: string }>>}
  */
-export async function getSeasonalListEntries () {
+export async function getSeasonalListEntries ({ statuses = null } = {}) {
   if (!Helper.isAuthorized()) return []
 
-  const { listStatuses } = getSeasonalSettings()
+  // `statuses`: other lists than AutoGrab's own (waitingForRelease.js reads the whole list: a waited-for episode of a Planning or
+  // Paused show, and Completed / Dropped shows left out).
+  const listStatuses = Array.isArray(statuses) ? statuses : getSeasonalSettings().listStatuses
   const res = await Helper.userLists({})
   // Authorized but lists unavailable → real failure (do not pretend the list is empty).
   const targetLists = Helper.requireUserListBuckets(res)

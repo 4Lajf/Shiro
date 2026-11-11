@@ -167,8 +167,12 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
   /** The episode's file (the index's answer for one episode), or null when the index has not judged it (404). */
   const readEpisodeFile = (id, ep, signal) => getJson(episodePath(id, ep), signal)
 
-  /** Read the target's episode file, unless a fresh answer is in hand; never rejects. */
-  function prefetch (target) {
+  /**
+   * Read the target's episode file, unless a fresh answer is in hand; never rejects. `request: false` (the start's read of the
+   * waited-for episodes, waitingForRelease.js) only reads: an episode the server has not judged is not asked for.
+   * @param {any} target @param {{ request?: boolean }} [o]
+   */
+  function prefetch (target, { request = true } = {}) {
     const key = keyOf(target)
     if (!key || fresh(key)) return Promise.resolve()
     const [id, ep] = key.split(':')
@@ -183,7 +187,7 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
         else {
           answers.set(key, { at: now(), releases: [], possiblyInaccurate: [], privatelyAvailable: [] })
           failed.delete(key)
-          requestEpisode(target, id, ep)
+          if (request) requestEpisode(target, id, ep)
         }
       } catch (e) {
         outages.count++
@@ -285,6 +289,8 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
 
   return {
     prefetch,
+    /** Read the target's episode file only (never asks the server to judge it); never rejects. */
+    peek: (target) => prefetch(target, { request: false }),
     /**
      * Drop the answer in hand for the target's episode, so the next `prefetch` reads its file again. For a release event: the
      * answer read before it (often "nothing yet") would otherwise be reused for up to ten minutes after the release came out.

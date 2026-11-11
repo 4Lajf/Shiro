@@ -38,6 +38,21 @@ export function eventLead (event) {
 }
 
 /**
+ * An "answer changed" entry (index branch claude/latest-answer-changed b7c51d5b: `{ id, at, kind: 'answer-changed', anilistId,
+ * episode }`): an episode the server could not deliver that it now delivers. It names no release, so it is no lead; it only wakes
+ * the episode (waitingForRelease.js). Null for anything else.
+ * @param {any} event
+ * @returns {{ anilistId: number, episode: number } | null}
+ */
+export function answerChanged (event) {
+  if (event?.kind !== 'answer-changed') return null
+  const anilistId = Number(event.anilistId)
+  const episode = Number(event.episode)
+  if (!Number.isSafeInteger(anilistId) || anilistId <= 0 || !Number.isSafeInteger(episode) || episode <= 0) return null
+  return { anilistId, episode }
+}
+
+/**
  * Leads by (AniList id, episode), kept `ttlMs` and at most `max` (oldest dropped first).
  * @param {{ ttlMs?: number, max?: number, now?: () => number }} [o]
  */
@@ -137,8 +152,9 @@ export function pollReleaseIndexLatest ({ url, fetch: fetchImpl = globalThis.fet
 
 /**
  * Connect the index's events to AutoGrab: every event's lead joins the release-index search rows of its (AniList id, episode), and
- * `wake({ anilistId, episode })` is called once per new lead, at most once per `wakeGapMs` per show and episode (the caller checks
- * whether the show is on the list and asks AutoGrab to look at that episode now). Returns `{ close, store }`; without a URL nothing
+ * `wake({ anilistId, episode })` is called once per new lead, and `wake({ anilistId, episode, kind: 'answer-changed' })` once per
+ * "answer changed" entry, at most once per `wakeGapMs` per show and episode (the caller checks whether the episode is wanted and
+ * asks AutoGrab to look at it now, or notes it in the Inbox). Returns `{ close, store }`; without a URL nothing
  * is connected.
  * @param {{ url?: string | null, fetch?: typeof fetch, wake?: (t: { anilistId: number, episode: number }) => any, store?: ReturnType<typeof createLeadStore>,
  *   wakeGapMs?: number, now?: () => number, intervalMs?: number }} o `url` is the index's `latest.json`, re-read every `intervalMs`
@@ -147,14 +163,20 @@ export function connectReleaseIndexEvents ({ url = null, fetch: fetchImpl, wake 
   if (!url) return { close () {}, store, connected: false }
   const removeSource = addReleaseIndexCandidateSource((target) => store.rowsFor(target))
   const woke = new Map()
-  /** @param {any} event */
-  const onEvent = (event) => {
-    const lead = eventLead(event)
-    if (!store.add(lead)) return
-    const key = `${lead.anilistId}:${lead.episode}`
+  /** @param {number} anilistId @param {number} episode @param {string} [kind] */
+  const wakeOnce = (anilistId, episode, kind) => {
+    const key = `${anilistId}:${episode}`
     if (now() - (woke.get(key) || -Infinity) < wakeGapMs) return
     woke.set(key, now())
-    Promise.resolve().then(() => wake({ anilistId: lead.anilistId, episode: lead.episode })).catch(() => {})
+    Promise.resolve().then(() => wake(kind ? { anilistId, episode, kind } : { anilistId, episode })).catch(() => {})
+  }
+  /** @param {any} event */
+  const onEvent = (event) => {
+    const changed = answerChanged(event)
+    if (changed) return wakeOnce(changed.anilistId, changed.episode, 'answer-changed')
+    const lead = eventLead(event)
+    if (!store.add(lead)) return
+    wakeOnce(lead.anilistId, lead.episode)
   }
   const sub = pollReleaseIndexLatest({ url, fetch: fetchImpl, onEvent, intervalMs })
   return { close () { sub.close(); removeSource() }, store, connected: true, subscription: sub }

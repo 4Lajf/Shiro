@@ -14,6 +14,23 @@
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
   import TorrentCard from '@/routes/library/components/DownloadRow.svelte'
   import { Search, RefreshCw, TriangleAlert, ChevronUp, ChevronDown } from 'lucide-svelte'
+  import { cache } from '@/modules/cache.js'
+  import { anilistClient } from '@/modules/providers/anilist/anilist.js'
+  import { waitingShows, removeWaitingShow } from '@/modules/seasonal/grab/waitingForRelease.js'
+
+  /** "episode 4", "episodes 3-5, 9": a waiting row's episodes in short. @param {number[]} eps */
+  function episodesText (eps) {
+    const parts = []
+    for (let i = 0; i < eps.length; i++) {
+      let j = i
+      while (j + 1 < eps.length && eps[j + 1] === eps[j] + 1) j++
+      parts.push(j > i ? `${eps[i]}-${eps[j]}` : `${eps[i]}`)
+      i = j
+    }
+    return `${eps.length === 1 ? 'episode' : 'episodes'} ${parts.join(', ')}`
+  }
+  /** @param {number} id */
+  const showTitle = (id) => anilistClient.title(cache.getMedia(id)) || `Show ${id}`
 </script>
 <script>
   let containerEl
@@ -217,6 +234,19 @@
               <ErrorCard promise={{ errors: [{ message: 'found no results' }] }} />
             {/if}
           </div>
+          <!-- Episodes that could not be got yet: they arrive by themselves (waitingForRelease.js; owner 2026-11-10: "you should always
+               search for new episodes"). One row per show; Remove stops waiting for that show's episodes, one click, no question. -->
+          {#if $waitingShows.length && !searchText?.length}
+            <div class='waiting-list mt-20'>
+              <div class='font-weight-semi-bold mb-5'>Waiting for a release</div>
+              {#each $waitingShows as row (row.anilistId)}
+                <div class='d-flex align-items-center py-5'>
+                  <span class='flex-1 mw-0 text-truncate'>{showTitle(row.anilistId)} · {episodesText(row.episodes)}</span>
+                  <button type='button' class='btn btn-sm btn-link text-muted flex-shrink-0' use:click={() => removeWaitingShow(row.anilistId, row.episodes)}>Remove</button>
+                </div>
+              {/each}
+            </div>
+          {/if}
         </div>
       </div>
     </div>

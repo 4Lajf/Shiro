@@ -19,9 +19,11 @@ const NOT_CONFIRMED = {
   label: 'No release confirmed as this episode',
   summary: 'None of the releases found could be confirmed as this episode, so nothing was downloaded.'
 }
+// The plain endings when nothing can be downloaded (design accepted 2026-11-10 23:08): the episode is waited for
+// (waitingEpisodes.js), so both say so.
 const NOT_FOUND = {
   label: 'No release found',
-  summary: 'No release of this episode was found yet.'
+  summary: 'No release of this episode has been found yet. We keep checking.'
 }
 
 /** @type {Record<string, ReasonInfo>} */
@@ -92,7 +94,9 @@ const REASONS = {
   },
   no_seeders: {
     label: 'Nobody is sharing it',
-    summary: 'Releases were found, but nobody is sharing any of them right now.'
+    // The release window adds how it arrives (by itself, or an Inbox note with automatic downloads off): this line is read where
+    // that is not known.
+    summary: 'Copies of this episode exist, but nobody is sharing them right now. We keep checking.'
   },
   verified_delivery_availability_unknown: {
     label: 'Seeders unknown',
