@@ -1199,13 +1199,4 @@ img[src=''], img[src=' '] {
   button.btn-square:not([disabled]):hover {
     scale: 1.1;
   }
-  input:not([disabled]):not(.input-group input, .long-input):hover, .form-control:not([disabled], .input-group input, .long-input):hover {
-    scale: 1.02;
-  }
-  .input-group:hover:not(:has(input:disabled)):not(:has(input.long-input)):not(.long-input) {
-    scale: 1.02;
-  }
-  .long-input:not([disabled]):hover {
-    scale: 1.01;
-  }
 }

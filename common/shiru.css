@@ -74,19 +74,6 @@
   100% { background-position: 0% 0 }
 }
 
-/* Text fields do not zoom on hover (over css.css's three rules, same selectors). */
-@media (hover: hover) and (pointer: fine) {
-  input:not([disabled]):not(.input-group input, .long-input):hover, .form-control:not([disabled], .input-group input, .long-input):hover {
-    scale: none;
-  }
-  .input-group:hover:not(:has(input:disabled)):not(:has(input.long-input)):not(.long-input) {
-    scale: none;
-  }
-  .long-input:not([disabled]):hover {
-    scale: none;
-  }
-}
-
 /* A zoomed button counts toward its scroll container's overflow, so a button flush with a scroller's edge grows past
    it on hover and the scroller shows a scrollbar (owner 2026-11-03: "hover on trash bin brings the scrollbar"). A
    scroller holding such buttons wears .zoom-room: padding the zoom grows into, cancelled by an equal negative margin
