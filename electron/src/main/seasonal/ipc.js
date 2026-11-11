@@ -3,7 +3,7 @@ import { fetchNzbContent, reportNzbDownload } from './newznab.js'
 import { enqueueNzb, watchNzbJob } from './sabnzbd.js'
 import { downloadNzb, FAILURE_TEXT } from './usenetFetch.js'
 import { nzbManifestFromXml, trimNzb } from '@/modules/seasonal/grab/nzbManifest.js'
-import { nzbSelectionFor } from '@/modules/seasonal/grab/nzbSelection.js'
+import { nzbSelectionFor, withoutRepairFiles } from '@/modules/seasonal/grab/nzbSelection.js'
 import { nzbIndexerOf } from '@/modules/seasonal/grab/usenetIndexers.js'
 import {
   loadLedger,
@@ -50,6 +50,12 @@ export function registerSeasonalIpc (appCtx) {
         const { keep, refused } = nzbSelectionFor(nzbManifestFromXml(nzbContent, opts.name), opts.selection)
         if (refused) return { ok: false, error: 'The NZB no longer holds the files proven for this episode.' }
         if (keep) nzbContent = trimNzb(nzbContent, keep)
+      }
+      // An automatic download of a post nobody vouches for: no repair data goes to the download program. Without the NZB in hand
+      // (it could not be fetched) nothing is queued, since the program would then fetch the whole post itself.
+      if (opts.noRepairData) {
+        if (!nzbContent) return { ok: false, error: 'The NZB could not be fetched to leave its repair data out.' }
+        nzbContent = trimNzb(nzbContent, withoutRepairFiles(nzbManifestFromXml(nzbContent, opts.name)))
       }
       const result = await enqueueNzb({
         client: opts.client || 'sabnzbd',

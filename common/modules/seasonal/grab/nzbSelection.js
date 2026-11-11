@@ -57,6 +57,27 @@ export function nzbSelectionByEpisodes (manifest, selection) {
 }
 
 /**
+ * Whether a served Usenet post is vouched for: its torrent twin carries Nyaa's trusted flag or is listed on SeaDex. A group the
+ * viewer trusts by name is a name anyone can post under, and does not count.
+ * @param {{ trusted?: boolean, trustedBy?: string | null, seadex?: boolean } | null | undefined} post the served row or item
+ */
+export function vouchedForPost (post) {
+  if (post?.seadex === true || post?.trustedBy === 'tracker' || post?.trustedBy === 'seadex') return true
+  return post?.trustedBy === undefined && post?.trusted === true
+}
+
+/**
+ * The files of a post without its repair data (PAR2): what an automatic download of a post nobody vouches for is handed
+ * (coordinator decision 2026-11-11 on security audit row 7). A repair set can make the download program rebuild a file that
+ * is not in the NZB at all, a program included; without it a post with missing articles fails instead of repairing.
+ * @param {ReturnType<typeof import('./nzbManifest.js').nzbManifest>} manifest
+ * @returns {number[]} NZB indexes of the post's own files; none when the post is only repair data
+ */
+export function withoutRepairFiles (manifest) {
+  return manifest ? manifest.files.map((file) => file.nzbIndex).sort((a, b) => a - b) : []
+}
+
+/**
  * What of a fetched NZB downloads for a caller's `selection` (the main process's `seasonal:enqueueNzb` / `seasonal:downloadNzbDirect`):
  * - none: the whole post (`keep: null`);
  * - the asked episode (`{ episodes }`, a hand queue the server proved no files for): `nzbSelectionByEpisodes`, else the whole post;
