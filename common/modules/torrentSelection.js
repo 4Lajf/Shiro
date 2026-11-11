@@ -59,14 +59,29 @@ const NEVER_BROUGHT_IN = new Set(NEVER_BROUGHT_IN_EXTENSIONS)
 
 /**
  * Archives a viewer may bring in after being asked once (owner 2026-11-11: other files come "with option to bring them in too").
- * The app cannot look inside one, so it says so first; it never opens or unpacks it.
+ * The app cannot look inside one, so it says so first; it never opens or unpacks it. Since 2026-11-12 every type outside the
+ * no-question list is asked about (`bringInAnswer`); these three keep their own wording (`bringInQuestion`).
  */
 export const ASKED_BEFORE_BRINGING_IN_EXTENSIONS = Object.freeze(['zip', 'rar', '7z'])
 const ASKED_FIRST = new Set(ASKED_BEFORE_BRINGING_IN_EXTENSIONS)
 
 /**
- * What the app answers when the viewer wants a file of a release brought in: 'no' (a type it never writes, or one Windows acts
- * on), 'ask' (an archive: only after the viewer confirmed), 'yes'.
+ * File types brought in with no question beside video, subtitle, font and audio files (which have their own lists): pictures and
+ * plain text, which nothing on a computer runs. Every other type that is not refused is asked about first (security audit
+ * 2026-11-12: a list of types to ask about always missed some, such as split-archive parts, other disk images, old office files,
+ * other systems' installers, playlists that point elsewhere).
+ */
+export const NO_QUESTION_EXTENSIONS = Object.freeze(['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'txt', 'nfo', 'md', 'sfv', 'md5', 'log'])
+const NO_QUESTION = new Set(NO_QUESTION_EXTENSIONS)
+/** Counted as video by the shared list (videoFiles.js), but a pointer to other addresses (.mpd) or a file that runs script (.swf): asked about. */
+const ASKED_THOUGH_VIDEO = new Set(['mpd', 'swf'])
+
+/**
+ * What the app answers when the viewer wants a file of a release brought in:
+ * - 'no': a type it never writes, or one Windows acts on (`canBeBroughtIn`);
+ * - 'yes': a video, subtitle, font or audio file, a picture or plain text (`NO_QUESTION_EXTENSIONS`), judged by the name it is
+ *   written under;
+ * - 'ask': everything else, a file with no extension included: brought in only after the viewer confirmed.
  * @param {string} path a file's path inside a release
  * @returns {'no' | 'ask' | 'yes'}
  */
@@ -74,7 +89,22 @@ export function bringInAnswer (path) {
   if (!canBeBroughtIn(path)) return 'no'
   const name = writtenFileName(path).toLowerCase()
   const dot = name.lastIndexOf('.')
-  return dot >= 0 && ASKED_FIRST.has(name.slice(dot + 1)) ? 'ask' : 'yes'
+  const extension = dot >= 0 ? name.slice(dot + 1) : ''
+  if (!extension || ASKED_THOUGH_VIDEO.has(extension)) return 'ask'
+  return isVideoFilePath(name) || sideFileKind(name) || NO_QUESTION.has(extension) ? 'yes' : 'ask'
+}
+
+/**
+ * Which question a file that is asked about gets: 'archive' (.zip, .rar, .7z: "This is an archive…") or 'file' (anything else the
+ * app cannot look into); null for a file that is not asked about.
+ * @param {string} path a file's path inside a release
+ * @returns {'archive' | 'file' | null}
+ */
+export function bringInQuestion (path) {
+  if (bringInAnswer(path) !== 'ask') return null
+  const name = writtenFileName(path).toLowerCase()
+  const dot = name.lastIndexOf('.')
+  return dot >= 0 && ASKED_FIRST.has(name.slice(dot + 1)) ? 'archive' : 'file'
 }
 
 /**
@@ -251,8 +281,8 @@ export function deliveredFiles (files, wanted, opts = {}) {
  * @param {Array<{ path?: string, name?: string, length?: number, downloaded?: number, done?: boolean }>} files
  * @param {Iterable<number>} wanted @param {{ broughtIn?: Iterable<number>, limit?: number }} [opts]
  * @returns {{ rows: Array<{ index: number, path: string, name: string, size: number, kind: 'subtitle' | 'font' | 'audio' | 'other',
- *   state: 'blocked' | 'downloaded' | 'downloading' | 'ask' | 'not_downloaded', withEpisode: boolean, broughtIn: boolean, downloaded: number }>, more: number }}
- *   `ask`: not downloaded, and brought in only after the viewer confirmed (an archive).
+ *   state: 'blocked' | 'downloaded' | 'downloading' | 'ask' | 'not_downloaded', ask?: 'archive' | 'file', withEpisode: boolean, broughtIn: boolean, downloaded: number }>, more: number }}
+ *   state `ask`: not downloaded, and brought in only after the viewer confirmed; the row's `ask` says which question it gets.
  *   `more`: how many rows past `limit` (300) were left off.
  */
 export function otherFileRows (files, wanted, opts = {}) {
@@ -281,6 +311,8 @@ export function otherFileRows (files, wanted, opts = {}) {
       size,
       kind: sideFileKind(path) || 'other',
       state: blocked ? 'blocked' : file.done ? 'downloaded' : held.has(index) ? 'downloading' : bringInAnswer(path) === 'ask' ? 'ask' : 'not_downloaded',
+      // Which question an asked-about file gets: 'archive' or 'file' (`bringInQuestion`).
+      ...(!blocked && !file.done && !held.has(index) && bringInQuestion(path) ? { ask: bringInQuestion(path) } : {}),
       withEpisode: !blocked && companions.has(index),
       broughtIn: !blocked && brought.has(index),
       downloaded

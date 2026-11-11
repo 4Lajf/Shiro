@@ -25,7 +25,14 @@ assert.ok(/^Blocked/.test(blocked.status))
 // An archive can be brought in, but is asked about first (owner: other files come "with option to bring them in too"): it reads
 // as left out, with the same button, and says that the question comes; once it is on its way or whole it is a file like any other.
 const archive = otherFileWords(row({ name: 'Extras.zip', state: 'ask' }))
-assert.deepEqual(archive, { name: 'Extras.zip', kind: '', status: 'Not downloaded', action: 'bring', actionLabel: 'Download this file too', muted: true, ask: true })
+assert.deepEqual(archive, { name: 'Extras.zip', kind: '', status: 'Not downloaded', action: 'bring', actionLabel: 'Download this file too', muted: true, ask: true, question: "This is an archive. Shiru can't check what is inside it." })
+// Every other type outside media files, pictures and plain text is asked about too (security audit 2026-11-12), in its own words;
+// the engine's row says which question it is (`ask: 'file'`).
+const other = otherFileWords(row({ name: 'Booklet.pdf', state: 'ask', ask: 'file' }))
+assert.deepEqual([other.ask, other.action, other.question], [true, 'bring', "Shiru can't check what is inside this file."])
+assert.equal(otherFileWords(row({ name: 'Extras.rar', state: 'ask', ask: 'archive' })).question, OTHER_FILES_WORDS.archiveQuestion)
+assert.equal(otherFileWords(row({ name: 'cover.jpg', state: 'not_downloaded' })).question, undefined, 'no question for a file that needs none')
+assert.ok(!/pdf|doc|iso|unpack|extract|malware|virus|macro/i.test(OTHER_FILES_WORDS.fileQuestion), OTHER_FILES_WORDS.fileQuestion)
 assert.equal(otherFileWords(row({ name: 'Extras.zip', state: 'not_downloaded', ask: 'archive' })).ask, true, 'the same when the engine sends a flag')
 assert.equal(otherFileWords(row({ name: 'Extras.zip', state: 'downloading', ask: 'archive', broughtIn: true })).ask, false)
 assert.equal(otherFileWords(row({ name: 'Extras.zip', state: 'downloaded', ask: 'archive' })).ask, false)

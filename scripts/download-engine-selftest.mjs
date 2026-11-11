@@ -331,8 +331,8 @@ const scenarios = {
   // picture downloads once the viewer brings it in, and stays brought in after a restart; the archive comes only after the viewer
   // confirmed it.
   async 'download-brings-the-episode-only' () {
-    const names = ['Pack Media - 01.mkv', 'Pack Media - 02.mkv', 'Pack Media - 03.mkv', 'Pack Media - 01.ass', 'Fonts/Sans.ttf', 'Extras.zip', 'Pack Media - 02.ass', 'Scans/cover.jpg']
-    const leftOut = ['Pack Media - 02.mkv', 'Pack Media - 03.mkv', 'Extras.zip', 'Pack Media - 02.ass', 'Scans/cover.jpg']
+    const names = ['Pack Media - 01.mkv', 'Pack Media - 02.mkv', 'Pack Media - 03.mkv', 'Pack Media - 01.ass', 'Fonts/Sans.ttf', 'Extras.zip', 'Pack Media - 02.ass', 'Scans/cover.jpg', 'Booklet.pdf']
+    const leftOut = ['Pack Media - 02.mkv', 'Pack Media - 03.mkv', 'Extras.zip', 'Pack Media - 02.ass', 'Scans/cover.jpg', 'Booklet.pdf']
     const dir = path.join(root, 'episode-only')
     const pack = await seedPack('Pack Media', names)
     const at = (torrent, name) => torrent.files.findIndex(file => file.path.replace(/\\/g, '/').endsWith(name))
@@ -349,7 +349,8 @@ const scenarios = {
       'Sans.ttf': 'downloaded with the episode',
       'Extras.zip': 'ask',
       'Pack Media - 02.ass': 'not_downloaded',
-      'cover.jpg': 'not_downloaded'
+      'cover.jpg': 'not_downloaded',
+      'Booklet.pdf': 'ask'
     }, 'the Downloads list is told what came with the episode and what was left out')
     // The viewer brings the picture in; asking for the archive does nothing.
     await first.send('bring_file', { hash: pack.infoHash, index: at(torrent, 'Extras.zip') })
@@ -363,6 +364,16 @@ const scenarios = {
     await first.send('bring_file', { hash: pack.infoHash, index: at(torrent, 'Extras.zip'), confirmed: true })
     await until(() => torrent.files[at(torrent, 'Extras.zip')].done, 'the archive downloads once confirmed')
     assert.equal(others(first.worker, torrent)['Extras.zip'], 'downloaded brought in')
+    // Any type outside media files, pictures and plain text is asked about the same way (security audit 2026-11-12): without the
+    // viewer's yes the engine does nothing, with it the file comes.
+    await first.send('bring_file', { hash: pack.infoHash, index: at(torrent, 'Booklet.pdf') })
+    await first.send('bring_file', { hash: pack.infoHash, index: at(torrent, 'Booklet.pdf'), confirmed: 'yes' })
+    await pause(500)
+    assert.ok(untouched(torrent.files[at(torrent, 'Booklet.pdf')]), 'a document is not downloaded without the confirmation')
+    assert.equal(others(first.worker, torrent)['Booklet.pdf'], 'ask')
+    await first.send('bring_file', { hash: pack.infoHash, index: at(torrent, 'Booklet.pdf'), confirmed: true })
+    await until(() => torrent.files[at(torrent, 'Booklet.pdf')].done, 'the document downloads once confirmed')
+    assert.equal(others(first.worker, torrent)['Booklet.pdf'], 'downloaded brought in')
     assert.ok(untouched(torrent.files[at(torrent, 'Pack Media - 02.mkv')]), 'bringing one file in brings nothing else')
     await first.destroy()
     // After a restart: still only the episode, and the archive is still the viewer's own choice.
@@ -379,7 +390,7 @@ const scenarios = {
     assert.ok(await onDisk(dir, pack, 'Scans/cover.jpg'), 'the file is still on disk')
     // "Stop Seeding": the download leaves the engine for the finished list, and its row there still lists the other files.
     const listOf = (row) => Object.fromEntries((row?.otherFiles || []).map(file => [file.name, file.state]))
-    const expected = { 'Pack Media - 01.ass': 'downloaded', 'Sans.ttf': 'downloaded', 'Extras.zip': 'downloaded', 'Pack Media - 02.ass': 'not_downloaded', 'cover.jpg': 'downloaded' }
+    const expected = { 'Pack Media - 01.ass': 'downloaded', 'Sans.ttf': 'downloaded', 'Extras.zip': 'downloaded', 'Pack Media - 02.ass': 'not_downloaded', 'cover.jpg': 'downloaded', 'Booklet.pdf': 'downloaded' }
     await second.send('complete', pack.infoHash)
     await until(() => listedFinished(second.messages, pack), 'the download is in the finished list')
     const finishedRow = second.messages.filter(message => message.type === 'completed' && message.data?.infoHash === pack.infoHash).at(-1).data

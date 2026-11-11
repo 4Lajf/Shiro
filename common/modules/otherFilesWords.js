@@ -18,6 +18,8 @@ export const OTHER_FILES_WORDS = Object.freeze({
   // An archive (.zip, .rar, .7z) can be brought in, after one plain question (owner 2026-11-11: other files come "with option to
   // bring them in too"; the app cannot look inside an archive, so it says so first).
   archiveQuestion: "This is an archive. Shiru can't check what is inside it.",
+  // Every other type outside pictures, plain text and media files is asked about the same way (security audit 2026-11-12).
+  fileQuestion: "Shiru can't check what is inside this file.",
   archiveYes: 'Download it',
   archiveNo: "Don't download"
 })
@@ -29,10 +31,10 @@ export function asksFirst (row) {
 
 /**
  * @param {{ index?: number, name?: string, path?: string, size?: number, kind?: string, state?: string, withEpisode?: boolean, broughtIn?: boolean, downloaded?: number }} row
- * @returns {{ name: string, kind: string, status: string, action: 'bring' | 'leave' | null, actionLabel: string, muted: boolean, ask: boolean }}
+ * @returns {{ name: string, kind: string, status: string, action: 'bring' | 'leave' | null, actionLabel: string, muted: boolean, ask: boolean, question?: string }}
  *   `kind`: what the file is, '' when the engine only knows "other"; `status`: where it stands; `action`: the one thing the viewer
  *   can do with it, null for none (a blocked file, a finished one, one that came with the episode); `ask`: bringing it in is asked
- *   about first (an archive)
+ *   about first, with `question` (the archive's words for an archive, the file's for any other type)
  */
 export function otherFileWords (row) {
   const name = String(row?.name || row?.path || '').trim() || '–'
@@ -47,7 +49,9 @@ export function otherFileWords (row) {
     const mine = row?.broughtIn === true
     return { name, kind, status: `${percent}%`, action: mine ? 'leave' : null, actionLabel: mine ? OTHER_FILES_WORDS.leave : '', muted: false, ask: false }
   }
-  return { name, kind, status: OTHER_FILES_WORDS.notDownloaded, action: 'bring', actionLabel: OTHER_FILES_WORDS.bring, muted: true, ask: asksFirst(row) }
+  const ask = asksFirst(row)
+  return { name, kind, status: OTHER_FILES_WORDS.notDownloaded, action: 'bring', actionLabel: OTHER_FILES_WORDS.bring, muted: true, ask,
+    ...(ask ? { question: row?.ask === 'file' ? OTHER_FILES_WORDS.fileQuestion : OTHER_FILES_WORDS.archiveQuestion } : {}) }
 }
 
 /** "and 12 more files" for a release with more files than the list holds, '' for none. @param {unknown} more */

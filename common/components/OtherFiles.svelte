@@ -47,7 +47,7 @@
         </li>
         {#if asking === file.index && words.ask}
           <li class='other-ask'>
-            <span>{OTHER_FILES_WORDS.archiveQuestion}</span>
+            <span>{words.question}</span>
             <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' use:click={() => yes(file)}>{OTHER_FILES_WORDS.archiveYes}</button>
             <button type='button' class='btn btn-sm btn-link text-muted' use:click={() => { asking = null }}>{OTHER_FILES_WORDS.archiveNo}</button>
           </li>

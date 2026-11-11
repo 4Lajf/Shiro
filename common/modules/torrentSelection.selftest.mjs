@@ -5,7 +5,7 @@
 // Run: node --experimental-default-type=module common/modules/torrentSelection.selftest.mjs
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { wantedFiles, deliveredFiles, selectedFiles, wantedProgress, episodeCompanions, otherFileRows, sideFileKind, canBeBroughtIn, bringInAnswer } from './torrentSelection.js'
+import { wantedFiles, deliveredFiles, selectedFiles, wantedProgress, episodeCompanions, otherFileRows, sideFileKind, canBeBroughtIn, bringInAnswer, bringInQuestion, NO_QUESTION_EXTENSIONS } from './torrentSelection.js'
 
 let passed = 0
 const ok = (name, fn) => { fn(); passed++; console.log(`  ok ${name}`) }
@@ -138,11 +138,39 @@ ok('bringing a file in by hand passes the same check as writing one: no program 
     assert.ok(deliveredFiles(files, [0], { broughtIn: [1] }).has(1), `${path} comes once confirmed and brought in`)
     assert.equal(otherFileRows(files, [0], { broughtIn: [1] }).rows.find((r) => r.index === 1).state, 'downloading')
   }
-  for (const path of ['Scans/cover.jpg', 'Show - 02.ass', 'Booklet.pdf']) assert.equal(bringInAnswer(path), 'yes', path)
+  for (const path of ['Scans/cover.jpg', 'Show - 02.ass']) assert.equal(bringInAnswer(path), 'yes', path)
+  // The rule turned round (security audit 2026-11-12): no question only for media files, pictures and plain text; what was
+  // refused stays refused; EVERYTHING else is asked about, also a type nobody listed and a file with no extension.
+  assert.deepEqual(NO_QUESTION_EXTENSIONS, ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'txt', 'nfo', 'md', 'sfv', 'md5', 'log'])
+  for (const ext of [...NO_QUESTION_EXTENSIONS, 'mkv', 'mp4', 'ass', 'srt', 'sup', 'ttf', 'otf', 'mka', 'flac', 'mp3']) {
+    assert.equal(bringInAnswer(`Show/extra.${ext}`), 'yes', ext)
+    assert.equal(bringInQuestion(`Show/extra.${ext}`), null, ext)
+    assert.equal(bringInAnswer(`Show/EXTRA.${ext.toUpperCase()}`), 'yes', ext)
+  }
+  for (const ext of ['pdf', 'r00', 'r01', '001', 'z01', 'tgz', 'bz2', 'xz', 'zst', 'cbz', 'cbr', 'bin', 'cue', 'nrg', 'mdf', 'vmdk', 'doc', 'xls', 'ppt', 'rtf', 'docx', 'epub',
+    'xapk', 'apks', 'ipa', 'appimage', 'torrent', 'nzb', 'm3u', 'pls', 'xml', 'json', 'csv', 'par2', 'dat', 'mpd', 'swf', 'somethingnew']) {
+    const path = `Show/extra.${ext}`
+    assert.equal(bringInAnswer(path), 'ask', ext)
+    assert.equal(bringInQuestion(path), 'file', ext)
+    const files = [video, file(path)]
+    assert.ok(!deliveredFiles(files, [0]).has(1), `${ext} never comes by itself`)
+    assert.ok(deliveredFiles(files, [0], { broughtIn: [1] }).has(1), `${ext} comes once the engine took it into the brought-in set (after the viewer's yes)`)
+  }
+  for (const path of ['Show/README', 'Show/LICENSE', 'Show/extra.']) assert.deepEqual([bringInAnswer(path), bringInQuestion(path)], ['ask', 'file'], path)
+  for (const ext of ['zip', 'rar', '7z']) assert.deepEqual([bringInAnswer(`x.${ext}`), bringInQuestion(`x.${ext}`)], ['ask', 'archive'], ext)
+  // Judged by the name it is written under: a picture's name around a program is the program, a media name around nothing is asked about.
+  assert.equal(bringInAnswer('cover.jpg.exe'), 'no')
+  assert.equal(bringInAnswer('cover.exe.jpg'), 'yes')
+  assert.equal(bringInAnswer('notes.txt/'), 'yes')
+  assert.equal(bringInAnswer('Show/extra.pd:f'), 'ask', 'written as extra.pdf')
+  // The row says which question a file gets; a file that needs none carries no `ask`.
+  assert.deepEqual(otherFileRows([video, file('Extras.zip'), file('Booklet.pdf'), file('cover.jpg'), file('setup.exe')], [0]).rows.map((r) => [r.name, r.state, r.ask ?? null]),
+    [['Extras.zip', 'ask', 'archive'], ['Booklet.pdf', 'ask', 'file'], ['cover.jpg', 'not_downloaded', null], ['setup.exe', 'blocked', null]])
+  assert.equal(otherFileRows([video, file('Booklet.pdf')], [0], { broughtIn: [1] }).rows[0].ask, undefined, 'none once it is being downloaded')
   for (const path of ['setup.exe', 'evil.exe/', 'aux.ass', 'Disc.iso', 'x.docm']) assert.equal(bringInAnswer(path), 'no', path)
   assert.deepEqual(otherFileRows([video, file('evil.scr/:'), file('Scans/cov?er.jpg')], [0]).rows.map((r) => [r.name, r.state]), [['evil.scr', 'blocked'], ['cover.jpg', 'not_downloaded']],
     'a row is named as the file would be written')
-  // What can still be brought in: pictures, plain documents, text, other subtitles and audio.
+  // What can be brought in at all (some of it only after the question): pictures, documents, text, other subtitles and audio.
   for (const path of ['Scans/cover.jpg', 'Scans/page 01.png', 'Booklet.pdf', 'readme.txt', 'info.nfo', 'Show - 02.ass', 'OST/01.flac', 'Show: notes?.txt']) {
     const files = [video, file(path)]
     assert.ok(canBeBroughtIn(path) && deliveredFiles(files, [0], { broughtIn: [1] }).has(1), path)
