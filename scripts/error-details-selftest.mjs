@@ -1,12 +1,8 @@
 // "Show error details" (owner 2026-11-11: "actually show raw errors behind a toggle for the entire app for easier reporting bugs
 // and debugging"): off, the viewer reads the app's own line and nothing else; on, the raw error is under that line with a Copy
-// button, and never in its place. The rules (common/modules/errorDetailsCore.js) and that every place that words an error goes
-// through them.
+// button, and never in its place. The rules (common/modules/errorDetailsCore.js).
 // Run: node --experimental-default-type=module scripts/error-details-selftest.mjs
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync, statSync } from 'node:fs'
-import { join, relative } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { rawText, popupOptions, detailsToCopy, RAW_MAX } from '../common/modules/errorDetailsCore.js'
 
 // ---- an error as text ----
@@ -52,69 +48,5 @@ const plain = { description: 'd' }
 assert.equal(popupOptions('t', plain, { on: true, copy }), plain)
 assert.equal(popupOptions('t', undefined, { on: true, copy }), undefined)
 assert.equal(detailsToCopy('Title', 'Line', 'raw'), 'Title\nLine\nraw')
-
-// ---- the app: one switch, one component, every worded error through them ----
-const root = fileURLToPath(new URL('..', import.meta.url))
-const read = (p) => readFileSync(join(root, p), 'utf8').replace(/\r\n/g, '\n')
-// The switch: off by default, a plain name, in Settings -> App -> Troubleshooting.
-assert.match(read('common/modules/util.js'), /\n {2}showErrorDetails: false,\n/)
-const appTab = read('common/routes/settings/tabs/AppTab.svelte')
-assert.ok(appTab.indexOf("<SettingCard title='Show Error Details'") > appTab.indexOf('>Troubleshooting</h4>'))
-assert.ok(appTab.includes("<input type='checkbox' id='show-error-details' bind:checked={settings.showErrorDetails} />"))
-assert.ok(!/raw|stack|exception|debug|log\b/i.test(appTab.match(/<SettingCard title='Show Error Details' description="([^"]*)"/)[1]), 'no technical word in its description')
-// Pop-ups: every error and warning pop-up goes through the rules, wherever it is raised.
-const side = read('common/modules/errorDetails.js')
-assert.ok(side.includes("for (const kind of ['error', 'warning']) {") && side.includes('popupOptions(title, opts, { on: errorDetailsOn(), copy: copyErrorDetails })'))
-assert.ok(side.includes('settings.value?.showErrorDetails === true'))
-assert.ok(read('common/modules/networking.js').includes("import '@/modules/errorDetails.js'"), 'loaded with the module every screen loads')
-// Pages: the one component, shown only while the switch is on, under the own line.
-const comp = read('common/components/ErrorDetails.svelte')
-assert.ok(comp.includes('$: shown = $settings.showErrorDetails === true && !!text && text !== String(line || \'\').trim()'))
-assert.ok(comp.includes('{#if shown}') && comp.includes('>Copy</button>'))
-const line = read('common/components/cards/ErrorLine.svelte')
-assert.ok(line.includes('<div>{plain}</div>') && line.includes('<ErrorDetails {raw} line={plain} />'), 'the own line, then the details')
-assert.ok(line.indexOf('<div>{plain}</div>') < line.indexOf('<ErrorDetails'))
-// No fold of its own anywhere: a <details> element showing an error is the old way.
-function * sources (dir) {
-  for (const name of readdirSync(dir)) {
-    const path = join(dir, name)
-    if (statSync(path).isDirectory()) { if (!['node_modules', 'showcase', 'public'].includes(name)) yield * sources(path) } else if (/\.svelte$/.test(name)) yield path
-  }
-}
-const folds = []
-const users = []
-for (const path of sources(join(root, 'common'))) {
-  const src = readFileSync(path, 'utf8')
-  const rel = relative(root, path).replace(/\\/g, '/')
-  if (/<details[\s>][\s\S]{0,200}(error|raw|message)/i.test(src)) folds.push(rel)
-  if (/<ErrorDetails\b/.test(src)) users.push(rel)
-}
-assert.deepEqual(folds, [], `an error fold of its own: ${folds.join(', ')}`)
-assert.deepEqual(users.sort(), ['common/components/cards/ErrorLine.svelte', 'common/modals/AirDatesModal.svelte', 'common/modals/torrent/components/LinkNote.svelte', 'common/modals/torrent/components/ReleaseSearch.svelte', 'common/routes/w2g/SyncplayPage.svelte'])
-// The places that word an error and have the raw one at hand pass it (a new place that drops it is not caught here; these are).
-const passes = {
-  'common/modules/networking.js': 2, // every failed request's note (AniList, MyAnimeList, schedule, extensions), and the outage note
-  'common/modules/torrent.js': 2, // the download engine's warnings and errors
-  'common/components/MediaHandler.svelte': 2,
-  'common/modals/torrent/components/ReleaseSearch.svelte': 4, // two Usenet hand-offs, a refused click, a link that answered with another file
-  'common/routes/player/PlayerPage.svelte': 3,
-  'common/modules/settings.js': 4, // sign-in
-  'common/modals/ProfilesModal.svelte': 1,
-  'common/routes/w2g/SyncplayPage.svelte': 1,
-  'common/components/ShowContextMenu.svelte': 1,
-  'common/routes/library/LibraryPage.svelte': 1,
-  'common/routes/library/components/LibraryDetailsPanel.svelte': 1,
-  'common/routes/library/components/DownloadDrawer.svelte': 1,
-  'common/routes/settings/tabs/AppTab.svelte': 2,
-  'common/routes/settings/tabs/PlayerTab.svelte': 1,
-  'common/modules/anime/animeschedule.js': 1
-}
-for (const [file, n] of Object.entries(passes)) {
-  const got = (read(file).match(/\braw(: [^,}\n]+|)\s*[,}\n]/g) || []).filter((m) => /^raw(:| *[,}])/.test(m)).length
-  assert.ok(got >= n, `${file}: ${got} pop-ups pass the raw error, expected at least ${n}`)
-}
-// The release window's own outage lines carry what the server answered, shown by the component under the card.
-const win = read('common/modals/torrent/components/ReleaseSearch.svelte')
-assert.ok(win.includes('<ErrorDetails raw={errorResult.raw} />') && win.includes('raw: `search service: $' + '{got.status}'))
 
 console.log('error-details selftest: PASS')

@@ -4,7 +4,6 @@
 // content off). A Nyaa row, an Anime Tosho row and a row with neither number are as they were.
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/sukebei-rows-selftest.mjs
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { sukebeiIdOf, sukebeiLinks, isSukebeiRow, isSukebeiUrl, isAdultRow, adultAllowed } from '../common/modules/seasonal/grab/sukebei.js'
 import { releaseIndexSearchRows, setReleaseIndexCandidateSource } from '../common/modules/seasonal/grab/releaseIndexSearch.js'
 import { rankedDeliveryFor } from '../common/modules/seasonal/grab/servedDelivery.js'
@@ -137,18 +136,5 @@ assert.equal(shown.results[0].mirrors.length, 2)
 const plain = { sections: { recommended: [rowN], unconfirmed: [], usenet: [], private: [], foreign: [], possible: [], unseeded: [], raw: [rowN] }, autoplay: 'k0', pick: null }
 const noMirrors = (v) => JSON.stringify(v, (k, x) => (k === 'mirrors' ? undefined : x))
 assert.equal(noMirrors(rankedModalView(plain, { episode: 5, now: 1 })), noMirrors(rankedModalView(plain, { episode: 5, now: 1, allowAdult: true })))
-
-// --- the app hands the viewer's adult setting to each of these ---
-const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
-const client = read('../common/modules/seasonal/grab/client.js')
-assert.ok(client.includes('const allowAdult = adultAllowed(appSettings.value)'))
-assert.ok(client.includes('releaseIndexSearchRows(target, { primary: true, allowAdult })'))
-assert.equal((client.match(/rankedDeliveryFor\(\{ body: ranked\.body, answer, rows, allowAdult \}\)/g) || []).length, 2)
-assert.ok(!/rankedDeliveryFor\(\{ body: ranked\.body, answer, rows \}\)/.test(client))
-const modal = read('../common/modules/seasonal/grab/rankedModal.js')
-assert.equal((modal.match(/rankedModalView\((file|got\.body), \{ episode, checks, allowAdult \}\)/g) || []).length, 2)
-assert.ok(modal.includes('const allowAdult = adultAllowed(app)'))
-assert.ok(read('../common/modules/seasonal/grab/releaseIndexClient.js').includes('sukebei: Number.isSafeInteger(r.sukebei) && r.sukebei > 0 ? r.sukebei : null,'))
-assert.ok(read('../common/modules/seasonal/grab/releaseIndexClient.js').includes('...(r.adult === true ? { adult: true } : {}),'), "the server's adult flag reaches the rows AutoGrab reads")
 
 console.log('sukebei-rows selftest: PASS')

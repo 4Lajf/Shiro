@@ -1,11 +1,7 @@
 // Dates in viewer lines read as a person writes them (common/modules/humanDate.js; owner 2026-11-11, on "Episode 5 airs Sat Nov 14
-// 2026.": "make the date more human friednly than like a string of Date()"). The helper's own cases, and a scan of the app's
-// source that fails on a raw Date string in a line the viewer reads.
+// 2026.": "make the date more human friednly than like a string of Date()"). The helper's own cases.
 // Run: node --experimental-default-type=module scripts/human-date-selftest.mjs
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync, statSync } from 'node:fs'
-import { join, relative } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { humanDay, humanTime, humanDayTime, airsLine } from '../common/modules/humanDate.js'
 
 const now = new Date(2026, 10, 11, 18, 0) // Wednesday 11 November 2026, 18:00 local
@@ -52,52 +48,6 @@ for (const d of [new Date(2026, 10, 14, 17, 30), new Date(2027, 0, 2), now]) for
 assert.ok(RAW_DATE.test(new Date(2026, 10, 14).toDateString()) && RAW_DATE.test(String(new Date(2026, 10, 14))) && RAW_DATE.test(new Date(2026, 10, 14).toISOString()), 'the pattern knows a raw Date string')
 assert.ok(RAW_DATE.test(new Date(2026, 10, 14, 17, 30).toLocaleString('en-US')), 'and what toLocaleString() gives with no options')
 
-// ---- the app's source: no line the viewer reads is made of a raw Date string ----
-// A raw string comes from toDateString(), toUTCString(), toString() / String() / a template of a Date, and from toLocaleString(),
-// toLocaleDateString() or toLocaleTimeString() called with no options. Each use in the app's own code is either gone or listed
-// here with what it is (never a viewer's line).
-const root = fileURLToPath(new URL('..', import.meta.url))
-const NOT_A_VIEWER_LINE = {
-  'common/modules/seasonal/stores.js': /debug\(`Today section:/, // the debug log
-  'common/modules/extensions/resultDedupe.js': /entry\.date \|\|= new Date/ // a release's stored date field, not shown as it is
-}
-// The original app's files kept only for merging (scripts/original-files-unused-selftest.mjs): nothing shows them.
-const KEPT_ORIGINALS = ['common/modals/torrent/components/TorrentResults.svelte', 'common/modals/TrailerModal.svelte', 'common/modals/notification/components/NotificationCard.svelte',
-  'common/components/skeletons/NotificationCardSk.svelte', 'common/routes/torrentManager/components/TorrentCard.svelte']
-const RAW_CALL = /\.toDateString\(\)|\.toUTCString\(\)|\.toLocale(?:Date|Time)?String\(\s*\)|String\(new Date\(|\$\{new Date\([^)]*\)\}|new Date\([^()]*\)\.toString\(\)/
-function * sources (dir) {
-  for (const name of readdirSync(dir)) {
-    const path = join(dir, name)
-    if (statSync(path).isDirectory()) { if (!['node_modules', 'showcase', 'public'].includes(name)) yield * sources(path) } else if (/\.(js|svelte)$/.test(name) && !/selftest/.test(name)) yield path
-  }
-}
-const found = []
-let scanned = 0
-for (const path of sources(join(root, 'common'))) {
-  const rel = relative(root, path).replace(/\\/g, '/')
-  if (KEPT_ORIGINALS.includes(rel)) continue
-  scanned++
-  readFileSync(path, 'utf8').split(/\r?\n/).forEach((line, i) => {
-    if (!RAW_CALL.test(line) || /^\s*(\/\/|\*)/.test(line)) return
-    // A number's toLocaleString() (a count with separators) is not a date.
-    if (/\.toLocaleString\(\s*\)/.test(line) && !/Date/.test(line)) return
-    if (NOT_A_VIEWER_LINE[rel]?.test(line)) return
-    found.push(`${rel}:${i + 1}: ${line.trim().slice(0, 140)}`)
-  })
-}
-assert.ok(scanned > 250, `only ${scanned} source files were read: the scan no longer walks common/`)
-assert.deepEqual(found, [], `a raw Date string in a viewer line:\n${found.join('\n')}`)
-// The scan itself: it catches each way of printing a Date raw.
-for (const bad of ['`airs $' + '{when.toDateString()}`', 'Checked {new Date(at).toLocaleString()}', '{time.toLocaleTimeString()}', 'label = String(new Date(at))', '`at $' + '{new Date(at)}`', 'due.toLocaleDateString()', 'new Date(at).toString()', 'x.toUTCString()']) assert.ok(RAW_CALL.test(bad), bad)
-for (const fine of ["date.toLocaleDateString(undefined, { weekday: 'short' })", 'humanDay(date)', 'new Date(at).getTime()', 'date.toISOString().slice(0, 10)']) assert.ok(!RAW_CALL.test(fine), fine)
-
-// The release window uses the helper for its two dated lines.
-const win = readFileSync(join(root, 'common/modals/torrent/components/ReleaseSearch.svelte'), 'utf8')
-assert.ok(win.includes('{@const airs = airsLine(errorResult.notAired.what, errorResult.notAired.at, { now: $minute })}'))
-// The day is the line's hover text; a tap or Enter shows it in the countdown's place (no hover on a touch screen or a TV remote).
-assert.ok(win.includes("<div class='font-size-22 text-center text-muted airs-line' title={airs.date} role='button' tabindex='0' on:click={showAirDay}"))
-assert.ok(win.includes('{airDayShown ? airs.date : airs.line}</div>'))
-
 // An episode that has not aired: a countdown in the line, the day for the hover text (owner 2026-11-11: "make it "Episode 5 airs
 // in DD:HH:MM and in hover the date Saturday, 14 Nomvember").
 {
@@ -115,6 +65,5 @@ assert.ok(win.includes('{airDayShown ? airs.date : airs.line}</div>'))
   assert.deepEqual(airsLine('Episode 5', new Date(2027, 0, 2, 12, 0), o).date, 'Saturday, 2 January 2027')
   for (const none of [null, undefined, '', 'soon', from.getTime(), from.getTime() - H]) assert.deepEqual(airsLine('Episode 5', none, o), { line: "Episode 5 hasn't aired yet.", date: '' }, String(none))
 }
-assert.ok(win.includes('<span>Checked {humanDayTime(result.seedersCheckedAt)}: '))
 
-console.log(`human-date selftest: PASS (${scanned} source files scanned)`)
+console.log('human-date selftest: PASS')

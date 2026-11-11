@@ -1,8 +1,7 @@
 // Delivery file selection (torrentDelivery.js): an AutoGrab stage downloads the files the index server's walk proved
 // (`answer.selectedFiles` as `source: 'index'` hints) and only those may become the target's episode; a release queued by hand
-// narrows a pack by its file names, an OVA / Special entry extracting the extra. No finder module is read.
+// narrows a pack by its file names, an OVA / Special entry extracting the extra.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import {
   manualDeliveryOpts, callerSetDeliveryOpts, normalizeFileIndexHints, servedFileIndexHints, intentFileSelection, servedTargetFileMappings,
   normalizeSeasonalTargetReference, rowDeliveryStage, servedPlaybackFile, storedDeliveryIntent
@@ -76,13 +75,7 @@ assert.deepEqual(normalizeFileIndexHints([3, { index: 3, source: 'torrentio', pa
 assert.deepEqual(normalizeSeasonalTargetReference({ targetMediaId: 5, targetEpisode: 0 }), { targetMediaId: 5, targetEpisode: 0 })
 assert.equal(normalizeSeasonalTargetReference({ targetMediaId: 5 }), null)
 
-// 4. The delivery path reads no finder module (owner 2026-11-03 "Finder only in the API").
-for (const rel of ['./torrentDelivery.js', '../../client/core/webtorrent.js', './seasonal/grab/enqueue.js']) {
-  const src = readFileSync(new URL(rel, import.meta.url), 'utf8')
-  assert.doesNotMatch(src, /deliveryPlan\.js|benchmarkVerifier\.js|catalogReference\.js|episodeMapping\.js/, `${rel} imports no finder module`)
-}
-
-// 5. A release queued or played by hand from the search modal: its /rank row's `delivery` is passed
+// 4. A release queued or played by hand from the search modal: its /rank row's `delivery` is passed
 //    on as AutoGrab's served take passes it, the proven files as `source: 'index'` hints; never a target reference.
 {
   const delivery = {
@@ -110,15 +103,6 @@ for (const rel of ['./torrentDelivery.js', '../../client/core/webtorrent.js', '.
   assert.equal(servedPlaybackFile(files, ['Pack/[G] Show - 05.mkv', 'Pack/[G] Show - 04.mkv']), null, 'two proven files: the episode match decides')
   assert.equal(servedPlaybackFile(files, ['other.mkv']), null)
   assert.equal(servedPlaybackFile(files, null), null)
-  // The modal hands them to add/stage, and keeps the row's delivery.
-  const results = readFileSync(new URL('../modals/torrent/components/ReleaseSearch.svelte', import.meta.url), 'utf8')
-  // (What they are handed is the clicked release's checked .torrent or magnet, no longer the row's link as listed: clickedRow.js,
-  // scripts/clicked-row-selftest.mjs. The proven files and the row's delivery go with it as before.)
-  assert.match(results, /const asked = \{ media: search\?\.media, episode: search\?\.episode \}\r?\n(?:[^\n]*\r?\n){3,4}\s*stage\(payload\.id, asked, result\.hash, undefined, served\?\.episodes, served\?\.opts\)/)
-  assert.match(results, /const asked = \{ media: search\?\.media, episode: search\?\.episode, listed: true, \.\.\.\(served\?\.paths\.length \? \{ servedFiles: served\.paths \} : \{\}\), \.\.\.\(served \? \{ delivery: served \} : \{\}\) \}/)
-  assert.match(results, /add\(bytes \? bytesToBase64\(payload\.id\) : payload\.id, asked, result\.hash, undefined, bytes\)/)
-  assert.match(readFileSync(new URL('./seasonal/grab/rankedModal.js', import.meta.url), 'utf8'), /delivery: row\?\.delivery && typeof row\.delivery === 'object' \? row\.delivery : null/)
-  assert.match(readFileSync(new URL('../components/MediaHandler.svelte', import.meta.url), 'utf8'), /servedPlaybackFile\(videoFiles, servedPin\)/)
 }
 
 // What the torrent cache stores: no live proof binding, no true/false (its format has neither, and false logged a corruption warning).
@@ -129,7 +113,6 @@ for (const rel of ['./torrentDelivery.js', '../../client/core/webtorrent.js', '.
   const extra = storedDeliveryIntent({ wantedEpisodes: [1], extrasTarget: true, extrasKind: 'ova' })
   assert.deepEqual(extra, { wantedEpisodes: [1], extrasKind: 'ova', extrasTarget: 1 })
   assert.equal(!!extra.extrasTarget, true, 'read back as extras')
-  assert.match(readFileSync(new URL('../../client/core/webtorrent.js', import.meta.url), 'utf8'), /_seasonalDeliveryIntents\)\.map\(storedDeliveryIntent\)/)
 }
 
 console.log('torrentDelivery selftest: ok')

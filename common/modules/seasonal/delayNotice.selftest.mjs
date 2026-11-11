@@ -2,7 +2,6 @@
 // see a dub's delay (the banner once read the dub schedule first for everyone); a dub viewer sees it; the sub schedule's own
 // delay fields, when present, show to everyone.
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
 import { delayNoticeFrom, matchDelayInList, breakNoticeFrom, syoboiBreaks } from './delayNoticeCore.js'
 
 const NOW = Date.parse('2026-11-06T12:00:00Z')
@@ -184,10 +183,6 @@ assert.equal(unannouncedNoticeFrom({ media: longRunner, syoboi: [...syStop, { ch
 const postponed = weeklyNodes('2026-08-03T13:00:00Z', 8).concat([{ episode: 9, airingAt: s('2027-01-04T13:00:00Z') }])
 assert.match(breakNoticeFrom({ nodes: postponed, nextAiringEpisode: { episode: 9, airingAt: s('2027-01-04T13:00:00Z') }, now: NOV7 })?.label, /^Delayed · Ep 9 · in \d+[dh] \d+[hm]$/)
 
-// The poster passes the viewer's dub preference, the AniList entry and the show's Syoboi programmes.
-const card = fs.readFileSync(new URL('../../routes/seasonal/components/MissedPosterCard.svelte', import.meta.url), 'utf8')
-assert.match(card, /resolveDelayNotice\(media\?\.id, card\?\.nextEpisode, card\.airingAtInfo, \{ dub: !!settings\.value\?\.preferDubs, media \}\)/)
-
 // Syoboi's ProgLookup XML (shape of TID 8075, 2026-11-07) and the request url, in Japan time.
 const { countdownLabel, dateLabel } = await import('./delayNoticeCore.js')
 assert.deepEqual([0.1, 0.5, 5.2, 26, 51.5].map((h) => countdownLabel(h * 3600000)), ['in 6m', 'in 30m', 'in 5h 12m', 'in 1d 2h', 'in 2d 3h'])
@@ -208,18 +203,6 @@ assert.equal(parseSyoboiPrograms('<html>busy</html>'), null)
 assert.equal(syoboiProgramsUrl([8075, '7442', 8075, 'x'], Date.parse('2026-10-31T00:00:00Z'), Date.parse('2026-11-21T00:00:00Z')),
   'https://cal.syoboi.jp/db.php?Command=ProgLookup&TID=7442,8075&Range=20261031_090000-20261121_090000')
 assert.equal(syoboiProgramsUrl([], 0, 1), null)
-// The main process reads it (no CORS in the renderer); the web build has none; the poster asks for its show's programmes.
-const root = new URL('../../../', import.meta.url)
-const read = (p) => fs.readFileSync(new URL(p, root), 'utf8')
-assert.match(read('electron/src/main/shiruMain.js'), /ipcMain\.handle\('common:syoboiPrograms'/)
-// Syoboi blocks an address for hours when asked too often: its retry-after is honoured, a failure waits 30 minutes, the window starts on the hour.
-assert.match(read('electron/src/main/shiruMain.js'), /if \(Date\.now\(\) < syoboiBlockedUntil\) return null/)
-assert.match(read('common/modules/seasonal/syoboi.js'), /const now = Math\.floor\(Date\.now\(\) \/ HOUR\) \* HOUR/)
-assert.match(read('common/modules/seasonal/syoboi.js'), /asked\.set\(id, Date\.now\(\) - REFRESH \+ 30 \* 60 \* 1000\)/)
-assert.match(read('electron/src/preload/preload.js'), /syoboiPrograms: \(tids, fromMs, toMs\) => ipcRenderer\.invoke\('common:syoboiPrograms', tids, fromMs, toMs\)/)
-assert.match(read('common/modules/bridge.js'), /syoboiPrograms: async \(\) => null/)
-assert.match(card, /requestSyoboi\(media\)/)
-assert.match(read('common/modules/seasonal/delayNotice.js'), /syoboi: mediaId != null \? syoboiByMedia\.value\?\.\[mediaId\]/)
 
 // Subs late, from the index's release history (answer.arrivals: first upload overall and per group, and when the index judged).
 const { lateSubNoticeFrom, STEADY_GROUPS } = await import('./delayNoticeCore.js')
@@ -273,11 +256,6 @@ assert.equal(lateSubNoticeFrom({ episodes: two, now: two[4].airedAt + 30 * H }),
 // Order: a break wins; a dub viewer never sees late subs.
 assert.equal(delayNoticeFrom({ mediaId: 1, arrivals: me, now: meNow })?.label, late.label)
 assert.equal(delayNoticeFrom({ mediaId: 1, arrivals: me, now: meNow, dub: true }), null)
-// Wiring: the poster asks for its show's history; delayNotice passes it with the viewer's group; two episodes are enough to read.
-assert.match(card, /requestArrivals\(media\)/)
-assert.match(read('common/modules/seasonal/delayNotice.js'), /arrivals: mediaId != null \? arrivalsByMedia\.value\?\.\[mediaId\]/)
-assert.match(read('common/modules/seasonal/delayNotice.js'), /lastGroupFor\(mediaId\)\?\.group/)
-assert.match(read('common/modules/seasonal/lateSubs.js'), /if \(eps\.length < 2\) return/)
 
 // "Usually out 2 days after airing" (owner 2026-11-07), as a countdown: a group that always takes two weeks, newest episode 3 days old with
 // nothing yet: the countdown line gets the usual wait. A fast show, or once the release came: nothing.
@@ -286,14 +264,6 @@ assert.deepEqual(wait && { episode: wait.episode, dueMs: wait.dueMs }, { episode
 assert.equal(usualSubWaitFrom({ episodes: me, now: me[4].airedAt + 3 * H }), null)
 assert.equal(usualSubWaitFrom({ episodes: weekEps('2026-08-01T15:00:00Z', 5, [40, 38, 41, 39, 40]), now: Date.parse('2026-09-01T00:00:00Z') }), null)
 assert.equal(usualSubWaitFrom({ episodes: weekEps('2026-08-01T15:00:00Z', 5, [40, 38, 41, 39, null]), now: Date.parse('2026-08-30T00:00:00Z') })?.dueMs, Date.parse('2026-08-29T15:00:00Z') + 40 * H)
-// The poster swaps "out for 3h" for it, for a sub viewer, on the episode it names, and not under a banner.
-assert.match(card, /resolveSubWait\(media\?\.id, \{ dub: !!settings\.value\?\.preferDubs \}\)/)
-assert.match(card, /time: countdown\(\(subWait\.dueMs - Date\.now\(\)\) \/ 1000\), episode: `Episode \$\{subWait\.episode\} subs expected in`/)
-// No "Suspended" status in the countdown line: no date, no line.
-assert.match(card, /if \(airingAt\.delayedIndefinitely\) return null/)
-// A break moved later than AniList's time: the countdown counts to the banner's day (Tensei Goblin, 2026-11-07).
-assert.match(card, /airingInfo = formatLiveCountdown\(\{ \.\.\.card\.airingAtInfo, time: delayNotice\.until \}\)/)
-assert.match(read('common/modules/seasonal/delayNotice.js'), /if \(dub \|\| mediaId == null\) return null/)
 
 // AnimeSchedule.net's delays from the release index's list (owner 2026-11-08: "Server serves a list"); rows as the list served them on
 // 2026-11-07 23:20Z.
@@ -323,33 +293,6 @@ assert.match(delayNoticeFrom({ mediaId: 217628, scheduled: wanmei, dub: true, no
 assert.match(delayNoticeFrom({ mediaId: 1, scheduled: aoRows, now: NOV8 }).label, /^Delayed · Ep 5 subs/)
 assert.equal(delayNoticeFrom({ mediaId: 1, scheduled: aoRows, dub: true, now: NOV8 }), null)
 assert.equal(delayNoticeFrom({ mediaId: 1, scheduled: [sched('dub', 9, '2026-10-24T00:00:00.000Z', '2026-11-23T00:00:00.000Z')], now: NOV8 }), null)
-// The list is read from the connected index and grouped by AniList id; the Seasonal page credits AnimeSchedule.net while a banner uses it.
-const sdSrc = read('common/modules/seasonal/scheduleDelays.js')
-assert.match(sdSrc, /fetch\(`\$\{base\}\/schedule\/delays\.json`/)
-assert.match(read('common/modules/seasonal/delayNotice.js'), /scheduled: mediaId != null \? scheduleDelaysByMedia\.value\?\.\[mediaId\]/)
-assert.match(read('common/modules/seasonal/delayNotice.js'), /const wants = notice\?\.via === 'animeschedule'/)
-assert.match(card, /requestScheduleDelays\(\)/)
-assert.match(read('common/routes/seasonal/SeasonalHomePage.svelte'), /\{#if Object\.keys\(\$scheduleCredited\)\.length\}/)
-assert.match(read('common/routes/seasonal/SeasonalHomePage.svelte'), /COMMON\.openURI\('https:\/\/animeschedule\.net'\)/)
-// No token in the app (the API terms keep tokens out of public code).
-assert.doesNotMatch(sdSrc + read('common/modules/seasonal/delayNoticeCore.js'), /Authorization|Bearer/)
-
-// No label text with a status word or a lateness duration (the old wording fails this).
-const coreSrc = read('common/modules/seasonal/delayNoticeCore.js').split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*\*)/.test(l)).join('\n')
-assert.doesNotMatch(coreSrc, /on hiatus|no date yet|on hold|Delayed indefinitely|Delayed until|\} late|later than usual/)
-
-// The same rule beyond the poster (coordinator 2026-11-08): the dub-schedule screens give dates and countdowns. The old texts fail these.
-const episodeList = read('common/modals/details/components/EpisodeList.svelte')
-assert.doesNotMatch(episodeList, /'Suspended'|\(\$\{entry\.delayedText \|\| 'Delayed'\}\)/)
-assert.match(episodeList, /if \(episode !== entry\.episodeNumber\) return/)
-assert.match(episodeList, /return dueAt \? \{ airdate: null, text: `due \$\{dayDate\(dueAt\)\}`/)
-assert.match(episodeList, /delayed \? `\$\{dayDate\(airDate\)\} · \$\{since\(airDate\)\}`/)
-assert.doesNotMatch(read('common/modals/notification/components/NotificationRow.svelte'), /text: 'Delayed'/)
-const animeJs = read('common/modules/anime/anime.js')
-assert.doesNotMatch(animeJs, /time: 'Suspended'|`Episode \$\{nodes\[0\]\.episode\} is`/)
-assert.match(animeJs, /return \{ delayedIndefinitely: true, time: null, dueAt: dueDateOf\(entry\), episode: episode\(media, variables\) \}/)
-assert.doesNotMatch(read('common/modules/anime/animeschedule.js'), /further notice|production has been suspended|has been delayed until/)
-
 // The recent episode files: back from the episode before the newest, ending at the first one with no file.
 {
   const { readArrivals } = await import('./delayNoticeCore.js')

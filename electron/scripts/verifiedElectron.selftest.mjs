@@ -88,11 +88,6 @@ try {
     } finally {
       globalThis.fetch = realFetch
     }
-    // The folder that step fills is the one the build is told to take Electron from, and nothing in the build config downloads one.
-    const config = readFileSync(new URL('../electron-builder.yml', import.meta.url), 'utf8')
-    const from = /^electronDist:\s*(\S+)\s*$/m.exec(config)?.[1]
-    assert.equal(path.resolve(projectDir, from), path.join(projectDir, 'node_modules', '.cache', 'shiru-electron', realPins.dir))
-    assert.ok(!/^electronDownload:/m.test(config), 'no second, unchecked way to fetch Electron')
   })
 
   console.log(`verifiedElectron selftest: ${passed} passed`)

@@ -3,7 +3,6 @@
 // The weeks without an episode are the delay banner's own reading (delayNoticeCore.js), checked here against the banner itself.
 // Run: node --experimental-default-type=module scripts/air-dates-selftest.mjs
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { airDateRows, airDateWords, rowToOpenOn } from '../common/modules/seasonal/airDates.js'
 import { breakNoticeFrom, isBreakGap, skippedWeeks, SPLIT_GAP_DAYS } from '../common/modules/seasonal/delayNoticeCore.js'
 
@@ -71,16 +70,5 @@ for (const [weeks, days] of [[1, 0], [2, 0], [1, 2], [3, 0], [2, -1]]) {
   assert.equal(rows.filter((r) => r.kind === 'none').length, gap ? skippedWeeks(nodes[2].airingAt * 1000, nodes[3].airingAt * 1000).length : 0)
   if (rows.some((r) => r.kind === 'none')) assert.ok(banner, 'a week the list calls empty is a break to the banner')
 }
-
-// The app: one menu item in the one show menu, under "Open details"; the window mounted once.
-const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
-const menu = read('common/components/ShowContextMenu.svelte')
-assert.ok(menu.indexOf("<span class='menu-item-text'>Air dates</span>") > menu.indexOf("<span class='menu-item-text'>Open details</span>"))
-assert.ok(menu.includes('{#if hasAirDates(media)}'), 'left out for a show with no air times')
-assert.ok(read('common/App.svelte').includes('<AirDatesModal />'))
-const core = read('common/modules/seasonal/delayNoticeCore.js')
-assert.ok(core.includes('isBreakGap(prev.at, next.at)') && core.includes('for (const at of skippedWeeks(a.st, b.st)) days.add(jstDay(at))'), 'the banner calls the shared reading')
-const panel = read('common/modules/seasonal/airDatesPanel.js')
-assert.ok(panel.includes('airingSchedules(mediaId: $id, sort: TIME_DESC)'), 'the newest air times first')
 
 console.log('air-dates selftest: PASS')

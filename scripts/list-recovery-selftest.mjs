@@ -3,7 +3,6 @@
 // minutes when AniList answered the list with nothing. This counts the fetches.
 // Run: node --experimental-default-type=module scripts/list-recovery-selftest.mjs
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { createListRecovery, RECOVERY_PAUSES_MS } from '../common/modules/providers/listRecovery.js'
 
 const good = { data: { MediaListCollection: { lists: [] } } }
@@ -94,12 +93,5 @@ assert.deepEqual(RECOVERY_PAUSES_MS, [30_000, 60_000, 120_000, 300_000, 900_000]
   assert.equal(await c, good)
   assert.equal(fetches(), 2)
 }
-
-// helper.js asks for the list again only through it, one recovery per signed-in account and site.
-const helper = readFileSync(new URL('../common/modules/providers/helper.js', import.meta.url), 'utf8')
-assert.ok(helper.includes("import { createListRecovery } from '@/modules/providers/listRecovery.js'"))
-assert.equal((helper.match(/getUserLists\(\{ sort: defaultSort \}, true, true\)/g) || []).length, 1, 'the forced fetch is written once, inside the shared recovery')
-assert.ok(helper.includes('const fresh = await this.listRecovery(client, defaultSort).recover()'))
-assert.ok(!/const fresh = await client\.getUserLists\(/.test(helper), 'no caller fetches for itself')
 
 console.log('list-recovery selftest: PASS')

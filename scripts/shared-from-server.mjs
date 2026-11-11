@@ -1,8 +1,7 @@
 // The files the app shares with the release index server are owned by the server repo (coordinator decision #387, 2026-11-11):
 // its gate certifies them, and the app takes them byte for byte. This copies them from a commit of the server repo
-// (`src/shiru/<path>`) into the app and records that commit and each file's fingerprint in scripts/shared-with-server.json, which
-// scripts/shared-with-server-selftest.mjs checks on every `pnpm test`. A change to one of these files is made in the server repo
-// first, then copied here; never edited only in the app.
+// (`src/shiru/<path>`) into the app and records that commit and each file's fingerprint in scripts/shared-with-server.json. A
+// change to one of these files is made in the server repo first, then copied here; never edited only in the app.
 //
 //   node scripts/shared-from-server.mjs <server checkout> [<server commit>=HEAD]
 //

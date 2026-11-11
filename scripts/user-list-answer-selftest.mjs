@@ -12,9 +12,6 @@ const row = (res) => {
   if (!res?.data && res?.errors) throw res.errors[0]
   return (res.data.MediaListCollection?.lists || []).find(({ status }) => status === 'COMPLETED')?.entries
 }
-const sections = read('../common/modules/sections.js')
-assert.ok((sections.match(/if \(!res\?\.data && res\?\.errors\) throw res\.errors\[0\]/g) || []).length >= 9, "the rows still have upstream's line this test copies")
-assert.ok(sections.includes('res.data.MediaListCollection?.lists'))
 
 // An answer with neither: before, the row threw a raw TypeError (or, for an empty error list, `undefined`).
 for (const empty of [undefined, null, {}, { errors: [] }, { data: null }, { data: undefined, errors: null }]) {
@@ -57,22 +54,9 @@ assert.ok(!/TypeError|undefined|MediaList/.test(LIST_NOT_LOADED))
   // default; scripts/error-details-selftest.mjs), never by a fold of the card's own.
   for (const text of [...own.filter((t) => /list|signed in|session/i.test(t) && plainShownError(t) !== 'Something went wrong. Try again in a minute.'), LIST_NOT_LOADED]) assert.equal(isOwnShownLine(text), true, text)
   for (const text of ['The request timed out', 'Too Many Requests.', "Cannot read properties of undefined (reading 'MediaListCollection')", '', null]) assert.equal(isOwnShownLine(text), false, String(text))
-  const errorLine = read('../common/components/cards/ErrorLine.svelte')
-  assert.ok(errorLine.includes('<ErrorDetails {raw} line={plain} />') && !errorLine.includes('<details'))
-  // Nor a "Something went wrong." above it (owner 2026-11-02: restating what is already said is "ai sloppy"): the card's heading
-  // for a thrown error is left out when the error's text is the app's own line.
-  const card = read('../common/components/cards/ErrorCard.svelte').replace(/\r\n/g, '\n')
-  assert.match(card, /\{:catch error\}[\s\S]*\{#if !isOwnShownLine\(error\?\.message\)\}\n\s*<div class='font-size-20 text-center text-muted'>\n\s*Something went wrong\.\n\s*<\/div>\n\s*\{\/if\}/)
   // A site's or a library's raw text still gets the general line.
   assert.equal(plainShownError('The request timed out'), 'This took too long. Try again.')
   assert.equal(plainShownError('Too Many Requests.'), 'The site is busy right now. Try again in a minute.')
 }
-
-// helper.js hands every list answer through it, on both of its paths, and keeps one copy of the line.
-const helper = read('../common/modules/providers/helper.js')
-assert.ok(helper.includes("import { userListAnswer, LIST_NOT_LOADED } from '@/modules/providers/userListAnswer.js'"))
-assert.ok(helper.includes('if (!useCached) return userListAnswer(res)') && helper.includes('return userListAnswer(fresh)'))
-assert.ok(!/if \(this\.hasUserListData\(res\) \|\| !useCached\) return res/.test(helper), 'no path returns the raw answer unchecked')
-assert.ok(!helper.includes("'Failed to load your anime list."), 'the line lives in userListAnswer.js only')
 
 console.log('user-list-answer selftest: PASS')

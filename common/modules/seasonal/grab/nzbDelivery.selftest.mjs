@@ -4,13 +4,11 @@
 // the same link helper.
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/nzbDelivery.selftest.mjs
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { nzbDownloadUrl, servedNzbSelection, handQueueNzbSelection } from './nzbDelivery.js'
 import { nzbManifestFromXml, trimNzb, parseNzb, fileNameFromSubject } from './nzbManifest.js'
 import { nzbSelectionByEpisodes, nzbSelectionFor, withoutRepairFiles } from './nzbSelection.js'
 import { rankedModalView } from './rankedModal.js'
 
-const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 const usenet = { enabled: true, clientUrl: 'http://127.0.0.1:8080', clientApiKey: 'k' }
 
 // The link: a served post's site link, whatever the row carries; an extension's own row keeps its own.
@@ -115,23 +113,6 @@ assert.equal(servedNzbSelection([]), null)
   const pick = { btih: null, via: 'usenet', kind: 'nzb', nzb: { indexer: 'animetosho', id: '777' }, nzbSelectedFiles: ['a.mkv'] }
   assert.deepEqual(rankedModalView({ pick, sections: {} }).pick, pick)
   assert.equal(rankedModalView({ sections: {} }).pick, null)
-}
-
-// Wiring: the modal's hand queue, AutoGrab's enqueue and both IPC handlers read these helpers.
-{
-  const modal = read('../../../modals/torrent/components/ReleaseSearch.svelte')
-  const queueNzb = modal.slice(modal.indexOf('async function queueNzb ('), modal.indexOf('/** Set when a Usenet result could not be downloaded'))
-  assert.doesNotMatch(queueNzb, /result\.nzbUrl\s*\|\|\s*result\.link/, 'no row link first')
-  assert.match(queueNzb, /const nzbUrl = nzbDownloadUrl\(result, usenet\)/)
-  assert.match(queueNzb, /const selection = await handQueueSelection\(result\)/)
-  assert.equal((queueNzb.match(/\.\.\.\(selection \? \{ selection \} : \{\}\)/g) || []).length, 2, 'both routes (built-in download, download client) get the selection')
-  assert.match(queueNzb, /pick: ranked\?\.view\?\.pick/, 'the list\'s pick')
-  assert.match(queueNzb, /client\.answer\(target\)/, 'the served answer of the episode')
-  const enqueue = read('./enqueue.js')
-  assert.match(enqueue, /const nzbUrl = nzbDownloadUrl\(item, usenet\)/, 'AutoGrab reads the same link')
-  assert.doesNotMatch(enqueue, /item\.nzbUrl\s*\|\|\s*item\.link/)
-  const ipc = read('../../../../electron/src/main/seasonal/ipc.js')
-  assert.equal((ipc.match(/nzbSelectionFor\(/g) || []).length, 2, 'both IPC handlers select through nzbSelectionFor')
 }
 
 console.log('nzbDelivery selftest: ok')

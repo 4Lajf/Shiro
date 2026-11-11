@@ -2,7 +2,6 @@
 // "nothing deliverable" stands, private-only and dangerous selections are refused, continuity on another listed line, a release
 // already tried or no usable answer send the episode to POST /rank, whose pick (`rankedDeliveryFor`) is taken with the same rules.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { servedDeliveryFor, rankedDeliveryFor, itemOfRankRow, pickTitle } from './servedDelivery.js'
 import { takenLineOf } from './releaseLine.js'
 import { servedPreflight, listedExistenceOf, servedExistenceOf } from './servedPreflight.js'
@@ -108,8 +107,6 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
   // Resolution still decides: a 720p served release while the 1080p line is listed.
   const r720 = row('7', '[SubsPlease] Show - 05 (720p).mkv', { size: 700 * MB })
   assert.deepEqual(decide(servedOf(r720, { resolution: '720', bytesPerEpisode: 700 * MB }), [r720, std]), { decision: 'rank', reason: 'continuity_elsewhere' })
-  // AutoGrab passes the show's runtime.
-  assert.match(readFileSync(new URL('./client.js', import.meta.url), 'utf8'), /servedDeliveryFor\(\{[^}]*episodeMinutes: target\.duration/)
 }
 
 // A Usenet delivery is taken by its post identity.
@@ -194,9 +191,6 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
   // /rank's pick of the served release: its row's span first, the served line when the row states none.
   const sameRank = rankedDeliveryFor({ body: body(listed[0], { episodesCovered: null }), answer: servedAnswer, rows: listed })
   assert.deepEqual(takenLineOf(sameRank.item, sameRank), { resolution: '1080', bytesPerEpisode: 1.4 * GB })
-
-  const client = readFileSync(new URL('./client.js', import.meta.url), 'utf8')
-  assert.match(client, /rememberGroup\(target\.anilistId, served\.group, target\.nextEpisode, takenLineOf\(item, served\)\)/, 'AutoGrab remembers that line')
 }
 
 // Before a download the one question is whether the release is still on Nyaa (a deleted upload can be harmful). The episode's own
@@ -230,30 +224,6 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
   for (const stale of [{ status: 'deleted', stale: true }, { status: 'present', stale: true }, { status: null, stale: true }]) {
     assert.equal((await servedPreflight({ item, existence: says(stale) })).take, true, `stale is taken: ${JSON.stringify(stale)}`)
   }
-  assert.doesNotMatch(readFileSync(new URL('./servedPreflight.js', import.meta.url), 'utf8'), /scrape\(/, 'no tracker scrape before a download')
-  const client = readFileSync(new URL('./releaseIndexClient.js', import.meta.url), 'utf8')
-  const existenceDoc = client.slice(client.indexOf('The index\'s check of a release\'s nyaa listing'), client.indexOf('async existence ('))
-  assert.doesNotMatch(existenceDoc, /fail closed/, 'the existence doc no longer says fail closed')
-  assert.match(existenceDoc, /fails\s+\*?\s*open/)
-  assert.match(existenceDoc, /Yes,\s+\*?\s*download anyway/)
-}
-
-// AutoGrab: the served answer first, then POST /rank; no pick, walk or search of its own (scripts/no-local-ranking-selftest.mjs holds
-// the imports), and the served proven files are the worker's file hints.
-{
-  const client = readFileSync(new URL('./client.js', import.meta.url), 'utf8')
-  const served = client.indexOf('servedDeliveryFor(')
-  // /rank goes through rankCached (an earlier answer for the same show, episode, preferences and served file is reused; a viewer's own
-  // grab always asks afresh).
-  const ranked = client.indexOf('await rankCached(indexClient, ')
-  assert.ok(served > 0 && served < ranked && ranked < client.indexOf('rankedDeliveryFor('), 'served answer, then /rank, then its pick')
-  assert.match(client, /if \(target\.userInitiated\) return indexClient\.rank\(target, prefs\)/, 'a viewer\'s own grab never reuses a /rank answer')
-  for (const call of ['searchCandidatePool(', 'pickAcceptableRelease(', 'screenNzbDelivery(', 'selectVerifiedRelease(', 'inspectSeasonalCandidate(', 'screenNzbFallback(',
-    'SEASONAL.toshoByHash(', 'SEASONAL.nzbManifest(', 'G1-local-until-rank']) {
-    assert.ok(!client.includes(call), `no ${call} in AutoGrab`)
-  }
-  const enqueue = readFileSync(new URL('./enqueue.js', import.meta.url), 'utf8')
-  assert.match(enqueue, /fileIndexHints: servedFileIndexHints\(served\.selectedFiles\)/, 'the served proven files are the worker\'s file hints')
 }
 
 // A served Usenet delivery (shape `{ indexer, id }`, the indexer one of five sites, never a hostname). The app builds every

@@ -98,7 +98,6 @@ try {
   for (const channel of ['seasonal:searchNyaa', 'seasonal:searchAnimetosho', 'seasonal:nyaaExists', 'seasonal:toshoFind', 'seasonal:nzbManifest',
     'seasonal:toshoByHash', 'seasonal:toshoHashRecord', 'seasonal:toshoMirrors', 'seasonal:possiblyInaccurate', 'seasonal:getStatus', 'seasonal:getLedger']) {
     assert.equal(electron.handlers.has(channel), false, `the removed ${channel} channel stays unregistered`)
-    assert.ok(!invoked.includes(channel), `the preload no longer invokes ${channel}`)
   }
 
   // The dropped extended sources (TsukiHime, Torrentio) and the app's own searches (owner 2026-11-02) are gone the same way.

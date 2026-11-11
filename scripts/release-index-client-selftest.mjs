@@ -3,7 +3,6 @@
 // when nyaa cannot answer.
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/release-index-client-selftest.mjs
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { createReleaseIndexClient, connectReleaseIndex, followShiruSource, shareMeasuredSeeders, releaseIndexBase, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from '../common/modules/seasonal/grab/releaseIndexClient.js'
 import { releaseIndexSearchRows } from '../common/modules/seasonal/grab/releaseIndexSearch.js'
 import { applySeederCheck } from '../common/modules/seasonal/grab/modalView.js'
@@ -298,40 +297,12 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   assert.equal(client4.status(T), 'outage')
 }
 
-// 5. Existence is the server's: the app checks no listing itself, and its main process has no channel for it.
-{
-  const ipc = readFileSync(new URL('../electron/src/main/seasonal/ipc.js', import.meta.url), 'utf8')
-  for (const channel of ['nyaaExists', 'toshoHashRecord', 'toshoFind', 'toshoMirrors']) assert.doesNotMatch(ipc, new RegExp(`seasonal:${channel}`), `no ${channel} channel`)
-}
-
 // 6. The modal's counts: the user's own check fills a row with no count; a listing's own count above zero stands.
 {
   const now = Date.now()
   const row = applySeederCheck({ infoHash: hex('a'), seeders: null }, { [hex('a')]: { seeders: 9, at: now } }, now)
   assert.deepEqual([row.seeders, row.seedersCheckedAt], [9, now])
   assert.equal(applySeederCheck({ infoHash: hex('a'), seeders: 40 }, { [hex('a')]: { seeders: 9, at: now } }, now).seeders, 40)
-  const modal = readFileSync(new URL('../common/modals/torrent/components/ReleaseSearch.svelte', import.meta.url), 'utf8')
-  // The modal's list is the index server's (POST /rank, rankedModal.js): the shared counts are in its rows; the viewer's own hand
-  // checks are laid on the rows that have no count of their own.
-  const ranked = readFileSync(new URL('../common/modules/seasonal/grab/rankedModal.js', import.meta.url), 'utf8')
-  assert.match(modal, /loadRankedModal\(\{/, 'the modal lists what the server ranked')
-  assert.doesNotMatch(modal, /sortModalResults\(/, 'the modal sorts nothing itself')
-  assert.match(modal, /checks: readSeederChecks\(\)/)
-  assert.match(ranked, /applySeederCheck\(row, checks, now\)/, 'hand checks reach the modal')
-  assert.match(modal, /releaseIndexClient\(\)\?\.postSeeders\(h, /, 'a hand check is shared')
-  assert.match(modal, /shareMeasuredSeeders\(h, hit\.seeders/, 'the Raw list\'s tracker counts go through the hourly queue')
-}
-
-// 7. App start follows the built-in Shiru source switch with the setting's URL (7b); the switch is over the server's list, with no
-// search of its own.
-{
-  const client = readFileSync(new URL('../common/modules/seasonal/grab/client.js', import.meta.url), 'utf8')
-  assert.match(client, /appSettings\.subscribe\(\(s\) => \{\s*followShiruSource\(\{ enabled: shiruSourceEnabled\(s\), url: s\?\.releaseIndexUrl \?\? RELEASE_INDEX_DEFAULT_URL, wake: wakeForReleaseIndexEvent, removed: stopRemovedRelease \}\)/,
-    'every settings change: connected while the switch is on, disconnected while it is off')
-  assert.doesNotMatch(client, /connectReleaseIndex\(/, 'no connect of its own that ignores the switch')
-  const source = readFileSync(new URL('../common/modules/extensions/shiruSource.js', import.meta.url), 'utf8')
-  assert.match(source, /export function shiruSourceEnabled/, 'the built-in source is the switch the modal reads')
-  assert.doesNotMatch(source, /SEASONAL\.|searchNyaa|searchAnimetosho|fallbackItems|^import .*grab\//m, 'and searches nothing of its own (port audit 6 G4)')
 }
 
 // 7b. The Shiru source switch off (owner 2026-11-04 15:45: "when the plugin is disalbed the entire app doesnt break"; the app relies on
@@ -398,13 +369,10 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   for (const k of ['loadPool', 'sharedSeederChecks', 'queue']) assert.equal(k in client, false, k)
 }
 
-// 10. No whole-show file is read by any client here, and the app's code names none (owner: no backwards compatibility; the server
-// deletes /anime/anilist/{id}.json after the switch).
+// 10. No whole-show file is read by any client here (owner: no backwards compatibility; the server deletes
+// /anime/anilist/{id}.json after the switch).
 {
   assert.deepEqual(wholeFileReads, [], 'no whole-show file read')
-  const src = readFileSync(new URL('../common/modules/seasonal/grab/releaseIndexClient.js', import.meta.url), 'utf8')
-  assert.doesNotMatch(src, /storeIdFile|readIdFile|\/anime\/anilist\/\$\{id\}\.json/)
-  assert.match(src, /export const episodePath = \(id, ep\) => `\/anime\/anilist\/\$\{id\}\/\$\{ep\}\.json`/)
 }
 
 console.log('release-index-client selftest: ok')

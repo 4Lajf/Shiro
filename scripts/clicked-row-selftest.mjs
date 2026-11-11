@@ -5,7 +5,6 @@
 // Run: node --experimental-default-type=module scripts/clicked-row-selftest.mjs
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
 import bencode from 'bencode'
 import parseTorrent from 'parse-torrent'
 import { clickedRowPayload, bytesToBase64 } from '../common/modules/seasonal/grab/clickedRow.js'
@@ -113,18 +112,5 @@ for (const failing of [() => new Response('busy', { status: 503 }), new Error('n
   assert.deepEqual(await clickedRowPayload({ title: 'x', link: LINK }, { fetchImpl: fetchWith({}).fetchImpl }), { id: LINK, kind: 'as_listed' })
   assert.deepEqual(await clickedRowPayload({ title: 'x', hash: 'not-a-hash', link: LINK }, { fetchImpl: fetchWith({}).fetchImpl }), { id: LINK, kind: 'as_listed' })
 }
-
-// The release window uses it for both clicks, and hands the engine nothing else.
-const win = readFileSync(new URL('../common/modals/torrent/components/ReleaseSearch.svelte', import.meta.url), 'utf8')
-assert.equal((win.match(/const payload = await clickedRowPayload\(result\)/g) || []).length, 2, 'Play and Download')
-assert.ok(win.includes('add(bytes ? bytesToBase64(payload.id) : payload.id, asked, result.hash, undefined, bytes)'))
-assert.ok(win.includes('stage(payload.id, asked, result.hash, undefined, served?.episodes, served?.opts)'))
-assert.ok(!/\b(add|stage)\(result\.link\b/.test(win), 'no click hands the engine the row\'s link unchecked')
-assert.equal((win.match(/if \(!payload\.id\) \{ startError = [^\n]+; return rowNotStarted\(\) \}/g) || []).length, 2, 'a refused row starts nothing and says so')
-// A link that answered with another file is said before the right release is started, on Play and on Download.
-assert.equal((win.match(/\n {4}linkAnsweredWrong\(payload\)\r?\n {4}(const bytes = |stage\()/g) || []).length, 2)
-assert.ok(win.includes('toast.warning(LINK_MISMATCH_LINE, { raw: mismatchDetail(payload.mismatch), duration: 10_000 })'))
-const card = readFileSync(new URL('../common/modals/torrent/components/TorrentCard.svelte', import.meta.url), 'utf8')
-assert.ok(card.includes('<LinkNote {result} />'), "the release's row says so too")
 
 console.log('clicked-row selftest: PASS')

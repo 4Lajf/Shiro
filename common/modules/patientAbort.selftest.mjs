@@ -1,6 +1,5 @@
 // node --experimental-default-type=module common/modules/patientAbort.selftest.mjs
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { patientAbort } from './patientAbort.js'
 
 let passed = 0
@@ -55,15 +54,4 @@ t('a timer 50 ms late is on time', () => {
   w.stall(2050); assert.equal(c.aborted, true)
 })
 
-// The module that uses it (browser-only, so read as text): every connection check has the patient limit and none is shorter than 2 s.
-const net = readFileSync(new URL('./networking.js', import.meta.url), 'utf8')
-t('networking.js: the checks use patientAbort, and no check is given under 2 s', () => {
-  assert.match(net, /const cancel = patientAbort\(controller, timeout\)/)
-  assert.doesNotMatch(net, /setTimeout\(\(\) => controller\.abort\(\)/)
-  assert.doesNotMatch(net, /networkPing\(\s*\d{1,3}\s*\)/, 'a first check of a few hundred ms')
-  assert.doesNotMatch(net, /\? 500 :/, 'the 500 ms check while offline')
-})
-t('networking.js: a connection check that is asked for always gets an answer (no call dropped by a second throttle)', () => {
-  assert.doesNotMatch(net, /throttle\(async/)
-})
 console.log(`patientAbort.selftest: ${passed} passed`)

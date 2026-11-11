@@ -3,7 +3,7 @@
  * codebase"; "the end goal is to have shared code that the shiru app can use and the website can use"). `web` is a workspace package
  * beside `electron` and `capacitor`, depending on `common` (workspace:*): the /rank request, its client and the modal's mapping of
  * the answer all come from there, through the app's `@` alias; the list itself is the index server's (POST /rank). web/src holds the
- * page shell only. `scripts/web-search-drift-selftest.mjs` checks the built module list against common/.
+ * page shell only.
  *
  * Build: `pnpm build:web` (output in web/dist, static files the index server serves at /). Serve locally: `pnpm dev:web`.
  */

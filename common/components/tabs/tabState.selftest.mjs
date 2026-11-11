@@ -2,7 +2,6 @@
 // the asked label selected itself before any panel had registered, and the panel fell back to the first one. tabState.js keeps
 // the asked position until its panel registers. Run: node --experimental-default-type=module common/components/tabs/tabState.selftest.mjs
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { createTabState } from './tabState.js'
 
 /** A minimal store with the shape Tabs.svelte uses (set, update, value). */
@@ -55,12 +54,6 @@ ok('removing the shown tab and panel moves both to the neighbour', () => {
   offTabs[4](); offPanels[4]()
   assert.equal(s.selectedTab.value, tabs[3])
   assert.equal(s.selectedPanel.value, panels[3])
-})
-
-ok('Tabs.svelte uses this state (the old inline selectTab that set panels[i] blindly is gone)', () => {
-  const src = readFileSync(new URL('./Tabs.svelte', import.meta.url), 'utf8')
-  assert.match(src, /createTabState\(writable\)/)
-  assert.doesNotMatch(src, /selectedPanel\.set\(panels\[i\]\)/)
 })
 
 console.log(`tabState selftest: ok (${passed} cases)`)

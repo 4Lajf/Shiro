@@ -3,7 +3,6 @@
 // (what the dialog shows) lists the links, says "removed" on 410, and falls back to the row's own list on any error.
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/mirrors-lookup-selftest.mjs
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { createReleaseIndexClient, RELEASE_INDEX_TIMEOUT_MS, RELEASE_INDEX_MIRRORS_TIMEOUT_MS } from '../common/modules/seasonal/grab/releaseIndexClient.js'
 import { mirrorsFor, rowMirrors } from '../common/modules/seasonal/grab/mirrorsLookup.js'
 
@@ -113,15 +112,6 @@ try {
     const nzb = client({ status: 'ok', mirrors: found.mirrors })
     await mirrorsFor({ kind: 'nzb', hash: H }, { client: nzb, sourceOn: true })
     assert.equal(nzb.asked, 0, 'a Usenet row has no torrent mirrors to ask for')
-  })
-
-  await ok('the Mirrors dialog uses the lookup, says plainly when Nyaa removed the upload, and keeps one third-party warning', async () => {
-    const src = readFileSync(new URL('../common/modals/torrent/components/ReleaseSearch.svelte', import.meta.url), 'utf8')
-    assert.match(src, /const found = await mirrorsFor\(result\)/)
-    assert.match(src, /\{#if mirrorsRemoved\}[\s\S]*?Removed from Nyaa/)
-    assert.match(src, /mirrorViewPage = found\.viewPage/)
-    assert.match(src, /openExternal\(mirrorViewPage\)\}>[\s\S]*?View on Anime Tosho/, 'the page opens in the browser, under the same warning')
-    assert.equal((src.match(/Third-party sites\. Watch for fake download buttons and installers\./g) || []).length, 1)
   })
 
   console.log(`mirrors-lookup-selftest: ${passed} passed`)

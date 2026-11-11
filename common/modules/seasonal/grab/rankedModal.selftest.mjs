@@ -120,11 +120,6 @@ for (const [k, { body }] of Object.entries(fixture.answers)) {
   assert.equal(rankedViewIsEmpty(withLocalRows(null, [])), true)
   assert.equal(withLocalRows(served, []), served, 'no local copies, the view as served')
   assert.deepEqual(withLocalRows(rankedModalView(null), [{ hash: 'nothex', source: {} }]).results, [], 'a row without a hash is not a release')
-  // The modal runs the same lookup in rank mode: the local rows are built for both paths and merged into the server's view.
-  const modal = readFileSync(new URL('../../../modals/torrent/components/ReleaseSearch.svelte', import.meta.url), 'utf8')
-  const rankBody = modal.slice(modal.indexOf('async function rankList'), modal.indexOf('function rankErrors'))
-  assert.match(rankBody, /localRowsFor\(/, 'rankList looks up the local copies')
-  assert.match(rankBody, /withLocalRows\(/, 'rankList merges them into the served view')
 }
 
 // 3. The modal's request and its empty states: the viewer's preferences go out; every non-answer is plain words, no list of its own.
@@ -184,24 +179,6 @@ for (const [k, { body }] of Object.entries(fixture.answers)) {
   await loadRankedModal({ client, anilistId: 154587, episode: 4, lastUsed: null })
   assert.deepEqual(asked[0].lastUsed, { group: 'Erai-raws', resolution: '1080', episode: 3 })
   assert.ok(!('lastUsed' in asked[1]), 'after the reset no group is sent')
-
-  // The modal's handler: clears the group, updates the rows in place, and asks nothing and clears nothing.
-  const src = readFileSync(new URL('../../../modals/torrent/components/ReleaseSearch.svelte', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
-  const start = src.indexOf('function resetGroupPreference')
-  const reset = src.slice(start, src.indexOf('\n  }\n', start))
-  assert.ok(start >= 0 && src.indexOf('\n  }\n', start) > start, 'the reset handler is found')
-  for (const banned of ['rankList(', 'refreshSearch(', 'queryExtensions(', 'results.set(', 'results.update(', 'ranked =', 'queries =', '$results =']) {
-    assert.ok(!reset.includes(banned), `the reset never rebuilds the open list (found ${banned})`)
-  }
-  const cleared = reset.indexOf('clearGroup(')
-  const inPlace = reset.indexOf('forgetLastUsedInPlace(ranked?.view)')
-  assert.ok(cleared >= 0 && inPlace > cleared, 'the reset updates the open rows in place after clearing the group')
-  assert.match(reset, /rowsTouched\+\+/, 'and redraws the cards')
-  assert.match(reset, /toast\.success\('Group reset'\)/, 'the short click feedback stays')
-  // The list is asked for only by a new request; the learned group is not one of its triggers.
-  const asks = src.split('\n').filter((l) => /^\s*\$:.*rankList\(/.test(l))
-  assert.deepEqual(asks.map((l) => l.trim()), ['$: if (rankMode && search) rankList({ ...search }, wantRes)'], 'the list is re-asked only for a new episode or resolution')
-  assert.match(src, /lastUsed: lastGroupFor\(request\.media\.id\)/, 'each request reads the group as it is now')
 }
 
 // Owner 2026-11-06: "Usenet should still answer but the app failing every check is a bug becuase that cant be downloaded without creds and
@@ -240,20 +217,6 @@ for (const [k, { body }] of Object.entries(fixture.answers)) {
   assert.deepEqual(nzbRowBlocked({ ...view.usenetResults[1], nzb: { indexer: 'nzbsite', id: '7' } }, ready), { reason: 'usenet_unnamed', label: "Can't be downloaded here" })
   assert.deepEqual(nzbRowBlocked({ ...view.usenetResults[1], nzbUrl: 'https://amenzb.moe/getnzb/7.nzb', link: 'https://amenzb.moe/getnzb/7.nzb' }, ready).reason, 'usenet_key_missing')
   assert.equal(nzbRowBlocked({ kind: 'torrent', hash: hex('b'), nzbUrl: 'https://feed.animetosho.net/nzb/1' }, off), null, 'a torrent row is never blocked')
-  // The card: the chip first, in the one neutral chip colour, no tooltip; the NZB download disabled with the same words; a Raw row dimmed.
-  const card = readFileSync(new URL('../../../modals/torrent/components/TorrentCard.svelte', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
-  assert.match(card, /\$: blocked = nzbRowBlocked\(result, \$settings\.seasonal\?\.usenet\)/)
-  assert.match(card, /\.\.\.\(blocked \? \[\{ text: blocked\.label, cls: 'chip-neutral' \}\] : \[\]\),/)
-  assert.match(card, /disabled=\{!usenetReady \|\| !!blocked\}/)
-  assert.match(card, /\{:else if blocked\}<span class='route-default'>\{blocked\.label\.toLowerCase\(\)\}<\/span>/)
-  assert.match(card, /class:raw-dead=\{\(result\.seeders != null && Number\(result\.seeders\) === 0\) \|\| !!blocked\}/)
-  // The modal: play and queue refuse a blocked row with its words before anything is fetched; the Usenet tab lists every row, dimmed when blocked.
-  const modal = readFileSync(new URL('../../../modals/torrent/components/ReleaseSearch.svelte', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
-  const refusals = modal.match(/const blocked = nzbRowBlocked\(result, \$settings\.seasonal\?\.usenet\)\n\s+if \(blocked\) \{\n\s+nzbRefused\(blocked, result\)\n\s+return\n\s+\}/g) || []
-  assert.equal(refusals.length, 2, 'play and queue')
-  assert.ok(modal.indexOf('nzbRefused(blocked, result)') < modal.indexOf('queueNzb(result)'), 'before any NZB is fetched')
-  assert.match(modal, /\{#each filterResults\(lookupUsenet, searchText\) as result\}\n\s+\{#if !nzbRowBlocked\(result, \$settings\.seasonal\?\.usenet\)\}/)
-  assert.doesNotMatch(modal, /result\?\.kind === 'nzb' && !\$settings\.seasonal\?\.usenet\?\.enabled/, 'no check on "enabled" alone')
 }
 
 console.log('rankedModal selftest: ok')

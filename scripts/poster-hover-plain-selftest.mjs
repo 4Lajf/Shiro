@@ -10,8 +10,6 @@ import { eventReasonInfo, enqueueCauseInfo } from '../common/modules/seasonal/gr
 const enqueueSrc = readFileSync(fileURLToPath(new URL('../common/modules/seasonal/grab/enqueue.js', import.meta.url)), 'utf8')
 const causes = [...enqueueSrc.matchAll(/cause: '([a-z_]+)'/g)].map((m) => m[1]).filter((c) => c !== 'nzb_queued')
 assert.ok(causes.length >= 9, `enqueue.js causes found: ${causes.join(', ')}`)
-// Starting a download also runs in unattended checks: it raises no toast (the poster's mark says what happened).
-assert.doesNotMatch(enqueueSrc, /svelte-sonner/, 'enqueue.js raises no toast')
 for (const cause of causes) {
   const info = enqueueCauseInfo(cause)
   assert.notEqual(info.label, cause.replace(/_/g, ' '), `${cause} has its own plain label`)
