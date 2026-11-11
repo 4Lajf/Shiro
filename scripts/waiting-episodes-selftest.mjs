@@ -136,7 +136,7 @@ assert.equal(waitPromise({ status: 'CURRENT', autoGrab: true, adultRefused: fals
   const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
   // The change: checked (a download) only where 'arrives' was promised; else the Inbox line.
   const app = read('../common/modules/seasonal/grab/waitingForRelease.js')
-  assert.ok(app.includes("autoGrab: waitPromise({ status: entryOf?.status || entryOf?.media?.mediaListEntry?.status || null, autoGrab: automaticDownloads() }) === 'arrives',"))
+  assert.ok(app.includes("autoGrab: waitPromise({ status: entryOf?.status || entryOf?.media?.mediaListEntry?.status || null, autoGrab: automaticDownloads(), asked: byHand }) === 'arrives',"))
   assert.ok(read('../common/modules/seasonal/grab/client.js').includes('const WAITED_STATUSES = CHECKED_STATUSES'), "AutoGrab's check and the promise use one list")
   // The window: its lines come from the same rule, and an episode promised nothing is not stored.
   const win = read('../common/modals/torrent/components/ReleaseSearch.svelte')
