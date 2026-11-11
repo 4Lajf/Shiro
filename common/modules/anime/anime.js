@@ -1,5 +1,5 @@
 import { codes, DOMPARSER, getRandomInt, countdown, sleep, isValidNumber } from '@/modules/util.js'
-import { nextAiring, lastAired, nextEpisodeLabel } from './airingEpisode.js'
+import { nextAiring, lastAired, nextEpisodeLabel, airingLabel } from './airingEpisode.js'
 import { humanDay } from '@/modules/humanDate.js'
 import { printError } from '@/modules/networking.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
@@ -855,7 +855,8 @@ export function getAiringInfo(airingAt) {
   // No new date: the date it was due ("Episode 5 due Fri, Oct 30"), never a status such as "Suspended" (owner: dates, never a status).
   if (airingAt.delayedIndefinitely) return { time: airingAt.dueAt instanceof Date ? humanDay(airingAt.dueAt, { weekday: false }) : '', episode: airingAt.episode }
   const airingIn = (airingAt.time.getTime() - Date.now()) / 1000
-  return { time: countdown(airingIn), episode: airingAt.episode.replace('{suffix}', (airingIn <= 0 ? 'out for' : 'in')) }
+  // "Episode 5 airs in 3d 5h 30m" (airingEpisode.js `airingLabel`), the day as the hover text (`date`).
+  return { time: countdown(airingIn), episode: airingLabel(airingAt.episode, airingIn), ...(airingIn > 0 ? { date: humanDay(airingAt.time, { relative: false, capital: true }) } : {}) }
 }
 
 /**
