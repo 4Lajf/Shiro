@@ -1501,6 +1501,8 @@ points.p10 = async () => {
   note(`start with no limit, ms since the window's page began to load: sidebar ${one.times.sidebar}, Downloads bar ${one.times.bar} ("${one.times.barSaid}"), first rows ${one.times.firstRows} (${one.times.firstRowCount} rows), all forty ${one.times.allRows}; the engine's process began to load at ${one.times.enginePageStart}, had its client by ${one.times.engineHasClient}, knew the finished downloads by ${one.times.engineKnowsRows} (looked at every 100 ms)`)
   note(`rows on screen ${one.times.firstRows - one.times.sidebar} ms after the sidebar showed`)
   check('at start all forty rows are listed at once (the first look that shows rows shows forty)', one.times.firstRowCount === 40, one.times)
+  // Before the engine's first lists the bar said "No downloads" above a profile with forty (walk 2026-11-11, about 1 s here).
+  check('at start the Downloads bar never reads "No downloads" (it reads Loading downloads… until the rows come)', one.times.barSaid !== 'No downloads', one.times.barSaid)
   note(`the first look: ${one.first.rows.filter((r) => r[1] === 'C').length} read Completed, ${one.first.rows.filter((r) => r[1] === 'S').length} Seeding`)
   check('at start they read Completed', one.first.rows.filter((r) => r[1] === 'C').length >= 36, one.first.rows.map((r) => r[1]).join(''))
   const seenOne = [one.first, ...await watch(one.a, 30_000)]
@@ -1536,6 +1538,7 @@ points.p10 = async () => {
   const two = await startAndOpen()
   note(`start with a limit of 5, ms since the window's page began to load: sidebar ${two.times.sidebar}, Downloads bar ${two.times.bar} ("${two.times.barSaid}"), first rows ${two.times.firstRows} (${two.times.firstRowCount} rows), all forty ${two.times.allRows}; the engine's process began to load at ${two.times.enginePageStart}, had its client by ${two.times.engineHasClient}, knew the finished downloads by ${two.times.engineKnowsRows}`)
   note(`rows on screen ${two.times.firstRows - two.times.sidebar} ms after the sidebar showed`)
+  check('limit 5: at start the Downloads bar never reads "No downloads"', two.times.barSaid !== 'No downloads', two.times.barSaid)
   const seenTwo = [two.first, ...await watch(two.a, 30_000)]
   const everSeeding = [...new Set(seenTwo.flatMap((l) => l.rows.filter((r) => r[1] === 'S').map((r) => r[0])))].sort((x, y) => y - x)
   check('limit 5: only the five newest ever read Seeding', everSeeding.join() === '40,39,38,37,36', everSeeding)

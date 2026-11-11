@@ -1,4 +1,5 @@
 <script context='module'>
+  import { onDestroy } from 'svelte'
   import { toast } from 'svelte-sonner'
   import { click } from '@/modules/lib/click.js'
   import { matchPhrase } from '@/modules/util.js'
@@ -121,6 +122,13 @@
   // (viewer walk 2026-11-10: "No downloads" above a 100 % Seeding row; engine walk: "1 seeding" above a row reading 26 % Paused).
   $: counts = downloadCounts({ loaded: $loadedTorrent, staging: $stagingTorrents, seeding: $seedingTorrents })
   $: activeDownloads = counts.downloading
+  // At start the engine sends its lists a moment after the bar shows ($loadingSession ends when they came, torrent.js). Until then
+  // "No downloads" would be wrong for a profile that has some (engine walk 2026-11-11: about 1 s with forty finished downloads on
+  // a quiet PC, 2-15 s on a busy one). At most 30 s, so an engine that never answers does not leave it reading Loading.
+  let startWait = true
+  const startWaitTimer = setTimeout(() => { startWait = false }, 30_000)
+  onDestroy(() => clearTimeout(startWaitTimer))
+  $: heading = downloadsHeading(counts) === 'No downloads' && $loadingSession && startWait && !scanning ? 'Loading downloads…' : downloadsHeading(counts)
   // Always docked on the Library page; elsewhere only while something is actively downloading — seeding alone never opens the bar.
   $: onLibrary = $page === page.TORRENT_MANAGER
   $: visible = onLibrary || activeDownloads > 0
@@ -141,7 +149,7 @@
     >
       <svelte:component this={expanded ? ChevronDown : ChevronUp} size='1.8rem' class='drawer-chevron mr-10 flex-shrink-0 text-muted' />
       <span class='drawer-label flex-1 font-weight-bold text-truncate'>
-        {downloadsHeading(counts)}
+        {heading}
       </span>
     </button>
     <div class='drawer-panel' class:open={expanded} aria-hidden={!expanded}>
