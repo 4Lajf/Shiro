@@ -2,7 +2,8 @@
  * A download asked for by a link opened outside the app: a `magnet:` link on a web page, or `shiru://torrent/...` (security audit
  * 2026-11-11, row 9). Any page can carry such a link and one click was enough to add its torrent. Two rules:
  * - only a magnet link that names its torrent's fingerprint is accepted (never a web address, a local path or a bare word);
- * - what is added is a magnet built anew from that fingerprint, the name and the link's ordinary trackers (http, https, udp).
+ * - what is added is a magnet built anew from that fingerprint, the name and the link's ordinary trackers (http, https, udp,
+ *   on a public host: never this computer or the viewer's own network).
  *   Nothing else a link can carry is passed on: no address to fetch the torrent from, no web seed, no peer address, no file
  *   choice;
  * - the viewer is asked first, and nothing is added unless they say so.
@@ -10,6 +11,7 @@
  *
  * Pure: the caller gives the question's display (`show`) and what adds the download (`add`).
  */
+import isPrivateAddress from '@rockinchaos/private-ip'
 import { expectedInfoHashMagnet, resolveVerifiedTorrentStagePayload } from './seasonal/grab/torrentPayload.js'
 
 const FINGERPRINT = /[?&]xt=urn:btih:([0-9a-f]{40}|[a-z2-7]{32})(?=&|$)/i
@@ -26,7 +28,36 @@ function hex40 (fingerprint) {
   return hex
 }
 
-/** The link's trackers that are ordinary tracker addresses (http, https or udp), in its order, without repeats. @param {string} magnet */
+const OWN_NETWORK_NAME = /(^|\.)(localhost|local|localdomain|internal|intranet|lan|home|corp|home\.arpa)$/
+
+/**
+ * Whether a host is this computer or sits on the viewer's own network: the loopback, private, link-local and other reserved
+ * address ranges (IPv4 and IPv6), `localhost` and names that only a home or office network answers (`nas.local`, `router`).
+ * A tracker there is no tracker of a public release: an outside link naming one would make the app send requests to the
+ * viewer's router or to a program on this computer (security audit 2026-11-12). An address written as one number or in hex is
+ * read the way the web reads it first (`http://2130706433/` is 127.0.0.1).
+ * Not covered: a public name that answers with a private address.
+ * @param {unknown} hostname a URL's host, with or without the brackets of an IPv6 address
+ */
+export function isOwnNetworkHost (hostname) {
+  let host = String(hostname || '').trim().toLowerCase().replace(/\.$/, '')
+  if (!host) return true
+  try { host = new URL(`http://${host}`).hostname.replace(/\.$/, '') } catch { return true }
+  if (host.startsWith('[')) host = host.slice(1, -1)
+  if (isPrivateAddress(host)) return true
+  // An IPv4 address carried inside an IPv6 one, which the web writes in hex ("::ffff:c0a8:1" is 192.168.0.1): no public tracker
+  // is addressed like that, so the mapped, compatible and NAT64 forms are all taken for the viewer's own network (the address
+  // helper above already does the same for every 6to4 address, 2002::/16).
+  if (/^(::ffff:|::|64:ff9b::)[0-9a-f]{1,4}:[0-9a-f]{1,4}$/.test(host)) return true
+  // A public address in numbers.
+  if (host.includes(':') || /^\d+(\.\d+){3}$/.test(host)) return false
+  return !host.includes('.') || OWN_NETWORK_NAME.test(host)
+}
+
+/**
+ * The link's trackers that are ordinary tracker addresses (http, https or udp) on a public host, in its order, without repeats.
+ * @param {string} magnet
+ */
 function ordinaryTrackers (magnet) {
   const out = []
   for (const match of magnet.matchAll(/[?&]tr(?:\.\d+)?=([^&]*)/gi)) {
@@ -35,6 +66,7 @@ function ordinaryTrackers (magnet) {
     let address = null
     try { address = new URL(value) } catch { continue }
     if (!['http:', 'https:', 'udp:'].includes(address.protocol) || !address.hostname || address.username || address.password) continue
+    if (isOwnNetworkHost(address.hostname)) continue
     if (!out.includes(value)) out.push(value)
   }
   return out

@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import bencode from 'bencode'
-import { linkedMagnet, askLinkDownload, ownDownload } from './linkDownload.js'
+import { linkedMagnet, askLinkDownload, ownDownload, isOwnNetworkHost } from './linkDownload.js'
 import { createOwnLinks, isLocalTorrentFile } from './ownLinks.js'
 
 let passed = 0
@@ -60,6 +60,41 @@ await ok('what is added is built anew: nothing but the fingerprint, the name and
   for (const gone of ['evil.example', '192.168.1.1', '10.0.0.5', 'wss', 'javascript', 'file:', 'secret', 'so=', 'xs=', 'ws=', 'as=', 'x.pe']) assert.ok(!link.magnet.includes(gone), gone)
   const many = linkedMagnet(`magnet:?xt=urn:btih:${HASH}` + Array.from({ length: 60 }, (_, i) => `&tr=${encodeURIComponent(`udp://t${i}.example:1`)}`).join(''))
   assert.equal(many.magnet.split('&tr=').length - 1, 24, 'at most 24 trackers')
+})
+
+await ok('a tracker on this computer or on the viewer\'s own network is dropped from an outside link, whichever way it is written', () => {
+  const own = [
+    // IPv4: private ranges, loopback, link-local, "this network", carrier NAT
+    'http://192.168.0.1/announce', 'http://10.1.2.3:8080/announce', 'https://172.16.5.5/announce', 'http://127.0.0.1:9117/announce', 'udp://127.0.0.1:6969',
+    'http://169.254.169.254/latest/meta-data', 'http://0.0.0.0/announce', 'http://100.64.0.1/announce',
+    // the same loopback written as one number, in hex, shortened
+    'http://2130706433/announce', 'http://0x7f.1/announce', 'http://127.1/announce', 'udp://2130706433:6969', 'udp://0x7f.0.0.1:6969',
+    // IPv6: loopback, link-local, unique local, an IPv4 address inside an IPv6 one
+    'http://[::1]/announce', 'udp://[::1]:6969', 'http://[fe80::1]/announce', 'http://[fd00::1]:8080/announce', 'http://[::ffff:192.168.0.1]/announce', 'http://[::]/announce',
+    // the same carried in hex, as the web writes it, and through the other ways an IPv6 address holds an IPv4 one
+    'http://[::ffff:c0a8:1]/announce', 'http://[::ffff:7f00:1]/announce', 'http://[::c0a8:1]/announce', 'http://[64:ff9b::c0a8:1]/announce', 'http://[2002:c0a8:1::1]/announce', 'http://[2002:7f00:1::]/announce', 'http://[2002:808:808::1]/announce',
+    // names
+    'http://localhost/announce', 'http://LOCALHOST:8080/announce', 'udp://localhost:6969', 'http://localhost./announce', 'http://app.localhost/announce', 'http://nas.local/announce',
+    'http://router/announce', 'udp://printer.lan:80', 'http://fritz.box.home.arpa/announce', 'http://intranet.corp/announce'
+  ]
+  const open = ['udp://tracker.example:1337', 'http://tracker.example.org/announce', 'https://[2001:4860:4860::8888]/announce', 'http://8.8.8.8/announce', 'udp://93.184.216.34:6969', 'http://local.example.com/announce']
+  for (const tracker of own) {
+    assert.equal(isOwnNetworkHost(new URL(tracker).hostname), true, tracker)
+    assert.equal(linkedMagnet(`magnet:?xt=urn:btih:${HASH}&dn=Show&tr=${encodeURIComponent(tracker)}`).magnet, `magnet:?xt=urn:btih:${HASH}&dn=Show`, `${tracker} is not passed on`)
+  }
+  for (const tracker of open) {
+    assert.equal(isOwnNetworkHost(new URL(tracker).hostname), false, tracker)
+    assert.equal(linkedMagnet(`magnet:?xt=urn:btih:${HASH}&dn=Show&tr=${encodeURIComponent(tracker)}`).magnet, `magnet:?xt=urn:btih:${HASH}&dn=Show&tr=${encodeURIComponent(tracker)}`, `${tracker} stays`)
+  }
+  // Mixed: the public ones stay in the link's order, and the question's magnet is the cleaned one.
+  const mixed = linkedMagnet(`magnet:?xt=urn:btih:${HASH}&dn=Show&tr=${encodeURIComponent(own[0])}&tr=${encodeURIComponent(open[0])}&tr=${encodeURIComponent('http://[::1]/announce')}&tr=${encodeURIComponent(open[1])}`)
+  assert.equal(mixed.magnet, `magnet:?xt=urn:btih:${HASH}&dn=Show&tr=${encodeURIComponent(open[0])}&tr=${encodeURIComponent(open[1])}`)
+  const { show, shown } = display()
+  const added = []
+  askLinkDownload(`magnet:?xt=urn:btih:${HASH}&dn=Show&tr=${encodeURIComponent('http://192.168.0.1/cgi-bin/reboot')}`, { add: (magnet) => added.push(magnet), show })
+  shown[0].action.onClick()
+  assert.deepEqual(added, [`magnet:?xt=urn:btih:${HASH}&dn=Show`], 'what "Add" adds names no address of the viewer\'s network')
+  for (const nothing of ['', null, undefined, ' ', '[', 'a b']) assert.equal(isOwnNetworkHost(nothing), true, 'no host is no public host')
 })
 
 await ok('anything that is not a magnet link with a fingerprint is no download', () => {
