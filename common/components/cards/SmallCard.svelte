@@ -22,7 +22,8 @@
   let _variables = variables
 
   let media
-  $: media = fromCache($mediaCache, media ?? mediaCache.value[data?.id])
+  // A show not in the cache yet (a list entry not resolved): the card's own data, not nothing ("reading 'seasonYear'", 2026-11-11).
+  $: media = fromCache($mediaCache, media ?? mediaCache.value[data?.id] ?? data)
   function viewMedia() {
     if (_variables?.fileEdit) _variables.fileEdit(media)
     else modal.open(modal.ANIME_DETAILS, media)

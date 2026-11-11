@@ -10,7 +10,10 @@
   export let card
 
   export let variables = null
-  const type = card.type || $settings.cards
+  // Worked out again whenever the card changes: a Home row that loads when shown first draws placeholder cards with no kind, then
+  // hands the same card its episodes; fixed once, the kind stayed the placeholder's (a show card) and drew an episode as a show:
+  // "Cannot read properties of undefined (reading 'seasonYear')" (SmallCard.svelte), 2026-11-10/11. scripts/card-kind-selftest.mjs.
+  $: type = card.type || $settings.cards
 </script>
 
 {#if type === 'episode'}
