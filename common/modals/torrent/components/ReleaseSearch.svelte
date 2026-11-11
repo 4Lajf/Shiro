@@ -437,11 +437,16 @@
   /** @type {'arrives' | 'note' | null | undefined} */
   let promised
   let promisedFor = null
-  $: if (search?.media?.id !== promisedFor) {
-    promisedFor = search?.media?.id ?? null
+  // Read again when the viewer asks for the show ("Download when available") or stops, wherever that click was: this window, the
+  // show's page behind it, the show's menu. (Seen 2026-11-11: asked for on the page, the window's line still named the Inbox.)
+  $: askedNow = !!$settings.seasonal?.perShow?.[search?.media?.id]?.whenAvailable
+  $: promiseKey = search?.media?.id != null ? `${search.media.id}:${askedNow}` : null
+  $: if (promiseKey !== promisedFor) {
+    promisedFor = promiseKey
     promised = undefined
-    const id = promisedFor
-    if (id != null) waitPromiseFor(id).then((p) => { if (promisedFor === id) promised = p }, () => { if (promisedFor === id) promised = 'note' })
+    const key = promisedFor
+    const id = search?.media?.id
+    if (id != null) waitPromiseFor(id).then((p) => { if (promisedFor === key) promised = p }, () => { if (promisedFor === key) promised = 'note' })
   }
   $: if (emptyEnding && promised && search?.media?.id && search?.episode) rememberEmptyWindow({ anilistId: search.media.id, episode: Number(search.episode), title: anilistClient.title(search.media) || null })
 

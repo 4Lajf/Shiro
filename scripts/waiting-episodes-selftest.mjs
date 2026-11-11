@@ -142,7 +142,7 @@ assert.equal(waitPromise({ status: 'CURRENT', autoGrab: true, adultRefused: fals
   const win = read('../common/modals/torrent/components/ReleaseSearch.svelte')
   // The window reads the promise from the viewer's list (waitPromiseFor), the list the change is acted on with: never from the
   // show's own data, which does not always carry its list entry.
-  assert.ok(win.includes('waitPromiseFor(id).then((p) => { if (promisedFor === id) promised = p }'))
+  assert.ok(win.includes('waitPromiseFor(id).then((p) => { if (promisedFor === key) promised = p }'))
   assert.ok(!/mediaListEntry\?\.status/.test(win.slice(win.indexOf('let promisedFor'), win.indexOf('$: queries = '))))
   assert.ok(app.includes('export async function waitPromiseFor (anilistId)') && app.includes('const entry = (await listEntries()).find((e) => Number(e?.media?.id) === Number(anilistId))'))
   // The lines themselves (owner 2026-11-11 answered "what" to "It will arrive by itself when someone shares it."): what is the
