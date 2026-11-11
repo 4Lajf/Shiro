@@ -1,5 +1,5 @@
 import { writable } from 'simple-store-svelte'
-import { SEASONAL } from '@/modules/bridge.js'
+import { SEASONAL } from '@/modules/bridgeShiru.js'
 import { getSeasonalSettings, seasonalSettings } from '../settings.js'
 import { buildGrabWorkQueue } from './workQueue.js'
 import { inQuietHours, groupPreferencesFor } from './grabPrefs.js'

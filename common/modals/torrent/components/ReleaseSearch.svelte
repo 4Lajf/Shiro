@@ -113,7 +113,7 @@
   import { onDestroy, tick } from 'svelte'
   import { page, requestedSettingsTab, modal } from '@/modules/navigation.js'
   import { writable } from 'simple-store-svelte'
-  import { SEASONAL } from '@/modules/bridge.js'
+  import { SEASONAL } from '@/modules/bridgeShiru.js'
   import { officialStreams } from '@/modules/anime/showVideos.js'
   import { grabQueue } from '@/modules/seasonal/grab/client.js'
   import { privatelyAvailableFor, privatelyAvailableNote } from '@/modules/seasonal/grab/privateAvailability.js'

@@ -5,7 +5,7 @@
  */
 import { cache, caches } from '@/modules/cache.js'
 import { settings } from '@/modules/settings.js'
-import { SEASONAL } from '@/modules/bridge.js'
+import { SEASONAL } from '@/modules/bridgeShiru.js'
 import { getSeasonalSettings } from '../settings.js'
 import { directTorrentMetadataUrls, normalizeTorrentId, selectedTorrentV1InfoHash } from './torrentId.js'
 import { servedTorrentMetadataUrl } from './servedTorrentUrl.js'

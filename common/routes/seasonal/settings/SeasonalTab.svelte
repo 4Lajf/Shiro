@@ -7,7 +7,8 @@
   import PerShowOverridesPanel from '@/routes/seasonal/components/PerShowOverridesPanel.svelte'
   import { settings as settingsStore } from '@/modules/settings.js'
   import { DEFAULT_SEASONAL } from '@/modules/seasonal/defaults.js'
-  import { COMMON, SEASONAL } from '@/modules/bridge.js'
+  import { COMMON } from '@/modules/bridge.js'
+  import { SEASONAL } from '@/modules/bridgeShiru.js'
   import { SUPPORTS } from '@/modules/support.js'
 
   /** @type {typeof import('@/modules/util.js').defaults & { seasonal?: import('@/modules/seasonal/types.js').SeasonalSettings }} */

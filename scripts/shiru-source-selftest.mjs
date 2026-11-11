@@ -3,7 +3,7 @@
 // search of the app's own), and the display helpers its rows feed.
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/shiru-source-selftest.mjs
 import assert from 'node:assert/strict'
-import { SEASONAL } from '../common/modules/bridge.js'
+import { SEASONAL } from '../common/modules/bridgeShiru.js'
 import { connectReleaseIndex, releaseIndexClient } from '../common/modules/seasonal/grab/releaseIndexClient.js'
 import { releaseIndexSearchRows } from '../common/modules/seasonal/grab/releaseIndexSearch.js'
 import { shiruSourceEnabled, SHIRU_SOURCE_KEY } from '../common/modules/extensions/shiruSource.js'

@@ -2,7 +2,7 @@
  * Map Shiru torrent store activity → AutoGrab ledger statuses.
  * Torrent modules are imported lazily to avoid boot-time circular deps.
  */
-import { SEASONAL } from '@/modules/bridge.js'
+import { SEASONAL } from '@/modules/bridgeShiru.js'
 import Debug from 'debug'
 
 import { createStallClock, deadSwarmVerdict } from './hashRematch.js'
