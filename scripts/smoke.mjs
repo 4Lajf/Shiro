@@ -220,16 +220,25 @@ await cdp.send('Runtime.enable'); await cdp.send('Log.enable'); await cdp.send('
 const worker = (await targets()).find((t) => t.type === 'page' && /\/background\.html/.test(t.url))
 if (worker) { const w = await connect(worker.webSocketDebuggerUrl); watchErrors(w, 'torrent worker'); await w.send('Runtime.enable'); await w.send('Log.enable') }
 
-const evaluate = async (expr) => {
-  const r = await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })
+// Every question to the window has its own limit: a window that stops answering must not stop a step's clock (11-11: a 45 s step
+// waited 10 min). Each unanswered question is noted with its time, so the step can name it as its error.
+const windowUnanswered = []
+const withLimit = (promise, ms, what) => {
+  let timer
+  const limit = new Promise((resolve, reject) => { timer = setTimeout(() => { windowUnanswered.push({ at: Date.now(), ms, what }); reject(new Error(`the window did not answer within ${Math.round(ms / 1000)} s (${what})`)) }, ms) })
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer))
+}
+const evaluate = async (expr, ms = 15_000) => {
+  const r = await withLimit(cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }), ms, 'a page question')
   if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text)
   return r.result.value
 }
 async function waitFor (expr, ms) {
   const t0 = Date.now()
-  while (Date.now() - t0 < ms) { try { if (await evaluate(`!!(${expr})`)) return Date.now() - t0 } catch {} await sleep(100) }
+  while (Date.now() - t0 < ms) { try { if (await evaluate(`!!(${expr})`, Math.max(1_000, Math.min(15_000, ms - (Date.now() - t0))))) return Date.now() - t0 } catch {} await sleep(100) }
   return null
 }
+const unansweredSince = (t0) => windowUnanswered.filter((u) => u.at >= t0)
 async function clickAt (x, y) {
   await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
   await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 })
@@ -239,7 +248,7 @@ async function clickAt (x, y) {
 const centreOf = (text, scope = 'document') => evaluate(`(() => { const els = [...${scope}.querySelectorAll('*')].filter((e) => e.textContent.trim() === ${JSON.stringify(text)} && e.getBoundingClientRect().width > 0)
   .sort((a, b) => a.querySelectorAll('*').length - b.querySelectorAll('*').length); const e = els[0]; if (!e) return null; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
 async function shot (name) {
-  const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' })
+  const { data } = await withLimit(cdp.send('Page.captureScreenshot', { format: 'png' }), 15_000, 'a screenshot')
   writeFileSync(join(outDir, `${name}.png`), Buffer.from(data, 'base64'))
 }
 // AniList's "too many requests" (429) answers to the window, with when AniList says to ask again. A step whose content did not show
@@ -379,6 +388,8 @@ async function step (name, action, ready, ms = 20_000) {
     // With the network answering, an app that says it is offline is the defect itself, named as such.
     const answered = waiting.anilist.answered + waiting.images.answered + waiting.other.answered
     report.errors.push(waiting.appOffline ? `${name}: the app thinks it is offline (${answered} outside request(s) were answered during the step) and its content did not show within ${ms / 1000} s` : `${name}: its content did not show within ${ms / 1000} s`)
+    // A window that stopped answering the check's questions is the app hanging, named as such (not a slow page).
+    if (unansweredSince(t0).length) report.errors.push(`${name}: the window stopped answering: ${unansweredSince(t0).length} question(s) unanswered within their limit during the step`)
   }
   await sleep(400)
   await shot(name).catch(() => {})
