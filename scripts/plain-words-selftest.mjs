@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { RANK_OUTAGE_MESSAGES } from '../common/modules/seasonal/grab/rankedModal.js'
 import { formatDangerousFilesMessage, formatSkippedDangerousFilesMessage } from '../common/modules/torrentSafety.js'
-import { plainStatusLine, joinLines, plainTorrentNotice, plainUsenetError, plainSyncplayError, plainFileError, plainErrorDescription, plainErrorNote, plainShownError, plainMigrationStatus, ownLines } from '../common/modules/plainWords.js'
+import { plainStatusLine, joinLines, plainTorrentNotice, plainUsenetError, plainSyncplayError, plainFileError, plainErrorDescription, plainErrorNote, plainShownError, plainMigrationStatus, ownLines, WORDS } from '../common/modules/plainWords.js'
 
 const TECHNICAL = /torrent|magnet|tracker|seeder|cache|reannounce|engine|webtorrent|\bport\b|\bhttp\b|\b\d{3}\b|too many requests|unavailable/i
 
@@ -110,7 +110,31 @@ assert.deepEqual(plainErrorNote('Unexpected error initializing extensions', 'Typ
 // 'Search Failed' on failures that are not searches gets a title from the caller's line.
 assert.equal(plainErrorNote('Search Failed', 'Failed to fetch the anime schedule(s)!', { status: 503 }).title, 'Schedule not loaded')
 assert.equal(plainErrorNote('Search Failed', 'Failed to fetch the TV anime mappings!', {}).title, 'Show details not loaded')
-assert.equal(plainErrorNote('Search Failed', 'Failed making request to Anilist!\nTry again in a minute.', { status: 429 }).title, 'Search Failed')
+// AniList's and MyAnimeList's failed requests are not searches either (audit 2026-11-11, item 7).
+assert.deepEqual(plainErrorNote('Search Failed', 'Failed making request to Anilist!\nTry again in a minute.', { status: 429 }), { title: 'Could not load from AniList', description: 'AniList is busy right now. Try again in a minute.' })
+assert.equal(plainErrorNote('Search Failed', 'Failed making request to MyAnimeList!\nTry again in a minute.\n', { status: 500 }).title, 'Could not load from MyAnimeList')
+// No printError call of the app is left titled 'Search Failed' after the wording table, and no toast says it directly.
+for (const file of ['providers/anilist/anilist.js', 'providers/myanimelist/myanimelist.js', 'anime/animeschedule.js', 'anime/anime.js']) {
+  const text = readFileSync(new URL(`../common/modules/${file}`, import.meta.url), 'utf8')
+  for (const m of text.matchAll(/printError\('Search Failed',\s*'((?:\\.|[^'\\])*)'/g)) {
+    const line = m[1].replace(/\\n/g, '\n')
+    assert.notEqual(plainErrorNote('Search Failed', line, {}).title, 'Search Failed', `${file}: "${line}" is still titled Search Failed`)
+  }
+  assert.ok(!/toast\.\w+\('Search Failed'/.test(text), `${file} shows a 'Search Failed' toast directly`)
+}
+// The download screens' words (item 7): one wording for sharing, none of the technical ones left on those screens.
+{
+  for (const word of Object.values(WORDS)) assert.ok(!/seed|reannounce|magnet|migrat|cache/i.test(word), word)
+  const screens = ['../common/routes/library/components/DownloadRow.svelte', '../common/routes/library/components/DownloadDrawer.svelte', '../common/modals/torrent/components/ReleaseSearch.svelte', '../common/Migration.svelte']
+  for (const f of screens) {
+    const markup = readFileSync(new URL(f, import.meta.url), 'utf8').replace(/<!--[\s\S]*?-->/g, '').split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n')
+    for (const old of ["'Stop Seeding'", "'Start Seeding'", "'Start seeding'", "'Reannounce'", 'paste a magnet link', "label: 'Unseeded'", 'Migrating Your Data', 'cached data']) assert.ok(!markup.includes(old), `${f} still says ${old}`)
+  }
+  const row = readFileSync(new URL(screens[0], import.meta.url), 'utf8')
+  assert.ok(row.includes('WORDS.startSharing') && row.includes('WORDS.stopSharing') && row.includes('WORDS.lookAgain'))
+  assert.ok(readFileSync(new URL(screens[2], import.meta.url), 'utf8').includes("{ id: 'dead', label: WORDS.nobodySharing, rows: lookupDead }"))
+  assert.ok(readFileSync(new URL(screens[3], import.meta.url), 'utf8').includes('{WORDS.dataMoveTitle}'))
+}
 // The empty-state card's raw errors (ErrorLine.svelte): plain, never the raw words.
 for (const raw of ['Source nyaa found no results. Network is offline.', 'Source x is currently unavailable', 'Too Many Requests.', 'HTTP 503',
   'Request timed out', "TypeError: Cannot read properties of undefined (reading 'map')", 'Failed to fetch']) {

@@ -9,6 +9,7 @@
   import { click } from '@/modules/lib/click.js'
   import { eta, createListener } from '@/modules/util.js'
   import { notSharedWhy } from '@/modules/downloadCounts.js'
+  import { WORDS } from '@/modules/plainWords.js'
   import { mediaCache } from '@/modules/cache.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import AnimeResolver from '@/modules/anime/animeresolver.js'
@@ -239,10 +240,10 @@
   $: canSetPriority = !completed && !!infoHash && (data.progress ?? 0) < 1
   $: menuItems = [
     ...(canPause ? [{ label: 'Pause Download', close: true, onSelect: () => pauseTorrent() }] : []),
-    ...(canResume ? [{ label: isPausedState ? 'Resume' : 'Start Seeding', close: true, onSelect: () => resumeTorrent() }] : []),
+    ...(canResume ? [{ label: isPausedState ? 'Resume' : WORDS.startSharing, close: true, onSelect: () => resumeTorrent() }] : []),
     ...(!current && !completed && infoHash ? [{ label: 'Play', close: true, onSelect: () => add(infoHash, search, infoHash) }] : []),
     ...(current && infoHash ? [{ label: 'Stop Playing', close: true, onSelect: () => unload(infoHash, true) }] : []),
-    ...(!completed && !current && !notLoaded && data.progress === 1 && settings.value.torrentPersist && infoHash ? [{ label: 'Stop Seeding', close: true, onSelect: () => complete(infoHash) }] : []),
+    ...(!completed && !current && !notLoaded && data.progress === 1 && settings.value.torrentPersist && infoHash ? [{ label: WORDS.stopSharing, close: true, onSelect: () => complete(infoHash) }] : []),
     ...(canSetPriority ? [
       { type: 'separator' },
       {
@@ -259,7 +260,7 @@
     ...(infoHash ? [{ label: 'Remove from disk', close: true, onSelect: () => removeFromDisk() }] : []),
     { type: 'separator' },
     ...(resolvedId && $mediaCache[resolvedId] ? [{ label: 'View Media', close: true, onSelect: () => viewMedia() }] : []),
-    ...(!completed && !notLoaded && infoHash ? [{ label: 'Reannounce', close: true, onSelect: () => reannounce(infoHash) }] : []),
+    ...(!completed && !notLoaded && infoHash ? [{ label: WORDS.lookAgain, close: true, onSelect: () => reannounce(infoHash) }] : []),
     ...(data.magnetURI ? [{ label: 'Copy download link', close: true, onSelect: () => copyToClipboard(data.magnetURI, 'download link') }] : [])
   ].filter((item, i, arr) => !(item.type === 'separator' && (i === 0 || i === arr.length - 1 || arr[i - 1]?.type === 'separator')))
 
@@ -500,7 +501,7 @@
     <!-- Keeps a click or Enter on these buttons from also unfolding the row. -->
     <div class='react-{infoHash} menu-slot' class:d-none={!infoHash} role='presentation' on:click|stopPropagation on:keydown|stopPropagation>
       {#if canPause || canResume}
-        <button type='button' class='menu-btn' title={canPause ? 'Pause' : isPausedState ? 'Resume' : 'Start seeding'} aria-label={canPause ? 'Pause' : 'Resume'} on:click={togglePaused}>
+        <button type='button' class='menu-btn' title={canPause ? 'Pause' : isPausedState ? 'Resume' : WORDS.startSharing} aria-label={canPause ? 'Pause' : 'Resume'} on:click={togglePaused}>
           <svelte:component this={canPause ? Pause : Play} size='1.5rem' />
         </button>
       {/if}

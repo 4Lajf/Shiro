@@ -535,7 +535,7 @@ export async function startApp ({ buildDir = buildDirDefault, profileDir, settin
   await app.evaluate(toastWatch).catch(() => {})
   if (settings) {
     // The app writes its first settings a moment after start (smoke.mjs); seed, then reload so every screen reads them.
-    await app.waitFor('document.body.innerText.includes("Settings") && document.body.innerText.includes("Library") && !document.body.innerText.includes("Migrating Your Data")', 45_000)
+    await app.waitFor('document.body.innerText.includes("Settings") && document.body.innerText.includes("Library") && !/Migrating Your Data|Moving your data/.test(document.body.innerText)', 45_000)
     await sleep(3000)
     const seed = `(() => { const open = indexedDB.open('default'); open.onsuccess = () => { const db = open.result; if (!db.objectStoreNames.contains('general')) return db.close()
       const tx = db.transaction('general', 'readwrite'); const st = tx.objectStore('general'); const get = st.get('settings')
@@ -1562,7 +1562,7 @@ points.p10 = async () => {
   const offeredNotLoaded = await cardMenu(two.a, oldest, 'Play')
   note(`menu of the oldest row (not loaded): ${JSON.stringify(offeredNotLoaded)}`)
   // A row that is not loaded shares nothing: its menu offers only what works on it (engine walk 2026-11-10, #215).
-  check('limit 5: a row that is not loaded offers no Pause, Stop Seeding or Reannounce, and offers Play', offeredNotLoaded.some((t) => /^Play\b/.test(t)) && !offeredNotLoaded.some((t) => /Pause Download|Stop Seeding|Reannounce/.test(t)), offeredNotLoaded)
+  check('limit 5: a row that is not loaded offers no Pause, Stop Seeding or Reannounce, and offers Play', offeredNotLoaded.some((t) => /^Play\b/.test(t)) && !offeredNotLoaded.some((t) => /Pause Download|Stop Seeding|Stop Sharing|Reannounce|Look Again for People Sharing/.test(t)), offeredNotLoaded)
   await until(async () => (await tor(two.a, oldest))?.current, 'the oldest is loaded in the player', 30_000, 100)
   const inPlayer = Date.now() - pressed
   // What the player's video says on the way: [ms since Play, how much it has loaded (0-4), paused, seconds played].

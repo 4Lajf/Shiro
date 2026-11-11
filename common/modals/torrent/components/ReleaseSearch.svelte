@@ -3,7 +3,7 @@
   import { rememberEmptyWindow, automaticDownloads } from '@/modules/seasonal/grab/waitingForRelease.js'
   import { waitPromise } from '@/modules/seasonal/grab/waitingEpisodes.js'
   import { debounce, matchPhrase, fastPrettyBytes } from '@/modules/util.js'
-  import { plainUsenetError, ownLines } from '@/modules/plainWords.js'
+  import { plainUsenetError, ownLines, WORDS } from '@/modules/plainWords.js'
   import { add, stage } from '@/modules/torrent.js'
   import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
   import { displayCardType, modalResolution, scrapeableHash, releasePageUrl, modalDeliveryRoute, readSeederChecks, saveSeederChecks, releaseHostLabel } from '@/modules/seasonal/grab/modalView.js'
@@ -474,7 +474,7 @@
     { id: 'private', label: 'Private trackers', rows: lookupPrivate },
     { id: 'foreign', label: 'Other language', rows: lookupForeign },
     { id: 'possible', label: POSSIBLY_INACCURATE_TITLE, rows: lookupPossible },
-    { id: 'dead', label: 'Unseeded', rows: lookupDead },
+    { id: 'dead', label: WORDS.nobodySharing, rows: lookupDead },
     { id: 'raw', label: 'Raw list', rows: rawRows }
   ].map((t) => ({ ...t, count: filterResults(t.rows || [], searchText)?.length || 0 }))
     .filter((t) => t.id === 'main' || t.count)
@@ -1068,7 +1068,7 @@
         autocomplete='off'
         spellcheck='false'
         data-option='search'
-        placeholder='Filter, or paste a magnet link' bind:value={searchText} />
+        placeholder={WORDS.filterOrPaste} bind:value={searchText} />
     </div>
     <div class='toolbar-row d-flex flex-wrap align-items-center mt-10' use:tabsRow on:tabsoverflow={(e) => { hiddenTabs = e.detail.hidden }}>
       <div class='toolbar-left d-flex align-items-center flex-shrink-0'>

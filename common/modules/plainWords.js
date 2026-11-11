@@ -71,12 +71,29 @@ const ERROR_LINES = /** @type {Array<[RegExp, string]>} */ ([
   [/^Failed to fetch the anime schedule\(s\)!?$/i, 'The schedule could not be loaded.'],
   [/^Failed to fetch jikan anime episodes!?$/i, 'The episode list could not be loaded.']
 ])
-/** 'Search Failed' notes that are not searches, by the caller's line (anime.js, animeschedule.js). */
+/** 'Search Failed' notes that are not searches, by the caller's line (anime.js, animeschedule.js, anilist.js, myanimelist.js). */
 const SEARCH_FAILED_BY_LINE = /** @type {Array<[RegExp, string]>} */ ([
   [/anime mappings/i, 'Show details not loaded'],
   [/anime schedule/i, 'Schedule not loaded'],
-  [/home feed/i, 'New releases not loaded']
+  [/home feed/i, 'New releases not loaded'],
+  [/making request to Anilist/i, 'Could not load from AniList'],
+  [/making request to MyAnimeList/i, 'Could not load from MyAnimeList']
 ])
+
+/**
+ * Words for things the download screens name (audit 2026-11-11, item 7: "Stop Seeding", "Reannounce", "paste a magnet link" and
+ * "Unseeded" stood beside "Stop sharing some"). One place, so the screens say the same thing the same way.
+ */
+export const WORDS = Object.freeze({
+  startSharing: 'Start Sharing',
+  stopSharing: 'Stop Sharing',
+  lookAgain: 'Look Again for People Sharing',
+  nobodySharing: 'Nobody sharing',
+  filterOrPaste: 'Filter, or paste a download link',
+  scheduleNotLoaded: 'Schedule not loaded',
+  dataMoveTitle: 'Moving your data',
+  dataMoveLine: 'Shiru is tidying up what it saved on this device. This only happens once.'
+})
 /** Titles whose description is the code's own error text (manager.js passes error.message): the description is not shown. */
 const RAW_DESCRIPTION_TITLES = /^Unexpected error initializing extensions$/i
 

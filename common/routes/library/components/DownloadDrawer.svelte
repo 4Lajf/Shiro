@@ -9,6 +9,7 @@
   import { loadingSession, loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents } from '@/modules/torrent.js'
   import { scanLibraryFolders, verifyDiskMap } from '@/modules/library/index.js'
   import { downloadCounts, downloadsHeading, seedingLimitReached } from '@/modules/downloadCounts.js'
+  import { WORDS } from '@/modules/plainWords.js'
   import { drawerRequest } from '@/modules/library/drawerRequest.js'
   import { page } from '@/modules/navigation.js'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
@@ -184,7 +185,7 @@
                 autocomplete='off'
                 spellcheck='false'
                 data-option='search'
-                placeholder='Filter, or paste a magnet link'
+                placeholder={WORDS.filterOrPaste}
                 disabled={$loadingSession}
                 bind:value={searchText}
               />

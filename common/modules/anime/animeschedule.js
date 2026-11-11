@@ -305,7 +305,7 @@ class AnimeSchedule {
         const res = this._getMediaForRSS(page, perPage, type)
         res.catch(error => {
             if (settings.value.toasts.includes('All') || settings.value.toasts.includes('Errors')) {
-                toast.error('Search Failed', {
+                toast.error('Schedule not loaded', {
                     description: 'The schedule could not be loaded. Try again in a minute.'
                 })
             }
