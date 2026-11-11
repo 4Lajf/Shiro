@@ -3,10 +3,13 @@ import os from 'node:os'
 import { app, ipcMain } from 'electron'
 import log from 'electron-log'
 import { autoUpdater } from 'electron-updater'
+import { hideTokens, hideTokensInMessage } from '@/modules/logSecrets.js'
 
 log.initialize({ spyRendererConsole: true })
 log.transports.file.level = 'debug'
 log.transports.file.maxSize = 10_000_000 // 10MB
+// No sign-in token, key or password value is written to the log, whatever line prints it (common/modules/logSecrets.js; security audit 2026-11-11).
+log.hooks.push(hideTokensInMessage)
 autoUpdater.logger = log
 
 export default class Debug {
@@ -24,6 +27,6 @@ export default class Debug {
   }
 
   async getLogContents() {
-    return await readFile(log.transports.file.getFile().path, 'utf8')
+    return hideTokens(await readFile(log.transports.file.getFile().path, 'utf8')) // "Save Log": also cleans lines an older version wrote
   }
 }

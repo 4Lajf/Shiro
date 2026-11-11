@@ -1,11 +1,12 @@
 import { SecureLogger, enableWebviewListener } from 'cordova-plugin-secure-logger'
 import { Device } from '@capacitor/device'
 import { ipcWire } from './ipc.js'
+import { hideTokens } from '@/modules/logSecrets.js'
 
 const _console = { ...console }
 const stripAnsi = str => str?.replace(/\x1b\[[0-9;]*m/g, '')
 const wrap = level => (...args) => {
-  SecureLogger[level](level, stripAnsi(args.map(arg => typeof arg === 'string' ? arg : JSON.stringify(arg)).join(' ')))
+  SecureLogger[level](level, hideTokens(stripAnsi(args.map(arg => typeof arg === 'string' ? arg : JSON.stringify(arg)).join(' ')))) // no token, key or password value in the log (common/modules/logSecrets.js)
   _console[level === 'info' ? 'log' : level](...args)
 }
 console.log = wrap('info')
@@ -37,6 +38,6 @@ export default class Debug {
 
   async getLogContents() {
     const blob = await SecureLogger.getCacheBlob()
-    return new TextDecoder().decode(blob)
+    return hideTokens(new TextDecoder().decode(blob)) // "Save Log": also cleans lines an older version wrote
   }
 }

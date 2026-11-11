@@ -7,6 +7,7 @@ import { applySettingsMoves } from '@/modules/settingsMoves.js'
 import { toast } from 'svelte-sonner'
 import { COMMON, TORRENT } from '@/modules/bridge.js'
 import { signInGate } from '@/modules/signInGate.js'
+import { tokenNote } from '@/modules/logSecrets.js'
 import Debug from 'debug'
 const debug = Debug('ui:settings')
 
@@ -234,7 +235,8 @@ export async function refreshMalToken (token) {
   const { clientID } = await import('./providers/myanimelist/myanimelist.js')
   const profile = malToken?.token === token ? malToken : profiles.value.find(profile => profile.token === token)
   const refresh = profile?.refresh
-  debug(`Attempting to refresh authorization token ${token} with the refresh token ${refresh}`)
+  // Never a token's value in the log: only that it is there, and its length (logSecrets.js; security audit 2026-11-11).
+  debug(`Refreshing the MyAnimeList sign-in (access token: ${tokenNote(token)}; refresh token: ${tokenNote(refresh)})`)
   let response
   if (refresh && refresh.length > 0) {
     response = await fetch('https://myanimelist.net/v1/oauth2/token', {
@@ -282,7 +284,7 @@ export async function refreshMalToken (token) {
         })
     )
   }
-  debug(`Successfully refreshed authorization token, updated to token ${oauth.access_token} with the refresh token ${oauth.refresh_token}`)
+  debug(`Refreshed the MyAnimeList sign-in (new access token: ${tokenNote(oauth.access_token)}; new refresh token: ${tokenNote(oauth.refresh_token)})`)
   return oauth
 }
 
