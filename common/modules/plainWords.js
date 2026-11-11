@@ -223,8 +223,15 @@ export function ownLines (text) {
   return String(text ?? '').split(/(?<=[.!?…])\s+(?=[A-Z])/).map((s) => s.trim()).filter(Boolean)
 }
 
-/** The app's own lines that reach the card as a thrown error's text (Home's list rows): shown as written. */
-const OWN_SHOWN = new Set([LIST_NOT_LOADED])
+/**
+ * The app's own lines that reach the card as a thrown error's text (Home's list rows read the viewer's list): shown, never
+ * replaced by a general line. Seen in the app 2026-11-11: with AniList answering the list request with nothing, the row read "This
+ * took too long. Try again." for the app's own "Failed to load your AniList anime lists. The request timed out or returned no
+ * data..." (anilist.js getUserLists); "Not signed in to AniList. Open Profiles and log in again." would have read "Something went
+ * wrong."
+ */
+const OWN_LIST_NOT_LOADED = /^Failed to load your (AniList |MyAnimeList )?anime lists?\b/
+const OWN_SHOWN_AS_WRITTEN = [/^Not signed in to (AniList|MyAnimeList)\. /, /^(AniList|MyAnimeList) session has expired\. /]
 
 /**
  * An error the empty-state card shows (ErrorCard.svelte via ErrorLine.svelte): the code's or a source's own text, in plain words.
@@ -235,7 +242,9 @@ const OWN_SHOWN = new Set([LIST_NOT_LOADED])
 export function plainShownError (raw) {
   const text = String(raw ?? '').trim()
   if (!text) return ''
-  if (OWN_SHOWN.has(text)) return text
+  // The list could not be loaded, however the app worded it: one line, saying what to do.
+  if (text === LIST_NOT_LOADED || OWN_LIST_NOT_LOADED.test(text)) return LIST_NOT_LOADED
+  if (OWN_SHOWN_AS_WRITTEN.some((pattern) => pattern.test(text))) return text
   if (/offline/i.test(text)) return 'You seem to be offline. Check your connection.'
   if (/too many requests|\b429\b|rate.?limit/i.test(text)) return 'The site is busy right now. Try again in a minute.'
   if (/timed? ?out|timeout/i.test(text)) return 'This took too long. Try again.'

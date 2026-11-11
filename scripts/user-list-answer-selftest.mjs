@@ -40,6 +40,24 @@ assert.equal(plainShownError(LIST_NOT_LOADED), LIST_NOT_LOADED)
 assert.notEqual(plainShownError("Cannot read properties of undefined (reading 'MediaListCollection')"), "Cannot read properties of undefined (reading 'MediaListCollection')")
 assert.ok(!/TypeError|undefined|MediaList/.test(LIST_NOT_LOADED))
 
+// The app's own sentences for a list that could not be read reach the card as they are, or as the one list line: none becomes a
+// general line (AniList's client words an empty answer itself; seen in the app as "This took too long. Try again.").
+{
+  const al = read('../common/modules/providers/anilist/anilist.js')
+  const own = [...al.matchAll(/errors: \[\{ message: (['`])((?:\\.|(?!\1).)*)\1/g)].map((m) => m[2].replace(/\$\{statusHint\}/g, ' (HTTP 503)').replace(/\$\{[^}]*\}/g, ''))
+  assert.ok(own.length >= 3 && own.some((t) => /^Failed to load your AniList anime lists/.test(t)), `the app's own list messages were not found in anilist.js (${own.length})`)
+  for (const text of own) {
+    const shown = plainShownError(text)
+    assert.ok(shown === text || shown === LIST_NOT_LOADED, `"${text}" is shown as "${shown}"`)
+    assert.ok(!/HTTP \d|timed out|Something went wrong|This took too long/.test(shown), shown)
+  }
+  assert.equal(plainShownError('Failed to load your AniList anime lists (HTTP 503). The request timed out or returned no data. Try again shortly.'), LIST_NOT_LOADED)
+  assert.equal(plainShownError('Not signed in to AniList. Open Profiles and log in again.'), 'Not signed in to AniList. Open Profiles and log in again.')
+  // A site's or a library's raw text still gets the general line.
+  assert.equal(plainShownError('The request timed out'), 'This took too long. Try again.')
+  assert.equal(plainShownError('Too Many Requests.'), 'The site is busy right now. Try again in a minute.')
+}
+
 // helper.js hands every list answer through it, on both of its paths, and keeps one copy of the line.
 const helper = read('../common/modules/providers/helper.js')
 assert.ok(helper.includes("import { userListAnswer, LIST_NOT_LOADED } from '@/modules/providers/userListAnswer.js'"))
