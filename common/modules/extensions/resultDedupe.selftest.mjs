@@ -32,4 +32,13 @@ assert.equal(hashless.length, 2)
 assert.notEqual(resultKey({ hash: H }), resultKey({ hash: H, kind: 'nzb' }))
 assert.equal(resultKey({ hash: H.toUpperCase() }), resultKey({ hash: H }))
 
+// 4. A Completed count no source stated stays unknown, never an invented 0 (owner); a stated count is kept, 0 included.
+const completed = (downloads) => dedupeResults([{ ...torrent, downloads }])[0].downloads
+for (const unknown of [undefined, null, '', -1, 'x', 1.5]) assert.equal(completed(unknown), null, `${JSON.stringify(unknown)} is unknown`)
+assert.equal(completed(0), 0)
+assert.equal(completed(7), 7)
+assert.equal(completed('7'), 7)
+// Merged: a stated count from either row is kept.
+assert.equal(dedupeResults([{ ...torrent, downloads: undefined }, { ...mirror, downloads: 4 }])[0].downloads, 4)
+
 console.log('resultDedupe selftest: ok')
