@@ -117,6 +117,9 @@ export const RELEASES = {
   packL: { group: 'WalkL', folder: `[WalkL] ${SHOW} (01-06) [720p]`, files: [1, 2, 3, 4, 5, 6].map((n) => ep('WalkL', n)), seconds: 300 },
   packC: { group: 'WalkC', folder: `[WalkC] ${SHOW} (01-03) [720p]`, files: [1, 2, 3].map((n) => ep('WalkC', n)), seconds: 120 },
   folderF: { group: 'WalkF', folder: `[WalkF] ${SHOW} (01-02) [720p]`, files: [ep('WalkF', 1), ep('WalkF', 2), `Extras/[WalkF] ${SHOW} - NCOP [720p].mkv`], seconds: 60 },
+  // A pack with other files than its videos (`extras`, written as small plain files): a subtitle that belongs to episode 1, a
+  // booklet, and an archive.
+  packX: { group: 'WalkX', folder: `[WalkX] ${SHOW} (01-02) [720p]`, files: [1, 2].map((n) => ep('WalkX', n)), seconds: 60, extras: [`[WalkX] ${SHOW} - 01 [720p].eng.ass`, 'Extras/Booklet.pdf', 'Extras/Scans.zip'] },
   ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => [`single${n}`, { group: `WalkS${n}`, file: ep(`WalkS${n}`, 1), seconds: 60 }])),
   other7: { group: 'WalkT', file: ep('WalkT', 7), seconds: 120 },
   half: { group: 'WalkH', file: ep('WalkH', 1), seconds: 300 },
@@ -145,6 +148,12 @@ export async function makeFixtures (only = null) {
     for (const name of release.files || [release.file]) {
       variant++
       if (!only || only.includes(id)) await makeVideo(release.folder ? join(release.source, name) : release.source, release.seconds, variant)
+    }
+    for (const name of release.extras || []) {
+      const file = join(release.source, name)
+      if ((only && !only.includes(id)) || existsSync(file)) continue
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, Buffer.alloc(200_000, name))
     }
   }
   log(`fixtures in ${fixtureDir}`)
@@ -1096,6 +1105,73 @@ const points = {
     check('its row reads 100% again', /100%/.test(await card(app, A) || ''), await card(app, A))
     check('and names the three episodes it now holds', /^1 ~ 3 /.test(await card(app, A) || ''), await card(app, A))
     await shot(app, '03e-third-episode-from-a-row-not-loaded')
+    await finish([app])
+  },
+
+  // A pack with other files, queued for one episode: only the episode and what belongs to it come; the opened Downloads row
+  // lists the rest, "Download this file too" brings one in, and an archive is blocked or asked about first, never brought in
+  // by the plain button (owner 2026-11-11: "only download the episode ... other files ... with option to bring them in too").
+  async pfiles () {
+    const { app, swarm, downloads } = await setup('pfiles', { only: ['packX'], upload: 1_000_000 })
+    const { packX: X } = swarm.releases
+    const indexOf = (part) => X.files.findIndex((f) => f.includes(part))
+    const onDiskWhole = (part) => { const f = join(downloads, X.files[indexOf(part)]); return existsSync(f) && statSync(f).size === X.lengths[indexOf(part)] && dataBytes(f) > X.lengths[indexOf(part)] * 0.9 }
+    await queueFromList(app, 1, X)
+    await until(async () => { const t = await tor(app, X); return t?.seeding && t.files[indexOf('- 01 [720p].mkv')].done }, 'the pack is finished with episode 1', 60_000)
+    await sleep(2500)
+    check('only the episode and its subtitle came: episode 2, the booklet and the archive are not on disk whole',
+      onDiskWhole('- 01 [720p].mkv') && onDiskWhole('.eng.ass') && !onDiskWhole('- 02 [720p].mkv') && !onDiskWhole('Booklet.pdf') && !onDiskWhole('Scans.zip'), sizesOf(downloads, X))
+    await openDrawer(app)
+    await until(async () => /100%/.test(await card(app, X) || ''), 'the row reads 100%', 15_000)
+    // Unfold the row.
+    const toggle = await app.evaluate(`(() => { const c = [...document.querySelectorAll('.torrent-card')].find((c) => c.getBoundingClientRect().width > 0 && c.innerText.includes(${JSON.stringify(cardKey(X))})); const b = c?.querySelector('.row-toggle'); if (!b) return null; b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+    check('the row can be unfolded', !!toggle, toggle)
+    if (toggle) await app.clickAt(toggle.x, toggle.y)
+    const others = () => app.evaluate(`[...document.querySelectorAll('.other-row')].filter((r) => r.getBoundingClientRect().width > 0).map((r) => ({ name: r.querySelector('.other-name')?.innerText.trim(), kind: r.querySelector('.other-kind')?.innerText.trim(), status: r.querySelector('.other-status')?.innerText.trim(), button: r.querySelector('button')?.innerText.trim() ?? null }))`)
+    await until(async () => (await others()).length >= 3, 'the row lists its other files', 15_000)
+    await sleep(5500) // the lists are sent every 5 s
+    let rows = await others()
+    const rowOf = (part) => rows.find((r) => (r.name || '').includes(part)) || null
+    note(`other files: ${JSON.stringify(rows)}`)
+    check('the list has the three other files under "Other files of this release"', rows.length === 3 && (await app.evaluate(`document.querySelector('.other-head')?.innerText.trim()`)) === 'Other files of this release', rows.map((r) => r.name))
+    check('the subtitle that belongs to the episode came with it: "Downloaded", no button', rowOf('.eng.ass')?.status === 'Downloaded' && rowOf('.eng.ass')?.kind === 'Subtitles' && rowOf('.eng.ass')?.button === null, rowOf('.eng.ass'))
+    check('the booklet was left out: "Not downloaded" with "Download this file too"', rowOf('Booklet.pdf')?.status === 'Not downloaded' && rowOf('Booklet.pdf')?.button === 'Download this file too', rowOf('Booklet.pdf'))
+    const zip = rowOf('Scans.zip')
+    check('the archive is blocked with no button, or left out and asked about first', (/^Blocked/.test(zip?.status || '') && zip.button === null) || (zip?.status === 'Not downloaded' && zip.button === 'Download this file too'), zip)
+    const episodes = await app.evaluate(`[...document.querySelectorAll('.episode-row')].filter((r) => r.getBoundingClientRect().width > 0).map((r) => r.innerText.replace(/\s+/g, ' ').trim())`)
+    check('the left-out episode of the pack reads "Not downloaded" with the same button', episodes.some((e) => /Not downloaded/.test(e) && /Download this file too/.test(e)), episodes)
+    await shot(app, 'files-a-other-files-listed')
+
+    // Bring the booklet in.
+    const press = async (part, label) => {
+      const p = await app.evaluate(`(() => { const r = [...document.querySelectorAll('.other-row')].find((r) => r.getBoundingClientRect().width > 0 && r.innerText.includes(${JSON.stringify(part)})); const b = [...(r?.querySelectorAll('button') || [])].find((b) => b.innerText.trim() === ${JSON.stringify(label)}); if (!b) return null; b.scrollIntoView({ block: 'center' }); const q = b.getBoundingClientRect(); return { x: q.x + q.width / 2, y: q.y + q.height / 2 } })()`)
+      if (p) await app.clickAt(p.x, p.y)
+      return !!p
+    }
+    await press('Booklet.pdf', 'Download this file too')
+    await until(() => onDiskWhole('Booklet.pdf'), 'the booklet downloads after "Download this file too"', 60_000)
+    await openDrawer(app)
+    await until(async () => { rows = await others(); return rowOf('Booklet.pdf')?.status === 'Downloaded' }, 'its row reads Downloaded', 20_000)
+    check('brought in: the booklet is on disk whole and its row reads "Downloaded" with no button', onDiskWhole('Booklet.pdf') && rowOf('Booklet.pdf')?.button === null, rowOf('Booklet.pdf'))
+    check('nothing else came with it: episode 2 and the archive are still not on disk whole', !onDiskWhole('- 02 [720p].mkv') && !onDiskWhole('Scans.zip'), sizesOf(downloads, X))
+    await shot(app, 'files-b-booklet-brought-in')
+
+    // The archive: blocked, or one question first; "Don't download" writes nothing.
+    rows = await others()
+    if (rowOf('Scans.zip')?.button === 'Download this file too') {
+      await press('Scans.zip', 'Download this file too')
+      await sleep(800)
+      const question = await app.evaluate(`[...document.querySelectorAll('.other-ask')].filter((r) => r.getBoundingClientRect().width > 0).map((r) => ({ text: r.querySelector('span')?.innerText.trim(), buttons: [...r.querySelectorAll('button')].map((b) => b.innerText.trim()) }))[0] ?? null`)
+      await shot(app, 'files-c-archive-question')
+      check('the archive asks first: "This is an archive. Shiru can\'t check what is inside it." with "Download it" / "Don\'t download"', question?.text === "This is an archive. Shiru can't check what is inside it." && question.buttons.join('|') === "Download it|Don't download", question)
+      const no = await app.evaluate(`(() => { const b = [...document.querySelectorAll('.other-ask button')].find((b) => b.innerText.trim() === "Don't download"); if (!b) return null; const q = b.getBoundingClientRect(); return { x: q.x + q.width / 2, y: q.y + q.height / 2 } })()`)
+      if (no) await app.clickAt(no.x, no.y)
+      await sleep(6000)
+      check('"Don\'t download" closes the question and the archive is not written', (await app.evaluate(`document.querySelectorAll('.other-ask').length`)) === 0 && !onDiskWhole('Scans.zip'), sizesOf(downloads, X))
+    } else {
+      note('the archive is reported as blocked by this build: no question to look at')
+      check('a blocked file is not written', !onDiskWhole('Scans.zip'), sizesOf(downloads, X))
+    }
     await finish([app])
   },
 
