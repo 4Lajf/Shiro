@@ -99,8 +99,8 @@ for (const allowAdult of [false, true]) {
 }
 
 // --- the release window ---
-const rowN = { key: 'k0', kind: 'torrent', hash: hex('a'), title: NYAA.name, host: 'nyaa', link: 'https://nyaa.si/download/1234567.torrent', pageUrl: 'https://nyaa.si/view/1234567', size: 1e9,
-  mirrors: [{ label: 'Sukebei', host: 'sukebei', url: 'https://sukebei.nyaa.si/view/4321987' }, { label: 'Anime Tosho', host: 'animetosho', url: 'https://animetosho.org/view/777' }] }
+const mirrors = [{ label: 'Sukebei', host: 'sukebei', url: 'https://sukebei.nyaa.si/view/4321987' }, { label: 'Anime Tosho', host: 'animetosho', url: 'https://animetosho.org/view/777' }]
+const rowN = { key: 'k0', kind: 'torrent', hash: hex('a'), title: NYAA.name, host: 'nyaa', link: 'https://nyaa.si/download/1234567.torrent', pageUrl: 'https://nyaa.si/view/1234567', size: 1e9, mirrors }
 const body = { sections: { recommended: [rowN, rowS], unconfirmed: [], usenet: [], private: [], foreign: [{ ...rowS, key: 'k2' }], possible: [{ ...rowS, key: 'k3' }], unseeded: [{ ...rowS, key: 'k4' }], raw: [rowN, { ...rowS, key: 'k5' }] }, autoplay: 'k1', pick: null }
 const lists = ['results', 'unmeasuredResults', 'usenetResults', 'privateResults', 'foreignResults', 'possibleResults', 'deadResults', 'rawResults']
 const hidden = rankedModalView(body, { episode: 5 })

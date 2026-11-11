@@ -35,8 +35,17 @@ export function eventLead (event) {
   // A release only Anime Tosho NEW lists names no nyaa id: its Anime Tosho id names it instead (`releaseIndexSearchRows`).
   if (!/^[a-f0-9]{40}$/.test(btih) || !(onNyaa || onTosho || sukebei != null) || !name) return null
   const size = Number(r?.size)
-  return { anilistId, episode, row: { btih, name, size: Number.isFinite(size) && size > 0 ? size : null, nyaa: onNyaa ? nyaa : null, ...(sukebei != null ? { sukebei } : {}),
-    atId: onTosho ? atId : null, uploaded: typeof r?.uploaded === 'string' ? r.uploaded : null } }
+  const row = {
+    btih,
+    name,
+    size: Number.isFinite(size) && size > 0 ? size : null,
+    nyaa: onNyaa ? nyaa : null,
+    // A Sukebei listing's own number (sukebei.js); a Nyaa or Anime Tosho entry has no such key.
+    ...(sukebei != null ? { sukebei } : {}),
+    atId: onTosho ? atId : null,
+    uploaded: typeof r?.uploaded === 'string' ? r.uploaded : null
+  }
+  return { anilistId, episode, row }
 }
 
 /**

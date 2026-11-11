@@ -134,6 +134,6 @@ assert.deepEqual(CHECKED_STATUSES, ['CURRENT', 'REPEATING', 'PLANNING', 'PAUSED'
   assert.ok(!/\$settings\.seasonal\?\.autoGrab && \$settings\.seasonal\?\.enabled !== false && isAuthorized\(\)\s*\? 'It will arrive/.test(win), 'the old rule (automatic downloads on = arrives, whatever the list) is gone')
   assert.equal((win.match(/We keep checking/g) || []).length, 2, '"We keep checking" is said in two places, each only when promised')
   assert.ok(win.includes("waitPromise({ status: listStatusOf(search?.media), autoGrab: automaticDownloads() }) ? ['No release of this episode has been found yet.', 'We keep checking.'] : ['No release of this episode has been found yet.']"))
-  assert.ok(win.includes("{#if promised}<div>We keep checking. {arrivesLine}</div>{/if}"))
+  assert.ok(win.includes('{#if promised}<div>We keep checking. {arrivesLine}</div>{/if}'))
 }
 console.log('waiting-episodes selftest: ok')

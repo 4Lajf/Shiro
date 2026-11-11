@@ -60,7 +60,7 @@ assert.equal(rowState(row('a', { seeding: true, progress: 1, size: 9e9 })), 'see
   assert.equal(notSharedWhy({}), '')
   const row = readFileSync(new URL('../routes/library/components/DownloadRow.svelte', import.meta.url), 'utf8')
   assert.ok(row.includes('$: notShared = notSharedWhy(data)'))
-  assert.ok(row.includes("{#if notShared}") && row.includes("<p class='row-note'>{notShared}</p>"), 'the reason is text on the row')
+  assert.ok(row.includes('{#if notShared}') && row.includes("<p class='row-note'>{notShared}</p>"), 'the reason is text on the row')
   assert.ok(!/title=\{[^}]*notShared/.test(row), 'the reason is not a hover text')
 }
 

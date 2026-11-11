@@ -543,7 +543,7 @@ ok('scan.js: the temporary folder stays a Library folder beside a chosen one, an
   const src = readFileSync(new URL('./scan.js', import.meta.url), 'utf8')
   const roots = src.slice(src.indexOf('export function getLibraryRoots'), src.indexOf('function parentFolderName'))
   assert.match(roots, /if \(settings\.value\.torrentPathNew\) roots\.push\(settings\.value\.torrentPathNew\)/)
-  assert.match(roots, /\n  if \(defaultDownloadFolder\) roots\.push\(defaultDownloadFolder\)/, 'not only while no folder is chosen')
+  assert.match(roots, /\n {2}if \(defaultDownloadFolder\) roots\.push\(defaultDownloadFolder\)/, 'not only while no folder is chosen')
   assert.ok(!/else if \(defaultDownloadFolder\)/.test(roots))
   const scan = src.slice(src.indexOf('export async function scanLibraryFolders'))
   const remembered = scan.indexOf('rememberedAnswer(file, { diskMap: libraryDiskMap.value, unmatched: storedUnmatched, now, force })')
