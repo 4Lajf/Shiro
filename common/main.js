@@ -25,6 +25,5 @@ if (migration) {
   setTimeout(() => migration.$destroy(), 1_050)
 }
 
-// webpackPreload: the app's files are fetched while the stored data loads; nothing in them runs before the cache is ready.
-const { default: App } = await import(/* webpackPreload: true */ './App.svelte')
+const { default: App } = await import('./App.svelte')
 new App({ target: document.body })
