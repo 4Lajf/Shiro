@@ -77,8 +77,8 @@
 <SettingCard
   title="Preferred Groups"
   description={settings.seasonal.groupPriority === 'ladder'
-    ? 'Fansub groups, comma-separated, best first. Blacklisted groups are never taken.'
-    : 'Fansub groups you like, comma-separated. Groups not listed rank lower but are still taken. Blacklisted groups are never taken.'}
+    ? 'Fansub groups, comma-separated, best first.'
+    : 'Fansub groups you like, comma-separated. Groups not listed rank lower but are still taken.'}
 >
   <input
     class="form-control bg-dark w-md-400 w-full"

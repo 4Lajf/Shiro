@@ -89,10 +89,10 @@
       delayNotice.until.getTime() > card.airingAtInfo.time.getTime() + 3600_000) {
       airingInfo = formatLiveCountdown({ ...card.airingAtInfo, time: delayNotice.until })
     }
-    // Subs that normally take a while: "Episode 5 subs in 1d 13h" (a countdown to their usual time) in place of "out for 3h" until they appear.
+    // Subs that normally take a while: "Episode 5 subs expected in 1d 13h" (a countdown to their usual time) in place of "out for 3h" until they appear.
     const subWait = airingInfo && !delayNotice ? resolveSubWait(media?.id, { dub: !!settings.value?.preferDubs }) : null
     if (subWait && /out for/.test(airingInfo.episode) && Number(airingInfo.episode.match(/\d+/)?.[0]) === subWait.episode) {
-      airingInfo = { time: countdown((subWait.dueMs - Date.now()) / 1000), episode: `Episode ${subWait.episode} subs in`, live: false }
+      airingInfo = { time: countdown((subWait.dueMs - Date.now()) / 1000), episode: `Episode ${subWait.episode} subs expected in`, live: false }
     }
 
     if (!card.airingAtInfo) {
