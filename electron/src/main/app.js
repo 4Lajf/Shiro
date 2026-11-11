@@ -9,7 +9,8 @@ import fs from 'fs'
 import { BrowserWindow, MessageChannelMain, Notification, Tray, Menu, nativeImage, app, dialog, ipcMain, powerMonitor, shell, session } from 'electron'
 import electronShutdownHandler from '@paymoapp/electron-shutdown-handler'
 
-import { development, getWindowState, saveWindowState, getDefaultBounds } from './util.js'
+import { development, getWindowState, saveWindowState, getDefaultBounds, openOutside, openNotificationLink } from './util.js'
+import { guardAppWindow } from './windowGuard.js'
 import { whenDevServerReady } from './shiruMain.js'
 import Discord from './discord.js'
 import Protocol from './protocol.js'
@@ -88,7 +89,9 @@ export default class App {
 
   constructor() {
     this.mainWindow.setMenuBarVisibility(false)
-    this.mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    // The window shows only the app's own page: no new windows, and a link never takes this window (which holds the app's controls)
+    // to another page. A web link opens in the system browser instead (windowGuard.js; security audit 2026-11-11).
+    guardAppWindow(this.mainWindow.webContents, openOutside)
     if (development) this.mainWindow.once('ready-to-show', () => this.showAndFocus(true))
     else ipcMain.on('common:windowReady', () => this.showAndFocus(true)) // HACK: Prevents the window from being shown while it's still loading. This is nice for production as the window can't be moved without the elements being rendered.
     ipcMain.on('electron:openTorrentDevTools', () => this.webtorrentWindow.webContents.openDevTools({ mode: 'detach' }))
@@ -173,11 +176,11 @@ export default class App {
         if (process.platform === 'darwin' && opts.button && opts.button.length) simpleOpts.actions = opts.button.map(button => ({ type: 'button', text: button.text }))
         notification = new Notification(simpleOpts)
         notification.on('click', () => {
-          if (opts.activation?.launch) shell.openExternal(opts.activation.launch)
+          if (opts.activation?.launch) openNotificationLink(opts.activation.launch) // a web address or the app's own link, nothing else
         })
         if (process.platform === 'darwin') {
           notification.on('action', (event, index) => {
-            if (opts.button && opts.button[index]) shell.openExternal(opts.button[index].activation)
+            if (opts.button && opts.button[index]) openNotificationLink(opts.button[index].activation)
           })
         }
       }
@@ -395,7 +398,7 @@ export default class App {
   }
 
   makeWebTorrentWindow() {
-    return new BrowserWindow({
+    const engine = new BrowserWindow({
       webPreferences: {
         webSecurity: !development,
         allowRunningInsecureContent: false,
@@ -405,6 +408,9 @@ export default class App {
       },
       show: false
     })
+    // The hidden engine window has the whole system's access: it never opens a window or leaves its own page (windowGuard.js).
+    guardAppWindow(engine.webContents)
+    return engine
   }
 
   webTorrentCrashes = 0

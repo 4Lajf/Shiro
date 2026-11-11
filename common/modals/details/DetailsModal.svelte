@@ -22,6 +22,7 @@
   import { modal } from '@/modules/navigation.js'
   import DOMPurify from 'dompurify'
   import { marked } from 'marked'
+  import { DESCRIPTION_TAGS, DESCRIPTION_ATTR, webLinksOnly, clickedLink } from '@/modules/descriptionHtml.js'
   import { Clapperboard, Users, Heart, Play, Timer, TrendingUp, Tv, Hash, ArrowDown01, ArrowUp10 } from 'lucide-svelte'
 
   $: view = $modal[modal.ANIME_DETAILS]?.data
@@ -120,29 +121,19 @@
       breaks: true,
       gfm: true
     })
-    return DOMPurify.sanitize(marked.parse(cleanBody).trim(), {
-      ALLOWED_TAGS: [
-        'p', 'br', 'span', 'div',
-        'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
-        'strong', 'em', 'b', 'i', 'u', 's', 'del', 'ins', 'mark',
-        'ul', 'ol', 'li',
-        'blockquote',
-        'code', 'pre',
-        'a',
-        'img',
-        'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td',
-        'hr',
-        'details', 'summary',
-        'input'
-      ],
-      ALLOWED_ATTR: [
-        'href', 'target', 'rel', 'title',
-        'src', 'alt', 'width', 'height',
-        'class', 'id',
-        'align',
-        'type', 'checked', 'disabled'
-      ]
-    })
+    // What a description may hold, and why, is in descriptionHtml.js (security audit 2026-11-11): no pictures, no form fields,
+    // none of the app's own styles; a link keeps only a web address.
+    return descriptionCleaner.sanitize(marked.parse(cleanBody).trim(), { ALLOWED_TAGS: DESCRIPTION_TAGS, ALLOWED_ATTR: DESCRIPTION_ATTR })
+  }
+  // The description's own cleaner, so its link rule does not reach the app's other cleaned texts.
+  const descriptionCleaner = DOMPurify(window)
+  descriptionCleaner.addHook('afterSanitizeAttributes', webLinksOnly)
+  /** A click on a link in the description opens it in the system browser; the app's window never goes there. */
+  function openDescriptionLink (event) {
+    const link = clickedLink(event)
+    if (link === null) return
+    event.preventDefault()
+    if (link) COMMON.openURI(link)
   }
 
   function resetScroll(node) {
@@ -297,7 +288,8 @@
                 <div class='font-size-18 font-weight-semi-bold px-20 text-white'>Synopsis</div>
                 <hr class='w-full' />
               </div>
-              <div class='font-size-16 pt-20 select-all' class:text-spoiler={hasSpoiler && ['strict', 'hermit'].includes($settings.spoilers)}>
+              <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
+              <div class='font-size-16 pt-20 select-all' class:text-spoiler={hasSpoiler && ['strict', 'hermit'].includes($settings.spoilers)} on:click={openDescriptionLink}>
                 {@html sanitize(staticMedia.description)}
               </div>
             {/if}

@@ -4,6 +4,7 @@ import { readFileSync } from 'fs'
 import { join } from 'path'
 
 import Store from './store.js'
+import { makeOpener } from './windowGuard.js'
 
 export const store = new Store(app.getPath('userData'), 'persist.json', { angle: 'default' })
 export const development = process.env.NODE_ENV?.trim() === 'development'
@@ -36,7 +37,12 @@ for (const [flag, value] of flags) app.commandLine.appendSwitch(flag, value)
 app.commandLine.appendSwitch('use-angle', store.get('angle') || 'default')
 
 ipcMain.handle('common:getAppVersion', () => getAppVersion())
-ipcMain.handle('common:openURI', (event, uri) => shell.openExternal(uri))
+// The app's one way to hand an address to the system: only a web address (http or https) is opened, never a file, a program or
+// another scheme (windowGuard.js; security audit 2026-11-11).
+export const openOutside = makeOpener(shell)
+// A notification's own buttons carry the app's `shiru://` links as well.
+export const openNotificationLink = makeOpener(shell, { appLinks: true })
+ipcMain.handle('common:openURI', (event, uri) => openOutside(uri))
 ipcMain.handle('electron:getAngle', () => store.get('angle') || 'default')
 ipcMain.on('electron:setAngle', (event, angle) => store.set('angle', angle))
 ipcMain.on('electron:setDoH', (event, dns) => {
