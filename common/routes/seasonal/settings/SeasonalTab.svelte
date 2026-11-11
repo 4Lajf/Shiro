@@ -64,138 +64,121 @@
 </script>
 
 <h4 class="mb-10 font-weight-bold">Seasonal Home</h4>
-<SettingCard title="Enable Seasonal Mode" description="A home page of the shows you are catching up on, a week schedule, and AutoGrab to download new episodes.">
+<SettingCard title="List Statuses" description="Which of your lists appear in the Seasonal sections on Home.">
+  <ChoiceChips
+    label='List Statuses'
+    options={[['CURRENT', 'Watching'], ['REPEATING', 'Rewatching'], ['PLANNING', 'Planning']].map(([value, label]) => ({ value, label }))}
+    values={settings.seasonal.listStatuses}
+    on:change={(e) => { settings.seasonal.listStatuses = e.detail; persist() }}
+  />
+</SettingCard>
+
+<h4 class="mb-10 font-weight-bold">AutoGrab</h4>
+<SettingCard title="Enable AutoGrab" description="Downloads the next unwatched episode of shows on your list as they air. Download missing on Home works either way.">
   <div class="custom-switch fit-content">
     <input
       type="checkbox"
-      id="seasonal-enabled"
-      checked={settings.seasonal.enabled}
+      id="seasonal-autograb"
+      checked={settings.seasonal.autoGrab}
       on:change={(e) => {
-        settings.seasonal.enabled = e.currentTarget.checked
+        settings.seasonal.autoGrab = e.currentTarget.checked
         persist()
       }}
     />
-    <label for="seasonal-enabled">{settings.seasonal.enabled ? 'On' : 'Off'}</label>
+    <label for="seasonal-autograb">{settings.seasonal.autoGrab ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
 
-{#if settings.seasonal.enabled}
-  <SettingCard title="List Statuses" description="Which of your lists appear on the Seasonal home.">
-    <ChoiceChips
-      label='List Statuses'
-      options={[['CURRENT', 'Watching'], ['REPEATING', 'Rewatching'], ['PLANNING', 'Planning']].map(([value, label]) => ({ value, label }))}
-      values={settings.seasonal.listStatuses}
-      on:change={(e) => { settings.seasonal.listStatuses = e.detail; persist() }}
+<SettingCard title="Quiet Hours" description="No automatic checks and no download notifications between these times.">
+  <div class="d-flex align-items-center justify-content-end flex-wrap quiet-row">
+    <div class="custom-switch fit-content">
+      <input
+        type="checkbox"
+        id="seasonal-quiet-enabled"
+        checked={quietEnabled}
+        on:change={(e) => {
+          if (e.currentTarget.checked) {
+            settings.seasonal.quietHours = { start: quiet.start || '01:00', end: quiet.end || '08:00' }
+          } else {
+            settings.seasonal.quietHours = null
+          }
+          persist()
+        }}
+      />
+      <label for="seasonal-quiet-enabled">{quietEnabled ? 'On' : 'Off'}</label>
+    </div>
+    {#if quietEnabled}
+      <label class="text-muted mb-0" for="seasonal-quiet-start">From</label>
+      <input
+        id="seasonal-quiet-start"
+        class="form-control bg-dark w-120"
+        type="time"
+        value={quiet.start}
+        on:change={(e) => {
+          settings.seasonal.quietHours = { ...quiet, start: e.currentTarget.value }
+          persist()
+        }}
+      />
+      <label class="text-muted mb-0" for="seasonal-quiet-end">to</label>
+      <input
+        id="seasonal-quiet-end"
+        class="form-control bg-dark w-120"
+        type="time"
+        value={quiet.end}
+        on:change={(e) => {
+          settings.seasonal.quietHours = { ...quiet, end: e.currentTarget.value }
+          persist()
+        }}
+      />
+    {/if}
+  </div>
+</SettingCard>
+
+<SettingCard title="Grab Notifications" description="Tell you when an AutoGrab download is ready to watch. Reminders for new episodes are under Interface → New Episode Notifications.">
+  <div class="custom-switch fit-content">
+    <input
+      type="checkbox"
+      id="seasonal-grab-notify"
+      checked={settings.seasonal.grabNotify !== false}
+      on:change={(e) => {
+        settings.seasonal.grabNotify = e.currentTarget.checked
+        persist()
+      }}
     />
-  </SettingCard>
+    <label for="seasonal-grab-notify">{settings.seasonal.grabNotify !== false ? 'On' : 'Off'}</label>
+  </div>
+</SettingCard>
 
-  <h4 class="mb-10 font-weight-bold">AutoGrab</h4>
-  <SettingCard title="Enable AutoGrab" description="Downloads the next unwatched episode of shows on your list as they air. Download missing on the Seasonal home works either way.">
-    <div class="custom-switch fit-content">
-      <input
-        type="checkbox"
-        id="seasonal-autograb"
-        checked={settings.seasonal.autoGrab}
-        on:change={(e) => {
-          settings.seasonal.autoGrab = e.currentTarget.checked
-          persist()
-        }}
-      />
-      <label for="seasonal-autograb">{settings.seasonal.autoGrab ? 'On' : 'Off'}</label>
+<SettingCard title="AutoGrab Download Location" description="Where AutoGrab saves episodes. Empty uses the Download Location in Client. AutoGrab turns on Persist Files, so its episodes are kept after you watch them.">
+  <div class="input-group w-400 mw-full flex-nowrap">
+    <div class="input-group-prepend">
+      <button type="button" use:click={setDownloadPath} class="btn btn-primary input-group-append d-flex align-items-center justify-content-center">
+        <span>Select Folder</span>
+      </button>
     </div>
-  </SettingCard>
+    {#if !SUPPORTS.isAndroid}
+      <input type="url" class="form-control bg-dark mw-100 text-truncate" readonly value={settings.seasonal.downloadPath || ''} placeholder="Same as Client" />
+    {:else}
+      <input type="text" class="form-control bg-dark mw-100 text-truncate" value={settings.seasonal.downloadPath || ''} disabled={true} placeholder="Same as Client" />
+    {/if}
+    <div class="input-group-prepend">
+      <button type="button" use:click={clearDownloadPath} disabled={!settings.seasonal.downloadPath} class="btn btn-danger btn-square input-group-append px-5 d-flex align-items-center" title="Use the Client folder">
+        <Eraser size="1.8rem" />
+      </button>
+    </div>
+  </div>
+</SettingCard>
 
-  <SettingCard title="Quiet Hours" description="No automatic checks and no download notifications between these times.">
-    <div class="d-flex align-items-center justify-content-end flex-wrap quiet-row">
-      <div class="custom-switch fit-content">
-        <input
-          type="checkbox"
-          id="seasonal-quiet-enabled"
-          checked={quietEnabled}
-          on:change={(e) => {
-            if (e.currentTarget.checked) {
-              settings.seasonal.quietHours = { start: quiet.start || '01:00', end: quiet.end || '08:00' }
-            } else {
-              settings.seasonal.quietHours = null
-            }
-            persist()
-          }}
-        />
-        <label for="seasonal-quiet-enabled">{quietEnabled ? 'On' : 'Off'}</label>
-      </div>
-      {#if quietEnabled}
-        <label class="text-muted mb-0" for="seasonal-quiet-start">From</label>
-        <input
-          id="seasonal-quiet-start"
-          class="form-control bg-dark w-120"
-          type="time"
-          value={quiet.start}
-          on:change={(e) => {
-            settings.seasonal.quietHours = { ...quiet, start: e.currentTarget.value }
-            persist()
-          }}
-        />
-        <label class="text-muted mb-0" for="seasonal-quiet-end">to</label>
-        <input
-          id="seasonal-quiet-end"
-          class="form-control bg-dark w-120"
-          type="time"
-          value={quiet.end}
-          on:change={(e) => {
-            settings.seasonal.quietHours = { ...quiet, end: e.currentTarget.value }
-            persist()
-          }}
-        />
-      {/if}
-    </div>
-  </SettingCard>
-
-  <SettingCard title="Grab Notifications" description="Tell you when an AutoGrab download is ready to watch. Reminders for new episodes are under Interface → New Episode Notifications.">
-    <div class="custom-switch fit-content">
-      <input
-        type="checkbox"
-        id="seasonal-grab-notify"
-        checked={settings.seasonal.grabNotify !== false}
-        on:change={(e) => {
-          settings.seasonal.grabNotify = e.currentTarget.checked
-          persist()
-        }}
-      />
-      <label for="seasonal-grab-notify">{settings.seasonal.grabNotify !== false ? 'On' : 'Off'}</label>
-    </div>
-  </SettingCard>
-
-  <SettingCard title="AutoGrab Download Location" description="Where AutoGrab saves episodes. Empty uses the Download Location in Client. AutoGrab turns on Persist Files, so its episodes are kept after you watch them.">
-    <div class="input-group w-400 mw-full flex-nowrap">
-      <div class="input-group-prepend">
-        <button type="button" use:click={setDownloadPath} class="btn btn-primary input-group-append d-flex align-items-center justify-content-center">
-          <span>Select Folder</span>
-        </button>
-      </div>
-      {#if !SUPPORTS.isAndroid}
-        <input type="url" class="form-control bg-dark mw-100 text-truncate" readonly value={settings.seasonal.downloadPath || ''} placeholder="Same as Client" />
-      {:else}
-        <input type="text" class="form-control bg-dark mw-100 text-truncate" value={settings.seasonal.downloadPath || ''} disabled={true} placeholder="Same as Client" />
-      {/if}
-      <div class="input-group-prepend">
-        <button type="button" use:click={clearDownloadPath} disabled={!settings.seasonal.downloadPath} class="btn btn-danger btn-square input-group-append px-5 d-flex align-items-center" title="Use the Client folder">
-          <Eraser size="1.8rem" />
-        </button>
-      </div>
-    </div>
-  </SettingCard>
-
-  <SettingCard
-    title="Fix the search"
-    description="Change AutoGrab, the group or the episode numbering for one show. Also opens from a show's right-click menu."
-    stacked={true}
-    class="fix-search"
-  >
-    <div class="w-full" style="max-width: 52rem;">
-      <PerShowOverridesPanel mode="embedded" forceOpen={true} />
-    </div>
-  </SettingCard>
-{/if}
+<SettingCard
+  title="Fix the search"
+  description="Change AutoGrab, the group or the episode numbering for one show. Also opens from a show's right-click menu."
+  stacked={true}
+  class="fix-search"
+>
+  <div class="w-full" style="max-width: 52rem;">
+    <PerShowOverridesPanel mode="embedded" forceOpen={true} />
+  </div>
+</SettingCard>
 
 <!-- Usenet shows with Seasonal mode on or off: the release list's "Set up Usenet" opens this page for everyone, and a release
      list download needs no Seasonal mode. Hidden behind the switch, the button led to a page with nothing to set up. -->

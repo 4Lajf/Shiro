@@ -54,7 +54,7 @@ async function listEntries () {
 }
 
 // Signed out, AutoGrab downloads nothing (client.js runSweep): a waited-for episode then gets the Inbox line.
-export const automaticDownloads = () => { const s = getSeasonalSettings(); return !!(s.enabled && s.autoGrab) && Helper.isAuthorized() }
+export const automaticDownloads = () => { const s = getSeasonalSettings(); return !!s.autoGrab && Helper.isAuthorized() }
 
 /**
  * What the app will do for a show's episode whose release window offers nothing ('arrives', 'note' or null: waitingEpisodes.js

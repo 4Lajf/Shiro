@@ -1,6 +1,8 @@
 <script>
   import HomeSection from '@/routes/home/components/HomeSection.svelte'
   import Banner from '@/components/banner/Banner.svelte'
+  import SeasonalSections from '@/routes/home/components/SeasonalSections.svelte'
+  import Helper from '@/modules/providers/helper.js'
   import { anilistClient, currentSeason, currentYear } from '@/modules/providers/anilist/anilist.js'
   import { settings } from '@/modules/settings.js'
   import { manager as _manager } from '@/modules/sections.js'
@@ -31,6 +33,10 @@
     else return res
   }
 
+  // Rows the Seasonal sections above already show: its Continue Watching (signed in), and signed out its Airing, which is the
+  // season's popular shows that are airing (no two rows with the same list).
+  const replaced = new Set(Helper.isAuthorized() ? ['Continue Watching'] : ['Popular This Season'])
+
   const isPreviousRSS = (i) => {
     let index = i - 1
     while (index >= 0) {
@@ -44,9 +50,11 @@
 
 <div class='h-full w-full overflow-y-scroll root overflow-x-hidden'>
   <Banner data={$bannerData} />
+  <!-- One Home for everyone (owner 2026-11-10): the banner, the Seasonal sections, then the original's rows. -->
+  <SeasonalSections />
   <div class='d-flex flex-column h-full w-full mt-15'>
     {#each manager.sections as section, i (i)}
-      {#if !section.hide}
+      {#if !section.hide && !replaced.has(section.title)}
         <svelte:component this={section.component || HomeSection} bind:opts={section} index={i} lastEpisode={isPreviousRSS(i)}/>
       {/if}
     {/each}

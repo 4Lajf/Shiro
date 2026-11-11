@@ -6,10 +6,8 @@ Keep these diffs tiny. Everything else lives under `common/modules/seasonal/**` 
 - On mount: dynamic `import('@/modules/seasonal').then(({ registerSeasonal }) => registerSeasonal())`
 
 ## `common/routes/Router.svelte`
-- Import `SeasonalHomePage` + `useSeasonalHome`
-- Import `WeekSchedulePage` + `useWeekSchedule`
-- When `$page === page.HOME && $useSeasonalHome` → `<SeasonalHomePage />`, else stock `<HomePage />`
-- When `$page === page.SCHEDULE && $useWeekSchedule` → `<WeekSchedulePage />`, else stock `<SchedulePage />`
+- Import `WeekSchedulePage`; `page.SCHEDULE` always shows it (the stock `SchedulePage.svelte` is gone, 2026-11-10)
+- `page.HOME` always shows the stock `HomePage`, which holds the Seasonal sections (`routes/home/components/SeasonalSections.svelte`) under its banner; there is no Seasonal on/off switch
 
 ## `common/routes/settings/SettingsPage.svelte`
 - Import `SeasonalTab` + `CalendarDays` icon

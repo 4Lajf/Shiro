@@ -3,11 +3,13 @@
   import { humanDay } from '@/modules/humanDate.js'
   import { RefreshCw, ChevronLeft, ChevronRight, Download } from 'lucide-svelte'
   import { click } from '@/modules/lib/click.js'
-  import { status } from '@/modules/networking.js'
   import { modal } from '@/modules/navigation.js'
+  import { status } from '@/modules/networking.js'
+  import { SUPPORTS } from '@/modules/support.js'
+  import { tick } from 'svelte'
   import Spinner from '@/components/Spinner.svelte'
   import Helper from '@/modules/providers/helper.js'
-  import MissedPosterGrid from './components/MissedPosterGrid.svelte'
+  import MissedPosterGrid from '@/routes/seasonal/components/MissedPosterGrid.svelte'
   import { scheduleCredited } from '@/modules/seasonal/delayNotice.js'
   import { COMMON } from '@/modules/bridge.js'
 
@@ -38,14 +40,36 @@
 
   let refreshing = false
   let checking = false
+  /** The offer line removes itself when answered: a remote's focus moves to the day arrows instead of being lost. */
+  let prevDayButton
+  async function answerOffer (patch) {
+    updateSeasonalSettings(patch)
+    await tick()
+    prevDayButton?.focus()
+  }
+  /** The Airing and Continue Watching rows, for their scroll buttons. */
+  let airingRow
+  let catchUpRow
+  // Signed out these sections show what airs and what is popular now (owner 2026-11-10: the first screen works with no account).
+  const signedIn = Helper.isAuthorized()
 
   onMount(() => {
     refreshMissedCards()
     refreshTodayCards({ force: true, dayAnchor: Date.now() })
-    return keepSeasonalHomeCurrent()
+    const stopKeeping = keepSeasonalHomeCurrent()
+    // Back online: what was asked for while offline is asked for again (Home's own rows do the same in sections.js).
+    let wasOffline = /offline/i.test(status.value)
+    const stopStatus = status.subscribe((value) => {
+      const offline = /offline/i.test(value)
+      if (wasOffline && !offline) refresh()
+      wasOffline = offline
+    })
+    return () => { stopKeeping?.(); stopStatus() }
   })
 
+  // Busy buttons stay enabled and ignore presses: a disabled button drops the remote's focus (TV audit 2026-11-10).
   async function refresh () {
+    if (refreshBusy) return
     refreshing = true
     try {
       await Promise.all([
@@ -62,6 +86,7 @@
    * @param {MouseEvent} [_e]
    */
   async function runGrabCheck (_e) {
+    if (grabBusy) return
     checking = true
     try {
       await checkNow({ manual: true })
@@ -81,6 +106,7 @@
   // Automatic downloads start off on a new install and are offered here once (coordinator decision #130, 2026-11-10).
   $: offerAutoGrab = !autoOn && !$seasonalSettings?.autoGrabOffered
   $: grabBusy = checking || $grabStatus === 'running'
+  $: refreshBusy = refreshing || $missedStatus === 'loading' || $todayStatus === 'loading'
 
   $: catchUpSort = $seasonalSettings?.catchUpSort || 'recent'
   // Ordered when the cards or the sort change, never while a download finishes or a disk scan lands: posters do not move under the pointer.
@@ -107,77 +133,33 @@
   }
 </script>
 
-<div class="h-full w-full overflow-y-scroll root overflow-x-hidden seasonal-home">
-  <!-- Clears the window buttons (a 28px title-bar overlay) the way Library and Schedule do, so the refresh button is never
-       half under them. -->
-  <div class="d-flex align-items-center justify-content-between px-20 pb-10 status-transition" class:pt-28px={!$status.match(/offline/i)} class:pt-15={$status.match(/offline/i)}>
-    <h2 class="m-0 font-weight-semi-bold font-size-24">Seasonal</h2>
-    <div class="d-flex align-items-center day-header-right">
-      {#if Helper.isAuthorized()}
-        {#if !autoOn}
-          <span class="status-chip muted">AutoGrab off</span>
-        {:else if $grabMeta.quiet}
-          <span class="status-chip muted">Quiet hours</span>
-        {:else if grabBusy}
-          <span class="status-chip active">Searching…</span>
-        {/if}
-        <button
-          type="button"
-          class="btn btn-sm btn-link text-muted d-flex align-items-center px-5"
-          on:click={runGrabCheck}
-          disabled={grabBusy}
-        >
-          {#if grabBusy}
-            <Spinner size="1.5rem" class="mr-5" />
-          {:else}
-            <Download size="1.5rem" class="mr-5" />
-          {/if}
-          <span class="font-size-12">Download missing</span>
-        </button>
-      {/if}
-      <button
-        type="button"
-        class="btn btn-square btn-link text-muted d-flex align-items-center p-5"
-        use:click={refresh}
-        disabled={refreshing || $missedStatus === 'loading' || $todayStatus === 'loading'}
-        title="Refresh"
-      >
-        {#if refreshing || $missedStatus === 'loading' || $todayStatus === 'loading'}
-          <Spinner size="1.8rem" />
-        {:else}
-          <RefreshCw size="1.8rem" />
-        {/if}
-      </button>
-    </div>
-  </div>
-
-  <div class="px-20 pb-100">
-    {#if !Helper.isAuthorized()}
-      <div class="text-muted py-40 text-center">
-        <div class="mb-15">Sign in with AniList or MyAnimeList to see your seasonal list.</div>
-        <button type="button" class="btn btn-primary" use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
-      </div>
-    {:else if loadingEmpty}
-      <div class="text-muted py-40 text-center">Loading your list…</div>
-    {:else if listLoadError}
-      <div class="list-error py-40 text-center px-10">
+<!-- The Seasonal sections at the top of Home, under the banner (owner 2026-11-10: one Home that works with no account; the
+     original's rows follow). Signed out they show the public schedule and what is popular now, with one line to sign in. -->
+<div class="seasonal-sections px-20 pt-20">
+    {#if signedIn && listLoadError && empty}
+      <div class="list-error py-20 text-center px-10">
         <div class="font-weight-semi-bold font-size-18 text-danger mb-5">Couldn’t load your anime list</div>
         <div class="text-muted font-size-14 mb-15">Your connection, AniList or MyAnimeList may be having trouble. Try again in a moment.</div>
         <button
           type="button"
-          class="btn btn-primary"
+          class="btn btn-sm bg-dark-light shadow-none border-0"
           use:click={refresh}
-          disabled={refreshing || $missedStatus === 'loading' || $todayStatus === 'loading'}
+          aria-disabled={refreshBusy}
         >
           Try again
         </button>
       </div>
     {:else}
-      {#if offerAutoGrab}
-        <div class="autograb-offer d-flex align-items-center flex-wrap mb-20">
+      {#if !signedIn}
+        <div class="quiet-line d-flex align-items-center flex-wrap mb-20">
+          <span>Sign in to see your own shows here.</span>
+          <button type="button" class="btn btn-sm bg-dark-light shadow-none border-0" use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
+        </div>
+      {:else if offerAutoGrab}
+        <div class="quiet-line d-flex align-items-center flex-wrap mb-20">
           <span>Download new episodes of the shows you are watching as they come out?</span>
-          <button type="button" class="btn btn-sm bg-dark-light shadow-none border-0" use:click={() => updateSeasonalSettings({ autoGrab: true, autoGrabOffered: true })}>Turn on</button>
-          <button type="button" class="btn btn-sm btn-link text-muted" use:click={() => updateSeasonalSettings({ autoGrabOffered: true })}>Not now</button>
+          <button type="button" class="btn btn-sm bg-dark-light shadow-none border-0" use:click={() => answerOffer({ autoGrab: true, autoGrabOffered: true })}>Turn on</button>
+          <button type="button" class="btn btn-sm btn-link text-muted" use:click={() => answerOffer({ autoGrabOffered: true })}>Not now</button>
         </div>
       {/if}
       <section class="mb-30 day-section">
@@ -186,6 +168,7 @@
             <button
               type="button"
               class="btn btn-square btn-link text-muted p-5"
+              bind:this={prevDayButton}
               use:click={() => shiftTodayDay(-1)}
               title="Previous day"
             >
@@ -208,22 +191,67 @@
               <ChevronRight size="2rem" />
             </button>
           </div>
+          <div class="d-flex align-items-center day-header-right">
+            {#if signedIn}
+              {#if !autoOn}
+                <span class="status-chip muted">AutoGrab off</span>
+              {:else if $grabMeta.quiet}
+                <span class="status-chip muted">Quiet hours</span>
+              {:else if grabBusy}
+                <span class="status-chip active">Searching…</span>
+              {/if}
+              <button
+                type="button"
+                class="btn btn-sm btn-link text-muted d-flex align-items-center px-5"
+                on:click={runGrabCheck}
+                aria-disabled={grabBusy}
+              >
+                {#if grabBusy}
+                  <Spinner size="1.5rem" class="mr-5" />
+                {:else}
+                  <Download size="1.5rem" class="mr-5" />
+                {/if}
+                <span class="font-size-12">Download missing</span>
+              </button>
+            {/if}
+            <button
+              type="button"
+              class="btn btn-square btn-link text-muted d-flex align-items-center p-5"
+              use:click={refresh}
+              aria-disabled={refreshBusy}
+              title="Refresh"
+            >
+              {#if refreshBusy}
+                <Spinner size="1.8rem" />
+              {:else}
+                <RefreshCw size="1.8rem" />
+              {/if}
+            </button>
+          </div>
         </div>
         {#if $todayStatus === 'loading' && !$todayCards.length}
           <div class="text-muted font-size-14 py-10">Loading…</div>
         {:else if $todayCards.length}
-          <MissedPosterGrid cards={$todayCards} previewMode="episode" />
+          <MissedPosterGrid cards={$todayCards} previewMode="episode" row />
         {:else}
-          <div class="text-muted font-size-14 py-10">Nothing on your list airs this day.</div>
+          <div class="text-muted font-size-14 py-10">{signedIn ? 'Nothing on your list airs this day.' : 'Nothing airs this day.'}</div>
         {/if}
       </section>
 
       <section class="mb-30">
         <div class="d-flex align-items-baseline justify-content-between mb-10">
           <h3 class="m-0 font-weight-semi-bold font-size-20">Airing</h3>
+          {#if $airingCards.length}
+            <div class="d-flex align-items-center row-arrows">
+              <button type="button" tabindex="-1" aria-hidden="true" class="btn btn-square btn-link text-muted p-5" class:d-none={SUPPORTS.isAndroid} on:click={() => airingRow?.scroll('left')} title="Scroll left"><ChevronLeft size="2rem" /></button>
+              <button type="button" tabindex="-1" aria-hidden="true" class="btn btn-square btn-link text-muted p-5" class:d-none={SUPPORTS.isAndroid} on:click={() => airingRow?.scroll('right')} title="Scroll right"><ChevronRight size="2rem" /></button>
+            </div>
+          {/if}
         </div>
-        {#if $airingCards.length}
-          <MissedPosterGrid cards={$airingCards} />
+        {#if $missedStatus === 'loading' && !$airingCards.length}
+          <div class="text-muted font-size-14 py-10">Loading…</div>
+        {:else if $airingCards.length}
+          <MissedPosterGrid cards={$airingCards} row bind:this={airingRow} />
         {:else}
           <div class="text-muted font-size-14 py-10">No currently airing shows on your list.</div>
         {/if}
@@ -236,6 +264,7 @@
         </div>
       {/if}
 
+      {#if signedIn}
       <section class="mb-30">
         <div class="d-flex align-items-center justify-content-between mb-10 flex-wrap catchup-head">
           <div class="d-flex align-items-baseline">
@@ -254,24 +283,23 @@
                 <option value="title">A–Z</option>
                 <option value="watched">Episodes watched</option>
               </select>
+              <button type="button" tabindex="-1" aria-hidden="true" class="btn btn-square btn-link text-muted p-5" class:d-none={SUPPORTS.isAndroid} on:click={() => catchUpRow?.scroll('left')} title="Scroll left"><ChevronLeft size="2rem" /></button>
+              <button type="button" tabindex="-1" aria-hidden="true" class="btn btn-square btn-link text-muted p-5" class:d-none={SUPPORTS.isAndroid} on:click={() => catchUpRow?.scroll('right')} title="Scroll right"><ChevronRight size="2rem" /></button>
             </div>
           {/if}
         </div>
         {#if $catchUpCards.length}
-          <MissedPosterGrid cards={sortedCatchUp} />
+          <MissedPosterGrid cards={sortedCatchUp} row bind:this={catchUpRow} />
         {:else}
           <div class="text-muted font-size-14 py-10">You’re caught up on finished shows.</div>
         {/if}
       </section>
+      {/if}
     {/if}
-  </div>
 </div>
 
 
 <style>
-  .pb-100 {
-    padding-bottom: 10rem;
-  }
   .mx-5 {
     margin-left: 0.5rem;
     margin-right: 0.5rem;
@@ -292,7 +320,7 @@
     padding: 0.2rem 0.55rem;
     font-size: 1.15rem;
   }
-  .autograb-offer {
+  .quiet-line {
     gap: 0.5rem 1rem;
     padding: 0.8rem 1.2rem;
     border-radius: 0.6rem;

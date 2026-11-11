@@ -1,18 +1,66 @@
 <script>
   import MissedPosterCard from './MissedPosterCard.svelte'
+  import { dragScroll } from '@/modules/lib/click.js'
 
   /** @type {import('@/modules/seasonal/types.js').MissedCard[]} */
   export let cards = []
   /** @type {'show' | 'episode'} */
   export let previewMode = 'show'
+  /**
+   * One row that scrolls sideways, as Home's own rows (owner 2026-11-10: "yeah do that"), instead of a grid of every card: a list of
+   * 107 shows pushed the rest of Home fourteen rows down. Only the cards near the visible part are built; more as the row is scrolled.
+   */
+  export let row = false
+
+  const CARD_REM = 20 // a card and its side padding
+  const EXTRA = 4
+  let scroller
+  let limit = 12
+  function perView () {
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10
+    return Math.max(1, Math.floor((scroller?.clientWidth || window.innerWidth) / (CARD_REM * rem)))
+  }
+  function grow () {
+    if (!row || !scroller) return
+    const nearEnd = scroller.scrollWidth - scroller.clientWidth - scroller.scrollLeft < scroller.clientWidth
+    if (nearEnd && limit < cards.length) limit = Math.min(cards.length, limit + perView() + EXTRA)
+  }
+  function fit (node) {
+    scroller = node
+    limit = Math.max(limit, perView() + EXTRA)
+    return { destroy () { scroller = null } }
+  }
+  /** Moves the row one screen; at either end it goes round to the other, as Home's rows do. */
+  export function scroll (direction) {
+    if (!scroller) return
+    const max = scroller.scrollWidth - scroller.clientWidth
+    if (direction === 'right' && scroller.scrollLeft + 2 >= max && limit >= cards.length) return scroller.scrollTo({ left: 0, behavior: 'smooth' })
+    if (direction === 'left' && scroller.scrollLeft <= 0) {
+      limit = cards.length
+      return setTimeout(() => scroller?.scrollTo({ left: scroller.scrollWidth - scroller.clientWidth, behavior: 'smooth' }))
+    }
+    limit = Math.min(cards.length, limit + perView() + EXTRA)
+    setTimeout(() => scroller?.scrollBy({ left: direction === 'right' ? scroller.clientWidth : -scroller.clientWidth, behavior: 'smooth' }))
+  }
+  $: shown = row ? cards.slice(0, limit) : cards
 </script>
 
 {#if cards.length}
-  <div class="seasonal-gallery d-flex flex-row flex-wrap justify-content-start pl-15 pl-sm-10 pl-md-0">
-    {#each cards as card (`${card.media.id}-${card.nextEpisode ?? card.upcomingEpisode ?? 'x'}-${previewMode}`)}
-      <MissedPosterCard {card} {previewMode} />
-    {/each}
-  </div>
+  {#if row}
+    <div class="position-relative">
+      <div class="seasonal-gallery seasonal-row d-flex flex-row justify-content-start pl-15 pl-sm-10 pl-md-0" use:fit use:dragScroll on:scroll={grow}>
+        {#each shown as card (`${card.media.id}-${card.nextEpisode ?? card.upcomingEpisode ?? 'x'}-${previewMode}`)}
+          <MissedPosterCard {card} {previewMode} />
+        {/each}
+      </div>
+    </div>
+  {:else}
+    <div class="seasonal-gallery d-flex flex-row flex-wrap justify-content-start pl-15 pl-sm-10 pl-md-0">
+      {#each cards as card (`${card.media.id}-${card.nextEpisode ?? card.upcomingEpisode ?? 'x'}-${previewMode}`)}
+        <MissedPosterCard {card} {previewMode} />
+      {/each}
+    </div>
+  {/if}
 {/if}
 
 <style>
@@ -21,5 +69,26 @@
   }
   .seasonal-gallery :global(.item.small-card) {
     width: 19rem !important;
+  }
+  /* The look of Home's own rows (HomeSection.svelte): no scrollbar, cards in one line, the row's end fading out. */
+  .seasonal-row {
+    overflow-x: scroll;
+    cursor: grab;
+  }
+  .seasonal-row > :global(*) {
+    flex-shrink: 0;
+  }
+  .seasonal-row::-webkit-scrollbar {
+    display: none;
+  }
+  .seasonal-row::after {
+    content: '';
+    position: absolute;
+    right: 0;
+    height: 100%;
+    width: 8rem;
+    z-index: 30;
+    background: var(--section-end-gradient);
+    pointer-events: none;
   }
 </style>

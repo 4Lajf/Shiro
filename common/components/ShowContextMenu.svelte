@@ -196,7 +196,7 @@
   // "Download when available" (owner 2026-11-11): for a show that is not downloaded for by itself, one click and its episodes
   // are downloaded when a release exists; a second click stops it.
   $: askedShow = askedFrom($seasonalSettings.perShow, media?.id) != null
-  $: coveredShow = coveredByList({ status: media?.mediaListEntry?.status || null, automatic: !!($seasonalSettings.autoGrab && $seasonalSettings.enabled !== false) })
+  $: coveredShow = coveredByList({ status: media?.mediaListEntry?.status || null, automatic: !!$seasonalSettings.autoGrab })
   // Not offered for a show the adult-content setting refuses: nothing would be done for it.
   $: refusedShow = ($appSettings.adult, adultRefused(media?.id, media))
   function toggleWhenAvailable () {

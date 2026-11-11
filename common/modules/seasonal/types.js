@@ -1,6 +1,5 @@
 /**
  * @typedef {Object} SeasonalSettings
- * @property {boolean} enabled
  * @property {Array<'CURRENT' | 'REPEATING' | 'PLANNING'>} listStatuses
  * @property {string[]} groups
  * @property {'equivalent' | 'ladder'} [groupPriority] How `groups` is read. `equivalent`

@@ -3,8 +3,6 @@
 
 /** @type {SeasonalSettings} */
 export const DEFAULT_SEASONAL = {
-  /** The Seasonal home and the week schedule; off is the original home and schedule. On for a new install (coordinator decision #130). */
-  enabled: true,
   listStatuses: ['CURRENT', 'REPEATING'],
   groups: ['SubsPlease', 'Erai-raws', 'ASW', 'New-raws'],
   /**

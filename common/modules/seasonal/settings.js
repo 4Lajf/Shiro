@@ -15,8 +15,11 @@ export function ensureSeasonalSettings () {
     usenet: { ...DEFAULT_SEASONAL.usenet, ...(current?.usenet || {}) }
   }
   if (merged.allowRemake == null) merged.allowRemake = true
+  // The Seasonal on/off switch is gone (one Home for everyone, 2026-11-10). It also held automatic downloads back, so an install
+  // that had it off keeps them off: nothing starts downloading because a switch was removed.
+  if (current?.enabled === false) merged.autoGrab = false
   // Settings the app no longer has (the cut of 2026-11-10): dropped from the stored copy.
-  for (const key of ['homeMode', 'scheduleView', 'pollIntervalSec', 'backfillMax', 'allowUntrustedDownloads']) delete merged[key]
+  for (const key of ['enabled', 'homeMode', 'scheduleView', 'pollIntervalSec', 'backfillMax', 'allowUntrustedDownloads']) delete merged[key]
   if (!current || JSON.stringify(current) !== JSON.stringify(merged)) {
     settings.value = { ...settings.value, seasonal: merged }
   }
@@ -34,6 +37,8 @@ export function getSeasonalSettings () {
     }
   }
   if (raw.allowRemake == null) raw.allowRemake = true
+  // Before `ensureSeasonalSettings` has rewritten an older stored copy: Seasonal off there meant no automatic downloads.
+  if (raw.enabled === false) raw.autoGrab = false
   return raw
 }
 
@@ -57,5 +62,7 @@ export const seasonalSettings = derived(settings, ($settings) => {
     }
   }
   if (raw.allowRemake == null) raw.allowRemake = true
+  // Before `ensureSeasonalSettings` has rewritten an older stored copy: Seasonal off there meant no automatic downloads.
+  if (raw.enabled === false) raw.autoGrab = false
   return raw
 })

@@ -408,24 +408,25 @@ const visibleText = (min) => `document.querySelector('.content-wrapper, main, #a
 const picturesOnScreen = (n) => `[...document.images].filter((i) => i.complete && i.naturalWidth > 40 && i.getBoundingClientRect().left > 70 && i.getBoundingClientRect().top < innerHeight && i.getBoundingClientRect().width > 60).length >= ${n}`
 
 // ---------- screens ----------
-// A new install opens on the Seasonal home with automatic downloads off (coordinator decision #130); signed out, it asks to sign in.
-await step('new-install', null, '/to see your seasonal list/.test(document.body.innerText) && !/Migrating Your Data|Moving your data/.test(document.body.innerText)', 45_000)
+// A new install opens on Home with real content and no account (owner 2026-11-10: "you should make this screen work even with no
+// anilist account"): pictures on screen, the Seasonal sections with at least two shows under Airing, the original's rows below,
+// and the sign-in prompt as one line, not the page.
+const seasonalCards = (n) => `document.querySelectorAll('.seasonal-sections .seasonal-gallery .small-card').length >= ${n}`
+await step('new-install', null, `${picturesOnScreen(6)} && ${seasonalCards(2)} && /Airing/.test(document.querySelector('.seasonal-sections')?.innerText || '') && /Sign in to see your own shows here/.test(document.body.innerText) && /Trending Now/.test(document.body.innerText) && !/to see your seasonal list/.test(document.body.innerText) && !/Migrating Your Data/.test(document.body.innerText)`, 45_000)
 
 // Seed this profile's settings (the app's own store, read at start), then reload: autoplay off, the stub as the release list,
-// downloads in the temp folder, AutoGrab off, and Seasonal off (the original home) or on.
-const seedWith = (seasonalOn) => `(() => { const open = indexedDB.open('default'); open.onsuccess = () => { const db = open.result; if (!db.objectStoreNames.contains('general')) return db.close()
+// downloads in the temp folder and AutoGrab off.
+const seedWith = () => `(() => { const open = indexedDB.open('default'); open.onsuccess = () => { const db = open.result; if (!db.objectStoreNames.contains('general')) return db.close()
   const tx = db.transaction('general', 'readwrite'); const st = tx.objectStore('general'); const get = st.get('settings')
   get.onsuccess = () => { const v = get.result?.value || {}; st.put({ key: 'settings', value: { ...v, releaseIndexUrl: ${JSON.stringify(`http://127.0.0.1:${stubPort}`)}, rssAutoplay: false,
-    torrentPathNew: ${JSON.stringify(downloads.replace(/\\/g, '/'))}, seasonal: { ...(v.seasonal || {}), enabled: ${seasonalOn}, autoGrab: false } } }) }
+    torrentPathNew: ${JSON.stringify(downloads.replace(/\\/g, '/'))}, seasonal: { ...(v.seasonal || {}), autoGrab: false } } }) }
   tx.oncomplete = () => db.close() } })()`
 await sleep(3000) // the app writes its first settings a moment after start
-let seeded = await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: seedWith(false) })
+await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: seedWith() })
 await cdp.send('Page.reload')
 await step('home', null, picturesOnScreen(6), 45_000)
-await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: seeded.identifier })
-seeded = await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: seedWith(true) })
-await cdp.send('Page.reload')
-await step('seasonal-home', null, `document.body.innerText.includes('Seasonal') && ${visibleText(50)}`, 30_000)
+// The Seasonal sections of Home, signed out: the day's schedule or its "nothing airs" line, and shows under Airing.
+await step('seasonal-home', null, `${seasonalCards(2)} && /Today/.test(document.querySelector('.seasonal-sections')?.innerText || '')`, 30_000)
 await step('schedule', nav('Schedule'), `/Mon|Tue|Wed/.test(document.body.innerText) && ${visibleText(200)}`)
 await step('library', nav('Library'), '!!document.querySelector(".library-page")')
 await step('settings', nav('Settings'), 'document.body.innerText.includes("Settings") && document.body.innerText.includes("Player")')
@@ -510,7 +511,7 @@ try {
     // the key the app reads the list under (anilist.js getUserLists: JSON of { sort, id })
     tx.objectStore('user_lists').put({ key: JSON.stringify({ sort: 'UPDATED_TIME_DESC', id: ${FIXTURE_USER} }), value: { data: { data: { MediaListCollection: { lists } } }, expiry: now + 365 * 864e5, cachedAt: now } })
     const v = defaults?.value || {}
-    tx.objectStore('general').put({ key: 'settings', value: { ...v, seasonal: { ...(v.seasonal || {}), enabled: true, autoGrab: false } } })
+    tx.objectStore('general').put({ key: 'settings', value: { ...v, seasonal: { ...(v.seasonal || {}), autoGrab: false } } })
     await done(tx); user.close()
   })()`)
   await cdp.send('Page.reload')

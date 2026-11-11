@@ -29,7 +29,7 @@
   $: refused = ($settings.adult, adultRefused(media?.id, media))
   $: offered = !refused && (offer !== undefined
     ? !!offer
-    : !coveredByList({ status: media?.mediaListEntry?.status || null, automatic: !!(seasonal.autoGrab && seasonal.enabled !== false) }))
+    : !coveredByList({ status: media?.mediaListEntry?.status || null, automatic: !!seasonal.autoGrab }))
   $: from = Number(episode) > 0 ? Number(episode) : (Number(media?.nextAiringEpisode?.episode) || 1)
 
   function ask () {

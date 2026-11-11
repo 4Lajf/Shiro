@@ -624,7 +624,7 @@ function clearPollTimer () {
 function scheduleNextPoll (afterSec = null) {
   clearPollTimer()
   const settings = getSeasonalSettings()
-  if (!settings.autoGrab || !settings.enabled) return
+  if (!settings.autoGrab) return
   const sec = afterSec ?? nextPollDelaySec(POLL_INTERVAL_SEC, indexRetryAfterSec)
   indexRetryAfterSec = null
   grabMeta.value = { ...grabMeta.value, nextPollAt: Date.now() + sec * 1000 }
@@ -657,13 +657,13 @@ export function startGrabClient () {
   let pollKey = null
   let on = false
   seasonalSettings.subscribe((s) => {
-    const key = `${!!(s.autoGrab && s.enabled)}`
+    const key = `${!!s.autoGrab}`
     if (key === pollKey) return
     pollKey = key
     // At app start, and when AutoGrab is switched on, the first check comes soon: an episode released while the app was closed
     // (or while AutoGrab was off) should not wait a whole interval.
-    const justOn = !on && !!(s.autoGrab && s.enabled)
-    on = !!(s.autoGrab && s.enabled)
+    const justOn = !on && !!s.autoGrab
+    on = !!s.autoGrab
     if (on) scheduleNextPoll(justOn ? FIRST_POLL_SEC : null)
     else {
       clearPollTimer()
@@ -716,7 +716,7 @@ async function wakeForReleaseIndexEvent ({ anilistId, episode }) {
   // The event says the server has something new for this episode: what was read before it is dropped, so the check reads again.
   releaseIndexClient()?.forget({ anilistId, nextEpisode: episode })
   const s = getSeasonalSettings()
-  if (s.enabled && s.autoGrab && Helper.isAuthorized()) {
+  if (s.autoGrab && Helper.isAuthorized()) {
     const entry = (await getSeasonalListEntries()).find((e) => Number(e.media?.id) === anilistId)
     if (entry && Number(entry.progress || 0) < episode) {
       await checkEpisode({ anilistId, episode })

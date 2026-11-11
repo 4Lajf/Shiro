@@ -3,6 +3,8 @@ import { getAnimeProgress } from '@/modules/anime/animeprogress.js'
 import { cache, caches } from '@/modules/cache.js'
 import { getSeasonalListEntries } from './listTargets.js'
 import { collectScheduleEntries, startOfLocalDay } from './weekSchedule.js'
+import { anilistClient, currentSeason, currentYear } from '@/modules/providers/anilist/anilist.js'
+import Helper from '@/modules/providers/helper.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -140,12 +142,14 @@ export async function buildDayCards (dayAnchor = Date.now()) {
   return entries
     .map((entry) => {
       const aired = resolveLatestAired(entry.media)
+      // A show not on the viewer's list (signed out: the public schedule) has no progress; nothing on it reads as "behind".
+      const progress = entry.onList ? entry.progress : (aired || 0)
       const airTime = new Date(entry.airsAtMs)
       const notYet = entry.airsAtMs > Date.now()
       return {
         media: entry.media,
-        progress: entry.progress,
-        latestAired: aired || entry.progress,
+        progress,
+        latestAired: aired || progress,
         // Day schedule: only treat as grab/play target once it has aired.
         nextEpisode: notYet ? null : entry.episode,
         upcomingEpisode: notYet ? entry.episode : (entry.media?.nextAiringEpisode?.episode ?? null),
@@ -154,7 +158,7 @@ export async function buildDayCards (dayAnchor = Date.now()) {
           time: airTime,
           episode: `Episode ${entry.episode} {suffix}`
         },
-        behind: Math.max(0, (aired || 0) - entry.progress),
+        behind: Math.max(0, (aired || 0) - progress),
         currentlyAiring: isCurrentlyAiring(entry.media)
       }
     })
@@ -168,6 +172,9 @@ export async function buildDayCards (dayAnchor = Date.now()) {
  * @returns {Promise<{ airing: import('./types.js').MissedCard[], catchUp: import('./types.js').MissedCard[] }>}
  */
 export async function buildSeasonalHomeCards () {
+  // Signed out (owner 2026-11-10: the first screen works with no account): what is popular among the shows airing now, from
+  // AniList's public search; nothing to catch up on.
+  if (!Helper.isAuthorized()) return { airing: await publicAiringCards(), catchUp: [] }
   const entries = await getSeasonalListEntries()
   /** @type {import('./types.js').MissedCard[]} */
   const airing = []
@@ -194,4 +201,17 @@ export async function buildSeasonalHomeCards () {
     airing: airing.sort(sortByAirThenBehind),
     catchUp: catchUp.sort(sortByBehind)
   }
+}
+
+/**
+ * This season's most popular shows that are airing (AniList's public search), as cards without progress: the signed-out Airing
+ * section. Home hides its own "Popular This Season" row then (the same list).
+ * @returns {Promise<import('./types.js').MissedCard[]>}
+ */
+async function publicAiringCards () {
+  const res = await anilistClient.search({ method: 'Search', sort: 'POPULARITY_DESC', status: ['RELEASING'], season: currentSeason, year: currentYear, perPage: 30 })
+  return (res?.data?.Page?.media || [])
+    .filter((media) => media?.id && media.format !== 'MUSIC')
+    // No progress to count signed out: nothing reads as "behind".
+    .map((media) => { const aired = resolveLatestAired(media); return toCard(media, aired, aired) })
 }
