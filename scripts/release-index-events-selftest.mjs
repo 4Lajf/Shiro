@@ -113,12 +113,13 @@ for (const bad of [{ kind: 'answer-changed', anilistId: 0, episode: 3 }, { kind:
 assert.equal(eventLead({ id: 1, kind: 'answer-changed', anilistId: 7, episode: 3 }), null, 'not a lead')
 {
   const changedWoken = []
-  const body = { lastId: 4, events: [
+  const events = [
     { id: 1, at: '2026-11-11T00:00:00Z', kind: 'answer-changed', anilistId: 7, episode: 3 },
     { id: 2, at: '2026-11-11T00:00:01Z', kind: 'answer-changed', anilistId: 7, episode: 3 },
     { id: 3, at: '2026-11-11T00:00:02Z', kind: 'answer-changed', anilistId: -1, episode: 3 },
     { id: 4, at: '2026-11-11T00:00:03Z', kind: 'answer-changed', anilistId: 8, episode: 1 }
-  ] }
+  ]
+  const body = { lastId: 4, events }
   const fakeFetch = async () => ({ ok: true, json: async () => body })
   const c = connectReleaseIndexEvents({ url: 'http://stand-in/latest.json', fetch: fakeFetch, wake: (t) => changedWoken.push(t), wakeGapMs: 60000, intervalMs: 50 })
   const end = Date.now() + 10_000
