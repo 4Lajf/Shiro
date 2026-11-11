@@ -183,6 +183,17 @@ await ok('nothing is asked for a show that is not airing, has under two aired ep
   assert.equal(arrivalsOf(next, 4).at(-1), 'at-n')
 })
 
+await ok('two aired episodes are enough to read; one is not (from the file, and from its own episode files)', async () => {
+  const w = world({ file: fileOf({ 1: { 2: arr('1-2') }, 2: { 1: arr('2-1') } }) })
+  await w.ask(show(1, 2), show(2, 1))
+  assert.deepEqual(arrivalsOf(w, 1), [null, 'at-1-2'])
+  assert.equal(arrivalsOf(w, 2), null, 'one aired episode: nothing to compare, nothing shown')
+  const old = world({ file: 404, episodes: { '1/1': arr('a'), '1/2': arr('b'), '2/1': arr('c') } })
+  await old.ask(show(1, 2), show(2, 1))
+  assert.deepEqual(old.took().sort(), ['1/1', '1/2', 'file'], 'no episode file is read for the show with one aired episode')
+  assert.deepEqual(arrivalsOf(old, 1), ['at-a', 'at-b'])
+})
+
 await ok('the newest 7 aired episodes are the ones looked at; an episode not aired yet is not', () => {
   const m = show(1, 12)
   m.airingSchedule.nodes.push({ episode: 13, airingAt: (T0 + 6 * DAY) / 1000 })
