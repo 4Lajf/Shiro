@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { humanDay, humanTime, humanDayTime } from '../common/modules/humanDate.js'
+import { humanDay, humanTime, humanDayTime, airsLine } from '../common/modules/humanDate.js'
 
 const now = new Date(2026, 10, 11, 18, 0) // Wednesday 11 November 2026, 18:00 local
 const gb = { now, locale: 'en-GB' }
@@ -93,7 +93,25 @@ for (const fine of ["date.toLocaleDateString(undefined, { weekday: 'short' })", 
 
 // The release window uses the helper for its two dated lines.
 const win = readFileSync(join(root, 'common/modals/torrent/components/ReleaseSearch.svelte'), 'utf8')
-assert.ok(win.includes('humanDay(Date.now() + search.media.nextAiringEpisode.timeUntilAiring * 1000)'))
+assert.ok(win.includes("{@const airs = airsLine(errorResult.notAired.what, errorResult.notAired.at, { now: $minute })}"))
+assert.ok(win.includes("<div class='font-size-22 text-center text-muted' title={airs.date || undefined}>{airs.line}</div>"))
+
+// An episode that has not aired: a countdown in the line, the day for the hover text (owner 2026-11-11: "make it "Episode 5 airs
+// in DD:HH:MM and in hover the date Saturday, 14 Nomvember").
+{
+  const from = new Date(2026, 10, 11, 12, 0)
+  const o = { now: from, locale: 'en-GB' }
+  const H = 3_600_000
+  assert.deepEqual(airsLine('Episode 5', from.getTime() + 77.5 * H, o), { line: 'Episode 5 airs in 3d 5h 30m.', date: 'Saturday, 14 November' })
+  assert.deepEqual(airsLine('Episode 5', from.getTime() + 48 * H, o), { line: 'Episode 5 airs in 2d 0h 0m.', date: 'Friday, 13 November' })
+  assert.deepEqual(airsLine('Episode 5', from.getTime() + 5.5 * H, o), { line: 'Episode 5 airs in 5h 30m.', date: 'Wednesday, 11 November' }, 'the hover text is the day itself, never "today"')
+  assert.deepEqual(airsLine('Episode 5', from.getTime() + 20 * H, o), { line: 'Episode 5 airs in 20h 0m.', date: 'Thursday, 12 November' })
+  assert.deepEqual(airsLine('It', from.getTime() + 12 * 60_000, o), { line: 'It airs in 12m.', date: 'Wednesday, 11 November' })
+  assert.deepEqual(airsLine('It', from.getTime() + 20_000, o), { line: 'It airs in 1m.', date: 'Wednesday, 11 November' })
+  assert.deepEqual(airsLine('Episode 5', from.getTime() + 77.5 * H, { now: from, locale: 'en-US' }), { line: 'Episode 5 airs in 3d 5h 30m.', date: 'Saturday, November 14' })
+  assert.deepEqual(airsLine('Episode 5', new Date(2027, 0, 2, 12, 0), o).date, 'Saturday, 2 January 2027')
+  for (const none of [null, undefined, '', 'soon', from.getTime(), from.getTime() - H]) assert.deepEqual(airsLine('Episode 5', none, o), { line: "Episode 5 hasn't aired yet.", date: '' }, String(none))
+}
 assert.ok(win.includes('<span>Checked {humanDayTime(result.seedersCheckedAt)}: '))
 
 console.log(`human-date selftest: PASS (${scanned} source files scanned)`)

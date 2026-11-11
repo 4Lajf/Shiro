@@ -2,7 +2,7 @@
   import { settings } from '@/modules/settings.js'
   import { rememberEmptyWindow, waitPromiseFor } from '@/modules/seasonal/grab/waitingForRelease.js'
   import { clickedRowPayload, bytesToBase64 } from '@/modules/seasonal/grab/clickedRow.js'
-  import { humanDay, humanDayTime } from '@/modules/humanDate.js'
+  import { airsLine, humanDayTime } from '@/modules/humanDate.js'
   import ErrorDetails from '@/components/ErrorDetails.svelte'
   import { debounce, matchPhrase, fastPrettyBytes } from '@/modules/util.js'
   import { plainUsenetError, ownLines, WORDS } from '@/modules/plainWords.js'
@@ -114,6 +114,7 @@
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
   import { onDestroy, tick } from 'svelte'
+  import { readable } from 'svelte/store'
   import { page, requestedSettingsTab, modal } from '@/modules/navigation.js'
   import { writable } from 'simple-store-svelte'
   import { SEASONAL } from '@/modules/bridgeShiru.js'
@@ -300,8 +301,8 @@
     if (errorsArray.some(msg => msg?.includes('sources configured') || msg?.includes('Sources are inactive'))) return { errors: errorsArray.map((message) => ({ message })), errorCardOnly: true }
     const emptyResult = (msg) => /found no results|no matching releases|none were usable/i.test(String(msg || ''))
     if (errorsArray.some(emptyResult)) {
-      const notAired = notAiredMessage()
-      if (notAired) return { errors: [{ message: [notAired] }], errorCardOnly: true }
+      const notAired = notAiredYet()
+      if (notAired) return { errors: [{ message: [airsLine(notAired.what, notAired.at).line] }], errorCardOnly: true, notAired }
     }
     // Empty-source replies → readable ErrorCard, not striped extension error rows
     if (errorsArray.length && errorsArray.every(emptyResult)) {
@@ -310,14 +311,24 @@
     return { errors: Array.from(uniqueErrors).map((message) => ({ message })) }
   }
 
-  /** "Episode N airs <date>." for an episode that has not aired yet (online only), else null. */
-  function notAiredMessage () {
+  /**
+   * For an episode that has not aired yet (online only): what airs ("Episode N", or "It" for a film) and when, else null. The
+   * window words it as a countdown with the day in the hover text (humanDate.js `airsLine`; owner 2026-11-11).
+   * @returns {{ what: string, at: number | null } | null}
+   */
+  function notAiredYet () {
     if ($status === 'offline' || !((search?.media?.status !== 'FINISHED' || !search?.media?.episodes) && (getMediaMaxEp(search?.media, true) < search?.episode))) return null
     const what = search.media?.format !== 'MOVIE' || (getMediaMaxEp(search?.media, false) > 1) ? `Episode ${search.media.nextAiringEpisode?.episode || search.episode}` : 'It'
-    // The day as a person writes it ("Saturday, 14 November", "tomorrow"): humanDate.js, owner 2026-11-11.
-    const airs = search?.media?.nextAiringEpisode?.timeUntilAiring ? humanDay(Date.now() + search.media.nextAiringEpisode.timeUntilAiring * 1000) : null
-    return airs ? `${what} airs ${airs}.` : `${what} hasn't aired yet.`
+    const next = search?.media?.nextAiringEpisode
+    // The stored air time itself when there is one: "time until airing" was true when the show's data was read, not now.
+    const at = next?.airingAt ? next.airingAt * 1000 : next?.timeUntilAiring ? Date.now() + next.timeUntilAiring * 1000 : null
+    return { what, at }
   }
+  /** The time now, moved on twice a minute while the window is open: the countdown of an unaired episode counts down. */
+  const minute = readable(Date.now(), (set) => {
+    const timer = setInterval(() => set(Date.now()), 30_000)
+    return () => clearInterval(timer)
+  })
 
   /**
    * The built-in Shiru source's list is the index server's (`POST /rank`, rankedModal.js; owner 2026-11-03 "Finder only in the
@@ -376,8 +387,8 @@
     if (!got) return Promise.resolve(null)
     if (got.view && !rankedViewIsEmpty(got.view)) return Promise.resolve(null)
     if (got.status === 'ok' || got.status === 'none') {
-      const notAired = notAiredMessage()
-      if (notAired) return Promise.resolve({ errors: [{ message: [notAired] }], errorCardOnly: true })
+      const notAired = notAiredYet()
+      if (notAired) return Promise.resolve({ errors: [{ message: [airsLine(notAired.what, notAired.at).line] }], errorCardOnly: true, notAired })
       // Only streamed officially: "No results found." and the line under it that opens the show's page.
       if (officialStreams(search?.media).length) return Promise.resolve({ errors: [{ message: 'found no results' }], errorCardOnly: true })
       // No release ever found (design accepted 2026-11-10 23:08): the episode is waited for (`emptyEnding`) and the card says so,
@@ -400,7 +411,7 @@
     if (!got || !(got.status === 'ok' || got.status === 'none')) return null
     // A show that also streams officially is still waited for: most airing shows do, and their missing episodes are what arrives
     // by itself. Only its card for 'none' stays the official-streams one (rankErrors); 'unshared' shows the same line as any show.
-    if (notAiredMessage()) return null
+    if (notAiredYet()) return null
     const view = got.view
     if (!view || rankedViewIsEmpty(view)) return 'none'
     const others = ['results', 'unmeasuredResults', 'usenetResults', 'privateResults', 'foreignResults', 'possibleResults']
@@ -1208,7 +1219,15 @@
       {#if errorResult?.errorCardOnly && $results?.resolved && !$results?.torrents?.length}
         <div class='mt-80'>
           {hideErrors()}
-          <ErrorCard promise={Promise.resolve(errorResult)} />
+          {#if errorResult.notAired}
+            <!-- Not aired yet: a countdown, the day in the hover text (owner 2026-11-11). The card's own look (ErrorCard.svelte). -->
+            {@const airs = airsLine(errorResult.notAired.what, errorResult.notAired.at, { now: $minute })}
+            <div class='p-20 d-flex align-items-center justify-content-center w-full h-410'>
+              <div class='font-size-22 text-center text-muted' title={airs.date || undefined}>{airs.line}</div>
+            </div>
+          {:else}
+            <ErrorCard promise={Promise.resolve(errorResult)} />
+          {/if}
           <ErrorDetails raw={errorResult.raw} />
           <!-- No download of the episode at all, but the show streams officially (coordinator 2026-11-10: 10 of 30 sampled episodes with
                no release exist only as official streams). The streams themselves are listed only on the show's info page, beside the

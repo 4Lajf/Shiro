@@ -5,6 +5,7 @@
  *   humanDay(date)      "today", "tomorrow", "yesterday", else "Saturday, 14 November" (with the year only when it is another year)
  *   humanTime(date)     "17:30" or "5:30 PM"
  *   humanDayTime(date)  "today at 17:30", "Saturday, 14 November at 17:30"
+ *   airsLine(what, at)  { line: "Episode 5 airs in 2d 5h 30m.", date: "Saturday, 14 November" }
  *
  * The words are English, as the rest of the app is. The viewer's locale decides what a locale decides here: whether the day or the
  * month comes first ("14 November" / "November 14") and whether the clock is a 24-hour one.
@@ -77,4 +78,33 @@ export function humanTime (date, { locale = undefined } = {}) {
 export function humanDayTime (date, o = {}) {
   const day = humanDay(date, o)
   return day ? `${day} at ${humanTime(date, o)}` : ''
+}
+
+/** "2d 5h 30m", "5h 30m", "30m": the app's countdown words (util.js `countdown`), never less than "1m". @param {number} seconds */
+function countdownWords (seconds) {
+  let s = Math.floor(Math.abs(seconds))
+  const d = Math.floor(s / 86400)
+  s -= d * 86400
+  const h = Math.floor(s / 3600)
+  s -= h * 3600
+  const m = Math.floor(s / 60)
+  if (d) return `${d}d ${h}h ${m}m`
+  if (h) return `${h}h ${m}m`
+  return `${m || 1}m`
+}
+
+/**
+ * The line for something that has not aired yet (owner 2026-11-11: "make it "Episode 5 airs in DD:HH:MM and in hover the date
+ * Saturday, 14 Nomvember"): a countdown in the line, the day for its hover text. No time known, or one already past: "hasn't
+ * aired yet." and no hover text.
+ * @param {string} what "Episode 5", "It"
+ * @param {Date | number | string | null | undefined} at when it airs
+ * @param {{ now?: Date | number, locale?: string }} [o]
+ * @returns {{ line: string, date: string }}
+ */
+export function airsLine (what, at, { now = Date.now(), locale = undefined } = {}) {
+  const t = asDate(at).getTime()
+  const n = asDate(now).getTime()
+  if (!(t > n)) return { line: `${what} hasn't aired yet.`, date: '' }
+  return { line: `${what} airs in ${countdownWords((t - n) / 1000)}.`, date: humanDay(t, { now: n, locale, relative: false, capital: true }) }
 }
