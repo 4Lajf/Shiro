@@ -344,7 +344,7 @@ assert.doesNotMatch(episodeList, /'Suspended'|\(\$\{entry\.delayedText \|\| 'Del
 assert.match(episodeList, /if \(episode !== entry\.episodeNumber\) return/)
 assert.match(episodeList, /return dueAt \? \{ airdate: null, text: `due \$\{dayDate\(dueAt\)\}`/)
 assert.match(episodeList, /delayed \? `\$\{dayDate\(airDate\)\} · \$\{since\(airDate\)\}`/)
-assert.doesNotMatch(read('common/modals/notification/components/NotificationCard.svelte'), /text: 'Delayed'/)
+assert.doesNotMatch(read('common/modals/notification/components/NotificationRow.svelte'), /text: 'Delayed'/)
 const animeJs = read('common/modules/anime/anime.js')
 assert.doesNotMatch(animeJs, /time: 'Suspended'|`Episode \$\{nodes\[0\]\.episode\} is`/)
 assert.match(animeJs, /return \{ delayedIndefinitely: true, time: null, dueAt: dueDateOf\(entry\), episode: episode\(media, variables\) \}/)

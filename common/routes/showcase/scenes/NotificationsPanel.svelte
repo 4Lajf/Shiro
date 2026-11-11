@@ -1,7 +1,7 @@
 <script>
   import { Search, MailCheck, X } from 'lucide-svelte'
-  import NotificationCard from '@/modals/notification/components/NotificationCard.svelte'
-  import NotificationCardSk from '@/components/skeletons/NotificationCardSk.svelte'
+  import NotificationCard from '@/modals/notification/components/NotificationRow.svelte'
+  import NotificationCardSk from '@/components/skeletons/NotificationRowSk.svelte'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
   import { cache } from '@/modules/cache.js'
   import { click } from '@/modules/lib/click.js'
