@@ -3,6 +3,21 @@ import { dangerousTorrentFileIndexes, isDangerousTorrentFileName } from '../../c
 import { keepSmallOnDisk } from './sparseFiles.js'
 
 /**
+ * Whether a path this store made names a stream inside a file: on Windows, a colon in its last part. Windows reads
+ * `name:stream` as the file `name`: writing `...\evil.exe::$DATA` writes evil.exe itself, and `...\named.txt:x` makes an empty
+ * named.txt with the bytes hidden in it (measured with text files, security audit 2026-11-12). The store drops colons from a
+ * file's own name, so one is left there only when that name came to nothing and the folder before it is written to instead. No
+ * release needs such a file. (A colon in a folder part is left to Windows, which cannot make that folder: nothing is written.)
+ * Elsewhere a colon is an ordinary character of a name.
+ * @param {string} storePath @param {string} [platform]
+ */
+export function storePathNamesStream (storePath, platform = process.platform) {
+  if (platform !== 'win32') return false
+  const rest = String(storePath || '').replace(/^(?:[\\/]{2}[?.][\\/])?[A-Za-z]:/, '')
+  return (rest.split(/[\\/]/).pop() || '').includes(':')
+}
+
+/**
  * The chunk store every worker torrent writes through: fs-chunk-store with the files Shiru never downloads
  * (`isDangerousTorrentFileName`) taken out of it.
  *
@@ -28,11 +43,13 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
     this.torrent = opts.torrent || null
     // The torrent's own number of each file: the list below loses the refused ones.
     this.files.forEach((file, index) => { file.index = index })
-    // Judged twice, refused on either: by the name the torrent gives the file, and by the path this store itself made for it
+    // Judged three times, refused on any: by the name the torrent gives the file, by the path this store itself made for it,
+    // and a path that names a stream inside a file is never written whatever it is called (`storePathNamesStream`).
+    // The first two:
     // (`super` above), so the file that would really be written is the one judged, whatever the library does with a name
     // (security audit 2026-11-11, second pass: a name ending in a separator was written as the program before it).
     const byName = Array.isArray(opts.files) ? dangerousTorrentFileIndexes(opts.files) : []
-    const byWrittenPath = this.files.flatMap((file, index) => isDangerousTorrentFileName(file.path) ? [index] : [])
+    const byWrittenPath = this.files.flatMap((file, index) => isDangerousTorrentFileName(file.path) || storePathNamesStream(file.path) ? [index] : [])
     const refusedIndexes = [...new Set([...byName, ...byWrittenPath])].sort((a, b) => a - b)
     /** @type {number[]} */
     this.refusedFileIndexes = refusedIndexes

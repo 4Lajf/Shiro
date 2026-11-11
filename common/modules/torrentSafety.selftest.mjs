@@ -8,6 +8,7 @@ import {
   findDangerousTorrentFiles,
   dangerousTorrentFileIndexes,
   writtenFileName,
+  writtenPathHasColon,
   formatDangerousFilesMessage
 } from './torrentSafety.js'
 
@@ -109,5 +110,42 @@ for (const name of ['CON', 'NUL', 'COM1', 'LPT1', 'aux.ass', 'prn.ttf', 'CONIN$'
 for (const name of ['Conan - 01.mkv', 'console.mkv', 'aux1.ass', 'COM10.mkv', 'nullpo.mkv', 'Show - CON.mkv', 'con/Show - 01.mkv', 'printer.ttf']) {
   assert.equal(isDangerousTorrentFileName(name), false, name)
 }
+
+// Stream names (security audit 2026-11-12). Windows reads `name:stream` as the file `name`: writing `evil.exe::$DATA` writes
+// evil.exe, and `evil.exe:x` makes an empty evil.exe with the bytes hidden in it. The store drops colons from the LAST part only, so
+// when the last part comes to nothing the part before it is written as it stands. Each of these lands as (or in) evil.<ext>.
+for (const ext of ['exe', 'lnk', 'scr', 'bat', 'apk', 'sh']) {
+  const n = `evil.${ext}`
+  for (const path of [`${n}::$DATA/:`, `${n}::$data/?`, `${n}::$DATA/\u0001`, `sub/${n}::$DATA/:`, `${n}::$DATA/:/.`, `${n}::$DATA/:/`, `${n}::$DATA\\:`,
+    `${n}.::$DATA/:`, `${n} ::$DATA/:`, `${n}::$DATA./:`, `${n}::$DATA /:`, `${n}:x/:`, `${n}:x:$DATA/:`, `${n}:/:`, `${n}::$INDEX_ALLOCATION/:`,
+    `Show/a.mkv/../${n}::$DATA/:`, `${n}::$DATA/x/../:`, `${n}::$DATA/:..`.replace(':..', '<>')]) {
+    assert.equal(writtenFileName(path).toLowerCase(), n, `${JSON.stringify(path)} is written as ${n}`)
+    assert.equal(isDangerousTorrentFileName(path), true, JSON.stringify(path))
+    assert.equal(writtenPathHasColon(path), true, JSON.stringify(path))
+  }
+  // A part after the last one that is `.` does not move which part the store strips: this is evil.<ext> too.
+  assert.equal(isDangerousTorrentFileName(`Show/${n.replace('.', '.:')}/.`), true)
+  assert.equal(isDangerousTorrentFileName(`Show/evil.${ext[0]}:${ext.slice(1)}/.`), true)
+  // As the LAST part the same text loses its colons and is an odd, harmless name (the store's own doing).
+  for (const path of [`${n}::$DATA`, `${n}::$DATA/`, `Show/${n}::$DATA`, `${n}::$DATA/x/..`]) {
+    assert.equal(writtenFileName(path), `${n}$DATA`, path)
+    assert.equal(isDangerousTorrentFileName(path), false, path)
+    assert.equal(writtenPathHasColon(path), false, path)
+  }
+}
+assert.deepEqual(dangerousTorrentFileIndexes([{ path: 'Show/Show - 01.mkv' }, { path: 'Show/evil.exe::$DATA/:' }, { path: 'Show/Show - 02.mkv' }, { path: 'Show/sub/evil.lnk:x/?' }]), [1, 3])
+// A stream on a harmless file is judged as that file; the colon left in its path is what `writtenPathHasColon` reports.
+for (const [path, name] of [['named.txt:x/:', 'named.txt'], ['a.txt:evil.exe/:', 'a.txt'], ['Show - 01.ass::$DATA/:', 'Show - 01.ass'], ['Re:Zero S1/Show - 01.mkv', 'Show - 01.mkv']]) {
+  assert.equal(writtenFileName(path), name, path)
+  assert.equal(isDangerousTorrentFileName(path), false, path)
+  assert.equal(writtenPathHasColon(path), true, path)
+}
+// A colon in the last part is dropped by the store: no colon is left, and the name is read without it.
+for (const [path, name] of [['Re:Zero - 01.mkv', 'ReZero - 01.mkv'], ['Show/Re:Zero - 01.ass', 'ReZero - 01.ass'], ['Show - 01.mkv', 'Show - 01.mkv'], ['Show/01.mkv/', '01.mkv']]) {
+  assert.equal(writtenFileName(path), name, path)
+  assert.equal(writtenPathHasColon(path), false, path)
+}
+assert.equal(writtenPathHasColon(''), false)
+assert.equal(writtenPathHasColon('/'), false)
 
 console.log('torrentSafety: all checks passed')

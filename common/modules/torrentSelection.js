@@ -23,7 +23,10 @@
  */
 import { isVideoFilePath } from './anime/videoFiles.js'
 import { intentFileSelection } from './torrentDelivery.js'
-import { dangerousTorrentFileIndexes, isDangerousTorrentFileName, writtenFileName } from './torrentSafety.js'
+import { dangerousTorrentFileIndexes, isDangerousTorrentFileName, writtenFileName, writtenPathHasColon } from './torrentSafety.js'
+
+/** Whether this runs on Windows, where a colon left in a written path names a stream inside a file or a folder that cannot be made. */
+const ON_WINDOWS = globalThis.process?.platform === 'win32'
 
 /** @param {any} file */
 const pathOf = (file) => String(file?.path || file?.name || '')
@@ -78,10 +81,14 @@ export function bringInAnswer (path) {
  * Whether the viewer may bring this file of a release in by hand: its name, read as it would be written (torrentSafety.js
  * `writtenFileName`), is neither a type the app never writes nor one of `NEVER_BROUGHT_IN_EXTENSIONS`. An archive may, once the
  * viewer confirmed (`bringInAnswer`: the engine takes it into the brought-in set only then).
+ * On Windows a file whose written path keeps a colon is never brought in: it would be a stream inside another file
+ * (`named.txt:x`), or sit in a folder Windows cannot make (security audit 2026-11-12; torrentSafety.js `writtenPathHasColon`).
  * @param {string} path a file's path inside a release
+ * @param {{ windows?: boolean }} [o] `windows`: judge as on Windows (default: where this runs)
  */
-export function canBeBroughtIn (path) {
+export function canBeBroughtIn (path, { windows = ON_WINDOWS } = {}) {
   if (isDangerousTorrentFileName(path)) return false
+  if (windows && writtenPathHasColon(path)) return false
   const name = writtenFileName(path).toLowerCase()
   if (!name) return false
   const dot = name.lastIndexOf('.')

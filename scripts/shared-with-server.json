@@ -1,6 +1,6 @@
 {
   "about": "Files the app shares with the release index server (coordinator decision #387, 2026-11-11). `files`: the server's, byte for byte, copied by scripts/shared-from-server.mjs, which records each one's fingerprint here. `waitingForServer`: the app's copy is the right one and the server's changes in its next certified pin; then they move to `files`. `notShared`: same name, two different modules; each repo keeps its own.",
-  "serverCommit": "5909b4176d48a0aa8b3f330ce7c4305b9894df1c",
+  "serverCommit": "4754866dba9d6fc801d720b0df60b63d4e38beaa",
   "files": {
     "common/modules/anime/episodeFromName.js": "4db0985687d2c534b85be9dfeecf495d74eed7501ce467f1b62bf5e977f4d0aa",
     "common/modules/anime/anitomyParse.js": "f9fc7302df1041316e14c745480ab903304e92f46605f0acbbbad243d7907aec",
@@ -9,7 +9,7 @@
     "common/modules/anime/releaseTitleClean.js": "d95917d376a96e8ed1a9ec789b20618e0abba584e27cce79e81bb4621314294c",
     "common/modules/anime/titleOwnedTokens.js": "e16ca6e20faa85dd42187b4d22464262bfbba26f7b1cd8dbea2206da1d527950",
     "common/modules/anime/videoFiles.js": "e941bd10abf084f5d92766f98199a13848ca9da0ad36a42fe017782cbebac4d3",
-    "common/modules/torrentSafety.js": "472f5a271c4b53f5730b6f6840789b0166035f868eca738963d87501a186765c",
+    "common/modules/torrentSafety.js": "7d1176705aab6eb6d08c1f3b892a0f49fc8f2bf5657d1ead6751a2216ef29ff3",
     "common/modules/torrentEpisodes.js": "c9e90c2d09f8dbbf07bec593b4605e56173da7a7958700c502b5f46e18a029b8",
     "common/modules/seasonal/grab/airing.js": "4e00f4a31b4078401da9d63966b04733499f0388b12e1281992a935273d388c3",
     "common/modules/seasonal/grab/groupFold.js": "171e404fbf43573cc714989e8ec0fc6ec041772806a1bd762baf465ca8d83491",

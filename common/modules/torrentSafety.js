@@ -35,30 +35,64 @@ const DROPPED_ON_WRITE = /[<>:"|?*\u0000-\u001F]/g
 const DEVICE_NAME = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)$/i
 
 /**
+ * The parts a torrent file's path comes to once the path library has joined them and the file store has
+ * made its own path of them:
+ * - an empty part and `.` vanish and `..` takes the part before it away (so separators at the end are
+ *   ignored, and `evil.exe/x/..` is `evil.exe`);
+ * - the LAST part, and only it, loses the characters the store drops. When that leaves nothing (`:`,
+ *   `?`, a control character) or `.`, the store writes to the part before it, as it stands, colons and
+ *   all; when it leaves `..`, to the part before that.
+ * @param {string} fileName
+ * @returns {string[]}
+ */
+function writtenParts (fileName) {
+  const joined = []
+  for (const part of String(fileName || '').split(/[\x2f\x5c]/)) {
+    if (part === '' || part === '.') continue
+    if (part === '..') { joined.pop(); continue }
+    joined.push(part)
+  }
+  if (!joined.length) return joined
+  const last = joined.pop().replace(DROPPED_ON_WRITE, '')
+  if (last === '..') joined.pop()
+  else if (last !== '' && last !== '.') joined.push(last)
+  return joined
+}
+
+/**
  * The name a torrent file ends up under on disk, read from its path the way the file store and
- * Windows read it (security audit 2026-11-11, row 3 and its second pass):
- * - separators at the end are ignored, so `evil.exe/` is the file `evil.exe`;
- * - the last part loses the characters the store drops;
- * - a part that is `.` or comes to nothing (`:`, a space, `. .`) names nothing, and `..` takes the
- *   part before it away, so `evil.exe/:` and `evil.exe/x/..` are the file `evil.exe`;
- * - trailing dots and spaces are dropped, as Windows drops them.
+ * Windows read it (security audit 2026-11-11, row 3, its second pass, and the stream names of
+ * 2026-11-12):
+ * - the path's parts as the store writes them (`writtenParts`): `evil.exe/`, `evil.exe/:` and
+ *   `evil.exe/x/..` are the file `evil.exe`;
+ * - Windows reads `name:stream` as the file `name`: writing `evil.exe::$DATA` writes `evil.exe`, and
+ *   `evil.exe:x` makes an empty `evil.exe` with the bytes hidden in it. The store drops colons from the
+ *   last part only, so a path like `evil.exe::$DATA/:` (its last part comes to nothing) is written to
+ *   exactly such a name. So of every part only what stands before its first colon is the name;
+ * - trailing dots and spaces are dropped, as Windows drops them, and a part that comes to nothing
+ *   (a space, `. .`) names nothing.
  * Never the whole path: a path with no name left is the empty string.
  * @param {string} fileName a file's name or path inside a torrent
  * @returns {string}
  */
 export function writtenFileName (fileName) {
-  const parts = String(fileName || '').split(/[\x2f\x5c]/)
-  let end = parts.length
-  while (end > 0 && parts[end - 1] === '') end--
-  if (!end) return ''
-  parts[end - 1] = parts[end - 1].replace(DROPPED_ON_WRITE, '')
   const kept = []
-  for (const part of parts.slice(0, end)) {
-    if (part === '..') { kept.pop(); continue }
-    const name = part.replace(/[.\s]+$/u, '')
+  for (const part of writtenParts(fileName)) {
+    const colon = part.indexOf(':')
+    const name = (colon < 0 ? part : part.slice(0, colon)).replace(/[.\s]+$/u, '')
     if (name) kept.push(name)
   }
   return kept.at(-1) || ''
+}
+
+/**
+ * Whether the path a torrent file is written to still holds a colon (`writtenParts`). On Windows such
+ * a path names a stream inside a file or cannot be made at all, and no release needs one; elsewhere a
+ * colon is an ordinary character of a name. The caller knows which system it is on.
+ * @param {string} fileName a file's name or path inside a torrent
+ */
+export function writtenPathHasColon (fileName) {
+  return writtenParts(fileName).some((part) => part.includes(':'))
 }
 
 /**
