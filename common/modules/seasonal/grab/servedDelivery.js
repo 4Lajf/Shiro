@@ -22,7 +22,7 @@ import { findDangerousTorrentFiles } from '../../torrentSafety.js'
 import { foldGroupFamily } from './groupFold.js'
 import { servedNzbIdentity } from './usenetIndexers.js'
 import { lineContinuityRank, takenLineOf } from './releaseLine.js'
-import { sukebeiIdOf, sukebeiLinks, isSukebeiRow } from './sukebei.js'
+import { sukebeiIdOf, sukebeiLinks, isAdultRow } from './sukebei.js'
 
 const HEX40 = /^[0-9a-f]{40}$/
 
@@ -274,8 +274,8 @@ export function rankedDeliveryFor ({ body, answer = null, rows = [], allowAdult 
         ...(sukebeiIdOf(pick) != null ? { host: 'sukebei' } : {})
       })
     }
-    // Adult content off: a release listed on Sukebei is never taken (owner rule; sukebei.js).
-    if (!allowAdult && (isSukebeiRow(pick) || isSukebeiRow(row) || isSukebeiRow(item))) {
+    // Adult content off: an adult release (flagged so by the server, or listed on Sukebei) is never taken (owner rule; sukebei.js).
+    if (!allowAdult && (isAdultRow(pick) || isAdultRow(row) || isAdultRow(item))) {
       return { decision: 'refuse', reason: 'adult_blocked', detail: { cause: 'ranked_pick_sukebei', ranked: true } }
     }
     selectedFiles = Array.isArray(pick.selectedFiles) ? pick.selectedFiles : []

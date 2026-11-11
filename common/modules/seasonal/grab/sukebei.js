@@ -41,5 +41,13 @@ export function isSukebeiRow (row) {
   return [row.link, row.pageUrl, row.guid, row.nyaaUrl].some(isSukebeiUrl)
 }
 
+/**
+ * Whether a row is an adult release: one the server flags `adult: true` (it flags every Sukebei copy so, whatever AniList says of
+ * the show; held-replay 2026-11-11), or a Sukebei listing by any of its marks. This, not only the show's own adult flag, is what
+ * keeps a release from a viewer who has adult content off.
+ * @param {any} row
+ */
+export const isAdultRow = (row) => !!row && typeof row === 'object' && (row.adult === true || isSukebeiRow(row))
+
 /** Whether this viewer sees adult releases at all (Settings: adult content is not 'none'). @param {{ adult?: string } | null | undefined} app */
 export const adultAllowed = (app) => (app?.adult || 'none') !== 'none'

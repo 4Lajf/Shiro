@@ -5,7 +5,7 @@
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/sukebei-rows-selftest.mjs
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { sukebeiIdOf, sukebeiLinks, isSukebeiRow, isSukebeiUrl, adultAllowed } from '../common/modules/seasonal/grab/sukebei.js'
+import { sukebeiIdOf, sukebeiLinks, isSukebeiRow, isSukebeiUrl, isAdultRow, adultAllowed } from '../common/modules/seasonal/grab/sukebei.js'
 import { releaseIndexSearchRows, setReleaseIndexCandidateSource } from '../common/modules/seasonal/grab/releaseIndexSearch.js'
 import { rankedDeliveryFor } from '../common/modules/seasonal/grab/servedDelivery.js'
 import { rankedModalView } from '../common/modules/seasonal/grab/rankedModal.js'
@@ -16,7 +16,8 @@ import { directTorrentMetadataUrls } from '../common/modules/seasonal/grab/torre
 const hex = (c) => c.repeat(40)
 const T = { anilistId: 70, nextEpisode: 5 }
 const NYAA = { btih: hex('a'), name: '[Grp] Show - 05 (1080p)', size: 1e9, nyaa: 1234567, uploaded: '2026-11-01T00:00:00Z' }
-const SUKEBEI = { btih: hex('b'), name: '[Grp] Show - 05 (Uncensored 1080p)', size: 1e9, nyaa: null, sukebei: 4321987, source: ['sukebei'], uploaded: '2026-11-01T00:00:00Z' }
+// The server's row for a Sukebei copy, field for field (held-replay 2026-11-11, index branch claude/sukebei-row-site 77fc9395).
+const SUKEBEI = { btih: hex('b'), name: '[Grp] Show - 05 (Uncensored 1080p)', size: 1e9, nyaa: null, sukebei: 4321987, source: ['sukebei'], adult: true, uploaded: '2026-11-01T00:00:00Z' }
 const TOSHO = { btih: hex('c'), name: '[Grp] Show - 05 (720p)', size: 5e8, atId: 777, uploaded: '2026-11-01T00:00:00Z' }
 const NEITHER = { btih: hex('d'), name: '[Grp] Show - 05 (480p)', size: 2e8 }
 
@@ -31,6 +32,25 @@ assert.equal(adultAllowed({}), false)
 assert.equal(adultAllowed(null), false)
 assert.equal(adultAllowed({ adult: 'adult' }), true)
 assert.equal(adultAllowed({ adult: 'hentai' }), true)
+
+// The server's adult flag alone hides and refuses too: a release it flags `adult: true` with no Sukebei mark (a Nyaa row, a /rank
+// row with an empty page link) is an adult release all the same.
+assert.equal(isAdultRow(SUKEBEI), true)
+assert.equal(isAdultRow({ ...NYAA, adult: true }), true)
+assert.equal(isAdultRow({ kind: 'torrent', hash: hex('e'), host: 'sukebei', link: '', pageUrl: '' }), true)
+for (const row of [NYAA, TOSHO, NEITHER, { ...NYAA, adult: false }, { ...NYAA, adult: 'true' }, null, {}]) assert.equal(isAdultRow(row), false)
+{
+  setReleaseIndexCandidateSource(() => [{ ...NYAA, adult: true }, TOSHO])
+  assert.deepEqual(releaseIndexSearchRows(T, { primary: true }).map((r) => r.infoHash), [hex('c')], 'adult content off: a flagged Nyaa row is not among the rows')
+  assert.deepEqual(releaseIndexSearchRows(T, { primary: true, allowAdult: true }).map((r) => r.infoHash), [hex('a'), hex('c')])
+  const flagged = { key: 'kf', kind: 'torrent', hash: hex('a'), title: NYAA.name, host: 'nyaa', link: 'https://nyaa.si/download/1234567.torrent', pageUrl: '', adult: true, size: 1e9 }
+  const body = { pick: { btih: hex('a'), pass: true, name: NYAA.name }, sections: { recommended: [flagged], unconfirmed: [], usenet: [], private: [], foreign: [], possible: [], unseeded: [], raw: [flagged] } }
+  assert.equal(rankedDeliveryFor({ body, rows: [] }).reason, 'adult_blocked')
+  assert.equal(rankedDeliveryFor({ body, rows: [], allowAdult: true }).decision, 'take')
+  assert.equal(rankedModalView(body, { episode: 5 }).results.length + rankedModalView(body, { episode: 5 }).rawResults.length, 0)
+  assert.equal(rankedModalView(body, { episode: 5, allowAdult: true }).results.length, 1)
+  setReleaseIndexCandidateSource(null)
+}
 
 // --- the episode's rows, as AutoGrab reads them ---
 setReleaseIndexCandidateSource(() => [NYAA, SUKEBEI, TOSHO, NEITHER])
@@ -129,5 +149,6 @@ const modal = read('../common/modules/seasonal/grab/rankedModal.js')
 assert.equal((modal.match(/rankedModalView\((file|got\.body), \{ episode, checks, allowAdult \}\)/g) || []).length, 2)
 assert.ok(modal.includes('const allowAdult = adultAllowed(app)'))
 assert.ok(read('../common/modules/seasonal/grab/releaseIndexClient.js').includes('sukebei: Number.isSafeInteger(r.sukebei) && r.sukebei > 0 ? r.sukebei : null,'))
+assert.ok(read('../common/modules/seasonal/grab/releaseIndexClient.js').includes('...(r.adult === true ? { adult: true } : {}),'), "the server's adult flag reaches the rows AutoGrab reads")
 
 console.log('sukebei-rows selftest: PASS')

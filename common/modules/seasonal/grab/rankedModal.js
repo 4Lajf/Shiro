@@ -9,7 +9,7 @@
  */
 import { rankPrefsFor } from './rankPrefs.js'
 import { unmeasuredProven, applySeederCheck } from './modalView.js'
-import { isSukebeiRow, isSukebeiUrl, adultAllowed } from './sukebei.js'
+import { isAdultRow, isSukebeiUrl, adultAllowed } from './sukebei.js'
 
 /** The modal's plain words for a list the server could not give (no technical detail: owner, no technical tooltips). */
 export const RANK_OUTAGE_MESSAGES = Object.freeze({
@@ -154,8 +154,9 @@ export function underTheirRelease (rows, copies) {
  */
 export function rankedModalView (body, { episode = null, checks = {}, now = Date.now(), allowAdult = false } = {}) {
   const s = body?.sections || {}
-  // Adult content off: no row listed on Sukebei is shown, in any section, and no Sukebei mirror of another row (sukebei.js).
-  const shown = (/** @type {any} */ r) => allowAdult || !isSukebeiRow(r)
+  // Adult content off: no adult row (the server's `adult: true`, or a Sukebei listing) is shown, in any section, and no Sukebei
+  // mirror of another row (sukebei.js).
+  const shown = (/** @type {any} */ r) => allowAdult || !isAdultRow(r)
   /** @type {Map<string, any>} */
   const byKey = new Map()
   const card = (/** @type {any} */ r) => {

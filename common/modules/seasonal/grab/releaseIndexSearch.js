@@ -14,7 +14,7 @@
 
 import { ANIMETOSHO_SITE } from './animetoshoHosts.js'
 import { servedNzbIdentity } from './usenetIndexers.js'
-import { sukebeiIdOf, sukebeiLinks } from './sukebei.js'
+import { sukebeiIdOf, sukebeiLinks, isAdultRow } from './sukebei.js'
 
 /** @type {((target: any) => Array<{ btih: string, name?: string, size?: number | null, nyaa?: number | null, atId?: number | null, uploaded?: string | null }>) | null} */
 let source = null
@@ -61,8 +61,8 @@ function sourceRows (target, fns = [source, ...extraSources]) {
  * index's tracker scrape as the seeder count, and a release the index found on Anime Tosho NEW marked as listed there (a listing
  * note, not a trust signal: trust is the server's).
  *
- * `allowAdult`: the viewer has adult content on. Without it a release listed on Sukebei (`sukebei: <number>`, sukebei.js) is not
- * among the rows at all, so it is neither listed nor taken.
+ * `allowAdult`: the viewer has adult content on. Without it an adult release (the server's `adult: true`, or a Sukebei listing,
+ * `sukebei: <number>`; sukebei.js) is not among the rows at all, so it is neither listed nor taken.
  * @param {any} target
  * @param {{ primary?: boolean, allowAdult?: boolean }} [opts]
  * @returns {import('./types.js').NyaaItem[]}
@@ -79,7 +79,7 @@ export function releaseIndexSearchRows (target, { primary = false, allowAdult = 
     // A Sukebei listing is named by its own field; its number is never read as a nyaa.si one.
     const sukebei = sukebeiIdOf(row)
     const onNyaa = sukebei == null && Number.isSafeInteger(nyaa) && nyaa > 0
-    if (sukebei != null && !allowAdult) continue
+    if (!allowAdult && isAdultRow(row)) continue
     const title = typeof row?.name === 'string' ? row.name.trim() : ''
     // A row the latest index run no longer finds is shown in Possibly inaccurate only (owner 2026-11-03); AutoGrab never takes it.
     if (row?.stale === true) continue
