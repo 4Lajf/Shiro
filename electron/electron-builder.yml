@@ -7,10 +7,11 @@ publish:
   - provider: github
     owner: 4Lajf
     repo: Shiru
-electronDownload:
-  mirror: https://craftationgaming.com/api/packages/electron/
-  customDir: "42.3.0"
-  isVerifyChecksum: false
+# The original app's own Electron build (extra audio codecs), from the original's server. Before each packaging,
+# scripts/verifiedElectron.cjs fetches it and fails the build unless its SHA-256 is the one pinned in electron-checksums.json;
+# the build takes Electron only from the folder that script fills, and downloads none by itself.
+beforePack: ./scripts/verifiedElectron.cjs
+electronDist: node_modules/.cache/shiru-electron/42.3.0
 protocols:
   name: shiru
   schemes:
