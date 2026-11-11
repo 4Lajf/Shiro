@@ -3,7 +3,8 @@
 // technical word. Owner rule: no technical terms in anything a viewer reads.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { plainStatusLine, joinLines, plainTorrentNotice, plainUsenetError, plainSyncplayError, plainFileError, plainErrorDescription, plainErrorNote, plainShownError, plainMigrationStatus } from '../common/modules/plainWords.js'
+import { RANK_OUTAGE_MESSAGES } from '../common/modules/seasonal/grab/rankedModal.js'
+import { plainStatusLine, joinLines, plainTorrentNotice, plainUsenetError, plainSyncplayError, plainFileError, plainErrorDescription, plainErrorNote, plainShownError, plainMigrationStatus, ownLines } from '../common/modules/plainWords.js'
 
 const TECHNICAL = /torrent|magnet|tracker|seeder|cache|reannounce|engine|webtorrent|\bport\b|\bhttp\b|\b\d{3}\b|too many requests|unavailable/i
 
@@ -35,6 +36,27 @@ assert.ok(notices.length >= 8, `found ${notices.length} engine notices; the patt
 for (const { type, text } of notices) {
   const shown = plainTorrentNotice(type, text)
   assert.ok(!TECHNICAL.test(shown.title) && !TECHNICAL.test(shown.description), `${type} "${text}" -> "${shown.title}: ${shown.description}"`)
+}
+// The release window's own messages reach the empty-state card as lists of their sentences, which the card shows as written
+// (2026-11-11: "Episode 5 airs Sat Nov 14 2026." and the outage lines were shown as "Something went wrong. Try again in a minute.").
+assert.deepEqual(ownLines('Episode 5 airs Sat Nov 14 2026.'), ['Episode 5 airs Sat Nov 14 2026.'])
+for (const line of Object.values(RANK_OUTAGE_MESSAGES)) {
+  const lines = ownLines(line)
+  assert.equal(lines.join(' '), line, 'nothing of the message is lost')
+  assert.ok(lines.length >= 1 && lines.every((l) => /[.!?]$/.test(l)), line)
+  // What went wrong before: the same text as a plain string is taken for raw text and replaced.
+  assert.notEqual(plainShownError(line), line)
+}
+assert.deepEqual(ownLines("Shiru couldn't reach the release list. Check your connection and try again."), ["Shiru couldn't reach the release list.", 'Check your connection and try again.'])
+assert.deepEqual(ownLines(null), [])
+{
+  const win = readFileSync(new URL('../common/modals/torrent/components/ReleaseSearch.svelte', import.meta.url), 'utf8')
+  assert.equal((win.match(/message: \[notAired\]/g) || []).length, 2, 'both "not aired yet" places hand the card a list')
+  assert.ok(win.includes('message: ownLines(got.message)'), "the outage line is handed over as the app's own")
+  assert.ok(!/message: (notAired|got\.message)\b/.test(win), 'no own message is handed over as a plain string')
+  const card = readFileSync(new URL('../common/components/cards/ErrorCard.svelte', import.meta.url), 'utf8')
+  // The card's own rule this relies on (upstream's): one error whose message is a list is shown line by line.
+  assert.ok(card.includes('errors?.length === 1 && Array.isArray(errors[0].message)') && card.includes('{errors[0].message[0]}') && card.includes('errors[0].message.slice(1)'))
 }
 // A library's own error text never reaches the viewer as it is.
 assert.deepEqual(plainTorrentNotice('error', 'Error: ECONNRESET at TCP.onStreamRead'), { title: 'Downloads', description: 'A download ran into a problem.' })

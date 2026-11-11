@@ -184,8 +184,20 @@ export function plainFileError (raw) {
 }
 
 /**
+ * A message the app itself wrote, for the empty-state card (ErrorCard.svelte, upstream's): its sentences as a list, which the card
+ * shows as written, the first one large and the rest under it, with no "Something went wrong." above. A plain string there is taken
+ * for a library's or a source's raw text and gets `plainShownError` (2026-11-11: "Episode 5 airs Sat Nov 14 2026." and "Shiru
+ * couldn't reach the release list..." were shown as "Something went wrong. Try again in a minute.").
+ * @param {string | null | undefined} text
+ * @returns {string[]}
+ */
+export function ownLines (text) {
+  return String(text ?? '').split(/(?<=[.!?…])\s+(?=[A-Z])/).map((s) => s.trim()).filter(Boolean)
+}
+
+/**
  * An error the empty-state card shows (ErrorCard.svelte via ErrorLine.svelte): the code's or a source's own text, in plain words.
- * The raw text stays behind a "Details" fold there.
+ * The raw text stays behind a "Details" fold there. The app's own messages never come here: they are handed over as `ownLines`.
  * @param {string | null | undefined} raw
  * @returns {string}
  */

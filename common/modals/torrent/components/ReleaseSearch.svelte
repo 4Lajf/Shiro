@@ -2,7 +2,7 @@
   import { settings, isAuthorized } from '@/modules/settings.js'
   import { rememberEmptyWindow } from '@/modules/seasonal/grab/waitingForRelease.js'
   import { debounce, matchPhrase, fastPrettyBytes } from '@/modules/util.js'
-  import { plainUsenetError } from '@/modules/plainWords.js'
+  import { plainUsenetError, ownLines } from '@/modules/plainWords.js'
   import { add, stage } from '@/modules/torrent.js'
   import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
   import { displayCardType, modalResolution, scrapeableHash, releasePageUrl, modalDeliveryRoute, readSeederChecks, saveSeederChecks, releaseHostLabel } from '@/modules/seasonal/grab/modalView.js'
@@ -298,7 +298,7 @@
     const emptyResult = (msg) => /found no results|no matching releases|none were usable/i.test(String(msg || ''))
     if (errorsArray.some(emptyResult)) {
       const notAired = notAiredMessage()
-      if (notAired) return { errors: [{ message: notAired }], errorCardOnly: true }
+      if (notAired) return { errors: [{ message: [notAired] }], errorCardOnly: true }
     }
     // Empty-source replies → readable ErrorCard, not striped extension error rows
     if (errorsArray.length && errorsArray.every(emptyResult)) {
@@ -373,13 +373,14 @@
     if (got.view && !rankedViewIsEmpty(got.view)) return Promise.resolve(null)
     if (got.status === 'ok' || got.status === 'none') {
       const notAired = notAiredMessage()
-      if (notAired) return Promise.resolve({ errors: [{ message: notAired }], errorCardOnly: true })
+      if (notAired) return Promise.resolve({ errors: [{ message: [notAired] }], errorCardOnly: true })
       // Only streamed officially: "No results found." and the line under it that opens the show's page.
       if (officialStreams(search?.media).length) return Promise.resolve({ errors: [{ message: 'found no results' }], errorCardOnly: true })
       // No release ever found (design accepted 2026-11-10 23:08): the episode is waited for (`emptyEnding`) and the card says so.
       return Promise.resolve({ errors: [{ message: ['No release of this episode has been found yet.', 'We keep checking.'] }], errorCardOnly: true })
     }
-    return Promise.resolve({ errors: [{ message: got.message }], errorCardOnly: true })
+    // The outage lines are the app's own (rankedModal.js RANK_OUTAGE_MESSAGES): shown as written.
+    return Promise.resolve({ errors: [{ message: ownLines(got.message) }], errorCardOnly: true })
   }
 
   /**
