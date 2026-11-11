@@ -1,8 +1,7 @@
 <script context='module'>
   import { settings } from '@/modules/settings.js'
-  import { rememberEmptyWindow, automaticDownloads } from '@/modules/seasonal/grab/waitingForRelease.js'
+  import { rememberEmptyWindow, waitPromiseFor } from '@/modules/seasonal/grab/waitingForRelease.js'
   import { clickedRowPayload, bytesToBase64 } from '@/modules/seasonal/grab/clickedRow.js'
-  import { waitPromise } from '@/modules/seasonal/grab/waitingEpisodes.js'
   import { debounce, matchPhrase, fastPrettyBytes } from '@/modules/util.js'
   import { plainUsenetError, ownLines, WORDS } from '@/modules/plainWords.js'
   import { add, stage } from '@/modules/torrent.js'
@@ -380,7 +379,7 @@
       if (officialStreams(search?.media).length) return Promise.resolve({ errors: [{ message: 'found no results' }], errorCardOnly: true })
       // No release ever found (design accepted 2026-11-10 23:08): the episode is waited for (`emptyEnding`) and the card says so,
       // unless nothing is promised for it (a Completed or Dropped show is never waited for: `waitPromise`).
-      return Promise.resolve({ errors: [{ message: waitPromise({ status: listStatusOf(search?.media), autoGrab: automaticDownloads() }) ? ['No release of this episode has been found yet.', 'We keep checking.'] : ['No release of this episode has been found yet.'] }], errorCardOnly: true })
+      return Promise.resolve({ errors: [{ message: promised ? ['No release of this episode has been found yet.', 'We keep checking.'] : ['No release of this episode has been found yet.'] }], errorCardOnly: true })
     }
     // The outage lines are the app's own (rankedModal.js RANK_OUTAGE_MESSAGES): shown as written.
     return Promise.resolve({ errors: [{ message: ownLines(got.message) }], errorCardOnly: true })
@@ -408,14 +407,24 @@
   // What the app will do for this episode, so the window says only that (waitingEpisodes.js `waitPromise`; audit 2026-11-11): it
   // arrives by itself only for a show on a list AutoGrab downloads for, with automatic downloads on; any other show gets a note in
   // the Inbox; a Completed or Dropped show is promised nothing and is not stored.
-  const listStatusOf = (media) => media?.mediaListEntry?.status || null
-  $: promised = waitPromise({ status: listStatusOf(search?.media), autoGrab: automaticDownloads() })
+  // Read from the viewer's list (waitPromiseFor), for the show the window is open on; unknown until it is read, and then nothing is
+  // promised or stored yet.
+  /** @type {'arrives' | 'note' | null | undefined} */
+  let promised
+  let promisedFor = null
+  $: if (search?.media?.id !== promisedFor) {
+    promisedFor = search?.media?.id ?? null
+    promised = undefined
+    const id = promisedFor
+    if (id != null) waitPromiseFor(id).then((p) => { if (promisedFor === id) promised = p }, () => { if (promisedFor === id) promised = 'note' })
+  }
   $: if (emptyEnding && promised && search?.media?.id && search?.episode) rememberEmptyWindow({ anilistId: search.media.id, episode: Number(search.episode), title: anilistClient.title(search.media) || null })
   $: arrivesLine = promised === 'arrives' ? 'It will arrive by itself when someone shares it.' : promised === 'note' ? 'You will get a note in your Inbox when someone shares it.' : ''
 
   $: queries = rankMode ? null : queryExtensions({ ...search })
   $: if (rankMode && search) rankList({ ...search }, wantRes)
-  $: errors = rankMode ? rankErrors(ranked) : getErrors({ ...search }, queries)
+  // (`promised` is read by rankErrors: the card is worked out again once it is known.)
+  $: errors = rankMode ? (promised, rankErrors(ranked)) : getErrors({ ...search }, queries)
   $: streams = officialStreams(search?.media)
   /** The show's info page, opened on its videos (trailers and the official streams). */
   function openShowVideos () {

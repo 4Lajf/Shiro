@@ -128,12 +128,17 @@ assert.deepEqual(CHECKED_STATUSES, ['CURRENT', 'REPEATING', 'PLANNING', 'PAUSED'
   assert.ok(read('../common/modules/seasonal/grab/client.js').includes('const WAITED_STATUSES = CHECKED_STATUSES'), "AutoGrab's check and the promise use one list")
   // The window: its lines come from the same rule, and an episode promised nothing is not stored.
   const win = read('../common/modals/torrent/components/ReleaseSearch.svelte')
-  assert.ok(win.includes('$: promised = waitPromise({ status: listStatusOf(search?.media), autoGrab: automaticDownloads() })'))
+  // The window reads the promise from the viewer's list (waitPromiseFor), the list the change is acted on with: never from the
+  // show's own data, which does not always carry its list entry.
+  assert.ok(win.includes('waitPromiseFor(id).then((p) => { if (promisedFor === id) promised = p }'))
+  assert.ok(!/mediaListEntry\?\.status/.test(win.slice(win.indexOf('let promisedFor'), win.indexOf('$: arrivesLine'))))
+  assert.ok(app.includes('export async function waitPromiseFor (anilistId)') && app.includes('const entry = (await listEntries()).find((e) => Number(e?.media?.id) === Number(anilistId))'))
   assert.ok(win.includes("promised === 'arrives' ? 'It will arrive by itself when someone shares it.' : promised === 'note' ? 'You will get a note in your Inbox when someone shares it.' : ''"))
   assert.ok(win.includes('$: if (emptyEnding && promised && search?.media?.id && search?.episode) rememberEmptyWindow('))
   assert.ok(!/\$settings\.seasonal\?\.autoGrab && \$settings\.seasonal\?\.enabled !== false && isAuthorized\(\)\s*\? 'It will arrive/.test(win), 'the old rule (automatic downloads on = arrives, whatever the list) is gone')
   assert.equal((win.match(/We keep checking/g) || []).length, 2, '"We keep checking" is said in two places, each only when promised')
-  assert.ok(win.includes("waitPromise({ status: listStatusOf(search?.media), autoGrab: automaticDownloads() }) ? ['No release of this episode has been found yet.', 'We keep checking.'] : ['No release of this episode has been found yet.']"))
+  assert.ok(win.includes("message: promised ? ['No release of this episode has been found yet.', 'We keep checking.'] : ['No release of this episode has been found yet.']"))
+  assert.ok(win.includes('$: errors = rankMode ? (promised, rankErrors(ranked)) : getErrors({ ...search }, queries)'), 'the card follows the promise once it is read')
   assert.ok(win.includes('{#if promised}<div>We keep checking. {arrivesLine}</div>{/if}'))
 }
 console.log('waiting-episodes selftest: ok')

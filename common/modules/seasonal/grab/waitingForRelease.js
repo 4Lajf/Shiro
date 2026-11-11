@@ -51,6 +51,19 @@ async function listEntries () {
 // Signed out, AutoGrab downloads nothing (client.js runSweep): a waited-for episode then gets the Inbox line.
 export const automaticDownloads = () => { const s = getSeasonalSettings(); return !!(s.enabled && s.autoGrab) && Helper.isAuthorized() }
 
+/**
+ * What the app will do for a show's episode whose release window offers nothing ('arrives', 'note' or null: waitingEpisodes.js
+ * `waitPromise`), read from the viewer's list itself: the same list a change is acted on with (`onWaitedChange`), so the window's
+ * line and what then happens cannot differ. (A show's own data does not always carry its list entry: seen 2026-11-11, a show on
+ * Watching was told "a note in your Inbox" and would have downloaded by itself.)
+ * @param {number} anilistId
+ * @returns {Promise<'arrives' | 'note' | null>}
+ */
+export async function waitPromiseFor (anilistId) {
+  const entry = (await listEntries()).find((e) => Number(e?.media?.id) === Number(anilistId))
+  return waitPromise({ status: entry?.status || entry?.media?.mediaListEntry?.status || null, autoGrab: automaticDownloads() })
+}
+
 /** Work out the drawer's rows again (and forget what is done). */
 export async function refreshWaitingShows () {
   const entries = await listEntries()
