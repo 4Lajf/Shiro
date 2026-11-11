@@ -50,11 +50,18 @@ export function seedingLimitReached (counts, settings) {
 }
 
 /**
- * Why a finished download is not being shared, for its row; '' when it is shared, or when the viewer paused it.
+ * Why a finished download is not being shared, for its row; '' when it is shared, or when the viewer paused it. One sentence, with
+ * the setting's own name and the viewer's own number (owner 2026-11-11 answered "what" to "Not shared: your sharing limit is used
+ * by rarer downloads").
  * @param {any} row a torrent as the worker lists it
+ * @param {unknown} [limit] the Seeding Limit setting
  */
-export function notSharedWhy (row) {
-  return row?.stopped && row.stoppedByLimit ? 'Not shared: your sharing limit is used by rarer downloads' : ''
+export function notSharedWhy (row, limit) {
+  if (!(row?.stopped && row.stoppedByLimit)) return ''
+  const n = Number(limit)
+  return n > 0
+    ? `Not shared right now: the ${WORDS.seedingLimit} is ${n} download${n === 1 ? '' : 's'} at a time, and others are rarer.`
+    : `Not shared right now: the ${WORDS.seedingLimit} is reached, and others are rarer.`
 }
 
 /** @param {{ downloading: number, paused: number, seeding: number, completed: number }} counts */

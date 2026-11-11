@@ -1210,8 +1210,8 @@ const points = {
     check('limit 2: all four files are on disk', allThere([s1, s2, s3, s4]), diskOf(downloads))
     // Owner 2026-11-10 (seeding limit keeps the rarest sharing): a row the limit stopped says why; one that shares says nothing extra.
     const tips = await Promise.all([s1, s4].map((r) => cardStatusTip(app, r)))
-    check('limit 2: a stopped row says "Not shared: your sharing limit is used by rarer downloads"; a sharing row has no such line',
-      tips[0] === 'Not shared: your sharing limit is used by rarer downloads' && tips[1] == null, tips)
+    check('limit 2: a stopped row\'s status word says why on hover ("Not shared right now: the Seeding Limit is 2 downloads at a time, and others are rarer."); a sharing row says nothing',
+      tips[0] === 'Not shared right now: the Seeding Limit is 2 downloads at a time, and others are rarer.' && tips[1] == null, tips)
     const older = await leech(swarm, app, s1)
     const newer = await leech(swarm, app, s4)
     check('limit 2: another peer gets nothing of an older one and all of a newer one', older === 0 && newer === s4.size, { older, newer })

@@ -242,11 +242,11 @@
                search for new episodes"). One row per show; Remove stops waiting for that show's episodes, one click, no question. -->
           {#if $waitingShows.length && !searchText?.length}
             <div class='waiting-list mt-20'>
-              <div class='font-weight-semi-bold mb-5'>Waiting for a release</div>
+              <div class='font-weight-semi-bold mb-5'>Still looking for</div>
               {#each $waitingShows as row (row.anilistId)}
                 <div class='d-flex align-items-center py-5'>
                   <span class='flex-1 mw-0 text-truncate'>{#if knownTitle(row)}{knownTitle(row)}{:else}{#await fetchedTitle(row)}…{:then title}{title}{/await}{/if} · {episodesText(row.episodes)}</span>
-                  <button type='button' class='btn btn-sm btn-link text-muted flex-shrink-0' use:click={() => removeWaitingShow(row.anilistId, row.episodes)}>Remove</button>
+                  <button type='button' class='btn btn-sm btn-link text-muted flex-shrink-0' use:click={() => removeWaitingShow(row.anilistId, row.episodes)}>Stop looking</button>
                 </div>
               {/each}
             </div>

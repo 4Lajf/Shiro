@@ -3,6 +3,7 @@
   import { click } from '@/modules/lib/click.js'
   import { fastPrettyBytes, since, matchPhrase, createListener } from '@/modules/util.js'
   import { humanDayTime } from '@/modules/humanDate.js'
+  import LinkNote from './LinkNote.svelte'
   import { getEpisodeMetadataForMedia, getKitsuMappings } from '@/modules/anime/anime.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import { COMMON } from '@/modules/bridge.js'
@@ -925,6 +926,7 @@
         </div>
       </div>
     {/if}
+    <LinkNote {result} />
   </div>
   <div bind:this={card} class='position-absolute rounded-3 bd-highlight opacity-transition-hack' class:border-best={type === 'best'} class:border-magnet={type === 'magnet'} class:border-warning-dim={errorType === 'warning'} class:border-danger-dim={errorType === 'error'} />
 </div>

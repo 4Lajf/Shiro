@@ -17,9 +17,10 @@ const CLICK_TIMEOUT_MS = 6_000
 /**
  * @param {{ link?: string, hash?: string, infoHash?: string, title?: string, toshoUrl?: string, nyaaUrl?: string, guid?: string, mirrors?: Array<{ url?: string }> }} row
  * @param {{ fetchImpl?: typeof fetch, timeoutMs?: number, tries?: number, sleepImpl?: (ms: number) => any, trackers?: unknown[] }} [deps] for tests
- * @returns {Promise<{ id: Uint8Array | string, kind: 'torrent_bytes' | 'magnet' | 'as_listed' | 'rejected', error?: string }>}
+ * @returns {Promise<{ id: Uint8Array | string, kind: 'torrent_bytes' | 'magnet' | 'as_listed' | 'rejected', error?: string, mismatch?: { link: string, got: string | null, expected: string } }>}
  *   `id`: the release's verified .torrent bytes, a magnet for its hash, the row's link as listed (no hash to check), or '' when
- *   nothing may be started (`kind: 'rejected'`: the row's own magnet names another release)
+ *   nothing may be started (`kind: 'rejected'`: the row's own magnet names another release). `mismatch`: one of the row's links
+ *   answered with another release's .torrent (linkMismatch.js says so to the viewer)
  */
 export async function clickedRowPayload (row, deps = {}) {
   const link = String(row?.link || '').trim()
@@ -35,7 +36,8 @@ export async function clickedRowPayload (row, deps = {}) {
     ...deps
   })
   if (!resolved.payload) return { id: '', kind: 'rejected', error: resolved.error }
-  return { id: resolved.payload, kind: resolved.kind }
+  const wrong = resolved.mismatches?.[0]
+  return { id: resolved.payload, kind: resolved.kind, ...(wrong ? { mismatch: { link: wrong.url, got: wrong.got, expected: hash } } : {}) }
 }
 
 /** .torrent bytes as the text a play hands the engine (`add(..., base64 = true)`). @param {Uint8Array} bytes */

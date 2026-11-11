@@ -1,7 +1,9 @@
 <script context='module'>
   import { settings } from '@/modules/settings.js'
   import { rememberEmptyWindow, waitPromiseFor } from '@/modules/seasonal/grab/waitingForRelease.js'
+  import { emptyWindowLines } from '@/modules/seasonal/grab/waitingEpisodes.js'
   import { clickedRowPayload, bytesToBase64 } from '@/modules/seasonal/grab/clickedRow.js'
+  import { noteLinkMismatch, mismatchDetail, LINK_MISMATCH_LINE } from '@/modules/seasonal/grab/linkMismatch.js'
   import { airsLine, humanDayTime } from '@/modules/humanDate.js'
   import ErrorDetails from '@/components/ErrorDetails.svelte'
   import { debounce, matchPhrase, fastPrettyBytes } from '@/modules/util.js'
@@ -324,6 +326,14 @@
     const at = next?.airingAt ? next.airingAt * 1000 : next?.timeUntilAiring ? Date.now() + next.timeUntilAiring * 1000 : null
     return { what, at }
   }
+  /** The unaired line shows its day in place of the countdown for a few seconds after a tap or Enter (no hover on touch / TV). */
+  let airDayShown = false
+  let airDayTimer = null
+  function showAirDay () {
+    airDayShown = true
+    clearTimeout(airDayTimer)
+    airDayTimer = setTimeout(() => { airDayShown = false }, 4_000)
+  }
   /** The time now, moved on twice a minute while the window is open: the countdown of an unaired episode counts down. */
   const minute = readable(Date.now(), (set) => {
     const timer = setInterval(() => set(Date.now()), 30_000)
@@ -393,7 +403,7 @@
       if (officialStreams(search?.media).length) return Promise.resolve({ errors: [{ message: 'found no results' }], errorCardOnly: true })
       // No release ever found (design accepted 2026-11-10 23:08): the episode is waited for (`emptyEnding`) and the card says so,
       // unless nothing is promised for it (a Completed or Dropped show is never waited for: `waitPromise`).
-      return Promise.resolve({ errors: [{ message: promised ? ['No release of this episode has been found yet.', 'We keep checking.'] : ['No release of this episode has been found yet.'] }], errorCardOnly: true })
+      return Promise.resolve({ errors: [{ message: emptyWindowLines('none', promised) }], errorCardOnly: true })
     }
     // The outage lines are the app's own (rankedModal.js RANK_OUTAGE_MESSAGES): shown as written.
     return Promise.resolve({ errors: [{ message: ownLines(got.message) }], errorCardOnly: true, raw: `release list: ${got.status}${got.retryAfterSeconds ? `, asked to wait ${got.retryAfterSeconds} s` : ''}${got.error ? `, ${got.error}` : ''}` })
@@ -433,7 +443,6 @@
     if (id != null) waitPromiseFor(id).then((p) => { if (promisedFor === id) promised = p }, () => { if (promisedFor === id) promised = 'note' })
   }
   $: if (emptyEnding && promised && search?.media?.id && search?.episode) rememberEmptyWindow({ anilistId: search.media.id, episode: Number(search.episode), title: anilistClient.title(search.media) || null })
-  $: arrivesLine = promised === 'arrives' ? 'It will arrive by itself when someone shares it.' : promised === 'note' ? 'You will get a note in your Inbox when someone shares it.' : ''
 
   $: queries = rankMode ? null : queryExtensions({ ...search })
   $: if (rankMode && search) rankList({ ...search }, wantRes)
@@ -747,6 +756,16 @@
   function rowNotStarted () {
     toast.error('This release was not started', { description: 'Its link leads to a different release. Pick another one.', raw: startError, duration: 8_000 })
   }
+  /**
+   * The clicked release's link answered with a different file and the right release was started another way (clickedRow.js): said
+   * once here, and on the release's row while the window lists it again (LinkNote.svelte). Owner 2026-11-11: not silent.
+   * @param {{ mismatch?: import('@/modules/seasonal/grab/linkMismatch.js').LinkMismatch }} payload
+   */
+  function linkAnsweredWrong (payload) {
+    if (!payload?.mismatch) return
+    noteLinkMismatch(payload.mismatch)
+    toast.warning(LINK_MISMATCH_LINE, { raw: mismatchDetail(payload.mismatch), duration: 10_000 })
+  }
 
   async function play (result) {
     if (starting) return
@@ -770,6 +789,7 @@
     starting = true
     const payload = await clickedRowPayload(result).finally(() => { starting = false })
     if (!payload.id) { startError = `${payload.error || 'rejected'} (${result.hash || 'no hash'}, ${result.link || 'no link'})`; return rowNotStarted() }
+    linkAnsweredWrong(payload)
     const bytes = payload.id instanceof Uint8Array
     add(bytes ? bytesToBase64(payload.id) : payload.id, asked, result.hash, undefined, bytes)
     close()
@@ -819,6 +839,7 @@
     starting = true
     const payload = await clickedRowPayload(result).finally(() => { starting = false })
     if (!payload.id) { startError = `${payload.error || 'rejected'} (${result.hash || 'no hash'}, ${result.link || 'no link'})`; return rowNotStarted() }
+    linkAnsweredWrong(payload)
     stage(payload.id, asked, result.hash, undefined, served?.episodes, served?.opts)
     toast.success('Queued for download')
     // A picked release ends the search (owner 2026-11-02: "after clicking an episode the modal should close").
@@ -1070,6 +1091,7 @@
 
   onDestroy(() => {
     clearTimeout(timeoutHandle)
+    clearTimeout(airDayTimer)
     $results = {}
     search = null
     best = null
@@ -1223,7 +1245,12 @@
             <!-- Not aired yet: a countdown, the day in the hover text (owner 2026-11-11). The card's own look (ErrorCard.svelte). -->
             {@const airs = airsLine(errorResult.notAired.what, errorResult.notAired.at, { now: $minute })}
             <div class='p-20 d-flex align-items-center justify-content-center w-full h-410'>
-              <div class='font-size-22 text-center text-muted' title={airs.date || undefined}>{airs.line}</div>
+              {#if airs.date}
+                <!-- The day is the hover text; with no hover (touch, a TV remote) a tap or Enter shows it in the line's place for a few seconds. -->
+                <div class='font-size-22 text-center text-muted airs-line' title={airs.date} role='button' tabindex='0' on:click={showAirDay} on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showAirDay() } }}>{airDayShown ? airs.date : airs.line}</div>
+              {:else}
+                <div class='font-size-22 text-center text-muted'>{airs.line}</div>
+              {/if}
             </div>
           {:else}
             <ErrorCard promise={Promise.resolve(errorResult)} />
@@ -1269,8 +1296,7 @@
     {/if}
     {#if emptyEnding === 'unshared'}
       <div class='text-center text-muted font-size-16 py-20 px-20'>
-        <div>Copies of this episode exist, but nobody is sharing them right now.</div>
-        {#if promised}<div>We keep checking. {arrivesLine}</div>{/if}
+        {#each emptyWindowLines('unshared', promised) as line}<div>{line}</div>{/each}
       </div>
     {/if}
     <!--

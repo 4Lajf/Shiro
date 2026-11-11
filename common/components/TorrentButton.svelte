@@ -6,6 +6,8 @@
     import { getHash } from '@/modules/anime/animehash.js'
     import { handlePlay, handleAnime } from '@/modules/anime/anime.js'
     import { click } from '@/modules/lib/click.js'
+    import { toast } from 'svelte-sonner'
+    import { noHover } from '@/modules/lib/noHover.js'
 
     export function playActive(hash, search, magnet, prompt = true) {
         const autoFile = settings.value.rssAutofile
@@ -58,7 +60,7 @@
     $: statusTitle = $completedTorrents.some(torrent => torrent.infoHash === activeHash)
       ? ($completedTorrents.find(torrent => torrent.infoHash === activeHash).incomplete ? 'Download Incomplete' : 'Download Completed')
       : $seedingTorrents.some(torrent => torrent.infoHash === activeHash)
-        ? 'Seeding...'
+        ? 'Sharing...'
         : $stagingTorrents.some(torrent => torrent.infoHash === activeHash)
           ? 'Downloading...'
           : $loadedTorrent.infoHash === activeHash
@@ -72,9 +74,11 @@
         else if (torrentID) add(torrentID, search, activeHash)
         return
       }
+      // No hover (touch, TV): a tap on the blocked button says why, as its hover text does with a mouse.
+      if (disabled && !downloaded) return void toast.message(WORDS.limitBlocksQueue)
       if (!disabled && !downloaded && torrentID) stage(torrentID, search, activeHash)
     }
 </script>
-<button type='button' class='torrent-button d-flex align-items-center justify-content-center {$$restProps.class}' class:not-allowed={action === 'download' && (downloaded || disabled)} class:not-reactive={action === 'download' && (downloaded || disabled)} disabled={action === 'download' && disabled && !downloaded} title={statusTitle} use:click={activate}>
+<button type='button' class='torrent-button d-flex align-items-center justify-content-center {$$restProps.class}' class:not-allowed={action === 'download' && (downloaded || disabled)} class:not-reactive={action === 'download' && (downloaded || disabled)} disabled={action === 'download' && disabled && !downloaded && !$noHover} title={statusTitle} use:click={activate}>
     <svelte:component this={$completedTorrents.some(torrent => torrent.infoHash === activeHash) ? ($completedTorrents.find(torrent => torrent.infoHash === activeHash).incomplete ? FolderX : FolderCheck) : $seedingTorrents.some(torrent => torrent.infoHash === activeHash) ? CloudUpload : $stagingTorrents.some(torrent => torrent.infoHash === activeHash) ? CloudDownload : $loadedTorrent.infoHash === activeHash ? TvMinimalPlay : idleIcon} {size} {strokeWidth} style={downloaded ? (`color: ${$completedTorrents.some(torrent => torrent.infoHash === activeHash) ? 'var(--quaternary-color)' : $seedingTorrents.some(torrent => torrent.infoHash === activeHash) ? 'var(--tertiary-color)' : $stagingTorrents.some(torrent => torrent.infoHash === activeHash) ? 'var(--warning-color)' : 'var(--quaternary-color)'}`) : (($completedTorrents.find(torrent => torrent.infoHash === activeHash)?.incomplete ? 'color: var(--error-color)' : ''))} />
 </button>

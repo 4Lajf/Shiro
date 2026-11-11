@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs'
 import bencode from 'bencode'
 import parseTorrent from 'parse-torrent'
 import { clickedRowPayload, bytesToBase64 } from '../common/modules/seasonal/grab/clickedRow.js'
+import { LINK_MISMATCH_LINE, mismatchDetail, mismatchReport, mismatchOf } from '../common/modules/seasonal/grab/linkMismatch.js'
 
 function torrentOf (name) {
   const sha1 = (data) => createHash('sha1').update(data).digest()
@@ -41,6 +42,7 @@ const noWait = async () => {}
   assert.deepEqual([...got.id], [...clicked.bytes])
   assert.deepEqual(asked, [LINK])
   assert.deepEqual([...Buffer.from(bytesToBase64(got.id), 'base64')], [...clicked.bytes], 'the bytes survive the hand-over to a play')
+  assert.ok(!('mismatch' in got), 'a right answer: nothing to say')
 }
 // The link answers with ANOTHER release's .torrent (a wrong listing number): refused; the clicked release's own magnet instead.
 {
@@ -50,6 +52,20 @@ const noWait = async () => {}
   assert.equal(await magnetOf(got.id), clicked.hash)
   assert.notEqual(await magnetOf(got.id), other.hash)
   assert.deepEqual(asked, [LINK], 'asked once')
+  // ...and it is not silent (owner 2026-11-11: "if that s the caes user or we wont ever know that the fingerprint doesnt match"):
+  // the click hands back which link answered with which file, for the row's line, the raw view and the server's count.
+  assert.deepEqual(got.mismatch, { link: LINK, got: other.hash, expected: clicked.hash })
+  assert.equal(mismatchDetail(got.mismatch), `link ${LINK} answered with the file ${other.hash}; this release is ${clicked.hash}`)
+  assert.deepEqual(mismatchReport(got.mismatch), { btih: clicked.hash, answeredBtih: other.hash, linkHost: 'nyaa.si' }, 'fingerprints and the host only')
+  assert.ok(!/fingerprint|hash|magnet|torrent|mismatch/i.test(LINK_MISMATCH_LINE), LINK_MISMATCH_LINE)
+  // The row's line: for this release while it carries that link; not for another release, and not once the link was put right.
+  const seen = { [clicked.hash]: got.mismatch }
+  assert.equal(mismatchOf(row(), seen), got.mismatch)
+  assert.equal(mismatchOf(row({ link: `magnet:?xt=urn:btih:${clicked.hash}`, nyaaUrl: 'https://nyaa.si/view/1234567' }), seen), got.mismatch, 'the same listing by its page')
+  assert.equal(mismatchOf(row({ hash: other.hash }), seen), null)
+  assert.equal(mismatchOf(row({ link: 'https://nyaa.si/download/7654321.torrent' }), seen), null)
+  assert.equal(mismatchOf(row({ link: 'https://nyaa.si/download/12345678.torrent' }), seen), null, 'a longer number is another listing')
+  assert.equal(mismatchOf(row(), {}), null)
 }
 // The link is a missing page (404): the magnet, at once, with no second ask.
 {
@@ -58,6 +74,7 @@ const noWait = async () => {}
   assert.equal(got.kind, 'magnet')
   assert.equal(await magnetOf(got.id), clicked.hash)
   assert.deepEqual(asked, [LINK])
+  assert.ok(!('mismatch' in got), 'a missing page is not a wrong file')
 }
 // A server error or no answer: a click waits for one try only, then the magnet (an unattended check tries three times).
 for (const failing of [() => new Response('busy', { status: 503 }), new Error('network down')]) {
@@ -103,6 +120,11 @@ assert.equal((win.match(/const payload = await clickedRowPayload\(result\)/g) ||
 assert.ok(win.includes('add(bytes ? bytesToBase64(payload.id) : payload.id, asked, result.hash, undefined, bytes)'))
 assert.ok(win.includes('stage(payload.id, asked, result.hash, undefined, served?.episodes, served?.opts)'))
 assert.ok(!/\b(add|stage)\(result\.link\b/.test(win), 'no click hands the engine the row\'s link unchecked')
-assert.equal((win.match(/if \(!payload\.id\) return rowNotStarted\(\)/g) || []).length, 2, 'a refused row starts nothing and says so')
+assert.equal((win.match(/if \(!payload\.id\) \{ startError = [^\n]+; return rowNotStarted\(\) \}/g) || []).length, 2, 'a refused row starts nothing and says so')
+// A link that answered with another file is said before the right release is started, on Play and on Download.
+assert.equal((win.match(/\n {4}linkAnsweredWrong\(payload\)\r?\n {4}(const bytes = |stage\()/g) || []).length, 2)
+assert.ok(win.includes('toast.warning(LINK_MISMATCH_LINE, { raw: mismatchDetail(payload.mismatch), duration: 10_000 })'))
+const card = readFileSync(new URL('../common/modals/torrent/components/TorrentCard.svelte', import.meta.url), 'utf8')
+assert.ok(card.includes('<LinkNote {result} />'), "the release's row says so too")
 
 console.log('clicked-row selftest: PASS')

@@ -9,6 +9,7 @@
   import { click } from '@/modules/lib/click.js'
   import { eta, createListener } from '@/modules/util.js'
   import { notSharedWhy } from '@/modules/downloadCounts.js'
+  import { noHover } from '@/modules/lib/noHover.js'
   import { WORDS } from '@/modules/plainWords.js'
   import { mediaCache } from '@/modules/cache.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
@@ -273,7 +274,7 @@
 
   $: progressPct = data.size && !data.missing_pieces ? Math.min(100, Math.max(0, (data.progress || 0) * 100)) : 0
   $: progressLabel = data.size && !data.missing_pieces ? `${Math.floor(progressPct)}%` : '—'
-  $: notShared = notSharedWhy(data)
+  $: notShared = notSharedWhy(data, $settings.seedingLimit)
   $: statusLabel = completed
     ? (data.missing_pieces
       ? 'Missing Pieces'
@@ -495,7 +496,7 @@
       <span class='row-fill' class:done={progressPct >= 100 && !isPausedState} class:paused={isPausedState} style='width: {progressPct}%'></span>
     </span>
     <span class='row-stat pct'>{progressLabel}</span>
-    <span class='row-stat status'>{statusLabel}</span>
+    <span class='row-stat status' title={notShared || undefined}>{statusLabel}</span>
     <span class='row-stat speed'>{downLabel}</span>
     <span class='row-stat eta'>{etaLabel}</span>
     <!-- Keeps a click or Enter on these buttons from also unfolding the row. -->
@@ -511,9 +512,10 @@
     </div>
   </div>
 
-  {#if notShared}
-    <!-- Why a finished download is not shared, as a line of the row: a hover text is not there for a TV remote or a touch screen
-         (audit 2026-11-11; owner: Android/TV matters). -->
+  {#if notShared && $noHover}
+    <!-- Why a finished download is not shared. With a mouse it is the status word's hover text and takes no room (owner
+         2026-11-11: "wouldnt that make it take more space and disturb the UI"); a line of the row only where there is no hover
+         (a TV remote, a touch screen: owner, Android/TV matters). -->
     <div class='row-detail'><p class='row-note'>{notShared}</p></div>
   {/if}
 

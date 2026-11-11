@@ -94,7 +94,9 @@ for (const fine of ["date.toLocaleDateString(undefined, { weekday: 'short' })", 
 // The release window uses the helper for its two dated lines.
 const win = readFileSync(join(root, 'common/modals/torrent/components/ReleaseSearch.svelte'), 'utf8')
 assert.ok(win.includes('{@const airs = airsLine(errorResult.notAired.what, errorResult.notAired.at, { now: $minute })}'))
-assert.ok(win.includes("<div class='font-size-22 text-center text-muted' title={airs.date || undefined}>{airs.line}</div>"))
+// The day is the line's hover text; a tap or Enter shows it in the countdown's place (no hover on a touch screen or a TV remote).
+assert.ok(win.includes("<div class='font-size-22 text-center text-muted airs-line' title={airs.date} role='button' tabindex='0' on:click={showAirDay}"))
+assert.ok(win.includes('{airDayShown ? airs.date : airs.line}</div>'))
 
 // An episode that has not aired: a countdown in the line, the day for the hover text (owner 2026-11-11: "make it "Episode 5 airs
 // in DD:HH:MM and in hover the date Saturday, 14 Nomvember").

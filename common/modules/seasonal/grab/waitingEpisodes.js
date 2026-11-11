@@ -45,6 +45,21 @@ export function waitPromise ({ status = null, autoGrab = false, adultRefused = f
   if (status && NEVER_STATUSES.has(status)) return null
   return autoGrab && status && CHECKED_STATUSES.includes(status) ? 'arrives' : 'note'
 }
+/**
+ * The release window's lines for an episode with nothing to download: what is the matter, then what the app will do about it
+ * (`waitPromise`), or nothing more when it will do nothing. Owner 2026-11-11 answered "what" to "It will arrive by itself when
+ * someone shares it."; and the "no release found" case now says what happens too, as the "nobody online" case did.
+ * @param {'none' | 'unshared'} ending no release was ever found / copies exist but nobody who has one is online
+ * @param {'arrives' | 'note' | null | undefined} promised
+ * @returns {string[]}
+ */
+export function emptyWindowLines (ending, promised) {
+  const unshared = ending === 'unshared'
+  const first = unshared ? 'This episode was uploaded, but nobody who has it is online right now.' : 'No release of this episode has been found yet.'
+  if (promised === 'arrives') return [first, unshared ? 'Shiru keeps looking and will download it for you as soon as someone is.' : 'Shiru keeps looking and will download it for you when one is there.']
+  if (promised === 'note') return [first, unshared ? 'Shiru keeps looking and will tell you in the Inbox as soon as it can be downloaded.' : 'Shiru keeps looking and will tell you in the Inbox when one is there.']
+  return [first]
+}
 /** AutoGrab record statuses that mean the episode is taken (downloading, downloaded, or handed to Usenet). */
 const TAKEN_STATUSES = new Set(['matched', 'queued', 'downloading', 'ready', 'queued_nzb'])
 /** A start reads an episode's answer file at most once in this long (the release index client's own gap between asks). */

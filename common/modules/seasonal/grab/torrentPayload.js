@@ -164,11 +164,18 @@ export async function resolveVerifiedTorrentStagePayload (torrentID, expectedInf
   const opts = { fetchImpl, timeoutMs: deps.timeoutMs || TIMEOUT_MS, maxBytes: deps.maxBytes || MAX_BYTES }
   const tries = Number.isInteger(deps.tries) && deps.tries > 0 ? Math.min(deps.tries, TRIES) : TRIES
   const urls = [...new Set([id, ...(Array.isArray(deps.directUrls) ? deps.directUrls : [])].map((url) => String(url || '').trim()).filter(isHttpTorrentMetadataUrl))]
+  // Links that answered with another release's .torrent (owner 2026-11-11: "if that s the caes user or we wont ever know that the
+  // fingerprint doesnt match"): handed back with whatever is used instead, so the caller can say so.
+  /** @type {Array<{ url: string, got: string | null }>} */
+  const mismatches = []
+  const seen = () => (mismatches.length ? { mismatches } : {})
   for (const url of typeof fetchImpl === 'function' ? urls : []) {
     for (let attempt = 1; attempt <= tries; attempt++) {
       try {
         const bytes = await fetchTorrentBytes(url, opts)
-        if (await infoHashOf(bytes) === expected) return { payload: bytes, kind: 'torrent_bytes' }
+        const got = await infoHashOf(bytes)
+        if (got === expected) return { payload: bytes, kind: 'torrent_bytes', ...seen() }
+        mismatches.push({ url, got })
         debug(`${url} did not answer with the picked release's .torrent`)
         break
       } catch (error) {
@@ -181,7 +188,7 @@ export async function resolveVerifiedTorrentStagePayload (torrentID, expectedInf
 
   if (/^magnet:/i.test(id)) {
     const own = await validateAutoGrabStagePayload(id, expected)
-    return own.ok ? { payload: id, kind: 'magnet' } : { payload: '', kind: 'rejected', error: own.reason }
+    return own.ok ? { payload: id, kind: 'magnet', ...seen() } : { payload: '', kind: 'rejected', error: own.reason }
   }
-  return { payload: expectedInfoHashMagnet(expected, { title: deps.title, trackers: deps.trackers }), kind: 'magnet' }
+  return { payload: expectedInfoHashMagnet(expected, { title: deps.title, trackers: deps.trackers }), kind: 'magnet', ...seen() }
 }

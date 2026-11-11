@@ -23,7 +23,7 @@ const NOT_CONFIRMED = {
 // (waitingEpisodes.js), so both say so.
 const NOT_FOUND = {
   label: 'No release found',
-  summary: 'No release of this episode has been found yet. We keep checking.'
+  summary: 'No release of this episode has been found yet. Shiru keeps looking.'
 }
 
 /** @type {Record<string, ReasonInfo>} */
@@ -96,7 +96,7 @@ const REASONS = {
     label: 'Nobody is sharing it',
     // The release window adds how it arrives (by itself, or an Inbox note with automatic downloads off): this line is read where
     // that is not known.
-    summary: 'Copies of this episode exist, but nobody is sharing them right now. We keep checking.'
+    summary: 'This episode was uploaded, but nobody who has it is online right now. Shiru keeps looking.'
   },
   verified_delivery_availability_unknown: {
     label: 'Seeders unknown',

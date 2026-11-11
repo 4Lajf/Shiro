@@ -90,13 +90,13 @@ for (const path of sources(join(root, 'common'))) {
   if (/<ErrorDetails\b/.test(src)) users.push(rel)
 }
 assert.deepEqual(folds, [], `an error fold of its own: ${folds.join(', ')}`)
-assert.deepEqual(users.sort(), ['common/components/cards/ErrorLine.svelte', 'common/modals/torrent/components/ReleaseSearch.svelte', 'common/routes/w2g/SyncplayPage.svelte'])
+assert.deepEqual(users.sort(), ['common/components/cards/ErrorLine.svelte', 'common/modals/torrent/components/LinkNote.svelte', 'common/modals/torrent/components/ReleaseSearch.svelte', 'common/routes/w2g/SyncplayPage.svelte'])
 // The places that word an error and have the raw one at hand pass it (a new place that drops it is not caught here; these are).
 const passes = {
   'common/modules/networking.js': 2, // every failed request's note (AniList, MyAnimeList, schedule, extensions), and the outage note
   'common/modules/torrent.js': 2, // the download engine's warnings and errors
   'common/components/MediaHandler.svelte': 2,
-  'common/modals/torrent/components/ReleaseSearch.svelte': 3,
+  'common/modals/torrent/components/ReleaseSearch.svelte': 4, // two Usenet hand-offs, a refused click, a link that answered with another file
   'common/routes/player/PlayerPage.svelte': 3,
   'common/modules/settings.js': 4, // sign-in
   'common/modals/ProfilesModal.svelte': 1,

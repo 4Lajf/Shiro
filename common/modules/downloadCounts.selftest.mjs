@@ -56,13 +56,17 @@ assert.equal(rowState(row('a', { seeding: true, progress: 1, size: 9e9 })), 'see
 // Why a finished download is not shared is a line of its row, never a hover text: a TV remote and a touch screen have no hover
 // (audit 2026-11-11, item 6; owner: Android/TV matters).
 {
-  assert.equal(notSharedWhy({ stopped: true, stoppedByLimit: true }), 'Not shared: your sharing limit is used by rarer downloads')
+  assert.equal(notSharedWhy({ stopped: true, stoppedByLimit: true }, 10), 'Not shared right now: the Seeding Limit is 10 downloads at a time, and others are rarer.')
+  assert.equal(notSharedWhy({ stopped: true, stoppedByLimit: true }, 1), 'Not shared right now: the Seeding Limit is 1 download at a time, and others are rarer.')
+  assert.equal(notSharedWhy({ stopped: true, stoppedByLimit: true }), 'Not shared right now: the Seeding Limit is reached, and others are rarer.')
   assert.equal(notSharedWhy({ stopped: true }), '', 'stopped by the viewer: no line')
   assert.equal(notSharedWhy({}), '')
   const row = readFileSync(new URL('../routes/library/components/DownloadRow.svelte', import.meta.url), 'utf8')
-  assert.ok(row.includes('$: notShared = notSharedWhy(data)'))
-  assert.ok(row.includes('{#if notShared}') && row.includes("<p class='row-note'>{notShared}</p>"), 'the reason is text on the row')
-  assert.ok(!/title=\{[^}]*notShared/.test(row), 'the reason is not a hover text')
+  assert.ok(row.includes('$: notShared = notSharedWhy(data, $settings.seedingLimit)'))
+  // With a mouse: the status word's hover text, no line. No hover (touch, TV): a line of the row.
+  assert.ok(row.includes("<span class='row-stat status' title={notShared || undefined}>{statusLabel}</span>"))
+  assert.ok(row.includes('{#if notShared && $noHover}'))
+  assert.ok(row.includes("<p class='row-note'>{notShared}</p>"), 'where there is no hover the reason is text on the row')
 }
 
 // The words of a download that is being shared (audit 2026-11-11, the rest of item 7): Sharing, never Seeding, on the row, in its
