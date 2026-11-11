@@ -57,6 +57,10 @@ assert.ok(!/TypeError|undefined|MediaList/.test(LIST_NOT_LOADED))
   for (const text of [...own.filter((t) => /list|signed in|session/i.test(t) && plainShownError(t) !== 'Something went wrong. Try again in a minute.'), LIST_NOT_LOADED]) assert.equal(isOwnShownLine(text), true, text)
   for (const text of ['The request timed out', 'Too Many Requests.', "Cannot read properties of undefined (reading 'MediaListCollection')", '', null]) assert.equal(isOwnShownLine(text), false, String(text))
   assert.ok(read('../common/components/cards/ErrorLine.svelte').includes('{#if raw && raw !== plain && !isOwnShownLine(raw)}'))
+  // Nor a "Something went wrong." above it (owner 2026-11-02: restating what is already said is "ai sloppy"): the card's heading
+  // for a thrown error is left out when the error's text is the app's own line.
+  const card = read('../common/components/cards/ErrorCard.svelte').replace(/\r\n/g, '\n')
+  assert.match(card, /\{:catch error\}[\s\S]*\{#if !isOwnShownLine\(error\?\.message\)\}\n\s*<div class='font-size-20 text-center text-muted'>\n\s*Something went wrong\.\n\s*<\/div>\n\s*\{\/if\}/)
   // A site's or a library's raw text still gets the general line.
   assert.equal(plainShownError('The request timed out'), 'This took too long. Try again.')
   assert.equal(plainShownError('Too Many Requests.'), 'The site is busy right now. Try again in a minute.')

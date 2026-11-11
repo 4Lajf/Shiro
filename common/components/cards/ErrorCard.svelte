@@ -1,5 +1,6 @@
 <script>
   import ErrorLine from '@/components/cards/ErrorLine.svelte'
+  import { isOwnShownLine } from '@/modules/plainWords.js'
   export let promise
 </script>
 
@@ -46,9 +47,11 @@
 {:catch error}
   <div class='p-20 d-flex align-items-center justify-content-center w-full h-410'>
     <div>
+      {#if !isOwnShownLine(error?.message)}
       <div class='font-size-20 text-center text-muted'>
         Something went wrong.
       </div>
+      {/if}
       <div class='font-size-20 text-center text-muted'>
         <ErrorLine message={error.message} />
       </div>
