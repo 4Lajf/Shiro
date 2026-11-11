@@ -8,6 +8,7 @@ import { writable } from 'simple-store-svelte'
 import { toast } from 'svelte-sonner'
 import { capitalize } from '@/modules/util.js'
 import { plainTorrentNotice } from '@/modules/plainWords.js'
+import { askLinkDownload } from '@/modules/linkDownload.js'
 import clipboard from '@/modules/lib/clipboard.js'
 import { clearSeasonalRuntimeProofs, replaceSeasonalFileMappings, setHash } from '@/modules/anime/animehash.js'
 import { TORRENT, ELECTRON } from '@/modules/bridge.js'
@@ -214,6 +215,8 @@ connectTorrentPort().then(() => {
   TORRENT.onRequest(opts => {
     ELECTRON.showAndFocus()
     debug(`Got torrent request for:`, JSON.stringify(opts))
+    // A link opened outside the app asks first, and only a magnet link is taken (linkDownload.js).
+    if (opts.outside) return void askLinkDownload(opts.magnet, { add: (magnet) => add(magnet), show: toast })
     add(opts.magnet, null, null, null, opts.base64)
   })
 

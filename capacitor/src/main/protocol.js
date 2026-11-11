@@ -11,7 +11,7 @@ export default class Protocol {
     malauth: token => this.sendMalToken(token),
     anime: id => ipcWire.send('common:onRequestModal', 'anime_details', { id }),
     malanime: id => ipcWire.send('common:onRequestModal', 'anime_details', { id, isMal: true }),
-    torrent: magnet => this.add(magnet),
+    torrent: (magnet, outside) => this.add(magnet, false, outside),
     search: id => this.play(id),
     syncplay: link => ipcWire.send('common:onLobbyInvite', { syncplay: true, query: link }),
     w2g: link => ipcWire.send('common:onLobbyInvite', link), // the online lobby's invite (upstream's)
@@ -35,7 +35,7 @@ export default class Protocol {
       if ((!url.startsWith('magnet:') && url.endsWith('.torrent')) || url.startsWith('content://') || url.startsWith('file://')) this.handleTorrentFile(url)
       else this.handleProtocol(url)
     })
-    ipcWire.on('common:handleProtocol', (event, data) => this.handleProtocol(data))
+    ipcWire.on('common:handleProtocol', (event, data) => this.handleProtocol(data, true))
   }
 
   /**
@@ -89,22 +89,22 @@ export default class Protocol {
    * @param {string} magnet - The magnet link.
    * @param {boolean} base64 - If the data needs to be converted from `Base64` to `Uint8Array`
    */
-  add(magnet, base64 = false) {
-    ipcWire.send('torrent:onRequest', { magnet, base64 })
+  add(magnet, base64 = false, outside = false) { // outside: a link opened outside the app; the app asks first (common/modules/linkDownload.js)
+    ipcWire.send('torrent:onRequest', { magnet, base64, ...(outside ? { outside: true } : {}) })
   }
 
   /**
    * @param {string} text
    */
-  handleProtocol(text) {
+  handleProtocol(text, fromApp = false) {
     // Handle magnet links
     if (text.startsWith('magnet:')) {
-      this.add(text)
+      this.add(text, false, !fromApp)
       return
     }
 
     // Handle shiru:// scheme
     const match = text.match(this.protocolRx)
-    if (match) this.protocolMap[match[1]]?.(match[2])
+    if (match) this.protocolMap[match[1]]?.(match[2], !fromApp)
   }
 }
