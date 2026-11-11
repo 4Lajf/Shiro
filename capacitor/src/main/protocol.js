@@ -33,7 +33,8 @@ export default class Protocol {
     })
     Capacitor.addListener('appUrlOpen', async ({ url }) => {
       await loadingClient.promise
-      if ((!url.startsWith('magnet:') && url.endsWith('.torrent')) || url.startsWith('content://') || url.startsWith('file://')) this.handleTorrentFile(url)
+      // A link that merely ends in .torrent (shiru://torrent/https://.../x.torrent) is a link, not a file to read (common/modules/ownLinks.js).
+      if ((!/^(magnet|shiru|https?):/i.test(url) && url.endsWith('.torrent')) || url.startsWith('content://') || url.startsWith('file://')) this.handleTorrentFile(url)
       else this.handleProtocol(url)
     })
     ipcWire.on('common:handleProtocol', (event, data) => this.handleProtocol(data, true))

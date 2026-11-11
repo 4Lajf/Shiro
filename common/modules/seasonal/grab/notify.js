@@ -81,7 +81,8 @@ export async function notifyGrabReady (ev, opts = {}) {
     hash: ev.hash,
     magnet: link,
     button: [
-      { text: 'Watch Now', activation: link ? `shiru://torrent/${link}` : `shiru://anime/${ev.anilistId}` },
+      // `hash`: the release's fingerprint, kept by the main process with the button's one-time pass (ownLinks.js); the system never sees it.
+      { text: 'Watch Now', activation: link ? `shiru://torrent/${link}` : `shiru://anime/${ev.anilistId}`, ...(link && ev.hash ? { hash: ev.hash } : {}) },
       { text: 'View Anime', activation: `shiru://anime/${ev.anilistId}` }
     ],
     activation: {

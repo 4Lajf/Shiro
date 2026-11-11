@@ -8,7 +8,7 @@ import { writable } from 'simple-store-svelte'
 import { toast } from 'svelte-sonner'
 import { capitalize } from '@/modules/util.js'
 import { plainTorrentNotice } from '@/modules/plainWords.js'
-import { askLinkDownload } from '@/modules/linkDownload.js'
+import { askLinkDownload, ownDownload } from '@/modules/linkDownload.js'
 import clipboard from '@/modules/lib/clipboard.js'
 import { clearSeasonalRuntimeProofs, replaceSeasonalFileMappings, setHash } from '@/modules/anime/animehash.js'
 import { TORRENT, ELECTRON } from '@/modules/bridge.js'
@@ -218,6 +218,12 @@ connectTorrentPort().then(() => {
     debug(`Got torrent request for:`, JSON.stringify(opts))
     // A link opened outside the app asks first, and only a magnet link is taken (linkDownload.js).
     if (opts.outside) return void askLinkDownload(opts.magnet, { add: (magnet) => add(magnet), show: toast })
+    // The app's own notification button, with the fingerprint it was shown for: only that very release is added (linkDownload.js).
+    if (opts.own) {
+      return void ownDownload(opts.magnet, opts.own, { trackers: settings.value?.trackers || [] })
+        .then((payload) => (payload ? add(payload) : toast.error("Shiru didn't add that download", { description: 'The link in the notification is not the release it was shown for.', duration: 10_000 })))
+        .catch((error) => debug('own download failed', error))
+    }
     add(opts.magnet, null, null, null, opts.base64)
   })
 

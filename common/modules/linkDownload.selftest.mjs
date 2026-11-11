@@ -4,8 +4,13 @@
 // Run: node --experimental-default-type=module common/modules/linkDownload.selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
-import { linkedMagnet, askLinkDownload } from './linkDownload.js'
-import { createOwnLinks } from './ownLinks.js'
+import { createHash } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import bencode from 'bencode'
+import { linkedMagnet, askLinkDownload, ownDownload } from './linkDownload.js'
+import { createOwnLinks, isLocalTorrentFile } from './ownLinks.js'
 
 let passed = 0
 const ok = async (name, fn) => { await fn(); passed++; console.log(`  ok ${name}`) }
@@ -165,6 +170,79 @@ await ok('the main process marks a link from outside (opened by the system, a se
   // The same link opened from outside is still an outside link.
   electron.appEvents.get('open-url')({ preventDefault () {} }, `shiru://torrent/${TORRENT_URL}`)
   assert.deepEqual(take(), [{ magnet: TORRENT_URL, outside: true }])
+
+  // A link that merely ENDS in ".torrent", handed to the running app by the system (a second start): it used to be taken for a
+  // file on this computer, the read failed without a word, and nothing was shown. It is a link: marked as from outside, so the
+  // app refuses it and says so.
+  for (const link of ['https://example.com/file.torrent', 'http://192.168.1.1/x.TORRENT', 'C:\\Users\\me\\secret.torrent', 'file:///C:/x.torrent']) {
+    electron.appEvents.get('second-instance')({}, ['shiru.exe', `shiru://torrent/${link}`])
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.deepEqual(take(), [{ magnet: link, outside: true }], link)
+    const { show, shown } = display()
+    assert.equal(askLinkDownload(link, { add: () => { throw new Error('nothing may be added') }, show }), 'refused')
+    assert.deepEqual([shown[0].title, shown[0].description], ["Shiru didn't add that link", 'Only magnet links can be added from outside the app.'])
+  }
+  assert.deepEqual([isLocalTorrentFile('shiru://torrent/https://example.com/file.torrent'), isLocalTorrentFile('https://example.com/file.torrent'), isLocalTorrentFile('magnet:?xt=urn:btih:x&dn=a.torrent'),
+    isLocalTorrentFile('file:///C:/x.torrent'), isLocalTorrentFile('C:\\Users\\me\\Show - 01.torrent'), isLocalTorrentFile('/home/me/show.TORRENT'), isLocalTorrentFile('show.torrent'), isLocalTorrentFile('show.mkv'), isLocalTorrentFile(null)],
+  [false, false, false, false, true, true, true, false, false])
+  // A real .torrent file the viewer opens (a double click starts the app with its path): read and added as before.
+  const folder = mkdtempSync(join(tmpdir(), 'shiru-link-selftest-'))
+  try {
+    const file = join(folder, 'Show - 01.torrent')
+    writeFileSync(file, Buffer.from('d4:infod6:lengthi1e4:name1:xee'))
+    electron.appEvents.get('second-instance')({}, ['shiru.exe', file])
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    const opened = take()
+    assert.equal(opened.length, 1)
+    assert.equal(Buffer.from(opened[0].magnet).toString(), 'd4:infod6:lengthi1e4:name1:xee', 'the file\'s own bytes')
+    assert.equal(opened[0].outside, undefined, 'the viewer\'s own act: not asked about')
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+
+  // The app's own button with the fingerprint it was shown for (AutoGrab's "ready to watch"): the fingerprint stays with the pass
+  // in the main process, and comes back with the link when the button is clicked.
+  const ready = ownLinks.mark({ id: 4242, button: [{ text: 'Watch Now', activation: `shiru://torrent/${TORRENT_URL}`, hash: HASH.toUpperCase() }] })
+  assert.deepEqual(Object.keys(ready.button[0]).sort(), ['activation', 'text'], 'the system is given the pass alone')
+  assert.ok(!JSON.stringify(ready).toLowerCase().includes(HASH))
+  electron.appEvents.get('second-instance')({}, ['shiru.exe', ready.button[0].activation])
+  assert.deepEqual(take(), [{ magnet: TORRENT_URL, own: HASH }])
+})
+
+await ok('the app\'s own button adds only the release it was shown for: the .torrent when it is that one, else a magnet for its fingerprint', async () => {
+  const info = { length: 16384, name: 'Show - 03.mkv', 'piece length': 16384, pieces: createHash('sha1').update(Buffer.alloc(16384)).digest() }
+  const bytes = new Uint8Array(bencode.encode({ info }))
+  const hash = createHash('sha1').update(bencode.encode(info)).digest('hex')
+  const other = new Uint8Array(bencode.encode({ info: { ...info, name: 'Something else.mkv' } }))
+  const URL_ = 'https://nyaa.si/download/2104724.torrent'
+  const asked = []
+  const realFetch = globalThis.fetch
+  const answer = { body: bytes, status: 200 }
+  globalThis.fetch = async (url) => { asked.push(String(url)); return new Response(answer.body, { status: answer.status }) }
+  try {
+    // The address answers with the very torrent: its bytes are handed over.
+    const same = await ownDownload(URL_, hash)
+    assert.ok(same instanceof Uint8Array && Buffer.from(same).equals(Buffer.from(bytes)))
+    assert.deepEqual(asked, [URL_])
+    // It answers with another torrent (a swapped file, a redirect): not used; a magnet for the fingerprint instead.
+    answer.body = other
+    const swapped = await ownDownload(URL_, hash, { trackers: ['udp://tracker.example:1337'] })
+    assert.equal(swapped, `magnet:?xt=urn:btih:${hash}&tr=${encodeURIComponent('udp://tracker.example:1337')}`)
+    // It does not answer: the same magnet.
+    answer.body = 'not found'
+    answer.status = 404
+    assert.equal(await ownDownload(URL_, hash), `magnet:?xt=urn:btih:${hash}`)
+    // A magnet for that fingerprint goes on as it is; one for another torrent hands over nothing.
+    asked.length = 0
+    assert.equal(await ownDownload(`magnet:?xt=urn:btih:${hash}&dn=Show`, hash), `magnet:?xt=urn:btih:${hash}&dn=Show`)
+    assert.equal(await ownDownload(`magnet:?xt=urn:btih:${'b'.repeat(40)}`, hash), '')
+    assert.deepEqual(asked, [], 'a magnet fetches nothing')
+    // A button that states no fingerprint: its link, as the app's Inbox hands it on.
+    assert.equal(await ownDownload(` ${MAGNET} `, null), MAGNET)
+    assert.equal(await ownDownload(null, null), '')
+  } finally {
+    globalThis.fetch = realFetch
+  }
 })
 
 await ok('passes: random, one per button, held in memory up to a limit', () => {
@@ -173,7 +251,7 @@ await ok('passes: random, one per button, held in memory up to a limit', () => {
   assert.equal(new Set(marked).size, 4, 'every pass differs')
   for (const address of marked) assert.match(address, /^shiru:\/\/notified\/[0-9a-f]{48}$/, 'no show id when the notification has none')
   assert.equal(links.size, 3)
-  assert.deepEqual(links.take(marked[0].slice('shiru://notified/'.length)), { link: null, id: null }, 'the oldest pass was let go')
+  assert.deepEqual(links.take(marked[0].slice('shiru://notified/'.length)), { link: null, hash: null, id: null }, 'the oldest pass was let go')
   assert.equal(links.take(marked[3].slice('shiru://notified/'.length) + '/').link, `magnet:?xt=urn:btih:${HASH}&n=4`, 'a trailing slash the system adds is fine')
   assert.equal(links.mark({ title: 'no buttons' }).title, 'no buttons')
   assert.deepEqual(links.mark({ button: [{ activation: 'https://example.com' }, { activation: 'shiru://search/7' }, {}] }).button, [{ activation: 'https://example.com' }, { activation: 'shiru://search/7' }, {}])

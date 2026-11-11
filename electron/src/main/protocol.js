@@ -2,7 +2,7 @@ import { app, net, protocol, shell, ipcMain } from 'electron'
 import { readFile } from 'fs/promises'
 import { development } from './util.js'
 import path from 'path'
-import { ownLinks } from './ownLinks.js'
+import { ownLinks, isLocalTorrentFile } from './ownLinks.js'
 
 if (process.defaultApp) {
   if (process.argv.length >= 2) {
@@ -78,7 +78,7 @@ export default class Protocol {
       // There's probably a better way to do this instead of a for loop and split[1][0]
       // but for now it works as a way to fix multiple OS's commandLine differences
       for (const line of commandLine) {
-        if (line.endsWith('.torrent')) this.handleTorrentFile(line)
+        if (isLocalTorrentFile(line)) this.handleTorrentFile(line) // a file on this computer; an address ending in .torrent is a link (ownLinks.js)
         else this.handleProtocol(line)
       }
     })
@@ -87,7 +87,7 @@ export default class Protocol {
     ipcMain.once('webtorrent-heartbeat', () => {
       if (!this.window) return
       for (const arg of process.argv) {
-        if (arg.toLowerCase().endsWith('.torrent')) this.handleTorrentFile(arg)
+        if (isLocalTorrentFile(arg)) this.handleTorrentFile(arg)
       }
     })
 
@@ -137,8 +137,8 @@ export default class Protocol {
   /**
    * @param {string} magnet - The magnet link.
    */
-  add(magnet, outside = false) { // outside: a link opened outside the app; the app asks first (common/modules/linkDownload.js)
-    this.window.webContents.send('torrent:onRequest', { magnet, ...(outside ? { outside: true } : {}) })
+  add(magnet, outside = false, own = null) { // outside: a link opened outside the app; the app asks first. own: the fingerprint the app's own notification button was shown for (common/modules/linkDownload.js)
+    this.window.webContents.send('torrent:onRequest', { magnet, ...(outside ? { outside: true } : {}), ...(own ? { own } : {}) })
   }
 
   /**
@@ -147,8 +147,8 @@ export default class Protocol {
    * @param {string} pass
    */
   openNotified (pass) {
-    const { link, id } = ownLinks.take(pass)
-    if (link) this.add(link)
+    const { link, hash, id } = ownLinks.take(pass)
+    if (link) this.add(link, false, hash)
     else if (id) this.protocolMap.anime(id)
     else ipcMain.emit('electron:showAndFocus')
   }
