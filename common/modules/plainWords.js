@@ -9,13 +9,31 @@
  * @param {{ status?: number } | null | undefined} error
  * @returns {string}
  */
-export function plainStatusLine (error) {
+export function plainStatusLine (error, site = 'The site') {
   const status = Number(error?.status)
-  if (status === 429) return 'The site is busy right now. Try again in a minute.'
-  if (status >= 500) return 'The site is not answering right now. Try again later.'
-  if (status === 401 || status === 403) return 'The site turned the request down. Signing in again may help.'
-  if (status === 404) return 'The site does not have it.'
+  if (status === 429) return `${site} is busy right now. Try again in a minute.`
+  if (status >= 500) return `${site} is not answering right now. Try again later.`
+  if (status === 401 || status === 403) return `${site} turned the request down. Signing in again may help.`
+  if (status === 404) return `${site} does not have it.`
   return ''
+}
+
+/**
+ * A failed request's whole note, said once (2026-11-11: AniList's busy note read "Failed making request to Anilist! / Try again in a
+ * minute. / The site is busy right now. Try again in a minute."). Upstream callers pass 'Failed making request to <site>!' and
+ * 'Try again in a minute.' (anilist.js, myanimelist.js): those two lines give way to one line naming the site; any other line of
+ * the caller's stays.
+ * @param {string | null | undefined} description the caller's lines
+ * @param {{ status?: number } | null | undefined} error
+ * @returns {string}
+ */
+export function plainErrorDescription (description, error) {
+  const lines = String(description || '').split('\n').map((l) => l.trim()).filter(Boolean)
+  const named = lines.map((l) => l.match(/^Failed making request to ([A-Za-z]+)/i)?.[1]).find(Boolean)
+  const site = named ? (/myanimelist/i.test(named) ? 'MyAnimeList' : /anilist/i.test(named) ? 'AniList' : named) : null
+  const kept = lines.filter((l) => !/^Failed making request to /i.test(l) && !/^Try again in a minute\.?$/i.test(l))
+  const status = plainStatusLine(error, site || 'The site')
+  return joinLines(...kept, status || (site ? `${site} did not answer. Try again in a minute.` : ''))
 }
 
 /** Description lines joined, empty ones left out. @param {...(string | null | undefined)} lines */

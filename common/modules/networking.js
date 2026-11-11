@@ -2,7 +2,7 @@ import { toast } from 'svelte-sonner'
 import { writable } from 'simple-store-svelte'
 import { alToken, settings } from '@/modules/settings.js'
 import { codes, getRandomInt } from '@/modules/util.js'
-import { plainStatusLine, joinLines } from '@/modules/plainWords.js'
+import { plainStatusLine, plainErrorDescription } from '@/modules/plainWords.js'
 import { patientAbort } from '@/modules/patientAbort.js'
 import Debug from 'debug'
 const trace = Debug('net:networking')
@@ -27,7 +27,7 @@ export async function printError(title, description, error) {
   trace(`Error: ${error.status || 429} - ${error.message || codes[error.status || 429]}`)
   if (settings.value.toasts.includes('All') || settings.value.toasts.includes('Errors')) {
     toast.error(title, {
-      description: joinLines(description, plainStatusLine(error)),
+      description: plainErrorDescription(description, error),
       duration: 10_000
     })
   }
