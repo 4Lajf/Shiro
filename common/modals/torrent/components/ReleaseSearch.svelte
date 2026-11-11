@@ -613,7 +613,7 @@
   async function scrapeRow (row) {
     const hash = scrapeableHash(row)
     if (!hash) {
-      toast.message('Cannot check seeders')
+      toast.message("Seeders can't be counted for this release.")
       return
     }
     await scrapeHashes([hash], scrapePool())
