@@ -15,8 +15,8 @@
  */
 
 /**
- * @typedef {{ kind: 'update' | 'changed', title: string, description: string, yes: string, no: string, onYes: () => any }} ExtensionQuestion
- * @typedef {{ id: number, kind: 'update' | 'changed', title: string, description: string, yes: string, no: string }} WaitingQuestion
+ * @typedef {{ kind: 'update' | 'changed' | 'loads', title: string, description: string, yes: string, no: string, onYes: () => any }} ExtensionQuestion
+ * @typedef {{ id: number, kind: 'update' | 'changed' | 'loads', title: string, description: string, yes: string, no: string }} WaitingQuestion
  */
 
 /**

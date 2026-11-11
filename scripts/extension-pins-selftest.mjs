@@ -68,15 +68,23 @@ const CODE_URL = 'https://ext.example/pack/sample.js'
 const KEY = `${SOURCE}/sample`
 const remote = { version: '1.0.0', code: 'export default class { v = 1 }', fetched: [] }
 const manifest = () => [{ id: 'sample', name: 'Sample', version: remote.version, main: 'sample.js', update: SOURCE, type: 'torrent' }]
+// A second extension, whose code loads more code from elsewhere each time it runs.
+const SOURCE2 = 'https://ext.example/two/index.json'
+const CODE_URL2 = 'https://ext.example/two/loader.js'
+const KEY2 = `${SOURCE2}/loader`
+const LOADS = 'import helper from "https://cdn.example/helper.js"\nexport default class { v = 1 }'
+const second = { version: '1.0.0', code: LOADS }
 globalThis.fetch = async (url) => {
   remote.fetched.push(String(url))
   if (String(url) === SOURCE) return new Response(JSON.stringify(manifest()), { status: 200 })
   if (String(url) === CODE_URL) return new Response(remote.code, { status: 200 })
+  if (String(url) === SOURCE2) return new Response(JSON.stringify([{ id: 'loader', name: 'Loader', version: second.version, main: 'loader.js', update: SOURCE2, type: 'torrent' }]), { status: 200 })
+  if (String(url) === CODE_URL2) return new Response(second.code, { status: 200 })
   return new Response('not found', { status: 404 })
 }
 
 const { extensionManager } = await import('../common/modules/extensions/manager.js')
-const { codeFingerprint, createExtensionPins } = await import('../common/modules/extensions/extensionPins.js')
+const { codeFingerprint, createExtensionPins, remoteLoads, remoteLoadsSentence } = await import('../common/modules/extensions/extensionPins.js')
 
 let passed = 0
 const ok = async (name, fn) => { await fn(); passed++; console.log(`  ok ${name}`) }
@@ -202,6 +210,106 @@ await ok("the manager's own repair (a stored copy that is only a placeholder) do
   assert.deepEqual(ranWith(), [PLACEHOLDER], 'only the stored copy was started; the fetched code was not')
   assert.equal(store[`code:${KEY}`], PLACEHOLDER, 'and the stored copy was not replaced')
   assert.equal(questions().length, 1, 'the viewer is asked instead')
+})
+
+await ok('code that loads more code from elsewhere is read for it: where from, and how often', () => {
+  const none = { count: 0, hosts: [], unnamed: 0 }
+  for (const code of ['export default class { v = 1 }', 'import x from "./local.js"', 'import("./chunk.js")', 'const important = 1; exportAll()', 'fetch("https://api.example/x")', '', null, 42]) {
+    assert.deepEqual(remoteLoads(code), none, String(code))
+  }
+  const cases = [
+    ['import helper from "https://cdn.example/helper.js"', 1, ['cdn.example'], 0],
+    ["import 'https://cdn.example/side-effect.js'", 1, ['cdn.example'], 0],
+    ['import{a as b}from"https://esm.sh/v135/x@1.0.0/es2022/x.mjs";export*from"https://esm.sh/v135/y.mjs"', 2, ['esm.sh'], 0],
+    ['export { default } from `https://cdn.example:8443/a.js`', 1, ['cdn.example:8443'], 0],
+    ['const m = await import("https://one.example/a.js"); await import( \'http://two.example/b.js\' )', 2, ['one.example', 'two.example'], 0],
+    ['importScripts("https://cdn.example/a.js", "https://other.example/b.js")', 2, ['cdn.example', 'other.example'], 0],
+    ['const m = await import(address)', 1, [], 1],
+    ['importScripts(list[0])', 1, [], 1],
+    ['import a from "https://a.example/a.js"\nimport b from "https://b.example/b.js"\nimport c from "https://c.example/c.js"\nimport d from "https://d.example/d.js"\nimport e from "https://e.example/e.js"\nimport(where)', 6,
+      ['a.example', 'b.example', 'c.example', 'd.example', 'e.example'], 1]
+  ]
+  let counted = 0
+  for (const [code, count, hosts, unnamed] of cases) {
+    assert.deepEqual(remoteLoads(code), { count, hosts, unnamed }, code)
+    counted += count
+  }
+  assert.equal(counted, 17, 'every load in the samples is counted')
+  assert.equal(remoteLoadsSentence(remoteLoads(cases[0][0])), 'This extension loads more code from cdn.example every time it runs. Shiru cannot check that code.')
+  assert.equal(remoteLoadsSentence(remoteLoads(cases[4][0])), 'This extension loads more code from one.example and two.example every time it runs. Shiru cannot check that code.')
+  assert.equal(remoteLoadsSentence(remoteLoads(cases[6][0])), 'This extension loads more code from an address it picks as it runs every time it runs. Shiru cannot check that code.')
+  assert.equal(remoteLoadsSentence(remoteLoads(cases[8][0])), 'This extension loads more code from a.example, b.example, c.example, 2 more places and addresses it picks as it runs every time it runs. Shiru cannot check that code.')
+  assert.equal(remoteLoadsSentence(remoteLoads('export default 1')), '')
+})
+
+await ok('an extension just added whose code loads more code: the viewer is told where from before it first runs, and it runs on "Use it"', async () => {
+  x.toasts.length = 0
+  x.runs.length = 0
+  assert.equal(await extensionManager.addSource(SOURCE2), undefined)
+  x.settings.update((value) => ({ ...value, extensionsNew: { ...value.extensionsNew, [KEY2]: { enabled: true, settings: {} } } }))
+  closed()
+  await start()
+  assert.ok(!ranWith().includes(LOADS), 'it has not run')
+  assert.equal(store[`code:${KEY2}`], undefined, 'and is not stored')
+  assert.equal(store.extensionPins?.[KEY2], undefined, 'nor pinned')
+  const asked = questions().filter((q) => q.title === 'Loader loads more code')
+  assert.equal(asked.length, 1)
+  assert.equal(asked[0].description, 'This extension loads more code from cdn.example every time it runs. Shiru cannot check that code.')
+  assert.deepEqual([asked[0].action.label, asked[0].cancel.label], ['Use it', "Don't use it"])
+  // The same start again: still not run, and not asked a second time in this run.
+  closed()
+  await start()
+  assert.ok(!ranWith().includes(LOADS))
+  assert.deepEqual(questions().filter((q) => q.title === 'Loader loads more code'), [])
+  // "Use it": it runs and is the pinned code; later starts ask nothing.
+  closed()
+  await asked[0].action.onClick()
+  assert.ok(ranWith().includes(LOADS), 'it runs after the yes')
+  assert.equal(store.extensionPins[KEY2], await codeFingerprint(LOADS))
+  closed()
+  await start()
+  assert.ok(ranWith().includes(LOADS))
+  assert.deepEqual(questions(), [])
+})
+
+await ok('an approved update whose new code loads more code: the old copy keeps running until the viewer answers that too', async () => {
+  const NEXT = 'import helper from "https://cdn.example/helper.js"\nimport("https://other.example/more.js")\nexport default class { v = 2 }'
+  second.version = '1.1.0'
+  second.code = NEXT
+  closed()
+  await start()
+  const update = questions().find((q) => q.title === 'Update Loader?')
+  assert.ok(update, 'the update is asked about first, as any update')
+  closed()
+  x.runs.length = 0
+  await update.action.onClick()
+  assert.ok(!x.runs.some((run) => run.code === NEXT), 'the new code has not run on the "Update" alone')
+  assert.ok(x.runs.some((run) => run.key === KEY2 && run.code === LOADS), 'the copy the viewer has keeps running')
+  assert.equal(store.extensionPins[KEY2], await codeFingerprint(LOADS), 'and is still the pinned one')
+  const loads = questions().find((q) => q.title === 'Loader loads more code')
+  assert.equal(loads.description, 'This extension loads more code from cdn.example and other.example every time it runs. Shiru cannot check that code.')
+  closed()
+  x.runs.length = 0
+  await loads.action.onClick()
+  assert.ok(x.runs.some((run) => run.key === KEY2 && run.code === NEXT), 'the new version runs after "Use it"')
+  assert.equal(store.extensionPins[KEY2], await codeFingerprint(NEXT))
+  closed()
+  x.runs.length = 0
+  await start()
+  assert.deepEqual(questions(), [], 'nothing more is asked about this version')
+})
+
+await ok('changed code that also loads more code says both', async () => {
+  const kept = { extensionPins: { k: await codeFingerprint('export default 1') } }
+  const asked = []
+  const pins = createExtensionPins({ read: (name) => kept[name] || {}, write: (name, value) => { kept[name] = value }, ask: (q) => asked.push(q), updated: () => {}, changed: () => {} })
+  assert.equal(await pins.checkedCode('k', { name: 'Sample' }, 'import "https://cdn.example/x.js"; export default 2', null), null)
+  assert.equal(asked.length, 1)
+  assert.equal(asked[0].title, 'Sample changed')
+  assert.ok(asked[0].description.endsWith(' This extension loads more code from cdn.example every time it runs. Shiru cannot check that code.'), asked[0].description)
+  // An extension from the viewer's own folder is the viewer's own file: never asked about.
+  assert.equal(await pins.checkedCode('mine', { locale: 'extension://C:/mine' }, 'import "https://cdn.example/x.js"', null), 'import "https://cdn.example/x.js"')
+  assert.equal(asked.length, 1)
 })
 
 await ok('the rules alone: an extension from the viewer\'s own folder is not pinned; a yes covers one version only', async () => {
