@@ -14,9 +14,17 @@ import { libraryDiskMap, upsertDiskEntries, removeDiskPaths } from './diskMap.js
 import { resolveScanMatch } from './episodeMath.js'
 import Debug from 'debug'
 import { fileNameOf } from './paths.js'
+import { cache, caches } from '@/modules/cache.js'
+import { status as networkStatus } from '@/modules/networking.js'
+import { anilistClient } from '@/modules/providers/anilist/anilist.js'
+import { rememberedAnswer, nextUnmatched } from './scanMemory.js'
 const debug = Debug('ui:library:scan')
 
 const UPSERT_BATCH_SIZE = 50
+/** The GENERAL store's entry for files a scan looked up and matched to nothing (scanMemory.js). */
+const UNMATCHED_ENTRY = 'libraryScanUnmatched'
+/** A lookup made now is no answer: the app is offline, or AniList is refusing requests and holding them back. */
+const lookupUncertain = () => networkStatus.value === 'offline' || !!anilistClient.rateLimitPromise
 
 /** The app's own download folder when none is set (the main process names it; null where there is none, as on Android). */
 let defaultDownloadFolder = null
@@ -33,10 +41,9 @@ export async function loadDefaultDownloadFolder () {
 export function getLibraryRoots () {
   const roots = []
   if (settings.value.torrentPathNew) roots.push(settings.value.torrentPathNew)
-  // The temporary folder only while no folder is chosen (owner 2026-11-10: the default is only the fallback). Scanning it beside a
-  // chosen folder looked up every file left there on AniList each time the Library opened: on this PC that is D:/tmp/webtorrent, and
-  // the app check's next step ran into AniList's refusals three times in a row.
-  else if (defaultDownloadFolder) roots.push(defaultDownloadFolder)
+  // Also once a folder is chosen: what was downloaded before stays where it is (nothing is moved) and stays in the Library. Its
+  // files are looked up on AniList once and remembered (scanMemory.js), not at every Library open.
+  if (defaultDownloadFolder) roots.push(defaultDownloadFolder)
   for (const folder of settings.value.libraryFolders || []) {
     if (folder) roots.push(folder)
   }
@@ -82,22 +89,38 @@ function isPathUnderRoot (filePath, root) {
  * that folder probe — the episode number must still come from the file name itself, otherwise
  * the file counts as unmatched even though the show was identified.
  *
- * @param {{ onProgress?: (progress: { current: number, total: number }) => void }} [opts]
- * @returns {Promise<{ matched: number, unmatched: number, errors: Array<{ root: string, message: string }> }>}
+ * A file whose answer is remembered is not looked up again (scanMemory.js): matched files by the disk map, files that matched
+ * nothing by their own stored list. `force` (the viewer's Rescan) asks again about the ones that matched nothing.
+ *
+ * @param {{ onProgress?: (progress: { current: number, total: number }) => void, force?: boolean }} [opts]
+ * @returns {Promise<{ matched: number, unmatched: number, lookedUp: number, errors: Array<{ root: string, message: string }> }>}
  */
-export async function scanLibraryFolders ({ onProgress } = {}) {
+export async function scanLibraryFolders ({ onProgress, force = false } = {}) {
   const roots = getLibraryRoots()
   const { files, errors } = await COMMON.listVideoFiles(roots)
   debug(`Scanning ${files.length} video file(s) across ${roots.length} root(s)`)
 
   let matched = 0
   let unmatched = 0
+  let lookedUp = 0
   /** @type {Array<{ path: string, mediaId: number, episode: number, mtime?: number, size?: number }>} */
   const batch = []
+  const storedUnmatched = cache.getEntry(caches.GENERAL, UNMATCHED_ENTRY) || {}
+  /** @type {Array<{ path: string, mtime?: number, size?: number }>} */
+  const newUnmatched = []
+  /** @type {string[]} */
+  const nowMatched = []
+  const now = Date.now()
 
   for (let i = 0; i < files.length; i++) {
     const file = files[i]
     onProgress?.({ current: i + 1, total: files.length })
+
+    const known = rememberedAnswer(file, { diskMap: libraryDiskMap.value, unmatched: storedUnmatched, now, force })
+    if (known === 'matched') { matched++; continue }
+    if (known === 'unmatched') { unmatched++; continue }
+    lookedUp++
+    let uncertain = lookupUncertain()
 
     const fileResolved = (await AnimeResolver.resolveFileAnime(fileNameOf(file.path)))?.[0]
 
@@ -118,12 +141,16 @@ export async function scanLibraryFolders ({ onProgress } = {}) {
       folderMediaId: folderResolved?.media?.id,
       folderFailed: folderResolved?.failed
     })
+    uncertain ||= lookupUncertain()
     if (!match) {
       unmatched++
+      // Remembered only when it is an answer: not while AniList was refusing requests or the app was offline.
+      if (!uncertain) newUnmatched.push(file)
       continue
     }
 
     matched++
+    nowMatched.push(file.path)
     batch.push({ path: file.path, mediaId: match.mediaId, episode: match.episode, mtime: file.mtime, size: file.size })
     if (batch.length >= UPSERT_BATCH_SIZE) upsertDiskEntries(batch.splice(0, batch.length))
   }
@@ -149,6 +176,14 @@ export async function scanLibraryFolders ({ onProgress } = {}) {
     }
   }
 
-  debug(`Scan complete: ${matched} matched, ${unmatched} unmatched, ${errors.length} error(s)`)
-  return { matched, unmatched, errors }
+  {
+    const seenPaths = new Set(files.map(file => file.path))
+    const erroredRoots = roots.filter(root => errors.some(err => isPathUnderRoot(err.root, root)))
+    const walked = (path) => roots.some(root => !erroredRoots.includes(root) && isPathUnderRoot(path, root))
+    const next = nextUnmatched(storedUnmatched, { add: newUnmatched, matched: nowMatched, seenPaths, walked, now })
+    if (JSON.stringify(next) !== JSON.stringify(storedUnmatched)) cache.setEntry(caches.GENERAL, UNMATCHED_ENTRY, next)
+  }
+
+  debug(`Scan complete: ${matched} matched, ${unmatched} unmatched, ${lookedUp} looked up, ${errors.length} error(s)`)
+  return { matched, unmatched, lookedUp, errors }
 }

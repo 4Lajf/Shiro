@@ -77,7 +77,7 @@
     scanErrors = []
     $loadingSession = true
     try {
-      const [scanResult] = await Promise.all([scanLibraryFolders(), TORRENT.rescan()])
+      const [scanResult] = await Promise.all([scanLibraryFolders({ force: true }), TORRENT.rescan()])
       const { matched = 0, unmatched = 0, errors = [] } = scanResult || {}
       scanErrors = errors
       if (unmatched) {
