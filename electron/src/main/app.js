@@ -210,7 +210,7 @@ export default class App {
     this.mainWindow.webContents.on('render-process-gone', async (e, { reason }) => {
       if (reason === 'crashed') {
         if (++crashcount > 10) {
-          await dialog.showMessageBox({ message: 'Crashed too many times.', title: 'Shiru', detail: 'App crashed too many times. For a fix visit https://github.com/RockinChaos/Shiru/wiki/faq/', icon: '/renderer/public/icon_filled.png' })
+          await dialog.showMessageBox({ message: 'Shiru keeps closing unexpectedly.', title: 'Shiru', detail: 'It stopped several times in a row, so it will close now. The help page with fixes opens in your browser.', icon: '/renderer/public/icon_filled.png' })
           shell.openExternal('https://github.com/RockinChaos/Shiru/wiki/faq/')
         } else {
           app.relaunch()

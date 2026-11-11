@@ -1,4 +1,5 @@
 <script>
+  import ErrorLine from '@/components/cards/ErrorLine.svelte'
   export let promise
 </script>
 
@@ -35,7 +36,7 @@
            {/each}
           {:else}
             {#each errors?.filter(error => !error.message.match(/found no results|extension is not enabled/i)) as error}
-              <div>{error.message}</div>
+              <ErrorLine message={error.message} />
             {/each}
           {/if}
         </div>
@@ -49,7 +50,7 @@
         Something went wrong.
       </div>
       <div class='font-size-20 text-center text-muted'>
-        {error.message}
+        <ErrorLine message={error.message} />
       </div>
     </div>
   </div>

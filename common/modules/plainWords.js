@@ -69,6 +69,12 @@ const ERROR_LINES = /** @type {Array<[RegExp, string]>} */ ([
   [/^Failed to fetch the anime schedule\(s\)!?$/i, 'The schedule could not be loaded.'],
   [/^Failed to fetch jikan anime episodes!?$/i, 'The episode list could not be loaded.']
 ])
+/** 'Search Failed' notes that are not searches, by the caller's line (anime.js, animeschedule.js). */
+const SEARCH_FAILED_BY_LINE = /** @type {Array<[RegExp, string]>} */ ([
+  [/anime mappings/i, 'Show details not loaded'],
+  [/anime schedule/i, 'Schedule not loaded'],
+  [/home feed/i, 'New releases not loaded']
+])
 /** Titles whose description is the code's own error text (manager.js passes error.message): the description is not shown. */
 const RAW_DESCRIPTION_TITLES = /^Unexpected error initializing extensions$/i
 
@@ -79,8 +85,12 @@ function plainErrorLine (line) {
 }
 
 /** An error note's title in plain words. @param {string | null | undefined} title */
-export function plainErrorTitle (title) {
+export function plainErrorTitle (title, description = '') {
   const text = String(title ?? '')
+  // Upstream's callers title every failed request 'Search Failed', searches or not: the caller's own line says what it was.
+  if (/^Search Failed$/i.test(text)) {
+    for (const [pattern, words] of SEARCH_FAILED_BY_LINE) if (pattern.test(String(description ?? ''))) return words
+  }
   for (const [pattern, words] of ERROR_TITLES) {
     const m = text.match(pattern)
     if (m) return typeof words === 'function' ? words(m) : words
@@ -94,7 +104,7 @@ export function plainErrorTitle (title) {
  * @returns {{ title: string, description: string }}
  */
 export function plainErrorNote (title, description, error) {
-  return { title: plainErrorTitle(title), description: plainErrorDescription(RAW_DESCRIPTION_TITLES.test(String(title ?? '')) ? '' : description, error) }
+  return { title: plainErrorTitle(title, description), description: plainErrorDescription(RAW_DESCRIPTION_TITLES.test(String(title ?? '')) ? '' : description, error) }
 }
 
 /** Description lines joined, empty ones left out. @param {...(string | null | undefined)} lines */
@@ -171,4 +181,37 @@ export function plainSyncplayError (raw) {
 export function plainFileError (raw) {
   if (/No playable files/i.test(String(raw || ''))) return 'This download has no video Shiru can play. Pick another release.'
   return 'Shiru could not open this download. Try again, or pick another release.'
+}
+
+/**
+ * An error the empty-state card shows (ErrorCard.svelte via ErrorLine.svelte): the code's or a source's own text, in plain words.
+ * The raw text stays behind a "Details" fold there.
+ * @param {string | null | undefined} raw
+ * @returns {string}
+ */
+export function plainShownError (raw) {
+  const text = String(raw ?? '').trim()
+  if (!text) return ''
+  if (/offline/i.test(text)) return 'You seem to be offline. Check your connection.'
+  if (/too many requests|\b429\b|rate.?limit/i.test(text)) return 'The site is busy right now. Try again in a minute.'
+  if (/timed? ?out|timeout/i.test(text)) return 'This took too long. Try again.'
+  if (/unavailable|not answering|\b50[0-9]\b|failed to fetch|network/i.test(text)) return 'This source is not answering right now. Try again later.'
+  return 'Something went wrong. Try again in a minute.'
+}
+
+/** The data-move screen's status lines (cache.js, upstream's), in plain words (Migration.svelte shows them). */
+const MIGRATION_LINES = /** @type {Array<[RegExp, string]>} */ ([
+  [/^Preparing your data for migration/i, 'Getting ready...'],
+  [/^Migration complete/i, 'Done. Opening Shiru...'],
+  [/^Moving media library to shared storage/i, 'Moving your saved show details...'],
+  [/^Cleaning up legacy settings/i, 'Tidying up old settings...'],
+  [/^Reorganizing your search and query history/i, 'Tidying up your search history...'],
+  [/^Writing to shared database/i, 'Saving...'],
+  [/^Migrating extension sources/i, 'Moving your extension sources...']
+])
+/** @param {string | null | undefined} status */
+export function plainMigrationStatus (status) {
+  const text = String(status ?? '')
+  for (const [pattern, words] of MIGRATION_LINES) if (pattern.test(text)) return words
+  return text
 }

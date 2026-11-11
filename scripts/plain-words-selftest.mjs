@@ -3,7 +3,7 @@
 // technical word. Owner rule: no technical terms in anything a viewer reads.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { plainStatusLine, joinLines, plainTorrentNotice, plainUsenetError, plainSyncplayError, plainFileError, plainErrorDescription, plainErrorNote } from '../common/modules/plainWords.js'
+import { plainStatusLine, joinLines, plainTorrentNotice, plainUsenetError, plainSyncplayError, plainFileError, plainErrorDescription, plainErrorNote, plainShownError, plainMigrationStatus } from '../common/modules/plainWords.js'
 
 const TECHNICAL = /torrent|magnet|tracker|seeder|cache|reannounce|engine|webtorrent|\bport\b|\bhttp\b|\b\d{3}\b|too many requests|unavailable/i
 
@@ -74,4 +74,23 @@ for (const file of callers) {
 }
 assert.ok(notes >= 12, `read ${notes} printError calls; the pattern no longer reads the callers`)
 assert.deepEqual(plainErrorNote('Unexpected error initializing extensions', 'TypeError: x is not a function', {}), { title: 'Extensions could not start', description: '' })
-console.log(`plain-words selftest: ok (${notes} error notes checked)`)
+// 'Search Failed' on failures that are not searches gets a title from the caller's line.
+assert.equal(plainErrorNote('Search Failed', 'Failed to fetch the anime schedule(s)!', { status: 503 }).title, 'Schedule not loaded')
+assert.equal(plainErrorNote('Search Failed', 'Failed to fetch the TV anime mappings!', {}).title, 'Show details not loaded')
+assert.equal(plainErrorNote('Search Failed', 'Failed making request to Anilist!\nTry again in a minute.', { status: 429 }).title, 'Search Failed')
+// The empty-state card's raw errors (ErrorLine.svelte): plain, never the raw words.
+for (const raw of ['Source nyaa found no results. Network is offline.', 'Source x is currently unavailable', 'Too Many Requests.', 'HTTP 503',
+  'Request timed out', "TypeError: Cannot read properties of undefined (reading 'map')", 'Failed to fetch']) {
+  const line = plainShownError(raw)
+  assert.ok(line && !TECHNICAL.test(line) && !/source x|nyaa|typeerror|properties|undefined/i.test(line), `shown "${raw}" -> "${line}"`)
+}
+assert.equal(plainShownError(''), '')
+// The data-move screen: every status line cache.js sets (read from the file) and the screen's own fallback, in plain words.
+const cacheSrc = readFileSync(new URL('../common/modules/cache.js', import.meta.url), 'utf8')
+const statuses = [...cacheSrc.matchAll(/migrationStatus\.set\('([^']+)'\)/g)].map((m) => m[1])
+assert.ok(statuses.length >= 4, `read ${statuses.length} status lines from cache.js`)
+for (const st of [...statuses, 'Preparing your data for migration...']) {
+  const line = plainMigrationStatus(st)
+  assert.ok(!/migrat|legacy|cached|query|media library|storage|database/i.test(line), `status "${st}" -> "${line}"`)
+}
+console.log(`plain-words selftest: ok (${notes} error notes, ${statuses.length} data-move lines checked)`)

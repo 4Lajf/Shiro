@@ -1,6 +1,7 @@
 <script>
   import { COMMON } from '@/modules/bridge.js'
   import { migrationStatus } from '@/modules/cache.js'
+  import { plainMigrationStatus } from '@/modules/plainWords.js'
   import { Database } from 'lucide-svelte'
   import { onMount } from 'svelte'
   import Menubar from '@/components/Menubar.svelte'
@@ -18,7 +19,7 @@
     <span class='font-size-22 text-muted'>Shiru is reorganizing your cached data, this only happens once.</span>
     <div class='migration-status-row d-flex align-items-center gap-10 mb-10 mt-30'>
       <span class='migration-dot rounded-circle flex-shrink-0 bg-septenary' />
-      <span class='font-size-18 text-muted mt-2'>{$migrationStatus ?? 'Preparing your data for migration...'}</span>
+      <span class='font-size-18 text-muted mt-2'>{plainMigrationStatus($migrationStatus ?? 'Preparing your data for migration...')}</span>
     </div>
     <div class='migration-bar w-full rounded-5 h-10 bg-dark-light overflow-hidden'>
       <div class='migration-bar-fill h-full rounded-5 bg-septenary' />
