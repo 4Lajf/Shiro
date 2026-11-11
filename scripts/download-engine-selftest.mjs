@@ -377,6 +377,17 @@ const scenarios = {
     await second.send('leave_file', { hash: pack.infoHash, index: at(again, 'Scans/cover.jpg') })
     assert.doesNotMatch(others(second.worker, again)['cover.jpg'], /brought in/)
     assert.ok(await onDisk(dir, pack, 'Scans/cover.jpg'), 'the file is still on disk')
+    // "Stop Seeding": the download leaves the engine for the finished list, and its row there still lists the other files.
+    const listOf = (row) => Object.fromEntries((row?.otherFiles || []).map(file => [file.name, file.state]))
+    const expected = { 'Pack Media - 01.ass': 'downloaded', 'Sans.ttf': 'downloaded', 'Extras.zip': 'downloaded', 'Pack Media - 02.ass': 'not_downloaded', 'cover.jpg': 'downloaded' }
+    await second.send('complete', pack.infoHash)
+    await until(() => listedFinished(second.messages, pack), 'the download is in the finished list')
+    const finishedRow = second.messages.filter(message => message.type === 'completed' && message.data?.infoHash === pack.infoHash).at(-1).data
+    assert.deepEqual(listOf(finishedRow), expected, 'the finished row lists the other files')
+    // Not loaded any more: the same list, read from what is saved, on the row the app asks for at its next start.
+    await until(() => !second.worker.torrents.some(torrent => torrent.infoHash === pack.infoHash), 'it is no longer loaded')
+    assert.deepEqual(listOf(await second.worker.savedOtherFiles(pack.infoHash)), expected, 'the saved entry gives the same list')
+    assert.deepEqual(await second.worker.savedOtherFiles('0'.repeat(40)), { otherFiles: [] }, 'nothing saved: no list')
     await second.destroy()
   },
 
