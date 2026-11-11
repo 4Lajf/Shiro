@@ -1,6 +1,7 @@
 <script context='module'>
   import { settings } from '@/modules/settings.js'
   import { rememberEmptyWindow, automaticDownloads } from '@/modules/seasonal/grab/waitingForRelease.js'
+  import { clickedRowPayload, bytesToBase64 } from '@/modules/seasonal/grab/clickedRow.js'
   import { waitPromise } from '@/modules/seasonal/grab/waitingEpisodes.js'
   import { debounce, matchPhrase, fastPrettyBytes } from '@/modules/util.js'
   import { plainUsenetError, ownLines, WORDS } from '@/modules/plainWords.js'
@@ -716,7 +717,14 @@
   }
 
   /** @param {import('../../../../extensions').TorrentResult} result */
-  function play (result) {
+  // A clicked release is checked before the engine gets it (clickedRow.js): its own .torrent, proven by its hash, or its magnet.
+  let starting = false
+  function rowNotStarted () {
+    toast.error('This release was not started', { description: 'Its link leads to a different release. Pick another one.', duration: 8_000 })
+  }
+
+  async function play (result) {
+    if (starting) return
     const blocked = nzbRowBlocked(result, $settings.seasonal?.usenet)
     if (blocked) {
       nzbRefused(blocked, result)
@@ -733,7 +741,12 @@
     cache.setEntry(caches.HISTORY, 'lastMagnet', { ...existingMagnets, [search?.media?.id]: !result.parseObject?.episode_number || Array.isArray(result.parseObject.episode_number) ? { [`batch`]: result } : { ...(existingMagnets[search?.media?.id] || {}), [`${search.episode}`]: result } })
     // The row's proven file is the one played, when the server named exactly one.
     const served = rowDeliveryStage(result.delivery)
-    add(result.link, { media: search?.media, episode: search?.episode, ...(served?.paths.length ? { servedFiles: served.paths } : {}), ...(served ? { delivery: served } : {}) }, result.hash)
+    const asked = { media: search?.media, episode: search?.episode, ...(served?.paths.length ? { servedFiles: served.paths } : {}), ...(served ? { delivery: served } : {}) }
+    starting = true
+    const payload = await clickedRowPayload(result).finally(() => { starting = false })
+    if (!payload.id) return rowNotStarted()
+    const bytes = payload.id instanceof Uint8Array
+    add(bytes ? bytesToBase64(payload.id) : payload.id, asked, result.hash, undefined, bytes)
     close()
   }
 
@@ -751,7 +764,8 @@
    * @param {import('../../../../extensions').TorrentResult} result
    * @param {'torrent' | 'nzb'} [route] the card's right-click choice; a click takes the delivery setting's route
    */
-  function queue (result, route = routeOf(result)) {
+  async function queue (result, route = routeOf(result)) {
+    if (starting) return
     if (route === 'nzb' && result?.kind !== 'nzb') {
       if (!usenetConfigured) {
         usenetNotSetUp()
@@ -776,7 +790,11 @@
     // The row's own delivery: the files the server proved, as AutoGrab's served take stages them; none: the file-name selection
     // of a hand stage.
     const served = rowDeliveryStage(result.delivery)
-    stage(result.link, { media: search?.media, episode: search?.episode }, result.hash, undefined, served?.episodes, served?.opts)
+    const asked = { media: search?.media, episode: search?.episode }
+    starting = true
+    const payload = await clickedRowPayload(result).finally(() => { starting = false })
+    if (!payload.id) return rowNotStarted()
+    stage(payload.id, asked, result.hash, undefined, served?.episodes, served?.opts)
     toast.success('Queued for download')
     // A picked release ends the search (owner 2026-11-02: "after clicking an episode the modal should close").
     close()

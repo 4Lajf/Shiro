@@ -148,7 +148,8 @@ async function fetchTorrentBytes (url, { fetchImpl, timeoutMs, maxBytes }) {
  * @param {unknown} torrentID the release's link: a direct .torrent link or a magnet
  * @param {unknown} expectedInfoHash the picked release's info hash
  * @param {{ directUrls?: unknown[], trackers?: unknown[], title?: unknown, fetchImpl?: typeof fetch, timeoutMs?: number,
- *   maxBytes?: number, sleepImpl?: (ms: number) => Promise<void> | void }} [deps] the last four are for tests
+ *   maxBytes?: number, sleepImpl?: (ms: number) => Promise<void> | void, tries?: number }} [deps] `tries`, `timeoutMs`: a click in
+ *   the release window waits less than an unattended check (clickedRow.js); `fetchImpl`, `maxBytes`, `sleepImpl` are for tests
  * @returns {Promise<{ payload: Uint8Array | string, kind: 'torrent_bytes' | 'magnet' | 'rejected', error?: string }>}
  *   `payload` is '' when nothing may be staged, and `error` says why
  */
@@ -161,17 +162,18 @@ export async function resolveVerifiedTorrentStagePayload (torrentID, expectedInf
   const fetchImpl = deps.fetchImpl || globalThis.fetch
   const sleepImpl = deps.sleepImpl || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
   const opts = { fetchImpl, timeoutMs: deps.timeoutMs || TIMEOUT_MS, maxBytes: deps.maxBytes || MAX_BYTES }
+  const tries = Number.isInteger(deps.tries) && deps.tries > 0 ? Math.min(deps.tries, TRIES) : TRIES
   const urls = [...new Set([id, ...(Array.isArray(deps.directUrls) ? deps.directUrls : [])].map((url) => String(url || '').trim()).filter(isHttpTorrentMetadataUrl))]
   for (const url of typeof fetchImpl === 'function' ? urls : []) {
-    for (let attempt = 1; attempt <= TRIES; attempt++) {
+    for (let attempt = 1; attempt <= tries; attempt++) {
       try {
         const bytes = await fetchTorrentBytes(url, opts)
         if (await infoHashOf(bytes) === expected) return { payload: bytes, kind: 'torrent_bytes' }
         debug(`${url} did not answer with the picked release's .torrent`)
         break
       } catch (error) {
-        debug(`${url}: ${error.message} (try ${attempt} of ${TRIES})`)
-        if (error.final || attempt === TRIES) break
+        debug(`${url}: ${error.message} (try ${attempt} of ${tries})`)
+        if (error.final || attempt === tries) break
         await sleepImpl(RETRY_DELAY_MS * attempt)
       }
     }
