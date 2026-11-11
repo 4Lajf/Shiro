@@ -384,14 +384,16 @@
   /**
    * Nothing in the server's answer can be downloaded (design accepted 2026-11-10 23:08): 'none' when no release was ever found,
    * 'unshared' when copies exist but nobody shares any (only the Unseeded list has rows); null otherwise, and for an episode not
-   * aired yet or only streamed officially. Either way the episode is waited for and arrives by itself (waitingForRelease.js;
+   * aired yet. Either way the episode is waited for and arrives by itself (waitingForRelease.js;
    * owner 2026-11-10: "you should always search for new episodes").
    * @param {any} got
    * @returns {'none' | 'unshared' | null}
    */
   function endingOf (got) {
     if (!got || !(got.status === 'ok' || got.status === 'none')) return null
-    if (notAiredMessage() || officialStreams(search?.media).length) return null
+    // A show that also streams officially is still waited for: most airing shows do, and their missing episodes are what arrives
+    // by itself. Only its card for 'none' stays the official-streams one (rankErrors); 'unshared' shows the same line as any show.
+    if (notAiredMessage()) return null
     const view = got.view
     if (!view || rankedViewIsEmpty(view)) return 'none'
     const others = ['results', 'unmeasuredResults', 'usenetResults', 'privateResults', 'foreignResults', 'possibleResults']
