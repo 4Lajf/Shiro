@@ -81,7 +81,7 @@ export function humanDayTime (date, o = {}) {
 }
 
 /** "2d 5h 30m", "5h 30m", "30m": the app's countdown words (util.js `countdown`), never less than "1m". @param {number} seconds */
-function countdownWords (seconds) {
+export function countdownWords (seconds) {
   let s = Math.floor(Math.abs(seconds))
   const d = Math.floor(s / 86400)
   s -= d * 86400

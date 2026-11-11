@@ -99,8 +99,24 @@ const breakNotice = (episode, untilMs, via, now) => {
   return { indefinite: false, episode: episode || 0, until: new Date(untilMs), source: 'broadcast', via, label: dateLabel(what, untilMs, now) }
 }
 
+/**
+ * Which weeks had no episode, read the same way wherever it is read (this banner; the "Air dates" list, airDates.js):
+ * - `isBreakGap`: two consecutive episodes of a weekly show more than a week and a day and a half apart skipped a slot;
+ * - `skippedWeeks`: the weekly slots between them that had no episode (none when the episode only moved by a few days);
+ * - `SPLIT_GAP_DAYS`: further apart than this is a planned split, not skipped weeks.
+ * Times in ms.
+ */
+export const isBreakGap = (prevAt, nextAt) => nextAt - prevAt > 8.5 * DAY
+/** @param {number} prevAt @param {number} nextAt @returns {number[]} */
+export function skippedWeeks (prevAt, nextAt) {
+  const weeks = []
+  for (let at = prevAt + 7 * DAY; at < nextAt - 3 * DAY; at += 7 * DAY) weeks.push(at)
+  return weeks
+}
+export const SPLIT_GAP_DAYS = 59
+
 /** AniList's air times, sorted by episode, in ms; one node per episode. */
-function airTimes (nodes) {
+export function airTimes (nodes) {
   const byEp = new Map()
   for (const n of Array.isArray(nodes) ? nodes : []) {
     const ep = Number(n?.episode)
@@ -111,7 +127,7 @@ function airTimes (nodes) {
 }
 
 /** Whether consecutive episodes air about a week apart (median gap 6.5-7.5 days). */
-function weekly (times) {
+export function weekly (times) {
   const gaps = []
   for (let i = 1; i < times.length; i++) if (times[i].episode === times[i - 1].episode + 1) gaps.push((times[i].at - times[i - 1].at) / DAY)
   if (gaps.length < 2) return false
@@ -166,8 +182,8 @@ export function syoboiBreaks (programs) {
   for (let i = 1; i < numbered.length; i++) {
     const a = numbered[i - 1]; const b = numbered[i]
     const gap = (b.st - a.st) / DAY
-    if (b.count !== a.count + 1 || gap <= 12 || gap > 59) continue
-    for (let at = a.st + 7 * DAY; at < b.st - 3 * DAY; at += 7 * DAY) days.add(jstDay(at))
+    if (b.count !== a.count + 1 || gap <= 12 || gap > SPLIT_GAP_DAYS) continue
+    for (const at of skippedWeeks(a.st, b.st)) days.add(jstDay(at))
   }
   return { days, numbered }
 }
@@ -214,7 +230,7 @@ export function breakNoticeFrom ({ nodes = [], nextAiringEpisode = null, syoboi 
   }
   const next = times.find((t) => t.at > now)
   const prev = next && times.find((t) => t.episode === next.episode - 1)
-  if (next && prev && next.at - prev.at > 8.5 * DAY && now >= prev.at + 6 * HOUR) return breakNotice(next.episode, next.at, 'anilist', now)
+  if (next && prev && isBreakGap(prev.at, next.at) && now >= prev.at + 6 * HOUR) return breakNotice(next.episode, next.at, 'anilist', now)
   return null
 }
 

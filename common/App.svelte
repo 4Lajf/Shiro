@@ -14,6 +14,7 @@
   import DetailsModal from '@/modals/details/DetailsModal.svelte'
   import TorrentModal from '@/modals/torrent/TorrentModal.svelte'
   import OverridesModal from '@/modals/OverridesModal.svelte'
+  import AirDatesModal from '@/modals/AirDatesModal.svelte'
   import Menubar from '@/components/Menubar.svelte'
   import UpdateModal from '@/modals/UpdateModal.svelte'
   import ProfilesModal from '@/modals/ProfilesModal.svelte'
@@ -78,6 +79,7 @@
     <DetailsModal />
     <TorrentModal />
     <OverridesModal />
+    <AirDatesModal />
     <NotificationModal />
     <EpisodePickerModal />
     <ProfilesModal />

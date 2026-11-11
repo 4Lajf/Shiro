@@ -90,7 +90,7 @@ for (const path of sources(join(root, 'common'))) {
   if (/<ErrorDetails\b/.test(src)) users.push(rel)
 }
 assert.deepEqual(folds, [], `an error fold of its own: ${folds.join(', ')}`)
-assert.deepEqual(users.sort(), ['common/components/cards/ErrorLine.svelte', 'common/modals/torrent/components/LinkNote.svelte', 'common/modals/torrent/components/ReleaseSearch.svelte', 'common/routes/w2g/SyncplayPage.svelte'])
+assert.deepEqual(users.sort(), ['common/components/cards/ErrorLine.svelte', 'common/modals/AirDatesModal.svelte', 'common/modals/torrent/components/LinkNote.svelte', 'common/modals/torrent/components/ReleaseSearch.svelte', 'common/routes/w2g/SyncplayPage.svelte'])
 // The places that word an error and have the raw one at hand pass it (a new place that drops it is not caught here; these are).
 const passes = {
   'common/modules/networking.js': 2, // every failed request's note (AniList, MyAnimeList, schedule, extensions), and the outage note

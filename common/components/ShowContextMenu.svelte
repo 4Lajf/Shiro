@@ -12,6 +12,7 @@
   import { reasonLabel } from '@/modules/seasonal/grab/reasons.js'
   import { updateSeasonalSettings, seasonalSettings } from '@/modules/seasonal/settings.js'
   import { openOverridesPanel } from '@/modules/seasonal/overridesPanel.js'
+  import { openAirDates, hasAirDates } from '@/modules/seasonal/airDatesPanel.js'
   import { effectivePreferredGroup, clearGroup, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
 
   /** @type {import('@/modules/seasonal/types.js').MissedCard & { targetEpisode?: number | null }} */
@@ -188,6 +189,12 @@
     openAnimeDetails(media)
   }
 
+  /** The show's episodes with the day each aired or airs, and the weeks that had none (owner 2026-11-11). */
+  function showAirDates () {
+    close()
+    openAirDates(media)
+  }
+
   function toggleAutoGrabForShow (enabled) {
     close()
     if (!media?.id) return
@@ -238,6 +245,11 @@
       <button type='button' class='card-menu-item' on:click={openDetails}>
         <span class='menu-item-text'>Open details</span>
       </button>
+      {#if hasAirDates(media)}
+        <button type='button' class='card-menu-item' on:click={showAirDates}>
+          <span class='menu-item-text'>Air dates</span>
+        </button>
+      {/if}
       <button type='button' class='card-menu-item' on:click={() => toggleAutoGrabForShow(!showEnabled)}>
         {showEnabled ? 'Disable AutoGrab for this show' : 'Enable AutoGrab for this show'}
       </button>
