@@ -9,6 +9,7 @@ import { wantedFiles, selectedFiles, wantedProgress, savedFiles, otherFileRows }
 import { withoutRetiredTrackers } from '@/modules/retiredTrackers.js'
 import { dangerousTorrentFileIndexes, findDangerousTorrentFiles, formatDangerousFilesMessage, formatSkippedDangerousFilesMessage } from '@/modules/torrentSafety.js'
 import UnsafeFileGuardStore from '@client/lib/unsafeFileStore.js'
+import { openStreamServer, streamAddress, STREAM_HOST } from '@client/lib/streamServer.js'
 import { normalizeTorrentInfoHash, validateAutoGrabStagePayload } from '@/modules/seasonal/grab/torrentPayload.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { spawn } from 'node:child_process'
@@ -408,8 +409,8 @@ export default class TorrentClient extends WebTorrent {
     activityInterval.unref?.()
 
     const createServer = controller => {
-      this.server = this.createServer({ controller }, serverMode)
-      this.server.listen(0, () => {})
+      // On this computer only (127.0.0.1), for the app's own page and outside players: client/lib/streamServer.js (security audit 2026-11-11).
+      this.server = openStreamServer(this, controller, serverMode)
     }
     if (controller) controller.then(createServer)
     else createServer()
@@ -513,7 +514,7 @@ export default class TorrentClient extends WebTorrent {
         type: file.type,
         size: file.size,
         path: file.path,
-        url: this.serverMode === 'node' ? 'http://localhost:' + this.server.address().port + file.streamURL : file.streamURL
+        url: this.serverMode === 'node' ? streamAddress(this.server, file.streamURL) : file.streamURL
       }
     })
     this.dispatch('files', files)
@@ -1511,7 +1512,7 @@ export default class TorrentClient extends WebTorrent {
           this.playerProcess = null
         }
         if (this.player) {
-          this.playerProcess = spawn(this.player, ['' + new URL('http://localhost:' + this.server.address().port + found.streamURL)])
+          this.playerProcess = spawn(this.player, ['' + new URL(streamAddress(this.server, found.streamURL))])
           this.playerProcess.stdout.on('data', () => {})
           this.playerProcess.once('close', () => {
             if (this.destroyed) return
@@ -1519,7 +1520,7 @@ export default class TorrentClient extends WebTorrent {
             const seconds = (Date.now() - startTime) / 1000
             this.dispatch('externalWatched', seconds)
           })
-        } else if (SUPPORTS.isAndroid) this.dispatch('androidExternal', `intent://localhost:${this.server.address().port}${found.streamURL}#Intent;type=video/any;scheme=http;end;`)
+        } else if (SUPPORTS.isAndroid) this.dispatch('androidExternal', `intent://${STREAM_HOST}:${this.server.address().port}${found.streamURL}#Intent;type=video/any;scheme=http;end;`)
         break
       } case 'torrent': {
         const hash = data.data && data.data.hash
