@@ -24,6 +24,23 @@
 export const FOLLOWED_STATUSES = new Set(['CURRENT', 'REPEATING'])
 /** Never waited for, even when their release window was opened. */
 export const NEVER_STATUSES = new Set(['COMPLETED', 'DROPPED'])
+/** The lists whose shows AutoGrab's check of one waited-for episode can download for (client.js hands these to the work queue). */
+export const CHECKED_STATUSES = ['CURRENT', 'REPEATING', 'PLANNING', 'PAUSED']
+
+/**
+ * What the app will do for an episode whose release window offers nothing, so the window says exactly that and the change does
+ * exactly that (audit 2026-11-11: a show on no list was told "It will arrive by itself" and then got neither a download nor a
+ * note; a Completed or Dropped show was told "We keep checking" and is never waited for).
+ * - 'arrives': automatic downloads are on and the show is on a list AutoGrab can download for: it is checked and downloads by itself;
+ * - 'note': one Inbox line when a copy appears (automatic downloads off, signed out, or the show is on no list);
+ * - null: not waited for (Completed, Dropped).
+ * @param {{ status?: string | null, autoGrab?: boolean }} o `status`: the show's list status, if it is on a list
+ * @returns {'arrives' | 'note' | null}
+ */
+export function waitPromise ({ status = null, autoGrab = false } = {}) {
+  if (status && NEVER_STATUSES.has(status)) return null
+  return autoGrab && status && CHECKED_STATUSES.includes(status) ? 'arrives' : 'note'
+}
 /** AutoGrab record statuses that mean the episode is taken (downloading, downloaded, or handed to Usenet). */
 const TAKEN_STATUSES = new Set(['matched', 'queued', 'downloading', 'ready', 'queued_nzb'])
 /** A start reads an episode's answer file at most once in this long (the release index client's own gap between asks). */
@@ -34,17 +51,19 @@ const okId = (n) => Number.isSafeInteger(Number(n)) && Number(n) > 0
 
 /**
  * The stored part, as one plain object (kept in the app's GENERAL store under `waitingEpisodes`):
- * `{ episodes: [{ anilistId, episode, since }], dropped: ['id:ep'], notified: ['id:ep'], readAt: { 'id:ep': ms } }`.
+ * `{ episodes: [{ anilistId, episode, since, title? }], dropped: ['id:ep'], notified: ['id:ep'], readAt: { 'id:ep': ms }, none: ['id:ep'] }`.
+ * `none`: episodes whose answer was read and delivers nothing (the Downloads list shows these; `withAnswer`). `title`: the show's
+ * title as the window had it, for a show the app holds no data of.
  * @param {any} value
  */
 export function normalizeWaiting (value) {
   const v = value && typeof value === 'object' ? value : {}
   const episodes = (Array.isArray(v.episodes) ? v.episodes : [])
     .filter((e) => okId(e?.anilistId) && okId(e?.episode))
-    .map((e) => ({ anilistId: Number(e.anilistId), episode: Number(e.episode), since: Number(e.since) || 0 }))
+    .map((e) => ({ anilistId: Number(e.anilistId), episode: Number(e.episode), since: Number(e.since) || 0, ...(typeof e.title === 'string' && e.title ? { title: e.title } : {}) }))
   const strings = (a) => (Array.isArray(a) ? a.filter((k) => typeof k === 'string') : [])
   const readAt = v.readAt && typeof v.readAt === 'object' ? Object.fromEntries(Object.entries(v.readAt).filter(([, t]) => Number.isFinite(Number(t)))) : {}
-  return { episodes, dropped: strings(v.dropped), notified: strings(v.notified), readAt }
+  return { episodes, dropped: strings(v.dropped), notified: strings(v.notified), readAt, none: strings(v.none) }
 }
 
 /**
@@ -130,10 +149,13 @@ export function catchUpEpisodes ({ stored, entries, latestAired, taken = () => f
 }
 
 /**
- * The Downloads drawer's "Waiting for a release" group: one row per show, its waited episodes in order. Worked-out Watching and
- * Rewatching episodes are listed too, but only aired, unwatched and not taken ones.
+ * The Downloads drawer's "Waiting for a release" group: one row per show, in order, of the waited-for episodes KNOWN to have no
+ * release: the ones whose window offered nothing (stored), and the ones whose answer was read and delivers nothing (`none`). An
+ * aired, unwatched episode of a Watching show that nobody looked at is waited for all the same, but is not listed (audit
+ * 2026-11-11: the list held 116 shows and 1,245 episodes on the owner's list, nearly all of them with releases).
+ * `media`: the list entry's show when there is one, `title`: the title the window stored, for a show the app holds no data of.
  * @param {{ stored: ReturnType<typeof normalizeWaiting>, entries: Array<any>, latestAired: (media: any) => number, taken?: (anilistId: number, episode: number) => boolean }} o
- * @returns {Array<{ anilistId: number, episodes: number[] }>}
+ * @returns {Array<{ anilistId: number, episodes: number[], media: any, title: string | null }>}
  */
 export function waitingRows ({ stored, entries, latestAired, taken = () => false }) {
   /** @type {Map<number, Set<number>>} */
@@ -144,19 +166,30 @@ export function waitingRows ({ stored, entries, latestAired, taken = () => false
     byShow.get(anilistId)?.add(episode)
   }
   for (const e of stored.episodes) add(e.anilistId, e.episode)
-  for (const entry of Array.isArray(entries) ? entries : []) {
-    if (!okId(entry?.media?.id) || !FOLLOWED_STATUSES.has(statusOf(entry) || '')) continue
-    for (let ep = Number(entry.progress || 0) + 1; ep <= Number(latestAired(entry.media) || 0); ep++) add(Number(entry.media.id), ep)
-  }
-  return [...byShow].map(([anilistId, eps]) => ({ anilistId, episodes: [...eps].sort((a, b) => a - b) }))
+  for (const key of stored.none || []) { const [id, ep] = key.split(':').map(Number); add(id, ep) }
+  const byId = entriesById(entries)
+  const titles = new Map(stored.episodes.filter((e) => e.title).map((e) => [e.anilistId, e.title]))
+  return [...byShow].map(([anilistId, eps]) => ({ anilistId, episodes: [...eps].sort((a, b) => a - b), media: byId.get(anilistId)?.media || null, title: titles.get(anilistId) || null }))
 }
 
-/** Store an episode whose window offered nothing. @param {ReturnType<typeof normalizeWaiting>} stored @param {{ anilistId: number, episode: number }} ep @param {number} [now] */
-export function withOpened (stored, { anilistId, episode }, now = Date.now()) {
+/**
+ * An episode's answer was read: remembered as delivering nothing, or no longer.
+ * @param {ReturnType<typeof normalizeWaiting>} stored @param {{ anilistId: number, episode: number }} ep
+ * @param {boolean} nothing true when an answer is in hand and it delivers no release
+ */
+export function withAnswer (stored, { anilistId, episode }, nothing) {
+  const key = keyOf(anilistId, episode)
+  const has = (stored.none || []).includes(key)
+  if (nothing === has) return stored
+  return { ...stored, none: nothing ? [...(stored.none || []), key] : stored.none.filter((k) => k !== key) }
+}
+
+/** Store an episode whose window offered nothing. @param {ReturnType<typeof normalizeWaiting>} stored @param {{ anilistId: number, episode: number, title?: string | null }} ep @param {number} [now] */
+export function withOpened (stored, { anilistId, episode, title = null }, now = Date.now()) {
   if (!okId(anilistId) || !okId(episode)) return stored
   const key = keyOf(anilistId, episode)
   if (stored.episodes.some((e) => keyOf(e.anilistId, e.episode) === key)) return stored
-  return { ...stored, episodes: [...stored.episodes, { anilistId: Number(anilistId), episode: Number(episode), since: now }], dropped: stored.dropped.filter((k) => k !== key) }
+  return { ...stored, episodes: [...stored.episodes, { anilistId: Number(anilistId), episode: Number(episode), since: now, ...(title ? { title: String(title) } : {}) }], dropped: stored.dropped.filter((k) => k !== key) }
 }
 
 /** Remove a show's row: its stored episodes go, and every listed episode is remembered as removed so it is not worked out again. @param {ReturnType<typeof normalizeWaiting>} stored @param {number} anilistId @param {number[]} episodes */
@@ -173,7 +206,7 @@ export function pruned (stored, { entries, latestAired, taken = () => false }) {
   const still = (anilistId, episode) => !!waitedFor({ anilistId, episode }, { stored: { ...stored, dropped: [] }, entries, latestAired, taken })
   const episodes = stored.episodes.filter((e) => still(e.anilistId, e.episode))
   const keep = (key) => { const [id, ep] = key.split(':').map(Number); return still(id, ep) }
-  return { ...stored, episodes, notified: stored.notified.filter(keep), readAt: Object.fromEntries(Object.entries(stored.readAt).filter(([k]) => keep(k))) }
+  return { ...stored, episodes, notified: stored.notified.filter(keep), none: (stored.none || []).filter(keep), readAt: Object.fromEntries(Object.entries(stored.readAt).filter(([k]) => keep(k))) }
 }
 
 /** Whether an AutoGrab record row says its episode is taken. @param {any} row */

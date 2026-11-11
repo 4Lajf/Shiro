@@ -2,7 +2,8 @@
 // episodes", design accepted 2026-11-10 23:08). The rules alone, no app stores: which episodes are waited for, what one change does
 // with automatic downloads on and off, removing a show, Completed and Dropped never, and what a start reads once.
 import assert from 'node:assert/strict'
-import { normalizeWaiting, waitedFor, actOnChange, catchUpEpisodes, waitingRows, withOpened, withoutShow, pruned, isTakenRow, CATCH_UP_GAP_MS } from '../common/modules/seasonal/grab/waitingEpisodes.js'
+import { readFileSync } from 'node:fs'
+import { normalizeWaiting, waitedFor, actOnChange, catchUpEpisodes, waitingRows, withOpened, withoutShow, withAnswer, waitPromise, pruned, isTakenRow, CATCH_UP_GAP_MS, CHECKED_STATUSES } from '../common/modules/seasonal/grab/waitingEpisodes.js'
 
 const media = (id, aired) => ({ id, aired })
 const latestAired = (m) => m?.aired || 0
@@ -14,7 +15,7 @@ const entries = [
   { media: media(5, 3), progress: 1, status: 'REPEATING' }
 ]
 const empty = normalizeWaiting(null)
-assert.deepEqual(empty, { episodes: [], dropped: [], notified: [], readAt: {} })
+assert.deepEqual(empty, { episodes: [], dropped: [], notified: [], readAt: {}, none: [] })
 assert.deepEqual(normalizeWaiting({ episodes: [{ anilistId: 'x', episode: 1 }, { anilistId: 2, episode: 3, since: 9 }], dropped: [1, '1:2'] }).episodes, [{ anilistId: 2, episode: 3, since: 9 }])
 
 // 1. A window opened with nothing downloadable stores the episode; a Planning show's episode is then waited for.
@@ -84,13 +85,55 @@ const readAt = Object.fromEntries(first.map((e) => [`${e.anilistId}:${e.episode}
 assert.deepEqual(catchUpEpisodes({ stored: { ...both, readAt }, entries, latestAired, now: now + CATCH_UP_GAP_MS - 1 }), [], 'within the gap')
 assert.equal(catchUpEpisodes({ stored: { ...both, readAt }, entries, latestAired, now: now + CATCH_UP_GAP_MS }).length, 3, 'after the gap')
 
-// The Downloads drawer's rows: one per show, its episodes in order; Planning only with a stored episode; Completed never.
-assert.deepEqual(waitingRows({ stored: both, entries, latestAired, taken }), [
-  { anilistId: 2, episodes: [3] },
-  { anilistId: 1, episodes: [6, 7, 8, 9, 10] },
-  { anilistId: 5, episodes: [2, 3] }
-])
+// The Downloads drawer's rows (audit 2026-11-11, item 5): only episodes KNOWN to have no release. An aired, unwatched episode of a
+// Watching show that nobody looked at is waited for (above) but not listed: the old list held 1,245 episodes on the owner's list.
+const rowsOf = (stored) => waitingRows({ stored, entries, latestAired, taken }).map(({ anilistId, episodes }) => ({ anilistId, episodes }))
+assert.deepEqual(rowsOf(both), [{ anilistId: 2, episodes: [3] }], 'only the opened-and-empty episode; Completed never; no worked-out Watching episode')
+assert.deepEqual(rowsOf(empty), [], 'nothing looked at: an empty list, though 6 + 2 episodes are waited for')
+// A read answer that delivers nothing lists the episode; one that delivers, or a change that arrives, takes it off again.
+const read6 = withAnswer(both, { anilistId: 1, episode: 6 }, true)
+assert.deepEqual(read6.none, ['1:6'])
+assert.equal(withAnswer(read6, { anilistId: 1, episode: 6 }, true), read6, 'said once')
+assert.deepEqual(rowsOf(withAnswer(read6, { anilistId: 5, episode: 2 }, true)), [{ anilistId: 2, episodes: [3] }, { anilistId: 1, episodes: [6] }, { anilistId: 5, episodes: [2] }])
+assert.deepEqual(rowsOf(withAnswer(read6, { anilistId: 1, episode: 6 }, false)), [{ anilistId: 2, episodes: [3] }])
+// A listed episode that is taken (episode 5 of show 1), watched, or of a Completed show is not listed.
+assert.deepEqual(rowsOf(withAnswer(withAnswer(withAnswer(empty, { anilistId: 1, episode: 5 }, true), { anilistId: 1, episode: 4 }, true), { anilistId: 3, episode: 5 }, true)), [])
+// Each row carries the show (from the list) or the title the window stored, so a show the app holds no data of has a name.
+const titled = withOpened(empty, { anilistId: 179876, episode: 2, title: 'Some Show Not On Any List' }, 5)
+assert.deepEqual(titled.episodes, [{ anilistId: 179876, episode: 2, since: 5, title: 'Some Show Not On Any List' }])
+assert.deepEqual(normalizeWaiting(JSON.parse(JSON.stringify(titled))).episodes, titled.episodes, 'the title survives a restart')
+assert.deepEqual(waitingRows({ stored: titled, entries, latestAired }), [{ anilistId: 179876, episodes: [2], media: null, title: 'Some Show Not On Any List' }])
+assert.equal(waitingRows({ stored: read6, entries, latestAired, taken }).find((r) => r.anilistId === 1).media, entries[0].media)
 // Watched and taken episodes are forgotten; removals are kept.
-const kept = pruned({ ...withOpened(empty, { anilistId: 1, episode: 4 }), dropped: ['1:7'], notified: ['1:4', '1:6'], readAt: { '1:4': 1, '1:6': 2 } }, { entries, latestAired })
-assert.deepEqual(kept, { episodes: [], dropped: ['1:7'], notified: ['1:6'], readAt: { '1:6': 2 } })
+const kept = pruned({ ...withOpened(empty, { anilistId: 1, episode: 4 }), dropped: ['1:7'], notified: ['1:4', '1:6'], readAt: { '1:4': 1, '1:6': 2 }, none: ['1:4', '1:6', '3:5'] }, { entries, latestAired })
+assert.deepEqual(kept, { episodes: [], dropped: ['1:7'], notified: ['1:6'], readAt: { '1:6': 2 }, none: ['1:6'] })
+
+// 7. The window says only what the app will do, and the change does that (audit 2026-11-11, D1 and D2).
+for (const status of ['CURRENT', 'REPEATING', 'PLANNING', 'PAUSED']) {
+  assert.equal(waitPromise({ status, autoGrab: true }), 'arrives', status)
+  assert.equal(waitPromise({ status, autoGrab: false }), 'note', status)
+}
+// D1: a show on no list (or signed out) is never told "It will arrive by itself": AutoGrab's check has no list entry to work from.
+assert.equal(waitPromise({ status: null, autoGrab: true }), 'note')
+assert.equal(waitPromise({ autoGrab: true }), 'note')
+assert.equal(waitPromise({}), 'note')
+// D2: a Completed or Dropped show is promised nothing.
+for (const status of ['COMPLETED', 'DROPPED']) for (const autoGrab of [true, false]) assert.equal(waitPromise({ status, autoGrab }), null, status)
+assert.deepEqual(CHECKED_STATUSES, ['CURRENT', 'REPEATING', 'PLANNING', 'PAUSED'])
+{
+  const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
+  // The change: checked (a download) only where 'arrives' was promised; else the Inbox line.
+  const app = read('../common/modules/seasonal/grab/waitingForRelease.js')
+  assert.ok(app.includes("autoGrab: waitPromise({ status: entry?.status || entry?.media?.mediaListEntry?.status || null, autoGrab: automaticDownloads() }) === 'arrives',"))
+  assert.ok(read('../common/modules/seasonal/grab/client.js').includes('const WAITED_STATUSES = CHECKED_STATUSES'), "AutoGrab's check and the promise use one list")
+  // The window: its lines come from the same rule, and an episode promised nothing is not stored.
+  const win = read('../common/modals/torrent/components/ReleaseSearch.svelte')
+  assert.ok(win.includes('$: promised = waitPromise({ status: listStatusOf(search?.media), autoGrab: automaticDownloads() })'))
+  assert.ok(win.includes("promised === 'arrives' ? 'It will arrive by itself when someone shares it.' : promised === 'note' ? 'You will get a note in your Inbox when someone shares it.' : ''"))
+  assert.ok(win.includes('$: if (emptyEnding && promised && search?.media?.id && search?.episode) rememberEmptyWindow('))
+  assert.ok(!/\$settings\.seasonal\?\.autoGrab && \$settings\.seasonal\?\.enabled !== false && isAuthorized\(\)\s*\? 'It will arrive/.test(win), 'the old rule (automatic downloads on = arrives, whatever the list) is gone')
+  assert.equal((win.match(/We keep checking/g) || []).length, 2, '"We keep checking" is said in two places, each only when promised')
+  assert.ok(win.includes("waitPromise({ status: listStatusOf(search?.media), autoGrab: automaticDownloads() }) ? ['No release of this episode has been found yet.', 'We keep checking.'] : ['No release of this episode has been found yet.']"))
+  assert.ok(win.includes("{#if promised}<div>We keep checking. {arrivesLine}</div>{/if}"))
+}
 console.log('waiting-episodes selftest: ok')

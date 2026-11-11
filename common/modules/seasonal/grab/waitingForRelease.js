@@ -13,7 +13,7 @@ import { getSeasonalListEntries } from '../listTargets.js'
 import { latestAiredEpisode } from './airing.js'
 import { releaseIndexClient } from './releaseIndexClient.js'
 import { notifyCanDownload } from './notify.js'
-import { normalizeWaiting, waitedFor, actOnChange, catchUpEpisodes, waitingRows, withOpened, withoutShow, pruned, isTakenRow, waitingKey } from './waitingEpisodes.js'
+import { normalizeWaiting, waitedFor, actOnChange, catchUpEpisodes, waitingRows, withOpened, withoutShow, withAnswer, waitPromise, pruned, isTakenRow, waitingKey } from './waitingEpisodes.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:waiting')
@@ -21,8 +21,8 @@ const ENTRY = 'waitingEpisodes'
 /** Every list status: a stored episode of a Planning or Paused show is waited for too, and Completed / Dropped must be seen to be left out. */
 const ALL_STATUSES = ['CURRENT', 'REPEATING', 'PLANNING', 'PAUSED', 'COMPLETED', 'DROPPED']
 
-/** The Downloads drawer's rows: `[{ anilistId, episodes }]`, one per show. */
-export const waitingShows = writable(/** @type {Array<{ anilistId: number, episodes: number[] }>} */ ([]))
+/** The Downloads drawer's rows: `[{ anilistId, episodes, media, title }]`, one per show (waitingEpisodes.js `waitingRows`). */
+export const waitingShows = writable(/** @type {Array<{ anilistId: number, episodes: number[], media: any, title: string | null }>} */ ([]))
 
 /** @type {{ check: (ep: { anilistId: number, episode: number }) => Promise<any>, grabQueue: { value: any[], subscribe: Function } } | null} */
 let deps = null
@@ -49,7 +49,7 @@ async function listEntries () {
 }
 
 // Signed out, AutoGrab downloads nothing (client.js runSweep): a waited-for episode then gets the Inbox line.
-const automaticDownloads = () => { const s = getSeasonalSettings(); return !!(s.enabled && s.autoGrab) && Helper.isAuthorized() }
+export const automaticDownloads = () => { const s = getSeasonalSettings(); return !!(s.enabled && s.autoGrab) && Helper.isAuthorized() }
 
 /** Work out the drawer's rows again (and forget what is done). */
 export async function refreshWaitingShows () {
@@ -62,7 +62,7 @@ export async function refreshWaitingShows () {
 
 /**
  * The release window offered nothing to download for this episode (nobody sharing it, or no release found): it is waited for.
- * @param {{ anilistId: number, episode: number }} ep
+ * @param {{ anilistId: number, episode: number, title?: string | null }} ep `title`: the show's title as the window has it
  */
 export function rememberEmptyWindow (ep) {
   const before = load()
@@ -93,9 +93,13 @@ export async function onWaitedChange (ep) {
   const stored = load()
   const waited = waitedFor(ep, { stored, entries, latestAired: latestAiredEpisode, taken })
   const key = waitingKey(ep.anilistId, ep.episode)
+  // A copy exists now: the episode leaves the "no release" list whatever happens next.
+  if (stored.none.includes(key)) save(withAnswer(load(), ep, false))
+  const entry = entries.find((e) => Number(e?.media?.id) === Number(ep.anilistId))
   const result = await actOnChange(ep, {
     waited,
-    autoGrab: automaticDownloads(),
+    // Checked only for a show AutoGrab can download for; a show on no list gets the Inbox line it was promised (waitPromise).
+    autoGrab: waitPromise({ status: entry?.status || entry?.media?.mediaListEntry?.status || null, autoGrab: automaticDownloads() }) === 'arrives',
     notified: stored.notified.includes(key),
     check: (e) => deps?.check(e),
     notify: (e) => notifyCanDownload(e),
@@ -126,9 +130,10 @@ export function catchUpWaiting () {
     for (const ep of episodes) {
       const target = { anilistId: ep.anilistId, nextEpisode: ep.episode }
       await client.peek(target)
-      stored = load()
+      const answer = client.answer(target)
+      stored = withAnswer(load(), ep, !!answer && !answer.delivered)
       save({ ...stored, readAt: { ...stored.readAt, [waitingKey(ep.anilistId, ep.episode)]: now } })
-      if (client.answer(target)?.delivered && (await onWaitedChange(ep)) !== 'ignored') acted++
+      if (answer?.delivered && (await onWaitedChange(ep)) !== 'ignored') acted++
     }
     debug(`caught up: ${episodes.length} read, ${acted} acted on`)
     await refreshWaitingShows()

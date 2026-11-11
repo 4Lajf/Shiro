@@ -24,6 +24,7 @@ import { servedPreflight } from './servedPreflight.js'
 import { usenetDownloadReady, nzbBlockedReason } from './usenetReady.js'
 import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
 import { startWaitingForRelease, onWaitedChange } from './waitingForRelease.js'
+import { CHECKED_STATUSES } from './waitingEpisodes.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:grab')
@@ -644,7 +645,7 @@ function connectReleaseIndexEventStream () {
 }
 
 /** The lists a waited-for episode's show may be on (Completed and Dropped never are: waitingEpisodes.js). */
-const WAITED_STATUSES = ['CURRENT', 'REPEATING', 'PLANNING', 'PAUSED']
+const WAITED_STATUSES = CHECKED_STATUSES
 
 /**
  * Look at one episode now. A sweep already running is waited for first: `checkNow` would hand back that sweep and the episode

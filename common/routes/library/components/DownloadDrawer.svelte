@@ -30,7 +30,10 @@
     return `${eps.length === 1 ? 'episode' : 'episodes'} ${parts.join(', ')}`
   }
   /** @param {number} id */
-  const showTitle = (id) => anilistClient.title(cache.getMedia(id)) || `Show ${id}`
+  // A waiting row's show by name, never by number (audit 2026-11-11): the list entry's show, the app's stored data, the title the
+  // release window stored, and for a show known by none of these its data is asked for once.
+  const knownTitle = (row) => anilistClient.title(row.media) || anilistClient.title(cache.getMedia(row.anilistId)) || row.title || null
+  const fetchedTitle = (row) => Promise.resolve(cache.requestMedia(row.anilistId)).then((media) => anilistClient.title(media) || 'A show (title not loaded)', () => 'A show (title not loaded)')
 </script>
 <script>
   let containerEl
@@ -241,7 +244,7 @@
               <div class='font-weight-semi-bold mb-5'>Waiting for a release</div>
               {#each $waitingShows as row (row.anilistId)}
                 <div class='d-flex align-items-center py-5'>
-                  <span class='flex-1 mw-0 text-truncate'>{showTitle(row.anilistId)} · {episodesText(row.episodes)}</span>
+                  <span class='flex-1 mw-0 text-truncate'>{#if knownTitle(row)}{knownTitle(row)}{:else}{#await fetchedTitle(row)}…{:then title}{title}{/await}{/if} · {episodesText(row.episodes)}</span>
                   <button type='button' class='btn btn-sm btn-link text-muted flex-shrink-0' use:click={() => removeWaitingShow(row.anilistId, row.episodes)}>Remove</button>
                 </div>
               {/each}

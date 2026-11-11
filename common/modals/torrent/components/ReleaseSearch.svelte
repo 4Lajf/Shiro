@@ -1,6 +1,7 @@
 <script context='module'>
-  import { settings, isAuthorized } from '@/modules/settings.js'
-  import { rememberEmptyWindow } from '@/modules/seasonal/grab/waitingForRelease.js'
+  import { settings } from '@/modules/settings.js'
+  import { rememberEmptyWindow, automaticDownloads } from '@/modules/seasonal/grab/waitingForRelease.js'
+  import { waitPromise } from '@/modules/seasonal/grab/waitingEpisodes.js'
   import { debounce, matchPhrase, fastPrettyBytes } from '@/modules/util.js'
   import { plainUsenetError, ownLines } from '@/modules/plainWords.js'
   import { add, stage } from '@/modules/torrent.js'
@@ -376,8 +377,9 @@
       if (notAired) return Promise.resolve({ errors: [{ message: [notAired] }], errorCardOnly: true })
       // Only streamed officially: "No results found." and the line under it that opens the show's page.
       if (officialStreams(search?.media).length) return Promise.resolve({ errors: [{ message: 'found no results' }], errorCardOnly: true })
-      // No release ever found (design accepted 2026-11-10 23:08): the episode is waited for (`emptyEnding`) and the card says so.
-      return Promise.resolve({ errors: [{ message: ['No release of this episode has been found yet.', 'We keep checking.'] }], errorCardOnly: true })
+      // No release ever found (design accepted 2026-11-10 23:08): the episode is waited for (`emptyEnding`) and the card says so,
+      // unless nothing is promised for it (a Completed or Dropped show is never waited for: `waitPromise`).
+      return Promise.resolve({ errors: [{ message: waitPromise({ status: listStatusOf(search?.media), autoGrab: automaticDownloads() }) ? ['No release of this episode has been found yet.', 'We keep checking.'] : ['No release of this episode has been found yet.'] }], errorCardOnly: true })
     }
     // The outage lines are the app's own (rankedModal.js RANK_OUTAGE_MESSAGES): shown as written.
     return Promise.resolve({ errors: [{ message: ownLines(got.message) }], errorCardOnly: true })
@@ -402,11 +404,13 @@
     return view.deadResults?.length && !others.some((k) => view[k]?.length) ? 'unshared' : null
   }
   $: emptyEnding = rankMode && $results?.resolved ? endingOf(ranked) : null
-  $: if (emptyEnding && search?.media?.id && search?.episode) rememberEmptyWindow({ anilistId: search.media.id, episode: Number(search.episode) })
-  // How a waited-for episode arrives: by itself with automatic downloads on, else a note in the Inbox (waitingForRelease.js).
-  $: arrivesLine = $settings.seasonal?.autoGrab && $settings.seasonal?.enabled !== false && isAuthorized()
-    ? 'It will arrive by itself when someone shares it.'
-    : 'You will get a note in your Inbox when someone shares it.'
+  // What the app will do for this episode, so the window says only that (waitingEpisodes.js `waitPromise`; audit 2026-11-11): it
+  // arrives by itself only for a show on a list AutoGrab downloads for, with automatic downloads on; any other show gets a note in
+  // the Inbox; a Completed or Dropped show is promised nothing and is not stored.
+  const listStatusOf = (media) => media?.mediaListEntry?.status || null
+  $: promised = waitPromise({ status: listStatusOf(search?.media), autoGrab: automaticDownloads() })
+  $: if (emptyEnding && promised && search?.media?.id && search?.episode) rememberEmptyWindow({ anilistId: search.media.id, episode: Number(search.episode), title: anilistClient.title(search.media) || null })
+  $: arrivesLine = promised === 'arrives' ? 'It will arrive by itself when someone shares it.' : promised === 'note' ? 'You will get a note in your Inbox when someone shares it.' : ''
 
   $: queries = rankMode ? null : queryExtensions({ ...search })
   $: if (rankMode && search) rankList({ ...search }, wantRes)
@@ -1214,7 +1218,7 @@
     {#if emptyEnding === 'unshared'}
       <div class='text-center text-muted font-size-16 py-20 px-20'>
         <div>Copies of this episode exist, but nobody is sharing them right now.</div>
-        <div>We keep checking. {arrivesLine}</div>
+        {#if promised}<div>We keep checking. {arrivesLine}</div>{/if}
       </div>
     {/if}
     <!--
