@@ -218,6 +218,21 @@ export function waitingRows ({ stored, entries, latestAired, taken = () => false
  * @param {ReturnType<typeof normalizeWaiting>} stored @param {{ anilistId: number, episode: number }} ep
  * @param {boolean} nothing true when an answer is in hand and it delivers no release
  */
+/**
+ * What the catch-up does with a waited-for episode once its answer file was read, by the client's word on that read
+ * (releaseIndexClient.js `status`):
+ * - 'keep': the server answered (a file, or "not judged"): the answer is stored and the episode counts as read;
+ * - 'stop': the server said "too many requests" and still did after the app's waits: this episode and the rest of the list are
+ *   left for the next catch-up, not counted as read (so they are read then, not ten minutes later);
+ * - 'skip': the read failed another way: unknown, never "nothing yet"; not stored, not counted as read, the next one is tried.
+ * @param {string | null | undefined} state
+ * @returns {'keep' | 'stop' | 'skip'}
+ */
+export function afterCatchUpRead (state) {
+  if (state === 'busy') return 'stop'
+  return state == null || state === 'ok' ? 'keep' : 'skip'
+}
+
 export function withAnswer (stored, { anilistId, episode }, nothing) {
   const key = keyOf(anilistId, episode)
   const has = (stored.none || []).includes(key)

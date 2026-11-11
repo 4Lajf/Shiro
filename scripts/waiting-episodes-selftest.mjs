@@ -2,7 +2,7 @@
 // episodes", design accepted 2026-11-10 23:08). The rules alone, no app stores: which episodes are waited for, what one change does
 // with automatic downloads on and off, removing a show, Completed and Dropped never, and what a start reads once.
 import assert from 'node:assert/strict'
-import { normalizeWaiting, waitedFor, actOnChange, catchUpEpisodes, waitingRows, withOpened, withoutShow, withAnswer, waitPromise, emptyWindowLines, pruned, isTakenRow, CATCH_UP_GAP_MS, CHECKED_STATUSES } from '../common/modules/seasonal/grab/waitingEpisodes.js'
+import { normalizeWaiting, waitedFor, actOnChange, catchUpEpisodes, waitingRows, withOpened, withoutShow, withAnswer, waitPromise, afterCatchUpRead, emptyWindowLines, pruned, isTakenRow, CATCH_UP_GAP_MS, CHECKED_STATUSES } from '../common/modules/seasonal/grab/waitingEpisodes.js'
 
 const media = (id, aired) => ({ id, aired })
 const latestAired = (m) => m?.aired || 0
@@ -82,6 +82,12 @@ assert.deepEqual(first, [{ anilistId: 2, episode: 3 }, { anilistId: 1, episode: 
 assert.deepEqual(catchUpEpisodes({ stored: empty, entries, latestAired, taken, now }).find((e) => e.anilistId === 1), { anilistId: 1, episode: 6 })
 const readAt = Object.fromEntries(first.map((e) => [`${e.anilistId}:${e.episode}`, now]))
 assert.deepEqual(catchUpEpisodes({ stored: { ...both, readAt }, entries, latestAired, now: now + CATCH_UP_GAP_MS - 1 }), [], 'within the gap')
+// After each read: an answer is kept; "too many requests" stops the catch-up there (the rest is read next time, not counted as read
+// now); a read that failed another way is unknown, never "nothing yet", and the next episode is tried.
+assert.equal(afterCatchUpRead('ok'), 'keep')
+assert.equal(afterCatchUpRead(undefined), 'keep', 'a client that does not say: as before')
+assert.equal(afterCatchUpRead('busy'), 'stop')
+for (const state of ['outage', 'idle', 'pending']) assert.equal(afterCatchUpRead(state), 'skip', state)
 assert.equal(catchUpEpisodes({ stored: { ...both, readAt }, entries, latestAired, now: now + CATCH_UP_GAP_MS }).length, 3, 'after the gap')
 
 // The Downloads drawer's rows (audit 2026-11-11, item 5): only episodes KNOWN to have no release. An aired, unwatched episode of a

@@ -15,7 +15,7 @@ import { releaseIndexClient } from './releaseIndexClient.js'
 import { notifyCanDownload } from './notify.js'
 import { classifyNsfwMode } from './nsfwHosts.js'
 import { settings as appSettings } from '@/modules/settings.js'
-import { normalizeWaiting, waitedFor, actOnChange, catchUpEpisodes, waitingRows, withOpened, withoutShow, withAnswer, waitPromise, pruned, isTakenRow, waitingKey, withoutRemovals } from './waitingEpisodes.js'
+import { normalizeWaiting, waitedFor, actOnChange, catchUpEpisodes, waitingRows, withOpened, withoutShow, withAnswer, waitPromise, pruned, isTakenRow, waitingKey, withoutRemovals, afterCatchUpRead } from './waitingEpisodes.js'
 import { askedFrom, askedShows } from './whenAvailableCore.js'
 import Debug from 'debug'
 
@@ -164,6 +164,10 @@ export function catchUpWaiting () {
     for (const ep of episodes) {
       const target = { anilistId: ep.anilistId, nextEpisode: ep.episode }
       await client.peek(target)
+      // A read the server refused as "too many requests", or one that failed: not an answer (waitingEpisodes.js `afterCatchUpRead`).
+      const next = afterCatchUpRead(client.status?.(target))
+      if (next === 'stop') { debug('the search service is busy: the rest is read at the next catch-up'); break }
+      if (next === 'skip') continue
       const answer = client.answer(target)
       stored = withAnswer(load(), ep, !!answer && !answer.delivered)
       save({ ...stored, readAt: { ...stored.readAt, [waitingKey(ep.anilistId, ep.episode)]: now } })

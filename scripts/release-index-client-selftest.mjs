@@ -113,6 +113,72 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   await client.prefetch(T)
   assert.equal(reads(), 3, 'the failed episode is asked again on its next search')
 }
+// 2b. "Too many requests" (429) on a read is the server asking to wait, not an outage: the read waits what the server states and
+// is made again; still refused after three reads it is 'busy'; nothing is counted as an outage (2026-11-11: a read of an episode
+// the server has not judged counts against the caller's allowance, so a long waiting list meets this at every start).
+{
+  const now = Date.parse('2026-11-11T12:00:00Z')
+  /** A server that answers 429 to the first `refusals` reads of each path, then the file. */
+  const limited = (refusals, retryAfter) => {
+    const seen = {}
+    const reads = []
+    const fetch = async (url) => {
+      const path = new URL(url).pathname
+      reads.push(path)
+      seen[path] = (seen[path] || 0) + 1
+      if (seen[path] <= refusals) return new Response(JSON.stringify({ error: 'too many requests' }), { status: 429, headers: retryAfter == null ? {} : { 'retry-after': String(retryAfter) } })
+      return new Response(JSON.stringify(path === P5 ? ep5 : ep4), { status: 200 })
+    }
+    return { fetch, reads }
+  }
+  const clientOf = (server) => {
+    const pauses = []
+    const client = createReleaseIndexClient({ base: 'https://index.test', fetch: server.fetch, now: () => now, schedule: () => {}, pause: async (ms) => { pauses.push(ms) } })
+    return { client, pauses }
+  }
+  // Refused once, with the wait stated: one wait of that length, then the answer.
+  let server = limited(1, 7)
+  let { client, pauses } = clientOf(server)
+  await client.prefetch(T)
+  assert.deepEqual(server.reads, [P5, P5])
+  assert.deepEqual(pauses, [7000], 'the wait the server stated')
+  assert.equal(client.status(T), 'ok')
+  assert.equal(client.rows(T).length, 2, 'the answer arrived after the wait')
+  assert.equal(client.outages().count, 0, 'a refusal for "too many requests" is not an outage')
+  // No wait stated: 3 s. A wait of 15 minutes stated: a minute at most.
+  server = limited(1, null); ({ client, pauses } = clientOf(server))
+  await client.prefetch(T)
+  assert.deepEqual(pauses, [3000])
+  server = limited(1, 900); ({ client, pauses } = clientOf(server))
+  await client.prefetch(T)
+  assert.deepEqual(pauses, [60_000])
+  // Refused every time: three reads, then busy. Not an outage, no rows, and the next search of it reads again.
+  server = limited(99, 2); ({ client, pauses } = clientOf(server))
+  await client.prefetch(T)
+  assert.deepEqual(server.reads, [P5, P5, P5])
+  assert.equal(client.status(T), 'busy')
+  assert.deepEqual(client.rows(T), [])
+  assert.equal(client.answer(T), null)
+  assert.deepEqual(client.outages(), { count: 0, lastError: null, lastAt: null })
+  // Another episode's read right after waits for the moment the server named before it asks.
+  pauses.length = 0
+  await client.peek({ anilistId: 70, nextEpisode: 4 })
+  assert.equal(pauses[0], 2000, 'the next read waits first')
+  assert.equal(client.status({ anilistId: 70, nextEpisode: 4 }), 'busy')
+  await client.prefetch(T)
+  assert.equal(server.reads.filter((p) => p === P5).length, 6, 'a busy episode is read again on its next search')
+  // Once the server answers, busy is over.
+  server = limited(4, 1); ({ client, pauses } = clientOf(server))
+  await client.prefetch(T)
+  assert.equal(client.status(T), 'busy')
+  await client.prefetch(T)
+  assert.equal(client.status(T), 'ok')
+  // A 503 on the read stays what it was: an outage.
+  const down = createReleaseIndexClient({ base: 'https://index.test', fetch: async () => new Response('{}', { status: 503 }), now: () => now, schedule: () => {}, pause: async () => { throw new Error('no wait for an outage') } })
+  await down.prefetch(T)
+  assert.equal(down.status(T), 'outage')
+  assert.equal(down.outages().count, 1)
+}
 // A 404 is an answer of no rows, not an outage.
 {
   const client = createReleaseIndexClient({ base: 'https://index.test', fetch: fakeIndex({}).fetch, schedule: () => {} })
