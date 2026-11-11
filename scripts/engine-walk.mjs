@@ -32,7 +32,6 @@ import { createServer as createHttpServer } from 'node:http'
 const CRASH_SAID = /crashed|stopped and were started again/i
 const ENGINE_AWAY_SAID = /unavailable|not ready yet/i
 
-
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const argv = process.argv.slice(2)
 const flag = (k) => argv.includes(k)
