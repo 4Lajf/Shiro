@@ -42,7 +42,7 @@
           <span class='other-size'>{file.size ? fastPrettyBytes(file.size) : '—'}</span>
           <span class='other-status'>{words.status}</span>
           {#if words.action}
-            <button type='button' class='btn btn-sm btn-link other-action' use:click={() => press(file, words)}>{words.actionLabel}</button>
+            <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 other-action' use:click={() => press(file, words)}>{words.actionLabel}</button>
           {/if}
         </li>
         {#if asking === file.index && words.ask}
@@ -112,11 +112,13 @@
     gap: 1rem;
     padding: 0.2rem 0 0.6rem;
   }
+  /* A quiet button, as the app's other small ones (not a blue link). */
   .other-action {
     flex-shrink: 0;
-    padding: 0 0.4rem;
+    padding: 0 0.9rem;
     height: 2.4rem;
     line-height: 1;
+    font-size: 1.2rem;
   }
   @media (max-width: 720px) {
     .other-kind,

@@ -399,6 +399,9 @@ export default class TorrentClient extends WebTorrent {
           magnetURI: torrent.magnetURI,
           date: torrent.date ?? new Date(Date.now() - 1_000).toUTCString(),
           ratio: torrent.ratio,
+          // A finished download that is loaded lists its episodes too: one that finished between two reports (a small file,
+          // a fast line) was never reported while it downloaded, and its opened row then showed the other files alone.
+          episodes: this.episodeRows(torrent),
           ...this.otherFiles(torrent),
           ...this.downloadState(torrent)
         }))

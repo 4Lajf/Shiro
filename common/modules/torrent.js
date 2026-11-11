@@ -222,7 +222,8 @@ connectTorrentPort().then(() => {
   })
 
   TORRENT.onStats(detail => {
-    for (const torrent of [detail.current, ...(detail.staging || [])]) {
+    // Finished downloads too (the engine lists a loaded one's episodes): their rows are kept for when they are no longer loaded.
+    for (const torrent of [detail.current, ...(detail.staging || []), ...(detail.seeding || [])]) {
       if (torrent?.infoHash && Array.isArray(torrent.episodes) && torrent.episodes.length) {
         episodeRowMemory.remember(torrent.infoHash, torrent.episodes, torrent.wholePackFallback)
       }
