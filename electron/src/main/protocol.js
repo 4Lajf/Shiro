@@ -20,7 +20,7 @@ export default class Protocol {
     malauth: token => this.sendMalToken(token),
     anime: id => this.window.webContents.send('common:onRequestModal', 'anime_details', { id }),
     malanime: id => this.window.webContents.send('common:onRequestModal', 'anime_details', { id, isMal: true}),
-    torrent: magnet => this.add(magnet),
+    torrent: (magnet, outside) => this.add(magnet, outside),
     search: id => this.play(id),
     syncplay: link => this.window.webContents.send('common:onLobbyInvite', { syncplay: true, query: link }),
     w2g: link => this.window.webContents.send('common:onLobbyInvite', link), // the online lobby's invite (upstream's)
@@ -88,7 +88,7 @@ export default class Protocol {
       }
     })
 
-    ipcMain.on('common:handleProtocol', (event, text) => this.handleProtocol(text))
+    ipcMain.on('common:handleProtocol', (event, text) => this.handleProtocol(text, true))
   }
 
   /**
@@ -134,24 +134,24 @@ export default class Protocol {
   /**
    * @param {string} magnet - The magnet link.
    */
-  add(magnet) {
-    this.window.webContents.send('torrent:onRequest', { magnet })
+  add(magnet, outside = false) { // outside: a link opened outside the app; the app asks first (common/modules/linkDownload.js)
+    this.window.webContents.send('torrent:onRequest', { magnet, ...(outside ? { outside: true } : {}) })
   }
 
   /**
    * @param {string} text
    */
-  handleProtocol (text) {
+  handleProtocol (text, fromApp = false) {
     // Handle magnet links
     if (!text) return
     if (text.startsWith("magnet:")) {
-      this.add(text)
+      this.add(text, !fromApp)
       return
     }
 
     // Handle shiru:// scheme
     const match = text.match(this.protocolRx)
-    if (match) this.protocolMap[match[1]]?.(match[2])
+    if (match) this.protocolMap[match[1]]?.(match[2], !fromApp)
     return match
   }
 }
