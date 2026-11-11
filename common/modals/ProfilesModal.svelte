@@ -10,6 +10,7 @@
   import { ClockAlert, LogOut, Plus, X } from 'lucide-svelte'
   import { modal } from '@/modules/navigation.js'
   import { COMMON } from '@/modules/bridge.js'
+  import { signInGate } from '@/modules/signInGate.js'
 
   const { reactive, init } = createListener(['pa-button', 'p-button', 'custom-switch', 'profile-safe-area'])
   init(true)
@@ -64,9 +65,12 @@
 
   async function linkAccount(uri) {
     if (!uri) return
+    // The answer to this sign-in is taken only because the viewer started it here (signInGate.js; security audit 2026-11-11).
+    signInGate.started(uri)
     COMMON.linkAccount(uri).then(tokenUri => {
       if (tokenUri) COMMON.handleProtocol(tokenUri)
     }).catch(error => {
+      signInGate.ended()
       if (error.message?.match('common:failedAccount')) {
         toast.error('Login Cancelled', {
           description: 'The authorization window was closed. If this was a mistake, please try again.',

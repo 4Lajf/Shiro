@@ -6,6 +6,7 @@ import { withoutRetiredTrackers } from '@/modules/retiredTrackers.js'
 import { applySettingsMoves } from '@/modules/settingsMoves.js'
 import { toast } from 'svelte-sonner'
 import { COMMON, TORRENT } from '@/modules/bridge.js'
+import { signInGate } from '@/modules/signInGate.js'
 import Debug from 'debug'
 const debug = Debug('ui:settings')
 
@@ -129,11 +130,16 @@ window.addEventListener('paste', (event) => {
   }
 }, true)
 
-COMMON.onProviderToken((provider, opts) => {
+// A sign-in answer is taken only while a sign-in the viewer started in the app is waiting; one that arrives by itself (a link on a
+// web page) is dropped (signInGate.js; security audit 2026-11-11).
+COMMON.onProviderToken(signInGate.only((provider, opts) => {
   if (provider.match(/anilist/i)) handleToken(opts.token)
   else if (provider.match(/myanimelist/i)) handleMalToken(opts.code, opts.state)
   else debug(`onProviderToken: unknown provider ${provider}`)
-})
+}, (provider) => {
+  debug(`onProviderToken: no ${provider} sign-in was started here, dropped`)
+  toast.error("Shiru didn't sign in", { description: 'Start signing in from Profiles in the app, and finish within ten minutes.', duration: 10_000 })
+}))
 async function handleToken (token) {
   const { anilistClient } = await import('./providers/anilist/anilist.js')
   const viewer = await anilistClient.viewer({ token })
