@@ -306,7 +306,7 @@ class AnimeSchedule {
         res.catch(error => {
             if (settings.value.toasts.includes('All') || settings.value.toasts.includes('Errors')) {
                 toast.error('Search Failed', {
-                    description: `Failed to load media for home feed for ${type}!\n` + error.message
+                    description: 'The schedule could not be loaded. Try again in a minute.'
                 })
             }
             debug(`Failed to load media for home feed for ${type}`, error.stack)
@@ -452,3 +452,11 @@ class AnimeSchedule {
 }
 
 export const animeSchedule = new AnimeSchedule()
+
+/**
+ * A feed's list, or null when the feed failed to load (the app offline at start): for readers that then show no dub or airing
+ * information. The stores keep the rejection for the Home rows, which show their own error; a reader that only awaits the store
+ * threw once per card or per episode row.
+ * @param {{ value: any }} store one of animeSchedule's list stores
+ */
+export const feedOrNull = (store) => Promise.resolve(store.value).catch(() => null)

@@ -230,7 +230,10 @@
   // 2026-11-10: a profile from the old build with Persist Files off, a limit of 5, three finished downloads and one downloading
   // offered no Resume for its paused download, in the menu or on the row.) "Start Seeding" for a finished row is as it was.
   $: canResume = !!infoHash && (completed ? (data.incomplete || data.paused) || (!disableRescan && settings.value.seedingLimit !== 1) : !!data.paused)
-  $: canPause = !completed && !!infoHash && !data.paused
+  // A finished download that is listed but not loaded in the engine (the seeding limit gave its place to rarer ones, or it waits
+  // its turn after start) shares nothing, so it offers no Pause, Stop Seeding or Reannounce (engine walk 2026-11-10, #215).
+  $: notLoaded = !!data.stopped
+  $: canPause = !completed && !!infoHash && !data.paused && !notLoaded
   $: currentPriority = data.priority || 'normal'
   $: canSetPriority = !completed && !!infoHash && (data.progress ?? 0) < 1
   $: menuItems = [
@@ -238,7 +241,7 @@
     ...(canResume ? [{ label: isPausedState ? 'Resume' : 'Start Seeding', close: true, onSelect: () => resumeTorrent() }] : []),
     ...(!current && !completed && infoHash ? [{ label: 'Play', close: true, onSelect: () => add(infoHash, search, infoHash) }] : []),
     ...(current && infoHash ? [{ label: 'Stop Playing', close: true, onSelect: () => unload(infoHash, true) }] : []),
-    ...(!completed && !current && data.progress === 1 && settings.value.torrentPersist && infoHash ? [{ label: 'Stop Seeding', close: true, onSelect: () => complete(infoHash) }] : []),
+    ...(!completed && !current && !notLoaded && data.progress === 1 && settings.value.torrentPersist && infoHash ? [{ label: 'Stop Seeding', close: true, onSelect: () => complete(infoHash) }] : []),
     ...(canSetPriority ? [
       { type: 'separator' },
       {
@@ -255,8 +258,8 @@
     ...(infoHash ? [{ label: 'Remove from disk', close: true, onSelect: () => removeFromDisk() }] : []),
     { type: 'separator' },
     ...(resolvedId && $mediaCache[resolvedId] ? [{ label: 'View Media', close: true, onSelect: () => viewMedia() }] : []),
-    ...(!completed && infoHash ? [{ label: 'Reannounce', close: true, onSelect: () => reannounce(infoHash) }] : []),
-    ...(data.magnetURI ? [{ label: 'Copy Magnet', close: true, onSelect: () => copyToClipboard(data.magnetURI, 'magnet link') }] : [])
+    ...(!completed && !notLoaded && infoHash ? [{ label: 'Reannounce', close: true, onSelect: () => reannounce(infoHash) }] : []),
+    ...(data.magnetURI ? [{ label: 'Copy download link', close: true, onSelect: () => copyToClipboard(data.magnetURI, 'download link') }] : [])
   ].filter((item, i, arr) => !(item.type === 'separator' && (i === 0 || i === arr.length - 1 || arr[i - 1]?.type === 'separator')))
 
   $: activeMenuItems = menuStack[menuStack.length - 1]?.items || menuItems

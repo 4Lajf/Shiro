@@ -406,7 +406,7 @@ export function updateSections(updateFeeds, manifest) {
       if (section.isSchedule && updateFeeds.includes(section.title)) {
         animeSchedule.feedChanged(section.title.includes('Subbed') ? 'Sub' : section.title.includes('Dubbed') ? 'Dub' : 'Hentai', false, true, manifest).then((changed) => {
           if (changed && section.preview.value) section.preview.value = section.load(1, 50, section.variables)
-        })
+        }).catch((error) => debug(`Failed to update ${section.title} feed, this is likely a temporary connection issue:`, error))
       }
     } catch (error) {
       debug(`Failed to update ${section.title} feed, this is likely a temporary connection issue:`, error)

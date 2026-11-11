@@ -257,7 +257,9 @@
         toast.message(reasonLabel(res?.reason || 'no_match'))
       }
     } catch (err) {
-      toast.error(err?.message || 'Grab failed')
+      // The error's own text is for the log, not the viewer (plain-words sweep 2026-11-11).
+      console.error('grab failed', err)
+      toast.error('Could not get this episode', { description: 'Try again, or pick a release yourself.' })
     } finally {
       const next = new Set(grabbingEps)
       next.delete(ep)

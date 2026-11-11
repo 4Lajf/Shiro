@@ -1,5 +1,5 @@
 <script context='module'>
-  import { onMount, onDestroy } from 'svelte'
+  import { onMount, onDestroy, tick } from 'svelte'
   import { toast } from 'svelte-sonner'
   import { Search, ChevronUp, ChevronDown } from 'lucide-svelte'
   import { matchPhrase } from '@/modules/util.js'
@@ -9,6 +9,7 @@
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import Helper from '@/modules/providers/helper.js'
   import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
+  import { modal } from '@/modules/navigation.js'
   import Debug from 'debug'
   import { loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents, untrack } from '@/modules/torrent.js'
   import { declineGrab } from '@/modules/seasonal/grab/client.js'
@@ -217,10 +218,22 @@
   function selectWatchedFinished () {
     checked = new Set([...checked, ...watchedAndFinished(allCards)])
   }
+  // The Select bar and the storage line replace each other, taking the pressed button with them: keyboard and remote focus goes
+  // to the first button of the bar that appears instead of being lost.
+  let storageLine
+  async function focusBar () {
+    await tick()
+    storageLine?.querySelector('button:not([disabled])')?.focus()
+  }
+  function startSelect () {
+    selectMode = true
+    focusBar()
+  }
   function endSelect () {
     selectMode = false
     checked = new Set()
     lastChecked = null
+    focusBar()
   }
 
   /** @type {null | { shows: Array<{ title: string, bytes: number }>, keptBytes: number, plans: Array<{ card: any, plan: any }> }} */
@@ -234,7 +247,15 @@
       shows: plans.map(({ card, plan }) => ({ title: anilistClient.title(card.media), bytes: sizeOf(card, plan.paths) })).filter((s) => s.bytes > 0),
       keptBytes: plans.reduce((sum, { card, plan }) => sum + sizeOf(card, plan.keptPaths), 0)
     }
+    modal.open(modal.DELETE_FILES, { shows: deleteAsk.shows.length })
   }
+  function cancelDelete () {
+    deleteAsk = null
+    modal.close(modal.DELETE_FILES)
+  }
+  // Back (Android, a mouse's back button) closes the question through the modal store: the page lets it go, unless the delete is
+  // already running, which then finishes and closes it itself.
+  $: if (deleteAsk && !deleting && !$modal[modal.DELETE_FILES]) deleteAsk = null
   async function confirmDelete () {
     if (!deleteAsk) return
     deleting = true
@@ -249,6 +270,7 @@
     } finally {
       deleting = false
       deleteAsk = null
+      modal.close(modal.DELETE_FILES)
       endSelect()
     }
     await refreshDrives()
@@ -457,8 +479,9 @@
         ])
       )
     } catch (err) {
-      toast.error('Failed to Update Progress', {
-        description: err?.message || String(err),
+      console.error('progress update failed', err)
+      toast.error('Your progress was not saved', {
+        description: 'Try again in a moment.',
         duration: 5000
       })
     }
@@ -501,11 +524,11 @@
     {:else if loadingLists}
       <div class='text-muted py-40 text-center'>Loading your library&hellip;</div>
     {:else if listsError}
-      <div class='text-muted py-40 text-center'>Could not load your lists: {listsError?.message || listsError}</div>
+      <div class='text-muted py-40 text-center'>Could not load your lists. Check your connection and try again.</div>
     {:else}
       <!-- Space on disk: what the Library's shows take (each file once), each drive's free space, and downloads no show claims
            (opens the download bar, biggest first). In select mode the line is the selection's bar. -->
-      <div class='storage-line d-flex align-items-center flex-wrap text-muted font-size-13 mb-10'>
+      <div class='storage-line d-flex align-items-center flex-wrap text-muted font-size-13 mb-10' bind:this={storageLine}>
         {#if selectMode}
           <span class='text-white'>{checked.size} {checked.size === 1 ? 'show' : 'shows'} · {formatBytes(checkedBytes)}</span>
           <span class='storage-hint'>Shift-click ticks a range.</span>
@@ -525,7 +548,7 @@
           {#if otherBytes > 0}
             <button type='button' class='btn btn-link btn-sm text-muted p-0 other-link' on:click={() => { drawerRequest.value = { sort: 'size' } }}>Other downloads: {formatBytes(otherBytes)}</button>
           {/if}
-          <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 ml-auto' disabled={!usedBytes} on:click={() => { selectMode = true }}>Select</button>
+          <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 ml-auto' disabled={!usedBytes} on:click={startSelect}>Select</button>
         {/if}
       </div>
       <div class='library-split flex-1 min-h-0 d-flex'>
@@ -598,7 +621,7 @@
     </div>
   {/if}
   {#if deleteAsk}
-    <DeleteFilesDialog shows={deleteAsk.shows} keptBytes={deleteAsk.keptBytes} busy={deleting} onConfirm={confirmDelete} onCancel={() => { deleteAsk = null }} />
+    <DeleteFilesDialog shows={deleteAsk.shows} keptBytes={deleteAsk.keptBytes} busy={deleting} onConfirm={confirmDelete} onCancel={cancelDelete} />
   {/if}
 </div>
 

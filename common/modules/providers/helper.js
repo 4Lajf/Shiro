@@ -7,7 +7,8 @@ import { cache, mediaCache, mapStatus } from '@/modules/cache.js'
 import { getMediaMaxEp, hasZeroEpisode } from '@/modules/anime/anime.js'
 import { resetAnimeProgress } from '@/modules/anime/animeprogress.js'
 import { readNotification } from '@/modules/notification/manager.js'
-import { codes, matchKeys, isValidNumber } from '@/modules/util.js'
+import { matchKeys, isValidNumber } from '@/modules/util.js'
+import { plainStatusLine } from '@/modules/plainWords.js'
 import { toast } from 'svelte-sonner'
 import Debug from 'debug'
 const debug = Debug('ui:helper')
@@ -230,8 +231,8 @@ export default class Helper {
 
       debug(`Media viability: ${cachedMedia?.status}, is from failed resolve: ${failed}`)
       if (failed) {
-        toast.error('Failed to Update Progress', {
-          description: 'The currently playing media failed to be identified, episode progress will not be updated... You can fix this in the File Manager.',
+        toast.error('Your progress was not saved', {
+          description: 'Shiru could not tell which show and episode this is. You can fix this in the File Manager.',
           duration: 9000
         })
         return
@@ -326,7 +327,7 @@ export default class Helper {
         })
       }
     } else {
-      const error = `\n${429} - ${codes[429]}`
+      const error = '\n' + plainStatusLine({ status: 429 })
       debug(`Error: Failed to update user list${who} with: ${description.replace(/\n/g, ', ')} ${error}`)
       if (settings.value.toasts.includes('All') || settings.value.toasts.includes('Errors')) {
         toast.error('Failed to Update List' + who, {

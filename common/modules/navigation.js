@@ -46,6 +46,8 @@ export const requestedSettingsTab = writable('')
  * @property {string} PROFILE
  * @property {string} TORRENT_MENU
  * @property {string} TRAILER
+ * @property {string} DELETE_FILES
+ * @property {string} EPISODE_PICKER
  * @property {string} ANIME_DETAILS
  */
 
@@ -161,6 +163,18 @@ export const modal = (() => {
      * fell back to fetching everything. No siblings: it is a small correction on top of
      * whatever is already open, and closing the list behind it would lose the user's place.
      */
+    /**
+     * The Library's "Delete files?" question (LibraryPage.svelte). In the store so Android's Back cancels it, as it closes every
+     * other dialog (TV-remote audit 2026-11-10: Back left the Library instead). Its data stays in the page; the store holds only that
+     * it is open.
+     */
+    DELETE_FILES: {
+      id: 'delete_files',
+      priority: 8,
+      get siblings () {
+        return []
+      }
+    },
     EPISODE_PICKER: {
       id: 'episode_picker',
       priority: 8,

@@ -30,7 +30,9 @@
 </script>
 
 <svelte:window on:keydown={onKey} />
-<div class='dialog-layer' use:portal>
+<!-- 'modal show': the remote's arrows stay inside an open '.modal.show' (click.js), so OK and arrows no longer act on the Library
+     behind (TV audit 2026-11-10). Their look stays this dialog's own (the rule below). -->
+<div class='dialog-layer modal show' use:portal>
   <button type='button' class='dialog-scrim' tabindex='-1' aria-label='Cancel' on:click={() => !busy && onCancel()}></button>
   <div class='dialog' role='dialog' aria-modal='true' aria-label='Delete files'>
     <div class='font-size-18 font-weight-semi-bold mb-10'>Delete {formatBytes(freed)} from {shows.length} {shows.length === 1 ? 'show' : 'shows'}?</div>
@@ -55,6 +57,11 @@
 </div>
 
 <style>
+  .dialog-layer.modal.show {
+    background: none;
+    transition: none;
+    overflow: visible;
+  }
   .dialog-layer {
     position: fixed;
     inset: 0;

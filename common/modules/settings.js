@@ -244,7 +244,7 @@ export async function refreshMalToken (token) {
   if (!refresh || refresh.length <= 0 || !response?.ok) {
     if (profile && !profile.reauth) {
       toast.error('Login Expired', {
-        description: `Your MyAnimeList session for ${profile.viewer.data.Viewer.name} has expired. Please go to Profiles and log in again to continue syncing.\n\n${JSON.stringify(response?.status || response)}`,
+        description: `Your MyAnimeList session for ${profile.viewer.data.Viewer.name} has expired. Please go to Profiles and log in again to continue syncing.`,
         duration: Infinity
       })
     }

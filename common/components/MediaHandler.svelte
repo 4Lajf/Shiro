@@ -5,6 +5,7 @@
   import { videoRx, matchPhrase, isValidNumber } from '@/modules/util.js'
   import { tick } from 'svelte'
   import { toast } from 'svelte-sonner'
+  import { plainFileError } from '@/modules/plainWords.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { files as _files } from '@/modules/navigation.js'
   import { mediaCache } from '@/modules/cache.js'
@@ -69,8 +70,8 @@
     if (oldNowPlaying?.media?.id !== obj?.media?.id) {
       handleMedia(obj, { media: obj.media, episode: obj.episode })
       handleFiles(fileList, targetFile).catch(e => {
-            toast.error('File Error', {
-                description: e?.message || String(e),
+            toast.error('Could not open the file', {
+                description: plainFileError(e?.message || String(e)),
                 duration: 30000
             })
           debug(e)
@@ -527,8 +528,8 @@
   files.subscribe(async (files = []) => {
       _files.set(files)
       handleFiles(files).catch(e => {
-          toast.error('File Error', {
-              description: e?.message || String(e),
+          toast.error('Could not open the file', {
+              description: plainFileError(e?.message || String(e)),
               duration: 30000
           })
         debug(e)

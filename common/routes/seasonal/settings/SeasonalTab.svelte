@@ -3,6 +3,7 @@
   import { click } from '@/modules/lib/click.js'
   import { toast } from 'svelte-sonner'
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
+  import ChoiceChips from '@/routes/settings/components/ChoiceChips.svelte'
   import PerShowOverridesPanel from '@/routes/seasonal/components/PerShowOverridesPanel.svelte'
   import { settings as settingsStore } from '@/modules/settings.js'
   import { DEFAULT_SEASONAL } from '@/modules/seasonal/defaults.js'
@@ -79,26 +80,12 @@
 
 {#if settings.seasonal.enabled}
   <SettingCard title="List Statuses" description="Which of your lists appear on the Seasonal home.">
-    <div class="d-flex flex-column status-list">
-      {#each [['CURRENT', 'Watching'], ['REPEATING', 'Rewatching'], ['PLANNING', 'Planning']] as [value, label]}
-        <div class="custom-checkbox">
-          <input
-            type="checkbox"
-            id="seasonal-status-{value}"
-            checked={settings.seasonal.listStatuses.includes(value)}
-            on:change={(e) => {
-              const checked = e.currentTarget.checked
-              const set = new Set(settings.seasonal.listStatuses)
-              if (checked) set.add(value)
-              else set.delete(value)
-              settings.seasonal.listStatuses = [...set]
-              persist()
-            }}
-          />
-          <label for="seasonal-status-{value}">{label}</label>
-        </div>
-      {/each}
-    </div>
+    <ChoiceChips
+      label='List Statuses'
+      options={[['CURRENT', 'Watching'], ['REPEATING', 'Rewatching'], ['PLANNING', 'Planning']].map(([value, label]) => ({ value, label }))}
+      values={settings.seasonal.listStatuses}
+      on:change={(e) => { settings.seasonal.listStatuses = e.detail; persist() }}
+    />
   </SettingCard>
 
   <h4 class="mb-10 font-weight-bold">AutoGrab</h4>
@@ -394,9 +381,6 @@
 <style>
   .usenet-settings {
     margin-top: 3rem;
-  }
-  .status-list {
-    gap: 0.4rem;
   }
   .quiet-row {
     gap: 1rem;

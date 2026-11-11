@@ -8,7 +8,7 @@ import SectionsManager, { search, key } from '@/modules/sections.js'
 import { page, modal } from '@/modules/navigation.js'
 import clipboard from '@/modules/lib/clipboard.js'
 import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
-import { animeSchedule } from '@/modules/anime/animeschedule.js'
+import { animeSchedule, feedOrNull } from '@/modules/anime/animeschedule.js'
 import AnimeResolver from '@/modules/anime/animeresolver.js'
 import { aniListEpisodeRows, episodeTitle } from '@/modules/anime/episodeTitle.js'
 import { loadTvmazeEpisodeTitles } from '@/modules/anime/tvmazeTitles.js'
@@ -898,10 +898,10 @@ export async function isSubbedProgress(media) {
   await Helper.getClient().userLists.value
   const progress = media.mediaListEntry?.progress ?? media.my_list_status?.num_episodes_watched ?? 0
   if (progress === 0) return false
-  const dubbedEntry = (await animeSchedule.dubAiringLists.value)?.find(entry => entry?.media?.media?.id === media.id || entry?.media?.media?.idMal === media.idMal)
+  const dubbedEntry = (await feedOrNull(animeSchedule.dubAiringLists))?.find(entry => entry?.media?.media?.id === media.id || entry?.media?.media?.idMal === media.idMal)
   const dubbedEpisodes = dubbedEntry?.media?.media?.airingSchedule?.nodes
   if (!dubbedEpisodes?.length) {
-    const airedEntries = (await animeSchedule.dubAiredLists.value)?.filter(entry => entry.id === media.id || entry.idMal === media.idMal)
+    const airedEntries = (await feedOrNull(animeSchedule.dubAiredLists))?.filter(entry => entry.id === media.id || entry.idMal === media.idMal)
     if (!airedEntries?.length) return true
     const airedNumbers = airedEntries.map(entry => entry.episode?.aired ?? 0)
     const hasZeroEpisode = airedNumbers.includes(0)
