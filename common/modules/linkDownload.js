@@ -10,7 +10,7 @@
  *
  * Pure: the caller gives the question's display (`show`) and what adds the download (`add`).
  */
-import { expectedInfoHashMagnet } from './seasonal/grab/torrentPayload.js'
+import { expectedInfoHashMagnet, resolveVerifiedTorrentStagePayload } from './seasonal/grab/torrentPayload.js'
 
 const FINGERPRINT = /[?&]xt=urn:btih:([0-9a-f]{40}|[a-z2-7]{32})(?=&|$)/i
 const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567'
@@ -89,4 +89,20 @@ export function askLinkDownload (text, { add, show }) {
     cancel: { label: "Don't add", onClick: () => {} }
   })
   return 'asked'
+}
+
+/**
+ * The app's own download from a notification's button (ownLinks.js): what is handed to the engine.
+ * With the fingerprint the button was shown for, the verified way (torrentPayload.js): a .torrent address is fetched and used
+ * only when it is that very torrent; when it is not, or does not answer, a magnet for the fingerprint. A link that names another
+ * torrent than the fingerprint hands over nothing. A button that states no fingerprint hands its link on as the app's Inbox does.
+ * @param {unknown} link the button's link: a magnet or a .torrent address
+ * @param {unknown} hash the fingerprint (40 characters), or nothing
+ * @param {{ resolve?: typeof resolveVerifiedTorrentStagePayload, trackers?: unknown[] }} [how]
+ * @returns {Promise<Uint8Array | string>} '' when nothing may be added
+ */
+export async function ownDownload (link, hash, { resolve = resolveVerifiedTorrentStagePayload, trackers = [] } = {}) {
+  if (!hash) return typeof link === 'string' ? link.trim() : ''
+  const resolved = await resolve(link, hash, { trackers })
+  return resolved?.payload || ''
 }
