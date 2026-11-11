@@ -22,6 +22,7 @@ import { findDangerousTorrentFiles } from '../../torrentSafety.js'
 import { foldGroupFamily } from './groupFold.js'
 import { servedNzbIdentity } from './usenetIndexers.js'
 import { lineContinuityRank, takenLineOf } from './releaseLine.js'
+import { sukebeiIdOf, sukebeiLinks, isSukebeiRow } from './sukebei.js'
 
 const HEX40 = /^[0-9a-f]{40}$/
 
@@ -225,7 +226,7 @@ export function itemOfRankRow (row) {
  *   matchedEpisode: number | null, episodesCovered: number | null, releaseLine: import('./releaseLine.js').ReleaseLine | null }
  *   | { decision: 'refuse', reason: string, detail?: any }}
  */
-export function rankedDeliveryFor ({ body, answer = null, rows = [] }) {
+export function rankedDeliveryFor ({ body, answer = null, rows = [], allowAdult = false }) {
   const pick = body?.pick || null
   const list = Array.isArray(rows) ? rows : []
   const sectionRows = rankRows(body)
@@ -267,9 +268,15 @@ export function rankedDeliveryFor ({ body, answer = null, rows = [] }) {
         hash,
         title: pickTitle(pick),
         size: pick.size,
-        pageUrl: pick.nyaa ? `https://nyaa.si/view/${pick.nyaa}` : '',
-        link: pick.nyaa ? `https://nyaa.si/download/${pick.nyaa}.torrent` : ''
+        // A Sukebei listing is named by its own field (sukebei.js); its number is never read as a nyaa.si one.
+        pageUrl: sukebeiIdOf(pick) != null ? sukebeiLinks(sukebeiIdOf(pick)).pageUrl : pick.nyaa ? `https://nyaa.si/view/${pick.nyaa}` : '',
+        link: sukebeiIdOf(pick) != null ? sukebeiLinks(sukebeiIdOf(pick)).link : pick.nyaa ? `https://nyaa.si/download/${pick.nyaa}.torrent` : '',
+        ...(sukebeiIdOf(pick) != null ? { host: 'sukebei' } : {})
       })
+    }
+    // Adult content off: a release listed on Sukebei is never taken (owner rule; sukebei.js).
+    if (!allowAdult && (isSukebeiRow(pick) || isSukebeiRow(row) || isSukebeiRow(item))) {
+      return { decision: 'refuse', reason: 'adult_blocked', detail: { cause: 'ranked_pick_sukebei', ranked: true } }
     }
     selectedFiles = Array.isArray(pick.selectedFiles) ? pick.selectedFiles : []
   }

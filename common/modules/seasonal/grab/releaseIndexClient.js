@@ -310,6 +310,8 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       name: r.name,
       size: r.size ?? null,
       nyaa: r.nyaa ?? null,
+      // A Sukebei listing's number (sukebei.js): never a nyaa.si one.
+      sukebei: Number.isSafeInteger(r.sukebei) && r.sukebei > 0 ? r.sukebei : null,
       // Anime Tosho NEW's release id: what names a release only Anime Tosho lists (no nyaa id).
       atId: Number.isSafeInteger(r.atId) ? r.atId : null,
       uploaded: r.uploaded ?? null,

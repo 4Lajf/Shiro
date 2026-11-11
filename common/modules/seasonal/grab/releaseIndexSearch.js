@@ -14,6 +14,7 @@
 
 import { ANIMETOSHO_SITE } from './animetoshoHosts.js'
 import { servedNzbIdentity } from './usenetIndexers.js'
+import { sukebeiIdOf, sukebeiLinks } from './sukebei.js'
 
 /** @type {((target: any) => Array<{ btih: string, name?: string, size?: number | null, nyaa?: number | null, atId?: number | null, uploaded?: string | null }>) | null} */
 let source = null
@@ -59,11 +60,14 @@ function sourceRows (target, fns = [source, ...extraSources]) {
  * `primary`: the rows are the listing itself (the built-in Shiru source, `shiruSource.js`), not leads beside a search: the
  * index's tracker scrape as the seeder count, and a release the index found on Anime Tosho NEW marked as listed there (a listing
  * note, not a trust signal: trust is the server's).
+ *
+ * `allowAdult`: the viewer has adult content on. Without it a release listed on Sukebei (`sukebei: <number>`, sukebei.js) is not
+ * among the rows at all, so it is neither listed nor taken.
  * @param {any} target
- * @param {{ primary?: boolean }} [opts]
+ * @param {{ primary?: boolean, allowAdult?: boolean }} [opts]
  * @returns {import('./types.js').NyaaItem[]}
  */
-export function releaseIndexSearchRows (target, { primary = false } = {}) {
+export function releaseIndexSearchRows (target, { primary = false, allowAdult = false } = {}) {
   if ((!source && !extraSources.size) || !target) return []
   const rows = sourceRows(target)
   /** @type {import('./types.js').NyaaItem[]} */
@@ -72,7 +76,10 @@ export function releaseIndexSearchRows (target, { primary = false } = {}) {
     const infoHash = String(row?.btih || '').trim().toLowerCase()
     const nyaa = Number(row?.nyaa)
     const atId = Number(row?.atId)
-    const onNyaa = Number.isSafeInteger(nyaa) && nyaa > 0
+    // A Sukebei listing is named by its own field; its number is never read as a nyaa.si one.
+    const sukebei = sukebeiIdOf(row)
+    const onNyaa = sukebei == null && Number.isSafeInteger(nyaa) && nyaa > 0
+    if (sukebei != null && !allowAdult) continue
     const title = typeof row?.name === 'string' ? row.name.trim() : ''
     // A row the latest index run no longer finds is shown in Possibly inaccurate only (owner 2026-11-03); AutoGrab never takes it.
     if (row?.stale === true) continue
@@ -100,12 +107,14 @@ export function releaseIndexSearchRows (target, { primary = false } = {}) {
     if (!/^[a-f0-9]{40}$/.test(infoHash) || !title) continue
     // A release only Anime Tosho NEW lists (no nyaa id): a magnet, its Anime Tosho listing page, Anime Tosho listed, no nyaa
     // listing of its own. It is never trusted by itself (no Nyaa flag), and the deletion check asks the server about its hash.
-    if (!onNyaa && !(Number.isSafeInteger(atId) && atId > 0)) continue
+    if (!onNyaa && sukebei == null && !(Number.isSafeInteger(atId) && atId > 0)) continue
     if (out.some((prior) => prior.infoHash === infoHash)) continue
     const size = Number(row?.size)
     out.push(/** @type {any} */ ({
       title,
-      ...(onNyaa
+      ...(sukebei != null
+        ? { link: sukebeiLinks(sukebei).link, guid: sukebeiLinks(sukebei).pageUrl, pageUrl: sukebeiLinks(sukebei).pageUrl, host: 'sukebei' }
+        : onNyaa
         ? {
             link: `https://nyaa.si/download/${nyaa}.torrent`,
             guid: `https://nyaa.si/view/${nyaa}`,

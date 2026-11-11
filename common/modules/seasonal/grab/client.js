@@ -25,6 +25,7 @@ import { usenetDownloadReady, nzbBlockedReason } from './usenetReady.js'
 import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
 import { startWaitingForRelease, onWaitedChange } from './waitingForRelease.js'
 import { CHECKED_STATUSES } from './waitingEpisodes.js'
+import { adultAllowed } from './sukebei.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:grab')
@@ -215,7 +216,8 @@ async function processTargetBody (target, settings, opts, stats) {
   if (!indexClient) return recordIndexUnavailable(target, stats, { status: 'unreachable', cause: 'no_index_connected' })
   await indexClient.prefetch(target)
   const answer = indexClient.answer(target)
-  const rows = releaseIndexSearchRows(target, { primary: true })
+  const allowAdult = adultAllowed(appSettings.value)
+  const rows = releaseIndexSearchRows(target, { primary: true, allowAdult })
   // The releases this viewer already tried (the run ledger's seen hashes: a dead swarm, a failed download). A hand grab may retry them.
   /** @type {string[]} */
   const tried = []
@@ -255,7 +257,7 @@ async function processTargetBody (target, settings, opts, stats) {
   let ranked = await rankCached(indexClient, target, prefs, answer, rows)
   if (ranked.status === 'none') return recordRefusal(target, { reason: 'no_result', detail: { cause: 'index_no_target', ranked: true } }, stats)
   if (ranked.status !== 'ok') return recordIndexUnavailable(target, stats, { status: ranked.status, retryAfterSeconds: ranked.retryAfterSeconds ?? null, error: ranked.error ?? null })
-  let picked = rankedDeliveryFor({ body: ranked.body, answer, rows })
+  let picked = rankedDeliveryFor({ body: ranked.body, answer, rows, allowAdult })
   // A Usenet pick this viewer cannot download (a post on an indexer it has no key for, which its Usenet-on request
   // may still get): asked once more with Usenet off, so the server's pick is its best torrent (or its reason when there is none).
   // Only the key's presence decides this; the key never leaves the settings.
@@ -264,7 +266,7 @@ async function processTargetBody (target, settings, opts, stats) {
     ranked = await rankCached(indexClient, target, { ...prefs, usenet: { ...(prefs.usenet || {}), enabled: false } }, answer, rows)
     if (ranked.status === 'none') return recordRefusal(target, { reason: 'no_result', detail: { cause: 'index_no_target', ranked: true } }, stats)
     if (ranked.status !== 'ok') return recordIndexUnavailable(target, stats, { status: ranked.status, retryAfterSeconds: ranked.retryAfterSeconds ?? null, error: ranked.error ?? null })
-    picked = rankedDeliveryFor({ body: ranked.body, answer, rows })
+    picked = rankedDeliveryFor({ body: ranked.body, answer, rows, allowAdult })
   }
   const privatelyAvailable = servedPrivatelyAvailable({ answer, body: ranked.body })
   // The only answer is a Usenet post this viewer cannot download: the server listed it and held it back from the pick

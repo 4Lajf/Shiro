@@ -9,6 +9,7 @@
  */
 import { rankPrefsFor } from './rankPrefs.js'
 import { unmeasuredProven, applySeederCheck } from './modalView.js'
+import { isSukebeiRow, isSukebeiUrl, adultAllowed } from './sukebei.js'
 
 /** The modal's plain words for a list the server could not give (no technical detail: owner, no technical tooltips). */
 export const RANK_OUTAGE_MESSAGES = Object.freeze({
@@ -151,18 +152,21 @@ export function underTheirRelease (rows, copies) {
  * @param {any} body docs/api-schema.json `RankResponse`
  * @param {{ episode?: number | null, checks?: Record<string, { seeders: number, at: number }>, now?: number }} [o]
  */
-export function rankedModalView (body, { episode = null, checks = {}, now = Date.now() } = {}) {
+export function rankedModalView (body, { episode = null, checks = {}, now = Date.now(), allowAdult = false } = {}) {
   const s = body?.sections || {}
+  // Adult content off: no row listed on Sukebei is shown, in any section, and no Sukebei mirror of another row (sukebei.js).
+  const shown = (/** @type {any} */ r) => allowAdult || !isSukebeiRow(r)
   /** @type {Map<string, any>} */
   const byKey = new Map()
   const card = (/** @type {any} */ r) => {
     const key = str(r?.key)
     if (key && byKey.has(key)) return byKey.get(key)
     const row = modalRowOf(r, { episode })
+    if (!allowAdult) row.mirrors = row.mirrors.filter((m) => !isSukebeiUrl(m.url) && String(m.host || '').toLowerCase() !== 'sukebei')
     if (key) byKey.set(key, row)
     return row
   }
-  const list = (v) => (Array.isArray(v) ? v.map(card) : [])
+  const list = (v) => (Array.isArray(v) ? v.filter(shown).map(card) : [])
   const recommended = list(s.recommended)
   let cut = recommended.length
   while (cut > 0 && unmeasuredProven(recommended[cut - 1])) cut--
@@ -170,7 +174,7 @@ export function rankedModalView (body, { episode = null, checks = {}, now = Date
     results: underTheirRelease(recommended.slice(0, cut), list(s.unconfirmed)),
     unmeasuredResults: recommended.slice(cut),
     usenetResults: list(s.usenet),
-    privateResults: Array.isArray(s.private) ? s.private.map(privateModalRowOf) : [],
+    privateResults: Array.isArray(s.private) ? s.private.filter(shown).map(privateModalRowOf) : [],
     foreignResults: list(s.foreign),
     possibleResults: list(s.possible),
     deadResults: list(s.unseeded),
@@ -287,9 +291,10 @@ export async function loadRankedModal ({ client, anilistId, episode, resolution 
   // preferences (a last-used group, another resolution, the viewer's own trusted groups) ask /rank, which ranks with them; the app
   // ranks nothing itself (owner 2026-11-03: "Finder only in the API").
   const file = typeof client.rankFile === 'function' ? await client.rankFile({ anilistId, episode }) : null
-  if (file && sameRankProfile(prefs, file.profile)) return { status: 'ok', view: rankedModalView(file, { episode, checks }), source: 'file' }
+  const allowAdult = adultAllowed(app)
+  if (file && sameRankProfile(prefs, file.profile)) return { status: 'ok', view: rankedModalView(file, { episode, checks, allowAdult }), source: 'file' }
   const got = await client.rank({ anilistId, episode }, prefs)
-  if (got?.status === 'ok') return { status: 'ok', view: rankedModalView(got.body, { episode, checks }), source: 'rank' }
+  if (got?.status === 'ok') return { status: 'ok', view: rankedModalView(got.body, { episode, checks, allowAdult }), source: 'rank' }
   const status = got?.status === 'none' || got?.status === 'refused' || got?.status === 'busy' ? got.status : 'unreachable'
   return { status, message: status === 'none' ? null : RANK_OUTAGE_MESSAGES[status], ...(got?.retryAfterSeconds ? { retryAfterSeconds: got.retryAfterSeconds } : {}) }
 }

@@ -9,6 +9,7 @@
  * With no URL, `connectReleaseIndexEvents` does nothing.
  */
 import { addReleaseIndexCandidateSource } from './releaseIndexSearch.js'
+import { sukebeiIdOf } from './sukebei.js'
 
 export const LEAD_TTL_MS = 3 * 24 * 3600 * 1000
 const MAX_LEADS = 5000
@@ -26,14 +27,15 @@ export function eventLead (event) {
   const btih = String(r?.btih || '').trim().toLowerCase()
   const nyaa = Number(r?.nyaa)
   const atId = Number(r?.atId)
-  const onNyaa = Number.isSafeInteger(nyaa) && nyaa > 0
+  const sukebei = sukebeiIdOf(r)
+  const onNyaa = sukebei == null && Number.isSafeInteger(nyaa) && nyaa > 0
   const onTosho = Number.isSafeInteger(atId) && atId > 0
   const name = typeof r?.name === 'string' ? r.name.trim() : ''
   if (!Number.isSafeInteger(anilistId) || anilistId <= 0 || !Number.isSafeInteger(episode) || episode <= 0) return null
   // A release only Anime Tosho NEW lists names no nyaa id: its Anime Tosho id names it instead (`releaseIndexSearchRows`).
-  if (!/^[a-f0-9]{40}$/.test(btih) || !(onNyaa || onTosho) || !name) return null
+  if (!/^[a-f0-9]{40}$/.test(btih) || !(onNyaa || onTosho || sukebei != null) || !name) return null
   const size = Number(r?.size)
-  return { anilistId, episode, row: { btih, name, size: Number.isFinite(size) && size > 0 ? size : null, nyaa: onNyaa ? nyaa : null,
+  return { anilistId, episode, row: { btih, name, size: Number.isFinite(size) && size > 0 ? size : null, nyaa: onNyaa ? nyaa : null, ...(sukebei != null ? { sukebei } : {}),
     atId: onTosho ? atId : null, uploaded: typeof r?.uploaded === 'string' ? r.uploaded : null } }
 }
 
