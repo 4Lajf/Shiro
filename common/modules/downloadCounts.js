@@ -1,3 +1,5 @@
+import { WORDS } from './plainWords.js'
+
 /**
  * What the Downloads bar says above its rows. Counted from the lists the rows come from (the torrent in the player, the downloading
  * list, the seeding list), by the state each row itself shows: a paused download is paused, not "seeding", and a finished one the
@@ -57,6 +59,7 @@ export function notSharedWhy (row) {
 
 /** @param {{ downloading: number, paused: number, seeding: number, completed: number }} counts */
 export function downloadsHeading (counts) {
-  const parts = ['downloading', 'paused', 'seeding', 'completed'].filter((state) => counts?.[state] > 0).map((state) => `${counts[state]} ${state}`)
+  // "sharing" for the rows the code calls seeding: the row says Sharing, and so does every other line about it (plainWords.js WORDS).
+  const parts = ['downloading', 'paused', 'seeding', 'completed'].filter((state) => counts?.[state] > 0).map((state) => `${counts[state]} ${state === 'seeding' ? WORDS.sharingCount : state}`)
   return parts.length ? parts.join(' · ') : 'No downloads'
 }

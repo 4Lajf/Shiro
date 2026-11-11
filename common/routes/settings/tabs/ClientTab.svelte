@@ -1,5 +1,6 @@
 <script>
   import { click } from '@/modules/lib/click.js'
+  import { WORDS } from '@/modules/plainWords.js'
   import { debounce, defaults } from '@/modules/util.js'
   import { COMMON } from '@/modules/bridge.js'
   import { toast } from 'svelte-sonner'
@@ -94,7 +95,7 @@
 <SettingCard title='Max Connections' description="Peers to connect to per download. More is faster but can overload your router.">
   <ClampedNumber bind:bindTo={settings.maxConns} min={1} max={512} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
 </SettingCard>
-<SettingCard title='Seeding Limit' description='Share at most this many finished downloads. The ones the fewest other people share keep sharing; the rest stop uploading but stay on your disk. 0 is no limit.'>
+<SettingCard title={WORDS.sharingLimit} description='Share at most this many finished downloads. The ones the fewest other people share keep sharing; the rest stop uploading but stay on your disk. 0 is no limit.'>
   <ClampedNumber bind:bindTo={settings.seedingLimit} min={0} max={SUPPORTS.maxSeeding} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
 </SettingCard>
 <SettingCard title='Torrent Port' description='Network port for downloads. 0 picks one by itself.'>

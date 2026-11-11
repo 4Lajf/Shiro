@@ -18,7 +18,7 @@ assert.equal(heading({ staging: [row('a', { staging: true, progress: 0.26, pause
 assert.equal(heading({
   loaded: row('c', { current: true, progress: 1 }),
   staging: [row('a', { staging: true, progress: 0.4 }), row('b', { staging: true, progress: 1 })]
-}), '1 downloading · 2 seeding')
+}), '1 downloading · 2 sharing')
 
 // The torrent in the player is one row, also while the downloading list still holds it.
 assert.equal(heading({ loaded: row('a', { progress: 0.5 }), staging: [row('a', { progress: 0.5 })] }), '1 downloading')
@@ -26,7 +26,7 @@ assert.equal(heading({ loaded: row('a', { progress: 0.5 }), staging: [row('a', {
 // A seeding limit of 2 with four finished: two share, two are stopped and read Completed.
 assert.equal(heading({
   seeding: [row('a', { seeding: true, progress: 1, stopped: true }), row('b', { seeding: true, progress: 1, stopped: true }), row('c', { seeding: true, progress: 1, stopped: false }), row('d', { seeding: true, progress: 1 })]
-}), '2 seeding · 2 completed')
+}), '2 sharing · 2 completed')
 
 // A finished download the viewer paused reads Paused in its row, so it counts as paused.
 assert.equal(heading({ seeding: [row('a', { seeding: true, progress: 1, paused: true })] }), '1 paused')
@@ -62,6 +62,22 @@ assert.equal(rowState(row('a', { seeding: true, progress: 1, size: 9e9 })), 'see
   assert.ok(row.includes('$: notShared = notSharedWhy(data)'))
   assert.ok(row.includes('{#if notShared}') && row.includes("<p class='row-note'>{notShared}</p>"), 'the reason is text on the row')
   assert.ok(!/title=\{[^}]*notShared/.test(row), 'the reason is not a hover text')
+}
+
+// The words of a download that is being shared (audit 2026-11-11, the rest of item 7): Sharing, never Seeding, on the row, in its
+// menu, above the rows and in Settings.
+{
+  assert.ok(!/seed/i.test(downloadsHeading({ downloading: 1, paused: 1, seeding: 3, completed: 2 })), downloadsHeading({ downloading: 1, paused: 1, seeding: 3, completed: 2 }))
+  const text = (p) => readFileSync(new URL(p, import.meta.url), 'utf8').replace(/<!--[\s\S]*?-->/g, '').split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n')
+  const row = text('../routes/library/components/DownloadRow.svelte')
+  assert.ok(row.includes("? (data.stopped ? 'Completed' : WORDS.sharing)"), 'the row status of a shared download')
+  assert.ok(row.includes("label: data.progress === 1 ? WORDS.pauseSharing : 'Pause Download'"), 'a finished row pauses its sharing, not a download')
+  assert.ok(text('../routes/settings/tabs/ClientTab.svelte').includes('<SettingCard title={WORDS.sharingLimit} '), "the setting's name")
+  assert.ok(text('../components/TorrentButton.svelte').includes('WORDS.limitBlocksQueue'))
+  for (const f of ['../routes/library/components/DownloadRow.svelte', '../routes/library/components/DownloadDrawer.svelte', '../routes/settings/tabs/ClientTab.svelte', '../components/TorrentButton.svelte']) {
+    const shown = [...text(f).matchAll(/'[A-Z][A-Za-z ]*[Ss]eeding[A-Za-z .]*'|>[A-Za-z ]*[Ss]eeding[A-Za-z .]*</g)].map((m) => m[0])
+    assert.deepEqual(shown, [], `${f} still shows: ${shown.join(' | ')}`)
+  }
 }
 
 console.log('downloadCounts selftest: all checks passed')

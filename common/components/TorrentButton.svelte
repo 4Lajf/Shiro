@@ -1,6 +1,7 @@
 <script context='module'>
     import { Download, CloudUpload, CloudDownload, FolderX, FolderCheck, TvMinimalPlay, Play } from 'lucide-svelte'
     import { settings } from '@/modules/settings.js'
+    import { WORDS } from '@/modules/plainWords.js'
     import { add, stage, loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents } from '@/modules/torrent.js'
     import { getHash } from '@/modules/anime/animehash.js'
     import { handlePlay, handleAnime } from '@/modules/anime/anime.js'
@@ -53,7 +54,7 @@
     $: idleIcon = action === 'watch' ? Play : Download
     $: idleTitle = action === 'watch'
       ? 'Watch Online'
-      : (!disabled ? 'Queue for Download' : 'Enable Persist Files or Increase Seeding Limit')
+      : (!disabled ? 'Queue for Download' : WORDS.limitBlocksQueue)
     $: statusTitle = $completedTorrents.some(torrent => torrent.infoHash === activeHash)
       ? ($completedTorrents.find(torrent => torrent.infoHash === activeHash).incomplete ? 'Download Incomplete' : 'Download Completed')
       : $seedingTorrents.some(torrent => torrent.infoHash === activeHash)

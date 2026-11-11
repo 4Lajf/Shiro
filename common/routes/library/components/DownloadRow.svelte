@@ -239,7 +239,7 @@
   $: currentPriority = data.priority || 'normal'
   $: canSetPriority = !completed && !!infoHash && (data.progress ?? 0) < 1
   $: menuItems = [
-    ...(canPause ? [{ label: 'Pause Download', close: true, onSelect: () => pauseTorrent() }] : []),
+    ...(canPause ? [{ label: data.progress === 1 ? WORDS.pauseSharing : 'Pause Download', close: true, onSelect: () => pauseTorrent() }] : []),
     ...(canResume ? [{ label: isPausedState ? 'Resume' : WORDS.startSharing, close: true, onSelect: () => resumeTorrent() }] : []),
     ...(!current && !completed && infoHash ? [{ label: 'Play', close: true, onSelect: () => add(infoHash, search, infoHash) }] : []),
     ...(current && infoHash ? [{ label: 'Stop Playing', close: true, onSelect: () => unload(infoHash, true) }] : []),
@@ -283,7 +283,7 @@
     : data.paused ? 'Paused' : (data.priorityPaused || data.waiting)
       ? 'Queued'
       : data.progress === 1
-        ? (data.stopped ? 'Completed' : 'Seeding')
+        ? (data.stopped ? 'Completed' : WORDS.sharing)
         : data.size && (data.downloadSpeed || data.uploadSpeed)
           ? 'Downloading'
           : !(data.downloadSpeed || data.uploadSpeed) && data.eta > 1000 && data.eta < Infinity && data.progress < 1 && !settings.value.torrentStreamedDownload

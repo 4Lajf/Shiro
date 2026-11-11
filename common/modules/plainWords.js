@@ -88,6 +88,12 @@ export const WORDS = Object.freeze({
   startSharing: 'Start Sharing',
   stopSharing: 'Stop Sharing',
   lookAgain: 'Look Again for People Sharing',
+  pauseSharing: 'Pause Sharing',
+  // A finished download that is being shared: its row's status, and the count above the rows ("2 sharing").
+  sharing: 'Sharing',
+  sharingCount: 'sharing',
+  sharingLimit: 'Sharing Limit',
+  limitBlocksQueue: 'Turn on Persist Files or raise the Sharing Limit',
   nobodySharing: 'Nobody sharing',
   filterOrPaste: 'Filter, or paste a download link',
   scheduleNotLoaded: 'Schedule not loaded',

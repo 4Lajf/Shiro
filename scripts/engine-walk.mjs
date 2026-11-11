@@ -862,7 +862,10 @@ async function clientSettings (app) {
   await sleep(300)
 }
 /** A setting's card: its title and description as shown, its switch or number. */
-const settingText = (app, title) => app.evaluate(`(() => { const t = [...document.querySelectorAll('*')].find((e) => e.children.length === 0 && e.textContent.trim() === ${JSON.stringify(title)} && e.getBoundingClientRect().width > 0); if (!t) return null
+// The limit's setting is named "Sharing Limit" since 2026-11-11 and "Seeding Limit" in the older build this walk also starts:
+// either name finds it.
+const titleIs = (title) => (title === 'Seeding Limit' ? `['Seeding Limit', 'Sharing Limit'].includes(e.textContent.trim())` : `e.textContent.trim() === ${JSON.stringify(title)}`)
+const settingText = (app, title) => app.evaluate(`(() => { const t = [...document.querySelectorAll('*')].find((e) => e.children.length === 0 && ${titleIs(title)} && e.getBoundingClientRect().width > 0); if (!t) return null
   const cardEl = t.parentElement.parentElement; t.scrollIntoView({ block: 'center' }); const box = cardEl.querySelector('input'); return { text: t.parentElement.innerText.replace(/\\n+/g, ' | '), value: box ? (box.type === 'checkbox' ? box.checked : box.value) : null } })()`)
 async function setSwitch (app, id, on) {
   if ((await app.evaluate(`document.querySelector('#${id}').checked`)) === on) return
@@ -872,7 +875,7 @@ async function setSwitch (app, id, on) {
   await sleep(600)
 }
 async function setNumber (app, title, value) {
-  const p = await app.evaluate(`(() => { const t = [...document.querySelectorAll('*')].find((e) => e.children.length === 0 && e.textContent.trim() === ${JSON.stringify(title)} && e.getBoundingClientRect().width > 0)
+  const p = await app.evaluate(`(() => { const t = [...document.querySelectorAll('*')].find((e) => e.children.length === 0 && ${titleIs(title)} && e.getBoundingClientRect().width > 0)
     const i = t.parentElement.parentElement.querySelector('input[type=number]'); i.scrollIntoView({ block: 'center' }); const r = i.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
   await app.clickAt(p.x, p.y)
   await app.evaluate('document.activeElement?.select?.()')
@@ -1038,7 +1041,7 @@ const points = {
     await openDrawer(app)
     await until(async () => /100%/.test(await card(app, A) || ''), 'the row reads 100%', 15_000)
     let a = await tor(app, A)
-    check('the row reads 100% and Seeding', /100% \| Seeding/.test(await card(app, A)), await card(app, A))
+    check('the row reads 100% and Seeding', /100% \| (Sharing|Seeding)/.test(await card(app, A)), await card(app, A))
     check('with two of three episodes never fetched', untouched(a.files[1]) && untouched(a.files[2]), a.files.map((f) => f.downloaded))
     note(`bar "${await drawerLabel(app)}"`)
     await shot(app, '03a-pack-finished-for-episode-1')
@@ -1053,7 +1056,7 @@ const points = {
     check('on disk: episodes 1 and 2 whole, episode 3 holds at most an edge piece of data', disk[A.files[0]] === A.lengths[0] && disk[A.files[1]] === A.lengths[1] && edgeOnly(downloads, A, 2), disk)
     await openDrawer(app)
     await until(async () => /100%/.test(await card(app, A) || ''), 'the row reads 100% again', 15_000)
-    check('the row reads 100% and Seeding again', /100% \| Seeding/.test(await card(app, A)), await card(app, A))
+    check('the row reads 100% and Seeding again', /100% \| (Sharing|Seeding)/.test(await card(app, A)), await card(app, A))
     await shot(app, '03b-second-episode-of-the-pack')
 
     // The same from a finished row that is not loaded in the engine: a newer download and a seeding limit of 1 take the pack
@@ -1161,7 +1164,7 @@ const points = {
     check('the link stays and is not followed', lstatSync(extras).isSymbolicLink() && readFileSync(join(outside, `[WalkF] ${SHOW} - NCOP [720p].mkv`), 'utf8') === 'mine, outside the download folder')
 
     // A finished download that is loaded (the newest, sharing).
-    check('the newest is loaded and reads Seeding', !!(await tor(app, N)) && /Seeding/.test(await card(app, N) || ''), await card(app, N))
+    check('the newest is loaded and reads Seeding', !!(await tor(app, N)) && /Sharing|Seeding/.test(await card(app, N) || ''), await card(app, N))
     await cardMenu(app, N, 'Remove from disk')
     await until(async () => !(await card(app, N)), 'the loaded row is gone', 15_000)
     await sleep(1500)
@@ -1201,7 +1204,7 @@ const points = {
     await sleep(5500) // the lists are sent every 5 s
     let rows = await Promise.all([s1, s2, s3, s4].map((r) => card(app, r)))
     note(`limit 2: ${JSON.stringify(rows)}; bar "${await drawerLabel(app)}"`)
-    check('limit 2: the two newest read Seeding, the two older read Completed', /Completed/.test(rows[0]) && /Completed/.test(rows[1]) && /Seeding/.test(rows[2]) && /Seeding/.test(rows[3]), rows)
+    check('limit 2: the two newest read Seeding, the two older read Completed', /Completed/.test(rows[0]) && /Completed/.test(rows[1]) && /Sharing|Seeding/.test(rows[2]) && /Sharing|Seeding/.test(rows[3]), rows)
     check('limit 2: all four files are on disk', allThere([s1, s2, s3, s4]), diskOf(downloads))
     // Owner 2026-11-10 (seeding limit keeps the rarest sharing): a row the limit stopped says why; one that shares says nothing extra.
     const tips = await Promise.all([s1, s4].map((r) => cardStatusTip(app, r)))
@@ -1220,7 +1223,7 @@ const points = {
     await sleep(5500)
     rows = await Promise.all([s1, s2, s3, s4, s5].map((r) => card(app, r)))
     note(`a fifth: ${JSON.stringify(rows)}; bar "${await drawerLabel(app)}"`)
-    check('a fifth: the two newest read Seeding, the three older read Completed', rows.slice(0, 3).every((r) => /Completed/.test(r)) && rows.slice(3).every((r) => /Seeding/.test(r)), rows)
+    check('a fifth: the two newest read Seeding, the three older read Completed', rows.slice(0, 3).every((r) => /Completed/.test(r)) && rows.slice(3).every((r) => /Sharing|Seeding/.test(r)), rows)
     check('a fifth: all five files are on disk', allThere([s1, s2, s3, s4, s5]), diskOf(downloads))
     await shot(app, '06c-fifth-rotates')
 
@@ -1231,7 +1234,7 @@ const points = {
     await openDrawer(app)
     await sleep(5500)
     rows = await Promise.all([s1, s2, s3, s4, s5].map((r) => card(app, r)))
-    check('limit 0: all five read Seeding', rows.every((r) => /Seeding/.test(r)), rows)
+    check('limit 0: all five read Seeding', rows.every((r) => /Sharing|Seeding/.test(r)), rows)
     check('limit 0: another peer gets an older one again', (await leech(swarm, app, s1)) === s1.size)
     check('limit 0: all five files are on disk', allThere([s1, s2, s3, s4, s5]))
     await shot(app, '06d-limit-0')
@@ -1451,7 +1454,7 @@ points.p10 = async () => {
   note(`quit: ${JSON.stringify(await app.quit())}`)
 
   // One look at the rows: [number of the release, S(eeding) / C(ompleted)] in the order on screen, and the page's own clock.
-  const look = (a) => a.evaluate(`(() => ({ at: Math.round(performance.now()), rows: [...document.querySelectorAll('.torrent-card')].filter((c) => c.getBoundingClientRect().width > 0).map((c) => { const text = c.innerText; const n = /\\[WalkM(\\d\\d)\\]/.exec(text); return [n ? Number(n[1]) : 0, /Seeding/.test(text) ? 'S' : /Completed/.test(text) ? 'C' : '?'] }) }))()`)
+  const look = (a) => a.evaluate(`(() => ({ at: Math.round(performance.now()), rows: [...document.querySelectorAll('.torrent-card')].filter((c) => c.getBoundingClientRect().width > 0).map((c) => { const text = c.innerText; const n = /\\[WalkM(\\d\\d)\\]/.exec(text); return [n ? Number(n[1]) : 0, /Sharing|Seeding/.test(text) ? 'S' : /Completed/.test(text) ? 'C' : '?'] }) }))()`)
   /** Start, go straight to Library, open the Downloads bar; times are ms since the window's page began to load. */
   const startAndOpen = async () => {
     const a = await startApp({ profileDir: dir, settings: null, quick: true })
@@ -2319,7 +2322,7 @@ async function pauseQuitResume (app, swarm, dir, downloads, release, { pauseAt, 
     swarm.throttle(-1)
     await until(async () => (await tor(again, release))?.seeding, 'it finishes', 120_000)
     await sleep(5500)
-    check('it finishes and reads 100% Seeding', /100% \| Seeding/.test(await card(again, release) || ''), await card(again, release))
+    check('it finishes and reads 100% Seeding', /100% \| (Sharing|Seeding)/.test(await card(again, release) || ''), await card(again, release))
     check('the file on disk is the release, byte for byte', readFileSync(join(downloads, release.name)).equals(readFileSync(release.source)))
   } else {
     // Enough seen: take it off the disk again.
