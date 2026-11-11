@@ -42,6 +42,14 @@ export const RELEASE_INDEX_RANK_TIMEOUT_MS = 70_000
 // A 503 whose retry-after is at most this is the server saying "come back shortly" (its served build is loading: 30 s), not its
 // publish guard's refusal (an hour): busy, asked again after the retry-after it states.
 export const BUSY_RETRY_MAX_SECONDS = 300
+// A 429 on a read of an episode file is the server saying "too many requests", not that it is down. Since 2026-11-11 a read of an
+// episode the server has not judged and has not queued counts against the caller's allowance (40 at once, 20 a minute), so a
+// viewer with more waited-for episodes than that meets it at every start. The read waits the `retry-after` the server states
+// (3 s when it states none: one read's worth of that allowance; never longer than a minute) and is made again, at most this many
+// times in all. Still refused then: the episode is "busy", never an outage.
+export const READ_BUSY_TRIES = 3
+export const READ_BUSY_MAX_WAIT_MS = 60_000
+export const READ_BUSY_DEFAULT_WAIT_MS = 3000
 
 /**
  * The base URL of a setting, or '' (no trailing slash). Only https, or plain http to this computer (localhost, 127.x.x.x, [::1]).
@@ -71,9 +79,10 @@ const keyOf = (target) => {
 
 /**
  * @param {{ base: string, fetch?: typeof fetch, timeoutMs?: number, mirrorsTimeoutMs?: number, ttlMs?: number, now?: () => number,
- *   schedule?: (fn: () => void, ms: number) => any }} o `schedule`: the timer of the re-read after a request (tests run it at once)
+ *   schedule?: (fn: () => void, ms: number) => any, pause?: (ms: number) => Promise<void> }} o `schedule`: the timer of the
+ *   re-read after a request (tests run it at once); `pause`: the wait a busy server asks for before a read is made again
  */
-export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.fetch, timeoutMs = RELEASE_INDEX_TIMEOUT_MS, mirrorsTimeoutMs = RELEASE_INDEX_MIRRORS_TIMEOUT_MS, ttlMs = RELEASE_INDEX_TTL_MS, now = Date.now, schedule = (fn, ms) => setTimeout(fn, ms) }) {
+export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.fetch, timeoutMs = RELEASE_INDEX_TIMEOUT_MS, mirrorsTimeoutMs = RELEASE_INDEX_MIRRORS_TIMEOUT_MS, ttlMs = RELEASE_INDEX_TTL_MS, now = Date.now, schedule = (fn, ms) => setTimeout(fn, ms), pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
   /** @type {Map<string, { at: number, releases: any[] }>} */
   const answers = new Map()
   /** @type {Map<string, Promise<void>>} by `${id}:${ep}`: the episode file being read */
@@ -83,6 +92,11 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
   // The episodes whose last ask failed. Nothing pauses after a failure (owner 2026-11-02): the next search asks again.
   /** @type {Set<string>} */
   const failed = new Set()
+  // The episodes whose last read the server still refused as "too many requests" after the app's waits: not an outage.
+  /** @type {Set<string>} */
+  const busy = new Set()
+  /** Until when the server asked not to be read (its last 429's `retry-after`): every episode read waits for it. */
+  let readsWaitUntil = 0
   const outages = { count: 0, lastError: /** @type {string | null} */ (null), lastAt: /** @type {number | null} */ (null) }
 
   const fresh = (key) => { const a = answers.get(key); return a && now() - a.at < ttlMs ? a : null }
@@ -98,6 +112,7 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       // pick{winner,ranked}, attempts, selectedFiles, deliveryPlan, handoff{torrentUrl,...}, usenet, failureReason, retry, flags, pool ref.
       answer: e?.answer && typeof e.answer === 'object' ? e.answer : null })
     failed.delete(`${id}:${n}`)
+    busy.delete(`${id}:${n}`)
   }
 
   /**
@@ -166,10 +181,18 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
     }
   }
 
-  /** GET a JSON path of the index: the body, null on 404; throws on any other failure. @param {string} path @param {AbortSignal} signal */
+  /**
+   * GET a JSON path of the index: the body, null on 404; throws on any other failure. A 429 throws an error marked `busy`, with
+   * the `retry-after` the server stated (`retryAfterSeconds`, null when none).
+   * @param {string} path @param {AbortSignal} signal
+   */
   async function getJson (path, signal) {
     const res = await fetchImpl(`${base}${path}`, { signal, headers: { accept: 'application/json' } })
     if (res.status === 404) return null
+    if (res.status === 429) {
+      const stated = Number(res.headers?.get?.('retry-after'))
+      throw Object.assign(new Error('HTTP 429'), { busy: true, retryAfterSeconds: Number.isFinite(stated) && stated > 0 ? stated : null })
+    }
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     return res.json()
   }
@@ -187,25 +210,50 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
     if (!key || fresh(key)) return Promise.resolve()
     const [id, ep] = key.split(':')
     if (inFlight.has(key)) return /** @type {Promise<void>} */ (inFlight.get(key))
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), timeoutMs)
     const job = (async () => {
+      /** @type {AbortController | null} */
+      let controller = null
       try {
+        let body = null
+        for (let attempt = 1; ; attempt++) {
+          // The server just said "too many requests" (to this read or to another): wait until the moment it named.
+          if (readsWaitUntil > now()) await pause(readsWaitUntil - now())
+          controller = new AbortController()
+          const reading = controller
+          const timer = setTimeout(() => reading.abort(), timeoutMs)
+          try {
+            body = await readEpisodeFile(id, ep, reading.signal)
+            break
+          } catch (e) {
+            if (!(/** @type {any} */ (e)?.busy)) throw e
+            const stated = Number(/** @type {any} */ (e).retryAfterSeconds)
+            readsWaitUntil = now() + Math.min(READ_BUSY_MAX_WAIT_MS, Number.isFinite(stated) && stated > 0 ? stated * 1000 : READ_BUSY_DEFAULT_WAIT_MS)
+            if (attempt >= READ_BUSY_TRIES) throw e
+          } finally {
+            clearTimeout(timer)
+          }
+        }
         // null: the index has not judged this episode yet, an answer of no rows (not an outage); the episode is asked for.
-        const body = await readEpisodeFile(id, ep, controller.signal)
         if (body) storeEpisode(id, ep, body)
         else {
           answers.set(key, { at: now(), releases: [], possiblyInaccurate: [], privatelyAvailable: [] })
           failed.delete(key)
+          busy.delete(key)
           if (request) requestEpisode(target, id, ep)
         }
       } catch (e) {
-        outages.count++
-        outages.lastError = controller.signal.aborted ? `timeout ${timeoutMs}ms` : String(/** @type {any} */ (e)?.message || e)
-        outages.lastAt = now()
-        failed.add(key)
+        if (/** @type {any} */ (e)?.busy) {
+          // Still "too many requests" after the waits: busy, the server's "come back shortly". Not an outage, not counted as one.
+          busy.add(key)
+          failed.delete(key)
+        } else {
+          outages.count++
+          outages.lastError = controller?.signal.aborted ? `timeout ${timeoutMs}ms` : String(/** @type {any} */ (e)?.message || e)
+          outages.lastAt = now()
+          failed.add(key)
+          busy.delete(key)
+        }
       } finally {
-        clearTimeout(timer)
         inFlight.delete(key)
       }
     })()
@@ -344,11 +392,15 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       nzb: r.nzb && typeof r.nzb === 'object' ? { indexer: r.nzb.indexer ?? null, id: r.nzb.id ?? null } : null,
       files: Array.isArray(r.files) ? r.files : []
     })),
-    /** 'ok' (answered), 'pending' (asked, not answered yet), 'outage', or 'idle' (not asked). */
+    /**
+     * 'ok' (answered), 'pending' (asked, not answered yet), 'busy' (the server said "too many requests" and still did after the
+     * app's waits), 'outage', or 'idle' (not asked).
+     */
     status (target) {
       const key = keyOf(target)
       if (key && fresh(key)) return 'ok'
       if (key && inFlight.has(key)) return 'pending'
+      if (key && busy.has(key)) return 'busy'
       return key && failed.has(key) ? 'outage' : 'idle'
     },
     outages: () => ({ ...outages }),
