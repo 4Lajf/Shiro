@@ -15,6 +15,8 @@
   import { openAirDates, hasAirDates } from '@/modules/seasonal/airDatesPanel.js'
   import { askedFrom, coveredByList, WHEN_AVAILABLE_WORDS } from '@/modules/seasonal/grab/whenAvailableCore.js'
   import { askWhenAvailable, stopWhenAvailable } from '@/modules/seasonal/grab/whenAvailable.js'
+  import { adultRefused } from '@/modules/seasonal/grab/waitingForRelease.js'
+  import { settings as appSettings } from '@/modules/settings.js'
   import { effectivePreferredGroup, clearGroup, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
 
   /** @type {import('@/modules/seasonal/types.js').MissedCard & { targetEpisode?: number | null }} */
@@ -195,6 +197,8 @@
   // are downloaded when a release exists; a second click stops it.
   $: askedShow = askedFrom($seasonalSettings.perShow, media?.id) != null
   $: coveredShow = coveredByList({ status: media?.mediaListEntry?.status || null, automatic: !!($seasonalSettings.autoGrab && $seasonalSettings.enabled !== false) })
+  // Not offered for a show the adult-content setting refuses: nothing would be done for it.
+  $: refusedShow = ($appSettings.adult, adultRefused(media?.id, media))
   function toggleWhenAvailable () {
     close()
     if (!media?.id) return
@@ -269,7 +273,7 @@
           <span class='menu-item-text'>Air dates</span>
         </button>
       {/if}
-      {#if askedShow || !coveredShow}
+      {#if askedShow || (!coveredShow && !refusedShow)}
         <button type='button' class='card-menu-item' on:click={toggleWhenAvailable}>
           <span class='menu-item-text'>{askedShow ? WHEN_AVAILABLE_WORDS.stopShow : WHEN_AVAILABLE_WORDS.ask}</span>
         </button>

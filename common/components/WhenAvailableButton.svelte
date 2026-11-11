@@ -8,6 +8,7 @@
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { askedFrom, coveredByList, WHEN_AVAILABLE_WORDS } from '@/modules/seasonal/grab/whenAvailableCore.js'
   import { askWhenAvailable, stopWhenAvailable } from '@/modules/seasonal/grab/whenAvailable.js'
+  import { adultRefused } from '@/modules/seasonal/grab/waitingForRelease.js'
   import { click } from '@/modules/lib/click.js'
 
   /** The show (AniList media). */
@@ -23,9 +24,12 @@
 
   $: seasonal = $settings.seasonal || {}
   $: asked = askedFrom(seasonal.perShow, media?.id) != null
-  $: offered = offer !== undefined
+  // Not offered for a show the adult-content setting refuses: nothing is waited for or downloaded for it (waitingForRelease.js),
+  // so the button would do nothing. (`$settings` is read so the line follows the setting.)
+  $: refused = ($settings.adult, adultRefused(media?.id, media))
+  $: offered = !refused && (offer !== undefined
     ? !!offer
-    : !coveredByList({ status: media?.mediaListEntry?.status || null, automatic: !!(seasonal.autoGrab && seasonal.enabled !== false) })
+    : !coveredByList({ status: media?.mediaListEntry?.status || null, automatic: !!(seasonal.autoGrab && seasonal.enabled !== false) }))
   $: from = Number(episode) > 0 ? Number(episode) : (Number(media?.nextAiringEpisode?.episode) || 1)
 
   function ask () {
