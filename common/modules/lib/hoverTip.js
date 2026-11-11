@@ -322,6 +322,8 @@ export function installTitleTips () {
   /** @param {PointerEvent} e */
   const onUp = (e) => { if (e.pointerType === 'touch') hold.up() }
   const onCancel = () => hold.cancel()
+  // A held press (or the menu key) that opens the element's own menu: the menu is what was asked for, no tip over it.
+  const onMenu = () => { hold.cancel(); hide() }
 
   // A keyboard or a TV remote: focus on an element with a hover text shows it under the element until focus moves on.
   /** @param {FocusEvent} e */
@@ -375,6 +377,7 @@ export function installTitleTips () {
   document.addEventListener('pointerdown', onDown, true)
   document.addEventListener('pointerup', onUp, true)
   document.addEventListener('pointercancel', onCancel, true)
+  document.addEventListener('contextmenu', onMenu, true)
   document.addEventListener('focusin', onFocusIn, true)
   document.addEventListener('focusout', hide, true)
   document.addEventListener('wheel', hide, { capture: true, passive: true })
@@ -389,6 +392,7 @@ export function installTitleTips () {
     document.removeEventListener('pointerdown', onDown, true)
     document.removeEventListener('pointerup', onUp, true)
     document.removeEventListener('pointercancel', onCancel, true)
+    document.removeEventListener('contextmenu', onMenu, true)
     document.removeEventListener('focusin', onFocusIn, true)
     document.removeEventListener('focusout', hide, true)
     document.removeEventListener('wheel', hide, true)
