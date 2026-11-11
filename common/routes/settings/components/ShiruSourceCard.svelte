@@ -42,7 +42,14 @@
 </div>
 
 <style>
-  /* As ExtensionTab.svelte's extension cards (its style is its own, so this card carries the rule). */
+  /* As ExtensionTab.svelte's extension cards (its style is its own, so this card carries the rules): the icon's size, and the
+     switched-off look. Without the size the icon drew at its file's own size and pushed the card's text aside (seen 2026-11-11). */
+  .w-43 {
+    width: 4.3rem;
+  }
+  .h-43 {
+    height: 4.3rem;
+  }
   .extension-disabled {
     opacity: .4;
   }
