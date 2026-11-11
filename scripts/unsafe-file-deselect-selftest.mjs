@@ -236,10 +236,15 @@ try {
       const loneSeed = await new Promise(resolve => seeder.seed(lone, { announce: [], pieceLength: PIECE }, resolve))
       const dir = path.join(root, 'lone')
       const { worker, messages, destroy } = makeWorker(dir, true)
+      // The viewer already has a folder where the blocked torrent names a file: blocking the torrent must not take it away.
+      const mine = path.join(dir, 'Lone', 'readme.txt', 'mine.txt')
+      await mkdir(path.dirname(mine), { recursive: true })
+      await writeFile(mine, 'mine')
       await worker.addTorrent(loneSeed.torrentFile, null, false, false, dir, [1], {})
       assert.ok(!worker.torrents.some(entry => entry.infoHash === loneSeed.infoHash && !entry.destroyed), 'destroyed')
       assert.ok(messages.some(message => message.type === 'error' && /^Blocked unsafe torrent/.test(message.data)))
       await destroy()
+      assert.equal(await readFile(mine, 'utf8'), 'mine', "a folder of the viewer's named like one of the blocked torrent's files is untouched")
       await assertNoDangerOnDisk(dir, 'no other video')
       console.log('A torrent with no other video is still destroyed whole.')
     }
