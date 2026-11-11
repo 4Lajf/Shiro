@@ -27,6 +27,22 @@ export const DANGEROUS_TORRENT_EXTENSIONS = Object.freeze([
 
 const EXT_SET = new Set(DANGEROUS_TORRENT_EXTENSIONS)
 
+// What the file store removes from a file's name before writing it (filename-reserved-regex 3.0.0, used by fs-chunk-store 5.0.1).
+// The two slashes are path separators here and are split on first.
+const DROPPED_ON_WRITE = /[<>:"|?*\u0000-\u001F]/g
+
+/**
+ * The last part of a torrent file's path as it ends up on disk: without the characters the file
+ * store drops, and without the trailing dots and spaces Windows drops.
+ * @param {string} fileName a file's name or path inside a torrent
+ * @returns {string}
+ */
+export function writtenFileName (fileName) {
+  const raw = String(fileName || '')
+  const base = raw.split(/[\x2f\x5c]/).pop() || raw
+  return base.replace(DROPPED_ON_WRITE, '').replace(/[.\s]+$/u, '')
+}
+
 /**
  * Only the final extension decides what the OS does with a file, so only it is judged.
  * Windows drops trailing dots and spaces from a name, which makes `x.exe.` and `x.exe `
@@ -36,13 +52,19 @@ const EXT_SET = new Set(DANGEROUS_TORRENT_EXTENSIONS)
  * archive (2026-10-10) while every disguised executable found there (`.mkv.scr`,
  * `.mkv.exe`, `.mkv.lnk`, `.mkv.vbs`) ends in the dangerous extension and stays blocked.
  *
+ * The name is judged as it will be written to disk (security audit 2026-11-11, row 3). The
+ * download engine's file store drops the characters Windows forbids in a name before it
+ * writes (`< > : " | ? *` and control characters; fs-chunk-store with
+ * filename-reserved-regex), so `evil.ex:e`, `evil.exe?` and `setup.l:nk` land as
+ * `evil.exe` and `setup.lnk`. They are dropped here first, then the trailing dots and spaces.
+ *
  * @param {string} fileName
  * @returns {boolean}
  */
 export function isDangerousTorrentFileName (fileName) {
   const raw = String(fileName || '').trim()
   if (!raw) return false
-  const base = (raw.split(/[\x2f\x5c]/).pop() || raw).replace(/[.\s]+$/u, '').toLowerCase()
+  const base = writtenFileName(raw).toLowerCase()
   const dot = base.lastIndexOf('.')
   if (dot < 0 || dot === base.length - 1) return false
   return EXT_SET.has(base.slice(dot + 1))

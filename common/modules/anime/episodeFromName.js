@@ -129,7 +129,7 @@ function dedupeEpisodes (eps) {
 
 /** Disc junk that can look numbered but is never the show. */
 const JUNK_EXTRA_RE =
-  /(?:^|[\s[(_.-])(?:NCOP|NCED|CM|PV|trailer|preview|menu|creditless)(?:\s*[-#]?\s*\d+)?(?:$|[\s\])_.-])/i
+  /(?:^|[\s[(_.-])(?:NCOP|NCED|CM|(?<!AMZN[\s_.-])PV|trailer|preview|menu|creditless)(?:\s*[-#]?\s*\d+)?(?:$|[\s\])_.-])/i
 
 /**
  * Content extras (OVA / ONA / Special / season-zero). Skipped when picking ordinary TV

@@ -6,6 +6,8 @@ import assert from 'node:assert/strict'
 import {
   isDangerousTorrentFileName,
   findDangerousTorrentFiles,
+  dangerousTorrentFileIndexes,
+  writtenFileName,
   formatDangerousFilesMessage
 } from './torrentSafety.js'
 
@@ -59,5 +61,26 @@ assert.equal(isDangerousTorrentFileName('Watch me.lnk'), true, 'shortcut')
 assert.equal(isDangerousTorrentFileName('Show BD.iso'), false, 'iso stays allowed for remuxes')
 assert.equal(isDangerousTorrentFileName('Show extras.rar'), false, 'archives are not executed')
 assert.equal(isDangerousTorrentFileName('evil'), false, 'no extension is not executable')
+
+// A name is judged as it will be written to disk (security audit 2026-11-11, row 3). The file store drops the characters
+// Windows forbids in a name before writing, so a program hidden behind one of them would have been written as a program.
+for (const [name, written] of [
+  ['evil.ex:e', 'evil.exe'], ['evil.exe?', 'evil.exe'], ['evil.exe|', 'evil.exe'], ['setup.l:nk', 'setup.lnk'],
+  ['Show - 05.mkv.e"x"e', 'Show - 05.mkv.exe'], ['Show - 05.mkv.<scr>', 'Show - 05.mkv.scr'], ['run.b*at', 'run.bat'],
+  ['Show - 05.mkv:evil.exe', 'Show - 05.mkvevil.exe'], ['evil.exe.:', 'evil.exe'], ['evil.exe :', 'evil.exe'],
+  ['evil.ex\u0001e', 'evil.exe'], ['evil.ex\te', 'evil.exe'], ['Show/Subs/evil.p?s1', 'evil.ps1']
+]) {
+  assert.equal(writtenFileName(name), written, `${JSON.stringify(name)} is written as ${written}`)
+  assert.equal(isDangerousTorrentFileName(name), true, `${JSON.stringify(name)} lands on disk as ${written}`)
+}
+// The same characters in an ordinary name change nothing about what it is.
+for (const name of ['Show: The Movie - 01.mkv', 'What?! - 03 [1080p].mkv', 'Re:Zero - 45.ass', 'Show "Director\'s Cut".mkv', 'A|B - 02.mka',
+  'Show - 01.mkv:', 'Fonts/Gandhi Sans <Bold>.ttf']) {
+  assert.equal(isDangerousTorrentFileName(name), false, name)
+}
+assert.equal(writtenFileName('Show: The Movie - 01.mkv'), 'Show The Movie - 01.mkv')
+// Every reader of a torrent's file list sees the hidden program: the names reported and the indexes left out of the download.
+assert.deepEqual(findDangerousTorrentFiles([{ name: 'Show/01.mkv' }, { name: 'Show/01.mkv.ex:e' }, { name: 'Show/setup.l:nk' }]), ['01.mkv.ex:e', 'setup.l:nk'])
+assert.deepEqual(dangerousTorrentFileIndexes([{ path: 'Show/01.mkv' }, { path: 'Show/01.mkv.ex:e' }, { path: 'Show/readme.txt' }, 'Show/evil.exe?']), [1, 3])
 
 console.log('torrentSafety: all checks passed')
