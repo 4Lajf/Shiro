@@ -2,7 +2,8 @@ import { ipcMain } from 'electron'
 import { fetchNzbContent, reportNzbDownload } from './newznab.js'
 import { enqueueNzb, watchNzbJob } from './sabnzbd.js'
 import { downloadNzb, FAILURE_TEXT } from './usenetFetch.js'
-import { nzbManifestFromXml, nzbSelectionFor, trimNzb } from '@/modules/seasonal/grab/nzbManifest.js'
+import { nzbManifestFromXml, trimNzb } from '@/modules/seasonal/grab/nzbManifest.js'
+import { nzbSelectionFor } from '@/modules/seasonal/grab/nzbSelection.js'
 import { nzbIndexerOf } from '@/modules/seasonal/grab/usenetIndexers.js'
 import {
   loadLedger,

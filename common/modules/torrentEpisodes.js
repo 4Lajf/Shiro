@@ -33,16 +33,19 @@ export function restageAfterChoice (target, choice) {
 /**
  * The entry a torrent as a whole belongs to, from the entries its files are mapped to.
  *
- * A correction to one file must change that file only: "Wrong episode?" on one file of a TV pack, re-pointed to the season's
- * OVA, must not move the whole card (its title, cover and every other episode) to the OVA.
+ * `setHash` used to overwrite the torrent's own `mediaId` with whatever entry the last written
+ * file pointed at. "Wrong episode?" on one file of a TV pack, re-pointed to the season's OVA,
+ * therefore moved the whole card — its title, cover and every other episode — to the OVA. A
+ * correction to one file must change that file only.
  *
  * The torrent follows the entry most of its files point to. On a tie the current entry stays;
  * failing that, the entry just written. A single-file torrent still follows its one file,
  * since that file is the whole torrent. Files whose mapping failed do not vote.
  *
  * Files with no mapping yet vote for the current entry when the caller knows how many files the
- * torrent holds (`totalFiles`). A staged pack has mappings for almost none of its files, so one re-pointed
- * file would otherwise be the only mapping, the "majority", and move the whole card. `current` is the torrent's own entry, or the entry
+ * torrent holds (`totalFiles`). A staged pack has mappings for almost none of its files — found
+ * in the app: the one file the user re-pointed was the only mapping, so it was the "majority"
+ * and the whole card moved to the OVA anyway. `current` is the torrent's own entry, or the entry
  * it was staged for when it has no record yet.
  *
  * @param {Array<{ mediaId?: unknown, failed?: unknown }>} files the torrent's file mappings, after the write
@@ -191,7 +194,8 @@ export function mergeEpisodeRows (rows, mappingFiles) {
  * The rows a download card lists.
  *
  * Live worker rows while the torrent is staged; the last rows the worker reported once it
- * completes or seeds (the worker stops reporting them there); the stored file mappings as the last resort. A finished torrent's
+ * completes or seeds (the worker stops reporting them there, which is why the list used to
+ * vanish on completion); the stored file mappings as the last resort. A finished torrent's
  * wanted rows are done by definition.
  *
  * @param {{ liveRows?: any[], remembered?: { rows?: any[] } | null, mappingFiles?: any[] | null, finished?: boolean }} input
@@ -207,28 +211,28 @@ export function episodeRowsForCard ({ liveRows, remembered, mappingFiles, finish
 }
 
 /**
- * The episode badge of a download card when its mapping names no episode: the wanted episodes of the card's own show.
+ * The toggle's text: what the list holds, in the torrent's own tense.
  *
- * A pack can hold files of several shows; a row carries its show once its file is identified (`mergeEpisodeRows`). Episodes of
- * another show are left out: a range across shows named episodes that are not there ("Elfen Lied 2 ~ 3" for a pack holding
- * Elfen Lied 03 and Katanagatari 02, seen 2026-11-10). One episode gives its number; a run gives "first ~ last"; episodes that
- * do not follow each other are listed ("1, 5"), and more than four of those fall back to "first ~ last".
+ * A card on the completed list is not necessarily finished: clicking an active card pauses it,
+ * and a paused torrent moves there at whatever progress it had. "1 episode downloaded" on a
+ * 1.9% pack read as a download that had finished — or, once the drawer hid, one that was gone.
+ * `finished` (the card's own all-pieces-done check) decides between downloaded and paused.
  *
- * @param {any[]} rows effective rows (`mergeEpisodeRows`)
- * @param {unknown} mediaId the card's show
- * @returns {string}
+ * @param {any[]} rows
+ * @param {{ completed?: boolean, finished?: boolean }} [opts]
  */
-export function rowEpisodeLabelFor (rows, mediaId) {
-  const own = Number(mediaId)
-  const numbers = [...new Set((Array.isArray(rows) ? rows : [])
-    .filter((row) => row?.wanted && isEpisodeNumber(row.episode))
-    .filter((row) => row.mediaId == null || !Number.isFinite(own) || own <= 0 || Number(row.mediaId) === own)
-    .map((row) => Number(row.episode)))].sort((a, b) => a - b)
-  if (!numbers.length) return ''
-  if (numbers.length === 1) return String(numbers[0])
-  const run = numbers.every((n, i) => i === 0 || n === numbers[i - 1] + 1)
-  if (!run && numbers.length <= 4) return numbers.join(', ')
-  return `${numbers[0]} ~ ${numbers[numbers.length - 1]}`
+export function episodeListSummary (rows, opts = {}) {
+  const list = Array.isArray(rows) ? rows : []
+  const wanted = list.filter((row) => row.wanted).length
+  const skipped = list.length - wanted
+  const noun = `episode${wanted === 1 ? '' : 's'}`
+  const finished = opts.finished ?? opts.completed
+  const head = !opts.completed
+    ? `${wanted} ${noun} downloading`
+    : finished
+      ? `${wanted} ${noun} downloaded`
+      : `${wanted} ${noun} paused`
+  return { head, skipped: skipped ? `${skipped} skipped in this pack` : '', wanted, skippedCount: skipped }
 }
 
 /**
@@ -421,8 +425,8 @@ export function createEpisodeRowMemory (io = {}) {
  * Which entry and episode each torrent was staged for, for the download card only.
  *
  * `stage()` deliberately writes no `animehash` mapping (a root mapping would make the next
- * target of a shared pack look already local), so a hand-queued or AutoGrab torrent has no
- * entry on its card until it is played, and with no entry there is no picker to open and
+ * target of a shared pack look already local), so a hand-queued or AutoGrab torrent had no
+ * entry on its card until it was played — and with no entry there is no picker to open and
  * no "Wrong episode?" to offer. This is that association, kept where no lookup of local
  * episodes can read it.
  *
@@ -493,9 +497,9 @@ const titleOf = (media) => media?.title?.userPreferred || media?.title?.english 
 /**
  * What the "which episode is this?" picker offers.
  *
- * Every episode of the entry starting at 0 (a prologue or `S00` file is a real answer), plus the entry's related
- * OVA / Special / ONA entries, each with its own episodes, since a file in a parent's pack is often one of those
- * rather than any TV number.
+ * Every episode of the entry starting at 0 — a prologue or `S00` file is a real answer and
+ * was missing — plus the entry's related OVA / Special / ONA entries, each with its own
+ * episodes, since a file in a parent's pack is often one of those rather than any TV number.
  *
  * @param {any} media the entry the file is mapped to
  * @param {{ maxEpisode?: unknown, currentEpisode?: unknown, currentMediaId?: unknown }} [opts]

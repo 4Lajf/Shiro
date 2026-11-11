@@ -7,8 +7,9 @@
 // D3  the picker offers episode 0 and the entry's OVA / Special / ONA entries, and a locked correction wins over
 //     the filename parse on the row.
 import assert from 'node:assert/strict'
+import { rowEpisodeLabelFor } from './torrentEpisodeLabel.js'
 import {
-  isEpisodeNumber, playbackEpisode, stagedEpisodeList, rowsFromMappings, mergeEpisodeRows, episodeRowsForCard, rowEpisodeLabelFor,
+  isEpisodeNumber, playbackEpisode, stagedEpisodeList, rowsFromMappings, mergeEpisodeRows, episodeRowsForCard,
   episodePickerCandidate, pickerAutoOpenKey, shouldAutoOpenPicker, PICKER_AUTO_OPEN_COOLDOWN_MS,
   createEpisodeRowMemory, createOnceGate, createStagedTargetMemory, episodePickerChoices
 } from './torrentEpisodes.js'

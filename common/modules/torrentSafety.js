@@ -33,7 +33,7 @@ const EXT_SET = new Set(DANGEROUS_TORRENT_EXTENSIONS)
  * run as `.exe`; strip them first. An executable extension *inside* a name
  * (`payload.exe.mkv`, `...Targeted.by.a.CPL.Kunoichi...mkv`, `show_site.com.mkv`) opens
  * as its final type; blocking it rejected 258 legitimate video files in the Anime Tosho
- * archive while every disguised executable found there (`.mkv.scr`,
+ * archive (2026-10-10) while every disguised executable found there (`.mkv.scr`,
  * `.mkv.exe`, `.mkv.lnk`, `.mkv.vbs`) ends in the dangerous extension and stays blocked.
  *
  * @param {string} fileName

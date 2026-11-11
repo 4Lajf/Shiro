@@ -7,7 +7,7 @@
  * loader resolves the renderer alias, prepares Anitomy's Node-compatible WASM wrapper, and
  * supplies only the browser globals the pure search code expects at import time.
  *
- * The resolve hook runs on Node's off-thread loader worker here. The index server's shiru-node-hooks-sync.mjs
+ * The resolve hook runs on Node's off-thread loader worker here. shiru-node-hooks-sync.mjs
  * installs the same decisions in-thread for short-lived processes that pay for every boot.
  */
 import { register } from 'node:module'

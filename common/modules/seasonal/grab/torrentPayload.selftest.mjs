@@ -6,7 +6,8 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import bencode from 'bencode'
 import { expectedInfoHashMagnet, normalizeTorrentInfoHash, resolveVerifiedTorrentStagePayload, validateAutoGrabStagePayload } from './torrentPayload.js'
-import { directTorrentMetadataUrls, selectedTorrentV1InfoHash, servedTorrentMetadataUrl } from './torrentId.js'
+import { directTorrentMetadataUrls, selectedTorrentV1InfoHash } from './torrentId.js'
+import { servedTorrentMetadataUrl } from './servedTorrentUrl.js'
 
 /** A one-file .torrent and its info hash. */
 function torrentOf (name) {

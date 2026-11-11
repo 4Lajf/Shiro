@@ -6,6 +6,12 @@ import _anitomyscript from 'anitomyscript'
 import { applyInferredReleaseGroup } from './anitomyGroup.js'
 import { explicitEpisodeFromTitle } from './episodeFromName.js'
 
+export {
+  applyInferredReleaseGroup,
+  inferUnbracketedReleaseGroup,
+  isWeakReleaseGroup
+} from './anitomyGroup.js'
+
 function addAnimeType (obj, type) {
   if (!obj.anime_type) {
     obj.anime_type = type
@@ -19,13 +25,21 @@ function addAnimeType (obj, type) {
 /**
  * The one in-flight cold call that owns WASM initialisation.
  *
- * `anitomyscript` boots its Emscripten module lazily with no guard for a second caller arriving while the
- * first is still awaiting `AnitomyNative()`. Callers here are concurrent (a list of release rows is parsed
- * at once, AutoGrab runs several targets at once), so on a cold start every one of them instantiates its
- * own WASM heap. Measured: 300 concurrent titles took 5,946ms against 599ms sequential, tripped Node's
- * 10-listener warning and doubled RSS. Parse results are identical either way (27,295 corpus titles).
+ * `anitomyscript` boots its Emscripten module lazily behind a bare `let anitomyModule`, with
+ * no guard for a second caller arriving while the first is still awaiting `AnitomyNative()`.
+ * Nothing in this app calls the parser one at a time — `cascadeSearch` fans out over host
+ * rows, AutoGrab runs several targets at once — so on a cold start *every* concurrent caller
+ * sees the module still unset and instantiates a WASM heap of its own. Measured here: 300
+ * concurrent titles booted enough copies to trip Node's 10-listener warning, took 5,946ms
+ * against 599ms sequential, and doubled RSS.
  *
- * Only the first call waits; once the module is warm every caller goes straight through.
+ * The parse *results* were byte-identical either way (27,295 corpus titles, forward vs
+ * reverse vs all-concurrent), so this is not a correctness fix — it is what makes the cost
+ * of a parse independent of how many other parses happen to be in flight, which is the
+ * property the `.local/scripts` benches need to be comparable run to run.
+ *
+ * Only the first call waits. Once the module is warm every caller goes straight through, so
+ * this adds no serialisation to the steady state.
  *
  * @type {Promise<void> | null}
  */
@@ -61,7 +75,13 @@ async function callAnitomy (args) {
  * @returns {Promise<import('anitomyscript').AnitomyResult[]>}
  */
 export async function anitomyscript (...args) {
-  const res = await callAnitomy(args)
+  // A bracket holding only an episode run with its kind word glued on, `[386-412TV]` (DBD-Raws' BD boxes), is read by Anitomy as the
+  // show's name with no episode, so the box ranked as the whole series. Anitomy reads the same run with the word in its own bracket.
+  // A season and part run together (`Record of Ragnarok S02P02`, `Last Hope S01P1`) is read as part of the show's name; spelled apart
+  // (`S02 Part 2`) Anitomy reads the season.
+  const unglue = (s) => typeof s === 'string' ? s.replace(/\[(\d{1,4}\s*[-~]\s*\d{1,4})TV((?:\s[^\]]*)?)\]/g, '[$1][TV$2]')
+    .replace(/(^|[^A-Za-z0-9])S(\d{1,2})P(\d{1,2})(?![A-Za-z0-9])/g, (m, lead, season, part) => `${lead}S${season} Part ${Number(part)}`) : s
+  const res = await callAnitomy(Array.isArray(args[0]) ? [args[0].map(unglue), ...args.slice(1)] : [unglue(args[0]), ...args.slice(1)])
   const parseObjs = Array.isArray(res) ? res : [res]
   const inputs = Array.isArray(args[0]) ? args[0] : [args[0]]
 
@@ -117,6 +137,16 @@ export async function anitomyscript (...args) {
 
   return parseObjs
 }
+
+export {
+  explicitEpisodeFromTitle,
+  isJunkExtraTitle,
+  isContentExtraTitle,
+  isReleaseExtraTitle,
+  isDedicatedJunkExtraTitle,
+  episodeFromFileName,
+  wantedEpisodeFileIndexes
+} from './episodeFromName.js'
 
 /**
  * A batch named by its spaced range (`Show - 05 - 08 - Batch`, `Show - 142 & 143v2 - Batch`):
@@ -201,22 +231,26 @@ function correctTitleNumberFalseEpisode (obj, sourceTitle) {
     new RegExp(spanSource, 'i').test(file) &&
     !numberElsewhere.test(file.replace(new RegExp(spanSource, 'gi'), ' '))
 
-  // An abbreviation the title ends on swallows the number after it: Anitomy splits "No. 6" into title "No."
-  // plus episode 6, so every pack of NO.6 was rejected as the wrong episode (the full "TV + Extras" BD remux
-  // and seven sibling batches).
+  // An abbreviation the title ends on swallows the number that follows it: Anitomy splits
+  // "No. 6" into title "No." + episode 6, so every pack of a show whose name ends in a
+  // number reads as that episode and is rejected as the wrong one. Measured on NO.6, where
+  // the full "TV + Extras" BD remux and seven sibling batches were all refused this way.
   //
-  // Requires the abbreviation to end the title and the number to follow it directly in the source. "Kaiju No.
-  // 8 - 01" keeps its title and its dashed 01 (the title ends on the 8), and a dash between the two
-  // ("Bakuman. - 05") stops `\s*` from matching.
+  // Requires the abbreviation to be where the title *ends* and the number to sit directly
+  // after it in the source. "Kaiju No. 8 - 01" keeps both its title and its dashed 01,
+  // because there the title ends on the 8, not on "No."; and a dash between the two ("-"
+  // in "Bakuman. - 05") stops `\s*` from matching, which is what keeps a real episode safe.
   //
-  // The period has to survive into the parsed title, so "Ao Haru Ride PAGE.13" is left alone: Anitomy returns
-  // "Ao Haru Ride PAGE" with no dot, and the only rule that would catch it is scene dotted naming
-  // ("Show.Name.01.1080p"), where the number really is the episode.
-  //
-  // Only when the number is missing from the parsed title. A bilingual line states it once per language
-  // ("Kimi to Boku. 2 | You and Me. 2" parses to title "Kimi to Boku. 2 | You and Me."), so the digit was never
-  // lost there; the resolver's title-number waiver handles it, and clearing the episode cost a BD pack that
-  // had been resolving.
+  // The period has to survive into the parsed title, which is why "Ao Haru Ride PAGE.13"
+  // is left alone — Anitomy hands back "Ao Haru Ride PAGE" with no dot, and the only rule
+  // that would catch it ("<token>.<number>") is scene dotted naming, where the number after
+  // the dot genuinely is the episode ("Show.Name.01.1080p"). Clearing those would cost far
+  // more than the one padded title it would win.
+  // Only when the number is *missing* from the parsed title — that is the damage this repairs.
+  // A bilingual line states it once per language ("Kimi to Boku. 2 | You and Me. 2" parses to
+  // title "Kimi to Boku. 2 | You and Me."), so the digit was never lost; there it is a season
+  // ordinal the resolver's own title-number waiver already handles, and clearing the episode
+  // here instead cost a BD pack that had been resolving.
   const numberAlreadyInTitle = new RegExp(`(?:^|[^\\dA-Za-z])0*${escaped}(?![\\dA-Za-z])`).test(title)
   const abbrevTail = title.match(/(?:^|[\s\-_[(])([A-Za-z]{1,7})\.$/)
   const abbrevOwnsNumber =
@@ -246,10 +280,14 @@ function correctTitleNumberFalseEpisode (obj, sourceTitle) {
   // Season pack / no real episode token — drop the title-number false positive.
   obj.episode_number = ''
 
-  // Give the number back to the title it was taken from. Clearing the episode alone leaves "No." as the whole
-  // title, which matches nothing, so the row would be refused as the wrong show. Only the abbreviation case does
-  // this: a Cour or Season ordinal is a span the title does not contain. `abbrevOwnsNumber` already required
-  // the number to be absent from the title.
+  // Give the number back to the title it was taken from. Clearing the episode alone leaves
+  // "No." as the whole title, which matches nothing — the row stops being refused as the
+  // wrong episode only to be refused as the wrong show. Restoring it makes "No." + "6" the
+  // "No.6" the entry is actually called. Only the abbreviation case earns this: a Cour or
+  // Season ordinal is a span the title genuinely does not contain.
+  //
+  // `abbrevOwnsNumber` already required the number to be absent from the title, so reaching
+  // here means there is a gap to fill.
   if (abbrevOwnsNumber) {
     obj.anime_title = title + epRaw
   }
@@ -266,14 +304,19 @@ function correctTitleNumberFalseEpisode (obj, sourceTitle) {
 /**
  * Bracket-soup raws: recover the title Anitomy could not pick out.
  *
- * Disc rips are often nothing but brackets, `[Thanks88@U2][BDMV][CYBORG009 CALL OF JUSTICE][Vol.1]`. Anitomy
- * has no unbracketed run to call the title, so it takes a bracket at random and returns `BDMV`, a container
- * format. Every downstream gate then matches against that and the row is refused as a different show (the
- * three `CYBORG009 CALL OF JUSTICE` entries in the mal-top corpus).
+ * Disc rips are often written as nothing but brackets —
+ * `[Thanks88@U2][BDMV][CYBORG009 CALL OF JUSTICE][Vol.1]`. Anitomy has no unbracketed run to
+ * call the title, so it takes a bracket at random and returns `BDMV`: a container format, not
+ * a name. Every downstream gate then matches against that and the row is refused as a
+ * different show. Measured on the mal-top corpus this is the whole reason the three
+ * `CYBORG009 CALL OF JUSTICE` entries are misses (#8296, #9327, #9470) while their only rips
+ * sit in the index.
  *
- * Fires only when the parsed title is one of those container words. The replacement is the remaining bracket
- * segments in source order, minus the release group and anything that is purely a tag, so the volume segment
- * stays attached (`CYBORG009 CALL OF JUSTICE Vol.1`) and the installments stay distinct.
+ * Fires only when the parsed title *is* one of those container words, which is a state that
+ * carries no information to lose. The replacement is the remaining bracket segments in source
+ * order, minus the release group and anything that is purely a tag — so the volume segment
+ * stays attached (`CYBORG009 CALL OF JUSTICE Vol.1`), which is what makes the installment
+ * distinguishable from its siblings rather than all three collapsing onto one franchise name.
  *
  * @param {any} obj
  * @param {string} sourceTitle
@@ -301,4 +344,72 @@ function recoverBracketSoupTitle (obj, sourceTitle) {
   // stray tag is not a recovery, it is a different wrong answer.
   if (rebuilt.replace(/[^A-Za-z0-9]/g, '').length < 8) return
   obj.anime_title = rebuilt
+}
+
+function decodeHtmlEntities (s) {
+  return String(s || '')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0*39;|&apos;/gi, "'")
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => {
+      const n = Number.parseInt(h, 16)
+      return Number.isFinite(n) ? String.fromCodePoint(n) : ''
+    })
+    .replace(/&#(\d+);/g, (_, n) => {
+      const code = Number(n)
+      return Number.isFinite(code) ? String.fromCodePoint(code) : ''
+    })
+}
+
+export async function parseReleaseTitle (title) {
+  const [parsed] = await anitomyscript(decodeHtmlEntities(title))
+  return {
+    animeTitle: parsed?.anime_title || '',
+    episodeNumber: parsed?.episode_number || '',
+    releaseGroup: parsed?.release_group || '',
+    videoResolution: parsed?.video_resolution || '',
+    releaseVersion: parsed?.release_version || '',
+    animeSeason: parsed?.anime_season || '',
+    animeYear: parsed?.anime_year || '',
+    raw: parsed
+  }
+}
+
+/**
+ * Let an indexer's own metadata win over what was read out of the file name.
+ *
+ * AnimeTosho's `/json/v1/*` endpoints state `release_group` and `resolution` as fields
+ * rather than leaving them to be recovered from the title, and a stated value beats a
+ * parsed one: the parser has to guess which bracket is the group, and loses on titles that
+ * put the group last, translate it, or wrap it in unusual punctuation.
+ *
+ * It only ever *fills*, never clears. Plenty of real rows carry no group at all — a
+ * "Fansub Collection [Various Groups]" release has none to state — and overwriting a
+ * parsed group with an empty one would strip the release of the identity that group
+ * affinity and the last-used-group gate both key on.
+ *
+ * `raw` is patched alongside, because the torrent modal reads `parseObject.release_group`
+ * directly; leaving it stale would show one group on the card and rank by another.
+ *
+ * @template {{ releaseGroup?: string, videoResolution?: string, raw?: any }} T
+ * @param {T} parsed
+ * @param {{ releaseGroup?: string, videoResolution?: string } | null | undefined} item
+ * @returns {T}
+ */
+export function applyIndexerMetadata (parsed, item) {
+  if (!parsed || !item) return parsed
+  const group = String(item.releaseGroup || '').trim()
+  const resolution = String(item.videoResolution || '').trim()
+  if (!group && !resolution) return parsed
+  const out = { ...parsed }
+  if (group) out.releaseGroup = group
+  if (resolution) out.videoResolution = resolution
+  out.raw = {
+    ...(parsed.raw || {}),
+    ...(group ? { release_group: group } : {}),
+    ...(resolution ? { video_resolution: resolution } : {})
+  }
+  return out
 }

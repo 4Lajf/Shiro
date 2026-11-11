@@ -1,7 +1,7 @@
 /**
  * Browser globals the renderer's pure search modules read at import time, for Node runs.
  *
- * Shared by shiru-node-hooks.mjs (tests) and the index server's benchmark-replay-boot.mjs (prelinked
+ * Shared by shiru-node-hooks.mjs (tests, benchmarks) and benchmark-replay-boot.mjs (prelinked
  * replay children, which need the same globals without the loader hooks).
  */
 export function installRendererGlobals () {

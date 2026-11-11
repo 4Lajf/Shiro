@@ -1,7 +1,7 @@
 /**
- * A release or file name cleaned for title matching (periods to spaces, known misnamings fixed). Its own module so
- * code outside the renderer (`resultDedupe.js`) cleans names with the same rule without importing the resolver and,
- * through it, the whole app.
+ * A release or file name cleaned for title matching (periods to spaces, known misnamings fixed), as `AnimeResolver.cleanFileName`
+ * has always done it. Its own module so code outside the renderer (the web search, `web/`) dedupes rows with the same rule
+ * (`dedupe`, `modalList.js`) without importing the resolver and, through it, the whole app.
  * @param {string | string[]} fileName
  */
 export function cleanFileName (fileName) {
@@ -17,7 +17,7 @@ export function cleanFileName (fileName) {
     // Remove file extensions and replace all remaining periods with spaces
     name = name.replace(/\.(mkv|mp4|avi|mov|wmv|flv|webm|m4v|mpeg|mpg|3gp|ogg|ogv)$/i, '').replace(/[._]/g, ' ')
 
-    // Fix common misnamings in release names.
+    // Fix common naming issues, the unfortunate depression of horribly named releases. Please don't be like them, do better.
     name = name
         .replace('1-2', '1/2').replace('1_2', '1/2').replace('1 2', '1/2').replace('½', '1/2') // Ranma 1/2 fix.
         .replace(/\s*part\s*1\+2/i, '') // Primary Misfit of Demon King fix.
@@ -35,8 +35,8 @@ export function cleanFileName (fileName) {
     if (name.match(/Steins;Gate/i) && name.match(/Movie/i)) name = (/Steins;Gate 0/i.test(name) ? name.replace(/Steins;Gate 0/i, 'Steins;Gate 0:') : name.replace(/Steins;Gate/i, 'Steins;Gate:')).replace(/The Movie/i, '').replace(/Movie/i, '') // Steins;Gate movies are very sensitive when resolving.
     if (name.match(/Steins;Gate/i) && name.match(/Divide|β|Beta/i)) name = name.replace(/23β|23 β|23\(β\)|23 \(β\)|β|23Beta|23 Beta|Open the Missing Link|Divide By Zero/i, 'Kyoukaimenjou No Missing Link - Divide By Zero').replace(/Episode 23|23|Episode/i, '') // Steins;Gate 23β incorrectly detects as Episode 23 of the main series, we need to use the full Romaji name.
     if (name.match(/Code Geass /i) && !name.match(/Lelouch|Dakkan|Dakken|Rozé|Roze|Rose|Movie|Akito|Recapture/i)) name = name.replace(/Code Geass/i, 'Code Geass: Hangyaku No Lelouch') // fixes the main series being detected as the Spin-off (alternative) series.
-    if (name.match(/Yami Healer/i) && !name.match(/Isshun|Shiteita|Yakutatazu|Tsuihou|Sareta|Toshite|Tanoshiku/i)) name = name.replace(/Yami Healer/i, 'Isshun de Chiryou Shiteita no ni Yakutatazu to Tsuihou Sareta Tensai Chiyushi, Yami Healer Toshite Tanoshiku Ikiru') // fix for a synonym that doesn't exist for The Brilliant Healer's New Life in the Shadows
-    if (name.match(/Kanchigai no Atelier Meister/i) && !name.match(/Mini|Short|Eiyuu|Party/i)) name = name.replace(/Kanchigai no Atelier Meister/i, 'The Unaware Atelier Meister') // fix to prevent the Mini Anime from being fetched due to the egregiously long romaji name of the TV series
+    if (name.match(/Yami Healer/i) && !name.match(/Isshun|Shiteita|Yakutatazu|Tsuihou|Sareta|Toshite|Tanoshiku/i)) name = name.replace(/Yami Healer/i, 'Isshun de Chiryou Shiteita no ni Yakutatazu to Tsuihou Sareta Tensai Chiyushi, Yami Healer Toshite Tanoshiku Ikiru') // stupid fix for a synonym that doesn't exist with The Brilliant Healer's New Life in the Shadows...
+    if (name.match(/Kanchigai no Atelier Meister/i) && !name.match(/Mini|Short|Eiyuu|Party/i)) name = name.replace(/Kanchigai no Atelier Meister/i, 'The Unaware Atelier Meister') // stupid fix to prevent the Mini Anime from being fetched due to egregiously long romaji name in the TV series.
     if (name.match(/Prince/i) && name.match(/Tennis/i)) name = name.replace(/new /i, '') // Prince of Tennis fix.
     if (name.match(/Mugen Gacha/i) && !name.match(/Shinjiteita|Nakamatachi|Korosarekaketa|Fukushuu|Unlimited|Backstabbed|Backwater|Dungeon|Revenge/i)) name = name.replace(/Mugen Gacha/i, `My Gift Lvl 9999 Unlimited Gacha: Backstabbed in a Backwater Dungeon, I'm Out for Revenge!`) // My Gift Lvl 9999 Unlimited Gacha fix.
     if (name.match(/Gintama[: ]/i) && name.match(/3-nen|Z-gumi|Ginpachi/i) && !name.match(/Tuuuunnn/i)) name = name.replace(/Gintama[: ]?/i, '') // Mr. Ginpachi's Zany Class fix.
@@ -68,6 +68,7 @@ export function cleanFileName (fileName) {
         .replace(/<<AUDIO-FLAC-5-1>>/g, 'FLAC5.1')                    // For FLAC5.1
         .replace(/<<VOL-(\d+)>>/g, 'Vol.$1')                          // For Vol. followed by any digits
 
+    // Remove extra spaces (collapse multiple spaces into one)
     return name.replace(/\s+/g, ' ').trim()
   }
   return typeof fileName === 'string' ? cleanName(fileName) : fileName?.map(name => cleanName(name))

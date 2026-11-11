@@ -6,7 +6,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { nzbDownloadUrl, servedNzbSelection, handQueueNzbSelection } from './nzbDelivery.js'
-import { nzbManifestFromXml, nzbSelectionByEpisodes, nzbSelectionFor, trimNzb, parseNzb, fileNameFromSubject } from './nzbManifest.js'
+import { nzbManifestFromXml, trimNzb, parseNzb, fileNameFromSubject } from './nzbManifest.js'
+import { nzbSelectionByEpisodes, nzbSelectionFor } from './nzbSelection.js'
 import { rankedModalView } from './rankedModal.js'
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8')
