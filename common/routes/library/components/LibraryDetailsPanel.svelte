@@ -112,8 +112,11 @@
     if (media?.id) openOverridesPanel({ anilistId: media.id })
   }
 
+  // Every toast here names the show (the panel can be closed, or show another, by the time a grab answers).
+  const showName = (of = media) => anilistClient.title(of) || 'This show'
+
   function resetGroupPreference () {
-    if (clearGroup(media?.id)) toast.success('Group reset')
+    if (clearGroup(media?.id)) toast.success(showName(), { description: 'Group reset' })
   }
   $: airedCount = card?.aired || 0
   $: finished = media?.status === 'FINISHED'
@@ -241,6 +244,7 @@
     if (grabbingEps.has(ep)) return
 
     grabbingEps = new Set([...grabbingEps, ep])
+    const asked = media
     try {
       // Asked for by hand, so search the way the torrent modal does — every host, waited
       // on, extended mirrors if nothing turns up. The library is mostly finished shows,
@@ -249,17 +253,17 @@
       if (res?.picker) {
         // Nothing was taken (the group it waits for is absent, or no release would do): the
         // user picks, in the search modal for that episode, rather than AutoGrab picking another.
-        toast.message(reasonLabel(res.picker.reason))
+        toast.message(`${showName(asked)} · Episode ${res.picker.episode}`, { description: reasonLabel(res.picker.reason) })
         playAnime(media, res.picker.episode, true)
       } else if (res?.ok) {
-        toast.success(`Episode ${ep} queued`)
+        toast.success(showName(asked), { description: `Episode ${ep} queued` })
       } else {
-        toast.message(reasonLabel(res?.reason || 'no_match'))
+        toast.message(showName(asked), { description: reasonLabel(res?.reason || 'no_match') })
       }
     } catch (err) {
       // The error's own text is for the log, not the viewer (plain-words sweep 2026-11-11).
       console.error('grab failed', err)
-      toast.error('Could not get this episode', { description: 'Try again, or pick a release yourself.' })
+      toast.error(showName(asked), { description: 'Could not get this episode. Try again, or pick a release yourself.' })
     } finally {
       const next = new Set(grabbingEps)
       next.delete(ep)
