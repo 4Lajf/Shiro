@@ -155,8 +155,8 @@
     }
     if ('audioTracks' in HTMLVideoElement.prototype) {
       if (!video.audioTracks.length) {
-        toast.error('Audio Codec Unsupported', {
-          description: "This release's audio codec is not supported. Try another release, or turn off Auto-Select Torrents in Settings → Extensions."
+        toast.error('This release cannot be played', {
+          description: "Its sound is in a format Shiru cannot play. Try another release, or turn off Auto-Select Torrents in Settings → Extensions."
         })
       } else if (video.audioTracks.length > 1) {
         const preferredTrack = [...video.audioTracks].find(({ language }) => language === $settings.audioLanguage)
@@ -1502,8 +1502,8 @@
       case target.error.MEDIA_ERR_NETWORK:
         debug('A network error caused the video download to fail part-way.', target.error)
         saveAnimeProgress(true)
-        toast.error('Video Network Error', {
-          description: 'A network error caused the video download to fail part-way. Dismiss this toast to reload the video.',
+        toast.error('The video stopped loading', {
+          description: 'Close this message to try again.',
           duration: Infinity,
           onDismiss: () => target.load()
         })
@@ -1511,8 +1511,8 @@
       case target.error.MEDIA_ERR_DECODE:
         debug('The video playback was aborted due to a corruption problem or because the video used features your browser did not support.', target.error)
         saveAnimeProgress(true)
-        toast.error('Video Decode Error', {
-          description: 'The video playback was aborted due to a corruption problem. Dismiss this toast to reload the video.',
+        toast.error('This video stopped playing', {
+          description: 'Part of the file is damaged. Close this message to try again.',
           duration: Infinity,
           onDismiss: () => target.load()
         })
@@ -1521,8 +1521,8 @@
         if (target.error.message !== 'MEDIA_ELEMENT_ERROR: Empty src attribute') {
           debug('The video could not be loaded, either because the server or network failed or because the format is not supported.', target.error)
           saveAnimeProgress(true)
-          toast.error('Video Codec Unsupported', {
-            description: 'The video could not be loaded, either because the server or network failed or because the format is not supported. Try another release, or turn off Auto-Select Torrents in Settings → Extensions.',
+          toast.error('This video cannot be played', {
+            description: 'It could not be loaded, or its format is not supported. Try another release, or turn off Auto-Select Torrents in Settings → Extensions.',
             duration: 30_000
           })
         }

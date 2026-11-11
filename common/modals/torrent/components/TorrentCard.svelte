@@ -710,7 +710,7 @@
         <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(openListing)}>Open listing page</button>
       {/if}
       {#if hasTorrent}
-        <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => copyToClipboard(result.link, 'magnet link'))}>Copy magnet link</button>
+        <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => copyToClipboard(result.link, 'download link'))}>Copy download link</button>
       {/if}
     </div>
   </div>

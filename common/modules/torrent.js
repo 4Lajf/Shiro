@@ -7,6 +7,7 @@ import { status } from '@/modules/networking.js'
 import { writable } from 'simple-store-svelte'
 import { toast } from 'svelte-sonner'
 import { capitalize } from '@/modules/util.js'
+import { plainTorrentNotice } from '@/modules/plainWords.js'
 import clipboard from '@/modules/lib/clipboard.js'
 import { clearSeasonalRuntimeProofs, replaceSeasonalFileMappings, setHash } from '@/modules/anime/animehash.js'
 import { TORRENT, ELECTRON } from '@/modules/bridge.js'
@@ -171,9 +172,9 @@ const engineConnect = makeEngineConnect({
   onNotice: () => {
     torrentPortReady.value = false
     console.error('WebTorrent port has not connected yet; still trying')
-    toast.error('Torrent engine unavailable', {
+    toast.error('Downloads are not ready yet', {
       id: ENGINE_NOTICE,
-      description: 'Still trying to start it. If this stays, restart the app.',
+      description: 'Shiru is still starting its downloader. If this stays, restart the app.',
       duration: Infinity
     })
   },
@@ -200,7 +201,7 @@ connectTorrentPort().then(() => {
   TORRENT.onCrash(() => {
     console.error('Ooops! WebTorrent Crashed! A crash has been detected... The process has automatically been restarted.')
     toast.dismiss()
-    toast.error('The torrent engine crashed and was restarted', {
+    toast.error('Downloads stopped and were started again', {
       duration: 15000
     })
     torrentPortReady.value = false
@@ -558,8 +559,9 @@ function notify(type, detail) {
     for (const exclude of excludedToastMessages) {
       if ((detail.message || detail)?.toLowerCase()?.includes(exclude)) return
     }
-    if (type === 'warn') toast.warning(`Torrent Warning`, { description: '' + (detail.message || detail) })
-    else if (type === 'error') toast.error(`Torrent Error`, { description: '' + (detail.message || detail) })
-    else toast(`Torrent ${capitalize(type)}`, { description: '' + (detail.message || detail) })
+    const { title, description } = plainTorrentNotice(type, '' + (detail.message || detail))
+    if (type === 'warn') toast.warning(title, { description })
+    else if (type === 'error') toast.error(title, { description })
+    else toast(title, { description })
   }
 }

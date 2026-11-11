@@ -479,8 +479,9 @@
         ])
       )
     } catch (err) {
-      toast.error('Failed to Update Progress', {
-        description: err?.message || String(err),
+      console.error('progress update failed', err)
+      toast.error('Your progress was not saved', {
+        description: 'Try again in a moment.',
         duration: 5000
       })
     }
@@ -523,7 +524,7 @@
     {:else if loadingLists}
       <div class='text-muted py-40 text-center'>Loading your library&hellip;</div>
     {:else if listsError}
-      <div class='text-muted py-40 text-center'>Could not load your lists: {listsError?.message || listsError}</div>
+      <div class='text-muted py-40 text-center'>Could not load your lists. Check your connection and try again.</div>
     {:else}
       <!-- Space on disk: what the Library's shows take (each file once), each drive's free space, and downloads no show claims
            (opens the download bar, biggest first). In select mode the line is the selection's bar. -->

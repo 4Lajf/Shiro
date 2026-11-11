@@ -2,7 +2,8 @@
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { profiles, settings, sync } from '@/modules/settings.js'
   import { getMediaMaxEp } from '@/modules/anime/anime.js'
-  import { codes, createListener } from '@/modules/util.js'
+  import { createListener } from '@/modules/util.js'
+  import { plainStatusLine } from '@/modules/plainWords.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { click } from '@/modules/lib/click.js'
   import { writable } from 'simple-store-svelte'
@@ -147,7 +148,7 @@
         }
       }
     } else {
-      const error = `\n${429} - ${codes[429]}`
+      const error = '\n' + plainStatusLine({ status: 429 })
       debug(`Error: Failed to ${(save ? 'update' : 'delete title from')} user list${who} with: ${description.replace(/\n/g, ', ')} ${error}`)
       if (settings.value.toasts.includes('All') || settings.value.toasts.includes('Errors')) {
         toast.error('Failed to ' + (save ? 'Update' : 'Delete') + ' List' + who, {
