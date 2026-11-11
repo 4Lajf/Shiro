@@ -1,3 +1,12 @@
+<script context='module'>
+  /**
+   * The rows the viewer unfolded, by fingerprint. A download moves between the lists while its row is open (a finished one
+   * downloads again after "Download this file too", then is finished again) and each list draws its own row: the list of
+   * episodes and files stays open across that (owner 2026-11-01: an action updates a row in place, it never jumps).
+   */
+  const unfolded = new Set()
+</script>
+
 <script>
   import { Database, Clapperboard, Projector, EllipsisVertical, ChevronRight, ChevronLeft, ChevronDown, X, PencilLine, Play, Pause } from 'lucide-svelte'
   import { onDestroy, onMount, tick } from 'svelte'
@@ -345,7 +354,8 @@
   $: otherFiles = Array.isArray(data.otherFiles) ? data.otherFiles : []
   /** The row unfolds when it has episodes or other files to list. */
   $: hasDetails = hasEpisodeList || otherFiles.length > 0
-  let episodesOpen = false
+  let episodesOpen = unfolded.has(data?.infoHash)
+  $: if (data?.infoHash) { if (episodesOpen) unfolded.add(data.infoHash); else unfolded.delete(data.infoHash) }
   /**
    * The fallback opens the list by itself.
    *
