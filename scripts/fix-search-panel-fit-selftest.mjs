@@ -37,16 +37,16 @@ assert.ok(!classes.includes('h-full'), 'the shell is not forced to full height (
 for (const keep of ['wm-1150', 'w-full', 'rounded', 'bg-very-dark']) assert.ok(classes.includes(keep), `the shell keeps ${keep}`)
 
 // No empty scrollbar track (UI main 2026-11-05): the overrides shell scrolls `auto`, so the track shows only when the content is taller
-// than the screen. Every other SoftModal keeps the reserved track (`overflow-y-scroll`): TorrentResults finds its scroller by that class.
+// than the screen. Every other SoftModal keeps the reserved track (`overflow-y-scroll`): ReleaseSearch finds its scroller by that class.
 const softModal = readFileSync(join(root, 'common/components/modals/SoftModal.svelte'), 'utf8')
 const torrentModal = readFileSync(join(root, 'common/modals/torrent/TorrentModal.svelte'), 'utf8')
-const torrentResults = readFileSync(join(root, 'common/modals/torrent/components/TorrentResults.svelte'), 'utf8')
+const torrentResults = readFileSync(join(root, 'common/modals/torrent/components/ReleaseSearch.svelte'), 'utf8')
 assert.match(softModal, /export let overflowY = 'scroll'/, 'SoftModal defaults to a reserved scrollbar track')
 assert.match(softModal, /overflowY === 'auto' \? 'overflow-y-auto' : 'overflow-y-scroll'/, 'SoftModal maps overflowY to the shell class')
 const overridesTag = /<SoftModal\b[^>]*>/.exec(modal)?.[0] || ''
 assert.match(overridesTag, /overflowY=["']auto["']/, 'the overrides shell scrolls auto (no empty gutter)')
 const torrentTag = /<SoftModal\b[^>]*>/.exec(torrentModal)?.[0] || ''
 assert.ok(torrentTag && !/overflowY=/.test(torrentTag), 'the torrent shell keeps the default overflow-y-scroll')
-assert.match(torrentResults, /closest\?\.\('\.overflow-y-scroll'\)/, "TorrentResults still finds its scroller by '.overflow-y-scroll'")
+assert.match(torrentResults, /closest\?\.\('\.overflow-y-scroll'\)/, "ReleaseSearch still finds its scroller by '.overflow-y-scroll'")
 
 console.log('fix-search-panel-fit selftest: ALL PASS')

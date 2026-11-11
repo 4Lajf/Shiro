@@ -8,7 +8,7 @@
   export let onSelect = () => {}
 </script>
 
-<!-- The torrent modal's section tabs (TorrentResults .section-tab), so both toolbars read as one control family. -->
+<!-- The torrent modal's section tabs (ReleaseSearch .section-tab), so both toolbars read as one control family. -->
 <div class='status-tabs d-flex flex-nowrap align-items-center' role='tablist'>
   {#each STATUSES as statusKey (statusKey)}
     {@const count = buckets?.[statusKey] || 0}

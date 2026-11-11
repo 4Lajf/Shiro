@@ -716,7 +716,7 @@
   </div>
 {/if}
 {#if type === 'raw'}
-  <!-- One line of the "All releases" listing (TorrentResults' raw table): the release as its source lists it, no labels, so the
+  <!-- One line of the "All releases" listing (ReleaseSearch's raw table): the release as its source lists it, no labels, so the
        name is the raw name. Click and right-click do what the card's do. -->
   <div class='raw-row' role='row' tabindex='0' class:raw-dead={(result.seeders != null && Number(result.seeders) === 0) || !!blocked} use:click={onCardActivate} on:contextmenu|preventDefault={openMenu}>
     <span class='raw-cell raw-source'>{releaseHostLabel(result) || '–'}</span>
@@ -930,7 +930,7 @@
 {/if}
 
 <style>
-  /* The grid columns come from the table (`--raw-cols` on TorrentResults' .raw-table), so header and rows line up. */
+  /* The grid columns come from the table (`--raw-cols` on ReleaseSearch's .raw-table), so header and rows line up. */
   .raw-row {
     display: grid;
     grid-template-columns: var(--raw-cols);

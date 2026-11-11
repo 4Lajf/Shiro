@@ -16,7 +16,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const COMMON = join(root, 'common')
 /** The finder and ranking modules; nothing on these paths may load them. */
 const FORBIDDEN = ['modalList.js', 'rankCandidates.js', 'sortEngine.js', 'modalJudge.js', 'modalSearch.js', 'torrentSearch.js', 'pick.js', 'verifiedSelection.js', 'candidatePool.js']
-const MODAL = ['common/modals/torrent/TorrentModal.svelte', 'common/modals/torrent/components/TorrentResults.svelte', 'common/modals/torrent/components/TorrentCard.svelte',
+const MODAL = ['common/modals/torrent/TorrentModal.svelte', 'common/modals/torrent/components/ReleaseSearch.svelte', 'common/modals/torrent/components/TorrentCard.svelte',
   'common/modules/extensions/handler.js']
 /** The modules the modal's list and cards are built with: followed when the modal imports them. */
 const MODAL_PATH = new Set([...MODAL, 'common/modules/extensions/extensionResults.js', 'common/modules/seasonal/grab/rankedModal.js', 'common/modules/seasonal/grab/rankPrefs.js',

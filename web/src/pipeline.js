@@ -6,7 +6,7 @@
  *   request  rankPrefsFor   (rankPrefs.js: the viewer's settings as the server's preference keys; the app: the modal's rankList)
  *   answer   rank           (releaseIndexClient.js: POST /rank, never rejects)
  *   list     rankedModalView (rankedModal.js: the server's sections and order as the modal's card objects)
- * all three through `loadRankedModal`, the call TorrentResults.svelte makes. Only AniList's media (`mediaQuery.js`) is asked
+ * all three through `loadRankedModal`, the call ReleaseSearch.svelte makes. Only AniList's media (`mediaQuery.js`) is asked
  * directly, for the title and the episode count.
  *
  * The web user is never signed in: no history of taken groups, no release last selected, no hand seeder checks.
@@ -84,7 +84,7 @@ function indexClient () {
 }
 
 /**
- * The episode's release list, as the modal lists it (TorrentResults.svelte `rankList`, signed out).
+ * The episode's release list, as the modal lists it (ReleaseSearch.svelte `rankList`, signed out).
  *
  * `status`: 'ok'; 'none' when the server has no grab target for the episode; 'refused', 'busy' or 'unreachable' when it cannot rank
  * now (`message`: the modal's plain words for it).

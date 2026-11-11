@@ -27,7 +27,7 @@ try {
   })
 
   ok('the modal measures its own toolbar, and the tab row neither scrolls sideways nor hides its scrollbar any more', () => {
-    const modal = source('common/modals/torrent/components/TorrentResults.svelte')
+    const modal = source('common/modals/torrent/components/ReleaseSearch.svelte')
     assert.match(modal, /<div class='toolbar-row [^']*' use:tabsRow on:tabsoverflow=/)
     assert.match(modal, /<div class='toolbar-left /)
     assert.match(modal, /<div class='toolbar-right /)
@@ -56,7 +56,7 @@ try {
   })
 
   ok('the modal renders More from the action\'s list, measured but unseen while empty', () => {
-    const modal = source('common/modals/torrent/components/TorrentResults.svelte')
+    const modal = source('common/modals/torrent/components/ReleaseSearch.svelte')
     assert.match(modal, /data-tab=\{t\.id\}/)
     assert.match(modal, /class:tab-overflowed=\{hiddenTabs\.includes\(t\.id\)\}/)
     assert.match(modal, /<div class='tab-more' class:tab-overflowed=\{!moreItems\.length\}>/)

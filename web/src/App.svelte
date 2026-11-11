@@ -7,7 +7,7 @@
   import { saveWebSettings } from './webSettings.js'
   import ReleaseCard from './ReleaseCard.svelte'
 
-  // The modal's resolution menu (TorrentResults.svelte QUALITY_OPTIONS).
+  // The modal's resolution menu (ReleaseSearch.svelte QUALITY_OPTIONS).
   const RESOLUTIONS = [['1080', '1080p'], ['720', '720p'], ['540', '540p'], ['480', '480p'], ['', 'Any']]
 
   let query = ''
@@ -25,7 +25,7 @@
 
   $: maxEpisode = media ? Math.max(1, Number(media.episodes) || latestAiredEpisode(media) || 1) : 1
   $: list = view?.list
-  // The modal's sections (TorrentResults.svelte `sectionTabs`), the same labels, shown when they have rows.
+  // The modal's sections (ReleaseSearch.svelte `sectionTabs`), the same labels, shown when they have rows.
   $: tabs = list
     ? [
         { id: 'main', label: 'Recommended', rows: [...(list.results || []), ...(list.unmeasuredResults || [])] },

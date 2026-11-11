@@ -116,7 +116,7 @@ try {
   })
 
   await ok('the Mirrors dialog uses the lookup, says plainly when Nyaa removed the upload, and keeps one third-party warning', async () => {
-    const src = readFileSync(new URL('../common/modals/torrent/components/TorrentResults.svelte', import.meta.url), 'utf8')
+    const src = readFileSync(new URL('../common/modals/torrent/components/ReleaseSearch.svelte', import.meta.url), 'utf8')
     assert.match(src, /const found = await mirrorsFor\(result\)/)
     assert.match(src, /\{#if mirrorsRemoved\}[\s\S]*?Removed from Nyaa/)
     assert.match(src, /mirrorViewPage = found\.viewPage/)
