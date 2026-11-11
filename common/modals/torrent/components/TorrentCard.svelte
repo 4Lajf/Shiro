@@ -789,7 +789,7 @@
           <svelte:component this={errorType === 'warning' ? AlertCircle : TriangleAlert} size='2.5rem' />
         </div>
       {:else if result.seadex}
-        <div class='d-flex align-items-center justify-content-center mr-10 z-1 seadex-mark'>
+        <div class='d-flex align-items-center justify-content-center mr-10 z-1 seadex-mark' title='Listed on SeaDex'>
           <Award size='2.5rem' />
         </div>
       {:else if result.trusted}

@@ -1,3 +1,30 @@
+import { createHold, HELD_TIP_MS } from './pressHold.js'
+
+/**
+ * Where there is no hover (owner 2026-11-10: Android/TV matters; 2026-11-11: hover text stays the desktop way and the same words
+ * must be reachable on touch and TV), both kinds of tip below are shown two more ways:
+ * - touch: a press held in place (pressHold.js) shows the tip beside the finger for a few seconds; the tap that would follow does
+ *   nothing, so reading a button's text does not press it;
+ * - a keyboard or a TV remote: moving focus onto the element shows the tip under it until focus moves on.
+ * An element that cannot take focus is not reachable by a remote this way.
+ */
+
+/** After a held press: the click it would end in is swallowed once. */
+function swallowNextClick () {
+  const stop = (/** @type {Event} */ e) => { e.preventDefault(); e.stopPropagation() }
+  document.addEventListener('click', stop, { capture: true, once: true })
+  setTimeout(() => document.removeEventListener('click', stop, true), 700)
+}
+
+/** Whether focus came by keyboard or remote (not by a click or a tap). @param {EventTarget | null} target */
+function focusedByKeys (target) {
+  try {
+    return target instanceof Element && target.matches(':focus-visible')
+  } catch {
+    return false
+  }
+}
+
 /**
  * Delayed hover tooltip.
  *
@@ -45,6 +72,8 @@ export function hoverTip (node, param) {
   let text = ''
   let delay = DEFAULT_DELAY
   let timer = null
+  /** Takes a tip away that a held press or focus put up. */
+  let heldTimer = null
   /** @type {HTMLElement | null} */
   let tip = null
 
@@ -89,6 +118,8 @@ export function hoverTip (node, param) {
   function hide () {
     clearTimeout(timer)
     timer = null
+    clearTimeout(heldTimer)
+    heldTimer = null
     if (tip?.parentNode) tip.parentNode.removeChild(tip)
     tip = null
   }
@@ -97,6 +128,20 @@ export function hoverTip (node, param) {
   let y = 0
   /** Clicked since the pointer came in: no tip until it leaves. */
   let clicked = false
+
+  /** No hover: shown at once, taken away by itself. */
+  function showFor (atX, atY) {
+    hide()
+    show(atX, atY)
+    if (tip) heldTimer = setTimeout(hide, HELD_TIP_MS)
+  }
+  const hold = createHold({ onHold: (press) => { showFor(press.x, press.y); if (tip) swallowNextClick() } })
+
+  function onFocusIn (e) {
+    if (!text || !focusedByKeys(e.target)) return
+    const rect = node.getBoundingClientRect()
+    showFor(rect.left - GAP, rect.bottom)
+  }
 
   function onEnter (e) {
     if (e.pointerType === 'touch' || !text) return
@@ -119,17 +164,33 @@ export function hoverTip (node, param) {
     else if (!timer && !clicked && text && e.pointerType !== 'touch') timer = setTimeout(() => show(x, y), delay)
   }
 
-  function onDown () {
+  function onDown (e) {
     clicked = true
     hide()
+    if (e.pointerType === 'touch' && text) hold.down(e.clientX, e.clientY, null)
   }
+  function onTouchMove (e) {
+    if (e.pointerType === 'touch') hold.move(e.clientX, e.clientY)
+  }
+  function onLeave (e) {
+    // A finger lifting "leaves" too: a tip a hold put up stays for its few seconds.
+    if (e.pointerType === 'touch') return
+    hide()
+  }
+  const onUp = () => { hold.up() }
+  const onCancel = () => hold.cancel()
 
   // Any click means the user has moved on to doing something; a tip left hanging over a
   // context menu they just opened is pure obstruction.
   node.addEventListener('pointerenter', onEnter)
   node.addEventListener('pointermove', onMove)
-  node.addEventListener('pointerleave', hide)
+  node.addEventListener('pointermove', onTouchMove)
+  node.addEventListener('pointerleave', onLeave)
   node.addEventListener('pointerdown', onDown)
+  node.addEventListener('pointerup', onUp)
+  node.addEventListener('pointercancel', onCancel)
+  node.addEventListener('focusin', onFocusIn)
+  node.addEventListener('focusout', hide)
 
   apply(param)
 
@@ -137,10 +198,16 @@ export function hoverTip (node, param) {
     update: apply,
     destroy () {
       hide()
+      hold.cancel()
       node.removeEventListener('pointerenter', onEnter)
       node.removeEventListener('pointermove', onMove)
-      node.removeEventListener('pointerleave', hide)
+      node.removeEventListener('pointermove', onTouchMove)
+      node.removeEventListener('pointerleave', onLeave)
       node.removeEventListener('pointerdown', onDown)
+      node.removeEventListener('pointerup', onUp)
+      node.removeEventListener('pointercancel', onCancel)
+      node.removeEventListener('focusin', onFocusIn)
+      node.removeEventListener('focusout', hide)
     }
   }
 }
@@ -207,12 +274,63 @@ export function installTitleTips () {
     place()
   }
 
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let heldTimer = null
+
   function hide () {
     if (timer) clearTimeout(timer)
     timer = null
+    if (heldTimer) clearTimeout(heldTimer)
+    heldTimer = null
     tip?.remove()
     tip = null
     owner = null
+  }
+
+  /** The element whose `title` (taken off it, as on hover) an event is about, or null. @param {EventTarget | null} target */
+  function titled (target) {
+    const el = target instanceof Element ? target.closest(`[title], [${TITLE_STASH}]`) : null
+    return el && textOf(el) ? el : null
+  }
+
+  /** No hover: the tip at once, at this spot, taken away by itself. @param {Element} el @param {number} atX @param {number} atY */
+  function showFor (el, atX, atY) {
+    hide()
+    owner = el
+    x = atX
+    y = atY
+    show()
+    heldTimer = setTimeout(hide, HELD_TIP_MS)
+  }
+
+  // Touch: a press held in place on anything with a hover text shows it; the tap that would follow does nothing.
+  const hold = createHold({
+    onHold: (press) => {
+      if (!press.data.isConnected) return
+      showFor(press.data, press.x, press.y)
+      if (tip) swallowNextClick()
+    }
+  })
+
+  /** @param {PointerEvent} e */
+  function onDown (e) {
+    hide()
+    if (e.pointerType !== 'touch') return
+    const el = titled(e.target)
+    if (el) hold.down(e.clientX, e.clientY, el)
+  }
+  /** @param {PointerEvent} e */
+  const onUp = (e) => { if (e.pointerType === 'touch') hold.up() }
+  const onCancel = () => hold.cancel()
+
+  // A keyboard or a TV remote: focus on an element with a hover text shows it under the element until focus moves on.
+  /** @param {FocusEvent} e */
+  function onFocusIn (e) {
+    if (!focusedByKeys(e.target)) return
+    const el = titled(e.target)
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    showFor(el, rect.left - GAP, rect.bottom)
   }
 
   /** @param {PointerEvent} e */
@@ -233,6 +351,10 @@ export function installTitleTips () {
 
   /** @param {PointerEvent} e */
   function onMove (e) {
+    if (e.pointerType === 'touch') {
+      hold.move(e.clientX, e.clientY)
+      return
+    }
     x = e.clientX
     y = e.clientY
     if (tip) place()
@@ -240,6 +362,8 @@ export function installTitleTips () {
 
   /** @param {PointerEvent} e */
   function onOut (e) {
+    // A finger lifting is a "pointer out" too: a tip a hold put up stays for its few seconds.
+    if (e.pointerType === 'touch') return
     if (!owner) return
     const to = /** @type {Node | null} */ (e.relatedTarget)
     if (!to || !owner.contains(to)) hide()
@@ -248,16 +372,25 @@ export function installTitleTips () {
   document.addEventListener('pointerover', onOver, true)
   document.addEventListener('pointermove', onMove, true)
   document.addEventListener('pointerout', onOut, true)
-  document.addEventListener('pointerdown', hide, true)
+  document.addEventListener('pointerdown', onDown, true)
+  document.addEventListener('pointerup', onUp, true)
+  document.addEventListener('pointercancel', onCancel, true)
+  document.addEventListener('focusin', onFocusIn, true)
+  document.addEventListener('focusout', hide, true)
   document.addEventListener('wheel', hide, { capture: true, passive: true })
   document.addEventListener('keydown', hide, true)
   window.addEventListener('blur', hide)
   return () => {
     hide()
+    hold.cancel()
     document.removeEventListener('pointerover', onOver, true)
     document.removeEventListener('pointermove', onMove, true)
     document.removeEventListener('pointerout', onOut, true)
-    document.removeEventListener('pointerdown', hide, true)
+    document.removeEventListener('pointerdown', onDown, true)
+    document.removeEventListener('pointerup', onUp, true)
+    document.removeEventListener('pointercancel', onCancel, true)
+    document.removeEventListener('focusin', onFocusIn, true)
+    document.removeEventListener('focusout', hide, true)
     document.removeEventListener('wheel', hide, true)
     document.removeEventListener('keydown', hide, true)
     window.removeEventListener('blur', hide)
