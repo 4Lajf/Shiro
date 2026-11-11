@@ -8,6 +8,7 @@
   import { countdown } from '@/modules/util.js'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { resolveDelayNotice, resolveSubWait } from '@/modules/seasonal/delayNotice.js'
+  import { posterBannerLabel } from '@/modules/seasonal/delayNoticeCore.js'
   import { requestSyoboi, syoboiByMedia } from '@/modules/seasonal/syoboi.js'
   import { requestArrivals, arrivalsByMedia } from '@/modules/seasonal/lateSubs.js'
   import { humanDay } from '@/modules/humanDate.js'
@@ -483,7 +484,7 @@
 
       {#if delayNotice}
         <div class="delay-banner">
-          {delayNotice.label}
+          {posterBannerLabel(delayNotice, { lineEpisode: Number(airingInfo?.episode?.match(/\d+/)?.[0]), lineCountsDown: /airs in$/.test(airingInfo?.episode || '') })}
         </div>
       {/if}
 

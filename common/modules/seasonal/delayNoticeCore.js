@@ -85,6 +85,24 @@ export function dueLabel (what, _dueMs) {
   return `Delayed · ${what}`
 }
 
+/**
+ * The banner's text on a poster, given the line above that poster. A broadcast delay with a new air time puts the same episode
+ * and the same countdown in both places ("Episode 6 airs in 4d 19h 2m" above, "Delayed · Ep 6 · in 4d 19h" on the poster); a
+ * card says a thing once (owner 2026-11-01), so the banner is then the one word the line does not say: "Delayed". Everywhere
+ * else the banner keeps its whole text: a delay with no new time (the line above has no countdown), late subs or a dub's delay
+ * (the line counts to another moment), and the schedule page (no line above).
+ * @param {DelayNotice | null} notice
+ * @param {{ lineEpisode?: number | null, lineCountsDown?: boolean }} [line] the episode the line above names, and whether it
+ *   counts down to its air time
+ * @returns {string}
+ */
+export function posterBannerLabel (notice, { lineEpisode = null, lineCountsDown = false } = {}) {
+  if (!notice) return ''
+  const same = lineCountsDown && !notice.indefinite && notice.until instanceof Date && notice.source === 'broadcast' &&
+    Number.isFinite(Number(lineEpisode)) && Number(lineEpisode) === Number(notice.episode)
+  return same ? 'Delayed' : notice.label
+}
+
 /** The new air time as a countdown while it is ahead ("Delayed · Ep 6 · in 4d 19h"); once past, as `dueLabel`. */
 export function dateLabel (what, atMs, now) {
   return `Delayed · ${what}${atMs > now ? ` · ${countdownLabel(atMs - now)}` : ''}`

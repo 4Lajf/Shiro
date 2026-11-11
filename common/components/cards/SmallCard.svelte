@@ -13,6 +13,7 @@
   import { CalendarDays, Tv, Clock, ThumbsUp, ThumbsDown } from 'lucide-svelte'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { resolveDelayNotice } from '@/modules/seasonal/delayNotice.js'
+  import { posterBannerLabel } from '@/modules/seasonal/delayNoticeCore.js'
   import { requestScheduleDelays, scheduleDelaysByMedia } from '@/modules/seasonal/scheduleDelays.js'
 
   /** @type {import('@/modules/providers/anilist/al.d.ts').Media} */
@@ -99,7 +100,7 @@
       <span class='airing-badge rounded-10 font-weight-semi-bold text-light bg-success' class:d-none={!airingInfo?.episode?.match(/out for/i)}>AIRING</span>
       <SmartImage class='d-inline-block cover-img cover-ratio w-full h-full rounded' color={media.coverImage?.color || 'var(--tertiary-color)'} images={[media.coverImage.extraLarge, media.coverImage?.medium, './no_image_cover.jpg']}/>
       {#if delayNotice}
-        <div class='delay-banner'>{delayNotice.label}</div>
+        <div class='delay-banner'>{posterBannerLabel(delayNotice, { lineEpisode: Number(airingInfo?.episode?.match(/\d+/)?.[0]), lineCountsDown: /airs in$/.test(airingInfo?.episode || '') })}</div>
       {/if}
       {#if !_variables?.scheduleList}
         <AudioLabel {media} style='transform: scaleY(-1) scale({scale}) !important; transform-origin: right !important; width: {100 / scale}% !important; bottom: {.4 * scale}rem !important;' />
