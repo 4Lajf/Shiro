@@ -3,7 +3,8 @@
  * - a `shiru://w2g/…` link opened outside the app (any web page can carry one) joined its lobby with one click;
  * - inside a lobby, whoever is its host names a torrent and every member's app added it unasked.
  * Now a link from outside asks before it joins, and a lobby asks once before the first download its host names; the answer holds
- * for that lobby. Only a magnet link with its fingerprint is taken from a host, the same rule as for a link from outside
+ * for that lobby's host: when the host leaves, the answer is forgotten and the next host's first pick is asked about again
+ * (security audit 2026-11-12). Only a magnet link with its fingerprint is taken from a host, the same rule as for a link from outside
  * (linkDownload.js). What the viewer does inside the app (typing or pasting a lobby code, creating a lobby) is not asked about.
  *
  * Pure: the caller gives the question's display (`show`: the app's toast) and what joins or adds.
@@ -102,6 +103,16 @@ export function makeLobbyDownloads ({ add, show }) {
         onDismiss: decline
       })
       return 'asked'
+    },
+    /**
+     * The lobby's host left. The answer was for that host: it is forgotten, an open question about its pick goes away, and the
+     * next host's first pick is asked about afresh.
+     */
+    forget () {
+      if (asking) show.dismiss?.(id)
+      asking = false
+      answer = null
+      waiting = null
     },
     /** The lobby was left: its open question goes away, and nothing more is added for it. */
     close () {

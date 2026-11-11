@@ -214,7 +214,9 @@ export class W2GClient extends EventTarget {
           peers[peer.id] = { peer, user }
           return peers
         })
-        if (isHost) this.hostId = peer.id
+        // The first host stays the host until it leaves: a hello never takes the place of a host that is here, nor the viewer's
+        // own (security audit 2026-11-12: any member's hello with isHost made it the host, and its next pick was downloaded).
+        if (isHost && !this.hostId) this.hostId = peer.id
         if (this.isHost) this.#sendInitialSessionState(peer)
         break
       }
@@ -233,6 +235,8 @@ export class W2GClient extends EventTarget {
       case EventTypes.MagnetLinkEvent: {
         if (data.payload?.magnet == null) break
         if (this.hostId && peer.id !== this.hostId) break // Ignore if not from host. TODO: Make this optional.
+        // No host here (it left, or none said hello yet): whoever names a download first is the host from now on.
+        if (!this.hostId) this.hostId = peer.id
         const { hash, magnet } = data.payload
         if (hash !== this.magnet?.hash) {
           this.isHost = false
@@ -269,6 +273,12 @@ export class W2GClient extends EventTarget {
 
   #onPeerclose (peer) {
     debug(`#onPeerclose: ${peer.id}`)
+    // The host left: there is none until another takes its place, and the viewer's "Download" was for that host only, so the
+    // next host's first pick is asked about again (lobbyAsks.js).
+    if (peer.id === this.hostId) {
+      this.hostId = null
+      this.#downloads.forget()
+    }
     this.peers.update(peers => {
       delete peers[peer.id]
       return peers
