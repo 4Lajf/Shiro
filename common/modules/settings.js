@@ -3,6 +3,7 @@ import { persisted } from 'svelte-persisted-store'
 import { writable } from 'simple-store-svelte'
 import { defaults } from '@/modules/util.js'
 import { withoutRetiredTrackers } from '@/modules/retiredTrackers.js'
+import { applySettingsMoves } from '@/modules/settingsMoves.js'
 import { toast } from 'svelte-sonner'
 import { COMMON, TORRENT } from '@/modules/bridge.js'
 import Debug from 'debug'
@@ -59,6 +60,7 @@ initialSettings.trackers = withoutRetiredTrackers(initialSettings.trackers)
 for (const key of ['downloadDrawerAutoExpand', 'airingTimeOneLine', 'libraryScanOnStartup', 'libraryHoistOnDisk', 'libraryEpClick', 'libraryEpDblClick',
   'libraryEpMiddleClick', 'libraryEpRightClick', 'syncplayHost', 'syncplayPort', 'syncplayCustomServers']) delete initialSettings[key]
 if (initialSettings.torrentClickAction === 'online') initialSettings.torrentClickAction = 'download' // "Watch online" was never built
+applySettingsMoves(initialSettings, storedSettings === defaults) // one-time changes for older installs (settingsMoves.js)
 
 /** @type {import('simple-store-svelte').Writable<typeof defaults>} */
 export const settings = writable(initialSettings)
