@@ -84,7 +84,7 @@ assert.match(read('../providers/anilist/anilist.js'), /if \(_media\.format === '
 assert.match(read('../../modals/details/DetailsModal.svelte'), /title='Relations'/)
 assert.match(read('../../modals/details/DetailsModal.svelte'), /node\.format !== 'MUSIC'/)
 // The switcher has no download or search route: a music row only selects the video.
-const modal = read('../../modals/TrailerModal.svelte')
+const modal = read('../../modals/ShowVideos.svelte')
 assert.doesNotMatch(modal, /torrent|search\(|modal\.TORRENT|autoGrab|playMedia/i, 'the video switcher starts no release search')
 
 console.log('musicVideos selftest: ok')

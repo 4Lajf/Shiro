@@ -9,7 +9,7 @@
   import EpisodeList from '@/modals/details/components/EpisodeList.svelte'
   import ToggleList from '@/modals/details/components/ToggleList.svelte'
   import Scoring from '@/components/Scoring.svelte'
-  import TrailerModal from '@/modals/TrailerModal.svelte'
+  import TrailerModal from '@/modals/ShowVideos.svelte'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
   import Following from '@/modals/details/components/Following.svelte'
