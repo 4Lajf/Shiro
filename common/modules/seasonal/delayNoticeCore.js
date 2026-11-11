@@ -282,9 +282,10 @@ const STEADY = new Set(STEADY_GROUPS.map((g) => g.toLowerCase()))
 /**
  * A show's recent episode files, read for `answer.arrivals`. A file that isn't there (404: not judged) or can't be read is unknown, never
  * "nothing yet". The reading goes back from the episode before the newest and ends at the first 404, since the older ones have no file
- * either and the browser prints every 404; the newest comes last, as a just aired episode's file may simply not be there yet. Measured
- * 2026-11-09 on the 50 most popular airing shows: 46 had every file, and in the other 4 every missing file came before all the present
- * ones. 15 requests found nothing; read this way, 4 do.
+ * either and the browser prints every 404. Measured 2026-11-09 on the 50 most popular airing shows: 46 had every file, and in the other
+ * 4 every missing file came before all the present ones. The newest is always read, last: its file says whether the server has
+ * looked since it aired, and an older episode with no file says nothing about it (until 2026-11-11 one older 404 ended the reading
+ * before the newest, so such a show never got its banner).
  * @template {{ episode: number }} E
  * @param {E[]} eps oldest first
  * @param {(episode: number) => Promise<{ ok: boolean, status: number, json: () => Promise<any> }>} fetchEpisode
@@ -293,16 +294,19 @@ const STEADY = new Set(STEADY_GROUPS.map((g) => g.toLowerCase()))
  */
 export async function readArrivals (eps, fetchEpisode, onError) {
   const arrivals = new Map()
-  const order = [...eps.slice(0, -1).reverse(), ...eps.slice(-1)]
-  for (const e of order) {
+  /** @returns {Promise<boolean>} false: no file (404) */
+  const read = async (e) => {
     try {
       const res = await fetchEpisode(e.episode)
-      if (res.status === 404) break
+      if (res.status === 404) return false
       arrivals.set(e.episode, res.ok ? (await res.json())?.answer?.arrivals ?? null : null)
     } catch (error) {
       onError?.(e.episode, error)
     }
+    return true
   }
+  for (const e of eps.slice(0, -1).reverse()) if (!(await read(e))) break
+  for (const e of eps.slice(-1)) await read(e)
   return eps.map((e) => ({ ...e, arrivals: arrivals.get(e.episode) ?? null }))
 }
 

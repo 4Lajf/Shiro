@@ -1,57 +1,36 @@
 /**
  * The release history of an airing show's recent episodes, for the poster's "later than usual" banner (delayNoticeCore.js
- * `lateSubNoticeFrom`): each episode's file on the release index (`/anime/anilist/{id}/{ep}.json`, `answer.arrivals`: when its releases
- * first appeared, per group, and when the index judged it). The newest aired episode and the six before it, read at most every 30
- * minutes per show, four at a time; nothing while the index is not connected.
+ * `lateSubNoticeFrom`): each episode's `arrivals` (when its releases first appeared, per group, and when the server judged it).
+ * Read from the server's one file for all airing shows (`/airing-arrivals.json`), at most every 30 minutes, kept across app
+ * starts; a show that file does not hold, or a server without the file, is read from the show's own episode files
+ * (`/anime/anilist/{id}/{ep}.json`, `answer.arrivals`) as before. lateSubsCore.js has the rules; nothing is read while the
+ * server is not connected.
  */
 import { writable } from 'simple-store-svelte'
+import { cache, caches } from '@/modules/cache.js'
 import { releaseIndexConnectedBase } from '@/modules/seasonal/grab/releaseIndexClient.js'
-import { readArrivals } from './delayNoticeCore.js'
+import { createLateSubs } from './lateSubsCore.js'
 import Debug from 'debug'
 const debug = Debug('ui:lateSubs')
 
-const REFRESH = 30 * 60 * 1000
-const HISTORY = 7
+export { episodesToRead } from './lateSubsCore.js'
 
 /** @type {import('simple-store-svelte').Writable<Record<number, Array<{ episode: number, airedAt: number, arrivals: any }>>>} */
 export const arrivalsByMedia = writable({})
 
-const asked = new Map()
-const queue = []
-let running = 0
+const json = { headers: { accept: 'application/json' } }
+const lateSubs = createLateSubs({
+  base: releaseIndexConnectedBase,
+  fetchFile: (base) => fetch(`${base}/airing-arrivals.json`, json),
+  fetchEpisode: (base, id, episode) => fetch(`${base}/anime/anilist/${id}/${episode}.json`, json),
+  load: (name) => cache.getEntry(caches.GENERAL, name),
+  save: (name, value) => cache.setEntry(caches.GENERAL, name, value),
+  // Shows set by another screen (the showcase's made-up case) stay.
+  publish: (byMedia) => { arrivalsByMedia.value = { ...arrivalsByMedia.value, ...byMedia } },
+  onError: (what, error) => debug('unavailable:', what, error)
+})
 
-/** The aired episodes to read: the newest aired and the six before it, with their AniList air times (ms). */
-export function episodesToRead (media, now = Date.now()) {
-  const nodes = (media?.airingSchedule?.nodes || []).map((n) => ({ episode: Number(n.episode), airedAt: Number(n.airingAt) * 1000 }))
-    .filter((n) => Number.isFinite(n.episode) && Number.isFinite(n.airedAt) && n.airedAt <= now)
-    .sort((a, b) => a.episode - b.episode)
-  return nodes.slice(-HISTORY)
-}
-
-/** Read a show's recent episode files (an airing show with AniList air times; the index connected). */
+/** Ask for a show's release history (an airing show with AniList air times; the server connected). */
 export function requestArrivals (media) {
-  const base = releaseIndexConnectedBase()
-  if (!base || !media?.id || !(media.status === 'RELEASING' || media.nextAiringEpisode)) return
-  const last = asked.get(media.id)
-  if (last && Date.now() - last < REFRESH) return
-  const eps = episodesToRead(media)
-  if (eps.length < 2) return
-  asked.set(media.id, Date.now())
-  queue.push({ base, id: media.id, eps })
-  pump()
-}
-
-function pump () {
-  while (running < 4 && queue.length) {
-    const job = queue.shift()
-    running++
-    readShow(job).finally(() => { running--; pump() })
-  }
-}
-
-async function readShow ({ base, id, eps }) {
-  const out = await readArrivals(eps, (episode) => fetch(`${base}/anime/anilist/${id}/${episode}.json`, { headers: { accept: 'application/json' } }), (episode, error) => {
-    debug('episode file unavailable', id, episode, error)
-  })
-  arrivalsByMedia.value = { ...arrivalsByMedia.value, [id]: out }
+  lateSubs.request(media)
 }
