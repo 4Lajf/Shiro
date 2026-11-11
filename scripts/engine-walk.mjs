@@ -1340,7 +1340,7 @@ const points = {
     // The old build's settings stay in the profile (Persist Files off, a limit of 5): with three finished downloads and one
     // downloading the Downloads screen says the seeding limit is reached. The paused download must still offer Resume.
     const screen = await app.evaluate('document.body.innerText')
-    note(`on the old profile the Downloads screen ${/Seeding limit reached/.test(screen) ? 'says "Seeding limit reached. Stop seeding some torrents, raise the limit, or turn on Persist Files in Settings → Client."' : 'shows no seeding-limit message'}`)
+    note(`on the old profile the Downloads screen ${/Seeding limit reached|as many downloads as your limit allows/.test(screen) ? 'says the sharing limit is reached' : 'shows no sharing-limit message'}`)
     await shot(app, '08c-old-profile-paused-row')
     const offered = await cardMenu(app, P, 'Resume').catch((e) => { check('the paused download offers Resume', false, e.message); throw e })
     check('the paused download offers Resume', offered.includes('Resume'), offered)
