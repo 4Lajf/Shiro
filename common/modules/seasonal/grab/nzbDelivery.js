@@ -8,7 +8,7 @@
  * - The files: the episode's files the server proved for that post, exactly as AutoGrab takes them (the /rank pick's
  *   `nzbSelectedFiles`, the served answer's `usenet.delivered.nzbSelectedFiles`), by their leaf names (`nzbSelectionByNames`). With
  *   none served, the asked episode's files read off the post's file names, as a torrent queued by hand is narrowed
- *   (`wantedEpisodeFileIndexes` with `manualDeliveryOpts`' hints; nzbManifest.js `nzbSelectionByEpisodes`), so a post that holds
+ *   (`wantedEpisodeFileIndexes` with `manualDeliveryOpts`' hints; nzbSelection.js `nzbSelectionByEpisodes`), so a post that holds
  *   several episodes downloads the asked one only; names that state no episode leave the whole post.
  */
 import { servedNzbIdentity, servedNzbUrl } from './usenetIndexers.js'

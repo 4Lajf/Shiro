@@ -38,11 +38,14 @@ export function isWeakReleaseGroup (group, sourceTitle = '') {
   if (s.length > 24) return true
   if (NOT_RELEASE_GROUP.has(s.toLowerCase())) return true
   if (/^\d{3,4}p$/i.test(s)) return true
-  // A space usually means Anitomy grabbed a parenthetical alias ("Yani Neko") rather than a group, but real
-  // groups have spaces too ("Anime Time" was shown as "No Group" on every release).
+  // A space usually means Anitomy grabbed a parenthetical alias ("Yani Neko") rather than
+  // a group — but plenty of real groups have spaces in them, and "Anime Time" was being
+  // shown as "No Group" on every one of its releases.
   //
-  // A multi-word name in the leading `[...]` is a group, since that is where a group signs its work. Anywhere
-  // else it is still a guess and spaces are rejected, as they are when the caller cannot supply the title.
+  // The leading `[...]` is the canonical place a group signs its work, so a multi-word
+  // name found there is a group. Anywhere else it is still a guess, and the old rule
+  // holds. Falls back to rejecting spaces when the caller cannot supply the title, which
+  // keeps every existing caller's behaviour unless it opts in by passing one.
   if (/\s/.test(s)) return !leadsWithGroupTag(sourceTitle, s)
   return false
 }

@@ -1,7 +1,8 @@
 /**
  * Fold and family-alias release-group names for preference matching.
  *
- * Pure, with no localStorage, so ranking code can import it without dragging the affinity store in.
+ * Pure — no localStorage — so `sortEngine.js` / `variety.js` can import it without
+ * dragging the affinity store into ranking.
  */
 
 /**
