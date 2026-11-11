@@ -3,7 +3,7 @@
 // technical word. Owner rule: no technical terms in anything a viewer reads.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { plainStatusLine, joinLines, plainTorrentNotice, plainUsenetError, plainSyncplayError, plainFileError } from '../common/modules/plainWords.js'
+import { plainStatusLine, joinLines, plainTorrentNotice, plainUsenetError, plainSyncplayError, plainFileError, plainErrorDescription } from '../common/modules/plainWords.js'
 
 const TECHNICAL = /torrent|magnet|tracker|seeder|cache|reannounce|engine|webtorrent|\bport\b|\bhttp\b|\b\d{3}\b|too many requests|unavailable/i
 
@@ -13,6 +13,17 @@ for (const status of [429, 500, 502, 503, 504, 401, 403, 404, 400, undefined]) {
 }
 assert.equal(plainStatusLine(null), '')
 assert.equal(joinLines('Failed to load.', '', null, 'The site is busy right now.'), 'Failed to load.\nThe site is busy right now.')
+// One note, said once (2026-11-11 screenshot: the same sentence twice and 'Failed making request to Anilist!').
+assert.equal(plainErrorDescription('Failed making request to Anilist!\nTry again in a minute.', { status: 429 }), 'AniList is busy right now. Try again in a minute.')
+assert.equal(plainErrorDescription('Failed making request to MyAnimeList!\nTry again in a minute.\n', { status: 503 }), 'MyAnimeList is not answering right now. Try again later.')
+assert.equal(plainErrorDescription('Failed making request to Anilist!\nTry again in a minute.', {}), 'AniList did not answer. Try again in a minute.')
+assert.equal(plainErrorDescription('Failed to fetch the anime schedule!', { status: 429 }), 'Failed to fetch the anime schedule!\nThe site is busy right now. Try again in a minute.')
+for (const [d, st] of [['Failed making request to Anilist!\nTry again in a minute.', 429], ['Failed making request to Anilist!\nTry again in a minute.', 500], ['x', 404]]) {
+  const note = plainErrorDescription(d, { status: st })
+  const sentences = note.split(/(?<=\.)\s+/)
+  assert.equal(new Set(sentences).size, sentences.length, `said twice: ${note}`)
+  assert.ok(!/Failed making request|\b\d{3}\b/.test(note), note)
+}
 
 // Every literal the engine dispatches as a notice, with sample values for its template parts.
 const src = readFileSync(new URL('../client/core/webtorrent.js', import.meta.url), 'utf8')
