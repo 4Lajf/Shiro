@@ -616,7 +616,7 @@
             {/if}
             <!-- A video of the release that was left out (another episode of a pack): one click brings it in. -->
             {#if !row.wanted && row.index != null && infoHash}
-              <button type='button' class='btn btn-sm btn-link episode-bring' use:click={() => bringFile(infoHash, row.index)}>{OTHER_FILES_WORDS.bring}</button>
+              <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 episode-bring' use:click={() => bringFile(infoHash, row.index)}>{OTHER_FILES_WORDS.bring}</button>
             {/if}
           </li>
         {/each}
