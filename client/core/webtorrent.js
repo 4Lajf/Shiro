@@ -480,7 +480,10 @@ export default class TorrentClient extends WebTorrent {
     const wasCurrent = !!torrent.current
     torrent._removal = true
     try {
-      await this.remove(torrent, { destroyStore: true })
+      // Nothing is deleted: a blocked torrent wrote nothing (every file was deselected before a piece was asked for), and the
+      // file store's own clean-up removes every path the torrent names, recursively, so an entry named like one of the viewer's
+      // folders would take that folder with it (security audit 2026-11-11, row 10).
+      await this.remove(torrent, { destroyStore: false })
     } catch (e) {
       debug('Failed removing unsafe torrent', e)
     }
