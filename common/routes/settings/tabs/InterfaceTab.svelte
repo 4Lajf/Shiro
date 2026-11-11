@@ -4,6 +4,7 @@
   import HomeSections from '@/routes/settings/components/HomeSections.svelte'
   import { ELECTRON } from '@/modules/bridge.js'
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
+  import ChoiceChips from '@/routes/settings/components/ChoiceChips.svelte'
   import { SUPPORTS } from '@/modules/support.js'
   import { Trash2, RotateCcw } from 'lucide-svelte'
   import { genreList, tagList } from '@/modules/anime/anime.js'
@@ -89,22 +90,7 @@
 
 {#if settings.spoilers !== 'off'}
   <SettingCard title='Spoiler Status' description='List statuses where spoilers are hidden.'>
-    <div>
-      {#each settings.spoilerStatus as status, i}
-        <div class='input-group mb-10 w-210 mw-full'>
-          <select id='spoiler-status-{i}' class='w-100 form-control mw-full bg-dark text-truncate' bind:value={settings.spoilerStatus[i]}>
-            <option disabled value=''>Select a status</option>
-            {#each listStatus.filter(option => option[1] !== 'COMPLETED').filter(option => !settings.spoilerStatus.includes(option[1]) || status === option[1]) as option}
-              <option value='{option[1]}'>{option[0]}</option>
-            {/each}
-          </select>
-          <div class='input-group-append'>
-            <button type='button' use:click={() => { settings.spoilerStatus.splice(i, 1); settings.spoilerStatus = settings.spoilerStatus }} class='btn btn-danger btn-square input-group-append px-5 d-flex align-items-center'><Trash2 size='1.8rem' /></button>
-          </div>
-        </div>
-      {/each}
-      <button type='button' disabled={listStatus.filter(option => option[1] !== 'COMPLETED').every(option => settings.spoilerStatus.includes(option[1]))} use:click={() => { settings.spoilerStatus = [...settings.spoilerStatus, ''] }} class='btn btn-primary mb-10 d-flex align-items-center justify-content-center'><span>Add Status</span></button>
-    </div>
+    <ChoiceChips label='Spoiler Status' options={listStatus.filter(option => option[1] !== 'COMPLETED').map(([label, value]) => ({ value, label }))} values={settings.spoilerStatus} on:change={(e) => { settings.spoilerStatus = e.detail }} />
   </SettingCard>
 {/if}
 
@@ -172,41 +158,11 @@
 {/if}
 
 <SettingCard title='New Episode Notifications' description='Notify when a new episode comes out, for shows in these lists.'>
-  <div>
-    {#each settings.releasesNotify as status, i}
-      <div class='input-group mb-10 w-210 mw-full'>
-        <select id='dubs-notify-{i}' class='w-100 form-control mw-full bg-dark text-truncate' bind:value={settings.releasesNotify[i]} >
-          <option disabled value=''>Select a status</option>
-          {#each listStatus.filter(option => !settings.releasesNotify.includes(option[1]) || status === option[1]) as option}
-            <option value='{option[1]}'>{option[0]}</option>
-          {/each}
-        </select>
-        <div class='input-group-append'>
-          <button type='button' use:click={() => { settings.releasesNotify.splice(i, 1); settings.releasesNotify = settings.releasesNotify }} class='btn btn-danger btn-square input-group-append px-5 d-flex align-items-center'><Trash2 size='1.8rem' /></button>
-        </div>
-      </div>
-    {/each}
-    <button type='button' disabled={listStatus.every(option => settings.releasesNotify.includes(option[1]))} use:click={() => { settings.releasesNotify = [...settings.releasesNotify, ''] }} class='btn btn-primary mb-10 mr-10 d-flex align-items-center justify-content-center'><span>Add Status</span></button>
-  </div>
+  <ChoiceChips label='New Episode Notifications' options={listStatus.map(([label, value]) => ({ value, label }))} values={settings.releasesNotify} on:change={(e) => { settings.releasesNotify = e.detail }} />
 </SettingCard>
 
 <SettingCard title='RSS Feed' description='Notify about new RSS entries for shows in these lists.'>
-  <div>
-    {#each settings.rssNotify as status, i}
-      <div class='input-group mb-10 w-210 mw-full'>
-        <select id='rss-notify-{i}' class='w-100 form-control mw-full bg-dark text-truncate' bind:value={settings.rssNotify[i]} >
-          <option disabled value=''>Select a status</option>
-          {#each listStatus.filter(option => !settings.rssNotify.includes(option[1]) || status === option[1]) as option}
-            <option value='{option[1]}'>{option[0]}</option>
-          {/each}
-        </select>
-        <div class='input-group-append'>
-          <button type='button' use:click={() => { settings.rssNotify.splice(i, 1); settings.rssNotify = settings.rssNotify }} class='btn btn-danger btn-square input-group-append px-5 d-flex align-items-center'><Trash2 size='1.8rem' /></button>
-        </div>
-      </div>
-    {/each}
-    <button type='button' disabled={listStatus.every(option => settings.rssNotify.includes(option[1]))} use:click={() => { settings.rssNotify = [...settings.rssNotify, ''] }} class='btn btn-primary mb-10 d-flex align-items-center justify-content-center'><span>Add Status</span></button>
-  </div>
+  <ChoiceChips label='RSS Feed' options={listStatus.map(([label, value]) => ({ value, label }))} values={settings.rssNotify} on:change={(e) => { settings.rssNotify = e.detail }} />
 </SettingCard>
 
 {#each ['Sub', 'Dub', 'Hentai'] as type}
