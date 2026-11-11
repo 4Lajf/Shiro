@@ -16,6 +16,7 @@
   import { loadedTorrent, completedTorrents, seedingTorrents } from '@/modules/torrent.js'
   import { settings } from '@/modules/settings.js'
   import { toast } from 'svelte-sonner'
+  import { plainSyncplayError } from '@/modules/plainWords.js'
   import { click } from '@/modules/lib/click.js'
   import {
     Plug,
@@ -202,7 +203,7 @@
     }
     const parsed = parseServerAddress(server)
     if (!parsed) {
-      toast.error('Enter a server as host:port')
+      toast.error('Enter the server address, like syncplay.pl:8997')
       return
     }
     if (!room.trim()) {
@@ -221,10 +222,8 @@
         password
       })
       if (!res?.ok) {
-        toast.error(res?.error || 'Failed to connect', {
-          description: /reach|blocked|ETIMEDOUT|ENETUNREACH/i.test(res?.error || '')
-            ? 'Public Syncplay ports (8995–8999) may be blocked on your network. Try a self-hosted server or another network.'
-            : undefined,
+        console.error('Syncplay connect failed', res?.error)
+        toast.error(plainSyncplayError(res?.error) || 'Could not connect to that server.', {
           duration: 12_000
         })
         return
@@ -424,7 +423,7 @@
             {#if $syncplayState.lastError}
               <div class='error-line d-flex align-items-center font-size-13 rounded-1'>
                 <CircleAlert class='flex-shrink-0' size='1.6rem' />
-                <span>{$syncplayState.lastError}</span>
+                <span>{plainSyncplayError($syncplayState.lastError)}</span>
               </div>
             {/if}
           </div>

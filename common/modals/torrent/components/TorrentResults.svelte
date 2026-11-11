@@ -1,5 +1,6 @@
 <script context='module'>
   import { settings } from '@/modules/settings.js'
+  import { plainUsenetError } from '@/modules/plainWords.js'
   import { debounce, matchPhrase, fastPrettyBytes } from '@/modules/util.js'
   import { add, stage } from '@/modules/torrent.js'
   import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
@@ -892,14 +893,16 @@
         ...(selection ? { selection } : {})
       })
       if (res?.ok) {
-        toast.success('NZB queued')
+        toast.success('Sent to your Usenet app')
         directFailure = null
         close()
         return
       }
-      toast.error("Download couldn't start", { description: res?.error || undefined })
+      debug('Usenet hand-off refused', res?.error)
+      toast.error("Download couldn't start", { description: plainUsenetError(res?.error) })
     } catch (e) {
-      toast.error("Download couldn't start", { description: e?.message || String(e) })
+      debug('Usenet hand-off failed', e)
+      toast.error("Download couldn't start", { description: plainUsenetError(e?.message || String(e)) })
     }
   }
 

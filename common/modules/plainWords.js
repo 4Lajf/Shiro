@@ -51,3 +51,34 @@ export function plainTorrentNotice (type, message) {
   if (type === 'warn' || type === 'error') return { title: 'Downloads', description: 'A download ran into a problem.' }
   return { title: 'Downloads', description: text }
 }
+
+/**
+ * Why a hand-off to the viewer's Usenet app failed, in plain words (the main process's texts name HTTP codes, NZB, URLs:
+ * electron/src/main/seasonal/sabnzbd.js, ipc.js). The raw text stays in the debug log.
+ * @param {string | null | undefined} raw
+ * @returns {string}
+ */
+export function plainUsenetError (raw) {
+  const text = String(raw || '')
+  if (/URL not configured|address/i.test(text)) return "Your Usenet app's address is not set. Add it in Settings."
+  if (/HTTP (401|403)|api ?key|unauthori/i.test(text)) return 'Your Usenet app turned it down. Check its address and key in Settings.'
+  if (/HTTP \d{3}|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|fetch failed/i.test(text)) return 'Your Usenet app is not answering. Check that it is running.'
+  if (/no longer holds the files/i.test(text)) return "This Usenet copy no longer has the episode's files. Pick another release."
+  if (/could not be fetched|No NZB content|requires NZB content/i.test(text)) return 'The Usenet file could not be downloaded. Try again in a minute.'
+  if (/rejected/i.test(text)) return 'Your Usenet app did not accept it.'
+  return 'Your Usenet app did not take it.'
+}
+
+/**
+ * A Syncplay connection problem in plain words (electron/src/main/syncplay/client.js texts carry error codes and protocol names).
+ * @param {string | null | undefined} raw
+ * @returns {string}
+ */
+export function plainSyncplayError (raw) {
+  const text = String(raw || '')
+  if (/Host is required/i.test(text)) return 'Enter the server address.'
+  if (/Room is required/i.test(text)) return 'Enter a room name.'
+  if (/Connection closed/i.test(text)) return 'The server closed the connection.'
+  if (/reach|blocked|ETIMEDOUT|ENETUNREACH|timed out|handshake/i.test(text)) return 'Could not connect to that server. Check the address, or try another server or network.'
+  return text ? 'Could not connect to that server.' : ''
+}

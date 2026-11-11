@@ -77,7 +77,7 @@
       if (!SUPPORTS.isAndroid) await verifyDiskMap((p) => COMMON.pathExists(p))
     } catch (err) {
       scanErrors = [{ root: '', message: err?.message || String(err) }]
-      toast.error('Library Scan Failed', { description: err?.message || String(err), duration: 6000 })
+      toast.error('Your downloads could not be checked', { description: 'A folder could not be read. Check that it is still there.', duration: 6000 })
     } finally {
       $loadingSession = false
       scanning = false
@@ -188,7 +188,7 @@
           {#if scanErrors?.length}
             <div class='alert bg-warning border-warning-dim text-warning-very-dim p-10 pl-15 mb-15 d-flex'>
               <TriangleAlert class='flex-shrink-0' size='1.8rem' />
-              <span class='ml-10'>{scanErrors.length} folder{scanErrors.length === 1 ? '' : 's'} could not be scanned: {scanErrors.map(err => err.message).join('; ')}</span>
+              <span class='ml-10' title={scanErrors.map(err => err.root).filter(Boolean).join('\n')}>{scanErrors.length} folder{scanErrors.length === 1 ? '' : 's'} could not be read. Check that {scanErrors.length === 1 ? 'it is' : 'they are'} still there.</span>
             </div>
           {/if}
           <div class='torrent-list'>
