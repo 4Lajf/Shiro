@@ -5,6 +5,7 @@
   import { COMMON, ELECTRON, TORRENT } from '@/modules/bridge.js'
   import { hideSecrets, withoutSecrets, keepLocalSecrets } from '@/modules/settingsSecrets.js'
   import { toast } from 'svelte-sonner'
+  import PickerBenchSetting from '@/routes/settings/components/PickerBenchSetting.svelte'
 
   async function importSettings() {
     try {
@@ -75,8 +76,6 @@
   export let debugStore
 
   const debug = Debug('ui:app-settings')
-  // The release-picker bench is a developer tool: only a development build carries it.
-  const openPickerBench = process.env.NODE_ENV === 'development' ? () => import('@/modules/debug/pickerBench.js').then(m => m.openBench()) : null
   let debugPrev = null
 
   export let version = ''
@@ -247,19 +246,7 @@
   </select>
 </SettingCard>
 
-{#if COMMON.getPlatformInfo().development}
-  <SettingCard title='Release Picker Bench' description='Opens the search modal for twenty test shows, one at a time; Alt+← / Alt+→ switch between them and the bar shows the expected pick (some should come back empty).'>
-    <div class='d-flex align-items-center justify-content-end' style='gap: 10px'>
-      <div class='custom-switch fit-content'>
-        <input type='checkbox' id='debug-picker-bench' bind:checked={settings.debugPickerBench} />
-        <label for='debug-picker-bench'>{settings.debugPickerBench ? 'On' : 'Off'}</label>
-      </div>
-      {#if settings.debugPickerBench}
-        <button type='button' class='btn btn-secondary' on:click={() => openPickerBench?.()}>Open bench</button>
-      {/if}
-    </div>
-  </SettingCard>
-{/if}
+<PickerBenchSetting bind:settings />
 
 {#if !SUPPORTS.isAndroid}
   <SettingCard title='Developer Tools' description='For finding bugs. Never paste code someone sends you into them.'>
