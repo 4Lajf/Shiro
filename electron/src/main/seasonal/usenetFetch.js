@@ -19,13 +19,15 @@ import path from 'node:path'
 import Debug from 'debug'
 import { NntpConnection } from './nntp.js'
 import { decodeYenc } from './yenc.js'
-import { isDangerousTorrentFileName, formatDangerousFilesMessage } from '@/modules/torrentSafety.js'
+import { isDangerousTorrentFileName, formatDangerousFilesMessage, writtenFileName } from '@/modules/torrentSafety.js'
 import { parseNzb, fileNameFromSubject, isPar2Name } from '@/modules/seasonal/grab/nzbManifest.js'
 
 const debug = Debug('ui:seasonal:usenetFetch')
 
 /** Providers sell connection slots; this is a polite default well under every tier. */
 const DEFAULT_CONNECTIONS = 8
+/** The largest file taken from a post whose NZB lists no article sizes: 64 GiB. */
+const MAX_UNLISTED_FILE_BYTES = 64 * 1024 ** 3
 
 /** A dropped connection retries the article it was fetching on a fresh connection this many times before the download fails. */
 export const ARTICLE_RETRIES = 2
@@ -234,7 +236,14 @@ async function downloadNzbFile (file, opts, progress) {
     debug(`blocked unsafe NZB payload at write: ${safe}`)
     return { ok: false, reason: 'unsafe_file', detail: formatDangerousFilesMessage([safe]) }
   }
+  // A name that comes to nothing on disk ("..", ".", dots and spaces) is no file: joined to the folder it would name the folder
+  // itself or the one above it (security audit 2026-11-11, row 27).
+  if (!writtenFileName(safe)) {
+    debug(`blocked NZB payload with no file name: ${JSON.stringify(safe)}`)
+    return { ok: false, reason: 'unsafe_file', detail: formatDangerousFilesMessage([safe]) }
+  }
   const dest = path.join(opts.destDir, safe)
+  if (path.dirname(path.resolve(dest)) !== path.resolve(opts.destDir)) return { ok: false, reason: 'unsafe_file', detail: formatDangerousFilesMessage([safe]) }
   const partPath = `${dest}.part`
 
   const signal = opts.signal
@@ -246,6 +255,12 @@ async function downloadNzbFile (file, opts, progress) {
   /** Per part: the byte span the post says it covers ([begin, end], 1-based) and the size the post declares for the file. */
   /** @type {({ begin: number, end: number, size: number } | null)[]} */
   const spans = new Array(segments.length).fill(null)
+  // What the post itself holds for this file: its articles' encoded bytes, as the NZB lists them. The decoded file is never
+  // larger, so a part that declares a bigger file (a write a terabyte in) is not this file's (security audit, row 27).
+  const postedBytes = segments.reduce((sum, seg) => sum + (Number(seg.bytes) > 0 ? Number(seg.bytes) : 0), 0)
+  const sizeLimit = postedBytes > 0 ? postedBytes : MAX_UNLISTED_FILE_BYTES
+  /** The file size the first part declared; every other part must declare the same. */
+  let declaredSize = 0
   /** @type {Set<NntpConnection>} */
   const live = new Set()
   let written = 0
@@ -305,7 +320,8 @@ async function downloadNzbFile (file, opts, progress) {
           }
           const length = part.data.length
           const end = part.begin + length - 1
-          if (part.begin < 1 || !part.size || end > part.size) {
+          declaredSize ||= part.size
+          if (part.begin < 1 || !part.size || end > part.size || part.size > sizeLimit || part.size !== declaredSize) {
             debug(`part ${seg.number} does not fit the declared size`)
             stop({ reason: 'corrupt' })
             break

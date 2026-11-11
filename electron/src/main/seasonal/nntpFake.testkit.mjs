@@ -93,7 +93,8 @@ export function makePost ({ name = 'Show - 01.mkv', size = 300_000, parts = 5, s
  */
 export async function startFakeServer (o) {
   const dropped = new Set()
-  const stats = { connections: 0, bodies: 0, drops: 0, refusedLogins: 0, refusedHandshakes: 0 }
+  /** `commands`: the command word of every line a client sent, in order. */
+  const stats = { connections: 0, bodies: 0, drops: 0, refusedLogins: 0, refusedHandshakes: 0, commands: /** @type {string[]} */ ([]) }
   let loggedIn = 0
   const sockets = new Set()
   /** @param {any} socket */
@@ -117,6 +118,7 @@ export async function startFakeServer (o) {
         const line = buf.slice(0, nl)
         buf = buf.slice(nl + 2)
         const [cmd, arg] = line.split(' ')
+        stats.commands.push(cmd)
         if (/^AUTHINFO$/i.test(cmd)) {
           const [, kind, value] = line.split(' ')
           if (/^USER$/i.test(kind)) { socket._user = value; socket.write('381 password please\r\n'); continue }

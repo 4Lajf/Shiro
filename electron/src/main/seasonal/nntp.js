@@ -38,6 +38,18 @@ function nntpError (message, code) {
   return err
 }
 
+/**
+ * Whether a string is an article's message id: printable, with no space, line break, control character or stray angle bracket,
+ * at most 250 characters, with or without its own pair of angle brackets.
+ * @param {unknown} value
+ */
+export function isMessageId (value) {
+  if (typeof value !== 'string') return false
+  const inner = value.startsWith('<') && value.endsWith('>') ? value.slice(1, -1) : value
+  // eslint-disable-next-line no-control-regex
+  return inner.length > 0 && inner.length <= 250 && !/[\u0000-\u0020\u007f<>]/.test(inner)
+}
+
 export class NntpConnection {
   /**
    * @param {{ host: string, port?: number, tls?: boolean, user?: string, pass?: string, connectTimeoutMs?: number, idleTimeoutMs?: number, ca?: string | Buffer }} opts
@@ -143,6 +155,9 @@ export class NntpConnection {
    * @returns {Promise<Buffer>}
    */
   async body (messageId) {
+    // The id comes from the NZB, which anyone can write. One with a line break, a space or a control character would be sent as
+    // a second command under the viewer's login (security audit 2026-11-11, row 27): it names no article.
+    if (!isMessageId(messageId)) throw nntpError('article missing: not a message id', 'ARTICLE_MISSING')
     const id = messageId.startsWith('<') ? messageId : `<${messageId}>`
     const res = await this.command(`BODY ${id}`, true)
     // 430 = no such article. That is the normal "this segment is missing" answer, and the
