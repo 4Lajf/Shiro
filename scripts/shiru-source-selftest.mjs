@@ -37,7 +37,7 @@ function world (routes) {
     if (r === 'throw') throw new Error('connect ECONNREFUSED')
     return new Response(JSON.stringify(r.body), { status: r.status, headers: { 'content-type': 'application/json' } })
   }
-  connectReleaseIndex({ url: 'http://index.test', fetch })
+  connectReleaseIndex({ url: 'https://index.test', fetch })
   return calls
 }
 const answerFile = { episodes: { 5: { count: 1, releases: [{ btih: hex('f'), name: '[G] Show - 05 (1080p)', size: 100, nyaa: 11, seeders: 7, source: ['nyaa', 'animetosho'] }] } } }

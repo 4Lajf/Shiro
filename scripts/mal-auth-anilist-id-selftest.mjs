@@ -187,7 +187,7 @@ await ok('the MAL list maps to AniList media with idMal_in, at most 50 MAL ids p
 })
 
 await ok(`AutoGrab: the target is AniList ${ANILIST_ID} episode 2, and the index is asked for ${ANILIST_ID}, never ${MAL_ID}`, async () => {
-  const index = connectReleaseIndex({ url: 'http://index.test', fetch: globalThis.fetch })
+  const index = connectReleaseIndex({ url: 'https://index.test', fetch: globalThis.fetch })
   const from = ALL.length
   const queue = await buildGrabWorkQueue()
   assert.deepEqual(queue.map((t) => [t.anilistId, t.idMal, t.nextEpisode]), [[ANILIST_ID, MAL_ID, 2]])
@@ -239,7 +239,7 @@ await ok('library: AniList media with MAL progress and score; the modal\'s POST 
   assert.ok(UNLINKED_NOTES.none && UNLINKED_NOTES.several && UNLINKED_NOTES.none !== UNLINKED_NOTES.several)
   assert.equal(watching[0].idMal, MAL_ID, 'a progress write to MAL has the MAL id (malClient.malEntry reads media.idMal)')
   assert.deepEqual([watching[0].mediaListEntry.progress, watching[0].mediaListEntry.status, watching[0].mediaListEntry.score], [1, 'CURRENT', 8])
-  const index = connectReleaseIndex({ url: 'http://index.test', fetch: globalThis.fetch })
+  const index = connectReleaseIndex({ url: 'https://index.test', fetch: globalThis.fetch })
   const from = ALL.length
   // ReleaseSearch.svelte rankList: `anilistId: request.media.id` of the card's media.
   const modal = await loadRankedModal({ client: index, anilistId: watching[0].id, episode: 2, resolution: '1080' })

@@ -168,7 +168,7 @@ async function ok (name, fn) {
   console.log(`  ok ${name}`)
 }
 function freshPoll ({ answer = SERVED, rank = null } = {}) {
-  connectReleaseIndex({ url: 'http://index.test', fetch: indexFetch })
+  connectReleaseIndex({ url: 'https://index.test', fetch: indexFetch })
   ledger.grabs = {}
   ledger.seen = new Set()
   events.length = 0

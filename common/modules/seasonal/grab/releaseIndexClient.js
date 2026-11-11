@@ -43,10 +43,19 @@ export const RELEASE_INDEX_RANK_TIMEOUT_MS = 70_000
 // publish guard's refusal (an hour): busy, asked again after the retry-after it states.
 export const BUSY_RETRY_MAX_SECONDS = 300
 
-/** The base URL of a setting, or '' (only http(s), no trailing slash). */
+/**
+ * The base URL of a setting, or '' (no trailing slash). Only https, or plain http to this computer (localhost, 127.x.x.x, [::1]).
+ * Over plain http to anywhere else, anyone on the network in between could read what is asked and answer in the server's place,
+ * and the answer says which releases are downloaded: such an address is not used (security audit 2026-11-11).
+ */
 export function releaseIndexBase (url) {
   const s = String(url || '').trim().replace(/\/+$/, '')
-  return /^https?:\/\/[^\s/]+/i.test(s) ? s : ''
+  if (!/^https?:\/\/[^\s/]+/i.test(s)) return ''
+  let address = null
+  try { address = new URL(s) } catch { return '' }
+  if (address.protocol === 'https:') return s
+  const host = address.hostname.toLowerCase()
+  return host === 'localhost' || host.endsWith('.localhost') || /^127(?:\.\d{1,3}){3}$/.test(host) || host === '[::1]' ? s : ''
 }
 
 /** The index's file of one episode. @param {string | number} id @param {string | number} ep */
