@@ -75,7 +75,7 @@ export async function waitPromiseFor (anilistId) {
  * release window and by AutoGrab).
  * @param {number} anilistId @param {any} [media]
  */
-function adultRefused (anilistId, media) {
+export function adultRefused (anilistId, media) {
   const m = media?.id ? media : cache.getMedia(Number(anilistId))
   return !!m?.id && classifyNsfwMode(m, { adult: appSettings.value?.adult || 'none' }) == null
 }

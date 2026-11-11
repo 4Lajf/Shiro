@@ -1,10 +1,11 @@
 <script context='module'>
     import { Download, CloudUpload, CloudDownload, FolderX, FolderCheck, TvMinimalPlay, Play } from 'lucide-svelte'
     import { settings } from '@/modules/settings.js'
-    import { add, stage, loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents } from '@/modules/torrent.js'
+    import { add, loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents } from '@/modules/torrent.js'
     import { getHash } from '@/modules/anime/animehash.js'
     import { handlePlay, handleAnime } from '@/modules/anime/anime.js'
     import { click } from '@/modules/lib/click.js'
+    import { playServed, queueServed } from '@/modules/servedStart.js'
 
     export function playActive(hash, search, magnet, prompt = true) {
         const autoFile = settings.value.rssAutofile
@@ -70,10 +71,11 @@
       if (action === 'watch') {
         if (onWatch) onWatch()
         else if (downloaded) playActive(activeHash, search, torrentID, false)
-        else if (torrentID) add(torrentID, search, activeHash)
+        // With the server's file choice when the episode's list has this release (servedStart.js).
+        else if (torrentID) playServed(torrentID, search, activeHash)
         return
       }
-      if (!disabled && !downloaded && torrentID) stage(torrentID, search, activeHash)
+      if (!disabled && !downloaded && torrentID) queueServed(torrentID, search, activeHash)
     }
 </script>
 <button type='button' class='torrent-button d-flex align-items-center justify-content-center {$$restProps.class}' class:not-allowed={action === 'download' && (downloaded || disabled)} class:not-reactive={action === 'download' && (downloaded || disabled)} disabled={action === 'download' && disabled && !downloaded} title={statusTitle} use:click={activate}>

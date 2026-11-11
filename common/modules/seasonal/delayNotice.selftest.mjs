@@ -288,7 +288,7 @@ assert.equal(usualSubWaitFrom({ episodes: weekEps('2026-08-01T15:00:00Z', 5, [40
 assert.equal(usualSubWaitFrom({ episodes: weekEps('2026-08-01T15:00:00Z', 5, [40, 38, 41, 39, null]), now: Date.parse('2026-08-30T00:00:00Z') })?.dueMs, Date.parse('2026-08-29T15:00:00Z') + 40 * H)
 // The poster swaps "out for 3h" for it, for a sub viewer, on the episode it names, and not under a banner.
 assert.match(card, /resolveSubWait\(media\?\.id, \{ dub: !!settings\.value\?\.preferDubs \}\)/)
-assert.match(card, /time: countdown\(\(subWait\.dueMs - Date\.now\(\)\) \/ 1000\), episode: `Episode \$\{subWait\.episode\} subs in`/)
+assert.match(card, /time: countdown\(\(subWait\.dueMs - Date\.now\(\)\) \/ 1000\), episode: `Episode \$\{subWait\.episode\} subs expected in`/)
 // No "Suspended" status in the countdown line: no date, no line.
 assert.match(card, /if \(airingAt\.delayedIndefinitely\) return null/)
 // A break moved later than AniList's time: the countdown counts to the banner's day (Tensei Goblin, 2026-11-07).

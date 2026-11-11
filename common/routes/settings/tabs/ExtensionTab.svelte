@@ -96,7 +96,7 @@
 </script>
 
 <h4 class='mb-10 font-weight-bold'>Releases</h4>
-<SettingCard title='Auto-Select Torrents' description='Play the best release by quality and seeders without asking.'>
+<SettingCard title='Auto-Select Torrents' description='Starts the best release 5 seconds after the list opens, unless you pick another one or switch Autoplay off there.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='rss-autoplay' bind:checked={settings.rssAutoplay} />
     <label for='rss-autoplay'>{settings.rssAutoplay ? 'On' : 'Off'}</label>

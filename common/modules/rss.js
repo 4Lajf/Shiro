@@ -3,7 +3,7 @@ import { settings } from '@/modules/settings.js'
 import { status } from '@/modules/networking.js'
 import { cache, caches } from '@/modules/cache.js'
 import { toast } from 'svelte-sonner'
-import { add } from '@/modules/torrent.js'
+import { playServed } from '@/modules/servedStart.js'
 import { getEpisodeMetadataForMedia, isSubbedProgress } from '@/modules/anime/anime.js'
 import AnimeResolver from '@/modules/anime/animeresolver.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
@@ -231,7 +231,8 @@ class RSSMediaManager {
           debug(`Warn: failed fetching episode metadata for ${res.media.title?.userPreferred} episode ${requestEpisode}:`, e.stack)
         }
       }
-      res.onclick = () => add(res.link, { media: res.media, episode: res.episode, episodeRange: res.episodeRange }, res.hash || res.link)
+      // With the server's file choice when the episode's list has this release (servedStart.js).
+      res.onclick = () => playServed(res.link, { media: res.media, episode: res.episode, episodeRange: res.episodeRange }, res.hash || res.link)
       return res
     })
   }

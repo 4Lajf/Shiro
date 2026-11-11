@@ -37,7 +37,7 @@
         const weeks = entry.episodeNumber >= episode ? 0 : episode - entry.episodeNumber
         const due = past(new Date(entry.episodeDate), weeks, true)
         const airDate = delayed ? past(new Date(entry.delayedUntil), weeks, true) : due
-        return { airdate: airDate, text: ((episode > entry.episodeNumber) && (numberOfEpisodes > 4) && !entry.unaired) ? 'In Production' : delayed ? `${dayDate(airDate)} · ${since(airDate)}` : since(airDate), delayed: delayed }
+        return { airdate: airDate, text: ((episode > entry.episodeNumber) && (numberOfEpisodes > 4) && !entry.unaired) ? '–' : delayed ? `${dayDate(airDate)} · ${since(airDate)}` : since(airDate), delayed: delayed }
       } else if (airingSchedule && airingSchedule.episode <= episode) {
         const at = new Date(airingSchedule.airingAt)
         return { airdate: airingSchedule.airingAt, text: delayed ? `${dayDate(at)} · ${since(at)}` : since(at), delayed: delayed && !entry.delayedIndefinitely }
@@ -47,9 +47,9 @@
     } else if (episodeEntry) {
       return { airdate: episodeEntry.episode.airedAt, text: `${since(new Date(episodeEntry.episode.airedAt))}`, delayed: false }
     } else if ((await malDubs.dubLists.value)?.incomplete?.includes(media.idMal) && (await feedOrNull(animeSchedule.dubAiredLists))?.find(entry => entry?.id === media.id && entry?.episode?.aired === 1)) {
-      return { text: `Not Planned`, delayed: true, notPlanned: true }
+      return { text: '–', delayed: true, notPlanned: true }
     } else if (!entry && !episodeEntry && (media.seasonYear >= new Date().getFullYear()) && await malDubs.isDubMedia(media)) {
-      return { text: `In Production`, delayed: false }
+      return { text: '–', delayed: false }
     }
   }
 </script>
@@ -427,7 +427,7 @@
                           {:else if !dubAiring.notPlanned}
                             {dubAiring.text}
                           {:else if (media.status === 'RELEASING' && episode > 1 && unreleased) || (media.status === 'NOT_YET_RELEASED' && !media.startDate?.month && !media?.season)}
-                            In Production
+                            –
                           {:else if ((media.status === 'NOT_YET_RELEASED' || episode <= 1) && !media.startDate?.month && media?.season)}
                             {capitalize(media.season.toLowerCase()) + ' ' + (media.seasonYear || '')}
                           {:else if ((media.status === 'NOT_YET_RELEASED' || episode <= 1) && media.startDate?.month)}
@@ -443,7 +443,7 @@
                       {#if airdate}
                         {since(new Date(airdate))}
                       {:else if (media.status === 'RELEASING' && episode > 1 && unreleased) || (media.status === 'NOT_YET_RELEASED' && !media.startDate?.month && !media?.season)}
-                        In Production
+                        –
                       {:else if ((media.status === 'NOT_YET_RELEASED' || episode <= 1) && !media.startDate?.month && media?.season)}
                         {capitalize(media.season.toLowerCase()) + ' ' + (media.seasonYear || '')}
                       {:else if ((media.status === 'NOT_YET_RELEASED' || episode <= 1) && media.startDate?.month)}

@@ -1,0 +1,100 @@
+<script>
+  /**
+   * A download's other files: the files of its release that are not its videos (modules/otherFilesWords.js has the owner's
+   * words and how each row reads). One row per file: its name, what it is, where it stands, and the one action it has.
+   */
+  import { fastPrettyBytes } from '@/modules/util.js'
+  import { otherFileWords, moreFilesLine, OTHER_FILES_WORDS } from '@/modules/otherFilesWords.js'
+  import { click } from '@/modules/lib/click.js'
+
+  /** The engine's rows (`otherFiles` on a download row). @type {any[]} */
+  export let files = []
+  /** How many more files the release has than the list holds. */
+  export let more = 0
+  /** Bring a file in / leave a brought-in file out again, by its index in the release. @type {(index: number) => void} */
+  export let bring = () => {}
+  /** @type {(index: number) => void} */
+  export let leave = () => {}
+</script>
+
+{#if files?.length}
+  <div class='other-files'>
+    <div class='other-head'>{OTHER_FILES_WORDS.heading}</div>
+    <ul class='other-list'>
+      {#each files as file (file.index)}
+        {@const words = otherFileWords(file)}
+        <li class='other-row' class:muted={words.muted}>
+          <span class='other-name' title={file.path || words.name}>{words.name}</span>
+          <span class='other-kind'>{words.kind}</span>
+          <span class='other-size'>{file.size ? fastPrettyBytes(file.size) : '—'}</span>
+          <span class='other-status'>{words.status}</span>
+          {#if words.action}
+            <button type='button' class='btn btn-sm btn-link other-action' use:click={() => (words.action === 'bring' ? bring(file.index) : leave(file.index))}>{words.actionLabel}</button>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+    {#if moreFilesLine(more)}<div class='other-more'>{moreFilesLine(more)}</div>{/if}
+  </div>
+{/if}
+
+<style>
+  .other-files {
+    padding-top: 0.6rem;
+    font-size: 1.3rem;
+  }
+  .other-head,
+  .other-more {
+    color: rgba(255, 255, 255, 0.55);
+    padding: 0.2rem 0;
+  }
+  .other-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .other-row {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    min-height: 2.8rem;
+  }
+  .other-row.muted .other-name,
+  .other-row.muted .other-status {
+    color: rgba(255, 255, 255, 0.5);
+  }
+  .other-name {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .other-kind {
+    width: 7rem;
+    flex-shrink: 0;
+    color: rgba(255, 255, 255, 0.55);
+  }
+  .other-size {
+    width: 7rem;
+    flex-shrink: 0;
+    text-align: right;
+    color: rgba(255, 255, 255, 0.55);
+    font-variant-numeric: tabular-nums;
+  }
+  .other-status {
+    flex-shrink: 0;
+  }
+  .other-action {
+    flex-shrink: 0;
+    padding: 0 0.4rem;
+    height: 2.4rem;
+    line-height: 1;
+  }
+  @media (max-width: 720px) {
+    .other-kind,
+    .other-size {
+      display: none;
+    }
+  }
+</style>

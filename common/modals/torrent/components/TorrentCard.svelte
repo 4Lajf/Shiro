@@ -789,7 +789,7 @@
           <svelte:component this={errorType === 'warning' ? AlertCircle : TriangleAlert} size='2.5rem' />
         </div>
       {:else if result.seadex}
-        <div class='d-flex align-items-center justify-content-center mr-10 z-1 seadex-mark'>
+        <div class='d-flex align-items-center justify-content-center mr-10 z-1 seadex-mark' title='Listed on SeaDex'>
           <Award size='2.5rem' />
         </div>
       {:else if result.trusted}
@@ -900,7 +900,7 @@
             </svelte:element>
           {/if}
           <div class='text-light d-flex align-items-center text-nowrap'>&nbsp;•&nbsp;</div>
-          <div class='text-light d-flex align-items-center text-nowrap' title={result.dateKnown === false ? undefined : humanDayTime(result.date) || undefined}>{result.dateKnown === false || !Number.isFinite(new Date(result.date).getTime()) ? '–' : since(new Date(result.date))}</div>
+          <div class='text-light d-flex align-items-center text-nowrap' title={result.dateKnown === false ? undefined : humanDayTime(result.date) || undefined} tabindex={result.dateKnown === false || !humanDayTime(result.date) ? undefined : 0}>{result.dateKnown === false || !Number.isFinite(new Date(result.date).getTime()) ? '–' : since(new Date(result.date))}</div>
         </div>
         <div class='secondary-metadata d-flex flex-wrap ml-auto justify-content-end gap-5'>
           <!-- One fixed order, left to right (owner 2026-11-01: "places of badges predictable"): why the row is unsure, why it
@@ -910,7 +910,8 @@
                `judgeModalResults` never crowns a curated row and `crownBestRelease` re-asserts it, so Best Release and the
                SeaDex chip never meet on one card. -->
           {#each labels as label}
-            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip {label.cls}' title={label.title}>{label.text}</div>
+            <!-- A chip with an explanation takes focus, so a keyboard or a TV remote can read it (hoverTip.js shows a hover text on focus). -->
+            <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip {label.cls}' title={label.title} tabindex={label.title ? 0 : undefined}>{label.text}</div>
           {/each}
           {#if result.served}
             {#each result.served.terms as term}

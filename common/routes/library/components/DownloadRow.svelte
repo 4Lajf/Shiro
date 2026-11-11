@@ -3,7 +3,9 @@
   import { onDestroy, onMount, tick } from 'svelte'
   import { settings } from '@/modules/settings.js'
   import { fastPrettyBytes } from '@/modules/util.js'
-  import { add, unload, untrack, complete, reannounce, pause, resume, setDownloadPriority, dropEpisode, episodeRowMemory, episodePickerGate, stagedTargetMemory } from '@/modules/torrent.js'
+  import { add, unload, untrack, complete, reannounce, pause, resume, setDownloadPriority, dropEpisode, bringFile, leaveFile, episodeRowMemory, episodePickerGate, stagedTargetMemory } from '@/modules/torrent.js'
+  import OtherFiles from '@/components/OtherFiles.svelte'
+  import { OTHER_FILES_WORDS } from '@/modules/otherFilesWords.js'
   import { episodeRowsForCard, episodePickerCandidate, pickerAutoOpenKey, shouldAutoOpenPicker, isEpisodeNumber } from '@/modules/torrentEpisodes.js'
   import { rowEpisodeLabelFor } from '@/modules/torrentEpisodeLabel.js'
   import { click } from '@/modules/lib/click.js'
@@ -134,7 +136,7 @@
 
   /** Left-click unfolds the episodes (owner 2026-11-09: "Make clicking not pause but unfold the torrent"); pausing has its own button. */
   function handleClick () {
-    if (!infoHash || menuOpen || !hasEpisodeList) return
+    if (!infoHash || menuOpen || !hasDetails) return
     episodesOpen = !episodesOpen
   }
 
@@ -329,6 +331,11 @@
    * lives, and a one-file torrent can be mislabelled as easily as a pack. Folded by default.
    */
   $: hasEpisodeList = episodeRows.length > 0
+  // The release's files that are not its videos (owner 2026-11-11: a download takes only the episode; the other files are listed
+  // here "with option to bring them in too"). The engine reports them for a download it holds (otherFilesWords.js).
+  $: otherFiles = Array.isArray(data.otherFiles) ? data.otherFiles : []
+  /** The row unfolds when it has episodes or other files to list. */
+  $: hasDetails = hasEpisodeList || otherFiles.length > 0
   let episodesOpen = false
   /**
    * The fallback opens the list by itself.
@@ -442,8 +449,8 @@
   class:not-reactive={menuOpen}
   class:current={current}
   class:option={!!infoHash}
-  class:pointer={!!infoHash && hasEpisodeList}
-  aria-expanded={hasEpisodeList ? episodesOpen : undefined}
+  class:pointer={!!infoHash && hasDetails}
+  aria-expanded={hasDetails ? episodesOpen : undefined}
   use:click={handleClick}
   on:pointerdown={onPointerDown}
   on:contextmenu={openMenu}
@@ -455,12 +462,12 @@
   }}
 >
   <div class='row-line'>
-    {#if hasEpisodeList}
+    {#if hasDetails}
       <button
         type='button'
         class='row-toggle'
         aria-expanded={episodesOpen}
-        aria-label={episodesOpen ? 'Hide episodes' : 'Show episodes'}
+        aria-label={hasEpisodeList ? (episodesOpen ? 'Hide episodes' : 'Show episodes') : (episodesOpen ? 'Hide files' : 'Show files')}
         use:click={() => { episodesOpen = !episodesOpen }}
       >
         <svelte:component this={episodesOpen ? ChevronDown : ChevronRight} size='1.4rem' />
@@ -496,7 +503,8 @@
       <span class='row-fill' class:done={progressPct >= 100 && !isPausedState} class:paused={isPausedState} style='width: {progressPct}%'></span>
     </span>
     <span class='row-stat pct'>{progressLabel}</span>
-    <span class='row-stat status' title={notShared || undefined}>{statusLabel}</span>
+    <!-- Focusable when it has a reason to tell, so a keyboard or a TV remote can read it (hoverTip.js shows a hover text on focus). -->
+    <span class='row-stat status' title={notShared || undefined} tabindex={notShared ? 0 : undefined}>{statusLabel}</span>
     <span class='row-stat speed'>{downLabel}</span>
     <span class='row-stat eta'>{etaLabel}</span>
     <!-- Keeps a click or Enter on these buttons from also unfolding the row. -->
@@ -555,7 +563,7 @@
                  piece completion over the file's byte range, and pieces straddle file
                  boundaries — good enough to watch, never good enough to call it finished. -->
             <span class='episode-pct text-muted'>
-              {#if !row.wanted}skipped{:else if row.done}done{:else}{Math.round(row.progress * 100)}%{/if}
+              {#if !row.wanted}{OTHER_FILES_WORDS.notDownloaded}{:else if row.done}done{:else}{Math.round(row.progress * 100)}%{/if}
             </span>
             {#if row.fileHash && resolvedId}
               <button
@@ -596,9 +604,19 @@
             {:else}
               <span class='episode-drop-spacer'></span>
             {/if}
+            <!-- A video of the release that was left out (another episode of a pack): one click brings it in. -->
+            {#if !row.wanted && row.index != null && infoHash}
+              <button type='button' class='btn btn-sm btn-link episode-bring' use:click={() => bringFile(infoHash, row.index)}>{OTHER_FILES_WORDS.bring}</button>
+            {/if}
           </li>
         {/each}
       </ul>
+    </div>
+  {/if}
+
+  {#if otherFiles.length && episodesOpen}
+    <div class='row-detail' on:click|stopPropagation on:keydown|stopPropagation role='presentation'>
+      <OtherFiles files={otherFiles} more={data.otherFilesMore} bring={(index) => bringFile(infoHash, index)} leave={(index) => leaveFile(infoHash, index)} />
     </div>
   {/if}
 
@@ -866,13 +884,22 @@
   }
   .episode-row {
     display: grid;
-    grid-template-columns: minmax(0, 8rem) minmax(0, 6rem) minmax(4rem, 1fr) 4rem 2rem 2rem 2rem;
+    /* The last column is the "Download this file too" button of a left-out file; rows without one give it no room. */
+    grid-template-columns: minmax(0, 8rem) minmax(0, 6rem) minmax(4rem, 1fr) minmax(4rem, max-content) 2rem 2rem 2rem auto;
     align-items: center;
     gap: 0.5rem;
     font-size: 1.1rem;
   }
-  .episode-row.skipped {
+  /* A left-out file reads dimmer; its button does not. */
+  .episode-row.skipped > span {
     opacity: 0.45;
+  }
+  .episode-bring {
+    padding: 0 0.4rem;
+    height: 2.2rem;
+    line-height: 1;
+    font-size: 1.1rem;
+    white-space: nowrap;
   }
   .episode-name {
     overflow: hidden;
