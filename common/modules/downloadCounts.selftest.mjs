@@ -81,9 +81,7 @@ assert.equal(rowState(row('a', { seeding: true, progress: 1, size: 9e9 })), 'see
   // blocked text names it the same way. Every other line about a shared download says Sharing.
   assert.ok(text('../routes/settings/tabs/ClientTab.svelte').includes('<SettingCard title={WORDS.seedingLimit} '), "the setting's name")
   assert.equal(WORDS.seedingLimit, 'Seeding Limit')
-  assert.equal(WORDS.limitBlocksQueue, 'Turn on Persist Files or raise the Seeding Limit')
-  for (const [key, word] of Object.entries(WORDS)) if (!['seedingLimit', 'limitBlocksQueue'].includes(key)) assert.ok(!/seeding/i.test(word), `${key}: ${word}`)
-  assert.ok(text('../components/TorrentButton.svelte').includes('WORDS.limitBlocksQueue'))
+  for (const [key, word] of Object.entries(WORDS)) if (key !== 'seedingLimit') assert.ok(!/seeding/i.test(word), `${key}: ${word}`)
   for (const f of ['../routes/library/components/DownloadRow.svelte', '../routes/library/components/DownloadDrawer.svelte', '../routes/settings/tabs/ClientTab.svelte', '../components/TorrentButton.svelte']) {
     const shown = [...text(f).matchAll(/'[A-Z][A-Za-z ]*[Ss]eeding[A-Za-z .]*'|>[A-Za-z ]*[Ss]eeding[A-Za-z .]*</g)].map((m) => m[0])
     assert.deepEqual(shown, [], `${f} still shows: ${shown.join(' | ')}`)

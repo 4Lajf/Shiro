@@ -1133,14 +1133,14 @@ const points = {
     await shot(app, '05a-before-remove')
 
     // A single-file download whose row is not loaded.
-    note(`menu of a finished row that is not loaded: ${JSON.stringify(await cardMenu(app, S, 'Remove from disk'))}`)
+    note(`menu of a finished row that is not loaded: ${JSON.stringify(await cardMenu(app, S, 'Delete the file'))}`)
     await until(async () => !(await card(app, S)), 'the single-file row is gone', 15_000)
     await sleep(1000)
     check('not loaded, single file: the question names the release and the deletion', /delete its files from disk/.test(app.dialogs.at(-1) || ''), app.dialogs.at(-1))
     check('not loaded, single file: its file is gone', !existsSync(join(downloads, S.name)), Object.keys(diskOf(downloads)))
 
     // A folder release whose row is not loaded, with nothing else in its folder.
-    await cardMenu(app, C, 'Remove from disk')
+    await cardMenu(app, C, 'Delete the file')
     await until(async () => !(await card(app, C)), 'the folder release row is gone', 15_000)
     await sleep(1000)
     check('not loaded, folder release: its files and its folder are gone', !existsSync(join(downloads, C.folder)), Object.keys(diskOf(downloads)).filter((p) => p.startsWith(C.folder)))
@@ -1161,7 +1161,7 @@ const points = {
     const { symlinkSync } = await import('node:fs')
     symlinkSync(outside, extras, 'junction')
     await openDrawer(app)
-    await cardMenu(app, F, 'Remove from disk')
+    await cardMenu(app, F, 'Delete the file')
     await until(async () => !(await card(app, F)), 'the row is gone', 15_000)
     await sleep(1000)
     const after = diskOf(downloads)
@@ -1172,7 +1172,7 @@ const points = {
 
     // A finished download that is loaded (the newest, sharing).
     check('the newest is loaded and reads Seeding', !!(await tor(app, N)) && /Sharing|Seeding/.test(await card(app, N) || ''), await card(app, N))
-    await cardMenu(app, N, 'Remove from disk')
+    await cardMenu(app, N, 'Delete the file')
     await until(async () => !(await card(app, N)), 'the loaded row is gone', 15_000)
     await sleep(1500)
     check('loaded, single file: its file is gone and it left the engine', !existsSync(join(downloads, N.name)) && !(await tor(app, N)), Object.keys(diskOf(downloads)))
@@ -2221,7 +2221,7 @@ points.pcrash = async () => {
   note(`after ${Math.round((Date.now() - t0) / 1000)} s: ${t ? fetched(t) : 'no'} bytes, peer kinds seen ${JSON.stringify([...kinds])}, toasts ${JSON.stringify(toasts)}`)
   check('the torrent worker did not crash', !toasts.some((text) => CRASH_SAID.test(text)), toasts)
   await openDrawer(app)
-  await cardMenu(app, S, 'Remove from disk').catch(() => {})
+  await cardMenu(app, S, 'Delete the file').catch(() => {})
   await sleep(4000)
   await finish([app])
 }
@@ -2343,7 +2343,7 @@ async function pauseQuitResume (app, swarm, dir, downloads, release, { pauseAt, 
     check('the file on disk is the release, byte for byte', readFileSync(join(downloads, release.name)).equals(readFileSync(release.source)))
   } else {
     // Enough seen: take it off the disk again.
-    await cardMenu(again, release, 'Remove from disk')
+    await cardMenu(again, release, 'Delete the file')
     await until(async () => !(await card(again, release)), 'the row is gone', 20_000)
     note(`removed again; disk: ${JSON.stringify(diskOf(downloads))}`)
   }

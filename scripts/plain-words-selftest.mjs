@@ -58,7 +58,9 @@ for (const line of Object.values(RANK_OUTAGE_MESSAGES)) {
   // What went wrong before: the same text as a plain string is taken for raw text and replaced.
   assert.notEqual(plainShownError(line), line)
 }
-assert.deepEqual(ownLines("Shiru couldn't reach the release list. Check your connection and try again."), ["Shiru couldn't reach the release list.", 'Check your connection and try again.'])
+assert.deepEqual(ownLines('Shiru could not connect to the search service. Check your internet connection and try again.'), ['Shiru could not connect to the search service.', 'Check your internet connection and try again.'])
+// The owner's own words for the three outages (2026-11-11): "the search service", never "the release list".
+assert.deepEqual(Object.values(RANK_OUTAGE_MESSAGES), ['Shiru cannot look for episodes right now because the search service is unavailable. Try again later.', "Shiru's search service is busy right now. Try again in a moment.", 'Shiru could not connect to the search service. Check your internet connection and try again.'])
 assert.deepEqual(ownLines(null), [])
 {
   const win = readFileSync(new URL('../common/modals/torrent/components/ReleaseSearch.svelte', import.meta.url), 'utf8')

@@ -269,7 +269,7 @@ await ok('/rank refused, busy or unreachable: nothing taken, `index_unavailable`
     const row = ledger.grabs[`${TARGET.anilistId}:1`]
     assert.equal(row.status, 'skipped')
     assert.equal(row.reason, reason, `HTTP ${rank.status}`)
-    assert.equal(reasonInfo(reason).label, reason === 'index_busy' ? 'Release list busy, retrying next check' : 'Release list unavailable, retrying next check')
+    assert.equal(reasonInfo(reason).label, reason === 'index_busy' ? 'Search service busy, retrying next check' : 'Search service unavailable, retrying next check')
     assert.equal(row.detail.transient, true)
     nothingSearched()
   }

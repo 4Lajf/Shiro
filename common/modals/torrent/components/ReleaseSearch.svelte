@@ -314,13 +314,13 @@
   }
 
   /**
-   * For an episode that has not aired yet (online only): what airs ("Episode N", or "It" for a film) and when, else null. The
+   * For an episode that has not aired yet (online only): what airs ("Episode N"; null for a film) and when, else null. The
    * window words it as a countdown with the day in the hover text (humanDate.js `airsLine`; owner 2026-11-11).
-   * @returns {{ what: string, at: number | null } | null}
+   * @returns {{ what: string | null, at: number | null } | null}
    */
   function notAiredYet () {
     if ($status === 'offline' || !((search?.media?.status !== 'FINISHED' || !search?.media?.episodes) && (getMediaMaxEp(search?.media, true) < search?.episode))) return null
-    const what = search.media?.format !== 'MOVIE' || (getMediaMaxEp(search?.media, false) > 1) ? `Episode ${search.media.nextAiringEpisode?.episode || search.episode}` : 'It'
+    const what = search.media?.format !== 'MOVIE' || (getMediaMaxEp(search?.media, false) > 1) ? `Episode ${search.media.nextAiringEpisode?.episode || search.episode}` : null
     const next = search?.media?.nextAiringEpisode
     // The stored air time itself when there is one: "time until airing" was true when the show's data was read, not now.
     const at = next?.airingAt ? next.airingAt * 1000 : next?.timeUntilAiring ? Date.now() + next.timeUntilAiring * 1000 : null
@@ -370,7 +370,7 @@
     // The viewer's own copies, looked up while the server answers: shown as Shiru showed them, whatever the server says.
     const local = localRowsFor(request).catch((error) => { debug('local copies', error); return [] })
     let got
-    if ($status === 'offline') got = { status: 'unreachable', message: 'Shiru is unavailable offline.' }
+    if ($status === 'offline') got = { status: 'unreachable', message: 'You are offline. Connect to the internet to look for episodes.' }
     else {
       got = await loadRankedModal({
         client: releaseIndexClient(),
@@ -400,13 +400,13 @@
       const notAired = notAiredYet()
       if (notAired) return Promise.resolve({ errors: [{ message: [airsLine(notAired.what, notAired.at).line] }], errorCardOnly: true, notAired })
       // Only streamed officially: "No results found." and the line under it that opens the show's page.
-      if (officialStreams(search?.media).length) return Promise.resolve({ errors: [{ message: 'found no results' }], errorCardOnly: true })
+      if (officialStreams(search?.media).length) return Promise.resolve({ errors: [{ message: ['There is no download of this episode.'] }], errorCardOnly: true, officialOnly: true })
       // No release ever found (design accepted 2026-11-10 23:08): the episode is waited for (`emptyEnding`) and the card says so,
       // unless nothing is promised for it (a Completed or Dropped show is never waited for: `waitPromise`).
       return Promise.resolve({ errors: [{ message: emptyWindowLines('none', promised) }], errorCardOnly: true })
     }
     // The outage lines are the app's own (rankedModal.js RANK_OUTAGE_MESSAGES): shown as written.
-    return Promise.resolve({ errors: [{ message: ownLines(got.message) }], errorCardOnly: true, raw: `release list: ${got.status}${got.retryAfterSeconds ? `, asked to wait ${got.retryAfterSeconds} s` : ''}${got.error ? `, ${got.error}` : ''}` })
+    return Promise.resolve({ errors: [{ message: ownLines(got.message) }], errorCardOnly: true, raw: `search service: ${got.status}${got.retryAfterSeconds ? `, asked to wait ${got.retryAfterSeconds} s` : ''}${got.error ? `, ${got.error}` : ''}` })
   }
 
   /**
@@ -1259,10 +1259,10 @@
           <!-- No download of the episode at all, but the show streams officially (coordinator 2026-11-10: 10 of 30 sampled episodes with
                no release exist only as official streams). The streams themselves are listed only on the show's info page, beside the
                trailers (owner rule R27, 2026-11-03: "reserved for the anime info page"): this says so and opens it there. -->
-          {#if errorResult.errors?.[0]?.message === 'found no results' && streams.length}
+          {#if (errorResult.officialOnly || errorResult.errors?.[0]?.message === 'found no results') && streams.length}
             <div class='text-center text-muted font-size-16 official-streams'>
-              <div>This show is streamed officially.</div>
-              <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 mt-10' on:click={openShowVideos}>Open the show's page</button>
+              <div>You can watch it on an official streaming site.</div>
+              <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 mt-10' on:click={openShowVideos}>Show where to watch</button>
             </div>
           {/if}
         </div>
@@ -1280,8 +1280,7 @@
       <div class='relax-note d-flex align-items-center mb-10 px-15 py-10 rounded-3 font-size-13'>
         <MonitorCog size='1.6rem' class='mr-10 flex-shrink-0' />
         <span>
-          {resolutionView.matched ? `Only ${resolutionView.matched}` : 'No'} release{resolutionView.matched === 1 ? '' : 's'} at {resolutionView.wanted}p &mdash;
-          showing all resolutions.
+          {resolutionView.matched ? `Only ${resolutionView.matched}` : 'No'} download{resolutionView.matched === 1 ? '' : 's'} in {resolutionView.wanted}p, so every quality is shown.
         </span>
       </div>
     {/if}

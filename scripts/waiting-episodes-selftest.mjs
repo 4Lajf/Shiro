@@ -147,12 +147,12 @@ assert.equal(waitPromise({ status: 'CURRENT', autoGrab: true, adultRefused: fals
   assert.ok(app.includes('export async function waitPromiseFor (anilistId)') && app.includes('const entry = (await listEntries()).find((e) => Number(e?.media?.id) === Number(anilistId))'))
   // The lines themselves (owner 2026-11-11 answered "what" to "It will arrive by itself when someone shares it."): what is the
   // matter, then what the app will do, in both cases; nothing more when it will do nothing.
-  assert.deepEqual(emptyWindowLines('none', 'arrives'), ['No release of this episode has been found yet.', 'Shiru keeps looking and will download it for you when one is there.'])
-  assert.deepEqual(emptyWindowLines('none', 'note'), ['No release of this episode has been found yet.', 'Shiru keeps looking and will tell you in the Inbox when one is there.'])
+  assert.deepEqual(emptyWindowLines('none', 'arrives'), ['Nobody has uploaded this episode yet.', 'Shiru keeps looking and will download it for you when it is there.'])
+  assert.deepEqual(emptyWindowLines('none', 'note'), ['Nobody has uploaded this episode yet.', 'Shiru keeps looking and will tell you in the Inbox when it is there.'])
   assert.deepEqual(emptyWindowLines('unshared', 'arrives'), ['This episode was uploaded, but nobody who has it is online right now.', 'Shiru keeps looking and will download it for you as soon as someone is.'])
   assert.deepEqual(emptyWindowLines('unshared', 'note'), ['This episode was uploaded, but nobody who has it is online right now.', 'Shiru keeps looking and will tell you in the Inbox as soon as it can be downloaded.'])
   for (const nothing of [null, undefined]) {
-    assert.deepEqual(emptyWindowLines('none', nothing), ['No release of this episode has been found yet.'])
+    assert.deepEqual(emptyWindowLines('none', nothing), ['Nobody has uploaded this episode yet.'])
     assert.deepEqual(emptyWindowLines('unshared', nothing), ['This episode was uploaded, but nobody who has it is online right now.'])
   }
   for (const old of ['We keep checking', 'It will arrive by itself', 'when someone shares it', 'Copies of this episode exist']) assert.ok(!win.includes(old), `an old line is still in the window: ${old}`)

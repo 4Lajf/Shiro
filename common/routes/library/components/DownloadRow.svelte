@@ -257,10 +257,10 @@
       }
     ] : []),
     { type: 'separator' },
-    ...(infoHash ? [{ label: 'Remove from list', close: true, onSelect: () => removeFromList() }] : []),
-    ...(infoHash ? [{ label: 'Remove from disk', close: true, onSelect: () => removeFromDisk() }] : []),
+    ...(infoHash ? [{ label: 'Remove from this list', close: true, onSelect: () => removeFromList() }] : []),
+    ...(infoHash ? [{ label: 'Delete the file', close: true, onSelect: () => removeFromDisk() }] : []),
     { type: 'separator' },
-    ...(resolvedId && $mediaCache[resolvedId] ? [{ label: 'View Media', close: true, onSelect: () => viewMedia() }] : []),
+    ...(resolvedId && $mediaCache[resolvedId] ? [{ label: "Open the show's page", close: true, onSelect: () => viewMedia() }] : []),
     ...(!completed && !notLoaded && infoHash ? [{ label: WORDS.lookAgain, close: true, onSelect: () => reannounce(infoHash) }] : []),
     ...(data.magnetURI ? [{ label: 'Copy download link', close: true, onSelect: () => copyToClipboard(data.magnetURI, 'download link') }] : [])
   ].filter((item, i, arr) => !(item.type === 'separator' && (i === 0 || i === arr.length - 1 || arr[i - 1]?.type === 'separator')))
@@ -277,7 +277,7 @@
   $: notShared = notSharedWhy(data, $settings.seedingLimit)
   $: statusLabel = completed
     ? (data.missing_pieces
-      ? 'Missing Pieces'
+      ? 'Incomplete: parts are missing'
       : isPausedState
         ? 'Paused'
         : 'Completed')
@@ -288,8 +288,8 @@
         : data.size && (data.downloadSpeed || data.uploadSpeed)
           ? 'Downloading'
           : !(data.downloadSpeed || data.uploadSpeed) && data.eta > 1000 && data.eta < Infinity && data.progress < 1 && !settings.value.torrentStreamedDownload
-            ? 'Scanning'
-            : data.name ? 'Stalled' : '—'
+            ? 'Looking for people who have it'
+            : data.name ? 'Stuck: nobody online has it' : '—'
   $: fetching = !completed && (data.progress ?? 0) < 1
   $: etaLabel = fetching && data.eta > 0 && data.eta < Infinity ? eta(new Date(Date.now() + data.eta)) : '—'
   $: downLabel = fetching ? `${fastPrettyBytes(data.downloadSpeed || 0)}/s` : '—'
@@ -524,17 +524,17 @@
       {#if wholePackFallback}
         <p class='episode-warning'>
           {#if completed}
-            No file matched the episode, so the whole pack was downloaded.
+            Shiru could not tell which file is this episode, so it downloaded all of them.
           {:else}
-            No file matched the episode, so the whole pack is downloading.
+            Shiru could not tell which file is this episode, so it is downloading all of them.
           {/if}
         </p>
       {/if}
       {#if !completed && data.selectionVetoed}
         <p class='episode-warning'>
-          No file in this pack matched the episode, so nothing is downloading yet.
+          Shiru could not tell which file is this episode, so nothing is downloading yet.
           {#if resolvedId}
-            <button type='button' class='episode-choose ml-5' use:click={chooseVetoedEpisode}>Choose episode</button>
+            <button type='button' class='episode-choose ml-5' use:click={chooseVetoedEpisode}>Pick the file</button>
           {/if}
         </p>
       {/if}
@@ -776,8 +776,11 @@
     text-align: right;
     color: rgba(255, 255, 255, 0.8);
   }
+  /* Wide enough for the longer status lines on two rows ("Looking for people who have it"); the short words sit as before. */
   .row-stat.status {
-    width: 9rem;
+    width: 13rem;
+    white-space: normal;
+    line-height: 1.15;
   }
   .row-stat.speed {
     width: 8rem;

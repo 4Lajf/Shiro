@@ -23,7 +23,7 @@ const NOT_CONFIRMED = {
 // (waitingEpisodes.js), so both say so.
 const NOT_FOUND = {
   label: 'No release found',
-  summary: 'No release of this episode has been found yet. Shiru keeps looking.'
+  summary: 'Nobody has uploaded this episode yet. Shiru keeps looking.'
 }
 
 /** @type {Record<string, ReasonInfo>} */
@@ -138,12 +138,12 @@ const REASONS = {
 
   // The app could not ask, or cannot take what the server offers.
   index_unavailable: {
-    label: 'Release list unavailable, retrying next check',
-    summary: "Shiru's release list could not be reached, so nothing was picked this time."
+    label: 'Search service unavailable, retrying next check',
+    summary: "Shiru's search service could not be reached, so nothing was picked this time."
   },
   index_busy: {
-    label: 'Release list busy, retrying next check',
-    summary: "Shiru's release list was busy, so nothing was picked this time."
+    label: 'Search service busy, retrying next check',
+    summary: "Shiru's search service was busy, so nothing was picked this time."
   },
   needs_shiru_source: {
     label: 'Needs the Shiru source',
@@ -267,8 +267,8 @@ export function reasonLabel (code) {
 const DECISION_TEXT = {
   wrong_group: 'Not released by your groups',
   nyaa_unavailable: 'Search did not answer',
-  index_unavailable: 'Release list did not answer',
-  index_busy: 'Release list was busy',
+  index_unavailable: 'Search service did not answer',
+  index_busy: 'Search service was busy',
   usenet_unnamed: 'Usenet copy was not ready',
   nyaa_existence_unconfirmed: 'Release could not be confirmed',
   delivery_unverified: 'Downloaded file is not confirmed as this episode'

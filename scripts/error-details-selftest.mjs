@@ -115,6 +115,6 @@ for (const [file, n] of Object.entries(passes)) {
 }
 // The release window's own outage lines carry what the server answered, shown by the component under the card.
 const win = read('common/modals/torrent/components/ReleaseSearch.svelte')
-assert.ok(win.includes('<ErrorDetails raw={errorResult.raw} />') && win.includes('raw: `release list: $' + '{got.status}'))
+assert.ok(win.includes('<ErrorDetails raw={errorResult.raw} />') && win.includes('raw: `search service: $' + '{got.status}'))
 
 console.log('error-details selftest: PASS')

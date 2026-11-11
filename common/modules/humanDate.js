@@ -97,7 +97,7 @@ export function countdownWords (seconds) {
  * The line for something that has not aired yet (owner 2026-11-11: "make it "Episode 5 airs in DD:HH:MM and in hover the date
  * Saturday, 14 Nomvember"): a countdown in the line, the day for its hover text. No time known, or one already past: "hasn't
  * aired yet." and no hover text.
- * @param {string} what "Episode 5", "It"
+ * @param {string | null} what "Episode 5"; null for a film ("This movie comes out in ...")
  * @param {Date | number | string | null | undefined} at when it airs
  * @param {{ now?: Date | number, locale?: string }} [o]
  * @returns {{ line: string, date: string }}
@@ -105,6 +105,7 @@ export function countdownWords (seconds) {
 export function airsLine (what, at, { now = Date.now(), locale = undefined } = {}) {
   const t = asDate(at).getTime()
   const n = asDate(now).getTime()
-  if (!(t > n)) return { line: `${what} hasn't aired yet.`, date: '' }
-  return { line: `${what} airs in ${countdownWords((t - n) / 1000)}.`, date: humanDay(t, { now: n, locale, relative: false, capital: true }) }
+  if (!(t > n)) return { line: what == null ? "This movie hasn't come out yet." : `${what} hasn't aired yet.`, date: '' }
+  const left = countdownWords((t - n) / 1000)
+  return { line: what == null ? `This movie comes out in ${left}.` : `${what} airs in ${left}.`, date: humanDay(t, { now: n, locale, relative: false, capital: true }) }
 }

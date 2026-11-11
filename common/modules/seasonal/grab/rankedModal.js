@@ -13,9 +13,9 @@ import { isAdultRow, isSukebeiUrl, adultAllowed } from './sukebei.js'
 
 /** The modal's plain words for a list the server could not give (no technical detail: owner, no technical tooltips). */
 export const RANK_OUTAGE_MESSAGES = Object.freeze({
-  refused: 'The release list is unavailable right now. Try again later.',
-  busy: 'The release list is busy right now. Try again in a moment.',
-  unreachable: "Shiru couldn't reach the release list. Check your connection and try again."
+  refused: 'Shiru cannot look for episodes right now because the search service is unavailable. Try again later.',
+  busy: "Shiru's search service is busy right now. Try again in a moment.",
+  unreachable: 'Shiru could not connect to the search service. Check your internet connection and try again.'
 })
 
 const HEX40 = /^[0-9a-f]{40}$/

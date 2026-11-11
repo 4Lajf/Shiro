@@ -55,9 +55,9 @@ export function waitPromise ({ status = null, autoGrab = false, adultRefused = f
  */
 export function emptyWindowLines (ending, promised) {
   const unshared = ending === 'unshared'
-  const first = unshared ? 'This episode was uploaded, but nobody who has it is online right now.' : 'No release of this episode has been found yet.'
-  if (promised === 'arrives') return [first, unshared ? 'Shiru keeps looking and will download it for you as soon as someone is.' : 'Shiru keeps looking and will download it for you when one is there.']
-  if (promised === 'note') return [first, unshared ? 'Shiru keeps looking and will tell you in the Inbox as soon as it can be downloaded.' : 'Shiru keeps looking and will tell you in the Inbox when one is there.']
+  const first = unshared ? 'This episode was uploaded, but nobody who has it is online right now.' : 'Nobody has uploaded this episode yet.'
+  if (promised === 'arrives') return [first, unshared ? 'Shiru keeps looking and will download it for you as soon as someone is.' : 'Shiru keeps looking and will download it for you when it is there.']
+  if (promised === 'note') return [first, unshared ? 'Shiru keeps looking and will tell you in the Inbox as soon as it can be downloaded.' : 'Shiru keeps looking and will tell you in the Inbox when it is there.']
   return [first]
 }
 /** AutoGrab record statuses that mean the episode is taken (downloading, downloaded, or handed to Usenet). */
