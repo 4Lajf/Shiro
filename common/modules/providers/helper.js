@@ -10,6 +10,7 @@ import { readNotification } from '@/modules/notification/manager.js'
 import { matchKeys, isValidNumber } from '@/modules/util.js'
 import { plainStatusLine } from '@/modules/plainWords.js'
 import { userListAnswer, LIST_NOT_LOADED } from '@/modules/providers/userListAnswer.js'
+import { createListRecovery } from '@/modules/providers/listRecovery.js'
 import { toast } from 'svelte-sonner'
 import Debug from 'debug'
 const debug = Debug('ui:helper')
@@ -157,14 +158,32 @@ export default class Helper {
       ? (client.userLists.value ?? client.getUserLists({ sort: defaultSort }))
       : client.getUserLists({ sort: (this.isAniAuth() ? variables.sort : this.sortMap(variables.sort)) })
     return Promise.resolve(pending).then(async res => {
-      if (this.hasUserListData(res)) return res
+      if (this.hasUserListData(res)) {
+        if (useCached) this.listRecovery(client, defaultSort).reset()
+        return res
+      }
       // An answer with neither data nor an error becomes one with the app's own line (userListAnswer.js): Home's rows show it.
       if (!useCached) return userListAnswer(res)
-      // Live store can hold a failed/empty payload after a bad fetch — force one recovery attempt.
-      const fresh = await client.getUserLists({ sort: defaultSort }, true, true)
+      // Live store can hold a failed/empty payload after a bad fetch: one recovery for every caller, with a growing pause after a
+      // failed one (listRecovery.js). Each caller fetching for itself made 95 to 217 list requests in one to four minutes.
+      const fresh = await this.listRecovery(client, defaultSort).recover()
       if (this.hasUserListData(fresh)) client.userLists.value = Promise.resolve(fresh)
       return userListAnswer(fresh)
     })
+  }
+
+  /** @type {Map<string, ReturnType<typeof createListRecovery>>} */
+  static listRecoveries = new Map()
+
+  /** The one recovery of the signed-in account's list on its site (listRecovery.js). @param {any} client @param {string} defaultSort */
+  static listRecovery (client, defaultSort) {
+    const key = `${this.isAniAuth() ? 'anilist' : 'myanimelist'}:${client?.userID?.viewer?.data?.Viewer?.id ?? ''}`
+    let recovery = this.listRecoveries.get(key)
+    if (!recovery) {
+      recovery = createListRecovery({ fetchFresh: () => client.getUserLists({ sort: defaultSort }, true, true), hasData: (res) => this.hasUserListData(res) })
+      this.listRecoveries.set(key, recovery)
+    }
+    return recovery
   }
 
   /** @param {any} res */
