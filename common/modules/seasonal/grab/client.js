@@ -22,6 +22,7 @@ import { defaults as appDefaults } from '@/modules/util.js'
 import { followShiruSource, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from './releaseIndexClient.js'
 import { servedPreflight } from './servedPreflight.js'
 import { usenetDownloadReady, nzbBlockedReason } from './usenetReady.js'
+import { nzbJobState, failedPostsOf, withFailedPost, postOf } from './nzbJobRetry.js'
 import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
 import { startWaitingForRelease, onWaitedChange } from './waitingForRelease.js'
 import { CHECKED_STATUSES } from './waitingEpisodes.js'
@@ -160,6 +161,40 @@ async function processTargetBody (target, settings, opts, stats) {
     debug(`skip dead-swarm cap ${target.anilistId}:${target.nextEpisode}`)
     return
   }
+  // A post handed to the viewer's Usenet download program: the program says how the job ended (nzbJobRetry.js). While it runs, and
+  // once it finished, the episode stays taken and nothing is handed over again. A failed one is remembered, and the episode is
+  // picked again below without that post. A hand grab asks afresh, as it may retry anything.
+  let failedPosts = opts.manual ? [] : failedPostsOf(flags)
+  if (flags?.grabStatus === 'queued_nzb' && !opts.manual) {
+    const job = flags.grabNzbJob || null
+    const state = await nzbJobState({ job, usenet: settings.usenet, ask: (o) => SEASONAL.nzbJobOutcome(o) })
+    if (state === 'running') {
+      debug(`skip: with the Usenet download program ${target.anilistId}:${target.nextEpisode}`)
+      return
+    }
+    if (state === 'done') {
+      // Finished: kept on the record, so the program is not asked again.
+      if (job && job.ended !== 'done') {
+        await SEASONAL.upsertGrab({ anilistId: target.anilistId, episode: target.nextEpisode, status: 'queued_nzb', nzbJob: { ...job, ended: 'done' }, updatedAt: Date.now() })
+      }
+      return
+    }
+    failedPosts = withFailedPost(failedPosts, job?.post || '')
+    debug(`the Usenet download program could not finish ${target.anilistId}:${target.nextEpisode}; picking again without that post`)
+    await SEASONAL.upsertGrab({
+      anilistId: target.anilistId,
+      episode: target.nextEpisode,
+      status: 'failed',
+      reason: 'nzb_failed',
+      detail: { cause: 'nzb_job_failed', transient: true },
+      nzbJob: null,
+      nzbFailed: failedPosts,
+      displayTitle: target.displayTitle,
+      cover: target.cover,
+      ...airedAtField(target),
+      updatedAt: Date.now()
+    })
+  }
 
   if (await isAlreadyLocal(target.anilistId, target.nextEpisode)) {
     await SEASONAL.upsertGrab({
@@ -243,7 +278,8 @@ async function processTargetBody (target, settings, opts, stats) {
   prefs.usenet = usenetStateOf(prefs.usenet, settings.usenet)
   const profile = rankPrefsFor({ anilistId: target.anilistId, seasonal: DEFAULT_SEASONAL, app: appDefaults })
   // A served Usenet post this viewer cannot download (Usenet off or no client; no key for its indexer) is not taken.
-  const nzbBlocked = (/** @type {any} */ item) => nzbBlockedReason(item, settings.usenet)
+  // Nor is a post the viewer's download program already failed on (`failedPosts`): the torrent is asked for instead.
+  const nzbBlocked = (/** @type {any} */ item) => (failedPosts.includes(postOf(item)) ? 'nzb_failed' : nzbBlockedReason(item, settings.usenet))
   const served = picksDifferently(prefs, profile)
     ? { decision: /** @type {const} */ ('rank'), reason: 'own_preferences' }
     : servedDeliveryFor({ answer, rows, prefs: groupPrefs, excludeHashes: tried, nzbBlocked, episodeMinutes: target.duration ?? null })

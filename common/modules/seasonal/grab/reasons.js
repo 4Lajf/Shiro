@@ -161,6 +161,10 @@ const REASONS = {
     label: 'Usenet copy needs your key',
     summary: 'The only release is on a Usenet site that needs your own key, and none is set.'
   },
+  nzb_failed: {
+    label: 'Usenet download failed',
+    summary: 'Your Usenet download app could not finish this release. Shiru takes another copy when there is one.'
+  },
   adult_blocked: {
     label: 'Adult content is off',
     summary: 'This show is adult content, which your settings hide.'

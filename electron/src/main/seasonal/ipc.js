@@ -1,6 +1,6 @@
 import { ipcMain } from 'electron'
 import { fetchNzbContent, reportNzbDownload } from './newznab.js'
-import { enqueueNzb, watchNzbJob } from './sabnzbd.js'
+import { enqueueNzb, watchNzbJob, nzbJobOutcome } from './sabnzbd.js'
 import { downloadNzb, FAILURE_TEXT } from './usenetFetch.js'
 import { nzbManifestFromXml, trimNzb } from '@/modules/seasonal/grab/nzbManifest.js'
 import { nzbSelectionFor, withoutRepairFiles } from '@/modules/seasonal/grab/nzbSelection.js'
@@ -79,6 +79,19 @@ export function registerSeasonalIpc (appCtx) {
     } catch (error) {
       debug('enqueueNzb failed', error)
       return { ok: false, error: error?.message || String(error) }
+    }
+  })
+
+  /**
+   * How a job handed to the download program ended, asked once (AutoGrab's check of a post it handed over, nzbJobRetry.js):
+   * `{ ok, repaired?, reason? }`, or null while it runs or when the program does not answer.
+   */
+  ipcMain.handle('seasonal:nzbJobOutcome', async (_e, opts = {}) => {
+    try {
+      return await nzbJobOutcome({ client: opts.client || 'sabnzbd', url: opts.url, apiKey: opts.apiKey, username: opts.username, password: opts.password }, String(opts.id || ''))
+    } catch (error) {
+      debug('nzbJobOutcome failed', error)
+      return null
     }
   })
 
@@ -163,7 +176,10 @@ export function registerSeasonalIpc (appCtx) {
       grabReason: grab?.reason || null,
       // The release the episode's last try took: after a download that moved nothing, the next pick is asked for without it.
       grabHash: grab?.hash || null,
-      deadRetries: Number(grab?.deadRetries) || 0
+      deadRetries: Number(grab?.deadRetries) || 0,
+      // A post handed to the Usenet download program, and the posts that program failed on for this episode (nzbJobRetry.js).
+      grabNzbJob: grab?.nzbJob || null,
+      nzbFailed: Array.isArray(grab?.nzbFailed) ? grab.nzbFailed : []
     }
   })
 

@@ -107,6 +107,20 @@ try {
   await call('seasonal:undeclineGrab', { anilistId: 7, episode: 3 })
   assert.equal(flags(7, 3).declined, false, 'Retry clears it')
 
+  // A post handed to the Usenet download program: the record keeps the program's job, and the posts that failed for the episode
+  // stay on it through every later write (the torrent taken instead, its download, its end).
+  await call('seasonal:upsertGrab', { anilistId: 9, episode: 2, status: 'queued_nzb', nzbJob: { client: 'sabnzbd', id: 'nzo_7', post: 'nzb:animetosho:5' } })
+  assert.deepEqual([flags(9, 2).grabStatus, flags(9, 2).grabNzbJob, flags(9, 2).nzbFailed, flags(9, 2).claimedEpisode],
+    ['queued_nzb', { client: 'sabnzbd', id: 'nzo_7', post: 'nzb:animetosho:5' }, [], false])
+  await call('seasonal:upsertGrab', { anilistId: 9, episode: 2, status: 'failed', reason: 'nzb_failed', nzbJob: null, nzbFailed: ['nzb:animetosho:5'] })
+  await call('seasonal:upsertGrab', { anilistId: 9, episode: 2, status: 'queued', hash: 'e'.repeat(40) })
+  assert.deepEqual([flags(9, 2).grabStatus, flags(9, 2).grabNzbJob, flags(9, 2).nzbFailed], ['queued', null, ['nzb:animetosho:5']])
+  assert.deepEqual([flags(7, 3).grabNzbJob, flags(7, 3).nzbFailed], [null, []], 'an episode with no record has neither')
+  // The program asked about a job: this stand-in answers 404 to everything, which is no answer (null), never an outcome.
+  assert.equal(await call('seasonal:nzbJobOutcome', { client: 'sabnzbd', url: 'http://127.0.0.1:8080', apiKey: 'k', id: 'nzo_7' }), null)
+  assert.equal(await call('seasonal:nzbJobOutcome', {}), null, 'nothing to ask with no address and no job')
+  await call('seasonal:dismissGrab', { anilistId: 9, episode: 2 })
+
   // The ledger file is replaced whole on every save: what is on disk is the full ledger, and no half-written file is left beside it.
   const ledgerDir = join(userData, 'seasonal')
   const onDisk = JSON.parse(readFileSync(join(ledgerDir, 'ledger.json'), 'utf8'))

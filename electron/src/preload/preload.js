@@ -352,6 +352,7 @@ contextBridge.exposeInMainWorld('seasonal', {
     return () => ipcRenderer.removeListener('seasonal:nzbProgress', handler)
   },
   ledgerFlags: (opts) => ipcRenderer.invoke('seasonal:ledgerFlags', opts),
+  nzbJobOutcome: (opts) => ipcRenderer.invoke('seasonal:nzbJobOutcome', opts),
   markSeen: (item) => ipcRenderer.invoke('seasonal:markSeen', item),
   upsertGrab: (event) => ipcRenderer.invoke('seasonal:upsertGrab', event),
   dismissGrab: (opts) => ipcRenderer.invoke('seasonal:dismissGrab', opts),

@@ -110,6 +110,7 @@ const indexFetch = async (url, init = {}) => {
 
 // —— Fake ledger and IPC surface ——
 const ledger = { grabs: {}, seen: new Set() }
+const jobs = { asked: [], outcome: null }
 const events = []
 const seasonal = {}
 globalThis.window = globalThis
@@ -132,8 +133,11 @@ Object.assign(seasonal, {
   ledgerFlags: async ({ anilistId, episode, infoHash }) => {
     const ev = ledger.grabs[`${anilistId}:${episode}`]
     return { seenHash: !!infoHash && ledger.seen.has(infoHash), claimedEpisode: !!ev && ['queued', 'downloading', 'ready'].includes(ev.status), declined: false,
-      grabStatus: ev?.status || null, grabReason: ev?.reason || null, grabHash: ev?.hash || null, deadRetries: Number(ev?.deadRetries) || 0 }
+      grabStatus: ev?.status || null, grabReason: ev?.reason || null, grabHash: ev?.hash || null, deadRetries: Number(ev?.deadRetries) || 0,
+      grabNzbJob: ev?.nzbJob || null, nzbFailed: Array.isArray(ev?.nzbFailed) ? ev.nzbFailed : [] }
   },
+  // The Usenet download program's answer about a job (`jobs.outcome`; null: still running).
+  nzbJobOutcome: async (opts) => { jobs.asked.push(opts); return jobs.outcome },
   upsertGrab: async (ev) => {
     events.push(structuredClone(ev))
     const key = `${ev.anilistId}:${ev.episode}`
@@ -153,6 +157,7 @@ const client = await import('../common/modules/seasonal/grab/client.js')
 const { connectReleaseIndex } = await import('../common/modules/seasonal/grab/releaseIndexClient.js')
 const { updateSeasonalSettings, getSeasonalSettings } = await import('../common/modules/seasonal/settings.js')
 const { rememberGroup, clearGroup } = await import('../common/modules/seasonal/grab/groupAffinity.js')
+const { reasonInfo } = await import('../common/modules/seasonal/grab/reasons.js')
 // Automatic downloads start off on a new install (coordinator decision #130): this viewer turned them on.
 updateSeasonalSettings({ enabled: true, autoGrab: true })
 
@@ -707,6 +712,102 @@ await ok('the Shiru source off (owner 2026-11-04 15:45): "Needs the Shiru source
   freshPoll()
   await poll()
   assert.deepEqual(taken(), [HASH_A])
+})
+
+// A post handed to the viewer's Usenet download program (nzbJobRetry.js). The hand-off itself is stubbed here, so each case
+// writes the record the real one leaves (enqueue.js: `queued_nzb` with the program's job number).
+await ok('a post with the Usenet download program: nothing is handed over again while it runs; a failed job is remembered and the torrent is taken', async () => {
+  const key = `${TARGET.anilistId}:1`
+  const POST = 'nzb:animetosho:664474'
+  const job = { client: 'sabnzbd', id: 'SABnzbd_nzo_1', post: POST }
+  const handedOver = () => { ledger.grabs[key] = { ...ledger.grabs[key], anilistId: TARGET.anilistId, episode: 1, status: 'queued_nzb', nzbJob: { ...job } } }
+  const rank = (asked) => (asked.prefs?.usenet?.enabled === false ? torrentPick : nzbPick('animetosho', '664474'))
+  const start = (r = rank) => {
+    freshPoll({ answer: servedNzb('animetosho', '664474'), rank: r })
+    index.releases = [...RELEASES, nzbRow('animetosho', '664474')]
+    jobs.asked.length = 0
+    jobs.outcome = null
+  }
+  await withUsenet({}, async () => {
+    start()
+    await poll()
+    assert.deepEqual(enqueuedKinds(), [`nzb:${HASH_S}`], 'the served post is taken')
+    handedOver()
+    // The program is still at it: it is asked on each check, and nothing else happens.
+    globalThis.__enqueued = []
+    index.asked = []
+    await poll()
+    await poll()
+    assert.deepEqual(enqueuedKinds(), [], 'the same post is not handed over a second time')
+    assert.deepEqual(jobs.asked.map((a) => [a.client, a.url, a.apiKey, a.id]), [['sabnzbd', 'http://127.0.0.1:8080', 'client-key', 'SABnzbd_nzo_1'], ['sabnzbd', 'http://127.0.0.1:8080', 'client-key', 'SABnzbd_nzo_1']])
+    assert.deepEqual(index.asked, [], 'and the server is not asked')
+    assert.equal(ledger.grabs[key].status, 'queued_nzb')
+
+    // The program says the job failed: the post is remembered, the server is asked without Usenet and its torrent is taken.
+    jobs.outcome = { ok: false, reason: 'missing_articles' }
+    await poll()
+    assert.deepEqual(enqueuedKinds(), [`torrent:${HASH_B}`])
+    // The server's Usenet-on answer is the first check's, reused: the one new question is the Usenet-off one.
+    assert.deepEqual(index.asked.map((a) => a.prefs.usenet.enabled), [false])
+    assert.deepEqual(ledger.grabs[key].nzbFailed, [POST])
+    assert.equal(ledger.grabs[key].nzbJob, null, 'the finished job is not asked about again')
+    clearGroup(TARGET.anilistId)
+
+    // No torrent to take: the reason is recorded in plain words, asked again next check, and the failed post is never handed over again.
+    const nothing = { btih: null, pass: false, unknownSwarm: false, reason: 'no_seeders', usenetHeld: true }
+    const onlyThePost = (asked) => (asked.prefs?.usenet?.enabled === false
+      ? { status: 200, body: rankBody(nothing, { usenet: [nzbSection('animetosho', '664474')] }) }
+      : nzbPick('animetosho', '664474'))
+    start(onlyThePost)
+    handedOver()
+    jobs.outcome = { ok: false, reason: 'client_failed' }
+    await poll()
+    const row = ledger.grabs[key]
+    assert.deepEqual([row.status, row.reason, row.detail.transient, row.nzbFailed], ['failed', 'nzb_failed', true, [POST]])
+    assert.deepEqual(enqueuedKinds(), [])
+    assert.equal(reasonInfo('nzb_failed').label, 'Usenet download failed')
+    jobs.asked.length = 0
+    await poll()
+    assert.deepEqual(enqueuedKinds(), [], 'still not handed over on the next check')
+    assert.deepEqual(jobs.asked, [], 'and the program is not asked about a job that already ended')
+    assert.equal(ledger.grabs[key].reason, 'nzb_failed')
+    // Later the server answers with another post of the episode (another site's): a different copy, taken.
+    const failedRecord = structuredClone(ledger.grabs[key])
+    await withUsenet({ amenzbApiKey: 'viewer-key' }, async () => {
+      freshPoll({ answer: servedNzb('amenzb', 'post-77'), rank: nzbPick('amenzb', 'post-77') })
+      index.releases = [...RELEASES, nzbRow('amenzb', 'post-77')]
+      ledger.grabs[key] = failedRecord
+      await poll()
+      assert.deepEqual(globalThis.__enqueued.map((e) => e.item.guid), ['nzb:amenzb:post-77'])
+    })
+    clearGroup(TARGET.anilistId)
+
+    // The program finished the job: the episode stays taken, and the program is asked no more.
+    start()
+    handedOver()
+    jobs.outcome = { ok: true, repaired: false }
+    await poll()
+    assert.deepEqual([ledger.grabs[key].status, ledger.grabs[key].nzbJob.ended], ['queued_nzb', 'done'])
+    jobs.asked.length = 0
+    await poll()
+    assert.deepEqual([jobs.asked.length, enqueuedKinds().length, index.asked.length], [0, 0, 0])
+
+    // A record with no job number (the program gave none back, or it was written before this): taken, nothing handed over again.
+    start()
+    ledger.grabs[key] = { anilistId: TARGET.anilistId, episode: 1, status: 'queued_nzb' }
+    await poll()
+    assert.deepEqual([jobs.asked.length, enqueuedKinds().length], [0, 0])
+  })
+  // The viewer has since set up another program: the one that took the job is not asked through it.
+  const { nzbJobState, withFailedPost, postOf, nzbJobOf } = await import('../common/modules/seasonal/grab/nzbJobRetry.js')
+  const never = async () => { throw new Error('not asked') }
+  assert.equal(await nzbJobState({ job, usenet: { client: 'nzbget', clientUrl: 'http://127.0.0.1:6789' }, ask: never }), 'running')
+  assert.equal(await nzbJobState({ job, usenet: { client: 'sabnzbd', clientUrl: '' }, ask: never }), 'running')
+  assert.equal(await nzbJobState({ job, usenet: { client: 'sabnzbd', clientUrl: 'http://x' }, ask: async () => { throw new Error('no answer') } }), 'running')
+  assert.deepEqual(withFailedPost(['nzb:a:1', 'nzb:b:2'], 'nzb:a:1'), ['nzb:b:2', 'nzb:a:1'])
+  assert.equal(withFailedPost(Array.from({ length: 30 }, (_, i) => `nzb:a:${i}`), 'nzb:z:1').length, 20)
+  assert.deepEqual([postOf({ guid: 'nzb:amenzb:7' }), postOf({ guid: 'https://nyaa.si/view/1' }), postOf(null)], ['nzb:amenzb:7', '', ''])
+  assert.deepEqual([nzbJobOf({ client: 'nzbget', id: 42, post: POST }), nzbJobOf({ id: '' })], [{ client: 'nzbget', id: '42', post: POST }, null])
 })
 
 connectReleaseIndex({ url: '' })
