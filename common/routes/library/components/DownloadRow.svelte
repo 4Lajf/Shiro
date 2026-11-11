@@ -616,7 +616,7 @@
 
   {#if otherFiles.length && episodesOpen}
     <div class='row-detail' on:click|stopPropagation on:keydown|stopPropagation role='presentation'>
-      <OtherFiles files={otherFiles} more={data.otherFilesMore} bring={(index) => bringFile(infoHash, index)} leave={(index) => leaveFile(infoHash, index)} />
+      <OtherFiles files={otherFiles} more={data.otherFilesMore} bring={(index, confirmed) => bringFile(infoHash, index, confirmed === true)} leave={(index) => leaveFile(infoHash, index)} />
     </div>
   {/if}
 

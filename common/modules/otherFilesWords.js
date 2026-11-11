@@ -14,29 +14,40 @@ export const OTHER_FILES_WORDS = Object.freeze({
   leave: 'Stop downloading this file',
   notDownloaded: 'Not downloaded',
   downloaded: 'Downloaded',
-  blocked: 'Blocked: Shiru never downloads this kind of file'
+  blocked: 'Blocked: Shiru never downloads this kind of file',
+  // An archive (.zip, .rar, .7z) can be brought in, after one plain question (owner 2026-11-11: other files come "with option to
+  // bring them in too"; the app cannot look inside an archive, so it says so first).
+  archiveQuestion: "This is an archive. Shiru can't check what is inside it.",
+  archiveYes: 'Download it',
+  archiveNo: "Don't download"
 })
+
+/** Whether bringing this file in is asked about first: the engine reports it as `state: 'ask'` (or with an `ask` field). @param {any} row */
+export function asksFirst (row) {
+  return row?.state === 'ask' || (!!row?.ask && row?.state !== 'blocked' && row?.state !== 'downloaded' && row?.state !== 'downloading')
+}
 
 /**
  * @param {{ index?: number, name?: string, path?: string, size?: number, kind?: string, state?: string, withEpisode?: boolean, broughtIn?: boolean, downloaded?: number }} row
- * @returns {{ name: string, kind: string, status: string, action: 'bring' | 'leave' | null, actionLabel: string, muted: boolean }}
+ * @returns {{ name: string, kind: string, status: string, action: 'bring' | 'leave' | null, actionLabel: string, muted: boolean, ask: boolean }}
  *   `kind`: what the file is, '' when the engine only knows "other"; `status`: where it stands; `action`: the one thing the viewer
- *   can do with it, null for none (a blocked file, a finished one, one that came with the episode)
+ *   can do with it, null for none (a blocked file, a finished one, one that came with the episode); `ask`: bringing it in is asked
+ *   about first (an archive)
  */
 export function otherFileWords (row) {
   const name = String(row?.name || row?.path || '').trim() || '–'
   const kind = KINDS[row?.kind] || ''
   const state = row?.state
-  if (state === 'blocked') return { name, kind, status: OTHER_FILES_WORDS.blocked, action: null, actionLabel: '', muted: true }
-  if (state === 'downloaded') return { name, kind, status: OTHER_FILES_WORDS.downloaded, action: null, actionLabel: '', muted: false }
+  if (state === 'blocked') return { name, kind, status: OTHER_FILES_WORDS.blocked, action: null, actionLabel: '', muted: true, ask: false }
+  if (state === 'downloaded') return { name, kind, status: OTHER_FILES_WORDS.downloaded, action: null, actionLabel: '', muted: false, ask: false }
   if (state === 'downloading') {
     const size = Number(row?.size) || 0
     const percent = size > 0 ? Math.max(0, Math.min(99, Math.floor((Number(row?.downloaded) || 0) / size * 100))) : 0
     // Only a file the viewer brought in can be left out again; one that came with the episode goes with it.
     const mine = row?.broughtIn === true
-    return { name, kind, status: `${percent}%`, action: mine ? 'leave' : null, actionLabel: mine ? OTHER_FILES_WORDS.leave : '', muted: false }
+    return { name, kind, status: `${percent}%`, action: mine ? 'leave' : null, actionLabel: mine ? OTHER_FILES_WORDS.leave : '', muted: false, ask: false }
   }
-  return { name, kind, status: OTHER_FILES_WORDS.notDownloaded, action: 'bring', actionLabel: OTHER_FILES_WORDS.bring, muted: true }
+  return { name, kind, status: OTHER_FILES_WORDS.notDownloaded, action: 'bring', actionLabel: OTHER_FILES_WORDS.bring, muted: true, ask: asksFirst(row) }
 }
 
 /** "and 12 more files" for a release with more files than the list holds, '' for none. @param {unknown} more */

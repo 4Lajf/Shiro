@@ -2,26 +2,36 @@
 // and the one action it has. The rows are the engine's (torrentSelection.js `otherFileRows`).
 // Run: node --experimental-default-type=module scripts/other-files-selftest.mjs
 import assert from 'node:assert/strict'
-import { otherFileWords, moreFilesLine, OTHER_FILES_WORDS } from '../common/modules/otherFilesWords.js'
+import { otherFileWords, moreFilesLine, asksFirst, OTHER_FILES_WORDS } from '../common/modules/otherFilesWords.js'
 
 const row = (o) => ({ index: 4, path: 'Pack/Extras/Booklet.pdf', name: 'Booklet.pdf', size: 1000, kind: 'other', state: 'not_downloaded', withEpisode: false, broughtIn: false, downloaded: 0, ...o })
 
 // Left out by default: said so, and it can be brought in.
-assert.deepEqual(otherFileWords(row()), { name: 'Booklet.pdf', kind: '', status: 'Not downloaded', action: 'bring', actionLabel: 'Download this file too', muted: true })
+assert.deepEqual(otherFileWords(row()), { name: 'Booklet.pdf', kind: '', status: 'Not downloaded', action: 'bring', actionLabel: 'Download this file too', muted: true, ask: false })
 // Brought in by the viewer, on its way: its percent, and it can be left out again.
-assert.deepEqual(otherFileWords(row({ state: 'downloading', broughtIn: true, downloaded: 250 })), { name: 'Booklet.pdf', kind: '', status: '25%', action: 'leave', actionLabel: 'Stop downloading this file', muted: false })
+assert.deepEqual(otherFileWords(row({ state: 'downloading', broughtIn: true, downloaded: 250 })), { name: 'Booklet.pdf', kind: '', status: '25%', action: 'leave', actionLabel: 'Stop downloading this file', muted: false, ask: false })
 // Came with the episode: no action of its own (it goes with the episode).
-assert.deepEqual(otherFileWords(row({ name: 'Show - 01.eng.ass', kind: 'subtitle', state: 'downloading', withEpisode: true, downloaded: 999 })), { name: 'Show - 01.eng.ass', kind: 'Subtitles', status: '99%', action: null, actionLabel: '', muted: false })
+assert.deepEqual(otherFileWords(row({ name: 'Show - 01.eng.ass', kind: 'subtitle', state: 'downloading', withEpisode: true, downloaded: 999 })), { name: 'Show - 01.eng.ass', kind: 'Subtitles', status: '99%', action: null, actionLabel: '', muted: false, ask: false })
 assert.equal(otherFileWords(row({ state: 'downloading', broughtIn: true, downloaded: 1000 })).status, '99%', 'never "100%" before the engine says it is whole')
 assert.equal(otherFileWords(row({ state: 'downloading', broughtIn: true, size: 0 })).status, '0%')
 // Whole: said so, nothing to do.
-assert.deepEqual(otherFileWords(row({ kind: 'font', name: 'a.ttf', state: 'downloaded', withEpisode: true, downloaded: 1000 })), { name: 'a.ttf', kind: 'Font', status: 'Downloaded', action: null, actionLabel: '', muted: false })
+assert.deepEqual(otherFileWords(row({ kind: 'font', name: 'a.ttf', state: 'downloaded', withEpisode: true, downloaded: 1000 })), { name: 'a.ttf', kind: 'Font', status: 'Downloaded', action: null, actionLabel: '', muted: false, ask: false })
 assert.equal(otherFileWords(row({ kind: 'audio', state: 'downloaded' })).kind, 'Audio')
 // A file type the app never writes: shown as blocked, and it cannot be brought in.
 const blocked = otherFileWords(row({ name: 'setup.exe', state: 'blocked' }))
 assert.equal(blocked.action, null)
 assert.equal(blocked.status, OTHER_FILES_WORDS.blocked)
 assert.ok(/^Blocked/.test(blocked.status))
+// An archive can be brought in, but is asked about first (owner: other files come "with option to bring them in too"): it reads
+// as left out, with the same button, and says that the question comes; once it is on its way or whole it is a file like any other.
+const archive = otherFileWords(row({ name: 'Extras.zip', state: 'ask' }))
+assert.deepEqual(archive, { name: 'Extras.zip', kind: '', status: 'Not downloaded', action: 'bring', actionLabel: 'Download this file too', muted: true, ask: true })
+assert.equal(otherFileWords(row({ name: 'Extras.zip', state: 'not_downloaded', ask: 'archive' })).ask, true, 'the same when the engine sends a flag')
+assert.equal(otherFileWords(row({ name: 'Extras.zip', state: 'downloading', ask: 'archive', broughtIn: true })).ask, false)
+assert.equal(otherFileWords(row({ name: 'Extras.zip', state: 'downloaded', ask: 'archive' })).ask, false)
+assert.equal(asksFirst({ state: 'blocked', ask: true }), false, 'a blocked file is never asked about: it cannot be brought in')
+assert.equal(otherFileWords(row({ name: 'setup.iso', state: 'blocked', ask: true })).action, null)
+assert.ok(!/zip|rar|7z|unpack|extract|malware|virus/i.test(OTHER_FILES_WORDS.archiveQuestion), OTHER_FILES_WORDS.archiveQuestion)
 // A row with no name falls back to its path, then a dash; an unknown state reads as left out.
 assert.equal(otherFileWords({ path: 'a/b.txt', state: 'not_downloaded' }).name, 'a/b.txt')
 assert.equal(otherFileWords({}).name, '–')

@@ -11,10 +11,23 @@
   export let files = []
   /** How many more files the release has than the list holds. */
   export let more = 0
-  /** Bring a file in / leave a brought-in file out again, by its index in the release. @type {(index: number) => void} */
+  /** Bring a file in / leave a brought-in file out again, by its index in the release. `confirmed`: the viewer said yes to the
+   *  question an archive asks first. @type {(index: number, confirmed?: boolean) => void} */
   export let bring = () => {}
   /** @type {(index: number) => void} */
   export let leave = () => {}
+
+  /** The file whose question is open (its index), or null: an archive is asked about before it is brought in. */
+  let asking = null
+  function press (file, words) {
+    if (words.action === 'leave') return leave(file.index)
+    if (words.ask) asking = asking === file.index ? null : file.index
+    else bring(file.index)
+  }
+  function yes (file) {
+    asking = null
+    bring(file.index, true)
+  }
 </script>
 
 {#if files?.length}
@@ -29,9 +42,16 @@
           <span class='other-size'>{file.size ? fastPrettyBytes(file.size) : '—'}</span>
           <span class='other-status'>{words.status}</span>
           {#if words.action}
-            <button type='button' class='btn btn-sm btn-link other-action' use:click={() => (words.action === 'bring' ? bring(file.index) : leave(file.index))}>{words.actionLabel}</button>
+            <button type='button' class='btn btn-sm btn-link other-action' use:click={() => press(file, words)}>{words.actionLabel}</button>
           {/if}
         </li>
+        {#if asking === file.index && words.ask}
+          <li class='other-ask'>
+            <span>{OTHER_FILES_WORDS.archiveQuestion}</span>
+            <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' use:click={() => yes(file)}>{OTHER_FILES_WORDS.archiveYes}</button>
+            <button type='button' class='btn btn-sm btn-link text-muted' use:click={() => { asking = null }}>{OTHER_FILES_WORDS.archiveNo}</button>
+          </li>
+        {/if}
       {/each}
     </ul>
     {#if moreFilesLine(more)}<div class='other-more'>{moreFilesLine(more)}</div>{/if}
@@ -84,6 +104,13 @@
   }
   .other-status {
     flex-shrink: 0;
+  }
+  .other-ask {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 1rem;
+    padding: 0.2rem 0 0.6rem;
   }
   .other-action {
     flex-shrink: 0;
