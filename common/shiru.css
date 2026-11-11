@@ -1,0 +1,102 @@
+/* Shiru's own styles over upstream's common/css.css (loaded after it, themes.css and typography.css in main.js). What we added, and
+   the places where one of upstream's rules is undone as a whole, live here, so upstream's file merges without our lines inside it.
+   Edits inside upstream's own rules that no later rule can undo exactly (the press effect's selector list, the focus ring, the
+   hover zoom), and the link hover rules that scripts/plain-highlights-selftest.mjs reads in css.css, stay there. */
+
+:root {
+  /* Every tooltip and hover card wears the app's dropdown panel (owner 2026-11-03: tooltips in the app's style). */
+  --tip-bg: var(--dm-dropdown-menu-bg-color);
+  --tip-border: var(--dropdown-menu-border-width, 1px) solid var(--dm-dropdown-divider-bg-color);
+  --tip-radius: var(--dropdown-menu-border-radius, 0.4rem);
+  --tip-shadow: 0 0.5rem 1rem hsla(var(--black-color-hsl), 0.38), 0 1rem 3.5rem hsla(var(--black-color-hsl), 0.6);
+  --tip-divider: var(--dm-dropdown-divider-bg-color);
+}
+
+/* No coloured edge stripe: the fill carries the meaning (owner 2026-11-03, plain highlights only; over css.css's .alert). */
+.alert {
+  border-left: 0;
+}
+
+/* No ring on click (owner 2026-11-03: "it still has a weird outline when clicked"). Quartermoon draws a blue
+   0.2rem ring on every :focus of .btn and .form-control (a mouse click focuses them), and on :focus-visible links;
+   its focus variables are set back to the unfocused look here. */
+:root {
+  --lm-button-box-shadow-focus: var(--lm-button-box-shadow);
+  --dm-button-box-shadow-focus: var(--dm-button-box-shadow);
+  --dm-button-border-color-focus: var(--dm-button-border-color);
+  --lm-button-primary-box-shadow-focus: var(--lm-button-primary-box-shadow);
+  --dm-button-primary-box-shadow-focus: var(--dm-button-primary-box-shadow);
+  --lm-button-success-box-shadow-focus: var(--lm-button-success-box-shadow);
+  --dm-button-success-box-shadow-focus: var(--dm-button-success-box-shadow);
+  --lm-button-secondary-box-shadow-focus: var(--lm-button-secondary-box-shadow);
+  --dm-button-secondary-box-shadow-focus: var(--dm-button-secondary-box-shadow);
+  --lm-button-danger-box-shadow-focus: var(--lm-button-danger-box-shadow);
+  --dm-button-danger-box-shadow-focus: var(--dm-button-danger-box-shadow);
+  --lm-input-box-shadow-focus: var(--lm-input-box-shadow);
+  --dm-input-box-shadow-focus: var(--dm-input-box-shadow);
+  --lm-input-invalid-box-shadow-focus: var(--lm-input-invalid-box-shadow);
+  --dm-input-invalid-box-shadow-focus: var(--dm-input-invalid-box-shadow);
+  --lm-form-range-slider-thumb-box-shadow-focus: var(--lm-form-range-slider-thumb-box-shadow);
+  --dm-form-range-slider-thumb-box-shadow-focus: var(--dm-form-range-slider-thumb-box-shadow);
+  --lm-modal-close-box-shadow-focus: var(--lm-modal-close-box-shadow);
+  --dm-modal-close-box-shadow-focus: var(--dm-modal-close-box-shadow);
+  --dm-modal-close-border-color-focus: var(--dm-modal-close-border-color);
+  --lm-hyperlink-box-shadow-focus-visible: none;
+  --dm-hyperlink-box-shadow-focus-visible: none;
+  --lm-link-badge-group-box-shadow-focus-visible: none;
+  --dm-link-badge-group-box-shadow-focus-visible: none;
+  --lm-collapse-header-focus-effect-box-shadow: none;
+  --dm-collapse-header-focus-effect-box-shadow: none;
+}
+
+/* Content fades in where it loads, without moving (over css.css's .load-in; a later @keyframes of the same name wins). */
+.load-in {
+  animation: .35s ease 0s 1 load-in;
+  will-change: opacity;
+}
+@keyframes load-in {
+  0% { opacity: 0 }
+  100% { opacity: 1 }
+}
+
+/* .skeloader for an <img>, which cannot hold the ::before sweep: the same base and band, drawn as a background three times the
+   image's width so the band crosses it exactly as the sweep does. */
+.skeleton-img {
+  background-color: var(--skeleton-swipe-background) !important;
+  background-image: linear-gradient(to right, transparent 33.333%, hsla(var(--dark-color-hsl), 0.5) 50%, transparent 66.667%);
+  background-size: 300% 100%;
+  background-repeat: no-repeat;
+  animation: skeleton-img-swipe 1s infinite;
+  animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+}
+@keyframes skeleton-img-swipe {
+  0% { background-position: 100% 0 }
+  100% { background-position: 0% 0 }
+}
+
+/* A zoomed button counts toward its scroll container's overflow, so a button flush with a scroller's edge grows past
+   it on hover and the scroller shows a scrollbar (owner 2026-11-03: "hover on trash bin brings the scrollbar"). A
+   scroller holding such buttons wears .zoom-room: padding the zoom grows into, cancelled by an equal negative margin
+   so nothing moves. 0.4rem covers the 1.1 zoom on buttons up to 8rem across. */
+.zoom-room {
+  padding: 0.4rem;
+  margin: -0.4rem;
+}
+/* Delayed hover tooltip (see modules/lib/hoverTip.js). Portaled to <body>, so it cannot
+   live in a component's scoped styles. Explains something the user was not looking for,
+   so it stays quiet: no arrow, no animation, and never intercepts the pointer. */
+.shiru-hover-tip {
+  position: fixed;
+  z-index: 100002;
+  max-width: 32rem;
+  padding: 0.6rem 0.85rem;
+  border-radius: var(--tip-radius);
+  background: var(--tip-bg);
+  border: var(--tip-border);
+  box-shadow: var(--tip-shadow);
+  color: var(--dm-base-text-color);
+  font-size: 1.25rem;
+  line-height: 1.35;
+  white-space: pre-line;
+  pointer-events: none;
+}
