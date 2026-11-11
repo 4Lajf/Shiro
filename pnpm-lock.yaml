@@ -14,6 +14,9 @@ patchedDependencies:
   '@capacitor/local-notifications':
     hash: 92e9cb4b54ea8684b0027c29ec61d24c886b142730b548ae3199be718f58a638
     path: patches/@capacitor__local-notifications.patch
+  bittorrent-tracker@11.2.3:
+    hash: f909a821968e685c85c36b99fbc6b9247f8ad99bf032dd1ac1f9fa0609f84dc5
+    path: patches/bittorrent-tracker@11.2.3.patch
   cordova-plugin-apkupdater:
     hash: 6efbafdbdca79d50b2e3016fca9da323ba046d9a6d8834571050e1827f587c37
     path: patches/cordova-plugin-apkupdater.patch
@@ -172,7 +175,7 @@ importers:
     dependencies:
       bittorrent-tracker:
         specifier: ^11.2.3
-        version: 11.2.3
+        version: 11.2.3(patch_hash=f909a821968e685c85c36b99fbc6b9247f8ad99bf032dd1ac1f9fa0609f84dc5)
       matroska-metadata:
         specifier: file:../vendor/matroska-metadata
         version: file:vendor/matroska-metadata
@@ -7663,7 +7666,7 @@ snapshots:
       - react-native-b4a
       - supports-color
 
-  bittorrent-tracker@11.2.3:
+  bittorrent-tracker@11.2.3(patch_hash=f909a821968e685c85c36b99fbc6b9247f8ad99bf032dd1ac1f9fa0609f84dc5):
     dependencies:
       '@thaunknown/simple-peer': 10.1.1
       '@thaunknown/simple-websocket': 9.1.4(bufferutil@4.1.0)(utf-8-validate@6.0.6)
@@ -10502,7 +10505,7 @@ snapshots:
 
   p2pt@1.6.2:
     dependencies:
-      bittorrent-tracker: 11.2.3
+      bittorrent-tracker: 11.2.3(patch_hash=f909a821968e685c85c36b99fbc6b9247f8ad99bf032dd1ac1f9fa0609f84dc5)
       uint8-util: 2.3.2
     optionalDependencies:
       '@roamhq/wrtc': 0.9.1
@@ -11730,7 +11733,7 @@ snapshots:
     dependencies:
       bittorrent-dht: 11.0.12
       bittorrent-lsd: 2.0.3
-      bittorrent-tracker: 11.2.3
+      bittorrent-tracker: 11.2.3(patch_hash=f909a821968e685c85c36b99fbc6b9247f8ad99bf032dd1ac1f9fa0609f84dc5)
       debug: 4.4.3
       run-parallel: 1.2.0
     transitivePeerDependencies:
