@@ -211,9 +211,9 @@ assert.equal(syoboiProgramsUrl([], 0, 1), null)
 // The main process reads it (no CORS in the renderer); the web build has none; the poster asks for its show's programmes.
 const root = new URL('../../../', import.meta.url)
 const read = (p) => fs.readFileSync(new URL(p, root), 'utf8')
-assert.match(read('electron/src/main/util.js'), /ipcMain\.handle\('common:syoboiPrograms'/)
+assert.match(read('electron/src/main/shiruMain.js'), /ipcMain\.handle\('common:syoboiPrograms'/)
 // Syoboi blocks an address for hours when asked too often: its retry-after is honoured, a failure waits 30 minutes, the window starts on the hour.
-assert.match(read('electron/src/main/util.js'), /if \(Date\.now\(\) < syoboiBlockedUntil\) return null/)
+assert.match(read('electron/src/main/shiruMain.js'), /if \(Date\.now\(\) < syoboiBlockedUntil\) return null/)
 assert.match(read('common/modules/seasonal/syoboi.js'), /const now = Math\.floor\(Date\.now\(\) \/ HOUR\) \* HOUR/)
 assert.match(read('common/modules/seasonal/syoboi.js'), /asked\.set\(id, Date\.now\(\) - REFRESH \+ 30 \* 60 \* 1000\)/)
 assert.match(read('electron/src/preload/preload.js'), /syoboiPrograms: \(tids, fromMs, toMs\) => ipcRenderer\.invoke\('common:syoboiPrograms', tids, fromMs, toMs\)/)

@@ -125,7 +125,7 @@ function harness (directAnswer = parsed) {
   assert.match(read('common/modules/malEpisodesDirect.js'), /minTime: 1000/, 'one MyAnimeList read a second at most')
   assert.match(read('common/modules/bridge.js'), /malEpisodes: async \(\) => null/)
   assert.match(read('electron/src/preload/preload.js'), /malEpisodes: \(idMal, page\) => ipcRenderer\.invoke\('common:malEpisodes', idMal, page\)/)
-  const main = read('electron/src/main/util.js')
+  const main = read('electron/src/main/shiruMain.js')
   assert.match(main, /ipcMain\.handle\('common:malEpisodes'/)
   assert.match(main, /myanimelist\.net\/anime\/\$\{id\}\/_\/episode\?offset=/)
   assert.match(main, /parseMalEpisodePage\(await res\.text\(\), n\)/)
