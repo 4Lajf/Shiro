@@ -75,6 +75,8 @@ async function member (code) {
     net,
     /** This member's questions put since last read (its own toast id tells them from the other members'). */
     questions: () => { const mine = x.shown.filter((s) => s.id === questionId && s.action); x.shown = x.shown.filter((s) => s.id !== questionId); globalThis.__lobby.shown = x.shown; return mine },
+    /** The same without taking them: whether a question with this title is waiting for this member. */
+    asked: (title) => x.shown.some((s) => s.id === questionId && s.action && s.title === title),
     hosts: []
   }
   client.addEventListener('host', ({ detail }) => m.hosts.push(detail))
@@ -219,7 +221,9 @@ await ok('the host hands the role on: the viewer\'s yes does not pass to the new
   await quiet()
   assert.deepEqual(x.added, [])
   next.client.magnetLink(B)
-  await until('the viewer is asked about the new host', () => x.shown.some((s) => s.action && s.title.startsWith('This lobby has a new host')))
+  // Wait for the VIEWER's own question: every member's questions land in the same list, and another member's can come first
+  // (2026-11-12: the whole test failed here once under load with "asked again", and passed three times alone).
+  await until('the viewer is asked about the new host', () => viewer.asked('This lobby has a new host. Do you trust it?'))
   const asked = viewer.questions().find((s) => s.title === 'This lobby has a new host. Do you trust it?')
   assert.ok(asked, 'asked again')
   assert.deepEqual(namedBy(asked), ['Show - 02.mkv', B.hash])
