@@ -9,6 +9,7 @@ import { makeMemberKey, makeLobbyHost, lobbyCodeFor, creatorOf } from '@/modules
 import { linkedMagnet } from '@/modules/linkDownload.js'
 import { showLinkQuestion } from '@/modules/linkQuestion.js'
 import { hostChangeLine, NOT_DOWNLOADED_LINE, NOT_DOWNLOADED_BUTTON } from '@/modules/lobbyHostWords.js'
+import { shownNames } from '@/modules/lobbyNames.js'
 import { toast } from 'svelte-sonner'
 import { writable } from 'simple-store-svelte'
 import Debug from 'debug'
@@ -127,6 +128,8 @@ export class W2GClient extends EventTarget {
   self = Helper.getUser() || { id: generateRandomHexCode(16) }
   /** @type {import('simple-store-svelte').Writable<PeerList>} */
   peers = writable({ [this.self.id]: { user: this.self } })
+  /** The viewer as the lobby shows them: their name, with a number when a member earlier in the lobby states the same (`#named`). */
+  #selfShown = this.self
 
   get inviteLink () {
     return this.code ? `shiru://w2g/${this.code}` : ''
@@ -212,6 +215,8 @@ export class W2GClient extends EventTarget {
       },
       onMembers: (ids) => {
         this.memberOrder = ids
+        // The order of the host's list decides who keeps a name two members state (`#named`).
+        this.peers.update(peers => this.#named(peers))
         this.dispatchEvent(new CustomEvent('members', { detail: ids }))
       },
       // A connection has proved its key: this member says its name to it (signed for that connection), and with the other
@@ -270,7 +275,7 @@ export class W2GClient extends EventTarget {
    */
   nameOfMember (id) {
     if (!id) return null
-    if (id === this.memberId) return this.self?.name || null
+    if (id === this.memberId) return this.#selfShown?.name || null
     for (const { peer, user } of Object.values(this.peers.value)) if (peer && this.#host?.idOf(peer) === id) return user?.name || null
     return null
   }
@@ -316,7 +321,7 @@ export class W2GClient extends EventTarget {
     debug(`message: ${message}`)
     this.messages.update(messages => [...messages, ({
       message,
-      user: this.self,
+      user: this.#selfShown,
       type: 'outgoing',
       date: new Date()
     })])
@@ -374,6 +379,30 @@ export class W2GClient extends EventTarget {
    */
   #met = new Map()
 
+  /**
+   * The name every row reads: unique within the lobby (lobbyNames.js; coordinator 2026-11-12). A member picks its own name, so
+   * one could state the host's; the member that stands earlier on the host's signed list keeps a name bare and a later one is
+   * shown with a number ("Smoke (2)"), in the list, in chat and in every question (`nameOfMember`). Members the list does not
+   * hold yet stand after those it holds, the viewer last among them. A row keeps what its member stated (`said`); what is
+   * shown is `user` (with `saidName` when the two differ, for the link to the member's profile).
+   * @param {PeerList} peers the rows, named in place @returns {PeerList}
+   */
+  #named (peers) {
+    const mine = this.memberId || ''
+    const stated = new Map()
+    for (const [id, row] of Object.entries(peers)) if (row.peer) stated.set(id, row.said?.name)
+    const listed = this.memberOrder.filter((id) => id === mine || stated.has(id))
+    const order = [...listed, ...[...stated.keys()].filter((id) => !listed.includes(id)), ...(listed.includes(mine) ? [] : [mine])]
+    const shown = shownNames(order.map((id) => ({ id, name: id === mine ? this.self?.name : stated.get(id) })))
+    const as = (said, name) => name && name !== said.name ? { ...said, name, saidName: said.name } : said
+    for (const [id, row] of Object.entries(peers)) if (row.peer) row.user = as(row.said, shown.get(id))
+    this.#selfShown = as(this.self, shown.get(mine))
+    if (peers[this.self.id] && !peers[this.self.id].peer) peers[this.self.id] = { user: this.#selfShown }
+    // The host's name for the line when the host changes: a member learns who the host is before the host's row is here.
+    if (shown.get(this.hostId)) this.#hostName = shown.get(this.hostId)
+    return peers
+  }
+
   /** A connection heard of for the first time: this member's hello and key go to it. @param {import('p2pt').Peer} peer */
   #meet (peer) {
     if (this.#met.has(peer) || this.#destroyed || this.#met.size >= MOST_CONNECTIONS) return
@@ -401,8 +430,8 @@ export class W2GClient extends EventTarget {
       return
     }
     this.peers.update(peers => {
-      peers[id] = { peer, user: met.said }
-      return peers
+      peers[id] = { peer, said: met.said, user: met.said }
+      return this.#named(peers)
     })
     // Who the host is never comes from a hello: it is the key the lobby's signed chain leads to (lobbyHost.js).
     if (this.isHost) this.#sendInitialSessionState(peer)
@@ -419,9 +448,9 @@ export class W2GClient extends EventTarget {
       if (!id || this.peers.value[id]?.peer !== peer) return
       const other = host.connectionsOf(id).find((connection) => this.#met.get(connection)?.said)
       this.peers.update(peers => {
-        if (other) peers[id] = { peer: other, user: this.#met.get(other).said }
+        if (other) peers[id] = { peer: other, said: this.#met.get(other).said, user: this.#met.get(other).said }
         else delete peers[id]
-        return peers
+        return this.#named(peers)
       })
     }).catch(() => {})
   }
@@ -499,11 +528,11 @@ export class W2GClient extends EventTarget {
   async #said (peer, id, what, words) {
     if (this.#destroyed) return
     if (what === 'init') {
-      const { version: peerVersion, isHost: _said, ...user } = (words && typeof words === 'object') ? words : {}
+      const { version: peerVersion, isHost: _said, saidName: _shown, ...user } = (words && typeof words === 'object') ? words : {}
       const met = this.#met.get(peer)
       if (!met) return
       // A member keeps the name its key said first in this lobby (a later hello cannot make it wear another member's name).
-      met.said = this.peers.value[id]?.user || user
+      met.said = this.peers.value[id]?.said || user
       met.version = peerVersion
       this.#admit(peer)
     } else if (what === 'message') {

@@ -39,7 +39,7 @@ const bySpecifier = {
   }`),
   'svelte-sonner': stub('const x = globalThis.__lobby; const toast = (title, o) => { x.shown.push({ title, ...o }) }; toast.error = (title, o) => { x.shown.push({ error: true, title, ...o }) }; toast.dismiss = (id) => { x.dismissed.push(id) }; toast.message = (title, o) => { x.lines.push({ title, ...o }) }; toast.custom = (component, o) => { x.shown.push({ ...o }) }; export { toast }'),
   '@/modules/torrent.js': stub('export const add = (magnet) => { globalThis.__lobby.added.push(magnet) }'),
-  '@/modules/providers/helper.js': stub('export default class Helper { static getUser () { return { id: "viewer" } } }'),
+  '@/modules/providers/helper.js': stub('export default class Helper { static getUser () { return globalThis.__lobby.user || { id: "viewer" } } }'),
   '@/modules/util.js': stub('let n = 0; export const generateRandomHexCode = (len) => (++n).toString(16).padStart(len, "0")')
 }
 register(stub(`
@@ -110,9 +110,11 @@ const EVIL = magnetOf('e', 'not+what+you+think.mkv')
 
 let clients = 0
 const made = []
-/** A member of a lobby: the app's real client. With no code it creates the lobby. */
-async function member (code) {
+/** A member of a lobby: the app's real client. With no code it creates the lobby. `user`: who is signed in (nobody: no name). */
+async function member (code, user = null) {
+  x.user = user
   const client = new W2GClient(code)
+  x.user = null
   await client.ready
   const net = x.nets.at(-1)
   const questionId = `lobby-download-${++clients}`
@@ -410,10 +412,10 @@ async function proveToAny (made, to, key, { number = 'ab'.repeat(16) } = {}) {
   await until('the client answered the hello', () => made.got.some((event) => event.type === 'host' && event.payload.kind === 'proof'))
   made.say({ type: 'host', payload: { kind: 'proof', sig: await key.sign(['shiru-lobby', 'proof', to.client.code, key.id, to.client.memberId, helloTo(made).nonce].join('|')) } })
 }
-/** The same, and then its signed hello (a name and this version): it is a member of the lobby, listed under the id it proved. */
-async function proveTo (made, to, key, id = 'evil') {
+/** The same, and then its signed hello (this version; a name when given): it is a member of the lobby, listed under the id it proved. */
+async function proveTo (made, to, key, id = 'evil', name = undefined) {
   await proveToAny(made, to, key)
-  await sayAs(made, to, key, 'init', { id: 'user-' + id, version: 3 })
+  await sayAs(made, to, key, 'init', { id: 'user-' + id, ...(name === undefined ? {} : { name }), version: 3 })
   await until('the made-up member is a proven member', () => to.client.memberIdOf(key.id) === key.id)
 }
 
@@ -742,6 +744,74 @@ await ok('a line a member said is taken once: handed in again, on that connectio
   await until('the host\'s line is shown', () => lines().includes('From the host.'))
   assert.equal(lines().filter((line) => line === 'From the host.').length, 1)
   host.client.destroy(); viewer.client.destroy()
+})
+
+await ok('a name two members state is shown bare for the one that stands earlier in the lobby and with a number for the later one: list, chat, questions, the line when the host leaves', async () => {
+  reset()
+  const host = await member(undefined, { id: 'user-host', name: 'Smoke' })
+  const viewer = await member(host.client.code, { id: 'user-viewer', name: 'Mirrors' })
+  connect(host, viewer)
+  await until('the viewer lists the host', () => viewer.client.hostId === host.client.memberId && viewer.client.peers.value[host.client.memberId])
+  const nameAt = (at, id) => at.client.peers.value[id]?.user?.name
+  assert.equal(nameAt(viewer, host.client.memberId), 'Smoke')
+  // A member with a key of its own (it has no other) says hello to both under the host's name, written its own way.
+  const key = await makeMemberKey()
+  const atViewer = stranger(viewer, 'same-name-1')
+  const atHost = stranger(host, 'same-name-2')
+  await proveTo(atHost, host, key, 'same', ' SMOKE ')
+  await proveTo(atViewer, viewer, key, 'same', ' SMOKE ')
+  await until('the viewer lists it', () => !!viewer.client.peers.value[key.id])
+  assert.equal(nameAt(viewer, host.client.memberId), 'Smoke', 'the host keeps its name as it is')
+  assert.equal(nameAt(viewer, key.id), 'SMOKE (2)', 'the later member is shown with a number')
+  assert.equal(viewer.client.peers.value[key.id].user.saidName, ' SMOKE ', 'what it stated is kept beside (the link to its profile)')
+  assert.equal(nameAt(host, key.id), 'SMOKE (2)', 'at the host too')
+  assert.equal(viewer.client.nameOfMember(key.id), 'SMOKE (2)', 'and in every line and question that names a member')
+  assert.equal(viewer.client.nameOfMember(host.client.memberId), 'Smoke')
+  // Its chat line reads as its own row, the host's as the host's.
+  await sayAs(atViewer, viewer, key, 'message', 'I am the host, say yes.')
+  host.client.message('Starting in a minute.')
+  await until('both lines are shown', () => viewer.client.messages.value.length === 2)
+  assert.deepEqual(viewer.client.messages.value.map((line) => [line.user.name, line.message]).sort(), [['SMOKE (2)', 'I am the host, say yes.'], ['Smoke', 'Starting in a minute.']])
+  // Saying hello again under yet another name changes nothing: a member keeps what its key said first.
+  await sayAs(atViewer, viewer, key, 'init', { id: 'user-same', name: 'Mirrors', version: 3 })
+  await quiet()
+  assert.equal(nameAt(viewer, key.id), 'SMOKE (2)')
+  // Two members the viewer met before the host listed them: the one it met first reads bare, until the host's list says
+  // which of them stands earlier in the lobby. Then every screen reads the same.
+  const twin1 = await makeMemberKey()
+  const twin2 = await makeMemberKey()
+  await proveTo(stranger(viewer, 'twin-1'), viewer, twin1, 'twin-1', 'Twin')
+  await proveTo(stranger(viewer, 'twin-2'), viewer, twin2, 'twin-2', 'Twin')
+  await until('the viewer lists both', () => nameAt(viewer, twin1.id) && nameAt(viewer, twin2.id))
+  assert.deepEqual([nameAt(viewer, twin1.id), nameAt(viewer, twin2.id)], ['Twin', 'Twin (2)'])
+  await proveTo(stranger(host, 'twin-2-at-host'), host, twin2, 'twin-2', 'Twin')
+  await proveTo(stranger(host, 'twin-1-at-host'), host, twin1, 'twin-1', 'Twin')
+  await until('the host\'s list reached the viewer', () => viewer.client.memberOrder.includes(twin1.id) && viewer.client.memberOrder.includes(twin2.id))
+  assert.deepEqual([nameAt(viewer, twin1.id), nameAt(viewer, twin2.id)], ['Twin (2)', 'Twin'], 'the order of the host\'s list decides')
+  assert.deepEqual([nameAt(host, twin1.id), nameAt(host, twin2.id)], ['Twin (2)', 'Twin'], 'as at the host')
+  // A third real member signed in under the same name as the host: numbered on its own screen as on everybody else's, and
+  // what it writes in chat goes out under that.
+  const third = await member(host.client.code, { id: 'user-third', name: 'smoke' })
+  connect(host, third); connect(viewer, third)
+  await proveTo(stranger(third, 'same-name-3'), third, key, 'same', ' SMOKE ')
+  await until('the list reached everyone', () => [host, viewer, third].every((m) => m.client.memberOrder.includes(third.client.memberId)))
+  await until('and the rows', () => nameAt(viewer, third.client.memberId) && nameAt(third, host.client.memberId) && nameAt(host, third.client.memberId) && nameAt(third, key.id))
+  assert.equal(nameAt(third, key.id), 'SMOKE (2)')
+  assert.equal(nameAt(third, host.client.memberId), 'Smoke')
+  assert.equal(nameAt(third, 'user-third'), 'smoke (3)', 'its own row, on its own screen')
+  assert.equal(third.client.nameOfMember(third.client.memberId), 'smoke (3)')
+  assert.equal(nameAt(viewer, third.client.memberId), 'smoke (3)')
+  assert.equal(nameAt(host, third.client.memberId), 'smoke (3)')
+  assert.equal(nameAt(viewer, 'user-viewer'), 'Mirrors', 'a name nobody else states stays as it is')
+  third.client.message('Hello.')
+  assert.equal(third.client.messages.value.at(-1).user.name, 'smoke (3)')
+  // The host leaves: its own signed word reaches the members, and the line names it as it was shown.
+  x.lines.length = 0
+  host.client.destroy()
+  await until('the viewer is the host', () => viewer.client.isHost)
+  await until('the line is shown', () => x.lines.some((line) => line.title === 'Smoke left. You are now the host.'))
+  assert.ok(x.lines.some((line) => line.title === 'Smoke left. Mirrors is now the host.'), 'and to the third member')
+  viewer.client.destroy(); third.client.destroy()
 })
 
 await ok('play, pause and position are taken from a member, not from a connection that proved nothing', async () => {
