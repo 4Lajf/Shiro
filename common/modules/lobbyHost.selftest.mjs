@@ -539,12 +539,14 @@ await ok('the proof of a key counts for one connection: a member on two connecti
   const queue = []
   const sent = []
   const provenAt = { host: [], member: [] }
+  const saidTo = { host: [], member: [] }
   const lists = {}
   const make = (name, key) => makeLobbyHost({
     code,
     key,
     send: (peer, message) => { const copy = JSON.parse(JSON.stringify(message)); sent.push({ on: peer.name, message: copy }); queue.push({ to: peer.far, message: copy }) },
     onProven: (peer, id) => provenAt[name].push([peer.name, id]),
+    onSaid: (peer, id, what, words) => saidTo[name].push([peer.name, id, what, words]),
     onMembers: (ids) => { lists[name] = ids }
   })
   const host = make('host', creatorKey)
@@ -574,6 +576,25 @@ await ok('the proof of a key counts for one connection: a member on two connecti
   assert.deepEqual([host.connectionsOf(creatorKey.id), host.connectionsOf('0'.repeat(32)), member.connectionsOf(creatorKey.id)], [[], [], [m1, m2]], 'the connections of that member, and of nobody else')
   assert.deepEqual(lists.host, [creatorKey.id, memberKey.id], 'one member, listed once')
   assert.equal(await member.hostId(), creatorKey.id)
+  // A line a member says is signed for one connection and numbered: taken once, there, as written; from nobody otherwise.
+  assert.equal(await host.say(h1, 'message', 'Starting.'), true)
+  await pump()
+  assert.deepEqual(saidTo.member, [['m1', creatorKey.id, 'message', 'Starting.']], 'the member takes it as the host\'s own word')
+  const line = sent.findLast((entry) => entry.on === 'h1' && entry.message.kind === 'said').message
+  await member.receive(m1, line)
+  assert.equal(saidTo.member.length, 1, 'the same line again is not taken twice')
+  await member.receive(m2, line)
+  assert.equal(saidTo.member.length, 1, 'nor on another connection of the same member: it was said for the first')
+  await member.receive(m1, { ...line, seq: line.seq + 1 })
+  await member.receive(m1, { ...line, seq: line.seq + 1, words: 'Stopping.' })
+  await member.receive(m1, { ...line, seq: line.seq + 1, what: 'reject' })
+  assert.equal(saidTo.member.length, 1, 'a changed number, a changed word or a changed kind is not what was signed')
+  assert.equal(await host.say({ name: 'nobody' }, 'message', 'x'), false, 'nothing is said to a connection that proved nothing')
+  assert.equal(await host.say(h1, 'message', 'x'.repeat(9000)), false, 'a line longer than a line may be is not said')
+  await member.receive(m1, { ...line, seq: 40, words: 'y'.repeat(9000) })
+  await host.say(h1, 'message', { several: ['words', 1] })
+  await pump()
+  assert.deepEqual(saidTo.member.slice(1), [['m1', creatorKey.id, 'message', { several: ['words', 1] }]], 'and one handed in is not taken; the next line arrives')
   // The member's proof for the first connection, handed in on a third one that says hello with the same key: not a proof there.
   const [h3] = wire(3)
   host.connected(h3)

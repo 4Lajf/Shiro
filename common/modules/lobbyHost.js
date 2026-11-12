@@ -30,6 +30,10 @@
  *   counted that member as the host at once).
  * - A member that reaches its host and is told a take-over of that host's term hands it to the host, and passes the host's
  *   answer on. When the host changes, the list and download held from the earlier one are dropped, whatever their numbers.
+ * - The proof says who is at the far end of a connection, not who carries it: somebody between two members can hand each
+ *   one's hello and proof to the other, and its connection then counts as theirs. So everything that counts is signed by the
+ *   member itself: the host's records as above, and what a member says for the lobby client (its name, a chat line, "you are
+ *   turned away": `say`), for the one connection and with a running number. The one in between is then only a wire.
  *
  * What it does not stop is written out in the design note (.local/code-reduction/design-2026-11-12-watch-together-host.md):
  * joining early to be next in line, and a false take-over believed by members who cannot reach the host at that moment
@@ -116,6 +120,10 @@ export function creatorOf (code) {
 
 // —— What is signed ——
 const proofText = (code, signerId, forId, nonce) => ['shiru-lobby', 'proof', code, signerId, forId, nonce].join('|')
+// A line a member says on one connection: for the fresh number the OTHER side gave that connection, with a running number.
+const saidText = (code, signerId, nonce, seq, what, words) => ['shiru-lobby', 'said', code, signerId, nonce, seq, what, JSON.stringify(words)].join('|')
+/** Longest line a member may say (its words as JSON). */
+export const MOST_SAID = 8192
 const listText = (code, list) => ['shiru-lobby', 'list', code, list.term, list.seq, JSON.stringify(list.members)].join('|')
 const pickText = (code, pick) => ['shiru-lobby', 'pick', code, pick.term, pick.seq, JSON.stringify(pick.magnet)].join('|')
 const handoverText = (code, link) => ['shiru-lobby', 'handover', code, link.term, link.to].join('|')
@@ -188,13 +196,14 @@ export function chainWins (theirs, mine) {
  *   onPick?: (pick: { magnet: string, hostId: string, term: number, seq: number }) => void,
  *   onMembers?: (ids: string[]) => void,
  *   onProven?: (peer: any, id: string) => void,
+ *   onSaid?: (peer: any, id: string, what: string, words: any) => void,
  *   now?: () => number,
  *   random?: () => string,
  *   subtle?: SubtleCrypto
  * }} o `send`: hand a message to one connection; `onHost`: the host is known or changed; `onPick`: the host named a
  *   download (never called for one the host did not sign); `onMembers`: the host's list changed (ids in join order)
  */
-export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = () => {}, onMembers = () => {}, onProven = () => {}, now = Date.now, random = () => toHex(globalThis.crypto.getRandomValues(new Uint8Array(16))), subtle = globalThis.crypto.subtle }) {
+export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = () => {}, onMembers = () => {}, onProven = () => {}, onSaid = () => {}, now = Date.now, random = () => toHex(globalThis.crypto.getRandomValues(new Uint8Array(16))), subtle = globalThis.crypto.subtle }) {
   const known = new Map()
   /** @type {Map<any, { nonce: string, key?: string, id?: string, proven: boolean, told?: string }>} */
   const peers = new Map()
@@ -435,7 +444,7 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
     /** A connection opened: say hello with this member's key and a fresh number for the other side to sign. */
     connected (peer) {
       const nonce = random()
-      peers.set(peer, { nonce, proven: false })
+      peers.set(peer, { nonce, proven: false, sent: 0, got: 0 })
       send(peer, { kind: 'hello', key: key.publicKey, nonce })
     },
 
@@ -462,6 +471,7 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
           if (id === key.id) return // the same key by its fingerprint, however it was spelled
           entry.key = message.key
           entry.id = id
+          entry.theirNonce = message.nonce
           send(peer, { kind: 'proof', sig: await key.sign(proofText(code, key.id, entry.id, message.nonce)) })
         } else if (message.kind === 'proof') {
           if (entry.proven || !entry.key) return
@@ -477,7 +487,35 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
         } else if (message.kind === 'state') {
           if (!entry.proven) return
           await takeState(peer, message)
+        } else if (message.kind === 'said') {
+          // A line of the member this connection proved to be: signed by that member's key for the number THIS side gave the
+          // connection, so a line said to somebody else, or made by whoever carries the connection, is nobody's; and numbered,
+          // so an earlier line is not taken twice.
+          if (!entry.proven || typeof message.what !== 'string' || message.what.length > 32 || !wholeNumber(message.seq) || message.seq <= entry.got) return
+          let text
+          try { text = saidText(code, entry.id, entry.nonce, message.seq, message.what, message.words) } catch (_) { return }
+          if (text.length > MOST_SAID || !await signedBy(entry.key, text, message.sig, subtle)) return
+          entry.got = message.seq
+          onSaid(peer, entry.id, message.what, message.words)
         }
+      })
+    },
+
+    /**
+     * Say a line to one connection that has proved its key: the member's name, a chat line, "you are turned away". It is
+     * signed for that connection (`saidText`), so the other side takes it as this member's and nobody in between can make one.
+     * False when the connection has proved nothing (there is nobody to say it to).
+     * @param {any} peer @param {string} what the kind of line @param {any} words
+     */
+    say (peer, what, words) {
+      return queued(async () => {
+        const entry = peers.get(peer)
+        if (closed || !entry?.proven) return false
+        const text = saidText(code, key.id, entry.theirNonce, entry.sent + 1, what, words)
+        if (text.length > MOST_SAID) return false // longer than the other side takes
+        const seq = ++entry.sent
+        send(peer, { kind: 'said', what, words, seq, sig: await key.sign(text) })
+        return true
       })
     },
 

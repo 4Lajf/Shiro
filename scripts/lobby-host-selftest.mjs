@@ -179,6 +179,8 @@ await ok('whoever creates a lobby is its host; its code carries the creator\'s k
   await until('the viewer knows the host', () => viewer.client.hostId === host.client.memberId)
   await until('the list reached the viewer', () => viewer.client.memberOrder.length === 2)
   assert.deepEqual(viewer.client.memberOrder, [host.client.memberId, viewer.client.memberId])
+  // (A member's row comes with its signed hello, a moment after its key is proved.)
+  await until('the host has its row in the viewer\'s list', () => !!viewer.client.peers.value[host.client.memberId])
   assert.equal(viewer.client.memberIdOf(host.client.memberId), host.client.memberId, 'the screen can tell which member is which: its row is the id it proved')
   assert.deepEqual(Object.keys(viewer.client.peers.value).sort(), [host.client.memberId, 'viewer'].sort(), 'one row for the viewer, one for the host')
   assert.deepEqual(viewer.hosts, [{ id: host.client.memberId, mine: false, term: 1, why: 'start', creator: true }])
@@ -194,6 +196,7 @@ await ok('two members that reach each other over more than one channel still lea
     connect(host, viewer)
     await until('the viewer knows the host', () => viewer.client.hostId === host.client.memberId)
     await until('the list reached the viewer', () => viewer.client.memberOrder.length === 2)
+    await until('each has the other\'s row', () => !!viewer.client.peers.value[host.client.memberId] && !!host.client.peers.value[viewer.client.memberId])
     assert.equal(viewer.client.memberIdOf(host.client.memberId), host.client.memberId, 'the viewer\'s list can mark the host')
     assert.equal(host.client.memberIdOf(viewer.client.memberId), viewer.client.memberId, 'the host\'s list can offer "Make host"')
     assert.deepEqual(Object.keys(host.client.peers.value).sort(), [viewer.client.memberId, 'viewer'].sort(), 'two connections of one member are one row')
@@ -245,7 +248,7 @@ await ok('a member cannot be the host by saying so, by naming a download, or by 
   const evil = stranger(viewer)
   const key = await makeMemberKey()
   // The old ways: a hello that says "I am the host", and a download named in a plain message (also under the host's ids).
-  evil.say({ type: 'init', payload: { id: 'user-evil', isHost: true, version: 2 } })
+  evil.say({ type: 'init', payload: { id: 'user-evil', isHost: true, version: 3 } })
   evil.say({ type: 'magnet', payload: EVIL })
   evil.say({ type: 'magnet', payload: { ...EVIL, hostId: host.client.memberId, id: host.net.id } })
   // The new way, without the host's key: its own key in a hello, a chain that starts at its own key, a pick it signed itself.
@@ -253,6 +256,7 @@ await ok('a member cannot be the host by saying so, by naming a download, or by 
   await until('the client answered the hello', () => evil.got.some((event) => event.type === 'host' && event.payload.kind === 'proof'))
   const mine = evil.got.find((event) => event.type === 'host' && event.payload.kind === 'hello').payload
   evil.say({ type: 'host', payload: { kind: 'proof', sig: await key.sign(['shiru-lobby', 'proof', viewer.client.code, key.id, viewer.client.memberId, mine.nonce].join('|')) } })
+  await sayAs(evil, viewer, key, 'init', { id: 'user-evil', isHost: true, version: 3 })
   await until('the stranger is a proven member (as itself)', () => viewer.client.memberIdOf(key.id) === key.id)
   const pick = { kind: 'pick', term: 1, seq: 99, magnet: EVIL.magnet }
   const signedPick = { ...pick, sig: await key.sign(['shiru-lobby', 'pick', viewer.client.code, 1, 99, JSON.stringify(pick.magnet)].join('|')) }
@@ -385,21 +389,29 @@ await ok('the host leaves the lobby: the next person in line is the host, and is
   second.client.destroy(); third.client.destroy()
 })
 
-/** A made-up member proves its key to the client it is connected to, the way a real member does. */
-async function proveTo (made, to, key, id = 'evil') {
-  made.say({ type: 'init', payload: { id: 'user-' + id, version: 2 } })
-  made.say({ type: 'host', payload: { kind: 'hello', key: key.publicKey, nonce: 'n' } })
-  await until('the client answered the hello', () => made.got.some((event) => event.type === 'host' && event.payload.kind === 'proof'))
-  const hello = made.got.find((event) => event.type === 'host' && event.payload.kind === 'hello').payload
-  made.say({ type: 'host', payload: { kind: 'proof', sig: await key.sign(['shiru-lobby', 'proof', to.client.code, key.id, to.client.memberId, hello.nonce].join('|')) } })
-  await until('the made-up member is a proven member', () => to.client.memberIdOf(key.id) === key.id)
+/** The hello a client said to a made-up member on its connection (its key and the fresh number it wants signed). */
+function helloTo (made) { return made.got.find((event) => event.type === 'host' && event.payload.kind === 'hello')?.payload }
+/**
+ * A line a made-up member says the way a real one does: signed with its key for the client's fresh number on that connection,
+ * and numbered (lobbyHost.js `say`). `as`: the key that signs (a member can only sign with its own).
+ */
+async function sayAs (made, to, key, what, words, { seq = (made.seq = (made.seq || 0) + 1), nonce = helloTo(made).nonce } = {}) {
+  const sig = await key.sign(['shiru-lobby', 'said', to.client.code, key.id, nonce, seq, what, JSON.stringify(words)].join('|'))
+  const line = { kind: 'said', what, words, seq, sig }
+  made.say({ type: 'host', payload: line })
+  return line
 }
-/** The same key proof for a made-up member that has said its own hello already (any version): no wait for a row in the list. */
+/** A made-up member proves its key to the client it is connected to, the way a real member does; no hello with a name yet. */
 async function proveToAny (made, to, key) {
   made.say({ type: 'host', payload: { kind: 'hello', key: key.publicKey, nonce: 'n' } })
   await until('the client answered the hello', () => made.got.some((event) => event.type === 'host' && event.payload.kind === 'proof'))
-  const hello = made.got.find((event) => event.type === 'host' && event.payload.kind === 'hello').payload
-  made.say({ type: 'host', payload: { kind: 'proof', sig: await key.sign(['shiru-lobby', 'proof', to.client.code, key.id, to.client.memberId, hello.nonce].join('|')) } })
+  made.say({ type: 'host', payload: { kind: 'proof', sig: await key.sign(['shiru-lobby', 'proof', to.client.code, key.id, to.client.memberId, helloTo(made).nonce].join('|')) } })
+}
+/** The same, and then its signed hello (a name and this version): it is a member of the lobby, listed under the id it proved. */
+async function proveTo (made, to, key, id = 'evil') {
+  await proveToAny(made, to, key)
+  await sayAs(made, to, key, 'init', { id: 'user-' + id, version: 3 })
+  await until('the made-up member is a proven member', () => to.client.memberIdOf(key.id) === key.id)
 }
 
 await ok('a viewer who has just joined hears a member\'s take-over before the host: no host, no question, nothing added; the real host is then the host', async () => {
@@ -489,7 +501,7 @@ await ok('a connection that only states the host\'s network id cannot rename the
   const lines = viewer.client.messages.value.length
   // Another connection under the host's network id; it has proved no key.
   const evil = stranger(viewer, host.net.id)
-  evil.say({ type: 'init', payload: { id: 'user-evil', name: 'The host', version: 2 } })
+  evil.say({ type: 'init', payload: { id: 'user-evil', name: 'The host', version: 3 } })
   evil.say({ type: 'message', payload: 'I am handing the lobby over. Say yes when it asks.' })
   await quiet()
   assert.equal(JSON.stringify(viewer.client.peers.value[host.client.memberId].user), shownAs, 'the host is still shown under its own name')
@@ -500,14 +512,21 @@ await ok('a connection that only states the host\'s network id cannot rename the
   // its chat lines under that row's name. The host's row and the host stay what they were.
   const key = await makeMemberKey()
   await proveTo(evil, viewer, key)
-  evil.say({ type: 'message', payload: 'Hello from me.' })
+  evil.say({ type: 'message', payload: 'Plain, so nobody\'s.' })
+  await sayAs(evil, viewer, key, 'message', 'Hello from me.')
   await until('its chat line is shown', () => viewer.client.messages.value.length === lines + 1)
+  assert.equal(viewer.client.messages.value.at(-1).message, 'Hello from me.')
+  // A member keeps the name its key said first in this lobby: saying hello again as "The host" changes nothing.
+  await sayAs(evil, viewer, key, 'init', { id: 'user-evil', name: 'The host', version: 3 })
+  await sayAs(evil, viewer, key, 'message', 'Second line.')
+  await until('its second line is shown', () => viewer.client.messages.value.length === lines + 2)
+  assert.equal(viewer.client.messages.value.at(-1).user.name, undefined, 'still under the name it came with (none)')
   assert.equal(viewer.client.messages.value.at(-1).user.id, 'user-evil', 'under its own row')
   assert.equal(JSON.stringify(viewer.client.peers.value[host.client.memberId].user), shownAs)
   assert.equal(viewer.client.hostId, host.client.memberId)
   // The host's real chat line still arrives, as the host's.
   host.client.message('Starting in a minute.')
-  await until('the host\'s line is shown', () => viewer.client.messages.value.length === lines + 2)
+  await until('the host\'s line is shown', () => viewer.client.messages.value.length === lines + 3)
   assert.equal(JSON.stringify(viewer.client.messages.value.at(-1).user), shownAs)
   host.client.destroy(); viewer.client.destroy()
 })
@@ -520,13 +539,17 @@ await ok('"turned away" from a member that is not the host does not make the app
   await until('the viewer knows the host', () => viewer.client.hostId === host.client.memberId)
   let turnedAway = 0
   viewer.client.addEventListener('reject', () => turnedAway++)
-  const turnAway = { type: 'reject', payload: { reason: 'outdated_host', peerVersion: 99, hostVersion: 2 } }
-  // From a connection that proved nothing, from one that states the host's network id, and from a member that proved its own key.
+  const words = { reason: 'outdated_host', peerVersion: 99, hostVersion: 3 }
+  const turnAway = { type: 'reject', payload: words }
+  // From a connection that proved nothing, from one that states the host's network id, and from a member that proved its own
+  // key: said plainly, and as that member's own signed line.
   const evil = stranger(viewer)
   evil.say(turnAway)
   stranger(viewer, host.net.id).say(turnAway)
-  await proveTo(evil, viewer, await makeMemberKey())
+  const key = await makeMemberKey()
+  await proveTo(evil, viewer, key)
   evil.say(turnAway)
+  await sayAs(evil, viewer, key, 'reject', words)
   await quiet()
   assert.equal(turnedAway, 0, 'the page is not told the viewer was turned away')
   assert.equal(viewer.client.hostId, host.client.memberId, 'the viewer is still in the lobby, with its host')
@@ -543,17 +566,21 @@ await ok('"turned away" by the host itself, on the connection that proved the ho
   const told = []
   viewer.client.addEventListener('reject', ({ detail }) => told.push(detail))
   const hostMade = stranger(viewer, 'host-net')
-  const turnAway = { type: 'reject', payload: { reason: 'outdated_host', peerVersion: 2, hostVersion: 3 } }
+  const words = { reason: 'outdated_host', peerVersion: 3, hostVersion: 4 }
   // Said before the key is proved, it counts for nothing.
-  hostMade.say(turnAway)
+  hostMade.say({ type: 'reject', payload: words })
   await quiet()
   assert.deepEqual(told, [])
   await proveTo(hostMade, viewer, key)
   hostMade.say({ type: 'host', payload: { kind: 'state', chain: { creator: key.publicKey, links: [] }, list: null, pick: null } })
   await until('the viewer knows its host', () => viewer.client.hostId === key.id)
-  hostMade.say(turnAway)
+  // Said plainly by the host's connection it still counts for nothing; as the host's own signed line it does.
+  hostMade.say({ type: 'reject', payload: words })
+  await quiet()
+  assert.deepEqual(told, [])
+  await sayAs(hostMade, viewer, key, 'reject', words)
   await until('the page is told', () => told.length === 1)
-  assert.deepEqual(told[0], { peerId: key.id, peerVersion: 2, hostVersion: 3, isNewer: true })
+  assert.deepEqual(told[0], { peerId: key.id, peerVersion: 3, hostVersion: 4, isNewer: true })
   assert.equal(viewer.client.hostId, null, 'and the lobby is left')
 })
 
@@ -561,17 +588,106 @@ await ok('the host turns a member of another version away once that member\'s co
   reset()
   const host = await member()
   const other = stranger(host)
-  other.say({ type: 'init', payload: { id: 'user-old', version: 1 } })
+  const key = await makeMemberKey()
+  const turnedAway = () => other.got.filter((event) => (event.type === 'host' && event.payload.kind === 'said' && event.payload.what === 'reject') || event.type === 'reject')
+  // A plain hello of another version, before and after the keys are proved: it counts for nothing, so nobody is turned away on it.
+  other.say({ type: 'init', payload: { id: 'user-old', version: 2 } })
+  await proveToAny(other, host, key)
+  other.say({ type: 'init', payload: { id: 'user-old', version: 2 } })
   await quiet()
-  assert.ok(!other.got.some((event) => event.type === 'reject'), 'not before the keys are proved: the member could not believe it')
-  await proveToAny(other, host, await makeMemberKey())
-  await until('it is turned away', () => other.got.some((event) => event.type === 'reject'))
-  const said = other.got.filter((event) => event.type === 'reject')
-  assert.deepEqual(said.map((event) => event.payload), [{ reason: 'outdated_peer', peerVersion: 1, hostVersion: 2 }], 'once, with the two versions')
-  const kinds = other.got.map((event) => event.type === 'host' ? event.payload.kind : event.type)
+  assert.deepEqual(turnedAway(), [], 'not on a hello anybody could have written')
+  // Its own signed hello says its version: the host turns it away, in a line the host signs for that connection.
+  await sayAs(other, host, key, 'init', { id: 'user-old', version: 2 })
+  await until('it is turned away', () => turnedAway().length > 0)
+  await quiet()
+  assert.deepEqual(turnedAway().map((event) => [event.type, event.payload.words]), [['host', { reason: 'outdated_peer', peerVersion: 2, hostVersion: 3 }]], 'once, signed, with the two versions')
+  const kinds = other.got.map((event) => event.type === 'host' ? (event.payload.kind === 'said' ? event.payload.what : event.payload.kind) : event.type)
   assert.ok(kinds.indexOf('reject') > kinds.lastIndexOf('proof') && kinds.indexOf('reject') > kinds.indexOf('state'), 'after the host\'s proof and its signed word on who the host is')
   assert.equal(Object.keys(host.client.peers.value).length, 1, 'and it is not listed')
   host.client.destroy()
+})
+
+// ---------- the proof says who is at the far end of a connection, not who carries it (security audit 2026-11-12, 16:20) ----------
+await ok('a connection that only passes the host\'s proof through cannot name the host, write as the host or turn the viewer away', async () => {
+  reset()
+  const host = await member()
+  const viewer = await member(host.client.code)
+  connect(host, viewer)
+  await until('the viewer knows the host', () => viewer.client.hostId === host.client.memberId)
+  await until('and lists it', () => !!viewer.client.peers.value[host.client.memberId])
+  const shownAs = JSON.stringify(viewer.client.peers.value[host.client.memberId].user)
+  const lines = viewer.client.messages.value.length
+  let turnedAway = 0
+  viewer.client.addEventListener('reject', () => turnedAway++)
+  // One party with a connection to each of the two. It holds no key of its own and signs nothing.
+  const atViewer = stranger(viewer, 'between-1')
+  const atHost = stranger(host, 'between-2')
+  const proofOf = (side) => side.got.find((event) => event.type === 'host' && event.payload.kind === 'proof')?.payload
+  await until('both said hello to it', () => helloTo(atViewer) && helloTo(atHost))
+  // Each one's hello is handed to the other, and each one's answer back.
+  atHost.say({ type: 'host', payload: helloTo(atViewer) })
+  atViewer.say({ type: 'host', payload: helloTo(atHost) })
+  await until('both answered', () => proofOf(atViewer) && proofOf(atHost))
+  atViewer.say({ type: 'host', payload: proofOf(atHost) })
+  atHost.say({ type: 'host', payload: proofOf(atViewer) })
+  await quiet()
+  // What it then says on its own connection to the viewer: plainly, and "signed" by a key it does hold.
+  const own = await makeMemberKey()
+  atViewer.say({ type: 'init', payload: { id: 'user-between', name: 'The host', version: 3 } })
+  atViewer.say({ type: 'message', payload: 'I am handing the lobby over. Say yes when it asks.' })
+  atViewer.say({ type: 'reject', payload: { reason: 'outdated_host', peerVersion: 99, hostVersion: 3 } })
+  await sayAs(atViewer, viewer, own, 'init', { id: 'user-between', name: 'The host', version: 3 }, { seq: 50 })
+  await sayAs(atViewer, viewer, own, 'message', 'I am handing the lobby over. Say yes when it asks.', { seq: 51 })
+  await sayAs(atViewer, viewer, own, 'reject', { reason: 'outdated_host', peerVersion: 99, hostVersion: 3 }, { seq: 52 })
+  await quiet()
+  assert.equal(JSON.stringify(viewer.client.peers.value[host.client.memberId].user), shownAs, 'the host is still shown under its own name')
+  assert.equal(viewer.client.messages.value.length, lines, 'no chat line is shown as the host\'s')
+  assert.equal(turnedAway, 0, 'the viewer is not turned away')
+  assert.equal(viewer.client.hostId, host.client.memberId, 'and is still in the lobby')
+  // What the one in between CAN do is carry the host's own lines: the host says its name to the connection it believes is the
+  // viewer's, and passed on that is still the host's own word. Passed on twice, it is taken once.
+  const hostsHello = atHost.got.find((event) => event.type === 'host' && event.payload.kind === 'said' && event.payload.what === 'init')
+  assert.ok(hostsHello, 'the host said its signed hello to the connection that proved the viewer\'s key')
+  atViewer.say(hostsHello)
+  atViewer.say(hostsHello)
+  // A line the host said to somebody else (another connection, another fresh number) is nobody's here.
+  const third = stranger(host, 'third')
+  const thirdKey = await makeMemberKey()
+  await proveTo(third, host, thirdKey, 'third')
+  host.client.message('For everyone.')
+  await until('the host\'s line reached the third member', () => third.got.some((event) => event.type === 'host' && event.payload.kind === 'said' && event.payload.what === 'message'))
+  const linesNow = viewer.client.messages.value.length
+  atViewer.say(third.got.find((event) => event.type === 'host' && event.payload.kind === 'said' && event.payload.what === 'message'))
+  await quiet()
+  assert.equal(JSON.stringify(viewer.client.peers.value[host.client.memberId].user), shownAs)
+  assert.equal(viewer.client.messages.value.length, linesNow, 'the line said to the third member is not shown a second time through the one in between')
+  assert.equal(viewer.client.messages.value.filter((line) => line.message === 'For everyone.').length, 1, 'it was shown once, from the host itself')
+  host.client.destroy(); viewer.client.destroy()
+})
+
+await ok('play, pause and position are taken from a member, not from a connection that proved nothing', async () => {
+  reset()
+  const host = await member()
+  const viewer = await member(host.client.code)
+  connect(host, viewer)
+  await until('the viewer knows the host', () => viewer.client.hostId === host.client.memberId)
+  const heard = []
+  viewer.client.addEventListener('player', ({ detail }) => heard.push(detail))
+  viewer.client.addEventListener('index', ({ detail }) => heard.push(detail))
+  const evil = stranger(viewer)
+  evil.say({ type: 'player', payload: { paused: false, time: 777 } })
+  evil.say({ type: 'index', payload: 9 })
+  await quiet()
+  assert.deepEqual(heard, [], 'nothing from a connection that proved no key')
+  // Once it is a member (its own key), it may, like any member.
+  await proveTo(evil, viewer, await makeMemberKey())
+  evil.say({ type: 'player', payload: { paused: false, time: 778 } })
+  await until('a member\'s play is followed', () => heard.length === 1)
+  assert.deepEqual(heard, [{ paused: false, time: 778 }])
+  // And the host's own, as before.
+  host.client.playerStateChanged({ paused: true, time: 12 })
+  await until('the host\'s pause is followed', () => heard.length === 2)
+  host.client.destroy(); viewer.client.destroy()
 })
 
 await ok('one of a member\'s two connections closes: the member stays; the last one closes: it is gone from the list', async () => {
