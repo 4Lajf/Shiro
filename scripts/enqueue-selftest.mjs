@@ -20,6 +20,8 @@ const stubs = {
   '/common/modules/seasonal/grab/usenetIndexers.js': stub('export const nzbFetchAuth = () => ({})'),
   '/common/modules/seasonal/grab/nzbDelivery.js': stub('export const nzbDownloadUrl = () => globalThis.__t.nzbUrl; export const servedNzbSelection = () => globalThis.__t.nzbSelection || null'),
   '/common/modules/seasonal/grab/notify.js': stub('export const notifyGrabReady = async () => {}'),
+  // The Library's own list of files (library/diskMap.js): what it holds, and what the app puts on it.
+  '/common/modules/library/diskMap.js': stub('const t = globalThis.__t; export const libraryHasEpisode = (id, episode) => t.inLibrary.some(([i, e]) => i === id && e === episode); export const recordDownloadedFile = (file) => { t.recorded.push(file); return true }'),
   // The rule itself runs for real in scripts/folder-ask-automatic-selftest.mjs; here it is told what to answer, and what it was asked is kept.
   '/common/modules/downloadFolder.js': stub('const t = globalThis.__t; export const automaticDownloadMay = (o) => { t.folderAsked.push(o); return t.folderMay }; export const askForAutomaticDownload = () => { t.questions++ }')
 }
@@ -46,6 +48,7 @@ const t = globalThis.__t = {
   cached: [], localHashes: [], answer: null, nzbUrl: null, portReady: true, stageThrows: false,
   seasonalSettings: { downloadPath: '', usenet: { enabled: false } },
   folderMay: 'go', folderAsked: [], questions: 0, records: [],
+  inLibrary: [], recorded: [],
   appFolder: 'D:/Downloads', directs: [], directAnswer: { ok: true, path: 'D:/Downloads/Show - 03.mkv', bytes: 5 }, directThrows: false, failedPosts: [],
   lists: { staging: { value: [] }, seeding: { value: [] }, completed: { value: [] }, loaded: { value: {} } },
   seasonal: {
@@ -189,6 +192,29 @@ t.nzbAnswer = { ok: true, id: 'SABnzbd_nzo_abc' }
 res = await enqueueCandidate({ item: { ...nzb, guid: 'nzb:amenzb:post-9' }, target, event, served })
 assert.deepEqual(lastRow().nzbJob, { client: 'sabnzbd', id: 'SABnzbd_nzo_abc', post: 'nzb:amenzb:post-9' })
 t.nzbAnswer = { ok: true }
+// ---------- a file the torrent engine does not hold (half-built audit HB05) ----------
+// The episode lies in a Library folder, or the built-in Usenet downloader saved it: the Library's list holds it, the torrent
+// engine does not. It is "already here": nothing is added and nothing is downloaded again.
+{
+  const { isAlreadyLocal } = await import('../common/modules/seasonal/grab/enqueue.js')
+  const heldByTheEngine = t.localHashes
+  t.rows.length = 0
+  t.localHashes = []
+  t.inLibrary = []
+  assert.equal(await isAlreadyLocal(7, 3), false, 'with neither the engine nor the Library: not here')
+  t.inLibrary = [[7, 3]]
+  assert.equal(await isAlreadyLocal(7, 3), true, 'the Library\'s list holds it')
+  assert.equal(await isAlreadyLocal(7, 4), false, 'another episode is not')
+  assert.equal(await isAlreadyLocal(8, 3), false, 'nor another show')
+  // "Is THIS release here" is a question about a torrent: the Library's list does not answer it.
+  assert.equal(await isAlreadyLocal(7, 3, HASH), false)
+  const stagedBefore = t.staged.length
+  res = await enqueueCandidate({ item, target, event, served })
+  assert.deepEqual([res.ok, res.alreadyLocal, t.staged.length - stagedBefore, lastRow().status, lastRow().reason], [true, true, 0, 'ready', 'already_local'], 'the automatic download does not fetch it again')
+  t.inLibrary = []
+  t.localHashes = heldByTheEngine
+}
+
 // ---------- the built-in Usenet downloader (owner 2026-11-11 "include built in usent edownlaoder"; half-built audit HB03) ----------
 // A Usenet account and NO download program: the automatic download goes through the built-in downloader, as the release
 // window's does, and the episode is ready when it ends. Nothing is handed to a program that is not there.
@@ -196,7 +222,7 @@ t.nzbAnswer = { ok: true }
   const account = { host: 'news.example', user: 'me', pass: 'p' }
   const onlyAccount = { enabled: true, provider: account }
   const handed = () => t.nzbs.length
-  const fresh = () => { t.rows.length = 0; t.nzbs.length = 0; t.directs.length = 0; t.seen.length = 0; t.questions = 0; t.directAnswer = { ok: true, path: 'D:/Downloads/Show - 03.mkv', bytes: 5 }; t.directThrows = false; t.failedPosts = []; t.appFolder = 'D:/Downloads'; t.seasonalSettings.downloadPath = '' }
+  const fresh = () => { t.rows.length = 0; t.nzbs.length = 0; t.directs.length = 0; t.seen.length = 0; t.recorded.length = 0; t.questions = 0; t.directAnswer = { ok: true, path: 'D:/Downloads/Show - 03.mkv', bytes: 5 }; t.directThrows = false; t.failedPosts = []; t.appFolder = 'D:/Downloads'; t.seasonalSettings.downloadPath = '' }
   const post = { ...nzb, guid: 'nzb:amenzb:post-9' }
   t.nzbSelection = null
   t.seasonalSettings.usenet = onlyAccount
@@ -207,6 +233,8 @@ t.nzbAnswer = { ok: true }
   assert.deepEqual([lastRow().status, lastRow().reason, lastRow().detail, lastRow().anilistId, lastRow().episode, lastRow().title, lastRow().link, lastRow().nzbJob],
     ['ready', 'usenet_downloaded', { cause: 'usenet_downloaded', path: 'D:/Downloads/Show - 03.mkv' }, 7, 3, post.title, t.nzbUrl, null], 'the episode is ready, and the record says where the file is')
   assert.deepEqual(t.seen.at(-1), { infoHash: HASH, title: post.title, anilistId: 7, episode: 3 })
+  // The file is put on the Library's list at once: nothing else knows it is here (half-built audit HB05).
+  assert.deepEqual(t.recorded, [{ path: 'D:/Downloads/Show - 03.mkv', mediaId: 7, episode: 3, size: 5 }])
   // The files the server proved are the ones asked for; AutoGrab's own folder goes before the app's.
   fresh()
   t.nzbSelection = { files: [{ index: 2, path: 'Show - 03.mkv' }] }

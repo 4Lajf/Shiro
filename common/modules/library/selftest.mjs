@@ -17,7 +17,31 @@ import {
   UNKNOWN_EPISODE_TOTAL
 } from './episodeMath.js'
 import { buildLibraryCard } from './aggregate.js'
-import { verifyMapEntries, mergeDiskEntries, groupFilesByMedia, matchByViewer, matchAutomaticallyAgain, sameFolderSameShow, viewerMatches } from './diskMapVerify.js'
+import { verifyMapEntries, mergeDiskEntries, groupFilesByMedia, matchByViewer, matchAutomaticallyAgain, sameFolderSameShow, viewerMatches, episodeInMap } from './diskMapVerify.js'
+
+// Whether the Library's list holds an episode (half-built audit HB05): what Home and automatic downloads ask about files the
+// torrent engine does not hold.
+{
+  const map = {
+    'D:/Anime/Show - 03.mkv': { mediaId: 7, episode: 3, mtime: 1, size: 5 },
+    'D:/Anime/Other - 01.mkv': { mediaId: 8, episode: 1, mtime: 1, size: 5 },
+    'D:/Anime/Guess - 04.mkv': { mediaId: 7, episode: 4, mtime: 1, size: 5, unsure: true },
+    'D:/Anime/Mine - 05.mkv': { mediaId: 7, episode: 5, mtime: 1, size: 5, byViewer: true }
+  }
+  assert.equal(episodeInMap(map, 7, 3), true)
+  assert.equal(episodeInMap(map, '7', '3'), true, 'numbers as text are the same numbers')
+  assert.equal(episodeInMap(map, 7, 1), false, 'another show\'s episode 1')
+  assert.equal(episodeInMap(map, 8, 3), false)
+  assert.equal(episodeInMap(map, 7, 4), false, 'a match made while AniList could not be asked is a guess: it does not keep a download from starting')
+  assert.equal(episodeInMap(map, 7, 5), true, 'the viewer\'s own match counts')
+  for (const [id, episode] of [[null, 3], [7, null], [undefined, undefined], ['x', 3]]) assert.equal(episodeInMap(map, id, episode), false)
+  assert.equal(episodeInMap(null, 7, 3), false)
+  assert.equal(episodeInMap({}, 7, 3), false)
+  // What the app records for a file it saved itself goes through the same merge as a scan's (an episode number is needed).
+  const { next, changed } = mergeDiskEntries({}, [{ path: 'D:/Downloads/Show - 03.mkv', mediaId: 7, episode: 3, mtime: 0, size: 5 }])
+  assert.equal(changed, true)
+  assert.equal(episodeInMap(next, 7, 3), true)
+}
 import { rememberedAnswer, nextUnmatched, UNMATCHED_KEEP_MS } from './scanMemory.js'
 import { flattenUserLists, BUCKET_STATUSES, STATUSES, watchingMedia, libraryTabCounts } from './lists.js'
 import { formatBytes, showBytes, libraryBytes, otherDownloadBytes, watchedAndFinished, driveUsage } from './storage.js'

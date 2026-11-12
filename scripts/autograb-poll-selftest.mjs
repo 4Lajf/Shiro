@@ -858,15 +858,24 @@ await ok('a post with the Usenet download program: nothing is handed over again 
     })
     clearGroup(TARGET.anilistId)
 
-    // The program finished the job: the episode stays taken, and the program is asked no more.
+    // The program finished the job: the episode is READY (it stayed "queued" for good before: half-built audit HB04), the
+    // "ready" note is sent once, and the program is asked no more.
     start()
     handedOver()
     jobs.outcome = { ok: true, repaired: false }
+    globalThis.__notified = []
     await poll()
-    assert.deepEqual([ledger.grabs[key].status, ledger.grabs[key].nzbJob.ended], ['queued_nzb', 'done'])
+    assert.deepEqual([ledger.grabs[key].status, ledger.grabs[key].reason, ledger.grabs[key].nzbJob.ended], ['ready', 'usenet_downloaded', 'done'])
+    assert.deepEqual(globalThis.__notified.map((n) => [n.kind, n.anilistId, n.episode, n.status]), [['ready', TARGET.anilistId, 1, 'ready']], 'the viewer is told it is ready, once')
     jobs.asked.length = 0
     await poll()
-    assert.deepEqual([jobs.asked.length, enqueuedKinds().length, index.asked.length], [0, 0, 0])
+    assert.deepEqual([jobs.asked.length, enqueuedKinds().length, index.asked.length, globalThis.__notified.length, ledger.grabs[key].status], [0, 0, 0, 1, 'ready'])
+    // A record the old rule left "queued" with a finished job: ready from the next check on, with no late note.
+    start()
+    ledger.grabs[key] = { anilistId: TARGET.anilistId, episode: 1, status: 'queued_nzb', nzbJob: { ...job, ended: 'done' } }
+    globalThis.__notified = []
+    await poll()
+    assert.deepEqual([ledger.grabs[key].status, jobs.asked.length, globalThis.__notified.length], ['ready', 0, 0])
 
     // A record with no job number (the program gave none back, or it was written before this): taken, nothing handed over again.
     start()

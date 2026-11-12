@@ -24,6 +24,7 @@
   import { modal } from '@/modules/navigation.js'
   import { grabQueue, retryGrab } from '@/modules/seasonal/grab/client.js'
   import { eventReasonInfo, reasonLabel } from '@/modules/seasonal/grab/reasons.js'
+  import { badgeLabel, isUnderWay } from '@/modules/seasonal/grab/grabBadge.js'
   import { pickDownloadFolder } from '@/modules/downloadFolder.js'
   import { seasonalSettings } from '@/modules/seasonal/settings.js'
   import { openOverridesPanel } from '@/modules/seasonal/overridesPanel.js'
@@ -191,13 +192,13 @@
   // A miss shows only for the episode the card is about, and only while it still needs the user: another episode's old miss, or
   // one since watched or downloaded, is history (decisionResolved; it showed episode 2's miss while episode 2 was seeding).
   $: grabEvent = showEvents.find((ev) => grabTargetEp != null && Number(ev.episode) === grabTargetEp)
-    || showEvents.find((ev) => ['queued', 'downloading', 'matched'].includes(ev.status))
+    || showEvents.find((ev) => isUnderWay(ev))
     || null
   $: grabMissSettled = !!grabEvent && (grabEvent.status === 'failed' || grabEvent.status === 'skipped') &&
     ($localDiskMap, $seedingTorrents, $completedTorrents, $stagingTorrents, decisionResolved(grabEvent, media, { hasLocal: hasEpisodeLocally }))
   $: grabTone = grabEvent && !grabMissSettled
     ? (grabEvent.status === 'failed' || grabEvent.status === 'skipped') ? 'fail'
-      : (grabEvent.status === 'downloading' || grabEvent.status === 'queued' || grabEvent.status === 'matched') ? 'down'
+      : isUnderWay(grabEvent) ? 'down'
         : null
     : null
   $: grabPaused = grabEvent?.reason === 'paused'
@@ -221,14 +222,8 @@
     ? Math.min(1 - watchedRatio - readyRatio, Math.max(0, diskBehind.missing / airedCount))
     : 0
 
-  function formatGrabLabel (ev) {
-    if (ev.reason === 'paused') return `Paused · Ep ${ev.episode}`
-    if (ev.status === 'downloading') return `Downloading · Ep ${ev.episode}`
-    if (ev.status === 'queued' || ev.status === 'matched') return `Queued · Ep ${ev.episode}`
-    // The reason is the hover's own red line, so the title says only which episode was not downloaded.
-    if (ev.status === 'failed' || ev.status === 'skipped') return `Not downloaded · Ep ${ev.episode}`
-    return ev.status
-  }
+  // (The mark's words and which states are "under way": grabBadge.js. An episode with the viewer's Usenet app is one of them.)
+  const formatGrabLabel = badgeLabel
 
   function mergeDiskWithGrab (c, map, events) {
     const base = countBehindDisk(c, map)

@@ -1,6 +1,6 @@
 import { writable } from 'simple-store-svelte'
 import { cache, caches } from '@/modules/cache.js'
-import { verifyMapEntries, mergeDiskEntries, groupFilesByMedia, matchByViewer, matchAutomaticallyAgain, sameFolderSameShow, viewerMatches } from './diskMapVerify.js'
+import { verifyMapEntries, mergeDiskEntries, groupFilesByMedia, matchByViewer, matchAutomaticallyAgain, sameFolderSameShow, viewerMatches, episodeInMap } from './diskMapVerify.js'
 
 /** @typedef {import('./diskMapVerify.js').DiskMapEntry} DiskMapEntry */
 
@@ -81,6 +81,27 @@ export function setShowAutomatically (paths) {
     persistDiskMap()
   }
   return changed
+}
+
+/**
+ * Whether the Library's list holds a file of this episode (diskMapVerify.js `episodeInMap`): a file in a Library folder, or one
+ * the built-in Usenet downloader saved. The torrent engine knows nothing of such a file, so Home counted the episode missing
+ * and an automatic download could fetch it again (half-built audit 2026-11-12, HB05).
+ * @param {number} mediaId @param {number} episode
+ */
+export const libraryHasEpisode = (mediaId, episode) => episodeInMap(libraryDiskMap.value, mediaId, episode)
+
+/**
+ * A file the app itself has just saved for an episode outside the torrent engine (the built-in Usenet download): put on the
+ * list at once, so the episode counts as here without waiting for a scan of the folder. A later scan reads the same file by
+ * its name and keeps or corrects the entry.
+ * @param {{ path?: string | null, mediaId?: number | null, episode?: number | null, size?: number }} file
+ * @returns {boolean} whether it was recorded
+ */
+export function recordDownloadedFile ({ path, mediaId, episode, size = 0 } = {}) {
+  if (!path || !mediaId || !episode) return false
+  upsertDiskEntries([{ path: String(path), mediaId: Number(mediaId), episode: Number(episode), mtime: 0, size: Number(size) || 0 }])
+  return true
 }
 
 /** Whether the viewer matched this file themselves. @param {string} path */

@@ -106,9 +106,12 @@ export async function isAlreadyLocal (anilistId, episode, expectedHash) {
     }, false, true, true)
     const hashes = Array.isArray(found) ? found : []
     const expected = String(expectedHash || '').trim().toLowerCase()
-    return expected
-      ? hashes.some((hash) => String(hash || '').trim().toLowerCase() === expected)
-      : hashes.length > 0
+    if (expected) return hashes.some((hash) => String(hash || '').trim().toLowerCase() === expected)
+    if (hashes.length > 0) return true
+    // Not with the torrent engine: a file in a Library folder, or one the built-in Usenet downloader saved (the Library's own
+    // list; a guessed match does not count).
+    const { libraryHasEpisode } = await import('@/modules/library/diskMap.js')
+    return libraryHasEpisode(anilistId, episode)
   } catch (e) {
     debug('isAlreadyLocal failed', e)
     return false
@@ -416,6 +419,8 @@ async function downloadNzbBuiltIn ({ item, target, event, served, usenet, nzbUrl
     if (item.infoHash) {
       try { await SEASONAL.markSeen({ infoHash: item.infoHash, title: item.title, anilistId: target.anilistId, episode: target.nextEpisode }) } catch (_) {}
     }
+    // On the Library's list at once: nothing else knows this file is here (the torrent engine does not hold it).
+    try { (await import('@/modules/library/diskMap.js')).recordDownloadedFile({ path: direct.path, mediaId: target.anilistId, episode: target.nextEpisode, size: direct.bytes }) } catch (_) {}
     debug(`downloaded over Usenet ${target.displayTitle} ep${target.nextEpisode}`)
     try {
       const { notifyGrabReady } = await import('./notify.js')

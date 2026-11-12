@@ -54,6 +54,22 @@ export function mergeDiskEntries (map, entries = []) {
 }
 
 /**
+ * Whether the list holds a file of this episode of this show. A match made while AniList could not be asked (`unsure`) is a
+ * guess and does not count: this answer keeps an automatic download from starting, and a guess must not do that.
+ * @param {Record<string, DiskMapEntry>} map @param {number} mediaId @param {number} episode
+ * @returns {boolean}
+ */
+export function episodeInMap (map, mediaId, episode) {
+  const id = Number(mediaId)
+  const ep = Number(episode)
+  if (!Number.isFinite(id) || !Number.isFinite(ep)) return false
+  for (const entry of Object.values(map || {})) {
+    if (entry && !entry.unsure && Number(entry.mediaId) === id && Number(entry.episode) === ep) return true
+  }
+  return false
+}
+
+/**
  * "Wrong show": the viewer says which show files are (owner 2026-11-12, about a match AniList itself gave wrongly: "so what
  * about it should we do something as according to the mission and goals of this app"). A match AniList gave comes back the
  * same from the same lookup, so no scan and no Rescan could ever correct it. The viewer's choice is kept in the file's own
