@@ -66,6 +66,7 @@
   import { updateState } from '@/modals/UpdateModal.svelte'
   import { platformMap } from '@/routes/settings/SettingsPage.svelte'
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
+  import ForkCard from '@/routes/settings/components/ForkCard.svelte'
   import { resetNotifications } from '@/modules/notification/manager.js'
   import ChangelogTab from '@/routes/settings/tabs/ChangelogTab.svelte'
   import ConfirmButton from '@/components/inputs/ConfirmButton.svelte'
@@ -173,6 +174,8 @@
     </select>
   </div>
 </SettingCard>
+
+<ForkCard />
 
 <h4 class='mb-10 font-weight-bold'>Reset</h4>
 

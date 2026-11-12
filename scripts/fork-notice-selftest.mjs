@@ -51,5 +51,6 @@ assert.match(FORK_NOTICE.text, /original Shiru by RockinChaos/)
 assert.match(FORK_NOTICE.text, /support them/)
 assert.match(ORIGINAL_SUPPORT_URL, /^https:\/\/github\.com\/sponsors\/RockinChaos\/?$/)
 assert.ok(FORK_NOTICE.support && FORK_NOTICE.close)
+assert.equal(FORK_NOTICE.cardTitle, 'About this version')
 
 console.log('fork-notice selftest: ok (6 cases)')
