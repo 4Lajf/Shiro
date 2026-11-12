@@ -49,69 +49,101 @@ export function askLobbyJoin (text, { fromApp = false, join, show }) {
 
 let lobbies = 0
 
-/** How long the "Download" button of a question does nothing after the question changed to another pick. */
-export const SWAPPED_QUESTION_DEAD_MS = 1000
-
 /**
- * One lobby's downloads. Each one its host names is asked about: "Download" adds that one and no other; "Don't download" (or
- * closing the question) refuses this one and the host's later ones without asking again. While the question is open nothing is
- * added.
+ * One lobby's downloads (owner 2026-11-12, R155: "on the first file the user should be just asked do you trust the host and the
+ * rest should be automatic switching").
  *
- * The button adds the pick its own question was shown for, never a later one (security audit 2026-11-12: a second pick under
- * the host's id, sent while the question was open, was what "Download" added). A newer pick replaces the question with its own
- * words, and for a second after the swap that question's "Download" does nothing, so a press meant for the earlier words cannot
- * land on the new ones. The question shows the download's fingerprint (short, the whole one behind it), the same as the
- * question for a link from outside: two picks under one name are told apart by it.
- * @param {{ add: (magnet: string) => void, show: any, now?: () => number, details?: () => boolean }} how `now`: the clock (tests);
- *   `details`: whether the whole fingerprint is written out ("Show Error Details" on)
+ * The viewer is asked once per HOST, at that host's first named download: "Do you trust this lobby's host?". After a yes
+ * everything that host names is added by itself, with no further question: the lobby switches files together. "Don't
+ * download" (or closing the question) turns that host's picks down. While the question is open nothing is added, and a yes
+ * adds what the lobby is watching at that moment (the host may have picked again meanwhile).
+ *
+ * The answer belongs to that host and to nobody else: when the host changes (a hand-over, or the next person after the host
+ * left) it is forgotten, an open question goes away, and the new host's first pick asks again, saying that the host is new.
+ *
+ * "That host" is the id the lobby client hands in with each pick: the fingerprint of the key the pick was signed with
+ * (lobbyHost.js). A pick nobody signed as the host never gets here, so a member cannot have its own download added on the
+ * viewer's yes by stating the host's name or id (security audit 2026-11-12).
+ * @param {{ add: (magnet: string) => void, show: any, details?: () => boolean }} how `details`: whether the whole
+ *   fingerprint is written out ("Show Error Details" on)
  */
-export function makeLobbyDownloads ({ add, show, now = Date.now, details = () => false }) {
+export function makeLobbyDownloads ({ add, show, details = () => false }) {
   const id = `lobby-download-${++lobbies}`
-  /** @type {false | null} false once the viewer turned this host's picks down; a yes is never kept (it covers one pick) */
-  let answer = null
+  /** The host the lobby has now (the fingerprint of its key), or null. */
+  let host = null
+  /** Whether this lobby had another host before the present one (the question then says so). */
+  let hadHost = false
+  /** The host the viewer said yes to, and the one turned down. */
+  let trusted = null
+  let declined = null
   let asking = false
-  let shows = 0
-  /** @type {{ serial: number, magnet: string, wanted: () => boolean, liveAt: number } | null} the pick the open question names */
-  let current = null
-  const decline = () => {
-    if (!asking) return
+  let closed = false
+  /** @type {{ magnet: string, wanted: () => boolean } | null} what the lobby is watching now, while the question is open */
+  let latest = null
+  const takeDown = () => {
+    if (asking) show.dismiss?.(id)
     asking = false
-    answer = false
-    current = null
+    latest = null
+  }
+  const hostIs = (hostId) => {
+    if (hostId === host) return
+    if (host !== null) hadHost = true
+    host = hostId
+    trusted = null
+    declined = null
+    takeDown()
   }
   return {
     /**
-     * The lobby's host named a download.
-     * @param {unknown} text the magnet link the host sent
-     * @param {() => boolean} [wanted] asked again at the moment of adding: whether the lobby still wants this one
-     * @returns {'asked' | 'declined' | 'refused'}
+     * The lobby's host is this one now (called on every change; the same host again changes nothing).
+     * @param {string | null} hostId the fingerprint of the host's key; null: no host at the moment
      */
-    offer (text, wanted = () => true) {
+    host (hostId) {
+      if (!closed) hostIs(hostId || null)
+    },
+    /**
+     * The lobby's host named a download.
+     * @param {unknown} text the magnet link the host signed
+     * @param {{ hostId: string, wanted?: () => boolean }} from `hostId`: whose signature it carries; `wanted`: asked again at
+     *   the moment of adding, whether the lobby still wants this one
+     * @returns {'added' | 'asked' | 'declined' | 'refused'}
+     */
+    offer (text, { hostId, wanted = () => true } = /** @type {any} */ ({})) {
       const link = linkedMagnet(text)
-      if (!link) return 'refused'
-      if (answer === false) return 'declined'
-      const serial = ++shows
-      // A question that takes the place of an open one cannot be answered for a second.
-      current = { serial, magnet: link.magnet, wanted, liveAt: asking ? now() + SWAPPED_QUESTION_DEAD_MS : 0 }
+      if (closed || !link || typeof hostId !== 'string' || !hostId) return 'refused'
+      hostIs(hostId)
+      if (declined === host) return 'declined'
+      if (trusted === host) {
+        if (wanted()) add(link.magnet)
+        return 'added'
+      }
+      latest = { magnet: link.magnet, wanted }
       asking = true
+      const asked = host
       const whole = details() === true
-      const ending = 'The lobby\'s host chose it. "Don\'t download" also turns down what this host picks next.'
-      show('Download what this lobby is watching?', {
+      const ending = 'Say yes and what this host picks is downloaded while you are in this lobby, without asking again.'
+      const decline = () => {
+        if (!asking || host !== asked) return
+        declined = asked
+        takeDown()
+      }
+      show(hadHost ? 'This lobby has a new host. Do you trust it?' : 'Do you trust this lobby\'s host?', {
         id,
-        description: `${link.name ? `${link.name}. ` : ''}Fingerprint ${whole ? link.hash : shortFingerprint(link.hash)}. ${ending}`,
+        description: `The lobby is watching ${link.name ? `${link.name}. ` : 'a download. '}Fingerprint ${whole ? link.hash : shortFingerprint(link.hash)}. ${ending}`,
         name: link.name,
         fingerprint: { short: shortFingerprint(link.hash), full: link.hash, shown: whole ? link.hash : shortFingerprint(link.hash) },
         ending,
         duration: Infinity,
         action: {
-          label: 'Download',
+          label: 'Trust this host',
           onClick: () => {
-            // Only the button of the question that is open now, and not in the second after it took another's place.
-            if (!asking || current?.serial !== serial || now() < current.liveAt) return
-            const mine = current
+            // Only while this host's question is the open one.
+            if (!asking || host !== asked) return
+            const now = latest
+            trusted = asked
             asking = false
-            current = null
-            if (mine.wanted()) add(mine.magnet)
+            latest = null
+            if (now?.wanted()) add(now.magnet)
           }
         },
         cancel: { label: "Don't download", onClick: decline },
@@ -119,22 +151,11 @@ export function makeLobbyDownloads ({ add, show, now = Date.now, details = () =>
       })
       return 'asked'
     },
-    /**
-     * The lobby's host left. The answer was for that host: it is forgotten, an open question about its pick goes away, and the
-     * next host's first pick is asked about afresh.
-     */
-    forget () {
-      if (asking) show.dismiss?.(id)
-      asking = false
-      answer = null
-      current = null
-    },
     /** The lobby was left: its open question goes away, and nothing more is added for it. */
     close () {
-      if (asking) show.dismiss?.(id)
-      asking = false
-      answer = false
-      current = null
+      takeDown()
+      closed = true
+      trusted = null
     }
   }
 }
