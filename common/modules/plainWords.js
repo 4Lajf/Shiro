@@ -241,7 +241,8 @@ export function ownLines (text) {
  * wrong."
  */
 const OWN_LIST_NOT_LOADED = /^Failed to load your (AniList |MyAnimeList )?anime lists?\b/
-const OWN_SHOWN_AS_WRITTEN = [/^Not signed in to (AniList|MyAnimeList)\. /, /^Your (AniList|MyAnimeList) sign-in has expired\. /]
+// (and what an AniList request hands on when AniList sent nothing that can be read: notFinal.js aniListNoAnswer)
+const OWN_SHOWN_AS_WRITTEN = [/^Not signed in to (AniList|MyAnimeList)\. /, /^Your (AniList|MyAnimeList) sign-in has expired\. /, /^AniList did not answer\. /]
 
 /**
  * Whether a text the card is about to show is the app's own line (about the viewer's list or sign-in). Such a line is the whole

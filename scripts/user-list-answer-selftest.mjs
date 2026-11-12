@@ -50,6 +50,13 @@ assert.ok(!/TypeError|undefined|MediaList/.test(LIST_NOT_LOADED))
   }
   assert.equal(plainShownError('Failed to load your AniList anime lists (HTTP 503). The request timed out or returned no data. Try again shortly.'), LIST_NOT_LOADED)
   assert.equal(plainShownError('Not signed in to AniList. Open Profiles and sign in.'), 'Not signed in to AniList. Open Profiles and sign in.')
+  // AniList sent nothing that can be read: the app's own line for it, read from where it is made, reaches the card as written
+  // (it read "Something went wrong. Try again in a minute." before it was on the list).
+  const { aniListNoAnswer } = await import('../common/modules/notFinal.js')
+  const noAnswer = aniListNoAnswer({ status: 502 }).errors[0].message
+  assert.equal(noAnswer, 'AniList did not answer. Try again in a minute.')
+  assert.equal(plainShownError(noAnswer), noAnswer)
+  assert.equal(isOwnShownLine(noAnswer), true, 'the whole message: no "Details" fold under it')
   // An own line is the whole message. The raw text behind a line is shown by the one "Show error details" component (off by
   // default; scripts/error-details-selftest.mjs), never by a fold of the card's own.
   for (const text of [...own.filter((t) => /list|signed in|sign-in/i.test(t) && plainShownError(t) !== 'Something went wrong. Try again in a minute.'), LIST_NOT_LOADED]) assert.equal(isOwnShownLine(text), true, text)
