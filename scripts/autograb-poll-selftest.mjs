@@ -736,7 +736,7 @@ await ok('the Shiru source off (owner 2026-11-04 15:45): "Shiru\'s own search is
   assert.deepEqual(taken(), [HASH_A])
 })
 
-await ok('a Usenet post that names no video is not handed over, is remembered, and is not asked for again: the torrent is taken at the next check', async () => {
+await ok('a Usenet post that names no video is refused once for good: over three checks its NZB is asked for once, and the next candidate is taken', async () => {
   const key = `${TARGET.anilistId}:1`
   const POST = 'nzb:animetosho:664474'
   const rank = (asked) => (asked.prefs?.usenet?.enabled === false ? torrentPick : nzbPick('animetosho', '664474'))
@@ -744,8 +744,13 @@ await ok('a Usenet post that names no video is not handed over, is remembered, a
     freshPoll({ answer: servedNzb('animetosho', '664474'), rank })
     index.releases = [...RELEASES, nzbRow('animetosho', '664474')]
     // What enqueue.js answers and records for such a post (its own test: scripts/enqueue-selftest.mjs).
+    // The post's NZB is fetched in one place only, inside the hand-over (the main process's `seasonal:enqueueNzb`, ipc.js): every
+    // hand-over of the post is one fetch at its Usenet site, which counts them (ameNZB: 100 a day).
+    let nzbFetches = 0
+    searched.length = 0
     globalThis.__enqueueAnswer = async ({ item, target }) => {
       if (item.kind !== 'nzb') return { ok: true }
+      nzbFetches++
       await seasonal.upsertGrab({ anilistId: target.anilistId, episode: target.nextEpisode, status: 'failed', reason: 'enqueue_failed', detail: { cause: 'usenet_no_video' } })
       return { ok: false, reason: 'enqueue_failed', detail: { cause: 'usenet_no_video' } }
     }
@@ -754,11 +759,21 @@ await ok('a Usenet post that names no video is not handed over, is remembered, a
       assert.deepEqual(enqueuedKinds(), [`nzb:${HASH_S}`], 'the served post was tried once')
       assert.deepEqual(ledger.grabs[key].nzbFailed, [POST], 'and is remembered')
       assert.deepEqual([ledger.grabs[key].status, ledger.grabs[key].detail.cause], ['failed', 'usenet_no_video'])
-      // The next checks: the post is not tried again; the server is asked without Usenet and its torrent is taken.
+      // The next check: the post is not tried again; the server is asked without Usenet and its torrent is taken.
       globalThis.__enqueued = []
       await poll()
       assert.deepEqual(enqueuedKinds(), [`torrent:${HASH_B}`])
       assert.deepEqual(ledger.grabs[key].nzbFailed, [POST])
+      // A third check with no torrent to take (the second one's download is put aside): the post stays refused, whatever is found.
+      const nothing = { btih: null, pass: false, unknownSwarm: false, reason: 'no_seeders', usenetHeld: true }
+      freshPoll({ answer: servedNzb('animetosho', '664474'), rank: (asked) => (asked.prefs?.usenet?.enabled === false ? { status: 200, body: rankBody(nothing, { usenet: [nzbSection('animetosho', '664474')] }) } : nzbPick('animetosho', '664474')) })
+      index.releases = [...RELEASES, nzbRow('animetosho', '664474')]
+      ledger.grabs[key] = { anilistId: TARGET.anilistId, episode: 1, status: 'failed', reason: 'enqueue_failed', detail: { cause: 'usenet_no_video' }, nzbFailed: [POST] }
+      await poll()
+      assert.deepEqual(enqueuedKinds(), [], 'nothing is handed over at the third check')
+      assert.deepEqual(ledger.grabs[key].nzbFailed, [POST])
+      assert.equal(nzbFetches, 1, 'over three checks the post was handed over, and so its NZB fetched, once')
+      assert.ok(!searched.includes('nzbManifest'), 'and the checks themselves read no NZB')
     } finally {
       globalThis.__enqueueAnswer = null
       clearGroup(TARGET.anilistId)
