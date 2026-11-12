@@ -17,6 +17,9 @@
  */
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
 const electronStub = stub(`
@@ -33,7 +36,7 @@ export const net = {
   }
 }
 export const ipcMain = { handle () {}, on () {} }
-export const app = { getPath: () => '.' }
+export const app = { getPath: () => globalThis.__ledgerDir }
 export default { net, ipcMain, app }
 `)
 const stubs = {
@@ -112,8 +115,38 @@ const indexFetch = async (url, init = {}) => {
   return json(404, { error: 'not found' })
 }
 
-// —— Fake ledger and IPC surface ——
-const ledger = { grabs: {}, seen: new Set() }
+// —— The record of automatic downloads and the app's bridge to it ——
+// The record is the app's REAL one (electron/src/main/seasonal/ledger.js), kept in a temporary folder; the bridge below answers
+// from it the way the app's own does (electron/src/main/seasonal/ipc.js). Before, a stand-in merged rows plainly and its
+// "seen" mark did nothing: a reason that the real record clears stayed, no release was marked tried by a download, none was
+// un-marked by a failure (half-built audit 2026-11-12, HB10). `ledger` is this test's handle on the real record.
+globalThis.__ledgerDir = mkdtempSync(join(tmpdir(), 'shiru-poll-ledger-'))
+process.on('exit', () => { try { rmSync(globalThis.__ledgerDir, { recursive: true, force: true }) } catch {} })
+const real = await import('../electron/src/main/seasonal/ledger.js')
+const book = real.loadLedger()
+const emptied = (o) => { for (const k of Object.keys(o)) delete o[k]; return o }
+const ledger = {
+  /** The rows, by "show:episode" (the real map: a row put here by a case is what the real rules then work on). */
+  get grabs () { return book.grabs },
+  set grabs (rows) { Object.assign(emptied(book.grabs), rows) },
+  /** Releases already tried. `add(hash)`: tried for the test's show and episode, as a download of it marks one. */
+  get seen () {
+    return {
+      add: (hash, at = { anilistId: TARGET.anilistId, episode: TARGET.nextEpisode }) => real.markSeen({ infoHash: hash, ...at }),
+      has: (hash) => !!book.seenHashes[hash]
+    }
+  },
+  set seen (hashes) {
+    for (const part of [book.seenHashes, book.seenFor, book.stuckHashes, book.seenGuids]) emptied(part)
+    for (const hash of hashes || []) real.markSeen({ infoHash: hash, anilistId: TARGET.anilistId, episode: TARGET.nextEpisode })
+  },
+  /** Episodes the viewer does not want fetched again, by "show:episode". */
+  get declined () { return { has: (key) => !!book.declined[key], get size () { return Object.keys(book.declined).length } } },
+  set declined (keys) {
+    emptied(book.declined)
+    for (const key of keys || []) book.declined[key] = { at: Date.now(), reason: 'user' }
+  }
+}
 const jobs = { asked: [], outcome: null }
 const events = []
 const seasonal = {}
@@ -134,30 +167,38 @@ Object.assign(seasonal, {
   nzbManifest: async () => { searched.push('nzbManifest'); return { ok: false } },
   nyaaExists: async () => { searched.push('nyaaExists'); return { ok: true, status: 200 } },
   toshoHashRecord: async () => { searched.push('toshoHashRecord'); return { status: 404 } },
-  ledgerFlags: async ({ anilistId, episode, infoHash }) => {
-    const ev = ledger.grabs[`${anilistId}:${episode}`]
-    return { seenHash: !!infoHash && ledger.seen.has(infoHash), claimedEpisode: !!ev && ['queued', 'downloading', 'ready'].includes(ev.status), declined: !!ledger.declined?.has(`${anilistId}:${episode}`),
-      grabStatus: ev?.status || null, grabReason: ev?.reason || null, grabHash: ev?.hash || null, deadRetries: Number(ev?.deadRetries) || 0, grabUpdatedAt: Number(ev?.updatedAt) || 0,
-      grabNzbJob: ev?.nzbJob || null, nzbFailed: Array.isArray(ev?.nzbFailed) ? ev.nzbFailed : [] }
+  // As ipc.js 'seasonal:ledgerFlags' answers, field for field.
+  ledgerFlags: async ({ anilistId, episode, infoHash } = {}) => {
+    const named = anilistId != null && episode != null
+    const grab = named ? real.getGrab(anilistId, episode) : null
+    return {
+      seenHash: !!(infoHash && real.isSeenHash(infoHash, named ? { anilistId, episode } : null)),
+      claimedEpisode: named ? real.isClaimed(anilistId, episode) : false,
+      declined: named ? real.isDeclined(anilistId, episode) : false,
+      grabStatus: grab?.status || null,
+      grabReason: grab?.reason || null,
+      grabHash: grab?.hash || null,
+      deadRetries: Number(grab?.deadRetries) || 0,
+      grabUpdatedAt: Number(grab?.updatedAt) || 0,
+      grabNzbJob: grab?.nzbJob || null,
+      nzbFailed: Array.isArray(grab?.nzbFailed) ? grab.nzbFailed : [],
+      besideLost: grab?.besideLost && typeof grab.besideLost === 'object' ? grab.besideLost : null
+    }
   },
   // The Usenet download program's answer about a job (`jobs.outcome`; null: still running).
   nzbJobOutcome: async (opts) => { jobs.asked.push(opts); return jobs.outcome },
   upsertGrab: async (ev) => {
     events.push(structuredClone(ev))
-    const key = `${ev.anilistId}:${ev.episode}`
-    ledger.grabs[key] = { ...ledger.grabs[key], ...ev }
+    real.upsertGrab(ev || {})
   },
-  markSeen: async () => {},
-  undeclineGrab: async ({ anilistId, episode }) => { ledger.declined?.delete(`${anilistId}:${episode}`) },
-  getQueue: async () => Object.values(ledger.grabs),
+  markSeen: async (item) => { real.markSeen(item || {}) },
+  undeclineGrab: async ({ anilistId, episode } = {}) => { if (anilistId != null && episode != null) real.undeclineGrab(anilistId, episode) },
+  getQueue: async () => real.getGrabs().slice(0, 100),
   pruneByProgress: async () => {},
   onQueueUpdated: () => () => {},
   getStatus: async () => ({}),
   getLedger: async () => ({ seenHashes: {}, seenGuids: {}, grabs: ledger.grabs })
 })
-// The downloads of an episode that lost to a second one (besideRace.js), as the app's own record reader gives them.
-const flagsOf = seasonal.ledgerFlags
-seasonal.ledgerFlags = async (o) => ({ ...(await flagsOf(o)), besideLost: ledger.grabs[`${o.anilistId}:${o.episode}`]?.besideLost || null })
 
 await import('fake-indexeddb/auto')
 const electron = await import(electronStub)
@@ -984,7 +1025,7 @@ await ok('"Download missing episodes" looks at every show with an episode waitin
   ledger.declined = new Set([`${TARGET.anilistId}:1`])
   out = await client.checkMissingNow()
   assert.deepEqual([out.enqueued, taken(), ledger.declined.size], [0, [], 1], 'not fetched again, and still marked as removed')
-  ledger.declined = undefined
+  ledger.declined = new Set()
   // What Home says.
   const { missingCheckWords } = await import('../common/modules/seasonal/grab/missingCheckWords.js')
   assert.deepEqual(missingCheckWords({ ok: true, enqueued: 1, searched: 1 }), { kind: 'success', text: 'Downloading 1 episode.' })
@@ -1119,6 +1160,49 @@ await ok('a download that lost to a second one is left out of the next pick for 
   const row = ledger.grabs[`${TARGET.anilistId}:1`]
   assert.equal(row.beside, null, 'a new download of the episode starts with no second beside it')
   assert.equal(row.clockFrom, null)
+})
+
+// —— What a check does with what the real record says (the cases a stand-in record with its own rules could not carry) ——
+await ok('an episode that is being downloaded is not taken again by a check; once its try has failed, it is', async () => {
+  freshPoll()
+  await seasonal.upsertGrab({ anilistId: TARGET.anilistId, episode: 1, hash: HASH_B, status: 'downloading' })
+  await poll()
+  assert.deepEqual(taken(), [], 'nothing is taken for an episode whose download runs')
+  assert.deepEqual(index.asked, [], 'and no pick is asked for it')
+  freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_A, pass: true, unknownSwarm: false, reason: null, via: 'shiru', kind: 'torrent', selectedFiles: [] }) } })
+  await seasonal.upsertGrab({ anilistId: TARGET.anilistId, episode: 1, hash: HASH_B, status: 'downloading' })
+  await seasonal.upsertGrab({ anilistId: TARGET.anilistId, episode: 1, hash: HASH_B, status: 'failed', reason: 'enqueue_failed' })
+  await poll()
+  assert.equal(index.asked.length, 1, 'after the failed try the check asks for a pick again')
+  assert.deepEqual(taken(), [HASH_A], 'and the episode is taken')
+})
+
+await ok('a release tried for another episode is not "tried" for this one', async () => {
+  freshPoll()
+  await seasonal.markSeen({ infoHash: HASH_A, anilistId: TARGET.anilistId, episode: 2 })
+  await poll()
+  assert.deepEqual(index.asked, [], 'the served release is taken as served: nothing is left out, no pick is asked')
+  assert.deepEqual(taken(), [HASH_A])
+  // Tried for this episode: left out, as the case further up shows with the test's own handle on the record.
+  freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiru', kind: 'torrent', selectedFiles: [] }) } })
+  await seasonal.markSeen({ infoHash: HASH_A, anilistId: TARGET.anilistId, episode: 1 })
+  await poll()
+  assert.deepEqual(index.asked[0].prefs.excludeHashes, [HASH_A])
+  assert.deepEqual(taken(), [HASH_B])
+})
+
+await ok('the record follows the app\'s own rules: a running download marks its release tried, a failed try takes the mark off, a reason does not outlive the write that gave it', async () => {
+  freshPoll()
+  const about = () => seasonal.ledgerFlags({ anilistId: TARGET.anilistId, episode: 1, infoHash: HASH_B })
+  await seasonal.upsertGrab({ anilistId: TARGET.anilistId, episode: 1, hash: HASH_B, status: 'queued' })
+  assert.deepEqual([(await about()).seenHash, (await about()).claimedEpisode], [false, true], 'handed over and not yet moving: the episode is taken, the release not yet "tried"')
+  await seasonal.upsertGrab({ anilistId: TARGET.anilistId, episode: 1, hash: HASH_B, status: 'downloading' })
+  assert.equal((await about()).seenHash, true, 'a download that runs marks its release')
+  await seasonal.upsertGrab({ anilistId: TARGET.anilistId, episode: 1, hash: HASH_B, status: 'failed', reason: 'enqueue_failed' })
+  assert.deepEqual([(await about()).seenHash, (await about()).claimedEpisode, (await about()).grabReason], [false, false, 'enqueue_failed'], 'a failed try opens the episode and the release again')
+  await seasonal.upsertGrab({ anilistId: TARGET.anilistId, episode: 1, hash: HASH_B, status: 'downloading' })
+  assert.equal((await about()).grabReason, null, 'the failure\'s reason is gone with the next write')
+  assert.ok(ledger.grabs[`${TARGET.anilistId}:1`].firstAttemptAt > 0 && ledger.grabs[`${TARGET.anilistId}:1`].updatedAt > 0, 'and the row carries when it was first tried and last written')
 })
 
 connectReleaseIndex({ url: '' })

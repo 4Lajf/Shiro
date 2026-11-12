@@ -15,6 +15,7 @@
   import { UNLINKED_NOTES } from '@/modules/library/lists.js'
   import { status } from '@/modules/networking.js'
   import { COMMON } from '@/modules/bridge.js'
+  import { SUPPORTS } from '@/modules/support.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import EpisodeBar from './EpisodeBar.svelte'
 
@@ -183,7 +184,7 @@
             <Play size='1.4rem' class='menu-icon' /><span class='menu-item-text'>Play the downloaded file</span>
           </button>
         {/if}
-        {#if card?.files?.length}
+        {#if card?.files?.length && !SUPPORTS.isAndroid}
           <button type='button' class='card-menu-item' on:click={revealInFolder}>
             <FolderOpen size='1.4rem' class='menu-icon' /><span class='menu-item-text'>Show in folder</span>
           </button>

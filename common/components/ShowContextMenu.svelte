@@ -9,6 +9,7 @@
   import { modal } from '@/modules/navigation.js'
   import { openAnimeDetails } from '@/modules/seasonal/hooks.js'
   import { grabShow, grabMissing } from '@/modules/seasonal/grab/client.js'
+  import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
   import { reasonLabel } from '@/modules/seasonal/grab/reasons.js'
   import { updateSeasonalSettings, seasonalSettings } from '@/modules/seasonal/settings.js'
   import { openOverridesPanel } from '@/modules/seasonal/overridesPanel.js'
@@ -274,7 +275,7 @@
           <span class='menu-item-text'>Air dates</span>
         </button>
       {/if}
-      {#if askedShow || (!coveredShow && !refusedShow)}
+      {#if KEEPS_DOWNLOAD_RECORDS && (askedShow || (!coveredShow && !refusedShow))}
         <button type='button' class='card-menu-item' on:click={toggleWhenAvailable}>
           <span class='menu-item-text'>{askedShow ? WHEN_AVAILABLE_WORDS.stopShow : WHEN_AVAILABLE_WORDS.ask}</span>
         </button>

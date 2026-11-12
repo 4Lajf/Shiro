@@ -1,6 +1,17 @@
 import { derived } from 'svelte/store'
 import { settings } from '@/modules/settings.js'
 import { DEFAULT_SEASONAL } from './defaults.js'
+import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
+
+/**
+ * The settings as they hold on this system: where no record of automatic downloads is kept (Android, the web page) they read
+ * as off, whatever is stored. The stored value is left alone (settings carried over from a desktop keep their switch there).
+ * @template {{ autoGrab?: boolean }} T @param {T} raw @param {boolean} [keeps] @returns {T}
+ */
+export function hereOnly (raw, keeps = KEEPS_DOWNLOAD_RECORDS) {
+  if (!keeps && raw.autoGrab) raw.autoGrab = false
+  return raw
+}
 
 /**
  * Ensures `settings.seasonal` exists and is merged with defaults.
@@ -26,8 +37,8 @@ export function ensureSeasonalSettings () {
   return merged
 }
 
-/** @returns {import('./types.js').SeasonalSettings} */
-export function getSeasonalSettings () {
+/** The settings as stored (what a change is made on, so nothing a system reads differently is written back). @returns {import('./types.js').SeasonalSettings} */
+export function storedSeasonalSettings () {
   const raw = {
     ...DEFAULT_SEASONAL,
     ...(settings.value?.seasonal || {}),
@@ -42,12 +53,17 @@ export function getSeasonalSettings () {
   return raw
 }
 
+/** The settings as they hold on this system (`hereOnly`). @returns {import('./types.js').SeasonalSettings} */
+export function getSeasonalSettings () {
+  return hereOnly(storedSeasonalSettings())
+}
+
 /**
  * Patch seasonal settings without clobbering unrelated keys.
  * @param {Partial<import('./types.js').SeasonalSettings>} patch
  */
 export function updateSeasonalSettings (patch) {
-  const next = { ...getSeasonalSettings(), ...patch }
+  const next = { ...storedSeasonalSettings(), ...patch }
   settings.value = { ...settings.value, seasonal: next }
 }
 
@@ -64,5 +80,5 @@ export const seasonalSettings = derived(settings, ($settings) => {
   if (raw.allowRemake == null) raw.allowRemake = true
   // Before `ensureSeasonalSettings` has rewritten an older stored copy: Seasonal off there meant no automatic downloads.
   if (raw.enabled === false) raw.autoGrab = false
-  return raw
+  return hereOnly(raw)
 })

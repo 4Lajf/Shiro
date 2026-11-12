@@ -29,4 +29,10 @@ const syncplayDefaults = {
 }
 
 export const SEASONAL = window.seasonal || seasonalDefaults
+/**
+ * Whether this system keeps the record of automatic downloads (the desktop's main process does: `window.seasonal`). Android
+ * and the web page have only the stand-in above: a download started there would be remembered nowhere, so automatic
+ * downloads are neither started nor offered there (half-built audit 2026-11-12, HB09; seasonal/index.js, seasonal/settings.js).
+ */
+export const KEEPS_DOWNLOAD_RECORDS = !!window.seasonal
 export const SYNCPLAY = window.syncplay || syncplayDefaults
