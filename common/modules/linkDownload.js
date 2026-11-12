@@ -12,6 +12,7 @@
  * Pure: the caller gives the question's display (`show`) and what adds the download (`add`).
  */
 import isPrivateAddress from '@rockinchaos/private-ip'
+import { parse as parseHostName } from 'tldts'
 import { expectedInfoHashMagnet, resolveVerifiedTorrentStagePayload } from './seasonal/grab/torrentPayload.js'
 
 const FINGERPRINT = /[?&]xt=urn:btih:([0-9a-f]{40}|[a-z2-7]{32})(?=&|$)/i
@@ -28,19 +29,24 @@ function hex40 (fingerprint) {
   return hex
 }
 
-const OWN_NETWORK_NAME = /(^|\.)(localhost|local|localdomain|internal|intranet|lan|home|corp|home\.arpa)$/
+const OWN_NETWORK_NAME = /(^|\.)(localhost|local|localdomain|internal|intranet|lan|home|corp|home\.arpa|fritz\.box)$/
 
 /**
  * Whether a host is this computer or sits on the viewer's own network: the loopback, private, link-local and other reserved
  * address ranges (IPv4 and IPv6), `localhost` and names that only a home or office network answers (`nas.local`, `router`).
  * A tracker there is no tracker of a public release: an outside link naming one would make the app send requests to the
  * viewer's router or to a program on this computer (security audit 2026-11-12). An address written as one number or in hex is
- * read the way the web reads it first (`http://2130706433/` is 127.0.0.1).
- * Not covered: a public name that answers with a private address.
+ * read the way the web reads it first (`http://2130706433/` is 127.0.0.1). A name whose ending is not one of the public
+ * internet's (`my.router`, `x.svc`, `x.test`) is taken for the viewer's own network too.
+ * Stated limit: a name is never looked up. A public name that answers with a private address gets one request the app cannot
+ * see the target of, after the viewer chose "Add": the same as any tracker in a torrent's own list.
  * @param {unknown} hostname a URL's host, with or without the brackets of an IPv6 address
  */
 export function isOwnNetworkHost (hostname) {
-  let host = String(hostname || '').trim().toLowerCase().replace(/\.$/, '')
+  const written = String(hostname || '').trim().toLowerCase()
+  // An address in numbers with a dot at its end: no tracker is written like that.
+  if (/^[\d.]+\.$/.test(written)) return true
+  let host = written.replace(/\.$/, '')
   if (!host) return true
   try { host = new URL(`http://${host}`).hostname.replace(/\.$/, '') } catch { return true }
   if (host.startsWith('[')) host = host.slice(1, -1)
@@ -48,10 +54,15 @@ export function isOwnNetworkHost (hostname) {
   // An IPv4 address carried inside an IPv6 one, which the web writes in hex ("::ffff:c0a8:1" is 192.168.0.1): no public tracker
   // is addressed like that, so the mapped, compatible and NAT64 forms are all taken for the viewer's own network (the address
   // helper above already does the same for every 6to4 address, 2002::/16).
-  if (/^(::ffff:|::|64:ff9b::)[0-9a-f]{1,4}:[0-9a-f]{1,4}$/.test(host)) return true
+  if (/^(::ffff:|::ffff:0:|::|64:ff9b::)[0-9a-f]{1,4}:[0-9a-f]{1,4}$/.test(host)) return true
+  // The other ranges that carry or stand for a private address and that the helper leaves out: the local NAT64 prefix
+  // (64:ff9b:1::/48), the old site-local range (fec0::/10) and Teredo (2001:0::/32).
+  if (/^64:ff9b:1:/.test(host) || /^fe[c-f][0-9a-f]:/.test(host) || /^2001:0?:/.test(host)) return true
   // A public address in numbers.
   if (host.includes(':') || /^\d+(\.\d+){3}$/.test(host)) return false
-  return !host.includes('.') || OWN_NETWORK_NAME.test(host)
+  if (!host.includes('.') || OWN_NETWORK_NAME.test(host)) return true
+  // A name is public only when it ends in one of the public internet's endings (.org, .co.uk): "my.router" or "x.svc" does not.
+  return parseHostName(host).isIcann !== true
 }
 
 /**
@@ -66,7 +77,9 @@ function ordinaryTrackers (magnet) {
     let address = null
     try { address = new URL(value) } catch { continue }
     if (!['http:', 'https:', 'udp:'].includes(address.protocol) || !address.hostname || address.username || address.password) continue
-    if (isOwnNetworkHost(address.hostname)) continue
+    // Judged as the address reader gives the host and as the link wrote it (the reader tidies "1.1.1.1." into "1.1.1.1").
+    const written = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/?#]*@)?(\[[^\]]*\]|[^:/?#]*)/i.exec(value)?.[1] || ''
+    if (isOwnNetworkHost(address.hostname) || isOwnNetworkHost(written)) continue
     if (!out.includes(value)) out.push(value)
   }
   return out

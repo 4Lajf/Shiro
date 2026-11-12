@@ -15,9 +15,9 @@ import { createOwnLinks, isLocalTorrentFile } from './ownLinks.js'
 let passed = 0
 const ok = async (name, fn) => { await fn(); passed++; console.log(`  ok ${name}`) }
 const HASH = 'c12fe1c06bba254a9dc9f519b335aa7c1367a88a'
-const MAGNET = `magnet:?xt=urn:btih:${HASH}&dn=%5BGroup%5D+Show+-+05+%281080p%29.mkv&tr=udp%3A%2F%2Ftracker.example%3A1337`
+const MAGNET = `magnet:?xt=urn:btih:${HASH}&dn=%5BGroup%5D+Show+-+05+%281080p%29.mkv&tr=udp%3A%2F%2Ftracker.example.org%3A1337`
 // What is added for it: built anew from the fingerprint, the name and the tracker.
-const REBUILT = `magnet:?xt=urn:btih:${HASH}&dn=${encodeURIComponent('[Group] Show - 05 (1080p).mkv')}&tr=${encodeURIComponent('udp://tracker.example:1337')}`
+const REBUILT = `magnet:?xt=urn:btih:${HASH}&dn=${encodeURIComponent('[Group] Show - 05 (1080p).mkv')}&tr=${encodeURIComponent('udp://tracker.example.org:1337')}`
 
 /** A stand-in for the app's toast that records what was shown. */
 function display () {
@@ -46,19 +46,19 @@ await ok('what is added is built anew: nothing but the fingerprint, the name and
     'so=0,2', // a file choice
     'kt=x', 'xl=5',
     'tr=' + encodeURIComponent('wss://tracker.example'), // a tracker reached like a web page
-    'tr=' + encodeURIComponent('http://ok.example/announce'),
-    'tr.1=' + encodeURIComponent('udp://ok.example:6969'),
-    'tr=' + encodeURIComponent('https://ok.example/announce'),
-    'tr=' + encodeURIComponent('http://ok.example/announce'), // a repeat
+    'tr=' + encodeURIComponent('http://ok.example.org/announce'),
+    'tr.1=' + encodeURIComponent('udp://ok.example.org:6969'),
+    'tr=' + encodeURIComponent('https://ok.example.org/announce'),
+    'tr=' + encodeURIComponent('http://ok.example.org/announce'), // a repeat
     'tr=' + encodeURIComponent('javascript:alert(1)'),
     'tr=' + encodeURIComponent('file:///C:/x'),
-    'tr=' + encodeURIComponent('http://user:secret@ok.example/announce'),
+    'tr=' + encodeURIComponent('http://user:secret@ok.example.org/announce'),
     'tr=not-an-address', 'tr=%E0%A4%A'
   ]
   const link = linkedMagnet(`magnet:?xt=urn:btih:${HASH.toUpperCase()}&dn=Show&${extras.join('&')}`)
-  assert.equal(link.magnet, `magnet:?xt=urn:btih:${HASH}&dn=Show` + ['http://ok.example/announce', 'udp://ok.example:6969', 'https://ok.example/announce'].map((t) => `&tr=${encodeURIComponent(t)}`).join(''))
+  assert.equal(link.magnet, `magnet:?xt=urn:btih:${HASH}&dn=Show` + ['http://ok.example.org/announce', 'udp://ok.example.org:6969', 'https://ok.example.org/announce'].map((t) => `&tr=${encodeURIComponent(t)}`).join(''))
   for (const gone of ['evil.example', '192.168.1.1', '10.0.0.5', 'wss', 'javascript', 'file:', 'secret', 'so=', 'xs=', 'ws=', 'as=', 'x.pe']) assert.ok(!link.magnet.includes(gone), gone)
-  const many = linkedMagnet(`magnet:?xt=urn:btih:${HASH}` + Array.from({ length: 60 }, (_, i) => `&tr=${encodeURIComponent(`udp://t${i}.example:1`)}`).join(''))
+  const many = linkedMagnet(`magnet:?xt=urn:btih:${HASH}` + Array.from({ length: 60 }, (_, i) => `&tr=${encodeURIComponent(`udp://t${i}.example.org:1`)}`).join(''))
   assert.equal(many.magnet.split('&tr=').length - 1, 24, 'at most 24 trackers')
 })
 
@@ -73,13 +73,20 @@ await ok('a tracker on this computer or on the viewer\'s own network is dropped 
     'http://[::1]/announce', 'udp://[::1]:6969', 'http://[fe80::1]/announce', 'http://[fd00::1]:8080/announce', 'http://[::ffff:192.168.0.1]/announce', 'http://[::]/announce',
     // the same carried in hex, as the web writes it, and through the other ways an IPv6 address holds an IPv4 one
     'http://[::ffff:c0a8:1]/announce', 'http://[::ffff:7f00:1]/announce', 'http://[::c0a8:1]/announce', 'http://[64:ff9b::c0a8:1]/announce', 'http://[2002:c0a8:1::1]/announce', 'http://[2002:7f00:1::]/announce', 'http://[2002:808:808::1]/announce',
+    // third re-attack: the ::ffff:0:a.b.c.d form, the local NAT64 prefix, the old site-local range, Teredo
+    'http://[::ffff:0:c0a8:1]/announce', 'http://[::ffff:0:192.168.0.1]/announce', 'http://[64:ff9b:1::c0a8:1]/announce', 'http://[fec0::1]/announce', 'http://[feff::1]/announce', 'http://[2001:0:c0a8:1::1]/announce',
     // names
     'http://localhost/announce', 'http://LOCALHOST:8080/announce', 'udp://localhost:6969', 'http://localhost./announce', 'http://app.localhost/announce', 'http://nas.local/announce',
-    'http://router/announce', 'udp://printer.lan:80', 'http://fritz.box.home.arpa/announce', 'http://intranet.corp/announce'
+    'http://router/announce', 'udp://printer.lan:80', 'http://fritz.box.home.arpa/announce', 'http://intranet.corp/announce',
+    // names with no public internet ending, a well-known router name, an address in numbers with a dot at its end
+    'http://my.router/announce', 'http://kubernetes.default.svc/announce', 'http://host.docker.internal/announce', 'http://tracker.test/announce', 'http://fritz.box/announce', 'udp://myfritz.fritz.box:6969',
+    'http://127.0.0.1./announce', 'http://1.1.1.1./announce'
   ]
-  const open = ['udp://tracker.example:1337', 'http://tracker.example.org/announce', 'https://[2001:4860:4860::8888]/announce', 'http://8.8.8.8/announce', 'udp://93.184.216.34:6969', 'http://local.example.com/announce']
+  const open = ['udp://tracker.example.org:1337', 'http://tracker.example.org/announce', 'http://tracker.example.org./announce', 'udp://open.stealth.si:80', 'http://tracker.torrent.eu.org:451/announce', 'http://[fe7f::1]/announce', 'https://[2001:4860:4860::8888]/announce', 'http://8.8.8.8/announce', 'udp://93.184.216.34:6969', 'http://local.example.com/announce']
   for (const tracker of own) {
-    assert.equal(isOwnNetworkHost(new URL(tracker).hostname), true, tracker)
+    // Judged as the address reader gives the host, or as the link wrote it (the reader tidies "1.1.1.1." into "1.1.1.1").
+    const written = tracker.slice(tracker.indexOf('//') + 2).split('/')[0].replace(/:\d+$/, '')
+    assert.equal(isOwnNetworkHost(new URL(tracker).hostname) || isOwnNetworkHost(written), true, tracker)
     assert.equal(linkedMagnet(`magnet:?xt=urn:btih:${HASH}&dn=Show&tr=${encodeURIComponent(tracker)}`).magnet, `magnet:?xt=urn:btih:${HASH}&dn=Show`, `${tracker} is not passed on`)
   }
   for (const tracker of open) {

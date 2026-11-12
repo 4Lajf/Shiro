@@ -11,7 +11,7 @@ let passed = 0
 const ok = async (name, fn) => { await fn(); passed++; console.log(`  ok ${name}`) }
 const HASH = 'c12fe1c06bba254a9dc9f519b335aa7c1367a88a'
 const OTHER = '0123456789abcdef0123456789abcdef01234567'
-const MAGNET = `magnet:?xt=urn:btih:${HASH}&dn=%5BGroup%5D+Show+-+05.mkv&tr=udp%3A%2F%2Ftracker.example%3A1337`
+const MAGNET = `magnet:?xt=urn:btih:${HASH}&dn=%5BGroup%5D+Show+-+05.mkv&tr=udp%3A%2F%2Ftracker.example.org%3A1337`
 const MAGNET2 = `magnet:?xt=urn:btih:${OTHER}&dn=Show+-+06.mkv`
 // What is added is the link built anew from the host's (same fingerprint, name and trackers), never the host's own text.
 const BUILT = linkedMagnet(MAGNET).magnet
