@@ -23,6 +23,13 @@
  *   beats any take-over (a host that is still there answers a take-over with a hand-over to itself).
  * - The chain from the creator to the present host (each hand-over or take-over) is handed to newcomers, who check every
  *   signature back to the fingerprint in their link.
+ * - A sound signature on a take-over says only that its signer stood on the host's list, and anyone who joined does. So a
+ *   take-over is followed one at a time and only by a member that has itself watched that host be gone: a member that has
+ *   just joined follows a chain up to its first take-over, names no host and takes nothing until it reaches that host or has
+ *   waited `HOST_GONE_MS` itself (security audit 2026-11-12, second attack: a newcomer who heard a member before the host
+ *   counted that member as the host at once).
+ * - A member that reaches its host and is told a take-over of that host's term hands it to the host, and passes the host's
+ *   answer on. When the host changes, the list and download held from the earlier one are dropped, whatever their numbers.
  *
  * What it does not stop is written out in the design note (.local/code-reduction/design-2026-11-12-watch-together-host.md):
  * joining early to be next in line, and a false take-over believed by members who cannot reach the host at that moment
@@ -37,6 +44,13 @@ export const HOST_GONE_MS = 10_000
 /** Most members on a host's list, and most hand-overs and take-overs in a lobby's chain. */
 export const MOST_MEMBERS = 64
 export const MOST_LINKS = 50
+/**
+ * A host that is still there answers a false take-over with a hand-over to itself, and each answer is a link. The last few
+ * links are kept for hand-overs the host means: members who join only to sign take-overs cannot use the chain up and leave
+ * the host unable to pass the role on. Past this many links a take-over is not answered any more (members who reach the host
+ * do not follow it anyway; one who cannot is asked whether it trusts the new host).
+ */
+export const MOST_ANSWERED_LINKS = MOST_LINKS - 10
 const TOPIC_LENGTH = 16
 const ID_LENGTH = 32
 const KEY = { name: 'ECDSA', namedCurve: 'P-256' }
@@ -46,7 +60,20 @@ const toBase64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)))
 const fromBase64 = (text) => Uint8Array.from(atob(String(text)), (c) => c.charCodeAt(0))
 const toHex = (bytes) => Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('')
 const utf8 = (text) => new TextEncoder().encode(text)
-const isKeyText = (text) => typeof text === 'string' && /^[A-Za-z0-9+/]{80,100}=*$/.test(text)
+/**
+ * A public key's one spelling: the 65 bytes of an uncompressed P-256 point in base64, exactly as `toBase64` writes them.
+ * Base64 lets the same bytes be spelled in more than one way (its unused last bits), and a point has a short form too; either
+ * would give one key two texts, so a key could pass a "this is not my own key" look or stand twice on a list.
+ */
+const isKeyText = (text) => {
+  if (typeof text !== 'string' || !/^[A-Za-z0-9+/]{87}=$/.test(text)) return false
+  try {
+    const bytes = fromBase64(text)
+    return bytes.length === 65 && bytes[0] === 4 && toBase64(bytes) === text
+  } catch (_) {
+    return false
+  }
+}
 
 /** A member's id: the fingerprint of its public key. @param {string} publicKey @param {SubtleCrypto} [subtle] */
 export async function memberId (publicKey, subtle = globalThis.crypto.subtle) {
@@ -182,6 +209,12 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
   let list = null
   let pick = null
   let hostSeenAt = now()
+  /**
+   * A member that has just joined and was told a chain holding a take-over follows only the part before it, and has not yet
+   * seen that part's host itself: until it has (or the take-over is followed in its turn) it names no host, takes no list
+   * and no download from anyone, and so asks the viewer nothing.
+   */
+  let provisional = false
   let closed = false
   /** One thing at a time: every step checks signatures, which waits. */
   let line = Promise.resolve()
@@ -204,10 +237,10 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
   const tellAll = () => { for (const [peer] of proven()) tell(peer) }
   const said = { host: '', members: '' }
   const announce = async (why) => {
-    if (!hostKey()) return
+    if (!hostKey() || provisional) return
     const id = await memberId(hostKey(), subtle)
     const name = `${id}|${term()}`
-    if (said.host !== name) { said.host = name; onHost({ id, mine: iAmHost(), term: term(), why }) }
+    if (said.host !== name) { said.host = name; onHost({ id, mine: iAmHost(), term: term(), why, creator: id === creatorOf(code) }) }
   }
   const announceMembers = async () => {
     const ids = list ? await Promise.all(list.members.map((member) => memberId(member, subtle))) : []
@@ -228,10 +261,13 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
   /** Follow `next` (already checked to be sound) in place of the chain held now. */
   const follow = async (next, nextHosts, why) => {
     const order = list?.members || next.links.at(-1)?.list?.members || []
-    const changed = hosts.length !== nextHosts.length || hostKey() !== nextHosts.at(-1)
+    const before = hostKey()
     chain = next
     hosts = nextHosts
-    if (changed) { list = list && list.term === term() ? list : null; pick = pick && pick.term === term() ? pick : null }
+    // Another host, or another term: what the earlier one listed and named is not this one's, whatever its numbers say. (A
+    // false host's records, numbered as high as numbers go, would otherwise outrank everything the real host signs after.)
+    if (before !== hostKey() || list?.term !== term()) list = null
+    if (before !== hostKey() || pick?.term !== term()) pick = null
     hostSeenAt = now()
     if (iAmHost()) await signList(order)
     await announce(why)
@@ -243,9 +279,18 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
     const theirs = message?.chain
     if (theirs && (!chain || JSON.stringify(theirs) !== JSON.stringify(chain))) {
       const theirHosts = await chainHosts(code, theirs, { subtle, known })
-      if (theirHosts) moved = await considerChain(theirs, theirHosts)
+      if (theirHosts) moved = await considerChain(theirs, theirHosts, { list: message?.list, pick: message?.pick })
     }
-    if (!chain) return
+    if (await takeRecords(message)) moved = true
+    // What was news here is news to the others: passed on, so it reaches members the host has no connection to.
+    if (moved) tellAll()
+    else if (from && chain && (JSON.stringify(theirs) !== JSON.stringify(chain))) tell(from)
+  }
+
+  /** The present host's list and pick out of a state (or out of what was kept with a chain that had to wait). @returns {Promise<boolean>} whether either was news */
+  const takeRecords = async (message) => {
+    if (!chain || provisional) return false
+    let moved = false
     const host = hostKey()
     const theirList = message?.list
     if (soundList(theirList) && theirList.term === term() && (!list || list.term !== term() || theirList.seq > list.seq) && !iAmHost() &&
@@ -261,43 +306,108 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
       moved = true
       onPick({ magnet: theirPick.magnet, hostId: await memberId(host, subtle), term: theirPick.term, seq: theirPick.seq })
     }
-    // What was news here is news to the others: passed on, so it reaches members the host has no connection to.
-    if (moved) tellAll()
-    else if (from && chain && (JSON.stringify(theirs) !== JSON.stringify(chain))) tell(from)
+    return moved
+  }
+
+  /** A provisional member that reaches its chain's host has seen it: the host is named, and its records are taken from now on. */
+  const hostSeen = async () => {
+    if (!provisional || !reachable(hostKey())) return
+    provisional = false
+    await announce('start')
   }
 
   /** Whether `theirs` goes on from the chain held here with a take-over of the present host's term. */
   const takesOverNow = (theirs) => !!chain && theirs.links.length > chain.links.length && theirs.links[chain.links.length].kind === 'takeover' &&
     chain.links.every((mine, index) => mine.sig === theirs.links[index].sig)
 
-  /** A sound chain from another member: followed, kept for later, or answered. @returns {Promise<boolean>} whether anything changed here */
-  const considerChain = async (theirs, theirHosts) => {
+  /** A sound chain from another member: followed (as far as this member may), kept for later, or answered. @returns {Promise<boolean>} whether anything changed here */
+  const considerChain = async (theirs, theirHosts, records) => {
     if (iAmHost() && takesOverNow(theirs)) {
       // A take-over of this member's own term while it is here. It answers with a hand-over to itself, which every member puts
       // above a take-over, and leaves that member off its lists from now on (it cannot sign another).
       barred.add(theirs.links[chain.links.length].by)
+      if (chain.links.length >= MOST_ANSWERED_LINKS) return false
       return handTo(key.publicKey)
     }
     if (chain && !chainWins(theirs, chain)) return false
-    if (!mayFollow(theirs)) { waiting = { theirs, theirHosts }; return false }
-    waiting = null
-    await follow(theirs, theirHosts, theirs.links.at(-1)?.kind || 'start')
-    return true
+    return advance(theirs, theirHosts, records)
+  }
+
+  /** Follow as much of a winning chain as this member may now; the rest waits for `tick`. @returns {Promise<boolean>} whether the chain held here changed */
+  const advance = async (theirs, theirHosts, records) => {
+    const count = mayFollowTo(theirs)
+    const whole = count === theirs.links.length
+    waiting = whole ? null : { theirs, theirHosts, records }
+    const part = whole ? theirs : { creator: theirs.creator, links: theirs.links.slice(0, count) }
+    const moved = !chain || chainWins(part, chain)
+    if (moved) {
+      // The first chain of a member that has just joined, cut before a take-over: followed, but its host is not named yet.
+      provisional = !chain && !whole && !reachable(theirHosts[count])
+      await follow(part, theirHosts.slice(0, count + 1), part.links.at(-1)?.kind || 'start')
+    }
+    if (!whole) passToHost(theirs)
+    return moved
+  }
+
+  /** How many links two chains have in common from the start. */
+  const shared = (a, b) => {
+    let count = 0
+    while (count < a.links.length && count < b.links.length && a.links[count].sig === b.links[count].sig && a.links[count].kind === b.links[count].kind) count++
+    return count
   }
 
   /**
-   * Whether this member itself may follow a chain that ends its present host's term by a take-over: only once the host has
-   * been out of its reach for a while, and nobody earlier on that host's list is in reach. Any other chain needs no such look.
+   * How many links of a sound chain this member may follow now.
+   * A hand-over is the host's own word and is followed at once. A take-over is another member's word that the host is gone,
+   * and any member on the host's list can sign one: it is followed only when it is of the very term this member is in (so it
+   * has watched that host itself), and `mayTake` says so. So a member who has just joined, and has watched nobody yet,
+   * follows a chain only up to its first take-over and looks at the rest again on `tick`; and a chain with a hand-over and
+   * then a take-over is followed one host at a time. (A take-over that takes the place of one this member already follows,
+   * of the same term, needs no second wait: `chainWins` chose between the two.)
    */
-  const mayFollow = (theirs) => {
-    if (!chain || !takesOverNow(theirs)) return true
-    const link = theirs.links[chain.links.length]
+  const mayFollowTo = (theirs) => {
+    const held = chain ? chain.links.length : -1
+    const same = chain ? shared(theirs, chain) : 0
+    let count = same
+    for (let index = same; index < theirs.links.length; index++) {
+      if (theirs.links[index].kind === 'takeover') {
+        const replaces = index === same && index < held && chain.links[index].kind === 'takeover'
+        const ofMyTerm = index === held && same === held
+        if (!replaces && !(ofMyTerm && mayTake(theirs.links[index]))) break
+      }
+      count = index + 1
+    }
+    return count
+  }
+
+  /**
+   * Whether this member itself may follow a take-over of the term it is in: only once the host has been out of its own reach
+   * for a while, and nobody standing earlier on that host's list is in reach.
+   */
+  const mayTake = (link) => {
     if (iAmHost()) return false
     if (reachable(hostKey()) || now() - hostSeenAt < HOST_GONE_MS) return false
-    const order = (list && list.seq >= link.list.seq ? list : link.list).members
+    const order = (list && list.term === link.term && list.seq >= link.list.seq ? list : link.list).members
     const place = order.indexOf(link.by)
     return place >= 0 && !order.slice(0, place).some((member) => member !== hostKey() && member !== key.publicKey && reachable(member)) &&
       !(order.indexOf(key.publicKey) >= 0 && order.indexOf(key.publicKey) < place)
+  }
+
+  /** Take-overs already passed to the host (by their signature), so one is passed once. */
+  const passedOn = new Set()
+  /**
+   * A member that reaches its host and is told a take-over of that host's term does not follow it, and hands it to the host:
+   * the host answers (a hand-over to itself), this member passes the answer on, and so it reaches members who cannot connect
+   * to the host themselves.
+   */
+  const passToHost = (theirs) => {
+    if (!chain || iAmHost() || !takesOverNow(theirs)) return
+    const host = proven().find(([, peer]) => peer.key === hostKey())
+    const sig = theirs.links[chain.links.length].sig
+    if (!host || passedOn.has(sig)) return
+    if (passedOn.size >= 200) passedOn.clear()
+    passedOn.add(sig)
+    send(host[0], { kind: 'state', chain: theirs, list: null, pick: null })
   }
 
   /** As host: sign the hand-over to a member's key and follow it. */
@@ -314,7 +424,7 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
     get id () { return key.id },
     get isHost () { return iAmHost() },
     /** The host's key fingerprint, or null while none is known (a newcomer before anyone told it). */
-    async hostId () { return hostKey() ? memberId(hostKey(), subtle) : null },
+    async hostId () { return hostKey() && !provisional ? memberId(hostKey(), subtle) : null },
     get term () { return term() },
     /** The id a connection proved to be, or null. */
     idOf (peer) { return peers.get(peer)?.proven ? peers.get(peer).id : null },
@@ -345,14 +455,18 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
         if (message.kind === 'hello') {
           // Never this member's own key: it would be made to sign the proof for itself and have it handed back.
           if (entry.key || !isKeyText(message.key) || message.key === key.publicKey || typeof message.nonce !== 'string' || message.nonce.length > 64) return
+          const id = await memberId(message.key, subtle)
+          if (id === key.id) return // the same key by its fingerprint, however it was spelled
           entry.key = message.key
-          entry.id = await memberId(message.key, subtle)
+          entry.id = id
           send(peer, { kind: 'proof', sig: await key.sign(proofText(code, key.id, entry.id, message.nonce)) })
         } else if (message.kind === 'proof') {
           if (entry.proven || !entry.key) return
           if (!await signedBy(entry.key, proofText(code, entry.id, key.id, entry.nonce), message.sig, subtle)) return
           entry.proven = true
           if (entry.key === hostKey()) hostSeenAt = now()
+          await hostSeen()
+          if (waiting) passToHost(waiting.theirs) // a take-over it was told before it could reach the host
           if (iAmHost()) await signList()
           tellAll()
         } else if (message.kind === 'state') {
@@ -399,12 +513,18 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
     tick () {
       return queued(async () => {
         if (closed || !chain) return
-        if (reachable(hostKey())) { hostSeenAt = now(); waiting = null; return }
-        // A take-over that came too early for this member is looked at again now.
-        if (waiting && chainWins(waiting.theirs, chain) && mayFollow(waiting.theirs)) {
-          const { theirs, theirHosts } = waiting
+        if (reachable(hostKey())) {
+          hostSeenAt = now()
+          if (waiting) passToHost(waiting.theirs)
           waiting = null
-          await follow(theirs, theirHosts, 'takeover')
+          await hostSeen()
+          return
+        }
+        // A take-over that came too early for this member is looked at again now, with the list and pick that came with it.
+        if (waiting && !chainWins(waiting.theirs, chain)) waiting = null
+        const kept = waiting
+        if (kept && await advance(kept.theirs, kept.theirHosts, kept.records)) {
+          await takeRecords(kept.records)
           tellAll()
           return
         }

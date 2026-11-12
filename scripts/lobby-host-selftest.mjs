@@ -129,7 +129,7 @@ await ok('whoever creates a lobby is its host; its code carries the creator\'s k
   await until('the list reached the viewer', () => viewer.client.memberOrder.length === 2)
   assert.deepEqual(viewer.client.memberOrder, [host.client.memberId, viewer.client.memberId])
   assert.equal(viewer.client.memberIdOf(host.net.id), host.client.memberId, 'the screen can tell which member is which')
-  assert.deepEqual(viewer.hosts, [{ id: host.client.memberId, mine: false, term: 1, why: 'start' }])
+  assert.deepEqual(viewer.hosts, [{ id: host.client.memberId, mine: false, term: 1, why: 'start', creator: true }])
   host.client.destroy(); viewer.client.destroy()
 })
 
@@ -215,7 +215,7 @@ await ok('the host hands the role on: the viewer\'s yes does not pass to the new
   assert.equal(await host.client.makeHost(next.client.memberId), true)
   await until('everyone follows the new host', () => [host, viewer, next].every((m) => m.client.hostId === next.client.memberId))
   assert.deepEqual([host.client.isHost, next.client.isHost, viewer.client.isHost], [false, true, false])
-  assert.deepEqual(viewer.hosts.at(-1), { id: next.client.memberId, mine: false, term: 2, why: 'handover' })
+  assert.deepEqual(viewer.hosts.at(-1), { id: next.client.memberId, mine: false, term: 2, why: 'handover', creator: false })
   // The old host names a download: it is the host no more, nothing happens.
   host.client.magnetLink(EVIL)
   await quiet()
@@ -249,13 +249,69 @@ await ok('the host leaves the lobby: the next person in line is the host, and is
   x.added.length = 0
   host.client.destroy()
   await until('the next in line is the host', () => second.client.isHost && third.client.hostId === second.client.memberId)
-  assert.deepEqual(third.hosts.at(-1), { id: second.client.memberId, mine: false, term: 2, why: 'handover' })
+  assert.deepEqual(third.hosts.at(-1), { id: second.client.memberId, mine: false, term: 2, why: 'handover', creator: false })
   second.client.magnetLink(B)
   await until('third is asked about the new host', () => x.shown.some((s) => s.action && s.title.startsWith('This lobby has a new host')))
   assert.deepEqual(x.added, [])
   theQuestion(third).action.onClick()
   assert.deepEqual(x.added, [built(B)])
   second.client.destroy(); third.client.destroy()
+})
+
+/** A made-up member proves its key to the client it is connected to, the way a real member does. */
+async function proveTo (made, to, key, id = 'evil') {
+  made.say({ type: 'init', payload: { id: 'user-' + id, version: 2 } })
+  made.say({ type: 'host', payload: { kind: 'hello', key: key.publicKey, nonce: 'n' } })
+  await until('the client answered the hello', () => made.got.some((event) => event.type === 'host' && event.payload.kind === 'proof'))
+  const hello = made.got.find((event) => event.type === 'host' && event.payload.kind === 'hello').payload
+  made.say({ type: 'host', payload: { kind: 'proof', sig: await key.sign(['shiru-lobby', 'proof', to.client.code, key.id, to.client.memberId, hello.nonce].join('|')) } })
+  await until('the made-up member is a proven member', () => to.client.memberIdOf(id) === key.id)
+}
+
+await ok('a viewer who has just joined hears a member\'s take-over before the host: no host, no question, nothing added; the real host is then the host', async () => {
+  reset()
+  const host = await member()
+  const code = host.client.code
+  const key = await makeMemberKey()
+  // The attacker joins like anyone, so it is on the host's signed list: its take-over checks out against the invite link.
+  const atHost = stranger(host)
+  await proveTo(atHost, host, key)
+  const lastState = () => atHost.got.findLast((event) => event.type === 'host' && event.payload.kind === 'state')?.payload
+  await until('the host lists the attacker', () => lastState()?.list?.members.includes(key.publicKey))
+  const told = lastState()
+  const link = { kind: 'takeover', term: 1, list: told.list, by: key.publicKey }
+  const chain = { creator: told.chain.creator, links: [{ ...link, sig: await key.sign(['shiru-lobby', 'takeover', code, 1, told.list.seq, told.list.sig, key.publicKey].join('|')) }] }
+  const pick = { kind: 'pick', term: 2, seq: 999999999, magnet: EVIL.magnet }
+  const signedPick = { ...pick, sig: await key.sign(['shiru-lobby', 'pick', code, 2, pick.seq, JSON.stringify(pick.magnet)].join('|')) }
+  // The viewer joins and hears the attacker first. The host is in the lobby the whole time.
+  const viewer = await member(code)
+  const atViewer = stranger(viewer)
+  await proveTo(atViewer, viewer, key)
+  atViewer.say({ type: 'host', payload: { kind: 'state', chain, list: null, pick: signedPick } })
+  await quiet(400)
+  assert.equal(viewer.client.hostId, null, 'no host is named')
+  assert.deepEqual(viewer.hosts, [])
+  assert.deepEqual(viewer.questions(), [], 'nothing is asked')
+  assert.deepEqual(x.added, [], 'nothing is added')
+  assert.equal(viewer.client.magnet, null, 'and the lobby watches nothing of the attacker\'s')
+  // It reaches the real host.
+  connect(host, viewer)
+  await until('the viewer knows the real host', () => viewer.client.hostId === host.client.memberId)
+  assert.equal(viewer.client.hostIsCreator, true)
+  await until('the host answered the take-over the viewer handed it', () => host.client.hostId === host.client.memberId && viewer.hosts.at(-1)?.term === 2)
+  assert.deepEqual(viewer.hosts.at(-1), { id: host.client.memberId, mine: false, term: 2, why: 'handover', creator: true })
+  host.client.magnetLink(A)
+  await until('the viewer is asked about the host', () => viewer.asked('Do you trust this lobby\'s host?'))
+  const asked = theQuestion(viewer, 'one question, the ordinary first one')
+  assert.deepEqual(namedBy(asked), ['Show - 01.mkv', A.hash])
+  assert.equal(asked.hostIsCreator, true, 'the question is told the host is the lobby\'s creator')
+  asked.action.onClick()
+  assert.deepEqual(x.added, [built(A)])
+  // The attacker's download, numbered above anything the host will ever sign, does not make the viewer deaf to the host.
+  host.client.magnetLink(B)
+  await until('the host\'s next pick is added by itself', () => x.added.length === 2)
+  assert.deepEqual(x.added, [built(A), built(B)])
+  host.client.destroy(); viewer.client.destroy()
 })
 
 await ok('an invite from before hosts had keys is not joined: the viewer is told, and nothing is listened to', async () => {

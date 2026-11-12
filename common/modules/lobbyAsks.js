@@ -104,11 +104,12 @@ export function makeLobbyDownloads ({ add, show, details = () => false }) {
     /**
      * The lobby's host named a download.
      * @param {unknown} text the magnet link the host signed
-     * @param {{ hostId: string, wanted?: () => boolean }} from `hostId`: whose signature it carries; `wanted`: asked again at
-     *   the moment of adding, whether the lobby still wants this one
+     * @param {{ hostId: string, creator?: boolean, wanted?: () => boolean }} from `hostId`: whose signature it carries;
+     *   `creator`: whether that host is the one who created the lobby (handed to the question as `hostIsCreator`, for its
+     *   words); `wanted`: asked again at the moment of adding, whether the lobby still wants this one
      * @returns {'added' | 'asked' | 'declined' | 'refused'}
      */
-    offer (text, { hostId, wanted = () => true } = /** @type {any} */ ({})) {
+    offer (text, { hostId, creator, wanted = () => true } = /** @type {any} */ ({})) {
       const link = linkedMagnet(text)
       if (closed || !link || typeof hostId !== 'string' || !hostId) return 'refused'
       hostIs(hostId)
@@ -131,6 +132,7 @@ export function makeLobbyDownloads ({ add, show, details = () => false }) {
         id,
         description: `The lobby is watching ${link.name ? `${link.name}. ` : 'a download. '}Fingerprint ${whole ? link.hash : shortFingerprint(link.hash)}. ${ending}`,
         name: link.name,
+        hostIsCreator: creator === true,
         fingerprint: { short: shortFingerprint(link.hash), full: link.hash, shown: whole ? link.hash : shortFingerprint(link.hash) },
         ending,
         duration: Infinity,

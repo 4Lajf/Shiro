@@ -3,7 +3,7 @@
 // crypto, which Node has too); the clock is the test's.
 // Run: node --experimental-default-type=module common/modules/lobbyHost.selftest.mjs
 import assert from 'node:assert/strict'
-import { makeMemberKey, makeLobbyHost, lobbyCodeFor, creatorOf, chainHosts, chainWins, signedBy, HOST_GONE_MS } from './lobbyHost.js'
+import { makeMemberKey, makeLobbyHost, memberId, lobbyCodeFor, creatorOf, chainHosts, chainWins, signedBy, HOST_GONE_MS, MOST_LINKS, MOST_ANSWERED_LINKS } from './lobbyHost.js'
 
 let passed = 0
 const ok = async (name, fn) => { await fn(); passed++; console.log(`  ok ${name}`) }
@@ -30,6 +30,52 @@ async function world () {
     })
     members.set(name, member)
     if (name === 'host') await member.lobby.start()
+    return member
+  }
+  /**
+   * A member the test speaks as: it joins like anyone (its own key, the hello, the proof) and then says only what the test
+   * tells it to. What it is sent is kept in `got`.
+   */
+  const puppet = async (name, key) => {
+    key ||= await makeMemberKey()
+    const member = { name, key, links: new Map(), got: [], hosts: [], picks: [], lists: [] }
+    let line = Promise.resolve()
+    member.lobby = {
+      connected: (peer) => pending.push({ to: peer.other, from: peer.back, message: { kind: 'hello', key: key.publicKey, nonce: 'puppet' } }),
+      disconnected: () => {},
+      tick: async () => {},
+      settled: () => line,
+      receive: (peer, message) => {
+        member.got.push(message)
+        if (message.kind === 'hello') {
+          line = line.then(async () => {
+            const sig = await key.sign(`shiru-lobby|proof|${code}|${key.id}|${await memberId(message.key)}|${message.nonce}`)
+            pending.push({ to: peer.other, from: peer.back, message: { kind: 'proof', sig } })
+          })
+        }
+        return line
+      }
+    }
+    /** Say something to a member it is connected to. */
+    member.say = async (to, message) => { await to.lobby.receive(to.links.get(name), JSON.parse(JSON.stringify(message))); await settle() }
+    /** The latest state a member told it. */
+    member.told = () => member.got.findLast((message) => message.kind === 'state')
+    /** A take-over of `term` signed by this member, on the chain and list it was last told. */
+    member.takeOver = async (told = member.told()) => {
+      const link = { kind: 'takeover', term: told.list.term, list: told.list, by: key.publicKey }
+      const sig = await key.sign(`shiru-lobby|takeover|${code}|${link.term}|${told.list.seq}|${told.list.sig}|${key.publicKey}`)
+      return { creator: told.chain.creator, links: [...told.chain.links, { ...link, sig }] }
+    }
+    /** A list and a download this member signs as the host of `term`, numbered `seq`. */
+    member.records = async (term, seq, magnet) => {
+      const list = { kind: 'list', term, seq, members: [key.publicKey] }
+      const pick = { kind: 'pick', term, seq, magnet }
+      return {
+        list: { ...list, sig: await key.sign(`shiru-lobby|list|${code}|${term}|${seq}|${JSON.stringify(list.members)}`) },
+        pick: { ...pick, sig: await key.sign(`shiru-lobby|pick|${code}|${term}|${seq}|${JSON.stringify(magnet)}`) }
+      }
+    }
+    members.set(name, member)
     return member
   }
   /** Deliver everything on its way, and whatever that sets off. */
@@ -76,7 +122,7 @@ async function world () {
     }
     await settle()
   }
-  return { code, join, connect, disconnect, mesh, settle, tick, kill, members, wait: (ms) => { time += ms }, creatorKey, inject: (to, from, message) => to.lobby.receive(to.links.get(from.name), message) }
+  return { code, join, puppet, connect, disconnect, mesh, settle, tick, kill, members, wait: (ms) => { time += ms }, creatorKey, inject: (to, from, message) => to.lobby.receive(to.links.get(from.name), message) }
 }
 const hostOf = async (member) => member.lobby.hostId()
 
@@ -93,7 +139,7 @@ await ok('the creator is the host, the code carries its key, and those who join 
   await w.mesh(host, b, c)
   for (const member of [host, b, c]) assert.equal(await hostOf(member), host.key.id, member.name)
   assert.deepEqual([b.lobby.isHost, c.lobby.isHost], [false, false])
-  assert.deepEqual(b.hosts, [{ id: host.key.id, mine: false, term: 1, why: 'start' }])
+  assert.deepEqual(b.hosts, [{ id: host.key.id, mine: false, term: 1, why: 'start', creator: true }])
   // The host's list is the order they joined in, as ids.
   assert.deepEqual(c.lists.at(-1), [host.key.id, b.key.id, c.key.id])
   assert.equal(creatorOf('0123456789abcdef'), '', 'an invite from an older version carries no creator')
@@ -175,7 +221,7 @@ await ok('the host hands the role on: the named member is the host for everyone,
   await w.settle()
   for (const member of [host, b, c]) assert.equal(await hostOf(member), c.key.id, member.name)
   assert.deepEqual([host.lobby.isHost, c.lobby.isHost], [false, true])
-  assert.deepEqual(b.hosts.at(-1), { id: c.key.id, mine: false, term: 2, why: 'handover' })
+  assert.deepEqual(b.hosts.at(-1), { id: c.key.id, mine: false, term: 2, why: 'handover', creator: false })
   assert.deepEqual(b.lists.at(-1), [host.key.id, b.key.id, c.key.id], 'the order they joined in is kept')
   assert.equal(await host.lobby.pick('magnet:?xt=urn:btih:' + 'f'.repeat(40)), false)
   await c.lobby.pick('magnet:?xt=urn:btih:' + 'c'.repeat(40))
@@ -199,7 +245,7 @@ await ok('the host leaves the lobby: the role passes to the next person in the o
   await w.disconnect(host, b)
   await w.disconnect(host, c)
   for (const member of [b, c]) assert.equal(await hostOf(member), b.key.id, member.name)
-  assert.deepEqual(c.hosts.at(-1), { id: b.key.id, mine: false, term: 2, why: 'handover' })
+  assert.deepEqual(c.hosts.at(-1), { id: b.key.id, mine: false, term: 2, why: 'handover', creator: false })
   assert.deepEqual(c.lists.at(-1), [b.key.id, c.key.id])
   // And again: b leaves, c is the last one and the host.
   await b.lobby.leaving()
@@ -227,7 +273,7 @@ await ok('the host vanishes without a word: after the wait the next person in li
   for (const member of [c, d]) assert.equal(await hostOf(member), host.key.id, member.name)
   await w.tick(b)
   for (const member of [b, c, d]) assert.equal(await hostOf(member), b.key.id, member.name)
-  assert.deepEqual(d.hosts.at(-1), { id: b.key.id, mine: false, term: 2, why: 'takeover' })
+  assert.deepEqual(d.hosts.at(-1), { id: b.key.id, mine: false, term: 2, why: 'takeover', creator: false })
   assert.deepEqual(d.lists.at(-1), [b.key.id, c.key.id, d.key.id])
   await b.lobby.pick('magnet:?xt=urn:btih:' + 'b'.repeat(40))
   await w.settle()
@@ -256,7 +302,7 @@ await ok('a take-over while the host is there: members who see the host ignore i
   await w.inject(host, evil, { kind: 'state', chain, list: null, pick: null })
   await w.settle()
   for (const member of [host, b, evil]) assert.equal(await hostOf(member), host.key.id, member.name)
-  assert.deepEqual(b.hosts.at(-1), { id: host.key.id, mine: false, term: 2, why: 'handover' })
+  assert.deepEqual(b.hosts.at(-1), { id: host.key.id, mine: false, term: 2, why: 'handover', creator: true })
   assert.deepEqual(b.lists.at(-1), [host.key.id, b.key.id], 'the member that cried wolf is not on the list any more')
   // So it cannot sign a take-over for the new term: it is on no list of that term.
 })
@@ -264,24 +310,34 @@ await ok('a take-over while the host is there: members who see the host ignore i
 await ok('a false take-over is believed only by a member that cannot reach the host, and only until it can', async () => {
   const w = await world()
   const host = await w.join('host')
-  const evil = await w.join('evil')
+  const evil = await w.puppet('evil')
   const lost = await w.join('lost')
-  await w.mesh(host, evil, lost)
+  await w.connect(host, evil)
+  await w.mesh(host, lost)
+  await w.connect(evil, lost)
   await w.disconnect(host, lost) // `lost` now reaches the lobby only through the attacker
-  const list = await latestList(w, evil)
-  const link = { kind: 'takeover', term: 1, list, by: evil.key.publicKey }
-  const chain = { creator: host.key.publicKey, links: [{ ...link, sig: await evil.key.sign(`shiru-lobby|takeover|${w.code}|1|${list.seq}|${list.sig}|${evil.key.publicKey}`) }] }
-  await w.inject(lost, evil, { kind: 'state', chain, list: null, pick: null })
-  await w.settle()
+  const chain = await evil.takeOver()
+  assert.ok(await chainHosts(w.code, chain), 'the take-over itself is well signed: only the moment is wrong')
+  await evil.say(lost, { kind: 'state', chain, list: null, pick: null })
   assert.equal(await hostOf(lost), host.key.id, 'not at once: the host has only just gone out of reach')
   w.wait(HOST_GONE_MS + 1)
   await w.tick(lost)
   assert.equal(await hostOf(lost), evil.key.id, 'after the wait, with nobody earlier in reach, it follows')
-  assert.deepEqual(lost.hosts.at(-1), { id: evil.key.id, mine: false, term: 2, why: 'takeover' }, 'and is told the host changed (the viewer is asked again)')
+  assert.deepEqual(lost.hosts.at(-1), { id: evil.key.id, mine: false, term: 2, why: 'takeover', creator: false }, 'and is told the host changed (the viewer is asked again)')
+  // The false host's own list and download, numbered as high as numbers go.
+  const BAD = 'magnet:?xt=urn:btih:' + 'e'.repeat(40)
+  await evil.say(lost, { kind: 'state', chain, ...await evil.records(2, 999_999_999, BAD) })
+  assert.deepEqual(lost.picks.map((pick) => [pick.magnet, pick.hostId]), [[BAD, evil.key.id]])
   // The connection to the real host comes back: its word stands above the take-over.
   await w.connect(host, lost)
   assert.equal(await hostOf(lost), host.key.id)
-  assert.deepEqual(lost.hosts.at(-1), { id: host.key.id, mine: false, term: 2, why: 'handover' })
+  assert.deepEqual(lost.hosts.at(-1), { id: host.key.id, mine: false, term: 2, why: 'handover', creator: true })
+  // And what the false host numbered is gone with it: the real host's next downloads, numbered from 1 again, arrive.
+  const GOOD = 'magnet:?xt=urn:btih:' + 'a'.repeat(40)
+  await host.lobby.pick(GOOD)
+  await w.settle()
+  assert.deepEqual(lost.picks.at(-1), { magnet: GOOD, hostId: host.key.id, term: 2, seq: 1 })
+  assert.deepEqual(lost.lists.at(-1), [host.key.id, lost.key.id], 'the list is the real host\'s again, without the member that cried wolf')
 })
 
 await ok('two members take over at once (they could not see each other): the earlier in line wins everywhere', async () => {
@@ -328,6 +384,152 @@ await ok('a newcomer is handed a made-up chain: it checks it back to its invite 
   assert.equal(await chainHosts('f'.repeat(48), { creator: host.key.publicKey, links: [] }), null)
   assert.deepEqual(await chainHosts(w.code, { creator: host.key.publicKey, links: [] }), [host.key.publicKey])
   assert.equal(await signedBy('not a key', 'x', 'y'), false)
+})
+
+await ok('a member that has just joined and is told a take-over first: no host is named, nothing is taken, until it has seen for itself', async () => {
+  const w = await world()
+  const host = await w.join('host')
+  const evil = await w.puppet('evil')
+  await w.connect(host, evil)
+  // The attacker is on the host's list, so its take-over checks out against the invite link. The host is in the lobby.
+  const chain = await evil.takeOver()
+  assert.ok(await chainHosts(w.code, chain))
+  const BAD = 'magnet:?xt=urn:btih:' + 'e'.repeat(40)
+  const said = { kind: 'state', chain, ...await evil.records(2, 1, BAD) }
+  const fresh = await w.join('fresh')
+  await w.connect(evil, fresh)
+  await evil.say(fresh, said)
+  assert.equal(await hostOf(fresh), null, 'no host yet')
+  assert.deepEqual([fresh.hosts, fresh.picks, fresh.lists], [[], [], []], 'nothing is named, nothing offered')
+  w.wait(HOST_GONE_MS - 1)
+  await w.tick(fresh)
+  assert.equal(await hostOf(fresh), null, 'still none a moment before the wait is over')
+  assert.deepEqual([fresh.hosts, fresh.picks], [[], []])
+  // It reaches the real host: that is its host, the take-over is handed to the host, and the host's answer stands.
+  await w.connect(host, fresh)
+  assert.equal(await hostOf(fresh), host.key.id)
+  assert.deepEqual(fresh.hosts[0], { id: host.key.id, mine: false, term: 1, why: 'start', creator: true })
+  assert.deepEqual(fresh.hosts.at(-1), { id: host.key.id, mine: false, term: 2, why: 'handover', creator: true }, 'the host answered the take-over it was handed')
+  assert.deepEqual(fresh.picks, [], 'the false host\'s download was never offered')
+  w.wait(HOST_GONE_MS * 3)
+  await w.tick(fresh)
+  assert.equal(await hostOf(fresh), host.key.id)
+  const GOOD = 'magnet:?xt=urn:btih:' + 'a'.repeat(40)
+  await host.lobby.pick(GOOD)
+  await w.settle()
+  assert.deepEqual(fresh.picks.map((pick) => [pick.magnet, pick.hostId]), [[GOOD, host.key.id]])
+})
+
+await ok('a member that joins after the host really went: once it has waited the wait itself, the one who took over is its host, with the list and download it was told', async () => {
+  const w = await world()
+  const host = await w.join('host')
+  const b = await w.join('b')
+  await w.mesh(host, b)
+  await w.kill(host)
+  w.wait(HOST_GONE_MS + 1)
+  await w.tick(b)
+  assert.equal(b.lobby.isHost, true)
+  const NOW = 'magnet:?xt=urn:btih:' + 'b'.repeat(40)
+  await b.lobby.pick(NOW)
+  const fresh = await w.join('fresh')
+  await w.connect(b, fresh)
+  assert.equal(await hostOf(fresh), null, 'it has watched nobody yet')
+  assert.deepEqual([fresh.hosts, fresh.picks], [[], []])
+  w.wait(HOST_GONE_MS + 1)
+  await w.tick(fresh)
+  assert.equal(await hostOf(fresh), b.key.id)
+  assert.deepEqual(fresh.hosts, [{ id: b.key.id, mine: false, term: 2, why: 'takeover', creator: false }], 'named once, and as not the lobby\'s creator')
+  assert.deepEqual(fresh.picks.map((pick) => [pick.magnet, pick.hostId]), [[NOW, b.key.id]], 'what the lobby watches reaches it then')
+  assert.deepEqual(fresh.lists.at(-1), [b.key.id, fresh.key.id])
+})
+
+await ok('a member that reaches the host hands a take-over it is told to the host; the answer reaches a member that cannot', async () => {
+  const w = await world()
+  const host = await w.join('host')
+  const b = await w.join('b')
+  const far = await w.join('far')
+  const evil = await w.puppet('evil')
+  await w.mesh(host, b)
+  await w.connect(b, far) // `far` reaches the lobby through b only
+  await w.connect(host, evil)
+  await w.connect(b, evil)
+  const chain = await evil.takeOver()
+  await evil.say(b, { kind: 'state', chain, list: null, pick: null })
+  assert.equal(host.lobby.term, 2, 'the host heard of it through b and answered')
+  for (const member of [host, b, far]) assert.equal(await hostOf(member), host.key.id, member.name)
+  assert.deepEqual(far.hosts.at(-1), { id: host.key.id, mine: false, term: 2, why: 'handover', creator: true })
+  assert.ok(!far.lists.at(-1).includes(evil.key.id), 'and the member that cried wolf is off the list everywhere')
+  // Told the same take-over again, b does not trouble the host a second time.
+  await evil.say(b, { kind: 'state', chain, list: null, pick: null })
+  assert.equal(host.lobby.term, 2)
+})
+
+await ok('a hand-over and then a take-over in one chain: the hand-over is followed, the take-over waits like any other', async () => {
+  const w = await world()
+  const host = await w.join('host')
+  const b = await w.join('b')
+  const v = await w.join('v')
+  const evil = await w.puppet('evil')
+  await w.mesh(host, b, v)
+  await w.connect(host, evil)
+  await w.connect(b, evil)
+  await w.connect(v, evil)
+  await w.disconnect(v, host)
+  await w.disconnect(v, b) // v hears only the attacker for a moment
+  assert.equal(await host.lobby.handOver(b.key.id), true)
+  await w.settle()
+  assert.equal(b.lobby.isHost, true)
+  // The true hand-over, and on top of it the attacker's take-over of the new host's term (it is on that host's list).
+  const chain = await evil.takeOver()
+  assert.equal(chain.links.length, 2)
+  assert.ok(await chainHosts(w.code, chain))
+  await evil.say(v, { kind: 'state', chain, list: null, pick: null })
+  assert.equal(await hostOf(v), b.key.id, 'the host\'s own hand-over is followed, the take-over is not')
+  assert.equal(v.hosts.at(-1).why, 'handover')
+  await w.connect(v, b)
+  w.wait(HOST_GONE_MS * 2)
+  await w.tick(v)
+  for (const member of [host, b, v]) assert.equal(await hostOf(member), b.key.id, member.name)
+})
+
+await ok('a key has one spelling: the host\'s own key written another way is nobody', async () => {
+  const w = await world()
+  const host = await w.join('host')
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+  const text = host.key.publicKey
+  const at = letters.indexOf(text[86])
+  const respelled = text.slice(0, 86) + letters[(at & ~3) | ((at + 1) & 3)] + '='
+  assert.notEqual(respelled, text)
+  assert.deepEqual(Buffer.from(respelled, 'base64'), Buffer.from(text, 'base64'), 'the same bytes')
+  // A connection that says hello with it, and hands the host's own proof back.
+  const mirror = await w.puppet('mirror', { ...host.key, publicKey: respelled })
+  await w.connect(host, mirror)
+  const proof = mirror.got.find((message) => message.kind === 'proof')
+  if (proof) await mirror.say(host, proof)
+  assert.equal(host.lobby.idOf(host.links.get('mirror')), null, 'not a member')
+  assert.equal(await chainHosts(w.code, { creator: respelled, links: [] }), null)
+  assert.equal(await signedBy(respelled, 'x', await host.key.sign('x')), false)
+  assert.equal(await signedBy(text, 'x', await host.key.sign('x')), true)
+})
+
+await ok('members that join only to sign take-overs cannot use up the chain: the host can still hand the role on', async () => {
+  const w = await world()
+  const host = await w.join('host')
+  for (let round = 0; round < MOST_LINKS + 5; round++) {
+    const evil = await w.puppet(`evil${round}`)
+    await w.connect(host, evil)
+    await evil.say(host, { kind: 'state', chain: await evil.takeOver(), list: null, pick: null })
+    await w.disconnect(host, evil)
+    w.members.delete(evil.name)
+    assert.equal(host.lobby.isHost, true, `round ${round}`)
+  }
+  assert.equal(host.lobby.term, MOST_ANSWERED_LINKS + 1, 'it answered as long as answers leave room for a hand-over it means')
+  const friend = await w.join('friend')
+  await w.mesh(host, friend)
+  assert.equal(await host.lobby.handOver(friend.key.id), true)
+  await w.settle()
+  assert.equal(friend.lobby.isHost, true)
+  assert.equal(await hostOf(host), friend.key.id)
 })
 
 /** The latest list a member holds, as the signed record (asked of the member the way another member would be told). */
