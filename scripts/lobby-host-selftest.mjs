@@ -56,7 +56,25 @@ const { linkedMagnet } = await import('../common/modules/linkDownload.js')
 const { makeMemberKey, creatorOf } = await import('../common/modules/lobbyHost.js')
 
 let passed = 0
-const ok = async (name, fn) => { await fn(); passed++; console.log(`  ok ${name}`) }
+// Every case runs twice: with one connection object per member, and the way the real network delivers when two members reach
+// each other through more than one tracker (`x.channels`: a message arrives with another object for the same member than the
+// one 'peerconnect' gave). The engine's first tests had only the first shape, and two real apps never learned the host
+// (2026-11-12, found by a look with two real copies of the app): a stand-in must copy the real library where the code keys on it.
+const ok = async (name, fn) => {
+  for (const channels of [false, true]) {
+    x.channels = channels
+    try {
+      await fn()
+    } catch (error) {
+      console.error(`  FAIL ${name} (${channels ? 'more than one channel per member' : 'one channel per member'})`)
+      throw error
+    } finally {
+      x.channels = false
+    }
+  }
+  passed++
+  console.log(`  ok ${name}`)
+}
 const hash = (c) => c.repeat(40)
 const magnetOf = (c, name) => ({ hash: hash(c), magnet: `magnet:?xt=urn:btih:${hash(c)}&dn=${name}` })
 const built = (m) => linkedMagnet(m.magnet).magnet
@@ -114,7 +132,7 @@ function stranger (to, id = 'evil') {
   to.net.links.set(id, atVictim)
   net.links.set(to.net.id, { id: to.net.id, net: to.net })
   to.net.handlers.peerconnect(atVictim)
-  return { got, say: (event) => to.net.handlers.msg(atVictim, JSON.stringify(event)), leave: () => { to.net.links.delete(id); to.net.handlers.peerclose(atVictim) } }
+  return { got, say: (event) => to.net.handlers.msg(x.channels ? { ...atVictim } : atVictim, JSON.stringify(event)), leave: () => { to.net.links.delete(id); to.net.handlers.peerclose(atVictim) } }
 }
 
 await ok('whoever creates a lobby is its host; its code carries the creator\'s key, and those who join learn the host from it', async () => {
