@@ -866,8 +866,9 @@
     const existingMagnets = cache.getEntry(caches.HISTORY, 'lastMagnet') || {}
     cache.setEntry(caches.HISTORY, 'lastMagnet', { ...existingMagnets, [search?.media?.id]: !result.parseObject?.episode_number || Array.isArray(result.parseObject.episode_number) ? { [`batch`]: result } : { ...(existingMagnets[search?.media?.id] || {}), [`${search.episode}`]: result } })
     // The row's own delivery: the files the server proved, as AutoGrab's served take stages them; none: the file-name selection
-    // of a hand stage.
-    const served = rowDeliveryStage(result.delivery)
+    // of a hand stage. With the window's show and episode: the server proved those files for exactly them, so the download
+    // is recorded as that episode when its file is done (torrentDelivery.js `rowDeliveryStage`).
+    const served = rowDeliveryStage(result.delivery, { mediaId: search?.media?.id, episode: search?.episode })
     const asked = { media: search?.media, episode: search?.episode }
     starting = true
     const payload = await clickedRowPayload(result).finally(() => { starting = false })
