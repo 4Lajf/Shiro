@@ -18,6 +18,7 @@ import { cache, caches } from '@/modules/cache.js'
 import { status as networkStatus } from '@/modules/networking.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { rememberedAnswer, nextUnmatched } from './scanMemory.js'
+import { provenFileLookup } from '@/modules/anime/animehash.js'
 const debug = Debug('ui:library:scan')
 
 const UPSERT_BATCH_SIZE = 50
@@ -116,11 +117,25 @@ export async function scanLibraryFolders ({ onProgress, force = false } = {}) {
   /** @type {string[]} */
   const nowMatched = []
   const now = Date.now()
+  // What the app's stored proofs say each file is, read once for the scan.
+  const provenAt = provenFileLookup()
 
   for (let i = 0; i < files.length; i++) {
     const file = files[i]
     onProgress?.({ current: i + 1, total: files.length })
 
+    // A file the server proved (an automatic download's) is listed as what it was proved to be, before its name is read and
+    // whatever an earlier scan made of it: the file named 02 of a show released five episodes to a file is episodes 6 to 10,
+    // not episode 2 (anime/joinedFile.js). No lookup is made for it. The viewer's own match of the file still stands
+    // (diskMapVerify.js `mergeDiskEntries`).
+    const proven = provenAt(file.path)
+    if (proven && proven.episode > 0) {
+      matched++
+      nowMatched.push(file.path)
+      batch.push({ path: file.path, mediaId: proven.mediaId, episode: proven.episode, mtime: file.mtime, size: file.size, ...(proven.span ? { span: proven.span } : {}) })
+      if (batch.length >= UPSERT_BATCH_SIZE) upsertDiskEntries(batch.splice(0, batch.length))
+      continue
+    }
     const known = rememberedAnswer(file, { diskMap: libraryDiskMap.value, unmatched: storedUnmatched, now, force, certain: !lookupUncertain() })
     if (known === 'matched') { matched++; continue }
     if (known === 'unmatched') { unmatched++; continue }

@@ -1,3 +1,5 @@
+import { heldEpisodes } from '../anime/joinedFile.js'
+
 /** @param {any} media */
 export function resolveAiredCount (media) {
   if (!media) return 0
@@ -66,8 +68,9 @@ export function nextEpisodeRange (watched, count, size = EPISODE_RANGE_SIZE) {
   return { episode, index: Math.floor((episode - 1) / size) }
 }
 
+/** How many different episodes the files hold; a file of several episodes counts for each (anime/joinedFile.js). */
 export function uniqueEpisodeCount (files = []) {
-  return new Set(files.map(f => Number(f.episode)).filter(n => Number.isFinite(n) && n > 0)).size
+  return new Set(files.flatMap(heldEpisodes)).size
 }
 
 /**

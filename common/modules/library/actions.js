@@ -4,7 +4,10 @@
  * `untrack` — need browser-only modules, so they stay in `LibraryPage.svelte`; this file mirrors
  * the aggregate.js/episodeMath.js split already used elsewhere in this module so the decision
  * logic is covered by the module's plain-Node selftest.
+ *
+ * A file can hold several catalogue episodes (anime/joinedFile.js): it counts for each of them (`heldEpisodes`).
  */
+import { heldEpisodes, holdsEpisode } from '../anime/joinedFile.js'
 
 /**
  * Episodes considered "already available" for a card: real on-disk files (`card.files`) plus
@@ -20,10 +23,7 @@
  */
 export function availableEpisodes (card) {
   const out = new Set()
-  for (const f of card?.files || []) {
-    const ep = Number(f?.episode)
-    if (Number.isFinite(ep) && ep > 0) out.add(ep)
-  }
+  for (const f of card?.files || []) for (const ep of heldEpisodes(f)) out.add(ep)
   for (const n of card?.torrentEpisodes || []) {
     const ep = Number(n)
     if (Number.isFinite(ep) && ep > 0) out.add(ep)
@@ -40,7 +40,7 @@ export function availableEpisodes (card) {
 export function episodeHasDownload (card, episode) {
   const ep = Number(episode)
   if (!Number.isFinite(ep) || ep < 1) return false
-  if ((card?.files || []).some(f => Number(f.episode) === ep && f.path)) return true
+  if ((card?.files || []).some(f => holdsEpisode(f, ep) && f.path)) return true
   return (card?.torrentEpisodes || []).some(n => Number(n) === ep)
 }
 
@@ -107,7 +107,7 @@ export function hashEpisodesForMedia (hashItem, mediaId) {
   const out = new Set()
   if (Array.isArray(hashItem.files) && hashItem.files.length) {
     for (const file of hashItem.files) {
-      if (file?.mediaId === mediaId && Number(file.episode) > 0) out.add(Number(file.episode))
+      if (file?.mediaId === mediaId) for (const ep of heldEpisodes(file)) out.add(ep)
     }
   } else if (hashItem.mediaId === mediaId && Number(hashItem.episode) > 0) {
     out.add(Number(hashItem.episode))
@@ -126,17 +126,19 @@ export function hashEpisodesForMedia (hashItem, mediaId) {
 export function torrentInfoByMedia (torrents = []) {
   /** @type {Map<number, { episodes: Set<number>, hashes: Set<string> }>} */
   const sets = new Map()
-  const add = (mediaId, hash, episode) => {
+  const add = (mediaId, hash, episode, file = null) => {
     if (!mediaId) return
     let info = sets.get(mediaId)
     if (!info) sets.set(mediaId, info = { episodes: new Set(), hashes: new Set() })
     info.hashes.add(hash)
     if (Number.isFinite(episode) && episode > 0) info.episodes.add(episode)
+    // A file proved to hold several episodes counts for each of them.
+    if (file) for (const ep of heldEpisodes(file)) info.episodes.add(ep)
   }
   for (const { hash, item } of torrents) {
     if (!hash || !item) continue
     if (Array.isArray(item.files) && item.files.length) {
-      for (const file of item.files) add(file?.mediaId, hash, file?.episode)
+      for (const file of item.files) add(file?.mediaId, hash, file?.episode, file)
     } else add(item.mediaId, hash, item.episode)
   }
   return new Map([...sets].map(([mediaId, info]) => [mediaId, { episodes: [...info.episodes].sort((a, b) => a - b), hashes: [...info.hashes] }]))
@@ -205,10 +207,16 @@ export function planRemoval ({ mediaId, episode = null, files = [], torrents = [
   }
   const paths = []
   const keptPaths = []
+  const alsoFromFiles = new Set()
   for (const file of files) {
-    if (!file?.path || (ep != null && Number(file.episode) !== ep)) continue
+    if (!file?.path || (ep != null && !holdsEpisode(file, ep))) continue
     if (keptNames.some(name => pathInsideDownload(file.path, name)) || keptFileNames.has(fileNameOf(file.path))) keptPaths.push(file.path)
-    else paths.push(file.path)
+    else {
+      paths.push(file.path)
+      // A file of several episodes goes whole: asked for episode 9, the file of episodes 6 to 10 takes the other four along,
+      // and the page asks about them first (`alsoEpisodes`).
+      if (ep != null) for (const n of heldEpisodes(file)) alsoFromFiles.add(n)
+    }
   }
   const sorted = [...torrentEpisodes].sort((a, b) => a - b)
   return {
@@ -217,7 +225,7 @@ export function planRemoval ({ mediaId, episode = null, files = [], torrents = [
     removeHashes,
     keptHashes,
     torrentEpisodes: sorted,
-    alsoEpisodes: ep == null ? [] : sorted.filter(n => n !== ep)
+    alsoEpisodes: ep == null ? [] : [...new Set([...sorted, ...alsoFromFiles])].filter(n => n !== ep).sort((a, b) => a - b)
   }
 }
 
@@ -225,7 +233,7 @@ export function planRemoval ({ mediaId, episode = null, files = [], torrents = [
  * The episodes that really went after a removal, for AutoGrab's "do not fetch this back": those whose scanned file was
  * deleted and those in a removed download. A file that could not be deleted, or one in a kept download, is not among
  * them. With `episode` only that episode is ever reported, so the others a shared download took along can be fetched
- * again.
+ * again; a deleted file that held several episodes reports each of them (fetching one would bring the deleted file back).
  *
  * @param {{ plan: ReturnType<typeof planRemoval>, files?: Array<{ path?: string, episode?: number | string }>, deleted?: string[], episode?: number | null }} opts
  * @returns {number[]}
@@ -235,8 +243,8 @@ export function episodesGone ({ plan, files = [], deleted = [], episode = null }
   const gone = new Set(ep == null ? plan.torrentEpisodes : (plan.removeHashes.length ? [ep] : []))
   const deletedSet = new Set(deleted)
   for (const file of files) {
-    const n = Number(file?.episode)
-    if (file?.path && deletedSet.has(file.path) && n > 0 && (ep == null || n === ep)) gone.add(n)
+    // Every episode a deleted file held: a file of episodes 6 to 10 that is deleted takes all five with it.
+    if (file?.path && deletedSet.has(file.path) && (ep == null || holdsEpisode(file, ep))) for (const n of heldEpisodes(file)) gone.add(n)
   }
   return [...gone].sort((a, b) => a - b)
 }

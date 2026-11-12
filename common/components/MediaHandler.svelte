@@ -18,6 +18,7 @@
   import { malEpisode } from '@/modules/episodes.js'
   import { servedPlaybackFile } from '@/modules/torrentDelivery.js'
   import { pickPlaybackFile, missingEpisodeNotice } from '@/modules/playbackPick.js'
+  import { provenFileOf, recordSpan } from '@/modules/anime/joinedFile.js'
   import { TORRENT } from '@/modules/bridge.js'
   import Debug from 'debug'
   const debug = Debug('ui:mediahandler')
@@ -49,7 +50,8 @@
   function handleCurrent ({ detail }) {
     const nextMedia = detail?.media
     debug('Handling current media:', JSON.stringify(nextMedia?.parseObject))
-    if (nextMedia?.parseObject) handleMedia(nextMedia)
+    // A file the server proved has no parse of its name, and is what it was proved to be.
+    if (nextMedia?.parseObject || nextMedia?.seasonalRuntimeVerified) handleMedia(nextMedia)
   }
 
   export function findInCurrent (obj) {
@@ -57,7 +59,10 @@
     const oldNowPlaying = nowPlaying.value
     if ((oldNowPlaying.media?.id === obj.media?.id && oldNowPlaying.episode === obj.episode)) return false
     const fileList = sortFiles(processedFiles?.value?.length >= 1 ? processedFiles.value : files.value, oldNowPlaying)
-    let targetFile = fileList.find(file => file.media?.media?.id === obj.media?.id && (Number(file.media?.parseObject?.episode_number || 0) === obj.episode || obj.media?.episodes === 1 || (!obj.media?.episodes && (obj.episode === 1 || !obj.episode) && (oldNowPlaying.episode === 1 || !oldNowPlaying.episode)))) // movie check
+    // A file known to be this episode (the server's proof, or the viewer's own choice for it) before any name is read: episode 7
+    // of a show released five to a file is in the file named 02 (joinedFile.js).
+    const proven = provenFileOf(fileList.map(file => file.media), obj.media?.id, obj.episode)
+    let targetFile = (proven && fileList.find(file => file.media === proven)) || fileList.find(file => file.media?.media?.id === obj.media?.id && (Number(file.media?.parseObject?.episode_number || 0) === obj.episode || obj.media?.episodes === 1 || (!obj.media?.episodes && (obj.episode === 1 || !obj.episode) && (oldNowPlaying.episode === 1 || !oldNowPlaying.episode)))) // movie check
     if (!targetFile) targetFile = fileList.find(file => file.media?.media?.id === obj.media.id && (file.media?.episode === obj.episode || obj.media?.episodes === 1 || (!obj.media?.episodes && (obj.episode === 1 || !obj.episode) && (oldNowPlaying.episode === 1 || !oldNowPlaying.episode)))) // movie check
     if (!targetFile) {
       const resolvedHash = getHash(obj.media?.id, { episode: obj.episode, client: true, batchGuess: true }, false, true)
@@ -101,7 +106,9 @@
    * @param {number} duration - The duration of the video in seconds.
    */
   async function handleRanged({ detail: { current, duration } }) {
-      if (duration && (duration > 120) && nowPlaying.value?.episode && nowPlaying.value?.media?.duration && !nowPlaying.value?.episodeRange) {
+      // Not for a file the server proved: what it holds is known (a joined file states its span, joinedFile.js). Guessed from its
+      // length, episode 7 in a file five episodes long came out as "Episode 31 ~ 35".
+      if (duration && (duration > 120) && nowPlaying.value?.episode && nowPlaying.value?.media?.duration && !nowPlaying.value?.episodeRange && !current?.media?.seasonalRuntimeVerified) {
           // We need check the mappings to verify that the episode isn't actually an ultra-long premiere episode like "Oshi No Ko", Anilist doesn't differentiate these so we need to manually check.
           const mappings = (!nowPlaying.value.media.episodes || nowPlaying.value.media.episodes <= 100) && (await getAniMappings(nowPlaying.value.media.id) || {})?.episodes
           const episode = mappings && (mappings[nowPlaying.value.episode] || Object.values(mappings)?.find(episode => ((episode.episode || episode.episodeNumber) && Number((episode.episode || episode.episodeNumber))) === Number(nowPlaying.value.episode) && episode.length > 1))
@@ -179,7 +186,9 @@
           media,
           parseObject,
           failed: opts.failed || parseObject?.failed,
-          ...details
+          ...details,
+          // A file proved to hold several catalogue episodes: "next" goes past all of them (joinedFile.js `lastEpisodePlaying`).
+          ...(recordSpan(opts) ? { joinedFile: true } : {})
       })
       if (!newPlaying) setMediaSession(nowPlaying.value)
       debug(`Now playing as been set to: ${JSON.stringify(details)}`)

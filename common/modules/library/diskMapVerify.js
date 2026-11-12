@@ -2,6 +2,7 @@
  * Pure helpers for verifying the library disk map against filesystem existence checks.
  * Kept dependency-free (no cache/svelte imports) so it can run under plain Node for selftest.mjs.
  */
+import { provenSpan, spanHolds, sameSpan, holdsEpisode } from '../anime/joinedFile.js'
 
 /**
  * @typedef {Object} DiskMapEntry
@@ -10,6 +11,8 @@
  * @property {number} mtime
  * @property {number} size
  * @property {boolean} [unsure] matched while AniList could not be asked: looked up again when it can (scanMemory.js)
+ * @property {{ first: number, last: number }} [span] a file proved to hold several catalogue episodes (anime/joinedFile.js):
+ *   `episode` is the first of them
  */
 
 /**
@@ -42,11 +45,13 @@ export function mergeDiskEntries (map, entries = []) {
   let changed = false
   for (const e of entries) {
     if (!e?.path || !e.mediaId || !e.episode) continue
-    const entry = { mediaId: e.mediaId, episode: e.episode, mtime: e.mtime || 0, size: e.size || 0, ...(e.unsure ? { unsure: true } : {}), ...(e.byViewer ? { byViewer: true } : {}) }
+    // What a joined file holds, when the scan took it from the stored proof and it holds the entry's own episode.
+    const span = provenSpan(e.span)
+    const entry = { mediaId: e.mediaId, episode: e.episode, mtime: e.mtime || 0, size: e.size || 0, ...(spanHolds(span, e.episode) ? { span } : {}), ...(e.unsure ? { unsure: true } : {}), ...(e.byViewer ? { byViewer: true } : {}) }
     const old = next[e.path]
     // The viewer's own word about this very file (`matchByViewer`) stands against any match the app makes by itself.
     if (old?.byViewer && !entry.byViewer && old.mtime === entry.mtime && old.size === entry.size) continue
-    if (old && old.mediaId === entry.mediaId && old.episode === entry.episode && old.mtime === entry.mtime && old.size === entry.size && !!old.unsure === !!entry.unsure && !!old.byViewer === !!entry.byViewer) continue
+    if (old && old.mediaId === entry.mediaId && old.episode === entry.episode && old.mtime === entry.mtime && old.size === entry.size && !!old.unsure === !!entry.unsure && !!old.byViewer === !!entry.byViewer && (!(old.span || entry.span) || sameSpan(old.span, entry.span))) continue
     next[e.path] = entry
     changed = true
   }
@@ -64,7 +69,8 @@ export function episodeInMap (map, mediaId, episode) {
   const ep = Number(episode)
   if (!Number.isFinite(id) || !Number.isFinite(ep)) return false
   for (const entry of Object.values(map || {})) {
-    if (entry && !entry.unsure && Number(entry.mediaId) === id && Number(entry.episode) === ep) return true
+    // A file of several episodes holds each of them (`span`).
+    if (entry && !entry.unsure && Number(entry.mediaId) === id && (Number(entry.episode) === ep || holdsEpisode(entry, ep))) return true
   }
   return false
 }
@@ -112,7 +118,7 @@ export function matchAutomaticallyAgain (map, paths = []) {
   for (const path of paths || []) {
     const old = next[path]
     if (!old?.byViewer) continue
-    next[path] = { mediaId: old.mediaId, episode: old.episode, mtime: old.mtime || 0, size: old.size || 0, unsure: true }
+    next[path] = { mediaId: old.mediaId, episode: old.episode, mtime: old.mtime || 0, size: old.size || 0, ...(old.span ? { span: old.span } : {}), unsure: true }
     changed.push(path)
   }
   return { next, changed }
@@ -153,7 +159,7 @@ export function sameFolderSameShow (map, path) {
 export function groupFilesByMedia (map) {
   const out = new Map()
   for (const [path, v] of Object.entries(map || {})) {
-    const file = { path, episode: v.episode, mtime: v.mtime, size: v.size, source: 'scan' }
+    const file = { path, episode: v.episode, mtime: v.mtime, size: v.size, source: 'scan', ...(v.span ? { span: v.span } : {}) }
     const list = out.get(v.mediaId)
     if (list) list.push(file)
     else out.set(v.mediaId, [file])

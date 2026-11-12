@@ -4,6 +4,7 @@
  * viewer's answer does to the Library's store is diskMap.js (`setShowByViewer`, `setShowAutomatically`); the screens are opened by
  * wrongShowFlow.js. Pure: nothing here reads app state.
  */
+import { holdsEpisode } from '../anime/joinedFile.js'
 
 /** The item in the Library's episode menu, and what its hover text says about how long the answer holds. */
 export const WRONG_SHOW = 'Wrong show…'
@@ -51,7 +52,7 @@ export function notOnListLine (showName) {
 export function episodePaths (card, episode) {
   const ep = Number(episode)
   if (!Number.isFinite(ep)) return []
-  return (card?.files || []).filter((file) => file?.path && Number(file.episode) === ep).map((file) => String(file.path))
+  return (card?.files || []).filter((file) => file?.path && (Number(file.episode) === ep || holdsEpisode(file, ep))).map((file) => String(file.path))
 }
 
 /** A file's own name, without its folders. @param {unknown} path */

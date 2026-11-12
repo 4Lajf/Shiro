@@ -3,6 +3,7 @@ import { loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents, sta
 import { writable } from 'simple-store-svelte'
 import { torrentMediaIdForFiles } from '@/modules/torrentEpisodes.js'
 import { playGuessRefuted } from '@/modules/anime/playGuess.js'
+import { provenSpan, spanHolds, proofsAgree, recordHoldsEpisode, provenFileOf, provenPaths, keptPastExpiry } from '@/modules/anime/joinedFile.js'
 
 // The cache is structured as an array of objects with the following properties: { hash, mediaId, episodeRange: { first, last }, episode, season, parseObject, files: [{ mediaId, episodeRange: { first, last }, episode, season, parseObject, fileHash, cachedAt, updatedAt, locked, failed, seasonalRuntimeVerified }], cachedAt, updatedAt, locked, failed }
 const hashes = writable(cache.getEntry(caches.HISTORY, 'animeResolvedHash') || [])
@@ -141,7 +142,9 @@ function normalizedSeasonalFileMapping (value) {
   const episode = Number(value?.targetEpisode ?? value?.episode)
   if (!fileHash || !Number.isInteger(mediaId) || mediaId <= 0 || !Number.isInteger(episode) || episode < 0) return null
   const filePath = String(value?.filePath || '').trim()
-  return { fileHash, mediaId, episode, ...(filePath ? { seasonalFilePath: filePath } : {}) }
+  // What a file of several catalogue episodes holds (joinedFile.js); a span that leaves its own episode out is not kept.
+  const span = provenSpan(value?.span)
+  return { fileHash, mediaId, episode, ...(spanHolds(span, episode) ? { span } : {}), ...(filePath ? { seasonalFilePath: filePath } : {}) }
 }
 
 /**
@@ -165,11 +168,13 @@ export function replaceSeasonalFileMappings (hash, mappings) {
     const mapping = normalizedSeasonalFileMapping(raw)
     if (!mapping) continue
     const previous = byFileHash.get(mapping.fileHash)
-    if (previous && (previous.mediaId !== mapping.mediaId || previous.episode !== mapping.episode)) {
+    if (previous && !proofsAgree(previous, mapping)) {
       conflicting.add(mapping.fileHash)
       continue
     }
-    byFileHash.set(mapping.fileHash, mapping)
+    // Two episodes proved to one file that holds them both (the same span on each proof) are one record; its span answers
+    // for each (`recordHoldsEpisode`). Before, they counted as two claims and both were dropped.
+    byFileHash.set(mapping.fileHash, previous || mapping)
   }
   for (const fileHash of conflicting) byFileHash.delete(fileHash)
 
@@ -204,7 +209,10 @@ export function replaceSeasonalFileMappings (hash, mappings) {
     ...accepted.map((mapping) => ({
       fileHash: mapping.fileHash,
       mediaId: mapping.mediaId,
-      episode: mapping.episode,
+      // A joined file is filed under the first episode it holds, whichever of its episodes was asked: the file starts there,
+      // and its record (the player's saved position, the row's number) must not change with the episode that was proved first.
+      episode: mapping.span ? mapping.span.first : mapping.episode,
+      ...(mapping.span ? { episodeRange: mapping.span } : {}),
       seasonalRuntimeVerified: true,
       ...(mapping.seasonalFilePath ? { seasonalFilePath: mapping.seasonalFilePath } : {}),
       cachedAt: Date.now(),
@@ -217,6 +225,28 @@ export function replaceSeasonalFileMappings (hash, mappings) {
   existing.updatedAt = Date.now()
   write(hashes.value)
 }
+
+/**
+ * The file of a download that is known to be an episode (joinedFile.js `provenFileOf`: the server's proof, or the viewer's own
+ * choice for that file), as its file key; null when there is none. A play of that episode pins this file (torrent.js `add`).
+ * @param {unknown} hash the download @param {unknown} mediaId @param {unknown} episode
+ * @returns {string | null}
+ */
+export function provenFileHash (hash, mediaId, episode) {
+  const wanted = String(hash || '').trim().toLowerCase()
+  if (!wanted) return null
+  const item = hashes.value.find((entry) => String(entry?.hash || '').toLowerCase() === wanted)
+  return provenFileOf(item?.files, mediaId, episode)?.fileHash || null
+}
+
+/**
+ * What the stored proofs say a file on disk is (joinedFile.js `provenPaths`), for the Library's scan: a file the server
+ * proved is listed as what it was proved to be, not as what its name reads as. `provenFileLookup` reads the proofs once
+ * for a whole scan.
+ */
+export const provenFileLookup = () => provenPaths(hashes.value)
+/** @param {unknown} diskPath */
+export const provenFileAtPath = (diskPath) => provenFileLookup()(diskPath)
 
 /**
  * The episode a download was played for is a guess written before its files were known. Once they are identified, a guess they
@@ -269,13 +299,14 @@ export function getHash(mediaId, data, ignoreCached = false, ignoreExpiry = fals
       else {
         const fullMatch = item.files.find(file =>
           file.mediaId === mediaId &&
-          file.episode === requestedEpisode &&
+          recordHoldsEpisode(file, requestedEpisode) &&
           (file.parseObject || data?.client) &&
           (!seasonalRuntimeVerifiedOnly || file.locked || (
             file.seasonalRuntimeVerified && liveSeasonalFileMappings.has(liveSeasonalMappingKey(item.hash, file.fileHash))
           ))
         ) // Full file-level match: file-level mediaId
-        if (fullMatch && (ignoreExpiry || fullMatch.locked || (fullMatch.updatedAt >= Date.now() - cacheDuration))) matchFound = true
+        // A proven joined file's record does not go stale (`keptPastExpiry`).
+        if (fullMatch && (ignoreExpiry || fullMatch.locked || keptPastExpiry(fullMatch) || (fullMatch.updatedAt >= Date.now() - cacheDuration))) matchFound = true
       }
     } else if (!fileOnly && !seasonalRuntimeVerifiedOnly && data?.batchGuess && item.mediaId === mediaId && !item.episode && item.episode !== 0 && (item.parseObject || data?.client) && (ignoreExpiry || item.locked || (item.updatedAt >= Date.now() - cacheDuration))) matchFound = true
     if (matchFound) foundHashes.push(item.hash)
@@ -292,7 +323,7 @@ export function getId(hash, data, ignoreExpiry = false) {
     if (!data.fileHash && (ignoreExpiry || item.locked || (item.updatedAt >= Date.now() - (cache.getMedia(item.mediaId)?.status === 'FINISHED' ? 7 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000)))) return item // No fileHash: use top-level match
     else if (Array.isArray(item.files)) { // fileHash exists: try to find matching file
         const file = item.files.find(file => file.fileHash === data.fileHash)
-        if (file && (ignoreExpiry || file.locked || (file.updatedAt >= Date.now() - (cache.getMedia(file.mediaId)?.status === 'FINISHED' ? 7 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000)))) return file
+        if (file && (ignoreExpiry || file.locked || keptPastExpiry(file) || (file.updatedAt >= Date.now() - (cache.getMedia(file.mediaId)?.status === 'FINISHED' ? 7 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000)))) return file
     }
     return null
 }

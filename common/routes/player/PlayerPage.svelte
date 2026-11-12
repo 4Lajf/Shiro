@@ -8,6 +8,7 @@
   import AnimeResolver from '@/modules/anime/animeresolver.js'
   import { malEpisode } from '@/modules/episodes.js'
   import { durationMap, getMediaMaxEp } from '@/modules/anime/anime.js'
+  import { lastEpisodePlaying } from '@/modules/anime/joinedFile.js'
   import { writable } from 'simple-store-svelte'
   import { createEventDispatcher } from 'svelte'
   import Subtitles from '@/modules/subtitles.js'
@@ -363,7 +364,7 @@
   let hasNext = false
   let hasLast = false
   function checkAvail (media, current) {
-    if ((((media?.media?.nextAiringEpisode?.episode - 1 || getMediaMaxEp(media?.media)) - (media?.zeroEpisode ? 1 : 0)) > media?.episode) || ((media?.media && !media.media.nextAiringEpisode?.episode && !media.media.airingSchedule?.nodes?.[0]?.episode && !media.media.episodes))) hasNext = true
+    if ((((media?.media?.nextAiringEpisode?.episode - 1 || getMediaMaxEp(media?.media)) - (media?.zeroEpisode ? 1 : 0)) > lastEpisodePlaying(media)) || ((media?.media && !media.media.nextAiringEpisode?.episode && !media.media.airingSchedule?.nodes?.[0]?.episode && !media.media.episodes))) hasNext = true
     else hasNext = videos.indexOf(current) !== videos.length - 1
     if (media?.media && (media?.episode > 1 || (media?.zeroEpisode && media?.episode === 1))) hasLast = true
     else hasLast = videos.indexOf(current) > 0
@@ -549,8 +550,9 @@
         const target = (index + 1) % videos.length
         handleCurrent(videos[target])
         lobbyEmitter.dispatchEvent(new CustomEvent('index', { detail: target }))
-      } else if (media?.media?.nextAiringEpisode?.episode - 1 || ((media?.media?.episodes || getMediaMaxEp(media?.media)) > media?.episode)) {
-        playAnime(media.media, media.episode + 1)
+      } else if (media?.media?.nextAiringEpisode?.episode - 1 || ((media?.media?.episodes || getMediaMaxEp(media?.media)) > lastEpisodePlaying(media))) {
+        // Past the whole file when it holds several catalogue episodes (joinedFile.js): the next of 6 to 10 is 11.
+        playAnime(media.media, lastEpisodePlaying(media) + 1)
       }
     }
   }
