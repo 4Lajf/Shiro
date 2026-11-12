@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { nzbDownloadUrl, servedNzbSelection, handQueueNzbSelection } from './nzbDelivery.js'
 import { nzbManifestFromXml, trimNzb, parseNzb, fileNameFromSubject } from './nzbManifest.js'
-import { nzbSelectionByEpisodes, nzbSelectionFor, withoutRepairFiles } from './nzbSelection.js'
+import { nzbSelectionByEpisodes, nzbSelectionFor } from './nzbSelection.js'
 import { rankedModalView } from './rankedModal.js'
 
 const usenet = { enabled: true, clientUrl: 'http://127.0.0.1:8080', clientApiKey: 'k' }
@@ -85,12 +85,6 @@ assert.equal(servedNzbSelection([]), null)
     const clean = whole(['[G] Show - 07.mkv', '[G] Show - 07.ass', ...set])
     const cleanKeep = nzbSelectionFor(nzbManifestFromXml(clean), { files: ['[G] Show - 07.mkv'], archive: false }).keep
     assert.deepEqual(parseNzb(trimNzb(clean, cleanKeep)).map((f) => fileNameFromSubject(f.subject)), ['[G] Show - 07.mkv', '[G] Show - 07.ass', ...set], 'nothing left out: the repair set comes')
-    // An automatic download of a post nobody vouches for: no repair file at all, whatever it is named (the main process applies
-    // this after the selection). A post that is only repair data hands over nothing.
-    const bare = (xml) => parseNzb(trimNzb(xml, withoutRepairFiles(nzbManifestFromXml(xml)))).map((f) => fileNameFromSubject(f.subject))
-    assert.deepEqual(bare(clean), ['[G] Show - 07.mkv', '[G] Show - 07.ass'])
-    assert.deepEqual(bare(trimNzb(post, nzbSelectionFor(nzbManifestFromXml(post), { files: ['[G] Show - 05.mkv'], archive: false }).keep)), ['[G] Show - 05.mkv', '[G] Show - 05.ass', '[G] Show - 05.eng.srt'])
-    assert.deepEqual(withoutRepairFiles(nzbManifestFromXml(whole(set))), [])
     const padded = whole(['[G] Show - 07.mkv', '[G] Show - 07.ass', 'setup.exe', ...set])
     const paddedKeep = nzbSelectionFor(nzbManifestFromXml(padded), { files: ['[G] Show - 07.mkv'], archive: false }).keep
     assert.deepEqual(parseNzb(trimNzb(padded, paddedKeep)).map((f) => fileNameFromSubject(f.subject)), ['[G] Show - 07.mkv', '[G] Show - 07.ass'], 'a program left out: the set that could rebuild it stays out too')

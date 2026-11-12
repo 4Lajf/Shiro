@@ -20,6 +20,8 @@ import { EventEmitter } from 'node:events'
 export const handlers = new Map()
 export const listeners = new Map()
 export const requests = []
+// What was written into each request (the NZB handed to the download program is one of these).
+export const bodies = []
 // An address ending in too-big.nzb answers 200 with 1 MB pieces, up to 64 of them, for as long as the request is not given up.
 export const big = { sent: 0 }
 export const ipcMain = {
@@ -34,7 +36,7 @@ export const net = {
     req.setHeader = () => {}
     let aborted = false
     req.abort = () => { aborted = true }
-    req.write = () => {}
+    req.write = (chunk) => { bodies.push(String(chunk)) }
     req.end = () => {
       if (String(opts.url).endsWith('too-big.nzb')) {
         const res = new EventEmitter()
@@ -173,6 +175,24 @@ try {
   assert.deepEqual(readdirSync(ledgerDir), ['ledger.json'])
 
 
+  // Repair data goes to the download program with every post (owner 2026-11-12 "bring repair everywhere"): the NZB that is
+  // handed over holds the selected episode's files and their repair set, also when an older caller still asks for none.
+  {
+    const enqueue = electron.handlers.get('seasonal:enqueueNzb')
+    const part = (name, id) => `<file poster="p" date="1" subject="[1/1] - &quot;${name}&quot; yEnc (1/1)"><groups><group>a.b</group></groups><segments><segment bytes="100" number="1">${id}@x</segment></segments></file>`
+    const names = ['[G] Show - 05.mkv', '[G] Show - 05.ass', '[G] Show - 05.mkv.par2', '[G] Show - 05.mkv.vol00+01.par2', '[G] Show - 06.mkv', '[G] Show - 06.mkv.par2', 'setup.exe']
+    const nzbContent = `<nzb><head><meta type="title">[G] Show</meta></head>${names.map((name, i) => part(name, `r${i}`)).join('')}</nzb>`
+    const client = { client: 'sabnzbd', url: 'http://127.0.0.1:8080', apiKey: 'k', name: '[G] Show - 05' }
+    for (const extra of [{}, { noRepairData: true }]) {
+      electron.bodies.length = 0
+      await enqueue({}, { ...client, nzbContent, selection: { files: ['[G] Show - 05.mkv'], archive: false }, ...extra })
+      const handed = electron.bodies.find((body) => body.includes('<nzb'))
+      assert.ok(handed, 'an NZB was handed to the download program')
+      const inIt = names.filter((name) => handed.includes(`&quot;${name}&quot;`))
+      assert.deepEqual(inIt, ['[G] Show - 05.mkv', '[G] Show - 05.ass', '[G] Show - 05.mkv.par2', '[G] Show - 05.mkv.vol00+01.par2'], `${JSON.stringify(extra)}: the episode, what belongs to it, and its repair set; no other episode, no program`)
+    }
+  }
+
   // An NZB is checked before it is read (nzbLimits.js; security audit 2026-11-11, second pass, row 27). One made to keep the reader
   // busy, or one too large, is refused on both ways in, with the plain "couldn't be read" and with nothing sent anywhere.
   {
@@ -186,7 +206,6 @@ try {
       const from = Date.now()
       assert.deepEqual(await enqueue({}, { ...client, nzbContent }), { ok: false, error: "This Usenet download couldn't be read." })
       assert.deepEqual(await enqueue({}, { ...client, nzbContent, selection: { files: ['a.mkv'] } }), { ok: false, error: "This Usenet download couldn't be read." })
-      assert.deepEqual(await enqueue({}, { ...client, nzbContent, noRepairData: true }), { ok: false, error: "This Usenet download couldn't be read." })
       const refused = await direct({}, { nzbContent, provider, destDir: userData })
       assert.deepEqual([refused.ok, refused.reason], [false, 'bad_nzb'])
       assert.ok(Date.now() - from < 5000, `refused at once (${Date.now() - from} ms)`)

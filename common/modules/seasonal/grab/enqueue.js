@@ -13,7 +13,6 @@ import { resolveVerifiedTorrentStagePayload } from './torrentPayload.js'
 import { servedFileIndexHints } from '../../torrentDelivery.js'
 import { nzbFetchAuth } from './usenetIndexers.js'
 import { nzbDownloadUrl, servedNzbSelection } from './nzbDelivery.js'
-import { vouchedForPost } from './nzbSelection.js'
 import { nzbJobOf, postOf } from './nzbJobRetry.js'
 import { releaseIndexClient } from './releaseIndexClient.js'
 import Debug from 'debug'
@@ -333,9 +332,8 @@ async function enqueueNzbCandidate ({ item, target, event, served }) {
     ...nzbFetchAuth(nzbUrl, usenet),
     name: item.title || target.displayTitle,
     // The files the server's Usenet screen proved: the client is handed an NZB of those alone.
-    ...(servedNzbSelection(served?.selectedFiles) ? { selection: servedNzbSelection(served.selectedFiles) } : {}),
-    // AutoGrab's own download of a post nobody vouches for is handed over without repair data (nzbSelection.js).
-    ...(vouchedForPost(item) ? {} : { noRepairData: true })
+    // Its repair data goes with it, whoever posted it (owner 2026-11-12 "bring repair everywhere"; nzbSelection.js).
+    ...(servedNzbSelection(served?.selectedFiles) ? { selection: servedNzbSelection(served.selectedFiles) } : {})
   })
 
   if (!res?.ok) {
