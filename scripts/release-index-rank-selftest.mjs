@@ -245,4 +245,74 @@ const check = (prefs) => {
   assert.ok(!sameRankProfile(sent, { ...rest, allowUntrusted: false }))
 }
 
+// "Still looking": the server has no list for the episode yet and is making one (POST /rank -> 503 { lookingUp: true,
+// retryAfterSeconds: 20 }, retry-after: 20; anime-release-index scripts/vps-server.mjs). It is its own answer, the window's
+// loader asks again by itself after the stated seconds, a bounded number of times, and only while the window still wants it.
+{
+  const { loadRankedModal, RANK_LOOKING_LINE, RANK_OUTAGE_MESSAGES, LOOKING_MAX_ASKS } = await import('../common/modules/seasonal/grab/rankedModal.js')
+  const reply = (status, body, headers = {}) => ({ ok: status >= 200 && status < 300, status, json: async () => body, headers: { get: (k) => headers[k.toLowerCase()] ?? null } })
+  const looking = () => reply(503, { lookingUp: true, retryAfterSeconds: 20, error: 'this episode is still being looked up' }, { 'retry-after': '20' })
+  // The client: 'looking' with the stated wait; a 503 without the mark stays what it was (busy when short, refused when long).
+  {
+    let answer = looking()
+    const client = createReleaseIndexClient({ base: 'https://server.example', fetch: async () => answer })
+    assert.deepEqual(await client.rank({ anilistId: 1, episode: 2 }, {}), { status: 'looking', retryAfterSeconds: 20 })
+    answer = reply(503, { error: 'the served build is loading' }, { 'retry-after': '30' })
+    assert.deepEqual(await client.rank({ anilistId: 1, episode: 2 }, {}), { status: 'busy', retryAfterSeconds: 30 })
+    answer = reply(503, { reasons: ['guard'] }, { 'retry-after': '3600' })
+    assert.equal((await client.rank({ anilistId: 1, episode: 2 }, {})).status, 'refused')
+  }
+  /** A stand-in client whose /rank answers are given in order (the last one repeats). */
+  const scripted = (answers) => { const c = { asked: 0, rank: async () => answers[Math.min(c.asked++, answers.length - 1)] }; return c }
+  const list = { status: 'ok', body: { sections: { recommended: [] } } }
+  const run = async (client, extra = {}) => {
+    const seen = { waits: [], said: [] }
+    const got = await loadRankedModal({ client, anilistId: 1, episode: 2, seasonal: DEFAULT_SEASONAL, app: {}, wait: async (ms) => { seen.waits.push(ms) }, onLooking: (s) => seen.said.push(s), ...extra })
+    return { got, ...seen }
+  }
+  // Twice "still looking", then the list: asked three times, 20 s apart, the window told twice, and the list is what comes back.
+  {
+    const client = scripted([{ status: 'looking', retryAfterSeconds: 20 }, { status: 'looking', retryAfterSeconds: 20 }, list])
+    const r = await run(client)
+    assert.equal(client.asked, 3)
+    assert.deepEqual(r.waits, [20_000, 20_000])
+    assert.deepEqual(r.said, [20, 20])
+    assert.equal(r.got.status, 'ok')
+  }
+  // The stated wait is kept within 5 and 60 seconds; none stated is 20.
+  {
+    const r = await run(scripted([{ status: 'looking', retryAfterSeconds: 1 }, { status: 'looking', retryAfterSeconds: 900 }, { status: 'looking' }, list]))
+    assert.deepEqual(r.waits, [5_000, 60_000, 20_000])
+  }
+  // It never ends: a bounded number of asks, then the plain line with what to do; never an outage line.
+  {
+    const client = scripted([{ status: 'looking', retryAfterSeconds: 20 }])
+    const r = await run(client)
+    assert.equal(client.asked, LOOKING_MAX_ASKS)
+    assert.equal(r.waits.length, LOOKING_MAX_ASKS - 1)
+    assert.equal(r.got.status, 'looking')
+    assert.equal(r.got.message, RANK_OUTAGE_MESSAGES.looking)
+    assert.ok(r.got.message.startsWith(RANK_LOOKING_LINE) && !/unavailable|busy|could not connect/i.test(r.got.message), r.got.message)
+  }
+  // The window moved on (closed, another episode): nothing more is asked, during the wait or before it.
+  {
+    let wanted = true
+    const client = scripted([{ status: 'looking', retryAfterSeconds: 20 }])
+    const r = await run(client, { wait: async () => { wanted = false }, stillWanted: () => wanted })
+    assert.equal(client.asked, 1, 'no ask after the window moved on during the wait')
+    assert.equal(r.got.status, 'looking')
+    const gone = scripted([{ status: 'looking', retryAfterSeconds: 20 }])
+    const r2 = await run(gone, { stillWanted: () => false })
+    assert.equal(gone.asked, 1)
+    assert.deepEqual(r2.waits, [], 'and no wait is started for a window that is gone')
+  }
+  // Another answer after "still looking" is that answer (busy stays busy: no further automatic ask).
+  {
+    const client = scripted([{ status: 'looking', retryAfterSeconds: 20 }, { status: 'busy', retryAfterSeconds: 30 }])
+    const r = await run(client)
+    assert.equal(client.asked, 2)
+    assert.equal(r.got.status, 'busy')
+  }
+}
+
 console.log('release-index-rank selftest: ok')
