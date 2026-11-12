@@ -9,7 +9,7 @@ const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
 const store = 'const store = (initial) => { let value = initial; const subs = new Set(); return { get value () { return value }, set value (next) { value = next; for (const fn of subs) fn(value) }, set (next) { this.value = next }, update (fn) { this.value = fn(value) }, subscribe (fn) { subs.add(fn); fn(value); return () => subs.delete(fn) } } }\n'
 const stubs = {
   '/common/components/MediaHandler.svelte': stub(store + 'export const files = store([]); export const nowPlaying = store({})'),
-  '/common/modules/navigation.js': stub(store + "export const page = Object.assign(store('home'), { PLAYER: 'player', WATCH_TOGETHER: 'watchtogether', navigateTo () {} })"),
+  '/common/modules/navigation.js': stub('export const page = globalThis.__page'),
   '/common/modules/settings.js': stub('export const settings = globalThis.__settings; export const debugStore = { subscribe (fn) { fn(""); return () => {} } }'),
   '/common/modules/cache.js': stub('export const cache = {}; export const caches = {}'),
   '/common/modules/support.js': stub('export const SUPPORTS = { isAndroid: false }'),
@@ -42,6 +42,8 @@ const makeStore = (initial) => {
 }
 const fresh = { torrentPathNew: '', downloadFolderAsked: false, toasts: [], seasonal: {} }
 globalThis.__settings = makeStore({ ...fresh })
+// The app's page: a test moves it (the player, another screen).
+const page = globalThis.__page = Object.assign(makeStore('home'), { PLAYER: 'player', WATCH_TOGETHER: 'watchtogether', navigateTo (to) { this.value = to } })
 // The engine: every download handed to it is noted.
 const sent = []
 const noop = () => {}
@@ -60,4 +62,4 @@ const search = { media: { id: 7 }, episode: 3 }
 /** Replace the app's settings (a fresh install's, plus what is given). */
 const setSettings = (changes = {}) => { globalThis.__settings.value = { ...fresh, ...changes } }
 
-export { torrent, folder, sent, settle, MAGNET, search, fresh, setSettings, watchdog }
+export { torrent, folder, sent, settle, MAGNET, search, fresh, setSettings, page, watchdog }

@@ -2,9 +2,16 @@
  * Where downloads go is the viewer's choice (owner 2026-11-10: "the user should be asked about the download directory use the default
  * only as fallback and clearly inform the user of the temp directory and that is only temporary and to set their own").
  *
- * Asked once, before the first download the viewer starts by hand (a download or a play), never as a wall on the first screen and
- * never for a download the app starts by itself. With no folder chosen, downloads go to the app's temporary folder, and the Library
- * and Settings say so with a button to choose one. Nothing already downloaded is moved.
+ * Asked once, before the first download of any kind, never as a wall on the first screen. With no folder chosen, downloads go to
+ * the app's temporary folder, and the Library and Settings say so with a button to choose one. Nothing already downloaded is moved.
+ *
+ * - A download the viewer starts by hand (a download or a play) waits for the question (`askDownloadFolderOnce`).
+ * - A download the app starts by itself (AutoGrab) raises the same question (`askForAutomaticDownload`): at once, or, while an
+ *   episode is being watched, when the player is left. What that download does meanwhile is `automaticDownloadMay`:
+ *   on an install that holds no download yet it waits (nothing is written to the temporary folder unasked; the episode says
+ *   "Waiting for you to choose where downloads go"); on an install that already downloads it goes on where it does, so an app
+ *   nobody is sitting at keeps getting its episodes (owner 2026-11-10: "always" keep looking), and the viewer is asked all the same.
+ * - Closing the question without an answer is no answer: it comes again at the next start, not again in this one.
  */
 import { writable } from 'simple-store-svelte'
 import { settings } from '@/modules/settings.js'
@@ -38,6 +45,66 @@ export function askDownloadFolderOnce () {
     })
   }
   return waiting
+}
+
+/**
+ * What a download the app starts by itself may do about the question.
+ * - 'go': there is nothing to ask (a folder is chosen, this download has a folder of its own, the question was answered, Android);
+ * - 'go-and-ask': never answered, and the app already holds downloads: it goes on where they go, and the viewer is asked;
+ * - 'wait': never answered and nothing downloaded yet: nothing is written until the viewer answers.
+ * @param {{ ownFolder?: string | null, holdsDownloads?: boolean, value?: any }} [o] `ownFolder`: the download's own folder
+ *   (AutoGrab's, from its settings); `holdsDownloads`: whether the app holds a download of any kind
+ * @returns {'go' | 'go-and-ask' | 'wait'}
+ */
+export function automaticDownloadMay ({ ownFolder = '', holdsDownloads = false, value = settings.value } = {}) {
+  if (String(ownFolder || '').trim() || !usesTemporaryFolder(value) || value?.downloadFolderAsked) return 'go'
+  return holdsDownloads ? 'go-and-ask' : 'wait'
+}
+
+let heldForPlayer = false
+
+/**
+ * A download the app started by itself asks where downloads should go: the same question, once per start, never over the player
+ * (it is held until the player is left). Does nothing when there is nothing to ask, the question is already up, or it was
+ * closed in this run.
+ * @param {{ value: any, PLAYER?: any, subscribe: (fn: (value: any) => void) => (() => void) } | null} [page] the app's page store
+ *   (navigation.js `page`); read from the app when not given
+ */
+export async function askForAutomaticDownload (page = null) {
+  if (!usesTemporaryFolder() || settings.value.downloadFolderAsked || dismissed || waiting || heldForPlayer) return
+  if (!page) {
+    try { page = (await import('@/modules/navigation.js')).page } catch { page = null }
+  }
+  const watching = () => !!page && page.value === page.PLAYER
+  if (!watching()) { askDownloadFolderOnce(); return }
+  heldForPlayer = true
+  let stop = null
+  let left = false
+  stop = page.subscribe(() => {
+    if (left || watching()) return
+    left = true
+    heldForPlayer = false
+    Promise.resolve().then(() => stop?.())
+    askDownloadFolderOnce()
+  })
+}
+
+/** Told when the question gets its answer (a folder, or "temporary for now"), by whichever screen. */
+const answerListeners = new Set()
+let unanswered = null
+settings.subscribe?.((value) => {
+  const now = usesTemporaryFolder(value) && !value?.downloadFolderAsked
+  if (unanswered === true && !now) for (const fn of answerListeners) { try { fn() } catch { /* a listener's failure is its own */ } }
+  unanswered = now
+})
+
+/**
+ * Run `fn` when the question has been answered: downloads that waited for it are looked at again.
+ * @param {() => void} fn @returns {() => void} stops it
+ */
+export function onFolderAnswer (fn) {
+  answerListeners.add(fn)
+  return () => answerListeners.delete(fn)
 }
 
 /** The viewer chose a folder (the question, the Library's notice or Settings). */

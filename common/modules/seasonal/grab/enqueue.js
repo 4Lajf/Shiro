@@ -32,6 +32,26 @@ async function torrentApi () {
 }
 
 /**
+ * Whether a download the app starts by itself has to wait for the viewer's answer to "where should downloads go?" (owner
+ * 2026-11-10: "the user should be asked about the download directory"; downloadFolder.js). Asked before anything is fetched.
+ * The question itself is raised from here too (never over the player). On an install that already holds a download, or has
+ * an AutoGrab record of one, nothing waits: it is asked, and goes on downloading where it does.
+ * @param {Awaited<ReturnType<typeof torrentApi>>} api
+ * @returns {Promise<'go' | 'go-and-ask' | 'wait'>} downloadFolder.js `automaticDownloadMay`
+ */
+async function folderAnswerFor (api) {
+  const { automaticDownloadMay, askForAutomaticDownload } = await import('@/modules/downloadFolder.js')
+  const inLists = !!(api.loadedTorrent.value?.infoHash || api.stagingTorrents.value?.length || api.seedingTorrents.value?.length || api.completedTorrents.value?.length)
+  let recorded = false
+  if (!inLists) {
+    try { recorded = (await SEASONAL.getQueue?.() || []).some((row) => row?.hash && ['downloading', 'ready'].includes(row.status)) } catch { recorded = false }
+  }
+  const may = automaticDownloadMay({ ownFolder: getSeasonalSettings().downloadPath, holdsDownloads: inLists || recorded })
+  if (may !== 'go') askForAutomaticDownload()
+  return may
+}
+
+/**
  * @param {string} [hash]
  * @param {Awaited<ReturnType<typeof torrentApi>>} api
  */
@@ -218,6 +238,22 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
   try {
     const api = await torrentApi()
     const TORRENT = api.TORRENT
+    // The app's own download on an install that has not said where downloads go and holds none yet: it waits, and says so on
+    // the episode (reasons.js `needs_download_folder`). Not a failure: the next check, or the viewer's answer, looks again.
+    const folderAnswer = target.userInitiated ? 'go' : await folderAnswerFor(api)
+    if (folderAnswer === 'wait') {
+      await SEASONAL.upsertGrab({
+        anilistId: target.anilistId,
+        episode: target.nextEpisode,
+        status: 'skipped',
+        reason: 'needs_download_folder',
+        title: item.title,
+        displayTitle: target.displayTitle,
+        cover: target.cover,
+        updatedAt: Date.now()
+      })
+      return { ok: false, reason: /** @type {const} */ ('needs_download_folder') }
+    }
     // WebTorrent MessagePort must be up — otherwise stage() silently queues forever.
     let portReady = false
     try {
@@ -263,8 +299,11 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
       downloadPath,
       deliveryPlan.wantedEpisodes,
       {
-        // AutoGrab's own download: never held by the "where should downloads go" question (downloadFolder.js).
-        unattended: true,
+        // Who started it. The app's own download (downloadFolder.js: asked, and on a new install it waited above); one the
+        // viewer asked for by hand (Retry, "download now") waits for the question like any download by hand.
+        unattended: !target.userInitiated,
+        // This install already downloads (its lists, or AutoGrab's record of a download): stage() need not look again.
+        ...(folderAnswer === 'go-and-ask' ? { holdsDownloads: true } : {}),
         targetMediaId: target.anilistId,
         targetEpisode: target.nextEpisode,
         ...(deliveryPlan.seasonHint ? { seasonHint: deliveryPlan.seasonHint } : {}),
