@@ -1,7 +1,8 @@
-// The stuck-download watchdog (statusBridge.js, hashRematch.js): a download that receives nothing for five minutes is given up
+// The stuck-download watchdog (statusBridge.js, hashRematch.js): a download that keeps nothing of its file for twelve minutes is given up
 // and its episode is asked about again at once, so the next release starts without waiting for a timer.
-// - It is judged by bytes: one that never started, one that stopped part-way, and one with seeders connected that send nothing.
-// - The five minutes count while the app runs: a download restored at start is not given up the moment it reappears.
+// - It is judged by the file's own bytes: one that never started, one that stopped part-way, one with seeders connected that
+//   send nothing, and one whose speed reads above zero while nothing of the file arrives (the chatter of connections).
+// - The twelve minutes count while the app runs: a download restored at start is not given up the moment it reappears.
 // - Not judged: a download the viewer paused, one queued behind higher-priority downloads, a slow one still receiving, and
 //   anything while the computer is offline.
 // - The third stuck release in a row ends the tries (the episode then waits for the viewer).
@@ -104,24 +105,24 @@ await startStatusBridge({ onGaveUp: (t) => gaveUp.push(t) })
 // pass with the tracker deaf to the lists; before, a look came only from a change of a list.
 for (const key of ['staging', 'seeding', 'completed', 'loaded', 'loading']) assert.equal(stores[key].watchers, 1, `the tracker follows changes of "${key}"`)
 
-// Queued ten minutes ago in an earlier run of the app, restored with no bytes and no peers yet: it gets its five minutes again.
-await fresh({ status: 'queued', updatedAt: Date.now() - 10 * MIN }, { staging: [idle()] })
+// Queued twenty minutes ago in an earlier run of the app, restored with no bytes and no peers yet: it gets its twelve minutes again.
+await fresh({ status: 'queued', updatedAt: Date.now() - 20 * MIN }, { staging: [idle()] })
 assert.deepEqual(verdicts(), [], 'a restored download is not given up at once')
-await pass(4)
-assert.deepEqual(verdicts(), [], 'four minutes: still waiting')
-await pass(2)
+await pass(10)
+assert.deepEqual(verdicts(), [], 'ten minutes: still waiting')
+await pass(3)
 assert.deepEqual(upserts.map((e) => [e.status, e.reason, e.deadRetries, e.hash]), [['failed', 'dead_swarm', 1, HASH]])
 assert.deepEqual(gaveUp, [{ anilistId: 1, episode: 2 }], 'the next release is asked for at once')
 
 // Started, then stopped part-way with nobody sending.
 await fresh({ status: 'downloading' }, { staging: [idle({ progress: 0.4 })] })
-await pass(6)
+await pass(13)
 assert.deepEqual(verdicts(), [['failed', 1]], 'stalled after progress')
 assert.equal(gaveUp.length, 1)
 
 // Seeders are connected, but nothing arrives.
 await fresh({ status: 'queued' }, { staging: [idle({ numSeeders: 3 })] })
-await pass(6)
+await pass(13)
 assert.deepEqual(verdicts(), [['failed', 1]], 'seeders reported but no bytes')
 
 // Paused by the viewer (it sits in the completed list): never given up.
@@ -135,20 +136,40 @@ await fresh({ status: 'queued' }, { staging: [idle({ priorityPaused: true })] })
 await pass(30)
 assert.deepEqual(verdicts(), [], 'held behind other downloads is not stuck')
 stores.staging.value = [idle({ priorityPaused: false })]
-await pass(4)
+await pass(10)
 assert.deepEqual(verdicts(), [])
-await pass(2)
+await pass(3)
 assert.deepEqual(verdicts(), [['failed', 1]])
 
-// Slow but receiving: not given up. The wait counts from the last bytes.
-await fresh({ status: 'downloading' }, { staging: [idle({ progress: 0.2, downloadSpeed: 2000 })] })
-await pass(6)
-assert.deepEqual(verdicts(), [], 'bytes are arriving')
+// Slow but keeping bytes of its file: not given up, however slow. The wait counts from the last byte kept.
+await fresh({ status: 'downloading' }, { staging: [idle({ progress: 0.2, keptBytes: 1_200_000_000 })] })
+await pass(10)
+// 300 KB more of a 6 GB file: the shown progress would not move, the bytes kept do.
+stores.staging.value = [idle({ progress: 0.2, keptBytes: 1_200_300_000 })]
+await settle()
+await pass(10)
+assert.deepEqual(verdicts(), [], 'twenty minutes in all, never twelve without a byte kept')
+await pass(3)
+assert.deepEqual(verdicts(), [['failed', 1]], 'twelve minutes since the last byte kept')
+
+// A speed above zero with nothing of the file kept is not the file arriving (measured 2026-11-12: 15 of 40 downloads with 1-2
+// seeders did exactly this for a quarter of an hour, and the rule before never gave them up).
+await fresh({ status: 'queued' }, { staging: [idle({ downloadSpeed: 900, numSeeders: 1 })] })
+await pass(10)
+stores.staging.value = [idle({ downloadSpeed: 450 })]
+await settle()
+assert.deepEqual(verdicts(), [], 'ten minutes: still waiting')
+await pass(3)
+assert.deepEqual(verdicts(), [['failed', 1]], 'the speed did not start the wait again')
+
+// An engine that reports no kept bytes: a change of its progress is read, as before.
+await fresh({ status: 'downloading' }, { staging: [idle({ progress: 0.2 })] })
+await pass(10)
 stores.staging.value = [idle({ progress: 0.21 })]
 await settle()
-await pass(4)
-assert.deepEqual(verdicts(), [], 'four minutes since the last bytes')
-await pass(2)
+await pass(10)
+assert.deepEqual(verdicts(), [], 'ten minutes since the last bytes')
+await pass(3)
 assert.deepEqual(verdicts(), [['failed', 1]])
 
 // The computer is offline: nothing is judged, and the wait starts again once it is back.
@@ -157,35 +178,35 @@ stores.network.value = 'offline'
 await pass(20)
 assert.deepEqual(verdicts(), [], 'offline: nothing can arrive for any release')
 stores.network.value = 'online'
-await pass(4)
+await pass(10)
 assert.deepEqual(verdicts(), [])
-await pass(2)
+await pass(3)
 assert.deepEqual(verdicts(), [['failed', 1]])
 
 // A new try of the same release (the viewer's Retry) gets a full wait, however long the torrent sat idle before.
 await fresh({ status: 'queued' }, { staging: [idle()] })
-await pass(4)
+await pass(10)
 rows.set('1:2', { ...rows.get('1:2'), updatedAt: Date.now() })
-await pass(2)
+await pass(3)
 assert.deepEqual(verdicts(), [], 'counted from the new try')
-await pass(4)
+await pass(10)
 assert.deepEqual(verdicts(), [['failed', 1]])
 
 // The third stuck release in a row: the tries end, nothing more is asked.
 await fresh({ status: 'queued', deadRetries: 2 }, { staging: [idle()] })
-await pass(6)
+await pass(13)
 assert.deepEqual(verdicts(), [['skipped', 3]])
 assert.deepEqual(gaveUp, [], 'the episode now waits for the viewer')
 
 // Held back while an episode is being watched ("Streamed Download" gives the watched file the whole connection): waiting, not
-// stuck. Before, watching one episode for five minutes counted a stuck pick against every other download.
+// stuck. Before, watching one episode for some minutes counted a stuck pick against every other download.
 await fresh({ status: 'queued' }, { staging: [idle({ waiting: true })] })
 await pass(30)
 assert.deepEqual(verdicts(), [], 'held back while something is watched is not stuck')
 stores.staging.value = [idle({ waiting: false })]
-await pass(4)
-assert.deepEqual(verdicts(), [], 'its five minutes start when it is let go')
-await pass(2)
+await pass(10)
+assert.deepEqual(verdicts(), [], 'its twelve minutes start when it is let go')
+await pass(3)
 assert.deepEqual(verdicts(), [['failed', 1]])
 
 // A download that arrives clears the count of stuck picks: a later release of the same episode starts from none.

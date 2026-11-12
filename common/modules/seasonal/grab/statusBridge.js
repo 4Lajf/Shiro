@@ -222,13 +222,14 @@ async function syncOnce () {
         next = await nextState(ev, torrent)
         if (!next || !sessionReady()) return
       }
-      // A download that has received nothing for five minutes, whether it never started or stopped part-way, is given up so
-      // the next release gets a turn; the alternative is an episode that sits behind a torrent nobody is sending.
+      // A download that has kept nothing of its file for twelve minutes (hashRematch.js DEAD_SWARM_MS), whether it never
+      // started or stopped part-way, is given up so the next release gets a turn; the alternative is an episode that sits
+      // behind a torrent nobody is sending.
       if (!offline && next.status !== 'ready' && next.status !== 'failed' && next.reason !== 'paused' && staged.has(hash) && !staged.get(hash).priorityPaused && !staged.get(hash).waiting) {
         const { dead, exhausted } = deadSwarmVerdict(ev, { now, idleSince: stallClock.idleSince(hash) })
         if (dead) {
           const deadRetries = (Number(ev.deadRetries) || 0) + 1
-          debug(`${ev.anilistId}:${ev.episode} no bytes for 5 min (try ${deadRetries}) → ${exhausted ? 'skipped' : 'failed'}`)
+          debug(`${ev.anilistId}:${ev.episode} nothing of the file for 12 min (try ${deadRetries}) → ${exhausted ? 'skipped' : 'failed'}`)
           await SEASONAL.upsertGrab({
             ...ev,
             // `skipped` stops the cycle; `failed` leaves the episode retriable with a

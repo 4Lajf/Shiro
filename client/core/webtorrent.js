@@ -948,7 +948,9 @@ export default class TorrentClient extends WebTorrent {
     if (!torrent.ready || !(torrent._wantedFileIndexes instanceof Set)) return { paused, ...noSpace, stopped, progress: torrent.progress, eta: torrent.timeRemaining }
     const { size, downloaded, progress, done } = wantedProgress(torrent.files, torrent._wantedFileIndexes, { broughtIn: torrent._broughtInFileIndexes })
     const speed = torrent.downloadSpeed
-    return { paused, ...noSpace, stopped, progress, eta: done ? 0 : speed ? ((size - downloaded) / speed) * 1000 : Infinity }
+    // `keptBytes`: what is held of the files this download is wanted for. The stuck-download rule reads it (hashRematch.js): the
+    // speed is above zero also while nothing of the file arrives, and `progress` stops moving at 99.9% until the file is done.
+    return { paused, ...noSpace, stopped, progress, keptBytes: downloaded, eta: done ? 0 : speed ? ((size - downloaded) / speed) * 1000 : Infinity }
   }
 
   /**

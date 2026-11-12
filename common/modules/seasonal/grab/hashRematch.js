@@ -1,20 +1,30 @@
 /**
  * The stuck-download watchdog's rules (pure).
  *
- * A download AutoGrab started is given up when it receives no bytes for five minutes, so the next release gets a turn. Only
- * bytes settle it: seeder counts are unreliable in both directions (a live probe found a release advertising 19 seeders that
- * transferred nothing in four minutes, and one advertising 1 seeder that downloaded fine), and a connected seeder that sends
- * nothing is no better than none. It holds for a download that never started and for one that started and then stopped.
+ * A download AutoGrab started is given up when no byte of the file it is wanted for was kept for twelve minutes, so the next
+ * release gets a turn. Only the file's own bytes settle it: seeder counts are unreliable in both directions (a live probe found
+ * a release advertising 19 seeders that transferred nothing in four minutes, and one advertising 1 seeder that downloaded
+ * fine), a connected seeder that sends nothing is no better than none, and the SPEED the download library reports is not the
+ * file arriving (below). It holds for a download that never started and for one that started and then stopped.
+ *
+ * Measured 2026-11-12 on 40 downloads that had 1-2 seeders (fixtures/weakDownloadRecordings.json, replayed by
+ * scripts/stuck-download-recordings-selftest.mjs): 15 never got as far as their file list in 15 minutes, yet the library
+ * reported a speed above zero at about two thirds of the readings (the chatter of connections that come and go, about 100 KiB
+ * in all). The rule before this one ("no progress AND speed 0 for five minutes") gave up none of them: an episode behind such a
+ * download waited for good.
  */
 
 /**
- * How long a download may receive nothing before it is given up.
+ * How long a download may keep nothing of its file before it is given up.
  *
- * Deliberately generous. In the same probe, One Piece and Horimiya both produced nothing at 75 s and completed comfortably at
- * 240 s, so anything near that lower bound would abandon swarms that are merely slow. The cost of waiting is a background
- * download starting late; the cost of being wrong is dropping a working release.
+ * Twelve minutes, from the same 40 recordings: three downloads kept their first byte only after 341, 571 and 652 seconds (two
+ * of them had no file list for nine and a half and eleven minutes) and then came at a normal pace. Five minutes, the number
+ * before, would have dropped all three; ten still drops one; twelve drops none of them, gives up the 15 that sent nothing, and
+ * gives up one that kept 23 MiB in its first minutes and nothing for the ten after (a real stall). The cost of waiting is a
+ * background download starting late; the cost of being wrong is dropping a working release.
+ * Not covered: a download that keeps a little all the time (one of the 40: 15 KB/s on a 6.9 GB file) is not given up.
  */
-export const DEAD_SWARM_MS = 300_000
+export const DEAD_SWARM_MS = 720_000
 
 /** Give up on an episode after this many stuck picks rather than cycling forever. */
 export const MAX_DEAD_RETRIES = 3
@@ -29,26 +39,29 @@ export const MAX_DEAD_RETRIES = 3
 export const GIVE_UP_REOPEN_MS = 24 * 60 * 60_000
 
 /**
- * When each download last received bytes, as seen while the app runs (statusBridge.js notes every staged torrent on each
- * update). A torrent seen for the first time starts its clock then, so a download restored at app start gets its five minutes
- * again. One the engine holds back (queued behind higher-priority downloads) keeps restarting its clock: it is waiting, not stuck.
+ * When each download last kept bytes of its file, as seen while the app runs (statusBridge.js notes every staged torrent on
+ * each update). A torrent seen for the first time starts its clock then, so a download restored at app start gets its whole
+ * wait again. One the engine holds back (queued behind higher-priority downloads) keeps restarting its clock: it is waiting,
+ * not stuck.
  */
 export function createStallClock () {
   /** @type {Map<string, { progress: number, since: number }>} */
   const seen = new Map()
   return {
     /**
-     * Note a torrent's state now. Bytes arrived when its progress changed or its download speed is above zero (a slow swarm can
-     * take longer than five minutes to finish one piece).
-     * @param {string} hash @param {{ progress?: number, downloadSpeed?: number }} torrent @param {number} now
+     * Note a torrent's state now. Bytes of its file were kept when `keptBytes` changed (the bytes held of the files it is wanted
+     * for, as the engine reports them); from an engine that does not report them, when its progress changed. The reported speed
+     * is NOT read: connections that send nothing of the file still give a speed above zero.
+     * @param {string} hash @param {{ progress?: number, keptBytes?: number }} torrent @param {number} now
      * @param {{ held?: boolean }} [o] `held`: the engine is not downloading it right now
      */
     note (hash, torrent, now, { held = false } = {}) {
-      const progress = Number(torrent?.progress) || 0
+      const kept = Number(torrent?.keptBytes)
+      const progress = Number.isFinite(kept) ? kept : (Number(torrent?.progress) || 0)
       const prev = seen.get(hash)
-      if (!prev || held || progress !== prev.progress || (Number(torrent?.downloadSpeed) || 0) > 0) seen.set(hash, { progress, since: now })
+      if (!prev || held || progress !== prev.progress) seen.set(hash, { progress, since: now })
     },
-    /** Since when the torrent has received nothing, or null when it was never noted. @param {string} hash */
+    /** Since when the torrent has kept nothing of its file, or null when it was never noted. @param {string} hash */
     idleSince: (hash) => seen.get(hash)?.since ?? null,
     /** Forget every torrent not in `hashes` (removed, finished, paused). @param {Set<string>} hashes */
     keepOnly (hashes) { for (const hash of seen.keys()) if (!hashes.has(hash)) seen.delete(hash) },
@@ -58,7 +71,7 @@ export function createStallClock () {
 
 /**
  * Whether a download should be given up for the next release: it is queued or downloading, not paused by the viewer, and has
- * received nothing for `deadAfterMs`. The wait counts from the later of the last bytes (`idleSince`) and the episode's own last
+ * kept nothing of its file for `deadAfterMs`. The wait counts from the later of the last bytes (`idleSince`) and the episode's own last
  * change (`updatedAt`: a retry of the same release gets a full wait again).
  *
  * @param {{ status?: string, reason?: string | null, updatedAt?: number, deadRetries?: number } | null | undefined} ev the episode's record
