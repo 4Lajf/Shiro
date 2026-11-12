@@ -198,7 +198,8 @@ async function syncOnce () {
   // computer offline nothing can arrive for any release, so nothing is judged and every wait starts again once it is back.
   const offline = stores.network?.value === 'offline'
   const staged = new Map((stores.stagingTorrents.value || []).map((t) => [String(t.infoHash || '').toLowerCase(), t]))
-  for (const [hash, t] of staged) stallClock.note(hash, t, now, { held: offline || !!t.priorityPaused })
+  // `waiting`: held back while an episode is being watched ("Streamed Download" gives the watched file the whole connection).
+  for (const [hash, t] of staged) stallClock.note(hash, t, now, { held: offline || !!t.priorityPaused || !!t.waiting })
   stallClock.keepOnly(new Set(staged.keys()))
 
   const active = (queue || []).filter((ev) =>
@@ -225,7 +226,7 @@ async function syncOnce () {
       }
       // A download that has received nothing for five minutes, whether it never started or stopped part-way, is given up so
       // the next release gets a turn; the alternative is an episode that sits behind a torrent nobody is sending.
-      if (!offline && next.status !== 'ready' && next.status !== 'failed' && next.reason !== 'paused' && staged.has(hash) && !staged.get(hash).priorityPaused) {
+      if (!offline && next.status !== 'ready' && next.status !== 'failed' && next.reason !== 'paused' && staged.has(hash) && !staged.get(hash).priorityPaused && !staged.get(hash).waiting) {
         const { dead, exhausted } = deadSwarmVerdict(ev, { now, idleSince: stallClock.idleSince(hash) })
         if (dead) {
           const deadRetries = (Number(ev.deadRetries) || 0) + 1
@@ -253,7 +254,9 @@ async function syncOnce () {
         status: next.status,
         updatedAt: now,
         reason: next.reason || null,
-        ...(next.reason == null ? { detail: undefined } : (next.detail ? { detail: next.detail } : {}))
+        ...(next.reason == null ? { detail: undefined } : (next.detail ? { detail: next.detail } : {})),
+        // A download that arrived: earlier stuck picks of this episode no longer count against a later one.
+        ...(next.status === 'ready' && ev.deadRetries ? { deadRetries: 0 } : {})
       }
       await SEASONAL.upsertGrab(updated)
       if (next.status === 'ready') {

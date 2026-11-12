@@ -20,6 +20,15 @@ export const DEAD_SWARM_MS = 300_000
 export const MAX_DEAD_RETRIES = 3
 
 /**
+ * A given-up episode is looked at again after this long, and a release that moved nothing may be picked again after it (the record's
+ * own age for such a release, electron/src/main/seasonal/ledger.js STUCK_MAX_AGE_MS, is the same day). Before, both were for good
+ * (45 days for the release): a connection that let nothing through for a quarter of an hour (a VPN, a firewall, the trackers down)
+ * ended every release of an episode, and the episode never downloaded by itself again, not even when a new release came (owner
+ * 2026-11-11: "doing anything as final is scary maybe we should likmit those cases to minimum, across the whole app?").
+ */
+export const GIVE_UP_REOPEN_MS = 24 * 60 * 60_000
+
+/**
  * When each download last received bytes, as seen while the app runs (statusBridge.js notes every staged torrent on each
  * update). A torrent seen for the first time starts its clock then, so a download restored at app start gets its five minutes
  * again. One the engine holds back (queued behind higher-priority downloads) keeps restarting its clock: it is waiting, not stuck.
@@ -83,4 +92,18 @@ export function deadSwarmVerdict (ev, opts = {}) {
 export function deadRetriesExhausted (ev, opts = {}) {
   if (ev?.status !== 'skipped' || ev?.reason !== 'dead_swarm') return false
   return (Number(ev.deadRetries) || 0) >= (opts.maxRetries ?? MAX_DEAD_RETRIES)
+}
+
+/**
+ * Whether a given-up episode gets its tries again: a day has passed since it was given up, or the server says there is something
+ * new for it (a new release, or an answer that changed). Its count of stuck picks starts over then.
+ *
+ * @param {{ status?: string, reason?: string, deadRetries?: number, updatedAt?: number } | null | undefined} ev the episode's record
+ * @param {{ now?: number, event?: boolean, reopenMs?: number, maxRetries?: number }} [opts] `event`: the check was started by the server's change file
+ */
+export function giveUpReopens (ev, opts = {}) {
+  if (!deadRetriesExhausted(ev, opts)) return false
+  if (opts.event) return true
+  const since = Number(ev.updatedAt) || 0
+  return (Number(opts.now) || Date.now()) - since >= (opts.reopenMs ?? GIVE_UP_REOPEN_MS)
 }

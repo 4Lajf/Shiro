@@ -127,6 +127,30 @@ try {
   await call('seasonal:undeclineGrab', { anilistId: 7, episode: 3 })
   assert.equal(flags(7, 3).declined, false, 'Retry clears it')
 
+  // A release given up for moving nothing is left out of automatic picks for a day, not for good (owner 2026-11-11: "doing anything
+  // as final is scary"); one that was really downloaded stays "tried". The record says when it was written, so a given-up episode
+  // can be looked at again a day later.
+  const seen = (infoHash) => call('seasonal:ledgerFlags', { infoHash }).seenHash
+  const moved = 'c'.repeat(40)
+  const nothing = 'b'.repeat(40)
+  await call('seasonal:upsertGrab', { anilistId: 21, episode: 1, status: 'downloading', hash: moved })
+  await call('seasonal:upsertGrab', { anilistId: 22, episode: 1, status: 'skipped', reason: 'dead_swarm', deadRetries: 3, hash: nothing })
+  assert.deepEqual([seen(moved), seen(nothing)], [true, true], 'both are left out of the next pick')
+  assert.ok(flags(22, 1).grabUpdatedAt > 0, 'the record says when the episode was given up')
+  assert.equal(flags(22, 1).deadRetries, 3)
+  const clock = Date.now
+  try {
+    Date.now = () => clock() + 24 * 60 * 60 * 1000 + 1_000
+    assert.equal(seen(nothing), false, 'a day later the stuck release may be picked again')
+    assert.equal(seen(moved), true, 'a release that was downloaded stays tried')
+  } finally { Date.now = clock }
+  await call('seasonal:upsertGrab', { anilistId: 22, episode: 1, status: 'failed', reason: 'dead_swarm', deadRetries: 0 })
+  assert.deepEqual([flags(22, 1).grabStatus, flags(22, 1).deadRetries], ['failed', 0], 'looked at again: the count starts over')
+  assert.equal(seen(nothing), true, 'and the stuck release is still left out within its day')
+  await call('seasonal:dismissGrab', { anilistId: 21, episode: 1 })
+  await call('seasonal:dismissGrab', { anilistId: 22, episode: 1 })
+  assert.deepEqual([seen(moved), seen(nothing)], [false, false], 'Retry forgets both')
+
   // A post handed to the Usenet download program: the record keeps the program's job, and the posts that failed for the episode
   // stay on it through every later write (the torrent taken instead, its download, its end).
   await call('seasonal:upsertGrab', { anilistId: 9, episode: 2, status: 'queued_nzb', nzbJob: { client: 'sabnzbd', id: 'nzo_7', post: 'nzb:animetosho:5' } })

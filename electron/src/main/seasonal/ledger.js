@@ -6,13 +6,18 @@ import { mergePrivatelyAvailable } from '../../../../common/modules/seasonal/gra
 const debug = Debug('ui:seasonal:ledger')
 
 const HASH_MAX_AGE_MS = 45 * 24 * 60 * 60 * 1000
+/**
+ * A release given up for moving nothing is left out of automatic picks for a day, not for 45: a connection that let nothing through
+ * for a while says nothing about the release (common/modules/seasonal/grab/hashRematch.js GIVE_UP_REOPEN_MS is the same day).
+ */
+export const STUCK_MAX_AGE_MS = 24 * 60 * 60 * 1000
 
 function ledgerPath () {
   return join(app.getPath('userData'), 'seasonal', 'ledger.json')
 }
 
 function emptyLedger () {
-  return { seenHashes: {}, seenGuids: {}, grabs: {}, declined: {} }
+  return { seenHashes: {}, stuckHashes: {}, seenGuids: {}, grabs: {}, declined: {} }
 }
 
 /** @type {ReturnType<typeof emptyLedger>} */
@@ -27,6 +32,7 @@ export function loadLedger () {
     if (existsSync(path)) {
       cache = { ...emptyLedger(), ...JSON.parse(readFileSync(path, 'utf8')) }
       cache.seenHashes ||= {}
+      cache.stuckHashes ||= {}
       cache.seenGuids ||= {}
       cache.grabs ||= {}
       cache.declined ||= {}
@@ -61,6 +67,9 @@ export function pruneLedger (now = Date.now()) {
       if (now - Number(ts) > HASH_MAX_AGE_MS) delete seen[k]
     }
   }
+  for (const [k, ts] of Object.entries(cache.stuckHashes || {})) {
+    if (now - Number(ts) > STUCK_MAX_AGE_MS) delete cache.stuckHashes[k]
+  }
 }
 
 /**
@@ -89,7 +98,10 @@ export function pruneGrabsByProgress (progressById = {}) {
 export function isSeenHash (hash) {
   if (!hash) return false
   loadLedger()
-  return !!cache.seenHashes[hash]
+  if (cache.seenHashes[hash]) return true
+  // Stuck a moment ago: read by its age each time, so the app need not restart for it to come back.
+  const stuckAt = Number(cache.stuckHashes?.[hash]) || 0
+  return !!stuckAt && Date.now() - stuckAt <= STUCK_MAX_AGE_MS
 }
 
 export function isClaimed (anilistId, episode) {
@@ -148,11 +160,12 @@ export function upsertGrab (event) {
   // nothing. Un-burning that hash would let the picker hand back the same dead torrent
   // on the very next pass, which is a loop rather than a retry.
   if (event.hash && (event.status === 'failed' || event.status === 'skipped')) {
-    if (event.reason === 'dead_swarm') cache.seenHashes[event.hash] = Date.now()
-    else delete cache.seenHashes[event.hash]
+    delete cache.seenHashes[event.hash]
+    if (event.reason === 'dead_swarm') (cache.stuckHashes ||= {})[event.hash] = Date.now()
+    else delete cache.stuckHashes?.[event.hash]
   }
   // The row in memory always carries the new updatedAt (orphan ages read it); the file is rewritten only when something else moved.
-  if (sameRow(next) !== before || (event.hash ? !!cache.seenHashes[event.hash] : null) !== seenBefore) saveLedger()
+  if (sameRow(next) !== before || (event.hash ? !!cache.seenHashes[event.hash] : null) !== seenBefore || (event.hash && event.reason === 'dead_swarm')) saveLedger()
 }
 
 export function dismissGrab (anilistId, episode) {
@@ -160,7 +173,7 @@ export function dismissGrab (anilistId, episode) {
   const key = `${anilistId}:${episode}`
   const prev = cache.grabs[key]
   if (prev) {
-    if (prev.hash) delete cache.seenHashes[prev.hash]
+    if (prev.hash) { delete cache.seenHashes[prev.hash]; delete cache.stuckHashes?.[prev.hash] }
     delete cache.grabs[key]
     saveLedger()
   }
@@ -182,7 +195,7 @@ export function declineGrab (anilistId, episode, reason = 'user') {
   if (anilistId == null || episode == null) return
   const key = `${anilistId}:${episode}`
   const prev = cache.grabs[key]
-  if (prev?.hash) delete cache.seenHashes[prev.hash]
+  if (prev?.hash) { delete cache.seenHashes[prev.hash]; delete cache.stuckHashes?.[prev.hash] }
   delete cache.grabs[key]
   cache.declined[key] = { at: Date.now(), reason }
   saveLedger()
