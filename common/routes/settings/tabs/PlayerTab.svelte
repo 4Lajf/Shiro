@@ -99,10 +99,10 @@
 </script>
 
 <h4 class='mb-10 font-weight-bold'>Player</h4>
-<SettingCard title='Disable Miniplayer' description='Use the full player instead of the miniplayer.'>
+<SettingCard title='Use the Miniplayer' description='Off opens the full player instead of the miniplayer.'>
   <div class='custom-switch fit-content'>
-    <input type='checkbox' id='miniplayer-disabled' bind:checked={$playPage} />
-    <label for='miniplayer-disabled'>{$playPage ? 'On' : 'Off'}</label>
+    <input type='checkbox' id='miniplayer-disabled' checked={!$playPage} on:change={(e) => { $playPage = !e.currentTarget.checked }} />
+    <label for='miniplayer-disabled'>{$playPage ? 'Off' : 'On'}</label>
   </div>
 </SettingCard>
 {#if !$playPage}
