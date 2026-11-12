@@ -54,6 +54,9 @@ export function modalRowOf (row, { episode = null } = {}) {
     toshoUrl: str(row?.toshoUrl),
     // The Mirrors dialog lists these as served; the app looks no mirror up itself.
     mirrors: Array.isArray(row?.mirrors) ? row.mirrors.filter((m) => m && typeof m.url === 'string') : [],
+    // How many website links the server knows for the release (its `mirrorCount`; null when it does not know): the row's
+    // "Website links" button shows from this count, before anything is looked up (mirrorsLookup.js `knownMirrorCount`).
+    mirrorCount: Number.isSafeInteger(row?.mirrorCount) && row.mirrorCount >= 0 ? row.mirrorCount : null,
     host: str(row?.host),
     // Unknown values are null: the card shows "–" for them, never 0.
     size: Number(row?.size) > 0 ? Number(row.size) : null,

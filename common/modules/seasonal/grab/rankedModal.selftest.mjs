@@ -219,4 +219,23 @@ for (const [k, { body }] of Object.entries(fixture.answers)) {
   assert.equal(nzbRowBlocked({ kind: 'torrent', hash: hex('b'), nzbUrl: 'https://feed.animetosho.net/nzb/1' }, off), null, 'a torrent row is never blocked')
 }
 
+// The "Website links" button of a row shows from the server's own count (owner 2026-11-09: "Display only Mirrors button when there
+// are mirrors"). The server sends the count on every list row (`mirrorCount`; it sends no `mirrors` list), and until 2026-11-12
+// the card built here dropped it: the button showed only after the links had been looked up by right-click (half-built audit
+// HB01). The test that existed set the field on a card by hand, so it never went through this mapping.
+{
+  const { knownMirrorCount } = await import('./mirrorsLookup.js')
+  const served = (extra) => ({ key: `torrent:${hex('c')}`, hash: hex('c'), title: '[G] Show - 01', kind: 'torrent', group: 'G', link: 'magnet:?xt=urn:btih:' + hex('c'), ...extra })
+  const cardOf = (extra) => rankedModalView({ sections: { recommended: [served(extra)], raw: [served(extra)] } }).results[0]
+  assert.equal(cardOf({ mirrorCount: 3, mirrorsCheckedAt: '2026-11-12T10:00:00Z' }).mirrorCount, 3)
+  assert.equal(knownMirrorCount(cardOf({ mirrorCount: 3 }), {}), 3, 'the button has its count from the list alone')
+  assert.equal(knownMirrorCount(cardOf({ mirrorCount: 0 }), {}), 0, 'known to have none: no button')
+  assert.equal(knownMirrorCount(cardOf({ mirrorCount: null }), {}), null, 'the server does not know: nobody knows')
+  assert.equal(knownMirrorCount(cardOf({}), {}), null)
+  for (const odd of ['unknown', '3', -1, 2.5, NaN]) assert.equal(cardOf({ mirrorCount: odd }).mirrorCount, null, `not a count: ${odd}`)
+  // The same card object serves every section that lists the row: the count is on each of them.
+  const both = rankedModalView({ sections: { recommended: [served({ mirrorCount: 2 })], possible: [served({ mirrorCount: 2 })], raw: [served({ mirrorCount: 2 })] } })
+  assert.deepEqual([both.results[0].mirrorCount, both.possibleResults[0].mirrorCount, both.rawResults[0].mirrorCount], [2, 2, 2])
+}
+
 console.log('rankedModal selftest: ok')
