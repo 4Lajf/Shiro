@@ -8,6 +8,7 @@
 <script>
   import Card from '@/components/cards/Card.svelte'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
+  import RowError from '@/routes/home/components/RowError.svelte'
   import { page } from '@/modules/navigation.js'
   import { search } from '@/modules/sections.js'
   import { homeRowTitle } from '@/modules/homeRowTitles.js'
@@ -121,6 +122,7 @@
     {/if}
     {#if $preview?.length}
       <ErrorCard promise={$preview[0].data} />
+      <RowError promise={$preview[0].data} />
     {/if}
   </div>
 </div>
