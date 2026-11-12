@@ -3,6 +3,8 @@
   import User from '@/routes/w2g/components/User.svelte'
   import Message from '@/routes/w2g/components/Message.svelte'
   import { SendHorizontal, DoorOpen, UserPlus } from 'lucide-svelte'
+  import { onDestroy } from 'svelte'
+  import { HOST_MARK, MAKE_HOST, NOT_DOWNLOADED_LINE, NOT_DOWNLOADED_BUTTON } from '@/modules/lobbyHostWords.js'
   export let invite
 
   /** @type {import('simple-store-svelte').Writable<import('./w2g.js').W2GClient | null>} */
@@ -15,6 +17,35 @@
 
   $: peers = $state?.peers
   $: messages = $state?.messages
+  $: declined = $state?.declinedPick
+
+  // Who the host is (owner 2026-11-12: the creator is the host, can hand the role on, the next person takes it when the host
+  // leaves): the member list marks the host and gives the host "Make host" on the others. The engine says when that changes.
+  let hostChanges = 0
+  /** @type {any} */
+  let listening = null
+  const hostChanged = () => { hostChanges++ }
+  function listenTo (client) {
+    if (client === listening) return
+    for (const type of ['host', 'members']) listening?.removeEventListener?.(type, hostChanged)
+    listening = client
+    for (const type of ['host', 'members']) listening?.addEventListener?.(type, hostChanged)
+    hostChanges++
+  }
+  $: listenTo($state)
+  onDestroy(() => listenTo(null))
+  /** @param {string} peerId the key of the member list @param {number} _changes read so the row follows a change of host */
+  function isHost (peerId, _changes) {
+    const client = $state
+    if (!client) return false
+    if (peerId === String(client.self?.id)) return client.isHost === true
+    return !!client.hostId && client.memberIdOf(peerId) === client.hostId
+  }
+  /** Whether the viewer, as host, can hand the role to this member. @param {string} peerId @param {number} _changes */
+  function canMakeHost (peerId, _changes) {
+    const client = $state
+    return !!client && client.isHost === true && peerId !== String(client.self?.id) && !!client.memberIdOf(peerId)
+  }
 
   /**
    * @param {{ message: string, user: import('@/modules/providers/anilist/al.d.ts').Viewer | {id: string }, type: 'incoming' | 'outgoing', date: Date }[]} messages
@@ -85,8 +116,21 @@
         <div class='font-size-20 font-weight-bold pl-5 pb-10'>
           {Object.values($peers).length} Member(s)
         </div>
-        {#each Object.values($peers) as { user }, peerIndex (user?.id ?? peerIndex)}
-          <User {user} />
+        {#if $declined}
+          <div class='d-flex align-items-center text-muted font-size-14 pl-5 pb-10' role='status'>
+            <span class='mr-10'>{NOT_DOWNLOADED_LINE}</span>
+            <button type='button' class='btn btn-sm flex-shrink-0' use:click={() => $state?.downloadDeclined()}>{NOT_DOWNLOADED_BUTTON}</button>
+          </div>
+        {/if}
+        {#each Object.entries($peers) as [peerId, { user }], peerIndex (user?.id ?? peerIndex)}
+          <div class='d-flex align-items-center'>
+            <div class='flex-grow-1 mw-0'><User {user} /></div>
+            {#if isHost(peerId, hostChanges)}
+              <span class='text-muted font-size-14 ml-10 pb-10 flex-shrink-0'>{HOST_MARK}</span>
+            {:else if canMakeHost(peerId, hostChanges)}
+              <button type='button' class='btn btn-sm ml-10 mb-10 flex-shrink-0' use:click={() => $state?.makeHost($state.memberIdOf(peerId))}>{MAKE_HOST}</button>
+            {/if}
+          </div>
         {/each}
       {/if}
     </div>

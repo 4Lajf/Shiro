@@ -11,6 +11,7 @@
  * Pure: the caller gives the question's display (`show`: the app's toast) and what joins or adds.
  */
 import { linkedMagnet, shortFingerprint } from './linkDownload.js'
+import { trustQuestion, TRUST_MEANS } from './lobbyHostWords.js'
 
 /**
  * The lobby code a link names, or '' when it names none. A code is letters and digits only (the app makes 16 of them).
@@ -53,10 +54,12 @@ let lobbies = 0
  * One lobby's downloads (owner 2026-11-12, R155: "on the first file the user should be just asked do you trust the host and the
  * rest should be automatic switching").
  *
- * The viewer is asked once per HOST, at that host's first named download: "Do you trust this lobby's host?". After a yes
- * everything that host names is added by itself, with no further question: the lobby switches files together. "Don't
- * download" (or closing the question) turns that host's picks down. While the question is open nothing is added, and a yes
- * adds what the lobby is watching at that moment (the host may have picked again meanwhile).
+ * The viewer is asked once per HOST, at that host's first named download: "Do you trust {host}? Shiru will download what they
+ * choose." (lobbyHostWords.js). After a yes everything that host names is added by itself, with no further question: the lobby
+ * switches files together. "No" (or closing the question) turns that host's picks down: none is added by itself, and the
+ * latest one stays one press away (`declinedPick`, `downloadDeclined`: the lobby page's "Download"), so a viewer who said no is
+ * told what is playing and can still take it. While the question is open nothing is added, and a yes adds what the lobby is
+ * watching at that moment (the host may have picked again meanwhile).
  *
  * The answer belongs to that host and to nobody else: when the host changes (a hand-over, or the next person after the host
  * left) it is forgotten, an open question goes away, and the new host's first pick asks again, saying that the host is new.
@@ -64,10 +67,11 @@ let lobbies = 0
  * "That host" is the id the lobby client hands in with each pick: the fingerprint of the key the pick was signed with
  * (lobbyHost.js). A pick nobody signed as the host never gets here, so a member cannot have its own download added on the
  * viewer's yes by stating the host's name or id (security audit 2026-11-12).
- * @param {{ add: (magnet: string) => void, show: any, details?: () => boolean }} how `details`: whether the whole
- *   fingerprint is written out ("Show Error Details" on)
+ * @param {{ add: (magnet: string) => void, show: any, details?: () => boolean,
+ *   onDeclined?: (pick: { name: string, hash: string } | null) => void }} how `details`: whether the whole fingerprint is written
+ *   out ("Show Error Details" on); `onDeclined`: the pick of a host the viewer said no to (its latest), or null once there is none
  */
-export function makeLobbyDownloads ({ add, show, details = () => false }) {
+export function makeLobbyDownloads ({ add, show, details = () => false, onDeclined = () => {} }) {
   const id = `lobby-download-${++lobbies}`
   /** The host the lobby has now (the fingerprint of its key), or null. */
   let host = null
@@ -80,6 +84,13 @@ export function makeLobbyDownloads ({ add, show, details = () => false }) {
   let closed = false
   /** @type {{ magnet: string, wanted: () => boolean } | null} what the lobby is watching now, while the question is open */
   let latest = null
+  /** @type {{ magnet: string, name: string, hash: string, wanted: () => boolean } | null} the latest pick of a host that was turned down */
+  let turnedDown = null
+  const setTurnedDown = (pick) => {
+    if (!pick && !turnedDown) return
+    turnedDown = pick
+    onDeclined(pick ? { name: pick.name, hash: pick.hash } : null)
+  }
   const takeDown = () => {
     if (asking) show.dismiss?.(id)
     asking = false
@@ -91,6 +102,7 @@ export function makeLobbyDownloads ({ add, show, details = () => false }) {
     host = hostId
     trusted = null
     declined = null
+    setTurnedDown(null)
     takeDown()
   }
   return {
@@ -104,30 +116,38 @@ export function makeLobbyDownloads ({ add, show, details = () => false }) {
     /**
      * The lobby's host named a download.
      * @param {unknown} text the magnet link the host signed
-     * @param {{ hostId: string, wanted?: () => boolean }} from `hostId`: whose signature it carries; `wanted`: asked again at
-     *   the moment of adding, whether the lobby still wants this one
+     * @param {{ hostId: string, hostName?: string | null, wanted?: () => boolean }} from `hostId`: whose signature it carries;
+     *   `hostName`: that member's name as the lobby shows it (words only: the id decides); `wanted`: asked again at the moment
+     *   of adding, whether the lobby still wants this one
      * @returns {'added' | 'asked' | 'declined' | 'refused'}
      */
-    offer (text, { hostId, wanted = () => true } = /** @type {any} */ ({})) {
+    offer (text, { hostId, hostName = null, wanted = () => true } = /** @type {any} */ ({})) {
       const link = linkedMagnet(text)
       if (closed || !link || typeof hostId !== 'string' || !hostId) return 'refused'
       hostIs(hostId)
-      if (declined === host) return 'declined'
+      if (declined === host) {
+        setTurnedDown({ magnet: link.magnet, name: link.name || '', hash: link.hash, wanted })
+        return 'declined'
+      }
       if (trusted === host) {
         if (wanted()) add(link.magnet)
         return 'added'
       }
-      latest = { magnet: link.magnet, wanted }
+      latest = { magnet: link.magnet, name: link.name || '', hash: link.hash, wanted }
       asking = true
       const asked = host
       const whole = details() === true
-      const ending = 'Say yes and what this host picks is downloaded while you are in this lobby, without asking again.'
+      const words = trustQuestion({ hostName, isNew: hadHost })
+      const ending = TRUST_MEANS
       const decline = () => {
         if (!asking || host !== asked) return
+        const pick = latest
         declined = asked
         takeDown()
+        // The pick stays one press away for a viewer who said no (the lobby page's line and its "Download").
+        if (pick?.wanted()) setTurnedDown(pick)
       }
-      show(hadHost ? 'This lobby has a new host. Do you trust it?' : 'Do you trust this lobby\'s host?', {
+      show(words.title, {
         id,
         description: `The lobby is watching ${link.name ? `${link.name}. ` : 'a download. '}Fingerprint ${whole ? link.hash : shortFingerprint(link.hash)}. ${ending}`,
         name: link.name,
@@ -135,7 +155,7 @@ export function makeLobbyDownloads ({ add, show, details = () => false }) {
         ending,
         duration: Infinity,
         action: {
-          label: 'Trust this host',
+          label: words.yes,
           onClick: () => {
             // Only while this host's question is the open one.
             if (!asking || host !== asked) return
@@ -146,14 +166,31 @@ export function makeLobbyDownloads ({ add, show, details = () => false }) {
             if (now?.wanted()) add(now.magnet)
           }
         },
-        cancel: { label: "Don't download", onClick: decline },
+        cancel: { label: words.no, onClick: decline },
         onDismiss: decline
       })
       return 'asked'
     },
+    /** The latest pick of a host the viewer said no to, or null. */
+    declinedPick () {
+      return turnedDown ? { name: turnedDown.name, hash: turnedDown.hash } : null
+    },
+    /**
+     * The viewer pressed "Download" on that pick: it is added, once, if the lobby still wants it. The no to the host stands.
+     * @returns {boolean} whether it was added
+     */
+    downloadDeclined () {
+      const pick = turnedDown
+      if (closed || !pick) return false
+      setTurnedDown(null)
+      if (!pick.wanted()) return false
+      add(pick.magnet)
+      return true
+    },
     /** The lobby was left: its open question goes away, and nothing more is added for it. */
     close () {
       takeDown()
+      setTurnedDown(null)
       closed = true
       trusted = null
     }

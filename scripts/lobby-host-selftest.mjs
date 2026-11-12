@@ -35,7 +35,7 @@ const bySpecifier = {
       this.links.clear()
     }
   }`),
-  'svelte-sonner': stub('const x = globalThis.__lobby; const toast = (title, o) => { x.shown.push({ title, ...o }) }; toast.error = (title, o) => { x.shown.push({ error: true, title, ...o }) }; toast.dismiss = (id) => { x.dismissed.push(id) }; toast.custom = (component, o) => { x.shown.push({ ...o }) }; export { toast }'),
+  'svelte-sonner': stub('const x = globalThis.__lobby; const toast = (title, o) => { x.shown.push({ title, ...o }) }; toast.error = (title, o) => { x.shown.push({ error: true, title, ...o }) }; toast.dismiss = (id) => { x.dismissed.push(id) }; toast.message = (title, o) => { x.lines.push({ title, ...o }) }; toast.custom = (component, o) => { x.shown.push({ ...o }) }; export { toast }'),
   '@/modules/torrent.js': stub('export const add = (magnet) => { globalThis.__lobby.added.push(magnet) }'),
   '@/modules/providers/helper.js': stub('export default class Helper { static getUser () { return { id: "viewer" } } }'),
   '@/modules/util.js': stub('let n = 0; export const generateRandomHexCode = (len) => (++n).toString(16).padStart(len, "0")')
@@ -47,7 +47,7 @@ export async function resolve (specifier, context, next) {
   return next(specifier, context)
 }`))
 
-const x = globalThis.__lobby = { nets: [], shown: [], dismissed: [], added: [] }
+const x = globalThis.__lobby = { nets: [], shown: [], dismissed: [], added: [], lines: [] }
 const { W2GClient } = await import('../common/routes/w2g/components/w2g.js')
 const { linkedMagnet } = await import('../common/modules/linkDownload.js')
 const { makeMemberKey, creatorOf } = await import('../common/modules/lobbyHost.js')
@@ -102,7 +102,7 @@ const until = async (what, check, ms = 5000) => {
 const quiet = (ms = 150) => new Promise((resolve) => setTimeout(resolve, ms))
 const theQuestion = (m, why) => { const asked = m.questions(); assert.equal(asked.length, 1, why); return asked[0] }
 const namedBy = (question) => [question.componentProps?.name, question.componentProps?.fingerprint?.full]
-const reset = () => { x.shown.length = 0; x.dismissed.length = 0; x.added.length = 0 }
+const reset = () => { x.shown.length = 0; x.dismissed.length = 0; x.added.length = 0; x.lines.length = 0 }
 /** A made-up member the test speaks as: it is connected to `to`, and what the client sends it is kept. */
 function stranger (to, id = 'evil') {
   const got = []
@@ -212,10 +212,15 @@ await ok('the host hands the role on: the viewer\'s yes does not pass to the new
   x.added.length = 0
   assert.equal(await viewer.client.makeHost(next.client.memberId), false, 'a member cannot hand over a role it does not have')
   await until('the host knows its members', () => host.client.memberOrder.length === 3)
+  const linesBefore = x.lines.length
   assert.equal(await host.client.makeHost(next.client.memberId), true)
   await until('everyone follows the new host', () => [host, viewer, next].every((m) => m.client.hostId === next.client.memberId))
   assert.deepEqual([host.client.isHost, next.client.isHost, viewer.client.isHost], [false, true, false])
   assert.deepEqual(viewer.hosts.at(-1), { id: next.client.memberId, mine: false, term: 2, why: 'handover' })
+  // Every member reads one line (lobbyHostWords.js; nobody is signed in here, so no names): the new host its own, the others theirs.
+  const lines = x.lines.slice(linesBefore).map((l) => l.title)
+  assert.equal(lines.filter((t) => t === 'You are now the host.').length, 1, JSON.stringify(lines))
+  assert.equal(lines.filter((t) => t === 'Another member is now the host.').length, 2, JSON.stringify(lines))
   // The old host names a download: it is the host no more, nothing happens.
   host.client.magnetLink(EVIL)
   await quiet()
@@ -223,8 +228,8 @@ await ok('the host hands the role on: the viewer\'s yes does not pass to the new
   next.client.magnetLink(B)
   // Wait for the VIEWER's own question: every member's questions land in the same list, and another member's can come first
   // (2026-11-12: the whole test failed here once under load with "asked again", and passed three times alone).
-  await until('the viewer is asked about the new host', () => viewer.asked('This lobby has a new host. Do you trust it?'))
-  const asked = viewer.questions().find((s) => s.title === 'This lobby has a new host. Do you trust it?')
+  await until('the viewer is asked about the new host', () => viewer.asked('This lobby has a new host. Do you trust them?'))
+  const asked = viewer.questions().find((s) => s.title === 'This lobby has a new host. Do you trust them?')
   assert.ok(asked, 'asked again')
   assert.deepEqual(namedBy(asked), ['Show - 02.mkv', B.hash])
   assert.deepEqual(x.added, [], 'nothing is added on the yes given to the host before')

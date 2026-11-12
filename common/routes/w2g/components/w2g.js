@@ -8,6 +8,8 @@ import { makeLobbyDownloads } from '@/modules/lobbyAsks.js'
 import { makeMemberKey, makeLobbyHost, lobbyCodeFor, creatorOf } from '@/modules/lobbyHost.js'
 import { linkedMagnet } from '@/modules/linkDownload.js'
 import { showLinkQuestion } from '@/modules/linkQuestion.js'
+import { hostChangeLine, NOT_DOWNLOADED_LINE, NOT_DOWNLOADED_BUTTON } from '@/modules/lobbyHostWords.js'
+import { toast } from 'svelte-sonner'
 import { writable } from 'simple-store-svelte'
 import Debug from 'debug'
 const debug = Debug('ui:w2g')
@@ -71,7 +73,22 @@ export class W2GClient extends EventTarget {
   #host = null
   // The viewer is asked once per host whether they trust it; after a yes that host's picks are added by themselves (lobbyAsks.js;
   // owner 2026-11-12). "That host" is the key a pick was signed with, never a name or an id a member states.
-  #downloads = makeLobbyDownloads({ add: (magnet) => add(magnet), show: showLinkQuestion })
+  #downloads = makeLobbyDownloads({
+    add: (magnet) => add(magnet),
+    show: showLinkQuestion,
+    // A viewer who said no to the host is told what the lobby plays and can still take it: a line on the lobby page and a
+    // pop-up, each with "Download" (never desynced silently).
+    onDeclined: (pick) => {
+      this.declinedPick.set(pick)
+      if (pick) toast.message(NOT_DOWNLOADED_LINE, { id: 'lobby-not-downloaded', description: pick.name || undefined, duration: 20_000, action: { label: NOT_DOWNLOADED_BUTTON, onClick: () => this.downloadDeclined() } })
+      else toast.dismiss('lobby-not-downloaded')
+    }
+  })
+
+  /** The latest pick of a host the viewer said no to (`{ name, hash }`), or null: the lobby page's line and its "Download". */
+  declinedPick = writable(null)
+  /** The present host's name as the member list shows it, kept for the line when it leaves. */
+  #hostName = null
   code
   /** @type {import('simple-store-svelte').Writable<{message: string, user: import('@/modules/providers/anilist/al.d.ts').Viewer | {id: string }, type: 'incoming' | 'outgoing', date: Date}[]>} */
   messages = writable([])
@@ -145,6 +162,11 @@ export class W2GClient extends EventTarget {
         this.isHost = host.mine
         // The viewer's answer was for the host before: forgotten, and the new host's first pick asks again (lobbyAsks.js).
         this.#downloads.host(host.id)
+        // Every member reads one line when the host changes (lobbyHostWords.js); the first host of a lobby is no change.
+        const name = this.nameOfMember(host.id)
+        const line = hostChangeLine({ why: host.why, mine: host.mine, newName: name, oldName: this.#hostName })
+        this.#hostName = name
+        if (line) toast.message(line, { duration: 10_000 })
         this.dispatchEvent(new CustomEvent('host', { detail: host }))
         // A member that has just become the host tells its newcomers where the lobby is in the episode.
         if (host.mine) for (const { peer } of Object.values(this.peers.value)) if (peer) this.#sendInitialSessionState(peer)
@@ -154,7 +176,7 @@ export class W2GClient extends EventTarget {
         const link = linkedMagnet(pick.magnet)
         if (!link || link.hash === this.magnet?.hash) return
         this.magnet = { magnet: pick.magnet, hash: link.hash }
-        this.#downloads.offer(pick.magnet, { hostId: pick.hostId, wanted: () => this.magnet?.hash === link.hash })
+        this.#downloads.offer(pick.magnet, { hostId: pick.hostId, hostName: this.nameOfMember(pick.hostId), wanted: () => this.magnet?.hash === link.hash })
       },
       onMembers: (ids) => {
         this.memberOrder = ids
@@ -200,6 +222,22 @@ export class W2GClient extends EventTarget {
    */
   makeHost (id) {
     return this.#host ? this.#host.handOver(id) : Promise.resolve(false)
+  }
+
+  /**
+   * A member's name as the member list shows it, by the id it proved; null when it has none here (not signed in, or gone).
+   * Words only: who the host is, is decided by the id. @param {string | null} id
+   */
+  nameOfMember (id) {
+    if (!id) return null
+    if (id === this.memberId) return this.self?.name || null
+    for (const { peer, user } of Object.values(this.peers.value)) if (peer && this.#host?.idOf(peer) === id) return user?.name || null
+    return null
+  }
+
+  /** The viewer pressed "Download" on the pick of a host they said no to. @returns {boolean} whether it was added */
+  downloadDeclined () {
+    return this.#downloads.downloadDeclined()
   }
 
   /** The id a connected member proved (the fingerprint of its key), or null. @param {string} peerId the key of `peers` */

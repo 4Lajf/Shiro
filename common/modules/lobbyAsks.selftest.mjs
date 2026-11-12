@@ -79,10 +79,10 @@ await ok('the host\'s first download asks one thing, whether the viewer trusts t
   assert.deepEqual(added, [])
   assert.equal(shown.length, 1)
   assert.equal(shown[0].title, 'Do you trust this lobby\'s host?')
-  assert.equal(shown[0].description, `The lobby is watching [Group] Show - 05.mkv. Fingerprint ${HASH.slice(0, 8)}…${HASH.slice(-4)}. Say yes and what this host picks is downloaded while you are in this lobby, without asking again.`)
+  assert.equal(shown[0].description, `The lobby is watching [Group] Show - 05.mkv. Fingerprint ${HASH.slice(0, 8)}…${HASH.slice(-4)}. Shiru will download what they choose.`)
   assert.deepEqual(shown[0].fingerprint, { short: `${HASH.slice(0, 8)}…${HASH.slice(-4)}`, full: HASH, shown: `${HASH.slice(0, 8)}…${HASH.slice(-4)}` })
   assert.equal(shown[0].name, '[Group] Show - 05.mkv')
-  assert.deepEqual([shown[0].action.label, shown[0].cancel.label], ['Trust this host', "Don't download"])
+  assert.deepEqual([shown[0].action.label, shown[0].cancel.label], ['Yes', 'No'])
   assert.equal(shown[0].duration, Infinity, 'it stays until answered')
   // A pick with no name; and with the app's "Show Error Details" on, the whole fingerprint is written out.
   const bare = display()
@@ -135,7 +135,7 @@ await ok('the yes is for that host only: a new host is asked about again, and th
   lobby.host(HOST_B)
   assert.equal(lobby.offer(MAGNET2, { hostId: HOST_B }), 'asked', 'the new host\'s pick is not covered by the yes to the old one')
   assert.deepEqual(added, [BUILT])
-  assert.equal(shown[1].title, 'This lobby has a new host. Do you trust it?')
+  assert.equal(shown[1].title, 'This lobby has a new host. Do you trust them?')
   // The old host is not the host any more: a pick under its id changes the host back only when the lobby client says so. Here the
   // client hands every pick in with the id of the key that signed it, so this is what a return of the old host looks like.
   shown[1].action.onClick()
@@ -169,6 +169,62 @@ await ok('"Don\'t download" turns that host\'s picks down without asking again; 
     assert.equal(shown.length, 1, answer)
     assert.equal(lobby.offer(MAGNET2, { hostId: HOST_B }), 'asked', `${answer}: the no was for that host`)
   }
+})
+
+await ok('the question names the host when the lobby knows a name (owner: "do you trust the host"); the name is words only', () => {
+  const { show, shown } = display()
+  const lobby = makeLobbyDownloads({ add: () => {}, show })
+  lobby.offer(MAGNET, { hostId: HOST_A, hostName: 'Alice' })
+  assert.equal(shown[0].title, 'Do you trust Alice?')
+  assert.ok(shown[0].description.endsWith('Shiru will download what they choose.'), shown[0].description)
+  shown[0].action.onClick()
+  // Another host with the same name is another host: asked again, and told the host is new.
+  assert.equal(lobby.offer(MAGNET2, { hostId: HOST_B, hostName: 'Alice' }), 'asked')
+  assert.equal(shown[1].title, 'Alice is the host now. Do you trust them?')
+})
+
+await ok('after a "No" nothing is added by itself, and the host\'s latest pick stays one press away', () => {
+  const { show, shown } = display()
+  const added = []
+  const told = []
+  const lobby = makeLobbyDownloads({ add: (magnet) => added.push(magnet), show, onDeclined: (pick) => told.push(pick) })
+  assert.equal(lobby.declinedPick(), null)
+  lobby.offer(MAGNET, { hostId: HOST_A })
+  shown[0].cancel.onClick()
+  assert.deepEqual(added, [])
+  assert.deepEqual(lobby.declinedPick(), { name: '[Group] Show - 05.mkv', hash: HASH }, 'what the lobby is playing is known to the page')
+  assert.deepEqual(told.at(-1), { name: '[Group] Show - 05.mkv', hash: HASH })
+  // The host picks again: still no question and nothing added; the pick that can be taken is the new one.
+  assert.equal(lobby.offer(MAGNET2, { hostId: HOST_A }), 'declined')
+  assert.deepEqual(added, [])
+  assert.equal(lobby.declinedPick().hash, OTHER)
+  assert.equal(shown.length, 1)
+  // "Download": that one pick is added, once; the no to the host stands for the next pick.
+  assert.equal(lobby.downloadDeclined(), true)
+  assert.deepEqual(added, [BUILT2])
+  assert.equal(lobby.declinedPick(), null)
+  assert.equal(told.at(-1), null)
+  assert.equal(lobby.downloadDeclined(), false, 'nothing to take a second time')
+  assert.equal(lobby.offer(MAGNET, { hostId: HOST_A }), 'declined')
+  assert.deepEqual(added, [BUILT2])
+  // A pick the lobby no longer wants is not added by the press.
+  let wanted = true
+  lobby.offer(MAGNET2, { hostId: HOST_A, wanted: () => wanted })
+  wanted = false
+  assert.equal(lobby.downloadDeclined(), false)
+  assert.deepEqual(added, [BUILT2])
+  // A new host: the old host's pick is no longer offered, and the new host is asked about.
+  lobby.offer(MAGNET, { hostId: HOST_A })
+  assert.ok(lobby.declinedPick())
+  lobby.host(HOST_B)
+  assert.equal(lobby.declinedPick(), null)
+  assert.equal(lobby.offer(MAGNET, { hostId: HOST_B }), 'asked')
+  // Leaving the lobby takes it away too.
+  shown.at(-1).cancel.onClick()
+  assert.ok(lobby.declinedPick())
+  lobby.close()
+  assert.equal(lobby.declinedPick(), null)
+  assert.equal(lobby.downloadDeclined(), false)
 })
 
 await ok('only a magnet link with a fingerprint is taken from a host, trusted or not; and never a pick with no host named', () => {

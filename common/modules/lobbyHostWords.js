@@ -1,0 +1,43 @@
+/**
+ * Watch Together's words about the host (owner 2026-11-12: "person that creates lobby is the host but can transfer it and the
+ * host gets trasfered to the next person when host leaves lobby"; "on the first file the user should be just asked do you trust
+ * the host and the rest should be automatic switching"). One place, so the question, the member list and the lines say the
+ * same thing. Who the host is, is the engine's (lobbyHost.js); these are only the words.
+ */
+
+/** Beside the host's name in the member list. */
+export const HOST_MARK = 'Host'
+/** The host's action on another member. */
+export const MAKE_HOST = 'Make host'
+/** After a "No": what the lobby page says, and the button that takes that one pick. */
+export const NOT_DOWNLOADED_LINE = 'The host is playing something you have not downloaded.'
+export const NOT_DOWNLOADED_BUTTON = 'Download'
+/** The sentence under the question (what a yes means). */
+export const TRUST_MEANS = 'Shiru will download what they choose.'
+
+const named = (/** @type {unknown} */ name) => (typeof name === 'string' && name.trim() ? name.trim() : '')
+
+/**
+ * The one question a viewer is asked per host, at that host's first pick.
+ * @param {{ hostName?: string | null, isNew?: boolean }} o `isNew`: this lobby had another host before
+ * @returns {{ title: string, yes: string, no: string }}
+ */
+export function trustQuestion ({ hostName = null, isNew = false } = {}) {
+  const name = named(hostName)
+  const title = isNew
+    ? (name ? `${name} is the host now. Do you trust them?` : 'This lobby has a new host. Do you trust them?')
+    : (name ? `Do you trust ${name}?` : "Do you trust this lobby's host?")
+  return { title, yes: 'Yes', no: 'No' }
+}
+
+/**
+ * The line every member reads when the host changes; '' when there is nothing to say (the lobby's first host).
+ * @param {{ why?: 'start' | 'handover' | 'takeover', mine?: boolean, newName?: string | null, oldName?: string | null }} o
+ *   `why`: handed over by the host, or taken over after the host left; `mine`: the viewer is the new host
+ */
+export function hostChangeLine ({ why = 'start', mine = false, newName = null, oldName = null } = {}) {
+  if (why !== 'handover' && why !== 'takeover') return ''
+  const left = why === 'takeover' ? `${named(oldName) || 'The host'} left. ` : ''
+  if (mine) return `${left}You are now the host.`
+  return `${left}${named(newName) || 'Another member'} is now the host.`
+}
