@@ -35,11 +35,11 @@ export function lastAired (nodes, variables, now = new Date()) {
 /**
  * A label's "{suffix}" filled in for the time left until the episode airs (seconds; zero or less: it has aired). One wording
  * wherever the app counts down to an episode (owner 2026-11-11: "Episode 5 airs in DD:HH:MM", the date as the hover text):
- * "Episode 5 airs in" + the countdown, "Episode 5 out for" + how long once it has aired.
+ * "Episode 5 airs in" + the countdown; once it has aired "Episode 5 came out" + how long + "ago" (the caller adds "ago" to the time).
  * @param {string} label "Episode 5 {suffix}" @param {number} airingInSeconds
  */
 export function airingLabel (label, airingInSeconds) {
-  return String(label ?? '').replace('{suffix}', airingInSeconds <= 0 ? 'out for' : 'airs in')
+  return String(label ?? '').replace('{suffix}', airingInSeconds <= 0 ? 'came out' : 'airs in')
 }
 
 /**

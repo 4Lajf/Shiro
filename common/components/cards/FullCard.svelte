@@ -49,10 +49,10 @@
 </script>
 
 <div class='d-flex px-md-20 px-sm-10 px-5 py-10 position-relative justify-content-center full-card-ct' use:click={viewMedia}>
-  <div class='card load-in m-0 p-0 pointer full-card rounded' class:airing={airingInfo?.episode.match(/out for/i)} style:--color={media.coverImage?.color || 'var(--tertiary-color)'}>
+  <div class='card load-in m-0 p-0 pointer full-card rounded' class:airing={airingInfo?.episode.match(/came out/i)} style:--color={media.coverImage?.color || 'var(--tertiary-color)'}>
     <div class='row h-full'>
       <div use:trackWidth class='img-col d-inline-block position-relative col-3 col-md-4'>
-        <span class='airing-badge rounded-10 font-weight-semi-bold text-light bg-success' class:d-none={!airingInfo?.episode?.match(/out for/i)}>AIRING</span>
+        <span class='airing-badge rounded-10 font-weight-semi-bold text-light bg-success' class:d-none={!airingInfo?.episode?.match(/came out/i)}>AIRING</span>
         <SmartImage class='cover-img w-full h-270' color={media.coverImage?.color || 'var(--tertiary-color)'} images={[media.coverImage.extraLarge, media.coverImage?.medium, './no_image_cover.jpg']}/>
         {#if !_variables?.scheduleList}
           <AudioLabel {media} style='transform: scaleY(-1) scale({scale}) !important; transform-origin: right !important; width: {100 / scale}% !important; bottom: {.4 * scale}rem !important;' />
@@ -109,7 +109,7 @@
           </div>
           {#if airingInfo}
             <div class='d-flex align-items-center pt-5 text-white text-nowrap' title={airingInfo.date}>
-              {airingInfo.episode}&nbsp;<span class='font-weight-bold {airingInfo.episode.match(/out for/i) ? `text-success` : `text-light`} d-inline'>{airingInfo.time}</span>
+              {airingInfo.episode}&nbsp;<span class='font-weight-bold {airingInfo.episode.match(/came out/i) ? `text-success` : `text-light`} d-inline'>{airingInfo.time}</span>
             </div>
           {/if}
         </div>

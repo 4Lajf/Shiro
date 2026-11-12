@@ -116,7 +116,8 @@
   const showName = (of = media) => anilistClient.title(of) || 'This show'
 
   function resetGroupPreference () {
-    if (clearGroup(media?.id)) toast.success(showName(), { description: 'Group reset' })
+    const was = groupPref?.group
+    if (clearGroup(media?.id)) toast.success(showName(), { description: was ? `${was} is no longer preferred` : 'No group is preferred any more' })
   }
   $: airedCount = card?.aired || 0
   $: finished = media?.status === 'FINISHED'
@@ -263,7 +264,7 @@
     } catch (err) {
       // The error's own text is for the log, not the viewer (plain-words sweep 2026-11-11).
       console.error('grab failed', err)
-      toast.error(showName(asked), { description: 'Could not get this episode. Try again, or pick a release yourself.', raw: err })
+      toast.error(showName(asked), { description: 'Could not download this episode. Try again, or choose a download yourself.', raw: err })
     } finally {
       const next = new Set(grabbingEps)
       next.delete(ep)

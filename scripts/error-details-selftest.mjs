@@ -19,14 +19,14 @@ assert.equal(rawText('x'.repeat(RAW_MAX + 50)).length, RAW_MAX + 1, 'a long text
 // ---- a pop-up message ----
 const copied = []
 const copy = (t) => copied.push(t)
-const asked = { description: 'Could not get this episode. Try again, or pick a release yourself.', raw: new Error('rank 502'), duration: 5000 }
+const asked = { description: 'Could not download this episode. Try again, or choose a download yourself.', raw: new Error('rank 502'), duration: 5000 }
 // Off: exactly what the app showed before, and the raw error is not handed to the pop-up at all.
 const off = popupOptions('Sousou no Frieren', asked, { on: false, copy })
 assert.deepEqual(off, { description: asked.description, duration: 5000 })
 assert.ok(!('raw' in off) && !('action' in off))
 // On: the app's own line first, the raw text under it, a Copy button, time to read it.
 const on = popupOptions('Sousou no Frieren', asked, { on: true, copy })
-assert.equal(on.description, 'Could not get this episode. Try again, or pick a release yourself.\nrank 502')
+assert.equal(on.description, 'Could not download this episode. Try again, or choose a download yourself.\nrank 502')
 assert.ok(on.description.startsWith(asked.description), 'the raw text never replaces the own line')
 assert.equal(on.action.label, 'Copy')
 assert.equal(on.duration, 15_000)
@@ -34,7 +34,7 @@ assert.ok(!('raw' in on))
 let prevented = false
 on.action.onClick({ preventDefault: () => { prevented = true } })
 assert.ok(prevented, 'pressing Copy leaves the message open')
-assert.deepEqual(copied, ['Sousou no Frieren\nCould not get this episode. Try again, or pick a release yourself.\nrank 502'])
+assert.deepEqual(copied, ['Sousou no Frieren\nCould not download this episode. Try again, or choose a download yourself.\nrank 502'])
 // A message with no description gets the raw text as its second line; one that already says the raw text is left alone.
 assert.equal(popupOptions('Failed to sign in with AniList. Please try again.', { raw: [{ message: 'Invalid token', status: 400 }] }, { on: true, copy }).description, 'HTTP 400 · Invalid token')
 assert.deepEqual(popupOptions('Downloads', { description: 'No peers found, try using a different torrent.', raw: 'No peers found, try using a different torrent.' }, { on: true, copy }), { description: 'No peers found, try using a different torrent.' })

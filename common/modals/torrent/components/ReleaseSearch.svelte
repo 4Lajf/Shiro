@@ -745,13 +745,14 @@
    * and that list is ordered without it. An installed extension's cards read the group themselves (TorrentCard `groupPref`).
    */
   function resetGroupPreference () {
+    const was = learnedGroup?.group
     const had = clearGroup(search?.media?.id)
     if (!had) return
     if (rankMode && forgetLastUsedInPlace(ranked?.view)) rowsTouched++
     const pinned = $settings.seasonal?.perShow?.[search?.media?.id]?.preferredGroup
     // Short click feedback (owner 2026-11-02: "we want visual feedback for things user clicked").
     if (pinned) toast.message(`${pinned} is still pinned in Fix the search`)
-    else toast.success('Group reset')
+    else toast.success(was ? `${was} is no longer preferred` : 'No group is preferred any more')
   }
 
   /** @param {import('../../../../extensions').TorrentResult} result */

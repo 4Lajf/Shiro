@@ -213,7 +213,7 @@
                 {:else}
                   <Download size="1.5rem" class="mr-5" />
                 {/if}
-                <span class="font-size-12">Download missing</span>
+                <span class="font-size-12">Download missing episodes</span>
               </button>
             {/if}
             <button
@@ -280,7 +280,7 @@
                 on:change={(e) => setCatchUpSort(/** @type {'recent' | 'behind' | 'title' | 'watched'} */ (e.currentTarget.value))}
                 aria-label="Sort"
               >
-                <option value="recent">On disk · recent</option>
+                <option value="recent">Recently downloaded</option>
                 <option value="behind">Most behind</option>
                 <option value="title">A–Z</option>
                 <option value="watched">Episodes watched</option>
@@ -338,7 +338,7 @@
     color: rgba(255, 255, 255, 0.7);
     white-space: nowrap;
   }
-  /* A quiet chip takes the colour of the muted text beside it ("Download missing"). Its class was "muted", which the app's own
+  /* A quiet chip takes the colour of the muted text beside it ("Download missing episodes"). Its class was "muted", which the app's own
      sheet also uses (css.css: a darker grey, and the highlight colour on hover): with the chip's own 0.75 it was barely readable. */
   .status-chip.active {
     background: color-mix(in srgb, var(--primary-color, #3db4f2) 25%, transparent);
