@@ -8,7 +8,7 @@
  * - the server's change file names it (`/latest.json` entry `{ kind: 'release-removed', anilistId, episode, btih, site, at }`, kept
  *   six hours; `release-restored` when the mark was wrong);
  * - for an app that was closed meanwhile: the server's existence check per held download (`GET /releases/{btih}/existence`,
- *   status 'deleted'), asked at start and once a day.
+ *   status 'deleted'), asked about every held download at start and once a day (sooner again after a check that left some out).
  * The server learns of a removal only when it asks the site itself (daily for recent releases, weekly for older ones), so either
  * way the app can be hours or days behind the site.
  *
@@ -45,16 +45,34 @@ export function removedReleaseNotice ({ name, site }) {
   }
 }
 
+/** How many held downloads the catch-up check asks about before it rests. */
+export const CHECK_ROUND = 50
+/** No answer (`existence` rejects) this many times in a row: the server is not there, and the check ends until the next one. */
+export const NO_ANSWER_STOP = 5
+
 /**
  * The watch over the downloads the app holds.
+ *
+ * Nothing here is final in silence (owner 2026-11-11: "doing anything as final is scary"; security audit 2026-11-12):
+ * - a release is remembered as stopped only once its pause happened. A pause that failed (`pause` throws or gives `false`) is
+ *   tried again at the next announcement or check;
+ * - the catch-up check asks about every held download, not the first 50: in rounds of `CHECK_ROUND` with a rest between them,
+ *   the ones not known to be from a trusted uploader first. A check that ends early (the app is closed, the server stops
+ *   answering) goes on after the last download it got an answer about.
+ *
  * @param {{
- *   held: () => Array<{ infoHash?: string, name?: string }>,
+ *   held: () => Array<{ infoHash?: string, name?: string, trusted?: boolean }>,
  *   pause: (hash: string) => any,
  *   tell: (notice: { title: string, description: string }) => any,
- *   handled?: { has: (hash: string) => boolean, add: (hash: string) => void, delete: (hash: string) => void }
+ *   handled?: { has: (hash: string) => boolean, add: (hash: string) => void, delete: (hash: string) => void },
+ *   place?: { get: () => string | null, set: (hash: string | null) => void }
  * }} o `held`: every download the app has, in any list. `handled`: the releases already stopped once (kept across restarts).
+ *   `place`: the last download a check got an answer about (kept across restarts), null after a check that asked about all.
  */
-export function createRemovedReleaseWatch ({ held, pause, tell, handled = new Set() }) {
+export function createRemovedReleaseWatch ({ held, pause, tell, handled = new Set(), place = memoryPlace() }) {
+  /** The releases whose pause is under way: an announcement and a check at the same moment stop a download once. */
+  const stopping = new Set()
+
   /** @param {{ btih: string, site: string, restored?: boolean }} removed */
   async function onRemoved (removed) {
     if (!removed || !HEX40.test(String(removed.btih || ''))) return 'ignored'
@@ -63,33 +81,107 @@ export function createRemovedReleaseWatch ({ held, pause, tell, handled = new Se
       handled.delete(removed.btih)
       return 'restored'
     }
-    if (handled.has(removed.btih)) return 'already'
+    if (handled.has(removed.btih) || stopping.has(removed.btih)) return 'already'
     const download = (held() || []).find((entry) => String(entry?.infoHash || '').toLowerCase() === removed.btih)
     if (!download) return 'not-held'
-    handled.add(removed.btih)
-    await pause(removed.btih)
+    stopping.add(removed.btih)
+    try {
+      if (await pause(removed.btih) === false) return 'not-stopped'
+      handled.add(removed.btih)
+    } catch {
+      return 'not-stopped'
+    } finally {
+      stopping.delete(removed.btih)
+    }
     await tell(removedReleaseNotice({ name: download.name, site: removed.site }))
     return 'stopped'
   }
 
   /**
-   * For an app that was closed when a removal was announced: ask the server about the held downloads, newest first, at most
-   * `limit`, one at a time. Only a confirmed 'deleted' stops a download; no answer or an unknown one changes nothing.
-   * @param {{ existence: (btih: string, maxAgeSeconds?: number) => Promise<{ status?: string | null } | null>, limit?: number, maxAgeSeconds?: number }} o
-   * @returns {Promise<{ asked: number, stopped: number }>}
+   * For an app that was closed when a removal was announced: ask the server about every held download, one at a time. Only a
+   * confirmed 'deleted' stops a download; no answer or an unknown one changes nothing. No answer is `existence` rejecting: that
+   * download is asked about again soon. An answer that says nothing (null, or no status: the server does not know the release)
+   * is an answer, and waits for the next daily check.
+   * @param {{
+   *   existence: (btih: string, maxAgeSeconds?: number) => Promise<{ status?: string | null } | null>,
+   *   limit?: number, maxAgeSeconds?: number, rest?: () => any, isTrusted?: (btih: string) => boolean
+   * }} o `limit`: how many are asked before `rest` is awaited. `isTrusted`: what else is known of a download's uploader.
+   * @returns {Promise<{ asked: number, stopped: number, left: number }>} `left`: the downloads this check did not settle (no
+   *   answer, or removed and the pause did not happen); above 0 the next check should come soon
    */
-  async function checkHeld ({ existence, limit = 50, maxAgeSeconds = 86_400 }) {
-    const hashes = [...new Set((held() || []).map((entry) => String(entry?.infoHash || '').toLowerCase()).filter((hash) => HEX40.test(hash) && !handled.has(hash)))].slice(0, limit)
-    let stopped = 0
-    for (const btih of hashes) {
-      let answer = null
-      try { answer = await existence(btih, maxAgeSeconds) } catch { answer = null }
-      if (answer?.status === 'deleted' && await onRemoved({ btih, site: 'nyaa' }) === 'stopped') stopped++
+  async function checkHeld ({ existence, limit = CHECK_ROUND, maxAgeSeconds = 86_400, rest = () => {}, isTrusted = () => false }) {
+    /** @type {Map<string, boolean>} */
+    const trusted = new Map()
+    for (const entry of held() || []) {
+      const hash = String(entry?.infoHash || '').toLowerCase()
+      if (HEX40.test(hash) && !handled.has(hash) && !trusted.has(hash)) trusted.set(hash, entry?.trusted === true || isTrusted(hash) === true)
     }
-    return { asked: hashes.length, stopped }
+    const order = [...[...trusted.keys()].filter((hash) => !trusted.get(hash)), ...[...trusted.keys()].filter((hash) => trusted.get(hash))]
+    const from = order.indexOf(String(place.get() || '')) + 1
+    const hashes = [...order.slice(from), ...order.slice(0, from)]
+    const round = Math.max(1, Math.floor(limit) || CHECK_ROUND)
+    let asked = 0
+    let stopped = 0
+    let settled = 0
+    let silent = 0
+    for (const btih of hashes) {
+      if (asked && asked % round === 0) await rest()
+      let answer = null
+      let answered = true
+      try { answer = await existence(btih, maxAgeSeconds) } catch { answered = false }
+      asked++
+      if (!answered) {
+        if (++silent >= NO_ANSWER_STOP) break
+        continue
+      }
+      silent = 0
+      place.set(btih)
+      const did = answer?.status === 'deleted' ? await onRemoved({ btih, site: 'nyaa' }) : null
+      if (did === 'stopped') stopped++
+      if (did !== 'not-stopped') settled++
+    }
+    const left = hashes.length - settled
+    if (!left) place.set(null)
+    return { asked, stopped, left }
   }
 
   return { onRemoved, checkHeld }
+}
+
+/** A place kept for this run only. */
+function memoryPlace () {
+  let last = null
+  return { get: () => last, set: (hash) => { last = hash } }
+}
+
+/**
+ * A pause that is seen to have happened. The engine takes a pause as a message and answers nothing, so its lists are read
+ * afterwards: the download is stopped once no list shows it running.
+ * @param {{ ask: () => any, running: () => boolean, waitMs?: number, stepMs?: number, sleep?: (ms: number) => Promise<any> }} o
+ *   `running`: whether a list still shows the download downloading or sharing
+ * @returns {Promise<boolean>} false when it still runs after `waitMs`
+ */
+export async function pauseAndSee ({ ask, running, waitMs = 15_000, stepMs = 250, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
+  await ask()
+  for (let waited = 0; ; waited += stepMs) {
+    if (!running()) return true
+    if (waited >= waitMs) return false
+    await sleep(stepMs)
+  }
+}
+
+/**
+ * Where the catch-up check got to, kept in the app's own storage.
+ * @param {{ getItem: (key: string) => string | null, setItem: (key: string, value: string) => void } | null | undefined} storage
+ * @param {string} [key]
+ */
+export function storedPlace (storage, key = 'removedReleasesLastAsked') {
+  let last = null
+  try { const kept = String(storage?.getItem(key) || ''); last = HEX40.test(kept) ? kept : null } catch { last = null }
+  return {
+    get: () => last,
+    set: (hash) => { last = hash && HEX40.test(hash) ? hash : null; try { storage?.setItem(key, last || '') } catch { /* storage full or absent: kept for this run only */ } }
+  }
 }
 
 /**

@@ -90,7 +90,7 @@ assert.deepEqual(id, TORRENT_BYTES, 'the proven bytes are what is staged, not th
 assert.deepEqual([search.media.id, search.episode, hash, downloadPath, episodes], [7, 3, HASH, undefined, [3]])
 assert.deepEqual(opts, { unattended: true, targetMediaId: 7, targetEpisode: 3, seasonHint: 2, fileIndexHints: opts.fileIndexHints }, "AutoGrab's own download is never held by the download-folder question")
 assert.equal(opts.fileIndexHints.length, 1)
-assert.deepEqual(lastRow(), { anilistId: 7, episode: 3, status: 'queued', group: 'Group', hash: HASH, title: item.title, link: URL_, displayTitle: 'Show', cover: 'cover.jpg' })
+assert.deepEqual(lastRow(), { anilistId: 7, episode: 3, status: 'queued', group: 'Group', hash: HASH, title: item.title, link: URL_, trusted: false, displayTitle: 'Show', cover: 'cover.jpg' })
 
 // The link answers with something else: the picked hash's magnet is staged, and the row's link is that magnet.
 reset()
@@ -112,7 +112,7 @@ reset()
 t.localHashes = [HASH]
 res = await enqueueCandidate({ item, target, event, served })
 assert.deepEqual([res.ok, res.alreadyLocal, t.staged.length, fetched.length], [true, true, 0, 0])
-assert.deepEqual(lastRow(), { anilistId: 7, episode: 3, status: 'ready', reason: 'already_local', group: 'Group', hash: HASH, title: item.title, link: URL_, displayTitle: 'Show', cover: 'cover.jpg' })
+assert.deepEqual(lastRow(), { anilistId: 7, episode: 3, status: 'ready', reason: 'already_local', group: 'Group', hash: HASH, title: item.title, link: URL_, trusted: false, displayTitle: 'Show', cover: 'cover.jpg' })
 assert.deepEqual(t.seen, [{ infoHash: HASH, guid: 'g1' }])
 assert.equal(await isAlreadyLocal(7, 3, OTHER), false, 'another release of the episode is not this one')
 assert.equal(await isAlreadyLocal(7, 3, HASH.toUpperCase()), true)

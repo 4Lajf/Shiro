@@ -413,9 +413,12 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
      * Nyaa. Null when the index does not serve the release or cannot be reached. Never rejects. AutoGrab asks only about a pick
      * the episode's own rows say nothing about (servedPreflight.js) and fails open: only a confirmed 'deleted' is not taken; stale,
      * unknown or an error is taken (owner 2026-11-05: "Yes, download anyway").
-     * @param {string} btih @param {number} [maxAgeSeconds]
+     * With `unreached: 'throw'` the two nulls are told apart: an index that cannot be reached (no connection, no answer in time,
+     * busy, or failing) rejects, and null is only the index's own "not served" (removedReleaseWatch.js comes back sooner after
+     * a check the index did not answer).
+     * @param {string} btih @param {number} [maxAgeSeconds] @param {{ unreached?: 'null' | 'throw' }} [o]
      */
-    async existence (btih, maxAgeSeconds = 600) {
+    async existence (btih, maxAgeSeconds = 600, { unreached = 'null' } = {}) {
       const hash = String(btih || '').toLowerCase()
       if (!/^[a-f0-9]{40}$/.test(hash)) return null
       const controller = new AbortController()
@@ -423,9 +426,11 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       try {
         const res = await fetchImpl(`${base}/releases/${hash}/existence?maxAge=${Math.max(60, Math.floor(maxAgeSeconds))}`,
           { signal: controller.signal, headers: { accept: 'application/json' } })
+        if (unreached === 'throw' && (res.status === 429 || res.status >= 500)) throw new Error(`HTTP ${res.status}`)
         if (!res.ok) return null
         return await res.json()
-      } catch {
+      } catch (error) {
+        if (unreached === 'throw') throw error
         return null
       } finally {
         clearTimeout(timer)

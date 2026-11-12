@@ -174,6 +174,9 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
   }
   /** What a failed row of this release carries. */
   const release = { hash: hash || undefined, title: item.title, link: torrentID }
+  // Its uploader's mark on its site, kept beside the hash of a download that was taken (removedReleaseWatch.js asks about the
+  // others first). Written as false too: a row keeps its fields, and an earlier release's mark must not stay on this one.
+  const trusted = item.trusted === true
 
   if (await isAlreadyLocal(target.anilistId, target.nextEpisode)) {
     const ready = {
@@ -185,6 +188,7 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
       hash: hash || undefined,
       title: item.title,
       link: torrentID,
+      trusted,
       displayTitle: target.displayTitle,
       cover: target.cover,
       updatedAt: Date.now()
@@ -289,6 +293,7 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
       hash: hash || undefined,
       title: item.title,
       link: stageLink,
+      trusted,
       displayTitle: target.displayTitle,
       cover: target.cover,
       updatedAt: Date.now()
