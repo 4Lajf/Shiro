@@ -963,6 +963,21 @@ await ok('a check that quiet hours stopped is made when they end, with the catch
   assert.equal(inQuietHours(at(1, 20) + msUntilQuietEnds(at(1, 20), { start: '01:00', end: '08:00' }), { start: '01:00', end: '08:00' }), false, 'at that moment they are over')
 })
 
+// —— NZBGet's user name (half-built audit HB08): every hand-over, and asking how a job ended, sign in the same way ——
+await ok('NZBGet is signed in to with the user name from the settings and the key as its password; SABnzbd with its key alone', async () => {
+  const { usenetAppSignIn } = await import('../common/modules/seasonal/grab/usenetAppSignIn.js')
+  const { nzbJobState } = await import('../common/modules/seasonal/grab/nzbJobRetry.js')
+  const nzbget = { client: 'nzbget', clientUrl: 'http://127.0.0.1:6789', clientApiKey: 'secret', clientUsername: ' nzbget ' }
+  assert.deepEqual(usenetAppSignIn(nzbget), { client: 'nzbget', url: 'http://127.0.0.1:6789', apiKey: 'secret', username: 'nzbget', password: 'secret' })
+  assert.deepEqual(usenetAppSignIn({ ...nzbget, clientUsername: undefined }).username, '', 'none set: none sent, never a guessed one')
+  assert.deepEqual(usenetAppSignIn({ client: 'sabnzbd', clientUrl: 'http://x', clientApiKey: 'k', clientUsername: 'left over' }), { client: 'sabnzbd', url: 'http://x', apiKey: 'k', username: '', password: 'k' }, 'SABnzbd is sent no user name')
+  assert.equal(usenetAppSignIn(null).client, 'sabnzbd')
+  // Asking the app how a job ended carries the same sign-in.
+  const asked = []
+  await nzbJobState({ job: { client: 'nzbget', id: '42', post: 'nzb:a:1' }, usenet: nzbget, ask: async (o) => { asked.push(o); return null } })
+  assert.deepEqual(asked, [{ client: 'nzbget', url: 'http://127.0.0.1:6789', apiKey: 'secret', username: 'nzbget', password: 'secret', id: '42' }])
+})
+
 connectReleaseIndex({ url: '' })
 // The relations table refresh (ensureRelations, not a release search) may try GitHub; no release source is ever asked.
 assert.deepEqual(untraced.filter((url) => /nyaa|animetosho|newznab|index\.test|\/rank/.test(url)), [], 'no release source and no index request bypasses the scripted index')

@@ -19,6 +19,7 @@
   import { mirrorsFor, rowMirrors } from '@/modules/seasonal/grab/mirrorsLookup.js'
   import { rowDeliveryStage } from '@/modules/torrentDelivery.js'
   import { usenetDownloadReady, nzbRowBlocked } from '@/modules/seasonal/grab/usenetReady.js'
+  import { usenetAppSignIn } from '@/modules/seasonal/grab/usenetAppSignIn.js'
   import { nzbFetchAuth, servedNzbIdentity } from '@/modules/seasonal/grab/usenetIndexers.js'
   import { nzbDownloadUrl, handQueueNzbSelection } from '@/modules/seasonal/grab/nzbDelivery.js'
   import { nowPlaying as currentMedia } from '@/components/MediaHandler.svelte'
@@ -1014,10 +1015,7 @@
     const { nzbUrl, selection, title } = nzb
     try {
       const res = await SEASONAL.enqueueNzb({
-        client: usenet.client || 'sabnzbd',
-        url: usenet.clientUrl,
-        apiKey: usenet.clientApiKey,
-        password: usenet.clientApiKey,
+        ...usenetAppSignIn(usenet),
         category: usenet.category,
         nzbUrl,
         ...nzbFetchAuth(nzbUrl, usenet),

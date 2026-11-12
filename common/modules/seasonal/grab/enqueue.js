@@ -14,6 +14,7 @@ import { servedFileIndexHints } from '../../torrentDelivery.js'
 import { nzbFetchAuth } from './usenetIndexers.js'
 import { nzbDownloadUrl, servedNzbSelection } from './nzbDelivery.js'
 import { nzbJobOf, postOf } from './nzbJobRetry.js'
+import { usenetAppSignIn } from './usenetAppSignIn.js'
 import { releaseIndexClient } from './releaseIndexClient.js'
 import Debug from 'debug'
 
@@ -365,11 +366,7 @@ async function enqueueNzbCandidate ({ item, target, event, served }) {
     }, { ...(event || {}) })
   }
   const res = await SEASONAL.enqueueNzb({
-    client: usenet.client || 'sabnzbd',
-    url: usenet.clientUrl,
-    apiKey: usenet.clientApiKey,
-    username: usenet.clientUsername,
-    password: usenet.clientApiKey,
+    ...usenetAppSignIn(usenet),
     category: usenet.category,
     nzbUrl,
     // Only the NZB's own indexer gets a key (usenetIndexers.js); Anime Tosho's NZBs are fetched without one.

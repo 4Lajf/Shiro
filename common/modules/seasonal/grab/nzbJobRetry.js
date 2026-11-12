@@ -7,6 +7,8 @@
  * picked again without it: the server's best torrent, or the wait for another copy (client.js `processTargetBody`).
  */
 
+import { usenetAppSignIn } from './usenetAppSignIn.js'
+
 /** The most failed posts remembered for one episode (the newest are kept). */
 export const MAX_FAILED_POSTS = 20
 
@@ -60,7 +62,7 @@ export async function nzbJobState ({ job, usenet, ask }) {
   if (!url || client !== (job.client || 'sabnzbd')) return 'running'
   let outcome = null
   try {
-    outcome = await ask({ client, url, apiKey: usenet.clientApiKey, username: usenet.clientUsername, password: usenet.clientApiKey, id: String(job.id) })
+    outcome = await ask({ ...usenetAppSignIn(usenet), client, url, id: String(job.id) })
   } catch (_) {
     outcome = null
   }
