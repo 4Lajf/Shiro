@@ -126,6 +126,9 @@ window.torrent = {
   onExternalReady: (callback) => { listeners['externalReady'] = [callback] },
   onExternalWatched: (callback) => { listeners['externalWatched'] = [callback] },
   onAndroidExternal: (callback) => { listeners['androidExternal'] = [callback] },
+  // Which file of a download is which episode, as the engine proved it (the desktop bridge has had this; without it the
+  // page's set-up stopped here and registered nothing after it: half-built audit 2026-11-12, HB09).
+  onSeasonalFileMappings: (callback) => addListener('seasonalFileMappings', callback),
   onLoaded: (callback) => addListener('loaded', callback),
   onUntrack: (callback) => addListener('untrack', callback),
   onAway: (callback) => addListener('away', callback),
@@ -155,6 +158,16 @@ window.torrent = {
       if (cbs) cbs.forEach(callback => callback(data.data))
     })
     _resolvePort()
+  },
+  // Whether the engine is connected, and a wait for it with an end (as the desktop bridge; an automatic download asks before
+  // it hands anything over).
+  isPortReady: () => !!_port,
+  whenPortReady: (timeoutMs = 8000) => {
+    if (_port) return Promise.resolve(true)
+    return Promise.race([
+      _portReady.then(() => true),
+      new Promise((_, reject) => { setTimeout(() => reject(new Error('WebTorrent port not ready')), timeoutMs) })
+    ])
   }
 }
 

@@ -128,7 +128,15 @@ const electronDefaults = {
   clearPresence: noopVoid,
   getYouTube: async () => 'https://www.youtube-nocookie.com'
 }
-export const TORRENT = window.torrent || torrentDefaults
-export const COMMON = window.common || commonDefaults
-export const ANDROID = window.android || androidDefaults
-export const ELECTRON = window.electron || electronDefaults
+/**
+ * A system's bridge with every member the app calls: what the system does not expose is the stand-in from above (it does
+ * nothing). The bridges were taken whole, so one member missing on one system was a call of `undefined`: on Android the
+ * page's set-up of the download engine threw at `onSeasonalFileMappings`, the error was swallowed, and no listener after it
+ * was registered (half-built audit 2026-11-12, HB09).
+ * @template T @param {any} exposed @param {T} standIns @returns {T}
+ */
+const filled = (exposed, standIns) => (exposed && typeof exposed === 'object' ? Object.assign({}, standIns, exposed) : standIns)
+export const TORRENT = filled(window.torrent, torrentDefaults)
+export const COMMON = filled(window.common, commonDefaults)
+export const ANDROID = filled(window.android, androidDefaults)
+export const ELECTRON = filled(window.electron, electronDefaults)
