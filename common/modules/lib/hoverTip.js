@@ -1,6 +1,7 @@
 import { createHold, HELD_TIP_MS } from './pressHold.js'
 import { actsOnClick, keyShowsTip, needsFocusStop } from './tipPress.js'
 import { hasNoHover } from './noHover.js'
+import { raiseMenu, dropNativeEcho } from './heldMenu.js'
 
 /**
  * Where there is no hover (owner 2026-11-10: Android/TV matters; 2026-11-11: hover text stays the desktop way and the same words
@@ -342,11 +343,19 @@ export function installTitleTips () {
     heldTimer = setTimeout(hide, HELD_TIP_MS)
   }
 
-  // Touch: a press held in place on anything with a hover text shows it; the tap that would follow does nothing.
+  // Touch: a press held in place opens the element's own menu when it has one (heldMenu.js: the right-click event, which a held
+  // finger does not raise by itself); otherwise, on anything with a hover text, it shows the text. The tap that would follow
+  // does nothing.
   const hold = createHold({
     onHold: (press) => {
-      if (!press.data.isConnected) return
-      showFor(press.data, press.x, press.y)
+      const { el, target } = press.data
+      if (raiseMenu(target, press.x, press.y)) {
+        dropNativeEcho(document)
+        swallowNextClick()
+        return
+      }
+      if (!el || !el.isConnected) return
+      showFor(el, press.x, press.y)
       if (tip) swallowNextClick()
     }
   })
@@ -354,9 +363,8 @@ export function installTitleTips () {
   /** @param {PointerEvent} e */
   function onDown (e) {
     hide()
-    if (e.pointerType !== 'touch') return
-    const el = titled(e.target)
-    if (el) hold.down(e.clientX, e.clientY, el)
+    if (e.pointerType !== 'touch' || !(e.target instanceof Element)) return
+    hold.down(e.clientX, e.clientY, { el: titled(e.target), target: e.target })
   }
   /** @param {PointerEvent} e */
   const onUp = (e) => { if (e.pointerType === 'touch') hold.up() }
