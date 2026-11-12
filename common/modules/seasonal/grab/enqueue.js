@@ -302,7 +302,8 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
       seasonHint: served.handoff?.seasonHint ?? null,
       extrasTarget: !!served.handoff?.extrasTarget,
       extrasKind: served.handoff?.extrasKind ?? null,
-      fileIndexHints: servedFileIndexHints(served.selectedFiles)
+      // With the catalogue episode asked: a file of several episodes then carries which catalogue episodes it holds.
+      fileIndexHints: servedFileIndexHints(served.selectedFiles, target.nextEpisode)
     }
     await api.stage(
       stageId,

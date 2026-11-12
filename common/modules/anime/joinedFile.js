@@ -3,14 +3,37 @@
  *
  * Some shows are released with several short catalogue episodes in one file (The Disastrous Life of Saiki K., Onipan!: catalogue
  * episode 7 is in the file named 02). The server proves such a file for the episode asked and states what the file holds on that
- * proven file: `span: { first, last }` (catalogue episodes, both ends included). The app keeps that statement beside the proof
- * and reads it here, in one place, wherever it used to assume "one file is one episode".
+ * proven file: `joined: { lo, hi, episode, place, episodes }` (server: src/live/answer-detail.mjs). `lo`, `hi` and `episode`
+ * are in the FILE'S own numbering, which is not always the catalogue's; `place` (the asked episode's place inside the file,
+ * from 1) and `episodes` (how many the file holds) are free of any numbering. From those two and the catalogue episode that
+ * was asked the app makes the file's span in catalogue episodes (`catalogueSpan`), keeps it beside the proof, and reads it
+ * here, in one place, wherever it used to assume "one file is one episode". Inside the app the span is `{ first, last }`,
+ * both ends included; the app reads no span from the server under any other name.
  *
  * Pure: no store, no engine. The stored record is the app's mapping record (animehash.js): its `episodeRange` is the span.
  */
 
 /**
- * A span as the server states it, or null. One episode is not a span (a file of one episode states none).
+ * The catalogue episodes a proven file holds, from the server's `joined` on that file and the catalogue episode that was asked:
+ * first = asked - (place - 1), last = first + episodes - 1. Only when the file holds more than one episode, the place lies
+ * inside it and everything is a whole number; anything else is no span, and the file is one episode as before. `lo`, `hi` and
+ * `episode` are not read: they count in the file's own numbering (a file named 31-35 can hold catalogue episodes 11 to 15).
+ * @param {any} joined the server's `selectedFiles[i].joined` @param {unknown} askedEpisode the catalogue episode asked
+ * @returns {{ first: number, last: number } | null}
+ */
+export function catalogueSpan (joined, askedEpisode) {
+  if (!joined || typeof joined !== 'object' || askedEpisode == null || askedEpisode === '') return null
+  const asked = Number(askedEpisode)
+  const place = Number(joined.place)
+  const count = Number(joined.episodes)
+  if (!Number.isInteger(asked) || !Number.isInteger(place) || !Number.isInteger(count)) return null
+  if (count <= 1 || place < 1 || place > count) return null
+  const first = asked - (place - 1)
+  return first >= 0 ? { first, last: first + count - 1 } : null
+}
+
+/**
+ * A span as the app carries it (`{ first, last }`), or null. One episode is not a span (a file of one episode has none).
  * @param {any} value `{ first, last }`
  * @returns {{ first: number, last: number } | null}
  */

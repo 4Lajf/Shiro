@@ -25,7 +25,8 @@ export function stageMessage (id, hash, path, episodes, opts) {
         const index = Number(rawIndex)
         if (!Number.isInteger(index) || index < 0) return []
         const filePath = String(value.path ?? '').trim()
-        // What a file of several catalogue episodes holds (anime/joinedFile.js `provenSpan`, which the engine applies again).
+        // What a file of several catalogue episodes holds: the app's own span on the hint (torrentDelivery.js
+        // `servedFileIndexHints` makes it; anime/joinedFile.js `provenSpan`, which the engine applies again).
         const first = Number(value.span?.first)
         const last = Number(value.span?.last)
         const span = value.span && Number.isInteger(first) && Number.isInteger(last) && first >= 0 && last > first ? { first, last } : null

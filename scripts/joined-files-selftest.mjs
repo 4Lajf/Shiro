@@ -1,6 +1,7 @@
 // A file that holds several catalogue episodes (common/modules/anime/joinedFile.js): The Disastrous Life of Saiki K. and
 // Onipan! put five short catalogue episodes in each file, so catalogue episode 7 is in the file named 02. The server proves that
-// file for the episode asked and states what it holds (`span: { first, last }` on the proven file). Here: a server-shaped
+// file for the episode asked and states what it holds (`joined: { lo, hi, episode, place, episodes }` on the proven file, in
+// the file's own numbering; the app makes the catalogue span from the place and the count). Here: a server-shaped
 // delivery for each show goes the app's own way (the hand-over's file hints, the message to the engine, the files a target may
 // claim, the app's real store of proofs with its storage and download lists stood in for).
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/joined-files-selftest.mjs
@@ -29,18 +30,18 @@ const PLAIN_PACK = 'c'.repeat(40)
 globalThis.__kept = {}
 globalThis.__lists = { loaded: { value: {} }, completed: { value: [{ infoHash: SAIKI_PACK }, { infoHash: ONIPAN_PACK }, { infoHash: PLAIN_PACK }] }, seeding: { value: [] }, staging: { value: [] } }
 
-const { provenSpan, spanHolds, proofsAgree, recordSpan, recordHoldsEpisode, provenFileOf, lastEpisodePlaying, keptPastExpiry } = await import('../common/modules/anime/joinedFile.js')
+const { catalogueSpan, provenSpan, spanHolds, proofsAgree, recordSpan, recordHoldsEpisode, provenFileOf, lastEpisodePlaying, keptPastExpiry } = await import('../common/modules/anime/joinedFile.js')
 const { pickPlaybackFile } = await import('../common/modules/playbackPick.js')
 const { episodeRowsForCard } = await import('../common/modules/torrentEpisodes.js')
 const { rowsWithSpans, rowEpisodes, rowLabel, rowSaid, rowEpisodeLabelFor } = await import('../common/modules/torrentEpisodeLabel.js')
-const { servedFileIndexHints, normalizeFileIndexHints, servedTargetFileMappings, intentFileSelection } = await import('../common/modules/torrentDelivery.js')
+const { servedFileIndexHints, normalizeFileIndexHints, servedTargetFileMappings, intentFileSelection, rowDeliveryStage } = await import('../common/modules/torrentDelivery.js')
 const { stageMessage } = await import('../common/modules/stageMessage.js')
 const { replaceSeasonalFileMappings, getHash, getId, provenFileHash } = await import('../common/modules/anime/animehash.js')
 
 let passed = 0
 const ok = (name, fn) => { fn(); passed++; console.log('ok', name) }
 
-ok('a span is two whole numbers, the second higher; one episode is not a span', () => {
+ok('a span as the app carries it is two whole numbers, the second higher; one episode is not a span', () => {
   assert.deepEqual(provenSpan({ first: 6, last: 10 }), { first: 6, last: 10 })
   assert.deepEqual(provenSpan({ first: '6', last: '10', more: 1 }), { first: 6, last: 10 })
   for (const bad of [null, undefined, 7, 'x', {}, { first: 6 }, { first: 6, last: 6 }, { first: 10, last: 6 }, { first: 1.5, last: 3 }, { first: -1, last: 3 }]) assert.equal(provenSpan(bad), null)
@@ -51,28 +52,49 @@ ok('a span is two whole numbers, the second higher; one episode is not a span', 
   assert.equal(spanHolds(null, 7), false)
 })
 
-// The Saiki K. pack: 24 files, each five catalogue episodes. The server's answer for catalogue episode 7 names the second file.
+ok('the server\'s `joined` and the catalogue episode asked give the file\'s span in catalogue episodes', () => {
+  // Saiki K., catalogue episode 7: the second of five in its file.
+  assert.deepEqual(catalogueSpan({ lo: 6, hi: 10, episode: 7, place: 2, episodes: 5 }, 7), { first: 6, last: 10 })
+  // The file's own numbering is not the catalogue's: a file that states 31-35 and was proved for catalogue episode 13, the third
+  // inside it, holds catalogue episodes 11 to 15. `lo`, `hi` and `episode` are not read.
+  assert.deepEqual(catalogueSpan({ lo: 31, hi: 35, episode: 33, place: 3, episodes: 5 }, 13), { first: 11, last: 15 })
+  assert.deepEqual(catalogueSpan({ place: 1, episodes: 2 }, 1), { first: 1, last: 2 })
+  assert.deepEqual(catalogueSpan({ place: '5', episodes: '5' }, '10'), { first: 6, last: 10 })
+  // Anything else is no span: the file is one episode, as before.
+  for (const bad of [null, undefined, 'x', {}, { place: 1 }, { episodes: 5 }, { place: 1, episodes: 1 }, { place: 0, episodes: 5 }, { place: 6, episodes: 5 }, { place: 1.5, episodes: 5 }, { place: 2, episodes: 2.5 }, { lo: 6, hi: 10 }]) assert.equal(catalogueSpan(bad, 7), null)
+  for (const asked of [null, undefined, '', 'x', 7.5]) assert.equal(catalogueSpan({ place: 2, episodes: 5 }, asked), null)
+  assert.equal(catalogueSpan({ place: 3, episodes: 5 }, 1), null, 'a span that would start before episode 0')
+})
+
+// The Saiki K. pack: 24 files, each five catalogue episodes. The server's answer for catalogue episode 7 names the second file,
+// with `joined` as the server sends it (src/live/answer-detail.mjs; here the file's numbering is the catalogue's).
 const saikiFiles = Array.from({ length: 24 }, (_, i) => ({ path: `[Grp] Saiki Kusuo no Psi Nan/[Grp] Saiki Kusuo no Psi Nan - ${String(i + 1).padStart(2, '0')} [1080p].mkv`, name: `[Grp] Saiki Kusuo no Psi Nan - ${String(i + 1).padStart(2, '0')} [1080p].mkv`, length: 300_000_000 + i }))
 const saikiAnswer = (episode) => {
   const at = Math.floor((episode - 1) / 5)
-  return { wantedEpisodes: [episode], selectedFiles: [{ index: at, path: saikiFiles[at].path, span: { first: at * 5 + 1, last: at * 5 + 5 } }] }
+  const lo = at * 5 + 1
+  return { asked: episode, wantedEpisodes: [episode], selectedFiles: [{ index: at, path: saikiFiles[at].path, joined: { lo, hi: lo + 4, episode, place: episode - lo + 1, episodes: 5 } }] }
 }
 
-ok('Saiki K.: the span travels from the server\'s proven file to the engine', () => {
-  const hints = servedFileIndexHints(saikiAnswer(7).selectedFiles)
+ok('Saiki K.: what the file holds travels from the server\'s proven file to the engine', () => {
+  const hints = servedFileIndexHints(saikiAnswer(7).selectedFiles, 7)
   assert.deepEqual(hints, [{ index: 1, path: saikiFiles[1].path, source: 'index', span: { first: 6, last: 10 } }])
   // The message that hands the download to the engine keeps it (both systems' bridges use this message).
   const message = stageMessage('magnet:?xt=urn:btih:' + SAIKI_PACK, SAIKI_PACK, undefined, [7], { targetMediaId: SAIKI, targetEpisode: 7, fileIndexHints: hints })
   assert.deepEqual(message.fileIndexHints, hints)
   // The engine reads it again with the same rule.
   assert.deepEqual(normalizeFileIndexHints(message.fileIndexHints), hints)
-  // A proven file of one episode states no span and is passed on as before.
-  assert.deepEqual(servedFileIndexHints([{ index: 3, path: 'Show - 04.mkv' }]), [{ index: 3, path: 'Show - 04.mkv', source: 'index' }])
-  assert.deepEqual(servedFileIndexHints([{ index: 3, path: 'Show - 04.mkv', span: { first: 4, last: 4 } }]), [{ index: 3, path: 'Show - 04.mkv', source: 'index' }])
+  // A proven file of one episode has no `joined` and is passed on as before.
+  assert.deepEqual(servedFileIndexHints([{ index: 3, path: 'Show - 04.mkv' }], 4), [{ index: 3, path: 'Show - 04.mkv', source: 'index' }])
+  // Without the catalogue episode asked (a release played or queued by hand) no span is made.
+  assert.deepEqual(servedFileIndexHints(saikiAnswer(7).selectedFiles), [{ index: 1, path: saikiFiles[1].path, source: 'index' }])
+  // The server sends no field named `span`, and the app reads none from it: not on a proven file, not on a row's own hints.
+  assert.deepEqual(servedFileIndexHints([{ index: 1, path: saikiFiles[1].path, span: { first: 6, last: 10 } }], 7), [{ index: 1, path: saikiFiles[1].path, source: 'index' }])
+  assert.deepEqual(rowDeliveryStage({ fileIndexHints: [{ index: 1, path: saikiFiles[1].path, source: 'index', span: { first: 6, last: 10 } }] }).opts.fileIndexHints, [{ index: 1, path: saikiFiles[1].path, source: 'index' }])
+  assert.deepEqual(rowDeliveryStage({ selectedFiles: saikiAnswer(7).selectedFiles, wantedEpisodes: [7] }).opts.fileIndexHints, [{ index: 1, path: saikiFiles[1].path, source: 'index' }])
   assert.deepEqual(stageMessage('x', PLAIN_PACK, undefined, [4], { fileIndexHints: [{ index: 3, path: 'Show - 04.mkv', source: 'index', span: 'junk' }] }).fileIndexHints, [{ index: 3, path: 'Show - 04.mkv', source: 'index' }])
 })
 
-const intentFor = (mediaId, answer) => ({ wantedEpisodes: answer.wantedEpisodes, targetMediaId: mediaId, targetEpisode: answer.wantedEpisodes[0], fileIndexHints: servedFileIndexHints(answer.selectedFiles) })
+const intentFor = (mediaId, answer) => ({ wantedEpisodes: answer.wantedEpisodes, targetMediaId: mediaId, targetEpisode: answer.asked, fileIndexHints: servedFileIndexHints(answer.selectedFiles, answer.asked) })
 
 ok('Saiki K.: episode 7 downloads the file named 02, and that file is claimed for episode 7 with what it holds', () => {
   const seven = intentFor(SAIKI, saikiAnswer(7))
@@ -84,26 +106,29 @@ ok('Saiki K.: episode 7 downloads the file named 02, and that file is claimed fo
     { fileIndex: 1, targetMediaId: SAIKI, targetEpisode: 7, span: { first: 6, last: 10 } },
     { fileIndex: 1, targetMediaId: SAIKI, targetEpisode: 8, span: { first: 6, last: 10 } }
   ])
-  // A span that leaves the target's episode out is not passed on (the claim itself is the server's and stays).
-  const odd = { ...seven, fileIndexHints: servedFileIndexHints([{ ...saikiAnswer(7).selectedFiles[0], span: { first: 1, last: 5 } }]) }
+  // A hint whose span leaves the target's episode out (the app's own hint, made wrong on purpose) is not passed on; the claim
+  // itself is the server's and stays.
+  const odd = { ...seven, fileIndexHints: normalizeFileIndexHints([{ index: 1, path: saikiFiles[1].path, source: 'index', span: { first: 1, last: 5 } }]) }
   assert.deepEqual(servedTargetFileMappings(saikiFiles, [odd], [1]), [{ fileIndex: 1, targetMediaId: SAIKI, targetEpisode: 7 }])
 })
 
-// Onipan!: the same shape (catalogue episode 7 is in file 02), here with two proven files in one answer.
+// Onipan!: the same shape, here with files whose own numbering is not the catalogue's: the third file states 31-35 and holds
+// catalogue episodes 11 to 15. The answer is for catalogue episode 13, its third.
 const onipanFiles = Array.from({ length: 12 }, (_, i) => ({ path: `Onipan! [BD 1080p]/Onipan! - ${String(i + 1).padStart(2, '0')}.mkv`, name: `Onipan! - ${String(i + 1).padStart(2, '0')}.mkv`, length: 700_000_000 + i }))
-const onipanTwo = {
-  wantedEpisodes: [7],
-  selectedFiles: [
-    { index: 1, path: onipanFiles[1].path, span: { first: 6, last: 10 } },
-    { index: 6, path: onipanFiles[6].path, span: { first: 31, last: 35 } }
-  ]
-}
+const onipanAnswer = { asked: 13, wantedEpisodes: [33], selectedFiles: [{ index: 2, path: onipanFiles[2].path, joined: { lo: 31, hi: 35, episode: 33, place: 3, episodes: 5 } }] }
 
-ok('Onipan!: of two proven files the one whose span holds the episode is the episode\'s, never the one whose name says 07', () => {
-  const intent = intentFor(ONIPAN, onipanTwo)
-  assert.deepEqual(servedTargetFileMappings(onipanFiles, [intent], [1, 6]), [{ fileIndex: 1, targetMediaId: ONIPAN, targetEpisode: 7, span: { first: 6, last: 10 } }])
+ok('Onipan!: a file whose own numbering differs is claimed for the catalogue episodes it holds', () => {
+  const intent = intentFor(ONIPAN, onipanAnswer)
+  assert.deepEqual(intent.fileIndexHints, [{ index: 2, path: onipanFiles[2].path, source: 'index', span: { first: 11, last: 15 } }])
+  assert.deepEqual(intentFileSelection(onipanFiles, intent).selectedFileIndexes, [2], 'the proven file, not the file named 13 (there is none) or 33')
+  assert.deepEqual(servedTargetFileMappings(onipanFiles, [intent], [2]), [{ fileIndex: 2, targetMediaId: ONIPAN, targetEpisode: 13, span: { first: 11, last: 15 } }])
+  // Of two served files the one whose span holds the episode is the episode's, never the one whose name says the number
+  // (hints as the app carries them).
+  const hint = (index, span) => ({ index, path: onipanFiles[index].path, source: 'index', ...(span ? { span } : {}) })
+  const two = { wantedEpisodes: [7], targetMediaId: ONIPAN, targetEpisode: 7, fileIndexHints: normalizeFileIndexHints([hint(1, { first: 6, last: 10 }), hint(6, { first: 31, last: 35 })]) }
+  assert.deepEqual(servedTargetFileMappings(onipanFiles, [two], [1, 6]), [{ fileIndex: 1, targetMediaId: ONIPAN, targetEpisode: 7, span: { first: 6, last: 10 } }])
   // Without spans the name decides as before: file 07.
-  const bare = { ...intent, fileIndexHints: servedFileIndexHints(onipanTwo.selectedFiles.map(({ span, ...file }) => file)) }
+  const bare = { ...two, fileIndexHints: normalizeFileIndexHints([hint(1), hint(6)]) }
   assert.deepEqual(servedTargetFileMappings(onipanFiles, [bare], [1, 6]), [{ fileIndex: 6, targetMediaId: ONIPAN, targetEpisode: 7 }])
 })
 

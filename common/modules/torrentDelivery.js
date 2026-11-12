@@ -12,7 +12,7 @@
  */
 import { wantedEpisodeFileIndexes, episodesFromFileName } from './anime/episodeFromName.js'
 import { isVideoFilePath } from './anime/videoFiles.js'
-import { provenSpan, spanHolds } from './anime/joinedFile.js'
+import { provenSpan, spanHolds, catalogueSpan } from './anime/joinedFile.js'
 
 /** The one hint source the worker acts on: the index server's proven files. */
 export const SERVED_FILE_HINT_SOURCE = 'index'
@@ -44,7 +44,8 @@ export function normalizeFileIndexHints (values) {
     if (!Number.isInteger(index) || index < 0) continue
     const path = String(raw.path ?? '').trim()
     const key = `${index}\u0000${normalizedPath(path)}`
-    // What a joined file holds (`span`, joinedFile.js) travels with its hint, so the proof can keep it.
+    // What a joined file holds, in catalogue episodes (the app's own `span`, made by `servedFileIndexHints`), travels with its
+    // hint, so the proof can keep it.
     const span = provenSpan(raw.span)
     if (!seen.has(key)) seen.set(key, { index, path, source: SERVED_FILE_HINT_SOURCE, ...(span ? { span } : {}) })
     else if (span && !seen.get(key).span) seen.get(key).span = span
@@ -53,12 +54,15 @@ export function normalizeFileIndexHints (values) {
 }
 
 /**
- * The served hand-off's files as stage hints (`servedDelivery.js` `selectedFiles`: `{ index, path }`, and `span` on a file that
- * holds several catalogue episodes).
- * @param {Array<{ index: number, path?: string | null, span?: { first: number, last: number } | null }> | null | undefined} selectedFiles
+ * The served hand-off's files as stage hints (`servedDelivery.js` `selectedFiles`: `{ index, path }`, and `joined` on a file
+ * that holds several episodes). The ONE place the server's `joined` is read: with the catalogue episode that was asked it
+ * gives the file's span in catalogue episodes (joinedFile.js `catalogueSpan`), which travels on as the hint's `span`. Without
+ * an asked episode (a release played or queued by hand, which claims no file for anything) no span is made.
+ * @param {Array<{ index: number, path?: string | null, joined?: { place?: number, episodes?: number } | null }> | null | undefined} selectedFiles
+ * @param {number | null} [askedEpisode] the catalogue episode the files were proved for
  */
-export function servedFileIndexHints (selectedFiles) {
-  return normalizeFileIndexHints((selectedFiles || []).map((f) => ({ index: f?.index, path: f?.path ?? '', source: SERVED_FILE_HINT_SOURCE, span: f?.span })))
+export function servedFileIndexHints (selectedFiles, askedEpisode = null) {
+  return normalizeFileIndexHints((selectedFiles || []).map((f) => ({ index: f?.index, path: f?.path ?? '', source: SERVED_FILE_HINT_SOURCE, span: catalogueSpan(f?.joined, askedEpisode) })))
 }
 
 /**
@@ -129,7 +133,7 @@ export function intentFileSelection (files, intent) {
  * served video is the target's; of several, the one whose name states the target's episode, when exactly one does. Anything else
  * claims nothing (it still downloads).
  *
- * A file that holds several catalogue episodes carries what it holds (`span`, joinedFile.js) when the server stated it and the
+ * A file that holds several catalogue episodes carries what it holds (its hint's `span`, joinedFile.js) when the server stated it and the
  * target's episode lies inside: its name's number is then the file's, not an episode's, and is not read. Of several served files
  * the one whose span holds the target's episode is the target's, when exactly one does.
  * @param {any[]} files
@@ -219,7 +223,8 @@ export function manualDeliveryOpts (search, opts) {
  */
 export function rowDeliveryStage (delivery) {
   if (!delivery || typeof delivery !== 'object') return null
-  const own = normalizeFileIndexHints(delivery.fileIndexHints)
+  // (Index, path and source only: a span is made from the server's `joined` in `servedFileIndexHints` and nowhere else.)
+  const own = normalizeFileIndexHints((Array.isArray(delivery.fileIndexHints) ? delivery.fileIndexHints : []).map((h) => ({ index: h?.index, path: h?.path, source: h?.source })))
   const fileIndexHints = own.length ? own : servedFileIndexHints(Array.isArray(delivery.selectedFiles) ? delivery.selectedFiles : [])
   if (!fileIndexHints.length) return null
   const wanted = Array.isArray(delivery.wantedEpisodes) ? delivery.wantedEpisodes : delivery.deliveryPlan?.wantedEpisodes

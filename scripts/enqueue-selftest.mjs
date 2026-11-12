@@ -109,6 +109,12 @@ assert.equal(t.questions, 0, 'nothing to ask the viewer when it may go')
 assert.equal(opts.fileIndexHints.length, 1)
 assert.deepEqual(lastRow(), { anilistId: 7, episode: 3, status: 'queued', group: 'Group', hash: HASH, title: item.title, link: URL_, trusted: false, displayTitle: 'Show', cover: 'cover.jpg' })
 
+// A file that holds several episodes (the server's `joined` on the proven file, in the file's own numbering): the hand-over
+// carries which CATALOGUE episodes it holds, made from the episode asked (3, the third of five: 1 to 5), not from lo and hi.
+reset()
+await enqueueCandidate({ item, target, event, served: { handoff: { wantedEpisodes: [33] }, selectedFiles: [{ index: 0, path: 'Show - 07.mkv', joined: { lo: 31, hi: 35, episode: 33, place: 3, episodes: 5 } }] }, matchedEpisode: 3 })
+assert.deepEqual(t.staged[0][5].fileIndexHints, [{ index: 0, path: 'Show - 07.mkv', source: 'index', span: { first: 1, last: 5 } }])
+
 // The link answers with something else: the picked hash's magnet is staged, and the row's link is that magnet.
 reset()
 t.fetchBody = 'an error page'
