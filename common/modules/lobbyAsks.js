@@ -49,24 +49,35 @@ export function askLobbyJoin (text, { fromApp = false, join, show }) {
 
 let lobbies = 0
 
+/** How long the "Download" button of a question does nothing after the question changed to another pick. */
+export const SWAPPED_QUESTION_DEAD_MS = 1000
+
 /**
  * One lobby's downloads. Each one its host names is asked about: "Download" adds that one and no other; "Don't download" (or
  * closing the question) refuses this one and the host's later ones without asking again. While the question is open nothing is
- * added, and it names the host's latest choice.
- * @param {{ add: (magnet: string) => void, show: any }} how
+ * added.
+ *
+ * The button adds the pick its own question was shown for, never a later one (security audit 2026-11-12: a second pick under
+ * the host's id, sent while the question was open, was what "Download" added). A newer pick replaces the question with its own
+ * words, and for a second after the swap that question's "Download" does nothing, so a press meant for the earlier words cannot
+ * land on the new ones. The question shows the download's fingerprint (short, the whole one behind it), the same as the
+ * question for a link from outside: two picks under one name are told apart by it.
+ * @param {{ add: (magnet: string) => void, show: any, now?: () => number, details?: () => boolean }} how `now`: the clock (tests);
+ *   `details`: whether the whole fingerprint is written out ("Show Error Details" on)
  */
-export function makeLobbyDownloads ({ add, show }) {
+export function makeLobbyDownloads ({ add, show, now = Date.now, details = () => false }) {
   const id = `lobby-download-${++lobbies}`
   /** @type {false | null} false once the viewer turned this host's picks down; a yes is never kept (it covers one pick) */
   let answer = null
   let asking = false
-  /** @type {{ magnet: string, wanted: () => boolean } | null} the host's latest choice while the question is open */
-  let waiting = null
+  let shows = 0
+  /** @type {{ serial: number, magnet: string, wanted: () => boolean, liveAt: number } | null} the pick the open question names */
+  let current = null
   const decline = () => {
     if (!asking) return
     asking = false
     answer = false
-    waiting = null
+    current = null
   }
   return {
     /**
@@ -79,21 +90,28 @@ export function makeLobbyDownloads ({ add, show }) {
       const link = linkedMagnet(text)
       if (!link) return 'refused'
       if (answer === false) return 'declined'
-      waiting = { magnet: link.magnet, wanted }
+      const serial = ++shows
+      // A question that takes the place of an open one cannot be answered for a second.
+      current = { serial, magnet: link.magnet, wanted, liveAt: asking ? now() + SWAPPED_QUESTION_DEAD_MS : 0 }
       asking = true
+      const whole = details() === true
+      const ending = 'The lobby\'s host chose it. "Don\'t download" also turns down what this host picks next.'
       show('Download what this lobby is watching?', {
         id,
-        // A link with no name is shown by its fingerprint in the short form (linkDownload.js), as in "Add this download?".
-        description: `${link.name || `Fingerprint ${shortFingerprint(link.hash)}`}. The lobby's host chose it. "Don't download" also turns down what this host picks next.`,
+        description: `${link.name ? `${link.name}. ` : ''}Fingerprint ${whole ? link.hash : shortFingerprint(link.hash)}. ${ending}`,
+        name: link.name,
+        fingerprint: { short: shortFingerprint(link.hash), full: link.hash, shown: whole ? link.hash : shortFingerprint(link.hash) },
+        ending,
         duration: Infinity,
         action: {
           label: 'Download',
           onClick: () => {
-            if (!asking) return
+            // Only the button of the question that is open now, and not in the second after it took another's place.
+            if (!asking || current?.serial !== serial || now() < current.liveAt) return
+            const mine = current
             asking = false
-            const latest = waiting
-            waiting = null
-            if (latest?.wanted()) add(latest.magnet)
+            current = null
+            if (mine.wanted()) add(mine.magnet)
           }
         },
         cancel: { label: "Don't download", onClick: decline },
@@ -109,14 +127,14 @@ export function makeLobbyDownloads ({ add, show }) {
       if (asking) show.dismiss?.(id)
       asking = false
       answer = null
-      waiting = null
+      current = null
     },
     /** The lobby was left: its open question goes away, and nothing more is added for it. */
     close () {
       if (asking) show.dismiss?.(id)
       asking = false
       answer = false
-      waiting = null
+      current = null
     }
   }
 }

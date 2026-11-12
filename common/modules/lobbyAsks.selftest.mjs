@@ -4,7 +4,7 @@
 // Run: node --experimental-default-type=module common/modules/lobbyAsks.selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
-import { lobbyCode, askLobbyJoin, makeLobbyDownloads } from './lobbyAsks.js'
+import { lobbyCode, askLobbyJoin, makeLobbyDownloads, SWAPPED_QUESTION_DEAD_MS } from './lobbyAsks.js'
 import { linkedMagnet } from './linkDownload.js'
 
 let passed = 0
@@ -97,7 +97,9 @@ await ok('"Download" adds that one pick; the host\'s next pick is asked about ag
   assert.equal(shown.length, 2)
   assert.match(shown[1].description, /^Show - 06\.mkv\. /, 'the question names the new download')
   shown[0].action.onClick()
-  assert.deepEqual(added, [BUILT, BUILT2], 'the open question adds the pick it names now')
+  assert.deepEqual(added, [BUILT], 'the earlier question\'s button adds nothing more')
+  shown[1].action.onClick()
+  assert.deepEqual(added, [BUILT, BUILT2], 'the new question\'s own button adds the pick it names')
   shown[1].action.onClick()
   assert.deepEqual(added, [BUILT, BUILT2], 'a second press adds nothing more')
   // And the one after that asks again too.
@@ -143,19 +145,80 @@ await ok('only a magnet link with a fingerprint is taken from a host, asked or n
   assert.deepEqual(added, [BUILT])
 })
 
-await ok('the host changed its choice while the question was open: the question names the new one and "Download" adds only that', () => {
+await ok('the question shows the download\'s fingerprint: short in its text, whole behind it', () => {
+  const { show, shown } = display()
+  const lobby = makeLobbyDownloads({ add: () => {}, show })
+  lobby.offer(MAGNET)
+  assert.equal(shown[0].description, `[Group] Show - 05.mkv. Fingerprint ${HASH.slice(0, 8)}…${HASH.slice(-4)}. The lobby's host chose it. "Don't download" also turns down what this host picks next.`)
+  assert.deepEqual(shown[0].fingerprint, { short: `${HASH.slice(0, 8)}…${HASH.slice(-4)}`, full: HASH, shown: `${HASH.slice(0, 8)}…${HASH.slice(-4)}` })
+  assert.equal(shown[0].name, '[Group] Show - 05.mkv')
+  assert.match(shown[0].ending, /^The lobby's host chose it\. /)
+  // A pick with no name: the fingerprint alone. With the app's "Show Error Details" on, the whole fingerprint is written out.
+  const bare = makeLobbyDownloads({ add: () => {}, show, details: () => true })
+  bare.offer(`magnet:?xt=urn:btih:${OTHER}`)
+  assert.ok(shown[1].description.startsWith(`Fingerprint ${OTHER}. `), shown[1].description)
+  assert.equal(shown[1].fingerprint.shown, OTHER)
+})
+
+await ok('a second pick while the question is open: "Download" adds the pick its own question was shown for, never the later one', () => {
+  // The audit's case: the question names aaaa "Show - 05"; before the answer another pick arrives under the host's id.
+  for (const [what, second] of [['under the same name', `magnet:?xt=urn:btih:${OTHER}&dn=%5BGroup%5D+Show+-+05.mkv`], ['under another name', MAGNET2]]) {
+    const { show, shown } = display()
+    const added = []
+    let time = 10_000
+    const lobby = makeLobbyDownloads({ add: (magnet) => added.push(magnet), show, now: () => time })
+    lobby.offer(MAGNET)
+    const first = shown[0]
+    time += 5_000
+    lobby.offer(second)
+    assert.equal(shown.length, 2, what)
+    assert.equal(shown[0].id, shown[1].id, 'the same question, replaced in place')
+    assert.equal(shown[1].fingerprint.full, OTHER, `${what}: the new question shows the new fingerprint`)
+    assert.notEqual(shown[1].description, first.description, `${what}: its words changed`)
+    // The button the viewer was looking at (the first question's) adds nothing now: not its own pick, not the later one.
+    first.action.onClick()
+    time += 60_000
+    first.action.onClick()
+    assert.deepEqual(added, [], `${what}: the earlier button adds nothing`)
+    // The new question's own button adds the new pick, and only that.
+    shown[1].action.onClick()
+    assert.deepEqual(added, [linkedMagnet(second).magnet], what)
+  }
+})
+
+await ok('for a second after the question changed its "Download" does nothing; after that it adds the pick it names', () => {
   const { show, shown } = display()
   const added = []
-  const lobby = makeLobbyDownloads({ add: (magnet) => added.push(magnet), show })
-  let current = HASH
-  lobby.offer(MAGNET, () => current === HASH)
-  current = OTHER
-  lobby.offer(MAGNET2, () => current === OTHER)
-  assert.equal(shown.length, 2)
-  assert.equal(shown[0].id, shown[1].id, 'the same question, updated in place')
-  assert.match(shown[1].description, /^Show - 06\.mkv\. /)
-  shown[0].action.onClick()
-  assert.deepEqual(added, [BUILT2])
+  let time = 50_000
+  const lobby = makeLobbyDownloads({ add: (magnet) => added.push(magnet), show, now: () => time })
+  lobby.offer(MAGNET)
+  time += 3_000
+  lobby.offer(MAGNET2)
+  // A press that was on its way to the earlier words lands on the new question.
+  for (const after of [0, 200, 999]) {
+    time = 53_000 + after
+    shown[1].action.onClick()
+    assert.deepEqual(added, [], `${after} ms after the swap: nothing`)
+  }
+  time = 53_000 + SWAPPED_QUESTION_DEAD_MS
+  shown[1].action.onClick()
+  assert.deepEqual(added, [BUILT2], 'a second later the same button adds the pick its question names')
+  // A first question (nothing was replaced) answers at once.
+  const fresh = display()
+  const quick = makeLobbyDownloads({ add: (magnet) => added.push(magnet), show: fresh.show, now: () => time })
+  quick.offer(MAGNET)
+  fresh.shown[0].action.onClick()
+  assert.deepEqual(added, [BUILT2, BUILT])
+  // "Don't download" on a swapped question is taken at once: turning a download down needs no wait.
+  const third = display()
+  const careful = makeLobbyDownloads({ add: (magnet) => added.push(magnet), show: third.show, now: () => time })
+  careful.offer(MAGNET)
+  careful.offer(MAGNET2)
+  third.shown[1].cancel.onClick()
+  time += 5_000
+  third.shown[1].action.onClick()
+  assert.equal(careful.offer(MAGNET), 'declined')
+  assert.deepEqual(added, [BUILT2, BUILT])
 })
 
 await ok('a download the lobby no longer wants when the viewer answers is not added', () => {

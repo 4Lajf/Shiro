@@ -5,7 +5,7 @@ import Helper from '@/modules/providers/helper.js'
 import { add } from '@/modules/torrent.js'
 import { generateRandomHexCode } from '@/modules/util.js'
 import { makeLobbyDownloads } from '@/modules/lobbyAsks.js'
-import { toast } from 'svelte-sonner'
+import { showLinkQuestion } from '@/modules/linkQuestion.js'
 import { writable } from 'simple-store-svelte'
 import Debug from 'debug'
 const debug = Debug('ui:w2g')
@@ -52,7 +52,7 @@ export class W2GClient extends EventTarget {
   #p2pt
   #announceInterval
   // What the host names is downloaded only after the viewer agreed, pick by pick (lobbyAsks.js; security audit 2026-11-11 and -12).
-  #downloads = makeLobbyDownloads({ add: (magnet) => add(magnet), show: toast })
+  #downloads = makeLobbyDownloads({ add: (magnet) => add(magnet), show: showLinkQuestion })
   code
   /** @type {import('simple-store-svelte').Writable<{message: string, user: import('@/modules/providers/anilist/al.d.ts').Viewer | {id: string }, type: 'incoming' | 'outgoing', date: Date}[]>} */
   messages = writable([])

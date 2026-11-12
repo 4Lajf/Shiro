@@ -69,6 +69,8 @@ function lobby (code = '0a1b2c3d4e5f6071') {
 /** The one question just put; fails when there is not exactly one. */
 const theQuestion = (l, why) => { const asked = l.questions(); assert.equal(asked.length, 1, why); return asked[0] }
 const sayDownload = (l, why) => theQuestion(l, why).action.onClick()
+/** What a question names, as the app shows it: the download's name and its whole fingerprint (behind the short one). */
+const namedBy = (question) => [question.componentProps?.name, question.componentProps?.fingerprint?.full]
 
 await ok('the first host stays the host: another member\'s "I am the host" changes nothing, and its picks are ignored', () => {
   const l = lobby()
@@ -94,7 +96,7 @@ await ok('the first host stays the host: another member\'s "I am the host" chang
   l.pick('host', B)
   assert.deepEqual(l.added(), [], 'not added on the earlier yes')
   const next = theQuestion(l, 'the second pick is asked about')
-  assert.ok(next.description.startsWith('Show - 02.mkv. '), next.description)
+  assert.deepEqual(namedBy(next), ['Show - 02.mkv', B.hash])
   next.action.onClick()
   assert.deepEqual(l.added(), [built(B)])
   l.client.destroy()
@@ -111,10 +113,33 @@ await ok('a member that states the host\'s own id: its pick is asked about like 
   l.pick('host', EVIL)
   assert.deepEqual(l.added(), [], 'nothing is downloaded without a new answer')
   const asked = theQuestion(l, 'it is asked about')
-  assert.ok(asked.description.startsWith('not what you think.mkv. '), 'and the question names what would be downloaded')
+  assert.deepEqual(namedBy(asked), ['not what you think.mkv', EVIL.hash], 'and the question names what would be downloaded')
   asked.cancel.onClick()
   l.pick('host', EVIL2)
   assert.deepEqual([l.added().length, l.questions().length], [0, 0], '"Don\'t download" turns the later picks under that id down')
+  l.client.destroy()
+})
+
+await ok('a second pick under the host\'s id while the question is open: the first button adds nothing; the new one only after a second, and only its own pick', async () => {
+  const l = lobby()
+  l.hello('host', true)
+  l.pick('host', A)
+  const first = theQuestion(l, 'the host\'s pick is asked about')
+  assert.deepEqual(namedBy(first), ['Show - 01.mkv', A.hash])
+  // Before the viewer answers, another pick arrives under the host's id, with the first one's name and another fingerprint.
+  const SAME_NAME = magnetOf('c', 'Show+-+01.mkv')
+  l.pick('host', SAME_NAME)
+  const second = theQuestion(l, 'the question is put again for the new pick')
+  assert.deepEqual(namedBy(second), ['Show - 01.mkv', SAME_NAME.hash], 'same name, and the fingerprint tells them apart')
+  assert.equal(second.id, first.id, 'in the place of the first question')
+  first.action.onClick()
+  second.action.onClick()
+  assert.deepEqual(l.added(), [], 'neither the earlier button nor a press right after the swap adds anything')
+  await new Promise((resolve) => setTimeout(resolve, 1100))
+  first.action.onClick()
+  assert.deepEqual(l.added(), [], 'the earlier button still adds nothing')
+  second.action.onClick()
+  assert.deepEqual(l.added(), [built(SAME_NAME)], 'a second later the new question\'s button adds the pick it names')
   l.client.destroy()
 })
 
@@ -152,7 +177,7 @@ await ok('the host leaves: its "Download" is forgotten, and the next host\'s fir
   assert.equal(l.client.hostId, 'guest')
   assert.deepEqual(l.added(), [], 'not downloaded on the old answer')
   const again = theQuestion(l, 'asked again')
-  assert.ok(again.description.startsWith('not what you think.mkv. '), again.description)
+  assert.deepEqual(namedBy(again), ['not what you think.mkv', EVIL.hash])
   // "Don't download" holds for this host; and a third member cannot take over while it is here.
   again.cancel.onClick()
   l.pick('guest', EVIL2)

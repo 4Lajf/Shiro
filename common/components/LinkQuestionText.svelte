@@ -9,6 +9,8 @@
   export let name = ''
   /** @type {{ short: string, full: string, shown: string }} */
   export let fingerprint
+  /** The sentence after the fingerprint: where the request came from. @type {string} */
+  export let ending = 'A link outside Shiru asked to add it.'
 
   function copy (event) {
     event.stopPropagation()
@@ -23,7 +25,7 @@
   title={fingerprint.shown === fingerprint.full ? 'Copy' : fingerprint.full}
   on:click={copy}
   on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); copy(e) } }}
->{fingerprint.shown}</span>. A link outside Shiru asked to add it.
+>{fingerprint.shown}</span>. {ending}
 
 <style>
   .link-fingerprint {
