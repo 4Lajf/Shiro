@@ -344,6 +344,8 @@ contextBridge.exposeInMainWorld('electron', {
   hideWindow: () => ipcRenderer.send('electron:hideWindow'),
   showAndFocus: () => ipcRenderer.send('electron:showAndFocus'),
   onExitIntent: (callback) => ipcRenderer.on('electron:onExitIntent', callback),
+  onClosing: (callback) => ipcRenderer.on('electron:onClosing', () => callback()),
+  closingDone: () => ipcRenderer.send('electron:closingDone'),
   openTorrentDevTools: () => ipcRenderer.send('electron:openTorrentDevTools'),
   openDevTools: () => ipcRenderer.send('electron:openDevTools'),
   setUnreadCount: (notificationCount) => ipcRenderer.send('electron:setUnreadCount', notificationCount),

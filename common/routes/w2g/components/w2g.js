@@ -192,6 +192,8 @@ export class W2GClient extends EventTarget {
       key,
       send: (peer, message) => this.#sendEvent(peer, new Event('host', message)),
       onHost: (host) => {
+        // (A member on its way out signs its hand-over after it has left: that is no news for its own screen.)
+        if (this.#destroyed) return
         this.hostId = host.id
         this.hostIsCreator = host.creator === true
         this.isHost = host.mine
@@ -581,6 +583,15 @@ export class W2GClient extends EventTarget {
     for (const open of this.#openConnections()) this.#host?.say(open, what, words)
   }
 
+  /** Resolves once this member's last word (a host's signed hand-over on leaving) has been handed to its connections. */
+  #left = Promise.resolve()
+
+  /** Leave the lobby, as `destroy`, and wait for that last word to be on its way. */
+  leave () {
+    this.destroy()
+    return this.#left
+  }
+
   destroy () {
     debug('destroy')
     if (this.#destroyed) return
@@ -592,7 +603,7 @@ export class W2GClient extends EventTarget {
     const p2pt = this.#p2pt
     const host = this.#host
     this.#host = null
-    if (p2pt && host) host.leaving().finally(() => setTimeout(() => p2pt.destroy(), 250))
+    if (p2pt && host) this.#left = host.leaving().catch(() => {}).finally(() => { setTimeout(() => p2pt.destroy(), 250) })
     else p2pt?.destroy()
     this.#downloads.close()
     this.removeAllListeners()

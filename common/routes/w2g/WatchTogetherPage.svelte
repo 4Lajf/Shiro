@@ -7,12 +7,13 @@
   import { status } from '@/modules/networking.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { page } from '@/modules/navigation.js'
-  import { COMMON } from '@/modules/bridge.js'
+  import { COMMON, ELECTRON } from '@/modules/bridge.js'
   import { loadedTorrent } from '@/modules/torrent.js'
   import { settings } from '@/modules/settings.js'
   import { toast } from 'svelte-sonner'
   import { registerLeave, claimWatchTogether } from '@/modules/watchTogetherKind.js'
   import { askLobbyJoin, typedLobbyCode } from '@/modules/lobbyAsks.js'
+  import { leaveLobbyOnClosing } from '@/modules/lobbyOnClosing.js'
   import Debug from 'debug'
   const debug = Debug('ui:w2g')
 
@@ -20,6 +21,9 @@
 
   /** @type {import('simple-store-svelte').Writable<W2GClient | null>} */
   export const state = writable(null)
+
+  // The app closing leaves the lobby as the button does: a host's members then read that it left (lobbyOnClosing.js).
+  leaveLobbyOnClosing(ELECTRON, () => state.value)
 
   // One kind of Watch Together at a time: joining a Syncplay room leaves this lobby.
   registerLeave('online', () => {

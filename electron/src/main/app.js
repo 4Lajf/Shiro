@@ -24,6 +24,7 @@ import { attachSyncplay } from './syncplay/index.js'
 import { ownLinks } from './ownLinks.js'
 import { registerExtensionApprovals } from './extensionApprovals.js'
 import { notificationImageName } from './notificationImage.js'
+import { tellPageClosing } from './closingWord.js'
 
 // Electron's own warnings, printed only by a development build: its web security is off on purpose below (webSecurity: !development)
 // and the page's two extra browser features are in use. A packaged app never prints them.
@@ -512,6 +513,8 @@ export default class App {
     this.destroyed = true
     this.updater.destroyed = true
     this.exit = true
+    // The page says its last word while the engine below shuts down: a Watch Together host tells its members it leaves.
+    const pageTold = tellPageClosing({ window: this.mainWindow, ipc: ipcMain })
     this.mainWindow.hide()
     this.mainWindow.webContents?.closeDevTools?.()
     this.tray?.destroy()
@@ -533,6 +536,7 @@ export default class App {
         clearTimeout(resolveTimeout)
       }
     } catch {} // WebTorrent crashed... prevents hanging infinitely.
+    await pageTold
     if (!this.updater.install(forceRunAfter)) app.quit()
   }
 

@@ -806,9 +806,12 @@ await ok('a name two members state is shown bare for the one that stands earlier
   third.client.message('Hello.')
   assert.equal(third.client.messages.value.at(-1).user.name, 'smoke (3)')
   // The host leaves: its own signed word reaches the members, and the line names it as it was shown.
+  // (`leave` is what the app closing calls: it resolves once the host's word is handed to its connections.)
   x.lines.length = 0
-  host.client.destroy()
+  await host.client.leave()
+  assert.equal(host.client.hostId, null)
   await until('the viewer is the host', () => viewer.client.isHost)
+  assert.equal(viewer.hosts.at(-1).why, 'left', 'by the host\'s own signed word, with no wait')
   await until('the line is shown', () => x.lines.some((line) => line.title === 'Smoke left. You are now the host.'))
   assert.ok(x.lines.some((line) => line.title === 'Smoke left. Mirrors is now the host.'), 'and to the third member')
   viewer.client.destroy(); third.client.destroy()
