@@ -19,12 +19,75 @@
  * a download folder that is there is 'gone' (coordinator 2026-11-12: a release kept apart in a folder of its own that never
  * fetched anything has no folder at all, and a rescan must still forget it).
  *
- * Test: scripts/download-engine-selftest.mjs "folder-away-at-start".
+ * Where it looks (security audit 2026-11-12, tool secaudit-place-state.mjs): at the place the file store really writes to, not at
+ * the release's raw name. A release of one file is written under a cleaned name (the store drops ? * : < > | " and control
+ * characters from a file's name), so the raw name of "Re: Show - 01?.mkv" was never found: the download left the lists at the
+ * next start and its saved entry was deleted, with its file still on disk. `placesOf` asks the store itself for that name. And
+ * what is found must be the entry of that name: another download's file that merely answers to the name (its short 8.3 name on
+ * Windows, a side stream written "file::$DATA") is not this release's.
+ * Still read as 'there', because the store would write to that very file: a name that differs from a file's only in letter
+ * case (Windows, macOS). Keeping two downloads out of one file is heldFiles.js's job. (A name ending in a dot or a space is
+ * its own entry here: the app's file calls do not drop them, as Windows' own programs do.)
+ *
+ * Tests: scripts/download-engine-selftest.mjs "folder-away-at-start" and "cleaned-name-is-there".
  */
-import { access, stat } from 'fs/promises'
-import { join, dirname, resolve, sep } from 'path'
+import { access, stat, lstat, realpath } from 'fs/promises'
+import { join, dirname, basename, resolve, sep } from 'path'
+import { storePaths } from './heldFiles.js'
 
 const NOT_THERE = new Set(['ENOENT', 'ENOTDIR'])
+/** Characters no entry's name holds on Windows (a name with ':' there opens another file's side stream). */
+const NO_WINDOWS_NAME = /[<>:"|?*\u0000-\u001f]/
+
+/** Whether two names are one entry of a folder: letter case and the form of accented letters do not tell names apart on Windows and macOS. */
+function sameEntry (a, b, platform) {
+  const plain = (name) => platform === 'win32' || platform === 'darwin' ? name.normalize('NFC').toLowerCase() : name
+  return plain(a) === plain(b)
+}
+
+/**
+ * Where a release called `name` has its files under `folder`: the places the file store writes to.
+ * - a release of several files: a folder of the release's own name, as it is (the store cleans file names, not folders);
+ * - a release of one file: that file under the store's cleaned name, asked of the store itself (heldFiles.js `storePaths`),
+ *   so the look and the write cannot disagree.
+ * As the torrent library builds a path from a release's name, ".." in it cannot climb out of the folder.
+ * @param {string} folder @param {string} name
+ * @param {{ platform?: string }} [o]
+ * @returns {string[]}
+ */
+export function placesOf (folder, name, { platform = process.platform } = {}) {
+  const inside = join(sep, String(name)).slice(1)
+  if (!inside) return []
+  const base = resolve(String(folder))
+  const places = []
+  if (!(platform === 'win32' && NO_WINDOWS_NAME.test(inside.split(sep).join('')))) places.push(join(base, inside))
+  let oneFile = null
+  try { oneFile = storePaths(base, [{ path: inside, length: 0 }])[0] } catch { oneFile = null }
+  // A name the cleaning leaves nothing of would be the folder itself.
+  if (oneFile && resolve(oneFile) !== base && !places.includes(oneFile)) places.push(oneFile)
+  return places
+}
+
+/**
+ * Whether the entry of that name is at a place: 'yes', 'no', or 'unsure' when the look failed some other way.
+ * @param {string} place
+ * @param {{ accessImpl: (path: string) => Promise<any>, platform: string }} o
+ */
+async function entryAt (place, { accessImpl, platform }) {
+  try {
+    await accessImpl(place)
+  } catch (error) {
+    return NOT_THERE.has(error?.code) ? 'no' : 'unsure'
+  }
+  try {
+    // A link the viewer put there (a folder moved to another drive) is theirs to name.
+    if ((await lstat(place)).isSymbolicLink()) return 'yes'
+    // Something answered. Its real name tells whether it is the entry asked for, or another file answering to the name.
+    return sameEntry(basename(await realpath(place)), basename(place), platform) ? 'yes' : 'no'
+  } catch {
+    return 'yes' // reached, and its real name cannot be read: not known to be another's
+  }
+}
 
 /**
  * @param {string} folder the folder it should be in
@@ -36,12 +99,15 @@ const NOT_THERE = new Set(['ENOENT', 'ENOTDIR'])
  */
 export async function placeState (folder, name, { roots = [], accessImpl = access, statImpl = stat, platform = process.platform } = {}) {
   if (!folder || !name) return 'away'
-  try {
-    await accessImpl(join(String(folder), String(name)))
-    return 'there'
-  } catch (error) {
-    if (!NOT_THERE.has(error?.code)) return 'away'
+  const places = placesOf(folder, name, { platform })
+  if (!places.length) return 'away'
+  let unsure = false
+  for (const place of places) {
+    const found = await entryAt(place, { accessImpl, platform })
+    if (found === 'yes') return 'there'
+    if (found === 'unsure') unsure = true
   }
+  if (unsure) return 'away'
   // Up from its folder to the nearest folder that is there.
   let dir = String(folder)
   for (;;) {

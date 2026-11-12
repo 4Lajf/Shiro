@@ -119,7 +119,7 @@ function makeWorker ({ dir, streamed = true, persist = true, seedingLimit = 0, f
  * @param {string} [entriesDir] where the saved entries go when not beside the files (the download folder from Settings, with `dir` a
  *   download's own folder elsewhere)
  */
-async function fabricateFinished (dir, count, label, entriesDir = dir) {
+async function fabricateFinished (dir, count, label, entriesDir = dir, onDisk = name => name) {
   const size = 200_003
   const pieceCount = Math.ceil(size / PIECE)
   const sha1 = bytes => createHash('sha1').update(bytes).digest()
@@ -133,11 +133,11 @@ async function fabricateFinished (dir, count, label, entriesDir = dir) {
   const made = []
   for (let n = 1; n <= count; n++) {
     const name = `${label} - ${String(n).padStart(2, '0')}.mkv`
-    await writeFile(path.join(dir, name), content)
+    await writeFile(path.join(dir, onDisk(name)), content)
     const info = { length: size, name, 'piece length': PIECE, pieces }
     const infoHash = sha1(bencode.encode(info)).toString('hex')
     await cache.set(infoHash, { info, 'url-list': [], 'announce-list': [], _bitfield: bitfield.buffer, streamOnly: 0, downloadPath: dir, cachedAt: base + n * 60_000, updatedAt: base + n * 60_000 })
-    made.push({ infoHash, name, content, file: path.join(dir, name) })
+    made.push({ infoHash, name, content, file: path.join(dir, onDisk(name)) })
   }
   return made
 }
@@ -783,6 +783,51 @@ const scenarios = {
     assert.ok(!existsSync(path.join(settingsDir, 'shiru-cache', sub.infoHash)), 'and a rescan forgets its record')
     assert.ok(!existsSync(subDir), 'nothing was made in its place')
     await subGone.destroy()
+  },
+
+  // Security audit 2026-11-12 (tool secaudit-place-state.mjs). The file store writes a release of one file under a cleaned name
+  // (without ? * : < > | " and control characters), and the "is it there?" look asked for the release's raw name. So an honest
+  // one-file release with a colon or a question mark in its name ("Re: ...", "...?") was "gone" at the next start: it left the
+  // lists and its saved entry was deleted, with its file still on disk. The look now asks where the store writes.
+  async 'cleaned-name-is-there' () {
+    const untracked = messages => messages.filter(message => message.type === 'untrack').map(message => message.data)
+    const dir = path.join(root, 'cleaned-names')
+    const cleaned = name => name.replace(/[<>:"|?*\u0000-\u001f]/g, '')
+    const [colon] = await fabricateFinished(dir, 1, 'Re: Show', dir, cleaned)
+    const [question] = await fabricateFinished(dir, 1, 'Is It Wrong?', dir, cleaned)
+    assert.equal(path.basename(colon.file), 'Re Show - 01.mkv', 'on disk under the cleaned name')
+    assert.equal(path.basename(question.file), 'Is It Wrong - 01.mkv')
+    const hashes = [colon.infoHash, question.infoHash]
+    const entry = hash => path.join(dir, 'shiru-cache', hash)
+    const earlier = makeWorker({ dir })
+    await earlier.send('seed_all', hashes)
+    await until(() => summarySaved(dir, 2), 'the summary is saved')
+    await earlier.destroy()
+
+    // The next start: one from the finished list, one from the saved list.
+    const again = makeWorker({ dir })
+    await again.send('seed_all', [colon.infoHash])
+    await again.send('complete_all', [question.infoHash])
+    await until(() => finishedRows(again.messages).length === 1 && again.messages.some(message => message.type === 'completedStats'), 'both are listed')
+    await pause(1_500)
+    assert.deepEqual(untracked(again.messages), [], 'neither leaves the lists')
+    assert.ok(!finishedRows(again.messages)[0].away, 'and neither is taken for away')
+    assert.ok(again.messages.filter(message => message.type === 'completedStats').at(-1).data.some(row => row.infoHash === question.infoHash), 'the saved one is still listed')
+    for (const hash of hashes) assert.ok(existsSync(entry(hash)), 'its saved entry is kept')
+    // A rescan forgets nothing of theirs either.
+    await again.send('rescan')
+    await until(() => again.messages.some(message => message.type === 'rescan_done'), 'the rescan ends')
+    for (const hash of hashes) assert.ok(existsSync(entry(hash)), 'a rescan keeps its saved entry')
+    assert.ok(existsSync(colon.file) && existsSync(question.file), 'nothing was deleted')
+    assert.deepEqual(untracked(again.messages), [])
+    await again.destroy()
+
+    // And as before: with its file really gone, such a download does leave the lists.
+    await rm(question.file)
+    const gone = makeWorker({ dir })
+    await gone.send('complete_all', [question.infoHash])
+    await until(() => untracked(gone.messages).includes(question.infoHash), 'a download whose file is gone leaves the lists')
+    await gone.destroy()
   },
 
   // App start with 30 finished downloads and a seeding limit of 2: exactly the two newest are loaded and announced. The other
