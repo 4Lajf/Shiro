@@ -19,6 +19,9 @@ import Cache from '@client/lib/torrentcache.js'
 import { removeTorrentFiles, filesOnDisk } from '@client/lib/torrentFiles.js'
 import FinishedShelf from '@client/lib/finishedShelf.js'
 import { placeState, savedEntryState, awayNotice } from '@client/lib/placeState.js'
+
+/** How often a download the app paused for lack of space is looked at again while the app runs. */
+export const NO_SPACE_RECHECK_MS = 5 * 60_000
 import Debug from 'debug'
 import { TRACKER_ATTEMPT_MS, TRACKER_OUTAGE_COOLDOWN_MS, trackerHealth, trackerKey } from '@/modules/seasonal/grab/trackerHealth.js'
 const debug = Debug('torrent:worker')
@@ -427,6 +430,9 @@ export default class TorrentClient extends WebTorrent {
     const activityInterval = setInterval(this.reportActivity, 5_000)
     this.intervals.push(activityInterval)
     activityInterval.unref?.()
+    const spaceInterval = setInterval(() => { this.recheckNoSpace().catch(error => debug('Looking at the free space again failed', error)) }, NO_SPACE_RECHECK_MS)
+    this.intervals.push(spaceInterval)
+    spaceInterval.unref?.()
 
     const createServer = controller => {
       // On this computer only (127.0.0.1), for the app's own page and outside players: client/lib/streamServer.js (security audit 2026-11-11).
@@ -746,6 +752,7 @@ export default class TorrentClient extends WebTorrent {
     torrent.date = new Date(Date.now() - 1_000).toUTCString()
     torrent._downloadPriority = torrent._downloadPriority || 'normal'
     torrent._userPaused = paused
+    torrent._noSpace = paused && !shelved && !!cache?.noSpace
     torrent._restoringFinished = !!shelved && !current && episodes == null && !opts
     const bound = this.bindSeasonalProofRun(torrent, opts)
     const acceptedOpts = acceptedSeasonalProofOptions(opts, bound
@@ -804,7 +811,13 @@ export default class TorrentClient extends WebTorrent {
     // The files are known: from here `applySelection` decides what downloads, and decides again whenever a file finishes.
     for (const file of torrent.files) file.once('done', () => this.onFileDone(torrent))
     // A download that does not fit on disk is not started.
-    await this.pauseIfNoSpace(torrent)
+    if (torrent._noSpace && torrent._userPaused) {
+      // Paused by the app for lack of space at an earlier start: looked at again now. With room it goes on; without, it stays
+      // paused and nothing is said a second time (its row says why).
+      torrent._userPaused = false
+      torrent._noSpace = false
+      if (!(await this.pauseIfNoSpace(torrent, { quiet: true }))) await this.setPaused(torrent, false)
+    } else await this.pauseIfNoSpace(torrent)
     if (this.destroyed || torrent.destroyed) return
     torrent._downloadReady = true
     this.applySelectionAll()
@@ -881,6 +894,7 @@ export default class TorrentClient extends WebTorrent {
       ...(broughtIn.length ? { broughtInFileIndexes: broughtIn } : {}),
       streamOnly: torrent?._streamOnly ? 1 : 0,
       ...(torrent?._userPaused ? { paused: 1 } : {}),
+      ...(torrent?._userPaused && torrent?._noSpace ? { noSpace: 1 } : {}),
       ...(torrent?.path ? { downloadPath: String(torrent.path) } : {})
     }
   }
@@ -909,10 +923,12 @@ export default class TorrentClient extends WebTorrent {
     // `stopped` marks a finished download that is not shared; a loaded one is.
     const stopped = false
     if (torrent.done) return { paused, stopped, progress: 1, eta: 0 }
-    if (!torrent.ready || !(torrent._wantedFileIndexes instanceof Set)) return { paused, stopped, progress: torrent.progress, eta: torrent.timeRemaining }
+    // Paused by the app because it does not fit (`pauseIfNoSpace`), not by the viewer: the row says so.
+    const noSpace = paused && torrent._noSpace ? { noSpace: true } : {}
+    if (!torrent.ready || !(torrent._wantedFileIndexes instanceof Set)) return { paused, ...noSpace, stopped, progress: torrent.progress, eta: torrent.timeRemaining }
     const { size, downloaded, progress, done } = wantedProgress(torrent.files, torrent._wantedFileIndexes, { broughtIn: torrent._broughtInFileIndexes })
     const speed = torrent.downloadSpeed
-    return { paused, stopped, progress, eta: done ? 0 : speed ? ((size - downloaded) / speed) * 1000 : Infinity }
+    return { paused, ...noSpace, stopped, progress, eta: done ? 0 : speed ? ((size - downloaded) / speed) * 1000 : Infinity }
   }
 
   /**
@@ -975,7 +991,7 @@ export default class TorrentClient extends WebTorrent {
    * to do. What the other downloads in the same folder still have to fetch counts against the free space.
    * @returns {Promise<boolean>} true when it was paused for lack of space
    */
-  async pauseIfNoSpace (torrent) {
+  async pauseIfNoSpace (torrent, { quiet = false } = {}) {
     if (this.destroyed || !torrent || torrent.destroyed || !torrent.ready || torrent._userPaused) return false
     this.resolveWanted(torrent)
     const need = this.bytesLeft(torrent)
@@ -985,9 +1001,30 @@ export default class TorrentClient extends WebTorrent {
     const others = this.torrents.reduce((sum, other) =>
       other === torrent || other.destroyed || other._userPaused || other.path !== torrent.path ? sum : sum + this.bytesLeft(other), 0)
     if (need + others <= free) return false
+    // The app's own pause, not the viewer's (owner 2026-11-11: "doing anything as final is scary"): it is looked at again at
+    // every start and every few minutes, and the download goes on by itself once the space is there (`recheckNoSpace`).
+    torrent._noSpace = true
     await this.setPaused(torrent, true)
-    this.dispatchError(`Not enough free space for ${torrent.name}: it needs ${fastPrettyBytes(need)} and ${fastPrettyBytes(Math.max(0, free - others))} is free. It is paused. Free up space, then resume it.`)
+    if (!quiet) this.dispatchError(`Not enough free space for ${torrent.name}: it needs ${fastPrettyBytes(need)} and ${fastPrettyBytes(Math.max(0, free - others))} is free. It is paused, and goes on by itself once there is room.`)
     return true
+  }
+
+  /**
+   * The downloads the app paused for lack of space are looked at again: one that fits now goes on, one that still does not
+   * stays paused (nothing is said twice). The viewer's own pauses are never touched.
+   */
+  async recheckNoSpace () {
+    for (const torrent of [...this.torrents]) {
+      if (this.destroyed) return
+      if (!torrent._noSpace || !torrent._userPaused || torrent.destroyed || !torrent.ready) continue
+      torrent._userPaused = false
+      torrent._noSpace = false
+      if (!(await this.pauseIfNoSpace(torrent, { quiet: true }))) {
+        debug(`There is room for ${torrent.name} now: it goes on`)
+        await this.setPaused(torrent, false)
+        await this.saveTorrent(torrent)
+      }
+    }
   }
 
   /**
@@ -1709,6 +1746,7 @@ export default class TorrentClient extends WebTorrent {
       } case 'pause': {
         // The torrent stays where it is, paused (`setPaused`). One that is not loaded is already stopped.
         const torrent = this.torrents.find(t => t.infoHash === data.data)
+        if (torrent) torrent._noSpace = false // the viewer's own pause now
         if (torrent && !torrent.destroyed) await this.setPaused(torrent, true)
         else if (this.finished.has(data.data)) {
           this.finished.setPaused(data.data, true)
@@ -1720,6 +1758,7 @@ export default class TorrentClient extends WebTorrent {
         const torrent = this.torrents.find(t => t.infoHash === hash)
         if (torrent && !torrent.destroyed) {
           torrent._userPaused = false
+          torrent._noSpace = false
           if (!(await this.pauseIfNoSpace(torrent))) await this.setPaused(torrent, false)
         } else {
           // Not loaded (past the seeding limit, or the app started without loading its downloads): load it again.

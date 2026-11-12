@@ -309,6 +309,68 @@ const scenarios = {
     await roomy.destroy()
   },
 
+  // Owner 2026-11-11: "doing anything as final is scary". A download paused for lack of space was stored as the viewer's own pause:
+  // after freeing space it never went on, across restarts, until Resume was pressed. Now it is the app's pause: looked at again at
+  // every start and every few minutes while the app runs. The viewer's own pause stays theirs.
+  async 'space-pause-comes-back' () {
+    const pack = await seedPack('Pack Space Back')
+    const dir = path.join(root, 'space-back')
+    let free = 200_000
+    const tight = makeWorker({ dir, freeSpace: async () => free })
+    const refused = await tight.stage(pack, { episodes: [1] })
+    connect(refused)
+    await pause(800)
+    assert.equal(refused.downloaded, 0, 'it does not fit: nothing is fetched')
+    assert.equal(listed(tight.messages, 'staging', pack)?.paused, true)
+    assert.equal(listed(tight.messages, 'staging', pack)?.noSpace, true, 'the row says the pause is for lack of space')
+    assert.equal(tight.messages.filter(message => message.type === 'error').length, 1, 'the viewer is told once')
+    // Still no room when the app looks again: it stays paused and nothing is said a second time.
+    await tight.worker.recheckNoSpace()
+    assert.equal(listed(tight.messages, 'staging', pack)?.paused, true)
+    assert.equal(tight.messages.filter(message => message.type === 'error').length, 1, 'nothing is said twice')
+    // Room is made while the app runs: the next look lets it go on, without the viewer.
+    free = 50_000_000
+    await tight.worker.recheckNoSpace()
+    connect(refused)
+    await until(() => refused.files[0].done, 'with room, the episode downloads by itself')
+    assert.ok(!listed(tight.messages, 'staging', pack)?.noSpace)
+    await tight.destroy()
+
+    // The same across a restart: paused for space in one run, room at the next start.
+    const other = await seedPack('Pack Space Restart')
+    const dir2 = path.join(root, 'space-restart')
+    const before = makeWorker({ dir: dir2, freeSpace: async () => 200_000 })
+    await before.stage(other, { episodes: [2] })
+    await until(() => listed(before.messages, 'staging', other)?.noSpace === true, 'paused for lack of space')
+    await before.destroy()
+    const after = makeWorker({ dir: dir2, freeSpace: async () => 50_000_000 })
+    await after.send('stage_all', [other.infoHash])
+    const resumed = await after.loaded(other)
+    connect(resumed)
+    await until(() => resumed.files[1].done, 'after a restart with room, it goes on by itself')
+    await after.destroy()
+
+    // The viewer's own pause is theirs: room or not, a restart and a look leave it paused.
+    const third = await seedPack('Pack Own Pause')
+    const dir3 = path.join(root, 'space-own-pause')
+    const own = makeWorker({ dir: dir3, freeSpace: async () => 50_000_000 })
+    await own.stage(third, { episodes: [1] })
+    await own.send('pause', third.infoHash)
+    await until(() => listed(own.messages, 'staging', third)?.paused === true, 'paused by the viewer')
+    assert.ok(!listed(own.messages, 'staging', third)?.noSpace)
+    await own.destroy()
+    const ownAfter = makeWorker({ dir: dir3, freeSpace: async () => 50_000_000 })
+    await ownAfter.send('stage_all', [third.infoHash])
+    const stillPaused = await ownAfter.loaded(third)
+    await ownAfter.worker.recheckNoSpace()
+    connect(stillPaused)
+    await until(() => listed(ownAfter.messages, 'staging', third)?.paused === true, "the viewer's own pause stays across a restart")
+    await pause(1_000)
+    assert.ok(!listed(ownAfter.messages, 'staging', third)?.noSpace, 'and is not taken for a pause for lack of space')
+    assert.equal(stillPaused.downloaded, 0, 'nothing is fetched')
+    await ownAfter.destroy()
+  },
+
   // Finding 1: a restart keeps a narrow request narrow. The file the server proved is still the only one after the app restarts,
   // here in a pack whose file names state no episode.
   async 'restart-keeps-proven-file' () {

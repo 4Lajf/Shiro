@@ -303,7 +303,7 @@
       : isPausedState
         ? 'Paused'
         : 'Completed')
-    : data.paused ? 'Paused' : (data.priorityPaused || data.waiting)
+    : data.paused ? (data.noSpace ? 'Paused: not enough free space' : 'Paused') : (data.priorityPaused || data.waiting)
       ? 'Queued'
       : data.progress === 1
         ? (data.stopped ? 'Completed' : WORDS.sharing)
