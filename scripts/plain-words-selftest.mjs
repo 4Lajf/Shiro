@@ -40,7 +40,8 @@ for (const { type, text } of notices) {
 }
 // What the engine words itself for the viewer is shown as written (2026-11-11: each of these had become "A download ran into a
 // problem."). Read from the engine's own dispatchError calls and from torrentSafety.js, so a reworded one is still checked.
-const ownErrors = [...src.matchAll(/this\.dispatchError\((['`])((?:\\.|(?!\1).)*)\1\)/g)].map((m) => m[2].replace(/\$\{[^}]*\}/g, 'X'))
+// (Whatever quotes a line is written in: one in double quotes was not read, and the viewer got the general line for it.)
+const ownErrors = [...src.matchAll(/this\.dispatchError\((['`"])((?:\\.|(?!\1).)*)\1\)/g)].map((m) => m[2].replace(/\$\{[^}]*\}/g, 'X'))
 assert.ok(ownErrors.length >= 4, `found ${ownErrors.length} of the engine's own error lines; the pattern no longer reads webtorrent.js`)
 for (const text of ownErrors) {
   for (const type of ['error', 'warn', 'info']) assert.deepEqual(plainTorrentNotice(type, text), { title: 'Downloads', description: text }, text)
@@ -53,7 +54,7 @@ for (const [text, shown] of [
 ]) {
   for (const type of ['error', 'warn', 'info']) assert.deepEqual(plainTorrentNotice(type, text), { title: 'Downloads', description: shown }, text)
 }
-for (const fact of ['Not enough free space for', 'It is paused, and goes on by itself once there is room.', 'could not be deleted', 'Nobody who has this file is online']) {
+for (const fact of ['Not enough free space for', 'It is paused, and goes on by itself once there is room.', 'could not be deleted', 'Nobody who has this file is online', "This download can't be resumed now: its folder can't be reached."]) {
   assert.ok(ownErrors.some((t) => t.includes(fact)), `the engine no longer says "${fact}": update TORRENT_OWN in plainWords.js with its new words`)
 }
 // The release window's own messages reach the empty-state card as lists of their sentences, which the card shows as written

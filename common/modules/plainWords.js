@@ -158,7 +158,7 @@ const TORRENT_NOTICES = /** @type {Array<[RegExp, string | ((m: RegExpMatchArray
  * deleted, no one to download from; common/modules/torrentSafety.js: an unsafe release). They say what happened and what to do, so
  * they are shown as written (2026-11-11: each had become the fixed "A download ran into a problem." line).
  */
-const TORRENT_OWN = [/^Not enough free space for /, /^Some files of .+ could not be deleted/, /^Blocked an unsafe download/, /^Skipped unsafe files/, /^Nobody who has this file is online/]
+const TORRENT_OWN = [/^Not enough free space for /, /^Some files of .+ could not be deleted/, /^Blocked an unsafe download/, /^Skipped unsafe files/, /^Nobody who has this file is online/, /^This download can't be resumed now/]
 
 /**
  * A download engine notice as the viewer sees it: a plain title and line. A known notice is reworded; one the engine words itself
