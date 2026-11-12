@@ -311,11 +311,33 @@ export class W2GClient extends EventTarget {
     this.#sendEvent(peer, new Event('player', this.player))
   }
 
+  /**
+   * The one connection object each member is known by, by the member's network id.
+   *
+   * The peer network makes a connection object per tracker for the same member ("Different trackers giving the same peer will
+   * give the peer object with different channels", p2pt.js): 'peerconnect' comes once, with the first of them, and a message
+   * comes with whichever channel carried it. The host rules remember what a connection proved by the object (lobbyHost.js), so a
+   * key or a proof that arrived on another channel was from nobody: two real copies of the app joined a lobby, listed each
+   * other, and never learned who the host is (seen 2026-11-12; the lobby asks four trackers). The engine test's network had one
+   * object per member.
+   * @type {Map<string, import('p2pt').Peer>}
+   */
+  #known = new Map()
+
+  /** The object this member is known by: the first one heard of. @param {import('p2pt').Peer} peer */
+  #knownPeer (peer) {
+    const known = this.#known.get(peer.id)
+    if (known) return known
+    this.#known.set(peer.id, peer)
+    // This member's key, with a number for the other side to sign (lobbyHost.js): once per member, not per channel.
+    this.#host?.connected(peer)
+    return peer
+  }
+
   async #onPeerconnect (peer) {
     debug(`#onPeerconnect: ${peer.id}`)
     this.#sendEvent(peer, new Event('init', { ...this.self, version: version }))
-    // And this member's key, with a number for the other side to sign (lobbyHost.js).
-    this.#host?.connected(peer)
+    this.#knownPeer(peer)
   }
 
   /**
@@ -325,6 +347,8 @@ export class W2GClient extends EventTarget {
   #onMsg (peer, data) {
     debug(`#onMsg: ${peer.id} ${JSON.stringify(data)}`)
     data = typeof data === 'string' ? JSON.parse(data) : data
+    // Whichever channel carried it, it is from the member that channel belongs to.
+    peer = this.#knownPeer(peer)
 
     switch (data.type) {
       case EventTypes.SessionInitEvent: {
@@ -395,7 +419,9 @@ export class W2GClient extends EventTarget {
   #onPeerclose (peer) {
     debug(`#onPeerclose: ${peer.id}`)
     // A host that left handed the role on first; one that vanished is followed by the next in line after a wait (lobbyHost.js).
-    this.#host?.disconnected(peer)
+    // ('peerclose' comes when the member's last channel closed, with that channel's object.)
+    this.#host?.disconnected(this.#known.get(peer.id) ?? peer)
+    this.#known.delete(peer.id)
     this.peers.update(peers => {
       delete peers[peer.id]
       return peers

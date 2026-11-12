@@ -22,7 +22,10 @@ const bySpecifier = {
     requestMorePeers () {}
     send (peer, text) {
       const back = peer.net.links?.get(this.id)
-      if (!this.destroyed && back) setImmediate(() => { if (!peer.net.destroyed) peer.net.handlers.msg?.(back, text) })
+      // "channels": what the real network does when two members reach each other through more than one tracker: a message
+      // arrives with another object for the same member than the one 'peerconnect' gave.
+      const arriving = back && globalThis.__lobby.channels ? { ...back } : back
+      if (!this.destroyed && back) setImmediate(() => { if (!peer.net.destroyed) peer.net.handlers.msg?.(arriving, text) })
       return Promise.resolve()
     }
     destroy () {
@@ -131,6 +134,30 @@ await ok('whoever creates a lobby is its host; its code carries the creator\'s k
   assert.equal(viewer.client.memberIdOf(host.net.id), host.client.memberId, 'the screen can tell which member is which')
   assert.deepEqual(viewer.hosts, [{ id: host.client.memberId, mine: false, term: 1, why: 'start' }])
   host.client.destroy(); viewer.client.destroy()
+})
+
+await ok('two members that reach each other over more than one channel still learn the host, and its pick asks the question', async () => {
+  reset()
+  x.channels = true
+  try {
+    const host = await member()
+    const viewer = await member(host.client.code)
+    connect(host, viewer)
+    await until('the viewer knows the host', () => viewer.client.hostId === host.client.memberId)
+    await until('the list reached the viewer', () => viewer.client.memberOrder.length === 2)
+    assert.equal(viewer.client.memberIdOf(host.net.id), host.client.memberId, 'the viewer\'s list can mark the host')
+    assert.equal(host.client.memberIdOf(viewer.net.id), viewer.client.memberId, 'the host\'s list can offer "Make host"')
+    host.client.magnetLink(A)
+    await until('the viewer is asked', () => viewer.asked('Do you trust this lobby\'s host?'))
+    // The hand-over works over it too.
+    assert.equal(await host.client.makeHost(viewer.client.memberId), true)
+    await until('both follow the new host', () => [host, viewer].every((m) => m.client.hostId === viewer.client.memberId))
+    // One member, one line in the list: a second channel is not a second member.
+    assert.deepEqual(viewer.client.memberOrder.slice().sort(), [host.client.memberId, viewer.client.memberId].sort())
+    host.client.destroy(); viewer.client.destroy()
+  } finally {
+    x.channels = false
+  }
 })
 
 await ok('the host\'s first pick asks the viewer once whether they trust the host; after a yes its later picks are added by themselves', async () => {
