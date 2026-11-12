@@ -1463,7 +1463,9 @@ export default class TorrentClient extends WebTorrent {
           } else {
             removedCount++
             await this.torrentCache.delete(torrent.infoHash)
-            await this.torrentCache.delete(torrent.name, this.torrentPath)
+            // In its own folder only (AutoGrab's, or the folder a download gets when it names another download's file):
+            // in the folder from Settings a file of this name can be another download's.
+            await this.torrentCache.delete(torrent.name, this.folderOf(torrent))
           }
         }
         this.dispatch('rescan_done')
