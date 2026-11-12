@@ -8,6 +8,7 @@ import { toast } from 'svelte-sonner'
 import { COMMON, TORRENT } from '@/modules/bridge.js'
 import { signInGate } from '@/modules/signInGate.js'
 import { tokenNote } from '@/modules/logSecrets.js'
+import { malRefreshVerdict, MAL_REFRESH_LATER, createSecondLook, askAniListWhoIsSignedIn, ANILIST_LOOK_AGAIN_MS } from '@/modules/providers/signInVerdict.js'
 import Debug from 'debug'
 const debug = Debug('ui:settings')
 
@@ -174,12 +175,35 @@ export async function ensureAniListScoreFormat () {
   }
 }
 
-export function validateToken (token, error = false) {
+/** An AniList sign-in's stored fields changed (the current account's, or one of the other profiles'). */
+function setAniListSignIn (token, change) {
+  if (alToken?.token === token) {
+    Object.assign(alToken, change)
+    localStorage.setItem('ALviewer', JSON.stringify(alToken))
+  } else {
+    profiles.update(profiles => profiles.map(profile => profile.token === token ? { ...profile, ...change } : profile))
+  }
+}
+// The clock never marks an AniList sign-in "sign in again", and a mark is not for good: AniList itself is asked whether the sign-in
+// still works (signInVerdict.js). It still works: the mark goes, and the sign-in is looked at again in a month. AniList refuses it:
+// marked, with the message. No answer (offline, AniList busy): nothing changes, asked again later.
+const aniListSecondLook = createSecondLook({
+  ask: (token) => askAniListWhoIsSignedIn(token, (url, init) => fetch(url, init)),
+  onOk: (token) => setAniListSignIn(token, { reauth: false, expires_in: Math.floor((Date.now() + ANILIST_LOOK_AGAIN_MS) / 1_000) }),
+  onRefused: (token) => validateToken(token, true, true)
+})
+
+export function validateToken (token, error = false, refused = false) {
   if (!token) return true
   const profile = alToken?.token === token ? alToken : profiles.value.find(profile => profile.token === token)
   const now = Math.floor(Date.now() / 1_000)
-  if (profile && profile.reauth) return false
-  else if (profile && !profile.reauth && ((error && !profile.expires_in) || (profile.expires_in && now >= profile.expires_in))) {
+  if (profile && profile.reauth) {
+    if (!refused) aniListSecondLook.look(token)
+    return false
+  } else if (profile && !refused && !error && profile.expires_in && now >= profile.expires_in) {
+    aniListSecondLook.look(token)
+    return true
+  } else if (profile && !profile.reauth && (refused || (error && !profile.expires_in) || (profile.expires_in && now >= profile.expires_in))) {
     // Tokens should function for ~12 months, so it's best to allow a month to "softly" expire.
     const isExpired = error || now >= (profile.expires_in + 30 * 24 * 60 * 60)
     if (alToken?.token === token) {
@@ -251,7 +275,14 @@ export async function refreshMalToken (token) {
       })
     })
   }
-  if (!refresh || refresh.length <= 0 || !response?.ok) {
+  // Only MyAnimeList's own refusal (or no refresh token at all) marks the sign-in: offline, "too many requests" or a server error is
+  // no answer about it, nothing is stored, and the client tries again (signInVerdict.js).
+  const verdict = malRefreshVerdict({ refresh, response })
+  if (verdict === 'later') {
+    debug(`MyAnimeList gave no answer about the sign-in (status ${response?.status ?? 'none'}): not marked, tried again later`)
+    return MAL_REFRESH_LATER
+  }
+  if (verdict === 'expired') {
     if (profile && !profile.reauth) {
       toast.error('Login Expired', {
         description: `Your MyAnimeList session for ${profile.viewer.data.Viewer.name} has expired. Please go to Profiles and log in again to continue syncing.`,
