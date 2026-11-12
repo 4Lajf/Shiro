@@ -16,7 +16,7 @@ import Helper from '@/modules/providers/helper.js'
 import { classifyNsfwMode } from './nsfwHosts.js'
 import { rememberGroup, lastGroupFor } from './groupAffinity.js'
 import { takenLineOf } from './releaseLine.js'
-import { deadRetriesExhausted } from './hashRematch.js'
+import { deadRetriesExhausted, giveUpReopens } from './hashRematch.js'
 import { settings as appSettings } from '@/modules/settings.js'
 import { defaults as appDefaults } from '@/modules/util.js'
 import { followShiruSource, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from './releaseIndexClient.js'
@@ -157,9 +157,15 @@ async function processTargetBody (target, settings, opts, stats) {
   }
   // The dead-swarm cap: its last dead pick left the row `skipped`, which no sweep may search
   // again. It waits on the pending-decisions banner; a hand grab or retry still runs.
-  if (deadRetriesExhausted({ status: flags?.grabStatus, reason: flags?.grabReason, deadRetries: flags?.deadRetries }) && !opts.manual) {
-    debug(`skip dead-swarm cap ${target.anilistId}:${target.nextEpisode}`)
-    return
+  const givenUp = { status: flags?.grabStatus, reason: flags?.grabReason, deadRetries: flags?.deadRetries, updatedAt: flags?.grabUpdatedAt }
+  if (deadRetriesExhausted(givenUp) && !opts.manual) {
+    // Not for good: after a day, or when the server says there is something new for the episode, it gets its tries again.
+    if (!giveUpReopens(givenUp, { event: !!opts.event })) {
+      debug(`skip dead-swarm cap ${target.anilistId}:${target.nextEpisode}`)
+      return
+    }
+    debug(`given-up ${target.anilistId}:${target.nextEpisode} is looked at again (${opts.event ? 'something new on the server' : 'a day has passed'})`)
+    await SEASONAL.upsertGrab({ anilistId: target.anilistId, episode: target.nextEpisode, status: 'failed', reason: 'dead_swarm', deadRetries: 0 })
   }
   // A post handed to the viewer's Usenet download program: the program says how the job ended (nzbJobRetry.js). While it runs, and
   // once it finished, the episode stays taken and nothing is handed over again. A failed one is remembered, and the episode is
@@ -516,7 +522,7 @@ export async function checkNow (opts = {}) {
   return sweepPromise
 }
 
-async function runSweep ({ manual = false, anilistId, episode, preferredGroup = '', statuses = null, askedMedia = null } = {}) {
+async function runSweep ({ manual = false, anilistId, episode, preferredGroup = '', statuses = null, askedMedia = null, event = false } = {}) {
   const settings = getSeasonalSettings()
   const asked = !!askedMedia
   // `askedMedia` (the app's stored data of the show): one episode of a show the viewer asked for with "Download when available" (whenAvailableCore.js). The click is the
@@ -591,7 +597,7 @@ async function runSweep ({ manual = false, anilistId, episode, preferredGroup = 
     for (let i = 0; i < targets.length; i++) {
       // Space out show searches on automatic polls so cascades don't back-to-back hammer APIs.
       if (!manual && i > 0) await sleep(SEARCH_GAP_MS)
-      await processTarget(targets[i], settings, { manual }, stats)
+      await processTarget(targets[i], settings, { manual, event }, stats)
     }
 
     await refreshGrabQueue()
@@ -646,7 +652,7 @@ export function startGrabClient () {
   // waiting for the timer (which only covers shows airing today).
   startStatusBridge({ onGaveUp: checkEpisode })
   // Episodes that could not be got arrive by themselves (owner 2026-11-10, always on): checked here when automatic downloads are on.
-  startWaitingForRelease({ check: (ep) => checkEpisode({ anilistId: ep.anilistId, episode: ep.episode, statuses: WAITED_STATUSES, askedMedia: ep.asked ? ep.media : null }), grabQueue })
+  startWaitingForRelease({ check: (ep) => checkEpisode({ anilistId: ep.anilistId, episode: ep.episode, statuses: WAITED_STATUSES, askedMedia: ep.asked ? ep.media : null, event: true }), grabQueue })
 
   SEASONAL.onQueueUpdated((queue) => {
     grabQueue.value = Array.isArray(queue) ? queue : []
@@ -702,9 +708,9 @@ const WAITED_STATUSES = CHECKED_STATUSES
  * would not be looked at.
  * @param {{ anilistId: number, episode: number, statuses?: string[] | null, askedMedia?: any }} o
  */
-async function checkEpisode ({ anilistId, episode, statuses = null, askedMedia = null }) {
+async function checkEpisode ({ anilistId, episode, statuses = null, askedMedia = null, event = false }) {
   while (sweepPromise) await sweepPromise.catch(() => {})
-  return checkNow({ manual: false, anilistId, episode, statuses, askedMedia })
+  return checkNow({ manual: false, anilistId, episode, statuses, askedMedia, event })
 }
 
 /**
@@ -719,7 +725,7 @@ async function wakeForReleaseIndexEvent ({ anilistId, episode }) {
   if (s.autoGrab && Helper.isAuthorized()) {
     const entry = (await getSeasonalListEntries()).find((e) => Number(e.media?.id) === anilistId)
     if (entry && Number(entry.progress || 0) < episode) {
-      await checkEpisode({ anilistId, episode })
+      await checkEpisode({ anilistId, episode, event: true })
       return
     }
   }

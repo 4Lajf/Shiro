@@ -5,6 +5,9 @@
 // - Not judged: a download the viewer paused, one queued behind higher-priority downloads, a slow one still receiving, and
 //   anything while the computer is offline.
 // - The third stuck release in a row ends the tries (the episode then waits for the viewer).
+// - Not for good (owner 2026-11-11: "doing anything as final is scary"): a given-up episode gets its tries again a day later, or at
+//   once when the server says there is something new for it; a download held back while an episode is watched is not stuck; and a
+//   download that arrives clears the count.
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/stuck-download-selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
@@ -13,7 +16,9 @@ const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
 const stubs = {
   '/common/modules/torrent.js': stub('const s = globalThis.__stores; export const stagingTorrents = s.staging, seedingTorrents = s.seeding, completedTorrents = s.completed, loadedTorrent = s.loaded, loadingSession = s.loading'),
   '/common/modules/networking.js': stub('export const status = globalThis.__stores.network'),
-  '/common/modules/seasonal/grab/enqueue.js': stub('export async function isAlreadyLocal () { return false }')
+  '/common/modules/seasonal/grab/enqueue.js': stub('export async function isAlreadyLocal () { return !!globalThis.__arrived }'),
+  '/common/modules/seasonal/grab/notify.js': stub('export async function notifyGrabReady () {}'),
+  '/common/modules/seasonal/grab/localDisk.js': stub('export function scheduleLocalDiskScan () {}')
 }
 register(stub(`
 const stubs = ${JSON.stringify(stubs)}
@@ -51,6 +56,7 @@ globalThis.seasonal = {
 }
 
 const { startStatusBridge, requestStatusBridgeSync } = await import('../common/modules/seasonal/grab/statusBridge.js')
+const { giveUpReopens, deadRetriesExhausted, GIVE_UP_REOPEN_MS, MAX_DEAD_RETRIES } = await import('../common/modules/seasonal/grab/hashRematch.js')
 const gaveUp = []
 /** Wait for `ok()` to hold. The limit is no time the test depends on: it only ends a run in which the awaited thing never happens. */
 const until = async (ok, what) => {
@@ -170,6 +176,38 @@ await fresh({ status: 'queued', deadRetries: 2 }, { staging: [idle()] })
 await pass(6)
 assert.deepEqual(verdicts(), [['skipped', 3]])
 assert.deepEqual(gaveUp, [], 'the episode now waits for the viewer')
+
+// Held back while an episode is being watched ("Streamed Download" gives the watched file the whole connection): waiting, not
+// stuck. Before, watching one episode for five minutes counted a stuck pick against every other download.
+await fresh({ status: 'queued' }, { staging: [idle({ waiting: true })] })
+await pass(30)
+assert.deepEqual(verdicts(), [], 'held back while something is watched is not stuck')
+stores.staging.value = [idle({ waiting: false })]
+await pass(4)
+assert.deepEqual(verdicts(), [], 'its five minutes start when it is let go')
+await pass(2)
+assert.deepEqual(verdicts(), [['failed', 1]])
+
+// A download that arrives clears the count of stuck picks: a later release of the same episode starts from none.
+globalThis.__arrived = true
+await fresh({ status: 'downloading', deadRetries: 2 }, { seeding: [{ infoHash: HASH, progress: 1, done: true }] })
+const arrived = upserts.find((e) => e.status === 'ready')
+assert.ok(arrived, 'the episode is recorded as downloaded')
+assert.equal(arrived.deadRetries, 0, 'and its stuck picks no longer count')
+globalThis.__arrived = false
+
+// Given up is not for good. `giveUpReopens` is what the check asks before it leaves a given-up episode alone (client.js).
+const t0 = 1_800_000_000_000
+const givenUp = { status: 'skipped', reason: 'dead_swarm', deadRetries: MAX_DEAD_RETRIES, updatedAt: t0 }
+assert.equal(deadRetriesExhausted(givenUp), true)
+assert.equal(giveUpReopens(givenUp, { now: t0 + 60_000 }), false, 'a minute later it is still left alone')
+assert.equal(giveUpReopens(givenUp, { now: t0 + GIVE_UP_REOPEN_MS - 1 }), false)
+assert.equal(giveUpReopens(givenUp, { now: t0 + GIVE_UP_REOPEN_MS }), true, 'a day later it gets its tries again')
+assert.equal(giveUpReopens(givenUp, { now: t0 + 60_000, event: true }), true, 'at once when the server says there is something new for it')
+assert.equal(giveUpReopens({ ...givenUp, status: 'failed' }, { now: t0 + 2 * GIVE_UP_REOPEN_MS }), false, 'an episode that is not given up is not what this is about')
+assert.equal(giveUpReopens({ ...givenUp, reason: 'no_result' }, { event: true }), false)
+assert.equal(giveUpReopens(null, { event: true }), false)
+assert.equal(GIVE_UP_REOPEN_MS, 24 * 60 * 60_000, 'one day')
 
 console.log('stuck-download selftest: ok')
 process.exit(0)

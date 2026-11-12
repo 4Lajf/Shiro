@@ -133,7 +133,7 @@ Object.assign(seasonal, {
   ledgerFlags: async ({ anilistId, episode, infoHash }) => {
     const ev = ledger.grabs[`${anilistId}:${episode}`]
     return { seenHash: !!infoHash && ledger.seen.has(infoHash), claimedEpisode: !!ev && ['queued', 'downloading', 'ready'].includes(ev.status), declined: false,
-      grabStatus: ev?.status || null, grabReason: ev?.reason || null, grabHash: ev?.hash || null, deadRetries: Number(ev?.deadRetries) || 0,
+      grabStatus: ev?.status || null, grabReason: ev?.reason || null, grabHash: ev?.hash || null, deadRetries: Number(ev?.deadRetries) || 0, grabUpdatedAt: Number(ev?.updatedAt) || 0,
       grabNzbJob: ev?.nzbJob || null, nzbFailed: Array.isArray(ev?.nzbFailed) ? ev.nzbFailed : [] }
   },
   // The Usenet download program's answer about a job (`jobs.outcome`; null: still running).
@@ -320,17 +320,24 @@ await ok('private-tracker-only and dangerous picks are refused (owner 2026-11-03
   assert.deepEqual(taken(), [])
 })
 
-await ok('a used-up dead-swarm cap: the automatic poll never asks the episode again; a hand grab still does', async () => {
+await ok('a used-up dead-swarm cap: the automatic poll leaves the episode alone for a day, then asks again; a hand grab always does', async () => {
   freshPoll()
   const key = `${TARGET.anilistId}:1`
-  ledger.grabs[key] = { anilistId: TARGET.anilistId, episode: 1, status: 'skipped', reason: 'dead_swarm', deadRetries: 3, hash: hex('e') }
+  ledger.grabs[key] = { anilistId: TARGET.anilistId, episode: 1, status: 'skipped', reason: 'dead_swarm', deadRetries: 3, hash: hex('e'), updatedAt: Date.now() - 60_000 }
   const out = await poll()
   assert.equal(out.ok, true, String(out.error))
   assert.deepEqual(taken(), [], 'nothing enqueued')
   assert.deepEqual(events, [], 'the held row is left as it is, for the banner')
   assert.deepEqual([index.asked, index.requests], [[], 0], 'nothing asked of the server')
+  // Given up a day ago (owner 2026-11-11: "doing anything as final is scary"): the episode gets its tries again, its count from none.
   freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiru', kind: 'torrent' }) } })
-  ledger.grabs[key] = { anilistId: TARGET.anilistId, episode: 1, status: 'skipped', reason: 'dead_swarm', deadRetries: 3 }
+  ledger.grabs[key] = { anilistId: TARGET.anilistId, episode: 1, status: 'skipped', reason: 'dead_swarm', deadRetries: 3, hash: hex('e'), updatedAt: Date.now() - 24 * 60 * 60_000 - 1_000 }
+  const later = await poll()
+  assert.equal(later.ok, true, String(later.error))
+  assert.deepEqual([events[0]?.status, events[0]?.reason, events[0]?.deadRetries], ['failed', 'dead_swarm', 0], 'a day later the count starts over')
+  assert.equal(taken().length, 1, 'and the episode is picked again by itself')
+  freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiru', kind: 'torrent' }) } })
+  ledger.grabs[key] = { anilistId: TARGET.anilistId, episode: 1, status: 'skipped', reason: 'dead_swarm', deadRetries: 3, updatedAt: Date.now() }
   const manual = await client.grabShow({ anilistId: TARGET.anilistId, episode: 1 })
   assert.equal(manual.ok, true, String(manual.error))
   assert.equal(taken().length, 1, 'a hand grab still runs')

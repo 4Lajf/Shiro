@@ -35,6 +35,13 @@ function sessionReady () {
   return !!stores && stores.loadingSession?.value === false
 }
 
+/** The downloads whose folder cannot be reached at this start (torrent.js `awayTorrents`), as read with the lists of the look that runs. */
+let awayNow = new Set()
+/** Whether the engine said this download's folder cannot be reached at this start. @param {string} hash */
+function isAway (hash) {
+  return !!hash && awayNow.has(String(hash).toLowerCase())
+}
+
 function allTorrents () {
   if (!stores) return []
   const list = []
@@ -139,6 +146,8 @@ async function cleanupReadyOrphans (queue, byHash) {
       continue
     }
     if (local) continue
+    // Its folder cannot be reached at this start: the download is not gone, and the episode is not fetched a second time.
+    if (isAway(hash)) continue
     if (hash && byHash.has(hash)) {
       // The swarm is still present, but its root hash is not proof for this target.  Downgrade
       // stale/legacy ready rows instead of preserving an attractive but false completion.
@@ -179,6 +188,8 @@ async function syncOnce () {
   }
 
   const torrents = allTorrents()
+  // Read with the lists, in one go: a look never judges a download by old lists and a newer "away" set.
+  awayNow = new Set(stores.awayTorrents?.value || [])
   const byHash = new Map(torrents.map((t) => [String(t.infoHash || '').toLowerCase(), t]))
   const now = Date.now()
   const ready = sessionReady()
@@ -187,7 +198,8 @@ async function syncOnce () {
   // computer offline nothing can arrive for any release, so nothing is judged and every wait starts again once it is back.
   const offline = stores.network?.value === 'offline'
   const staged = new Map((stores.stagingTorrents.value || []).map((t) => [String(t.infoHash || '').toLowerCase(), t]))
-  for (const [hash, t] of staged) stallClock.note(hash, t, now, { held: offline || !!t.priorityPaused })
+  // `waiting`: held back while an episode is being watched ("Streamed Download" gives the watched file the whole connection).
+  for (const [hash, t] of staged) stallClock.note(hash, t, now, { held: offline || !!t.priorityPaused || !!t.waiting })
   stallClock.keepOnly(new Set(staged.keys()))
 
   const active = (queue || []).filter((ev) =>
@@ -214,7 +226,7 @@ async function syncOnce () {
       }
       // A download that has received nothing for five minutes, whether it never started or stopped part-way, is given up so
       // the next release gets a turn; the alternative is an episode that sits behind a torrent nobody is sending.
-      if (!offline && next.status !== 'ready' && next.status !== 'failed' && next.reason !== 'paused' && staged.has(hash) && !staged.get(hash).priorityPaused) {
+      if (!offline && next.status !== 'ready' && next.status !== 'failed' && next.reason !== 'paused' && staged.has(hash) && !staged.get(hash).priorityPaused && !staged.get(hash).waiting) {
         const { dead, exhausted } = deadSwarmVerdict(ev, { now, idleSince: stallClock.idleSince(hash) })
         if (dead) {
           const deadRetries = (Number(ev.deadRetries) || 0) + 1
@@ -242,7 +254,9 @@ async function syncOnce () {
         status: next.status,
         updatedAt: now,
         reason: next.reason || null,
-        ...(next.reason == null ? { detail: undefined } : (next.detail ? { detail: next.detail } : {}))
+        ...(next.reason == null ? { detail: undefined } : (next.detail ? { detail: next.detail } : {})),
+        // A download that arrived: earlier stuck picks of this episode no longer count against a later one.
+        ...(next.status === 'ready' && ev.deadRetries ? { deadRetries: 0 } : {})
       }
       await SEASONAL.upsertGrab(updated)
       if (next.status === 'ready') {
@@ -262,6 +276,8 @@ async function syncOnce () {
 
     // Stores empty during restore/crash — never treat as deleted yet.
     if (!ready) continue
+    // Its folder cannot be reached at this start (a drive not plugged in): not deleted, so nothing is fetched again.
+    if (isAway(hash)) continue
 
     const age = now - Number(ev.updatedAt || 0)
 
@@ -332,7 +348,8 @@ export async function startStatusBridge ({ onGaveUp: gaveUp = null } = {}) {
       seedingTorrents: mod.seedingTorrents,
       completedTorrents: mod.completedTorrents,
       loadedTorrent: mod.loadedTorrent,
-      loadingSession: mod.loadingSession
+      loadingSession: mod.loadingSession,
+      awayTorrents: mod.awayTorrents
     }
     stores.stagingTorrents.subscribe(scheduleSync)
     stores.seedingTorrents.subscribe(scheduleSync)

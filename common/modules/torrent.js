@@ -91,6 +91,12 @@ const resumedAt = new Map()
 const RESUME_GRACE_MS = 20_000
 export const seedingTorrents = writable([])
 export const completedTorrents = writable([])
+/**
+ * Downloads the engine could not read at this start because their folder cannot be reached (client/lib/placeState.js): not in the
+ * lists above, and not removed either. AutoGrab leaves their episodes alone (statusBridge.js).
+ * @type {import('simple-store-svelte').Writable<Set<string>>}
+ */
+export const awayTorrents = writable(new Set())
 
 /**
  * The last per-episode rows the worker reported for each torrent. The worker sends rows only
@@ -278,6 +284,11 @@ connectTorrentPort().then(() => {
     cache.setEntry(caches.GENERAL, 'loadedTorrent', detail)
     debug(`Got loaded request for torrent:`, detail?.infoHash)
     deduplicate(detail?.infoHash)
+  })
+
+  TORRENT.onAway?.(detail => {
+    debug(`Downloads whose folder cannot be reached:`, JSON.stringify(detail))
+    awayTorrents.set(new Set((Array.isArray(detail) ? detail : []).map(hash => String(hash).toLowerCase())))
   })
 
   TORRENT.onUntrack(detail => {
@@ -583,6 +594,7 @@ function setupTorrentClient() {
   stagingTorrents.value = []
   seedingTorrents.value = []
   completedTorrents.value = []
+  awayTorrents.value = new Set()
   if (!settings.value.disableStartupTorrent) TORRENT.restoreSession(cache.getEntry(caches.GENERAL, 'stagingTorrents').filter(Boolean), cache.getEntry(caches.GENERAL, 'seedingTorrents').filter(Boolean), cache.getEntry(caches.GENERAL, 'completedTorrents').filter(Boolean), cache.getEntry(caches.GENERAL, 'loadedTorrent'))
   else {
     debug(`Unloading torrent(s) from previous session`)

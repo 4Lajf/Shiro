@@ -1,6 +1,7 @@
 import Debug from 'debug'
 import { wantedProgress } from '@/modules/torrentSelection.js'
 import { removeTorrentFiles } from '@client/lib/torrentFiles.js'
+import { placeState, savedEntryState } from '@client/lib/placeState.js'
 
 const debug = Debug('torrent:finished')
 
@@ -42,6 +43,9 @@ function othersSharing (torrent) {
 }
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms).unref?.())
+
+/** A finished row whose files' folder cannot be reached at this start: marked for this run only (never saved as such). */
+const awayRow = (away, row) => (row && away ? { ...row, away: true } : row)
 
 /** A row of the summary as saved, or null when it is not one. */
 function savedRow (raw) {
@@ -147,24 +151,37 @@ export default class FinishedShelf {
     for (const hash of unknown) {
       if (client.destroyed) return
       const cache = await client.torrentCache.get(hash)
-      if (!cache?.infoHash || !(await client.torrentCache.exists(cache.name, client.folderOf(cache)))) {
+      if (!cache?.infoHash) {
+        // No saved entry because its folder cannot be reached (placeState.js): kept, asked again at the next start.
+        if (await savedEntryState(client.torrentCache, hash) === 'away') client.noteAway?.(hash)
+        else client.dispatch('untrack', hash)
+        continue
+      }
+      const files = await placeState(client.folderOf(cache), cache.name)
+      if (files === 'gone') {
         client.dispatch('untrack', hash)
         continue
       }
       const { done, wantedSize } = await client.savedStats(cache)
-      // Not finished after all: it downloads the rest, as it always did.
-      if (!done) client.addTorrent(cache, cache)
+      // Not finished after all: it downloads the rest, as it always did (not into a folder that cannot be reached).
+      if (!done && files === 'there') client.addTorrent(cache, cache)
+      else if (!done) client.noteAway?.(hash)
       else {
-        this.rows.set(hash, savedRow({ name: cache.name, size: cache.length || 0, wantedSize, addedAt: Number(cache.cachedAt) || Date.now(), folder: client.folderOf(cache), paused: cache.paused, streamOnly: cache.streamOnly }))
+        this.rows.set(hash, awayRow(files === 'away', savedRow({ name: cache.name, size: cache.length || 0, wantedSize, addedAt: Number(cache.cachedAt) || Date.now(), folder: client.folderOf(cache), paused: cache.paused, streamOnly: cache.streamOnly })))
         // Rows appear as they are read, a few at a time.
         client.reportSoon()
       }
     }
-    // A download whose files are gone leaves the list, as it always did.
+    // A download whose files are gone leaves the list, as it always did. One whose folder cannot be reached keeps its row.
     const names = [...this.rows].filter(([hash]) => !unknown.includes(hash))
     for (let at = 0; at < names.length; at += 25) {
       await Promise.all(names.slice(at, at + 25).map(async ([hash, row]) => {
-        if (await client.torrentCache.exists(row.name, row.folder)) return
+        const files = await placeState(row.folder, row.name)
+        if (files === 'there') return
+        if (files === 'away') {
+          row.away = true
+          return
+        }
         this.rows.delete(hash)
         client.dispatch('untrack', hash)
       }))
@@ -221,7 +238,8 @@ export default class FinishedShelf {
     if (client.destroyed) return
     const limit = Number(client.settings.seedingLimit) > 0 ? Number(client.settings.seedingLimit) : Infinity
     const loaded = this.loaded()
-    const ranked = [...this.rows].filter(([, row]) => !row.paused).sort((a, b) => b[1].addedAt - a[1].addedAt)
+    // A download whose folder cannot be reached is not loaded: there is nothing of it to share until it can.
+    const ranked = [...this.rows].filter(([, row]) => !row.paused && !row.away).sort((a, b) => b[1].addedAt - a[1].addedAt)
     const share = new Set(limit === Infinity ? ranked.map(([hash]) => hash) : this.rarest(ranked, limit, loaded))
     this.shared = share
     for (const [hash, row] of ranked) {
@@ -381,7 +399,8 @@ export default class FinishedShelf {
           paused: !!row.paused,
           stopped: true,
           // Not shared because the limit's places went to rarer downloads (the card says so); a paused one is the viewer's own.
-          stoppedByLimit: !row.paused && Number(this.client.settings.seedingLimit) > 0
+          stoppedByLimit: !row.paused && !row.away && Number(this.client.settings.seedingLimit) > 0,
+          ...(row.away ? { away: true } : {})
         })
       }
     }
