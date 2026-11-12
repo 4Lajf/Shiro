@@ -2,7 +2,7 @@ import { writable } from 'simple-store-svelte'
 import { SEASONAL } from '@/modules/bridgeShiru.js'
 import { getSeasonalSettings, seasonalSettings } from '../settings.js'
 import { buildGrabWorkQueue } from './workQueue.js'
-import { inQuietHours, groupPreferencesFor } from './grabPrefs.js'
+import { inQuietHours, msUntilQuietEnds, groupPreferencesFor } from './grabPrefs.js'
 import { servedDeliveryFor, rankedDeliveryFor, foreignOnlyMatches, servedPrivatelyAvailable } from './servedDelivery.js'
 import { rankPrefsFor, picksDifferently } from './rankPrefs.js'
 import { DEFAULT_SEASONAL } from '../defaults.js'
@@ -24,7 +24,7 @@ import { servedPreflight } from './servedPreflight.js'
 import { usenetDownloadReady, nzbBlockedReason } from './usenetReady.js'
 import { nzbJobState, failedPostsOf, withFailedPost, postOf } from './nzbJobRetry.js'
 import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
-import { startWaitingForRelease, onWaitedChange } from './waitingForRelease.js'
+import { startWaitingForRelease, onWaitedChange, catchUpWaiting } from './waitingForRelease.js'
 import { CHECKED_STATUSES } from './waitingEpisodes.js'
 import { adultAllowed } from './sukebei.js'
 import Debug from 'debug'
@@ -526,6 +526,39 @@ async function takeServedDelivery (target, served, stats, { privatelyAvailable =
 }
 
 /**
+ * Quiet hours hold nothing back for good (half-built audit HB07; owner 2026-11-11: nothing final in silence). A check of one
+ * episode that quiet hours stopped (the server said a release appeared at 01:20, quiet until 08:00) is remembered, and when the
+ * quiet hours end it is made, with the catch-up of every waited-for episode (waitingForRelease.js). Before, such a release was
+ * fetched only after a restart, a reconnect or a later word from the server. Kept in memory: a restart runs the catch-up anyway.
+ */
+/** @type {Map<string, { anilistId: number, episode: number, statuses: string[] | null, askedMedia: any }>} */
+const stoppedByQuiet = new Map()
+let quietEndTimer = null
+/** @param {{ start: string, end: string } | null | undefined} quietHours */
+function atQuietEnd (quietHours) {
+  if (quietEndTimer) return
+  const ms = msUntilQuietEnds(Date.now(), quietHours)
+  if (!ms) return
+  // A few seconds past the minute, so the clock is surely out of the quiet hours.
+  quietEndTimer = setTimeout(() => { quietEndTimer = null; quietHoursEnded().catch((e) => debug('the check after quiet hours failed', e)) }, ms + 5_000)
+  quietEndTimer.unref?.()
+}
+/**
+ * The quiet hours are over (or were switched off): the checks they stopped are made now. Still quiet (the viewer moved the
+ * end): waits for the new end.
+ * @returns {Promise<number>} how many stopped checks were made
+ */
+export async function quietHoursEnded () {
+  const quietHours = getSeasonalSettings().quietHours
+  if (inQuietHours(Date.now(), quietHours)) { atQuietEnd(quietHours); return 0 }
+  const stopped = [...stoppedByQuiet.values()]
+  stoppedByQuiet.clear()
+  for (const ep of stopped) await checkEpisode({ ...ep, event: true }).catch((e) => debug('a check stopped by quiet hours failed', e))
+  await catchUpWaiting().catch((e) => debug('catch-up after quiet hours failed', e))
+  return stopped.length
+}
+
+/**
  * One work-queue sweep: search → match → enqueue.
  * @param {{ manual?: boolean, anilistId?: number, episode?: number, preferredGroup?: string }} [opts]
  */
@@ -553,6 +586,9 @@ async function runSweep ({ manual = false, anilistId, episode, preferredGroup = 
   grabMeta.value = { ...grabMeta.value, quiet }
   if (quiet && !manual && !everyShow) {
     debug('skip: quiet hours')
+    // Not lost: one episode's check is made when the quiet hours end, with the catch-up of every waited-for episode.
+    if (anilistId != null && episode != null) stoppedByQuiet.set(`${anilistId}:${episode}`, { anilistId, episode, statuses, askedMedia })
+    atQuietEnd(settings.quietHours)
     grabMeta.value = { ...grabMeta.value, nextPollAt: Date.now() + POLL_INTERVAL_SEC * 1000 }
     return { ok: false, reason: 'quiet_hours' }
   }

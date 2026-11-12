@@ -52,6 +52,7 @@ export async function notifyCanDownload (ev) { (globalThis.__notified ||= []).pu
   // Waiting for a release has its own selftest (waiting-episodes-selftest.mjs); here a change it would get is only recorded.
   '/common/modules/seasonal/grab/waitingForRelease.js': stub(`
 export function startWaitingForRelease () {}
+export async function catchUpWaiting () { globalThis.__caughtUp = (globalThis.__caughtUp || 0) + 1; return 0 }
 export async function onWaitedChange (ep) { (globalThis.__waited ||= []).push(ep); return 'ignored' }`)
 }
 register(stub(`
@@ -928,6 +929,39 @@ await ok('"Download missing episodes" looks at every show with an episode waitin
 // a list's by this mark. Every one of this test's asks is the automatic download's or a hand grab's.
 assert.ok(everyRankAsk.length >= 15, `the test asked ${everyRankAsk.length} times`)
 assert.deepEqual(everyRankAsk.filter((a) => a.for !== 'download'), [], 'every ask for a download says so')
+
+// —— Quiet hours hold nothing back for good (half-built audit HB07) ——
+await ok('a check that quiet hours stopped is made when they end, with the catch-up of the waited-for episodes; nothing is taken while they last', async () => {
+  const hhmm = (ms) => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
+  const { msUntilQuietEnds, inQuietHours } = await import('../common/modules/seasonal/grab/grabPrefs.js')
+  const quiet = { start: hhmm(Date.now() - 60 * 60_000), end: hhmm(Date.now() + 60 * 60_000) }
+  freshPoll()
+  globalThis.__caughtUp = 0
+  updateSeasonalSettings({ quietHours: quiet })
+  try {
+    // The server says a release appeared (one episode's check), and the timer's own check: both stopped.
+    assert.equal((await client.checkNow({ manual: false, anilistId: TARGET.anilistId, episode: 1, event: true })).reason, 'quiet_hours')
+    assert.equal((await poll()).reason, 'quiet_hours')
+    assert.deepEqual(taken(), [])
+    assert.equal(await client.quietHoursEnded(), 0, 'still quiet: nothing is checked, it waits for the end')
+    assert.deepEqual([taken(), globalThis.__caughtUp], [[], 0])
+  } finally {
+    updateSeasonalSettings({ quietHours: null })
+  }
+  // They end: the stopped check is made, and the waited-for episodes are caught up.
+  assert.equal(await client.quietHoursEnded(), 1)
+  assert.deepEqual([taken(), globalThis.__caughtUp], [[HASH_A], 1])
+  assert.equal(await client.quietHoursEnded(), 0, 'once: nothing is checked a second time')
+  assert.deepEqual(taken(), [HASH_A])
+  // How long until they end, for the timer.
+  const at = (h, m, s = 0) => new Date(2026, 10, 12, h, m, s).getTime()
+  assert.equal(msUntilQuietEnds(at(1, 20), { start: '01:00', end: '08:00' }), (6 * 60 + 40) * 60_000)
+  assert.equal(msUntilQuietEnds(at(23, 30, 30), { start: '22:00', end: '06:00' }), (6 * 60 + 30) * 60_000 - 30_000, 'over midnight')
+  assert.equal(msUntilQuietEnds(at(7, 59, 59), { start: '01:00', end: '08:00' }), 1000)
+  assert.equal(msUntilQuietEnds(at(9, 0), { start: '01:00', end: '08:00' }), 0, 'outside them')
+  assert.equal(msUntilQuietEnds(at(9, 0), null), 0)
+  assert.equal(inQuietHours(at(1, 20) + msUntilQuietEnds(at(1, 20), { start: '01:00', end: '08:00' }), { start: '01:00', end: '08:00' }), false, 'at that moment they are over')
+})
 
 connectReleaseIndex({ url: '' })
 // The relations table refresh (ensureRelations, not a release search) may try GitHub; no release source is ever asked.

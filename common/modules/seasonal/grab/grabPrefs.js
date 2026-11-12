@@ -75,3 +75,18 @@ export function inQuietHours (now = Date.now(), quietHours) {
   // overnight e.g. 22:00–06:00 wraps
   return cur >= start || cur < end
 }
+
+/**
+ * How long until the quiet hours that hold now are over, in milliseconds; 0 outside them.
+ * @param {Date | number} [now]
+ * @param {{ start: string, end: string } | null | undefined} quietHours
+ * @returns {number}
+ */
+export function msUntilQuietEnds (now = Date.now(), quietHours) {
+  if (!inQuietHours(now, quietHours)) return 0
+  const d = new Date(now)
+  const [eh, em] = quietHours.end.split(':').map(Number)
+  const cur = d.getHours() * 60 + d.getMinutes()
+  const minutes = ((eh * 60 + em - cur) % 1440 + 1440) % 1440 || 1440
+  return Math.max(1000, minutes * 60_000 - d.getSeconds() * 1000 - d.getMilliseconds())
+}
