@@ -148,7 +148,7 @@ malClient.userID.refresh_in = nowSec() - 60
 const fourth = await malClient.getUserLists({ sort: 'list_updated_at' })
 assert.equal(stored().reauth, true, "MyAnimeList's own refusal marks the sign-in")
 assert.equal(globalThis.__toasts.length, 1)
-assert.equal(globalThis.__toasts[0][0], 'Login Expired')
+assert.equal(globalThis.__toasts[0][0], 'Sign-in expired')
 assert.equal(fourth?.data, undefined)
 const asksBefore = calls.length
 await malClient.getUserLists({ sort: 'list_updated_at' })
