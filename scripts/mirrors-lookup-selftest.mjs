@@ -4,7 +4,7 @@
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/mirrors-lookup-selftest.mjs
 import assert from 'node:assert/strict'
 import { createReleaseIndexClient, RELEASE_INDEX_TIMEOUT_MS, RELEASE_INDEX_MIRRORS_TIMEOUT_MS } from '../common/modules/seasonal/grab/releaseIndexClient.js'
-import { mirrorsFor, rowMirrors } from '../common/modules/seasonal/grab/mirrorsLookup.js'
+import { mirrorsFor, rowMirrors, knownMirrorCount, lookedUpMirrors, REMOVED_HIDES_MS } from '../common/modules/seasonal/grab/mirrorsLookup.js'
 
 let passed = 0
 async function ok (name, fn) {
@@ -112,6 +112,25 @@ try {
     const nzb = client({ status: 'ok', mirrors: found.mirrors })
     await mirrorsFor({ kind: 'nzb', hash: H }, { client: nzb, sourceOn: true })
     assert.equal(nzb.asked, 0, 'a Usenet row has no torrent mirrors to ask for')
+  })
+
+  // Owner 2026-11-11: "doing anything as final is scary". A "taken down" answer set the row's count to 0 for the session, so its
+  // Mirrors button stayed hidden until restart although the server's stored mark can be wrong.
+  await ok('button: "taken down" hides a row\'s Mirrors button for ten minutes, then the server\'s own count shows again', async () => {
+    const G = 'cd'.repeat(20)
+    const row = { hash: G, title: '[G] Show - 02', mirrors: [], mirrorCount: 3 }
+    const client = (answer) => ({ async mirrors () { return answer } })
+    const t0 = 1_000_000
+    assert.equal(knownMirrorCount(row, lookedUpMirrors.value, t0), 3, 'before any lookup: the server\'s count')
+    assert.equal((await mirrorsFor(row, { client: client({ status: 'deleted' }), sourceOn: true, now: t0 })).removed, true)
+    assert.equal(knownMirrorCount(row, lookedUpMirrors.value, t0 + 1), 0, 'hidden right after')
+    assert.equal(knownMirrorCount(row, lookedUpMirrors.value, t0 + REMOVED_HIDES_MS - 1), 0)
+    assert.equal(knownMirrorCount(row, lookedUpMirrors.value, t0 + REMOVED_HIDES_MS), 3, 'ten minutes later the count is back, and a click asks again')
+    // Asked again and found: the links count, at once.
+    await mirrorsFor(row, { client: client({ status: 'deleted' }), sourceOn: true, now: t0 + REMOVED_HIDES_MS })
+    assert.equal(knownMirrorCount(row, lookedUpMirrors.value, t0 + REMOVED_HIDES_MS + 5), 0, 'still taken down: hidden again')
+    await mirrorsFor(row, { client: client({ status: 'ok', mirrors: found.mirrors }), sourceOn: true, now: t0 + REMOVED_HIDES_MS + 10 })
+    assert.equal(knownMirrorCount(row, lookedUpMirrors.value, t0 + REMOVED_HIDES_MS + 11), 1, 'found after all: shown')
   })
 
   console.log(`mirrors-lookup-selftest: ${passed} passed`)

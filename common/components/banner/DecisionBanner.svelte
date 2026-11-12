@@ -70,7 +70,7 @@
               class='decision-dismiss'
               title='Dismiss'
               aria-label='Dismiss'
-              use:click={() => dismissDecision(decision.anilistId, decision.episode)}
+              use:click={() => dismissDecision(decision.anilistId, decision.episode, decision.reason)}
             >
               <X size='1.4rem' />
             </button>

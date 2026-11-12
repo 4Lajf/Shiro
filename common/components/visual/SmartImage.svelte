@@ -51,6 +51,16 @@
     if (index < filteredImages.filter(Boolean).length - 1) index += 1
     else failed = true
   }
+  // Every address failed (the connection was away at that moment): tried again from the first one when the connection is
+  // back. It stayed hidden until the card was drawn anew (owner 2026-11-11: nothing final in silence).
+  function retryWhenBack () {
+    if (!failed) return
+    failed = false
+    painted = false
+    resolvedImages = []
+    index = 0
+    filteredImages = [...filteredImages]
+  }
   function validate(event) {
     const image = event.target
     if (/ytimg\.com|youtube\.com|youtube-nocookie\.com|youtu\.be/i.test(image.currentSrc || image.src) && image.naturalWidth === 120 && image.naturalHeight === 90) return handleError()
@@ -58,6 +68,7 @@
     if (!String(image.currentSrc || image.src).startsWith('data:')) painted = true
   }
 </script>
+<svelte:window on:online={retryWhenBack} />
 <img
     class={($$restProps.class ? $$restProps.class.split(' ').filter(_class => (_class !== 'cover-rotated' && _class !== 'cr-380' && _class !== 'cr-400') || !resolvedImages[index]?.includes('404')).join(' ') : '') + (color && !painted ? ' skeleton-img' : '')}
     style={style || null}

@@ -11,6 +11,12 @@ const debug = Debug('ui:seasonal:status')
 
 /** Queued with no matching torrent for this long: dismissed as an enqueue that never landed. */
 const ORPHAN_QUEUED_MS = 12_000
+/**
+ * A "queued" record that names no release (the app closed between the record's two writes) is dropped at this age, so the
+ * next check looks for the episode again. Nothing in the lists can answer for it, and it stood for good (owner 2026-11-11:
+ * nothing final in silence). Longer than fetching a release's file and handing it to the engine takes.
+ */
+export const QUEUED_NO_RELEASE_MS = 5 * 60_000
 
 let started = false
 let syncTimer = null
@@ -291,6 +297,10 @@ async function syncOnce () {
     if (ev.status === 'queued' && age >= ORPHAN_QUEUED_MS) {
       await dismissGone(ev, 'queued orphan')
     }
+  }
+
+  for (const ev of queue || []) {
+    if (ev?.status === 'queued' && !ev.hash && now - Number(ev.updatedAt || 0) >= QUEUED_NO_RELEASE_MS) await dismissGone(ev, 'queued without a release')
   }
 
   await cleanupReadyOrphans(queue, byHash)

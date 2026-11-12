@@ -1,4 +1,5 @@
 import lavenshtein from 'js-levenshtein'
+import { aniListNoAnswer } from '@/modules/notFinal.js'
 import { writable } from 'simple-store-svelte'
 import Bottleneck from 'bottleneck'
 
@@ -267,7 +268,8 @@ class AnilistClient {
         printError('Search Failed', 'Failed making request to Anilist!\nTry again in a minute.', res)
       }
     }
-    return json || res
+    // No body that can be read (an error page): an error, so nothing empty is stored in its place (notFinal.js).
+    return json || aniListNoAnswer(res)
   })
 
   /**

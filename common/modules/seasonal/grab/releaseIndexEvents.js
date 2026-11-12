@@ -144,6 +144,9 @@ export function pollReleaseIndexLatest ({ url, fetch: fetchImpl = globalThis.fet
         const res = await fetchImpl(url, { headers: { accept: 'application/json' }, signal: controller.signal })
         if (res.ok) {
           const body = await res.json()
+          // The server's own last number is below ours: it counts from the start again (its record was rebuilt). Ours would
+          // hide every entry until theirs passed it, so the file is read as at a start.
+          if (Number.isSafeInteger(body?.lastId) && last != null && body.lastId < last) last = null
           const events = (Array.isArray(body?.events) ? body.events : [])
             .filter((e) => Number.isSafeInteger(e?.id) && (last == null || e.id > last))
             .sort((a, b) => a.id - b.id)

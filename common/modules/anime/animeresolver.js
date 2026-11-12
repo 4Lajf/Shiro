@@ -1,4 +1,5 @@
 import { anilistClient, getDistanceFromTitle } from '@/modules/providers/anilist/anilist.js'
+import { agedNo } from '@/modules/notFinal.js'
 import { cache, mediaCache } from '@/modules/cache.js'
 import { anitomyscript, hasZeroEpisode } from '@/modules/anime/anime.js'
 import { chunks, matchKeys, isValidNumber } from '@/modules/util.js'
@@ -15,6 +16,9 @@ const postfix = {
 export default new class AnimeResolver {
   // name: media cache from title resolving
   animeNameCache = {}
+  // Titles whose search came back without a show's record (the search named a show, the lookup of its record missed it): not
+  // asked about again for ten minutes. They were kept as "no show" for the session (notFinal.js).
+  noShow = agedNo({ maxAgeMs: 10 * 60_000 })
 
   /**
    * @param {import('anitomyscript').AnitomyResult} obj
@@ -207,6 +211,7 @@ export default new class AnimeResolver {
       // No answer from AniList (an error, nothing at all): counted, so a caller can tell "no such show" from "not answered" (library/scan.js).
       if (!search || search?.errors) { this.lookupsUnanswered = (this.lookupsUnanswered || 0) + 1; return }
       for (const [key, media] of search) {
+        if (!media) { this.noShow.note(key); continue }
         if (!this.animeNameCache[key]) {
           debug(`Found ${key} as ${media?.id}: ${media?.title?.userPreferred}`)
           this.animeNameCache[key] = media
@@ -237,7 +242,7 @@ export default new class AnimeResolver {
     const uniq = {}
     for (const obj of parseObjs) {
       const key = this.getCacheKeyForTitle(obj)
-      if (key in this.animeNameCache) continue // skip already resolved
+      if (this.animeNameCache[key] || this.noShow.fresh(key)) continue // skip already resolved (a "no show" only while it is fresh)
       if (obj.anime_type && TYPE_EXCLUSIONS.includes((Array.isArray(obj.anime_type) ? obj.anime_type[0] : obj.anime_type).toUpperCase())) continue // skip non-episode media
       uniq[key] = obj
     }

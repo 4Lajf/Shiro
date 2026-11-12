@@ -39,7 +39,15 @@ export default class Updater {
       autoUpdater.checkForUpdates()
     })
     ipcMain.on('common:setUpdateChannel', (event, channel) => this.setUpdateChannel(channel))
-    autoUpdater.on('error', () => this.window.webContents.send('common:onUpdateAborted'))
+    autoUpdater.on('error', () => {
+      // A download that failed is no longer "downloading": the next check starts it again. It stayed set until the app was
+      // restarted, so the update never arrived in that session (owner 2026-11-11: nothing final in silence).
+      if (!this.hasUpdate) {
+        this.downloading = false
+        clearInterval(this.availableInterval)
+      }
+      this.window.webContents.send('common:onUpdateAborted')
+    })
     autoUpdater.on('update-available', (info) => {
       if (this.skipUpdate(info.version)) return
       else if (this.latestVersion !== info.version) {

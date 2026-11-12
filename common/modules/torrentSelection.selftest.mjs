@@ -5,7 +5,7 @@
 // Run: node --experimental-default-type=module common/modules/torrentSelection.selftest.mjs
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { wantedFiles, deliveredFiles, selectedFiles, wantedProgress, episodeCompanions, otherFileRows, sideFileKind, canBeBroughtIn, bringInAnswer, bringInQuestion, NO_QUESTION_EXTENSIONS } from './torrentSelection.js'
+import { wantedFiles, deliveredFiles, selectedFiles, wantedProgress, episodeCompanions, otherFileRows, sideFileKind, canBeBroughtIn, bringInAnswer, bringInQuestion, NO_QUESTION_EXTENSIONS, droppedAfterRequest } from './torrentSelection.js'
 
 let passed = 0
 const ok = (name, fn) => { fn(); passed++; console.log(`  ok ${name}`) }
@@ -276,6 +276,20 @@ ok('file kinds', () => {
   for (const [path, kind] of [['a.ass', 'subtitle'], ['a.SRT', 'subtitle'], ['a.sup', 'subtitle'], ['a.idx', 'subtitle'], ['f.ttf', 'font'], ['f.OTF', 'font'], ['f.woff2', 'font'],
     ['c.mka', 'audio'], ['c.flac', 'audio'], ['c.ac3', 'audio']]) assert.equal(sideFileKind(path), kind, path)
   for (const path of ['a.zip', 'a.rar', 'a.7z', 'a.iso', 'a.pdf', 'a.jpg', 'a.png', 'a.txt', 'a.nfo', 'a.svg', 'a.docm', 'a.mkv', 'a.ass.zip', 'ass', 'folder.ass/x']) assert.equal(sideFileKind(path), null, path)
+})
+
+// Owner 2026-11-11: "doing anything as final is scary". A file the viewer dropped from a pack was never fetched from it again:
+// queuing the same pack for that episode downloaded nothing.
+ok('a request by hand for an episode lifts the earlier drop of its file; another file\'s drop stays, and a request naming no episode lifts nothing', () => {
+  const files = [file('Pack/[G] Show - 01 [1080p].mkv'), file('Pack/[G] Show - 02 [1080p].mkv'), file('Pack/[G] Show - 03 [1080p].mkv')]
+  const dropped = [1, 2]
+  assert.deepEqual(sorted(wantedFiles(files, { intents: [{ wantedEpisodes: [2] }], dropped }).wanted), [], 'before: asked for again, still nothing is wanted')
+  const left = droppedAfterRequest(files, dropped, { wantedEpisodes: [2] })
+  assert.deepEqual(left, [2], 'episode 2\'s file is no longer dropped; episode 3\'s is')
+  assert.deepEqual(sorted(wantedFiles(files, { intents: [{ wantedEpisodes: [2] }], dropped: left }).wanted), [1], 'and it is wanted')
+  assert.deepEqual(droppedAfterRequest(files, new Set(dropped), { wantedEpisodes: [1] }), [1, 2], 'a request for another episode lifts nothing')
+  assert.deepEqual(droppedAfterRequest(files, dropped, { wantedEpisodes: [] }), [1, 2], 'a request naming no episode lifts nothing')
+  assert.deepEqual(droppedAfterRequest(files, dropped, null), [1, 2])
 })
 
 console.log(`torrentSelection selftest: ${passed} passed`)

@@ -15,17 +15,28 @@ import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
 export const lookedUpMirrors = writable(/** @type {Record<string, number>} */ ({}))
 
 /**
+ * How long a "taken down" answer hides a row's Mirrors button. The answer is the server's stored mark, and such marks have been
+ * wrong (2 of 2,237 asked on 2026-11-11); it used to hide the button until the app was restarted. After this the server's own
+ * count shows again, and a click asks anew (owner 2026-11-11: "doing anything as final is scary").
+ */
+export const REMOVED_HIDES_MS = 10 * 60_000
+/** When a lookup last heard "taken down", by info hash. @type {Map<string, number>} */
+const removedAt = new Map()
+
+/**
  * How many mirrors a row is known to have: its own links, the server's count (`mirrorCount`, a number, or absent / "unknown"), or
  * what a lookup found; null when nobody knows. The Mirrors button shows only above 0 (owner 2026-11-09: "Display only Mirrors
  * button when there are mirrors").
  * @param {any} result
  * @param {Record<string, number>} [looked]
+ * @param {number} [now]
  * @returns {number | null}
  */
-export function knownMirrorCount (result, looked = lookedUpMirrors.value) {
+export function knownMirrorCount (result, looked = lookedUpMirrors.value, now = Date.now()) {
   const own = rowMirrors(result).length
   if (own) return own
   const hash = torrentHash(result)
+  if (hash && removedAt.has(hash) && now - Number(removedAt.get(hash)) < REMOVED_HIDES_MS) return 0
   if (hash && Number.isFinite(looked?.[hash])) return looked[hash]
   const served = Number(result?.mirrorCount)
   return result?.mirrorCount != null && result.mirrorCount !== 'unknown' && Number.isFinite(served) ? served : null
@@ -45,21 +56,25 @@ function torrentHash (result) {
 
 /**
  * @param {any} result the modal row
- * @param {{ client?: { mirrors: (btih: string) => Promise<any> } | null, sourceOn?: boolean }} [o]
+ * @param {{ client?: { mirrors: (btih: string) => Promise<any> } | null, sourceOn?: boolean, now?: number }} [o]
  * @returns {Promise<{ mirrors: Array<{ label: string, url: string, host?: string }>, removed: boolean, viewPage: string | null }>}
  *   never rejects
  */
-export async function mirrorsFor (result, { client = releaseIndexClient(), sourceOn = shiruSourceEnabled() } = {}) {
+export async function mirrorsFor (result, { client = releaseIndexClient(), sourceOn = shiruSourceEnabled(), now = Date.now() } = {}) {
   const own = rowMirrors(result)
   const hash = torrentHash(result)
   if (own.length || !sourceOn || !client?.mirrors || !hash) return { mirrors: own, removed: false, viewPage: null }
   let answer = null
   try { answer = await client.mirrors(hash) } catch { answer = null }
   if (answer?.status === 'deleted') {
-    lookedUpMirrors.value = { ...lookedUpMirrors.value, [hash]: 0 }
+    // Remembered with its time, not as a count of 0: a count stands for the session (the store tells the button to look again).
+    removedAt.set(hash, now)
+    const { [hash]: _, ...rest } = lookedUpMirrors.value
+    lookedUpMirrors.value = rest
     return { mirrors: [], removed: true, viewPage: null }
   }
   if (answer?.status === 'ok' && Array.isArray(answer.mirrors)) {
+    removedAt.delete(hash)
     const mirrors = rowMirrors(answer)
     lookedUpMirrors.value = { ...lookedUpMirrors.value, [hash]: mirrors.length }
     return { mirrors, removed: false, viewPage: typeof answer.viewPage === 'string' ? answer.viewPage : null }

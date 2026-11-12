@@ -18,7 +18,7 @@ import Updater from './updater.js'
 import Dialog from './dialog.js'
 import Debug from './debugger.js'
 import log from 'electron-log'
-import { createWorkerExitRecord } from './workerExit.js'
+import { createWorkerExitRecord, afterEngineCrash } from './workerExit.js'
 import { attachSeasonal } from './seasonal/index.js'
 import { attachSyncplay } from './syncplay/index.js'
 import { ownLinks } from './ownLinks.js'
@@ -419,6 +419,7 @@ export default class App {
   }
 
   webTorrentCrashes = 0
+  webTorrentRest = null
   /** Why the torrent engine's process ended, for the app's log (workerExit.js). It decides nothing. */
   workerExit = createWorkerExitRecord()
 
@@ -485,6 +486,22 @@ export default class App {
         log.error(this.workerExit.describeExit(details, restarts))
         if (details?.reason === 'crashed') this.setWebTorrentWindow(true)
       })
+    } else if (crashed && !this.webTorrentRest) {
+      // Five crashes within a minute: the engine rests, then is started again with a fresh count. It stayed off until the app
+      // was restarted (workerExit.js `afterEngineCrash`).
+      const next = afterEngineCrash(this.webTorrentCrashes)
+      if (next.restart === 'after') {
+        const rest = setTimeout(() => {
+          this.timeouts.delete(rest)
+          this.webTorrentRest = null
+          if (this.destroyed || this.mainWindow?.isDestroyed?.()) return
+          this.webTorrentCrashes = 0
+          this.setWebTorrentWindow(true)
+        }, next.ms)
+        rest.unref?.()
+        this.webTorrentRest = rest
+        this.timeouts.add(rest)
+      }
     }
   }
 

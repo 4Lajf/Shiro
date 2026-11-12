@@ -43,6 +43,20 @@ const seconds = ms => `${Math.max(0, Math.round(ms / 1000))} s`
  * What the main process remembers of the engine's process, and the log lines it makes of it.
  * @param {() => number} [now]
  */
+/** After five crashes within a minute the download engine rests this long, then is started again with a fresh count. */
+export const ENGINE_REST_MS = 5 * 60_000
+
+/**
+ * What follows a crash of the download engine: started again now, or after a rest. Never "off until the app is restarted", which
+ * is what five crashes within a minute used to mean (owner 2026-11-11: "doing anything as final is scary").
+ * @param {number} crashes within the last minute, this one included
+ * @param {{ max?: number, restMs?: number }} [o]
+ * @returns {{ restart: 'now' } | { restart: 'after', ms: number }}
+ */
+export function afterEngineCrash (crashes, { max = 5, restMs = ENGINE_REST_MS } = {}) {
+  return crashes < max ? { restart: 'now' } : { restart: 'after', ms: restMs }
+}
+
 export function createWorkerExitRecord (now = Date.now) {
   let startedAt = null
   let lastError = null

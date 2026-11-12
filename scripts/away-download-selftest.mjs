@@ -41,7 +41,7 @@ globalThis.seasonal = {
   dismissGrab: async ({ anilistId, episode }) => { rows.delete(`${anilistId}:${episode}`) }
 }
 
-const { startStatusBridge, requestStatusBridgeSync } = await import('../common/modules/seasonal/grab/statusBridge.js')
+const { startStatusBridge, requestStatusBridgeSync, QUEUED_NO_RELEASE_MS } = await import('../common/modules/seasonal/grab/statusBridge.js')
 const until = async (ok, what) => {
   for (let i = 0; !ok(); i++) {
     if (i >= 12_000) throw new Error(`never happened: ${what}`)
@@ -92,6 +92,17 @@ stores.away.value = new Set([AWAY])
 record(7, AWAY.toUpperCase(), 'ready')
 await settle()
 assert.ok(rows.has('1:7'))
+
+// A "queued" record that names no release (the app closed between its two writes) stood for good: no list can answer for it,
+// so the episode was never looked for again. It is dropped after a few minutes; a fresh one is left alone.
+rows.clear()
+stores.away.value = new Set()
+rows.set('1:8', { anilistId: 1, episode: 8, status: 'queued', updatedAt: Date.now() - QUEUED_NO_RELEASE_MS - 1000 })
+rows.set('1:9', { anilistId: 1, episode: 9, status: 'queued', updatedAt: Date.now() })
+rows.set('1:10', { anilistId: 1, episode: 10, status: 'failed', reason: 'no_result', updatedAt: old })
+await settle()
+assert.deepEqual([...rows.keys()].sort(), ['1:10', '1:9'], 'the old queued record with no release is dropped; the fresh one and a failed one stay')
+console.log('  ok a queued record that names no release is dropped after a few minutes')
 
 clearTimeout(watchdog)
 console.log('away-download-selftest: ok (AutoGrab leaves a download alone while its folder cannot be reached)')

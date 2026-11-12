@@ -8,6 +8,7 @@
 <script>
   import Card from '@/components/cards/Card.svelte'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
+  import { loadFailed } from '@/modules/notFinal.js'
   import { page } from '@/modules/navigation.js'
   import { search } from '@/modules/sections.js'
   import { homeRowTitle } from '@/modules/homeRowTitles.js'
@@ -35,11 +36,12 @@
   let visibleLength = 0
 
   function deferredLoad (element) {
-    const observer = new IntersectionObserver(([entry]) => {
+    const observer = new IntersectionObserver(async ([entry]) => {
       if (entry.isIntersecting) {
         sectionVisible = true
-        if (!opts.preview.value) opts.preview.value = opts.load(1, loadableLength, { ...opts.variables })
         observer.unobserve(element)
+        // A row whose load failed is asked for again when Home shows it: it said "Something went wrong." until restart (notFinal.js).
+        if (!opts.preview.value || await loadFailed(opts.preview.value)) opts.preview.value = opts.load(1, loadableLength, { ...opts.variables })
       }
     }, { threshold: 0, rootMargin: '200px' })
     observer.observe(element)

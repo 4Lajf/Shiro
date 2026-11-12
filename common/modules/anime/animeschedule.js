@@ -1,5 +1,6 @@
 /* eslint-disable indent -- this file keeps upstream's 4-space indentation; a changed line in its class reads wrong at 2 */
 import { toast } from 'svelte-sonner'
+import { seenStamp } from '@/modules/notFinal.js'
 import { humanDay, humanDayTime } from '@/modules/humanDate.js'
 import { writable } from 'simple-store-svelte'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
@@ -264,6 +265,8 @@ class AnimeSchedule {
     async feedChanged(type, schedule = false, updateStore = true, manifest = null) {
         const feed = `${type.toLowerCase()}${!schedule ? '-episode-feed' : '-schedule'}`
         let content
+        // The download failed and the older copy stands in: the new version is then not recorded as seen (notFinal.js `seenStamp`).
+        let fromOldCopy = false
         try {
             content = await this.getFeed(`${feed}`)
         } catch (error) {
@@ -271,6 +274,7 @@ class AnimeSchedule {
             if (cachedEntry) {
                 debug(`Failed to request RSS schedule for ${feed}, this is likely due to an outage... falling back to cached data.`)
                 content = cachedEntry
+                fromOldCopy = true
             }
             else throw error
         }
@@ -284,7 +288,7 @@ class AnimeSchedule {
                 this._lastUpdatedLock = this._lastUpdatedLock.then(async () => {
                     const previousManifest = (await this.lastUpdated.value) || {}
                     if (!previousManifest[feedKey]) previousManifest[feedKey] = {}
-                    previousManifest[feedKey][dataKey] = manifest.currentManifest[feedKey]?.[dataKey] || previousManifest[feedKey][dataKey]
+                    previousManifest[feedKey][dataKey] = seenStamp(previousManifest[feedKey][dataKey], manifest.currentManifest[feedKey]?.[dataKey], { fromOldCopy })
                     this.lastUpdated.value = Promise.resolve(previousManifest)
                 })
                 await this._lastUpdatedLock

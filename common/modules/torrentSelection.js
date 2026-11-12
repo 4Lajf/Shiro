@@ -307,6 +307,22 @@ export function episodeCompanions (files, wanted) {
 }
 
 /**
+ * The viewer's drops that still stand after a new request for this download. A request made by hand for an episode lifts the
+ * drop of that episode's file: the viewer who dropped it has asked for it again, and queuing the same pack for it used to
+ * download nothing (owner 2026-11-11: nothing final in silence). A request that names no episode lifts nothing.
+ * @param {any[]} files the torrent's files, in its own order
+ * @param {Iterable<number>} dropped
+ * @param {any} intent the new request (webtorrent.js `seasonalDeliveryIntent`)
+ * @returns {number[]}
+ */
+export function droppedAfterRequest (files, dropped, intent) {
+  const list = Array.isArray(files) ? files : []
+  if (!intent || !(intent.wantedEpisodes?.length || intent.fileIndexHints?.length)) return indexList(dropped)
+  const asked = new Set(intentFileSelection(list, intent).selectedFileIndexes)
+  return indexList(dropped).filter((index) => !asked.has(index))
+}
+
+/**
  * The video files a torrent is wanted for.
  * @param {any[]} files the torrent's files, in its own order
  * @param {{ intents?: any[], played?: Iterable<number>, dropped?: Iterable<number>, streamOnly?: boolean, streamedDownload?: boolean }} [record]

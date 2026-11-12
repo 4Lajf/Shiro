@@ -25,13 +25,19 @@ export const DECISION_DELAY_MS = 24 * 60 * 60 * 1000
 const DECIDABLE = new Set(['skipped', 'failed'])
 
 /**
- * Stable identity for one decision, so dismissal is per episode rather than per show.
+ * Stable identity for one decision, so dismissal is per episode rather than per show, and per problem: a notice waved away
+ * for one reason does not hide a later, different problem with the same episode (owner 2026-11-11: nothing final in silence).
+ * Without a reason it is the episode alone: the form dismissals were stored in before, which still stand for their row.
  * @param {number | string} anilistId
  * @param {number | string} episode
+ * @param {string | null} [reason]
  */
-export function decisionKey (anilistId, episode) {
-  return `${anilistId}:${episode}`
+export function decisionKey (anilistId, episode, reason = null) {
+  return reason ? `${anilistId}:${episode}:${reason}` : `${anilistId}:${episode}`
 }
+
+/** The reason a row's notice is about. @param {any} ev */
+const reasonOf = (ev) => String(ev?.reason || 'no_match')
 
 /**
  * Whether this row is a hold that has not run out yet.
@@ -144,8 +150,8 @@ export function pendingDecisions (queue, opts) {
     if (stillHeld(ev, now)) continue
     if (resolved(ev)) continue
 
-    const key = decisionKey(ev.anilistId, ev.episode)
-    if (dismissed.has(key)) continue
+    const key = decisionKey(ev.anilistId, ev.episode, reasonOf(ev))
+    if (dismissed.has(key) || dismissed.has(decisionKey(ev.anilistId, ev.episode))) continue
 
     const since = Number(airedAt(ev))
     const clock = Number.isFinite(since) ? since : 0
@@ -155,7 +161,7 @@ export function pendingDecisions (queue, opts) {
       key,
       anilistId: Number(ev.anilistId),
       episode: Number(ev.episode),
-      reason: String(ev.reason || 'no_match'),
+      reason: reasonOf(ev),
       title: ev.displayTitle || '',
       cover: ev.cover || '',
       since: clock,
@@ -185,6 +191,7 @@ export function pruneDismissed (dismissed, queue) {
     if (!ev || ev.anilistId == null || ev.episode == null) continue
     if (!DECIDABLE.has(ev.status)) continue
     live.add(decisionKey(ev.anilistId, ev.episode))
+    live.add(decisionKey(ev.anilistId, ev.episode, reasonOf(ev)))
   }
   const keys = dismissed instanceof Set ? [...dismissed] : (Array.isArray(dismissed) ? dismissed : [])
   return keys.filter((key) => live.has(key))

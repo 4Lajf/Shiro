@@ -525,7 +525,10 @@
     {:else if loadingLists}
       <div class='text-muted py-40 text-center'>Loading your library&hellip;</div>
     {:else if listsError}
-      <div class='text-muted py-40 text-center'>Could not load your lists. Check your connection and try again.</div>
+      <div class='text-muted py-40 text-center'>
+        <div class='mb-15'>Could not load your lists. Check your connection and try again.</div>
+        <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' on:click={refreshLists}>Try again</button>
+      </div>
     {:else}
       <!-- Space on disk: what the Library's shows take (each file once), each drive's free space, and downloads no show claims
            (opens the download bar, biggest first). In select mode the line is the selection's bar. -->

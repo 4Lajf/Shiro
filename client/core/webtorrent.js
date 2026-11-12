@@ -5,7 +5,7 @@ import { fileHashFor, getInfoHash, stringifyQuery, errorToString, TMP } from '@c
 import { fontRx, sleep, subRx, videoRx, isValidNumber, fastPrettyBytes } from '@/modules/util.js'
 import { describeEpisodeFiles } from '@/modules/anime/episodeFiles.js'
 import { normalizeFileIndexHints, normalizeSeasonalTargetReference, intentFileSelection, servedTargetFileMappings, storedDeliveryIntent } from '@/modules/torrentDelivery.js'
-import { wantedFiles, selectedFiles, wantedProgress, savedFiles, otherFileRows, bringInAnswer } from '@/modules/torrentSelection.js'
+import { wantedFiles, selectedFiles, wantedProgress, savedFiles, otherFileRows, bringInAnswer, droppedAfterRequest } from '@/modules/torrentSelection.js'
 import { withoutRetiredTrackers } from '@/modules/retiredTrackers.js'
 import { dangerousTorrentFileIndexes, findDangerousTorrentFiles, formatDangerousFilesMessage, formatSkippedDangerousFilesMessage } from '@/modules/torrentSafety.js'
 import UnsafeFileGuardStore from '@client/lib/unsafeFileStore.js'
@@ -679,7 +679,14 @@ export default class TorrentClient extends WebTorrent {
         : null)
       const before = JSON.stringify(serializableDeliveryIntents(existing))
       applyDeliveryIntents(existing, null, episodes, acceptedOpts)
-      const deliveryIntentChanged = JSON.stringify(serializableDeliveryIntents(existing)) !== before
+      // Asked for by hand: a file of that episode the viewer dropped from this download earlier is wanted again
+      // (torrentSelection.js `droppedAfterRequest`). What the app asks for by itself lifts nothing.
+      const droppedBefore = serializedDroppedFileIndexes(existing)
+      const droppedNow = opts?.unattended !== true && droppedBefore.length && Array.isArray(existing.files)
+        ? droppedAfterRequest(existing.files, droppedBefore, seasonalDeliveryIntent(episodes, acceptedOpts))
+        : droppedBefore
+      if (droppedNow.length !== droppedBefore.length) existing._seasonalDroppedFileIndexes = new Set(droppedNow)
+      const deliveryIntentChanged = JSON.stringify(serializableDeliveryIntents(existing)) !== before || droppedNow.length !== droppedBefore.length
       // A fresh proof run swaps its File#done witness Set. Publish an empty/re-evaluated
       // payload immediately so a prior run's child mapping cannot remain live while this
       // torrent resumes; selection/observation then records only new completion events.

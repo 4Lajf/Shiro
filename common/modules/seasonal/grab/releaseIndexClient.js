@@ -305,7 +305,9 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
         if (body && typeof body === 'object' && body.sections && typeof body.sections === 'object') return { status: 'ok', body }
         return { status: 'unreachable' }
       }
-      if (res.status === 404) return { status: 'none' }
+      // The index's own "no grab target" is a 404 with its JSON body (`{ error }`). A 404 without one (a proxy's page while the
+      // server is being replaced) is no answer, and is not recorded as "nothing was found" (owner 2026-11-11: nothing final in silence).
+      if (res.status === 404) return body && typeof body === 'object' && typeof body.error === 'string' ? { status: 'none' } : { status: 'unreachable' }
       // The server is still making this episode's list ("still being looked up", retry-after 20 s): its own answer, not "busy".
       if (res.status === 503 && body?.lookingUp === true) return { status: 'looking', retryAfterSeconds: after(20) }
       // A 503 that asks to be asked again within minutes is the server's "come back shortly" ("the served build is

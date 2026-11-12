@@ -71,9 +71,10 @@ function recompute () {
  * or dropped — see `pruneDismissed`, which is what stops a dismissal outliving its row.
  * @param {number} anilistId
  * @param {number} episode
+ * @param {string} reason the problem the notice was about (`PendingDecision.reason`): a different one later is shown again
  */
-export function dismissDecision (anilistId, episode) {
-  const key = decisionKey(anilistId, episode)
+export function dismissDecision (anilistId, episode, reason) {
+  const key = decisionKey(anilistId, episode, reason)
   const next = Array.from(new Set([...dismissedDecisions.value, key]))
   dismissedDecisions.value = next
   writeDismissed(next)

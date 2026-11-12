@@ -1,4 +1,5 @@
 import { cache, caches } from '@/modules/cache.js'
+import { storableAnswer } from '@/modules/notFinal.js'
 import { codes, getRandomInt, sleep, isValidNumber } from '@/modules/util.js'
 import { printError, status, isOffline } from '@/modules/networking.js'
 import Bottleneck from 'bottleneck'
@@ -137,6 +138,8 @@ class Episodes {
                     this.checkError(res)
                 }
             }
+            // Only a page (or the site's own "not known") is stored as the show's episode page: an error was kept 1 to 3 days (notFinal.js).
+            if (!storableAnswer(res, json, { needs: (page) => page.data != null })) return cache.cachedEntry(caches.QUERY_EPISODES, `${id}:${page}:${root}`, true) || json
             return cache.cacheEntry(caches.QUERY_EPISODES, `${id}:${page}:${root}`, {}, json, Date.now() + getRandomInt(1, 3) * 24 * 60 * 60 * 1000)
         })().catch((error) => {
             if (status.value === 'offline') {

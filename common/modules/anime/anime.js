@@ -1,4 +1,5 @@
 import { codes, DOMPARSER, getRandomInt, countdown, sleep, isValidNumber } from '@/modules/util.js'
+import { storableAnswer, agedAnswers } from '@/modules/notFinal.js'
 import { nextAiring, lastAired, nextEpisodeLabel, airingLabel } from './airingEpisode.js'
 import { humanDay } from '@/modules/humanDate.js'
 import { printError } from '@/modules/networking.js'
@@ -762,17 +763,17 @@ export function setStatus (status, other = {}, media) {
 }
 
 // TODO: If data exists from ani.zip but we are lacking some important info, pull from kitsu and merge.
-const episodeMetadataMap = new Map()
+// A lookup that gave nothing is not kept, and a good one for half an hour: both stood for the whole session, so one failed
+// lookup left a show without episode titles, pictures and air dates until restart, and a new episode's row never arrived
+// (notFinal.js). getAniMappings below keeps its own stored answer, so asking again costs no request while that is fresh.
+const episodeMetadataMap = agedAnswers({ maxAgeMs: 30 * 60_000 })
 export async function getEpisodeMetadataForMedia (media) {
-  if (episodeMetadataMap.has(`${media?.id}`)) return episodeMetadataMap.get(`${media?.id}`)
-  const promiseData = (async () => {
+  return episodeMetadataMap.get(`${media?.id}`, async () => {
     //const aniMappings = (await getAniMappings(media?.id) || {})?.episodes
     //if (!aniMappings || !Object.keys(aniMappings).length) return kitsuToAniEpisodes(await episodesList.getKitsuEpisodes(media?.id))
     //else return aniMappings
     return (await getAniMappings(media?.id) || {})?.episodes
-  })()
-  episodeMetadataMap.set(`${media?.id}`, promiseData)
-  return promiseData
+  })
 }
 
 // function kitsuToAniEpisodes(data) {
@@ -977,6 +978,8 @@ export async function getKitsuMappings(anilistID) {
           checkError(res, 'kitsu')
         }
       }
+      // An answer that is not the site's page (nor its own "not known") is not stored as the show's data (notFinal.js).
+      if (!storableAnswer(res, json)) return cache.cachedEntry(caches.QUERY_MAPPINGS, `kitsu-${anilistID}`, true) || json
       const date = new Date()
       const media = cache.getMedia(anilistID)
       const cacheDuration = media?.status === 'FINISHED' && media?.endDate && (date.getFullYear() - media.endDate.year) * 12 + (date.getMonth() + 1 - media.endDate.month) > 12 ? getRandomInt(24, 48) * 60 * 60 * 1_000 : getRandomInt(30, 60) * 60 * 1_000
@@ -1064,6 +1067,8 @@ export async function getAniMappings(anilistID) {
           checkError(res, 'ani')
         }
       }
+      // An answer that is not the site's page (nor its own "not known") is not stored as the show's data (notFinal.js).
+      if (!storableAnswer(res, json)) return cache.cachedEntry(caches.QUERY_MAPPINGS, `ani-${anilistID}`, true) || json
       aniFailUntil.delete(anilistID)
       const date = new Date()
       const media = cache.getMedia(anilistID)

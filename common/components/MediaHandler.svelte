@@ -1,5 +1,6 @@
 <script context='module'>
   import { writable } from 'simple-store-svelte'
+  import { agedAnswers } from '@/modules/notFinal.js'
   import AnimeResolver from '@/modules/anime/animeresolver.js'
   import { setHash, getHash, getId } from '@/modules/anime/animehash.js'
   import { videoRx, matchPhrase, isValidNumber } from '@/modules/util.js'
@@ -83,14 +84,12 @@
     return true
   }
 
-  const zeroEpisodes = new Map()
+  // Whether a show has an episode 0: kept half an hour when it has one, not kept when it has none or the lookup failed (the
+  // two cannot be told apart, and both stood for the session: notFinal.js). The lookup reads the stored ani.zip answer, so
+  // asking again costs no request while that is fresh.
+  const zeroEpisodes = agedAnswers({ maxAgeMs: 30 * 60_000 })
   export async function checkForZero(media) {
-    if (zeroEpisodes.has(`${media?.id}`)) {
-        return zeroEpisodes.get(`${media?.id}`)
-    }
-    const promiseData = (async () => await hasZeroEpisode(media))()
-    zeroEpisodes.set(`${media?.id}`, promiseData)
-    return promiseData
+    return zeroEpisodes.get(`${media?.id}`, () => hasZeroEpisode(media))
   }
 
   /**
