@@ -252,7 +252,7 @@ await ok('a member cannot be the host by saying so, by naming a download, or by 
   evil.say({ type: 'magnet', payload: EVIL })
   evil.say({ type: 'magnet', payload: { ...EVIL, hostId: host.client.memberId, id: host.net.id } })
   // The new way, without the host's key: its own key in a hello, a chain that starts at its own key, a pick it signed itself.
-  evil.say({ type: 'host', payload: { kind: 'hello', key: key.publicKey, nonce: 'n' } })
+  evil.say({ type: 'host', payload: { kind: 'hello', key: key.publicKey, nonce: 'ab'.repeat(16) } })
   await until('the client answered the hello', () => evil.got.some((event) => event.type === 'host' && event.payload.kind === 'proof'))
   const mine = evil.got.find((event) => event.type === 'host' && event.payload.kind === 'hello').payload
   evil.say({ type: 'host', payload: { kind: 'proof', sig: await key.sign(['shiru-lobby', 'proof', viewer.client.code, key.id, viewer.client.memberId, mine.nonce].join('|')) } })
@@ -392,18 +392,21 @@ await ok('the host leaves the lobby: the next person in line is the host, and is
 /** The hello a client said to a made-up member on its connection (its key and the fresh number it wants signed). */
 function helloTo (made) { return made.got.find((event) => event.type === 'host' && event.payload.kind === 'hello')?.payload }
 /**
- * A line a made-up member says the way a real one does: signed with its key for the client's fresh number on that connection,
- * and numbered (lobbyHost.js `say`). `as`: the key that signs (a member can only sign with its own).
+ * A line a made-up member says the way a real one does: signed with its key, to the client, for the client's fresh number on
+ * that connection, and numbered (lobbyHost.js `say`). `as`: the key that signs (a member can only sign with its own).
  */
-async function sayAs (made, to, key, what, words, { seq = (made.seq = (made.seq || 0) + 1), nonce = helloTo(made).nonce } = {}) {
-  const sig = await key.sign(['shiru-lobby', 'said', to.client.code, key.id, nonce, seq, what, JSON.stringify(words)].join('|'))
+async function sayAs (made, to, key, what, words, { seq = (made.seq = (made.seq || 0) + 1), nonce = helloTo(made).nonce, forId = to.client.memberId } = {}) {
+  const sig = await key.sign(['shiru-lobby', 'said', to.client.code, key.id, forId, nonce, seq, what, JSON.stringify(words)].join('|'))
   const line = { kind: 'said', what, words, seq, sig }
   made.say({ type: 'host', payload: line })
   return line
 }
-/** A made-up member proves its key to the client it is connected to, the way a real member does; no hello with a name yet. */
-async function proveToAny (made, to, key) {
-  made.say({ type: 'host', payload: { kind: 'hello', key: key.publicKey, nonce: 'n' } })
+/**
+ * A made-up member proves its key to the client it is connected to, the way a real member does; no hello with a name yet.
+ * `number`: the fresh number it states for the client to sign (a member picks its own).
+ */
+async function proveToAny (made, to, key, { number = 'ab'.repeat(16) } = {}) {
+  made.say({ type: 'host', payload: { kind: 'hello', key: key.publicKey, nonce: number } })
   await until('the client answered the hello', () => made.got.some((event) => event.type === 'host' && event.payload.kind === 'proof'))
   made.say({ type: 'host', payload: { kind: 'proof', sig: await key.sign(['shiru-lobby', 'proof', to.client.code, key.id, to.client.memberId, helloTo(made).nonce].join('|')) } })
 }
@@ -662,6 +665,82 @@ await ok('a connection that only passes the host\'s proof through cannot name th
   assert.equal(JSON.stringify(viewer.client.peers.value[host.client.memberId].user), shownAs)
   assert.equal(viewer.client.messages.value.length, linesNow, 'the line said to the third member is not shown a second time through the one in between')
   assert.equal(viewer.client.messages.value.filter((line) => line.message === 'For everyone.').length, 1, 'it was shown once, from the host itself')
+  host.client.destroy(); viewer.client.destroy()
+})
+
+// ---------- a signed line is said TO one member; a name is one member's (security audit 2026-11-12 16:38; coordinator 16:27, 16:30) ----------
+await ok('a "turned away" the host said to another member does not turn this viewer away, even with the two fresh numbers made equal', async () => {
+  reset()
+  const host = await member()
+  const viewer = await member(host.client.code)
+  connect(host, viewer)
+  await until('the viewer lists the host', () => viewer.client.hostId === host.client.memberId && viewer.client.peers.value[host.client.memberId])
+  let turnedAway = 0
+  viewer.client.addEventListener('reject', () => turnedAway++)
+  // The one in between hands each one's hello and proof to the other (it holds no key): its connection at the viewer has
+  // proved the host's key, and it has seen the fresh number the viewer gave that connection.
+  const atViewer = stranger(viewer, 'between-1')
+  const atHost = stranger(host, 'between-2')
+  const proofOf = (side) => side.got.find((event) => event.type === 'host' && event.payload.kind === 'proof')?.payload
+  await until('both said hello to it', () => helloTo(atViewer) && helloTo(atHost))
+  atHost.say({ type: 'host', payload: helloTo(atViewer) })
+  atViewer.say({ type: 'host', payload: helloTo(atHost) })
+  await until('both answered', () => proofOf(atViewer) && proofOf(atHost))
+  atViewer.say({ type: 'host', payload: proofOf(atHost) })
+  atHost.say({ type: 'host', payload: proofOf(atViewer) })
+  await quiet()
+  // A made-up member with a key of its own joins the HOST and states, as its fresh number, the viewer's number from above. Its
+  // signed hello says another version, so the host turns it away: a genuine line of the host's, for that member.
+  const other = stranger(host, 'other-version')
+  const key = await makeMemberKey()
+  await proveToAny(other, host, key, { number: helloTo(atViewer).nonce })
+  await sayAs(other, host, key, 'init', { id: 'user-other', version: 2 })
+  const hostsLine = () => other.got.find((event) => event.type === 'host' && event.payload.kind === 'said' && event.payload.what === 'reject')
+  await until('the host turned that member away', hostsLine)
+  // That line, handed to the viewer on the connection that proved the host's key there. Its running number is above every one
+  // the viewer has taken on it, and its fresh number is the viewer's own: only who it is said to tells it apart.
+  atViewer.say(hostsLine())
+  atViewer.say({ type: 'host', payload: { ...hostsLine().payload, seq: 1 } })
+  await quiet()
+  assert.equal(turnedAway, 0, 'the viewer is not turned away by a line the host said to someone else')
+  assert.equal(viewer.client.hostId, host.client.memberId, 'and is still in the lobby')
+  host.client.magnetLink(A)
+  await until('where the host\'s next pick reaches it', () => viewer.asked('Do you trust this lobby\'s host?'))
+  host.client.destroy(); viewer.client.destroy()
+})
+
+await ok('a line a member said is taken once: handed in again, on that connection or another, or after later lines, it is not shown again', async () => {
+  reset()
+  const host = await member()
+  const viewer = await member(host.client.code)
+  connect(host, viewer)
+  await until('the viewer lists the host', () => viewer.client.hostId === host.client.memberId && viewer.client.peers.value[host.client.memberId])
+  const lines = () => viewer.client.messages.value.map((line) => line.message)
+  const one = stranger(viewer, 'one')
+  const two = stranger(viewer, 'two')
+  const key = await makeMemberKey()
+  const otherKey = await makeMemberKey()
+  await proveTo(one, viewer, key, 'one')
+  await proveTo(two, viewer, otherKey, 'two')
+  const first = await sayAs(one, viewer, key, 'message', 'Said once.')
+  await until('it is shown', () => lines().includes('Said once.'))
+  one.say({ type: 'host', payload: first })
+  one.say({ type: 'host', payload: first })
+  two.say({ type: 'host', payload: first })
+  await sayAs(one, viewer, key, 'message', 'And a second line.')
+  await until('the next line is shown', () => lines().includes('And a second line.'))
+  one.say({ type: 'host', payload: first })
+  // The same on a second connection of the SAME member (its own key proved there too): the line was said for the first.
+  const again = stranger(viewer, 'one-again')
+  await proveToAny(again, viewer, key, { number: 'cd'.repeat(16) })
+  again.say({ type: 'host', payload: first })
+  await quiet()
+  assert.deepEqual(lines().filter((line) => line === 'Said once.'), ['Said once.'], 'shown once')
+  assert.deepEqual(lines(), ['Said once.', 'And a second line.'])
+  // The host's own signed lines too: every one it said to the viewer, handed in a second time by the connection that carried them.
+  host.client.message('From the host.')
+  await until('the host\'s line is shown', () => lines().includes('From the host.'))
+  assert.equal(lines().filter((line) => line === 'From the host.').length, 1)
   host.client.destroy(); viewer.client.destroy()
 })
 

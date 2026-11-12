@@ -41,7 +41,7 @@ async function world () {
     const member = { name, key, links: new Map(), got: [], hosts: [], picks: [], lists: [] }
     let line = Promise.resolve()
     member.lobby = {
-      connected: (peer) => pending.push({ to: peer.other, from: peer.back, message: { kind: 'hello', key: key.publicKey, nonce: 'puppet' } }),
+      connected: (peer) => pending.push({ to: peer.other, from: peer.back, message: { kind: 'hello', key: key.publicKey, nonce: 'c0'.repeat(16) } }),
       disconnected: () => {},
       tick: async () => {},
       settled: () => line,
@@ -199,10 +199,10 @@ await ok('an attacker in the lobby: host by saying so, a download of its own, a 
   copy.links.set('victim', theirs)
   victim.lobby.connected(mine)
   await w.settle()
-  await victim.lobby.receive(mine, { kind: 'hello', key: host.key.publicKey, nonce: 'n' })
+  await victim.lobby.receive(mine, { kind: 'hello', key: host.key.publicKey, nonce: 'ab'.repeat(16) })
   await victim.lobby.receive(mine, { kind: 'proof', sig: await copy.key.sign('anything') })
   // ... nor with the victim's own key, handing the victim's own proof back to it.
-  await victim.lobby.receive(mine, { kind: 'hello', key: victim.key.publicKey, nonce: 'n' })
+  await victim.lobby.receive(mine, { kind: 'hello', key: victim.key.publicKey, nonce: 'ab'.repeat(16) })
   await w.settle()
   assert.equal(victim.lobby.idOf(mine), null, 'never proven')
   await victim.lobby.receive(mine, { kind: 'state', chain: { creator: host.key.publicKey, links: [] }, list: null, pick: null })
@@ -624,20 +624,36 @@ await ok('the proof of a key counts for one connection: a member on two connecti
   await host.say(h1, 'message', { several: ['words', 1] })
   await pump()
   assert.deepEqual(saidTo.member.slice(1), [['m1', creatorKey.id, 'message', { several: ['words', 1] }]], 'and one handed in is not taken; the next line arrives')
+  // A line says who it is said to. The host's own signature under a line for ANOTHER member, with this connection's number and
+  // a running number not yet taken (a member picks the number it states, so the two can be made equal), is nobody's here.
+  const numberOnFirst = sent.find((entry) => entry.on === 'm1' && entry.message.kind === 'hello').message.nonce
+  const otherKey = await makeMemberKey()
+  const away = { reason: 'outdated_peer', peerVersion: 2, hostVersion: 3 }
+  const signedFor = async (...who) => ({ kind: 'said', what: 'reject', words: away, seq: 60, sig: await creatorKey.sign(['shiru-lobby', 'said', code, creatorKey.id, ...who, numberOnFirst, 60, 'reject', JSON.stringify(away)].join('|')) })
+  const taken = saidTo.member.length
+  await member.receive(m1, await signedFor(otherKey.id))
+  await member.receive(m1, await signedFor())
+  assert.equal(saidTo.member.length, taken, 'a line the host signed for another member, or for nobody by name, is not taken')
+  await member.receive(m1, await signedFor(memberKey.id))
+  assert.deepEqual(saidTo.member.at(-1), ['m1', creatorKey.id, 'reject', away], 'the same line signed for this member is')
   // The member's proof for the first connection, handed in on a third one that says hello with the same key: not a proof there.
   const [h3] = wire(3)
   host.connected(h3)
   await host.settled()
   queue.length = 0
   const proofOnFirst = sent.find((entry) => entry.on === 'm1' && entry.message.kind === 'proof').message
-  await host.receive(h3, { kind: 'hello', key: memberKey.publicKey, nonce: 'again' })
+  // A hello's fresh number is taken in one form only, the one the app makes: 32 hex letters.
+  for (const number of ['n', 'again|left', 'g'.repeat(32), 'a'.repeat(31), 'a'.repeat(33), 'a'.repeat(64), 'A'.repeat(32), 7, null]) await host.receive(h3, { kind: 'hello', key: memberKey.publicKey, nonce: number })
+  assert.equal(sent.some((entry) => entry.on === 'h3' && entry.message.kind === 'proof'), false, 'a hello with any other number gets no answer')
+  await host.receive(h3, { kind: 'hello', key: memberKey.publicKey, nonce: 'ab'.repeat(16) })
+  assert.equal(sent.filter((entry) => entry.on === 'h3' && entry.message.kind === 'proof').length, 1, 'one in that form is answered')
   await host.receive(h3, proofOnFirst)
   assert.equal(host.idOf(h3), null, 'a proof made for one connection does not count on another')
   // On that third connection (a hello with the member's key, no proof of its own) even a line the member really signed for
   // it is not taken: a connection says nothing before it has proved its key.
   const helloOnThird = sent.find((entry) => entry.on === 'h3' && entry.message.kind === 'hello').message
   const words = 'Said too early.'
-  const early = { kind: 'said', what: 'message', words, seq: 1, sig: await memberKey.sign(['shiru-lobby', 'said', code, memberKey.id, helloOnThird.nonce, 1, 'message', JSON.stringify(words)].join('|')) }
+  const early = { kind: 'said', what: 'message', words, seq: 1, sig: await memberKey.sign(['shiru-lobby', 'said', code, memberKey.id, creatorKey.id, helloOnThird.nonce, 1, 'message', JSON.stringify(words)].join('|')) }
   await host.receive(h3, early)
   assert.deepEqual(saidTo.host, [], 'nothing was taken on it')
   assert.deepEqual(host.connectionsOf(memberKey.id), [h1, h2])

@@ -120,8 +120,14 @@ export function creatorOf (code) {
 
 // —— What is signed ——
 const proofText = (code, signerId, forId, nonce) => ['shiru-lobby', 'proof', code, signerId, forId, nonce].join('|')
-// A line a member says on one connection: for the fresh number the OTHER side gave that connection, with a running number.
-const saidText = (code, signerId, nonce, seq, what, words) => ['shiru-lobby', 'said', code, signerId, nonce, seq, what, JSON.stringify(words)].join('|')
+// A line a member says on one connection: to the member that connection proved to be (`forId`), for the fresh number that
+// member gave the connection, with a running number. Who it is said to is inside what is signed: a member picks the number it
+// states, so two members' numbers can be made equal, and without the name a line the host said to one would read as said to
+// the other (security audit 2026-11-12: a genuine "turned away" handed on to another viewer).
+const saidText = (code, signerId, forId, nonce, seq, what, words) => ['shiru-lobby', 'said', code, signerId, forId, nonce, seq, what, JSON.stringify(words)].join('|')
+// The fresh number of a hello, in the one form the app makes it (`random`): 32 hex letters. Nothing else is signed as one, so
+// no number can carry a "|" into a text this member signs.
+const isFreshNumber = (text) => typeof text === 'string' && text.length === 32 && [...text].every((letter) => '0123456789abcdef'.includes(letter))
 /** Longest line a member may say (its words as JSON). */
 export const MOST_SAID = 8192
 const listText = (code, list) => ['shiru-lobby', 'list', code, list.term, list.seq, JSON.stringify(list.members)].join('|')
@@ -469,7 +475,7 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
         if (!entry) return
         if (message.kind === 'hello') {
           // Never this member's own key: it would be made to sign the proof for itself and have it handed back.
-          if (entry.key || !isKeyText(message.key) || message.key === key.publicKey || typeof message.nonce !== 'string' || message.nonce.length > 64) return
+          if (entry.key || !isKeyText(message.key) || message.key === key.publicKey || !isFreshNumber(message.nonce)) return
           const id = await memberId(message.key, subtle)
           if (id === key.id) return // the same key by its fingerprint, however it was spelled
           entry.key = message.key
@@ -491,12 +497,12 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
           if (!entry.proven) return
           await takeState(peer, message)
         } else if (message.kind === 'said') {
-          // A line of the member this connection proved to be: signed by that member's key for the number THIS side gave the
-          // connection, so a line said to somebody else, or made by whoever carries the connection, is nobody's; and numbered,
-          // so an earlier line is not taken twice.
+          // A line of the member this connection proved to be: signed by that member's key, to THIS member, for the number
+          // this side gave the connection, so a line said to somebody else, or made by whoever carries the connection, is
+          // nobody's; and numbered, so an earlier line is not taken twice.
           if (!entry.proven || typeof message.what !== 'string' || message.what.length > 32 || !wholeNumber(message.seq) || message.seq <= entry.got) return
           let text
-          try { text = saidText(code, entry.id, entry.nonce, message.seq, message.what, message.words) } catch (_) { return }
+          try { text = saidText(code, entry.id, key.id, entry.nonce, message.seq, message.what, message.words) } catch (_) { return }
           if (text.length > MOST_SAID || !await signedBy(entry.key, text, message.sig, subtle)) return
           entry.got = message.seq
           onSaid(peer, entry.id, message.what, message.words)
@@ -514,7 +520,7 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
       return queued(async () => {
         const entry = peers.get(peer)
         if (closed || !entry?.proven) return false
-        const text = saidText(code, key.id, entry.theirNonce, entry.sent + 1, what, words)
+        const text = saidText(code, key.id, entry.id, entry.theirNonce, entry.sent + 1, what, words)
         if (text.length > MOST_SAID) return false // longer than the other side takes
         const seq = ++entry.sent
         send(peer, { kind: 'said', what, words, seq, sig: await key.sign(text) })
