@@ -817,6 +817,40 @@ await ok('a name two members state is shown bare for the one that stands earlier
   viewer.client.destroy(); third.client.destroy()
 })
 
+await ok('the host\'s name is always the bare one: a member that stood in the lobby under it before reads with a number, and the number passes with the role', async () => {
+  reset()
+  const first = await member(undefined, { id: 'user-first', name: 'alice' })
+  const second = await member(first.client.code, { id: 'user-second', name: 'Alice' })
+  connect(first, second)
+  await until('each lists the other', () => first.client.peers.value[second.client.memberId] && second.client.peers.value[first.client.memberId])
+  await until('the list reached the second', () => second.client.memberOrder.length === 2)
+  const names = (at) => ({ first: at === first ? at.client.peers.value['user-first'].user.name : at.client.peers.value[first.client.memberId].user.name, second: at === second ? at.client.peers.value['user-second'].user.name : at.client.peers.value[second.client.memberId].user.name })
+  // The creator hosts and stands first: its name is bare, the later member's is numbered, on both screens.
+  for (const at of [first, second]) assert.deepEqual(names(at), { first: 'alice', second: 'Alice (2)' })
+  // The role goes to the second member, who stands later on the list: now ITS name is the bare one, and the one that
+  // stood in the lobby under that name before it reads with the number. The same on both screens, in the row, in the line
+  // and in what a question would name.
+  x.lines.length = 0
+  assert.equal(await first.client.makeHost(second.client.memberId), true)
+  await until('the second is the host for both', () => second.client.isHost && first.client.hostId === second.client.memberId)
+  await until('the rows are named around the new host', () => names(first).second === 'Alice' && names(second).second === 'Alice')
+  for (const at of [first, second]) assert.deepEqual(names(at), { first: 'alice (2)', second: 'Alice' })
+  assert.equal(first.client.nameOfMember(second.client.memberId), 'Alice')
+  assert.equal(first.client.nameOfMember(first.client.memberId), 'alice (2)')
+  assert.ok(x.lines.some((line) => line.title === 'Alice is now the host.'), 'the line names the new host as the rows now do')
+  // What each writes in chat from now on goes under the name its row reads.
+  first.client.message('From the one that was first.')
+  await until('the line reached the host', () => second.client.messages.value.some((line) => line.message === 'From the one that was first.'))
+  assert.equal(second.client.messages.value.at(-1).user.name, 'alice (2)')
+  assert.equal(first.client.messages.value.at(-1).user.name, 'alice (2)')
+  // And back: the number passes with the role again.
+  assert.equal(await second.client.makeHost(first.client.memberId), true)
+  await until('the first is the host again', () => first.client.isHost && second.client.hostId === first.client.memberId)
+  await until('the rows are named around it', () => names(second).first === 'alice' && names(first).first === 'alice')
+  for (const at of [first, second]) assert.deepEqual(names(at), { first: 'alice', second: 'Alice (2)' })
+  first.client.destroy(); second.client.destroy()
+})
+
 await ok('play, pause and position are taken from a member, not from a connection that proved nothing', async () => {
   reset()
   const host = await member()

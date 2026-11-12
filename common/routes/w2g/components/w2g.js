@@ -199,9 +199,12 @@ export class W2GClient extends EventTarget {
         this.isHost = host.mine
         // The viewer's answer was for the host before: forgotten, and the new host's first pick asks again (lobbyAsks.js).
         this.#downloads.host(host.id)
+        // The host's name is the bare one (`#named`): the rows are named again around the new host.
+        const oldName = this.#hostName
+        this.peers.update(peers => this.#named(peers))
         // Every member reads one line when the host changes (lobbyHostWords.js); the first host of a lobby is no change.
         const name = this.nameOfMember(host.id)
-        const line = hostChangeLine({ why: host.why, mine: host.mine, newName: name, oldName: this.#hostName })
+        const line = hostChangeLine({ why: host.why, mine: host.mine, newName: name, oldName })
         this.#hostName = name
         if (line) this.#notice(line)
         this.dispatchEvent(new CustomEvent('host', { detail: host }))
@@ -383,9 +386,11 @@ export class W2GClient extends EventTarget {
 
   /**
    * The name every row reads: unique within the lobby (lobbyNames.js; coordinator 2026-11-12). A member picks its own name, so
-   * one could state the host's; the member that stands earlier on the host's signed list keeps a name bare and a later one is
-   * shown with a number ("Smoke (2)"), in the list, in chat and in every question (`nameOfMember`). Members the list does not
-   * hold yet stand after those it holds, the viewer last among them. A row keeps what its member stated (`said`); what is
+   * one could state the host's. The host's name is always the bare one: its row is compared first, also when another member
+   * stood in the lobby under that name before it. After the host, the member that stands earlier on the host's signed list
+   * keeps a name bare and a later one is shown with a number ("Smoke (2)"), in the list, in chat and in every question
+   * (`nameOfMember`). Members the list does not hold yet stand after those it holds, the viewer last among them. When the
+   * role passes between two members of one name, the number passes with it. A row keeps what its member stated (`said`); what is
    * shown is `user` (with `saidName` when the two differ, for the link to the member's profile).
    * @param {PeerList} peers the rows, named in place @returns {PeerList}
    */
@@ -394,7 +399,8 @@ export class W2GClient extends EventTarget {
     const stated = new Map()
     for (const [id, row] of Object.entries(peers)) if (row.peer) stated.set(id, row.said?.name)
     const listed = this.memberOrder.filter((id) => id === mine || stated.has(id))
-    const order = [...listed, ...[...stated.keys()].filter((id) => !listed.includes(id)), ...(listed.includes(mine) ? [] : [mine])]
+    const joined = [...listed, ...[...stated.keys()].filter((id) => !listed.includes(id)), ...(listed.includes(mine) ? [] : [mine])]
+    const order = joined.includes(this.hostId) ? [this.hostId, ...joined.filter((id) => id !== this.hostId)] : joined
     const shown = shownNames(order.map((id) => ({ id, name: id === mine ? this.self?.name : stated.get(id) })))
     const as = (said, name) => name && name !== said.name ? { ...said, name, saidName: said.name } : said
     for (const [id, row] of Object.entries(peers)) if (row.peer) row.user = as(row.said, shown.get(id))
