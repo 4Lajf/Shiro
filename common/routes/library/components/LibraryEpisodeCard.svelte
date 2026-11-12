@@ -105,7 +105,7 @@
     on:dblclick|preventDefault={handleDblClick}
     on:mousedown={handleMouseDown}
     on:auxclick={handleAuxClick}
-    on:contextmenu={handleContextMenu}
+    on:contextmenu={handleContextMenu} data-held-menu
   >
     <div class='ep-num font-weight-bold'>{episode}</div>
     <div class='ep-body mw-0 flex-1'>

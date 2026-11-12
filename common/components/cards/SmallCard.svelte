@@ -90,7 +90,7 @@
 </script>
 
 {#if menuCard}<ShowContextMenu bind:this={showMenu} card={menuCard} />{/if}
-<div class='d-flex px-md-10 px-sm-5 px-5 py-10 position-relative small-card-ct zoom-hover' use:hoverClick={[viewMedia, setHoverState, openMenu]}>
+<div class='d-flex px-md-10 px-sm-5 px-5 py-10 position-relative small-card-ct zoom-hover' use:hoverClick={[viewMedia, setHoverState, openMenu]} data-held-menu>
   <div class='item load-in small-card d-flex flex-column pointer' class:airing={airingInfo?.episode.match(/came out/i)}>
     {#if airingInfo}
       <div class='w-full text-center pb-10 text-nowrap' title={airingInfo.date}>

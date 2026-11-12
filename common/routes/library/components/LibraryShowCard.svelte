@@ -167,7 +167,7 @@
   role='button'
   tabindex='0'
   on:click={() => onSelect(card)}
-  on:contextmenu={openMenu}
+  on:contextmenu={openMenu} data-held-menu
   on:keydown={onKeydown}
   use:hoverTip={groupTip}
 >

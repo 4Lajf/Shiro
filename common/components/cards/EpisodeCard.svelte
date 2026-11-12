@@ -144,7 +144,7 @@
 </script>
 
 {#if menuCard}<ShowContextMenu bind:this={showMenu} card={menuCard} />{/if}
-<div bind:this={container} class='d-flex p-20 pb-10 position-relative episode-card zoom-hover' class:mb-150={section} class:not-reactive={!$reactive} use:hoverClick={[setClickState, setHoverState, openMenu]} on:focus={handleFocus}>
+<div bind:this={container} class='d-flex p-20 pb-10 position-relative episode-card zoom-hover' class:mb-150={section} class:not-reactive={!$reactive} use:hoverClick={[setClickState, setHoverState, openMenu]} data-held-menu on:focus={handleFocus}>
   {#if preview}
     <EpisodePreviewCard {data} {zeroEpisode} bind:prompt={$prompt} bind:element={previewCard} />
   {/if}

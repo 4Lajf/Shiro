@@ -475,7 +475,7 @@
   aria-expanded={hasDetails ? episodesOpen : undefined}
   use:click={handleClick}
   on:pointerdown={onPointerDown}
-  on:contextmenu={openMenu}
+  on:contextmenu={openMenu} data-held-menu
   on:keydown={(e) => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault()

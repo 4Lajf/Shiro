@@ -471,7 +471,7 @@
       on:dblclick|preventDefault={handlePosterDblClick}
       on:mousedown={handlePosterMouseDown}
       on:auxclick={handlePosterAuxClick}
-      on:contextmenu={onContextMenu}
+      on:contextmenu={onContextMenu} data-held-menu
       on:keydown={openFromKey}
       use:hoverTip={groupTip}
     >
