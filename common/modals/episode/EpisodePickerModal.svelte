@@ -8,8 +8,7 @@
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { getMediaMaxEp } from '@/modules/anime/anime.js'
   import { setHash, getId } from '@/modules/anime/animehash.js'
-  import { episodePickerChoices, isEpisodeNumber, restageAfterChoice } from '@/modules/torrentEpisodes.js'
-  import { stage } from '@/modules/torrent.js'
+  import { episodePickerChoices, isEpisodeNumber } from '@/modules/torrentEpisodes.js'
 
   /**
    * "This file is not the episode we think it is."
@@ -22,11 +21,9 @@
    *
    * Never deletes anything: a choice writes a locked mapping for this one file.
    *
-   * @param {{ infoHash: string, fileHash: string, name: string, episode: number | null, mediaId: number, currentMediaId?: number, restageOnChoice?: boolean, fileCount?: number }} target
+   * @param {{ infoHash: string, fileHash: string, name: string, episode: number | null, mediaId: number, currentMediaId?: number, fileCount?: number }} target
    *   `mediaId` is the entry whose episodes are listed; `currentMediaId` the entry the file is
    *   mapped to now (an OVA it was re-pointed at), for marking the current choice.
-   *   `restageOnChoice`: nothing is downloading from this torrent (its selection was vetoed),
-   *   so the answer also stages the chosen episode (`restageAfterChoice`).
    *   `fileCount`: how many video files the torrent holds, mapped or not.
    */
   export function openEpisodePicker (target) {
@@ -86,13 +83,7 @@
     })
     // The same event the file manager fires; the download card and player both re-resolve on it.
     window.dispatchEvent(new CustomEvent('fileEdit'))
-    // A pack nothing was downloading from: the answer is also what to fetch.
-    const restage = restageAfterChoice(target, { episode })
-    const chosenMedia = $mediaCache[mediaId] || media
-    if (restage && chosenMedia) {
-      stage(target.infoHash, { media: chosenMedia, episode }, target.infoHash, undefined, restage.episodes, restage.opts)
-    }
-    toast.success(restage && chosenMedia ? 'Downloading the chosen episode' : 'Episode updated')
+    toast.success('Episode updated')
     close()
   }
 </script>

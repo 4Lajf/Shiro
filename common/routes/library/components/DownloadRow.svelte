@@ -390,17 +390,9 @@
       episode: row.episode,
       mediaId: resolvedId,
       currentMediaId: row.mediaId ?? resolvedId,
-      // Nothing is downloading from this pack: the answer also stages the chosen episode.
-      restageOnChoice: !completed && !!data.selectionVetoed,
       // Its other files keep the torrent on its own entry when this one is re-pointed.
       fileCount: episodeRows.length
     })
-  }
-
-  /** The veto warning's own way in, for when the picker did not open by itself. */
-  function chooseVetoedEpisode () {
-    const row = episodePickerCandidate(episodeRows, { selectionVetoed: true })?.row
-    if (row) fixEpisode(row)
   }
 
   /**
@@ -409,7 +401,7 @@
    * never over another modal, never for a finished download (`shouldAutoOpenPicker`).
    */
   $: pickerCandidate = hasEpisodeList && !completed
-    ? episodePickerCandidate(episodeRows, { wholePackFallback: !!data.wholePackFallback, selectionVetoed: !!data.selectionVetoed, stagedEpisode, episodeCount: $mediaCache[resolvedId]?.episodes })
+    ? episodePickerCandidate(episodeRows, { wholePackFallback: !!data.wholePackFallback, stagedEpisode, episodeCount: $mediaCache[resolvedId]?.episodes })
     : null
   $: autoOpenPicker(pickerCandidate, $page, $modal)
   function autoOpenPicker (candidate, currentPage, modals) {
@@ -551,25 +543,15 @@
     <div class='row-detail'><p class='row-note'>{notShared}</p></div>
   {/if}
 
-  {#if wholePackFallback || (!completed && data.selectionVetoed)}
+  {#if wholePackFallback}
     <div class='row-detail' on:click|stopPropagation on:keydown|stopPropagation role='presentation'>
-      {#if wholePackFallback}
-        <p class='episode-warning'>
-          {#if completed}
-            Shiru could not tell which file is this episode, so it downloaded all of them.
-          {:else}
-            Shiru could not tell which file is this episode, so it is downloading all of them.
-          {/if}
-        </p>
-      {/if}
-      {#if !completed && data.selectionVetoed}
-        <p class='episode-warning'>
-          Shiru could not tell which file is this episode, so nothing is downloading yet.
-          {#if resolvedId}
-            <button type='button' class='episode-choose ml-5' use:click={chooseVetoedEpisode}>Pick the file</button>
-          {/if}
-        </p>
-      {/if}
+      <p class='episode-warning'>
+        {#if completed}
+          Shiru could not tell which file is this episode, so it downloaded all of them.
+        {:else}
+          Shiru could not tell which file is this episode, so it is downloading all of them.
+        {/if}
+      </p>
     </div>
   {/if}
 
@@ -887,16 +869,6 @@
     color: #e6c48f;
     font-size: 1.1rem;
     line-height: 1.35;
-  }
-  .episode-choose {
-    border: 1px solid #e6c48f;
-    border-radius: 0.3rem;
-    background: transparent;
-    color: #e6c48f;
-    font-size: 1.05rem;
-    font-weight: 700;
-    padding: 0.05rem 0.45rem;
-    cursor: pointer;
   }
   .episode-list {
     list-style: none;

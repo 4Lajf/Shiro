@@ -272,6 +272,25 @@ ok('a release with no video is held the same way: its audio, subtitle and font f
   assert.deepEqual(sorted(deliveredFiles(onlyPictures, [])), [], 'nothing downloads until the viewer brings a file in')
 })
 
+ok('a named episode that no file name carries: every video is taken and the download says so; a file that carries it, or a single video, does not', () => {
+  // What the download's row reads then: "Shiru could not tell which file is this episode, so it is downloading all of them."
+  const pack = ['Pack/Opening Night.mkv', 'Pack/The Long Road.mkv', 'Pack/Farewell.mkv', 'Pack/notes.txt'].map((p) => file(p))
+  const none = wantedFiles(pack, { intents: [{ wantedEpisodes: [2] }] })
+  assert.deepEqual(sorted(none.wanted), [0, 1, 2], 'every video rather than none')
+  assert.equal(none.wholePackFallback, true)
+  const numbered = ['Pack/Show - 01.mkv', 'Pack/Show - 02.mkv'].map((p) => file(p))
+  const hit = wantedFiles(numbered, { intents: [{ wantedEpisodes: [2] }] })
+  assert.deepEqual(sorted(hit.wanted), [1])
+  assert.equal(hit.wholePackFallback, false)
+  const one = wantedFiles([file('Film/The Film.mkv')], { intents: [{ wantedEpisodes: [2] }] })
+  assert.deepEqual(sorted(one.wanted), [0])
+  assert.equal(one.wholePackFallback, false, 'one video is not a pack: nothing to tell apart')
+  // No episode named (a whole release queued by hand): everything, and nothing to say.
+  const whole = wantedFiles(pack, {})
+  assert.deepEqual(sorted(whole.wanted), [0, 1, 2])
+  assert.equal(whole.wholePackFallback, false)
+})
+
 ok('file kinds', () => {
   for (const [path, kind] of [['a.ass', 'subtitle'], ['a.SRT', 'subtitle'], ['a.sup', 'subtitle'], ['a.idx', 'subtitle'], ['f.ttf', 'font'], ['f.OTF', 'font'], ['f.woff2', 'font'],
     ['c.mka', 'audio'], ['c.flac', 'audio'], ['c.ac3', 'audio']]) assert.equal(sideFileKind(path), kind, path)

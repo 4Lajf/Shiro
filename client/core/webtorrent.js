@@ -373,10 +373,7 @@ export default class TorrentClient extends WebTorrent {
           episodes: currentTorrent ? this.episodeRows(currentTorrent) : [],
           ...this.otherFiles(currentTorrent),
           ...this.downloadState(currentTorrent),
-          wholePackFallback: !!currentTorrent?._wholePackFallback,
-          selectionVetoed: !!currentTorrent?._seasonalSelectionVetoed,
-          selectionVetoedTargets: currentTorrent?._seasonalSelectionVetoedTargets || [],
-          selectionVetoReason: currentTorrent?._seasonalSelectionVetoReason || null
+          wholePackFallback: !!currentTorrent?._wholePackFallback
         },
         // A finished download being loaded to be shared keeps its row among the finished ones.
         staging: this.torrents.filter(torrent => torrent.staging && !torrent._restoringFinished).map(torrent => ({
@@ -403,10 +400,7 @@ export default class TorrentClient extends WebTorrent {
           episodes: this.episodeRows(torrent),
           ...this.otherFiles(torrent),
           ...this.downloadState(torrent),
-          wholePackFallback: !!torrent._wholePackFallback,
-          selectionVetoed: !!torrent._seasonalSelectionVetoed,
-          selectionVetoedTargets: torrent._seasonalSelectionVetoedTargets || [],
-          selectionVetoReason: torrent._seasonalSelectionVetoReason || null
+          wholePackFallback: !!torrent._wholePackFallback
         })),
         // Every finished download, loaded or not (finishedShelf.js); a loaded one is described here.
         seeding: this.finished.listRows(torrent => ({
