@@ -8,7 +8,7 @@
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/nothing-final-small-selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
-import { storableAnswer, aniListNoAnswer, agedAnswers, agedNo, seenStamp, loadFailed, atMostEvery } from '../common/modules/notFinal.js'
+import { storableAnswer, aniListNoAnswer, agedAnswers, agedNo, seenStamp, loadFailed, atMostEvery, nextUntold } from '../common/modules/notFinal.js'
 import { createReleaseIndexClient } from '../common/modules/seasonal/grab/releaseIndexClient.js'
 import { pollReleaseIndexLatest } from '../common/modules/seasonal/grab/releaseIndexEvents.js'
 import { pendingDecisions, pruneDismissed, decisionKey } from '../common/modules/seasonal/grab/pendingDecisions.js'
@@ -132,6 +132,22 @@ await ok('A30 sources: one that failed its check is checked again when a search 
   assert.equal(recheck('throws-at-once', () => { throw new Error('boom') }), true)
   await new Promise((resolve) => setTimeout(resolve, 5))
   assert.deepEqual(checks, ['nyaa-ext', 'other-ext', 'nyaa-ext'])
+})
+
+await ok('A32 announcements: a show seen without a notice is kept to be told later, while it has not started (animeschedule.js seam)', async () => {
+  // First check: shows 1, 2 and 3 are listed as not started; the viewer follows none, so no notice goes out.
+  let untold = nextUntold(undefined, { unairedIds: [1, 2, 3], add: [1, 2, 3] })
+  assert.deepEqual(untold, [1, 2, 3])
+  // A later check: the viewer follows show 2 now, so its notice goes out and it leaves the list; show 3 has started.
+  untold = nextUntold(untold, { unairedIds: [1, 2], told: [2] })
+  assert.deepEqual(untold, [1], 'told ones and started ones are forgotten; the rest wait')
+  // Nothing changes while nothing happens, and a new show seen without a notice joins.
+  assert.deepEqual(nextUntold(untold, { unairedIds: [1, 2] }), [1])
+  assert.deepEqual(nextUntold(untold, { unairedIds: [1, 4], add: [4] }), [1, 4])
+  // A show told at first sight never enters; a broken stored value is an empty list; the list is capped.
+  assert.deepEqual(nextUntold([1], { unairedIds: [1, 5], add: [], told: [5] }), [1])
+  assert.deepEqual(nextUntold('nonsense', { unairedIds: [1] }), [])
+  assert.equal(nextUntold([], { unairedIds: Array.from({ length: 1500 }, (_, i) => i), add: Array.from({ length: 1500 }, (_, i) => i) }).length, 1000)
 })
 
 await ok('A29 schedule: a version whose download failed is not recorded as seen (animeschedule.js seam)', async () => {

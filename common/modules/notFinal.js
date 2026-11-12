@@ -92,6 +92,24 @@ export function atMostEvery ({ everyMs, now = Date.now }) {
 }
 
 /**
+ * Announcements nobody was told about. A show is marked "announced" the first time the schedule lists it, whether or not a
+ * notice was shown (with notices for followed shows only, most are not). That mark stood for good, so a viewer who came to
+ * follow the show later was never told. The ids seen without a notice are kept beside it, for as long as the show has not
+ * started, and looked at again on every schedule check: cheaply, from what the app already holds, with no request.
+ * @param {number[] | null | undefined} untold the ids seen without a notice
+ * @param {{ unairedIds: Iterable<number>, add?: number[], told?: number[], max?: number }} o `unairedIds`: the shows the
+ *   schedule still lists as not started (anything else has no announcement left to make); `add`: seen now without a notice;
+ *   `told`: a notice went out
+ * @returns {number[]}
+ */
+export function nextUntold (untold, { unairedIds, add = [], told = [], max = 1000 } = {}) {
+  const still = new Set(unairedIds || [])
+  const gone = new Set(told)
+  const next = [...new Set([...(Array.isArray(untold) ? untold : []), ...add])].filter((id) => Number.isFinite(Number(id)) && still.has(id) && !gone.has(id))
+  return next.slice(-max)
+}
+
+/**
  * The "version seen" stamp to keep after a feed was read. The new stamp is kept only when the content came from that version:
  * when the download failed and an older copy was used instead, the old stamp stays, so the next look still sees a change and
  * downloads it. Recorded as seen, the new version was not fetched until the one after it.
