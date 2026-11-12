@@ -15,7 +15,11 @@ const flags = [
   // ...(process.env.XDG_SESSION_TYPE?.toLowerCase() === 'wayland' ? [['in-process-gpu']] : []),
 
   // GPU / rendering pipeline overrides (behavior varies across hardware and driver versions)
-  ['disable-gpu-sandbox'], ['disable-direct-composition-video-overlays'], ['double-buffer-compositing'], ['enable-zero-copy'], ['ignore-gpu-blocklist'], ['force_high_performance_gpu'],
+  // Shiru: on Windows the GPU process keeps its sandbox. It decodes the video of whatever is played, and a release the app
+  // does not trust is played like any other (security audit 2026-11-12). Measured on Windows only (a 1080p and a 4K file,
+  // hardware decoding on, no more dropped frames with the sandbox than without: .local/code-reduction/e45-probe); on the other
+  // systems the original app's switch stays until the same has been measured there.
+  ...(process.platform === 'win32' ? [] : [['disable-gpu-sandbox']]), ['disable-direct-composition-video-overlays'], ['double-buffer-compositing'], ['enable-zero-copy'], ['ignore-gpu-blocklist'], ['force_high_performance_gpu'],
   // Overlay behavior (generally safe, affects fullscreen layering behavior)
   ['enable-hardware-overlays', 'single-fullscreen,single-on-top,underlay'],
   // Safe performance-related features

@@ -1,10 +1,12 @@
 import { inflateSync } from 'zlib'
 
-import { arr2text, concat } from 'uint8-util'
+import { arr2text } from 'uint8-util'
 import { EbmlIteratorDecoder, EbmlTagId } from 'ebml-iterator'
 import 'fast-readable-async-iterator'
 
-import Util from './util.js'
+import Util, { LIMITS } from './util.js'
+
+export { LIMITS }
 
 const SSA_TYPES = new Set(['ssa', 'ass'])
 const SSA_KEYS = ['readOrder', 'layer', 'style', 'name', 'marginL', 'marginR', 'marginV', 'effect', 'text']
@@ -44,21 +46,29 @@ export default class Metadata extends Util {
     this.file = file
     this.implementsSlice = !!file.slice
 
-    this.segment = this.getSegment()
-    this.seekHead = this.getSeekHead()
-    this.duration = this.getDuration()
-    this.tracks = this.getTracks()
+    // Shiru: a file the reader cannot make sense of has no segment, no index, no tracks. It is not an error that is thrown
+    // into the engine with nobody to catch it (each of these is started here and awaited later, or never).
+    this.segment = this.getSegment().catch(() => undefined)
+    this.seekHead = this.getSeekHead().catch(() => null)
+    this.duration = this.getDuration().catch(() => undefined)
+    this.tracks = this.getTracks().catch(() => [])
+    /** How many subtitle lines this file has sent (LIMITS.subtitles). */
+    this.subtitlesSent = 0
   }
 
   /**
    * @returns {Promise<{filename: string, mimetype: string, data: Uint8Array}[]>}
    */
   async getAttachments () {
-    return (await this.readSeekHeadTag('Attachments'))?.Children?.map((/** @type {import("ebml-iterator").EbmlMasterTag} */ chunk) => ({
-      filename: getData(chunk, EbmlTagId.FileName),
-      mimetype: getData(chunk, EbmlTagId.FileMimeType),
-      data: getData(chunk, EbmlTagId.FileData)
-    })) || []
+    try {
+      return (await this.readSeekHeadTag('Attachments'))?.Children?.slice(0, LIMITS.attachmentFiles).map((/** @type {import("ebml-iterator").EbmlMasterTag} */ chunk) => ({
+        filename: getData(chunk, EbmlTagId.FileName),
+        mimetype: getData(chunk, EbmlTagId.FileMimeType),
+        data: getData(chunk, EbmlTagId.FileData)
+      })) || []
+    } catch (_) {
+      return []
+    }
   }
 
   /**
@@ -104,6 +114,14 @@ export default class Metadata extends Util {
   }
 
   async getChapters () {
+    try {
+      return await this.readChapters()
+    } catch (_) {
+      return []
+    }
+  }
+
+  async readChapters () {
     const Chapters = await this.readSeekHeadTag('Chapters')
 
     const timecodeScale = this.timecodeScale || ((await this.readUntilTag(this.getFileStream(), EbmlTagId.TimecodeScale))?.data / 1000000)
@@ -119,6 +137,7 @@ export default class Metadata extends Util {
         return cc.id === EbmlTagId.EditionFlagDefault && Boolean(cc.data)
       })
     }) || editions[0]
+    if (!defaultEdition) return []
 
     // exclude hidden atoms
     const atoms = defaultEdition.Children.filter(c => c.id === EbmlTagId.ChapterAtom && !getData(c, EbmlTagId.ChapterFlagHidden))
@@ -165,10 +184,19 @@ export default class Metadata extends Util {
       const track = this.subtitleTracks.get(block.track)
 
       if (!track) return
+      // Shiru: one line's text is held and sent whole, so it has a longest length, packed or not; a packed one that would
+      // unpack past it is not unpacked to the end (LIMITS.subtitle). And a file sends only so many lines (LIMITS.subtitles).
+      if (!block.payload || block.payload.length > LIMITS.subtitle || this.subtitlesSent >= LIMITS.subtitles) return
 
-      const payload = track._compressed
-        ? inflateSync(block.payload)
-        : block.payload
+      let payload = block.payload
+      if (track._compressed) {
+        try {
+          payload = inflateSync(block.payload, { maxOutputLength: LIMITS.subtitle })
+        } catch (_) {
+          return
+        }
+      }
+      this.subtitlesSent++
 
       const subtitle = {
         text: arr2text(payload),
@@ -204,8 +232,23 @@ export default class Metadata extends Util {
         EbmlTagId.TimecodeScale,
         EbmlTagId.BlockGroup,
         EbmlTagId.Timecode
-      ]
+      ],
+      maxTagSize: LIMITS.element,
+      maxDepth: LIMITS.depth
     })
+    // Shiru: the reader only looks at the bytes on their way to the player. Whatever it meets in them (an element it
+    // cannot read, one nested too deep), the bytes still go on: from then on they are passed along unread.
+    let unreadable = false
+    const read = (bytes) => {
+      if (unreadable) return
+      try {
+        for (const tag of decoder.parseTags(bytes)) {
+          if (!tag.skipped) tagMap[tag.id]?.(tag)
+        }
+      } catch (_) {
+        unreadable = true
+      }
+    }
 
     let timecodeScale = this.timecodeScale
     let currentClusterTimecode = this.currentClusterTimecode
@@ -219,10 +262,9 @@ export default class Metadata extends Util {
       [EbmlTagId.Timecode]: tag => {
         this.currentClusterTimecode = currentClusterTimecode = tag.data
       },
-      [EbmlTagId.BlockGroup]: data => this.handleBlockGroup(data, timecodeScale, currentClusterTimecode)
+      // Shiru: a block the reader cannot make sense of is one subtitle line less, not an error nobody catches.
+      [EbmlTagId.BlockGroup]: data => this.handleBlockGroup(data, timecodeScale, currentClusterTimecode).catch(() => {})
     }
-
-    let buffer = new Uint8Array()
 
     for await (const chunk of stream) {
       if (!stable) {
@@ -236,21 +278,15 @@ export default class Metadata extends Util {
             if (EbmlTagId[chunk[i + 4 + len]]) {
               // okay this is probably a cluster
               stable = true
-              buffer = null
-              for (const tag of decoder.parseTags(chunk.slice(i))) {
-                tagMap[tag.id]?.(tag)
-              }
+              read(chunk.slice(i))
               break
             }
           }
         }
-        if (!stable) {
-          buffer = concat([buffer, chunk])
-        }
+        // Shiru: until a cluster is found nothing is kept. (Every chunk used to be added to a buffer nothing read: a file
+        // with no cluster in it was held in memory whole as it played.)
       } else {
-        for (const tag of decoder.parseTags(chunk)) {
-          tagMap[tag.id]?.(tag)
-        }
+        read(chunk)
       }
       yield chunk
       if (this.destroyed) return null

@@ -1,11 +1,11 @@
 {
-  "about": "The Electron build the packaged app uses: the original app's own build (extra audio codecs), from the original's server. electron/scripts/verifiedElectron.cjs fetches <mirror>/<dir>/<file> and stops the build unless its SHA-256 is the one below. Values read from the server's SHASUMS256.txt on 2026-11-11; the Windows file was also hashed from the copy this PC downloaded on 2026-09-05 and is the same. To move to another Electron version: change dir and the four names and hashes together.",
+  "about": "The Electron build the packaged app uses: the original app's own build (extra audio codecs), from the original's server. electron/scripts/verifiedElectron.cjs fetches <mirror>/<dir>/<file> and stops the build unless its SHA-256 is the one below. Values read from the server's SHASUMS256.txt (https://packages.shiru.app/electron/45.2.3/SHASUMS256.txt) on 2026-11-12. To move to another Electron version: change dir and the four names and hashes together.",
   "mirror": "https://packages.shiru.app/electron/",
-  "dir": "42.3.0",
+  "dir": "45.2.3",
   "files": {
-    "electron-v42.3.0-win32-x64.zip": "6a37563c62d5e6a9f0d97a9269c5c7805c2d0fe127a5f66a5f502987e384171c",
-    "electron-v42.3.0-linux-x64.zip": "94a6fdef4c3c4d7b92ff7e17363cb955afdbbd83fc4266e5cef9eea71e4d5192",
-    "electron-v42.3.0-darwin-x64.zip": "0b020bf1ebbe6ff7080d45b1353a7d57d32a454bc8b84c9e2195d501b84419b7",
-    "electron-v42.3.0-darwin-arm64.zip": "593a52fbb001bea87f533cafd9a422bb8cd0c3f7428e8b924132355dd0bb78e3"
+    "electron-v45.2.3-win32-x64.zip": "13588865cad535bb4581dccc7e30e070ca41b09fd8d09360d5241aa7c377db47",
+    "electron-v45.2.3-linux-x64.zip": "1c3a3ae3cc45e7814f008bfd2208ce31647f037c8a99cb356b565e74a55c5a4a",
+    "electron-v45.2.3-darwin-x64.zip": "8be119571b605832d08a26c4d98fb1adcb2c5ceb763be6f7cf6a1326c52b9fdd",
+    "electron-v45.2.3-darwin-arm64.zip": "ca4675b52f5f9bb4828ba43b630433c418a0c2470d4a2a0572e8a77e795c1379"
   }
 }

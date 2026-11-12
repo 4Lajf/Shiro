@@ -6,6 +6,26 @@ function getChild (chunk, tag) {
   return chunk?._children?.find(({ id }) => id === tag)
 }
 
+/**
+ * Shiru (security audit 2026-11-12): what a file can make the reader hold. The reader runs on a file an untrusted release
+ * controls, and every length in it is the file's own word.
+ * - element: the longest element held whole (tracks, chapters, a subtitle's block; a video frame while playing). A longer one
+ *   is passed over as its bytes arrive.
+ * - attachments: the same for the attachments (the fonts), which are held together. Longer: the file plays without them.
+ * - subtitle: the longest text of one subtitle line, packed or unpacked (a packed one can say 1 KB and unpack to gigabytes).
+ * - subtitles: how many subtitle lines one file may send before the reader stops sending.
+ * - attachmentFiles: how many attached files are handed on.
+ * - depth: how deep elements may nest.
+ */
+export const LIMITS = Object.freeze({
+  element: 64 * 1024 * 1024,
+  attachments: 256 * 1024 * 1024,
+  subtitle: 8 * 1024 * 1024,
+  subtitles: 1000000,
+  attachmentFiles: 2000,
+  depth: 64
+})
+
 export default class Util extends EventEmitter {
   /** @type {Blob} */
   file
@@ -42,10 +62,16 @@ export default class Util extends EventEmitter {
   async readUntilTag (stream, tagId, bufferTag = true) {
     if (!tagId) throw new Error('tagId is required')
 
-    const decoder = new EbmlIteratorDecoder({ stream, bufferTagIds: bufferTag ? [tagId] : [] })
+    const decoder = new EbmlIteratorDecoder({
+      stream,
+      bufferTagIds: bufferTag ? [tagId] : [],
+      maxTagSize: tagId === EbmlTagId.Attachments ? LIMITS.attachments : LIMITS.element,
+      maxDepth: LIMITS.depth
+    })
 
     for await (const tag of decoder) {
-      if (tag.id === tagId) return this.processTags(tag)
+      // Too long to hold: the file goes without it (the rest of the file is not read to look for another).
+      if (tag.id === tagId) return tag.skipped ? null : this.processTags(tag)
     }
     return null
   }
@@ -121,7 +147,7 @@ export default class Util extends EventEmitter {
     const seekHead = await this.seekHead
 
     const storedTag = tag.toLowerCase()
-    if (!this.tagCache[storedTag] && seekHead[tag]) {
+    if (!this.tagCache[storedTag] && seekHead?.[tag]) {
       const stream = this.getFileStream()
       const child = await this.readUntilTag(stream, EbmlTagId[tag])
       if (!child) return null
