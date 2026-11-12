@@ -27,12 +27,12 @@
   const hostChanged = () => { hostChanges++ }
   function listenTo (client) {
     if (client === listening) return
-    for (const type of ['host', 'members']) listening?.removeEventListener?.(type, hostChanged)
+    for (const type of ['host', 'members', 'reach']) listening?.removeEventListener?.(type, hostChanged)
     // While this page is drawn the lobby says its lines here, not in a pop-up over the member list (w2g.js `inPage`).
     listening?.shownInPage?.(false)
     listening = client
     listening?.shownInPage?.(true)
-    for (const type of ['host', 'members']) listening?.addEventListener?.(type, hostChanged)
+    for (const type of ['host', 'members', 'reach']) listening?.addEventListener?.(type, hostChanged)
     hostChanges++
   }
   $: listenTo($state)
@@ -52,7 +52,8 @@
   /** Whether the viewer, as host, can hand the role to this member. @param {string} peerId @param {number} _changes */
   function canMakeHost (peerId, _changes) {
     const client = $state
-    return !!client && client.isHost === true && peerId !== String(client.self?.id) && !!client.memberIdOf(peerId)
+    // (Only a member that answers: one that is gone stays listed until its connection closes; w2g.js `canMakeHost`.)
+    return !!client && client.isHost === true && peerId !== String(client.self?.id) && client.canMakeHost(client.memberIdOf(peerId))
   }
 
   /**

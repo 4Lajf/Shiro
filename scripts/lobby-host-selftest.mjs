@@ -37,7 +37,9 @@ const bySpecifier = {
       for (const connections of Object.values(this.peers)) for (const peer of Object.values(connections)) globalThis.__lobby.close(peer)
     }
   }`),
-  'svelte-sonner': stub('const x = globalThis.__lobby; const toast = (title, o) => { x.shown.push({ title, ...o }) }; toast.error = (title, o) => { x.shown.push({ error: true, title, ...o }) }; toast.dismiss = (id) => { x.dismissed.push(id) }; toast.message = (title, o) => { x.lines.push({ title, ...o }) }; toast.custom = (component, o) => { x.shown.push({ ...o }) }; export { toast }'),
+  // The pop-ups, in the shape of the real library where the lobby keys on it (svelte-sonner 0.3.28, dist/state.js): one shown
+  // under an id that is on the screen takes its place; dismiss(id) takes it off.
+  'svelte-sonner': stub('const x = globalThis.__lobby; const toast = (title, o) => { if (o?.id != null) x.shown = x.shown.filter((s) => s.id !== o.id); x.shown.push({ title, ...o }) }; toast.error = (title, o) => { x.shown.push({ error: true, title, ...o }) }; toast.dismiss = (id) => { x.dismissed.push(id); x.shown = x.shown.filter((s) => s.id !== id) }; toast.message = (title, o) => { x.lines.push({ title, ...o }) }; toast.custom = (component, o) => { x.shown.push({ ...o }) }; export { toast }'),
   '@/modules/torrent.js': stub('export const add = (magnet) => { globalThis.__lobby.added.push(magnet) }'),
   '@/modules/providers/helper.js': stub('export default class Helper { static getUser () { return globalThis.__lobby.user || { id: "viewer" } } }'),
   '@/modules/util.js': stub('let n = 0; export const generateRandomHexCode = (len) => (++n).toString(16).padStart(len, "0")')
@@ -813,7 +815,8 @@ await ok('a name two members state is shown bare for the one that stands earlier
   await until('the viewer is the host', () => viewer.client.isHost)
   assert.equal(viewer.hosts.at(-1).why, 'left', 'by the host\'s own signed word, with no wait')
   await until('the line is shown', () => x.lines.some((line) => line.title === 'Smoke left. You are now the host.'))
-  assert.ok(x.lines.some((line) => line.title === 'Smoke left. Mirrors is now the host.'), 'and to the third member')
+  // (The third member hears it over its own connection, a moment later or earlier than the viewer: waited for, not read at once.)
+  await until('and to the third member', () => x.lines.some((line) => line.title === 'Smoke left. Mirrors is now the host.'))
   viewer.client.destroy(); third.client.destroy()
 })
 
@@ -898,6 +901,84 @@ await ok('every member asks each connection "are you there" at the beat and answ
   assert.equal(viewer.client.hostId, host.client.memberId)
   assert.equal(viewer.hosts.length, 1, 'no host change while the host is there')
   host.client.destroy(); viewer.client.destroy()
+})
+
+// ---------- what three real copies of the app showed (Shiru UI's look of 2026-11-12; coordinator 18:07) ----------
+await ok('a member that has just joined is told of no host change from before it joined, and its trust question names the host as the list does', async () => {
+  reset()
+  const creator = await member(undefined, { id: 'user-creator', name: 'Smoke' })
+  const second = await member(creator.client.code, { id: 'user-second', name: 'Mirrors' })
+  connect(creator, second)
+  await until('the second lists the creator', () => second.client.hostId === creator.client.memberId && second.client.peers.value[creator.client.memberId])
+  await until('and is on its list', () => creator.client.memberOrder.length === 2)
+  // The creator leaves; the second hosts and names a download. All of that is before the third member joins.
+  await creator.client.leave()
+  await until('the second is the host', () => second.client.isHost)
+  assert.ok(second.client.messages.value.some((line) => line.type === 'notice' && line.message === 'Smoke left. You are now the host.'), 'the member that was there reads the change')
+  second.client.magnetLink(A)
+  x.lines.length = 0
+  const third = await member(creator.client.code, { id: 'user-third', name: 'Lamp' })
+  connect(second, third)
+  await until('the third knows the host', () => third.client.hostId === second.client.memberId)
+  // (1) Its first host is no change for it: no line in its message column, no pop-up.
+  await until('the host\'s row is there', () => !!third.client.peers.value[second.client.memberId])
+  await quiet()
+  assert.deepEqual(third.hosts.map((host) => [host.id, host.why, host.creator]), [[second.client.memberId, 'start', false]])
+  assert.deepEqual(third.client.messages.value.filter((line) => line.type === 'notice'), [], 'no line about a host it never had')
+  assert.deepEqual(x.lines, [], 'and no pop-up')
+  // (2) Its question: one, and it names the host as the member list does (the download reached it before the host's name).
+  await until('it is asked, by name', () => third.asked('Mirrors is now this lobby\'s host. They did not create it. Do you trust them?'))
+  const asked = third.questions()
+  assert.equal(asked.length, 1, 'one question on the screen, not a nameless one beside it')
+  assert.equal(asked[0].componentProps?.lead, 'Mirrors is playing Show - 01.mkv.')
+  assert.equal(third.client.peers.value[second.client.memberId].user.name, 'Mirrors')
+  // Said yes to, it is that host's question: the download is added.
+  asked[0].action.onClick()
+  assert.deepEqual(x.added, [built(A)])
+  second.client.destroy(); third.client.destroy()
+})
+
+await ok('a trust question that is open goes off the screen when the viewer itself becomes the host', async () => {
+  reset()
+  const host = await member()
+  const viewer = await member(host.client.code)
+  connect(host, viewer)
+  await until('the viewer knows the host', () => viewer.client.hostId === host.client.memberId)
+  host.client.magnetLink(A)
+  await until('the viewer is asked', () => viewer.asked('Do you trust this lobby\'s host?'))
+  await host.client.leave()
+  await until('the viewer is the host', () => viewer.client.isHost)
+  assert.equal(x.shown.filter((s) => s.action).length, 0, 'no question is left on the screen')
+  assert.deepEqual(x.added, [], 'and nothing was added')
+  viewer.client.destroy()
+})
+
+await ok('"Make host" is offered only for a member that answers; one that is gone but still listed is not offered and cannot be made the host', async () => {
+  reset()
+  const host = await member()
+  const viewer = await member(host.client.code)
+  const other = await member(host.client.code)
+  connect(host, viewer); connect(host, other); connect(viewer, other)
+  await until('both are listed', () => host.client.memberOrder.length === 3 && host.client.peers.value[viewer.client.memberId] && host.client.peers.value[other.client.memberId])
+  await until('and answer', () => host.client.canMakeHost(viewer.client.memberId) && host.client.canMakeHost(other.client.memberId), 9000)
+  assert.equal(host.client.canMakeHost(host.client.memberId), false, 'never the viewer itself')
+  assert.equal(viewer.client.canMakeHost(other.client.memberId), false, 'and only the host has the offer')
+  const told = []
+  host.client.addEventListener('reach', ({ detail }) => told.push(detail))
+  // The viewer's app stops (a kill): nothing comes from it any more, and its connections stay open for now.
+  viewer.net.handlers.msg = () => {}
+  viewer.client.destroy = () => {}
+  for (const connections of Object.values(viewer.net.peers)) for (const peer of Object.values(connections)) peer.far.owner.handlers.msg = ((deliver) => (from, text) => { if (from !== peer.far) deliver(from, text) })(peer.far.owner.handlers.msg)
+  await until('the host no longer offers it', () => !host.client.canMakeHost(viewer.client.memberId), 9000)
+  assert.ok(host.client.peers.value[viewer.client.memberId], 'though its row is still in the list')
+  await until('the page is told (the button goes)', () => told.some((ids) => !ids.includes(viewer.client.memberId) && ids.includes(other.client.memberId)), 3000)
+  assert.equal(await host.client.makeHost(viewer.client.memberId), false, 'and a press that still got through hands nothing over')
+  assert.equal(host.client.isHost, true)
+  // A member that answers can be made the host, as before (owner 2026-11-12: the host "can give it to someone else willingly").
+  assert.equal(host.client.canMakeHost(other.client.memberId), true)
+  assert.equal(await host.client.makeHost(other.client.memberId), true)
+  await until('the other is the host', () => other.client.isHost && host.client.hostId === other.client.memberId)
+  host.client.destroy(); other.client.destroy()
 })
 
 await ok('play, pause and position are taken from a member, not from a connection that proved nothing', async () => {

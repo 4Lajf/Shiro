@@ -98,6 +98,8 @@ export function makeLobbyDownloads ({ add, show, details = () => false, onDeclin
   let trusted = null
   let declined = null
   let asking = false
+  /** @type {{ hostName: string | null, creator: boolean | undefined } | null} what the open question says of the host */
+  let open = null
   let closed = false
   /** @type {{ magnet: string, wanted: () => boolean } | null} what the lobby is watching now, while the question is open */
   let latest = null
@@ -111,6 +113,7 @@ export function makeLobbyDownloads ({ add, show, details = () => false, onDeclin
   const takeDown = () => {
     if (asking) show.dismiss?.(id)
     asking = false
+    open = null
     latest = null
   }
   const hostIs = (hostId) => {
@@ -121,6 +124,51 @@ export function makeLobbyDownloads ({ add, show, details = () => false, onDeclin
     declined = null
     setTurnedDown(null)
     takeDown()
+  }
+  /** Put the open question on the screen: what the lobby watches now (`latest`), asked of the present host (`open`). */
+  const put = () => {
+    const link = latest
+    const { hostName, creator } = open
+    const asked = host
+    const whole = details() === true
+    const words = trustQuestion({ hostName, isNew: hadHost, notCreator: creator === false })
+    const ending = TRUST_MEANS
+    const lead = playingLine({ hostName, name: link.name })
+    const decline = () => {
+      if (!asking || host !== asked) return
+      const pick = latest
+      declined = asked
+      takeDown()
+      // The pick stays one press away for a viewer who said no (the lobby page's line and its "Download").
+      if (pick?.wanted()) setTurnedDown(pick)
+    }
+    show(words.title, {
+      id,
+      // Who plays what, and what a yes means. The download's code is written out only with "Show Error Details" on.
+      description: `${lead} ${whole ? `${DOWNLOAD_CODE} ${link.hash}. ` : ''}${ending}`,
+      lead,
+      showCode: whole,
+      name: link.name,
+      hostIsCreator: creator === true,
+      fingerprint: { short: shortFingerprint(link.hash), full: link.hash, shown: whole ? link.hash : shortFingerprint(link.hash) },
+      ending,
+      duration: Infinity,
+      action: {
+        label: words.yes,
+        onClick: () => {
+          // Only while this host's question is the open one.
+          if (!asking || host !== asked) return
+          const now = latest
+          trusted = asked
+          asking = false
+          open = null
+          latest = null
+          if (now?.wanted()) add(now.magnet)
+        }
+      },
+      cancel: { label: words.no, onClick: decline },
+      onDismiss: decline
+    })
   }
   return {
     /**
@@ -153,46 +201,21 @@ export function makeLobbyDownloads ({ add, show, details = () => false, onDeclin
       }
       latest = { magnet: link.magnet, name: link.name || '', hash: link.hash, wanted }
       asking = true
-      const asked = host
-      const whole = details() === true
-      const words = trustQuestion({ hostName, isNew: hadHost, notCreator: creator === false })
-      const ending = TRUST_MEANS
-      const lead = playingLine({ hostName, name: link.name })
-      const decline = () => {
-        if (!asking || host !== asked) return
-        const pick = latest
-        declined = asked
-        takeDown()
-        // The pick stays one press away for a viewer who said no (the lobby page's line and its "Download").
-        if (pick?.wanted()) setTurnedDown(pick)
-      }
-      show(words.title, {
-        id,
-        // Who plays what, and what a yes means. The download's code is written out only with "Show Error Details" on.
-        description: `${lead} ${whole ? `${DOWNLOAD_CODE} ${link.hash}. ` : ''}${ending}`,
-        lead,
-        showCode: whole,
-        name: link.name,
-        hostIsCreator: creator === true,
-        fingerprint: { short: shortFingerprint(link.hash), full: link.hash, shown: whole ? link.hash : shortFingerprint(link.hash) },
-        ending,
-        duration: Infinity,
-        action: {
-          label: words.yes,
-          onClick: () => {
-            // Only while this host's question is the open one.
-            if (!asking || host !== asked) return
-            const now = latest
-            trusted = asked
-            asking = false
-            latest = null
-            if (now?.wanted()) add(now.magnet)
-          }
-        },
-        cancel: { label: words.no, onClick: decline },
-        onDismiss: decline
-      })
+      open = { hostName: hostName || null, creator }
+      put()
       return 'asked'
+    },
+    /**
+     * The host is shown under this name now. A question that is open for that host is put again with it (in place: the same
+     * pop-up): a member that has just joined hears of the host's download a moment before the host's name, and the question
+     * would otherwise stay nameless beside a member list that names the host.
+     * @param {string | null} hostId @param {string | null} hostName @returns {boolean} whether the open question changed
+     */
+    hostNamed (hostId, hostName) {
+      if (closed || !asking || !open || !latest || !hostId || hostId !== host || (hostName || null) === open.hostName) return false
+      open.hostName = hostName || null
+      put()
+      return true
     },
     /** The latest pick of a host the viewer said no to, or null. */
     declinedPick () {

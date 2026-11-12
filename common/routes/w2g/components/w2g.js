@@ -285,6 +285,18 @@ export class W2GClient extends EventTarget {
     return null
   }
 
+  /**
+   * Whether the viewer, as host, can hand the role to this member now: it is a member and it answers. A member that is gone
+   * stays in the list until its connection closes; "Make host" is not offered for it (a 'reach' event says when this
+   * changes for any member). @param {string | null} id the member's id (`memberIdOf`)
+   */
+  canMakeHost (id) {
+    return this.isHost === true && !!id && id !== this.memberId && this.#host?.answering(id) === true
+  }
+
+  /** The listed members that answer right now, as one text: a change of it is told to the page ('reach'). */
+  #answering = ''
+
   /** The viewer pressed "Download" on the pick of a host they said no to. @returns {boolean} whether it was added */
   downloadDeclined () {
     return this.#downloads.downloadDeclined()
@@ -410,6 +422,8 @@ export class W2GClient extends EventTarget {
     if (peers[this.self.id] && !peers[this.self.id].peer) peers[this.self.id] = { user: this.#selfShown }
     // The host's name for the line when the host changes: a member learns who the host is before the host's row is here.
     if (shown.get(this.hostId)) this.#hostName = shown.get(this.hostId)
+    // And for a trust question that is open: it was put when the host's download arrived, which can be before its name.
+    if (this.hostId) this.#downloads.hostNamed(this.hostId, shown.get(this.hostId) || null)
     return peers
   }
 
@@ -477,6 +491,11 @@ export class W2GClient extends EventTarget {
       for (const peer of [...this.#met.keys()]) if (!here.has(peer)) this.#gone(peer)
     }
     this.#host?.tick()
+    const answering = Object.keys(this.peers.value).filter((id) => this.#host?.answering(id)).join()
+    if (answering !== this.#answering) {
+      this.#answering = answering
+      this.dispatchEvent(new CustomEvent('reach', { detail: answering ? answering.split(',') : [] }))
+    }
   }
 
   async #onPeerconnect (peer) {
