@@ -6,6 +6,7 @@ import { Filesystem } from '@capacitor/filesystem'
 import { development, keyboardVisible} from '../main/util.js'
 import { FileManager } from '../main/plugin.js'
 import { ipcWire } from '../main/ipc.js'
+import { stageMessage } from '../../../common/modules/stageMessage.js'
 import { SystemBars, SystemBarsStyle, SystemBarType } from '@capacitor/core'
 import { ForegroundService, Importance, ServiceType } from '@capawesome-team/capacitor-android-foreground-service'
 import { indexedDB as fakeIndexedDB } from 'fake-indexeddb'
@@ -91,15 +92,9 @@ window.torrent = {
     send('scrape', { id, infoHashes })
   }),
   stream: (id, hash, magnet, base64, wanted) => send('torrent', { id, hash, magnet, base64, wanted }),
-  stage: (id, hash, path, episodes, opts) => send('stage', {
-    id,
-    hash,
-    path,
-    episodes,
-    ...(opts?.extrasTarget ? { extrasTarget: true } : {}),
-    ...(opts?.extrasKind ? { extrasKind: opts.extrasKind } : {}),
-    ...(opts?.unattended === true ? { unattended: true } : {})
-  }),
+  // The same message the desktop sends (common/modules/stageMessage.js): which episode it is for, the server's proven files
+  // and the proof run were left out here, so the engine chose a pack's files by their names alone.
+  stage: (id, hash, path, episodes, opts) => send('stage', stageMessage(id, hash, path, episodes, opts)),
   complete: (hash) => send('complete', hash),
   unload: (data) => send('unload', data),
   untrack: (hash) => send('untrack', hash),

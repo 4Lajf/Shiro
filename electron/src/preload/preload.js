@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { makePortGate } from './portGate.js'
+import { stageMessage } from '../../../common/modules/stageMessage.js'
 
 const listeners = {}
 let _port = null
@@ -154,51 +155,8 @@ contextBridge.exposeInMainWorld('torrent', {
     send('scrape', { id, infoHashes })
   }),
   stream: (id, hash, magnet, base64, wanted) => send('torrent', { id, hash, magnet, base64, wanted }),
-  stage: (id, hash, path, episodes, opts) => {
-    // Do not let `null` coerce to zero across the bridge. A served index is not enough to
-    // select anything: the worker also requires the file at it to sit under the same path.
-    const fileIndexHints = Array.isArray(opts?.fileIndexHints)
-      ? [...new Map(opts.fileIndexHints.flatMap((value) => {
-          if (!value || typeof value !== 'object') return []
-          const source = String(value.source || '').trim().toLowerCase()
-          if (source !== 'index') return []
-          const rawIndex = value.index
-          if (rawIndex == null || (typeof rawIndex === 'string' && !rawIndex.trim())) return []
-          const index = Number(rawIndex)
-          if (!Number.isInteger(index) || index < 0) return []
-          const filePath = String(value.path ?? '').trim()
-          return [[`${source}\u0000${index}\u0000${filePath.toLocaleLowerCase()}`, { index, path: filePath, source }]]
-        })).entries()].map(([, value]) => value)
-      : []
-    const targetMediaId = Number(opts?.targetMediaId)
-    const targetEpisode = Number(opts?.targetEpisode)
-    const hasTargetReference = Number.isInteger(targetMediaId) && targetMediaId > 0 &&
-      Number.isInteger(targetEpisode) && targetEpisode >= 0
-    const seasonHint = Number(opts?.seasonHint)
-    // The background worker performs the authoritative whitelist/identity normalization; never
-    // invent a target reference through Number(null) or a missing stage field.
-    const normalizeProofToken = (value) => {
-      const token = String(value || '').trim()
-      return /^[A-Za-z0-9._:-]{8,160}$/.test(token) ? token : ''
-    }
-    const seasonalProofSessionId = normalizeProofToken(opts?.seasonalProofSessionId)
-    const seasonalProofRunId = normalizeProofToken(opts?.seasonalProofRunId)
-    const hasProofRun = !!(seasonalProofSessionId && seasonalProofRunId)
-    send('stage', {
-      id,
-      hash,
-      path,
-      episodes,
-      ...(opts?.extrasTarget ? { extrasTarget: true } : {}),
-      ...(opts?.extrasKind ? { extrasKind: opts.extrasKind } : {}),
-      // Who started it: a download the app started by itself (common/modules/torrent.js `stage`).
-      ...(opts?.unattended === true ? { unattended: true } : {}),
-      ...(hasTargetReference ? { targetMediaId, targetEpisode } : {}),
-      ...(Number.isFinite(seasonHint) && seasonHint > 0 ? { seasonHint } : {}),
-      ...(hasProofRun ? { seasonalProofSessionId, seasonalProofRunId } : {}),
-      ...(fileIndexHints.length ? { fileIndexHints } : {})
-    })
-  },
+  // What goes to the engine is made in one place for the desktop and Android (common/modules/stageMessage.js).
+  stage: (id, hash, path, episodes, opts) => send('stage', stageMessage(id, hash, path, episodes, opts)),
   complete: (hash) => send('complete', hash),
   unload: (data) => send('unload', data),
   untrack: (hash) => send('untrack', hash),
