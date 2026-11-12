@@ -97,7 +97,8 @@ window.torrent = {
     path,
     episodes,
     ...(opts?.extrasTarget ? { extrasTarget: true } : {}),
-    ...(opts?.extrasKind ? { extrasKind: opts.extrasKind } : {})
+    ...(opts?.extrasKind ? { extrasKind: opts.extrasKind } : {}),
+    ...(opts?.unattended === true ? { unattended: true } : {})
   }),
   complete: (hash) => send('complete', hash),
   unload: (data) => send('unload', data),

@@ -168,7 +168,7 @@ const stageReplay = makeStageReplay()
 /** The engine is connected (first start, or again after a crash): its client is set up, then what it never acknowledged is asked for again. */
 function afterEngineConnected () {
   setupTorrentClient()
-  for (const [torrentID, search, hash, downloadPath, episodes, opts] of stageReplay.toAskAgain()) stage(torrentID, search, hash, downloadPath, episodes, { ...(opts || {}), unattended: true })
+  for (const [torrentID, search, hash, downloadPath, episodes, opts] of stageReplay.toAskAgain()) stage(torrentID, search, hash, downloadPath, episodes, { ...(opts || {}), askedAgain: true })
 }
 // The tries never stop (engineConnect.js): on a busy PC the engine can need a minute to come back after a crash, and giving up
 // left the app without an engine although it did start. After `noticeAfter` failed tries the viewer is told once; the notice is
@@ -392,9 +392,10 @@ export async function add(torrentID, search, hash, magnet, base64 = false) {
  */
 export async function stage(torrentID, search, hash, downloadPath, episodes, opts) {
   if (torrentID) {
-    // A download the viewer started: asked once where downloads go. One the app starts by itself (AutoGrab, an ask repeated after
-    // the engine came back) never waits on a question.
-    if (!opts?.unattended) await askDownloadFolderOnce()
+    // A download the viewer started: asked once where downloads go. One the app starts by itself (AutoGrab: `unattended`), and an
+    // ask repeated after the engine came back (`askedAgain`: the question was dealt with the first time), never waits on it.
+    // `unattended` says who started the download and nothing else: a repeated ask keeps the one it was made with.
+    if (!opts?.unattended && !opts?.askedAgain) await askDownloadFolderOnce()
     // Kept until the engine acknowledges it. While the engine is known to be away (starting, or restarting after a crash)
     // nothing is sent: the ask is made when it is connected (afterEngineConnected).
     stageReplay.asked([torrentID, search, hash, downloadPath, episodes, opts])
@@ -417,7 +418,7 @@ export async function stage(torrentID, search, hash, downloadPath, episodes, opt
     // the extra rather than the TV episode with the same number. A caller that set any
     // delivery field (AutoGrab) is left exactly as it was.
     // (`unattended` says who started the download, not what to deliver: it does not count as a delivery field.)
-    if (search?.media?.format && (opts == null || !Object.entries(opts).some(([key, value]) => key !== 'unattended' && value !== undefined))) {
+    if (search?.media?.format && (opts == null || !Object.entries(opts).some(([key, value]) => key !== 'unattended' && key !== 'askedAgain' && value !== undefined))) {
       opts = manualDeliveryOpts(search, opts)
     }
     // The index server's proven files (`source: 'index'`, torrentDelivery.js); anything else never selects a file.
@@ -430,8 +431,11 @@ export async function stage(torrentID, search, hash, downloadPath, episodes, opt
     // A known infohash is essential for automatic delivery credit. Hashless URLs may still
     // download, but they cannot bind a later File#done event to this ledger row.
     const proofRun = hasTargetReference ? beginSeasonalProofRun(hash) : null
-    const stageOpts = opts?.extrasTarget || fileIndexHints.length || hasTargetReference || proofRun || (Number.isFinite(seasonHint) && seasonHint > 0)
+    const stageOpts = opts?.extrasTarget || fileIndexHints.length || hasTargetReference || proofRun || (Number.isFinite(seasonHint) && seasonHint > 0) || opts?.unattended === true
       ? {
+          // Who started it goes to the engine too: a request by hand lifts the viewer's earlier drop of that episode's file,
+          // one the app makes by itself does not (client/core/webtorrent.js, torrentSelection.js `droppedAfterRequest`).
+          ...(opts?.unattended === true ? { unattended: true } : {}),
           ...(opts?.extrasTarget ? { extrasTarget: true, ...(opts.extrasKind ? { extrasKind: opts.extrasKind } : {}) } : {}),
           ...(hasTargetReference ? { targetMediaId, targetEpisode } : {}),
           ...(Number.isFinite(seasonHint) && seasonHint > 0 ? { seasonHint } : {}),

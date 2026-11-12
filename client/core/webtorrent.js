@@ -1641,8 +1641,11 @@ export default class TorrentClient extends WebTorrent {
         const seasonalProofSessionId = normalizedSeasonalProofToken(data.data?.seasonalProofSessionId)
         const seasonalProofRunId = normalizedSeasonalProofToken(data.data?.seasonalProofRunId)
         const hasProofRun = !!(seasonalProofSessionId && seasonalProofRunId)
-        const stageOpts = data.data?.extrasTarget || fileIndexHints.length || target || hasProofRun || (Number.isFinite(seasonHint) && seasonHint > 0)
+        // Started by the app itself (AutoGrab), not by the viewer: it lifts no drop the viewer made (`droppedAfterRequest`).
+        const unattended = data.data?.unattended === true
+        const stageOpts = data.data?.extrasTarget || fileIndexHints.length || target || hasProofRun || (Number.isFinite(seasonHint) && seasonHint > 0) || unattended
           ? {
+              ...(unattended ? { unattended: true } : {}),
               ...(data.data?.extrasTarget ? { extrasTarget: true, ...(data.data.extrasKind ? { extrasKind: data.data.extrasKind } : {}) } : {}),
               ...(target || {}),
               ...(Number.isFinite(seasonHint) && seasonHint > 0 ? { seasonHint } : {}),

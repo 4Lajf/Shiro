@@ -371,6 +371,33 @@ const scenarios = {
     await ownAfter.destroy()
   },
 
+  // A file the viewer dropped from a pack was never fetched from it again; a request by hand for that episode now lifts the
+  // drop (owner 2026-11-11: "doing anything as final is scary"). One the app makes by itself lifts nothing: the drop is the
+  // viewer's own word about that file.
+  async 'dropped-file-comes-back-by-hand' () {
+    const dir = path.join(root, 'dropped-comes-back')
+    const pack = await seedPack('Pack Drop')
+    const at = (torrent, name) => torrent.files.findIndex(file => file.path.replace(/\\/g, '/').endsWith(name))
+    const { stage, send, destroy } = makeWorker({ dir })
+    const torrent = await stage(pack, { episodes: [1] })
+    await stage(pack, { episodes: [2] })
+    const second = at(torrent, 'Pack Drop - 02.mkv')
+    assert.ok(torrent._wantedFileIndexes.has(second), 'episode 2 is wanted once asked for')
+    await send('drop_episode', { hash: pack.infoHash, index: second })
+    assert.ok(!torrent._wantedFileIndexes.has(second), 'the viewer dropped it')
+    // The app asks for episode 2 again by itself (AutoGrab): the viewer's drop stands.
+    await stage(pack, { episodes: [2], unattended: true })
+    assert.ok(!torrent._wantedFileIndexes.has(second), 'a request the app makes by itself does not bring a dropped file back')
+    // The viewer asks for it by hand: wanted again, and it downloads.
+    await stage(pack, { episodes: [2] })
+    assert.ok(torrent._wantedFileIndexes.has(second), 'a request by hand lifts the drop')
+    assert.ok(torrent._wantedFileIndexes.has(at(torrent, 'Pack Drop - 01.mkv')), 'episode 1 was wanted throughout')
+    assert.ok(!torrent._wantedFileIndexes.has(at(torrent, 'Pack Drop - 03.mkv')), 'and nothing else joined')
+    connect(torrent)
+    await until(() => torrent.files[second].done, 'the file the viewer asked for again downloads')
+    await destroy()
+  },
+
   // Finding 1: a restart keeps a narrow request narrow. The file the server proved is still the only one after the app restarts,
   // here in a pack whose file names state no episode.
   async 'restart-keeps-proven-file' () {

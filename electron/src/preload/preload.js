@@ -191,6 +191,8 @@ contextBridge.exposeInMainWorld('torrent', {
       episodes,
       ...(opts?.extrasTarget ? { extrasTarget: true } : {}),
       ...(opts?.extrasKind ? { extrasKind: opts.extrasKind } : {}),
+      // Who started it: a download the app started by itself (common/modules/torrent.js `stage`).
+      ...(opts?.unattended === true ? { unattended: true } : {}),
       ...(hasTargetReference ? { targetMediaId, targetEpisode } : {}),
       ...(Number.isFinite(seasonHint) && seasonHint > 0 ? { seasonHint } : {}),
       ...(hasProofRun ? { seasonalProofSessionId, seasonalProofRunId } : {}),
