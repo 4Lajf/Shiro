@@ -579,6 +579,9 @@
       if (filled) rawRows = rawRows
     } catch (e) {
       console.warn('[completed] scrape failed', e)
+      // A failed ask is not the answer for this episode: the next time its list is drawn the tracker is asked again. It left
+      // dashes until another episode was opened (owner 2026-11-11: "doing anything as final is scary").
+      if (completedAskedFor === key) completedAskedFor = ''
     }
   }
 

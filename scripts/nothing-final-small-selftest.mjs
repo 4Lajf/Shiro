@@ -8,7 +8,7 @@
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/nothing-final-small-selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
-import { storableAnswer, aniListNoAnswer, agedAnswers, agedNo, seenStamp, loadFailed } from '../common/modules/notFinal.js'
+import { storableAnswer, aniListNoAnswer, agedAnswers, agedNo, seenStamp, loadFailed, atMostEvery } from '../common/modules/notFinal.js'
 import { createReleaseIndexClient } from '../common/modules/seasonal/grab/releaseIndexClient.js'
 import { pollReleaseIndexLatest } from '../common/modules/seasonal/grab/releaseIndexEvents.js'
 import { pendingDecisions, pruneDismissed, decisionKey } from '../common/modules/seasonal/grab/pendingDecisions.js'
@@ -115,6 +115,23 @@ await ok('A23 file names: "no show" for a title has an age (animeresolver.js sea
   t = 10 * 60_000
   assert.equal(noShow.fresh('show x'), false, 'ten minutes later the title is looked up again')
   assert.equal(noShow.fresh('show y'), false)
+})
+
+await ok('A30 sources: one that failed its check is checked again when a search needs it, at most once in five minutes (extensions/handler.js seam)', async () => {
+  let t = 0
+  const checks = []
+  const recheck = atMostEvery({ everyMs: 5 * 60_000, now: () => t })
+  const search = (key) => recheck(key, async () => { checks.push(key); throw new Error('still down') })
+  assert.equal(search('nyaa-ext'), true, 'the first search that needs it has it checked')
+  assert.equal(search('nyaa-ext'), false, 'the searches right after do not ask again')
+  assert.equal(search('other-ext'), true, 'another source has its own pause')
+  t = 5 * 60_000 - 1
+  assert.equal(search('nyaa-ext'), false)
+  t = 5 * 60_000
+  assert.equal(search('nyaa-ext'), true, 'five minutes later it is checked again; a check that fails or throws breaks nothing')
+  assert.equal(recheck('throws-at-once', () => { throw new Error('boom') }), true)
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.deepEqual(checks, ['nyaa-ext', 'other-ext', 'nyaa-ext'])
 })
 
 await ok('A29 schedule: a version whose download failed is not recorded as seen (animeschedule.js seam)', async () => {

@@ -39,6 +39,7 @@
   /** TVmaze's titles for the selected show, by ani.zip key (`tvmazeTitles.js`). */
   let tvmazeTitles = null
   let metaForId = null
+  let metaRetry = null
   /** @type {Set<number>} */
   let grabbingEps = new Set()
 
@@ -155,6 +156,21 @@
     getEpisodeMetadataForMedia(media)
       .then(meta => { if (metaForId === forId) epMeta = meta || null })
       .catch(() => { if (metaForId === forId) epMeta = null })
+      // Nothing came (the lookup failed, or the site has nothing yet): asked again after a minute while this show stays open.
+      // It was asked once per selection, so empty titles stayed until another show was picked. The lookup keeps its own stored
+      // answer, so this costs no request while that is fresh.
+      .finally(() => {
+        clearTimeout(metaRetry)
+        metaRetry = setTimeout(retryEpisodeMeta, 60_000, forId)
+      })
+  }
+  /** Asks for the open show's episode data again when the first ask brought nothing; only that, nothing else is reset. */
+  function retryEpisodeMeta (forId) {
+    if (metaForId !== forId || epMeta || media?.id !== forId) return
+    getEpisodeMetadataForMedia(media)
+      .then(meta => { if (metaForId === forId) epMeta = meta || null })
+      .catch(() => {})
+      .finally(() => { if (metaForId === forId && !epMeta) metaRetry = setTimeout(retryEpisodeMeta, 60_000, forId) })
   }
 
   $: epRows = aniListEpisodeRows(media, withTvmazeTitles(epMeta, tvmazeTitles))

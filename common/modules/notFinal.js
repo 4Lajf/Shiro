@@ -76,6 +76,22 @@ export function agedNo ({ maxAgeMs, now = Date.now }) {
 }
 
 /**
+ * Something that failed once is tried again when it is next needed, but at most once per `everyMs` for the same key, so a thing
+ * that stays broken is not hammered (a source that failed its check and is asked for by every search).
+ * @param {{ everyMs: number, now?: () => number }} o
+ * @returns {(key: string, again: () => any) => boolean} runs `again` when the key's last try is old enough; true when it ran
+ */
+export function atMostEvery ({ everyMs, now = Date.now }) {
+  const tried = agedNo({ maxAgeMs: everyMs, now })
+  return (key, again) => {
+    if (tried.fresh(key)) return false
+    tried.note(key)
+    try { Promise.resolve(again()).catch(() => {}) } catch { /* a failed try is tried again after the pause */ }
+    return true
+  }
+}
+
+/**
  * The "version seen" stamp to keep after a feed was read. The new stamp is kept only when the content came from that version:
  * when the download failed and an older copy was used instead, the old stamp stays, so the next look still sees a change and
  * downloads it. Recorded as seen, the new version was not fetched until the one after it.

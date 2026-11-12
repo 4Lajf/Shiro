@@ -25,6 +25,7 @@
   })
 
   const startedAt = Date.now()
+  let changelogRetry = null
   if (SUPPORTS.isAndroid || COMMON.getPlatformInfo().manualInstall) COMMON.onUpdateAvailable((version) => setChangeLog(version))
   else COMMON.onUpdateDownloaded((version) => setChangeLog(version))
   function setChangeLog(version) {
@@ -76,6 +77,8 @@
       })
     } catch (error) {
       debug('Failed to fetch changelog', error)
+      // A failed read is tried again in ten minutes (it was kept as "no changes" until the connection dropped and came back).
+      if (!changelogRetry) changelogRetry = setTimeout(() => { changelogRetry = null; changeLog.set(getChanges()) }, 10 * 60_000)
       return []
     }
   }

@@ -263,9 +263,10 @@ class ExtensionManager {
    * Validates and activates an inactive extension worker by key.
    *
    * @param {string} key The identifier for the extension worker to validate.
+   * @param {{ quiet?: boolean }} [o] `quiet`: a check the app makes by itself (a search needed the source): a failure shows nothing
    * @returns {Promise<void>}
    */
-  async validateExtension(key) {
+  async validateExtension(key, { quiet = false } = {}) {
     if (!settings.value.extensionsNew[key]?.enabled) return
     const inactiveWorker = this.inactiveWorkers.value[key]
     if (!inactiveWorker) return
@@ -294,7 +295,7 @@ class ExtensionManager {
       if (!this.activeWorkers.value[key]) {
         this.inactiveWorkers.update(value => ({ ...value, [key]: inactiveWorker }))
       }
-      await printError(`Failed to load extension ${key}`, 'Validation has failed', error)
+      if (!quiet) await printError(`Failed to load extension ${key}`, 'Validation has failed', error)
     } finally {
       this.#pendingWorkers.delete(key)
     }
