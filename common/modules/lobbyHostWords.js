@@ -12,6 +12,11 @@ export const MAKE_HOST = 'Make host'
 /** After a "No": what the lobby page says, and the button that takes that one pick. */
 export const NOT_DOWNLOADED_LINE = 'The host is playing something you have not downloaded.'
 export const NOT_DOWNLOADED_BUTTON = 'Download'
+/**
+ * In the member list while this member does not know the host yet: the moment after joining, and the first seconds in a lobby
+ * whose creator has left (it then waits to hear from the present host before it believes anyone: lobbyHost.js).
+ */
+export const FINDING_HOST = 'Finding out who hosts this lobby…'
 /** The sentence under the question (what a yes means). */
 export const TRUST_MEANS = 'Shiru will download what they choose.'
 

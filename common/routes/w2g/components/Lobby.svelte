@@ -4,7 +4,7 @@
   import Message from '@/routes/w2g/components/Message.svelte'
   import { SendHorizontal, DoorOpen, UserPlus } from 'lucide-svelte'
   import { onDestroy } from 'svelte'
-  import { HOST_MARK, MAKE_HOST, NOT_DOWNLOADED_LINE, NOT_DOWNLOADED_BUTTON } from '@/modules/lobbyHostWords.js'
+  import { HOST_MARK, MAKE_HOST, NOT_DOWNLOADED_LINE, NOT_DOWNLOADED_BUTTON, FINDING_HOST } from '@/modules/lobbyHostWords.js'
   export let invite
 
   /** @type {import('simple-store-svelte').Writable<import('./w2g.js').W2GClient | null>} */
@@ -40,6 +40,11 @@
     if (!client) return false
     if (peerId === String(client.self?.id)) return client.isHost === true
     return !!client.hostId && client.memberIdOf(peerId) === client.hostId
+  }
+  /** Whether this member knows of no host yet (just joined; or the creator left and the present host has not been heard). @param {number} _changes */
+  function noHostKnown (_changes) {
+    const client = $state
+    return !!client && client.isHost !== true && !client.hostId
   }
   /** Whether the viewer, as host, can hand the role to this member. @param {string} peerId @param {number} _changes */
   function canMakeHost (peerId, _changes) {
@@ -116,6 +121,9 @@
         <div class='font-size-20 font-weight-bold pl-5 pb-10'>
           {Object.values($peers).length} Member(s)
         </div>
+        {#if noHostKnown(hostChanges)}
+          <div class='text-muted font-size-14 pl-5 pb-10' role='status'>{FINDING_HOST}</div>
+        {/if}
         {#if $declined}
           <div class='d-flex align-items-center text-muted font-size-14 pl-5 pb-10' role='status'>
             <span class='mr-10'>{NOT_DOWNLOADED_LINE}</span>

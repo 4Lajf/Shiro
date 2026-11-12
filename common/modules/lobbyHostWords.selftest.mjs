@@ -1,7 +1,7 @@
 // node --experimental-default-type=module common/modules/lobbyHostWords.selftest.mjs
 // Watch Together's words about the host: the one question per host, and the line every member reads when the host changes.
 import assert from 'node:assert/strict'
-import { trustQuestion, hostChangeLine, TRUST_MEANS, HOST_MARK, MAKE_HOST, NOT_DOWNLOADED_LINE, NOT_DOWNLOADED_BUTTON } from './lobbyHostWords.js'
+import { trustQuestion, hostChangeLine, TRUST_MEANS, HOST_MARK, MAKE_HOST, NOT_DOWNLOADED_LINE, NOT_DOWNLOADED_BUTTON, FINDING_HOST } from './lobbyHostWords.js'
 
 // The question (coordinator's ruling 2026-11-12: "Do you trust {host}? Shiru will download what they choose." Yes / No).
 assert.deepEqual(trustQuestion({ hostName: 'Alice' }), { title: 'Do you trust Alice?', yes: 'Yes', no: 'No' })
@@ -39,8 +39,10 @@ assert.equal(hostChangeLine({ why: 'takeover' }), 'The host left. Another member
 assert.deepEqual([HOST_MARK, MAKE_HOST], ['Host', 'Make host'])
 assert.equal(NOT_DOWNLOADED_LINE, 'The host is playing something you have not downloaded.')
 assert.equal(NOT_DOWNLOADED_BUTTON, 'Download')
+// While no host is known (coordinator's text 2026-11-12).
+assert.equal(FINDING_HOST, 'Finding out who hosts this lobby…')
 // No word a viewer would not use.
-for (const text of [TRUST_MEANS, NOT_DOWNLOADED_LINE, trustQuestion({ hostName: 'A', isNew: true }).title, hostChangeLine({ why: 'takeover' })]) {
+for (const text of [TRUST_MEANS, NOT_DOWNLOADED_LINE, FINDING_HOST, trustQuestion({ hostName: 'A', isNew: true }).title, hostChangeLine({ why: 'takeover' })]) {
   assert.doesNotMatch(text, /\b(peer|key|fingerprint|signed|torrent|magnet|sync|term)\b/i, text)
 }
 
