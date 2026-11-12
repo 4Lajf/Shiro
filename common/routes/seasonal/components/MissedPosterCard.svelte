@@ -8,8 +8,11 @@
   import { countdown } from '@/modules/util.js'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { resolveDelayNotice, resolveSubWait } from '@/modules/seasonal/delayNotice.js'
+  import { posterBannerLabel } from '@/modules/seasonal/delayNoticeCore.js'
   import { requestSyoboi, syoboiByMedia } from '@/modules/seasonal/syoboi.js'
   import { requestArrivals, arrivalsByMedia } from '@/modules/seasonal/lateSubs.js'
+  import { humanDay } from '@/modules/humanDate.js'
+  import { airingLabel } from '@/modules/anime/airingEpisode.js'
   import { requestScheduleDelays, scheduleDelaysByMedia } from '@/modules/seasonal/scheduleDelays.js'
   import { anilistClient, currentYear } from '@/modules/providers/anilist/anilist.js'
   import { baseFontSize, resizeObserver } from '@/modules/util.js'
@@ -69,14 +72,16 @@
     // No date to count down to: no countdown line (owner: dates and countdowns, never a status such as "Suspended").
     if (airingAt.delayedIndefinitely) return null
     const airingIn = (airingAt.time.getTime() - Date.now()) / 1000
-    const episode = airingAt.episode.replace('{suffix}', (airingIn <= 0 ? 'out for' : 'in'))
+    // "Episode 5 airs in 3d 5h 30m", the day as the hover text (owner 2026-11-11; the words are airingEpisode.js `airingLabel`, as on the app's other cards).
+    const episode = airingLabel(airingAt.episode, airingIn)
+    const date = airingIn > 0 ? humanDay(airingAt.time, { relative: false, capital: true }) : undefined
     if (airingIn > 0 && airingIn < 3600) {
       const total = Math.max(0, Math.floor(airingIn))
       const m = Math.floor(total / 60)
       const s = total % 60
-      return { time: `${m}m ${String(s).padStart(2, '0')}s`, episode, live: true }
+      return { time: `${m}m ${String(s).padStart(2, '0')}s`, episode, live: true, date }
     }
-    return { time: countdown(airingIn), episode, live: false }
+    return { time: countdown(airingIn), episode, live: false, date }
   }
 
   function refreshAiringInfo () {
@@ -444,7 +449,7 @@
       </div>
     {/if}
     {#if airingInfo}
-      <div class="w-full text-center airing-line text-nowrap" class:tight-top={previewMode === 'episode'}>
+      <div class="w-full text-center airing-line text-nowrap" class:tight-top={previewMode === 'episode'} title={airingInfo.date}>
         {airingInfo.episode}&nbsp;<span class="font-weight-bold" class:text-success={airingInfo.episode.match(/out for/i)} class:text-warning={!!airingInfo.live} class:text-light={!airingInfo.episode.match(/out for/i) && !airingInfo.live}>{airingInfo.time}</span>
       </div>
     {:else if behindCount > 0 && grabTargetEp != null}
@@ -479,7 +484,7 @@
 
       {#if delayNotice}
         <div class="delay-banner">
-          {delayNotice.label}
+          {posterBannerLabel(delayNotice, { lineEpisode: Number(airingInfo?.episode?.match(/\d+/)?.[0]), lineCountsDown: /airs in$/.test(airingInfo?.episode || '') })}
         </div>
       {/if}
 

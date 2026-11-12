@@ -101,13 +101,27 @@ export function linkedMagnet (text) {
 }
 
 /**
+ * A fingerprint in a form a person can compare by eye: its first 8 and last 4 characters ("c12fe1c0…a88a"). The whole 40 are a
+ * string nobody reads; they are the hover text, what a click on the short form copies, and what is written out with "Show Error
+ * Details" on (owner 2026-11-11: raw details behind that one switch).
+ * @param {string} fingerprint
+ */
+export function shortFingerprint (fingerprint) {
+  const text = String(fingerprint || '')
+  return text.length > 14 ? `${text.slice(0, 8)}…${text.slice(-4)}` : text
+}
+
+/**
  * Ask before adding a download an outside link asked for. Nothing is added until the viewer chooses "Add"; a link that is not a
  * magnet link is refused and said so.
+ * The question's `description` is its text as one line; `name` and `fingerprint` (`{ short, full, shown }`) are the same text in
+ * parts, for a display that can put the whole fingerprint behind the short one (components/LinkQuestionText.svelte).
  * @param {unknown} text the link (see `linkedMagnet`)
- * @param {{ add: (magnet: string) => void, show: any }} how `show`: the app's toast (`show(title, options)`, `show.error`)
+ * @param {{ add: (magnet: string) => void, show: any, details?: boolean }} how `show`: the app's toast (`show(title, options)`,
+ *   `show.error`); `details`: "Show Error Details" is on, the whole fingerprint is written out
  * @returns {'asked' | 'refused'}
  */
-export function askLinkDownload (text, { add, show }) {
+export function askLinkDownload (text, { add, show, details = false }) {
   const link = linkedMagnet(text)
   if (!link) {
     show.error?.("Shiru didn't add that link", { description: 'Only magnet links can be added from outside the app.', duration: 10_000 })
@@ -115,7 +129,9 @@ export function askLinkDownload (text, { add, show }) {
   }
   show('Add this download?', {
     // The fingerprint is what the download really is; the name is only what the link calls it.
-    description: `${link.name ? `${link.name}. ` : ''}Fingerprint ${link.hash}. A link outside Shiru asked to add it.`,
+    description: `${link.name ? `${link.name}. ` : ''}Fingerprint ${details ? link.hash : shortFingerprint(link.hash)}. A link outside Shiru asked to add it.`,
+    name: link.name,
+    fingerprint: { short: shortFingerprint(link.hash), full: link.hash, shown: details ? link.hash : shortFingerprint(link.hash) },
     duration: 60_000,
     action: { label: 'Add', onClick: () => add(link.magnet) },
     cancel: { label: "Don't add", onClick: () => {} }

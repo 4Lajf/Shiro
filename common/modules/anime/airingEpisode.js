@@ -33,6 +33,16 @@ export function lastAired (nodes, variables, now = new Date()) {
 }
 
 /**
+ * A label's "{suffix}" filled in for the time left until the episode airs (seconds; zero or less: it has aired). One wording
+ * wherever the app counts down to an episode (owner 2026-11-11: "Episode 5 airs in DD:HH:MM", the date as the hover text):
+ * "Episode 5 airs in" + the countdown, "Episode 5 out for" + how long once it has aired.
+ * @param {string} label "Episode 5 {suffix}" @param {number} airingInSeconds
+ */
+export function airingLabel (label, airingInSeconds) {
+  return String(label ?? '').replace('{suffix}', airingInSeconds <= 0 ? 'out for' : 'airs in')
+}
+
+/**
  * The "Episode N {suffix}" / "Episode N ~ M {suffix}" label for a show's next air time (two or more listed times).
  * When none of the listed times is ahead — AniList lists at most 50, so a long runner's are all past, and airingAt() reaches here
  * through the show's own next episode (945f0761) — it is the show's next episode, else the last aired one. Reading the air time of

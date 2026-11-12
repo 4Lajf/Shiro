@@ -338,4 +338,28 @@ assert.equal(delayNoticeFrom({ mediaId: 1, scheduled: [sched('dub', 9, '2026-10-
   assert.deepEqual(errors, [2])
 }
 
+// On a poster whose line above already counts down to the delayed episode, the banner is the one word that line does not say
+// (a card says a thing once); everywhere else it keeps its whole text.
+{
+  const { posterBannerLabel, dateLabel, dueLabel } = await import('./delayNoticeCore.js')
+  const at = Date.parse('2026-11-13T15:00:00Z')
+  const from = Date.parse('2026-11-11T15:30:00Z')
+  const moved = { indefinite: false, episode: 6, until: new Date(at), source: 'broadcast', via: 'anilist', label: dateLabel('Ep 6', at, from) }
+  assert.equal(moved.label, 'Delayed · Ep 6 · in 1d 23h')
+  assert.equal(posterBannerLabel(moved, { lineEpisode: 6, lineCountsDown: true }), 'Delayed', 'the line above reads "Episode 6 airs in 1d 23h 30m"')
+  assert.equal(posterBannerLabel(moved, { lineEpisode: 6, lineCountsDown: false }), moved.label, 'the line above does not count down')
+  assert.equal(posterBannerLabel(moved, { lineEpisode: 5, lineCountsDown: true }), moved.label, 'the line above is about another episode')
+  assert.equal(posterBannerLabel(moved), moved.label, 'no line above (the schedule page)')
+  assert.equal(posterBannerLabel(moved, { lineEpisode: NaN, lineCountsDown: true }), moved.label)
+  // No new time: there is no countdown to repeat.
+  const stopped = { indefinite: true, episode: 7, until: null, source: 'broadcast', via: 'anilist', label: dueLabel('Ep 7', at) }
+  assert.equal(posterBannerLabel(stopped, { lineEpisode: 7, lineCountsDown: true }), 'Delayed · Ep 7')
+  // Late subs and a dub's delay count to another moment than the line above.
+  for (const source of ['sub', 'dub']) {
+    const other = { indefinite: false, episode: 6, until: new Date(at), source, label: dateLabel(`Ep 6 ${source}`, at, from) }
+    assert.equal(posterBannerLabel(other, { lineEpisode: 6, lineCountsDown: true }), other.label, source)
+  }
+  assert.equal(posterBannerLabel(null, { lineEpisode: 6, lineCountsDown: true }), '')
+}
+
 console.log('delayNotice.selftest: ok')

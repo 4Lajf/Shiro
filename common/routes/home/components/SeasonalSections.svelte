@@ -180,7 +180,8 @@
               use:click={goToToday}
               title={isToday ? undefined : 'Jump to today'}
             >
-              <h3 class="m-0 font-weight-semi-bold font-size-20" class:text-muted={!isToday}>{dayLabel}</h3>
+              <!-- Today is the brighter text, another day the muted one (owner 2026-11-02: plain highlights, no colour); it was the link's blue. -->
+              <h3 class="m-0 font-weight-semi-bold font-size-20" class:text-white={isToday} class:text-muted={!isToday}>{dayLabel}</h3>
             </button>
             <button
               type="button"
@@ -194,7 +195,8 @@
           <div class="d-flex align-items-center day-header-right">
             {#if signedIn}
               {#if !autoOn}
-                <span class="status-chip muted">AutoGrab off</span>
+                <!-- The feature's name in what the viewer reads is "automatic downloads" (the line above asks "Download new episodes ... as they come out?"). -->
+                <span class="status-chip muted">Automatic downloads off</span>
               {:else if $grabMeta.quiet}
                 <span class="status-chip muted">Quiet hours</span>
               {:else if grabBusy}

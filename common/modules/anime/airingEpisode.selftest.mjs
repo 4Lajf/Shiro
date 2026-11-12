@@ -2,7 +2,7 @@
 // a long runner whose 50 listed times are all past (anime.js episode() read the air time of a node it never found).
 // Run: node --experimental-default-type=module common/modules/anime/airingEpisode.selftest.mjs
 import assert from 'node:assert/strict'
-import { nextAiring, lastAired, nextEpisodeLabel } from './airingEpisode.js'
+import { nextAiring, lastAired, nextEpisodeLabel, airingLabel } from './airingEpisode.js'
 
 const now = new Date('2026-11-10T12:00:00Z')
 const at = (hoursFromNow) => Math.floor(now.getTime() / 1000) + hoursFromNow * 3600
@@ -30,5 +30,13 @@ assert.equal(nextEpisodeLabel({ nodes: double, now }), 'Episode 2 ~ 3 {suffix}')
 // The dub schedule counts in milliseconds.
 const dubMs = [{ episode: 3, airingAt: now.getTime() - 1000 }, { episode: 4, airingAt: now.getTime() + 60_000 }]
 assert.equal(nextEpisodeLabel({ nodes: dubMs, hideSubs: true, now }), 'Episode 4 {suffix}')
+
+// The label's words: a countdown reads "airs in", an aired episode "out for"; a label with no "{suffix}" is left as it is.
+assert.equal(airingLabel('Episode 5 {suffix}', 3 * 86_400), 'Episode 5 airs in')
+assert.equal(airingLabel('Episode 2 ~ 3 {suffix}', 1), 'Episode 2 ~ 3 airs in')
+assert.equal(airingLabel('Episode 5 {suffix}', 0), 'Episode 5 out for')
+assert.equal(airingLabel('Episode 5 {suffix}', -7200), 'Episode 5 out for')
+assert.equal(airingLabel('Episode 6', 60), 'Episode 6')
+assert.equal(airingLabel(undefined, 60), '')
 
 console.log('airingEpisode selftest: ok')
