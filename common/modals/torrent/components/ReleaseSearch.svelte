@@ -4,6 +4,7 @@
   import { emptyWindowLines } from '@/modules/seasonal/grab/waitingEpisodes.js'
   import { clickedRowPayload, bytesToBase64 } from '@/modules/seasonal/grab/clickedRow.js'
   import { noteLinkMismatch, mismatchDetail, LINK_MISMATCH_LINE } from '@/modules/seasonal/grab/linkMismatch.js'
+  import { reportLinkMismatch } from '@/modules/seasonal/grab/linkMismatchReport.js'
   import { airsLine, humanDayTime } from '@/modules/humanDate.js'
   import ErrorDetails from '@/components/ErrorDetails.svelte'
   import WhenAvailableButton from '@/components/WhenAvailableButton.svelte'
@@ -771,6 +772,7 @@
   function linkAnsweredWrong (payload) {
     if (!payload?.mismatch) return
     noteLinkMismatch(payload.mismatch)
+    reportLinkMismatch(payload.mismatch)
     toast.warning(LINK_MISMATCH_LINE, { raw: mismatchDetail(payload.mismatch), duration: 10_000 })
   }
 

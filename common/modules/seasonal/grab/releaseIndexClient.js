@@ -495,6 +495,31 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       } finally {
         clearTimeout(timer)
       }
+    },
+    /**
+     * Tell the server that a release's link answered with another file (`POST /releases/{btih}/link-mismatch`; the server counts
+     * each release once and keeps nothing about the sender). One request, never retried here; never rejects.
+     * @param {string} btih the release
+     * @param {{ answeredBtih: string | null, linkHost: string | null }} said the fingerprint the link answered with, the link's host
+     */
+    async postLinkMismatch (btih, { answeredBtih = null, linkHost = null } = /** @type {any} */ ({})) {
+      const hash = String(btih || '').toLowerCase()
+      if (!/^[a-f0-9]{40}$/.test(hash)) return false
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), timeoutMs)
+      try {
+        const res = await fetchImpl(`${base}/releases/${hash}/link-mismatch`, {
+          method: 'POST',
+          signal: controller.signal,
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ answeredBtih, linkHost })
+        })
+        return res.ok
+      } catch {
+        return false
+      } finally {
+        clearTimeout(timer)
+      }
     }
   }
 }

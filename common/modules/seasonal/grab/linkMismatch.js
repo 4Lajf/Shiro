@@ -4,9 +4,8 @@
  * its links, or its magnet); this file is how the viewer and a bug report get to know it happened:
  *  - one plain line, in a pop-up when it happens and on the release's row while the window lists it again this session;
  *  - the detail (the link, the fingerprint it answered with, the release's own) behind "Show error details" (errorDetails.js);
- *  - `mismatchReport`: what the release server would be told, once it has a place to count these (it has none today: the app's
- *    only posts are /requests and /releases/<fingerprint>/seeders). The release's fingerprint, the other one, the link's host:
- *    nothing about the viewer.
+ *  - `mismatchReport`: what the release server is told (linkMismatchReport.js sends it, once per release per day): the
+ *    release's fingerprint, the other one, the link's host: nothing about the viewer.
  * Kept for the session only (a list of the app's memory, not stored).
  */
 import { writable } from 'svelte/store'
@@ -20,7 +19,7 @@ export function mismatchDetail (m) {
   return `link ${m.link} answered with the file ${m.got || '(unreadable)'}; this release is ${m.expected}`
 }
 
-/** What the release server would be told: fingerprints and the link's host only. @param {LinkMismatch} m */
+/** What the release server is told: fingerprints and the link's host only. @param {LinkMismatch} m */
 export function mismatchReport (m) {
   let linkHost = ''
   try { linkHost = new URL(m.link).hostname } catch {}
