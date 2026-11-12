@@ -3,7 +3,7 @@
 // show the file does not hold keeps its own episode files; a server without the file is read the old way.
 // Run: node --experimental-default-type=module scripts/late-subs-selftest.mjs
 import assert from 'node:assert/strict'
-import { createLateSubs, episodesToRead, readFileBody, REFRESH, RETRY, KEEP_SHOWS } from '../common/modules/seasonal/lateSubsCore.js'
+import { createLateSubs, episodesToRead, readFileBody, fileAnswersFor, REFRESH, RETRY, KEEP_SHOWS } from '../common/modules/seasonal/lateSubsCore.js'
 
 let passed = 0
 const ok = async (name, fn) => { await fn(); passed++; console.log(`  ok ${name}`) }
@@ -237,6 +237,42 @@ await ok('a poster is told only when its history changed', async () => {
   const n = w.publishes
   await w.ask(show(1), show(1))
   assert.equal(w.publishes, n)
+})
+
+// 2026-11-12, the live file: ONE PIECE (AniList 21) was listed under ['1179'..'1184', '99999'] while the episodes that had aired
+// were 1141-1147. Being "in the file" stopped its own reads, and none of its episodes was found.
+await ok('a show the file lists with none of the wanted episodes is read as one the file does not hold', async () => {
+  const onePiece = (() => { const m = show(21, 1147); m.airingSchedule.nodes = m.airingSchedule.nodes.slice(-9); return m })()
+  assert.deepEqual(episodesToRead(onePiece, T0).map((e) => e.episode), [1141, 1142, 1143, 1144, 1145, 1146, 1147])
+  const wrong = { 1179: arr('x'), 1180: arr('x'), 1181: arr('x'), 1182: arr('x'), 1183: arr('x'), 1184: arr('x'), 99999: arr('x') }
+  const w = world({ file: fileOf({ 21: wrong, 2: { 7: arr('2-7') } }), episodes: Object.fromEntries([1141, 1142, 1143, 1144, 1145, 1146, 1147].map((n) => [`21/${n}`, arr(`21-${n}`)])) })
+  await w.ask(onePiece, show(2))
+  const asked = w.took()
+  assert.equal(asked.filter((a) => a === 'file').length, 1)
+  assert.deepEqual(asked.filter((a) => a.startsWith('21/')).sort(), ['21/1141', '21/1142', '21/1143', '21/1144', '21/1145', '21/1146', '21/1147'], 'its own episode files are read, the seven wanted')
+  assert.ok(!asked.some((a) => a.startsWith('2/')), 'a show the file answers for is still not read on its own')
+  assert.deepEqual(arrivalsOf(w, 21), [1141, 1142, 1143, 1144, 1145, 1146, 1147].map((n) => `at-21-${n}`), 'and what they hold is shown, nothing of the wrong entry')
+  assert.deepEqual(arrivalsOf(w, 2).slice(-1), ['at-2-7'])
+  // Within the half hour nothing more is asked, as for any show read on its own.
+  w.at += 10 * MIN
+  await w.ask(onePiece)
+  assert.deepEqual(w.took(), [])
+  // Once the server lists the right episodes, the file answers and the show's own reads stop.
+  w.at += REFRESH
+  w.file = fileOf({ 21: { 1146: arr('f-1146'), 1147: arr('f-1147') }, 2: { 7: arr('2-7') } })
+  await w.ask(onePiece)
+  assert.deepEqual(w.took(), ['file'])
+  assert.deepEqual(arrivalsOf(w, 21).slice(-2), ['at-f-1146', 'at-f-1147'])
+})
+
+await ok('fileAnswersFor: one wanted episode is enough; none, an empty entry or no entry is not', async () => {
+  const eps = [{ episode: 5 }, { episode: 6 }, { episode: 7 }]
+  assert.equal(fileAnswersFor({ 7: arr('a') }, eps), true)
+  assert.equal(fileAnswersFor({ 5: null }, eps), true, 'an episode the file lists with nothing yet is still an answer')
+  assert.equal(fileAnswersFor({ 1179: arr('a'), 99999: arr('a') }, eps), false)
+  assert.equal(fileAnswersFor({}, eps), false)
+  for (const none of [null, undefined, 'x', 7]) assert.equal(fileAnswersFor(none, eps), false)
+  assert.equal(fileAnswersFor({ 7: arr('a') }, []), false)
 })
 
 console.log(`late-subs-selftest: ${passed} passed`)
