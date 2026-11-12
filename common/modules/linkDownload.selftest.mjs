@@ -118,7 +118,7 @@ await ok('the viewer is asked, and nothing is added until they choose Add', () =
   assert.equal(shown.length, 1)
   assert.equal(shown[0].title, 'Add this download?')
   const SHORT = `${HASH.slice(0, 8)}…${HASH.slice(-4)}`
-  assert.equal(shown[0].description, `[Group] Show - 05 (1080p).mkv. Fingerprint ${SHORT}. A link outside Shiru asked to add it.`, 'the question names the download and shows its fingerprint in the short form')
+  assert.equal(shown[0].description, `[Group] Show - 05 (1080p).mkv. Download code ${SHORT}. A link outside Shiru asked to add it.`, 'the question names the download and shows its fingerprint in the short form')
   assert.equal(shown[0].name, '[Group] Show - 05 (1080p).mkv')
   assert.deepEqual(shown[0].fingerprint, { short: SHORT, full: HASH, shown: SHORT }, 'the whole fingerprint goes with the question, for the hover text and the copy')
   assert.equal(shortFingerprint(HASH), SHORT)
@@ -128,7 +128,7 @@ await ok('the viewer is asked, and nothing is added until they choose Add', () =
   // "Show Error Details" on: the whole fingerprint is written out.
   const detailed = display()
   assert.equal(askLinkDownload(MAGNET, { add: () => {}, show: detailed.show, details: true }), 'asked')
-  assert.equal(detailed.shown[0].description, `[Group] Show - 05 (1080p).mkv. Fingerprint ${HASH}. A link outside Shiru asked to add it.`)
+  assert.equal(detailed.shown[0].description, `[Group] Show - 05 (1080p).mkv. Download code ${HASH}. A link outside Shiru asked to add it.`)
   assert.equal(detailed.shown[0].fingerprint.shown, HASH)
   assert.deepEqual(added, [], 'asking adds nothing')
   shown[0].cancel.onClick()
@@ -138,7 +138,7 @@ await ok('the viewer is asked, and nothing is added until they choose Add', () =
   // A link with no name: the fingerprint alone.
   const bare = display()
   askLinkDownload(`magnet:?xt=urn:btih:${HASH}`, { add: () => {}, show: bare.show })
-  assert.equal(bare.shown[0].description, `Fingerprint ${HASH.slice(0, 8)}…${HASH.slice(-4)}. A link outside Shiru asked to add it.`)
+  assert.equal(bare.shown[0].description, `Download code ${HASH.slice(0, 8)}…${HASH.slice(-4)}. A link outside Shiru asked to add it.`)
   assert.equal(bare.shown[0].name, '')
 })
 

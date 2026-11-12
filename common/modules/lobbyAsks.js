@@ -10,7 +10,7 @@
  * Pure: the caller gives the question's display (`show`: the app's toast) and what joins or adds.
  */
 import { linkedMagnet, shortFingerprint } from './linkDownload.js'
-import { trustQuestion, TRUST_MEANS } from './lobbyHostWords.js'
+import { trustQuestion, playingLine, DOWNLOAD_CODE, TRUST_MEANS } from './lobbyHostWords.js'
 import { creatorOf } from './lobbyHost.js'
 
 /**
@@ -157,6 +157,7 @@ export function makeLobbyDownloads ({ add, show, details = () => false, onDeclin
       const whole = details() === true
       const words = trustQuestion({ hostName, isNew: hadHost, notCreator: creator === false })
       const ending = TRUST_MEANS
+      const lead = playingLine({ hostName, name: link.name })
       const decline = () => {
         if (!asking || host !== asked) return
         const pick = latest
@@ -167,7 +168,10 @@ export function makeLobbyDownloads ({ add, show, details = () => false, onDeclin
       }
       show(words.title, {
         id,
-        description: `The lobby is watching ${link.name ? `${link.name}. ` : 'a download. '}Fingerprint ${whole ? link.hash : shortFingerprint(link.hash)}. ${ending}`,
+        // Who plays what, and what a yes means. The download's code is written out only with "Show Error Details" on.
+        description: `${lead} ${whole ? `${DOWNLOAD_CODE} ${link.hash}. ` : ''}${ending}`,
+        lead,
+        showCode: whole,
         name: link.name,
         hostIsCreator: creator === true,
         fingerprint: { short: shortFingerprint(link.hash), full: link.hash, shown: whole ? link.hash : shortFingerprint(link.hash) },
