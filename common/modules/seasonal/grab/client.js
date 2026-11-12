@@ -17,6 +17,7 @@ import { classifyNsfwMode } from './nsfwHosts.js'
 import { rememberGroup, lastGroupFor } from './groupAffinity.js'
 import { takenLineOf } from './releaseLine.js'
 import { deadRetriesExhausted, giveUpReopens } from './hashRematch.js'
+import { lostHashes } from './besideRace.js'
 import { settings as appSettings } from '@/modules/settings.js'
 import { defaults as appDefaults } from '@/modules/util.js'
 import { followShiruSource, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from './releaseIndexClient.js'
@@ -135,6 +136,9 @@ async function processTarget (target, settings, opts, stats) {
  * @param {{ matched: number, skipped: number, searched: number, enqueued: number }} stats
  */
 async function processTargetBody (target, settings, opts, stats) {
+  // A second download beside a silent one (besideRace.js, `secondBeside` below): the episode has its download, so what holds an
+  // episode that has one does not apply, and nothing is written on its record from here but the second itself (`takeBeside`).
+  if (opts.beside) target = { ...target, beside: opts.beside }
   const flags = await SEASONAL.ledgerFlags({
     anilistId: target.anilistId,
     episode: target.nextEpisode
@@ -149,12 +153,12 @@ async function processTargetBody (target, settings, opts, stats) {
   // only Retry cleared the mark, and removing a download also removes the row Retry sits on.)
   if (flags?.declined && opts.manual) await SEASONAL.undeclineGrab({ anilistId: target.anilistId, episode: target.nextEpisode })
   // Manual grab may retry a false "queued" that never landed in Torrents
-  if (flags?.claimedEpisode && !opts.manual) {
+  if (flags?.claimedEpisode && !opts.manual && !opts.beside) {
     debug(`skip claimed ${target.anilistId}:${target.nextEpisode}`)
     return
   }
   const hold = ['queued', 'downloading', 'ready']
-  if (hold.includes(flags?.grabStatus) && !opts.manual) {
+  if (hold.includes(flags?.grabStatus) && !opts.manual && !opts.beside) {
     debug(`skip active ${flags.grabStatus} ${target.anilistId}:${target.nextEpisode}`)
     return
   }
@@ -206,6 +210,7 @@ async function processTargetBody (target, settings, opts, stats) {
   }
 
   if (await isAlreadyLocal(target.anilistId, target.nextEpisode)) {
+    if (opts.beside) return
     await SEASONAL.upsertGrab({
       anilistId: target.anilistId,
       episode: target.nextEpisode,
@@ -224,6 +229,7 @@ async function processTargetBody (target, settings, opts, stats) {
     { adult: appSettings.value?.adult || 'none' }
   )
   if (nsfwMode == null) {
+    if (opts.beside) return
     stats.skipped++
     await SEASONAL.upsertGrab({
       anilistId: target.anilistId,
@@ -276,6 +282,8 @@ async function processTargetBody (target, settings, opts, stats) {
     // the episode again it stayed its pick, and every check refused it (AutoGrab leftovers, 2026-11-10).
     const stuck = ['dead_swarm', 'nyaa_deleted'].includes(flags?.grabReason) ? String(flags.grabHash || '').toLowerCase() : ''
     if (stuck && !tried.includes(stuck)) tried.push(stuck)
+    // A download that lost to a second one within the last day, and the silent download a second is asked for beside.
+    for (const h of [...lostHashes({ besideLost: flags?.besideLost }), String(opts.beside?.hash || '').toLowerCase()]) if (h && !tried.includes(h)) tried.push(h)
   }
   // Continuity: the group the show was last taken in (or a multi-episode run's lock) and its line, as AutoGrab's own gate reads them.
   const groupPrefs = groupPreferencesFor(target, settings)
@@ -286,6 +294,8 @@ async function processTargetBody (target, settings, opts, stats) {
   const prefs = rankPrefsFor({ anilistId: target.anilistId, seasonal: settings, app: { ...appDefaults, ...appSettings.value }, userInitiated: !!target.userInitiated,
     lastUsed, excludeHashes: tried })
   prefs.usenet = usenetStateOf(prefs.usenet, settings.usenet)
+  // A second download is a torrent: the app can see its bytes arrive. (A post goes to the viewer's Usenet program, which it cannot watch.)
+  if (opts.beside) prefs.usenet = { ...prefs.usenet, enabled: false }
   const profile = rankPrefsFor({ anilistId: target.anilistId, seasonal: DEFAULT_SEASONAL, app: appDefaults })
   // A served Usenet post this viewer cannot download (Usenet off or no client; no key for its indexer) is not taken.
   // Nor is a post the viewer's download program already failed on (`failedPosts`): the torrent is asked for instead.
@@ -402,6 +412,7 @@ async function preflightAndTake (target, delivery, stats, indexClient, extra) {
  * @param {{ foreign?: Array<{ hash: string | null, title: string | null, languageLabel: string | null, seeders: number | null }> | null, privatelyAvailable?: any[] }} [server]
  */
 async function recordRefusal (target, refusal, stats, { foreign = null, privatelyAvailable = [] } = {}) {
+  if (target.beside) return
   stats.skipped++
   const foreignOnly = !!foreign?.length
   await SEASONAL.upsertGrab({
@@ -443,6 +454,7 @@ async function recordRefusal (target, refusal, stats, { foreign = null, privatel
  * @param {any} target @param {any} stats @param {Record<string, any>} detail
  */
 async function recordIndexUnavailable (target, stats, detail) {
+  if (target.beside) return
   console.warn(`[AutoGrab] release index unavailable for ${target.anilistId}:${target.nextEpisode} (${detail.status}), nothing picked`)
   stats.skipped++
   // Busy with a stated "ask again in": the sweep's soonest one brings the next poll forward (`nextPollDelaySec`).
@@ -471,6 +483,7 @@ async function recordIndexUnavailable (target, stats, detail) {
  * @param {any} target @param {any} stats
  */
 async function recordNeedsShiruSource (target, stats) {
+  if (target.beside) return
   stats.skipped++
   await SEASONAL.upsertGrab({
     anilistId: target.anilistId,
@@ -491,6 +504,7 @@ async function recordNeedsShiruSource (target, stats) {
  * @param {any} target @param {any} served @param {any} stats @param {{ privatelyAvailable?: any[] }} [server]
  */
 async function takeServedDelivery (target, served, stats, { privatelyAvailable = [] } = {}) {
+  if (target.beside) return takeBeside(target, served)
   const item = served.item
   stats.matched++
   const event = {
@@ -502,6 +516,9 @@ async function takeServedDelivery (target, served, stats, { privatelyAvailable =
     group: served.group || undefined,
     displayTitle: target.displayTitle,
     cover: target.cover,
+    // A new download of the episode starts with no second beside it and its own clock (besideRace.js).
+    beside: null,
+    clockFrom: null,
     ...(privatelyAvailable?.length ? { privatelyAvailable } : {}),
     ...airedAtField(target),
     updatedAt: Date.now()
@@ -559,6 +576,55 @@ export async function quietHoursEnded () {
 }
 
 /**
+ * The second download of an episode whose first is silent (besideRace.js): started beside it and noted on the episode's record
+ * as `beside`. The record's own download, status and reason stay as they are, and the group remembered for the series is not
+ * changed (the next episode asks for the series' own group first again).
+ * @param {any} target `target.beside`: `{ hash, kept, since, took }` of the silent download @param {any} served
+ */
+async function takeBeside (target, served) {
+  const item = served.item
+  const first = target.beside
+  const hash = String(item?.infoHash || '').toLowerCase()
+  if (!item || item.kind === 'nzb' || !hash || hash === first.hash) return
+  const enq = await enqueueCandidate({ item, target, event: { group: served.group || undefined }, matchedEpisode: served.matchedEpisode, served })
+  if (!enq.ok || enq.alreadyLocal) return
+  // The episode's own download changed meanwhile (it finished, the viewer removed it, it was given up): no second is needed.
+  const flags = await SEASONAL.ledgerFlags({ anilistId: target.anilistId, episode: target.nextEpisode })
+  if (String(flags?.grabHash || '').toLowerCase() !== first.hash || !['queued', 'downloading'].includes(flags?.grabStatus)) {
+    try { (await import('@/modules/torrent.js')).untrack(hash, { destroyStore: true }) } catch (e) { debug('removing an unneeded second download failed', e) }
+    return
+  }
+  first.took = true
+  debug(`${target.anilistId}:${target.nextEpisode} nothing of the file for 3 min: a second download beside it`)
+  await SEASONAL.upsertGrab({
+    anilistId: target.anilistId,
+    episode: target.nextEpisode,
+    beside: { hash, title: item.title, group: served.group || null, link: enq.event?.link, trusted: enq.event?.trusted === true, startedAt: Date.now(), firstKept: first.kept },
+    clockFrom: first.since
+  })
+}
+
+/**
+ * The episode's download has kept nothing of its file for three minutes (statusBridge.js): the next download is asked for with
+ * this viewer's preferences, the silent one left out, and started beside it. Asked once for each silent download: the record
+ * gets the second, or that none could be started (nothing else to take, the server busy, quiet hours, automatic downloads off).
+ * @param {{ anilistId: number, episode: number, hash: string, kept: number, since: number }} silent
+ */
+export async function secondBeside ({ anilistId, episode, hash, kept, since }) {
+  const beside = { hash: String(hash || '').toLowerCase(), kept: Number(kept) || 0, since: Number(since) || Date.now(), took: false }
+  try {
+    while (sweepPromise) await sweepPromise.catch(() => {})
+    await checkNow({ manual: false, anilistId, episode, beside })
+  } catch (e) {
+    debug('asking for a second download failed', e)
+  }
+  if (beside.took) return
+  const flags = await SEASONAL.ledgerFlags({ anilistId, episode })
+  if (String(flags?.grabHash || '').toLowerCase() !== beside.hash || !['queued', 'downloading'].includes(flags?.grabStatus)) return
+  await SEASONAL.upsertGrab({ anilistId, episode, beside: { none: true, forHash: beside.hash }, clockFrom: beside.since })
+}
+
+/**
  * One work-queue sweep: search → match → enqueue.
  * @param {{ manual?: boolean, anilistId?: number, episode?: number, preferredGroup?: string }} [opts]
  */
@@ -568,7 +634,7 @@ export async function checkNow (opts = {}) {
   return sweepPromise
 }
 
-async function runSweep ({ manual = false, anilistId, episode, preferredGroup = '', statuses = null, askedMedia = null, event = false, everyShow = false } = {}) {
+async function runSweep ({ manual = false, anilistId, episode, preferredGroup = '', statuses = null, askedMedia = null, event = false, everyShow = false, beside = null } = {}) {
   const settings = getSeasonalSettings()
   const asked = !!askedMedia
   // `askedMedia` (the app's stored data of the show): one episode of a show the viewer asked for with "Download when available" (whenAvailableCore.js). The click is the
@@ -646,7 +712,7 @@ async function runSweep ({ manual = false, anilistId, episode, preferredGroup = 
     for (let i = 0; i < targets.length; i++) {
       // Space out show searches on automatic polls so cascades don't back-to-back hammer APIs.
       if (!manual && i > 0) await sleep(SEARCH_GAP_MS)
-      await processTarget(targets[i], settings, { manual, event }, stats)
+      await processTarget(targets[i], settings, { manual, event, beside }, stats)
     }
 
     await refreshGrabQueue()
@@ -699,7 +765,7 @@ export function startGrabClient () {
   refreshGrabQueue()
   // A download given up because it moved nothing: its episode is looked at again at once, so the next release starts without
   // waiting for the timer (which only covers shows airing today).
-  startStatusBridge({ onGaveUp: checkEpisode })
+  startStatusBridge({ onGaveUp: checkEpisode, onSilent: secondBeside })
   // Episodes that could not be got arrive by themselves (owner 2026-11-10, always on): checked here when automatic downloads are on.
   startWaitingForRelease({ check: (ep) => checkEpisode({ anilistId: ep.anilistId, episode: ep.episode, statuses: WAITED_STATUSES, askedMedia: ep.asked ? ep.media : null, event: true }), grabQueue })
 

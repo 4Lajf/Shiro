@@ -116,6 +116,13 @@ export async function isAlreadyLocal (anilistId, episode, expectedHash) {
 }
 
 /**
+ * Write the episode's record. A second download started beside a silent one (`target.beside`, besideRace.js) leaves the record
+ * to its caller: the episode's own download, status and reason stay as they are.
+ * @param {any} target @param {Record<string, any>} row
+ */
+const record = (target, row) => (target?.beside ? Promise.resolve() : SEASONAL.upsertGrab(row))
+
+/**
  * A hand-off that failed: its cause goes on the episode's row (`detail.cause`, which reasons.js words for the poster's mark) and
  * back to the caller. The technical particulars are logged by the caller, not stored: nothing reads them from a row. The one
  * exception is `error`, a single short line of why, kept for whoever looks at the row after the log is gone.
@@ -124,7 +131,7 @@ export async function isAlreadyLocal (anilistId, episode, expectedHash) {
  * @param {Record<string, any>} [row] what else the row carries (the release's hash, title and link, or the earlier event)
  */
 async function failed (target, detail, row = {}) {
-  await SEASONAL.upsertGrab({
+  await record(target, {
     ...row,
     anilistId: target.anilistId,
     episode: target.nextEpisode,
@@ -215,8 +222,8 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
       cover: target.cover,
       updatedAt: Date.now()
     }
-    await SEASONAL.upsertGrab(ready)
-    await SEASONAL.markSeen({ infoHash: hash, guid: item.guid, anilistId: target.anilistId, episode: target.nextEpisode })
+    await record(target, ready)
+    if (!target.beside) await SEASONAL.markSeen({ infoHash: hash, guid: item.guid, anilistId: target.anilistId, episode: target.nextEpisode })
     debug(`already local ${target.anilistId}:${target.nextEpisode}`)
     try {
       const { notifyGrabReady } = await import('./notify.js')
@@ -244,7 +251,7 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
     // the episode (reasons.js `needs_download_folder`). Not a failure: the next check, or the viewer's answer, looks again.
     const folderAnswer = target.userInitiated ? 'go' : await folderAnswerFor(api)
     if (folderAnswer === 'wait') {
-      await SEASONAL.upsertGrab({
+      await record(target, {
         anilistId: target.anilistId,
         episode: target.nextEpisode,
         status: 'skipped',
@@ -339,7 +346,7 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
       cover: target.cover,
       updatedAt: Date.now()
     }
-    await SEASONAL.upsertGrab(queued)
+    await record(target, queued)
     debug(`queued ${target.displayTitle} ep${target.nextEpisode}`)
     return { ok: true, event: queued }
   } catch (e) {
