@@ -851,6 +851,26 @@ await ok('the host\'s name is always the bare one: a member that stood in the lo
   first.client.destroy(); second.client.destroy()
 })
 
+await ok('the host says a signed "still here" at its beat to every member\'s connection; a member that is not the host says none', async () => {
+  reset()
+  const host = await member()
+  const viewer = await member(host.client.code)
+  connect(host, viewer)
+  await until('the viewer knows the host', () => viewer.client.hostId === host.client.memberId)
+  const key = await makeMemberKey()
+  const atHost = stranger(host, 'listener-1')
+  const atViewer = stranger(viewer, 'listener-2')
+  await proveTo(atHost, host, key, 'listener')
+  await proveTo(atViewer, viewer, key, 'listener')
+  const beats = (side) => side.got.filter((event) => event.type === 'host' && event.payload.kind === 'said' && event.payload.what === 'here')
+  await until('two of them from the host', () => beats(atHost).length >= 2, 9000)
+  assert.equal(beats(atViewer).length, 0, 'none from a member that is not the host')
+  assert.deepEqual(Object.keys(beats(atHost)[0].payload).sort(), ['kind', 'seq', 'sig', 'what', 'words'])
+  // It is no chat line and no hello: nothing of it reaches the page.
+  assert.equal(viewer.client.messages.value.length, 0)
+  host.client.destroy(); viewer.client.destroy()
+})
+
 await ok('play, pause and position are taken from a member, not from a connection that proved nothing', async () => {
   reset()
   const host = await member()

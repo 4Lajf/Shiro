@@ -3,7 +3,7 @@
 // crypto, which Node has too); the clock is the test's.
 // Run: node --experimental-default-type=module common/modules/lobbyHost.selftest.mjs
 import assert from 'node:assert/strict'
-import { makeMemberKey, makeLobbyHost, memberId, lobbyCodeFor, creatorOf, chainHosts, chainWins, signedBy, HOST_GONE_MS, MOST_LINKS, MOST_ANSWERED_LINKS } from './lobbyHost.js'
+import { makeMemberKey, makeLobbyHost, memberId, lobbyCodeFor, creatorOf, chainHosts, chainWins, signedBy, HOST_GONE_MS, MOST_LINKS, MOST_ANSWERED_LINKS, BEAT_MS } from './lobbyHost.js'
 
 let passed = 0
 const ok = async (name, fn) => { await fn(); passed++; console.log(`  ok ${name}`) }
@@ -110,7 +110,16 @@ async function world () {
   }
   /** Everybody connected to everybody. */
   const mesh = async (...list) => { for (const a of list) for (const b of list) if (a.name < b.name && !a.links.has(b.name)) await connect(a, b) }
-  const tick = async (...list) => { for (const member of list) await member.lobby.tick(); await settle() }
+  /**
+   * A second passes for the members named. A host that is alive says its signed "still here" at its beat whatever the test
+   * looks at, so every living host ticks first (one a test killed or silenced is no longer among `members`).
+   */
+  const tick = async (...list) => {
+    for (const member of members.values()) if (member.lobby.isHost === true && !list.includes(member)) await member.lobby.tick()
+    await settle()
+    for (const member of list) await member.lobby.tick()
+    await settle()
+  }
   /** A member is gone from one moment to the next (a crash, a cut line): it says and signs nothing more, and every connection to it closes. */
   const kill = async (member) => {
     members.delete(member.name)
@@ -122,7 +131,23 @@ async function world () {
     }
     await settle()
   }
-  return { code, join, puppet, connect, disconnect, mesh, settle, tick, kill, members, wait: (ms) => { time += ms }, creatorKey, inject: (to, from, message) => to.lobby.receive(to.links.get(from.name), message) }
+  /**
+   * A member goes silent from one moment to the next, like `kill`, but the lines of the members named in `heldBy` to it are
+   * held open by whoever carries them: those members are never told their line closed, and nothing comes over it any more.
+   */
+  const silence = async (member, ...heldBy) => {
+    members.delete(member.name)
+    for (let at = pending.length - 1; at >= 0; at--) if (pending[at].to === member || pending[at].from.other === member) pending.splice(at, 1)
+    member.links.clear()
+    for (const other of members.values()) {
+      if (heldBy.includes(other)) continue
+      const link = other.links.get(member.name)
+      other.links.delete(member.name)
+      if (link) other.lobby.disconnected(link)
+    }
+    await settle()
+  }
+  return { code, join, puppet, connect, disconnect, mesh, settle, tick, kill, silence, members, wait: (ms) => { time += ms }, creatorKey, inject: (to, from, message) => to.lobby.receive(to.links.get(from.name), message) }
 }
 const hostOf = async (member) => member.lobby.hostId()
 
@@ -667,6 +692,92 @@ await ok('the proof of a key counts for one connection: a member on two connecti
   await pump()
   assert.deepEqual(host.connectionsOf(memberKey.id), [])
   assert.deepEqual(lists.host, [creatorKey.id])
+})
+
+// ---------- the host's signed "still here" (coordinator 2026-11-12 16:38 B; security audit's leftover, its section 9) ----------
+await ok('a host that fell silent on a line someone holds open is out of reach: after the wait the next in line is followed, with its download', async () => {
+  const w = await world()
+  const host = await w.join('host')
+  const b = await w.join('next') // (the test's world lists members in the order of their names)
+  const v = await w.join('v')
+  const c = await w.join('x')
+  await w.mesh(host, b, v, c)
+  const beats = []
+  const heard = v.lobby.receive
+  v.lobby.receive = (peer, message) => { if (message?.kind === 'said' && message.what === 'here') beats.push(message); return heard(peer, message) }
+  // A minute with the host there and nothing happening but its "still here": nobody takes over.
+  for (let second = 0; second < 60; second++) { w.wait(1000); await w.tick(host, b, v, c) }
+  for (const member of [host, b, v, c]) assert.equal(await hostOf(member), host.key.id, member.name)
+  assert.equal(v.hosts.length, 1, 'no host change in a minute of nothing')
+  assert.equal(beats.length, 60_000 / BEAT_MS, 'one "still here" every beat')
+  const bytes = JSON.stringify({ type: 'host', payload: beats.at(-1) }).length
+  assert.ok(bytes < 260, `a "still here" is ${bytes} bytes as sent`)
+  console.log(`     measured: a "still here" is ${bytes} bytes as sent; ${60_000 / BEAT_MS} a minute = ${Math.round(bytes * 60_000 / BEAT_MS / 100) / 10} kB a minute for each connection`)
+  // The host drops out with no word. b and c see their lines to it close. v's line to it is held open by whoever carries it:
+  // v is never told it closed. Whoever holds it hands v the host's last "still here" again, the same under later numbers and
+  // one with no signature worth the name; and c, a member that is not the host, says "still here" lines of its own.
+  await w.silence(host, v)
+  const genuine = beats.at(-1)
+  let followedAfter = null
+  for (let second = 1; second <= 14 && followedAfter == null; second++) {
+    w.wait(1000)
+    await w.inject(v, host, genuine)
+    await w.inject(v, host, { ...genuine, seq: genuine.seq + second })
+    await w.inject(v, host, { kind: 'said', what: 'here', words: null, seq: genuine.seq + 100 + second, sig: 'AAAA' })
+    await c.lobby.say(c.links.get('v'), 'here', null)
+    await w.tick(b, v, c)
+    if (await hostOf(v) === b.key.id) followedAfter = second
+  }
+  assert.ok(followedAfter != null && followedAfter >= 8 && followedAfter <= 12, `v followed the next in line ${followedAfter} s after the host dropped out (the wait is 10 s from its last "still here")`)
+  assert.equal(v.hosts.at(-1).why, 'takeover')
+  for (const member of [b, v, c]) assert.equal(await hostOf(member), b.key.id, member.name)
+  await b.lobby.pick('magnet:?xt=urn:btih:' + 'b'.repeat(40))
+  await w.settle()
+  assert.equal(v.picks.at(-1)?.hostId, b.key.id, 'and is told the new host\'s download')
+})
+
+await ok('a take-over told while the host still seemed in reach is kept, and followed once this member has waited the wait itself', async () => {
+  const w = await world()
+  const host = await w.join('host')
+  const b = await w.join('next') // (the test's world lists members in the order of their names)
+  const v = await w.join('v')
+  await w.mesh(host, b, v)
+  w.wait(1000)
+  await w.tick(host, b, v)
+  // Three seconds on, the host says one more line to v alone (any signed line of the host's is a sign of life), and drops
+  // out; v's line to it is held open. So b has waited the wait three seconds before v has.
+  w.wait(3000)
+  await host.lobby.say(host.links.get('v'), 'message', 'One more thing.')
+  await w.settle()
+  await w.silence(host, v)
+  const seen = []
+  for (let second = 1; second <= 16; second++) {
+    w.wait(1000)
+    await w.tick(b, v)
+    seen.push([b.lobby.isHost, await hostOf(v) === b.key.id])
+  }
+  const tookOver = seen.findIndex(([took]) => took) + 1
+  const followed = seen.findIndex(([, follows]) => follows) + 1
+  assert.ok(tookOver > 0 && followed > tookOver, `b took over at second ${tookOver}; v, told too early, kept it and followed at second ${followed}`)
+  assert.ok(followed - tookOver >= 2 && followed - tookOver <= 4, 'about the three seconds v was behind')
+  assert.equal(v.hosts.at(-1).why, 'takeover')
+})
+
+await ok('a viewer that is itself next in line takes over after the wait, also when its line to the silent host is held open', async () => {
+  const w = await world()
+  const host = await w.join('host')
+  const v = await w.join('v')
+  await w.mesh(host, v)
+  w.wait(1000)
+  await w.tick(host, v)
+  await w.silence(host, v)
+  w.wait(HOST_GONE_MS - 1000)
+  await w.tick(v)
+  assert.equal(v.lobby.isHost, false, 'not before the wait is over')
+  w.wait(2000)
+  await w.tick(v)
+  assert.equal(v.lobby.isHost, true)
+  assert.equal(v.hosts.at(-1).why, 'takeover')
 })
 
 /** The latest list a member holds, as the signed record (asked of the member the way another member would be told). */

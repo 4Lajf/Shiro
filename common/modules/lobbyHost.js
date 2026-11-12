@@ -45,6 +45,14 @@
 
 /** How long a host must be out of a member's reach before that member accepts, or signs, a take-over. */
 export const HOST_GONE_MS = 10_000
+/**
+ * The host's beat: every this often the host says a signed "still here" to each connection that proved its key (a line like
+ * any other a member says: for that connection, to that member, numbered, so nobody can make, replay or redirect one). A
+ * member counts its host as in reach only while those arrive: an open connection alone says nothing, since whoever carries
+ * it can hold it open after the host is gone. 174 bytes each as sent (measured in the test), 30 a minute: about 5 kB a
+ * minute for each connection, and one signature made by the host and one checked by the member.
+ */
+export const BEAT_MS = 2_000
 /** Most members on a host's list, and most hand-overs and take-overs in a lobby's chain. */
 export const MOST_MEMBERS = 64
 export const MOST_LINKS = 50
@@ -244,6 +252,10 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
   const iAmHost = () => !!chain && hostKey() === key.publicKey
   const proven = () => [...peers].filter(([, peer]) => peer.proven)
   const reachable = (publicKey) => publicKey === key.publicKey || proven().some(([, peer]) => peer.key === publicKey)
+  // The host is here while a connection that proved its key is open AND a signed line of its own (its "still here", `BEAT_MS`)
+  // arrived within the wait. `hostSeenAt` is the last such sign of life, never merely "the connection is open".
+  const hostHere = () => iAmHost() || (reachable(hostKey()) && now() - hostSeenAt < HOST_GONE_MS)
+  let beatAt = -Infinity
   const state = () => ({ kind: 'state', chain, list, pick })
   /** Tell one connection what this member holds; never the same thing twice in a row (two members that disagree would otherwise answer each other for ever). */
   const tell = (peer) => {
@@ -405,7 +417,7 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
    */
   const mayTake = (link) => {
     if (iAmHost()) return false
-    if (reachable(hostKey()) || now() - hostSeenAt < HOST_GONE_MS) return false
+    if (now() - hostSeenAt < HOST_GONE_MS) return false // the host's last signed sign of life is that recent
     const order = (list && list.term === link.term && list.seq >= link.list.seq ? list : link.list).members
     const place = order.indexOf(link.by)
     return place >= 0 && !order.slice(0, place).some((member) => member !== hostKey() && member !== key.publicKey && reachable(member)) &&
@@ -439,6 +451,49 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
     return true
   }
 
+  /** Say a line to one connection that has proved its key (`say`, below). */
+  const sayTo = async (peer, what, words) => {
+    const entry = peers.get(peer)
+    if (closed || !entry?.proven) return false
+    const text = saidText(code, key.id, entry.id, entry.theirNonce, entry.sent + 1, what, words)
+    if (text.length > MOST_SAID) return false // longer than the other side takes
+    const seq = ++entry.sent
+    send(peer, { kind: 'said', what, words, seq, sig: await key.sign(text) })
+    return true
+  }
+  /** As host: the signed "still here" to every connection that proved its key. */
+  const beat = async () => { for (const [peer] of proven()) await sayTo(peer, 'here', null) }
+
+  /**
+   * What `tick` looks at, and what is looked at again the moment the host's line closes: a take-over that had to wait, and
+   * whether this member is the one to take over.
+   */
+  const look = async () => {
+    if (hostHere()) {
+      // A take-over told while the host is here is handed to the host to answer, and KEPT until it is answered or overtaken:
+      // if the host has in truth gone silent, it is followed once this member has waited the wait itself.
+      if (waiting && !chainWins(waiting.theirs, chain)) waiting = null // answered, or overtaken
+      if (waiting) passToHost(waiting.theirs)
+      await hostSeen()
+      return
+    }
+    // A take-over that came too early for this member is looked at again now, with the list and pick that came with it.
+    if (waiting && !chainWins(waiting.theirs, chain)) waiting = null
+    const kept = waiting
+    if (kept && await advance(kept.theirs, kept.theirHosts, kept.records)) {
+      await takeRecords(kept.records)
+      tellAll()
+      return
+    }
+    if (iAmHost() || !list || list.term !== term() || now() - hostSeenAt < HOST_GONE_MS || chain.links.length >= MOST_LINKS) return
+    const place = list.members.indexOf(key.publicKey)
+    if (place < 0 || list.members.slice(0, place).some((member) => member !== hostKey() && reachable(member))) return
+    const link = { kind: 'takeover', term: term(), list, by: key.publicKey }
+    const next = { creator: chain.creator, links: [...chain.links, { ...link, sig: await key.sign(takeoverText(code, link)) }] }
+    await follow(next, [...hosts, key.publicKey], 'takeover')
+    tellAll()
+  }
+
   return {
     get id () { return key.id },
     get isHost () { return iAmHost() },
@@ -462,8 +517,10 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
       return queued(async () => {
         const was = peers.get(peer)
         peers.delete(peer)
-        if (was?.proven && was.key === hostKey() && !reachable(hostKey())) hostSeenAt = now()
         if (was?.proven && iAmHost() && await signList()) tellAll()
+        // The host's line closed: what was kept for later is looked at again now, not at the next tick. (The wait still
+        // counts from the host's last signed sign of life.)
+        if (was?.proven && was.key === hostKey() && !closed && chain && !iAmHost()) await look()
       })
     },
 
@@ -505,6 +562,8 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
           try { text = saidText(code, entry.id, key.id, entry.nonce, message.seq, message.what, message.words) } catch (_) { return }
           if (text.length > MOST_SAID || !await signedBy(entry.key, text, message.sig, subtle)) return
           entry.got = message.seq
+          if (entry.key === hostKey()) hostSeenAt = now() // any signed line of the host's is a sign of life
+          if (message.what === 'here') return // a "still here": nothing for the caller
           onSaid(peer, entry.id, message.what, message.words)
         }
       })
@@ -517,15 +576,7 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
      * @param {any} peer @param {string} what the kind of line @param {any} words
      */
     say (peer, what, words) {
-      return queued(async () => {
-        const entry = peers.get(peer)
-        if (closed || !entry?.proven) return false
-        const text = saidText(code, key.id, entry.id, entry.theirNonce, entry.sent + 1, what, words)
-        if (text.length > MOST_SAID) return false // longer than the other side takes
-        const seq = ++entry.sent
-        send(peer, { kind: 'said', what, words, seq, sig: await key.sign(text) })
-        return true
-      })
+      return queued(() => sayTo(peer, what, words))
     },
 
     /** As host: name the download the lobby watches. False for anyone else. */
@@ -559,34 +610,14 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
     },
 
     /**
-     * Called every second or so. A member whose host has been out of reach for long enough, and who is the first member of
-     * the host's list it can reach (itself), takes over.
+     * Called every second or so. The host says its "still here" at its beat. A member whose host has given no signed sign of
+     * life for long enough, and who is the first member of the host's list it can reach (itself), takes over.
      */
     tick () {
       return queued(async () => {
         if (closed || !chain) return
-        if (reachable(hostKey())) {
-          hostSeenAt = now()
-          if (waiting) passToHost(waiting.theirs)
-          waiting = null
-          await hostSeen()
-          return
-        }
-        // A take-over that came too early for this member is looked at again now, with the list and pick that came with it.
-        if (waiting && !chainWins(waiting.theirs, chain)) waiting = null
-        const kept = waiting
-        if (kept && await advance(kept.theirs, kept.theirHosts, kept.records)) {
-          await takeRecords(kept.records)
-          tellAll()
-          return
-        }
-        if (iAmHost() || !list || list.term !== term() || now() - hostSeenAt < HOST_GONE_MS || chain.links.length >= MOST_LINKS) return
-        const place = list.members.indexOf(key.publicKey)
-        if (place < 0 || list.members.slice(0, place).some((member) => member !== hostKey() && reachable(member))) return
-        const link = { kind: 'takeover', term: term(), list, by: key.publicKey }
-        const next = { creator: chain.creator, links: [...chain.links, { ...link, sig: await key.sign(takeoverText(code, link)) }] }
-        await follow(next, [...hosts, key.publicKey], 'takeover')
-        tellAll()
+        if (iAmHost() && now() - beatAt >= BEAT_MS) { beatAt = now(); await beat() }
+        await look()
       })
     },
 
