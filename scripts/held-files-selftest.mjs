@@ -8,15 +8,16 @@
 // an episode already downloaded alone.
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/held-files-selftest.mjs
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import bencode from 'bencode'
 import WebTorrent from '../client/node_modules/webtorrent/index.js'
 import UnsafeFileGuardStore from '../client/lib/unsafeFileStore.js'
 import { CACHE_FOLDER_NAME } from '../client/lib/writePlaces.js'
-import { settleFolder, sameLayout, separateFolderName, storePaths } from '../client/lib/heldFiles.js'
+import { settleFolder, sameLayout, separateFolderName, storePaths, existingFileLook } from '../client/lib/heldFiles.js'
 
 let passed = 0
 const ok = async (name, fn) => { await fn(); passed++; console.log(`  ok ${name}`) }
@@ -196,6 +197,123 @@ try {
       assert.equal(read(downloads, 'Wanted - 01.mkv'), 'W'.repeat(30_000))
       // The download that sits in that folder has fetched nothing yet: its file is still not there, so nothing was written for it.
       assert.ok(!existsSync(path.join(downloads, separate(attack, 40), 'Wanted - 01.mkv')), 'nothing was written into the held folder')
+    })
+
+    // —— A file that is already there and that NO download the app knows holds (the viewer's own, another program's, a download
+    // whose record is gone): its content is not changed either (security audit 2026-11-12, fifth pass). ——
+    const alone = new WebTorrent(localOnly) // an engine that knows no other download
+    alone.on('error', (error) => rejectFailure(error))
+    alone.finished = { rows: new Map() }
+    clients.push(alone)
+    const own = path.join(root, 'own')
+    alone.torrentPath = own
+    mkdirSync(own)
+    const mixed = (letters) => Buffer.concat([...letters].map((letter) => bytes(PIECE, letter)))
+
+    await ok('somebody else\'s file of the same name: the new download goes into a folder of its own, at once, and that file keeps its bytes', async () => {
+      writeFileSync(path.join(own, 'Mine - 01.mkv'), 'the viewer\'s own video, of another length and other bytes')
+      const made = await release('Mine - 01.mkv', mixed('MNOP'))
+      const torrent = await add(made, { on: alone, folder: own })
+      const folder = path.join(own, separate(made))
+      assert.equal(torrent.path, folder, 'decided when its file list arrived')
+      assert.deepEqual(torrent._separateFolder, { folder, because: '' })
+      await fetchWhole(torrent)
+      assert.equal(read(folder, 'Mine - 01.mkv'), mixed('MNOP').toString('latin1'))
+      assert.equal(read(own, 'Mine - 01.mkv'), 'the viewer\'s own video, of another length and other bytes')
+      // The same when that file is longer than the release's, or exactly as long.
+      writeFileSync(path.join(own, 'Long - 01.mkv'), bytes(PIECE * 5, 'L'))
+      writeFileSync(path.join(own, 'Even - 01.mkv'), bytes(PIECE * 4, 'E'))
+      for (const name of ['Long - 01.mkv', 'Even - 01.mkv']) {
+        const other = await add(await release(name, mixed('QRST')), { on: alone, folder: own })
+        assert.notEqual(other.path, own, name)
+        await fetchWhole(other)
+        assert.equal(read(own, name)[0], name[0], `${name}: as it was`)
+      }
+    })
+
+    await ok('the same release added again with no record of it: whole files are taken as they are, a half-finished one is resumed; nothing is moved', async () => {
+      const whole = await release('Again - 01.mkv', mixed('ABCD'))
+      writeFileSync(path.join(own, 'Again - 01.mkv'), mixed('ABCD'))
+      const written = statSync(path.join(own, 'Again - 01.mkv')).mtimeMs
+      const complete = await add(whole, { on: alone, folder: own })
+      assert.equal(complete.path, own)
+      assert.equal(complete.progress, 1, 'every piece passes the release\'s own check: nothing to fetch')
+      await fetchWhole(complete)
+      assert.equal(statSync(path.join(own, 'Again - 01.mkv')).mtimeMs, written, 'and nothing was written into it')
+      assert.ok(!complete._separateFolder)
+      // Half-finished, as the engine leaves one: whole checked pieces, and nothing where the rest will go.
+      const half = await release('Half - 01.mkv', mixed('EFGH'))
+      writeFileSync(path.join(own, 'Half - 01.mkv'), Buffer.concat([bytes(PIECE, 'E'), bytes(PIECE, '\0'), bytes(PIECE, 'G')]))
+      const resumed = await add(half, { on: alone, folder: own })
+      assert.equal(resumed.path, own)
+      assert.equal(resumed.progress, 0.5, 'the two pieces that are there count')
+      await fetchWhole(resumed)
+      assert.equal(resumed.path, own, 'still there after the check before its first write')
+      assert.ok(!resumed._separateFolder)
+      assert.equal(read(own, 'Half - 01.mkv'), mixed('EFGH').toString('latin1'), 'finished in place: no second copy')
+      assert.deepEqual(readdirSync(own).filter((name) => name.startsWith('Half')), ['Half - 01.mkv'])
+    })
+
+    await ok('somebody else\'s file that starts like the release (its first piece is the same): caught before the first write, the download moved, that file untouched', async () => {
+      // The viewer's file and the release share their first piece; the rest differs. One piece read cannot tell them apart.
+      const theirs = Buffer.concat([bytes(PIECE, 'S'), bytes(PIECE * 3, 'v')])
+      writeFileSync(path.join(own, 'Alike - 01.mkv'), theirs)
+      const made = await release('Alike - 01.mkv', mixed('SXYZ'))
+      const torrent = await add(made, { on: alone, folder: own })
+      assert.equal(torrent.path, own, 'at the first look it could be this release, half-finished')
+      assert.equal(torrent.progress, 0.25, 'its first piece is on disk')
+      const told = []
+      // As the app's engine does on this event: what downloads is decided again (the piece read from the other file is wanted again).
+      torrent.on('separateFolder', (where) => { told.push(where); setTimeout(() => { torrent.deselect(0, torrent.pieces.length - 1); torrent.select(0, torrent.pieces.length - 1) }) })
+      await fetchWhole(torrent)
+      const folder = path.join(own, separate(made))
+      assert.equal(torrent.path, folder, 'moved before anything was written')
+      assert.deepEqual(told, [{ folder, because: '' }], 'and the engine is told, for the viewer\'s notice and the saved record')
+      assert.equal(read(folder, 'Alike - 01.mkv'), mixed('SXYZ').toString('latin1'), 'whole, in its own folder (the shared piece fetched too)')
+      assert.ok(readFileSync(path.join(own, 'Alike - 01.mkv')).equals(theirs), 'the file that was there has every byte it had')
+    })
+
+    await ok('a file that appears at the download\'s path after it was added, put there by somebody else: the write is stopped', async () => {
+      const made = await release('Late [Pack]', [['Late - 01.mkv', mixed('abcd')], ['Late - 02.mkv', mixed('efgh')]])
+      const torrent = await add(made, { on: alone, folder: own })
+      assert.equal(torrent.path, own)
+      // Before it has fetched anything, a file turns up at the very path of its first episode.
+      mkdirSync(path.join(own, 'Late [Pack]'), { recursive: true })
+      writeFileSync(path.join(own, 'Late [Pack]', 'Late - 01.mkv'), 'put there by somebody else')
+      const stopped = new Promise((resolve) => torrent.once('error', resolve))
+      torrent.select(0, torrent.pieces.length - 1)
+      torrent.addPeer(`127.0.0.1:${seeder.torrentPort}`)
+      const error = await stopped
+      assert.match(String(error?.message), /was stopped: "Late - 01\.mkv" would have been written over something that is not its own/)
+      assert.equal(read(own, 'Late [Pack]', 'Late - 01.mkv'), 'put there by somebody else')
+      // Added again, it is judged from the start: that file is somebody else's, so it goes into a folder of its own.
+      const again = await add(made, { on: alone, folder: own })
+      assert.equal(again.path, path.join(own, separate(made, 8, false)))
+      await fetchWhole(again)
+      assert.equal(read(own, 'Late [Pack]', 'Late - 01.mkv'), 'put there by somebody else')
+    })
+
+    await ok('the first look at a file that is already there, case by case', () => {
+      const dir = path.join(root, 'looks')
+      mkdirSync(dir)
+      const sha1 = (buffer) => createHash('sha1').update(buffer).digest('hex')
+      const content = mixed('WXYZ')
+      const of = { length: content.length, offset: 0, pieceLength: PIECE, hashes: [0, 1, 2, 3].map((i) => sha1(content.subarray(i * PIECE, (i + 1) * PIECE))) }
+      const look = (name, data, about = of) => { writeFileSync(path.join(dir, name), data); return existingFileLook(path.join(dir, name), about) }
+      assert.equal(existingFileLook(path.join(dir, 'nothing'), of), 'absent')
+      assert.equal(look('whole', content), 'maybe')
+      assert.equal(look('half', Buffer.concat([content.subarray(0, PIECE), bytes(PIECE, '\0')])), 'maybe')
+      assert.equal(look('empty', Buffer.alloc(0)), 'maybe')
+      assert.equal(look('zeros', bytes(PIECE * 2, '\0')), 'maybe', 'room made for a file, nothing in it yet')
+      assert.equal(look('longer', Buffer.concat([content, bytes(1, 'x')])), 'foreign')
+      assert.equal(look('other', bytes(PIECE * 4, 'o')), 'foreign')
+      assert.equal(look('short', Buffer.from('a few bytes')), 'foreign', 'bytes in a piece that is not all there')
+      // A file that starts in the middle of a piece: the first WHOLE piece inside it is the one read.
+      const second = { length: PIECE * 2, offset: PIECE / 2, pieceLength: PIECE, hashes: ['-', sha1(bytes(PIECE, 'k'))] }
+      assert.equal(look('offset-own', Buffer.concat([bytes(PIECE / 2, '\0'), bytes(PIECE, 'k')]), second), 'maybe')
+      assert.equal(look('offset-other', Buffer.concat([bytes(PIECE / 2, '\0'), bytes(PIECE, 'j')]), second), 'foreign')
+      // A file smaller than a piece has no whole piece to read: left to the check before the first write.
+      assert.equal(look('small', Buffer.from('subtitle text'), { length: 100, offset: 5, pieceLength: PIECE, hashes: ['-'] }), 'maybe')
     })
 
     await ok('the same pieces with the files\' names swapped are not the same content', () => {

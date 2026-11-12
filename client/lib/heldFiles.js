@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import bencode from 'bencode'
 import FSChunkStore from 'fs-chunk-store'
 import { CACHE_FOLDER_NAME } from './writePlaces.js'
@@ -27,6 +28,18 @@ import { CACHE_FOLDER_NAME } from './writePlaces.js'
  *
  * Only a download with no saved folder is settled (the engine asks for it then). One that was saved stays in the folder its
  * record names, wherever that is: the decision is made once.
+ *
+ * The same goes for a file NO download the app knows holds (security audit 2026-11-12, fifth pass: the viewer's own
+ * "my own video.mkv" in the download folder, another program's file, a download whose record is gone): any file that is
+ * already at a new download's path was not made by that download, and its content is not changed either. Here the disk is
+ * read, in two steps, because only the bytes can tell a half-finished download of this very release (which is resumed) from
+ * somebody else's file of the same name:
+ * - when the folder is chosen (`existingFileLook`, one piece read at most): a file longer than the release's, or whose first
+ *   whole piece is neither the release's nor empty, is somebody else's, and the download goes into a folder of its own;
+ * - before the first bytes of the download are written (`fitsRelease`, asked by the store once the engine has checked the
+ *   pieces on disk): every piece of such a file must have passed the release's own check or be empty. If not, the whole
+ *   download is moved into a folder of its own before anything is written.
+ * A release added again whose files are complete has every piece pass: nothing is written, nothing is moved.
  */
 
 const FOLDS_CASE = process.platform === 'win32' || process.platform === 'darwin'
@@ -180,24 +193,113 @@ export function separateFolderName (name, mark, oneFile = false) {
   return `${clean ? clean + ' ' : ''}(separate copy ${mark})`
 }
 
+/** Stands for whoever put a file there that no download the app knows holds (the viewer, another program). */
+const SOMEBODY = Object.freeze({ name: '', layout: () => null })
+
+/**
+ * A first look at a file that is already where a new download would write one: can it be this release's own (whole, or
+ * half-finished), or is it plainly somebody else's? One piece is read at most.
+ * - 'absent': nothing is there;
+ * - 'foreign': it is longer than the release's file, or its first whole piece holds bytes that are not the release's
+ *   (a half-finished download holds whole checked pieces and nothing else);
+ * - 'maybe': what was read fits. The store checks every piece before the first write (`fitsRelease`).
+ * @param {string} filePath
+ * @param {{ length: number, offset: number, pieceLength: number, hashes: string[] }} of the release's file: its length, where it
+ *   starts in the release, the release's piece length and piece hashes
+ * @returns {'absent' | 'foreign' | 'maybe'}
+ */
+export function existingFileLook (filePath, { length, offset, pieceLength, hashes }) {
+  let size
+  try { const stat = fs.statSync(filePath); if (!stat.isFile()) return 'foreign'; size = stat.size } catch (_) { return 'absent' }
+  if (size > length) return 'foreign'
+  if (!size) return 'maybe'
+  const piece = Math.ceil(offset / pieceLength)
+  const start = piece * pieceLength - offset
+  // No whole piece inside the file (a small file), or pieces too large to read in one go here: left to the full check.
+  if (start + pieceLength > length || pieceLength > 16 * 1024 * 1024 || typeof hashes?.[piece] !== 'string') return 'maybe'
+  let fd = null
+  try {
+    fd = fs.openSync(filePath, 'r')
+    const bytes = Buffer.alloc(pieceLength)
+    const read = fs.readSync(fd, bytes, 0, pieceLength, start)
+    const present = bytes.subarray(0, read)
+    if (!present.some((byte) => byte !== 0)) return 'maybe'
+    // Bytes in a piece that is not all there: no download leaves that (it writes whole checked pieces).
+    if (read < pieceLength) return 'foreign'
+    return createHash('sha1').update(present).digest('hex') === hashes[piece] ? 'maybe' : 'foreign'
+  } catch (_) {
+    return 'foreign'
+  } finally {
+    if (fd !== null) try { fs.closeSync(fd) } catch (_) {}
+  }
+}
+
+/**
+ * Whether a file that was already there fits the release: every piece of it has passed the release's own check, or is empty
+ * (not there yet). Asked before the first write, when the engine has checked the pieces on disk.
+ * @param {string} filePath
+ * @param {{ length: number, pieces: { from: number, to: number, held: boolean }[] }} of the file's length in the release, and
+ *   for each piece that touches the file: its bytes' place in the file and whether the piece passed the check
+ * @returns {Promise<boolean>}
+ */
+export async function fitsRelease (filePath, { length, pieces }) {
+  let handle = null
+  try {
+    handle = await fs.promises.open(filePath, 'r')
+    if ((await handle.stat()).size > length) return false
+    const block = Buffer.alloc(1024 * 1024)
+    for (const { from, to, held } of pieces) {
+      if (held) continue
+      for (let at = from; at < to;) {
+        const { bytesRead } = await handle.read(block, 0, Math.min(block.length, to - at), at)
+        if (!bytesRead) break
+        if (block.subarray(0, bytesRead).some((byte) => byte !== 0)) return false
+        at += bytesRead
+      }
+    }
+    return true
+  } catch (error) {
+    return error?.code === 'ENOENT'
+  } finally {
+    await handle?.close().catch(() => {})
+  }
+}
+
+/**
+ * A folder of its own for a download, inside the folder it was added to, in which none of its files is there yet.
+ * @param {any} torrent @param {string} folder @param {{ path: string, length: number }[]} files
+ * @returns {string | null} null when each of the three names is taken
+ */
+export function freeSeparateFolder (torrent, folder, files) {
+  const hash = String(torrent?.infoHash || '')
+  for (const length of [8, 16, 40]) {
+    const candidate = path.join(folder, separateFolderName(torrent?.name, hash.slice(0, length), files.length === 1))
+    if (!storePaths(candidate, files).some((filePath) => fs.existsSync(filePath))) return candidate
+  }
+  return null
+}
+
 /**
  * Where a new download is written.
  * @param {any} torrent the engine's torrent (its file list has just arrived)
  * @param {string} folder the folder it was added to
  * @param {{ path: string, length: number }[]} files its files, as the engine lists them
+ * @param {{ foreign?: (filePath: string, index: number) => boolean }} [o] `foreign`: whether a file that is already at this
+ *   path is plainly somebody else's (`existingFileLook`)
  * @returns {{ folder: string, moved: boolean, because?: string, shared?: string, refused?: number[] }}
- *   `because`: the name of a download that holds one of its files; `shared`: the one it shares its files with;
- *   `refused`: files that are held even in a folder of its own (someone made downloads to sit in each): never written.
+ *   `because`: the name of a download that holds one of its files ('' when the file is nobody's the app knows); `shared`: the
+ *   one it shares its files with; `refused`: files that are held even in a folder of its own (someone made downloads to sit
+ *   in each): never written.
  */
-export function settleFolder (torrent, folder, files) {
+export function settleFolder (torrent, folder, files, { foreign = () => false } = {}) {
+  if (!files?.length) return { folder, moved: false }
   const holders = knownHolders(torrent?.client, torrent?.infoHash)
-  if (!holders.length || !files?.length) return { folder, moved: false }
   const holderOf = heldPlaces(holders)
   const heldIn = (candidate) => {
     const paths = storePaths(candidate, files)
     /** @type {Map<number, any>} */
     const held = new Map()
-    paths.forEach((filePath, index) => { const holder = holderOf(filePath); if (holder) held.set(index, holder) })
+    paths.forEach((filePath, index) => { const holder = holderOf(filePath) || (foreign(filePath, index) ? SOMEBODY : null); if (holder) held.set(index, holder) })
     return { paths, held }
   }
   const first = heldIn(folder)
