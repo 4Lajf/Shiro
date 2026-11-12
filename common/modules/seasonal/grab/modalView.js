@@ -210,7 +210,7 @@ export function scrapeableHash (row) {
 
 /** Chip text per ladder section; section 6 carries none. */
 export const LADDER_SECTION_LABELS = Object.freeze({
-  recent: 'Recent',
+  recent: 'Used before',
   seadex: 'SeaDex',
   // Owner 2026-11-01: "make it only fansub, blu-ray".
   fansub: 'Fansub',

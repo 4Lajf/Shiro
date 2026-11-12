@@ -30,7 +30,7 @@ export function releaseCardFacts (result, { media, episode, type = 'default', pr
     seeds,
     seedInfo: seederTier(seeds),
     // An NZB has no swarm, so no seeder badge at all (owner 2026-11-01: "NZB wont have seeders so we do not need to display that").
-    showSeeders: !error && result?.kind !== 'nzb' && !result?.usenetUnconfigured && (!result?.source?.managed || !result?.source?.name?.match(/completed/i)),
+    showSeeders: !error && result?.kind !== 'nzb' && !result?.usenetUnconfigured && (!result?.source?.managed || !result?.source?.name?.match(/completed|finished/i)),
     // The term the section already says ("Blu-ray" in the disc section), left out of the terms.
     dropTerm: result?.ladderSection === 'disc' ? 'Blu-ray' : ''
   }
@@ -56,15 +56,15 @@ export function releaseCardLabels (result, facts, { type = 'default', reason = n
   // 2026-11-03: the green "LAST USED" badge beside the group sat off centre and "looks kinda ugly").
   if (preferredHit) {
     out.push(groupPref?.source === 'override'
-      ? { text: 'Pinned', cls: 'chip-neutral' }
+      ? { text: 'Your choice', cls: 'chip-neutral' }
       : { text: 'Last used', cls: 'chip-neutral', title: groupPref?.episode != null ? `Used for episode ${groupPref.episode}` : undefined })
   }
   if (facts.showSection) out.push({ text: facts.sectionLabel, cls: `section-${result.ladderSection}` })
-  if (result?.seadex) out.push({ text: result.seadexBest ? 'Curated Best' : 'Curated Alt', cls: result.seadexBest ? 'seadex-badge seadex-badge-best' : 'seadex-badge', title: result.seadexBest ? 'SeaDex best' : 'SeaDex alt' })
+  if (result?.seadex) out.push({ text: result.seadexBest ? 'Curated Best' : 'Curated Alternative', cls: result.seadexBest ? 'seadex-badge seadex-badge-best' : 'seadex-badge', title: result.seadexBest ? 'Picked as the best version on SeaDex, a site where fans compare versions' : 'An alternative pick on SeaDex, a site where fans compare versions' })
   // "Remake" is Nyaa's word for its uploader-declared flag: someone's re-encode of another group's release, never a remake of the
   // show. The field stays `remake`; every surface says re-encode.
   if (result?.remake) out.push({ text: 're-encode', cls: 'chip-warn' })
   // A BDMV / ISO / BD50 dump: listed, but not a playable episode encode, and AutoGrab will not take it.
-  if (result?.rawDisc) out.push({ text: 'raw disc', cls: 'chip-bad', title: 'A full disc image, not a playable episode' })
+  if (result?.rawDisc) out.push({ text: 'Whole disc', cls: 'chip-bad', title: 'A whole Blu-ray or DVD, not a playable episode' })
   return out
 }

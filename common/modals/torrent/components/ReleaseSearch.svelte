@@ -95,11 +95,11 @@
    * @return {string} The clean error message
    */
   function cleanErrorMessage(errorMessage) {
-    if (!errorMessage) return 'Unknown error occurred'
+    if (!errorMessage) return 'This source did not answer.'
     let cleaned = errorMessage.replace(/^Source\s+[a-z]+(?::\/\/|:)\S*\s+/i, '')
     const failedMatch = cleaned.match(/failed to load results:\s*(.+)/i)
     if (failedMatch) cleaned = failedMatch[1]
-    return cleaned.replace(/\\n/g, ' ').trim() || 'Unknown error occurred'
+    return cleaned.replace(/\\n/g, ' ').trim() || 'This source did not answer.'
   }
 
   const QUALITY_OPTIONS = [
@@ -263,7 +263,7 @@
         date: torrent.date,
         accuracy: isLocked ? 'high' : 'medium',
         parseObject: (await anitomyscript(title))?.[0],
-        source: { managed: true, name: `Local (${torrent.staging ? 'Staging' : torrent.seeding ? WORDS.sharing : torrent.current ? 'Now Playing' : 'Completed'})` }
+        source: { managed: true, name: `On this device (${torrent.staging ? 'downloading' : torrent.seeding ? WORDS.sharing.toLowerCase() : torrent.current ? 'playing' : 'finished'})` }
       })
     }
     return cachedTorrents
@@ -568,12 +568,12 @@
 
   /** Widths in rem; the name takes what is left (owner 2026-11-02: "sortable and resizable and also provide much space for title"). */
   const RAW_COLUMNS = [
-    { key: 'source', label: 'Source', width: 7.5 },
+    { key: 'source', label: 'Site', width: 7.5 },
     { key: 'title', label: 'Name' },
     { key: 'size', label: 'Size', num: true, width: 8 },
     { key: 'date', label: 'Date', num: true, width: 12.5 },
     { key: 'seeders', label: 'Seeders', num: true, width: 8 },
-    { key: 'downloads', label: 'Completed', num: true, width: 9 }
+    { key: 'downloads', label: 'Times downloaded', num: true, width: 13 }
   ]
   const RAW_WIDTHS_KEY = 'shiru.rawListColumns'
   /** @type {Record<string, number>} column widths the viewer dragged, remembered on this device */
@@ -657,7 +657,7 @@
   async function scrapeRow (row) {
     const hash = scrapeableHash(row)
     if (!hash) {
-      toast.message("Seeders can't be counted for this release.")
+      toast.message("The seeders of this one can't be counted.")
       return
     }
     await scrapeHashes([hash], scrapePool())
@@ -751,7 +751,7 @@
     if (rankMode && forgetLastUsedInPlace(ranked?.view)) rowsTouched++
     const pinned = $settings.seasonal?.perShow?.[search?.media?.id]?.preferredGroup
     // Short click feedback (owner 2026-11-02: "we want visual feedback for things user clicked").
-    if (pinned) toast.message(`${pinned} is still pinned in Fix the search`)
+    if (pinned) toast.message(`${pinned} stays first because you chose it in Fix the search`)
     else toast.success(was ? `${was} is no longer preferred` : 'No group is preferred any more')
   }
 
@@ -761,7 +761,7 @@
   /** Why the last clicked release was not started (clickedRow.js `error`), for "Show error details". */
   let startError = ''
   function rowNotStarted () {
-    toast.error('This release was not started', { description: 'Its link leads to a different release. Pick another one.', raw: startError, duration: 8_000 })
+    toast.error('This download was not started', { description: 'Its link leads to a different file. Choose another one.', raw: startError, duration: 8_000 })
   }
   /**
    * The clicked release's link answered with a different file and the right release was started another way (clickedRow.js): said
@@ -866,8 +866,8 @@
    */
   function nzbRefused (blocked, result) {
     if (blocked.reason === 'usenet_not_ready') return usenetNotSetUp()
-    if (blocked.reason === 'usenet_key_missing') return toast.error('Add your ameNZB key', { description: 'This Usenet release needs your ameNZB key in Settings → Seasonal → Usenet.' })
-    toast.error("This Usenet copy can't be downloaded", { description: 'Try the torrent instead.' })
+    if (blocked.reason === 'usenet_key_missing') return toast.error('Add your ameNZB key', { description: 'This download needs your ameNZB key in Settings → Seasonal → Usenet.' })
+    toast.error("This can't be downloaded over Usenet", { description: 'Try the torrent instead.' })
   }
 
   /** Why a direct download could not finish, in words a user can act on (the main process's FAILURE_TEXT, usenetFetch.js). */
@@ -875,13 +875,13 @@
     no_provider: 'No Usenet account is set up.',
     no_folder: 'Choose a download folder first: Settings → Client → Download Location.',
     login_refused: 'Your Usenet server refused the login. Check the user name and password.',
-    incomplete: 'Parts of this release are no longer on your Usenet server.',
-    corrupt: 'Part of this release arrived damaged.',
+    incomplete: 'Parts of this download are no longer on your Usenet server.',
+    corrupt: 'Part of this download arrived damaged.',
     no_space: 'Not enough free space on the disk.',
     cannot_write: "The file couldn't be saved in the download folder.",
     connection: "The connection to your Usenet server dropped or couldn't be made.",
-    needs_extraction: 'This release is packed in an archive, which needs a download program to unpack.',
-    bad_nzb: "This Usenet release couldn't be read."
+    needs_extraction: 'This download is packed like a zip file, which Shiru cannot unpack.',
+    bad_nzb: "This Usenet download couldn't be read."
   }
   /** The failures a download program (SABnzbd / NZBGet) gets past: it repairs damaged or missing parts and unpacks archives. */
   const CLIENT_HELPS = new Set(['needs_extraction', 'incomplete', 'corrupt', 'no_provider'])
@@ -931,8 +931,8 @@
     const nzbUrl = nzbDownloadUrl(result, usenet)
     if (!nzbUrl) {
       // Only ameNZB needs the viewer's own key (usenetIndexers.js USENET_INDEXERS); plain words, no "indexer" (owner 2026-11-06).
-      if (servedNzbIdentity(result.nzb)) toast.error('Add your ameNZB key', { description: 'This Usenet release needs your ameNZB key in Settings → Seasonal → Usenet.' })
-      else toast.error("This Usenet copy can't be downloaded", { description: 'Try the torrent instead.' })
+      if (servedNzbIdentity(result.nzb)) toast.error('Add your ameNZB key', { description: 'This download needs your ameNZB key in Settings → Seasonal → Usenet.' })
+      else toast.error("This can't be downloaded over Usenet", { description: 'Try the torrent instead.' })
       return
     }
     // The files AutoGrab would take of this post for this episode, never the whole post when it holds several episodes.
@@ -1150,9 +1150,9 @@
           <button type='button' class='form-control w-full bg-dark-very-light pointer control text-nowrap {!$settings.rssAutoplay ? `pl-15` : `px-25`}' use:click={() => autoPlayToggle()}>
           <span class:ml-20={!$settings.rssAutoplay} class:ml-10={$settings.rssAutoplay}>
             {#if $settings.rssAutoplay}
-              Autoplay [{countdown}]
+              Autoplay in {countdown}
             {:else}
-              Autoplay [Off]
+              Autoplay: off
             {/if}
           </span>
           </button>
@@ -1186,13 +1186,13 @@
         {#if learnedGroup}
           <div
             class='d-flex align-items-center mr-5'
-            use:hoverTip={`Reset ${groupPref?.group}`}
+            use:hoverTip={`Stop preferring ${groupPref?.group}`}
           >
             <button
               type='button'
               class='btn btn-square bg-dark-very-light ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0'
               use:click={resetGroupPreference}
-              aria-label='Reset group'
+              aria-label={`Stop preferring ${groupPref?.group || 'this group'}`}
             >
               <RotateCcw size='1.8rem' />
             </button>
@@ -1223,14 +1223,14 @@
             Usenet download didn't finish
           </div>
           <div class='text-white-50'>
-            {DIRECT_FAILURE[directFailure.reason] || "This release couldn't be downloaded directly."}
-            {#if CLIENT_HELPS.has(directFailure.reason) && !directFailure.nzb}A download program can finish it: set one up in Settings &rarr; Seasonal.{/if}
+            {DIRECT_FAILURE[directFailure.reason] || "Shiru couldn't download this one itself."}
+            {#if CLIENT_HELPS.has(directFailure.reason) && !directFailure.nzb}SABnzbd or NZBGet can finish it: set one up in Settings &rarr; Seasonal &rarr; Usenet.{/if}
           </div>
         </div>
         <!-- Each choice starts only on its click: nothing downloads in place of the picked copy by itself (decision #135). -->
         <div class='d-flex flex-wrap flex-shrink-0'>
           {#if directFailure.nzb}
-            <button type='button' class='btn btn-sm bg-primary text-white d-flex align-items-center mr-5 mb-5 mb-sm-0' use:click={() => sendToDownloadProgram(directFailure.nzb)}>Open the .nzb</button>
+            <button type='button' class='btn btn-sm bg-primary text-white d-flex align-items-center mr-5 mb-5 mb-sm-0' use:click={() => sendToDownloadProgram(directFailure.nzb)}>Open it in your Usenet app</button>
           {:else if CLIENT_HELPS.has(directFailure.reason)}
             <a
               class='btn btn-sm bg-primary text-white d-flex align-items-center text-decoration-none mr-5 mb-5 mb-sm-0'
@@ -1361,7 +1361,7 @@
       {#if !usenetConfigured}
         <!-- One line and the way to the settings (owner 2026-11-02: "route the user to settings"); the setup steps live there. -->
         <div class='section-note d-flex align-items-center text-muted font-size-12 px-20 mb-10'>
-          <span class='mr-10'>Usenet isn't set up.</span>
+          <span class='mr-10'>Usenet is a paid download network, separate from torrents. It isn't set up here.</span>
           <button type='button' class='btn btn-sm flex-shrink-0 d-flex align-items-center' use:click={openUsenetSettings}>Set up Usenet</button>
         </div>
       {/if}
@@ -1380,14 +1380,14 @@
       {/each}
     {:else if tab === 'foreign'}
       {#if !queryResults?.results?.length}
-        <p class='section-note text-muted font-size-12 px-20 mb-10'>No English release found.</p>
+        <p class='section-note text-muted font-size-12 px-20 mb-10'>Nothing in English was found.</p>
       {/if}
       {#each filterResults(lookupForeign, searchText) as result}
         <TorrentCard {result} reason={result.languageLabel ? { badge: result.languageLabel } : null} {play} {queue} {openMirrors} {scrapeRow} usenetReady={usenetConfigured} defaultRoute={routeOf(result)} media={search.media} episode={search.episode} />
       {/each}
     {:else if tab === 'possible'}
       <p class='section-note text-muted font-size-12 px-20 mb-10'>
-        AutoGrab skips these.
+        Shiru is not sure these are this episode, so it never downloads them automatically.
       </p>
       {#each filterResults(lookupPossible, searchText) as result}
         <!-- The row's reason is among its served labels (the server's possiblyInaccurate.js badge and words). -->
@@ -1439,10 +1439,10 @@
 {#if mirrorFor}
   <!-- On <body> (owner 2026-11-01: it scrolled with the list and its text broke at source line ends): the modal's scroller is
        transformed, which pins a fixed layer to it, and it inherits the app's pre-line. Esc closes it. -->
-  <div class='mirror-layer' role='dialog' aria-modal='true' aria-label='Mirrors' use:onBody={() => { mirrorFor = null }}>
+  <div class='mirror-layer' role='dialog' aria-modal='true' aria-label='Website links' use:onBody={() => { mirrorFor = null }}>
     <button type='button' class='mirror-scrim' aria-label='Close' on:click={() => { mirrorFor = null }}></button>
     <div class='mirror-box bg-very-dark rounded-3 p-20'>
-      <h4 class='font-weight-bold mb-5'>Mirrors</h4>
+      <h4 class='font-weight-bold mb-5'>Website links</h4>
       <p class='font-size-12 text-white-50 mb-10 text-truncate' title={mirrorFor.title}>{mirrorFor.title}</p>
       {#if mirrorsRemoved}
         <div class='mirror-warn rounded-2 px-15 py-10 font-size-13'>
@@ -1450,7 +1450,7 @@
             <AlertTriangle size='1.4rem' class='mr-5 flex-shrink-0' />
             Removed from Nyaa
           </div>
-          <div class='text-white-50'>This release was taken down, possibly because it was unsafe. No links are offered.</div>
+          <div class='text-white-50'>This upload was taken down, possibly because it was unsafe. No links are offered.</div>
         </div>
       {:else}
       <div class='mirror-warn rounded-2 px-15 py-10 mb-15 font-size-13'>
@@ -1461,9 +1461,9 @@
         <div class='text-white-50'>Third-party sites. Watch for fake download buttons and installers.</div>
       </div>
       {#if mirrorsLoading}
-        <p class='text-white-50 font-size-13'>Looking for mirrors…</p>
+        <p class='text-white-50 font-size-13'>Looking for website links…</p>
       {:else if !mirrors.length}
-        <p class='text-white-50 font-size-13'>No mirrors found.</p>
+        <p class='text-white-50 font-size-13'>No website links found.</p>
       {:else}
         <div class='mirror-list'>
           {#each mirrors as m}
@@ -1490,7 +1490,7 @@
         {#if releasePageUrl(mirrorFor) && !mirrorsRemoved}
           <button type='button' class='btn btn-primary d-flex align-items-center mr-10' use:click={() => openExternal(releasePageUrl(mirrorFor))}>
             <ExternalLink size='1.5rem' class='mr-5' />
-            Open listing page
+            Open its page on the site
           </button>
         {/if}
         <button type='button' class='btn btn-secondary' use:click={() => { mirrorFor = null }}>Close</button>

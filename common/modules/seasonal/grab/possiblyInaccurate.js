@@ -47,25 +47,25 @@ export function lastSeenDay (value, today = new Date()) {
 
 /**
  * A stale row's hover words, from the index's `staleReason` (src/live/episode-answers.mjs staleReasonOf). A reason the words do not
- * know (an older row, a build switch) keeps the older "Not seen since <day>". Same words and answers as the index's copy
+ * know (an older row, a build switch) keeps the older "Not found since <day>". Same words and answers as the index's copy
  * (anime-release-index stale-label-on-8d7b1be cd8530f), written as one test per line for this repo's lint.
  * @param {string | null | undefined} staleReason @param {string | null | undefined} lastSeenAt @param {Date} [today]
  */
 export function staleWhy (staleReason, lastSeenAt, today = new Date()) {
   const day = lastSeenDay(lastSeenAt, today)
   const said = staleSaid(String(staleReason || ''))
-  if (!said) return day ? `Not seen since ${day}` : ''
-  return day ? `Last picked ${day}. ${said}` : said
+  if (!said) return day ? `Not found since ${day}` : ''
+  return day ? `Shiru chose this on ${day}. ${said}` : said
 }
 
 /** The sentence for a known `staleReason`, '' for any other. @param {string} why */
 function staleSaid (why) {
-  if (why.startsWith('still found, another copy')) return 'Still listed, but a newer check picked another copy.'
-  if (why.startsWith('still found, nothing')) return 'Still listed, but the newest check picked nothing for this episode.'
-  if (why === 'refused: no_seeders') return 'The newest check found no seeders.'
-  if (why.startsWith('refused:')) return 'The newest check turned it down.'
-  if (why.startsWith('tried, not delivered')) return 'The newest check opened it and could not confirm the episode.'
-  if (why === 'no longer found') return 'The newest check no longer finds it.'
+  if (why.startsWith('still found, another copy')) return "It is still listed, but Shiru's latest search chose another download."
+  if (why.startsWith('still found, nothing')) return "It is still listed, but Shiru's latest search chose nothing for this episode."
+  if (why === 'refused: no_seeders') return 'At the latest search nobody was sharing it.'
+  if (why.startsWith('refused:')) return "Shiru's latest search did not accept it."
+  if (why.startsWith('tried, not delivered')) return "Shiru's latest search opened it and could not make sure it is this episode."
+  if (why === 'no longer found') return 'It was not found at the latest search.'
   return ''
 }
 

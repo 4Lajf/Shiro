@@ -60,7 +60,7 @@
     'LINE TV': '#06c755',
     AnimeOnegai: '#ff4f8b'
   })
-  const SOURCE_TERMS = new Set(['Blu-ray', 'Raw', 'WEB-DL', 'WEBRip'])
+  const SOURCE_TERMS = new Set(['Blu-ray', 'No subtitles', 'WEB-DL', 'WEBRip'])
   const LANGUAGE_TERMS = new Set(['Multi Sub', 'Dual Audio', 'English Audio', 'Chinese Audio', 'Uncensored'])
   /** @param {{ key?: string, term: { text: string, color?: string } }} t */
   function termKind (t) {
@@ -207,7 +207,7 @@
   termMapping['DUAL'] = termMapping.DUALAUDIO
   termMapping['DUBBED'] = termMapping.ENGLISHAUDIO
   termMapping['DUB'] = termMapping.ENGLISHAUDIO
-  termMapping[' RAW '] = { text: 'Raw', color: 'var(--octonary-color)' }
+  termMapping[' RAW '] = { text: 'No subtitles', color: 'var(--octonary-color)' }
   termMapping['RAW '] = termMapping[' RAW ']
   termMapping[' RAW'] = termMapping[' RAW ']
   termMapping['(RAW)'] = termMapping[' RAW ']
@@ -612,7 +612,7 @@
   $: hasTorrent = result?.kind !== 'nzb' && !!result?.link
   $: hasNzb = result?.kind === 'nzb' || !!result?.nzbUrl
   // Why the row is trusted (owner 2026-11-06: "SeaDex is trusted"): a group the user trusts, a SeaDex listing, or Nyaa's flag.
-  $: trustTip = result?.trustedBy === 'group' ? 'A group you trust' : result?.trustedBy === 'seadex' ? 'Listed on SeaDex' : result?.kind === 'nzb' ? 'Trusted' : 'Trusted on Nyaa'
+  $: trustTip = result?.trustedBy === 'group' ? 'A group you trust' : result?.trustedBy === 'seadex' ? 'Listed on SeaDex, a site where fans pick the best version' : result?.kind === 'nzb' ? 'Trusted' : 'Trusted on Nyaa'
   /** @param {MouseEvent} e */
   async function openMenu (e) {
     // A private-tracker-only release has nothing the app can do with it (never downloaded: a session safety addition to
@@ -694,22 +694,22 @@
       {/if}
       {#if hasTorrent}
         <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => queue?.(result, 'torrent'))}>
-          <span class='flex-grow-1'>Download as torrent</span>
+          <span class='flex-grow-1'>Download (torrent)</span>
           {#if clickAction === 'download' && defaultRoute === 'torrent'}<span class='route-default'>default</span>{/if}
         </button>
       {/if}
       {#if hasNzb}
         <button type='button' class='route-menu-item' role='menuitem' disabled={!usenetReady || !!blocked} title={usenetReady ? undefined : 'Set up Usenet in Settings → Seasonal'} on:click={() => fromMenu(() => queue?.(result, 'nzb'))}>
-          <span class='flex-grow-1'>Download over Usenet (NZB)</span>
-          {#if !usenetReady}<span class='route-default'>not set up</span>{:else if blocked}<span class='route-default'>{blocked.label.toLowerCase()}</span>{:else if clickAction === 'download' && defaultRoute === 'nzb'}<span class='route-default'>default</span>{/if}
+          <span class='flex-grow-1'>Download (Usenet)</span>
+          {#if !usenetReady}<span class='route-default'>not set up</span>{:else if blocked}<span class='route-default'>{blocked.label.charAt(0).toLowerCase() + blocked.label.slice(1)}</span>{:else if clickAction === 'download' && defaultRoute === 'nzb'}<span class='route-default'>default</span>{/if}
         </button>
       {/if}
       <div class='route-menu-sep' />
       {#if openMirrors && (hasTorrent || result.toshoUrl || result.mirrors?.length || pageUrl)}
-        <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => openMirrors?.(result))}>Mirrors…</button>
+        <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => openMirrors?.(result))}>Download from a website…</button>
       {/if}
       {#if pageUrl}
-        <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(openListing)}>Open listing page</button>
+        <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(openListing)}>Open its page on the site</button>
       {/if}
       {#if hasTorrent}
         <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => copyToClipboard(result.link, 'download link'))}>Copy download link</button>
@@ -789,7 +789,7 @@
           <svelte:component this={errorType === 'warning' ? AlertCircle : TriangleAlert} size='2.5rem' />
         </div>
       {:else if result.seadex}
-        <div class='d-flex align-items-center justify-content-center mr-10 z-1 seadex-mark' title='Listed on SeaDex'>
+        <div class='d-flex align-items-center justify-content-center mr-10 z-1 seadex-mark' title='Listed on SeaDex, a site where fans pick the best version'>
           <Award size='2.5rem' />
         </div>
       {:else if result.trusted}
@@ -816,7 +816,7 @@
       {#if type !== 'error'}
         <div class='d-flex align-items-center ml-auto z-1 card-actions'>
           {#if result.batch}
-            <div class='d-flex mr-10' title='Batch'><Database size='2.5rem'/></div>
+            <div class='d-flex mr-10' title='Several episodes in one download'><Database size='2.5rem'/></div>
           {/if}
           {#if result.source?.icon}
             <img class='wh-25 mr-10' src={(!result.source.icon.startsWith('http') ? 'data:image/png;base64,' : '') + result.source.icon} alt={result.source.name} title={result.source.name}>
@@ -831,7 +831,7 @@
               class='torrent-button rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip action-btn mirror-btn'
               on:click|stopPropagation={() => openMirrors(result)}
             >
-              Mirrors
+              Website links
             </button>
           {/if}
         </div>
@@ -868,7 +868,7 @@
           <!-- A pack shows what the wanted episode weighs (owner 2026-11-02: "just the weight of an episode from a pack"); the
                whole pack is its tooltip. `~` marks the estimate: the pack over the episodes it covers. -->
           {#if packSize?.perEpisode}
-            <div class='text-light d-flex align-items-center text-nowrap' title='Whole pack: {fastPrettyBytes(result.size)}'>{packSize.estimate ? '~' : ''}{fastPrettyBytes(packSize.perEpisode)}</div>
+            <div class='text-light d-flex align-items-center text-nowrap' title='All episodes together: {fastPrettyBytes(result.size)}'>{packSize.estimate ? '~' : ''}{fastPrettyBytes(packSize.perEpisode)}</div>
           {:else}
             <!-- A size nobody stated is a dash, never "0 B" (owner: no made-up numbers). -->
             <div class='text-light d-flex align-items-center text-nowrap'>{Number(result.size) > 0 ? fastPrettyBytes(result.size) : '–'}</div>
@@ -887,7 +887,7 @@
               class:seed-good={seedInfo.tier === 'good'}
               class:seed-button={canScrape}
               class:seed-old={oldCount}
-              title={oldCount ? `Seeders as of ${since(countAt)}` : canScrape ? 'Check seeders' : (seedInfo.tier === 'low' ? seedInfo.label : undefined)}
+              title={oldCount ? `Counted ${since(countAt)}` : canScrape ? (seeds == null || seedersUnknown ? 'Count the seeders' : 'Count again') : (seedInfo.tier === 'low' ? seedInfo.label : undefined)}
               on:click|stopPropagation={onSeederBadge}
             >
               {#if checkingSeeders}

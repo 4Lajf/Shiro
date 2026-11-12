@@ -804,7 +804,7 @@ async function releaseList (app, episode) {
   if ((await app.waitFor(listReady, 40_000)) == null) throw new Error(`the release list for episode ${episode} did not open`)
   await sleep(500)
 }
-/** Right-click a release in the open list and take a menu entry ("Play now", "Download as torrent"). */
+/** Right-click a release in the open list and take a menu entry ("Play now", "Download (torrent)"). */
 async function fromList (app, release, label) {
   const p = await centreOf(app, release.title)
   if (!p) throw new Error(`the release list has no "${release.title}"`)
@@ -823,7 +823,7 @@ async function playFromList (app, episode, release) {
 async function queueFromList (app, episode, release, { seen = true } = {}) {
   for (let attempt = 1; ; attempt++) {
     await releaseList(app, episode)
-    await fromList(app, release, 'Download as torrent')
+    await fromList(app, release, 'Download (torrent)')
     log(`  queued ${release.name} for episode ${episode}`)
     if (!seen) { await app.key('Escape'); return }
     await app.key('Escape'); await sleep(300)
@@ -2111,7 +2111,7 @@ points.preload = async () => {
 }
 
 // The torrent engine's process is made to crash (the debugger's own "crash this page"); downloads are then asked for while it
-// is away, from the release list as a viewer does ("Download as torrent"). Each must be in the new engine, the engine must
+// is away, from the release list as a viewer does ("Download (torrent)"). Each must be in the new engine, the engine must
 // come back by itself, and the app must not be left saying "Torrent engine unavailable".
 // `--direct`: the call under the release list instead (window.torrent.stage), which skips the app's own keeping of asks.
 // `--busy`: every core is kept busy from the crash on, so the reconnect needs several tries: the case in which, on 2026-11-10,

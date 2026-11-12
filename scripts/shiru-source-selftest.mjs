@@ -88,22 +88,22 @@ try {
     assert.deepEqual(got.items.map((r) => r.infoHash[0]), ['1'], 'only the live row is a candidate')
     const staleRow = { lastSeenAt: '2026-10-12T04:00:00Z' }
     assert.deepEqual([possiblyInaccurateBadge(STALE_REASON), possiblyInaccurateTone(STALE_REASON), possiblyInaccurateTone('files_unproven')], ['Stale', 'chip-bad', 'chip-warn'])
-    assert.equal(possiblyInaccurateWhy(STALE_REASON, [], staleRow), `Not seen since ${lastSeenDay('2026-10-12T04:00:00Z')}`)
+    assert.equal(possiblyInaccurateWhy(STALE_REASON, [], staleRow), `Not found since ${lastSeenDay('2026-10-12T04:00:00Z')}`)
     assert.equal(lastSeenDay('2026-10-12T04:00:00Z', new Date('2026-11-03T00:00:00Z')), '12 Oct')
     assert.equal(lastSeenDay('2025-10-12T04:00:00Z', new Date('2026-11-03T00:00:00Z')), '12 Oct 2025')
     assert.equal(possiblyInaccurateWhy(STALE_REASON, [], {}), '', 'no date, no hover')
     // The hover is worded from the server's `staleReason` (index staleReasonOf), in the index's words. An audit on 2026-11-06 found all
-    // 35 served stale rows still listed, where "Not seen since" was false; no code or raw reason is ever shown (owner 2026-11-05).
+    // 35 served stale rows still listed, where "Not found since" was false; no code or raw reason is ever shown (owner 2026-11-05).
     const day = lastSeenDay('2026-10-12T04:00:00Z')
     const why = (staleReason) => possiblyInaccurateWhy(STALE_REASON, [], { ...staleRow, staleReason })
-    assert.equal(why('still found, another copy was picked'), `Last picked ${day}. Still listed, but a newer check picked another copy.`)
-    assert.equal(why('still found, nothing was selected'), `Last picked ${day}. Still listed, but the newest check picked nothing for this episode.`)
-    assert.equal(why('refused: no_seeders'), `Last picked ${day}. The newest check found no seeders.`)
-    assert.equal(why('refused: wrong_episode'), `Last picked ${day}. The newest check turned it down.`)
-    assert.equal(why('tried, not delivered: enqueue_failed'), `Last picked ${day}. The newest check opened it and could not confirm the episode.`)
-    assert.equal(why('no longer found'), `Last picked ${day}. The newest check no longer finds it.`)
-    assert.equal(why('not in the newest Shiru answer'), `Not seen since ${day}`, 'an older reason keeps the older words')
-    assert.equal(possiblyInaccurateWhy(STALE_REASON, [], { staleReason: 'refused: no_seeders' }), 'The newest check found no seeders.')
+    assert.equal(why('still found, another copy was picked'), `Shiru chose this on ${day}. It is still listed, but Shiru's latest search chose another download.`)
+    assert.equal(why('still found, nothing was selected'), `Shiru chose this on ${day}. It is still listed, but Shiru's latest search chose nothing for this episode.`)
+    assert.equal(why('refused: no_seeders'), `Shiru chose this on ${day}. At the latest search nobody was sharing it.`)
+    assert.equal(why('refused: wrong_episode'), `Shiru chose this on ${day}. Shiru's latest search did not accept it.`)
+    assert.equal(why('tried, not delivered: enqueue_failed'), `Shiru chose this on ${day}. Shiru's latest search opened it and could not make sure it is this episode.`)
+    assert.equal(why('no longer found'), `Shiru chose this on ${day}. It was not found at the latest search.`)
+    assert.equal(why('not in the newest Shiru answer'), `Not found since ${day}`, 'an older reason keeps the older words')
+    assert.equal(possiblyInaccurateWhy(STALE_REASON, [], { staleReason: 'refused: no_seeders' }), 'At the latest search nobody was sharing it.')
     for (const raw of ['refused: some_new_code', 'tried, not delivered: stage_timeout', 'something new']) assert.doesNotMatch(why(raw), /_|refused|tried, not|:/, raw)
   })
 
