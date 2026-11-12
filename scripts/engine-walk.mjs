@@ -1133,7 +1133,7 @@ const points = {
     let rows = await others()
     const rowOf = (part) => rows.find((r) => (r.name || '').includes(part)) || null
     note(`other files: ${JSON.stringify(rows)}`)
-    check('the list has the three other files under "Other files of this release"', rows.length === 3 && (await app.evaluate("document.querySelector('.other-head')?.innerText.trim()")) === 'Other files of this release', rows.map((r) => r.name))
+    check('the list has the three other files under "Other files of this download"', rows.length === 3 && (await app.evaluate("document.querySelector('.other-head')?.innerText.trim()")) === 'Other files of this download', rows.map((r) => r.name))
     check('the subtitle that belongs to the episode came with it: "Downloaded", no button', rowOf('.eng.ass')?.status === 'Downloaded' && rowOf('.eng.ass')?.kind === 'Subtitles' && rowOf('.eng.ass')?.button === null, rowOf('.eng.ass'))
     check('the booklet was left out: "Not downloaded" with "Download this file too"', rowOf('Booklet.pdf')?.status === 'Not downloaded' && rowOf('Booklet.pdf')?.button === 'Download this file too', rowOf('Booklet.pdf'))
     const zip = rowOf('Scans.zip')

@@ -38,7 +38,7 @@
         <div class='col-sm-9 pre-wrap text-muted'>
           <h2 class='mt-0 font-weight-bold text-white font-scale-34'>{version}</h2>
           <div class='ml-10'>
-            The changelog could not be loaded.
+            No versions published yet.
           </div>
         </div>
       </div>

@@ -1,4 +1,7 @@
 import { createHold, HELD_TIP_MS } from './pressHold.js'
+import { actsOnClick, keyShowsTip, needsFocusStop } from './tipPress.js'
+import { hasNoHover } from './noHover.js'
+import { raiseMenu, dropNativeEcho } from './heldMenu.js'
 
 /**
  * Where there is no hover (owner 2026-11-10: Android/TV matters; 2026-11-11: hover text stays the desktop way and the same words
@@ -6,8 +9,27 @@ import { createHold, HELD_TIP_MS } from './pressHold.js'
  * - touch: a press held in place (pressHold.js) shows the tip beside the finger for a few seconds; the tap that would follow does
  *   nothing, so reading a button's text does not press it;
  * - a keyboard or a TV remote: moving focus onto the element shows the tip under it until focus moves on.
- * An element that cannot take focus is not reachable by a remote this way.
+ * And one more way everywhere (owner 2026-11-12: "include the same type of click to show hover text on pv etc"; the rule is
+ * tipPress.js): a click or a tap on plain text or an icon shows its tip at once, as does Enter or Space when it has focus, and
+ * where there is no hover such an element is put in the focus order so a remote reaches it. Something a click already acts on (a
+ * button, a clickable row) keeps its click: its tip shows on hover, on a held press and on key focus.
  */
+
+/**
+ * Focus can arrive while the pop-up of the element it just left is still closing (a poster's progress pop-up). One pop-up at a
+ * time holds, so the tip is tried once more after this long, if focus is still there.
+ */
+const FOCUS_RETRY_MS = 400
+
+/** Marks an element this file put in the focus order (it had no `tabindex` of its own). */
+const FOCUS_STOP = 'data-shiru-tip-stop'
+
+/** Puts plain text with a hover text in the focus order where there is no hover. @param {Element} el */
+function giveFocusStop (el) {
+  if (!needsFocusStop(el, { noHover: hasNoHover() })) return
+  el.setAttribute('tabindex', '0')
+  el.setAttribute(FOCUS_STOP, '')
+}
 
 /** After a held press: the click it would end in is swallowed once. */
 function swallowNextClick () {
@@ -85,6 +107,7 @@ export function hoverTip (node, param) {
       text = String(next.text || '')
       delay = Number(next.delay) > 0 ? Number(next.delay) : DEFAULT_DELAY
     }
+    if (text) giveFocusStop(node)
     // Text can change while the tip is up (the preference was just reset from the menu
     // underneath it); an open tip showing the old value would be actively misleading.
     if (tip) {
@@ -139,6 +162,19 @@ export function hoverTip (node, param) {
 
   function onFocusIn (e) {
     if (!text || !focusedByKeys(e.target)) return
+    const showUnder = () => { const rect = node.getBoundingClientRect(); showFor(rect.left - GAP, rect.bottom) }
+    showUnder()
+    if (!tip && popoverOpen()) timer = setTimeout(() => { timer = null; if (node.contains(document.activeElement)) showUnder() }, FOCUS_RETRY_MS)
+  }
+
+  // A click or a tap on plain text, or Enter on it: the tip at once. Where the click acts (a button inside, a clickable card), it keeps its job.
+  function onClick (e) {
+    if (!text || actsOnClick(e.target)) return
+    showFor(e.clientX, e.clientY)
+  }
+  function onKey (e) {
+    if (!text || e.target !== node || !keyShowsTip(e.key, node)) return
+    e.preventDefault()
     const rect = node.getBoundingClientRect()
     showFor(rect.left - GAP, rect.bottom)
   }
@@ -191,6 +227,8 @@ export function hoverTip (node, param) {
   node.addEventListener('pointercancel', onCancel)
   node.addEventListener('focusin', onFocusIn)
   node.addEventListener('focusout', hide)
+  node.addEventListener('click', onClick)
+  node.addEventListener('keydown', onKey)
 
   apply(param)
 
@@ -208,6 +246,8 @@ export function hoverTip (node, param) {
       node.removeEventListener('pointercancel', onCancel)
       node.removeEventListener('focusin', onFocusIn)
       node.removeEventListener('focusout', hide)
+      node.removeEventListener('click', onClick)
+      node.removeEventListener('keydown', onKey)
     }
   }
 }
@@ -303,11 +343,19 @@ export function installTitleTips () {
     heldTimer = setTimeout(hide, HELD_TIP_MS)
   }
 
-  // Touch: a press held in place on anything with a hover text shows it; the tap that would follow does nothing.
+  // Touch: a press held in place opens the element's own menu when it has one (heldMenu.js: the right-click event, which a held
+  // finger does not raise by itself); otherwise, on anything with a hover text, it shows the text. The tap that would follow
+  // does nothing.
   const hold = createHold({
     onHold: (press) => {
-      if (!press.data.isConnected) return
-      showFor(press.data, press.x, press.y)
+      const { el, target } = press.data
+      if (raiseMenu(target, press.x, press.y)) {
+        dropNativeEcho(document)
+        swallowNextClick()
+        return
+      }
+      if (!el || !el.isConnected) return
+      showFor(el, press.x, press.y)
       if (tip) swallowNextClick()
     }
   })
@@ -315,9 +363,8 @@ export function installTitleTips () {
   /** @param {PointerEvent} e */
   function onDown (e) {
     hide()
-    if (e.pointerType !== 'touch') return
-    const el = titled(e.target)
-    if (el) hold.down(e.clientX, e.clientY, el)
+    if (e.pointerType !== 'touch' || !(e.target instanceof Element)) return
+    hold.down(e.clientX, e.clientY, { el: titled(e.target), target: e.target })
   }
   /** @param {PointerEvent} e */
   const onUp = (e) => { if (e.pointerType === 'touch') hold.up() }
@@ -331,9 +378,48 @@ export function installTitleTips () {
     if (!focusedByKeys(e.target)) return
     const el = titled(e.target)
     if (!el) return
-    const rect = el.getBoundingClientRect()
-    showFor(el, rect.left - GAP, rect.bottom)
+    const showUnder = () => { const rect = el.getBoundingClientRect(); showFor(el, rect.left - GAP, rect.bottom) }
+    showUnder()
+    if (!tip && popoverOpen()) timer = setTimeout(() => { timer = null; if (el.isConnected && el.contains(document.activeElement)) showUnder() }, FOCUS_RETRY_MS)
   }
+
+  // A click or a tap on plain text or an icon with a hover text: the tip at once (a control, or a clickable row, keeps its click).
+  /** @param {MouseEvent} e */
+  function onClick (e) {
+    const el = titled(e.target)
+    if (!el || actsOnClick(e.target)) return
+    showFor(el, e.clientX, e.clientY)
+  }
+
+  // Any key takes a tip away; Enter or Space on focused plain text with a hover text shows it again.
+  /** @param {KeyboardEvent} e */
+  function onKey (e) {
+    hide()
+    const focused = document.activeElement
+    if (!(focused instanceof Element) || !keyShowsTip(e.key, focused)) return
+    if (!focused.matches(`[title], [${TITLE_STASH}]`) || !textOf(focused)) return
+    e.preventDefault()
+    const rect = focused.getBoundingClientRect()
+    showFor(focused, rect.left - GAP, rect.bottom)
+  }
+
+  // Where there is no hover: every plain text with a hover text, now and as components add them, is put in the focus order.
+  /** @param {Node} root */
+  function giveStops (root) {
+    if (!(root instanceof Element) || !hasNoHover()) return
+    if (root.matches('[title]')) giveFocusStop(root)
+    for (const el of root.querySelectorAll('[title]')) giveFocusStop(el)
+  }
+  const observer = typeof MutationObserver === 'function'
+    ? new MutationObserver((records) => {
+      for (const record of records) {
+        if (record.type === 'attributes') giveStops(record.target)
+        else for (const added of record.addedNodes) giveStops(added)
+      }
+    })
+    : null
+  observer?.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['title'] })
+  giveStops(document.documentElement)
 
   /** @param {PointerEvent} e */
   function onOver (e) {
@@ -381,11 +467,14 @@ export function installTitleTips () {
   document.addEventListener('focusin', onFocusIn, true)
   document.addEventListener('focusout', hide, true)
   document.addEventListener('wheel', hide, { capture: true, passive: true })
-  document.addEventListener('keydown', hide, true)
+  document.addEventListener('keydown', onKey, true)
+  document.addEventListener('click', onClick, true)
   window.addEventListener('blur', hide)
   return () => {
     hide()
     hold.cancel()
+    observer?.disconnect()
+    document.removeEventListener('click', onClick, true)
     document.removeEventListener('pointerover', onOver, true)
     document.removeEventListener('pointermove', onMove, true)
     document.removeEventListener('pointerout', onOut, true)
@@ -396,7 +485,7 @@ export function installTitleTips () {
     document.removeEventListener('focusin', onFocusIn, true)
     document.removeEventListener('focusout', hide, true)
     document.removeEventListener('wheel', hide, true)
-    document.removeEventListener('keydown', hide, true)
+    document.removeEventListener('keydown', onKey, true)
     window.removeEventListener('blur', hide)
   }
 }

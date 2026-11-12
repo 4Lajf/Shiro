@@ -19,7 +19,7 @@ export default class Protocol {
     donate: () => Browser.open({ url: 'https://github.com/sponsors/RockinChaos/' }),
     // No `update` link: a link (any web page can carry one) must not start an update. Updating is started from the app's own update
     // window only (security audit 2026-11-11, second pass, row 22).
-    changelog: () => Browser.open({ url: 'https://github.com/RockinChaos/Shiru/releases/latest' })
+    changelog: () => Browser.open({ url: 'https://github.com/4Lajf/Shiru/releases/latest' })
   }
 
   protocolRx = /shiru:\/\/([a-z0-9]+)\/(.*)/i

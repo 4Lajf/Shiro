@@ -9,7 +9,7 @@
 const KINDS = Object.freeze({ subtitle: 'Subtitles', font: 'Font', audio: 'Audio' })
 
 export const OTHER_FILES_WORDS = Object.freeze({
-  heading: 'Other files of this release',
+  heading: 'Other files of this download',
   bring: 'Download this file too',
   leave: 'Stop downloading this file',
   notDownloaded: 'Not downloaded',

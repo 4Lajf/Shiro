@@ -39,7 +39,7 @@
   }
 </script>
 
-<h4 class="mb-10 font-weight-bold">Releases</h4>
+<h4 class="mb-10 font-weight-bold">Download choice</h4>
 <p class="text-muted mb-15 wm-1200">Which download of an episode Shiru takes, for you or automatically, and the order downloads are listed in.</p>
 <SettingCard title="Preferred Resolution" description="The resolution automatic downloads look for first.">
   <select

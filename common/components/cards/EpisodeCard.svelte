@@ -12,6 +12,7 @@
 </script>
 <script>
   import { statusColorMap, cachedMalEpisode } from '@/modules/anime/anime.js'
+  import { listStatusName } from '@/modules/listStatusNames.js'
   import { episodeTitle } from '@/modules/anime/episodeTitle.js'
   import { tvmazeEpisodeTitles } from '@/modules/anime/tvmazeTitles.js'
   import { episodesList } from '@/modules/episodes.js'
@@ -181,7 +182,7 @@
       <div class='col pr-10'>
         <div class='text-white font-weight-very-bold font-size-16 title overflow-hidden'>
           {#if media?.mediaListEntry?.status}
-            <div style:--statusColor={statusColorMap[media.mediaListEntry.status]} class='list-status-circle d-inline-flex overflow-hidden mr-5' title={media.mediaListEntry.status} />
+            <div style:--statusColor={statusColorMap[media.mediaListEntry.status]} class='list-status-circle d-inline-flex overflow-hidden mr-5' title={listStatusName(media.mediaListEntry.status)} />
           {/if}
           {anilistClient.title(media) || data.parseObject?.anime_title}
         </div>

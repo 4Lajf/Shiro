@@ -6,6 +6,7 @@
   import { hideSecrets, withoutSecrets, keepLocalSecrets } from '@/modules/settingsSecrets.js'
   import { toast } from 'svelte-sonner'
   import PickerBenchSetting from '@/routes/settings/components/PickerBenchSetting.svelte'
+  import ForkCard from '@/routes/settings/components/ForkCard.svelte'
 
   async function importSettings() {
     try {
@@ -174,6 +175,8 @@
   </div>
 </SettingCard>
 
+<ForkCard />
+
 <h4 class='mb-10 font-weight-bold'>Reset</h4>
 
 <SettingCard title='Settings Backup' description='Copy your settings to the clipboard, load them from it, or reset them to the defaults. Passwords and keys are left out of the copy, and loading settings keeps the ones on this device.'>
@@ -194,7 +197,7 @@
   </div>
 </SettingCard>
 
-<SettingCard title='Reset History' description='Clears episode progress, subtitle choices, volume boost and remembered releases.'>
+<SettingCard title='Reset History' description='Clears episode progress, subtitle choices, volume boost and remembered downloads.'>
   <div class='d-inline-flex flex-column'>
     <ConfirmButton click={() => cache.resetHistory().then(() => toast.success('History reset'))} class='btn btn-primary d-flex align-items-center justify-content-center' primaryClass='px-30' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
       <span class='text-truncate'>Reset History</span>

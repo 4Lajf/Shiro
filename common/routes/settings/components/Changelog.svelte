@@ -41,7 +41,7 @@
    */
   async function getChanges() {
     try {
-      const json = await (await fetch('https://api.github.com/repos/RockinChaos/Shiru/releases')).json()
+      const json = await (await fetch('https://api.github.com/repos/4Lajf/Shiru/releases')).json()
       const mapJSON = mapLogs(json)
       const currentIndex = mapJSON.findIndex(entry => semver.valid(entry.version) === semver.valid(version))
       if (currentIndex === -1) return updateChannel.value === 'stable' ? mapJSON.filter(entry => !semver.prerelease(entry.version)) : mapJSON

@@ -75,7 +75,7 @@ const ERROR_LINES = /** @type {Array<[RegExp, string]>} */ ([
 const SEARCH_FAILED_BY_LINE = /** @type {Array<[RegExp, string]>} */ ([
   [/anime mappings/i, 'Show details not loaded'],
   [/anime schedule/i, 'Schedule not loaded'],
-  [/home feed/i, 'New releases not loaded'],
+  [/home feed/i, 'New episodes not loaded'],
   [/making request to Anilist/i, 'Could not load from AniList'],
   [/making request to MyAnimeList/i, 'Could not load from MyAnimeList']
 ])
