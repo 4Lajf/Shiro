@@ -67,4 +67,53 @@ const bridgeOf = () => { const b = { named: [], watchLibraryFolders: async (root
   assert.doesNotThrow(() => startLibraryWatch({ bridge: refusing, roots: () => ['D:/Downloads/'], scan: async () => {} }))
   await sleep(5)
 }
+// A scan that could not find something out (a name look-up got no answer) is made again by itself, after the waits given, and
+// no more once a scan knows everything.
+{
+  const bridge = bridgeOf()
+  const answers = [{ ran: true, again: true }, { ran: false, again: true }, { ran: true, again: false }]
+  const at = []
+  const start = Date.now()
+  const watch = startLibraryWatch({ bridge, roots: () => ['D:/Downloads/'], scan: async () => { at.push(Date.now() - start); return answers[at.length - 1] }, againMs: [40, 80, 40, 40] })
+  bridge.tell()
+  await sleep(15)
+  assert.equal(at.length, 1)
+  assert.equal(watch.waiting(), true, 'a further scan is due')
+  await sleep(300)
+  assert.equal(at.length, 3, 'two further scans, then none: the third knew everything')
+  assert.ok(at[1] - at[0] >= 35 && at[2] - at[1] >= 75, `the waits were kept: ${at.join(', ')} ms`)
+  assert.equal(watch.waiting(), false)
+}
+// At most as many further scans as there are waits; a new change in the folders starts the count over.
+{
+  const bridge = bridgeOf()
+  let scans = 0
+  const watch = startLibraryWatch({ bridge, roots: () => ['D:/Downloads/'], scan: async () => { scans++; return { ran: true, again: true } }, againMs: [20, 20] })
+  bridge.tell()
+  await sleep(250)
+  assert.equal(scans, 3, 'the scan of the change and two of its own, no more')
+  assert.equal(watch.waiting(), false)
+  bridge.tell()
+  await sleep(250)
+  assert.equal(scans, 6, 'a new change gets its further scans again')
+}
+// A scan that knows everything, or says nothing about it, is not made again; a change that comes while a further scan is due
+// takes its place (one scan, not two).
+{
+  const bridge = bridgeOf()
+  let scans = 0
+  let answer = undefined
+  const watch = startLibraryWatch({ bridge, roots: () => ['D:/Downloads/'], scan: async () => { scans++; return answer }, againMs: [60] })
+  bridge.tell()
+  await sleep(150)
+  assert.deepEqual([scans, watch.waiting()], [1, false], 'no answer about it: not made again')
+  answer = { ran: true, again: true }
+  bridge.tell()
+  await sleep(15)
+  assert.deepEqual([scans, watch.waiting()], [2, true])
+  answer = { ran: true, again: false }
+  bridge.tell()
+  await sleep(150)
+  assert.deepEqual([scans, watch.waiting()], [3, false], 'the change made the scan that was due; none followed')
+}
 console.log('folderWatch selftest: ok')
