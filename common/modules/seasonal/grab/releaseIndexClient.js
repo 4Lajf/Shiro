@@ -70,6 +70,8 @@ export function releaseIndexBase (url) {
 export const episodePath = (id, ep) => `/anime/anilist/${id}/${ep}.json`
 /** The episode's prebuilt list (`rankFile`). */
 export const rankFilePath = (id, ep) => `/anime/anilist/${id}/${ep}.rank.json`
+/** The episode's ONE published list (owner 2026-11-12: the app orders and filters it itself): every release found, with its facts. */
+export const listFilePath = (id, ep) => `/anime/anilist/${id}/${ep}.list.json`
 
 const keyOf = (target) => {
   const id = Number(target?.anilistId)
@@ -354,8 +356,33 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
     }
   }
 
+  /**
+   * The episode's published list (`/anime/anilist/{id}/{ep}.list.json`): every release the server found for the episode, each
+   * once, with its stored facts and the server's default order, pick and autoplay release. The app orders and filters it for
+   * the viewer's settings itself (episodeList.js); the server is asked for no list. Null when there is no file yet (404), it is
+   * not a list, or anything fails within `timeoutMs`. Never rejects.
+   * @param {{ anilistId: number, episode?: number, nextEpisode?: number }} target
+   * @returns {Promise<any | null>}
+   */
+  async function listFile (target) {
+    const id = Number(target?.anilistId)
+    const ep = Number(target?.episode ?? target?.nextEpisode)
+    if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(ep) || ep <= 0) return null
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    try {
+      const body = await getJson(listFilePath(id, ep), controller.signal)
+      return body && typeof body === 'object' && (Array.isArray(body.releases) || Array.isArray(body.sections?.raw)) ? body : null
+    } catch {
+      return null
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   return {
     prefetch,
+    listFile,
     /** Read the target's episode file only (never asks the server to judge it); never rejects. */
     peek: (target) => prefetch(target, { request: false }),
     /**
