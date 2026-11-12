@@ -14,6 +14,12 @@ import { hasNoHover } from './noHover.js'
  * button, a clickable row) keeps its click: its tip shows on hover, on a held press and on key focus.
  */
 
+/**
+ * Focus can arrive while the pop-up of the element it just left is still closing (a poster's progress pop-up). One pop-up at a
+ * time holds, so the tip is tried once more after this long, if focus is still there.
+ */
+const FOCUS_RETRY_MS = 400
+
 /** Marks an element this file put in the focus order (it had no `tabindex` of its own). */
 const FOCUS_STOP = 'data-shiru-tip-stop'
 
@@ -155,8 +161,9 @@ export function hoverTip (node, param) {
 
   function onFocusIn (e) {
     if (!text || !focusedByKeys(e.target)) return
-    const rect = node.getBoundingClientRect()
-    showFor(rect.left - GAP, rect.bottom)
+    const showUnder = () => { const rect = node.getBoundingClientRect(); showFor(rect.left - GAP, rect.bottom) }
+    showUnder()
+    if (!tip && popoverOpen()) timer = setTimeout(() => { timer = null; if (node.contains(document.activeElement)) showUnder() }, FOCUS_RETRY_MS)
   }
 
   // A click or a tap on plain text, or Enter on it: the tip at once. Where the click acts (a button inside, a clickable card), it keeps its job.
@@ -363,8 +370,9 @@ export function installTitleTips () {
     if (!focusedByKeys(e.target)) return
     const el = titled(e.target)
     if (!el) return
-    const rect = el.getBoundingClientRect()
-    showFor(el, rect.left - GAP, rect.bottom)
+    const showUnder = () => { const rect = el.getBoundingClientRect(); showFor(el, rect.left - GAP, rect.bottom) }
+    showUnder()
+    if (!tip && popoverOpen()) timer = setTimeout(() => { timer = null; if (el.isConnected && el.contains(document.activeElement)) showUnder() }, FOCUS_RETRY_MS)
   }
 
   // A click or a tap on plain text or an icon with a hover text: the tip at once (a control, or a clickable row, keeps its click).
