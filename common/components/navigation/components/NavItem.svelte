@@ -127,7 +127,7 @@
     <CloudDownload class='{iconCss} fill-1' strokeWidth='2.5' style='height: {size}; width: {size}; --fill-button-color: { hovering ? `var(--gray-color-very-dim)` : `var(--success-color-light)` }' />
   </NavLink>
 {:else if item === modal.NOTIFICATIONS}
-  <NavLink click={getClick(item)} modal={modal.NOTIFICATIONS} text={drawer || expandableSidebar ? 'Notifications' : 'Inbox'} class={$$restProps.class} {drawer} {sidebar} let:hovering let:active>
+  <NavLink click={getClick(item)} modal={modal.NOTIFICATIONS} text='Inbox' class={$$restProps.class} {drawer} {sidebar} let:hovering let:active>
     {#if $unreadCount && $unreadCount > 0}
       <div class='d-flex align-items-center noselect-transition' class:noselect={!active}>
         <BellDot class='{iconCss} fill-1 notify' strokeWidth='2.5' style='height: {size}; width: {size}; --fill-button-color: { hovering ? `var(--gray-color-very-dim)` : `var(--notify-color)` }' />

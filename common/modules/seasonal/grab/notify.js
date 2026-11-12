@@ -117,7 +117,7 @@ export async function notifyCanDownload (ev) {
     format: media?.format,
     click_action: 'TORRENT',
     button: [
-      { text: 'View Releases', activation: `shiru://search/${ev.anilistId}` },
+      { text: 'Choose a download', activation: `shiru://search/${ev.anilistId}` },
       { text: 'View Anime', activation: `shiru://anime/${ev.anilistId}` }
     ],
     activation: {
@@ -159,13 +159,13 @@ export async function notifyForeignOnly (ev, opts = {}) {
   if (!rememberNotifyKey(notifiedForeign, key)) return
 
   const { media, title, cover } = await mediaBits(ev.anilistId, ev.displayTitle, ev.cover)
-  const lang = ev.languageLabel || 'Non-English / RAW'
   const n = Number(ev.count) > 1 ? Number(ev.count) : 1
-  const countBit = n > 1 ? `${n} releases` : 'a release'
+  const found = n > 1 ? 'every download found' : 'the only download found'
+  const why = ev.languageLabel ? `${found} is ${ev.languageLabel}` : `${found} has no English subtitles`
   queueNotification({
     id: ev.anilistId,
     title,
-    message: `Episode ${ev.episode}: ${countBit} found, but only ${lang} — AutoGrab skipped it`,
+    message: `Episode ${ev.episode} was not downloaded: ${why}.`,
     icon: cover,
     iconXL: media?.coverImage?.extraLarge || cover,
     heroImg: media?.bannerImage,
@@ -174,7 +174,7 @@ export async function notifyForeignOnly (ev, opts = {}) {
     format: media?.format,
     click_action: 'TORRENT',
     button: [
-      { text: 'View Releases', activation: `shiru://search/${ev.anilistId}` },
+      { text: 'Choose a download', activation: `shiru://search/${ev.anilistId}` },
       { text: 'View Anime', activation: `shiru://anime/${ev.anilistId}` }
     ],
     activation: {

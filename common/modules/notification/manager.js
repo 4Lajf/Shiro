@@ -3,6 +3,7 @@ import { debounce, generateRandomHexCode } from '@/modules/util.js'
 import { cache, caches, mediaCache } from '@/modules/cache.js'
 import { derived, writable } from 'simple-store-svelte'
 import { COMMON, ELECTRON } from '@/modules/bridge.js'
+import { plainNotice } from '@/modules/notification/plainNotice.js'
 
 /** @type {import('simple-store-svelte').Writable<any[]>} */
 export const localNotifications = writable((cache.getEntry(caches.NOTIFICATIONS, 'notifications') || []).map((n) => ({ ...n, uid: n.uid ?? generateRandomHexCode(8) })))
@@ -70,7 +71,7 @@ export const readNotification = (media) => localNotifications.update((n) => mark
  * @param {Object} notification Notification payload
  */
 export function queueNotification(notification) {
-  incomingNotifications.push(notification)
+  incomingNotifications.push(plainNotice(notification))
   cache.setEntry(caches.NOTIFICATIONS, 'incomingNotifications', incomingNotifications)
   debounceNotify()
 }
