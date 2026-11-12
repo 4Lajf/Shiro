@@ -35,6 +35,13 @@ function sessionReady () {
   return !!stores && stores.loadingSession?.value === false
 }
 
+/** The downloads whose folder cannot be reached at this start (torrent.js `awayTorrents`), as read with the lists of the look that runs. */
+let awayNow = new Set()
+/** Whether the engine said this download's folder cannot be reached at this start. @param {string} hash */
+function isAway (hash) {
+  return !!hash && awayNow.has(String(hash).toLowerCase())
+}
+
 function allTorrents () {
   if (!stores) return []
   const list = []
@@ -139,6 +146,8 @@ async function cleanupReadyOrphans (queue, byHash) {
       continue
     }
     if (local) continue
+    // Its folder cannot be reached at this start: the download is not gone, and the episode is not fetched a second time.
+    if (isAway(hash)) continue
     if (hash && byHash.has(hash)) {
       // The swarm is still present, but its root hash is not proof for this target.  Downgrade
       // stale/legacy ready rows instead of preserving an attractive but false completion.
@@ -179,6 +188,8 @@ async function syncOnce () {
   }
 
   const torrents = allTorrents()
+  // Read with the lists, in one go: a look never judges a download by old lists and a newer "away" set.
+  awayNow = new Set(stores.awayTorrents?.value || [])
   const byHash = new Map(torrents.map((t) => [String(t.infoHash || '').toLowerCase(), t]))
   const now = Date.now()
   const ready = sessionReady()
@@ -262,6 +273,8 @@ async function syncOnce () {
 
     // Stores empty during restore/crash — never treat as deleted yet.
     if (!ready) continue
+    // Its folder cannot be reached at this start (a drive not plugged in): not deleted, so nothing is fetched again.
+    if (isAway(hash)) continue
 
     const age = now - Number(ev.updatedAt || 0)
 
@@ -332,7 +345,8 @@ export async function startStatusBridge ({ onGaveUp: gaveUp = null } = {}) {
       seedingTorrents: mod.seedingTorrents,
       completedTorrents: mod.completedTorrents,
       loadedTorrent: mod.loadedTorrent,
-      loadingSession: mod.loadingSession
+      loadingSession: mod.loadingSession,
+      awayTorrents: mod.awayTorrents
     }
     stores.stagingTorrents.subscribe(scheduleSync)
     stores.seedingTorrents.subscribe(scheduleSync)

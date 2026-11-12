@@ -37,6 +37,7 @@ const torrentDefaults = {
   onAndroidExternal: noopVoid,
   onLoaded: noopVoid,
   onUntrack: noopVoid,
+  onAway: noopVoid,
   onStage: noopVoid,
   onSeed: noopVoid,
   onComplete: noopVoid,

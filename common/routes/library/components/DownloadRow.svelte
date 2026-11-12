@@ -296,7 +296,9 @@
   $: progressLabel = data.size && !data.missing_pieces ? `${Math.floor(progressPct)}%` : '—'
   $: notShared = notSharedWhy(data, $settings.seedingLimit)
   $: statusLabel = completed
-    ? (data.missing_pieces
+    ? (data.away
+      ? 'Folder not found'
+      : data.missing_pieces
       ? 'Incomplete: parts are missing'
       : isPausedState
         ? 'Paused'

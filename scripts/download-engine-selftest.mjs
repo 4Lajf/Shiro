@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { EventEmitter, once } from 'node:events'
-import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, lstat, stat } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, lstat, stat, rename } from 'node:fs/promises'
 import { existsSync, readFileSync } from 'node:fs'
 import { register } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -116,8 +116,10 @@ function makeWorker ({ dir, streamed = true, persist = true, seedingLimit = 0, f
  * Finished downloads without a swarm: small all-zero files with matching torrent metadata, and their saved entries in the shape
  * the worker writes (`saveTorrent`), oldest first. For what the worker does at start with many finished downloads.
  * @param {string} dir the download folder @param {number} count @param {string} label
+ * @param {string} [entriesDir] where the saved entries go when not beside the files (the download folder from Settings, with `dir` a
+ *   download's own folder elsewhere)
  */
-async function fabricateFinished (dir, count, label) {
+async function fabricateFinished (dir, count, label, entriesDir = dir) {
   const size = 200_003
   const pieceCount = Math.ceil(size / PIECE)
   const sha1 = bytes => createHash('sha1').update(bytes).digest()
@@ -125,7 +127,7 @@ async function fabricateFinished (dir, count, label) {
   const bitfield = new Uint8Array(Math.ceil(pieceCount / 8))
   for (let i = 0; i < pieceCount; i++) bitfield[i >> 3] |= 0x80 >> (i & 7)
   await mkdir(dir, { recursive: true })
-  const cache = new Cache(dir)
+  const cache = new Cache(entriesDir)
   const content = Buffer.alloc(size)
   const base = Date.now() - count * 60_000
   const made = []
@@ -632,6 +634,76 @@ const scenarios = {
     await pause(1_500)
     for (const release of releases) assert.deepEqual([...tracker.events(release)].sort(), ['complete', 'start'], `${release.name} is announced twice, not three times`)
     await destroy()
+  },
+
+  // Owner 2026-11-11: "doing anything as final is scary". A download folder that cannot be reached at start (a drive that is not
+  // plugged in) said "no" to every "is it there?", and each download kept there was dropped from the app's lists for good. Now:
+  // nothing is forgotten, the app is told which downloads are away, the viewer is told once, and with the folder back they are
+  // listed again. A download whose files are gone from a folder that IS there still leaves the list, as it always did.
+  async 'folder-away-at-start' () {
+    const untracked = messages => messages.filter(message => message.type === 'untrack').map(message => message.data)
+    const dir = path.join(root, 'away-drive')
+    const releases = await fabricateFinished(dir, 3, 'Away')
+    const hashes = releases.map(release => release.infoHash)
+    const earlier = makeWorker({ dir })
+    await earlier.send('seed_all', hashes)
+    await until(() => summarySaved(dir, 3), 'the summary is saved')
+    await earlier.destroy()
+
+    // The drive is unplugged: the folder is not there and cannot be made (something else stands at its place).
+    const unplugged = `${dir}-unplugged`
+    await rename(dir, unplugged)
+    await writeFile(dir, 'not a folder')
+    const away = makeWorker({ dir })
+    await away.send('stage_all', [hashes[0]])
+    await away.send('seed_all', [hashes[1]])
+    await away.send('complete_all', [hashes[2]])
+    await until(() => away.messages.some(message => message.type === 'info' && /can't be reached/.test(String(message.data))), 'the viewer is told')
+    assert.deepEqual(untracked(away.messages), [], 'no download is dropped from the lists while its folder cannot be reached')
+    assert.deepEqual([...(away.messages.filter(message => message.type === 'away').at(-1)?.data || [])].sort(), [...hashes].sort(), 'the app is told which downloads are away')
+    const notices = away.messages.filter(message => message.type === 'info' && /can't be reached/.test(String(message.data)))
+    assert.equal(notices.length, 1, 'the viewer is told once')
+    assert.match(String(notices[0].data), /^3 downloads aren't listed/)
+    assert.equal(away.worker.torrents.length, 0, 'nothing is loaded from a folder that is not there')
+    await away.destroy()
+
+    // Plugged in again: everything is back.
+    await rm(dir)
+    await rename(unplugged, dir)
+    const back = makeWorker({ dir })
+    await back.send('seed_all', hashes)
+    assert.equal(finishedRows(back.messages).length, 3, 'with the folder back, all three are listed again')
+    await pause(500)
+    assert.deepEqual(untracked(back.messages), [])
+    assert.ok(!back.messages.some(message => message.type === 'away'), 'nothing is away any more')
+    await back.destroy()
+
+    // The saved entries are reachable, the downloads' own folder is not: each keeps a row, marked, and is not loaded.
+    const settingsDir = path.join(root, 'away-entries')
+    const ownDir = path.join(root, 'away-own-folder')
+    const own = await fabricateFinished(ownDir, 2, 'Own', settingsDir)
+    await rename(ownDir, `${ownDir}-unplugged`)
+    const marked = makeWorker({ dir: settingsDir })
+    await marked.send('seed_all', [own[0].infoHash])
+    await marked.send('complete_all', [own[1].infoHash])
+    await until(() => finishedRows(marked.messages).length === 1 && marked.messages.some(message => message.type === 'completedStats'), 'both are listed')
+    assert.equal(finishedRows(marked.messages)[0].away, true, 'a finished download whose folder cannot be reached keeps its row, marked')
+    assert.equal(marked.messages.filter(message => message.type === 'completedStats').at(-1).data.find(row => row.infoHash === own[1].infoHash)?.away, true)
+    await pause(2_500)
+    assert.equal(marked.worker.torrents.length, 0, 'and is not loaded to be shared')
+    assert.deepEqual(untracked(marked.messages), [])
+    await marked.destroy()
+    await rename(`${ownDir}-unplugged`, ownDir)
+
+    // As it always was: a saved entry that is not there, and files gone from a folder that is, take the download off the lists.
+    await rm(own[1].file)
+    const gone = makeWorker({ dir: settingsDir })
+    await gone.send('stage_all', ['f'.repeat(40)])
+    await gone.send('complete_all', [own[1].infoHash])
+    await until(() => untracked(gone.messages).length === 2, 'both leave the lists')
+    assert.deepEqual(untracked(gone.messages).sort(), [own[1].infoHash, 'f'.repeat(40)].sort())
+    assert.ok(!gone.messages.some(message => message.type === 'away'))
+    await gone.destroy()
   },
 
   // App start with 30 finished downloads and a seeding limit of 2: exactly the two newest are loaded and announced. The other

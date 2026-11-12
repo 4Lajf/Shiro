@@ -132,6 +132,7 @@ window.torrent = {
   onAndroidExternal: (callback) => { listeners['androidExternal'] = [callback] },
   onLoaded: (callback) => addListener('loaded', callback),
   onUntrack: (callback) => addListener('untrack', callback),
+  onAway: (callback) => addListener('away', callback),
   onStage: (callback) => addListener('staging', callback),
   onSeed: (callback) => addListener('seeding', callback),
   onComplete: (callback) => addListener('completed', callback),

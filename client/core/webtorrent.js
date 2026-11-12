@@ -18,6 +18,7 @@ import Metadata from '@client/lib/metadata.js'
 import Cache from '@client/lib/torrentcache.js'
 import { removeTorrentFiles, filesOnDisk } from '@client/lib/torrentFiles.js'
 import FinishedShelf from '@client/lib/finishedShelf.js'
+import { placeState, savedEntryState, awayNotice } from '@client/lib/placeState.js'
 import Debug from 'debug'
 import { TRACKER_ATTEMPT_MS, TRACKER_OUTAGE_COOLDOWN_MS, trackerHealth, trackerKey } from '@/modules/seasonal/grab/trackerHealth.js'
 const debug = Debug('torrent:worker')
@@ -280,6 +281,22 @@ export default class TorrentClient extends WebTorrent {
     this.torrentCache = new Cache(this.torrentPath)
     // Finished downloads are listed from a small summary and loaded into the engine only to be shared (finishedShelf.js).
     this.finished = new FinishedShelf(this)
+    // Downloads whose folder cannot be reached at this start (placeState.js): nothing of theirs is forgotten. The app is told which
+    // (AutoGrab must not take them for removed and fetch their episodes again), and the viewer is told once.
+    this.away = new Set()
+    this.noteAway = (hash) => {
+      if (!hash || this.away.has(hash)) return
+      this.away.add(hash)
+      this.dispatch('away', [...this.away])
+      if (this._awaySaid) return
+      clearTimeout(this._awayTimer)
+      this._awayTimer = setTimeout(() => {
+        if (this.destroyed) return
+        this._awaySaid = true
+        this.dispatch('info', awayNotice(this.away.size))
+      }, 1_000)
+      this._awayTimer.unref?.()
+    }
     this.restoreDHT()
     const dhtSaveInterval = setInterval(() => {
       if (!this.destroyed) this.saveDHT()
@@ -1451,16 +1468,17 @@ export default class TorrentClient extends WebTorrent {
         let removedCount = 0
         for (const torrent of torrents) {
           const saved = await this.savedStats(torrent)
+          let files = null
           if (!saved.done && this.settings.torrentPersist) {
             missingCount++
             this.addTorrent(torrent, torrent, false, true)
           }
-          else if (await this.torrentCache.exists(torrent.name, this.folderOf(torrent))) {
+          else if ((files = await placeState(this.folderOf(torrent), torrent.name)) === 'there') {
             missingCount++
             const stats = { ...saved.stats, missing_pieces: !saved.verified }
             this.completed = Array.from(new Map([...(this.completed || []), stats].map(item => [item.infoHash, item])).values())
             this.dispatch('completed', stats)
-          } else {
+          } else if (files === 'gone') { // 'away' (its folder cannot be reached): nothing is deleted
             removedCount++
             await this.torrentCache.delete(torrent.infoHash)
             // In its own folder only (AutoGrab's, or the folder a download gets when it names another download's file):
@@ -1617,6 +1635,8 @@ export default class TorrentClient extends WebTorrent {
         for (const hash of data.data) {
           const cache = await this.torrentCache.get(hash)
           if (cache) this.addTorrent(cache, cache)
+          // Its saved entry cannot be read because its folder cannot be reached: kept, and asked again at the next start.
+          else if (await savedEntryState(this.torrentCache, hash) === 'away') this.noteAway(hash)
           else this.dispatch('untrack', hash)
         }
         debug('Loaded staging torrents:', JSON.stringify(data.data))
@@ -1629,12 +1649,20 @@ export default class TorrentClient extends WebTorrent {
       } case 'complete_all': {
         const stats = await Promise.all(data.data.map(async (hash) => {
           const cache = await this.torrentCache.get(hash)
-          if (!cache?.infoHash || !(await this.torrentCache.exists(cache.name, this.folderOf(cache)))) {
+          if (!cache?.infoHash) {
+            if (await savedEntryState(this.torrentCache, hash) === 'away') this.noteAway(hash)
+            else this.dispatch('untrack', hash)
+            return null
+          }
+          // Only files that are gone from a folder that is there take the download off the list. A folder that cannot be reached
+          // (a drive not plugged in) keeps its row, marked, until it can.
+          const files = await placeState(this.folderOf(cache), cache.name)
+          if (files === 'gone') {
             this.dispatch('untrack', hash)
             return null
           }
           const saved = await this.savedStats(cache)
-          return { ...saved.stats, missing: !saved.verified }
+          return { ...saved.stats, missing: !saved.verified, ...(files === 'away' ? { away: true } : {}) }
         }))
         this.completed = Array.from(new Map([...(this.completed || []), ...(stats.filter(Boolean) || [])].map(item => [item.infoHash, item])).values())
         this.dispatch('completedStats', this.completed.reverse())
@@ -1699,6 +1727,7 @@ export default class TorrentClient extends WebTorrent {
           const cache = await this.torrentCache.get(hash)
           // It counts as added now, so a seeding limit lets it share.
           if (cache?.infoHash) await this.addTorrent(cache, { ...cache, paused: 0, cachedAt: Date.now() })
+          else if (await savedEntryState(this.torrentCache, hash) === 'away') this.dispatchError("This download can't be resumed now: its folder can't be reached.")
           else this.dispatch('untrack', hash)
         }
         break
