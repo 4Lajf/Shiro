@@ -255,6 +255,9 @@ contextBridge.exposeInMainWorld('common', {
   pickFile: (title) => ipcRenderer.invoke('common:pickFile', title),
   pickFolder: (title) => ipcRenderer.invoke('common:pickFolder', title),
   listVideoFiles: (roots) => ipcRenderer.invoke('common:listVideoFiles', roots),
+  // The Library's folders are watched by the main process; the page is told when a video appears or goes there.
+  watchLibraryFolders: (roots) => ipcRenderer.invoke('common:watchLibraryFolders', roots),
+  onLibraryFoldersChanged: (callback) => ipcRenderer.on('common:onLibraryFoldersChanged', () => callback()),
   // Only inside folders picked with pickFolder on this computer (the main process keeps the list, libraryFs.js).
   deleteFiles: (paths) => ipcRenderer.invoke('common:deleteFiles', paths),
   diskSpace: () => ipcRenderer.invoke('common:diskSpace'),

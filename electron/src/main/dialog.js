@@ -1,6 +1,7 @@
 import { ipcMain, dialog } from 'electron'
 import { writeFile } from 'fs/promises'
 import * as libraryFs from './libraryFs.js'
+import { serveLibraryWatch } from './libraryWatch.js'
 import { store } from './util.js'
 
 export default class Dialog {
@@ -30,6 +31,9 @@ export default class Dialog {
       }
     })
     ipcMain.handle('common:listVideoFiles', (_e, roots) => libraryFs.listVideoFiles(roots))
+    // The Library's folders are watched (libraryWatch.js): the window that named them is told when a video appears or goes
+    // there, with no file name; it lists the folders itself. Naming a folder here allows nothing else in it.
+    serveLibraryWatch(ipcMain)
     ipcMain.handle('common:deleteFiles', (_e, paths) => libraryFs.deleteFiles(paths))
     ipcMain.handle('common:revealInFolder', (_e, filePath) => libraryFs.revealInFolder(filePath))
     ipcMain.handle('common:pathExists', (_e, filePath) => libraryFs.pathExists(filePath))

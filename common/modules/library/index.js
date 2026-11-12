@@ -13,6 +13,8 @@ import { COMMON } from '@/modules/bridge.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { getLibraryRoots, scanLibraryFolders, loadDefaultDownloadFolder } from './scan.js'
 import { loadDiskMap, verifyDiskMap } from './diskMap.js'
+import { startLibraryWatch } from './folderWatch.js'
+import { settings } from '@/modules/settings.js'
 import Debug from 'debug'
 const debug = Debug('ui:library:index')
 
@@ -92,7 +94,7 @@ export function removalPlanFor (card, episode = null) {
  * App-startup hook: loads the persisted disk map, drops entries whose files vanished outside
  * the app (via `COMMON.pathExists` — a no-op stub that returns `false` on Android/Capacitor,
  * so nothing is dropped there since there's nothing to verify against a real filesystem). No full folder rescan at start: the
- * folder watch and the manual Rescan cover it (the settings cut of 2026-11-10).
+ * folder watch (started here; folderWatch.js and the main process's libraryWatch.js) and the manual Rescan cover it.
  *
  * Safe to call unconditionally on every platform: `getLibraryRoots`/`COMMON.listVideoFiles`
  * already no-op to an empty list on Android/Capacitor (see `commonDefaults` in bridge.js), so
@@ -112,6 +114,38 @@ export async function initLibrary () {
     if (removed.length) debug(`Startup verify dropped ${removed.length} missing disk-map entr${removed.length === 1 ? 'y' : 'ies'}`)
   }
 
+  // A video that appears in a Library folder, or goes from it, is read without the Library being opened (half-built audit
+  // 2026-11-12, HB23). Not on Android: its folders cannot be listed from here.
+  if (!SUPPORTS.isAndroid) startLibraryWatch({ bridge: COMMON, roots: getLibraryRoots, scan: scanLibraryNow, onSettings: (changed) => settings.subscribe(() => changed()) })
+}
+
+/** The folder watch's scan is running (the Library's opening does not start a second one beside it). */
+let libraryScanInFlight = false
+/** Ends when the scan of the Library's opening has ended. */
+let libraryOpenScan = Promise.resolve()
+
+/**
+ * The quiet scan the folder watch asks for: the folders are listed, new files looked up, files that went dropped. No pause
+ * between two of these (the main process waits for a file to be finished, and at least a minute between two tellings). One
+ * at a time: a scan of the Library's opening that is running is waited for first (it may have listed the folder before the
+ * file was there).
+ * @returns {Promise<{ ran: boolean }>}
+ */
+export async function scanLibraryNow () {
+  if (libraryScanInFlight || !getLibraryRoots().length) return { ran: false }
+  libraryScanInFlight = true
+  try {
+    await libraryOpenScan
+    const { matched, unmatched, errors } = await scanLibraryFolders()
+    await verifyDiskMap((p) => COMMON.pathExists(p))
+    debug(`Folder-watch scan: ${matched} matched, ${unmatched} unmatched, ${errors.length} error(s)`)
+    return { ran: true }
+  } catch (err) {
+    debug('Folder-watch scan failed:', err?.message || err)
+    return { ran: false }
+  } finally {
+    libraryScanInFlight = false
+  }
 }
 
 /** Minimum gap between automatic scans when opening the Library tab (ms). */
@@ -130,13 +164,15 @@ let libraryOpenScanInFlight = false
 export async function scanLibraryOnOpen () {
   const roots = getLibraryRoots()
   if (!roots.length) return { ran: false, skipped: 'no-roots' }
-  if (libraryOpenScanInFlight) return { ran: false, skipped: 'in-flight' }
+  if (libraryOpenScanInFlight || libraryScanInFlight) return { ran: false, skipped: 'in-flight' }
   const elapsed = Date.now() - lastLibraryOpenScanAt
   if (lastLibraryOpenScanAt && elapsed < LIBRARY_OPEN_SCAN_COOLDOWN_MS) {
     return { ran: false, skipped: 'cooldown' }
   }
 
   libraryOpenScanInFlight = true
+  let ended = () => {}
+  libraryOpenScan = new Promise((resolve) => { ended = resolve })
   try {
     const { matched, unmatched, errors } = await scanLibraryFolders()
     if (!SUPPORTS.isAndroid) await verifyDiskMap((p) => COMMON.pathExists(p))
@@ -148,6 +184,7 @@ export async function scanLibraryOnOpen () {
     return { ran: false, skipped: 'error' }
   } finally {
     libraryOpenScanInFlight = false
+    ended()
   }
 }
 
