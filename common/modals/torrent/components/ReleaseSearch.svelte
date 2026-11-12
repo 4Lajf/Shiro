@@ -344,10 +344,11 @@
   })
 
   /**
-   * The built-in Shiru source's list is the index server's (`POST /rank`, rankedModal.js; owner 2026-11-03 "Finder only in the
-   * API"): its sections, order, crowns and autoplay row, ranked with this viewer's settings, the modal's resolution, the group the
-   * show was last taken in and the release last selected for this episode. The app ranks nothing, and when the server cannot answer
-   * the modal says so in plain words (no list of its own). Installed extensions run only while the Shiru source is off
+   * The built-in Shiru source's list comes from the index server (rankedModal.js): the releases, their facts and proofs are the
+   * server's. Owner 2026-11-12: the app is to order and filter the episode's published list for this viewer's settings itself
+   * (the modal's resolution, the group the show was last taken in, the release last selected); until that is in, a list for
+   * other settings than the published one's is asked from the server. When the server cannot answer the modal says so in plain
+   * words. Installed extensions run only while the Shiru source is off
    * (sourceConflict.js) and list their rows as they came (extensionResults.js).
    */
   const rankMode = shiruSourceEnabled()

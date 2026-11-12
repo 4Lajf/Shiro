@@ -1,8 +1,9 @@
 /**
- * The torrent modal's list from the index server (owner 2026-11-02 "App relies only on the index API", 2026-11-03
- * "Finder only in the API"): the built-in Shiru source's rows, sections, order, crowns and autoplay row are `POST /rank`'s
- * (index master: docs/api-schema.json `RankResponse`). The app ranks nothing: it maps each served row onto the fields the modal's
- * card reads and keeps the server's order. There is no fallback to a list of the app's own: an outage is the modal's empty state.
+ * The torrent modal's list from the index server (owner 2026-11-02 "App relies only on the index API"): the releases, their
+ * facts and proofs are the server's (docs/api-schema.json `RankResponse`), and each served row is mapped here onto the fields
+ * the modal's card reads. Owner 2026-11-12: "do re-ordering on the client": the app is to order and filter the episode's one
+ * published list for the viewer's settings itself. Until that is in, a list for settings other than the published file's is
+ * still asked from the server (`POST /rank`) and shown in the order it came. An outage is the modal's empty state.
  *
  * A served row keeps its stable key (`key`), and an uncounted copy sits right under its release (`copyKey`). What the card says
  * (the cleaned name, labels, terms, size per episode, seeder badge, score peek) is the server's, under `served`.
@@ -292,7 +293,7 @@ export function sameRankProfile (prefs, profile) {
 }
 
 /**
- * How long a list the server made to order is kept (below). The same ten minutes AutoGrab keeps its own pick's reply for
+ * How long a list asked from the server is kept (below). The same ten minutes AutoGrab keeps its own pick's reply for
  * (client.js RANK_ANSWER_TTL_MS): long enough that looking at a list again, going to the next episode and back, or reopening the
  * window asks nothing; short enough that the seeder counts on the rows are never older than that.
  */
@@ -308,12 +309,12 @@ const prefsKey = (prefs) => JSON.stringify(prefs || {}, (_k, x) => (x && typeof 
 /**
  * Ask the server for the modal's list of one episode with this viewer's preferences.
  *
- * A list the server made to order (the viewer's preferences are not the ready-made file's: a remembered group, another
+ * A list asked from the server (the viewer's preferences are not the published file's: a remembered group, another
  * resolution, own trusted groups) is KEPT: opening the same list again asks nothing while the viewer's preferences are the
  * same, the episode's ready-made file is the same one (its `builtAt`: the server makes a new file when anything about the
  * episode changed) and the reply is under ten minutes old. Before, every opening of a list by a viewer who remembers a group
- * cost the server a made-to-order list. What is kept is the server's reply as it came: the app still ranks nothing, and the
- * rows stand where the server put them. The window's Refresh asks afresh (`fresh`).
+ * was a request the server answered one at a time. A stopgap: it goes, with the request itself, when the app orders the
+ * published list (above). The window's Refresh asks afresh (`fresh`).
  * @param {{ client: { rank: Function } | null, anilistId: number, episode: number, resolution?: string | null, seasonal?: any, app?: any,
  *   lastUsed?: any, lastSelected?: string | null, checks?: Record<string, any>,
  *   onLooking?: (seconds: number) => void, stillWanted?: () => boolean, wait?: (ms: number) => Promise<void>, fresh?: boolean, now?: number }} o
@@ -324,9 +325,9 @@ const prefsKey = (prefs) => JSON.stringify(prefs || {}, (_k, x) => (x && typeof 
 export async function loadRankedModal ({ client, anilistId, episode, resolution = null, seasonal = {}, app = {}, lastUsed = null, lastSelected = null, checks = {}, onLooking = null, stillWanted = () => true, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), fresh = false, now = Date.now() }) {
   if (!client) return { status: 'unreachable', message: RANK_OUTAGE_MESSAGES.unreachable }
   const prefs = rankPrefsFor({ anilistId, seasonal, app, resolution, lastUsed, lastSelected })
-  // The server's prebuilt list, when it was built with exactly these preferences: no /rank at all (owner 2026-11-09, R99). Any other
-  // preferences (a last-used group, another resolution, the viewer's own trusted groups) ask /rank, which ranks with them; the app
-  // ranks nothing itself (owner 2026-11-03: "Finder only in the API").
+  // The server's published list, when it was made with exactly these preferences: no request at all (owner 2026-11-09, R99). Any
+  // other preferences (a last-used group, another resolution, the viewer's own trusted groups) still ask /rank, until the app
+  // orders the published list itself (owner 2026-11-12).
   const file = typeof client.rankFile === 'function' ? await client.rankFile({ anilistId, episode }) : null
   const allowAdult = adultAllowed(app)
   if (file && sameRankProfile(prefs, file.profile)) return { status: 'ok', view: rankedModalView(file, { episode, checks, allowAdult }), source: 'file' }
