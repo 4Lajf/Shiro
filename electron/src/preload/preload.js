@@ -170,6 +170,15 @@ contextBridge.exposeInMainWorld('torrent', {
   onStats: (callback) => addListener('activity', callback),
   onFiles: (callback) => addListener('files', callback),
   onSeasonalFileMappings: (callback) => addListener('seasonalFileMappings', callback),
+  // A downloaded episode's file confirmed from the disk (client/lib/diskProof.js): the question, and the engine's yes or no.
+  proveOnDisk: (data) => send('proveOnDisk', {
+    hash: String(data?.hash || ''),
+    targetMediaId: Number(data?.targetMediaId),
+    targetEpisode: Number(data?.targetEpisode),
+    seasonalProofSessionId: String(data?.seasonalProofSessionId || ''),
+    seasonalProofRunId: String(data?.seasonalProofRunId || '')
+  }),
+  onSeasonalDiskProof: (callback) => addListener('seasonalDiskProof', callback),
   onMagnet: (callback) => addListener('magnet', callback),
   onTracks: (callback) => addListener('tracks', callback),
   offTracks: () => listeners['tracks'] = [],

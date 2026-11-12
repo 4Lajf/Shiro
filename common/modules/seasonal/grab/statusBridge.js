@@ -7,6 +7,7 @@ import Debug from 'debug'
 
 import { createStallClock, deadSwarmVerdict, wantsNoFile, MAX_DEAD_RETRIES } from './hashRematch.js'
 import { secondDue, raceVerdict, secondTakesOver, silentSince } from './besideRace.js'
+import { createDiskProofAsks, diskProofKey } from './diskProofAsks.js'
 
 const debug = Debug('ui:seasonal:status')
 
@@ -58,6 +59,48 @@ async function dropLoser (hash) {
 /** When each torrent being downloaded last received bytes, as seen while the app runs (hashRematch.js). */
 const stallClock = createStallClock()
 
+/** Asks the engine to read a downloaded episode's file (torrent.js `proveOnDisk`); null where the engine cannot be asked. */
+let askDisk = null
+/** The questions put to the engine while the app runs (diskProofAsks.js). */
+const diskAsks = createDiskProofAsks()
+
+/**
+ * A download that is held and whole, with no proof of this run that its file is the episode: the proof lives only while the app
+ * runs, so after a restart every downloaded, unwatched episode is here. The engine is asked, once, to read the file from the
+ * disk (client/lib/diskProof.js); no request leaves the computer. Before, the episode was marked "may not be this episode" at
+ * once and the next check handed its release over again (audit row A18, measured 2026-11-12).
+ * @param {import('./types.js').GrabEvent} ev @param {string} hash
+ * @returns {'wait' | 'no'} 'wait': the engine is reading, the record is left as it is; 'no': not confirmed, or it cannot be asked
+ */
+function diskProofFor (ev, hash, now = Date.now()) {
+  if (!askDisk || !hash || ev?.anilistId == null || ev?.episode == null) return 'no'
+  const key = diskProofKey(ev, hash)
+  const next = diskAsks.next(key, now)
+  if (next !== 'ask') return next
+  let sent = false
+  try {
+    sent = !!askDisk(hash, Number(ev.anilistId), Number(ev.episode))
+  } catch (e) {
+    debug('asking the engine to read a downloaded file failed', e)
+  }
+  if (!sent) return 'no'
+  debug(`${ev.anilistId}:${ev.episode} asked the engine to confirm its file on disk, hash=${hash}`)
+  diskAsks.asked(key, now)
+  return 'wait'
+}
+
+/**
+ * The engine's answer to `diskProofFor` (torrent.js hands it on). A yes arrives after the proof itself; either way the records are
+ * looked at again now.
+ * @param {{ infoHash?: string, targetMediaId?: number, targetEpisode?: number, proven?: boolean }} detail
+ */
+export function diskProofAnswered (detail) {
+  if (!diskAsks.answered(diskProofKey({ anilistId: detail?.targetMediaId, episode: detail?.targetEpisode }, detail?.infoHash), !!detail?.proven)) return
+  debug(`${detail.targetMediaId}:${detail.targetEpisode} file on disk ${detail.proven ? 'confirmed' : 'not confirmed'}, hash=${detail.infoHash}`)
+  if (detail.proven) import('./localDisk.js').then(({ scheduleLocalDiskScan }) => scheduleLocalDiskScan()).catch(() => {})
+  scheduleSync()
+}
+
 function sessionReady () {
   // Avoid false "torrent_removed" while WebTorrent restores / reconnects (stores are empty).
   return !!stores && stores.loadingSession?.value === false
@@ -108,6 +151,8 @@ async function nextState (ev, torrent) {
     // permanent false failure; failed delivery rows stay eligible for later reconciliation.
     await new Promise((resolve) => setTimeout(resolve, 250))
     if (await hasExactDelivery()) return { status: 'ready', reason: null }
+    // Whole, and no proof of this run: the engine reads the file from the disk first. The record stays as it is until it answers.
+    if (diskProofFor(ev, String(ev.hash || '').toLowerCase()) === 'wait') return null
     return {
       status: 'failed',
       reason: 'delivery_unverified',
@@ -169,6 +214,8 @@ async function cleanupReadyOrphans (queue, byHash) {
     // Its folder cannot be reached at this start: the download is not gone, and the episode is not fetched a second time.
     if (isAway(hash)) continue
     if (hash && byHash.has(hash)) {
+      // After a restart no downloaded episode has its proof: the engine is asked to read the file before the record is touched.
+      if (diskProofFor(ev, hash) === 'wait') continue
       // The swarm is still present, but its root hash is not proof for this target.  Downgrade
       // stale/legacy ready rows instead of preserving an attractive but false completion.
       await SEASONAL.upsertGrab({
@@ -449,6 +496,7 @@ export async function startStatusBridge ({ onGaveUp: gaveUp = null, onSilent: si
     const [mod, net] = await Promise.all([import('@/modules/torrent.js'), import('@/modules/networking.js')])
     pauseStuck = mod.pause
     removeWithFiles = mod.untrack
+    askDisk = typeof mod.proveOnDisk === 'function' ? mod.proveOnDisk : null
     stores = {
       network: net.status,
       stagingTorrents: mod.stagingTorrents,

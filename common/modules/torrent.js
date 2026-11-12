@@ -68,6 +68,21 @@ function beginSeasonalProofRun (hash) {
   return run
 }
 
+/**
+ * Ask the engine whether a downloaded episode's file is on disk as its release says (client/lib/diskProof.js). The answer comes
+ * as a file proof like a finished download's, then as a yes or no (statusBridge.js `diskProofAnswered`). No request leaves the
+ * computer.
+ * @param {string} hash the download @param {number} mediaId @param {number} episode
+ * @returns {boolean} whether the engine was asked
+ */
+export function proveOnDisk (hash, mediaId, episode) {
+  if (typeof TORRENT.proveOnDisk !== 'function' || typeof TORRENT.onSeasonalDiskProof !== 'function') return false
+  const run = beginSeasonalProofRun(hash)
+  if (!run) return false
+  TORRENT.proveOnDisk({ hash: normalizedSeasonalProofHash(hash), targetMediaId: mediaId, targetEpisode: episode, seasonalProofSessionId: run.sessionId, seasonalProofRunId: run.runId })
+  return true
+}
+
 function forgetSeasonalProofRun (hash) {
   const normalizedHash = normalizedSeasonalProofHash(hash)
   if (!normalizedHash) return
@@ -277,6 +292,15 @@ connectTorrentPort().then(() => {
     // does not necessarily change at the same instant as this precise child proof.
     import('@/modules/seasonal/grab/statusBridge.js')
       .then(({ requestStatusBridgeSync }) => requestStatusBridgeSync?.())
+      .catch(() => {})
+  })
+
+  // The engine's yes or no to `proveOnDisk`. One of an older run of this download is not this run's answer.
+  TORRENT.onSeasonalDiskProof?.(detail => {
+    const run = seasonalProofRuns.get(String(detail?.infoHash || '').trim().toLowerCase())
+    if (!run || detail?.proofSessionId !== seasonalProofSessionId || detail?.proofRunId !== run.runId) return
+    import('@/modules/seasonal/grab/statusBridge.js')
+      .then(({ diskProofAnswered }) => diskProofAnswered?.(detail))
       .catch(() => {})
   })
 
