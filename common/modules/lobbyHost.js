@@ -56,6 +56,13 @@ export const HOST_GONE_MS = 10_000
  * a minute each way for a member, and 9 signatures made and 9 checked every beat; a lobby of 30: about 250 kB and 29).
  */
 export const BEAT_MS = 2_000
+/**
+ * A member whose own clock jumped (the computer slept, the page got no turn) asks everyone at once and gives each connection
+ * that was in reach before the jump this long to answer, once: a connection that has answered nothing since the last such
+ * wait gets no second one. So a real sleep costs nobody the lobby, and a member whose turns keep coming late still counts a
+ * gone host as gone after its first late turn plus this.
+ */
+export const GRACE_MS = 6_000
 /** Most members on a host's list, and most hand-overs and take-overs in a lobby's chain. */
 export const MOST_MEMBERS = 64
 export const MOST_LINKS = 50
@@ -263,6 +270,8 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
   const hostHere = () => iAmHost() || fresh(hostKey())
   let askedAt = -Infinity
   let tickedAt = now()
+  /** Whether the host was given its one short wait after a jump of this member's clock and has not answered since. */
+  let hostGraced = false
   const state = () => ({ kind: 'state', chain, list, pick })
   /** Tell one connection what this member holds; never the same thing twice in a row (two members that disagree would otherwise answer each other for ever). */
   const tell = (peer) => {
@@ -307,6 +316,7 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
     if (before !== hostKey() || list?.term !== term()) list = null
     if (before !== hostKey() || pick?.term !== term()) pick = null
     hostSeenAt = now()
+    hostGraced = false
     if (iAmHost()) await signList(order)
     await announce(why)
   }
@@ -586,7 +596,8 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
             if (at === undefined) return
             entry.asked.delete(message.words)
             entry.freshAt = Math.max(entry.freshAt, at)
-            if (entry.key === hostKey()) hostSeenAt = Math.max(hostSeenAt, at)
+            entry.graced = false
+            if (entry.key === hostKey()) { hostSeenAt = Math.max(hostSeenAt, at); hostGraced = false }
             return
           }
           onSaid(peer, entry.id, message.what, message.words)
@@ -646,13 +657,22 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
     tick () {
       return queued(async () => {
         if (closed) return
-        // This member's own clock jumped (the computer slept, the page got no timer): the time it was away is counted
-        // against nobody, or it would wake up, find every answer old and take the lobby over from a host that is there.
-        const away = now() - tickedAt
+        // This member's own clock jumped (the computer slept, the page got no turn): it would wake up, find every answer
+        // old and take the lobby over from a host that is there. So whoever was in reach before the jump gets one short
+        // wait (`GRACE_MS`) to answer the question asked just below; once, until it has answered again.
+        const before = tickedAt
         tickedAt = now()
-        if (away > sleptMs) {
-          hostSeenAt += away
-          for (const [, entry] of peers) entry.freshAt += away
+        if (tickedAt - before > sleptMs) {
+          const asIf = tickedAt - (HOST_GONE_MS - GRACE_MS)
+          for (const [, entry] of peers) {
+            if (entry.graced || before - entry.freshAt >= HOST_GONE_MS) continue
+            entry.freshAt = Math.max(entry.freshAt, asIf)
+            entry.graced = true
+          }
+          if (!hostGraced && before - hostSeenAt < HOST_GONE_MS) {
+            hostSeenAt = Math.max(hostSeenAt, asIf)
+            hostGraced = true
+          }
         }
         if (now() - askedAt >= BEAT_MS) { askedAt = now(); ask() }
         if (chain) await look()

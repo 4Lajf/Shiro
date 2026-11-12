@@ -14,6 +14,8 @@ async function world ({ sleptMs = Infinity } = {}) {
   const pending = []
   /** Everything a member handed to a connection, in order: who, to whom, what. */
   const sent = []
+  /** Members whose app runs only when the test ticks them: they ask nobody in between. */
+  const asleep = new Set()
   const members = new Map()
   const creatorKey = await makeMemberKey()
   const code = lobbyCodeFor('0123456789abcdef', creatorKey.id)
@@ -132,7 +134,7 @@ async function world ({ sleptMs = Infinity } = {}) {
    * `members`, and answers nobody).
    */
   const tick = async (...list) => {
-    for (const member of members.values()) if (member.lobby.ask) await member.lobby.ask()
+    for (const member of members.values()) if (member.lobby.ask && !asleep.has(member)) await member.lobby.ask()
     await settle()
     for (const member of list) await member.lobby.tick()
     await settle()
@@ -164,7 +166,7 @@ async function world ({ sleptMs = Infinity } = {}) {
     }
     await settle()
   }
-  return { code, join, puppet, connect, disconnect, mesh, settle, tick, kill, silence, sent, members, wait: (ms) => { time += ms }, creatorKey, inject: (to, from, message) => to.lobby.receive(to.links.get(from.name), message) }
+  return { code, join, puppet, connect, disconnect, mesh, settle, tick, kill, silence, sent, asleep, members, wait: (ms) => { time += ms }, creatorKey, inject: (to, from, message) => to.lobby.receive(to.links.get(from.name), message) }
 }
 const hostOf = async (member) => member.lobby.hostId()
 
@@ -880,11 +882,79 @@ await ok('a member whose own clock jumped (the computer slept) does not take the
   for (let second = 0; second < 5; second++) { w.wait(1000); await w.tick(host, v) }
   assert.equal(await hostOf(v), host.key.id)
   assert.deepEqual([host.lobby.isHost, v.lobby.isHost, v.hosts.length], [true, false, 1])
+  // It sleeps a second time: the host answered in between, so it is given the short wait again.
+  w.wait(60_000)
+  await v.lobby.tick()
+  await w.settle()
+  assert.deepEqual([v.lobby.isHost, v.hosts.length, host.hosts.length], [false, 1, 1], 'nor after a second sleep: an answer gives the short wait back')
+  for (let second = 0; second < 5; second++) { w.wait(1000); await w.tick(host, v) }
+  assert.deepEqual([host.lobby.isHost, v.lobby.isHost, v.hosts.length], [true, false, 1])
   // And a host that really is gone is still replaced after the wait, counted in seconds this member was awake for.
   await w.kill(host)
   let took = null
   for (let second = 1; second <= 14 && took == null; second++) { w.wait(1000); await w.tick(v); if (v.lobby.isHost) took = second }
   assert.ok(took >= 8 && took <= 12, `took over ${took} s after the host went`)
+})
+
+await ok('a member whose turns keep coming late still counts a gone host as gone: a pause buys one short wait, not one per pause', async () => {
+  // v's app gets its turn only every six seconds (the audit's measurement: with the whole gap given back at every late
+  // turn, v never followed the next host in 400 s).
+  {
+    const w = await world({ sleptMs: 5000 })
+    const host = await w.join('host')
+    const next = await w.join('next')
+    const v = await w.join('v')
+    await w.mesh(host, next, v)
+    for (let second = 0; second < 4; second++) { w.wait(1000); await w.tick(host, next, v) }
+    w.asleep.add(v)
+    // With the host there, late turns change nothing: it answers the question each turn asks.
+    for (let second = 1; second <= 36; second++) { w.wait(1000); await w.tick(...(second % 6 === 0 ? [host, next, v] : [host, next])) }
+    assert.deepEqual([await hostOf(v) === host.key.id, v.hosts.length, host.hosts.length], [true, 1, 1], 'no host change while the host is there')
+    await w.kill(host)
+    let followed = null
+    for (let second = 1; second <= 40 && followed == null; second++) {
+      w.wait(1000)
+      await w.tick(...(second % 6 === 0 ? [next, v] : [next]))
+      if (await hostOf(v) === next.key.id) followed = second
+    }
+    assert.ok(followed != null && followed <= 24, `v followed the next host ${followed} s after the host went (its turns six seconds apart)`)
+  }
+  // The same member as the one next in line: it takes over itself.
+  {
+    const w = await world({ sleptMs: 5000 })
+    const host = await w.join('host')
+    const v = await w.join('v')
+    await w.mesh(host, v)
+    for (let second = 0; second < 4; second++) { w.wait(1000); await w.tick(host, v) }
+    w.asleep.add(v)
+    await w.silence(host, v)
+    let took = null
+    for (let turn = 1; turn <= 8 && took == null; turn++) { w.wait(6000); await w.tick(v); if (v.lobby.isHost) took = turn * 6 }
+    assert.ok(took != null && took <= 24, `took over ${took} s after the host went silent on a held line`)
+  }
+})
+
+await ok('a host that was already out of reach before a member\'s clock jumped gets no short wait from the jump', async () => {
+  const w = await world({ sleptMs: 5000 })
+  const host = await w.join('host')
+  const next = await w.join('next')
+  const v = await w.join('v')
+  await w.mesh(host, next, v)
+  for (let second = 0; second < 4; second++) { w.wait(1000); await w.tick(host, next, v) }
+  // The host goes. The member next in line answers "are you there" and does nothing else for now (its app gets no turn),
+  // so v, behind it in line, waits: fifteen seconds in which v itself runs as it should and counts the host out.
+  await w.kill(host)
+  w.asleep.add(next)
+  for (let second = 0; second < 15; second++) { w.wait(1000); await w.tick(v) }
+  assert.deepEqual([v.lobby.isHost, await hostOf(v) === host.key.id], [false, true], 'v is not next in line, and the one that is is in reach')
+  // Then v's own clock jumps a minute. Meanwhile the next in line runs again and, after its own short wait, takes over.
+  w.asleep.add(v)
+  w.wait(53_000)
+  await w.tick(next)
+  w.wait(7000)
+  await w.tick(next, v)
+  assert.equal(next.lobby.isHost, true, 'the next in line took over')
+  assert.equal(await hostOf(v), next.key.id, 'v follows at once: its jump bought the long-gone host nothing')
 })
 
 /** The latest list a member holds, as the signed record (asked of the member the way another member would be told). */
