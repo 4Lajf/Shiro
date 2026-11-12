@@ -532,6 +532,69 @@ await ok('members that join only to sign take-overs cannot use up the chain: the
   assert.equal(await hostOf(host), friend.key.id)
 })
 
+await ok('the proof of a key counts for one connection: a member on two connections proves it on each, is listed once, and stays while one is left', async () => {
+  const creatorKey = await makeMemberKey()
+  const memberKey = await makeMemberKey()
+  const code = lobbyCodeFor('0123456789abcdef', creatorKey.id)
+  const queue = []
+  const sent = []
+  const provenAt = { host: [], member: [] }
+  const lists = {}
+  const make = (name, key) => makeLobbyHost({
+    code,
+    key,
+    send: (peer, message) => { const copy = JSON.parse(JSON.stringify(message)); sent.push({ on: peer.name, message: copy }); queue.push({ to: peer.far, message: copy }) },
+    onProven: (peer, id) => provenAt[name].push([peer.name, id]),
+    onMembers: (ids) => { lists[name] = ids }
+  })
+  const host = make('host', creatorKey)
+  const member = make('member', memberKey)
+  await host.start()
+  /** A connection: the host's handle for it and the member's. */
+  const wire = (n) => { const h = { name: 'h' + n, owner: host }; const m = { name: 'm' + n, owner: member }; h.far = m; m.far = h; return [h, m] }
+  const pump = async () => {
+    for (let round = 0; round < 100; round++) {
+      await host.settled(); await member.settled()
+      if (!queue.length) return
+      for (const { to, message } of queue.splice(0)) to.owner.receive(to, message)
+    }
+    throw new Error('never settled')
+  }
+  const [h1, m1] = wire(1)
+  const [h2, m2] = wire(2)
+  host.connected(h1); member.connected(m1)
+  await pump()
+  assert.deepEqual(provenAt.host, [['h1', memberKey.id]])
+  assert.equal(host.idOf(h2), null, 'the second connection has proved nothing yet')
+  host.connected(h2); member.connected(m2)
+  await pump()
+  assert.deepEqual(provenAt.host, [['h1', memberKey.id], ['h2', memberKey.id]], 'each connection proves the key by itself')
+  assert.deepEqual(provenAt.member, [['m1', creatorKey.id], ['m2', creatorKey.id]])
+  assert.deepEqual(host.connectionsOf(memberKey.id), [h1, h2])
+  assert.deepEqual(lists.host, [creatorKey.id, memberKey.id], 'one member, listed once')
+  assert.equal(await member.hostId(), creatorKey.id)
+  // The member's proof for the first connection, handed in on a third one that says hello with the same key: not a proof there.
+  const [h3] = wire(3)
+  host.connected(h3)
+  await host.settled()
+  queue.length = 0
+  const proofOnFirst = sent.find((entry) => entry.on === 'm1' && entry.message.kind === 'proof').message
+  await host.receive(h3, { kind: 'hello', key: memberKey.publicKey, nonce: 'again' })
+  await host.receive(h3, proofOnFirst)
+  assert.equal(host.idOf(h3), null, 'a proof made for one connection does not count on another')
+  assert.deepEqual(host.connectionsOf(memberKey.id), [h1, h2])
+  queue.length = 0
+  // One of the two closes: still a member. The other closes: gone from the host's list.
+  await host.disconnected(h1)
+  await pump()
+  assert.deepEqual(host.connectionsOf(memberKey.id), [h2])
+  assert.deepEqual(lists.host, [creatorKey.id, memberKey.id])
+  await host.disconnected(h2)
+  await pump()
+  assert.deepEqual(host.connectionsOf(memberKey.id), [])
+  assert.deepEqual(lists.host, [creatorKey.id])
+})
+
 /** The latest list a member holds, as the signed record (asked of the member the way another member would be told). */
 async function latestList (w, member) {
   let seen = null

@@ -187,13 +187,14 @@ export function chainWins (theirs, mine) {
  *   onHost?: (host: { id: string, mine: boolean, term: number, why: 'start' | 'handover' | 'takeover' }) => void,
  *   onPick?: (pick: { magnet: string, hostId: string, term: number, seq: number }) => void,
  *   onMembers?: (ids: string[]) => void,
+ *   onProven?: (peer: any, id: string) => void,
  *   now?: () => number,
  *   random?: () => string,
  *   subtle?: SubtleCrypto
  * }} o `send`: hand a message to one connection; `onHost`: the host is known or changed; `onPick`: the host named a
  *   download (never called for one the host did not sign); `onMembers`: the host's list changed (ids in join order)
  */
-export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = () => {}, onMembers = () => {}, now = Date.now, random = () => toHex(globalThis.crypto.getRandomValues(new Uint8Array(16))), subtle = globalThis.crypto.subtle }) {
+export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = () => {}, onMembers = () => {}, onProven = () => {}, now = Date.now, random = () => toHex(globalThis.crypto.getRandomValues(new Uint8Array(16))), subtle = globalThis.crypto.subtle }) {
   const known = new Map()
   /** @type {Map<any, { nonce: string, key?: string, id?: string, proven: boolean, told?: string }>} */
   const peers = new Map()
@@ -428,6 +429,8 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
     get term () { return term() },
     /** The id a connection proved to be, or null. */
     idOf (peer) { return peers.get(peer)?.proven ? peers.get(peer).id : null },
+    /** The connections that proved to be this member (one member can have several: the network gives one per tracker). */
+    connectionsOf (id) { return proven().filter(([, entry]) => entry.id === id).map(([peer]) => peer) },
 
     /** A connection opened: say hello with this member's key and a fresh number for the other side to sign. */
     connected (peer) {
@@ -469,6 +472,8 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
           if (waiting) passToHost(waiting.theirs) // a take-over it was told before it could reach the host
           if (iAmHost()) await signList()
           tellAll()
+          // After this member's own state is on its way to it: what the caller sends a proven connection comes after.
+          onProven(peer, entry.id)
         } else if (message.kind === 'state') {
           if (!entry.proven) return
           await takeState(peer, message)

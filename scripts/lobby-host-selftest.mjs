@@ -13,29 +13,28 @@ import { register } from 'node:module'
 
 const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
 const bySpecifier = {
-  // The peer network: every client gets one; the hub below joins two of them, and what one sends the other receives.
+  // The peer network, in the shape of the real one where the lobby client keys on it (p2pt 1.6.2, src/p2pt.js): a network holds
+  // its connections as `peers[network id the other side states][connection name]`; several connections may state one network
+  // id (one member's own, one per tracker; or anybody's: the id is the tracker's to hand out and any member's to state);
+  // 'peerconnect' comes once per network id, with the first; 'msg' comes with the object of the connection that carried it;
+  // 'peerclose' comes when the last connection under an id closed; a message sent on a closed connection goes out on another
+  // one under the same id. The hub in this file (`wire`) joins two networks by one connection.
   p2pt: stub(`let n = 0
   export default class P2PT {
-    constructor (announce, code) { this.code = code; this.handlers = {}; this.id = 'net' + (++n); this.links = new Map(); globalThis.__lobby.nets.push(this) }
+    constructor (announce, code) { this.code = code; this.handlers = {}; this.id = 'net' + (++n); this.peers = {}; globalThis.__lobby.nets.push(this) }
     on (name, fn) { this.handlers[name] = fn }
     start () { return Promise.resolve() }
     requestMorePeers () {}
     send (peer, text) {
-      const back = peer.net.links?.get(this.id)
-      // "channels": what the real network does when two members reach each other through more than one tracker: a message
-      // arrives with another object for the same member than the one 'peerconnect' gave.
-      const arriving = back && globalThis.__lobby.channels ? { ...back } : back
-      if (!this.destroyed && back) setImmediate(() => { if (!peer.net.destroyed) peer.net.handlers.msg?.(arriving, text) })
-      return Promise.resolve()
+      if (!peer.connected) for (const other of Object.values(this.peers[peer.id] || {})) { peer = other; if (peer.connected) break }
+      const far = peer.far
+      if (!this.destroyed && peer.connected && far) setImmediate(() => { if (far.connected && !far.owner.destroyed) far.owner.handlers.msg?.(far, text) })
+      // As the library's: its promise is kept for an ANSWER to this message (p2pt.js:228-256), and nothing here answers.
+      return new Promise(() => {})
     }
     destroy () {
       this.destroyed = true
-      for (const peer of this.links.values()) {
-        const back = peer.net.links.get(this.id)
-        peer.net.links.delete(this.id)
-        if (back) setImmediate(() => peer.net.handlers.peerclose?.(back))
-      }
-      this.links.clear()
+      for (const connections of Object.values(this.peers)) for (const peer of Object.values(connections)) globalThis.__lobby.close(peer)
     }
   }`),
   'svelte-sonner': stub('const x = globalThis.__lobby; const toast = (title, o) => { x.shown.push({ title, ...o }) }; toast.error = (title, o) => { x.shown.push({ error: true, title, ...o }) }; toast.dismiss = (id) => { x.dismissed.push(id) }; toast.message = (title, o) => { x.lines.push({ title, ...o }) }; toast.custom = (component, o) => { x.shown.push({ ...o }) }; export { toast }'),
@@ -51,15 +50,41 @@ export async function resolve (specifier, context, next) {
 }`))
 
 const x = globalThis.__lobby = { nets: [], shown: [], dismissed: [], added: [], lines: [] }
+let wires = 0
+/**
+ * One connection between two networks, as the library holds it: an object at each end, listed under the network id the OTHER
+ * end states (its own, unless the test makes it state another's). Returns the two objects; announcing is the caller's.
+ */
+function wire (aNet, bNet, { aStates = aNet.id, bStates = bNet.id } = {}) {
+  const name = 'wire' + (++wires)
+  const atA = { id: bStates, channelName: name, connected: true, owner: aNet }
+  const atB = { id: aStates, channelName: name, connected: true, owner: bNet }
+  atA.far = atB
+  atB.far = atA
+  for (const end of [atA, atB]) { end.destroy = () => x.close(end); (end.owner.peers[end.id] ||= {})[name] = end }
+  return { atA, atB }
+}
+/** A connection closes at both ends; the end whose network has no other connection under that id is told 'peerclose'. */
+x.close = (peer) => {
+  for (const end of [peer, peer.far]) {
+    if (!end?.connected) continue
+    end.connected = false
+    const under = end.owner.peers?.[end.id]
+    if (!under) continue
+    delete under[end.channelName]
+    if (!Object.keys(under).length) { delete end.owner.peers[end.id]; setImmediate(() => end.owner.handlers.peerclose?.(end)) }
+  }
+}
 const { W2GClient } = await import('../common/routes/w2g/components/w2g.js')
 const { linkedMagnet } = await import('../common/modules/linkDownload.js')
-const { makeMemberKey, creatorOf } = await import('../common/modules/lobbyHost.js')
+const { makeMemberKey, creatorOf, lobbyCodeFor } = await import('../common/modules/lobbyHost.js')
 
 let passed = 0
-// Every case runs twice: with one connection object per member, and the way the real network delivers when two members reach
-// each other through more than one tracker (`x.channels`: a message arrives with another object for the same member than the
-// one 'peerconnect' gave). The engine's first tests had only the first shape, and two real apps never learned the host
-// (2026-11-12, found by a look with two real copies of the app): a stand-in must copy the real library where the code keys on it.
+// Every case runs twice: with one connection between two members, and with two (`x.channels`: the real network gives one per
+// tracker), where each side is told of a different one first, so what one side sends on "its" connection arrives on a
+// connection the other side was never told of. The engine's first tests had only the first shape, and two real apps never
+// learned the host (2026-11-12, found by a look with two real copies of the app): a stand-in must copy the real library where
+// the code keys on it.
 const ok = async (name, fn) => {
   for (const channels of [false, true]) {
     x.channels = channels
@@ -104,14 +129,17 @@ async function member (code) {
   made.push(m)
   return m
 }
-/** Join two members' networks: each gets a peer for the other, and the clients say hello. */
+/**
+ * Join two members' networks: one connection, or two in the `x.channels` shape. As the library does, a side is told
+ * ('peerconnect') only when the other's network id is new to it, and of one connection only: `a` of the first, `b` of the last.
+ */
 function connect (a, b) {
-  const forA = { id: b.net.id, net: b.net }
-  const forB = { id: a.net.id, net: a.net }
-  a.net.links.set(b.net.id, forA)
-  b.net.links.set(a.net.id, forB)
-  a.net.handlers.peerconnect(forA)
-  b.net.handlers.peerconnect(forB)
+  const newToA = !a.net.peers[b.net.id]
+  const newToB = !b.net.peers[a.net.id]
+  const made = Array.from({ length: x.channels ? 2 : 1 }, () => wire(a.net, b.net))
+  if (newToA) a.net.handlers.peerconnect(made[0].atA)
+  if (newToB) b.net.handlers.peerconnect(made.at(-1).atB)
+  return made
 }
 const until = async (what, check, ms = 5000) => {
   const from = Date.now()
@@ -124,15 +152,17 @@ const quiet = (ms = 150) => new Promise((resolve) => setTimeout(resolve, ms))
 const theQuestion = (m, why) => { const asked = m.questions(); assert.equal(asked.length, 1, why); return asked[0] }
 const namedBy = (question) => [question.componentProps?.name, question.componentProps?.fingerprint?.full]
 const reset = () => { x.shown.length = 0; x.dismissed.length = 0; x.added.length = 0; x.lines.length = 0 }
-/** A made-up member the test speaks as: it is connected to `to`, and what the client sends it is kept. */
+/**
+ * A made-up member the test speaks as: one connection to `to`, stating the network id `id` (anybody's: the real host's too);
+ * what the client sends on that connection is kept. `to` is told of it only when that network id is new to it.
+ */
 function stranger (to, id = 'evil') {
   const got = []
-  const net = { id, links: new Map(), handlers: { msg: (_peer, text) => got.push(JSON.parse(text)) } }
-  const atVictim = { id, net }
-  to.net.links.set(id, atVictim)
-  net.links.set(to.net.id, { id: to.net.id, net: to.net })
-  to.net.handlers.peerconnect(atVictim)
-  return { got, say: (event) => to.net.handlers.msg(x.channels ? { ...atVictim } : atVictim, JSON.stringify(event)), leave: () => { to.net.links.delete(id); to.net.handlers.peerclose(atVictim) } }
+  const net = { id: `made-up-${++wires}`, peers: {}, handlers: { msg: (_peer, text) => got.push(JSON.parse(text)) } }
+  const newTo = !to.net.peers[id]
+  const { atB: atVictim } = wire(net, to.net, { aStates: id })
+  if (newTo) to.net.handlers.peerconnect(atVictim)
+  return { got, atVictim, say: (event) => to.net.handlers.msg(atVictim, JSON.stringify(event)), leave: () => x.close(atVictim) }
 }
 
 await ok('whoever creates a lobby is its host; its code carries the creator\'s key, and those who join learn the host from it', async () => {
@@ -149,7 +179,8 @@ await ok('whoever creates a lobby is its host; its code carries the creator\'s k
   await until('the viewer knows the host', () => viewer.client.hostId === host.client.memberId)
   await until('the list reached the viewer', () => viewer.client.memberOrder.length === 2)
   assert.deepEqual(viewer.client.memberOrder, [host.client.memberId, viewer.client.memberId])
-  assert.equal(viewer.client.memberIdOf(host.net.id), host.client.memberId, 'the screen can tell which member is which')
+  assert.equal(viewer.client.memberIdOf(host.client.memberId), host.client.memberId, 'the screen can tell which member is which: its row is the id it proved')
+  assert.deepEqual(Object.keys(viewer.client.peers.value).sort(), [host.client.memberId, 'viewer'].sort(), 'one row for the viewer, one for the host')
   assert.deepEqual(viewer.hosts, [{ id: host.client.memberId, mine: false, term: 1, why: 'start', creator: true }])
   host.client.destroy(); viewer.client.destroy()
 })
@@ -163,8 +194,9 @@ await ok('two members that reach each other over more than one channel still lea
     connect(host, viewer)
     await until('the viewer knows the host', () => viewer.client.hostId === host.client.memberId)
     await until('the list reached the viewer', () => viewer.client.memberOrder.length === 2)
-    assert.equal(viewer.client.memberIdOf(host.net.id), host.client.memberId, 'the viewer\'s list can mark the host')
-    assert.equal(host.client.memberIdOf(viewer.net.id), viewer.client.memberId, 'the host\'s list can offer "Make host"')
+    assert.equal(viewer.client.memberIdOf(host.client.memberId), host.client.memberId, 'the viewer\'s list can mark the host')
+    assert.equal(host.client.memberIdOf(viewer.client.memberId), viewer.client.memberId, 'the host\'s list can offer "Make host"')
+    assert.deepEqual(Object.keys(host.client.peers.value).sort(), [viewer.client.memberId, 'viewer'].sort(), 'two connections of one member are one row')
     host.client.magnetLink(A)
     await until('the viewer is asked', () => viewer.asked('Do you trust this lobby\'s host?'))
     // The hand-over works over it too.
@@ -221,7 +253,7 @@ await ok('a member cannot be the host by saying so, by naming a download, or by 
   await until('the client answered the hello', () => evil.got.some((event) => event.type === 'host' && event.payload.kind === 'proof'))
   const mine = evil.got.find((event) => event.type === 'host' && event.payload.kind === 'hello').payload
   evil.say({ type: 'host', payload: { kind: 'proof', sig: await key.sign(['shiru-lobby', 'proof', viewer.client.code, key.id, viewer.client.memberId, mine.nonce].join('|')) } })
-  await until('the stranger is a proven member (as itself)', () => viewer.client.memberIdOf('evil') === key.id)
+  await until('the stranger is a proven member (as itself)', () => viewer.client.memberIdOf(key.id) === key.id)
   const pick = { kind: 'pick', term: 1, seq: 99, magnet: EVIL.magnet }
   const signedPick = { ...pick, sig: await key.sign(['shiru-lobby', 'pick', viewer.client.code, 1, 99, JSON.stringify(pick.magnet)].join('|')) }
   const real = evil.got.findLast((event) => event.type === 'host' && event.payload.kind === 'state').payload
@@ -360,7 +392,14 @@ async function proveTo (made, to, key, id = 'evil') {
   await until('the client answered the hello', () => made.got.some((event) => event.type === 'host' && event.payload.kind === 'proof'))
   const hello = made.got.find((event) => event.type === 'host' && event.payload.kind === 'hello').payload
   made.say({ type: 'host', payload: { kind: 'proof', sig: await key.sign(['shiru-lobby', 'proof', to.client.code, key.id, to.client.memberId, hello.nonce].join('|')) } })
-  await until('the made-up member is a proven member', () => to.client.memberIdOf(id) === key.id)
+  await until('the made-up member is a proven member', () => to.client.memberIdOf(key.id) === key.id)
+}
+/** The same key proof for a made-up member that has said its own hello already (any version): no wait for a row in the list. */
+async function proveToAny (made, to, key) {
+  made.say({ type: 'host', payload: { kind: 'hello', key: key.publicKey, nonce: 'n' } })
+  await until('the client answered the hello', () => made.got.some((event) => event.type === 'host' && event.payload.kind === 'proof'))
+  const hello = made.got.find((event) => event.type === 'host' && event.payload.kind === 'hello').payload
+  made.say({ type: 'host', payload: { kind: 'proof', sig: await key.sign(['shiru-lobby', 'proof', to.client.code, key.id, to.client.memberId, hello.nonce].join('|')) } })
 }
 
 await ok('a viewer who has just joined hears a member\'s take-over before the host: no host, no question, nothing added; the real host is then the host', async () => {
@@ -406,6 +445,153 @@ await ok('a viewer who has just joined hears a member\'s take-over before the ho
   host.client.magnetLink(B)
   await until('the host\'s next pick is added by itself', () => x.added.length === 2)
   assert.deepEqual(x.added, [built(A), built(B)])
+  host.client.destroy(); viewer.client.destroy()
+})
+
+// ---------- a member is the key a connection proved, never the network id it states (security audit 2026-11-12, batch 18) ----------
+await ok('the host\'s network id stated by another connection first does not keep a newcomer from the host', async () => {
+  reset()
+  const host = await member()
+  const viewer = await member(host.client.code)
+  // The attacker's connection: the first one the viewer hears under the HOST's network id (the id the tracker hands out, which
+  // any member sees and can state). It says nothing at all.
+  stranger(viewer, host.net.id)
+  // The real host's own connection to the viewer: another object under the same id, and no second 'peerconnect' for the viewer.
+  connect(host, viewer)
+  await until('the viewer learns who the host is, over the host\'s own connection', () => viewer.client.hostId === host.client.memberId)
+  host.client.magnetLink(A)
+  await until('and is asked about the host\'s pick', () => viewer.asked('Do you trust this lobby\'s host?'))
+  host.client.destroy(); viewer.client.destroy()
+})
+
+await ok('both network ids held by someone else first: the two members still find each other (the network\'s own list is read)', async () => {
+  reset()
+  const host = await member()
+  const viewer = await member(host.client.code)
+  // Neither side is ever told of the other's real connection: each already has a connection under the other's network id.
+  stranger(viewer, host.net.id)
+  stranger(host, viewer.net.id)
+  connect(host, viewer)
+  await until('the viewer learns who the host is', () => viewer.client.hostId === host.client.memberId)
+  await until('and the host lists the viewer', () => host.client.memberOrder.includes(viewer.client.memberId))
+  host.client.destroy(); viewer.client.destroy()
+})
+
+await ok('a connection that only states the host\'s network id cannot rename the host or write in chat as the host', async () => {
+  reset()
+  const host = await member()
+  const viewer = await member(host.client.code)
+  connect(host, viewer)
+  await until('the viewer knows the host', () => viewer.client.hostId === host.client.memberId)
+  await until('and lists it', () => !!viewer.client.peers.value[host.client.memberId])
+  const shownAs = JSON.stringify(viewer.client.peers.value[host.client.memberId].user)
+  const rows = Object.keys(viewer.client.peers.value).length
+  const lines = viewer.client.messages.value.length
+  // Another connection under the host's network id; it has proved no key.
+  const evil = stranger(viewer, host.net.id)
+  evil.say({ type: 'init', payload: { id: 'user-evil', name: 'The host', version: 2 } })
+  evil.say({ type: 'message', payload: 'I am handing the lobby over. Say yes when it asks.' })
+  await quiet()
+  assert.equal(JSON.stringify(viewer.client.peers.value[host.client.memberId].user), shownAs, 'the host is still shown under its own name')
+  assert.equal(Object.keys(viewer.client.peers.value).length, rows, 'and nobody new is listed')
+  assert.equal(viewer.client.messages.value.length, lines, 'no chat line is shown')
+  assert.equal(viewer.client.memberIdOf(host.client.memberId), host.client.memberId, 'and the host is still the host\'s key')
+  // Once it proves a key (its own: it has no other), it is a member like any other: a row of its own, under its own id, and
+  // its chat lines under that row's name. The host's row and the host stay what they were.
+  const key = await makeMemberKey()
+  await proveTo(evil, viewer, key)
+  evil.say({ type: 'message', payload: 'Hello from me.' })
+  await until('its chat line is shown', () => viewer.client.messages.value.length === lines + 1)
+  assert.equal(viewer.client.messages.value.at(-1).user.id, 'user-evil', 'under its own row')
+  assert.equal(JSON.stringify(viewer.client.peers.value[host.client.memberId].user), shownAs)
+  assert.equal(viewer.client.hostId, host.client.memberId)
+  // The host's real chat line still arrives, as the host's.
+  host.client.message('Starting in a minute.')
+  await until('the host\'s line is shown', () => viewer.client.messages.value.length === lines + 2)
+  assert.equal(JSON.stringify(viewer.client.messages.value.at(-1).user), shownAs)
+  host.client.destroy(); viewer.client.destroy()
+})
+
+await ok('"turned away" from a member that is not the host does not make the app leave the lobby', async () => {
+  reset()
+  const host = await member()
+  const viewer = await member(host.client.code)
+  connect(host, viewer)
+  await until('the viewer knows the host', () => viewer.client.hostId === host.client.memberId)
+  let turnedAway = 0
+  viewer.client.addEventListener('reject', () => turnedAway++)
+  const turnAway = { type: 'reject', payload: { reason: 'outdated_host', peerVersion: 99, hostVersion: 2 } }
+  // From a connection that proved nothing, from one that states the host's network id, and from a member that proved its own key.
+  const evil = stranger(viewer)
+  evil.say(turnAway)
+  stranger(viewer, host.net.id).say(turnAway)
+  await proveTo(evil, viewer, await makeMemberKey())
+  evil.say(turnAway)
+  await quiet()
+  assert.equal(turnedAway, 0, 'the page is not told the viewer was turned away')
+  assert.equal(viewer.client.hostId, host.client.memberId, 'the viewer is still in the lobby, with its host')
+  host.client.magnetLink(A)
+  await until('and the host\'s pick still reaches it', () => viewer.asked('Do you trust this lobby\'s host?'))
+  host.client.destroy(); viewer.client.destroy()
+})
+
+await ok('"turned away" by the host itself, on the connection that proved the host\'s key: the page is told and the lobby is left', async () => {
+  reset()
+  // A lobby whose creator the test speaks as (its key is the one the code names), so it can say what a host of another version says.
+  const key = await makeMemberKey()
+  const viewer = await member(lobbyCodeFor('0123456789abcdef', key.id))
+  const told = []
+  viewer.client.addEventListener('reject', ({ detail }) => told.push(detail))
+  const hostMade = stranger(viewer, 'host-net')
+  const turnAway = { type: 'reject', payload: { reason: 'outdated_host', peerVersion: 2, hostVersion: 3 } }
+  // Said before the key is proved, it counts for nothing.
+  hostMade.say(turnAway)
+  await quiet()
+  assert.deepEqual(told, [])
+  await proveTo(hostMade, viewer, key)
+  hostMade.say({ type: 'host', payload: { kind: 'state', chain: { creator: key.publicKey, links: [] }, list: null, pick: null } })
+  await until('the viewer knows its host', () => viewer.client.hostId === key.id)
+  hostMade.say(turnAway)
+  await until('the page is told', () => told.length === 1)
+  assert.deepEqual(told[0], { peerId: key.id, peerVersion: 2, hostVersion: 3, isNewer: true })
+  assert.equal(viewer.client.hostId, null, 'and the lobby is left')
+})
+
+await ok('the host turns a member of another version away once that member\'s connection has proved the host\'s key to it', async () => {
+  reset()
+  const host = await member()
+  const other = stranger(host)
+  other.say({ type: 'init', payload: { id: 'user-old', version: 1 } })
+  await quiet()
+  assert.ok(!other.got.some((event) => event.type === 'reject'), 'not before the keys are proved: the member could not believe it')
+  await proveToAny(other, host, await makeMemberKey())
+  await until('it is turned away', () => other.got.some((event) => event.type === 'reject'))
+  const said = other.got.filter((event) => event.type === 'reject')
+  assert.deepEqual(said.map((event) => event.payload), [{ reason: 'outdated_peer', peerVersion: 1, hostVersion: 2 }], 'once, with the two versions')
+  const kinds = other.got.map((event) => event.type === 'host' ? event.payload.kind : event.type)
+  assert.ok(kinds.indexOf('reject') > kinds.lastIndexOf('proof') && kinds.indexOf('reject') > kinds.indexOf('state'), 'after the host\'s proof and its signed word on who the host is')
+  assert.equal(Object.keys(host.client.peers.value).length, 1, 'and it is not listed')
+  host.client.destroy()
+})
+
+await ok('one of a member\'s two connections closes: the member stays; the last one closes: it is gone from the list', async () => {
+  reset()
+  const host = await member()
+  const viewer = await member(host.client.code)
+  x.channels = true
+  const made = connect(host, viewer)
+  await until('the viewer knows the host', () => viewer.client.hostId === host.client.memberId)
+  await until('and lists it', () => !!viewer.client.peers.value[host.client.memberId])
+  // The connection the viewer's row holds closes; the other one is still there.
+  const held = viewer.client.peers.value[host.client.memberId].peer
+  x.close(held)
+  await quiet(1300) // the client reads the network's list once a second
+  assert.ok(viewer.client.peers.value[host.client.memberId], 'still listed')
+  assert.notEqual(viewer.client.peers.value[host.client.memberId].peer, held, 'on its other connection')
+  host.client.message('Still here.')
+  await until('and its chat line arrives', () => viewer.client.messages.value.at(-1)?.message === 'Still here.')
+  for (const { atA } of made) x.close(atA)
+  await until('gone from the list once every connection closed', () => !viewer.client.peers.value[host.client.memberId])
   host.client.destroy(); viewer.client.destroy()
 })
 
