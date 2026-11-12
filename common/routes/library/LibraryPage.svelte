@@ -188,6 +188,9 @@
   // Every show on every tab, for the totals and "Select watched and finished".
   $: allMedia = [...new Map(STATUSES.flatMap((st) => mediaForLibraryTab(st, lists)).map((m) => [m.id, m])).values()]
   $: allCards = buildCards(allMedia, $libraryDiskMap, torrentSet)
+  // Which shows have a card at all ("Wrong show…" tells the viewer when the show they pick has none).
+  $: listedIds = new Set(allMedia.map((m) => Number(m.id)))
+  const isListed = (mediaId) => listedIds.has(Number(mediaId))
   /** @type {Array<{ drive: string, free: number, total: number, library: number }>} */
   let drives = []
   async function refreshDrives () {
@@ -601,6 +604,7 @@
               onDownload={handleDownload}
               onRemove={handleRemove}
               onRemoveEpisode={handleRemoveEpisode}
+              isListed={isListed}
             />
           </div>
         {/if}
@@ -619,6 +623,7 @@
           onDownload={handleDownload}
           onRemove={handleRemove}
           onRemoveEpisode={handleRemoveEpisode}
+          isListed={isListed}
           onClose={closeDetails}
         />
       </div>

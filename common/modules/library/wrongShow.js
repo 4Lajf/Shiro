@@ -15,6 +15,17 @@ export const WHICH_SHOW = 'Which show is this file?'
 export const WHICH_EPISODE = 'Which episode is this?'
 /** After the undo. */
 export const MATCHING_AGAIN = 'Shiru will match this file by itself again.'
+/** The button on the line after the answer. */
+export const UNDO = 'Undo'
+
+/**
+ * Said before the answer when the chosen show is on none of the viewer's lists: the Library has a card only for shows on a
+ * list, so the file would be listed nowhere (it stays on disk).
+ * @param {string} showName
+ */
+export function notOnListLine (showName) {
+  return `${String(showName || '').trim() || 'This show'} is not on your list. The Library lists only shows on your list, so this file will not appear until it is.`
+}
 
 /**
  * The files on this disk the Library lists as that episode of the card's show.

@@ -1,7 +1,7 @@
 // node --experimental-default-type=module common/modules/library/wrongShow.selftest.mjs
 // "Wrong show…" in the Library: the words and the small rules of its screens (wrongShow.js).
 import assert from 'node:assert/strict'
-import { WRONG_SHOW, WRONG_SHOW_TIP, MATCH_AGAIN, WHICH_SHOW, WHICH_EPISODE, MATCHING_AGAIN, episodePaths, fileName, titleFromPath, alsoLabel, listedLine } from './wrongShow.js'
+import { WRONG_SHOW, WRONG_SHOW_TIP, MATCH_AGAIN, WHICH_SHOW, WHICH_EPISODE, MATCHING_AGAIN, UNDO, episodePaths, fileName, titleFromPath, alsoLabel, listedLine, notOnListLine } from './wrongShow.js'
 
 // The words (owner's wording rule: plain, no technical term).
 assert.deepEqual([WRONG_SHOW, MATCH_AGAIN, WHICH_SHOW, WHICH_EPISODE], ['Wrong show…', 'Match automatically again', 'Which show is this file?', 'Which episode is this?'])
@@ -45,5 +45,10 @@ assert.equal(listedLine({ showName: 'Naruto', episode: 5 }), 'Listed under Narut
 assert.equal(listedLine({ showName: 'Naruto', episode: 5, files: 4 }), '4 files are now listed under Naruto.')
 assert.equal(listedLine({ showName: 'Naruto' }), 'Listed under Naruto.')
 assert.equal(listedLine({ episode: 2 }), 'Listed under the show you chose, episode 2.')
+
+// A show on none of the viewer's lists: said before the answer (the Library would list the file nowhere).
+assert.equal(notOnListLine('Naruto'), 'Naruto is not on your list. The Library lists only shows on your list, so this file will not appear until it is.')
+assert.ok(notOnListLine('').startsWith('This show is not on your list.'))
+assert.equal(UNDO, 'Undo')
 
 console.log('wrongShow selftest: ok')

@@ -11,7 +11,7 @@ import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { setShowByViewer, setShowAutomatically, folderMates, matchedByViewer } from '@/modules/library/diskMap.js'
 import { scanLibraryFolders } from '@/modules/library/scan.js'
 import { openEpisodePicker } from '@/modals/episode/EpisodePickerModal.svelte'
-import { episodePaths, fileName, titleFromPath, alsoLabel, listedLine, WHICH_SHOW, WHICH_EPISODE, MATCHING_AGAIN } from '@/modules/library/wrongShow.js'
+import { episodePaths, fileName, titleFromPath, alsoLabel, listedLine, notOnListLine, WHICH_SHOW, WHICH_EPISODE, MATCHING_AGAIN, UNDO } from '@/modules/library/wrongShow.js'
 
 // The search page's empty filters, as the series picker's own opener sets them (EditorModal.svelte).
 const SEARCH_DEFAULTS = { format: [], format_not: [], genre: [], genre_not: [], tag: [], tag_not: [], status: [], status_not: [] }
@@ -21,12 +21,22 @@ export const canCorrect = (card, episode) => episodePaths(card, episode).length 
 /** Whether a file of this episode is where the viewer put it: the menu then offers "Match automatically again". */
 export const correctedByViewer = (card, episode) => episodePaths(card, episode).some((path) => matchedByViewer(path))
 
+/** The files go back to being matched by the app, and the Library looks them up at once. @param {string[]} paths */
+async function giveBack (paths) {
+  if (!setShowAutomatically(paths).length) return false
+  toast.message(MATCHING_AGAIN)
+  // The Library's own scan, right away: it asks only about files with no remembered answer, so one question per file given back.
+  try { await scanLibraryFolders() } catch {}
+  return true
+}
+
 /**
  * The viewer chose "Wrong show…" on an episode of a show's Library card.
- * @param {{ card: any, episode: number }} o
+ * @param {{ card: any, episode: number, isListed?: (mediaId: number) => boolean }} o `isListed`: whether the Library has a card
+ *   for that show (it has one only for shows on the viewer's lists)
  * @returns {boolean} whether the first window was opened
  */
-export function startWrongShow ({ card, episode }) {
+export function startWrongShow ({ card, episode, isListed = () => true }) {
   const paths = episodePaths(card, episode)
   if (!paths.length) return false
   const path = paths[0]
@@ -53,11 +63,21 @@ export function startWrongShow ({ card, episode }) {
         // The Library's store cannot hold an episode 0 (final-audit, 2026-11-12): not offered.
         noZero: true,
         also: alsoLabel(mates.length, listedUnder),
+        // A show on none of the viewer's lists has no card in the Library: said before the answer, and the viewer can close the
+        // window and choose again. (Seen by final-audit 2026-11-12: the file left every card and no row was left to undo on.)
+        note: isListed(Number(media.id)) ? '' : notOnListLine(anilistClient.title(media)),
         onChoose: (choice, { also = false } = {}) => {
           const changed = setShowByViewer(paths, { mediaId: choice.mediaId, episode: choice.episode })
           const more = also && mates.length ? setShowByViewer(mates, { mediaId: choice.mediaId }) : []
+          const moved = [...changed, ...more]
+          if (!moved.length) return
           const showName = choice.title || (Number(choice.mediaId) === Number(media.id) ? anilistClient.title(media) : '')
-          toast.success(listedLine({ showName, episode: choice.episode, files: changed.length + more.length }))
+          // The line stays a while and carries the way back: it needs no row (a show off the lists has none).
+          toast.success(listedLine({ showName, episode: choice.episode, files: moved.length }), {
+            description: isListed(Number(choice.mediaId)) ? undefined : notOnListLine(showName),
+            duration: 20_000,
+            action: { label: UNDO, onClick: () => { giveBack(moved) } }
+          })
         }
       })
     }
@@ -73,9 +93,5 @@ export function startWrongShow ({ card, episode }) {
  */
 export async function matchAgain ({ card, episode }) {
   const paths = episodePaths(card, episode).filter((path) => matchedByViewer(path))
-  if (!paths.length || !setShowAutomatically(paths).length) return false
-  toast.message(MATCHING_AGAIN)
-  // The Library's own scan, right away: it asks only about files with no remembered answer, so one question per file given back.
-  try { await scanLibraryFolders() } catch {}
-  return true
+  return paths.length ? giveBack(paths) : false
 }

@@ -29,7 +29,8 @@
    * Another caller's question with the same grid (the Library's "Wrong show…", modules/library/wrongShowFlow.js): with
    * `onChoose(choice, { also })` the answer goes to that caller and nothing is written here; `media` is the show whose episodes
    * are listed (one the viewer has just picked may not be in the app's memory of shows yet); `heading` replaces the heading;
-   * `noZero` leaves episode 0 out; `also` is the text of a checkbox above the grid, handed back as `also`.
+   * `noZero` leaves episode 0 out; `also` is the text of a checkbox above the grid, handed back as `also`; `note` is a line
+   * above them (something the viewer should know before answering).
    */
   export function openEpisodePicker (target) {
     if (!target?.infoHash || !target?.fileHash) return
@@ -124,6 +125,9 @@
       </button>
     </div>
     <div class='picker-body px-20 pb-20'>
+      {#if target.note}
+        <p class='mt-0 mb-15 font-size-14'>{target.note}</p>
+      {/if}
       {#if target.also}
         <div class='custom-checkbox mb-15'>
           <input type='checkbox' id='episode-picker-also' bind:checked={alsoTicked} />

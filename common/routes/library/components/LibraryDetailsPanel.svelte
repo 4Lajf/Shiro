@@ -34,6 +34,8 @@
   export let onRemove = () => {}
   /** @type {(card: any, episode: number) => void | Promise<void>} */
   export let onRemoveEpisode = () => {}
+  /** Whether the Library has a card for a show (only shows on the viewer's lists do): "Wrong show…" says so before the answer. @type {(mediaId: number) => boolean} */
+  export let isListed = () => true
   export let onClose = () => {}
 
   let epMeta = null
@@ -494,7 +496,7 @@
         </div>
         <EpisodeContextMenu bind:this={episodeMenu} episode={menuEpisode} canDelete={menuEpisode != null && episodeHasDownload(card, menuEpisode)} gestures={episodeGestures}
           canCorrect={menuCanCorrect} byViewer={menuByViewer}
-          onAction={(action) => menuEpisode != null && (action === 'delete' ? removeEpisode(menuEpisode) : action === 'wrongShow' ? startWrongShow({ card, episode: menuEpisode }) : action === 'matchAgain' ? matchAgain({ card, episode: menuEpisode }) : runEpisodeAction(action, menuEpisode))} />
+          onAction={(action) => menuEpisode != null && (action === 'delete' ? removeEpisode(menuEpisode) : action === 'wrongShow' ? startWrongShow({ card, episode: menuEpisode, isListed }) : action === 'matchAgain' ? matchAgain({ card, episode: menuEpisode }) : runEpisodeAction(action, menuEpisode))} />
       </div>
       {/if}
     </div>
