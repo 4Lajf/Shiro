@@ -176,7 +176,7 @@ export class W2GClient extends EventTarget {
         const link = linkedMagnet(pick.magnet)
         if (!link || link.hash === this.magnet?.hash) return
         this.magnet = { magnet: pick.magnet, hash: link.hash }
-        this.#downloads.offer(pick.magnet, { hostId: pick.hostId, hostName: this.nameOfMember(pick.hostId), wanted: () => this.magnet?.hash === link.hash })
+        this.#downloads.offer(pick.magnet, { hostId: pick.hostId, hostName: this.nameOfMember(pick.hostId), isCreator: pick.hostId === creatorOf(this.code), wanted: () => this.magnet?.hash === link.hash })
       },
       onMembers: (ids) => {
         this.memberOrder = ids

@@ -13,6 +13,13 @@ assert.equal(trustQuestion().title, "Do you trust this lobby's host?")
 assert.equal(trustQuestion({ hostName: 'Bob', isNew: true }).title, 'Bob is the host now. Do you trust them?')
 assert.equal(trustQuestion({ isNew: true }).title, 'This lobby has a new host. Do you trust them?')
 assert.equal(trustQuestion({ hostName: '  Alice ' }).title, 'Do you trust Alice?', 'a name is trimmed')
+// A host who did not create the lobby (coordinator's text 2026-11-12): the question says so, first host heard of or not.
+assert.equal(trustQuestion({ hostName: 'Bob', notCreator: true }).title, "Bob is now this lobby's host. They did not create it. Do you trust them?")
+assert.equal(trustQuestion({ hostName: 'Bob', notCreator: true, isNew: true }).title, "Bob is now this lobby's host. They did not create it. Do you trust them?")
+assert.equal(trustQuestion({ notCreator: true }).title, 'This lobby has a new host. They did not create it. Do you trust them?')
+assert.deepEqual([trustQuestion({ notCreator: true }).yes, trustQuestion({ notCreator: true }).no], ['Yes', 'No'])
+// The creator, host again after handing the role on: the plain "is the host now".
+assert.equal(trustQuestion({ hostName: 'Alice', isNew: true, notCreator: false }).title, 'Alice is the host now. Do you trust them?')
 
 // The line when the host changes. The lobby's first host is no change.
 assert.equal(hostChangeLine({ why: 'start', mine: true }), '')

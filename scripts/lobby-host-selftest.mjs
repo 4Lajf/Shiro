@@ -228,8 +228,9 @@ await ok('the host hands the role on: the viewer\'s yes does not pass to the new
   next.client.magnetLink(B)
   // Wait for the VIEWER's own question: every member's questions land in the same list, and another member's can come first
   // (2026-11-12: the whole test failed here once under load with "asked again", and passed three times alone).
-  await until('the viewer is asked about the new host', () => viewer.asked('This lobby has a new host. Do you trust them?'))
-  const asked = viewer.questions().find((s) => s.title === 'This lobby has a new host. Do you trust them?')
+  // The new host did not create the lobby: the question says so (lobbyHostWords.js).
+  await until('the viewer is asked about the new host', () => viewer.asked('This lobby has a new host. They did not create it. Do you trust them?'))
+  const asked = viewer.questions().find((s) => s.title === 'This lobby has a new host. They did not create it. Do you trust them?')
   assert.ok(asked, 'asked again')
   assert.deepEqual(namedBy(asked), ['Show - 02.mkv', B.hash])
   assert.deepEqual(x.added, [], 'nothing is added on the yes given to the host before')

@@ -19,14 +19,21 @@ const named = (/** @type {unknown} */ name) => (typeof name === 'string' && name
 
 /**
  * The one question a viewer is asked per host, at that host's first pick.
- * @param {{ hostName?: string | null, isNew?: boolean }} o `isNew`: this lobby had another host before
+ *
+ * A host who did not create the lobby is asked about in other words, whenever the viewer hears of them: a newcomer can be told
+ * of a host before it has heard from the lobby's creator (security audit 2026-11-12), and "Do you trust Alice?" alone would read
+ * as if Alice were the person whose invite it followed. The plain question is the creator's only.
+ * @param {{ hostName?: string | null, isNew?: boolean, notCreator?: boolean }} o `isNew`: this lobby had another host before;
+ *   `notCreator`: the host is not the member whose key the lobby's code carries
  * @returns {{ title: string, yes: string, no: string }}
  */
-export function trustQuestion ({ hostName = null, isNew = false } = {}) {
+export function trustQuestion ({ hostName = null, isNew = false, notCreator = false } = {}) {
   const name = named(hostName)
-  const title = isNew
-    ? (name ? `${name} is the host now. Do you trust them?` : 'This lobby has a new host. Do you trust them?')
-    : (name ? `Do you trust ${name}?` : "Do you trust this lobby's host?")
+  const title = notCreator
+    ? `${name ? `${name} is now this lobby's host.` : 'This lobby has a new host.'} They did not create it. Do you trust them?`
+    : isNew
+      ? (name ? `${name} is the host now. Do you trust them?` : 'This lobby has a new host. Do you trust them?')
+      : (name ? `Do you trust ${name}?` : "Do you trust this lobby's host?")
   return { title, yes: 'Yes', no: 'No' }
 }
 

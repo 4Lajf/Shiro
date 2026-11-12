@@ -115,12 +115,13 @@ export function makeLobbyDownloads ({ add, show, details = () => false, onDeclin
     /**
      * The lobby's host named a download.
      * @param {unknown} text the magnet link the host signed
-     * @param {{ hostId: string, hostName?: string | null, wanted?: () => boolean }} from `hostId`: whose signature it carries;
-     *   `hostName`: that member's name as the lobby shows it (words only: the id decides); `wanted`: asked again at the moment
+     * @param {{ hostId: string, hostName?: string | null, isCreator?: boolean, wanted?: () => boolean }} from `hostId`: whose
+     *   signature it carries; `hostName`: that member's name as the lobby shows it (words only: the id decides); `isCreator`:
+     *   false when that host is not the member who created the lobby (the question then says so); `wanted`: asked again at the moment
      *   of adding, whether the lobby still wants this one
      * @returns {'added' | 'asked' | 'declined' | 'refused'}
      */
-    offer (text, { hostId, hostName = null, wanted = () => true } = /** @type {any} */ ({})) {
+    offer (text, { hostId, hostName = null, isCreator = undefined, wanted = () => true } = /** @type {any} */ ({})) {
       const link = linkedMagnet(text)
       if (closed || !link || typeof hostId !== 'string' || !hostId) return 'refused'
       hostIs(hostId)
@@ -136,7 +137,7 @@ export function makeLobbyDownloads ({ add, show, details = () => false, onDeclin
       asking = true
       const asked = host
       const whole = details() === true
-      const words = trustQuestion({ hostName, isNew: hadHost })
+      const words = trustQuestion({ hostName, isNew: hadHost, notCreator: isCreator === false })
       const ending = TRUST_MEANS
       const decline = () => {
         if (!asking || host !== asked) return
