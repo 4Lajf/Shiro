@@ -84,7 +84,7 @@ globalThis.fetch = async (url) => {
 }
 
 const { extensionManager } = await import('../common/modules/extensions/manager.js')
-const { codeFingerprint, createExtensionPins, remoteLoads, remoteLoadsSentence } = await import('../common/modules/extensions/extensionPins.js')
+const { codeFingerprint, createExtensionPins, remoteLoads, remoteLoadsSentence, asksAboutLoads, BUILDS_NOTE, CLOSING: CLOSING_SENTENCE } = await import('../common/modules/extensions/extensionPins.js')
 
 let passed = 0
 const ok = async (name, fn) => { await fn(); passed++; console.log(`  ok ${name}`) }
@@ -349,6 +349,52 @@ await ok('changed code that also loads more code says both', async () => {
   // An extension from the viewer's own folder is the viewer's own file: never asked about.
   assert.equal(await pins.checkedCode('mine', { locale: 'extension://C:/mine' }, 'import "https://cdn.example/x.js"', null), 'import "https://cdn.example/x.js"')
   assert.equal(asked.length, 1)
+})
+
+await ok('what is asked and what is only noted: loads from another place are asked about; code that can only build more code runs, and is noted for its card', async () => {
+  // Which finding asks.
+  for (const [code, asks] of [
+    ['export default 1', false],
+    ['eval("1")', false],
+    ['new Function("return 1")()', false],
+    ['x.constructor("return 1")()', false],
+    ['setTimeout("go()", 5)', false],
+    ['import "https://cdn.example/a.js"', true],
+    ['import(address)', true],
+    ['importScripts(where)', true],
+    ['import "https://cdn.example/a.js"; eval("1")', true]
+  ]) assert.equal(asksAboutLoads(remoteLoads(code)), asks, code)
+  assert.equal(asksAboutLoads(null), false)
+  const kept = {}
+  const put = []
+  const notes = []
+  const pins = createExtensionPins({ read: (name) => kept[name] || {}, write: (name, value) => { kept[name] = value }, ask: (q) => put.push(q), updated: () => {}, changed: () => {}, note: (key, found) => notes.push([key, found.builds]) })
+  // A bundled library's kind of line: no question, the code runs and is pinned, the card gets its quiet line.
+  const builder = 'export default class { run () { return new Function("return 1")() } }'
+  assert.equal(await pins.checkedCode('k1', { name: 'Bundled' }, builder, {}), builder, 'it runs')
+  assert.deepEqual(put, [], 'nothing is asked')
+  assert.equal(kept.extensionPins.k1, await codeFingerprint(builder), 'and it is pinned like any code')
+  assert.deepEqual(notes, [['k1', true]])
+  assert.equal(await pins.checkedCode('k1', { name: 'Bundled' }, builder, {}), builder, 'the next start: the same')
+  assert.deepEqual(put, [])
+  assert.equal(BUILDS_NOTE, 'Shiru read its code: it can build more code while it runs.')
+  // Plain code: noted as not building (a line from an older version goes away).
+  await pins.checkedCode('k2', { name: 'Plain' }, 'export default class { v = 1 }', {})
+  assert.deepEqual(notes.at(-1), ['k2', false])
+  // Loads from another place, and builds too: asked, both said, the closing sentence last; nothing noted while it does not run.
+  const both = 'import "https://cdn.example/a.js"\nexport default class { run () { return eval("1") } }'
+  assert.equal(await pins.checkedCode('k3', { name: 'Loader' }, both, {}), null, 'it does not run before the answer')
+  assert.equal(put.length, 1)
+  assert.equal(put[0].title, 'Loader loads more code')
+  assert.equal(put[0].description, `Shiru read this extension's code. It loads more code from cdn.example every time it runs. It can also build or load more code while it runs. ${CLOSING_SENTENCE}`)
+  assert.ok(!notes.some(([key]) => key === 'k3'))
+  // Every question ends on what an extension can do: changed code in which nothing was found, and an update.
+  assert.equal(await pins.checkedCode('k2', { name: 'Plain' }, 'export default class { v = 2 }', {}), null)
+  assert.equal(put.at(-1).title, 'Plain changed')
+  assert.ok(put.at(-1).description.endsWith(` ${CLOSING_SENTENCE}`), put.at(-1).description)
+  await pins.approvedUpdates([{ oldId: 'k1', latest: { id: 'bundled', name: 'Bundled', version: '2.0.0' } }], { k1: { name: 'Bundled', version: '1.0.0' } }, {})
+  assert.equal(put.at(-1).title, 'Update Bundled?')
+  assert.equal(put.at(-1).description, 'Bundled 1.0.0 to 2.0.0. An extension can fetch anything from the network while it runs. Update only if you trust where it comes from. Until then the version you have keeps running.')
 })
 
 await ok('the rules alone: an extension from the viewer\'s own folder is not pinned; a yes covers one version only', async () => {

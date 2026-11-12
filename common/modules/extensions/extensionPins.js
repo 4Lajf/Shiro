@@ -21,6 +21,7 @@
  */
 import { cache, caches } from '@/modules/cache.js'
 import { extensionQuestions } from '@/modules/extensions/extensionQuestions.js'
+import { noteExtensionCode } from '@/modules/extensions/extensionCodeNotes.js'
 
 /** The fingerprint of an extension's code. @param {string} code @returns {Promise<string>} */
 export async function codeFingerprint (code) {
@@ -132,7 +133,20 @@ export function remoteLoads (code) {
   return { count: named + unnamed + builds, hosts, unnamed, builds }
 }
 
-/** The plain sentence for a code's loads is built below. */
+/**
+ * What of a reading is ASKED about, and what is only noted (coordinator 2026-11-12, after the reader was run on real extensions):
+ * - code that loads more code from another place (a written host, or an address it works out) is asked about before it runs: a
+ *   viewer can act on "it fetches code from X";
+ * - code that can only build more code while it runs (`eval`, `new Function`, `.constructor(...)`, a timer given text,
+ *   WebAssembly) is NOT asked about: bundled libraries commonly hold such lines, and a question most extensions would trip
+ *   teaches people to press "Use it" without reading. It is one quiet line on the extension's card (`BUILDS_NOTE`).
+ * @param {ReturnType<typeof remoteLoads> | null | undefined} loads
+ */
+export const asksAboutLoads = (loads) => !!(loads?.hosts?.length || loads?.unnamed)
+export const BUILDS_NOTE = 'Shiru read its code: it can build more code while it runs.'
+/** The closing sentence of every question about an extension's code. */
+export const CLOSING = 'An extension can fetch anything from the network while it runs. Use it only if you trust where it comes from.'
+
 /**
  * The question's words for what the reading found, '' when it found nothing. Honest about its limit: the app read the text it
  * was given, and an extension can fetch anything from the network while it runs.
@@ -147,7 +161,7 @@ export function remoteLoadsSentence (loads) {
     ...(places.length ? [`It loads more code from ${from} every time it runs.`] : []),
     ...(loads.builds ? [places.length ? 'It can also build or load more code while it runs.' : 'It can build or load more code while it runs.'] : [])
   ]
-  return `Shiru read this extension's code. ${found.join(' ')} An extension can fetch anything from the network while it runs. Use it only if you trust where it comes from.`
+  return `Shiru read this extension's code. ${found.join(' ')} ${CLOSING}`
 }
 
 /** What marks one version of an extension's description: its version and where its updates come from. @param {any} config */
@@ -162,11 +176,13 @@ const keyOf = (source) => (source?.locale || [source?.update]?.flat()?.[0]) + '/
  *   write: (name: 'extensionPins' | 'extensionUpdateApprovals' | 'extensionLoadsAccepted', value: Record<string, string>) => void,
  *   ask: (question: { kind: 'update' | 'changed', title: string, description: string, yes: string, no: string, onYes: () => any }) => void,
  *   updated: (manager: any) => any,
- *   changed: (manager: any, key: string) => any
+ *   changed: (manager: any, key: string) => any,
+ *   note?: (key: string, found: { builds: boolean }) => void
  * }} deps `updated`: run the manager's update pass again (an update was approved); `changed`: drop the stored copy of `key` and
- *   load again (changed code was approved)
+ *   load again (changed code was approved); `note`: what the reading of the code that runs found and is not asked about (the
+ *   card's quiet line)
  */
-export function createExtensionPins ({ read, write, ask, updated, changed }) {
+export function createExtensionPins ({ read, write, ask, updated, changed, note }) {
   /** Questions already put this run, so a start asks once. */
   const asked = new Set()
   /** Extensions whose update the viewer approved: the code fetched next for one of these sets its pin. */
@@ -202,7 +218,7 @@ export function createExtensionPins ({ read, write, ask, updated, changed }) {
         ask({
           kind: 'update',
           title: fresh.length > 1 ? `Update ${fresh.length} extensions?` : `Update ${current?.[fresh[0].oldId]?.name || fresh[0].latest?.name || 'this extension'}?`,
-          description: `${names.join(', ')}. An extension can use the network for you. Update only if you trust where it comes from. Until then the version you have keeps running.`,
+          description: `${names.join(', ')}. An extension can fetch anything from the network while it runs. Update only if you trust where it comes from. Until then the version you have keeps running.`,
           yes: 'Update',
           no: 'Not now',
           onYes: () => {
@@ -230,8 +246,9 @@ export function createExtensionPins ({ read, write, ask, updated, changed }) {
       const loads = remoteLoads(code)
       if (!held[key] || renewing.has(key)) {
         // About to become the pinned code (just added, or an approved update). When it loads more code from elsewhere, the viewer
-        // is told where from first; until the answer it does not run (an update's old copy keeps running).
-        if (loads.count && (read('extensionLoadsAccepted') || {})[key] !== fingerprint) {
+        // is told where from first; until the answer it does not run (an update's old copy keeps running). Code that can only
+        // build more code is not asked about (`asksAboutLoads`).
+        if (asksAboutLoads(loads) && (read('extensionLoadsAccepted') || {})[key] !== fingerprint) {
           if (!asked.has(`loads:${key}:${fingerprint}`)) {
             asked.add(`loads:${key}:${fingerprint}`)
             ask({
@@ -250,15 +267,19 @@ export function createExtensionPins ({ read, write, ask, updated, changed }) {
         }
         renewing.delete(key)
         write('extensionPins', { ...held, [key]: fingerprint })
+        note?.(key, { builds: loads.builds > 0 })
         return code
       }
-      if (held[key] === fingerprint) return code
+      if (held[key] === fingerprint) {
+        note?.(key, { builds: loads.builds > 0 })
+        return code
+      }
       if (!asked.has(`changed:${key}:${fingerprint}`)) {
         asked.add(`changed:${key}:${fingerprint}`)
         ask({
           kind: 'changed',
           title: `${name} changed`,
-          description: ['Its code is no longer what you added, and no update was announced. Shiru does not run the new code unless you say so.', remoteLoadsSentence(loads)].filter(Boolean).join(' '),
+          description: ['Its code is no longer what you added, and no update was announced. Shiru does not run the new code unless you say so.', remoteLoadsSentence(loads) || CLOSING].join(' '),
           yes: 'Use the new code',
           no: 'Keep it out',
           onYes: () => {
@@ -299,6 +320,7 @@ export const extensionPins = createExtensionPins({
   read: (name) => cache.getEntry(caches.EXTENSIONS, name) || {},
   write: (name, value) => cache.setEntry(caches.EXTENSIONS, name, value),
   ask: (question) => { extensionQuestions.put(question) },
+  note: (key, found) => noteExtensionCode(key, found),
   updated: (manager) => {
     const sources = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
     return manager.updateExtensions(sources, cache.getEntry(caches.EXTENSIONS, 'repositorySources') || {})

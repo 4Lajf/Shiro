@@ -3,6 +3,7 @@
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
   import ShiruSourceCard from '@/routes/settings/components/ShiruSourceCard.svelte'
   import ExtensionQuestions from '@/routes/settings/components/ExtensionQuestions.svelte'
+  import ExtensionCodeNote from '@/routes/settings/components/ExtensionCodeNote.svelte'
   import ConfirmButton from '@/components/inputs/ConfirmButton.svelte'
   import Spinner from '@/components/Spinner.svelte'
   import { stringToHex, capitalize, debounce } from '@/modules/util.js'
@@ -233,6 +234,7 @@
                   {#if enabled && shiruSourceEnabled(settings)}
                     <div class='text-warning-dim font-size-12 mb-5'>Not running while Shiru is on.</div>
                   {/if}
+                  <ExtensionCodeNote {key} />
                   {#if extension?.description}
                     <div class='text-muted pre-wrap text-break-word'>
                       {@html parseSafeMarkdown(extension.description.slice(0, 500) + (extension.description.length > 500 ? '...' : ''))}
