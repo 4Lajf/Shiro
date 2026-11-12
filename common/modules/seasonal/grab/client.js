@@ -613,8 +613,7 @@ async function takeBeside (target, served) {
 export async function secondBeside ({ anilistId, episode, hash, kept, since }) {
   const beside = { hash: String(hash || '').toLowerCase(), kept: Number(kept) || 0, since: Number(since) || Date.now(), took: false }
   try {
-    while (sweepPromise) await sweepPromise.catch(() => {})
-    await checkNow({ manual: false, anilistId, episode, beside })
+    await checkEpisode({ anilistId, episode, beside })
   } catch (e) {
     debug('asking for a second download failed', e)
   }
@@ -839,11 +838,12 @@ export const DOWNLOADS_PER_CHECK = MAX_ENQUEUES_PER_SWEEP
 /**
  * Look at one episode now. A sweep already running is waited for first: `checkNow` would hand back that sweep and the episode
  * would not be looked at.
- * @param {{ anilistId: number, episode: number, statuses?: string[] | null, askedMedia?: any }} o
+ * @param {{ anilistId: number, episode: number, statuses?: string[] | null, askedMedia?: any, event?: boolean, beside?: any }} o
+ *   `beside`: the silent download a second one is asked for beside (`secondBeside`)
  */
-async function checkEpisode ({ anilistId, episode, statuses = null, askedMedia = null, event = false }) {
+async function checkEpisode ({ anilistId, episode, statuses = null, askedMedia = null, event = false, beside = null }) {
   while (sweepPromise) await sweepPromise.catch(() => {})
-  return checkNow({ manual: false, anilistId, episode, statuses, askedMedia, event })
+  return checkNow({ manual: false, anilistId, episode, statuses, askedMedia, event, beside })
 }
 
 /**
