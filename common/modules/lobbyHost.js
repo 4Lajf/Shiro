@@ -46,11 +46,14 @@
 /** How long a host must be out of a member's reach before that member accepts, or signs, a take-over. */
 export const HOST_GONE_MS = 10_000
 /**
- * The host's beat: every this often the host says a signed "still here" to each connection that proved its key (a line like
- * any other a member says: for that connection, to that member, numbered, so nobody can make, replay or redirect one). A
- * member counts its host as in reach only while those arrive: an open connection alone says nothing, since whoever carries
- * it can hold it open after the host is gone. 174 bytes each as sent (measured in the test), 30 a minute: about 5 kB a
- * minute for each connection, and one signature made by the host and one checked by the member.
+ * The beat of "are you there": every this often a member sends each connection that proved its key a fresh number, and the
+ * other side answers with a signed "still here" that carries it (a line like any other a member says: for that connection,
+ * to that member, numbered). A member is IN REACH only while such answers arrive, counted from the moment the number was
+ * SENT: an open connection alone says nothing, since whoever carries it can hold it open after the member is gone, and an
+ * answer saved up or passed on late is worth no more than the moment its number was asked. This holds for the host and for
+ * every member whose presence the take-over rule looks at. Measured in the test: 79 bytes asked and 204 answered as sent,
+ * 30 of each a minute each way: 8.5 kB a minute sent and as much received for each connection (a lobby of 10: about 77 kB
+ * a minute each way for a member, and 9 signatures made and 9 checked every beat; a lobby of 30: about 250 kB and 29).
  */
 export const BEAT_MS = 2_000
 /** Most members on a host's list, and most hand-overs and take-overs in a lobby's chain. */
@@ -216,11 +219,12 @@ export function chainWins (theirs, mine) {
  *   onSaid?: (peer: any, id: string, what: string, words: any) => void,
  *   now?: () => number,
  *   random?: () => string,
+ *   sleptMs?: number,
  *   subtle?: SubtleCrypto
  * }} o `send`: hand a message to one connection; `onHost`: the host is known or changed; `onPick`: the host named a
  *   download (never called for one the host did not sign); `onMembers`: the host's list changed (ids in join order)
  */
-export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = () => {}, onMembers = () => {}, onProven = () => {}, onSaid = () => {}, now = Date.now, random = () => toHex(globalThis.crypto.getRandomValues(new Uint8Array(16))), subtle = globalThis.crypto.subtle }) {
+export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = () => {}, onMembers = () => {}, onProven = () => {}, onSaid = () => {}, now = Date.now, random = () => toHex(globalThis.crypto.getRandomValues(new Uint8Array(16))), sleptMs = 5_000, subtle = globalThis.crypto.subtle }) {
   const known = new Map()
   /** @type {Map<any, { nonce: string, key?: string, id?: string, proven: boolean, told?: string }>} */
   const peers = new Map()
@@ -252,10 +256,13 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
   const iAmHost = () => !!chain && hostKey() === key.publicKey
   const proven = () => [...peers].filter(([, peer]) => peer.proven)
   const reachable = (publicKey) => publicKey === key.publicKey || proven().some(([, peer]) => peer.key === publicKey)
-  // The host is here while a connection that proved its key is open AND a signed line of its own (its "still here", `BEAT_MS`)
-  // arrived within the wait. `hostSeenAt` is the last such sign of life, never merely "the connection is open".
-  const hostHere = () => iAmHost() || (reachable(hostKey()) && now() - hostSeenAt < HOST_GONE_MS)
-  let beatAt = -Infinity
+  // In reach: a connection that proved the member's key is open AND it answered a number this member asked it within the
+  // wait (`ask`; the time counted is when the number was sent). `hostSeenAt` is the host's last such sign of life (or the
+  // moment this member began to follow it), never merely "the connection is open".
+  const fresh = (publicKey) => publicKey === key.publicKey || proven().some(([, peer]) => peer.key === publicKey && now() - peer.freshAt < HOST_GONE_MS)
+  const hostHere = () => iAmHost() || fresh(hostKey())
+  let askedAt = -Infinity
+  let tickedAt = now()
   const state = () => ({ kind: 'state', chain, list, pick })
   /** Tell one connection what this member holds; never the same thing twice in a row (two members that disagree would otherwise answer each other for ever). */
   const tell = (peer) => {
@@ -420,7 +427,7 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
     if (now() - hostSeenAt < HOST_GONE_MS) return false // the host's last signed sign of life is that recent
     const order = (list && list.term === link.term && list.seq >= link.list.seq ? list : link.list).members
     const place = order.indexOf(link.by)
-    return place >= 0 && !order.slice(0, place).some((member) => member !== hostKey() && member !== key.publicKey && reachable(member)) &&
+    return place >= 0 && !order.slice(0, place).some((member) => member !== hostKey() && member !== key.publicKey && fresh(member)) &&
       !(order.indexOf(key.publicKey) >= 0 && order.indexOf(key.publicKey) < place)
   }
 
@@ -461,8 +468,16 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
     send(peer, { kind: 'said', what, words, seq, sig: await key.sign(text) })
     return true
   }
-  /** As host: the signed "still here" to every connection that proved its key. */
-  const beat = async () => { for (const [peer] of proven()) await sayTo(peer, 'here', null) }
+  /** Ask every connection that proved its key whether it is there: a fresh number, answered with a signed "still here". */
+  const ask = () => {
+    const at = now()
+    for (const [peer, entry] of proven()) {
+      const number = random()
+      entry.asked.set(number, at)
+      if (entry.asked.size > 8) entry.asked.delete(entry.asked.keys().next().value)
+      send(peer, { kind: 'ask', n: number })
+    }
+  }
 
   /**
    * What `tick` looks at, and what is looked at again the moment the host's line closes: a take-over that had to wait, and
@@ -487,7 +502,7 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
     }
     if (iAmHost() || !list || list.term !== term() || now() - hostSeenAt < HOST_GONE_MS || chain.links.length >= MOST_LINKS) return
     const place = list.members.indexOf(key.publicKey)
-    if (place < 0 || list.members.slice(0, place).some((member) => member !== hostKey() && reachable(member))) return
+    if (place < 0 || list.members.slice(0, place).some((member) => member !== hostKey() && fresh(member))) return
     const link = { kind: 'takeover', term: term(), list, by: key.publicKey }
     const next = { creator: chain.creator, links: [...chain.links, { ...link, sig: await key.sign(takeoverText(code, link)) }] }
     await follow(next, [...hosts, key.publicKey], 'takeover')
@@ -508,7 +523,7 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
     /** A connection opened: say hello with this member's key and a fresh number for the other side to sign. */
     connected (peer) {
       const nonce = random()
-      peers.set(peer, { nonce, proven: false, sent: 0, got: 0 })
+      peers.set(peer, { nonce, proven: false, sent: 0, got: 0, at: now(), freshAt: -Infinity, asked: new Map(), answeredAt: -Infinity })
       send(peer, { kind: 'hello', key: key.publicKey, nonce })
     },
 
@@ -543,7 +558,9 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
           if (entry.proven || !entry.key) return
           if (!await signedBy(entry.key, proofText(code, entry.id, key.id, entry.nonce), message.sig, subtle)) return
           entry.proven = true
-          if (entry.key === hostKey()) hostSeenAt = now()
+          // The proof answers the number of this member's hello: the other side was there when that was sent.
+          entry.freshAt = entry.at
+          if (entry.key === hostKey()) hostSeenAt = Math.max(hostSeenAt, entry.at)
           await hostSeen()
           if (waiting) passToHost(waiting.theirs) // a take-over it was told before it could reach the host
           if (iAmHost()) await signList()
@@ -562,9 +579,22 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
           try { text = saidText(code, entry.id, key.id, entry.nonce, message.seq, message.what, message.words) } catch (_) { return }
           if (text.length > MOST_SAID || !await signedBy(entry.key, text, message.sig, subtle)) return
           entry.got = message.seq
-          if (entry.key === hostKey()) hostSeenAt = now() // any signed line of the host's is a sign of life
-          if (message.what === 'here') return // a "still here": nothing for the caller
+          if (message.what === 'here') {
+            // The answer to a number this member asked on this connection: the other side was there when it was asked.
+            // A number never asked here, or answered before, counts for nothing. Nothing of it is for the caller.
+            const at = entry.asked.get(message.words)
+            if (at === undefined) return
+            entry.asked.delete(message.words)
+            entry.freshAt = Math.max(entry.freshAt, at)
+            if (entry.key === hostKey()) hostSeenAt = Math.max(hostSeenAt, at)
+            return
+          }
           onSaid(peer, entry.id, message.what, message.words)
+        } else if (message.kind === 'ask') {
+          // "Are you there": answered with a signed "still here" carrying the number; twice a second at most for a connection.
+          if (!entry.proven || !isFreshNumber(message.n) || now() - entry.answeredAt < 500) return
+          entry.answeredAt = now()
+          await sayTo(peer, 'here', message.n)
         }
       })
     },
@@ -594,7 +624,7 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
     handOver (id) {
       return queued(async () => {
         if (!iAmHost() || !list) return false
-        for (const member of list.members) if (member !== key.publicKey && await memberId(member, subtle) === id && reachable(member)) return handTo(member)
+        for (const member of list.members) if (member !== key.publicKey && await memberId(member, subtle) === id && fresh(member)) return handTo(member)
         return false
       })
     },
@@ -603,22 +633,35 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
     leaving () {
       return queued(async () => {
         if (closed) return
-        const next = iAmHost() && list ? list.members.find((member) => member !== key.publicKey && reachable(member)) : null
+        const next = iAmHost() && list ? list.members.find((member) => member !== key.publicKey && fresh(member)) : null
         if (next) await handTo(next, { left: true })
         closed = true
       })
     },
 
     /**
-     * Called every second or so. The host says its "still here" at its beat. A member whose host has given no signed sign of
-     * life for long enough, and who is the first member of the host's list it can reach (itself), takes over.
+     * Called every second or so. At its beat the member asks every connection whether it is there. A member whose host has
+     * given no sign of life for long enough, and who is the first member of the host's list in reach (itself), takes over.
      */
     tick () {
       return queued(async () => {
-        if (closed || !chain) return
-        if (iAmHost() && now() - beatAt >= BEAT_MS) { beatAt = now(); await beat() }
-        await look()
+        if (closed) return
+        // This member's own clock jumped (the computer slept, the page got no timer): the time it was away is counted
+        // against nobody, or it would wake up, find every answer old and take the lobby over from a host that is there.
+        const away = now() - tickedAt
+        tickedAt = now()
+        if (away > sleptMs) {
+          hostSeenAt += away
+          for (const [, entry] of peers) entry.freshAt += away
+        }
+        if (now() - askedAt >= BEAT_MS) { askedAt = now(); ask() }
+        if (chain) await look()
       })
+    },
+
+    /** For tests with a clock moved by hand: ask every connection now, whatever the beat. */
+    ask () {
+      return queued(async () => { if (!closed) { askedAt = now(); ask() } })
     },
 
     /** The creator starts its lobby: it is the host, and its list is itself. */

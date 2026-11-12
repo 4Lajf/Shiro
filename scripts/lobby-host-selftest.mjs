@@ -77,7 +77,7 @@ x.close = (peer) => {
 }
 const { W2GClient } = await import('../common/routes/w2g/components/w2g.js')
 const { linkedMagnet } = await import('../common/modules/linkDownload.js')
-const { makeMemberKey, creatorOf, lobbyCodeFor } = await import('../common/modules/lobbyHost.js')
+const { makeMemberKey, creatorOf, lobbyCodeFor, HOST_GONE_MS } = await import('../common/modules/lobbyHost.js')
 
 let passed = 0
 // Every case runs twice: with one connection between two members, and with two (`x.channels`: the real network gives one per
@@ -851,7 +851,7 @@ await ok('the host\'s name is always the bare one: a member that stood in the lo
   first.client.destroy(); second.client.destroy()
 })
 
-await ok('the host says a signed "still here" at its beat to every member\'s connection; a member that is not the host says none', async () => {
+await ok('every member asks each connection "are you there" at the beat and answers with a signed "still here"; nothing of it reaches the page', async () => {
   reset()
   const host = await member()
   const viewer = await member(host.client.code)
@@ -862,12 +862,25 @@ await ok('the host says a signed "still here" at its beat to every member\'s con
   const atViewer = stranger(viewer, 'listener-2')
   await proveTo(atHost, host, key, 'listener')
   await proveTo(atViewer, viewer, key, 'listener')
-  const beats = (side) => side.got.filter((event) => event.type === 'host' && event.payload.kind === 'said' && event.payload.what === 'here')
-  await until('two of them from the host', () => beats(atHost).length >= 2, 9000)
-  assert.equal(beats(atViewer).length, 0, 'none from a member that is not the host')
-  assert.deepEqual(Object.keys(beats(atHost)[0].payload).sort(), ['kind', 'seq', 'sig', 'what', 'words'])
-  // It is no chat line and no hello: nothing of it reaches the page.
-  assert.equal(viewer.client.messages.value.length, 0)
+  const asks = (side) => side.got.filter((event) => event.type === 'host' && event.payload.kind === 'ask')
+  const answers = (side) => side.got.filter((event) => event.type === 'host' && event.payload.kind === 'said' && event.payload.what === 'here')
+  await until('the host and the viewer each asked it twice', () => asks(atHost).length >= 2 && asks(atViewer).length >= 2, 9000)
+  assert.ok(asks(atHost).every((event) => /^[0-9a-f]{32}$/.test(event.payload.n)) && new Set(asks(atHost).map((event) => event.payload.n)).size === asks(atHost).length, 'a fresh number each time')
+  assert.deepEqual([answers(atHost).length, answers(atViewer).length], [0, 0], 'nobody says "still here" unasked')
+  // Asked, each answers with its own signed line carrying the number.
+  const number = 'cd'.repeat(16)
+  atHost.say({ type: 'host', payload: { kind: 'ask', n: number } })
+  atViewer.say({ type: 'host', payload: { kind: 'ask', n: number } })
+  await until('both answered', () => answers(atHost).length === 1 && answers(atViewer).length === 1)
+  assert.deepEqual([answers(atHost)[0].payload.words, answers(atViewer)[0].payload.words], [number, number])
+  atHost.say({ type: 'host', payload: { kind: 'ask', n: 'not a number the app makes' } })
+  await quiet()
+  assert.equal(answers(atHost).length, 1, 'anything else is not answered')
+  assert.equal(viewer.client.messages.value.length + host.client.messages.value.length, 0, 'none of it is a chat line')
+  // The two real members keep each other in reach by it: after more than the wait, the host is still the host for both.
+  await quiet(HOST_GONE_MS + 2500)
+  assert.equal(viewer.client.hostId, host.client.memberId)
+  assert.equal(viewer.hosts.length, 1, 'no host change while the host is there')
   host.client.destroy(); viewer.client.destroy()
 })
 

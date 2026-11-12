@@ -9,9 +9,11 @@ let passed = 0
 const ok = async (name, fn) => { await fn(); passed++; console.log(`  ok ${name}`) }
 
 /** A lobby in one process: members, the connections between them, the messages on their way, and a clock. */
-async function world () {
+async function world ({ sleptMs = Infinity } = {}) {
   let time = 1_000_000
   const pending = []
+  /** Everything a member handed to a connection, in order: who, to whom, what. */
+  const sent = []
   const members = new Map()
   const creatorKey = await makeMemberKey()
   const code = lobbyCodeFor('0123456789abcdef', creatorKey.id)
@@ -23,7 +25,9 @@ async function world () {
       code,
       key,
       now: () => time,
-      send: (peer, message) => pending.push({ to: peer.other, from: peer.back, message: JSON.parse(JSON.stringify(message)) }),
+      // (The tests move the clock in jumps; a jump is not this member having slept, but for the one case that says so.)
+      sleptMs,
+      send: (peer, message) => { sent.push({ from: name, to: peer.peerOf, message: JSON.parse(JSON.stringify(message)) }); pending.push({ to: peer.other, from: peer.back, message: JSON.parse(JSON.stringify(message)) }) },
       onHost: (host) => member.hosts.push(host),
       onPick: (pick) => member.picks.push(pick),
       onMembers: (ids) => member.lists.push(ids)
@@ -40,6 +44,8 @@ async function world () {
     key ||= await makeMemberKey()
     const member = { name, key, links: new Map(), got: [], hosts: [], picks: [], lists: [] }
     let line = Promise.resolve()
+    /** What it knows of the member at the far end of each connection, to answer it. */
+    const far = new Map()
     member.lobby = {
       connected: (peer) => pending.push({ to: peer.other, from: peer.back, message: { kind: 'hello', key: key.publicKey, nonce: 'c0'.repeat(16) } }),
       disconnected: () => {},
@@ -50,7 +56,17 @@ async function world () {
         if (message.kind === 'hello') {
           line = line.then(async () => {
             const sig = await key.sign(`shiru-lobby|proof|${code}|${key.id}|${await memberId(message.key)}|${message.nonce}`)
+            far.set(peer, { id: await memberId(message.key), nonce: message.nonce, sent: 0 })
             pending.push({ to: peer.other, from: peer.back, message: { kind: 'proof', sig } })
+          })
+        } else if (message.kind === 'ask' && !member.silent) {
+          // It answers "are you there" the way a member does: a signed "still here" carrying the number.
+          line = line.then(async () => {
+            const to = far.get(peer)
+            if (!to) return
+            const seq = ++to.sent
+            const sig = await key.sign(['shiru-lobby', 'said', code, key.id, to.id, to.nonce, seq, 'here', JSON.stringify(message.n)].join('|'))
+            pending.push({ to: peer.other, from: peer.back, message: { kind: 'said', what: 'here', words: message.n, seq, sig } })
           })
         }
         return line
@@ -111,11 +127,12 @@ async function world () {
   /** Everybody connected to everybody. */
   const mesh = async (...list) => { for (const a of list) for (const b of list) if (a.name < b.name && !a.links.has(b.name)) await connect(a, b) }
   /**
-   * A second passes for the members named. A host that is alive says its signed "still here" at its beat whatever the test
-   * looks at, so every living host ticks first (one a test killed or silenced is no longer among `members`).
+   * The members named look at the lobby. Whatever the test looks at, time passed for everybody: every member that is alive
+   * has asked every connection whether it is there and has its answers (one a test killed or silenced is no longer among
+   * `members`, and answers nobody).
    */
   const tick = async (...list) => {
-    for (const member of members.values()) if (member.lobby.isHost === true && !list.includes(member)) await member.lobby.tick()
+    for (const member of members.values()) if (member.lobby.ask) await member.lobby.ask()
     await settle()
     for (const member of list) await member.lobby.tick()
     await settle()
@@ -147,7 +164,7 @@ async function world () {
     }
     await settle()
   }
-  return { code, join, puppet, connect, disconnect, mesh, settle, tick, kill, silence, members, wait: (ms) => { time += ms }, creatorKey, inject: (to, from, message) => to.lobby.receive(to.links.get(from.name), message) }
+  return { code, join, puppet, connect, disconnect, mesh, settle, tick, kill, silence, sent, members, wait: (ms) => { time += ms }, creatorKey, inject: (to, from, message) => to.lobby.receive(to.links.get(from.name), message) }
 }
 const hostOf = async (member) => member.lobby.hostId()
 
@@ -694,90 +711,180 @@ await ok('the proof of a key counts for one connection: a member on two connecti
   assert.deepEqual(lists.host, [creatorKey.id])
 })
 
-// ---------- the host's signed "still here" (coordinator 2026-11-12 16:38 B; security audit's leftover, its section 9) ----------
+// ---------- "are you there" and the signed "still here" (coordinator 2026-11-12 16:38 B; security audit 17:18, sections 9-11) ----------
 await ok('a host that fell silent on a line someone holds open is out of reach: after the wait the next in line is followed, with its download', async () => {
   const w = await world()
   const host = await w.join('host')
-  const b = await w.join('next') // (the test's world lists members in the order of their names)
+  const next = await w.join('next') // (the test's world lists members in the order of their names)
   const v = await w.join('v')
-  const c = await w.join('x')
-  await w.mesh(host, b, v, c)
-  const beats = []
+  const x = await w.join('x')
+  await w.mesh(host, next, v, x)
+  // What reaches v, and what v sends: counted, and the host's answers to v can be held back (a party in between).
+  const hostLink = v.links.get('host')
+  const answers = []
+  const held = []
+  let holding = false
   const heard = v.lobby.receive
-  v.lobby.receive = (peer, message) => { if (message?.kind === 'said' && message.what === 'here') beats.push(message); return heard(peer, message) }
-  // A minute with the host there and nothing happening but its "still here": nobody takes over.
-  for (let second = 0; second < 60; second++) { w.wait(1000); await w.tick(host, b, v, c) }
-  for (const member of [host, b, v, c]) assert.equal(await hostOf(member), host.key.id, member.name)
+  v.lobby.receive = (peer, message) => {
+    if (peer === hostLink && message?.kind === 'said' && message.what === 'here') { answers.push(message); if (holding) { held.push(message); return Promise.resolve() } }
+    return heard(peer, message)
+  }
+  // A minute with everybody there and nothing happening: nobody takes over.
+  for (let second = 0; second < 60; second++) { w.wait(1000); await w.tick(host, next, v, x) }
+  for (const member of [host, next, v, x]) assert.equal(await hostOf(member), host.key.id, member.name)
   assert.equal(v.hosts.length, 1, 'no host change in a minute of nothing')
-  assert.equal(beats.length, 60_000 / BEAT_MS, 'one "still here" every beat')
-  const bytes = JSON.stringify({ type: 'host', payload: beats.at(-1) }).length
-  assert.ok(bytes < 260, `a "still here" is ${bytes} bytes as sent`)
-  console.log(`     measured: a "still here" is ${bytes} bytes as sent; ${60_000 / BEAT_MS} a minute = ${Math.round(bytes * 60_000 / BEAT_MS / 100) / 10} kB a minute for each connection`)
-  // The host drops out with no word. b and c see their lines to it close. v's line to it is held open by whoever carries it:
-  // v is never told it closed. Whoever holds it hands v the host's last "still here" again, the same under later numbers and
-  // one with no signature worth the name; and c, a member that is not the host, says "still here" lines of its own.
+  assert.equal(answers.length, 60, 'the host answered every time v asked (the test asks once a second; the app every beat)')
+  const asked = JSON.stringify({ type: 'host', payload: { kind: 'ask', n: 'ab'.repeat(16) } }).length
+  const answered = JSON.stringify({ type: 'host', payload: answers.at(-1) }).length
+  assert.ok(asked < 100 && answered < 300, `${asked} and ${answered} bytes as sent`)
+  const beats = 60_000 / BEAT_MS
+  console.log(`     measured: "are you there" is ${asked} bytes as sent, the signed "still here" ${answered}; ${beats} of each a minute each way = ${Math.round((asked + answered) * beats / 100) / 10} kB a minute sent and as much received, for each connection`)
+  // The party in between now holds the host's answers back, and after ten seconds of that the host drops out with no word.
+  // next and x see their lines to it close; v's stays open. The held answers are then handed to v one a second, with the
+  // host's last one again, the same under later numbers, and one with no signature worth the name; and x, a member that is
+  // not the host, goes on answering v as it should.
+  holding = true
+  for (let second = 0; second < 9; second++) { w.wait(1000); await w.tick(host, next, v, x) }
+  assert.equal(await hostOf(v), host.key.id, 'nobody told v of another host yet')
+  holding = false
   await w.silence(host, v)
-  const genuine = beats.at(-1)
+  assert.ok(held.length >= 9, 'answers were saved up')
+  const genuine = answers.at(-1)
   let followedAfter = null
   for (let second = 1; second <= 14 && followedAfter == null; second++) {
     w.wait(1000)
+    const saved = held.shift()
+    if (saved) await w.inject(v, host, saved)
     await w.inject(v, host, genuine)
-    await w.inject(v, host, { ...genuine, seq: genuine.seq + second })
-    await w.inject(v, host, { kind: 'said', what: 'here', words: null, seq: genuine.seq + 100 + second, sig: 'AAAA' })
-    await c.lobby.say(c.links.get('v'), 'here', null)
-    await w.tick(b, v, c)
-    if (await hostOf(v) === b.key.id) followedAfter = second
+    await w.inject(v, host, { ...genuine, seq: genuine.seq + 500 + second })
+    // (the number v asked last, which the host never answered: only the signature stands between this line and "in reach")
+    const unanswered = w.sent.findLast((entry) => entry.from === 'v' && entry.to === 'host' && entry.message.kind === 'ask').message.n
+    await w.inject(v, host, { kind: 'said', what: 'here', words: unanswered, seq: genuine.seq + 900 + second, sig: genuine.sig })
+    await w.tick(next, v, x)
+    if (await hostOf(v) === next.key.id) followedAfter = second
   }
-  assert.ok(followedAfter != null && followedAfter >= 8 && followedAfter <= 12, `v followed the next in line ${followedAfter} s after the host dropped out (the wait is 10 s from its last "still here")`)
+  assert.ok(followedAfter != null && followedAfter >= 8 && followedAfter <= 12, `v followed the next in line ${followedAfter} s after the host dropped out: the saved answers bought nothing`)
   assert.equal(v.hosts.at(-1).why, 'takeover')
-  for (const member of [b, v, c]) assert.equal(await hostOf(member), b.key.id, member.name)
-  await b.lobby.pick('magnet:?xt=urn:btih:' + 'b'.repeat(40))
+  for (const member of [next, v, x]) assert.equal(await hostOf(member), next.key.id, member.name)
+  await next.lobby.pick('magnet:?xt=urn:btih:' + 'b'.repeat(40))
   await w.settle()
-  assert.equal(v.picks.at(-1)?.hostId, b.key.id, 'and is told the new host\'s download')
+  assert.equal(v.picks.at(-1)?.hostId, next.key.id, 'and is told the new host\'s download')
 })
 
 await ok('a take-over told while the host still seemed in reach is kept, and followed once this member has waited the wait itself', async () => {
   const w = await world()
   const host = await w.join('host')
-  const b = await w.join('next') // (the test's world lists members in the order of their names)
+  const next = await w.join('next')
   const v = await w.join('v')
-  await w.mesh(host, b, v)
+  await w.mesh(host, next, v)
   w.wait(1000)
-  await w.tick(host, b, v)
-  // Three seconds on, the host says one more line to v alone (any signed line of the host's is a sign of life), and drops
-  // out; v's line to it is held open. So b has waited the wait three seconds before v has.
+  await w.tick(host, next, v)
+  // Three seconds on, v alone asks the host once more and is answered; then the host drops out and v's line to it is held
+  // open. So `next` has waited the wait three seconds before v has.
   w.wait(3000)
-  await host.lobby.say(host.links.get('v'), 'message', 'One more thing.')
+  await v.lobby.ask()
   await w.settle()
   await w.silence(host, v)
   const seen = []
   for (let second = 1; second <= 16; second++) {
     w.wait(1000)
-    await w.tick(b, v)
-    seen.push([b.lobby.isHost, await hostOf(v) === b.key.id])
+    await w.tick(next, v)
+    seen.push([next.lobby.isHost, await hostOf(v) === next.key.id])
   }
   const tookOver = seen.findIndex(([took]) => took) + 1
   const followed = seen.findIndex(([, follows]) => follows) + 1
-  assert.ok(tookOver > 0 && followed > tookOver, `b took over at second ${tookOver}; v, told too early, kept it and followed at second ${followed}`)
+  assert.ok(tookOver > 0 && followed > tookOver, `the next in line took over at second ${tookOver}; v, told too early, kept it and followed at second ${followed}`)
   assert.ok(followed - tookOver >= 2 && followed - tookOver <= 4, 'about the three seconds v was behind')
   assert.equal(v.hosts.at(-1).why, 'takeover')
 })
 
-await ok('a viewer that is itself next in line takes over after the wait, also when its line to the silent host is held open', async () => {
+await ok('a viewer takes over after the wait when the host is silent on a held line, and when the member before it in line is too', async () => {
+  // v is next in line; its line to the silent host is held open.
+  {
+    const w = await world()
+    const host = await w.join('host')
+    const v = await w.join('v')
+    await w.mesh(host, v)
+    w.wait(1000)
+    await w.tick(host, v)
+    await w.silence(host, v)
+    w.wait(HOST_GONE_MS - 1000)
+    await w.tick(v)
+    assert.equal(v.lobby.isHost, false, 'not before the wait is over')
+    w.wait(2000)
+    await w.tick(v)
+    assert.equal(v.lobby.isHost, true)
+    assert.equal(v.hosts.at(-1).why, 'takeover')
+  }
+  // The host and the member next in line are both gone, and v's line to THAT member is held open (the audit's section 11):
+  // a member that answers nothing is not in reach, so v, the first one that is, takes over.
+  {
+    const w = await world()
+    const host = await w.join('host')
+    const next = await w.join('next')
+    const v = await w.join('v')
+    await w.mesh(host, next, v)
+    w.wait(1000)
+    await w.tick(host, next, v)
+    // (The host goes first: while it is there it would sign a list without the member it lost, and v would simply be next.)
+    await w.silence(host)
+    await w.silence(next, v)
+    assert.deepEqual(v.lists.at(-1), [host.key.id, next.key.id, v.key.id], 'the list v holds still has that member before it')
+    w.wait(HOST_GONE_MS - 2000)
+    await w.tick(v)
+    assert.equal(v.lobby.isHost, false, 'not before the wait is over')
+    w.wait(4000)
+    await w.tick(v)
+    assert.equal(v.lobby.isHost, true, 'the held line to the member before it does not keep it waiting for ever')
+  }
+})
+
+await ok('an answer handed on late counts from the moment its number was asked, not from when it arrives', async () => {
   const w = await world()
   const host = await w.join('host')
   const v = await w.join('v')
   await w.mesh(host, v)
   w.wait(1000)
   await w.tick(host, v)
+  // v asks; the host answers; whoever carries the line keeps the answer for eight seconds, in which the host drops out.
+  const hostLink = v.links.get('host')
+  const kept = []
+  const heard = v.lobby.receive
+  v.lobby.receive = (peer, message) => (peer === hostLink && message?.kind === 'said' && message.what === 'here') ? (kept.push(message), Promise.resolve()) : heard(peer, message)
+  w.wait(1000)
+  await v.lobby.ask()
+  await w.settle()
+  assert.equal(kept.length, 1, 'the host answered, and the answer is on its way')
+  v.lobby.receive = heard
+  w.wait(8000)
   await w.silence(host, v)
-  w.wait(HOST_GONE_MS - 1000)
+  await w.inject(v, host, kept[0])
+  await w.settle()
+  // Three seconds later the number was asked eleven seconds ago. That is what counts: v, next in line, takes over.
+  w.wait(3000)
   await w.tick(v)
-  assert.equal(v.lobby.isHost, false, 'not before the wait is over')
-  w.wait(2000)
-  await w.tick(v)
-  assert.equal(v.lobby.isHost, true)
-  assert.equal(v.hosts.at(-1).why, 'takeover')
+  assert.equal(v.lobby.isHost, true, 'the answer said the host was there when it was ASKED, eleven seconds ago; arriving three seconds ago it would have bought seven more')
+})
+
+await ok('a member whose own clock jumped (the computer slept) does not take the lobby over when it wakes', async () => {
+  const w = await world({ sleptMs: 5000 })
+  const host = await w.join('host')
+  const v = await w.join('v')
+  await w.mesh(host, v)
+  for (let second = 0; second < 5; second++) { w.wait(1000); await w.tick(host, v) }
+  // A minute passes in which v runs nothing at all: no question asked, none of its timers. The host is there throughout.
+  w.wait(60_000)
+  await v.lobby.tick()
+  await w.settle()
+  assert.deepEqual([v.lobby.isHost, v.hosts.length, host.hosts.length], [false, 1, 1], 'it does not judge the host by a minute it was not there for: no take-over was made or answered')
+  for (let second = 0; second < 5; second++) { w.wait(1000); await w.tick(host, v) }
+  assert.equal(await hostOf(v), host.key.id)
+  assert.deepEqual([host.lobby.isHost, v.lobby.isHost, v.hosts.length], [true, false, 1])
+  // And a host that really is gone is still replaced after the wait, counted in seconds this member was awake for.
+  await w.kill(host)
+  let took = null
+  for (let second = 1; second <= 14 && took == null; second++) { w.wait(1000); await w.tick(v); if (v.lobby.isHost) took = second }
+  assert.ok(took >= 8 && took <= 12, `took over ${took} s after the host went`)
 })
 
 /** The latest list a member holds, as the signed record (asked of the member the way another member would be told). */
