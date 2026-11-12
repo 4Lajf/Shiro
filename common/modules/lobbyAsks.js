@@ -2,11 +2,10 @@
  * Watch Together's online lobby asks before it acts on someone else's word (security audit 2026-11-11, second pass, row 25):
  * - a `shiru://w2g/…` link opened outside the app (any web page can carry one) joined its lobby with one click;
  * - inside a lobby, whoever is its host names a torrent and every member's app added it unasked.
- * Now a link from outside asks before it joins, and a lobby asks before every download its host names: "Download" covers that
- * one pick, and the host's next pick is asked about again. (The lobby knows its host only by the id a connection states, and a
- * member can state the host's; an answer that covered later picks would have covered that member's too. Security audit
- * 2026-11-12.) "Don't download" turns down that host's picks until it leaves. Only a magnet link with its fingerprint is taken from a host, the same rule as for a link from outside
- * (linkDownload.js). What the viewer does inside the app (typing or pasting a lobby code, creating a lobby) is not asked about.
+ * Now a link from outside asks before it joins, and a lobby asks once per host whether the viewer trusts that host
+ * (`makeLobbyDownloads` below says how). Only a magnet link with its fingerprint is taken from a host, the same rule as for a
+ * link from outside (linkDownload.js). What the viewer does inside the app (typing or pasting a lobby code, creating a lobby)
+ * is not asked about.
  *
  * Pure: the caller gives the question's display (`show`: the app's toast) and what joins or adds.
  */
