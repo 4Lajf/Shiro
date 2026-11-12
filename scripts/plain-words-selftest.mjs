@@ -85,6 +85,11 @@ for (const raw of ['SABnzbd HTTP 401', 'SABnzbd HTTP 503', 'NZBGet HTTP 500', 'S
   const line = plainUsenetError(raw)
   assert.ok(line && !TECHNICAL.test(line) && !/nzb|sabnzbd|nzbget|url/i.test(line), `usenet "${raw}" -> "${line}"`)
 }
+// The app's own stop at a Usenet site's daily allowance is not the viewer's Usenet app refusing (half-built audit HB10).
+for (const raw of ['amenzb daily NZB download limit reached; Shiru waits for 00:00 UTC', 'amenzb daily API request limit reached; Shiru waits for 00:00 UTC']) {
+  assert.equal(plainUsenetError(raw), "Today's limit for that Usenet site is used up. Try again tomorrow, or choose another download.")
+}
+assert.notEqual(plainUsenetError('SABnzbd rejected NZB'), plainUsenetError('amenzb daily NZB download limit reached; Shiru waits for 00:00 UTC'))
 for (const raw of ['Could not reach syncplay.pl:8997 — check firewall or try another server', 'Could not reach a:1 (ETIMEDOUT) — port may be blocked',
   'Syncplay handshake timed out (TLS/Hello)', 'Host is required', 'Room is required', 'Connection closed', 'read ECONNRESET']) {
   const line = plainSyncplayError(raw)

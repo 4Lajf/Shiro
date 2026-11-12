@@ -255,6 +255,11 @@ const ENQUEUE_CAUSES = {
     label: 'Usenet app refused it',
     summary: 'Your Usenet app (SABnzbd or NZBGet) did not accept this download.'
   },
+  // The app's own stop at a Usenet site's allowance for the day (newznab.js `dailyLimit`); checked again by itself the next day.
+  usenet_day_limit: {
+    label: "Usenet site's limit for today reached",
+    summary: "Today's limit for that Usenet site is used up. Shiru tries again tomorrow."
+  },
   // An automatic Usenet download the server proved no files for, whose post names no video (enqueue.js; nzbSelection.js).
   usenet_no_video: {
     label: 'No video in the Usenet download',

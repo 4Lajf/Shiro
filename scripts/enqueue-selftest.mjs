@@ -205,6 +205,11 @@ res = await enqueueCandidate({ item: nzb, target, event, served: { selectedFiles
 assert.deepEqual(t.nzbs.at(-1).selection, { files: ['[Group] Show - 03.mkv'], archive: false })
 t.nzbSelection = null
 // A post that names no video is not handed over automatically: the record says so in its own words, not "your Usenet app refused it".
+// The day's limit for the post's Usenet site: its own words on the record, not "your Usenet app refused it".
+t.nzbAnswer = { ok: false, error: 'amenzb daily NZB download limit reached; Shiru waits for 00:00 UTC' }
+await enqueueCandidate({ item: nzb, target, event, served })
+assert.equal(lastRow().detail.cause, 'usenet_day_limit')
+assert.equal(enqueueCauseInfo(lastRow().detail.cause).summary, "Today's limit for that Usenet site is used up. Shiru tries again tomorrow.")
 t.nzbAnswer = { ok: false, notAutomatic: true, error: 'This Usenet download names no video file, so it was not downloaded automatically.' }
 res = await enqueueCandidate({ item: nzb, target, event, served: {} })
 assert.deepEqual(lastRow(), failedRow({ cause: 'usenet_no_video' }, { group: 'Group', title: nzb.title, link: t.nzbUrl }))

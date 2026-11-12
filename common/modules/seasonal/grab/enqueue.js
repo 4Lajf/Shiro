@@ -15,6 +15,7 @@ import { nzbFetchAuth } from './usenetIndexers.js'
 import { nzbDownloadUrl, servedNzbSelection } from './nzbDelivery.js'
 import { nzbJobOf, postOf } from './nzbJobRetry.js'
 import { usenetAppSignIn } from './usenetAppSignIn.js'
+import { USENET_DAY_LIMIT } from '@/modules/plainWords.js'
 import { releaseIndexClient } from './releaseIndexClient.js'
 import Debug from 'debug'
 
@@ -382,7 +383,8 @@ async function enqueueNzbCandidate ({ item, target, event, served }) {
   if (!res?.ok) {
     debug('the Usenet download was not handed over', res?.error)
     // Not the download program's refusal when the post named no video: the app itself did not hand it over.
-    const detail = res?.notAutomatic ? { cause: 'usenet_no_video' } : { cause: 'nzb_client_error' }
+    // Nor when the day's limit for the post's Usenet site is used up (the app's own stop: newznab.js `dailyLimit`).
+    const detail = res?.notAutomatic ? { cause: 'usenet_no_video' } : USENET_DAY_LIMIT.test(String(res?.error || '')) ? { cause: 'usenet_day_limit' } : { cause: 'nzb_client_error' }
     return failed(target, detail, { ...(event || {}), title: item.title, link: nzbUrl })
   }
 
