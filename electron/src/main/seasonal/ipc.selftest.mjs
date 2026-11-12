@@ -153,6 +153,26 @@ try {
   await call('seasonal:dismissGrab', { anilistId: 22, episode: 1 })
   assert.deepEqual([seen(moved), seen(nothing)], [false, false], 'Retry forgets both')
 
+  // A record written before the one-day rule: the stuck release sits among the "tried" ones. Reading the record moves the mark a
+  // row still names under the one-day rule, with its own time; a release that was downloaded keeps its mark.
+  {
+    const { moveOldStuckMarks, STUCK_MAX_AGE_MS } = await import('./ledger.js')
+    const longAgo = clock() - 3 * 24 * 60 * 60 * 1000
+    const old = {
+      seenHashes: { ['e1'.repeat(20)]: longAgo, ['e2'.repeat(20)]: longAgo, ['e3'.repeat(20)]: clock() - 60_000 },
+      grabs: {
+        '41:1': { anilistId: 41, episode: 1, status: 'skipped', reason: 'dead_swarm', deadRetries: 3, hash: 'e1'.repeat(20) },
+        '41:2': { anilistId: 41, episode: 2, status: 'ready', hash: 'e2'.repeat(20) },
+        '41:3': { anilistId: 41, episode: 3, status: 'failed', reason: 'dead_swarm', deadRetries: 1, hash: 'e3'.repeat(20) }
+      }
+    }
+    assert.equal(moveOldStuckMarks(old), 2, 'the two stuck releases a record names are moved')
+    assert.deepEqual(Object.keys(old.seenHashes), ['e2'.repeat(20)], 'the downloaded release stays tried')
+    assert.ok(clock() - old.stuckHashes['e1'.repeat(20)] > STUCK_MAX_AGE_MS, 'the old mark keeps its time: older than a day, so it no longer leaves the release out')
+    assert.ok(clock() - old.stuckHashes['e3'.repeat(20)] < STUCK_MAX_AGE_MS, 'a mark from a minute ago still does')
+    assert.equal(moveOldStuckMarks(old), 0, 'nothing is moved twice')
+  }
+
   // "Not wanted" from a removed download stands for 30 days; from a file deleted in the Library, until the viewer asks again.
   await call('seasonal:upsertGrab', { anilistId: 31, episode: 1, status: 'ready', hash: 'a1'.repeat(20) })
   await call('seasonal:declineGrab', { infoHash: 'a1'.repeat(20), reason: 'removed' })

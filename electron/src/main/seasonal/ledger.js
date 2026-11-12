@@ -36,6 +36,26 @@ function emptyLedger () {
 let cache = emptyLedger()
 let loaded = false
 
+/**
+ * Before the one-day rule, a release given up for moving nothing was marked among the "tried" ones, with their 45 days. The marks
+ * a record still names (an episode whose last try ended that way) are moved under the one-day rule with the time they were made,
+ * so one older than a day no longer leaves its release out (coordinator 2026-11-12: the same rule for old and new marks).
+ * @param {{ seenHashes?: Record<string, number>, stuckHashes?: Record<string, number>, grabs?: Record<string, any> }} ledger
+ * @returns {number} how many marks were moved
+ */
+export function moveOldStuckMarks (ledger) {
+  let moved = 0
+  for (const row of Object.values(ledger?.grabs || {})) {
+    const hash = row?.hash
+    if (!hash || row.reason !== 'dead_swarm' || !['failed', 'skipped'].includes(row.status) || !ledger.seenHashes?.[hash]) continue
+    ledger.stuckHashes ||= {}
+    ledger.stuckHashes[hash] ??= ledger.seenHashes[hash]
+    delete ledger.seenHashes[hash]
+    moved++
+  }
+  return moved
+}
+
 export function loadLedger () {
   if (loaded) return cache
   loaded = true
@@ -45,6 +65,7 @@ export function loadLedger () {
       cache = { ...emptyLedger(), ...JSON.parse(readFileSync(path, 'utf8')) }
       cache.seenHashes ||= {}
       cache.stuckHashes ||= {}
+      moveOldStuckMarks(cache)
       cache.seenGuids ||= {}
       cache.grabs ||= {}
       cache.declined ||= {}
