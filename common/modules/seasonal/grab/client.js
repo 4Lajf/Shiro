@@ -307,7 +307,7 @@ async function processTargetBody (target, settings, opts, stats) {
   const privatelyAvailable = servedPrivatelyAvailable({ answer, body: ranked.body })
   // The only answer is a Usenet post this viewer cannot download: the server listed it and held it back from the pick
   // (`pick.usenetHeld`), so no torrent was there to take. Recorded in plain words ("Only on Usenet, which is not set up" /
-  // "Usenet copy needs your key") instead of the walk's own reason, and asked again on the next check; the post stays in the
+  // "Usenet download needs your key") instead of the walk's own reason, and asked again on the next check; the post stays in the
   // search modal's Usenet tab (owner 2026-11-06: "it should not impede the display of such media").
   const held = picked.decision === 'refuse' ? heldUsenetReason(ranked.body, blocked, nzbBlocked) : null
   if (held) return recordRefusal(target, { reason: held, detail: { cause: `ranked_usenet_held_${held}`, ranked: true, transient: true } }, stats, { privatelyAvailable })
@@ -453,7 +453,7 @@ async function recordIndexUnavailable (target, stats, detail) {
 
 /**
  * The Shiru source is off: AutoGrab cannot pick (the server is its only finder, owner 2026-11-03 "Finder only in the API"), so the
- * episode says so on its poster and in the log ("Needs the Shiru source", reasons.js), and the next check after it is turned back
+ * episode says so on its poster and in the log ("Shiru's own search is turned off", reasons.js), and the next check after it is turned back
  * on picks as usual. Nothing else runs: no request, no search.
  * @param {any} target @param {any} stats
  */

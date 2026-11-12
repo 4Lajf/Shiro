@@ -157,7 +157,7 @@ assert.deepEqual(lastRow(), failedRow({ cause: 'usenet_disabled' }, { group: 'Gr
 reset()
 t.seasonalSettings.usenet = { enabled: true, client: 'sabnzbd', clientUrl: 'http://127.0.0.1:8080', clientApiKey: 'k' }
 res = await enqueueCandidate({ item: nzb, target, event, served })
-const keyMissing = { cause: 'usenet_key_missing', message: 'This release is on ExampleNZB; add your key for that site in Seasonal settings to download it.' }
+const keyMissing = { cause: 'usenet_key_missing', message: 'This download is on ExampleNZB. Add your key for that site in Settings → Seasonal → Usenet to download it.' }
 assert.deepEqual(res.detail, keyMissing)
 assert.deepEqual(lastRow(), failedRow(keyMissing, { group: 'Group' }))
 t.nzbUrl = 'https://nzb.example/get/1'
