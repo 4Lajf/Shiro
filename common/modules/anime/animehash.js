@@ -3,7 +3,7 @@ import { loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents, sta
 import { writable } from 'simple-store-svelte'
 import { torrentMediaIdForFiles } from '@/modules/torrentEpisodes.js'
 import { playGuessRefuted } from '@/modules/anime/playGuess.js'
-import { provenSpan, spanHolds, proofsAgree, recordHoldsEpisode, provenFileOf, provenPaths } from '@/modules/anime/joinedFile.js'
+import { provenSpan, spanHolds, proofsAgree, recordHoldsEpisode, provenFileOf, provenPaths, keptPastExpiry } from '@/modules/anime/joinedFile.js'
 
 // The cache is structured as an array of objects with the following properties: { hash, mediaId, episodeRange: { first, last }, episode, season, parseObject, files: [{ mediaId, episodeRange: { first, last }, episode, season, parseObject, fileHash, cachedAt, updatedAt, locked, failed, seasonalRuntimeVerified }], cachedAt, updatedAt, locked, failed }
 const hashes = writable(cache.getEntry(caches.HISTORY, 'animeResolvedHash') || [])
@@ -305,7 +305,8 @@ export function getHash(mediaId, data, ignoreCached = false, ignoreExpiry = fals
             file.seasonalRuntimeVerified && liveSeasonalFileMappings.has(liveSeasonalMappingKey(item.hash, file.fileHash))
           ))
         ) // Full file-level match: file-level mediaId
-        if (fullMatch && (ignoreExpiry || fullMatch.locked || (fullMatch.updatedAt >= Date.now() - cacheDuration))) matchFound = true
+        // A proven joined file's record does not go stale (`keptPastExpiry`).
+        if (fullMatch && (ignoreExpiry || fullMatch.locked || keptPastExpiry(fullMatch) || (fullMatch.updatedAt >= Date.now() - cacheDuration))) matchFound = true
       }
     } else if (!fileOnly && !seasonalRuntimeVerifiedOnly && data?.batchGuess && item.mediaId === mediaId && !item.episode && item.episode !== 0 && (item.parseObject || data?.client) && (ignoreExpiry || item.locked || (item.updatedAt >= Date.now() - cacheDuration))) matchFound = true
     if (matchFound) foundHashes.push(item.hash)
@@ -322,7 +323,7 @@ export function getId(hash, data, ignoreExpiry = false) {
     if (!data.fileHash && (ignoreExpiry || item.locked || (item.updatedAt >= Date.now() - (cache.getMedia(item.mediaId)?.status === 'FINISHED' ? 7 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000)))) return item // No fileHash: use top-level match
     else if (Array.isArray(item.files)) { // fileHash exists: try to find matching file
         const file = item.files.find(file => file.fileHash === data.fileHash)
-        if (file && (ignoreExpiry || file.locked || (file.updatedAt >= Date.now() - (cache.getMedia(file.mediaId)?.status === 'FINISHED' ? 7 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000)))) return file
+        if (file && (ignoreExpiry || file.locked || keptPastExpiry(file) || (file.updatedAt >= Date.now() - (cache.getMedia(file.mediaId)?.status === 'FINISHED' ? 7 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000)))) return file
     }
     return null
 }

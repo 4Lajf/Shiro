@@ -29,7 +29,7 @@ const PLAIN_PACK = 'c'.repeat(40)
 globalThis.__kept = {}
 globalThis.__lists = { loaded: { value: {} }, completed: { value: [{ infoHash: SAIKI_PACK }, { infoHash: ONIPAN_PACK }, { infoHash: PLAIN_PACK }] }, seeding: { value: [] }, staging: { value: [] } }
 
-const { provenSpan, spanHolds, proofsAgree, recordSpan, recordHoldsEpisode, provenFileOf, lastEpisodePlaying } = await import('../common/modules/anime/joinedFile.js')
+const { provenSpan, spanHolds, proofsAgree, recordSpan, recordHoldsEpisode, provenFileOf, lastEpisodePlaying, keptPastExpiry } = await import('../common/modules/anime/joinedFile.js')
 const { pickPlaybackFile } = await import('../common/modules/playbackPick.js')
 const { episodeRowsForCard } = await import('../common/modules/torrentEpisodes.js')
 const { rowsWithSpans, rowEpisodes, rowLabel, rowSaid, rowEpisodeLabelFor } = await import('../common/modules/torrentEpisodeLabel.js')
@@ -243,6 +243,24 @@ ok('the Downloads row: a joined file is labelled by what it holds, not by the nu
   assert.equal(rowsWithSpans(liveRows, null), liveRows)
   assert.equal(rowLabel({ episode: null, name: 'x'.repeat(50) }), 'x'.repeat(41) + '…')
   assert.deepEqual(rowEpisodes({ episode: null }), [])
+})
+
+ok('a proven joined file\'s record is kept past the week after which other records go stale', () => {
+  const monthAgo = Date.now() - 30 * 24 * 60 * 60 * 1000
+  const saiki = globalThis.__kept.animeResolvedHash.find((item) => item.hash === SAIKI_PACK)
+  const plain = globalThis.__kept.animeResolvedHash.find((item) => item.hash === PLAIN_PACK)
+  replaceSeasonalFileMappings(PLAIN_PACK, [{ fileHash: 'p3', targetMediaId: 5, targetEpisode: 3 }])
+  for (const item of [saiki, plain]) { item.updatedAt = monthAgo; for (const file of item.files) file.updatedAt = monthAgo }
+  // What the player asks for each file of a download (no "ignore the age"):
+  assert.deepEqual(getId(SAIKI_PACK, { fileHash: 'saiki-02' })?.episodeRange, { first: 6, last: 10 }, 'the file named 02 is still episodes 6 to 10')
+  assert.equal(getId(PLAIN_PACK, { fileHash: 'p3' }), null, 'an ordinary file\'s record goes stale as before (its name is read again)')
+  // And what the Library asks about an episode of a download the app holds:
+  const aged = (mediaId, episode) => getHash(mediaId, { episode, client: true, fileOnly: true }, false, false, true) ?? []
+  assert.deepEqual(aged(SAIKI, 7), [SAIKI_PACK])
+  assert.deepEqual(aged(5, 3), [])
+  assert.equal(keptPastExpiry({ episode: 6, episodeRange: { first: 6, last: 10 }, seasonalRuntimeVerified: true }), true)
+  assert.equal(keptPastExpiry({ episode: 6, episodeRange: { first: 6, last: 10 } }), false, 'a range read off a name is not a proof')
+  assert.equal(keptPastExpiry({ episode: 6, seasonalRuntimeVerified: true }), false)
 })
 
 console.log(`joined-files-selftest: ok (${passed} passed)`)

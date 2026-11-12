@@ -58,6 +58,16 @@ export function recordSpan (file) {
 }
 
 /**
+ * Whether a stored file record is kept past the age at which the app stops trusting a record (a day for a show still airing, a
+ * week for a finished one): a proven joined file's is. An ordinary file's record that has gone stale is read off its name
+ * again and comes out the same; a joined file's name gives another answer (the file named 02 is episodes 6 to 10, and reads
+ * as episode 2), so its proof is the only thing that says what it holds. The record is asked about only for a download the
+ * app holds, a file being played or a file found on disk, so it is used for as long as the file is there.
+ * @param {any} file a download's file record
+ */
+export const keptPastExpiry = (file) => !!recordSpan(file)
+
+/**
  * Whether a stored file record answers for an episode: it is that episode, or it is a proven joined file whose span holds it.
  * @param {any} file @param {unknown} episode
  */
