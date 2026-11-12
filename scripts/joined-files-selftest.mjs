@@ -31,6 +31,8 @@ globalThis.__lists = { loaded: { value: {} }, completed: { value: [{ infoHash: S
 
 const { provenSpan, spanHolds, proofsAgree, recordSpan, recordHoldsEpisode, provenFileOf, lastEpisodePlaying } = await import('../common/modules/anime/joinedFile.js')
 const { pickPlaybackFile } = await import('../common/modules/playbackPick.js')
+const { episodeRowsForCard } = await import('../common/modules/torrentEpisodes.js')
+const { rowsWithSpans, rowEpisodes, rowLabel, rowSaid, rowEpisodeLabelFor } = await import('../common/modules/torrentEpisodeLabel.js')
 const { servedFileIndexHints, normalizeFileIndexHints, servedTargetFileMappings, intentFileSelection } = await import('../common/modules/torrentDelivery.js')
 const { stageMessage } = await import('../common/modules/stageMessage.js')
 const { replaceSeasonalFileMappings, getHash, getId, provenFileHash } = await import('../common/modules/anime/animehash.js')
@@ -213,6 +215,34 @@ ok('the player: the proven file is picked before any name, and "next" goes past 
   assert.equal(lastEpisodePlaying({ episode: 7 }), 7)
   assert.equal(lastEpisodePlaying({ episode: 7, joinedFile: true }), 7)
   assert.equal(lastEpisodePlaying(null), undefined)
+})
+
+ok('the Downloads row: a joined file is labelled by what it holds, not by the number in its name', () => {
+  const record = globalThis.__kept.animeResolvedHash.find((item) => item.hash === SAIKI_PACK)
+  // The engine's rows for the pack: file 02 wanted and done (its name reads as episode 2), file 07 not wanted.
+  const liveRows = [
+    { index: 1, name: 'Saiki - 02.mkv', episode: 2, size: 10, downloaded: 10, progress: 1, done: true, wanted: true, fileHash: 'saiki-02' },
+    { index: 6, name: 'Saiki - 07.mkv', episode: 7, size: 10, downloaded: 0, progress: 0, done: false, wanted: false, fileHash: 'saiki-07' }
+  ]
+  const rows = rowsWithSpans(episodeRowsForCard({ liveRows, mappingFiles: record.files }), record.files)
+  assert.equal(rows[0].episode, 6, 'the proven record\'s episode, not the name\'s 2')
+  assert.deepEqual(rows[0].span, { first: 6, last: 10 })
+  assert.equal(rowLabel(rows[0]), 'ep 06 ~ 10')
+  assert.equal(rowSaid(rows[0]), 'episodes 6 to 10')
+  assert.deepEqual(rowEpisodes(rows[0]), [6, 7, 8, 9, 10])
+  assert.equal(rowEpisodeLabelFor(rows, SAIKI), '6 ~ 10', 'the card\'s badge')
+  // A file nothing is proven for keeps the number its name reads as.
+  assert.equal(rows[1].span, undefined)
+  assert.equal(rowLabel(rows[1]), 'ep 07')
+  assert.equal(rowSaid(rows[1]), 'episode 7')
+  assert.deepEqual(rowEpisodes(rows[1]), [7])
+  // Two joined files of one pack: the badge runs over both.
+  const two = [{ wanted: true, episode: 6, span: { first: 6, last: 10 } }, { wanted: true, episode: 11, span: { first: 11, last: 15 } }]
+  assert.equal(rowEpisodeLabelFor(two, SAIKI), '6 ~ 15')
+  // No records, or none with a span: the rows are handed back as they are.
+  assert.equal(rowsWithSpans(liveRows, null), liveRows)
+  assert.equal(rowLabel({ episode: null, name: 'x'.repeat(50) }), 'x'.repeat(41) + '…')
+  assert.deepEqual(rowEpisodes({ episode: null }), [])
 })
 
 console.log(`joined-files-selftest: ok (${passed} passed)`)

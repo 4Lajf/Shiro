@@ -16,7 +16,7 @@
   import OtherFiles from '@/components/OtherFiles.svelte'
   import { OTHER_FILES_WORDS } from '@/modules/otherFilesWords.js'
   import { episodeRowsForCard, episodePickerCandidate, pickerAutoOpenKey, shouldAutoOpenPicker, isEpisodeNumber } from '@/modules/torrentEpisodes.js'
-  import { rowEpisodeLabelFor } from '@/modules/torrentEpisodeLabel.js'
+  import { rowEpisodeLabelFor, rowsWithSpans, rowEpisodes, rowLabel, rowSaid } from '@/modules/torrentEpisodeLabel.js'
   import { click } from '@/modules/lib/click.js'
   import { eta, createListener } from '@/modules/util.js'
   import { notSharedWhy } from '@/modules/downloadCounts.js'
@@ -347,7 +347,8 @@
    * (owner 2026-11-09: "show episode number instead of batch icon").
    */
   $: rowEpisodeLabel = rowEpisodeLabelFor(episodeRows, resolvedId)
-  $: episodeRows = episodeRowsForCard({ liveRows, remembered, mappingFiles: resolved?.files, finished })
+  // With what a file of several episodes holds ("ep 06 ~ 10"): the number in such a file's name is the file's, not an episode's.
+  $: episodeRows = rowsWithSpans(episodeRowsForCard({ liveRows, remembered, mappingFiles: resolved?.files, finished }), resolved?.files)
   $: wantedRows = episodeRows.filter((row) => row.wanted)
   $: wholePackFallback = !!(data.wholePackFallback || (!liveRows.length && remembered?.wholePackFallback))
   /**
@@ -370,10 +371,7 @@
    */
   $: if (data.wholePackFallback) episodesOpen = true
 
-  function epLabel (row) {
-    if (row.episode != null) return `ep ${String(row.episode).padStart(2, '0')}`
-    return row.name.length > 42 ? `${row.name.slice(0, 41)}…` : row.name
-  }
+  const epLabel = rowLabel
 
   /**
    * "Change episode" on a file's row: the file is right, the episode number read off its name is not. Re-pointing the
@@ -440,14 +438,15 @@
 
   function dropRow (row) {
     if (!infoHash) return
-    const label = row.episode != null ? `episode ${row.episode}` : row.name
+    const label = rowSaid(row)
     const last = wantedRows.length <= 1
     const question = last
       ? `Stop downloading ${label}? It is the last one left, so this download is removed from the list. Files already downloaded are kept.`
       : `Stop downloading ${label}? Files already downloaded are kept.`
     if (typeof window !== 'undefined' && !window.confirm(question)) return
     if (last) declineRemovedTorrent(infoHash)
-    else if (row.episode != null) declineRemovedTorrent(infoHash, { episode: row.episode })
+    // Every episode the file holds: a file of episodes 6 to 10 that is stopped is not fetched again for episode 7.
+    else for (const episode of rowEpisodes(row)) declineRemovedTorrent(infoHash, { episode })
     dropEpisode(infoHash, row.index)
   }
 </script>
