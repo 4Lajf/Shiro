@@ -1,4 +1,6 @@
 import { writable } from 'simple-store-svelte'
+import { malTook, malRefused } from '@/modules/providers/lib/refusedUpdates.js'
+import { tellDroppedUpdate } from '@/modules/providers/lib/refusedUpdateNotice.js'
 import Bottleneck from 'bottleneck'
 
 import { malToken, refreshMalToken, settings } from '@/modules/settings.js'
@@ -390,7 +392,9 @@ class MALClient {
     const result = this.#listPromise.then(async () => {
       const res = await this.malRequest(query, updateData)
       if (!variables.token) this.#scheduleListRefresh()
-      return res ? entryData : res
+      // A refusal answers like a save for everyone who reads `data`; the mark is for the queue of changes made offline, which
+      // must not count a refused one as sent (refusedUpdates.js).
+      return res ? (malRefused(res) ? { ...entryData, refusedBySite: true } : entryData) : res
     })
     this.#listPromise = result.catch(() => {})
     return await result
@@ -430,9 +434,12 @@ class MALClient {
       lists,
       async () => {}, // no executed mutations for MAL
       async (mutation) => {
-        if (mutation.type === 'entry') await this.entry(mutation.variables)
-        else if (mutation.type === 'delete') await this.delete(mutation.variables)
-      }
+        // Whether MyAnimeList took it is answered, so a refusal is not counted as sent (refusedUpdates.js).
+        const offline = !!status.value.match(/offline/i)
+        if (mutation.type === 'entry') return malTook('entry', await this.entry(mutation.variables), { offline })
+        else if (mutation.type === 'delete') return malTook('delete', await this.delete(mutation.variables), { offline })
+      },
+      (mutation) => tellDroppedUpdate('MyAnimeList', mutation)
     )
   }
 }

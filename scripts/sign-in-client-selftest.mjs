@@ -63,6 +63,8 @@ globalThis.fetch = async (url, init = {}) => {
     return answer(200, { access_token: `acc${n}`, refresh_token: `ref${n}` })
   }
   if (u.includes('/users/@me/animelist')) return answer(200, { data: [row], paging: {} })
+  // A save of one show's progress: taken, or refused with MyAnimeList's own error answer (nothing thrown).
+  if (u.endsWith('/my_list_status')) return globalThis.__malSave === 'refuses' ? answer(403, { error: 'forbidden', message: '' }) : answer(200, { status: 'watching', num_episodes_watched: 5 })
   if (u.endsWith('/users/@me')) return answer(200, { id: 5, name: 'malviewer' })
   return answer(404, {})
 }
@@ -85,7 +87,7 @@ export function debounce (fn) { return fn }`),
 export const status = writable('online')
 export async function printError () {}`),
   '/common/modules/providers/lib/mutationqueue.js': stub('export class MutationQueue { hasPending = false }'),
-  '/common/modules/providers/helper.js': stub('export default class Helper {}')
+  '/common/modules/providers/helper.js': stub('export default class Helper { static statusMap (status) { return status } }')
 }
 const packages = {
   'svelte-sonner': stub('export const toast = { error: (title, o) => { globalThis.__toasts.push([title, o?.description || ""]) }, success () {}, info () {}, warning () {} }'),
@@ -165,6 +167,23 @@ assert.equal(fifth.data.MediaList.length, 1)
 assert.equal(globalThis.__toasts.length, 1, 'no second message')
 console.log('  ok next start: a marked sign-in is asked about once more and comes back')
 
+// 5b. A save MyAnimeList refuses still reads like a save for everyone who reads its data (as before), and carries a mark: the
+//     queue of changes made offline must not count it as sent (refusedUpdates.js; scripts/refused-offline-update-selftest.mjs).
+{
+  const toasts = globalThis.__toasts.length
+  globalThis.__malSave = 'takes'
+  const taken = await malClient.entry({ id: 154587, idMal: 52991, episode: 5, status: 'CURRENT' })
+  assert.equal(taken.data.SaveMediaListEntry.progress, 5)
+  assert.ok(!('refusedBySite' in taken), 'a save MyAnimeList took carries no mark')
+  globalThis.__malSave = 'refuses'
+  const refused = await malClient.entry({ id: 154587, idMal: 52991, episode: 6, status: 'CURRENT' })
+  assert.equal(refused.data.SaveMediaListEntry.progress, 6, 'the answer keeps its shape')
+  assert.equal(refused.refusedBySite, true, 'and says MyAnimeList refused it')
+  globalThis.__malSave = 'takes'
+  globalThis.__toasts.length = toasts
+  console.log('  ok a save MyAnimeList refuses is marked as refused')
+}
+
 // 6. A marked sign-in MyAnimeList still refuses stays marked, and is asked about once per start, not on every request.
 mal = 'refuses'
 malClient.userID.refresh_in = nowSec() - 60
@@ -203,5 +222,5 @@ assert.equal(calls.filter((u) => u === 'https://graphql.anilist.co').length, 4, 
 console.log('  ok AniList: asked instead of the clock; refusal marks, a working sign-in loses an old mark, no answer changes nothing')
 
 clearTimeout(watchdog)
-console.log('sign-in-client-selftest: ok (7 cases on the real settings.js and MyAnimeList client)')
+console.log('sign-in-client-selftest: ok (8 cases on the real settings.js and MyAnimeList client)')
 process.exit(0)
