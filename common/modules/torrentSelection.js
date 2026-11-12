@@ -22,6 +22,7 @@
  * Pure (no worker, no renderer state).
  */
 import { isVideoFilePath } from './anime/videoFiles.js'
+import { episodesFromFileName, explicitEpisodeFromTitle } from './anime/episodeFromName.js'
 import { intentFileSelection } from './torrentDelivery.js'
 import { dangerousTorrentFileIndexes, isDangerousTorrentFileName, writtenFileName, writtenPathHasColon } from './torrentSafety.js'
 
@@ -145,6 +146,89 @@ export function sideFileKind (path) {
   return /** @type {any} */ (match ? SIDE_KIND_BY_EXTENSION.get(match[1].toLowerCase()) : null) || null
 }
 
+/** A folder of subtitles beside the videos: "Subs", "Subtitles", "ENG Subs", "Subs_ENG" (names lower-cased). */
+const SUBS_FOLDER = /^(?:[a-z]{2,3}[ ._-])?sub(?:title)?s?(?:[ ._-][a-z]{2,3})?$/
+
+/** What a name was read as, kept: the same names are asked about every time a download's files are decided. */
+const READ_NAMES = new Map()
+/** @param {string} name @returns {number[]} every episode a file's name states */
+function statedEpisodes (name) {
+  let episodes = READ_NAMES.get(name)
+  if (!episodes) {
+    if (READ_NAMES.size >= 20000) READ_NAMES.clear()
+    READ_NAMES.set(name, episodes = episodesFromFileName(name))
+  }
+  return episodes
+}
+
+/**
+ * The one episode a file's name states, with its season when the name states one; null when it states none, several, or a
+ * number with a decimal after it ("05.5" is the recap between 5 and 6, not episode 5).
+ * @param {string} name a file's own name (no folders)
+ * @returns {{ episode: number, season: number | null } | null}
+ */
+function oneEpisode (name) {
+  const episodes = statedEpisodes(name)
+  if (episodes.length !== 1) return null
+  if (new RegExp(`(?<![\\d.])0*${episodes[0]}[.,]\\d(?!\\d)`).test(name)) return null
+  return { episode: episodes[0], season: explicitEpisodeFromTitle(name)?.season ?? null }
+}
+
+/**
+ * Subtitle and audio files that belong to a video by episode number alone ("05.ass", "E05.en.ass", "Show - 05.srt" beside
+ * "[Group] Long Show Name - 05 [1080p].mkv"): owner 2026-11-12 "can we fix that", on such files being left out.
+ * A file is a video's when
+ * - it lies in the video's folder, or in a subtitles folder right inside it ("Subs/05.ass");
+ * - its name states one episode, the video's (and not another season, where both state one);
+ * - that folder holds no other video of that episode number: a number two videos share says nothing about whose the file is.
+ * A file that two videos could own (each from its own folder) is nobody's. Asked of every video of the release, wanted or
+ * not, so that a file is never handed to the wanted video when an unwanted one has the same claim to it.
+ * @param {{ index: number, dir: string[], name: string }[]} videos every video of the release
+ * @param {{ index: number, kind: string, dir: string[], name: string }[]} side its subtitle and audio files not yet anybody's
+ * @returns {Map<number, number>} side file index -> the index of the one video it belongs to
+ */
+function numberedCompanions (videos, side) {
+  /** @type {Map<number, number>} */
+  const owners = new Map()
+  if (!side.length || !videos.length) return owners
+  const key = (dir) => dir.join('/')
+  /** @type {Map<string, typeof side>} */
+  const sideIn = new Map()
+  for (const file of side) sideIn.set(key(file.dir), [...(sideIn.get(key(file.dir)) || []), file])
+  /** @type {Map<string, typeof videos>} */
+  const videosIn = new Map()
+  for (const video of videos) videosIn.set(key(video.dir), [...(videosIn.get(key(video.dir)) || []), video])
+  /** @type {Map<number, Set<number>>} side file -> the videos that could own it */
+  const claims = new Map()
+  const stated = new Map()
+  const episodeOf = (name) => { if (!stated.has(name)) stated.set(name, oneEpisode(name)); return stated.get(name) }
+  for (const [folder, here] of videosIn) {
+    // The side files this folder's videos may own: beside them, or in a subtitles folder right inside.
+    const near = [...sideIn].flatMap(([dir, files]) => dir === folder || (dir.startsWith(folder ? folder + '/' : '') && !dir.slice(folder ? folder.length + 1 : 0).includes('/') && SUBS_FOLDER.test(dir.slice(folder ? folder.length + 1 : 0))) ? files : [])
+    if (!near.length) continue
+    // How many videos of this folder cover each episode number (a file of two episodes covers both).
+    const covering = new Map()
+    for (const video of here) for (const episode of statedEpisodes(video.name)) covering.set(episode, (covering.get(episode) || 0) + 1)
+    /** @type {Map<number, typeof side>} the near files by the one episode each states */
+    const nearBy = new Map()
+    for (const file of near) {
+      const its = episodeOf(file.name)
+      if (its) nearBy.set(its.episode, [...(nearBy.get(its.episode) || []), file])
+    }
+    for (const video of here) {
+      const own = episodeOf(video.name)
+      if (!own || covering.get(own.episode) !== 1) continue
+      for (const file of nearBy.get(own.episode) || []) {
+        const its = episodeOf(file.name)
+        if (its.season != null && own.season != null && its.season !== own.season) continue
+        claims.set(file.index, (claims.get(file.index) || new Set()).add(video.index))
+      }
+    }
+  }
+  for (const [file, claimants] of claims) if (claimants.size === 1) owners.set(file, [...claimants][0])
+  return owners
+}
+
 /** @param {string} path @returns {string[]} its folders and name, lower-cased */
 const foldedParts = (path) => String(path || '').replace(/\\/g, '/').split('/').filter(Boolean).map((part) => part.toLocaleLowerCase())
 /** @param {string[]} parts @param {string[]} start */
@@ -154,6 +238,9 @@ const startsWithParts = (parts, start) => start.length <= parts.length && start.
  * The files that belong to the wanted videos and come with them: by what a release looks like on disk, never by a file's claim.
  * - A subtitle or audio file named after the video ("Show - 01.mkv": "Show - 01.ass", "Show - 01.eng.srt", "Show - 01 [5.1].mka"),
  *   anywhere in the release, or lying in a folder named exactly like the video ("Subs/Show - 01/2_English.srt").
+ * - A subtitle or audio file beside the video, or in a subtitles folder right inside its folder, whose name states the video's
+ *   episode number and nothing else in common ("05.ass", "E05.en.ass", "Show - 05.srt"), when no other video there has that
+ *   number (`numberedCompanions`).
  * - A font beside the video or beside one of its subtitles, or in a Fonts / Font / Attachments folder right under such a folder
  *   ("ENG Subs/fonts/x.ttf" when "ENG Subs/Show - 01.eng.ass" is the episode's), or right under one of the folders above the video
  *   ("Pack/Fonts/x.ttf" for "Pack/Season 1/01.mkv"; not "Pack/Extras/Fonts/x.ttf").
@@ -169,7 +256,7 @@ export function episodeCompanions (files, wanted) {
   const videos = list.flatMap((file, index) => live(index) && isVideoFilePath(pathOf(file)) ? [index] : [])
   const kept = indexList(wanted).filter((index) => videos.includes(index)).map((index) => {
     const parts = foldedParts(pathOf(list[index]))
-    return { dir: parts.slice(0, -1), stem: (parts.at(-1) || '').replace(/\.[^.]+$/, '') }
+    return { index, dir: parts.slice(0, -1), stem: (parts.at(-1) || '').replace(/\.[^.]+$/, '') }
   })
   const companions = new Set()
   if (!kept.length) return companions
@@ -193,6 +280,18 @@ export function episodeCompanions (files, wanted) {
     if (!belongs) continue
     companions.add(file.index)
     if (file.kind === 'subtitle') fontHomes.push(file.dir)
+  }
+  // By episode number alone, for what no name claimed: a file comes when the one video it belongs to is a wanted one.
+  const unclaimed = side.filter((file) => file.kind !== 'font' && !companions.has(file.index))
+  if (unclaimed.length) {
+    const everyVideo = videos.map((index) => { const parts = foldedParts(pathOf(list[index])); return { index, dir: parts.slice(0, -1), name: parts.at(-1) || '' } })
+    const wantedVideos = new Set(kept.map((video) => video.index))
+    for (const [index, owner] of numberedCompanions(everyVideo, unclaimed)) {
+      if (!wantedVideos.has(owner)) continue
+      companions.add(index)
+      const file = unclaimed.find((entry) => entry.index === index)
+      if (file?.kind === 'subtitle') fontHomes.push(file.dir)
+    }
   }
   const sameParts = (a, b) => a.length === b.length && startsWithParts(a, b)
   for (const file of side) {
