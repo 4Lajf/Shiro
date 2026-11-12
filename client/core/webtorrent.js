@@ -18,6 +18,7 @@ import Metadata from '@client/lib/metadata.js'
 import Cache from '@client/lib/torrentcache.js'
 import { removeTorrentFiles, filesOnDisk } from '@client/lib/torrentFiles.js'
 import FinishedShelf from '@client/lib/finishedShelf.js'
+import DiskProof from '@client/lib/diskProof.js'
 import { placeState, savedEntryState, awayNotice } from '@client/lib/placeState.js'
 
 /** How often a download the app paused for lack of space is looked at again while the app runs. */
@@ -287,6 +288,8 @@ export default class TorrentClient extends WebTorrent {
     this.torrentCache = new Cache(this.torrentPath)
     // Finished downloads are listed from a small summary and loaded into the engine only to be shared (finishedShelf.js).
     this.finished = new FinishedShelf(this)
+    // A downloaded episode's file confirmed from the disk, where no "finished" event of this run can (diskProof.js).
+    this.diskProof = new DiskProof(this, { intents: normalizeStoredDeliveryIntents, cachedIntents: normalizeCachedDeliveryIntents, token: normalizedSeasonalProofToken })
     // Downloads whose folder cannot be reached at this start (placeState.js): nothing of theirs is forgotten. The app is told which
     // (AutoGrab must not take them for removed and fetch their episodes again), and the viewer is told once.
     this.away = new Set()
@@ -1418,6 +1421,8 @@ export default class TorrentClient extends WebTorrent {
       const file = torrent.files[mapping.fileIndex]
       // Do not treat a cached bitfield's `file.done` as a new runtime observation. The event
       // listener records only File#done signals from this worker/run after it was bound.
+      // A proven file that was already whole gets no such signal: it is read from the disk instead, and a pass counts (diskProof.js).
+      if (file?.done && !doneIndexes.has(mapping.fileIndex)) this.diskProof.want(torrent, mapping.fileIndex)
       if (!file?.done || !doneIndexes.has(mapping.fileIndex)) continue
       const fileHash = fileHashFor(torrent.infoHash, file.name, file.size ?? file.length)
       if (collidingHashes.has(fileHash)) continue
@@ -1693,6 +1698,11 @@ export default class TorrentClient extends WebTorrent {
           this.dispatch('completed', stats)
           this.finished.remove(data.data)
         }
+        break
+      } case 'proveOnDisk': {
+        // The app asks whether a downloaded episode's file is on disk as its release says (diskProof.js). Not awaited: reading a
+        // file takes a while, and other messages are not held up for it.
+        this.diskProof.asked(data.data)
         break
       } case 'stage_all': {
         for (const hash of data.data) {

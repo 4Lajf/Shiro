@@ -63,16 +63,18 @@ async function seedSingle (name, announce = [], flags = {}) {
 
 /**
  * The real worker, with the settings the app would hand it.
- * @param {{ dir: string, streamed?: boolean, persist?: boolean, seedingLimit?: number, freeSpace?: () => Promise<number>, trackers?: string[] }} opts
+ * @param {{ dir: string, streamed?: boolean, persist?: boolean, seedingLimit?: number, freeSpace?: () => Promise<number>, trackers?: string[], proofSession?: string }} opts
  */
-function makeWorker ({ dir, streamed = true, persist = true, seedingLimit = 0, freeSpace = async () => Infinity, trackers = [] }) {
+function makeWorker ({ dir, streamed = true, persist = true, seedingLimit = 0, freeSpace = async () => Infinity, trackers = [], proofSession = '' }) {
   const ipc = new EventEmitter()
   ipc.send = () => {}
   const messages = []
   const worker = new TorrentClient(ipc, freeSpace, 'node', {
     dht: false, torrentUTP: false, torrentPeX: false, maxConns: 20, downloadLimit: -1, uploadLimit: -1, torrentPort: 0, dhtPort: 0,
     // A player path makes "play in an external player" the path taken, so no media is parsed out of the synthetic bytes.
-    torrentPersist: persist, torrentStreamedDownload: streamed, torrentPathNew: dir, trackers, seedingLimit, playerPath: 'player'
+    torrentPersist: persist, torrentStreamedDownload: streamed, torrentPathNew: dir, trackers, seedingLimit, playerPath: 'player',
+    // The proof run of this start of the app, as the app's own settings carry it (torrent.js `clientSettings`).
+    seasonalProofSessionId: proofSession
   }, null)
   worker.lsd = false
   ipc.emit('torrent:port', { ports: [{ postMessage: message => messages.push(message) }] })
@@ -1440,6 +1442,108 @@ const scenarios = {
     assert.ok(!said(passing.messages).some(text => text.includes(OLD)), 'with Persist Files off it is not called queued either')
     assert.ok(said(passing.messages).some(text => text.includes('is not kept')), 'the viewer is told it is not kept')
     await passing.destroy()
+  },
+
+  // Audit row A18 (measured 2026-11-12): a downloaded episode's file got no "finished" event after a restart, so the engine never
+  // said again that it is that episode: the episode lost its mark at every start, and handing the same release over again did not
+  // bring it back. Now the engine reads the file and compares it with the release's own piece hashes (client/lib/diskProof.js):
+  // asked by the app at start for a download it holds, and by itself when a release is handed over whose proven file is whole.
+  async 'restart-confirms-file-on-disk' () {
+    const proofs = (worker, release) => worker.messages
+      .filter(message => message.type === 'seasonalFileMappings' && message.data?.infoHash === release.infoHash)
+      .map(message => message.data.mappings.map(mapping => `${mapping.targetMediaId}:${mapping.targetEpisode}@${mapping.fileIndex}`).sort())
+    const answers = (worker, release) => worker.messages
+      .filter(message => message.type === 'seasonalDiskProof' && message.data?.infoHash === release.infoHash)
+      .map(message => `${message.data.targetEpisode}:${message.data.proven}`)
+    const RUN1 = { seasonalProofSessionId: 'worker-run-one-0001', seasonalProofRunId: 'stage-run-one-0001' }
+    const RUN2 = { seasonalProofSessionId: 'worker-run-two-0002', seasonalProofRunId: 'stage-run-two-0002' }
+    const handOver = (release, episode, index) => ({ episodes: [episode], targetMediaId: 4242, targetEpisode: episode, unattended: true, fileIndexHints: [{ index, path: release.paths[index], source: 'index' }] })
+    /** The first run: the episodes download, each is proven by its "finished" event, the app closes. */
+    const firstRun = async (dir, release, episodes) => {
+      const first = makeWorker({ dir, proofSession: RUN1.seasonalProofSessionId })
+      let torrent
+      for (const [episode, index] of episodes) torrent = await first.stage(release, { ...handOver(release, episode, index), ...RUN1 })
+      connect(torrent)
+      await until(() => proofs(first, release).at(-1)?.length === episodes.length, `${release.name}: proven while it downloads`)
+      await first.destroy()
+    }
+    const ask = (worker, release, episode) => worker.send('proveOnDisk', { hash: release.infoHash, targetMediaId: 4242, targetEpisode: episode, ...RUN2 })
+    const answered = (worker, release, count) => until(() => answers(worker, release).length >= count, `${release.name}: answer ${count}`)
+
+    // In the finished list, not loaded: confirmed from its saved entry and its file, and it stays unloaded.
+    const finishedDir = path.join(root, 'confirm-finished')
+    const finished = await seedSingle('Confirm Finished - 05')
+    await firstRun(finishedDir, finished, [[5, 0]])
+    const second = makeWorker({ dir: finishedDir, proofSession: RUN2.seasonalProofSessionId })
+    await second.send('complete_all', [finished.infoHash])
+    await ask(second, finished, 5)
+    await answered(second, finished, 1)
+    assert.deepEqual(answers(second, finished), ['5:true'], 'a finished download is confirmed from the disk')
+    assert.deepEqual(proofs(second, finished).at(-1), ['4242:5@0'], 'and its file is proven as the episode the server proved it for')
+    assert.ok(!second.worker.torrents.some(torrent => torrent.infoHash === finished.infoHash), 'the download was not loaded for it')
+    // An episode nothing was handed over for is not confirmed, and what is proven stays.
+    await ask(second, finished, 6)
+    await answered(second, finished, 2)
+    assert.deepEqual(answers(second, finished), ['5:true', '6:false'])
+    assert.deepEqual(proofs(second, finished).at(-1), ['4242:5@0'])
+    await second.destroy()
+
+    // A file that changed on disk (same size) is not confirmed.
+    const file = path.join(finishedDir, finished.paths[0])
+    const bytes = await readFile(file)
+    bytes[450_000] ^= 0xff
+    await writeFile(file, bytes)
+    const third = makeWorker({ dir: finishedDir, proofSession: RUN2.seasonalProofSessionId })
+    await third.send('complete_all', [finished.infoHash])
+    await ask(third, finished, 5)
+    await answered(third, finished, 1)
+    assert.deepEqual(answers(third, finished), ['5:false'], 'a changed file is not confirmed')
+    assert.ok(!proofs(third, finished).some(mappings => mappings.length), 'and nothing is proven for it')
+    await third.destroy()
+
+    // Shared again at start (loaded by the engine itself): confirmed the same way.
+    const sharedDir = path.join(root, 'confirm-shared')
+    const shared = await seedSingle('Confirm Shared - 05')
+    await firstRun(sharedDir, shared, [[5, 0]])
+    const fourth = makeWorker({ dir: sharedDir, proofSession: RUN2.seasonalProofSessionId })
+    await fourth.send('seed_all', [shared.infoHash])
+    // Asked once the engine has loaded it: the loaded download answers, not its saved entry.
+    const sharedAgain = await fourth.loaded(shared)
+    await ask(fourth, shared, 5)
+    await answered(fourth, shared, 1)
+    assert.deepEqual(answers(fourth, shared), ['5:true'], 'a download shared again at start is confirmed from the disk')
+    assert.deepEqual(proofs(fourth, shared).at(-1), ['4242:5@0'])
+    assert.equal(sharedAgain._seasonalProofRunId, RUN2.seasonalProofRunId, 'the loaded download took the question itself')
+    assert.ok(sharedAgain.received < shared.content.length / 10, 'and fetched nothing for it')
+    await fourth.destroy()
+
+    // The same release handed over again in a new run: its file is whole, so it is confirmed from the disk and nothing is fetched.
+    const againDir = path.join(root, 'confirm-again')
+    const again = await seedSingle('Confirm Again - 05')
+    await firstRun(againDir, again, [[5, 0]])
+    const fifth = makeWorker({ dir: againDir, proofSession: RUN2.seasonalProofSessionId })
+    const torrent = await fifth.stage(again, { ...handOver(again, 5, 0), ...RUN2 })
+    connect(torrent)
+    await until(() => proofs(fifth, again).at(-1)?.length === 1, 'a release handed over again is proven from the disk')
+    assert.ok(torrent.received < again.content.length / 10, `nothing of the file was fetched again (${torrent.received} bytes received)`)
+    await fifth.destroy()
+
+    // A pack taken for two of its three episodes: each is confirmed (its first and last pieces are shared with its neighbours),
+    // and the second answer keeps the first; the episode that was not taken is not confirmed.
+    const packDir = path.join(root, 'confirm-pack')
+    const pack = await seedPack('Confirm Pack')
+    await firstRun(packDir, pack, [[1, 0], [2, 1]])
+    const sixth = makeWorker({ dir: packDir, proofSession: RUN2.seasonalProofSessionId })
+    await sixth.send('complete_all', [pack.infoHash])
+    await ask(sixth, pack, 2)
+    await answered(sixth, pack, 1)
+    assert.deepEqual(proofs(sixth, pack).at(-1), ['4242:2@1'])
+    await ask(sixth, pack, 1)
+    await ask(sixth, pack, 3)
+    await answered(sixth, pack, 3)
+    assert.deepEqual(answers(sixth, pack).sort(), ['1:true', '2:true', '3:false'])
+    assert.deepEqual(proofs(sixth, pack).at(-1), ['4242:1@0', '4242:2@1'], 'both episodes of the pack stay proven')
+    await sixth.destroy()
   }
 }
 
