@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { isRetiredTracker, withoutRetiredTrackers, RETIRED_STANDS_MS } from './retiredTrackers.js'
+import { isRetiredTracker, withoutRetiredTrackers, RETIRED_STANDS_MS, settingsTrackersAtStart, RETIRED_STRIPPED_KEY, RETIRED_CHECK } from './retiredTrackers.js'
 
 // The checks were made on 2026-11-09; the cases below are read on a day inside the time they stand.
 const CHECKED = Date.UTC(2026, 10, 9)
@@ -22,6 +22,26 @@ assert.equal(RETIRED_STANDS_MS, 180 * 24 * 60 * 60 * 1000)
 assert.equal(isRetiredTracker('http://anidex.moe:6969/announce', CHECKED + RETIRED_STANDS_MS - 1), true, 'the last moment the check stands')
 assert.equal(isRetiredTracker('http://anidex.moe:6969/announce', CHECKED + RETIRED_STANDS_MS), false, 'after 180 days it is tried again')
 assert.deepEqual(withoutRetiredTrackers(['http://anidex.moe:6969/announce', 'wss://tracker.files.fm:7073/announce'], CHECKED + RETIRED_STANDS_MS), ['http://anidex.moe:6969/announce', 'wss://tracker.files.fm:7073/announce'])
+
+// A host the viewer typed is never taken out (owner-rules audit 2026-11-12: a viewer adds tracker.files.fm back and loses it at
+// the next start). The Settings list is cleaned once per check; after that it is the viewer's own.
+{
+  const old = { trackers: ['wss://tracker.files.fm:7073/announce', 'http://nyaa.tracker.wf:7777/announce'] }
+  assert.deepEqual(settingsTrackersAtStart(old, TODAY), ['http://nyaa.tracker.wf:7777/announce'], 'an older install: the gone host is taken out, once')
+  assert.equal(old[RETIRED_STRIPPED_KEY], RETIRED_CHECK, 'and the settings remember it')
+  // The viewer adds the host back in Settings; the app starts again.
+  const again = { ...old, trackers: ['http://nyaa.tracker.wf:7777/announce', 'wss://tracker.files.fm:7073/announce'] }
+  assert.deepEqual(settingsTrackersAtStart(again, TODAY), again.trackers, 'a host the viewer added back stays')
+  assert.deepEqual(settingsTrackersAtStart(again, TODAY), again.trackers, 'at every later start too')
+  // A release's own list: the gone hosts are left out, except one the viewer keeps in Settings.
+  const own = ['http://anidex.moe:6969/announce', 'wss://tracker.files.fm:7073/announce', 'udp://tracker.opentrackr.org:1337/announce']
+  assert.deepEqual(withoutRetiredTrackers(own, TODAY, { keep: again.trackers }), ['wss://tracker.files.fm:7073/announce', 'udp://tracker.opentrackr.org:1337/announce'])
+  assert.deepEqual(withoutRetiredTrackers(own, TODAY, { keep: ['WSS://TRACKER.FILES.FM/other'] }), ['wss://tracker.files.fm:7073/announce', 'udp://tracker.opentrackr.org:1337/announce'], 'by host, whatever the rest of the address')
+  assert.deepEqual(withoutRetiredTrackers(own, TODAY), ['udp://tracker.opentrackr.org:1337/announce'])
+  // Odd input breaks nothing.
+  assert.deepEqual(settingsTrackersAtStart({ trackers: 'nope' }, TODAY), [])
+  assert.deepEqual(settingsTrackersAtStart(null, TODAY), [])
+}
 
 // The default list names none of them (its entries are written base64).
 const util = readFileSync(new URL('./util.js', import.meta.url), 'utf8')

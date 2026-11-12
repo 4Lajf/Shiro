@@ -752,7 +752,7 @@ export default class TorrentClient extends WebTorrent {
         // An entry saved by an older version holds the Settings list of its day as well; what is in that list now is taken out
         // (a private tracker the viewer also put into the Settings list goes with it).
         ? (cache ? own.filter(url => !fromSettings.includes(url)) : own)
-        : [...new Set([...own, ...fromSettings])])
+        : [...new Set([...own, ...fromSettings])], Date.now(), { keep: fromSettings }) // a host in the viewer's own list is never taken out
     })
     const torrent = await added
     this.turnPeersAwayQuietly(torrent)

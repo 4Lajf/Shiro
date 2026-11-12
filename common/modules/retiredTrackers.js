@@ -28,11 +28,36 @@ export function isRetiredTracker (url, now = Date.now()) {
   }
 }
 
+const hostOf = (url) => { try { return new URL(String(url)).hostname.toLowerCase() } catch { return '' } }
+
 /**
  * @param {unknown} urls a tracker list
  * @param {number} [now]
+ * @param {{ keep?: unknown }} [o] `keep`: the viewer's own tracker list from Settings: a host in it is never taken out, here or
+ *   from a release's own list (the viewer put it there, or put it back)
  * @returns {string[]} the list without retired trackers; anything that isn't a list stays an empty one
  */
-export function withoutRetiredTrackers (urls, now = Date.now()) {
-  return Array.isArray(urls) ? urls.filter((url) => !isRetiredTracker(url, now)) : []
+export function withoutRetiredTrackers (urls, now = Date.now(), { keep = [] } = {}) {
+  const kept = new Set((Array.isArray(keep) ? keep : []).map(hostOf).filter(Boolean))
+  return Array.isArray(urls) ? urls.filter((url) => kept.has(hostOf(url)) || !isRetiredTracker(url, now)) : []
+}
+
+/** The key, inside the settings, of the check whose hosts were already taken out of this install's tracker list. */
+export const RETIRED_STRIPPED_KEY = 'retiredTrackersStripped'
+/** Names the current check: it changes when a host is checked again or added, and the Settings list is then cleaned once more. */
+export const RETIRED_CHECK = [...RETIRED_HOSTS].map(([host, at]) => `${host}@${at}`).sort().join(',')
+
+/**
+ * The Settings tracker list an install starts with. Hosts found gone are taken out of it ONCE per check (older settings still
+ * held them from the defaults of their day); the settings remember that it was done. After that the list is the viewer's own:
+ * a host they add back (the owner-rules audit's example: tracker.files.fm) is never taken out again at a later start.
+ * @param {Record<string, any>} settings the settings the app is about to start with; the marker is set in place
+ * @param {number} [now]
+ * @returns {string[]} the tracker list to start with
+ */
+export function settingsTrackersAtStart (settings, now = Date.now()) {
+  const list = Array.isArray(settings?.trackers) ? settings.trackers : []
+  if (settings?.[RETIRED_STRIPPED_KEY] === RETIRED_CHECK) return list
+  if (settings && typeof settings === 'object') settings[RETIRED_STRIPPED_KEY] = RETIRED_CHECK
+  return withoutRetiredTrackers(list, now)
 }
