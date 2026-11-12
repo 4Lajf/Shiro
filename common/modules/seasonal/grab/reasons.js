@@ -254,6 +254,11 @@ const ENQUEUE_CAUSES = {
   nzb_client_error: {
     label: 'Usenet app refused it',
     summary: 'Your Usenet app (SABnzbd or NZBGet) did not accept this download.'
+  },
+  // An automatic Usenet download the server proved no files for, whose post names no video (enqueue.js; nzbSelection.js).
+  usenet_no_video: {
+    label: 'No video in the Usenet download',
+    summary: 'The Usenet download found for this episode lists no video file, so Shiru did not download it by itself.'
   }
 }
 

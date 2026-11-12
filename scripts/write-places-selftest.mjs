@@ -208,6 +208,41 @@ try {
     }
   })
 
+  await ok('no folder is made for a file that is only read: a release of many folders makes none of them when it is added', async () => {
+    // When a download is added the engine reads every piece (to find what is on disk already). The library makes a file's
+    // folder before it opens the file, also for a read.
+    const get = (store) => new Promise((resolve) => store.get(0, (error) => resolve(error || null)))
+    const many = await release('Many Folders', Array.from({ length: 30 }, (_, i) => [`folder ${i}`, `file ${i}.mkv`]))
+    const hazardFolder = path.join(root, 'plain-many')
+    const plain = storeOf(FSChunkStore, many, hazardFolder)
+    await get(plain)
+    await close(plain)
+    assert.equal(readdirSync(path.join(hazardFolder, 'Many Folders')).length, 30, 'the plain store made all 30 folders for one read')
+    // The app's store: the read fails as "not there" and makes nothing.
+    const store = storeOf(UnsafeFileGuardStore, many)
+    const error = await get(store)
+    assert.equal(error?.code, 'ENOENT')
+    assert.ok(!existsSync(path.join(downloads, 'Many Folders')), 'nothing was made')
+    // A write makes the folders it needs, and what was written reads back.
+    assert.equal(await put(store, Buffer.from('X'.repeat(300))), null)
+    assert.equal(readdirSync(path.join(downloads, 'Many Folders')).length, 30)
+    assert.equal(await get(store), null, 'and is read back')
+    await close(store)
+    // A file that was there when the download was added is read as before.
+    const again = storeOf(UnsafeFileGuardStore, many)
+    assert.equal(await get(again), null)
+    await close(again)
+    // An empty file among them is made by the write of the piece it lies in, like the others.
+    const withEmpty = [{ path: path.join('Empty Pack', 'a.mkv'), name: 'a.mkv', length: 10, offset: 0 }, { path: path.join('Empty Pack', 'sub', 'empty.txt'), name: 'empty.txt', length: 0, offset: 10 }, { path: path.join('Empty Pack', 'b.mkv'), name: 'b.mkv', length: 10, offset: 10 }]
+    const holey = new UnsafeFileGuardStore(16384, { files: withEmpty.map((file) => ({ ...file })), path: downloads, length: 20, name: 'x' })
+    assert.equal((await get(holey))?.code, 'ENOENT')
+    assert.ok(!existsSync(path.join(downloads, 'Empty Pack')))
+    assert.equal(await put(holey, Buffer.from('Y'.repeat(20))), null)
+    assert.equal(await get(holey), null)
+    await close(holey)
+    assert.deepEqual(tree(path.join(downloads, 'Empty Pack')), [['a.mkv', 'YYYYYYYYYY'], ['b.mkv', 'YYYYYYYYYY'], ['sub/empty.txt', '']])
+  })
+
   await ok('what it costs: the time to judge 2,000 files of one release is printed, and stays within seconds', async () => {
     const many = Array.from({ length: 2000 }, (_, i) => path.join(downloads, 'Big Pack', `Season ${1 + (i % 4)}`, `Big Pack - ${String(i).padStart(4, '0')}.mkv`))
     let from = performance.now()

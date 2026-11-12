@@ -78,6 +78,10 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
     // What was already there when this store was made. For a new download none of it is its own yet (`settleExisting`); a
     // file that is NOT there now and is there at its first write was put there by somebody else (`put`).
     for (const file of this.files) file.wasThere = fs.existsSync(file.path)
+    // A file that is not on disk is not opened to be read. The library makes a file's folder before it opens it, also for
+    // a read, and the engine reads every piece when a download is added: a release that names a file in each of 100,000
+    // folders had them all made at that moment (security audit 2026-11-12). Folders are made when a file is first written.
+    for (const file of this.files) this.openOnlyWhatIsThere(file)
     /** Whether the files that were already there still have to be checked against the release before the first write. */
     this.unsettled = fresh && this.files.some((file) => file.wasThere)
     /** @type {Promise<void> | null} */
@@ -172,6 +176,12 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
     return !refusedWritePlaces([file.path], this.addedTo).length
   }
 
+  /** @param {any} file one of this store's files: its `open` answers "not there" until the file is on disk or being written */
+  openOnlyWhatIsThere (file) {
+    const open = file.open
+    file.open = (cb) => file.wasThere || file.madeHere ? open(cb) : queueMicrotask(() => cb(Object.assign(new Error('Not on disk yet'), { code: 'ENOENT' })))
+  }
+
   /**
    * Before the first write of a new download: the files that were already there are held against the release. By now the
    * engine has checked every piece on disk, so a file fits when each of its pieces passed that check or is empty. All fit
@@ -222,6 +232,7 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
         })
         opening.then((opened) => cb(null, opened), (error) => { opening = null; cb(error) })
       }
+      this.openOnlyWhatIsThere(file)
     }
     this.path = target
     const torrent = this.torrent
@@ -250,7 +261,8 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
       this.stopped = new Error(`${this.torrent?.name || 'A download'} was stopped: "${basename(wrong[0].file.path)}" would have been written over something that is not its own. Add it again to get its other files.`)
       return queueMicrotask(() => cb?.(this.stopped))
     }
-    for (const { file } of fresh) file.madeHere = true
+    // Every file this piece touches is this store's own from here on (an empty file too: it is made by the write).
+    for (const { file } of this.chunkMap[index] || []) if (!this.refusedFiles.has(file)) file.madeHere = true
     Promise.all(fresh.map(({ file }) => (file.preparing ??= this.prepare(file)))).then(() => this.write(index, buf, cb))
   }
 

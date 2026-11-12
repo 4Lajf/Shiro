@@ -34,10 +34,21 @@ const PROGRESS_INTERVAL_MS = 250
  */
 export function registerSeasonalIpc (appCtx) {
   loadLedger()
+  /**
+   * Whether a message came from the app's own window. Handing a download to the download program, fetching one with the
+   * built-in downloader (into a folder the message names) and asking the program about a job (with its password) are for
+   * the app's page alone (security audit 2026-11-12: none of the three looked at who asked).
+   */
+  const fromAppWindow = (event) => {
+    const page = appCtx?.mainWindow
+    return !!page && !page.isDestroyed?.() && event?.sender === page.webContents
+  }
+  const NOT_THE_APP = 'Only the app itself can start a download.'
 
   ipcMain.handle('seasonal:getQueue', () => getGrabs().slice(0, 100))
 
   ipcMain.handle('seasonal:enqueueNzb', async (_e, opts = {}) => {
+    if (!fromAppWindow(_e)) return { ok: false, error: NOT_THE_APP }
     try {
       let nzbContent = opts.nzbContent
       if (!nzbContent && opts.nzbUrl) {
@@ -51,10 +62,16 @@ export function registerSeasonalIpc (appCtx) {
       // A selection the screen proved (`nzbSelection`): the download client gets an NZB of those files and their repair sets only,
       // never the whole post. A post whose files no longer carry the selected names is not the one proven: nothing is queued.
       // A hand queue's asked episode (`{ episodes }`): that episode's files by name, else the whole post.
-      if (opts.selection) {
-        if (!nzbContent) return { ok: false, error: 'The NZB could not be fetched to select its files.' }
+      // An automatic download the server proved no files for (`{ automatic: true }`): the post's videos and what belongs to them;
+      // a post that names no video is not handed over (`notAutomatic`).
+      // No selection: the whole post. Whatever the selection, a file the app never downloads (a program, a script, a shortcut)
+      // is never in what the download program is handed (security audit 2026-11-12).
+      if (opts.selection && !nzbContent) return { ok: false, error: 'The NZB could not be fetched to select its files.' }
+      if (nzbContent) {
         const { keep, refused } = nzbSelectionFor(nzbManifestFromXml(nzbContent, opts.name), opts.selection)
-        if (refused) return { ok: false, error: 'The NZB no longer holds the files proven for this episode.' }
+        if (refused && opts.selection?.automatic === true) return { ok: false, notAutomatic: true, error: 'This Usenet download names no video file, so it was not downloaded automatically.' }
+        if (refused && (Array.isArray(opts.selection?.files) || opts.selection?.archive)) return { ok: false, error: 'The NZB no longer holds the files proven for this episode.' }
+        if (refused) return { ok: false, error: 'This Usenet download holds only programs or scripts, which Shiru never downloads.' }
         if (keep) nzbContent = trimNzb(nzbContent, keep)
       }
       const result = await enqueueNzb({
@@ -87,6 +104,7 @@ export function registerSeasonalIpc (appCtx) {
    * `{ ok, repaired?, reason? }`, or null while it runs or when the program does not answer.
    */
   ipcMain.handle('seasonal:nzbJobOutcome', async (_e, opts = {}) => {
+    if (!fromAppWindow(_e)) return null
     try {
       return await nzbJobOutcome({ client: opts.client || 'sabnzbd', url: opts.url, apiKey: opts.apiKey, username: opts.username, password: opts.password }, String(opts.id || ''))
     } catch (error) {
@@ -104,6 +122,7 @@ export function registerSeasonalIpc (appCtx) {
    * different advice.
    */
   ipcMain.handle('seasonal:downloadNzbDirect', async (e, opts = {}) => {
+    if (!fromAppWindow(e)) return { ok: false, reason: 'connection', detail: NOT_THE_APP }
     // The renderer names the download (`id`) so it can follow its progress (`seasonal:nzbProgress`) and cancel it
     // (`seasonal:cancelNzbDirect`) while this call is still waiting.
     const id = typeof opts.id === 'string' && opts.id ? opts.id : null

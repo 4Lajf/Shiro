@@ -514,6 +514,12 @@ async function takeServedDelivery (target, served, stats, { privatelyAvailable =
       // covers are known (its /rank row's span, or the served answer's own line); an unknown size is left out, never the whole pack's.
       rememberGroup(target.anilistId, served.group, target.nextEpisode, takenLineOf(item, served))
     }
+  } else if (enq.detail?.cause === 'usenet_no_video' && postOf(item)) {
+    // A Usenet post that names no video (enqueue.js) will name none at the next check either. It is remembered like a post the
+    // download program failed on (nzbJobRetry.js): the episode is picked again without it, and its NZB is not fetched again at
+    // every check (a Usenet site counts those).
+    const flags = await SEASONAL.ledgerFlags({ anilistId: target.anilistId, episode: target.nextEpisode })
+    await SEASONAL.upsertGrab({ anilistId: target.anilistId, episode: target.nextEpisode, nzbFailed: withFailedPost(failedPostsOf(flags), postOf(item)) })
   }
 }
 

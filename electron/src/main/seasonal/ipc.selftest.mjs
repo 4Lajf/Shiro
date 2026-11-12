@@ -86,7 +86,23 @@ const { registerSeasonalIpc } = await import('./ipc.js')
 const { makePost, startFakeServer } = await import('./nntpFake.testkit.mjs')
 
 try {
-  registerSeasonalIpc({ seasonal: {} })
+  // The app's own window: what it sends is its page's. `page.send` hands on to whichever test listens at the moment.
+  const page = { listener: null, send: (channel, payload) => page.listener?.(channel, payload) }
+  const FROM_APP = { sender: page }
+  registerSeasonalIpc({ seasonal: {}, mainWindow: { webContents: page, isDestroyed: () => false } })
+
+  // Only the app's own window can start a Usenet download or ask the download program about a job (security audit 2026-11-12).
+  {
+    const stranger = { sender: { send: () => {} } }
+    const client = { client: 'sabnzbd', url: 'http://127.0.0.1:8080', apiKey: 'k', name: 'Show - 01', nzbContent: '<nzb></nzb>' }
+    const before = electron.requests.length
+    for (const event of [stranger, {}, { sender: null }]) {
+      assert.deepEqual(await electron.handlers.get('seasonal:enqueueNzb')(event, client), { ok: false, error: 'Only the app itself can start a download.' })
+      assert.deepEqual(await electron.handlers.get('seasonal:downloadNzbDirect')(event, { id: 'x', nzbContent: '<nzb></nzb>', provider: { host: '127.0.0.1', port: 9 }, destDir: userData }), { ok: false, reason: 'connection', detail: 'Only the app itself can start a download.' })
+      assert.equal(await electron.handlers.get('seasonal:nzbJobOutcome')(event, { ...client, id: 'job-1' }), null)
+    }
+    assert.equal(electron.requests.length, before, 'nothing was sent anywhere for a stranger')
+  }
 
   // Every channel the renderer can invoke must be registered.
   const preload = readFileSync(join(here, '..', '..', 'preload', 'preload.js'), 'utf8')
@@ -221,12 +237,57 @@ try {
     const client = { client: 'sabnzbd', url: 'http://127.0.0.1:8080', apiKey: 'k', name: '[G] Show - 05' }
     for (const extra of [{}, { noRepairData: true }]) {
       electron.bodies.length = 0
-      await enqueue({}, { ...client, nzbContent, selection: { files: ['[G] Show - 05.mkv'], archive: false }, ...extra })
+      await enqueue(FROM_APP, { ...client, nzbContent, selection: { files: ['[G] Show - 05.mkv'], archive: false }, ...extra })
       const handed = electron.bodies.find((body) => body.includes('<nzb'))
       assert.ok(handed, 'an NZB was handed to the download program')
       const inIt = names.filter((name) => handed.includes(`&quot;${name}&quot;`))
       assert.deepEqual(inIt, ['[G] Show - 05.mkv', '[G] Show - 05.ass', '[G] Show - 05.mkv.par2', '[G] Show - 05.mkv.vol00+01.par2'], `${JSON.stringify(extra)}: the episode, what belongs to it, and its repair set; no other episode, no program`)
     }
+  }
+
+  // A file the app never downloads is never in what the download program is handed, whatever was asked for; and an automatic
+  // download the server proved no files for takes the post's videos and what belongs to them, or nothing (security audit
+  // 2026-11-12: with no proven files the whole post went over, setup.exe included).
+  {
+    const enqueue = electron.handlers.get('seasonal:enqueueNzb')
+    const part = (name, id) => `<file poster="p" date="1" subject="[1/1] - &quot;${name}&quot; yEnc (1/1)"><groups><group>a.b</group></groups><segments><segment bytes="100" number="1">${id}@x</segment></segments></file>`
+    const post = (names) => `<nzb><head><meta type="title">[G] Show</meta></head>${names.map((name, i) => part(name, `r${i}`)).join('')}</nzb>`
+    const client = { client: 'sabnzbd', url: 'http://127.0.0.1:8080', apiKey: 'k', name: '[G] Show - 05' }
+    /** What reaches the download program of a post, by file name; null when nothing is handed over. */
+    const handedOf = async (names, selection) => {
+      electron.bodies.length = 0
+      const before = electron.requests.length
+      const answer = await enqueue(FROM_APP, { ...client, nzbContent: post(names), ...(selection ? { selection } : {}) })
+      const handed = electron.bodies.find((body) => body.includes('<nzb'))
+      if (!handed) assert.equal(electron.requests.length, before, 'nothing was sent to the download program')
+      return { answer, names: handed ? names.filter((name) => handed.includes(`&quot;${name}&quot;`)) : null, text: handed }
+    }
+    const V = '[G] Show - 05.mkv'
+    const hostile = [V, '[G] Show - 05.ass', `${V}.par2`, '[G] Show.par2', 'setup.exe', 'Play.lnk', 'run.ps1', 'extras.rar', 'cover.jpg', 'readme.txt']
+    // Automatic, no proven files: the video, its subtitle, the repair set named after the video. Nothing else of the post.
+    assert.deepEqual((await handedOf(hostile, { automatic: true })).names, [V, '[G] Show - 05.ass', `${V}.par2`])
+    // The same post alone with its repair set: nothing is left out, so the set named after the post goes too.
+    assert.deepEqual((await handedOf([V, '[G] Show.par2', '[G] Show.vol00+08.par2'], { automatic: true })).names, [V, '[G] Show.par2', '[G] Show.vol00+08.par2'])
+    // Automatic, and the post names no video: an archive set, a program dressed as the episode, or only a subtitle. Not handed over.
+    for (const names of [['[G] Show - 05.part1.rar', '[G] Show - 05.part2.rar', '[G] Show - 05.par2'], ['[G] Show - 05.mkv.exe', 'setup.exe'], ['[G] Show - 05.ass'], ['[G] Show - 05.mkv.lnk', '[G] Show - 05.scr']]) {
+      const { answer, names: handed } = await handedOf(names, { automatic: true })
+      assert.equal(handed, null, JSON.stringify(names))
+      assert.deepEqual(answer, { ok: false, notAutomatic: true, error: 'This Usenet download names no video file, so it was not downloaded automatically.' })
+    }
+    // No selection at all (a whole post asked for by hand): everything but the files the app never downloads, and of the repair
+    // sets only the one named after a file that is handed over (another could rebuild what was left out).
+    assert.deepEqual((await handedOf(hostile)).names, [V, '[G] Show - 05.ass', `${V}.par2`, 'extras.rar', 'cover.jpg', 'readme.txt'])
+    // A post with no such file is handed over as it is, byte for byte.
+    const clean = [V, '[G] Show - 05.ass', '[G] Show.par2', 'cover.jpg']
+    const whole = await handedOf(clean)
+    assert.deepEqual(whole.names, clean)
+    assert.ok(whole.text.includes(post(clean)), 'the NZB itself, unchanged')
+    // Only programs: nothing is handed over, and the answer says why.
+    const only = await handedOf(['setup.exe', 'run.bat'])
+    assert.equal(only.names, null)
+    assert.deepEqual(only.answer, { ok: false, error: 'This Usenet download holds only programs or scripts, which Shiru never downloads.' })
+    // A hand queue's episode whose names state no episode falls back to the whole post: without the program too.
+    assert.deepEqual((await handedOf(['Show.mkv', 'setup.exe', 'Show.mkv.par2'], { episodes: [5] })).names, ['Show.mkv', 'Show.mkv.par2'])
   }
 
   // An NZB is checked before it is read (nzbLimits.js; security audit 2026-11-11, second pass, row 27). One made to keep the reader
@@ -240,15 +301,15 @@ try {
     const before = electron.requests.length
     for (const nzbContent of [made, '<nzb>' + ' '.repeat(33 * 1024 * 1024) + '</nzb>']) {
       const from = Date.now()
-      assert.deepEqual(await enqueue({}, { ...client, nzbContent }), { ok: false, error: "This Usenet download couldn't be read." })
-      assert.deepEqual(await enqueue({}, { ...client, nzbContent, selection: { files: ['a.mkv'] } }), { ok: false, error: "This Usenet download couldn't be read." })
-      const refused = await direct({}, { nzbContent, provider, destDir: userData })
+      assert.deepEqual(await enqueue(FROM_APP, { ...client, nzbContent }), { ok: false, error: "This Usenet download couldn't be read." })
+      assert.deepEqual(await enqueue(FROM_APP, { ...client, nzbContent, selection: { files: ['a.mkv'] } }), { ok: false, error: "This Usenet download couldn't be read." })
+      const refused = await direct(FROM_APP, { nzbContent, provider, destDir: userData })
       assert.deepEqual([refused.ok, refused.reason], [false, 'bad_nzb'])
       assert.ok(Date.now() - from < 5000, `refused at once (${Date.now() - from} ms)`)
     }
     assert.equal(electron.requests.length, before, 'the download program was not handed anything')
     // An NZB that keeps arriving is given up at the size the app reads, not kept whole: 32 MB, then one more piece.
-    const fetched = await enqueue({}, { ...client, nzbUrl: 'https://nzb.example/too-big.nzb' })
+    const fetched = await enqueue(FROM_APP, { ...client, nzbUrl: 'https://nzb.example/too-big.nzb' })
     assert.equal(fetched.ok, false)
     assert.match(fetched.error, /provider_response_too_large/)
     assert.equal(electron.big.sent, 33, 'the request was given up at the first piece past 32 MB')
@@ -264,7 +325,8 @@ try {
     const release = makePost({ size: 200_000, parts: 4, seed: 11 })
     const account = { user: 'viewer', pass: 'right' }
     const sent = []
-    const event = { sender: { send: (channel, payload) => sent.push({ channel, payload }) } }
+    page.listener = (channel, payload) => sent.push({ channel, payload })
+    const event = FROM_APP
 
     const fake = await startFakeServer({ articles: release.articles, ...account })
     const provider = { host: '127.0.0.1', port: fake.port, tls: false, connections: 2, ...account }
@@ -283,7 +345,8 @@ try {
     const slow = await startFakeServer({ articles: release.articles, ...account, delayMs: 200 })
     const cancelled = mkdtempSync(join(userData, 'cancel-'))
     sent.length = 0
-    const running = download({ sender: { send: (channel, payload) => { if (payload?.id === 'dl-3') cancel(null, 'dl-3') } } },
+    page.listener = (channel, payload) => { if (payload?.id === 'dl-3') cancel(null, 'dl-3') }
+    const running = download(FROM_APP,
       { id: 'dl-3', nzbContent: release.nzb, provider: { ...provider, port: slow.port, connections: 1 }, destDir: cancelled })
     const stopped = await running
     await slow.close()

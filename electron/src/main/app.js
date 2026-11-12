@@ -23,6 +23,7 @@ import { attachSeasonal } from './seasonal/index.js'
 import { attachSyncplay } from './syncplay/index.js'
 import { ownLinks } from './ownLinks.js'
 import { registerExtensionApprovals } from './extensionApprovals.js'
+import { notificationImageName } from './notificationImage.js'
 
 // Electron's own warnings, printed only by a development build: its web security is off on purpose below (webSecurity: !development)
 // and the page's two extra browser features are in use. A packaged app never prints them.
@@ -541,11 +542,7 @@ export default class App {
     if (this.imageCache.has(cacheKey)) return this.imageCache.get(cacheKey)
     const res = await fetch(url)
     const arrayBuffer = await res.arrayBuffer()
-    const urlParts = url.split('/')
-    const baseName = urlParts[urlParts.length - 1].replace(/\.[^/.]+$/, '')
-    const extension = urlParts[urlParts.length - 1].split('.').pop()
-    const uniqueName = `${baseName}_${id}.${extension}`
-    const imagePath = join(this.imageDir, uniqueName)
+    const imagePath = join(this.imageDir, notificationImageName(id, url)) // a name the app makes, nothing of the address (notificationImage.js)
     const image = await Jimp.read(Buffer.from(arrayBuffer))
     const { width, height } = image.bitmap
     this.imageCache.set(cacheKey, imagePath)
