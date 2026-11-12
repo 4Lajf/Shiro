@@ -61,16 +61,51 @@ export function nzbSelectionByEpisodes (manifest, selection) {
 }
 
 /**
+ * A whole post without the files the app never downloads (torrentSafety.js: programs, scripts, shortcuts, device names): what a
+ * post handed over with no selection keeps. null when it holds none of them (the post as it is) and for an archive-only post
+ * (its names are inside the archive). With a file left out, a repair set is kept only when it is named after the whole name of
+ * a kept file (as in `episodeOnlyNzbFiles`): any other could rebuild what was left out.
+ * @param {ReturnType<typeof import('./nzbManifest.js').nzbManifest>} manifest
+ * @returns {number[] | null} NZB indexes; an empty list when nothing of the post is left
+ */
+export function nzbWithoutUnsafeFiles (manifest) {
+  if (!manifest || manifest.archive) return null
+  const safe = manifest.files.filter((file) => !isDangerousTorrentFileName(file.path))
+  if (safe.length === manifest.files.length) return null
+  const names = new Set(safe.map((file) => leafName(file.path).toLowerCase()))
+  return [...safe, ...manifest.par2.filter((file) => names.has(par2Stem(file.name)))].map((file) => file.nzbIndex).sort((a, b) => a - b)
+}
+
+/**
+ * What an AUTOMATIC download takes of a post the server proved no files for (security audit 2026-11-12: the whole post went to the
+ * download program, a program file included). As a torrent taken automatically (owner 2026-11-11 "by default you should only
+ * download the episode and thats it"): its videos by the NZB's own file names, the subtitle, font and audio files that belong to
+ * them, and the repair sets `episodeOnlyNzbFiles` allows. A post that names no video (an archive-only post among them: what is
+ * inside cannot be seen) is not taken automatically at all: null.
+ * @param {ReturnType<typeof import('./nzbManifest.js').nzbManifest>} manifest
+ * @returns {number[] | null}
+ */
+export function automaticNzbFiles (manifest) {
+  if (!manifest || manifest.archive) return null
+  if (!manifest.files.some((file) => !isDangerousTorrentFileName(file.path) && isVideoFilePath(file.path))) return null
+  return episodeOnlyNzbFiles(manifest, [...manifest.files, ...manifest.par2].map((file) => file.nzbIndex))
+}
+
+/**
  * What of a fetched NZB downloads for a caller's `selection` (the main process's `seasonal:enqueueNzb` / `seasonal:downloadNzbDirect`):
- * - none: the whole post (`keep: null`);
- * - the asked episode (`{ episodes }`, a hand queue the server proved no files for): `nzbSelectionByEpisodes`, else the whole post;
+ * - none: the whole post, without the files the app never downloads (`nzbWithoutUnsafeFiles`); `refused` when nothing else is in it;
+ * - an automatic download with no proven files (`{ automatic: true }`): `automaticNzbFiles`; a post that names no video is `refused`;
+ * - the asked episode (`{ episodes }`, a hand queue the server proved no files for): `nzbSelectionByEpisodes`, else the whole post
+ *   without the files the app never downloads;
  * - the proven files by name (`{ files }` / `{ archive }`): `nzbSelectionByNames`; a post that no longer holds them is `refused`.
  * @param {ReturnType<typeof import('./nzbManifest.js').nzbManifest>} manifest @param {any} selection
  * @returns {{ keep: number[] | null, refused: boolean }}
  */
 export function nzbSelectionFor (manifest, selection) {
-  if (!selection || typeof selection !== 'object') return { keep: null, refused: false }
-  if (Array.isArray(selection.episodes)) return { keep: nzbSelectionByEpisodes(manifest, selection), refused: false }
+  const whole = () => { const keep = nzbWithoutUnsafeFiles(manifest); return { keep, refused: Array.isArray(keep) && !keep.length } }
+  if (!selection || typeof selection !== 'object') return whole()
+  if (selection.automatic === true) { const keep = automaticNzbFiles(manifest); return { keep, refused: !keep } }
+  if (Array.isArray(selection.episodes)) { const keep = nzbSelectionByEpisodes(manifest, selection); return keep ? { keep, refused: false } : whole() }
   const keep = episodeOnlyNzbFiles(manifest, nzbSelectionByNames(manifest, selection))
   return { keep, refused: !keep }
 }

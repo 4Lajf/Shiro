@@ -51,10 +51,16 @@ export function registerSeasonalIpc (appCtx) {
       // A selection the screen proved (`nzbSelection`): the download client gets an NZB of those files and their repair sets only,
       // never the whole post. A post whose files no longer carry the selected names is not the one proven: nothing is queued.
       // A hand queue's asked episode (`{ episodes }`): that episode's files by name, else the whole post.
-      if (opts.selection) {
-        if (!nzbContent) return { ok: false, error: 'The NZB could not be fetched to select its files.' }
+      // An automatic download the server proved no files for (`{ automatic: true }`): the post's videos and what belongs to them;
+      // a post that names no video is not handed over (`notAutomatic`).
+      // No selection: the whole post. Whatever the selection, a file the app never downloads (a program, a script, a shortcut)
+      // is never in what the download program is handed (security audit 2026-11-12).
+      if (opts.selection && !nzbContent) return { ok: false, error: 'The NZB could not be fetched to select its files.' }
+      if (nzbContent) {
         const { keep, refused } = nzbSelectionFor(nzbManifestFromXml(nzbContent, opts.name), opts.selection)
-        if (refused) return { ok: false, error: 'The NZB no longer holds the files proven for this episode.' }
+        if (refused && opts.selection?.automatic === true) return { ok: false, notAutomatic: true, error: 'This Usenet download names no video file, so it was not downloaded automatically.' }
+        if (refused && (Array.isArray(opts.selection?.files) || opts.selection?.archive)) return { ok: false, error: 'The NZB no longer holds the files proven for this episode.' }
+        if (refused) return { ok: false, error: 'This Usenet download holds only programs or scripts, which Shiru never downloads.' }
         if (keep) nzbContent = trimNzb(nzbContent, keep)
       }
       const result = await enqueueNzb({

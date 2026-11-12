@@ -229,6 +229,51 @@ try {
     }
   }
 
+  // A file the app never downloads is never in what the download program is handed, whatever was asked for; and an automatic
+  // download the server proved no files for takes the post's videos and what belongs to them, or nothing (security audit
+  // 2026-11-12: with no proven files the whole post went over, setup.exe included).
+  {
+    const enqueue = electron.handlers.get('seasonal:enqueueNzb')
+    const part = (name, id) => `<file poster="p" date="1" subject="[1/1] - &quot;${name}&quot; yEnc (1/1)"><groups><group>a.b</group></groups><segments><segment bytes="100" number="1">${id}@x</segment></segments></file>`
+    const post = (names) => `<nzb><head><meta type="title">[G] Show</meta></head>${names.map((name, i) => part(name, `r${i}`)).join('')}</nzb>`
+    const client = { client: 'sabnzbd', url: 'http://127.0.0.1:8080', apiKey: 'k', name: '[G] Show - 05' }
+    /** What reaches the download program of a post, by file name; null when nothing is handed over. */
+    const handedOf = async (names, selection) => {
+      electron.bodies.length = 0
+      const before = electron.requests.length
+      const answer = await enqueue({}, { ...client, nzbContent: post(names), ...(selection ? { selection } : {}) })
+      const handed = electron.bodies.find((body) => body.includes('<nzb'))
+      if (!handed) assert.equal(electron.requests.length, before, 'nothing was sent to the download program')
+      return { answer, names: handed ? names.filter((name) => handed.includes(`&quot;${name}&quot;`)) : null, text: handed }
+    }
+    const V = '[G] Show - 05.mkv'
+    const hostile = [V, '[G] Show - 05.ass', `${V}.par2`, '[G] Show.par2', 'setup.exe', 'Play.lnk', 'run.ps1', 'extras.rar', 'cover.jpg', 'readme.txt']
+    // Automatic, no proven files: the video, its subtitle, the repair set named after the video. Nothing else of the post.
+    assert.deepEqual((await handedOf(hostile, { automatic: true })).names, [V, '[G] Show - 05.ass', `${V}.par2`])
+    // The same post alone with its repair set: nothing is left out, so the set named after the post goes too.
+    assert.deepEqual((await handedOf([V, '[G] Show.par2', '[G] Show.vol00+08.par2'], { automatic: true })).names, [V, '[G] Show.par2', '[G] Show.vol00+08.par2'])
+    // Automatic, and the post names no video: an archive set, a program dressed as the episode, or only a subtitle. Not handed over.
+    for (const names of [['[G] Show - 05.part1.rar', '[G] Show - 05.part2.rar', '[G] Show - 05.par2'], ['[G] Show - 05.mkv.exe', 'setup.exe'], ['[G] Show - 05.ass'], ['[G] Show - 05.mkv.lnk', '[G] Show - 05.scr']]) {
+      const { answer, names: handed } = await handedOf(names, { automatic: true })
+      assert.equal(handed, null, JSON.stringify(names))
+      assert.deepEqual(answer, { ok: false, notAutomatic: true, error: 'This Usenet download names no video file, so it was not downloaded automatically.' })
+    }
+    // No selection at all (a whole post asked for by hand): everything but the files the app never downloads, and of the repair
+    // sets only the one named after a file that is handed over (another could rebuild what was left out).
+    assert.deepEqual((await handedOf(hostile)).names, [V, '[G] Show - 05.ass', `${V}.par2`, 'extras.rar', 'cover.jpg', 'readme.txt'])
+    // A post with no such file is handed over as it is, byte for byte.
+    const clean = [V, '[G] Show - 05.ass', '[G] Show.par2', 'cover.jpg']
+    const whole = await handedOf(clean)
+    assert.deepEqual(whole.names, clean)
+    assert.ok(whole.text.includes(post(clean)), 'the NZB itself, unchanged')
+    // Only programs: nothing is handed over, and the answer says why.
+    const only = await handedOf(['setup.exe', 'run.bat'])
+    assert.equal(only.names, null)
+    assert.deepEqual(only.answer, { ok: false, error: 'This Usenet download holds only programs or scripts, which Shiru never downloads.' })
+    // A hand queue's episode whose names state no episode falls back to the whole post: without the program too.
+    assert.deepEqual((await handedOf(['Show.mkv', 'setup.exe', 'Show.mkv.par2'], { episodes: [5] })).names, ['Show.mkv', 'Show.mkv.par2'])
+  }
+
   // An NZB is checked before it is read (nzbLimits.js; security audit 2026-11-11, second pass, row 27). One made to keep the reader
   // busy, or one too large, is refused on both ways in, with the plain "couldn't be read" and with nothing sent anywhere.
   {

@@ -18,7 +18,7 @@ const stubs = {
   '/common/modules/anime/animehash.js': stub('export const getHash = (...a) => globalThis.__t.localHashes'),
   '/common/modules/seasonal/grab/releaseIndexClient.js': stub('export const releaseIndexClient = () => ({ answer: () => globalThis.__t.answer })'),
   '/common/modules/seasonal/grab/usenetIndexers.js': stub('export const nzbFetchAuth = () => ({})'),
-  '/common/modules/seasonal/grab/nzbDelivery.js': stub('export const nzbDownloadUrl = () => globalThis.__t.nzbUrl; export const servedNzbSelection = () => null'),
+  '/common/modules/seasonal/grab/nzbDelivery.js': stub('export const nzbDownloadUrl = () => globalThis.__t.nzbUrl; export const servedNzbSelection = () => globalThis.__t.nzbSelection || null'),
   '/common/modules/seasonal/grab/notify.js': stub('export const notifyGrabReady = async () => {}')
 }
 register(stub(`
@@ -60,6 +60,7 @@ let fetched = []
 globalThis.fetch = async (url) => { fetched.push(url); return new Response(t.fetchBody ?? TORRENT_BYTES, { status: t.fetchStatus ?? 200 }) }
 
 const { enqueueCandidate, isAlreadyLocal } = await import('../common/modules/seasonal/grab/enqueue.js')
+const { enqueueCauseInfo } = await import('../common/modules/seasonal/grab/reasons.js')
 
 const target = { anilistId: 7, nextEpisode: 3, displayTitle: 'Show', cover: 'cover.jpg' }
 const item = { title: '[Group] Show - 03', infoHash: HASH, link: URL_, guid: 'g1' }
@@ -183,6 +184,23 @@ for (const trust of [{}, { trusted: false, trustedBy: null }, { trusted: true, t
   assert.ok(!('noRepairData' in t.nzbs.at(-1)), `${JSON.stringify(trust)}: the job is handed over as any other`)
   assert.deepEqual(Object.keys(t.nzbs.at(-1)).sort(), Object.keys(t.nzbs[0]).sort(), `${JSON.stringify(trust)}: the same job whoever posted it`)
 }
+// With no files proven by the server the job still says it is an automatic download, so the main process cuts the post to its
+// videos and what belongs to them (nzbSelection.js; security audit 2026-11-12: the whole post went over, a program included).
+// With proven files it names exactly those.
+res = await enqueueCandidate({ item: nzb, target, event, served: {} })
+assert.deepEqual(t.nzbs.at(-1).selection, { automatic: true })
+res = await enqueueCandidate({ item: nzb, target, event, served: { selectedFiles: [] } })
+assert.deepEqual(t.nzbs.at(-1).selection, { automatic: true })
+t.nzbSelection = { files: ['[Group] Show - 03.mkv'], archive: false } // what nzbDelivery.js reads out of the served files (its own test covers the reading)
+res = await enqueueCandidate({ item: nzb, target, event, served: { selectedFiles: [{ index: 0, path: 'Show/[Group] Show - 03.mkv' }] } })
+assert.deepEqual(t.nzbs.at(-1).selection, { files: ['[Group] Show - 03.mkv'], archive: false })
+t.nzbSelection = null
+// A post that names no video is not handed over automatically: the record says so in its own words, not "your Usenet app refused it".
+t.nzbAnswer = { ok: false, notAutomatic: true, error: 'This Usenet download names no video file, so it was not downloaded automatically.' }
+res = await enqueueCandidate({ item: nzb, target, event, served: {} })
+assert.deepEqual(lastRow(), failedRow({ cause: 'usenet_no_video' }, { group: 'Group', title: nzb.title, link: t.nzbUrl }))
+assert.deepEqual(enqueueCauseInfo('usenet_no_video'), { label: 'No video in the Usenet download', summary: 'The Usenet download found for this episode lists no video file, so Shiru did not download it by itself.' })
+t.nzbAnswer = { ok: true }
 
 console.log('enqueue selftest: ok')
 process.exit(0)

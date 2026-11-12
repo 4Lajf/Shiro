@@ -338,12 +338,14 @@ async function enqueueNzbCandidate ({ item, target, event, served }) {
     name: item.title || target.displayTitle,
     // The files the server's Usenet screen proved: the client is handed an NZB of those alone.
     // Its repair data goes with it, whoever posted it (owner 2026-11-12 "bring repair everywhere"; nzbSelection.js).
-    ...(servedNzbSelection(served?.selectedFiles) ? { selection: servedNzbSelection(served.selectedFiles) } : {})
+    // With no proven files this is still an automatic download: the post's videos and what belongs to them by the NZB's own
+    // file names, never the whole post, and nothing at all of a post that names no video (security audit 2026-11-12).
+    selection: servedNzbSelection(served?.selectedFiles) || { automatic: true }
   })
 
   if (!res?.ok) {
-    debug('the Usenet download client refused the NZB', res?.error)
-    return failed(target, { cause: 'nzb_client_error' }, { ...(event || {}), title: item.title, link: nzbUrl })
+    debug('the Usenet download was not handed over', res?.error)
+    return failed(target, { cause: res?.notAutomatic ? 'usenet_no_video' : 'nzb_client_error' }, { ...(event || {}), title: item.title, link: nzbUrl })
   }
 
   const queued = {
