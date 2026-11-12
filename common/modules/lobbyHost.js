@@ -63,6 +63,12 @@ export const BEAT_MS = 2_000
  * gone host as gone after its first late turn plus this.
  */
 export const GRACE_MS = 6_000
+/**
+ * The host is offered a member to hand the role to, and can hand it over, only while that member answers: its last answered
+ * "are you there" was asked within this long (two beats and a little). A member that is gone stays on the list until its
+ * connection closes, which can take much longer.
+ */
+export const OFFER_MS = 5_000
 /** Most members on a host's list, and most hand-overs and take-overs in a lobby's chain. */
 export const MOST_MEMBERS = 64
 export const MOST_LINKS = 50
@@ -268,6 +274,8 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
   // moment this member began to follow it), never merely "the connection is open".
   const fresh = (publicKey) => publicKey === key.publicKey || proven().some(([, peer]) => peer.key === publicKey && now() - peer.freshAt < HOST_GONE_MS)
   const hostHere = () => iAmHost() || fresh(hostKey())
+  /** Whether a member answers right now (`OFFER_MS`). */
+  const answers = (publicKey) => proven().some(([, peer]) => peer.key === publicKey && now() - peer.freshAt < OFFER_MS)
   let askedAt = -Infinity
   let tickedAt = now()
   /** Whether the host was given its one short wait after a jump of this member's clock and has not answered since. */
@@ -287,7 +295,12 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
     if (!hostKey() || provisional) return
     const id = await memberId(hostKey(), subtle)
     const name = `${id}|${term()}`
-    if (said.host !== name) { said.host = name; onHost({ id, mine: iAmHost(), term: term(), why, creator: id === creatorOf(code) }) }
+    if (said.host === name) return
+    // The first host this member names is no change for it, however the lobby came to have that host: a member that has
+    // just joined was not there when an earlier host left or was replaced.
+    const first = said.host === ''
+    said.host = name
+    onHost({ id, mine: iAmHost(), term: term(), why: first ? 'start' : why, creator: id === creatorOf(code) })
   }
   const announceMembers = async () => {
     const ids = list ? await Promise.all(list.members.map((member) => memberId(member, subtle))) : []
@@ -631,14 +644,19 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
       })
     },
 
-    /** As host: hand the role to a member by its id. False when this member is not the host or the id is not on its list. */
+    /**
+     * As host: hand the role to a member by its id. False when this member is not the host, the id is not on its list, or
+     * that member does not answer (the role is never handed to a member that is gone).
+     */
     handOver (id) {
       return queued(async () => {
         if (!iAmHost() || !list) return false
-        for (const member of list.members) if (member !== key.publicKey && await memberId(member, subtle) === id && fresh(member)) return handTo(member)
+        for (const member of list.members) if (member !== key.publicKey && await memberId(member, subtle) === id && answers(member)) return handTo(member)
         return false
       })
     },
+    /** Whether the member of this id answers right now: what "Make host" is offered for. @param {string} id */
+    answering (id) { return proven().some(([, peer]) => peer.id === id && now() - peer.freshAt < OFFER_MS) },
 
     /** Leaving the lobby: a host hands the role to the first member of its list that is in reach. */
     leaving () {
