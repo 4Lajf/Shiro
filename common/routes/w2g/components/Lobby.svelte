@@ -141,7 +141,8 @@
         {#if noHostKnown(hostChanges)}
           <div class='text-muted font-size-14 pl-5 pb-10' role='status'>{FINDING_HOST}</div>
         {/if}
-        {#each Object.entries($peers) as [peerId, { user }], peerIndex (user?.id ?? peerIndex)}
+        <!-- Keyed by the list's own key: two members can state the same user id in their hello, and the page stopped on the duplicate. -->
+        {#each Object.entries($peers) as [peerId, { user }] (peerId)}
           <div class='d-flex align-items-center'>
             <div class='flex-grow-1 mw-0'><User {user} /></div>
             {#if isHost(peerId, hostChanges)}
