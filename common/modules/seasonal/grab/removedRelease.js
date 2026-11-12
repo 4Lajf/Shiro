@@ -45,6 +45,19 @@ export function removedReleaseNotice ({ name, site }) {
   }
 }
 
+/**
+ * The line for a download that is not running (it sits finished, or paused): there is nothing to stop, and nothing is deleted.
+ * @param {{ name?: string | null, site: string }} o
+ * @returns {{ title: string, description: string }}
+ */
+export function removedIdleNotice ({ name, site }) {
+  const what = String(name || '').trim() || 'One of your downloads'
+  return {
+    title: 'A download was removed from its site',
+    description: `${what} was removed from ${siteName(site)} after you got it. Nothing was deleted: it is still on your disk and in Downloads, where its row says so.`
+  }
+}
+
 /** How many held downloads the catch-up check asks about before it rests. */
 export const CHECK_ROUND = 50
 /** No answer (`existence` rejects) this many times in a row: the server is not there, and the check ends until the next one. */
@@ -65,11 +78,14 @@ export const NO_ANSWER_STOP = 5
  *   pause: (hash: string) => any,
  *   tell: (notice: { title: string, description: string }) => any,
  *   handled?: { has: (hash: string) => boolean, add: (hash: string) => void, delete: (hash: string) => void },
+ *   marks?: { add: (hash: string, site: string) => void, delete: (hash: string) => void },
  *   place?: { get: () => string | null, set: (hash: string | null) => void }
- * }} o `held`: every download the app has, in any list. `handled`: the releases already stopped once (kept across restarts).
+ * }} o `held`: every download the app has, in any list; one with `idle: true` is not running (finished and not shared, or paused):
+ *   it is told about and marked, never stopped. `handled`: the releases already stopped or told about once (kept across restarts).
+ *   `marks`: the removed releases as the Downloads list reads them (removedMarks.js): each such row says so.
  *   `place`: the last download a check got an answer about (kept across restarts), null after a check that asked about all.
  */
-export function createRemovedReleaseWatch ({ held, pause, tell, handled = new Set(), place = memoryPlace() }) {
+export function createRemovedReleaseWatch ({ held, pause, tell, handled = new Set(), place = memoryPlace(), marks = null }) {
   /** The releases whose pause is under way: an announcement and a check at the same moment stop a download once. */
   const stopping = new Set()
 
@@ -77,13 +93,21 @@ export function createRemovedReleaseWatch ({ held, pause, tell, handled = new Se
   async function onRemoved (removed) {
     if (!removed || !HEX40.test(String(removed.btih || ''))) return 'ignored'
     if (removed.restored) {
-      // Found again on its site: nothing is resumed by itself, and a later removal counts anew.
+      // Found again on its site: nothing is resumed by itself, a later removal counts anew, and its row no longer says removed.
       handled.delete(removed.btih)
+      marks?.delete(removed.btih)
       return 'restored'
     }
     if (handled.has(removed.btih) || stopping.has(removed.btih)) return 'already'
     const download = (held() || []).find((entry) => String(entry?.infoHash || '').toLowerCase() === removed.btih)
     if (!download) return 'not-held'
+    if (download.idle === true) {
+      // Not running: nothing to stop and nothing deleted. The viewer is told once and the row carries the line from now on.
+      handled.add(removed.btih)
+      marks?.add(removed.btih, removed.site)
+      await tell(removedIdleNotice({ name: download.name, site: removed.site }))
+      return 'told'
+    }
     stopping.add(removed.btih)
     try {
       if (await pause(removed.btih) === false) return 'not-stopped'
@@ -93,6 +117,7 @@ export function createRemovedReleaseWatch ({ held, pause, tell, handled = new Se
     } finally {
       stopping.delete(removed.btih)
     }
+    marks?.add(removed.btih, removed.site)
     await tell(removedReleaseNotice({ name: download.name, site: removed.site }))
     return 'stopped'
   }

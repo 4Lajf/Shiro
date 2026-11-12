@@ -229,4 +229,49 @@ await ok("the change file's reader hands a removal on, and never takes it for a 
   assert.deepEqual(sub.store.rowsFor({ anilistId: 21, nextEpisode: 5 }), [], 'a removal is no lead')
 })
 
+// Security audit 2026-11-12: a download that sits finished and unshared when its site removes the release got no word and played
+// like any other. It is asked about, told about once, and its row is marked; nothing of it is stopped or deleted.
+await ok('a finished download whose release was removed is told about once and its row marked; nothing is stopped; found again, the mark goes', async () => {
+  const { removedIdleNotice } = await import('./removedRelease.js')
+  const B2 = 'b'.repeat(40)
+  const told = []
+  const paused = []
+  const marked = new Map()
+  const watch = createRemovedReleaseWatch({
+    held: () => [{ infoHash: A, name: 'Running Fake' }, { infoHash: B2, name: 'Finished Fake', idle: true }],
+    pause: (hash) => { paused.push(hash) },
+    tell: (notice) => { told.push(notice) },
+    marks: { add: (hash, site) => marked.set(hash, site), delete: (hash) => marked.delete(hash) }
+  })
+  assert.equal(await watch.onRemoved({ btih: B2, site: 'nyaa' }), 'told')
+  assert.deepEqual(paused, [], 'a finished download has nothing to stop')
+  assert.deepEqual(told, [removedIdleNotice({ name: 'Finished Fake', site: 'nyaa' })])
+  assert.equal(told[0].description, 'Finished Fake was removed from Nyaa after you got it. Nothing was deleted: it is still on your disk and in Downloads, where its row says so.')
+  assert.deepEqual([...marked], [[B2, 'nyaa']])
+  assert.equal(await watch.onRemoved({ btih: B2, site: 'nyaa' }), 'already', 'told once')
+  assert.equal(told.length, 1)
+  // A running one is stopped as before, and marked too.
+  assert.equal(await watch.onRemoved({ btih: A, site: 'sukebei' }), 'stopped')
+  assert.deepEqual([paused, marked.get(A)], [[A], 'sukebei'])
+  // Found again on its site: the mark goes, and a later removal counts anew.
+  assert.equal(await watch.onRemoved({ btih: B2, site: 'nyaa', restored: true }), 'restored')
+  assert.equal(marked.has(B2), false)
+  assert.equal(await watch.onRemoved({ btih: B2, site: 'nyaa' }), 'told')
+  // The catch-up check asks about finished downloads too, and one told about counts as settled.
+  const marks2 = new Map()
+  const told2 = []
+  const late = createRemovedReleaseWatch({ held: () => [{ infoHash: B2, name: 'Finished Fake', idle: true }], pause: () => { throw new Error('nothing to stop') }, tell: (n) => { told2.push(n) }, marks: { add: (h, s) => marks2.set(h, s), delete: (h) => marks2.delete(h) } })
+  const done = await late.checkHeld({ existence: async () => ({ status: 'deleted' }) })
+  assert.deepEqual([done.asked, done.stopped, done.left, told2.length, marks2.get(B2)], [1, 0, 0, 1, 'nyaa'])
+  // The marks' own store: kept, lower-cased, and what the row says.
+  const { storedMarks, removedMarks, REMOVED_ROW_LINE } = await import('./removedMarks.js')
+  storedMarks.add(B2.toUpperCase(), 'nyaa')
+  assert.equal(removedMarks.value[B2], 'nyaa')
+  storedMarks.add('not a hash', 'nyaa')
+  assert.deepEqual(Object.keys(removedMarks.value), [B2])
+  storedMarks.delete(B2)
+  assert.deepEqual(removedMarks.value, {})
+  assert.equal(REMOVED_ROW_LINE, 'Its site removed this download.')
+})
+
 console.log(`removedRelease selftest: ${passed} passed`)
