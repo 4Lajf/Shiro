@@ -1279,6 +1279,8 @@ async function UPGRADE_V1_TO_V2(database, versionTx) {
       allEntries.set(cache, await readAllFrom(versionTx, oldKey))
     } catch (error) {
       debug(`Migration: failed to read ${oldKey} from user DB:`, error)
+      // What could not be read is not deleted: it stays where it was instead of being lost for good (the move runs once).
+      continue
     }
     try {
       database.deleteObjectStore(oldKey)
