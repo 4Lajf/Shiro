@@ -1,4 +1,6 @@
 import lavenshtein from 'js-levenshtein'
+import { aniListTook } from '@/modules/providers/lib/refusedUpdates.js'
+import { tellDroppedUpdate } from '@/modules/providers/lib/refusedUpdateNotice.js'
 import { aniListNoAnswer } from '@/modules/notFinal.js'
 import { writable } from 'simple-store-svelte'
 import Bottleneck from 'bottleneck'
@@ -995,10 +997,13 @@ class AnilistClient {
         else if (mutation.type === 'favourite') this.favourite({ id: mutation.mediaId })
       },
       async (mutation) => {
-        if (mutation.type === 'entry') await this.entry(mutation.variables)
-        else if (mutation.type === 'delete') await this.delete(mutation.variables)
+        // Whether AniList took it is answered, so a refusal is not counted as sent (refusedUpdates.js).
+        const offline = !!status.value.match(/offline/i)
+        if (mutation.type === 'entry') return aniListTook('entry', await this.entry(mutation.variables), { offline })
+        else if (mutation.type === 'delete') return aniListTook('delete', await this.delete(mutation.variables), { offline })
         else if (mutation.type === 'favourite') this.favourite(mutation.variables)
-      }
+      },
+      (mutation) => tellDroppedUpdate('AniList', mutation)
     )
   }
 

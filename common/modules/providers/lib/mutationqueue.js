@@ -2,6 +2,7 @@ import { debounce, uniqueStore } from '@/modules/util.js'
 import { cache, caches } from '@/modules/cache.js'
 import { profiles } from '@/modules/settings.js'
 import { writable } from 'simple-store-svelte'
+import { afterRefusal } from './refusedUpdates.js'
 import Debug from 'debug'
 const debug = Debug('ui:mutationqueue')
 
@@ -137,9 +138,11 @@ export class MutationQueue {
    *
    * @param {import('../anilist/al.d.ts').MediaListCollection | import('../myanimelist/mal.d.ts').MediaList | null} resolvedLists Fresh list data from the API, used for stale-write validation.
    * @param {(mutation: QueuedMutation) => Promise<void>} applyFn Applies a mutation to the local cache.
-   * @param {(mutation: QueuedMutation) => Promise<void>} executeFn Sends an offline mutation to the API.
+   * @param {(mutation: QueuedMutation) => Promise<void | boolean>} executeFn Sends an offline mutation to the API. Answering `false`
+   *   says the site refused it (refusedUpdates.js): it is kept and sent again, for 7 days.
+   * @param {(mutation: QueuedMutation) => any} [onDropped] Told when a mutation the site kept refusing is dropped.
    */
-  async flush(resolvedLists, applyFn, executeFn) {
+  async flush(resolvedLists, applyFn, executeFn, onDropped) {
     if (!this.#queue.value.length) return
     const snapshot = [...this.#queue.value]
     this.#queue.value = snapshot.filter(mutation => !mutation.executed) // Clear only the executed (session-only race-condition) mutations upfront, offline mutations stay in the queue until they successfully execute.
@@ -151,7 +154,7 @@ export class MutationQueue {
       if (mutation.executed) await applyFn(this.#resolveTokenFields(mutation))
       else if (mutation.result != null) await applyFn(this.#resolveTokenFields(mutation))
     }
-    await this.#executeRateLimited(offline, resolvedLists, executeFn)
+    await this.#executeRateLimited(offline, resolvedLists, executeFn, onDropped)
   }
 
   /**
@@ -163,7 +166,7 @@ export class MutationQueue {
    * @param {import('../anilist/al.d.ts').MediaListCollection | import('../myanimelist/mal.d.ts').MediaList | null} resolvedLists
    * @param {(mutation: QueuedMutation) => Promise<void>} executeFn
    */
-  async #executeRateLimited(mutations, resolvedLists, executeFn) {
+  async #executeRateLimited(mutations, resolvedLists, executeFn, onDropped) {
     const { perMinute, delayMs } = this.RATE_LIMITS[this.#provider]
     let executedThisWindow = 0
     let windowStart = Date.now()
@@ -188,9 +191,23 @@ export class MutationQueue {
 
       try {
         debug(`[${this.#provider}] executing offline ${mutation.type} for media ${mutation.mediaId}`)
-        await executeFn(this.#resolveTokenFields(mutation))
-        // Successfully executed, remove from the persisted queue
-        this.#queue.value = this.#queue.value.filter(_mutation => !(_mutation.type === mutation.type && _mutation.mediaId === mutation.mediaId && _mutation.queuedAt === mutation.queuedAt))
+        const took = await executeFn(this.#resolveTokenFields(mutation))
+        const same = (_mutation) => _mutation.type === mutation.type && _mutation.mediaId === mutation.mediaId && _mutation.queuedAt === mutation.queuedAt
+        if (took === false) {
+          // The site refused it without throwing: not sent. Kept, and sent again at the next flush; dropped after 7 days of
+          // refusals, and the viewer is told which show and episode (refusedUpdates.js). It used to be removed as sent.
+          // Built from the change as it was queued: sending it can have replaced the queue's copy with an "already sent" one
+          // (the client queues its own answer while the lists are being fetched), which is not saved and would be lost.
+          const since = this.#queue.value.find(same)?.refusedSince ?? mutation.refusedSince
+          const refused = afterRefusal({ ...mutation, ...(since ? { refusedSince: since } : {}) })
+          debug(`[${this.#provider}] offline ${mutation.type} for media ${mutation.mediaId} was refused, ${refused.drop ? 'dropping it after 7 days' : 'keeping it in the queue'}`)
+          const others = this.#queue.value.filter(_mutation => !same(_mutation))
+          this.#queue.value = refused.drop ? others : [...others, refused.mutation]
+          if (refused.drop) await onDropped?.(mutation)
+        } else {
+          // Successfully executed, remove from the persisted queue
+          this.#queue.value = this.#queue.value.filter(_mutation => !same(_mutation))
+        }
         executedThisWindow++
       } catch (error) {
         debug(`[${this.#provider}] offline ${mutation.type} for media ${mutation.mediaId} failed, keeping in queue:`, error)
