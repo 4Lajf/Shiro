@@ -90,9 +90,31 @@ await ok('the first host stays the host: another member\'s "I am the host" chang
   assert.equal(l.client.hostId, 'host')
   assert.deepEqual(l.added(), [])
   assert.deepEqual(l.questions(), [], 'and nothing is asked about them either')
-  // The real host's next pick still comes without a second question.
+  // The host's next pick is asked about again: "Download" covered the one pick it named.
   l.pick('host', B)
+  assert.deepEqual(l.added(), [], 'not added on the earlier yes')
+  const next = theQuestion(l, 'the second pick is asked about')
+  assert.ok(next.description.startsWith('Show - 02.mkv. '), next.description)
+  next.action.onClick()
   assert.deepEqual(l.added(), [built(B)])
+  l.client.destroy()
+})
+
+await ok('a member that states the host\'s own id: its pick is asked about like any pick, never added on an earlier "Download"', () => {
+  const l = lobby()
+  l.hello('host', true)
+  l.pick('host', A)
+  sayDownload(l, 'the host\'s pick is asked about')
+  assert.deepEqual(l.added(), [built(A)])
+  // A second connection under the id "host" (the lobby's library takes it for another channel of the same member, so the app
+  // cannot tell it from the host): what it names is a pick of "the host".
+  l.pick('host', EVIL)
+  assert.deepEqual(l.added(), [], 'nothing is downloaded without a new answer')
+  const asked = theQuestion(l, 'it is asked about')
+  assert.ok(asked.description.startsWith('not what you think.mkv. '), 'and the question names what would be downloaded')
+  asked.cancel.onClick()
+  l.pick('host', EVIL2)
+  assert.deepEqual([l.added().length, l.questions().length], [0, 0], '"Don\'t download" turns the later picks under that id down')
   l.client.destroy()
 })
 
@@ -159,7 +181,7 @@ await ok('the host leaves while its first pick is still being asked about: the q
   l.hello('guest', false)
   l.leaves('guest')
   l.pick('next', A)
-  assert.deepEqual([l.client.hostId, l.added().length, l.questions().length], ['next', 1, 0])
+  assert.deepEqual([l.client.hostId, l.added().length, l.questions().length], ['next', 0, 1], 'still the host; its next pick is asked about')
   l.client.destroy()
 })
 

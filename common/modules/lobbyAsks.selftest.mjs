@@ -80,18 +80,27 @@ await ok('the host\'s first download is asked about; nothing is added before the
   assert.equal(shown[0].duration, Infinity, 'it stays until answered')
 })
 
-await ok('"Download" adds it, and the host\'s later choices in the same lobby without a second question', () => {
+await ok('"Download" adds that one pick; the host\'s next pick is asked about again, naming the new download', () => {
   const { show, shown } = display()
   const added = []
   const lobby = makeLobbyDownloads({ add: (magnet) => added.push(magnet), show })
   lobby.offer(MAGNET)
   shown[0].action.onClick()
   assert.deepEqual(added, [BUILT])
-  assert.equal(lobby.offer(MAGNET2), 'added')
-  assert.deepEqual(added, [BUILT, BUILT2])
-  assert.equal(shown.length, 1, 'asked once for the lobby')
+  // The next pick (the host's, or a member's who states the host's id: the lobby cannot tell them apart) is not covered by that yes.
+  assert.equal(lobby.offer(MAGNET2), 'asked')
+  assert.deepEqual(added, [BUILT], 'nothing added on the earlier answer')
+  assert.equal(shown.length, 2)
+  assert.match(shown[1].description, /^Show - 06\.mkv\. /, 'the question names the new download')
   shown[0].action.onClick()
+  assert.deepEqual(added, [BUILT, BUILT2], 'the open question adds the pick it names now')
+  shown[1].action.onClick()
   assert.deepEqual(added, [BUILT, BUILT2], 'a second press adds nothing more')
+  // And the one after that asks again too.
+  assert.equal(lobby.offer(MAGNET), 'asked')
+  assert.equal(shown.length, 3)
+  assert.deepEqual(added, [BUILT, BUILT2])
+  assert.ok(!/covers what the host picks next/.test(shown[2].description), 'the question no longer promises to cover later picks')
 })
 
 await ok('"Don\'t download" refuses this lobby\'s downloads, now and later, without asking again', () => {

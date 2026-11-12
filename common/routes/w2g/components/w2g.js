@@ -51,7 +51,7 @@ export class W2GClient extends EventTarget {
   hostId = null
   #p2pt
   #announceInterval
-  // What the host names is downloaded only after the viewer agreed, once for this lobby (lobbyAsks.js; security audit 2026-11-11).
+  // What the host names is downloaded only after the viewer agreed, pick by pick (lobbyAsks.js; security audit 2026-11-11 and -12).
   #downloads = makeLobbyDownloads({ add: (magnet) => add(magnet), show: toast })
   code
   /** @type {import('simple-store-svelte').Writable<{message: string, user: import('@/modules/providers/anilist/al.d.ts').Viewer | {id: string }, type: 'incoming' | 'outgoing', date: Date}[]>} */
