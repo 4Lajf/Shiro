@@ -380,7 +380,7 @@ await ok('the host leaves the lobby: the next person in line is the host, and is
   x.added.length = 0
   host.client.destroy()
   await until('the next in line is the host', () => second.client.isHost && third.client.hostId === second.client.memberId)
-  assert.deepEqual(third.hosts.at(-1), { id: second.client.memberId, mine: false, term: 2, why: 'handover', creator: false })
+  assert.deepEqual(third.hosts.at(-1), { id: second.client.memberId, mine: false, term: 2, why: 'left', creator: false })
   second.client.magnetLink(B)
   await until('third is asked about the new host', () => x.shown.some((s) => s.action && s.title.startsWith('This lobby has a new host')))
   assert.deepEqual(x.added, [])

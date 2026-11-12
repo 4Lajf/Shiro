@@ -56,12 +56,14 @@ export function trustQuestion ({ hostName = null, isNew = false, notCreator = fa
 
 /**
  * The line every member reads when the host changes; '' when there is nothing to say (the lobby's first host).
- * @param {{ why?: 'start' | 'handover' | 'takeover', mine?: boolean, newName?: string | null, oldName?: string | null }} o
- *   `why`: handed over by the host, or taken over after the host left; `mine`: the viewer is the new host
+ * @param {{ why?: 'start' | 'handover' | 'left' | 'takeover', mine?: boolean, newName?: string | null, oldName?: string | null }} o
+ *   `why`: 'handover' the host made another member the host and stays; 'left' the host's own signed word that it left reached
+ *   this member; 'takeover' the host could not be reached by this member and the next in line hosts (it may have left, lost
+ *   its connection, or only this member lost it: the app cannot tell, so it does not say "left"). `mine`: the viewer is the new host
  */
 export function hostChangeLine ({ why = 'start', mine = false, newName = null, oldName = null } = {}) {
-  if (why !== 'handover' && why !== 'takeover') return ''
-  const left = why === 'takeover' ? `${named(oldName) || 'The host'} left. ` : ''
+  if (why !== 'handover' && why !== 'left' && why !== 'takeover') return ''
+  const left = why === 'left' ? `${named(oldName) || 'The host'} left. ` : why === 'takeover' ? `${named(oldName) || 'The host'} could not be reached. ` : ''
   if (mine) return `${left}You are now the host.`
   return `${left}${named(newName) || 'Another member'} is now the host.`
 }

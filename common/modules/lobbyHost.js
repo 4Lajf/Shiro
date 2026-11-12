@@ -126,7 +126,10 @@ const saidText = (code, signerId, nonce, seq, what, words) => ['shiru-lobby', 's
 export const MOST_SAID = 8192
 const listText = (code, list) => ['shiru-lobby', 'list', code, list.term, list.seq, JSON.stringify(list.members)].join('|')
 const pickText = (code, pick) => ['shiru-lobby', 'pick', code, pick.term, pick.seq, JSON.stringify(pick.magnet)].join('|')
-const handoverText = (code, link) => ['shiru-lobby', 'handover', code, link.term, link.to].join('|')
+// A hand-over the host signs on its way out says so (`left`), inside what is signed: nobody else can add or remove the word.
+const handoverText = (code, link) => ['shiru-lobby', 'handover', code, link.term, link.to, ...(link.left === true ? ['left'] : [])].join('|')
+/** Why the host changed, from the link that changed it: handed over by choice, handed over on leaving, or taken over. */
+const whyOf = (link) => !link ? 'start' : link.kind === 'handover' ? (link.left === true ? 'left' : 'handover') : link.kind
 const takeoverText = (code, link) => ['shiru-lobby', 'takeover', code, link.term, link.list?.seq, link.list?.sig, link.by].join('|')
 const wholeNumber = (value) => Number.isInteger(value) && value >= 1 && value < 1e9
 
@@ -192,7 +195,7 @@ export function chainWins (theirs, mine) {
  *   code: string,
  *   key: Awaited<ReturnType<typeof makeMemberKey>>,
  *   send: (peer: any, message: any) => void,
- *   onHost?: (host: { id: string, mine: boolean, term: number, why: 'start' | 'handover' | 'takeover' }) => void,
+ *   onHost?: (host: { id: string, mine: boolean, term: number, why: 'start' | 'handover' | 'left' | 'takeover', creator: boolean }) => void,
  *   onPick?: (pick: { magnet: string, hostId: string, term: number, seq: number }) => void,
  *   onMembers?: (ids: string[]) => void,
  *   onProven?: (peer: any, id: string) => void,
@@ -353,7 +356,7 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
     if (moved) {
       // The first chain of a member that has just joined, cut before a take-over: followed, but its host is not named yet.
       provisional = !chain && !whole && !reachable(theirHosts[count])
-      await follow(part, theirHosts.slice(0, count + 1), part.links.at(-1)?.kind || 'start')
+      await follow(part, theirHosts.slice(0, count + 1), whyOf(part.links.at(-1)))
     }
     if (!whole) passToHost(theirs)
     return moved
@@ -420,12 +423,12 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
     send(host[0], { kind: 'state', chain: theirs, list: null, pick: null })
   }
 
-  /** As host: sign the hand-over to a member's key and follow it. */
-  const handTo = async (publicKey) => {
+  /** As host: sign the hand-over to a member's key and follow it. `left`: signed on the way out of the lobby. */
+  const handTo = async (publicKey, { left = false } = {}) => {
     if (!iAmHost() || chain.links.length >= MOST_LINKS) return false
-    const link = { kind: 'handover', term: term(), to: publicKey }
+    const link = { kind: 'handover', term: term(), to: publicKey, ...(left ? { left: true } : {}) }
     const next = { creator: chain.creator, links: [...chain.links, { ...link, sig: await key.sign(handoverText(code, link)) }] }
-    await follow(next, [...hosts, publicKey], 'handover')
+    await follow(next, [...hosts, publicKey], whyOf(link))
     tellAll()
     return true
   }
@@ -544,7 +547,7 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
       return queued(async () => {
         if (closed) return
         const next = iAmHost() && list ? list.members.find((member) => member !== key.publicKey && reachable(member)) : null
-        if (next) await handTo(next)
+        if (next) await handTo(next, { left: true })
         closed = true
       })
     },

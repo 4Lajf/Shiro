@@ -245,13 +245,42 @@ await ok('the host leaves the lobby: the role passes to the next person in the o
   await w.disconnect(host, b)
   await w.disconnect(host, c)
   for (const member of [b, c]) assert.equal(await hostOf(member), b.key.id, member.name)
-  assert.deepEqual(c.hosts.at(-1), { id: b.key.id, mine: false, term: 2, why: 'handover', creator: false })
+  assert.deepEqual(c.hosts.at(-1), { id: b.key.id, mine: false, term: 2, why: 'left', creator: false }, 'the host\'s own signed word that it left')
   assert.deepEqual(c.lists.at(-1), [b.key.id, c.key.id])
   // And again: b leaves, c is the last one and the host.
   await b.lobby.leaving()
   await w.settle()
   await w.disconnect(b, c)
   assert.equal(c.lobby.isHost, true)
+})
+
+await ok('"left" is the host\'s own signed word: nobody can add it to a hand-over or take it out of a leave', async () => {
+  const w = await world()
+  const host = await w.join('host')
+  const b = await w.join('b')
+  const spy = await w.puppet('spy')
+  await w.mesh(host, b, spy)
+  // The host makes b the host and stays; then b leaves, and the role goes back to the first member in line.
+  await host.lobby.handOver(b.key.id)
+  await w.settle()
+  await b.lobby.leaving()
+  await w.settle()
+  const { chain } = spy.told()
+  assert.deepEqual(chain.links.map((link) => [link.kind, link.left]), [['handover', undefined], ['handover', true]])
+  assert.equal(host.hosts.at(-1).why, 'left')
+  // Four members that have just joined and hear of the lobby from the spy alone.
+  const told = async (name, links) => {
+    const fresh = await w.join(name)
+    await w.connect(fresh, spy)
+    await spy.say(fresh, { kind: 'state', chain: { creator: chain.creator, links }, list: null, pick: null })
+    return fresh.hosts.map((entry) => [entry.id, entry.why])
+  }
+  const [chosen, leave] = chain.links
+  assert.deepEqual(await told('as-signed', [chosen, leave]), [[host.key.id, 'left']], 'as the two hosts signed it')
+  assert.deepEqual(await told('first-only', [chosen]), [[b.key.id, 'handover']], 'the hand-over by choice reads as one')
+  assert.deepEqual(await told('left-added', [{ ...chosen, left: true }]), [], 'with "left" added it is not what the host signed')
+  const { left: _left, ...withoutLeft } = leave
+  assert.deepEqual(await told('left-removed', [chosen, withoutLeft]), [], 'and with "left" taken out the leave is not what b signed')
 })
 
 await ok('the host vanishes without a word: after the wait the next person in line takes over, and only that one', async () => {

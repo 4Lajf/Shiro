@@ -37,10 +37,15 @@ assert.equal(hostChangeLine({ why: 'handover', newName: 'Bob', oldName: 'Alice' 
 assert.equal(hostChangeLine({ why: 'handover', mine: true, oldName: 'Alice' }), 'You are now the host.')
 assert.equal(hostChangeLine({ why: 'handover' }), 'Another member is now the host.')
 // The host left: the next person in line has the role.
-assert.equal(hostChangeLine({ why: 'takeover', newName: 'Bob', oldName: 'Alice' }), 'Alice left. Bob is now the host.')
-assert.equal(hostChangeLine({ why: 'takeover', mine: true, oldName: 'Alice' }), 'Alice left. You are now the host.')
-assert.equal(hostChangeLine({ why: 'takeover', mine: true }), 'The host left. You are now the host.')
-assert.equal(hostChangeLine({ why: 'takeover' }), 'The host left. Another member is now the host.')
+// "left" only when the host's own signed leave reached this member; a host that could not be reached is said so.
+assert.equal(hostChangeLine({ why: 'left', newName: 'Bob', oldName: 'Alice' }), 'Alice left. Bob is now the host.')
+assert.equal(hostChangeLine({ why: 'left', mine: true, oldName: 'Alice' }), 'Alice left. You are now the host.')
+assert.equal(hostChangeLine({ why: 'left', mine: true }), 'The host left. You are now the host.')
+assert.equal(hostChangeLine({ why: 'left' }), 'The host left. Another member is now the host.')
+assert.equal(hostChangeLine({ why: 'takeover', newName: 'Bob', oldName: 'Alice' }), 'Alice could not be reached. Bob is now the host.')
+assert.equal(hostChangeLine({ why: 'takeover', mine: true, oldName: 'Alice' }), 'Alice could not be reached. You are now the host.')
+assert.equal(hostChangeLine({ why: 'takeover', mine: true }), 'The host could not be reached. You are now the host.')
+assert.equal(hostChangeLine({ why: 'takeover' }), 'The host could not be reached. Another member is now the host.')
 
 // The member list and the "No" case.
 assert.deepEqual([HOST_MARK, MAKE_HOST], ['Host', 'Make host'])
