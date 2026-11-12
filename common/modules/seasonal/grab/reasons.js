@@ -195,10 +195,10 @@ const REASONS = {
     label: 'Download did not start',
     summary: 'A download was found, but it did not start.'
   },
-  // A download that received nothing for five minutes (statusBridge.js). Owner 2026-11-06: "dead swarm is too technical".
+  // A download that kept nothing of its file for twelve minutes (statusBridge.js). Owner 2026-11-06: "dead swarm is too technical".
   dead_swarm: {
     label: 'Stuck: nobody who has it is online',
-    summary: 'Nothing arrived for 5 minutes, so Shiru stopped this download.'
+    summary: 'Nothing arrived for 12 minutes, so Shiru stopped this download.'
   },
   delivery_unverified: {
     label: 'Downloaded, but it may not be this episode',
