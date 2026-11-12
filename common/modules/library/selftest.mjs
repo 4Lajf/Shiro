@@ -17,7 +17,7 @@ import {
   UNKNOWN_EPISODE_TOTAL
 } from './episodeMath.js'
 import { buildLibraryCard } from './aggregate.js'
-import { verifyMapEntries, mergeDiskEntries, groupFilesByMedia, matchByViewer, matchAutomaticallyAgain, sameFolderSameShow } from './diskMapVerify.js'
+import { verifyMapEntries, mergeDiskEntries, groupFilesByMedia, matchByViewer, matchAutomaticallyAgain, sameFolderSameShow, viewerMatches } from './diskMapVerify.js'
 import { rememberedAnswer, nextUnmatched, UNMATCHED_KEEP_MS } from './scanMemory.js'
 import { flattenUserLists, BUCKET_STATUSES, STATUSES, watchingMedia, libraryTabCounts } from './lists.js'
 import { formatBytes, showBytes, libraryBytes, otherDownloadBytes, watchedAndFinished, driveUsage } from './storage.js'
@@ -603,6 +603,10 @@ ok('wrong show: the folder checkbox offers the other files of the same folder ma
   const moved = matchByViewer(map, all, { mediaId: 99 }).next
   assert.deepEqual(all.map((path) => [moved[path].mediaId, moved[path].episode]), [[99, 1], [99, 2]])
   assert.equal(groupFilesByMedia(moved).get(99).length, 2, 'the Library lists them under the chosen show')
+  // Every file the viewer matched can be listed without a row to click (a show on none of their lists has no row), and given back.
+  assert.deepEqual(viewerMatches(moved).map((match) => [match.path.slice(-12), match.mediaId, match.episode]), [['how - 01.mkv', 99, 1], ['how - 02.mkv', 99, 2], ['how - 03.mkv', 7, 3]])
+  assert.deepEqual(viewerMatches(matchAutomaticallyAgain(moved, viewerMatches(moved).map((match) => match.path)).next), [])
+  assert.deepEqual(viewerMatches({}), [])
 })
 ok('disk map: a guess is stored as one, and an answer from AniList takes the mark off', () => {
   const first = mergeDiskEntries({}, [{ path: '/t/guess - 01.mkv', mediaId: 7, episode: 1, mtime: 5, size: 9, unsure: true }])

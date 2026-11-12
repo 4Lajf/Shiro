@@ -1,6 +1,6 @@
 import { writable } from 'simple-store-svelte'
 import { cache, caches } from '@/modules/cache.js'
-import { verifyMapEntries, mergeDiskEntries, groupFilesByMedia, matchByViewer, matchAutomaticallyAgain, sameFolderSameShow } from './diskMapVerify.js'
+import { verifyMapEntries, mergeDiskEntries, groupFilesByMedia, matchByViewer, matchAutomaticallyAgain, sameFolderSameShow, viewerMatches } from './diskMapVerify.js'
 
 /** @typedef {import('./diskMapVerify.js').DiskMapEntry} DiskMapEntry */
 
@@ -85,6 +85,9 @@ export function setShowAutomatically (paths) {
 
 /** Whether the viewer matched this file themselves. @param {string} path */
 export const matchedByViewer = (path) => !!libraryDiskMap.value?.[path]?.byViewer
+
+/** Every file the viewer matched themselves, as { path, mediaId, episode } (diskMapVerify.js `viewerMatches`). */
+export const filesMatchedByViewer = () => viewerMatches(libraryDiskMap.value)
 
 /** The other files in this file's folder matched to the same show (the "Wrong show…" window's checkbox). @param {string} path */
 export const folderMates = (path) => sameFolderSameShow(libraryDiskMap.value, path)

@@ -102,6 +102,16 @@ export function matchAutomaticallyAgain (map, paths = []) {
   return { next, changed }
 }
 
+/**
+ * Every file the viewer matched themselves, newest path order aside: for a way back that needs no row (a file matched to a show
+ * that is on none of the viewer's lists has no row in the Library, so its menu cannot be opened).
+ * @param {Record<string, DiskMapEntry>} map
+ * @returns {Array<{ path: string, mediaId: number, episode: number }>}
+ */
+export function viewerMatches (map) {
+  return Object.entries(map || {}).filter(([, entry]) => entry?.byViewer).map(([path, entry]) => ({ path, mediaId: entry.mediaId, episode: entry.episode })).sort((a, b) => a.path.localeCompare(b.path))
+}
+
 /** The folder of a path, whichever way its slashes lean. @param {string} path */
 const folderOf = (path) => String(path).slice(0, Math.max(String(path).lastIndexOf('/'), String(path).lastIndexOf('\\')))
 
