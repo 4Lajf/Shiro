@@ -18,11 +18,23 @@ export const OTHER_FILES_WORDS = Object.freeze({
   // An archive (.zip, .rar, .7z) can be brought in, after one plain question (owner 2026-11-11: other files come "with option to
   // bring them in too"; the app cannot look inside an archive, so it says so first).
   archiveQuestion: "This is an archive. Shiru can't check what is inside it.",
-  // Every other type outside pictures, plain text and media files is asked about the same way (security audit 2026-11-12).
+  // Every other type outside pictures, plain text and media files is asked about the same way (security audit 2026-11-12). The
+  // question names the file's type, as the archive's does (`fileQuestionFor`); these are its words for a file with no type in its name.
   fileQuestion: "Shiru can't check what is inside this file.",
   archiveYes: 'Download it',
   archiveNo: "Don't download"
 })
+
+/**
+ * The question for a file that is asked about first and is no archive: its type named, in the archive line's shape ("This is a
+ * .pdf file. Shiru can't check what is inside it."). A booklet that comes with a release is the usual case: the bare "Shiru
+ * can't check what is inside this file." read as a warning about that one file, when it is a plain fact about a kind of file.
+ * @param {unknown} name the file's name
+ */
+export function fileQuestionFor (name) {
+  const type = /\.([a-z0-9]{1,8})$/i.exec(String(name ?? '').trim())?.[1]
+  return type ? `This is a .${type.toLowerCase()} file. Shiru can't check what is inside it.` : OTHER_FILES_WORDS.fileQuestion
+}
 
 /** Whether bringing this file in is asked about first: the engine reports it as `state: 'ask'` (or with an `ask` field). @param {any} row */
 export function asksFirst (row) {
@@ -50,8 +62,8 @@ export function otherFileWords (row) {
     return { name, kind, status: `${percent}%`, action: mine ? 'leave' : null, actionLabel: mine ? OTHER_FILES_WORDS.leave : '', muted: false, ask: false }
   }
   const ask = asksFirst(row)
-  return { name, kind, status: OTHER_FILES_WORDS.notDownloaded, action: 'bring', actionLabel: OTHER_FILES_WORDS.bring, muted: true, ask,
-    ...(ask ? { question: row?.ask === 'file' ? OTHER_FILES_WORDS.fileQuestion : OTHER_FILES_WORDS.archiveQuestion } : {}) }
+  const left = { name, kind, status: OTHER_FILES_WORDS.notDownloaded, action: 'bring', actionLabel: OTHER_FILES_WORDS.bring, muted: true, ask }
+  return ask ? { ...left, question: row?.ask === 'file' ? fileQuestionFor(name) : OTHER_FILES_WORDS.archiveQuestion } : left
 }
 
 /** "and 12 more files" for a release with more files than the list holds, '' for none. @param {unknown} more */

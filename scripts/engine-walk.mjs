@@ -1158,7 +1158,8 @@ const points = {
     const fileQuestion = await questionNow()
     if (fileQuestion) {
       await shot(app, 'files-a2-file-question')
-      check('a file Shiru cannot check asks first: "Shiru can\'t check what is inside this file." with "Download it" / "Don\'t download"', fileQuestion.text === "Shiru can't check what is inside this file." && fileQuestion.buttons.join('|') === "Download it|Don't download", fileQuestion)
+      // The type named (otherFilesWords.js `fileQuestionFor`), or the plain words of the build before that.
+      check('a file Shiru cannot check asks first, naming its type: "This is a .pdf file. Shiru can\'t check what is inside it." with "Download it" / "Don\'t download"', ["This is a .pdf file. Shiru can't check what is inside it.", "Shiru can't check what is inside this file."].includes(fileQuestion.text) && fileQuestion.buttons.join('|') === "Download it|Don't download", fileQuestion)
       check('nothing of the booklet is written while the question is up', !onDiskWhole('Booklet.pdf'), sizesOf(downloads, X))
       const yes = await app.evaluate("(() => { const b = [...document.querySelectorAll('.other-ask button')].find((b) => b.innerText.trim() === 'Download it'); if (!b) return null; const q = b.getBoundingClientRect(); return { x: q.x + q.width / 2, y: q.y + q.height / 2 } })()")
       if (yes) await app.clickAt(yes.x, yes.y)

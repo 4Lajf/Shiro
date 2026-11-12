@@ -2,7 +2,7 @@
 // and the one action it has. The rows are the engine's (torrentSelection.js `otherFileRows`).
 // Run: node --experimental-default-type=module scripts/other-files-selftest.mjs
 import assert from 'node:assert/strict'
-import { otherFileWords, moreFilesLine, asksFirst, OTHER_FILES_WORDS } from '../common/modules/otherFilesWords.js'
+import { otherFileWords, moreFilesLine, asksFirst, fileQuestionFor, OTHER_FILES_WORDS } from '../common/modules/otherFilesWords.js'
 
 const row = (o) => ({ index: 4, path: 'Pack/Extras/Booklet.pdf', name: 'Booklet.pdf', size: 1000, kind: 'other', state: 'not_downloaded', withEpisode: false, broughtIn: false, downloaded: 0, ...o })
 
@@ -29,7 +29,11 @@ assert.deepEqual(archive, { name: 'Extras.zip', kind: '', status: 'Not downloade
 // Every other type outside media files, pictures and plain text is asked about too (security audit 2026-11-12), in its own words;
 // the engine's row says which question it is (`ask: 'file'`).
 const other = otherFileWords(row({ name: 'Booklet.pdf', state: 'ask', ask: 'file' }))
-assert.deepEqual([other.ask, other.action, other.question], [true, 'bring', "Shiru can't check what is inside this file."])
+assert.deepEqual([other.ask, other.action, other.question], [true, 'bring', "This is a .pdf file. Shiru can't check what is inside it."], 'the type is named, as the archive line names the archive')
+assert.equal(fileQuestionFor('Notes.DOCX'), "This is a .docx file. Shiru can't check what is inside it.")
+assert.equal(fileQuestionFor('Extras/readme'), "Shiru can't check what is inside this file.", 'no type in the name: the plain words')
+assert.equal(fileQuestionFor('weird.name with spaces.and-a-very-long-ending'), "Shiru can't check what is inside this file.", 'an ending that is no type')
+assert.equal(fileQuestionFor(undefined), "Shiru can't check what is inside this file.")
 assert.equal(otherFileWords(row({ name: 'Extras.rar', state: 'ask', ask: 'archive' })).question, OTHER_FILES_WORDS.archiveQuestion)
 assert.equal(otherFileWords(row({ name: 'cover.jpg', state: 'not_downloaded' })).question, undefined, 'no question for a file that needs none')
 assert.ok(!/pdf|doc|iso|unpack|extract|malware|virus|macro/i.test(OTHER_FILES_WORDS.fileQuestion), OTHER_FILES_WORDS.fileQuestion)
