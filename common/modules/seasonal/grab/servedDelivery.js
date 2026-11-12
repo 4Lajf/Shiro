@@ -45,6 +45,27 @@ function dangerousIn (files, extra = null) {
  *   matchedEpisode: number | null, episodesCovered: number | null, releaseLine: import('./releaseLine.js').ReleaseLine | null }
  *   | { decision: 'refuse', reason: string, detail?: any } | { decision: 'rank', reason: string }}
  */
+/**
+ * The server's own words for "nothing was taken", the ONE reader of them: its sentence (`message`: which groups are waited
+ * for, the private tracker), the groups by name (`waitingFor`) and when the wait ends (`heldUntil`, as a time in ms). The
+ * episode's own file carries them in `answer.detail`, a list's pick in `pick.detail` (server round 12; half-built audit HB16:
+ * before, the pick's words were dropped and no path kept the end of the wait, which pendingDecisions.js reads). Only what the
+ * server stated is returned; a missing field is left out, never made up.
+ * @param {any} detail the server's `detail` object
+ * @returns {{ message?: string, waitingFor?: string, heldUntil?: number }}
+ */
+export function serverWords (detail) {
+  if (!detail || typeof detail !== 'object') return {}
+  /** @type {{ message?: string, waitingFor?: string, heldUntil?: number }} */
+  const out = {}
+  if (typeof detail.message === 'string' && detail.message.trim()) out.message = detail.message.trim()
+  const groups = Array.isArray(detail.waitingFor) ? detail.waitingFor.filter((g) => typeof g === 'string' && g.trim()).join(', ') : typeof detail.waitingFor === 'string' ? detail.waitingFor.trim() : ''
+  if (groups) out.waitingFor = groups
+  const until = typeof detail.heldUntil === 'string' ? Date.parse(detail.heldUntil) : Number(detail.heldUntil)
+  if (Number.isFinite(until) && until > 0) out.heldUntil = until
+  return out
+}
+
 export function servedDeliveryFor ({ answer, rows, prefs = {}, excludeHashes = [], nzbBlocked = null, episodeMinutes = null }) {
   if (!answer || typeof answer !== 'object') return { decision: 'rank', reason: 'no_served_answer' }
   const delivered = answer.delivered
@@ -55,7 +76,8 @@ export function servedDeliveryFor ({ answer, rows, prefs = {}, excludeHashes = [
     // other too technical terms from the app"). Only `detail.message` passes: the groups being waited for, the private tracker.
     const detail = {
       cause: answer.detail?.cause ?? answer.reason ?? null,
-      message: answer.detail?.message ?? null,
+      message: null,
+      ...serverWords(answer.detail),
       transient: !!answer.retry?.transient,
       served: true
     }
@@ -242,7 +264,8 @@ export function rankedDeliveryFor ({ body, answer = null, rows = [], allowAdult 
   }
   if (!HEX40.test(hash) && !(usenet && nzbId)) {
     // The server's pipeline delivered nothing with these preferences: its reason stands (Shiru's code).
-    return { decision: 'refuse', reason: pick?.reason || 'no_match', detail: { cause: pick?.reason ?? null, ranked: true } }
+    // With the server's own words for it when the pick carries them (`serverWords`): shown as the episode's own file's are.
+    return { decision: 'refuse', reason: pick?.reason || 'no_match', detail: { cause: pick?.reason ?? null, ...serverWords(pick?.detail), ranked: true } }
   }
   let item = null
   let selectedFiles = []

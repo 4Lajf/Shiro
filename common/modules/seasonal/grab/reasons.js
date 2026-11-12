@@ -352,7 +352,8 @@ export function eventReasonInfo (ev) {
   // (the same tries and the same day of being left out); its words are its own.
   const base = code === 'enqueue_failed' ? enqueueCauseInfo(ev.detail?.cause) : code === 'dead_swarm' && ev.detail?.cause === 'no_file_for_episode' ? NO_FILE_FOR_EPISODE : reasonInfo(code)
   const stored = ev.detail?.message || ''
-  const plain = stored && (ev.detail?.served || ev.detail?.cause === 'usenet_key_missing')
+  // The server's own sentence, from the episode's file (`served`) or from a list's pick (`ranked`), and the app's line for a missing key.
+  const plain = stored && (ev.detail?.served || ev.detail?.ranked || ev.detail?.cause === 'usenet_key_missing')
   const detailMessage = plain ? stored : (code === 'private_tracker_only' ? privatelyAvailableText(ev.privatelyAvailable) : '')
   return { ...base, code, detailMessage }
 }
