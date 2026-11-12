@@ -123,7 +123,7 @@ t.localHashes = [HASH]
 res = await enqueueCandidate({ item, target, event, served })
 assert.deepEqual([res.ok, res.alreadyLocal, t.staged.length, fetched.length], [true, true, 0, 0])
 assert.deepEqual(lastRow(), { anilistId: 7, episode: 3, status: 'ready', reason: 'already_local', group: 'Group', hash: HASH, title: item.title, link: URL_, trusted: false, displayTitle: 'Show', cover: 'cover.jpg' })
-assert.deepEqual(t.seen, [{ infoHash: HASH, guid: 'g1' }])
+assert.deepEqual(t.seen, [{ infoHash: HASH, guid: 'g1', anilistId: 7, episode: 3 }], 'noted for its episode: the same release stays free for another one')
 assert.equal(await isAlreadyLocal(7, 3, OTHER), false, 'another release of the episode is not this one')
 assert.equal(await isAlreadyLocal(7, 3, HASH.toUpperCase()), true)
 

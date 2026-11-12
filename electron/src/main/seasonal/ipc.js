@@ -187,7 +187,8 @@ export function registerSeasonalIpc (appCtx) {
   ipcMain.handle('seasonal:ledgerFlags', (_e, { infoHash, anilistId, episode } = {}) => {
     const grab = anilistId != null && episode != null ? getGrab(anilistId, episode) : null
     return {
-      seenHash: !!(infoHash && isSeenHash(infoHash)),
+      // Asked with the episode, it answers for that episode: a pack taken for one episode is not "tried" for the next (ledger.js).
+      seenHash: !!(infoHash && isSeenHash(infoHash, anilistId != null && episode != null ? { anilistId, episode } : null)),
       claimedEpisode: anilistId != null && episode != null ? isClaimed(anilistId, episode) : false,
       declined: anilistId != null && episode != null ? isDeclined(anilistId, episode) : false,
       grabStatus: grab?.status || null,
