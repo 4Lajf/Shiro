@@ -1,7 +1,7 @@
 // node --experimental-default-type=module common/modules/library/wrongShow.selftest.mjs
 // "Wrong show…" in the Library: the words and the small rules of its screens (wrongShow.js).
 import assert from 'node:assert/strict'
-import { WRONG_SHOW, WRONG_SHOW_TIP, MATCH_AGAIN, WHICH_SHOW, WHICH_EPISODE, MATCHING_AGAIN, UNDO, MOVE_NOTE, episodePaths, fileName, titleFromPath, alsoLabel, listedLine, notOnListLine, placedCountLabel, placedUnderLine } from './wrongShow.js'
+import { WRONG_SHOW, WRONG_SHOW_TIP, MATCH_AGAIN, WHICH_SHOW, WHICH_EPISODE, MATCHING_AGAIN, UNDO, MOVE_NOTE, episodePaths, fileName, titleFromPath, alsoLabel, listedLine, notOnListLine, placedCountLabel, placedUnderLine, sameEpisodeLine } from './wrongShow.js'
 
 // The words (owner's wording rule: plain, no technical term).
 assert.deepEqual([WRONG_SHOW, MATCH_AGAIN, WHICH_SHOW, WHICH_EPISODE], ['Wrong show…', 'Match automatically again', 'Which show is this file?', 'Which episode is this?'])
@@ -39,6 +39,12 @@ assert.equal(alsoLabel(3, 'Bleach'), 'Also the other 3 files in this folder list
 assert.equal(alsoLabel(1, 'Bleach'), 'Also the other 1 file in this folder listed under Bleach')
 assert.equal(alsoLabel(2, ''), 'Also the other 2 files in this folder listed under the same show')
 assert.equal(alsoLabel(0, 'Bleach'), '', 'no other file: no checkbox')
+// The episode has more than one file: the window says which others the answer moves.
+assert.equal(sameEpisodeLine([]), '')
+assert.equal(sameEpisodeLine(null), '')
+assert.equal(sameEpisodeLine(['Show - 02 v2.mkv']), 'Your answer also moves Show - 02 v2.mkv: it is listed as this episode too.')
+assert.equal(sameEpisodeLine(['a.mkv', 'b.mkv']), 'Your answer also moves 2 other files listed as this episode: a.mkv, b.mkv.')
+assert.equal(sameEpisodeLine(['a.mkv', 'b.mkv', 'c.mkv', 'd.mkv', 'e.mkv']), 'Your answer also moves 5 other files listed as this episode: a.mkv, b.mkv, c.mkv and 2 more.')
 
 // The line after the answer.
 assert.equal(listedLine({ showName: 'Naruto', episode: 5 }), 'Listed under Naruto, episode 5.')

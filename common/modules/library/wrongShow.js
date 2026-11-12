@@ -85,6 +85,20 @@ export function alsoLabel (count, showName) {
 }
 
 /**
+ * Said in the window when the Library lists more than one file as this episode: the answer moves them all, and the window's
+ * heading names only the first (seen in a look, 2026-11-12: a second file of the same episode, in another folder, went along
+ * unannounced). Up to three are named; '' when the episode has one file.
+ * @param {string[]} otherNames the other files' names
+ */
+export function sameEpisodeLine (otherNames) {
+  const names = (Array.isArray(otherNames) ? otherNames : []).map((name) => String(name || '').trim()).filter(Boolean)
+  if (!names.length) return ''
+  if (names.length === 1) return `Your answer also moves ${names[0]}: it is listed as this episode too.`
+  const more = names.length - 3
+  return `Your answer also moves ${names.length} other files listed as this episode: ${names.slice(0, 3).join(', ')}${more > 0 ? ` and ${more} more` : ''}.`
+}
+
+/**
  * The line after the viewer's answer.
  * @param {{ showName?: string, episode?: number | null, files?: number }} o `files`: how many files moved in all
  */
