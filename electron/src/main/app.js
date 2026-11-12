@@ -22,6 +22,7 @@ import { createWorkerExitRecord } from './workerExit.js'
 import { attachSeasonal } from './seasonal/index.js'
 import { attachSyncplay } from './syncplay/index.js'
 import { ownLinks } from './ownLinks.js'
+import { registerExtensionApprovals } from './extensionApprovals.js'
 
 // Electron's own warnings, printed only by a development build: its web security is off on purpose below (webSecurity: !development)
 // and the page's two extra browser features are in use. A packaged app never prints them.
@@ -98,6 +99,8 @@ export default class App {
     ipcMain.on('electron:openTorrentDevTools', () => this.webtorrentWindow.webContents.openDevTools({ mode: 'detach' }))
     ipcMain.on('electron:openDevTools', ({ sender }) => sender.openDevTools({ mode: 'detach' }))
     ipcMain.on('electron:hideWindow', () => this.mainWindow.hide())
+    // The viewer's answers about extensions: kept here, told to the app's own window only (extensionApprovals.js).
+    registerExtensionApprovals({ ipcMain, folder: app.getPath('userData'), fromApp: (event) => !!this.mainWindow && !this.mainWindow.isDestroyed() && event.sender === this.mainWindow.webContents && !!event.senderFrame && event.senderFrame.parent === null })
     ipcMain.on('electron:showAndFocus', () => this.showAndFocus())
     ipcMain.on('minimize', () => this.mainWindow?.minimize())
     ipcMain.on('maximize', () => this.mainWindow?.isMaximized() ? this.mainWindow.unmaximize() : this.mainWindow.maximize())

@@ -307,6 +307,14 @@ contextBridge.exposeInMainWorld('common', {
   onRequestPlay: (callback) => ipcRenderer.on('common:onRequestPlay', (event, opts) => callback(opts))
 })
 
+// The viewer's answers about extensions, kept by the main process (main/extensionApprovals.js): the page's window can ask,
+// an extension's worker cannot.
+contextBridge.exposeInMainWorld('extensionApprovals', {
+  load: () => ipcRenderer.invoke('extension-approvals:load'),
+  save: (name, value) => ipcRenderer.invoke('extension-approvals:save', name, value),
+  moveIn: (records) => ipcRenderer.invoke('extension-approvals:moveIn', records)
+})
+
 contextBridge.exposeInMainWorld('syncplay', {
   connect: (opts) => ipcRenderer.invoke('syncplay:connect', opts),
   disconnect: () => ipcRenderer.invoke('syncplay:disconnect'),
