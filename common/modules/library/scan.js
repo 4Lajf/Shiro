@@ -99,7 +99,10 @@ function isPathUnderRoot (filePath, root) {
  * nothing by their own stored list. `force` (the viewer's Rescan) asks again about the ones that matched nothing.
  *
  * @param {{ onProgress?: (progress: { current: number, total: number }) => void, force?: boolean }} [opts]
- * @returns {Promise<{ matched: number, unmatched: number, lookedUp: number, errors: Array<{ root: string, message: string }> }>}
+ * `noAnswer`: how many files were looked up with no answer (AniList was refusing requests, or the app was offline): nothing final
+ * is stored for those, and they are looked up again by the next scan (the folder watch makes one later: folderWatch.js).
+ *
+ * @returns {Promise<{ matched: number, unmatched: number, lookedUp: number, noAnswer: number, errors: Array<{ root: string, message: string }> }>}
  */
 export async function scanLibraryFolders ({ onProgress, force = false } = {}) {
   const roots = getLibraryRoots()
@@ -109,6 +112,7 @@ export async function scanLibraryFolders ({ onProgress, force = false } = {}) {
   let matched = 0
   let unmatched = 0
   let lookedUp = 0
+  let noAnswer = 0
   /** @type {Array<{ path: string, mediaId: number, episode: number, mtime?: number, size?: number }>} */
   const batch = []
   const storedUnmatched = cache.getEntry(caches.GENERAL, UNMATCHED_ENTRY) || {}
@@ -164,6 +168,7 @@ export async function scanLibraryFolders ({ onProgress, force = false } = {}) {
     })
     // Also no answer: a lookup AniList answered with an error page or nothing at all while the app counted as online.
     uncertain ||= lookupUncertain() || unanswered() !== unansweredBefore
+    if (uncertain) noAnswer++
     if (!match) {
       unmatched++
       // Remembered only when it is an answer: not while AniList was refusing requests or the app was offline.
@@ -207,6 +212,6 @@ export async function scanLibraryFolders ({ onProgress, force = false } = {}) {
     if (JSON.stringify(next) !== JSON.stringify(storedUnmatched)) cache.setEntry(caches.GENERAL, UNMATCHED_ENTRY, next)
   }
 
-  debug(`Scan complete: ${matched} matched, ${unmatched} unmatched, ${lookedUp} looked up, ${errors.length} error(s)`)
-  return { matched, unmatched, lookedUp, errors }
+  debug(`Scan complete: ${matched} matched, ${unmatched} unmatched, ${lookedUp} looked up (${noAnswer} with no answer), ${errors.length} error(s)`)
+  return { matched, unmatched, lookedUp, noAnswer, errors }
 }

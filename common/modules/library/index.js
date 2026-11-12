@@ -131,20 +131,22 @@ let libraryOpenScan = Promise.resolve()
  * between two of these (the main process waits for a file to be finished, and at least a minute between two tellings). One
  * at a time: a scan of the Library's opening that is running is waited for first (it may have listed the folder before the
  * file was there).
- * @returns {Promise<{ ran: boolean }>}
+ * `again`: something is still not known (a name look-up got no answer, or the scan failed): the folder watch makes the scan
+ * again later (folderWatch.js), so the file does not wait for the Library to be opened.
+ * @returns {Promise<{ ran: boolean, again?: boolean }>}
  */
 export async function scanLibraryNow () {
   if (libraryScanInFlight || !getLibraryRoots().length) return { ran: false }
   libraryScanInFlight = true
   try {
     await libraryOpenScan
-    const { matched, unmatched, errors } = await scanLibraryFolders()
+    const { matched, unmatched, noAnswer, errors } = await scanLibraryFolders()
     await verifyDiskMap((p) => COMMON.pathExists(p))
-    debug(`Folder-watch scan: ${matched} matched, ${unmatched} unmatched, ${errors.length} error(s)`)
-    return { ran: true }
+    debug(`Folder-watch scan: ${matched} matched, ${unmatched} unmatched, ${noAnswer} with no answer, ${errors.length} error(s)`)
+    return { ran: true, again: noAnswer > 0 }
   } catch (err) {
     debug('Folder-watch scan failed:', err?.message || err)
-    return { ran: false }
+    return { ran: false, again: true }
   } finally {
     libraryScanInFlight = false
   }
