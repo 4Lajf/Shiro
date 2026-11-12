@@ -271,6 +271,9 @@ export default class TorrentClient extends WebTorrent {
       torrentPort: settings.torrentPort,
       dhtPort: settings.dhtPort,
       natUpnp: SUPPORTS.permamentNAT ? 'permanent' : true,
+      // No web seeds: a release can name any address as a place to fetch its pieces from, and the engine then asks it, the
+      // viewer's own network included (security audit 2026-11-12, row 13). Pieces come from peers only.
+      webSeeds: false,
       ...(SUPPORTS.isAndroid && { secure: 0 }) // Currently not supported on Android so we override with 0.
     })
     this.settings = settings
