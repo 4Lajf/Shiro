@@ -85,12 +85,15 @@ function setUp ({ gateKeys, notes = 'true' } = {}) {
 const info = (file, version = '6.5.0') => ({ version, downloadedFile: file })
 /** The updater repeats its message to the window once a second until the next step; long enough to see one, or to see none. */
 const aWhile = () => sleep(1_300)
+/** Waits for what the case checks instead of a fixed time: a loaded machine made fixed waits fail (2026-11-12). */
+const until = async (cond, ms = 15_000) => { const end = Date.now() + ms; while (!cond() && Date.now() < end) await sleep(20) }
 
 /** An update that goes through: offered once downloaded, installed when the viewer says so. */
 async function goesThrough ({ updater, auto, sent, closed, file, names }) {
   auto.emit('update-available', { version: '6.5.0' })
   assert.deepEqual(auto.calls, ['downloadUpdate'])
   auto.emit('update-downloaded', info(file))
+  await until(() => sent.some(([event]) => event === 'common:onUpdateDownloaded'))
   await aWhile()
   assert.ok(sent.some(([event, version]) => event === 'common:onUpdateDownloaded' && version === '6.5.0'), 'the viewer is told it is ready')
   assert.ok(!names().includes('common:onUpdateRefused'))
@@ -133,6 +136,7 @@ async function refusedAtDownload (made, why) {
   await sleep(1_100)
   assert.ok(names().includes('common:onUpdateAvailable'), 'while it downloads the window is told an update is on its way')
   auto.emit('update-downloaded', info(file))
+  await until(() => sent.some(([event]) => event === 'common:onUpdateRefused') && !existsSync(file))
   await sleep(100)
   const before = sent.length
   await aWhile()
@@ -168,6 +172,7 @@ await ok('the installer is swapped after it was offered: the install does not st
   const { updater, auto, sent, closed, file } = setUp({ gateKeys: keys })
   auto.emit('update-available', { version: '6.5.0' })
   auto.emit('update-downloaded', info(file))
+  await until(() => updater.hasUpdate === true)
   await aWhile()
   assert.equal(updater.hasUpdate, true)
   writeFileSync(file, 'swapped while it lay on the disk')
