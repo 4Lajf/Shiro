@@ -11,6 +11,7 @@
  * episode numbers, or a play with no asked episode (opening a pack to browse it) keeps the old guesses.
  * The player then pauses that release's download (nothing plays, so nothing should download).
  */
+import { provenFileOf } from './anime/joinedFile.js'
 
 /**
  * @typedef {{ media?: { episode?: number | null, media?: { id?: number } | null } | null, fileHash?: string }} PlayFile
@@ -32,6 +33,11 @@ export function pickPlaybackFile ({ result, videoFiles = [], pinned = null, want
   const episode = Number.isFinite(asked?.episode) ? Number(asked.episode) : null
   if (episode != null && !pinned && !wantHash) {
     const sameShow = (f) => !asked.mediaId || !f.media?.media?.id || f.media.media.id === asked.mediaId
+    // The file known to be the episode (the server's proof, or the viewer's own choice) before any number read off a name: in
+    // a release of five episodes to a file, episode 6 is in the file named 02, and the file named 06 holds 26 to 30.
+    const known = asked.mediaId ? provenFileOf(result.map((f) => f.media).filter(Boolean), asked.mediaId, episode) : null
+    const proven = known && result.find((f) => f.media === known)
+    if (proven) return { file: proven }
     const numbered = result.filter((f) => sameShow(f) && Number.isFinite(f.media?.episode))
     const hit = numbered.find((f) => Number(f.media.episode) === episode)
     if (hit) return { file: hit }

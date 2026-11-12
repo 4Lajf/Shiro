@@ -29,7 +29,8 @@ const PLAIN_PACK = 'c'.repeat(40)
 globalThis.__kept = {}
 globalThis.__lists = { loaded: { value: {} }, completed: { value: [{ infoHash: SAIKI_PACK }, { infoHash: ONIPAN_PACK }, { infoHash: PLAIN_PACK }] }, seeding: { value: [] }, staging: { value: [] } }
 
-const { provenSpan, spanHolds, proofsAgree, recordSpan, recordHoldsEpisode, provenFileOf } = await import('../common/modules/anime/joinedFile.js')
+const { provenSpan, spanHolds, proofsAgree, recordSpan, recordHoldsEpisode, provenFileOf, lastEpisodePlaying } = await import('../common/modules/anime/joinedFile.js')
+const { pickPlaybackFile } = await import('../common/modules/playbackPick.js')
 const { servedFileIndexHints, normalizeFileIndexHints, servedTargetFileMappings, intentFileSelection } = await import('../common/modules/torrentDelivery.js')
 const { stageMessage } = await import('../common/modules/stageMessage.js')
 const { replaceSeasonalFileMappings, getHash, getId, provenFileHash } = await import('../common/modules/anime/animehash.js')
@@ -190,6 +191,28 @@ ok('playing an episode: the download\'s one file known to be that episode is nam
   assert.equal(provenFileOf([{ ...read, locked: true }, joined], 9, 7), null, 'two files claim it: neither is named')
   assert.equal(provenFileOf([{ ...joined, failed: true }], 9, 7), null)
   assert.equal(provenFileOf(null, 9, 7), null)
+})
+
+ok('the player: the proven file is picked before any name, and "next" goes past the whole file', () => {
+  // The player's view of the Saiki K. pack: file 02 carries its proven record, the others what their names read as.
+  const show = { id: SAIKI }
+  const proven = { name: 'Saiki - 02.mkv', fileHash: 'saiki-02', media: { ...getId(SAIKI_PACK, { fileHash: 'saiki-02' }, true), media: show } }
+  const named = (n) => ({ name: `Saiki - ${String(n).padStart(2, '0')}.mkv`, fileHash: `saiki-${n}`, media: { media: show, episode: n, parseObject: { episode_number: n } } })
+  const result = [named(1), proven, named(6), named(7), named(8)]
+  // Episode 6 is asked (the proven record is filed under 6): the proven file, not the file named 06.
+  assert.equal(pickPlaybackFile({ result, videoFiles: result, asked: { mediaId: SAIKI, episode: 6 } }).file, proven)
+  // Episodes 7 and 8 as well: read off the names they are the files named 07 and 08, which hold 31 to 40.
+  assert.equal(pickPlaybackFile({ result, videoFiles: result, asked: { mediaId: SAIKI, episode: 7 } }).file, proven)
+  assert.equal(pickPlaybackFile({ result, videoFiles: result, asked: { mediaId: SAIKI, episode: 8 } }).file, proven)
+  // An episode no file is proven for goes by the names, as before.
+  assert.equal(pickPlaybackFile({ result, videoFiles: result, asked: { mediaId: SAIKI, episode: 1 } }).file, result[0])
+  assert.deepEqual(pickPlaybackFile({ result, videoFiles: result, asked: { mediaId: SAIKI, episode: 40 } }), { file: null, missing: 40 })
+  // What comes next: past the whole file for a proven joined file; the player's own counting for anything else.
+  assert.equal(lastEpisodePlaying({ episode: 6, episodeRange: { first: 6, last: 10 }, joinedFile: true }), 10)
+  assert.equal(lastEpisodePlaying({ episode: 2, episodeRange: { first: 6, last: 10 } }), 2, "a range guessed from the file's length is not a proven span")
+  assert.equal(lastEpisodePlaying({ episode: 7 }), 7)
+  assert.equal(lastEpisodePlaying({ episode: 7, joinedFile: true }), 7)
+  assert.equal(lastEpisodePlaying(null), undefined)
 })
 
 console.log(`joined-files-selftest: ok (${passed} passed)`)

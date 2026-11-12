@@ -79,3 +79,15 @@ export function provenFileOf (files, mediaId, episode) {
   const hits = files.filter((file) => file?.fileHash && (file.locked || file.seasonalRuntimeVerified) && !file.failed && Number(file.mediaId) === show && recordHoldsEpisode(file, n))
   return hits.length === 1 ? hits[0] : null
 }
+
+/**
+ * The last catalogue episode of what is playing (the player's `nowPlaying`): the span's last when a proven joined file plays
+ * (`joinedFile`, set by the player only for a proven span), else the episode itself. "Next" then goes past the whole file: the
+ * episode after episode 6 of a file that holds 6 to 10 is 11, not 7 (which is the same file again). A range the player guessed
+ * from a file's length is not a proven span and is left to the player's own counting.
+ * @param {any} playing
+ */
+export function lastEpisodePlaying (playing) {
+  const span = playing?.joinedFile ? provenSpan(playing.episodeRange) : null
+  return span ? span.last : playing?.episode
+}
