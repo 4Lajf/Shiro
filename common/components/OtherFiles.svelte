@@ -36,7 +36,7 @@
     <ul class='other-list'>
       {#each files as file (file.index)}
         {@const words = otherFileWords(file)}
-        <li class='other-row' class:muted={words.muted}>
+        <li class='other-row' class:left-out={words.muted}>
           <span class='other-name' title={file.path || words.name}>{words.name}</span>
           <span class='other-kind'>{words.kind}</span>
           <span class='other-size'>{file.size ? fastPrettyBytes(file.size) : '—'}</span>
@@ -79,8 +79,9 @@
     gap: 1rem;
     min-height: 2.8rem;
   }
-  .other-row.muted .other-name,
-  .other-row.muted .other-status {
+  /* Not "muted": the app's own sheet has a rule of that name (css.css: a grey with !important, and the highlight colour on hover). */
+  .other-row.left-out .other-name,
+  .other-row.left-out .other-status {
     color: rgba(255, 255, 255, 0.5);
   }
   .other-name {

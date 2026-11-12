@@ -196,9 +196,9 @@
             {#if signedIn}
               {#if !autoOn}
                 <!-- The feature's name in what the viewer reads is "automatic downloads" (the line above asks "Download new episodes ... as they come out?"). -->
-                <span class="status-chip muted">Automatic downloads off</span>
+                <span class="status-chip text-muted">Automatic downloads off</span>
               {:else if $grabMeta.quiet}
-                <span class="status-chip muted">Quiet hours</span>
+                <span class="status-chip text-muted">Quiet hours</span>
               {:else if grabBusy}
                 <span class="status-chip active">Searching…</span>
               {/if}
@@ -338,9 +338,8 @@
     color: rgba(255, 255, 255, 0.7);
     white-space: nowrap;
   }
-  .status-chip.muted {
-    opacity: 0.75;
-  }
+  /* A quiet chip takes the colour of the muted text beside it ("Download missing"). Its class was "muted", which the app's own
+     sheet also uses (css.css: a darker grey, and the highlight colour on hover): with the chip's own 0.75 it was barely readable. */
   .status-chip.active {
     background: color-mix(in srgb, var(--primary-color, #3db4f2) 25%, transparent);
     color: var(--primary-color, #3db4f2);
