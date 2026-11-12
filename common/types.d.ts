@@ -101,6 +101,8 @@ declare global {
       hideWindow: () => void
       showAndFocus: () => void
       onExitIntent: (callback: () => void) => void
+      onClosing: (callback: () => void) => void
+      closingDone: () => void
       openTorrentDevTools: () => void
       openDevTools: () => void
       setUnreadCount: (notificationCount: number) => void

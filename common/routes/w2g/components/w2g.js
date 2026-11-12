@@ -9,13 +9,19 @@ import { makeMemberKey, makeLobbyHost, lobbyCodeFor, creatorOf } from '@/modules
 import { linkedMagnet } from '@/modules/linkDownload.js'
 import { showLinkQuestion } from '@/modules/linkQuestion.js'
 import { hostChangeLine, NOT_DOWNLOADED_LINE, NOT_DOWNLOADED_BUTTON } from '@/modules/lobbyHostWords.js'
+import { shownNames } from '@/modules/lobbyNames.js'
 import { toast } from 'svelte-sonner'
 import { writable } from 'simple-store-svelte'
 import Debug from 'debug'
 const debug = Debug('ui:w2g')
 
-// 2: the host is known by its key (lobbyHost.js). A member of an earlier version cannot be in such a lobby.
-const version = 2
+// 2: the host is known by its key (lobbyHost.js). 3: a member's name, chat lines and "you are turned away" are lines signed by
+// that member (lobbyHost.js `say`); the unsigned forms of version 2 count for nothing. A member of an earlier version cannot
+// be in such a lobby.
+const version = 3
+
+/** Most connections one lobby client meets (each costs a key exchange): four trackers for each of the most members, twice over. */
+const MOST_CONNECTIONS = 512
 
 /** A member key made ahead of time, so a lobby the viewer creates has its code (which ends in that key's fingerprint) at once. */
 let spareKey = null
@@ -23,6 +29,9 @@ const makeSpareKey = () => { makeMemberKey().then((key) => { spareKey = key }).c
 makeSpareKey()
 
 /**
+ * The lobby's members as the screen lists them: the viewer's own row under its user id, and every other member under the id
+ * its connection PROVED (the fingerprint of its key, lobbyHost.js), with the name that connection stated and one of its open
+ * connections. Never keyed by a network id: any member can state another's.
  * @typedef {Record<string, {user: import('@/modules/providers/anilist/al.d.ts').Viewer | {id: string }, peer?: import('p2pt').Peer<any>}>} PeerList
  */
 
@@ -119,6 +128,8 @@ export class W2GClient extends EventTarget {
   self = Helper.getUser() || { id: generateRandomHexCode(16) }
   /** @type {import('simple-store-svelte').Writable<PeerList>} */
   peers = writable({ [this.self.id]: { user: this.self } })
+  /** The viewer as the lobby shows them: their name, with a number when a member earlier in the lobby states the same (`#named`). */
+  #selfShown = this.self
 
   get inviteLink () {
     return this.code ? `shiru://w2g/${this.code}` : ''
@@ -181,14 +192,19 @@ export class W2GClient extends EventTarget {
       key,
       send: (peer, message) => this.#sendEvent(peer, new Event('host', message)),
       onHost: (host) => {
+        // (A member on its way out signs its hand-over after it has left: that is no news for its own screen.)
+        if (this.#destroyed) return
         this.hostId = host.id
         this.hostIsCreator = host.creator === true
         this.isHost = host.mine
         // The viewer's answer was for the host before: forgotten, and the new host's first pick asks again (lobbyAsks.js).
         this.#downloads.host(host.id)
+        // The host's name is the bare one (`#named`): the rows are named again around the new host.
+        const oldName = this.#hostName
+        this.peers.update(peers => this.#named(peers))
         // Every member reads one line when the host changes (lobbyHostWords.js); the first host of a lobby is no change.
         const name = this.nameOfMember(host.id)
-        const line = hostChangeLine({ why: host.why, mine: host.mine, newName: name, oldName: this.#hostName })
+        const line = hostChangeLine({ why: host.why, mine: host.mine, newName: name, oldName })
         this.#hostName = name
         if (line) this.#notice(line)
         this.dispatchEvent(new CustomEvent('host', { detail: host }))
@@ -204,8 +220,18 @@ export class W2GClient extends EventTarget {
       },
       onMembers: (ids) => {
         this.memberOrder = ids
+        // The order of the host's list decides who keeps a name two members state (`#named`).
+        this.peers.update(peers => this.#named(peers))
         this.dispatchEvent(new CustomEvent('members', { detail: ids }))
-      }
+      },
+      // A connection has proved its key: this member says its name to it (signed for that connection), and with the other
+      // side's own signed hello the connection is a member (`#admit`).
+      onProven: (peer) => {
+        this.#host?.say(peer, 'init', { ...this.self, version })
+        this.#admit(peer)
+      },
+      // A line a member said, signed by its key for this connection: nobody between the two can have made it.
+      onSaid: (peer, id, what, words) => this.#said(peer, id, what, words)
     })
     this.#host.start()
 
@@ -219,7 +245,7 @@ export class W2GClient extends EventTarget {
       this.#p2pt?.requestMorePeers()
     }, 15_000)
     // A host that vanished without a word is followed by the next member in line after a wait (lobbyHost.js).
-    this.#tickInterval = setInterval(() => { this.#host?.tick() }, 1_000)
+    this.#tickInterval = setInterval(() => { this.#look() }, 1_000)
     if (this.#queuedPick) this.magnetLink(this.#queuedPick)
   }
 
@@ -254,7 +280,7 @@ export class W2GClient extends EventTarget {
    */
   nameOfMember (id) {
     if (!id) return null
-    if (id === this.memberId) return this.self?.name || null
+    if (id === this.memberId) return this.#selfShown?.name || null
     for (const { peer, user } of Object.values(this.peers.value)) if (peer && this.#host?.idOf(peer) === id) return user?.name || null
     return null
   }
@@ -264,7 +290,10 @@ export class W2GClient extends EventTarget {
     return this.#downloads.downloadDeclined()
   }
 
-  /** The id a connected member proved (the fingerprint of its key), or null. @param {string} peerId the key of `peers` */
+  /**
+   * The id a listed member proved (the fingerprint of its key), or null. `peers` is keyed by that id for every member but the
+   * viewer's own row, so for a member's row this is the row's key. @param {string} peerId the key of `peers`
+   */
   memberIdOf (peerId) {
     const peer = this.peers.value[peerId]?.peer
     return peer && this.#host ? this.#host.idOf(peer) : null
@@ -297,11 +326,11 @@ export class W2GClient extends EventTarget {
     debug(`message: ${message}`)
     this.messages.update(messages => [...messages, ({
       message,
-      user: this.self,
+      user: this.#selfShown,
       type: 'outgoing',
       date: new Date()
     })])
-    this.#sendToPeers(new Event('message', message))
+    this.#sayToMembers('message', message)
   }
 
   #wireEvents () {
@@ -322,7 +351,10 @@ export class W2GClient extends EventTarget {
    */
   #sendEvent (peer, event) {
     debug(`#sendEvent: ${peer.id} ${JSON.stringify(event)}`)
-    this.#p2pt?.send(peer, JSON.stringify(event))
+    // Never on a connection that has closed: the network would send it on another connection under the same network id
+    // (p2pt.js:242-250), and that one may be somebody else's.
+    if (peer.connected === false) return
+    this.#p2pt?.send(peer, JSON.stringify(event))?.catch?.(() => {})
   }
 
   /**
@@ -336,32 +368,120 @@ export class W2GClient extends EventTarget {
   }
 
   /**
-   * The one connection object each member is known by, by the member's network id.
+   * Every connection this client has met, with the hello (name, version) that connection stated.
    *
-   * The peer network makes a connection object per tracker for the same member ("Different trackers giving the same peer will
-   * give the peer object with different channels", p2pt.js): 'peerconnect' comes once, with the first of them, and a message
-   * comes with whichever channel carried it. The host rules remember what a connection proved by the object (lobbyHost.js), so a
-   * key or a proof that arrived on another channel was from nobody: two real copies of the app joined a lobby, listed each
-   * other, and never learned who the host is (seen 2026-11-12; the lobby asks four trackers). The engine test's network had one
-   * object per member.
-   * @type {Map<string, import('p2pt').Peer>}
+   * A member is NOT known by the network id a connection states: that id is handed out by the tracker and any member can state
+   * another's (security audit 2026-11-12: a connection that came first under the host's network id kept a newcomer from the
+   * host, could rename the host, write in chat as the host and turn the viewer away). A member is the KEY a connection proved
+   * (lobbyHost.js), and the proof counts for that connection alone.
+   *
+   * The peer network makes a connection object per tracker for the same member (p2pt.js:68-88): 'peerconnect' comes once per
+   * network id, with the first; a message comes with the object of the connection that carried it; 'peerclose' comes when all
+   * under an id are gone. So every connection is met by itself (`#meet`): on 'peerconnect', on its first message, and from the
+   * network's own list once a second (`#look`), which is what lets two members reach each other when someone else holds both
+   * their network ids. Each says hello and proves its key on its own line; one member with four connections is one member.
+   * @type {Map<import('p2pt').Peer, { said: any, version: any, turnedAway?: boolean }>}
    */
-  #known = new Map()
+  #met = new Map()
 
-  /** The object this member is known by: the first one heard of. @param {import('p2pt').Peer} peer */
-  #knownPeer (peer) {
-    const known = this.#known.get(peer.id)
-    if (known) return known
-    this.#known.set(peer.id, peer)
-    // This member's key, with a number for the other side to sign (lobbyHost.js): once per member, not per channel.
+  /**
+   * The name every row reads: unique within the lobby (lobbyNames.js; coordinator 2026-11-12). A member picks its own name, so
+   * one could state the creator's or the host's. The creator's name (the key the invite link names) is the bare one for the
+   * whole lobby, and the host's when no creator's row holds it: those two rows are compared first, in that order, also
+   * when another member stood in the lobby under the name before. After them, the member that stands earlier on the host's signed list
+   * keeps a name bare and a later one is shown with a number ("Smoke (2)"), in the list, in chat and in every question
+   * (`nameOfMember`). Members the list does not hold yet stand after those it holds, the viewer last among them. When the
+   * role passes between two members of one name, the number passes with it. A row keeps what its member stated (`said`); what is
+   * shown is `user` (with `saidName` when the two differ, for the link to the member's profile).
+   * @param {PeerList} peers the rows, named in place @returns {PeerList}
+   */
+  #named (peers) {
+    const mine = this.memberId || ''
+    const stated = new Map()
+    for (const [id, row] of Object.entries(peers)) if (row.peer) stated.set(id, row.said?.name)
+    const listed = this.memberOrder.filter((id) => id === mine || stated.has(id))
+    const joined = [...listed, ...[...stated.keys()].filter((id) => !listed.includes(id)), ...(listed.includes(mine) ? [] : [mine])]
+    const first = [creatorOf(this.code), this.hostId].filter((id, index, both) => id && joined.includes(id) && both.indexOf(id) === index)
+    const order = [...first, ...joined.filter((id) => !first.includes(id))]
+    const shown = shownNames(order.map((id) => ({ id, name: id === mine ? this.self?.name : stated.get(id) })))
+    const as = (said, name) => name && name !== said.name ? { ...said, name, saidName: said.name } : said
+    for (const [id, row] of Object.entries(peers)) if (row.peer) row.user = as(row.said, shown.get(id))
+    this.#selfShown = as(this.self, shown.get(mine))
+    if (peers[this.self.id] && !peers[this.self.id].peer) peers[this.self.id] = { user: this.#selfShown }
+    // The host's name for the line when the host changes: a member learns who the host is before the host's row is here.
+    if (shown.get(this.hostId)) this.#hostName = shown.get(this.hostId)
+    return peers
+  }
+
+  /** A connection heard of for the first time: this member's hello and key go to it. @param {import('p2pt').Peer} peer */
+  #meet (peer) {
+    if (this.#met.has(peer) || this.#destroyed || this.#met.size >= MOST_CONNECTIONS) return
+    this.#met.set(peer, { said: null, version: null })
+    // This member's key, with a number for the other side to sign (lobbyHost.js): per connection. Its name follows once the
+    // connection has proved its key, as a signed line (`onProven`).
     this.#host?.connected(peer)
-    return peer
+  }
+
+  /**
+   * A connection that has both proved its key and said its hello is a member: listed under the id it proved, with the name
+   * that connection stated. Called when either of the two arrives. A member of another version is turned away by the host,
+   * on the connection that proved the host's key to it (so it can believe it).
+   * @param {import('p2pt').Peer} peer
+   */
+  #admit (peer) {
+    const id = this.#host?.idOf(peer)
+    const met = this.#met.get(peer)
+    if (!id || !met?.said) return
+    if (met.version !== version) {
+      if (this.isHost && !met.turnedAway) {
+        met.turnedAway = true
+        this.#host?.say(peer, 'reject', { reason: met.version > version ? 'outdated_host' : 'outdated_peer', peerVersion: met.version, hostVersion: version })
+      }
+      return
+    }
+    this.peers.update(peers => {
+      peers[id] = { peer, said: met.said, user: met.said }
+      return this.#named(peers)
+    })
+    // Who the host is never comes from a hello: it is the key the lobby's signed chain leads to (lobbyHost.js).
+    if (this.isHost) this.#sendInitialSessionState(peer)
+  }
+
+  /** A connection is gone. The member it proved to be stays listed while another of its connections is here. */
+  #gone (peer) {
+    if (!this.#met.has(peer)) return
+    this.#met.delete(peer)
+    const host = this.#host
+    const id = host?.idOf(peer)
+    // A host that left handed the role on first; one that vanished is followed by the next in line after a wait (lobbyHost.js).
+    Promise.resolve(host?.disconnected(peer)).then(() => {
+      if (!id || this.peers.value[id]?.peer !== peer) return
+      const other = host.connectionsOf(id).find((connection) => this.#met.get(connection)?.said)
+      this.peers.update(peers => {
+        if (other) peers[id] = { peer: other, said: this.#met.get(other).said, user: this.#met.get(other).said }
+        else delete peers[id]
+        return this.#named(peers)
+      })
+    }).catch(() => {})
+  }
+
+  /**
+   * Once a second: the network's own list of connections (p2pt keeps `peers[network id][channel]`) is read, so a connection
+   * it never announced is met, and one that closed while others under its id stayed is let go. Then the host rules' clock.
+   */
+  #look () {
+    const listed = this.#p2pt?.peers
+    if (listed && typeof listed === 'object') {
+      const here = new Set()
+      for (const channels of Object.values(listed)) for (const peer of Object.values(channels || {})) if (peer && typeof peer === 'object') { here.add(peer); this.#meet(peer) }
+      for (const peer of [...this.#met.keys()]) if (!here.has(peer)) this.#gone(peer)
+    }
+    this.#host?.tick()
   }
 
   async #onPeerconnect (peer) {
     debug(`#onPeerconnect: ${peer.id}`)
-    this.#sendEvent(peer, new Event('init', { ...this.self, version: version }))
-    this.#knownPeer(peer)
+    this.#meet(peer)
   }
 
   /**
@@ -371,45 +491,19 @@ export class W2GClient extends EventTarget {
   #onMsg (peer, data) {
     debug(`#onMsg: ${peer.id} ${JSON.stringify(data)}`)
     data = typeof data === 'string' ? JSON.parse(data) : data
-    // Whichever channel carried it, it is from the member that channel belongs to.
-    peer = this.#knownPeer(peer)
+    // The connection that carried it, and no other: a network id says nothing about who is on it.
+    this.#meet(peer)
 
     switch (data.type) {
-      case EventTypes.SessionInitEvent: {
-        const { version: peerVersion, isHost: _said, ...user } = data.payload
-        if (peerVersion !== version) {
-          if (this.isHost) {
-            this.#p2pt.send(peer, JSON.stringify(new Event('reject', {
-              reason: peerVersion > version ? 'outdated_host' : 'outdated_peer',
-              peerVersion,
-              hostVersion: version
-            }))).then(() => peer.destroy())
-          }
-          break
-        }
-        this.peers.update(peers => {
-          peers[peer.id] = { peer, user }
-          return peers
-        })
-        // Who the host is never comes from a hello: it is the key the lobby's signed chain leads to (lobbyHost.js; security
-        // audit 2026-11-12: any member's hello with "I am the host" made it the host).
-        if (this.isHost) this.#sendInitialSessionState(peer)
-        break
-      }
       case EventTypes.HostEvent: {
         this.#host?.receive(peer, data.payload)
         break
       }
-      case EventTypes.SessionRejectEvent: {
-        this.dispatchEvent(new CustomEvent('reject', {
-          detail: {
-            peerId: peer.id,
-            peerVersion: data.payload.peerVersion,
-            hostVersion: data.payload.hostVersion,
-            isNewer: data.payload.reason === 'outdated_host'
-          }
-        }))
-        this.destroy()
+      case EventTypes.SessionInitEvent:
+      case EventTypes.SessionRejectEvent:
+      case EventTypes.MessageEvent: {
+        // A name, "you are turned away" and a chat line count only as lines signed by the member that says them (`#said`):
+        // whoever carries a connection, or states a network id, could write these plain forms.
         break
       }
       case EventTypes.MagnetLinkEvent: {
@@ -417,7 +511,9 @@ export class W2GClient extends EventTarget {
         break
       }
       case EventTypes.MediaIndexEvent: {
-        if (data.payload == null) break
+        // Where the lobby is in the show, and play, pause and position below: from a connection that proved a key (any member
+        // may; a connection that proved nothing is not a member).
+        if (data.payload == null || !this.#host?.idOf(peer)) break
         if (this.index !== data.payload) {
           this.index = data.payload
           this.dispatchEvent(new CustomEvent('index', { detail: data.payload }))
@@ -425,14 +521,8 @@ export class W2GClient extends EventTarget {
         break
       }
       case EventTypes.PlayerStateEvent: {
-        if (data.payload?.time == null) break
+        if (data.payload?.time == null || !this.#host?.idOf(peer)) break
         if (this._playerStateChanged(data.payload)) this.dispatchEvent(new CustomEvent('player', { detail: data.payload }))
-        break
-      }
-      case EventTypes.MessageEvent:{
-        const peerEntry = this.peers.value[peer.id]
-        if (!peerEntry) break
-        this.messages.update(messages => [...messages, ({ message: data.payload, user: peerEntry.user, type: 'incoming', date: new Date() })])
         break
       }
       default:
@@ -440,24 +530,74 @@ export class W2GClient extends EventTarget {
     }
   }
 
+  /**
+   * A line a member said: signed by its key for this connection and numbered (lobbyHost.js `say`), so it is that member's own
+   * word however the connection is carried. Its hello (name and version), a chat line, or "you are turned away".
+   * @param {import('p2pt').Peer} peer @param {string} id the member the connection proved to be @param {string} what @param {any} words
+   */
+  async #said (peer, id, what, words) {
+    if (this.#destroyed) return
+    if (what === 'init') {
+      const { version: peerVersion, isHost: _said, saidName: _shown, ...user } = (words && typeof words === 'object') ? words : {}
+      const met = this.#met.get(peer)
+      if (!met) return
+      // A member keeps the name its key said first in this lobby (a later hello cannot make it wear another member's name).
+      met.said = this.peers.value[id]?.said || user
+      met.version = peerVersion
+      this.#admit(peer)
+    } else if (what === 'message') {
+      // Shown under the row of the member that said it.
+      const row = this.peers.value[id]
+      if (!row || typeof words !== 'string') return
+      this.messages.update(messages => [...messages, ({ message: words, user: row.user, type: 'incoming', date: new Date() })])
+    } else if (what === 'reject') {
+      // "You are turned away" counts only from the host: the member whose key the lobby's signed chain leads to.
+      const host = this.#host
+      if (!host || id !== await host.hostId() || this.#destroyed) return
+      const payload = (words && typeof words === 'object') ? words : {}
+      this.dispatchEvent(new CustomEvent('reject', {
+        detail: { peerId: id, peerVersion: payload.peerVersion, hostVersion: payload.hostVersion, isNewer: payload.reason === 'outdated_host' }
+      }))
+      this.destroy()
+    }
+  }
+
   #onPeerclose (peer) {
     debug(`#onPeerclose: ${peer.id}`)
-    // A host that left handed the role on first; one that vanished is followed by the next in line after a wait (lobbyHost.js).
-    // ('peerclose' comes when the member's last channel closed, with that channel's object.)
-    this.#host?.disconnected(this.#known.get(peer.id) ?? peer)
-    this.#known.delete(peer.id)
-    this.peers.update(peers => {
-      delete peers[peer.id]
-      return peers
-    })
+    // ('peerclose' comes when the last connection under a network id closed, with that connection's object.)
+    for (const met of [...this.#met.keys()]) if (met === peer || met.id === peer.id) this.#gone(met)
   }
 
   /** @param {import('./events.js').default} event */
   #sendToPeers (event) {
     if (!this.#p2pt) return
-    for (const { peer } of Object.values(this.peers.value)) {
-      if (peer) this.#sendEvent(peer, event)
+    for (const open of this.#openConnections()) this.#sendEvent(open, event)
+  }
+
+  /** One open connection of every listed member: the row's own, or, once that one has closed, another that proved the same key. */
+  #openConnections () {
+    const open = []
+    for (const [id, { peer }] of Object.entries(this.peers.value)) {
+      if (!peer) continue
+      const connection = peer.connected === false ? this.#host?.connectionsOf(id).find((other) => other.connected !== false) : peer
+      if (connection) open.push(connection)
     }
+    return open
+  }
+
+  /** A line this member says to every listed member, signed for each one's connection (lobbyHost.js `say`). */
+  #sayToMembers (what, words) {
+    if (!this.#p2pt) return
+    for (const open of this.#openConnections()) this.#host?.say(open, what, words)
+  }
+
+  /** Resolves once this member's last word (a host's signed hand-over on leaving) has been handed to its connections. */
+  #left = Promise.resolve()
+
+  /** Leave the lobby, as `destroy`, and wait for that last word to be on its way. */
+  leave () {
+    this.destroy()
+    return this.#left
   }
 
   destroy () {
@@ -471,7 +611,7 @@ export class W2GClient extends EventTarget {
     const p2pt = this.#p2pt
     const host = this.#host
     this.#host = null
-    if (p2pt && host) host.leaving().finally(() => setTimeout(() => p2pt.destroy(), 250))
+    if (p2pt && host) this.#left = host.leaving().catch(() => {}).finally(() => { setTimeout(() => p2pt.destroy(), 250) })
     else p2pt?.destroy()
     this.#downloads.close()
     this.removeAllListeners()
@@ -480,6 +620,7 @@ export class W2GClient extends EventTarget {
     this.hostIsCreator = false
     this.isHost = false
     this.peers.value = {}
+    this.#met.clear()
     // (The peer network itself is let go above, after the hand-over; until then it only sends.)
     if (!host) this.#p2pt = null
     else setTimeout(() => { this.#p2pt = null }, 250)

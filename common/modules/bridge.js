@@ -116,6 +116,8 @@ const electronDefaults = {
   hideWindow: noopVoid,
   showAndFocus: noopVoid,
   onExitIntent: noopVoid,
+  onClosing: noopVoid,
+  closingDone: noopVoid,
   openTorrentDevTools: noopVoid,
   openDevTools: noopVoid,
   setUnreadCount: noopVoid,
