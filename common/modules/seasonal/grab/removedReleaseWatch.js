@@ -20,15 +20,25 @@ function theWatch () {
   watch ??= (async () => {
     const torrent = await import('@/modules/torrent.js')
     const { toast } = await import('svelte-sonner')
-    // What is downloading or shared now: a download that only sits finished and unshared has nothing to stop.
-    const held = () => [torrent.loadedTorrent.value, ...(torrent.stagingTorrents.value || []), ...(torrent.seedingTorrents.value || [])].filter((entry) => entry?.infoHash)
+    const { storedMarks } = await import('./removedMarks.js')
+    // What is downloading or shared now can be stopped. A download that only sits finished and unshared (or paused) has nothing
+    // to stop: it is asked about all the same (`idle`), told about and its row marked (security audit 2026-11-12: such a
+    // download got no word and played like any other).
+    const running = () => [torrent.loadedTorrent.value, ...(torrent.stagingTorrents.value || []), ...(torrent.seedingTorrents.value || [])].filter((entry) => entry?.infoHash)
+    const held = () => {
+      const active = running()
+      const hashes = new Set(active.map((entry) => String(entry.infoHash).toLowerCase()))
+      const idle = (torrent.completedTorrents.value || []).filter((entry) => entry?.infoHash && !hashes.has(String(entry.infoHash).toLowerCase())).map((entry) => ({ ...entry, idle: true }))
+      return [...active, ...idle]
+    }
     return createRemovedReleaseWatch({
       held,
       // The viewer's own pause: no more downloading, no more sharing, files and place in the list kept, resumable by hand. The
       // engine answers nothing to it, so its lists are read afterwards; a download they still show running was not stopped.
-      pause: (hash) => pauseAndSee({ ask: () => torrent.pause(hash), running: () => held().some((entry) => String(entry.infoHash).toLowerCase() === hash && !entry.paused) }),
+      pause: (hash) => pauseAndSee({ ask: () => torrent.pause(hash), running: () => running().some((entry) => String(entry.infoHash).toLowerCase() === hash && !entry.paused) }),
       tell: ({ title, description }) => toast.warning(title, { description, duration: 60_000 }),
       handled: storedHandled(globalThis.localStorage),
+      marks: storedMarks,
       place: storedPlace(globalThis.localStorage)
     })
   })()
