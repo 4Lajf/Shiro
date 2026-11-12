@@ -5,7 +5,7 @@
 import { SEASONAL } from '@/modules/bridgeShiru.js'
 import Debug from 'debug'
 
-import { createStallClock, deadSwarmVerdict } from './hashRematch.js'
+import { createStallClock, deadSwarmVerdict, wantsNoFile, MAX_DEAD_RETRIES } from './hashRematch.js'
 import { secondDue, raceVerdict, secondTakesOver, silentSince } from './besideRace.js'
 
 const debug = Debug('ui:seasonal:status')
@@ -287,7 +287,12 @@ async function syncOnce () {
       // behind a torrent nobody is sending.
       if (!offline && next.status !== 'ready' && next.status !== 'failed' && next.reason !== 'paused' && staged.has(hash) && !staged.get(hash).priorityPaused && !staged.get(hash).waiting) {
         // By the record's own clock (`clockFrom`): a note about a second download does not start the twelve minutes again.
-        const { dead, exhausted } = deadSwarmVerdict({ ...ev, updatedAt: Number(ev.clockFrom) || ev.updatedAt }, { now, idleSince: stallClock.idleSince(hash) })
+        // A release none of whose videos could be matched to the episode wants no file: nothing will arrive, so it is given up
+        // at once, with its own reason on the record.
+        const noFile = wantsNoFile(staged.get(hash))
+        const { dead, exhausted } = noFile
+          ? { dead: true, exhausted: (Number(ev.deadRetries) || 0) + 1 >= MAX_DEAD_RETRIES }
+          : deadSwarmVerdict({ ...ev, updatedAt: Number(ev.clockFrom) || ev.updatedAt }, { now, idleSince: stallClock.idleSince(hash) })
         if (dead) {
           const deadRetries = (Number(ev.deadRetries) || 0) + 1
           if (second && !exhausted && byHash.has(second)) {
@@ -306,12 +311,16 @@ async function syncOnce () {
             // different release. Either way the dead hash stays burned in the ledger.
             status: exhausted ? 'skipped' : 'failed',
             reason: 'dead_swarm',
+            // Why it was given up, when it was not silence (reasons.js words it).
+            detail: noFile ? { cause: 'no_file_for_episode' } : undefined,
             deadRetries,
             beside: null,
             updatedAt: now
           })
           // Left running, it could wake up later and download the episode a second time beside the next release.
-          try { await pauseStuck?.(hash) } catch (e) { debug('pausing a stuck download failed', e) }
+          // (One that wants no file holds nothing: it is removed, so no empty row is left in the downloads list.)
+          if (noFile) await dropLoser(hash)
+          else try { await pauseStuck?.(hash) } catch (e) { debug('pausing a stuck download failed', e) }
           if (!exhausted) Promise.resolve().then(() => onGaveUp?.({ anilistId: ev.anilistId, episode: ev.episode })).catch((e) => debug('retry after a stuck download failed', e))
           continue
         }

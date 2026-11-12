@@ -301,6 +301,12 @@ export function decisionReasonText (code) {
   return (code && Object.hasOwn(DECISION_TEXT, code) && DECISION_TEXT[code]) || reasonLabel(code)
 }
 
+/** An automatic download whose release has several videos, none of which could be matched to the episode (torrentSelection.js). */
+export const NO_FILE_FOR_EPISODE = Object.freeze({
+  label: 'Could not tell which file is the episode',
+  summary: 'Shiru could not tell which file of this download is the episode, so it downloaded nothing of it and looks for another one.'
+})
+
 /** @param {string} [cause] @returns {ReasonInfo} */
 export function enqueueCauseInfo (cause) {
   return (cause && Object.hasOwn(ENQUEUE_CAUSES, cause) && ENQUEUE_CAUSES[cause]) || REASONS.enqueue_failed
@@ -316,7 +322,9 @@ export function enqueueCauseInfo (cause) {
 export function eventReasonInfo (ev) {
   if (!ev) return { ...UNKNOWN }
   const code = ev.reason || (ev.status === 'failed' ? 'enqueue_failed' : 'unknown')
-  const base = code === 'enqueue_failed' ? enqueueCauseInfo(ev.detail?.cause) : reasonInfo(code)
+  // A download given up because none of its videos could be matched to the episode is recorded with the stuck download's code
+  // (the same tries and the same day of being left out); its words are its own.
+  const base = code === 'enqueue_failed' ? enqueueCauseInfo(ev.detail?.cause) : code === 'dead_swarm' && ev.detail?.cause === 'no_file_for_episode' ? NO_FILE_FOR_EPISODE : reasonInfo(code)
   const stored = ev.detail?.message || ''
   const plain = stored && (ev.detail?.served || ev.detail?.cause === 'usenet_key_missing')
   const detailMessage = plain ? stored : (code === 'private_tracker_only' ? privatelyAvailableText(ev.privatelyAvailable) : '')

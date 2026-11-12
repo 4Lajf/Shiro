@@ -287,5 +287,34 @@ assert.equal(row().hash, B)
 assert.equal(row().beside, null)
 assert.deepEqual(removed, [], 'nothing left to remove')
 
+// 13. An automatic download whose release has several videos, none matched to the episode: it wants no file, so it is given up
+//     at once (not after twelve minutes), removed (it holds nothing), its record says why, and the next release is asked for.
+{
+  const { eventReasonInfo, reasonInfo } = await import('../common/modules/seasonal/grab/reasons.js')
+  const { wantsNoFile } = await import('../common/modules/seasonal/grab/hashRematch.js')
+  const files = (wanted) => [{ index: 0, name: 'Opening Night.mkv', wanted: wanted === 0 }, { index: 1, name: 'The Long Road.mkv', wanted: wanted === 1 }]
+  await fresh({}, { staging: [dl(A, { wholePackFallback: true, episodes: files(null) })] }, { then: null })
+  await settle()
+  assert.equal(row().status, 'failed')
+  assert.equal(row().reason, 'dead_swarm', 'the stuck download\'s code: the same tries, the same day of being left out')
+  assert.deepEqual(row().detail, { cause: 'no_file_for_episode' })
+  assert.equal(row().deadRetries, 1)
+  assert.deepEqual(removed, [[A, { destroyStore: true }]], 'it held nothing: removed, no empty row left')
+  assert.deepEqual(globalThis.__paused, [])
+  assert.deepEqual(gaveUp, [{ anilistId: 1, episode: 2 }], 'the next release is asked for at once')
+  assert.deepEqual(asked, [], 'no second download beside a download that wants nothing')
+  assert.equal(eventReasonInfo(row()).summary, 'Shiru could not tell which file of this download is the episode, so it downloaded nothing of it and looks for another one.')
+  assert.equal(eventReasonInfo({ ...row(), detail: undefined }).summary, reasonInfo('dead_swarm').summary, 'a silent download keeps its own words')
+  // Not this case: a file was chosen (by the viewer), one video only, the file list not known yet, or no such flag.
+  assert.equal(wantsNoFile({ wholePackFallback: true, episodes: files(1) }), false)
+  assert.equal(wantsNoFile({ wholePackFallback: true, episodes: [{ index: 0, wanted: false }] }), false)
+  assert.equal(wantsNoFile({ wholePackFallback: true }), false)
+  assert.equal(wantsNoFile({ wholePackFallback: false, episodes: files(null) }), false)
+  assert.equal(wantsNoFile(null), false)
+  await fresh({}, { staging: [dl(A, { wholePackFallback: true, episodes: files(1), keptBytes: 5, progress: 0.2 })] }, { then: null })
+  await pass(1)
+  assert.notEqual(row().status, 'failed', 'a download with a chosen file goes on')
+}
+
 console.log('second-download bridge selftest: ok')
 process.exit(0)
