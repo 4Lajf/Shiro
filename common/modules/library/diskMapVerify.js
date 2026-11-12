@@ -42,13 +42,90 @@ export function mergeDiskEntries (map, entries = []) {
   let changed = false
   for (const e of entries) {
     if (!e?.path || !e.mediaId || !e.episode) continue
-    const entry = { mediaId: e.mediaId, episode: e.episode, mtime: e.mtime || 0, size: e.size || 0, ...(e.unsure ? { unsure: true } : {}) }
+    const entry = { mediaId: e.mediaId, episode: e.episode, mtime: e.mtime || 0, size: e.size || 0, ...(e.unsure ? { unsure: true } : {}), ...(e.byViewer ? { byViewer: true } : {}) }
     const old = next[e.path]
-    if (old && old.mediaId === entry.mediaId && old.episode === entry.episode && old.mtime === entry.mtime && old.size === entry.size && !!old.unsure === !!entry.unsure) continue
+    // The viewer's own word about this very file (`matchByViewer`) stands against any match the app makes by itself.
+    if (old?.byViewer && !entry.byViewer && old.mtime === entry.mtime && old.size === entry.size) continue
+    if (old && old.mediaId === entry.mediaId && old.episode === entry.episode && old.mtime === entry.mtime && old.size === entry.size && !!old.unsure === !!entry.unsure && !!old.byViewer === !!entry.byViewer) continue
     next[e.path] = entry
     changed = true
   }
   return { next, changed }
+}
+
+/**
+ * "Wrong show": the viewer says which show files are (owner 2026-11-12, about a match AniList itself gave wrongly: "so what
+ * about it should we do something as according to the mission and goals of this app"). A match AniList gave comes back the
+ * same from the same lookup, so no scan and no Rescan could ever correct it. The viewer's choice is kept in the file's own
+ * entry, marked `byViewer`: such a file is not looked up again and no automatic match replaces it, for as long as it is the
+ * same file (the map is keyed by path, with size and change time: a file that is moved, renamed or changed is a new file and
+ * is matched automatically again). Nothing on disk and nothing on the list sites is touched.
+ *
+ * @param {Record<string, DiskMapEntry>} map
+ * @param {string[]} paths the files the viewer means
+ * @param {{ mediaId: number, episode?: number | null }} to the show; `episode` only when one file's episode number is corrected
+ *   too (several files each keep their own number)
+ * @returns {{ next: Record<string, DiskMapEntry>, changed: string[] }} `changed`: the paths whose entry changed
+ */
+export function matchByViewer (map, paths = [], { mediaId, episode = null } = {}) {
+  const next = { ...map }
+  const changed = []
+  const show = Number(mediaId)
+  if (!Number.isInteger(show) || show <= 0) return { next, changed }
+  for (const path of paths || []) {
+    const old = next[path]
+    if (!old) continue
+    const number = Number.isFinite(Number(episode)) && Number(episode) > 0 ? Number(episode) : old.episode
+    if (old.byViewer && old.mediaId === show && old.episode === number) continue
+    next[path] = { mediaId: show, episode: number, mtime: old.mtime || 0, size: old.size || 0, byViewer: true }
+    changed.push(path)
+  }
+  return { next, changed }
+}
+
+/**
+ * The way back from `matchByViewer`: "Match automatically again". The viewer's mark comes off and the file is marked as a
+ * guess, which is what makes the next scan that can ask AniList (or a Rescan) look it up (scanMemory.js). Until then it stays
+ * where the viewer put it. Only files the viewer matched are touched.
+ * @param {Record<string, DiskMapEntry>} map @param {string[]} paths
+ * @returns {{ next: Record<string, DiskMapEntry>, changed: string[] }}
+ */
+export function matchAutomaticallyAgain (map, paths = []) {
+  const next = { ...map }
+  const changed = []
+  for (const path of paths || []) {
+    const old = next[path]
+    if (!old?.byViewer) continue
+    next[path] = { mediaId: old.mediaId, episode: old.episode, mtime: old.mtime || 0, size: old.size || 0, unsure: true }
+    changed.push(path)
+  }
+  return { next, changed }
+}
+
+/**
+ * Every file the viewer matched themselves, newest path order aside: for a way back that needs no row (a file matched to a show
+ * that is on none of the viewer's lists has no row in the Library, so its menu cannot be opened).
+ * @param {Record<string, DiskMapEntry>} map
+ * @returns {Array<{ path: string, mediaId: number, episode: number }>}
+ */
+export function viewerMatches (map) {
+  return Object.entries(map || {}).filter(([, entry]) => entry?.byViewer).map(([path, entry]) => ({ path, mediaId: entry.mediaId, episode: entry.episode })).sort((a, b) => a.path.localeCompare(b.path))
+}
+
+/** The folder of a path, whichever way its slashes lean. @param {string} path */
+const folderOf = (path) => String(path).slice(0, Math.max(String(path).lastIndexOf('/'), String(path).lastIndexOf('\\')))
+
+/**
+ * The other files in a file's folder that are matched to the same show: a wrong match usually takes a whole folder, so the
+ * "Wrong show…" window offers to move them together. Files the viewer already matched themselves are left out.
+ * @param {Record<string, DiskMapEntry>} map @param {string} path
+ * @returns {string[]}
+ */
+export function sameFolderSameShow (map, path) {
+  const mine = map?.[path]
+  if (!mine) return []
+  const folder = folderOf(path)
+  return Object.entries(map).filter(([other, entry]) => other !== path && folderOf(other) === folder && entry.mediaId === mine.mediaId && !entry.byViewer).map(([other]) => other).sort()
 }
 
 /**

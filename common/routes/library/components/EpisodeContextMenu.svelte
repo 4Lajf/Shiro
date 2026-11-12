@@ -2,11 +2,16 @@
   // The right-click menu of an episode row in a show's Library panel. Every gesture the row answers to is in it, named beside
   // its entry (owner 2026-11-10: hidden gestures are fine "as long as context menu documents this").
   import { tick } from 'svelte'
-  import { Search, Download, Play, Trash2, Info } from 'lucide-svelte'
+  import { Search, Download, Play, Trash2, Info, FileQuestion, RotateCcw } from 'lucide-svelte'
+  import { WRONG_SHOW, WRONG_SHOW_TIP, MATCH_AGAIN } from '@/modules/library/wrongShow.js'
 
   /** @type {number | null} */
   export let episode = null
   export let canDelete = false
+  /** The Library lists a file on this disk as this episode: "Wrong show…" is offered. */
+  export let canCorrect = false
+  /** That file is where the viewer put it: "Match automatically again" is offered. */
+  export let byViewer = false
   /** @type {Record<string, string[]>} action -> gesture names ('Click', 'Double-click', 'Middle-click') */
   export let gestures = {}
   /** @type {(action: string) => void} */
@@ -82,6 +87,16 @@
       {#if canDelete}
         <button type='button' class='card-menu-item' on:click={() => run('delete')}>
           <Trash2 size='1.4rem' class='menu-icon' /><span class='menu-item-text'>Delete this episode's file</span>
+        </button>
+      {/if}
+      {#if canCorrect}
+        <button type='button' class='card-menu-item' title={WRONG_SHOW_TIP} on:click={() => run('wrongShow')}>
+          <FileQuestion size='1.4rem' class='menu-icon' /><span class='menu-item-text'>{WRONG_SHOW}</span>
+        </button>
+      {/if}
+      {#if byViewer}
+        <button type='button' class='card-menu-item' on:click={() => run('matchAgain')}>
+          <RotateCcw size='1.4rem' class='menu-icon' /><span class='menu-item-text'>{MATCH_AGAIN}</span>
         </button>
       {/if}
       <div class='menu-sep'></div>

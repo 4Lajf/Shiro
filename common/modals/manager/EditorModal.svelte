@@ -15,6 +15,8 @@
   function close() {
     modal.close(modal.FILE_EDITOR)
   }
+  // The window's two heading lines, when the caller is not the player's file manager (the Library's "Wrong show…").
+  $: asked = $modal[modal.FILE_EDITOR]?.data
 
   export function fileEdit(_file, files, title) {
     const search = {
@@ -55,8 +57,8 @@
 <SoftModal class='w-full mt-safe-area mx-20 h-full rounded scrollbar-none bg-very-dark' bind:showModal={$modal[modal.FILE_EDITOR]} {close} id={modal.FILE_EDITOR}>
   <div class='d-flex mt-10'>
     <div class='details'>
-      <h3 class='mb-0 font-weight-bold text-white title font-size-24 ml-20 line-height-1'>Select a Series</h3>
-      <h4 class='mb-0 text-muted title font-size-12 ml-20 line-height-1'>The series that is currently playing.</h4>
+      <h3 class='mb-0 font-weight-bold text-white title font-size-24 ml-20 line-height-1'>{$asked?.fileEditHeading || 'Select a Series'}</h3>
+      <h4 class='mb-0 text-muted title font-size-12 ml-20 line-height-1'>{$asked?.fileEditNote ?? 'The series that is currently playing.'}</h4>
     </div>
     <button type='button' class='btn btn-square ml-auto mr-20 d-flex align-items-center justify-content-center rounded-2 flex-shrink-0 mt-10' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
   </div>
