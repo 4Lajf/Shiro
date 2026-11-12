@@ -77,6 +77,15 @@
     }
   }
 
+  // An update that did not pass Shiru's own check (the main process, updateCheck.js) has been deleted there: nothing is ready or
+  // on its way any more, and the viewer reads the one sentence it sends. Other systems have no such event.
+  const updateRefused = writable(null)
+  COMMON.onUpdateRefused?.((sentence) => {
+    updateVersion.set(null)
+    updateRefused.set(sentence)
+    updateState.set('up-to-date')
+  })
+
   const updateProgress = writable(0)
   COMMON.onUpdateProgress((progress) => updateProgress.set(progress))
   setTimeout(() => COMMON.checkForUpdates(updateChannel.value), 2_500).unref?.()
@@ -113,12 +122,24 @@
       toast.success(manualInstall ? 'Download Opened' : 'Update Complete', {
         id, duration: 6_000, description: manualInstall ? 'The download page has been opened in your browser.' : 'Update was successfully applied. The app will now restart...'
       })
-    }).catch(() => {
+    }).catch((refused) => {
+      if (typeof refused === 'string') return toast.error(refused, { id, duration: 15_000, description: '' })
       toast.error(manualInstall ? 'Download Failed' : SUPPORTS.isAndroid ? 'Update Aborted' : 'Update Failed', {
         id, duration: 15_000, description: manualInstall ? 'Failed to open the download page.' : SUPPORTS.isAndroid ? 'Update was not installed. The process was cancelled or an error occurred.' : 'Something went wrong during the update process!'
       })
     })
     COMMON.quitAndInstall()
+  }
+
+  // Refused while the viewer waits for the install: the waiting note becomes the sentence. Refused before that: the sentence alone.
+  $: if ($updateRefused) {
+    const sentence = $updateRefused
+    $updateRefused = null
+    if (updating) {
+      updating = false
+      updatePromise.reject(sentence)
+      modal.close(modal.UPDATE_PROMPT)
+    } else toast.error(sentence, { duration: 15_000 })
   }
 
   COMMON.onUpdateAborted((aborted) => {

@@ -2,6 +2,7 @@ import { autoUpdater } from 'electron-updater'
 import { app, ipcMain, shell } from 'electron'
 import { development } from './util.js'
 import semver from 'semver'
+import { makeUpdateGate, UPDATE_REFUSED } from './updateCheck.js'
 
 /**
  * Manages application updates for Electron using electron-updater.
@@ -24,8 +25,10 @@ export default class Updater {
    * Creates an updater instance and sets up listeners.
    * @param {import('electron').BrowserWindow} window Main application window
    * @param {() => import('electron').BrowserWindow} torrentWindow Function returning torrent window
+   * @param {ReturnType<typeof makeUpdateGate>} [gate] Shiru's own check of a downloaded update (updateCheck.js)
    */
-  constructor (window, torrentWindow) {
+  constructor (window, torrentWindow, gate = makeUpdateGate()) {
+    this.gate = gate
     this.currentVersion = app.getVersion()
     this.window = window
     this.torrentWindow = torrentWindow
@@ -67,8 +70,9 @@ export default class Updater {
       }
       this.latestVersion = info.version
     })
-    autoUpdater.on('update-downloaded', (info) => {
+    autoUpdater.on('update-downloaded', async (info) => {
       if (this.skipUpdate(info.version) || this.isManualInstall) return
+      if (!(await this.passed(this.gate.downloaded(info)))) return
       if (!this.hasUpdate) {
         this.hasUpdate = true
         clearInterval(this.availableInterval)
@@ -107,6 +111,31 @@ export default class Updater {
     if (!validVersion || !validCurrent) return false
     if (semver.lt(validVersion, validCurrent)) return true
     return this.updateChannel !== 'nightly' && semver.prerelease(version)
+  }
+
+  /**
+   * Whether Shiru's own check let the update through (updateCheck.js; always yes while the app holds no key). On a no the
+   * check has already deleted the file: nothing is ready any more, and the viewer is told once.
+   * @param {Promise<{ ok: boolean }>} answer
+   * @returns {Promise<boolean>}
+   */
+  async passed (answer) {
+    const ok = (await answer.catch(() => ({ ok: false }))).ok === true
+    if (!ok) {
+      this.hasUpdate = false
+      clearInterval(this.availableInterval)
+      clearInterval(this.downloadedInterval)
+      this.window.webContents.send('common:onUpdateRefused', UPDATE_REFUSED)
+    }
+    return ok
+  }
+
+  /**
+   * Asked right before the app closes to install: the installer must still be the file that was checked.
+   * @returns {Promise<boolean>}
+   */
+  readyToInstall () {
+    return this.isManualInstall ? Promise.resolve(true) : this.passed(this.gate.beforeInstall())
   }
 
   /**

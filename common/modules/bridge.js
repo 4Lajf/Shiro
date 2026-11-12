@@ -87,6 +87,7 @@ const commonDefaults = {
   onUpdateDownloaded: noopVoid,
   onUpdateProgress: noopVoid,
   onUpdateAborted: noopVoid,
+  onUpdateRefused: noopVoid,
   onLobbyInvite: noopVoid,
   onRequestPage: noopVoid,
   onRequestModal: noopVoid,

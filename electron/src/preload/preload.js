@@ -302,6 +302,7 @@ contextBridge.exposeInMainWorld('common', {
   onUpdateDownloaded: (callback) => ipcRenderer.on('common:onUpdateDownloaded', (event, updateVersion) => callback(updateVersion)),
   onUpdateProgress: (callback) => {}, // Currently not used in updating for Electron...
   onUpdateAborted: (callback) => ipcRenderer.on('common:onUpdateAborted', (event, aborted) => callback(aborted)),
+  onUpdateRefused: (callback) => ipcRenderer.on('common:onUpdateRefused', (event, sentence) => callback(sentence)),
   quitAndInstall: () => ipcRenderer.send('common:quitAndInstall'),
   onLobbyInvite: (callback) => ipcRenderer.on('common:onLobbyInvite', (event, link, fromApp) => callback(link, fromApp)),
   onRequestPage: (callback) => ipcRenderer.on('common:onRequestPage', (event, page) => callback(page)),
