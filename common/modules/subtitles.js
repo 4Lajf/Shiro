@@ -5,6 +5,7 @@ import { settings } from '@/modules/settings.js'
 import clipboard from '@/modules/lib/clipboard.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { TORRENT } from '@/modules/bridge.js'
+import { fallbackFonts } from '@/modules/subtitleFonts.js'
 
 const defaultHeader = `[Script Info]
 Title: English (US)
@@ -168,10 +169,7 @@ export default class Subtitles {
         libassGlyphLimit: 80000,
         maxRenderHeight: parseInt(settings.value.subtitleRenderHeight) || 0,
         fallbackFont: settings.value.font?.name || 'roboto medium',
-        availableFonts: {
-          'roboto medium': './Roboto.ttf',
-          'noto sans cjk regular': './NotoSansCJK.otf'
-        },
+        availableFonts: fallbackFonts(), // (Shiru: as full addresses; the worker read './Roboto.ttf' against the drive's root)
         workerUrl: new URL('jassub/dist/jassub-worker.js', import.meta.url).toString(),
         wasmUrl: new URL('jassub/dist/jassub-worker.wasm', import.meta.url).toString(),
         legacyWasmUrl: new URL('jassub/dist/jassub-worker.wasm.js', import.meta.url).toString(),
