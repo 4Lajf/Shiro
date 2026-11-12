@@ -80,8 +80,8 @@
   function setPlayerPath() {
     COMMON.pickFile('Select video player executable').then(({ path, cancelled = false }) => {
       if (cancelled) {
-        toast.warning('No Path Selected', {
-          description: 'The video player executable was not changed as the action was cancelled',
+        toast.warning('Nothing chosen', {
+          description: 'The player app was not changed.',
           duration: 5_000
         })
       } else settings.playerPath = path

@@ -232,7 +232,7 @@ window.android = {
    * @returns {Promise<{ granted: boolean, error?: string | null }>} Resolves with granted `true` when access is granted, otherwise `false`.
    */
   requestFileAccess: async () => {
-    if ((await Filesystem.requestPermissions()).publicStorage !== 'granted') return { granted: false, error: 'You are missing permissions to read and write to the selected download folder. Please enable storage access for this app in your device settings. Dismiss this toast to enable storage access.' }
+    if ((await Filesystem.requestPermissions()).publicStorage !== 'granted') return { granted: false, error: 'Shiru is not allowed to read and write in the download folder. Close this message to open the permission screen.' }
     else if (await FileManager.hasAllFilesAccess()) return { granted: true }
     FileManager.requestAllFilesAccess()
     return new Promise((resolve) => {
@@ -240,7 +240,7 @@ window.android = {
         if (state.isActive) {
           listener.remove()
           if (await FileManager.hasAllFilesAccess()) resolve({ granted: true })
-          else resolve({ granted: false, error: 'To reliably use a different torrent download location, please enable All Files Access for this app in your device settings. Dismiss this toast to enable all file access.' })
+          else resolve({ granted: false, error: 'To use another download folder, allow "All files access" for Shiru. Close this message to open that screen.' })
         }
       })
     })

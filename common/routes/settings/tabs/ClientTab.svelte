@@ -32,8 +32,8 @@
   function setTorrentPath() {
     COMMON.pickFolder('Select torrent download location').then(({ path, cancelled = false }) => {
       if (cancelled) {
-        toast.warning('No Path Selected', {
-          description: 'The torrent download location was not changed as the action was cancelled',
+        toast.warning('Nothing chosen', {
+          description: 'The download folder was not changed.',
           duration: 5_000
         })
       }
@@ -68,7 +68,7 @@
     <label for='torrent-persist'>{settings.torrentPersist ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Streamed Download' description="From a batch, download only the episode you're watching.">
+<SettingCard title='Streamed Download' description="From a download that holds many episodes, download only the episode you're watching.">
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='torrent-streamed-download' bind:checked={settings.torrentStreamedDownload} />
     <label for='torrent-streamed-download'>{settings.torrentStreamedDownload ? 'On' : 'Off'}</label>
@@ -92,7 +92,7 @@
     </div>
   </div>
 </SettingCard>
-<SettingCard title='Max Connections' description="Peers to connect to per download. More is faster but can overload your router.">
+<SettingCard title='Max Connections' description="How many other people's computers to connect to per download. More is faster but can overload your router.">
   <ClampedNumber bind:bindTo={settings.maxConns} min={1} max={512} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
 </SettingCard>
 <SettingCard title={WORDS.seedingLimit} description='Share at most this many finished downloads. The ones the fewest other people share keep sharing; the rest stop uploading but stay on your disk. 0 is no limit.'>
@@ -101,29 +101,29 @@
 <SettingCard title='Torrent Port' description='Network port for downloads. 0 picks one by itself.'>
   <ClampedNumber bind:bindTo={settings.torrentPort} min={0} max={65536} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
 </SettingCard>
-<SettingCard title='DHT Port' description='Network port for finding peers without a tracker. 0 picks one by itself.'>
+<SettingCard title='DHT Port' description='Network port for finding people who have a file without a tracker (a server that lists them). 0 picks one by itself.'>
   <ClampedNumber bind:bindTo={settings.dhtPort} min={0} max={65536} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
 </SettingCard>
-<SettingCard title='Disable DHT' description='Stop finding peers without a tracker. For private trackers; finds far fewer peers.'>
+<SettingCard title='Disable DHT' description='Stop finding people without a tracker. For private trackers; finds far fewer people.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='torrent-dht' bind:checked={settings.torrentDHT} />
     <label for='torrent-dht'>{settings.torrentDHT ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Disable PeX' description='Stop peers from sharing other peers. For private trackers; finds far fewer peers.'>
+<SettingCard title='Disable PeX' description="Stop other people's computers from telling yours about more people. For private trackers; finds far fewer people.">
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='torrent-pex' bind:checked={settings.torrentPeX} />
     <label for='torrent-pex'>{settings.torrentPeX ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Disable µTP' description='Stop using the µTP connection type. Can help on some networks, but finds fewer peers.'>
+<SettingCard title='Disable µTP' description='Stop using the µTP connection type. Can help on some networks, but finds fewer people.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='torrent-utp' bind:checked={settings.torrentUTP} />
     <label for='torrent-utp'>{settings.torrentUTP ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
 {#if configTrackers()}
-  <SettingCard title='Custom Trackers' description={`Tracker addresses, one per line (${settings.trackers.length} now). Downloads already running pick up changes after a restart.`} stacked={true}>
+  <SettingCard title='Custom Trackers' description={`Trackers are servers that help a download find people who have the file. Tracker addresses, one per line (${settings.trackers.length} now). Downloads already running pick up changes after a restart.`} stacked={true}>
     <div class='d-flex flex-column align-items-start'>
       <textarea class='form-control w-md-500 w-full bg-dark hm-20' placeholder={defaults.trackers.join('\n') || ''} bind:value={trackers} on:input={(event) => { trackers = event.target.value; updateTrackers(event) }} />
       <ConfirmButton click={() => { settings.trackers = defaults.trackers; trackers = defaults.trackers.join('\n') || '' }} class='btn btn-danger d-flex align-items-center justify-content-center mt-10' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex'>
