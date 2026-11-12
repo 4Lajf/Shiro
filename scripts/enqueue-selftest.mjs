@@ -175,14 +175,13 @@ t.nzbAnswer = { ok: true, id: 'SABnzbd_nzo_abc' }
 res = await enqueueCandidate({ item: { ...nzb, guid: 'nzb:amenzb:post-9' }, target, event, served })
 assert.deepEqual(lastRow().nzbJob, { client: 'sabnzbd', id: 'SABnzbd_nzo_abc', post: 'nzb:amenzb:post-9' })
 t.nzbAnswer = { ok: true }
-// AutoGrab's own Usenet download of a post nobody vouches for is handed over without repair data (security audit 2026-11-11,
-// row 7): a repair set can rebuild a file that is not in the post's list at all. A post whose torrent twin Nyaa flags or SeaDex
-// lists keeps it; a group the viewer trusts by name does not count.
-for (const [trust, noRepair] of [[{}, true], [{ trusted: false, trustedBy: null }, true], [{ trusted: true, trustedBy: 'group' }, true],
-  [{ trusted: true }, false], [{ trusted: true, trustedBy: 'tracker' }, false], [{ trusted: true, trustedBy: 'seadex' }, false], [{ trusted: false, seadex: true }, false]]) {
+// AutoGrab's own Usenet download is handed over with its repair data whoever posted it (owner 2026-11-12 "bring repair
+// everywhere"): nothing in the job asks for the repair files to be left out, vouched for or not.
+for (const trust of [{}, { trusted: false, trustedBy: null }, { trusted: true, trustedBy: 'group' }, { trusted: true }, { trusted: true, trustedBy: 'tracker' }, { trusted: true, trustedBy: 'seadex' }, { trusted: false, seadex: true }]) {
   res = await enqueueCandidate({ item: { ...nzb, ...trust }, target, event, served })
   assert.equal(res.ok, true)
-  assert.equal(t.nzbs.at(-1).noRepairData === true, noRepair, `${JSON.stringify(trust)}: ${noRepair ? 'no repair data' : 'repair data kept'}`)
+  assert.ok(!('noRepairData' in t.nzbs.at(-1)), `${JSON.stringify(trust)}: the job is handed over as any other`)
+  assert.deepEqual(Object.keys(t.nzbs.at(-1)).sort(), Object.keys(t.nzbs[0]).sort(), `${JSON.stringify(trust)}: the same job whoever posted it`)
 }
 
 console.log('enqueue selftest: ok')

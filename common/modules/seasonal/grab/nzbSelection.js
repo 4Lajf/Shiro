@@ -16,6 +16,10 @@ const par2Stem = (/** @type {string} */ name) => name.toLowerCase().replace(/(?:
  * unseen), never a file whose name is a program's (torrentSafety.js).
  * Repair files: the sets named after the whole name of a file that is handed over. Any other repair set is handed over only when
  * nothing of the post is left out: given to the download program with files missing, it would rebuild the missing files.
+ * This is the same for every post, whoever posted it: owner 2026-11-12 "bring repair everywhere" took back the rule that an
+ * automatic download of a post nobody vouches for went without repair data (it failed where a repair would have saved it).
+ * What a repair can then put on disk is the download program's doing, in its own folder: a repair set rebuilds the files IT
+ * lists, which can be more than the job names, a program included. The app takes no file from a finished job.
  * An archive-only post (its content is inside the archive) and a set that keeps no video are returned as they are.
  * @param {ReturnType<typeof import('./nzbManifest.js').nzbManifest>} manifest @param {number[] | null} keep NZB indexes
  * @returns {number[] | null}
@@ -54,27 +58,6 @@ export function nzbSelectionByEpisodes (manifest, selection) {
     seasonHint: Number(selection?.seasonHint) > 0 ? Number(selection?.seasonHint) : null
   })
   return indexes.length ? episodeOnlyNzbFiles(manifest, nzbSelectedFiles(manifest, indexes)) : null
-}
-
-/**
- * Whether a served Usenet post is vouched for: its torrent twin carries Nyaa's trusted flag or is listed on SeaDex. A group the
- * viewer trusts by name is a name anyone can post under, and does not count.
- * @param {{ trusted?: boolean, trustedBy?: string | null, seadex?: boolean } | null | undefined} post the served row or item
- */
-export function vouchedForPost (post) {
-  if (post?.seadex === true || post?.trustedBy === 'tracker' || post?.trustedBy === 'seadex') return true
-  return post?.trustedBy === undefined && post?.trusted === true
-}
-
-/**
- * The files of a post without its repair data (PAR2): what an automatic download of a post nobody vouches for is handed
- * (coordinator decision 2026-11-11 on security audit row 7). A repair set can make the download program rebuild a file that
- * is not in the NZB at all, a program included; without it a post with missing articles fails instead of repairing.
- * @param {ReturnType<typeof import('./nzbManifest.js').nzbManifest>} manifest
- * @returns {number[]} NZB indexes of the post's own files; none when the post is only repair data
- */
-export function withoutRepairFiles (manifest) {
-  return manifest ? manifest.files.map((file) => file.nzbIndex).sort((a, b) => a - b) : []
 }
 
 /**
