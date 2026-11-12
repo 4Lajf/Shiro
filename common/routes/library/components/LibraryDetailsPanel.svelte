@@ -24,6 +24,7 @@
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import LibraryEpisodeCard from './LibraryEpisodeCard.svelte'
   import EpisodeContextMenu from './EpisodeContextMenu.svelte'
+  import { canCorrect, correctedByViewer, startWrongShow, matchAgain } from '@/modules/library/wrongShowFlow.js'
 
   /** @type {import('@/modules/library/types.js').LibraryCard | null} */
   export let card = null
@@ -336,9 +337,14 @@
   let episodeMenu = null
   /** @type {number | null} */
   let menuEpisode = null
+  let menuCanCorrect = false
+  let menuByViewer = false
   /** @param {MouseEvent} e @param {number} ep */
   function openEpisodeMenu (e, ep) {
     menuEpisode = ep
+    // Read each time the menu opens: "Wrong show…" and its undo change what the Library lists for this file.
+    menuCanCorrect = canCorrect(card, ep)
+    menuByViewer = correctedByViewer(card, ep)
     episodeMenu?.open(e)
   }
 
@@ -486,7 +492,9 @@
             />
           {/each}
         </div>
-        <EpisodeContextMenu bind:this={episodeMenu} episode={menuEpisode} canDelete={menuEpisode != null && episodeHasDownload(card, menuEpisode)} gestures={episodeGestures} onAction={(action) => menuEpisode != null && (action === 'delete' ? removeEpisode(menuEpisode) : runEpisodeAction(action, menuEpisode))} />
+        <EpisodeContextMenu bind:this={episodeMenu} episode={menuEpisode} canDelete={menuEpisode != null && episodeHasDownload(card, menuEpisode)} gestures={episodeGestures}
+          canCorrect={menuCanCorrect} byViewer={menuByViewer}
+          onAction={(action) => menuEpisode != null && (action === 'delete' ? removeEpisode(menuEpisode) : action === 'wrongShow' ? startWrongShow({ card, episode: menuEpisode }) : action === 'matchAgain' ? matchAgain({ card, episode: menuEpisode }) : runEpisodeAction(action, menuEpisode))} />
       </div>
       {/if}
     </div>

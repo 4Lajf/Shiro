@@ -25,6 +25,11 @@
    *   `mediaId` is the entry whose episodes are listed; `currentMediaId` the entry the file is
    *   mapped to now (an OVA it was re-pointed at), for marking the current choice.
    *   `fileCount`: how many video files the torrent holds, mapped or not.
+   *
+   * Another caller's question with the same grid (the Library's "Wrong show…", modules/library/wrongShowFlow.js): with
+   * `onChoose(choice, { also })` the answer goes to that caller and nothing is written here; `media` is the show whose episodes
+   * are listed (one the viewer has just picked may not be in the app's memory of shows yet); `heading` replaces the heading;
+   * `noZero` leaves episode 0 out; `also` is the text of a checkbox above the grid, handed back as `also`.
    */
   export function openEpisodePicker (target) {
     if (!target?.infoHash || !target?.fileHash) return
@@ -38,7 +43,11 @@
   }
 
   $: target = $modal[modal.EPISODE_PICKER]?.data || null
-  $: media = target ? $mediaCache[target.mediaId] : null
+  $: media = target ? (target.media || $mediaCache[target.mediaId]) : null
+  /** The other caller's checkbox (`target.also`): unticked for every new question. */
+  let alsoTicked = false
+  let askedFor = null
+  $: if (target !== askedFor) { askedFor = target; alsoTicked = false }
   /**
    * Every episode the show has, not only the ones already aired.
    *
@@ -46,7 +55,11 @@
    * file that already exists, and a file can perfectly well be an episode AniList has not
    * marked as aired yet — that mismatch is one of the reasons the parse went wrong.
    */
-  $: maxEpisode = Math.max(Number(getMediaMaxEp(media, false)) || 0, Number(target?.episode) || 0)
+  // (For another caller's question the number read from the file belongs to the show it was wrongly listed under: it sets the
+  // length of the grid only when the chosen show's own count is not known.)
+  $: maxEpisode = target?.onChoose
+    ? (Number(getMediaMaxEp(media, false)) || Number(target?.episode) || 0)
+    : Math.max(Number(getMediaMaxEp(media, false)) || 0, Number(target?.episode) || 0)
   /**
    * Episode 0 first (a prologue or `S00` file is a real answer), then the entry's episodes,
    * then its related OVA / Special / ONA entries — a file in a parent's pack is often one of
@@ -61,6 +74,14 @@
     if (!target || !isEpisodeNumber(choice?.episode)) return
     const episode = Number(choice.episode)
     const mediaId = Number(choice.mediaId) || target.mediaId
+    // Another caller's question: the answer is theirs, nothing is written here.
+    if (typeof target.onChoose === 'function') {
+      const answer = target.onChoose
+      const also = alsoTicked
+      close()
+      answer({ mediaId, episode, title }, { also })
+      return
+    }
     // The existing mapping is read back rather than rebuilt: `setHash` writes `parseObject`
     // unconditionally, so passing nothing here would erase what the resolver worked out about
     // the file in order to correct one number on it.
@@ -92,7 +113,7 @@
   {#if target}
     <div class='d-flex align-items-start mt-10 mb-10'>
       <div class='ml-20 mw-0'>
-        <h3 class='mb-0 font-weight-bold text-white font-size-20 line-height-1'>Which episode is this?</h3>
+        <h3 class='mb-0 font-weight-bold text-white font-size-20 line-height-1'>{target.heading || 'Which episode is this?'}</h3>
         <p class='mb-0 mt-5 text-muted font-size-12 text-truncate' title={target.name}>{target.name}</p>
         {#if media}
           <p class='mb-0 text-muted font-size-12 text-truncate'>{anilistClient.title(media)}</p>
@@ -103,8 +124,14 @@
       </button>
     </div>
     <div class='picker-body px-20 pb-20'>
+      {#if target.also}
+        <div class='custom-checkbox mb-15'>
+          <input type='checkbox' id='episode-picker-also' bind:checked={alsoTicked} />
+          <label for='episode-picker-also'>{target.also}</label>
+        </div>
+      {/if}
       <div class='episode-grid'>
-        {#each choices.episodes as choice (choice.key)}
+        {#each choices.episodes.filter((c) => !(target.noZero && c.episode === 0)) as choice (choice.key)}
           <button
             type='button'
             class='episode-choice'

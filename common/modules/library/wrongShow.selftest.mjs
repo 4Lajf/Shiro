@@ -1,0 +1,49 @@
+// node --experimental-default-type=module common/modules/library/wrongShow.selftest.mjs
+// "Wrong show…" in the Library: the words and the small rules of its screens (wrongShow.js).
+import assert from 'node:assert/strict'
+import { WRONG_SHOW, WRONG_SHOW_TIP, MATCH_AGAIN, WHICH_SHOW, WHICH_EPISODE, MATCHING_AGAIN, episodePaths, fileName, titleFromPath, alsoLabel, listedLine } from './wrongShow.js'
+
+// The words (owner's wording rule: plain, no technical term).
+assert.deepEqual([WRONG_SHOW, MATCH_AGAIN, WHICH_SHOW, WHICH_EPISODE], ['Wrong show…', 'Match automatically again', 'Which show is this file?', 'Which episode is this?'])
+assert.equal(WRONG_SHOW_TIP, 'Stays until the file is moved, renamed or replaced.')
+for (const text of [WRONG_SHOW, WRONG_SHOW_TIP, MATCH_AGAIN, WHICH_SHOW, WHICH_EPISODE, MATCHING_AGAIN]) assert.doesNotMatch(text, /\b(match(ed)? id|media ?id|anilist id|store|cache|path|mtime|lookup|resolve)\b/i, text)
+
+// The files of one episode of a show's Library card.
+const card = { files: [{ path: 'D:\\Anime\\Show\\Show - 01.mkv', episode: 1 }, { path: 'D:\\Anime\\Show\\Show - 02.mkv', episode: 2 }, { path: 'D:\\Anime\\Show\\Show - 02 (v2).mkv', episode: 2 }, { episode: 3 }] }
+assert.deepEqual(episodePaths(card, 2), ['D:\\Anime\\Show\\Show - 02.mkv', 'D:\\Anime\\Show\\Show - 02 (v2).mkv'])
+assert.deepEqual(episodePaths(card, '1'), ['D:\\Anime\\Show\\Show - 01.mkv'])
+assert.deepEqual(episodePaths(card, 3), [], 'an episode the Library knows from a download only has no file to correct')
+for (const none of [null, undefined, {}, { files: null }]) assert.deepEqual(episodePaths(none, 1), [])
+assert.deepEqual(episodePaths(card, 'x'), [])
+
+assert.equal(fileName('D:\\Anime\\Show\\Show - 01.mkv'), 'Show - 01.mkv')
+assert.equal(fileName('/home/me/Anime/Show - 01.mkv'), 'Show - 01.mkv')
+assert.equal(fileName(''), '')
+
+// What goes into the picker's search box: the show's name as the file states it, roughly.
+for (const [path, title] of [
+  ['D:\\Anime\\[SubsPlease] Sousou no Frieren - 05 (1080p) [ABCD1234].mkv', 'Sousou no Frieren'],
+  ['/a/[Erai-raws] Kimi no Na wa - Movie [1080p].mkv', 'Kimi no Na wa - Movie'],
+  ['/a/Show.Name.S01E05.1080p.WEB.x264-GRP.mkv', 'Show Name'],
+  ['/a/Show Name - 12v2 [720p].mkv', 'Show Name'],
+  ['/a/Show Name Episode 7.mp4', 'Show Name'],
+  ['/a/Show_Name_03.avi', 'Show Name'],
+  ['/a/One Piece - 1071 [1080p].mkv', 'One Piece'],
+  ['/a/86 - 03.mkv', '86'],
+  ['/a/Movie Title (2019) [BD 1080p].mkv', 'Movie Title']
+]) assert.equal(titleFromPath(path), title, path)
+assert.equal(titleFromPath(''), '')
+
+// The checkbox: named for the show the files are listed under now.
+assert.equal(alsoLabel(3, 'Bleach'), 'Also the other 3 files in this folder listed under Bleach')
+assert.equal(alsoLabel(1, 'Bleach'), 'Also the other 1 file in this folder listed under Bleach')
+assert.equal(alsoLabel(2, ''), 'Also the other 2 files in this folder listed under the same show')
+assert.equal(alsoLabel(0, 'Bleach'), '', 'no other file: no checkbox')
+
+// The line after the answer.
+assert.equal(listedLine({ showName: 'Naruto', episode: 5 }), 'Listed under Naruto, episode 5.')
+assert.equal(listedLine({ showName: 'Naruto', episode: 5, files: 4 }), '4 files are now listed under Naruto.')
+assert.equal(listedLine({ showName: 'Naruto' }), 'Listed under Naruto.')
+assert.equal(listedLine({ episode: 2 }), 'Listed under the show you chose, episode 2.')
+
+console.log('wrongShow selftest: ok')
