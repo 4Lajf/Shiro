@@ -10,7 +10,7 @@ import bencode from 'bencode'
 const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
 const stubs = {
   '/common/modules/cache.js': stub('const t = globalThis.__t; export const cache = { getEntry: () => t.cached, getMedia: () => ({ id: 7 }), requestMedia: async () => ({ id: 7 }) }; export const caches = { GENERAL: "general" }'),
-  '/common/modules/settings.js': stub('export const settings = { value: { trackers: ["udp://tracker.example/announce"] } }'),
+  '/common/modules/settings.js': stub('export const settings = { get value () { return { trackers: ["udp://tracker.example/announce"], torrentPathNew: globalThis.__t.appFolder } } }'),
   '/common/modules/bridge.js': stub('const t = globalThis.__t; export const TORRENT = t.bridge'),
   '/common/modules/bridgeShiru.js': stub('const t = globalThis.__t; export const SEASONAL = t.seasonal'),
   '/common/modules/seasonal/settings.js': stub('export const getSeasonalSettings = () => globalThis.__t.seasonalSettings'),
@@ -46,12 +46,16 @@ const t = globalThis.__t = {
   cached: [], localHashes: [], answer: null, nzbUrl: null, portReady: true, stageThrows: false,
   seasonalSettings: { downloadPath: '', usenet: { enabled: false } },
   folderMay: 'go', folderAsked: [], questions: 0, records: [],
+  appFolder: 'D:/Downloads', directs: [], directAnswer: { ok: true, path: 'D:/Downloads/Show - 03.mkv', bytes: 5 }, directThrows: false, failedPosts: [],
   lists: { staging: { value: [] }, seeding: { value: [] }, completed: { value: [] }, loaded: { value: {} } },
   seasonal: {
     upsertGrab: async (row) => { t.rows.push(row) },
     getQueue: async () => t.records,
     markSeen: async (seen) => { t.seen.push(seen) },
-    enqueueNzb: async (job) => { t.nzbs.push(job); return t.nzbAnswer }
+    enqueueNzb: async (job) => { t.nzbs.push(job); return t.nzbAnswer },
+    // The built-in Usenet download (the main process's `seasonal:downloadNzbDirect`) and the episode's record as the page reads it.
+    downloadNzbDirect: async (job) => { t.directs.push(job); if (t.directThrows) throw new Error('ipc gone'); return t.directAnswer },
+    ledgerFlags: async () => ({ nzbFailed: t.failedPosts })
   },
   bridge: { whenPortReady: async () => { if (!t.portReady) throw new Error('not connected') } },
   // The engine takes it: the release appears in the staging list.
@@ -185,6 +189,87 @@ t.nzbAnswer = { ok: true, id: 'SABnzbd_nzo_abc' }
 res = await enqueueCandidate({ item: { ...nzb, guid: 'nzb:amenzb:post-9' }, target, event, served })
 assert.deepEqual(lastRow().nzbJob, { client: 'sabnzbd', id: 'SABnzbd_nzo_abc', post: 'nzb:amenzb:post-9' })
 t.nzbAnswer = { ok: true }
+// ---------- the built-in Usenet downloader (owner 2026-11-11 "include built in usent edownlaoder"; half-built audit HB03) ----------
+// A Usenet account and NO download program: the automatic download goes through the built-in downloader, as the release
+// window's does, and the episode is ready when it ends. Nothing is handed to a program that is not there.
+{
+  const account = { host: 'news.example', user: 'me', pass: 'p' }
+  const onlyAccount = { enabled: true, provider: account }
+  const handed = () => t.nzbs.length
+  const fresh = () => { t.rows.length = 0; t.nzbs.length = 0; t.directs.length = 0; t.seen.length = 0; t.questions = 0; t.directAnswer = { ok: true, path: 'D:/Downloads/Show - 03.mkv', bytes: 5 }; t.directThrows = false; t.failedPosts = []; t.appFolder = 'D:/Downloads'; t.seasonalSettings.downloadPath = '' }
+  const post = { ...nzb, guid: 'nzb:amenzb:post-9' }
+  t.nzbSelection = null
+  t.seasonalSettings.usenet = onlyAccount
+  fresh()
+  res = await enqueueCandidate({ item: post, target, event, served })
+  assert.deepEqual([res.ok, res.usenetDownloaded, handed()], [true, true, 0], 'downloaded by the app itself; no program was asked')
+  assert.deepEqual(t.directs, [{ nzbUrl: t.nzbUrl, provider: account, destDir: 'D:/Downloads', name: post.title, selection: { automatic: true } }], 'the same call the release window makes, with no proven files: the post\'s videos and what belongs to them')
+  assert.deepEqual([lastRow().status, lastRow().reason, lastRow().detail, lastRow().anilistId, lastRow().episode, lastRow().title, lastRow().link, lastRow().nzbJob],
+    ['ready', 'usenet_downloaded', { cause: 'usenet_downloaded', path: 'D:/Downloads/Show - 03.mkv' }, 7, 3, post.title, t.nzbUrl, null], 'the episode is ready, and the record says where the file is')
+  assert.deepEqual(t.seen.at(-1), { infoHash: HASH, title: post.title, anilistId: 7, episode: 3 })
+  // The files the server proved are the ones asked for; AutoGrab's own folder goes before the app's.
+  fresh()
+  t.nzbSelection = { files: [{ index: 2, path: 'Show - 03.mkv' }] }
+  t.seasonalSettings.downloadPath = 'E:/Anime'
+  res = await enqueueCandidate({ item: post, target, event, served })
+  assert.deepEqual([t.directs[0].selection, t.directs[0].destDir], [{ files: [{ index: 2, path: 'Show - 03.mkv' }] }, 'E:/Anime'])
+  t.nzbSelection = null
+  // No download folder chosen: nothing is fetched (never a temporary folder), the viewer is asked where downloads go.
+  fresh()
+  t.appFolder = ''
+  res = await enqueueCandidate({ item: post, target, event, served })
+  assert.deepEqual([res.ok, t.directs.length, handed(), t.questions], [false, 0, 0, 1])
+  assert.deepEqual(lastRow(), failedRow({ cause: 'usenet_no_folder' }, { group: 'Group', title: post.title, link: t.nzbUrl }))
+  // What the built-in download says went wrong, with no program to turn to.
+  for (const [reason, cause, remembered] of [['incomplete', 'usenet_post_unusable', true], ['corrupt', 'usenet_post_unusable', true], ['needs_extraction', 'usenet_post_unusable', true], ['bad_nzb', 'usenet_post_unusable', true],
+    ['no_space', 'usenet_not_saved', false], ['cannot_write', 'usenet_not_saved', false], ['login_refused', 'usenet_server_trouble', false], ['connection', 'usenet_server_trouble', false], ['something new', 'usenet_server_trouble', false]]) {
+    fresh()
+    t.failedPosts = ['nzb:amenzb:older']
+    t.directAnswer = { ok: false, reason, detail: 'for the log' }
+    res = await enqueueCandidate({ item: post, target, event, served })
+    assert.deepEqual([res.ok, res.detail, handed()], [false, { cause }, 0], reason)
+    // A post that cannot be had is remembered for this episode, so the next check picks without it; trouble with the server
+    // or the disk is not the post's fault.
+    assert.deepEqual(lastRow(), failedRow({ cause }, { group: 'Group', title: post.title, link: t.nzbUrl, ...(remembered ? { nzbFailed: ['nzb:amenzb:older', 'nzb:amenzb:post-9'] } : {}) }), reason)
+    assert.notEqual(enqueueCauseInfo(cause).label, enqueueCauseInfo('no such cause').label, `${cause} has its own words`)
+  }
+  fresh()
+  t.directThrows = true
+  res = await enqueueCandidate({ item: post, target, event, served })
+  assert.deepEqual(res.detail, { cause: 'usenet_server_trouble' }, 'a call that throws is trouble, not a crash')
+  // An account AND a program: the built-in downloader first; the program gets what it can do better (missing or damaged
+  // parts, an archive), and nothing else.
+  t.seasonalSettings.usenet = { enabled: true, provider: account, client: 'sabnzbd', clientUrl: 'http://127.0.0.1:8080', clientApiKey: 'k' }
+  t.nzbAnswer = { ok: true, id: 'SABnzbd_nzo_1' }
+  fresh()
+  res = await enqueueCandidate({ item: post, target, event, served })
+  assert.deepEqual([res.usenetDownloaded, handed(), lastRow().status], [true, 0, 'ready'], 'it worked: the program is not asked')
+  for (const reason of ['incomplete', 'corrupt', 'needs_extraction']) {
+    fresh()
+    t.directAnswer = { ok: false, reason }
+    res = await enqueueCandidate({ item: post, target, event, served })
+    assert.deepEqual([res.ok, res.queuedNzb, handed(), lastRow().status, lastRow().nzbJob?.id], [true, true, 1, 'queued_nzb', 'SABnzbd_nzo_1'], `${reason}: handed to the program`)
+  }
+  for (const [reason, cause] of [['login_refused', 'usenet_server_trouble'], ['no_space', 'usenet_not_saved'], ['bad_nzb', 'usenet_post_unusable']]) {
+    fresh()
+    t.directAnswer = { ok: false, reason }
+    res = await enqueueCandidate({ item: post, target, event, served })
+    assert.deepEqual([res.ok, res.detail, handed()], [false, { cause }, 0], `${reason}: the program could do no better`)
+  }
+  // No account, a program: the program, as before; the built-in downloader is not tried.
+  t.seasonalSettings.usenet = { enabled: true, client: 'sabnzbd', clientUrl: 'http://127.0.0.1:8080', clientApiKey: 'k' }
+  fresh()
+  res = await enqueueCandidate({ item: post, target, event, served })
+  assert.deepEqual([res.queuedNzb, t.directs.length, handed()], [true, 0, 1])
+  // Neither (a setting changed since the pick): said so, and nothing is sent to a program's default address.
+  t.seasonalSettings.usenet = { enabled: true }
+  fresh()
+  res = await enqueueCandidate({ item: post, target, event, served })
+  assert.deepEqual([res.ok, res.detail, t.directs.length, handed()], [false, { cause: 'usenet_not_set_up' }, 0, 0])
+  t.seasonalSettings.usenet = { enabled: true, client: 'sabnzbd', clientUrl: 'http://127.0.0.1:8080', clientApiKey: 'k' }
+  t.nzbAnswer = { ok: true }
+  fresh()
+}
 // AutoGrab's own Usenet download is handed over with its repair data whoever posted it (owner 2026-11-12 "bring repair
 // everywhere"): nothing in the job asks for the repair files to be left out, vouched for or not.
 for (const trust of [{}, { trusted: false, trustedBy: null }, { trusted: true, trustedBy: 'group' }, { trusted: true }, { trusted: true, trustedBy: 'tracker' }, { trusted: true, trustedBy: 'seadex' }, { trusted: false, seadex: true }]) {

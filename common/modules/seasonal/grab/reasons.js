@@ -191,6 +191,11 @@ const REASONS = {
     label: 'Already downloaded',
     summary: 'This episode is already on your device.'
   },
+  // An automatic download the built-in Usenet downloader finished (enqueue.js `downloadNzbBuiltIn`).
+  usenet_downloaded: {
+    label: 'Downloaded',
+    summary: 'This episode was downloaded over Usenet into your download folder.'
+  },
   enqueue_failed: {
     label: 'Download did not start',
     summary: 'A download was found, but it did not start.'
@@ -254,6 +259,27 @@ const ENQUEUE_CAUSES = {
   nzb_client_error: {
     label: 'Usenet app refused it',
     summary: 'Your Usenet app (SABnzbd or NZBGet) did not accept this download.'
+  },
+  // The built-in Usenet download of an automatic download (enqueue.js `downloadNzbBuiltIn`).
+  usenet_no_folder: {
+    label: 'Download folder needed',
+    summary: 'Choose where downloads go in Settings → Client → Download Location. This Usenet download starts after that.'
+  },
+  usenet_post_unusable: {
+    label: 'Usenet download incomplete',
+    summary: 'Parts of the Usenet download found for this episode are missing or damaged, or it is packed like a zip file. Shiru looks for another download.'
+  },
+  usenet_not_saved: {
+    label: 'Could not save the download',
+    summary: 'The Usenet download could not be saved in the download folder. Check the free space and the folder.'
+  },
+  usenet_server_trouble: {
+    label: 'Usenet server trouble',
+    summary: 'Your Usenet server could not be reached or refused the login. Shiru tries again at the next check.'
+  },
+  usenet_not_set_up: {
+    label: 'Usenet is not set up',
+    summary: 'The best download is on Usenet, and neither a Usenet account nor a Usenet app is set up in Settings → Seasonal → Usenet.'
   },
   // An automatic Usenet download the server proved no files for, whose post names no video (enqueue.js; nzbSelection.js).
   usenet_no_video: {
