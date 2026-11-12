@@ -8,7 +8,7 @@
   import { settings as settingsStore } from '@/modules/settings.js'
   import { DEFAULT_SEASONAL } from '@/modules/seasonal/defaults.js'
   import { COMMON } from '@/modules/bridge.js'
-  import { SEASONAL } from '@/modules/bridgeShiru.js'
+  import { SEASONAL, KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
   import { SUPPORTS } from '@/modules/support.js'
 
   /** @type {typeof import('@/modules/util.js').defaults & { seasonal?: import('@/modules/seasonal/types.js').SeasonalSettings }} */
@@ -73,6 +73,9 @@
   />
 </SettingCard>
 
+<!-- Automatic downloads need the record the desktop app keeps: their switch, quiet hours, notes and folder are not offered
+     where there is none (Android). "Fix the search" below also serves a download started by hand, and stays. -->
+{#if KEEPS_DOWNLOAD_RECORDS}
 <h4 class="mb-10 font-weight-bold">Automatic Downloads</h4>
 <SettingCard title="Download New Episodes Automatically" description="Downloads the next episode you have not watched, for shows on your list, when it comes out. The &quot;Download missing episodes&quot; button on Home works either way.">
   <div class="custom-switch fit-content">
@@ -168,6 +171,8 @@
     </div>
   </div>
 </SettingCard>
+
+{/if}
 
 <SettingCard
   title="Fix the search"

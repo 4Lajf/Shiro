@@ -10,6 +10,7 @@
   import { askWhenAvailable, stopWhenAvailable } from '@/modules/seasonal/grab/whenAvailable.js'
   import { adultRefused } from '@/modules/seasonal/grab/waitingForRelease.js'
   import { click } from '@/modules/lib/click.js'
+  import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
 
   /** The show (AniList media). */
   export let media
@@ -42,7 +43,7 @@
   }
 </script>
 
-{#if media?.id}
+{#if media?.id && KEEPS_DOWNLOAD_RECORDS}
   {#if asked}
     <button type='button' class='btn btn-sm btn-link text-muted' use:click={stop}>{WHEN_AVAILABLE_WORDS.stop}</button>
   {:else if offered}

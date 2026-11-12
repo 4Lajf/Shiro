@@ -1,4 +1,5 @@
 import { ensureSeasonalSettings } from './settings.js'
+import { startAutomaticDownloads } from './start.js'
 import Debug from 'debug'
 const debug = Debug('ui:seasonal')
 
@@ -13,9 +14,8 @@ export function registerSeasonal () {
   if (registered) return
   registered = true
   ensureSeasonalSettings()
-  import('./grab/client.js')
-    .then(({ startGrabClient }) => startGrabClient())
-    .catch((e) => debug('grab client failed to start', e))
+  // (start.js: not on a system that keeps no record of automatic downloads.)
+  startAutomaticDownloads()
   debug('Seasonal feature pack registered')
 }
 

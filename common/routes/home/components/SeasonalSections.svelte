@@ -6,6 +6,7 @@
   import { modal } from '@/modules/navigation.js'
   import { status } from '@/modules/networking.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
   import { tick } from 'svelte'
   import Spinner from '@/components/Spinner.svelte'
   import Helper from '@/modules/providers/helper.js'
@@ -109,7 +110,7 @@
   $: isToday = startOfDayMs($todayDayStart) === startOfDayMs(Date.now())
   $: autoOn = !!$seasonalSettings?.autoGrab
   // Automatic downloads start off on a new install and are offered here once (coordinator decision #130, 2026-11-10).
-  $: offerAutoGrab = !autoOn && !$seasonalSettings?.autoGrabOffered
+  $: offerAutoGrab = KEEPS_DOWNLOAD_RECORDS && !autoOn && !$seasonalSettings?.autoGrabOffered
   $: grabBusy = checking || $grabStatus === 'running'
   $: refreshBusy = refreshing || $missedStatus === 'loading' || $todayStatus === 'loading'
 

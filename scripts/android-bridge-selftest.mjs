@@ -25,7 +25,7 @@ const port = { postMessage: (message) => { globalThis.__android.sent.push(messag
 export const ipcWire = { invoke: async (channel) => { globalThis.__android.asked.push(channel); return channel === 'torrent:portRequest' ? port : undefined }, on: () => {}, once: () => {}, send: () => {}, emit: () => {}, removeListener: () => {} }`)
 // The app's stored data: empty lists, and nothing remembered.
 const stored = stub(`const store = new Map()
-export const cache = { getEntry: (c, k) => store.get(c + ':' + k) ?? (/Torrents$/.test(String(k)) ? [] : undefined), setEntry: (c, k, v) => { store.set(c + ':' + k, v) }, getMedia: () => null, requestMedia: async () => null, cachedEntry: () => null, isReady: Promise.resolve() }
+export const cache = { getEntry: (c, k) => store.get(c + ':' + k) ?? (/Torrents$/.test(String(k)) ? [] : k === 'settings' ? {} : undefined), setEntry: (c, k, v) => { store.set(c + ':' + k, v) }, getMedia: () => null, requestMedia: async () => null, cachedEntry: () => null, isReady: Promise.resolve() }
 export const caches = new Proxy({}, { get: (t, k) => String(k) })
 export const mediaCache = { value: {} }`)
 register(stub(`const phone = ${JSON.stringify(phone)}, wire = ${JSON.stringify(wire)}, stored = ${JSON.stringify(stored)}
@@ -38,6 +38,16 @@ export async function resolve (specifier, context, next) {
   const resolved = await next(specifier, context)
   return resolved.url.endsWith('/common/modules/cache.js') ? { shortCircuit: true, url: stored } : resolved
 }`))
+
+// How often the page loads the automatic-download client's code (counted where modules are resolved).
+const clientLoads = new Int32Array(new SharedArrayBuffer(4))
+register(stub(`let counter = null
+export function initialize (data) { counter = new Int32Array(data.buffer) }
+export async function resolve (specifier, context, next) {
+  const resolved = await next(specifier, context)
+  if (resolved.url.endsWith('/common/modules/seasonal/grab/client.js')) Atomics.add(counter, 0, 1)
+  return resolved
+}`), { data: { buffer: clientLoads.buffer } })
 
 globalThis.__android = { sent: [], asked: [], deliver: null }
 globalThis.window = globalThis
@@ -104,5 +114,44 @@ assert.deepEqual(globalThis.__android.sent.findLast((message) => message.type ==
   assert.equal(typeof none.TORRENT.stage, 'function')
   assert.equal(none.TORRENT.isPortReady(), false)
 }
-console.log(`android-bridge selftest: ok (${registered.length} listeners registered on Android's own bridge)`)
+// ---------- automatic downloads on Android (HB09's last part) ----------
+// Android's bridge file exposes no keeper of automatic downloads' records (`window.seasonal`; the desktop's main process is one).
+// Before, the page's automatic-download client started all the same: with the switch on it asked the server and handed
+// torrents to the engine, and their record went to a stand-in that keeps nothing. Now it is not started and reads as off.
+{
+  assert.equal(globalThis.seasonal, undefined, 'the bridge of Android exposes no record of automatic downloads')
+  const { KEEPS_DOWNLOAD_RECORDS, SEASONAL } = await import('../common/modules/bridgeShiru.js')
+  assert.equal(KEEPS_DOWNLOAD_RECORDS, false)
+  // What the client would do first when started (client.js `startGrabClient`): read the records and listen for changes.
+  const askedOfRecords = []
+  SEASONAL.getQueue = async () => { askedOfRecords.push('getQueue'); return [] }
+  SEASONAL.onQueueUpdated = () => { askedOfRecords.push('onQueueUpdated'); return () => {} }
+  // The switch stored "on" (settings carried over from a desktop): it reads as off here, and the stored value is left alone.
+  const here = await import('../common/modules/seasonal/settings.js')
+  here.updateSeasonalSettings({ autoGrab: true })
+  assert.equal(here.storedSeasonalSettings().autoGrab, true, 'the switch is stored on')
+  assert.equal(here.getSeasonalSettings().autoGrab, false, 'automatic downloads read as off where no record is kept')
+  let seen = null
+  here.seasonalSettings.subscribe((value) => { seen = value })()
+  assert.equal(seen.autoGrab, false, 'and so for every screen that follows the settings')
+  // Another setting changed on this system does not write that reading back over the stored switch.
+  here.updateSeasonalSettings({ catchUpSort: 'title' })
+  assert.equal(here.storedSeasonalSettings().autoGrab, true, 'the stored switch is left alone when another setting is changed here')
+  assert.equal(here.storedSeasonalSettings().catchUpSort, 'title')
+  assert.equal(here.hereOnly({ autoGrab: true }, true).autoGrab, true, 'on a system that keeps records the switch reads as stored')
+  // The app's start: the client's code is never loaded, nothing is asked of a server, nothing is handed to the engine.
+  const asked = []
+  const realFetch = globalThis.fetch
+  globalThis.fetch = async (url) => { asked.push(String(url)); throw new Error('no network in this test') }
+  const stagedBefore = globalThis.__android.sent.filter((message) => message.type === 'stage').length
+  const { startAutomaticDownloads } = await import('../common/modules/seasonal/start.js')
+  assert.equal(startAutomaticDownloads(), false, 'automatic downloads are not started on Android')
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  globalThis.fetch = realFetch
+  assert.equal(Atomics.load(clientLoads, 0), 0, 'the automatic-download client is not loaded on Android')
+  assert.deepEqual(askedOfRecords, [], 'and reads no records')
+  assert.deepEqual(asked, [], 'no server is asked')
+  assert.equal(globalThis.__android.sent.filter((message) => message.type === 'stage').length, stagedBefore, 'no download is handed to the engine')
+}
+console.log(`android-bridge selftest: ok (${registered.length} listeners registered on Android's own bridge; automatic downloads not started there)`)
 process.exit(0)
