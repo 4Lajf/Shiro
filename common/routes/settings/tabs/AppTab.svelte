@@ -194,7 +194,7 @@
   </div>
 </SettingCard>
 
-<SettingCard title='Reset History' description='Clears episode progress, subtitle choices, volume boost and remembered releases.'>
+<SettingCard title='Reset History' description='Clears episode progress, subtitle choices, volume boost and remembered downloads.'>
   <div class='d-inline-flex flex-column'>
     <ConfirmButton click={() => cache.resetHistory().then(() => toast.success('History reset'))} class='btn btn-primary d-flex align-items-center justify-content-center' primaryClass='px-30' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
       <span class='text-truncate'>Reset History</span>

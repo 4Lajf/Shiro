@@ -11,7 +11,7 @@
  */
 import { writable } from 'svelte/store'
 
-export const LINK_MISMATCH_LINE = "This release's link pointed to a different file. Shiru is getting the right one another way."
+export const LINK_MISMATCH_LINE = "This download's link pointed to a different file. Shiru is getting the right one another way."
 
 /** @typedef {{ link: string, got: string | null, expected: string }} LinkMismatch */
 

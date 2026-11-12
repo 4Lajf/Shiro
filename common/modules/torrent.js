@@ -226,7 +226,7 @@ connectTorrentPort().then(() => {
     // The app's own notification button, with the fingerprint it was shown for: only that very release is added (linkDownload.js).
     if (opts.own) {
       return void ownDownload(opts.magnet, opts.own, { trackers: settings.value?.trackers || [] })
-        .then((payload) => (payload ? add(payload) : toast.error("Shiru didn't add that download", { description: 'The link in the notification is not the release it was shown for.', duration: 10_000 })))
+        .then((payload) => (payload ? add(payload) : toast.error("Shiru didn't add that download", { description: 'The link in the notification is not the download it was shown for.', duration: 10_000 })))
         .catch((error) => debug('own download failed', error))
     }
     add(opts.magnet, null, null, null, opts.base64)
