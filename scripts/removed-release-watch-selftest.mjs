@@ -9,7 +9,7 @@ import { register } from 'node:module'
 const watchdog = setTimeout(() => { console.error('removed-release-watch-selftest: hung'); process.exit(3) }, 90_000)
 const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
 const stubs = {
-  '/common/modules/torrent.js': stub('const s = globalThis.__lists; export const loadedTorrent = s.loaded, stagingTorrents = s.staging, seedingTorrents = s.seeding; export async function pause (hash) { globalThis.__pause(hash) }'),
+  '/common/modules/torrent.js': stub('const s = globalThis.__lists; export const loadedTorrent = s.loaded, stagingTorrents = s.staging, seedingTorrents = s.seeding, completedTorrents = s.completed; export async function pause (hash) { globalThis.__pause(hash) }'),
   '/common/modules/bridgeShiru.js': stub('export const SEASONAL = { getQueue: async () => globalThis.__records }')
 }
 register(stub(`
@@ -24,7 +24,7 @@ export async function resolve (specifier, context, next) {
 
 const A = 'a'.repeat(40)
 const B = 'b'.repeat(40)
-const lists = { loaded: { value: {} }, staging: { value: [] }, seeding: { value: [] } }
+const lists = { loaded: { value: {} }, staging: { value: [] }, seeding: { value: [] }, completed: { value: [] } }
 const kept = new Map()
 globalThis.__lists = lists
 globalThis.__told = []
