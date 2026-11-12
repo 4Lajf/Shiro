@@ -11,6 +11,18 @@ const HASH_MAX_AGE_MS = 45 * 24 * 60 * 60 * 1000
  * for a while says nothing about the release (common/modules/seasonal/grab/hashRematch.js GIVE_UP_REOPEN_MS is the same day).
  */
 export const STUCK_MAX_AGE_MS = 24 * 60 * 60 * 1000
+/**
+ * "Not wanted" written because a download was removed in Downloads (or one of its episodes stopped) stands for 30 days. Removing a
+ * download says "not this, not now" (a wrong release, a stuck one, space needed); it was kept for good with nothing on screen
+ * saying so. A file the viewer deleted in the Library ('deleted') stays not wanted until they download the episode by hand.
+ * Either is cleared by a hand download or Retry (owner 2026-11-11: "doing anything as final is scary").
+ */
+export const REMOVED_DECLINE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000
+/** Whether a "not wanted" record still stands. @param {{ at?: number, reason?: string } | undefined} decline @param {number} [now] */
+function declineStands (decline, now = Date.now()) {
+  if (!decline) return false
+  return decline.reason !== 'removed' || now - (Number(decline.at) || 0) <= REMOVED_DECLINE_MAX_AGE_MS
+}
 
 function ledgerPath () {
   return join(app.getPath('userData'), 'seasonal', 'ledger.json')
@@ -69,6 +81,9 @@ export function pruneLedger (now = Date.now()) {
   }
   for (const [k, ts] of Object.entries(cache.stuckHashes || {})) {
     if (now - Number(ts) > STUCK_MAX_AGE_MS) delete cache.stuckHashes[k]
+  }
+  for (const [k, decline] of Object.entries(cache.declined || {})) {
+    if (!declineStands(decline, now)) delete cache.declined[k]
   }
 }
 
@@ -248,7 +263,8 @@ export function undeclineGrab (anilistId, episode) {
  */
 export function isDeclined (anilistId, episode) {
   loadLedger()
-  return !!cache.declined[`${anilistId}:${episode}`]
+  // Read by its age each time: the app need not restart for a 30-day-old removal to stop counting.
+  return declineStands(cache.declined[`${anilistId}:${episode}`])
 }
 
 export function getGrabs () {

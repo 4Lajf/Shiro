@@ -153,6 +153,22 @@ try {
   await call('seasonal:dismissGrab', { anilistId: 22, episode: 1 })
   assert.deepEqual([seen(moved), seen(nothing)], [false, false], 'Retry forgets both')
 
+  // "Not wanted" from a removed download stands for 30 days; from a file deleted in the Library, until the viewer asks again.
+  await call('seasonal:upsertGrab', { anilistId: 31, episode: 1, status: 'ready', hash: 'a1'.repeat(20) })
+  await call('seasonal:declineGrab', { infoHash: 'a1'.repeat(20), reason: 'removed' })
+  await call('seasonal:declineGrab', { anilistId: 32, episode: 1, reason: 'deleted' })
+  assert.deepEqual([flags(31, 1).declined, flags(32, 1).declined], [true, true])
+  try {
+    Date.now = () => clock() + 29 * 24 * 60 * 60 * 1000
+    assert.equal(flags(31, 1).declined, true, 'within the 30 days a removed download is not fetched again')
+    Date.now = () => clock() + 30 * 24 * 60 * 60 * 1000 + 60_000
+    assert.equal(flags(31, 1).declined, false, 'after 30 days a removal no longer counts')
+    assert.equal(flags(32, 1).declined, true, 'a file deleted in the Library stays not wanted')
+  } finally { Date.now = clock }
+  await call('seasonal:undeclineGrab', { anilistId: 32, episode: 1 })
+  assert.equal(flags(32, 1).declined, false, 'until the viewer asks for the episode again')
+  await call('seasonal:undeclineGrab', { anilistId: 31, episode: 1 })
+
   // A post handed to the Usenet download program: the record keeps the program's job, and the posts that failed for the episode
   // stay on it through every later write (the torrent taken instead, its download, its end).
   await call('seasonal:upsertGrab', { anilistId: 9, episode: 2, status: 'queued_nzb', nzbJob: { client: 'sabnzbd', id: 'nzo_7', post: 'nzb:animetosho:5' } })

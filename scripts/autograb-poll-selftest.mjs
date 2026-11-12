@@ -132,7 +132,7 @@ Object.assign(seasonal, {
   toshoHashRecord: async () => { searched.push('toshoHashRecord'); return { status: 404 } },
   ledgerFlags: async ({ anilistId, episode, infoHash }) => {
     const ev = ledger.grabs[`${anilistId}:${episode}`]
-    return { seenHash: !!infoHash && ledger.seen.has(infoHash), claimedEpisode: !!ev && ['queued', 'downloading', 'ready'].includes(ev.status), declined: false,
+    return { seenHash: !!infoHash && ledger.seen.has(infoHash), claimedEpisode: !!ev && ['queued', 'downloading', 'ready'].includes(ev.status), declined: !!ledger.declined?.has(`${anilistId}:${episode}`),
       grabStatus: ev?.status || null, grabReason: ev?.reason || null, grabHash: ev?.hash || null, deadRetries: Number(ev?.deadRetries) || 0, grabUpdatedAt: Number(ev?.updatedAt) || 0,
       grabNzbJob: ev?.nzbJob || null, nzbFailed: Array.isArray(ev?.nzbFailed) ? ev.nzbFailed : [] }
   },
@@ -144,6 +144,7 @@ Object.assign(seasonal, {
     ledger.grabs[key] = { ...ledger.grabs[key], ...ev }
   },
   markSeen: async () => {},
+  undeclineGrab: async ({ anilistId, episode }) => { ledger.declined?.delete(`${anilistId}:${episode}`) },
   getQueue: async () => Object.values(ledger.grabs),
   pruneByProgress: async () => {},
   onQueueUpdated: () => () => {},
@@ -341,6 +342,20 @@ await ok('a used-up dead-swarm cap: the automatic poll leaves the episode alone 
   const manual = await client.grabShow({ anilistId: TARGET.anilistId, episode: 1 })
   assert.equal(manual.ok, true, String(manual.error))
   assert.equal(taken().length, 1, 'a hand grab still runs')
+})
+
+await ok('not wanted: the automatic poll leaves the episode alone; a hand grab takes it and makes it wanted again', async () => {
+  const key = `${TARGET.anilistId}:1`
+  freshPoll({ rank: { status: 200, body: rankBody({ btih: HASH_B, pass: true, unknownSwarm: false, reason: null, via: 'shiru', kind: 'torrent' }) } })
+  ledger.declined = new Set([key])
+  const out = await poll()
+  assert.equal(out.ok, true, String(out.error))
+  assert.deepEqual([taken(), index.requests], [[], 0], 'nothing asked, nothing taken')
+  const manual = await client.grabShow({ anilistId: TARGET.anilistId, episode: 1 })
+  assert.equal(manual.ok, true, String(manual.error))
+  assert.equal(taken().length, 1, 'a hand grab still runs')
+  assert.equal(ledger.declined.has(key), false, 'and the episode is wanted again (owner 2026-11-11: nothing is final in silence)')
+  ledger.declined = new Set()
 })
 
 await ok('foreign only (the app\'s rule until 7204aa49, now the server\'s word): recorded as foreign_only and notified once', async () => {

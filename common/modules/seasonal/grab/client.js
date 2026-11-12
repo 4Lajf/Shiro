@@ -145,6 +145,9 @@ async function processTargetBody (target, settings, opts, stats) {
     debug(`skip declined ${target.anilistId}:${target.nextEpisode}`)
     return
   }
+  // The viewer asks for the episode by hand: it is wanted again, so automatic checks may look for it too from here on. (Before,
+  // only Retry cleared the mark, and removing a download also removes the row Retry sits on.)
+  if (flags?.declined && opts.manual) await SEASONAL.undeclineGrab({ anilistId: target.anilistId, episode: target.nextEpisode })
   // Manual grab may retry a false "queued" that never landed in Torrents
   if (flags?.claimedEpisode && !opts.manual) {
     debug(`skip claimed ${target.anilistId}:${target.nextEpisode}`)
