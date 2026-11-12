@@ -15,8 +15,17 @@ import { isAdultRow, isSukebeiUrl, adultAllowed } from './sukebei.js'
 export const RANK_OUTAGE_MESSAGES = Object.freeze({
   refused: 'Shiru cannot look for episodes right now because the search service is unavailable. Try again later.',
   busy: "Shiru's search service is busy right now. Try again in a moment.",
-  unreachable: 'Shiru could not connect to the search service. Check your internet connection and try again.'
+  unreachable: 'Shiru could not connect to the search service. Check your internet connection and try again.',
+  // Still no list after every ask (below): the line, and what to do.
+  looking: 'Shiru is still looking for downloads of this episode. Try again in a moment.'
 })
+
+/** Shown in the window while the server is still making the episode's list and the app is waiting to ask again. */
+export const RANK_LOOKING_LINE = 'Shiru is still looking for downloads of this episode.'
+/** How often the list is asked for in all while the server says "still looking" (20 s apart as it states: about 3 minutes). */
+export const LOOKING_MAX_ASKS = 10
+/** The wait the server states is kept within these (seconds). */
+export const LOOKING_WAIT_SECONDS = Object.freeze({ min: 5, max: 60, stated: 20 })
 
 const HEX40 = /^[0-9a-f]{40}$/
 const str = (v) => (typeof v === 'string' ? v : '')
@@ -282,10 +291,13 @@ export function sameRankProfile (prefs, profile) {
 /**
  * Ask the server for the modal's list of one episode with this viewer's preferences.
  * @param {{ client: { rank: Function } | null, anilistId: number, episode: number, resolution?: string | null, seasonal?: any, app?: any,
- *   lastUsed?: any, lastSelected?: string | null, checks?: Record<string, any> }} o
- * @returns {Promise<{ status: 'ok', view: ReturnType<typeof rankedModalView> } | { status: 'none' | 'refused' | 'busy' | 'unreachable', message: string | null, retryAfterSeconds?: number }>}
+ *   lastUsed?: any, lastSelected?: string | null, checks?: Record<string, any>,
+ *   onLooking?: (seconds: number) => void, stillWanted?: () => boolean, wait?: (ms: number) => Promise<void> }} o
+ *   `onLooking`: the server is still making the list and the app waits `seconds` before it asks again; `stillWanted`: false once
+ *   the window moved on (no further ask is made)
+ * @returns {Promise<{ status: 'ok', view: ReturnType<typeof rankedModalView> } | { status: 'none' | 'refused' | 'busy' | 'looking' | 'unreachable', message: string | null, retryAfterSeconds?: number }>}
  */
-export async function loadRankedModal ({ client, anilistId, episode, resolution = null, seasonal = {}, app = {}, lastUsed = null, lastSelected = null, checks = {} }) {
+export async function loadRankedModal ({ client, anilistId, episode, resolution = null, seasonal = {}, app = {}, lastUsed = null, lastSelected = null, checks = {}, onLooking = null, stillWanted = () => true, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
   if (!client) return { status: 'unreachable', message: RANK_OUTAGE_MESSAGES.unreachable }
   const prefs = rankPrefsFor({ anilistId, seasonal, app, resolution, lastUsed, lastSelected })
   // The server's prebuilt list, when it was built with exactly these preferences: no /rank at all (owner 2026-11-09, R99). Any other
@@ -294,8 +306,17 @@ export async function loadRankedModal ({ client, anilistId, episode, resolution 
   const file = typeof client.rankFile === 'function' ? await client.rankFile({ anilistId, episode }) : null
   const allowAdult = adultAllowed(app)
   if (file && sameRankProfile(prefs, file.profile)) return { status: 'ok', view: rankedModalView(file, { episode, checks, allowAdult }), source: 'file' }
-  const got = await client.rank({ anilistId, episode }, prefs)
+  let got = await client.rank({ anilistId, episode }, prefs)
+  // "Still looking": asked again by itself after the seconds the server states, while the window still wants this list.
+  for (let asks = 1; got?.status === 'looking' && asks < LOOKING_MAX_ASKS && stillWanted(); asks++) {
+    const stated = Number(got.retryAfterSeconds)
+    const seconds = Math.min(LOOKING_WAIT_SECONDS.max, Math.max(LOOKING_WAIT_SECONDS.min, Number.isFinite(stated) && stated > 0 ? stated : LOOKING_WAIT_SECONDS.stated))
+    onLooking?.(seconds)
+    await wait(seconds * 1000)
+    if (!stillWanted()) break
+    got = await client.rank({ anilistId, episode }, prefs)
+  }
   if (got?.status === 'ok') return { status: 'ok', view: rankedModalView(got.body, { episode, checks, allowAdult }), source: 'rank' }
-  const status = got?.status === 'none' || got?.status === 'refused' || got?.status === 'busy' ? got.status : 'unreachable'
+  const status = got?.status === 'none' || got?.status === 'refused' || got?.status === 'busy' || got?.status === 'looking' ? got.status : 'unreachable'
   return { status, message: status === 'none' ? null : RANK_OUTAGE_MESSAGES[status], ...(got?.retryAfterSeconds ? { retryAfterSeconds: got.retryAfterSeconds } : {}), ...(typeof got?.error === 'string' ? { error: got.error } : {}) }
 }

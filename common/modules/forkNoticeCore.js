@@ -4,7 +4,8 @@
  * with the original author, and this note says so once and invites the viewer to support them.
  *
  * Shown once per install: at the first start that has it, a little after the app opens, and never on top of a question that is
- * already on screen (the download-folder question, a link's question, an extension's): it waits and tries again. It is not shown
+ * already on screen (the download-folder question, a link's question, an extension's) or over a page opened above the app (a
+ * show's page, the release window): it waits and tries again. It stays half a minute. It is not shown
  * a second time by itself; the same words stay readable in Settings → App.
  *
  * Pure: the storage, the screen, the timer and the pop-up are given. Selftest: scripts/fork-notice-selftest.mjs.

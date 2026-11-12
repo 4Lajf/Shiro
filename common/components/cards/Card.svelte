@@ -24,6 +24,9 @@
     {#if data}
       <EpisodeCard {data} section={variables?.section} />
     {/if}
+  {:catch _failed}
+    <!-- A card whose row could not be loaded draws nothing: the row's own card says so once (ErrorCard.svelte). Without this branch
+         every drawn card's failure went uncaught. -->
   {/await}
 
 {:else if type === 'full'}
@@ -34,6 +37,9 @@
     {#if data}
       <FullCard {data} {variables} />
     {/if}
+  {:catch _failed}
+    <!-- A card whose row could not be loaded draws nothing: the row's own card says so once (ErrorCard.svelte). Without this branch
+         every drawn card's failure went uncaught. -->
   {/await}
 
 {:else} <!-- type === 'small'  -->
@@ -44,6 +50,9 @@
     {#if data}
       <SmallCard {data} {variables} />
     {/if}
+  {:catch _failed}
+    <!-- A card whose row could not be loaded draws nothing: the row's own card says so once (ErrorCard.svelte). Without this branch
+         every drawn card's failure went uncaught. -->
   {/await}
 
 {/if}

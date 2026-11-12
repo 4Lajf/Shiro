@@ -79,8 +79,19 @@ export default class SectionsManager {
   static wrapResponse (res, length, type) {
     res.then(res => {
       hasNextPage.value = res?.data?.Page.pageInfo.hasNextPage
-    })
-    return Array.from({ length }, (_, i) => ({ type, data: SectionsManager.fromPending(res, i) }))
+    }).catch(() => {}) // a failed row is said once, by the row's own card (ErrorCard.svelte)
+    return Array.from({ length }, (_, i) => ({ type, data: SectionsManager.seen(SectionsManager.fromPending(res, i)) }))
+  }
+
+  /**
+   * A card's answer whose failure counts as looked at. A row makes many more cards than it draws; when the row's answer fails,
+   * every one of them fails, and the ones nothing draws were each an uncaught failure (about a hundred per failed row). Whoever
+   * waits for a card still gets its failure.
+   * @template T @param {Promise<T>} promise @returns {Promise<T>}
+   */
+  static seen (promise) {
+    promise.catch(() => {})
+    return promise
   }
 
   static async fromPending (_arr, i) {

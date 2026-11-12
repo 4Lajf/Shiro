@@ -281,7 +281,8 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
    * @param {{ anilistId: number, episode?: number, nextEpisode?: number }} target
    * @param {Record<string, any>} [prefs] `rankPrefs.js` `rankPrefsFor`
    * @param {{ timeoutMs?: number }} [o]
-   * @returns {Promise<{ status: 'ok', body: any } | { status: 'none' | 'refused' | 'busy' | 'unreachable', retryAfterSeconds?: number, error?: string }>}
+   *   503 `{ lookingUp: true, retryAfterSeconds }`: the server has no list for this episode yet and is making one: 'looking'.
+   * @returns {Promise<{ status: 'ok', body: any } | { status: 'none' | 'refused' | 'busy' | 'looking' | 'unreachable', retryAfterSeconds?: number, error?: string }>}
    */
   async function rank (target, prefs, { timeoutMs: rankTimeoutMs = RELEASE_INDEX_RANK_TIMEOUT_MS } = {}) {
     const id = Number(target?.anilistId)
@@ -305,6 +306,8 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
         return { status: 'unreachable' }
       }
       if (res.status === 404) return { status: 'none' }
+      // The server is still making this episode's list ("still being looked up", retry-after 20 s): its own answer, not "busy".
+      if (res.status === 503 && body?.lookingUp === true) return { status: 'looking', retryAfterSeconds: after(20) }
       // A 503 that asks to be asked again within minutes is the server's "come back shortly" ("the served build is
       // loading", retry-after 30 s), busy like a 429; one that says an hour or says nothing is the publish guard's refusal.
       if (res.status === 503) return after(3600) <= BUSY_RETRY_MAX_SECONDS ? { status: 'busy', retryAfterSeconds: after(3600) } : { status: 'refused', retryAfterSeconds: after(3600) }

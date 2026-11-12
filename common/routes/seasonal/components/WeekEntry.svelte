@@ -67,7 +67,7 @@
   class='week-entry w-full text-left pointer'
   class:done={past && (watched || !entry.onList)}
   use:click={onPlay}
-  on:contextmenu={onDetails}
+  on:contextmenu={onDetails} data-held-menu
 >
   <div class='poster-ct flex-shrink-0'>
     <SmartImage

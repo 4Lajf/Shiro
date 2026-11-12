@@ -1,6 +1,6 @@
 <script>
   import ErrorLine from '@/components/cards/ErrorLine.svelte'
-  import { isOwnShownLine } from '@/modules/plainWords.js'
+  import { isOwnShownLine, plainShownError } from '@/modules/plainWords.js'
   export let promise
 </script>
 
@@ -47,7 +47,9 @@
 {:catch error}
   <div class='p-20 d-flex align-items-center justify-content-center w-full h-410'>
     <div>
-      {#if !isOwnShownLine(error?.message)}
+      <!-- Said once: the line under it already begins this way for an error with no better words (seen in a build 2026-11-12:
+           "Something went wrong." over "Something went wrong. Try again in a minute."). -->
+      {#if !isOwnShownLine(error?.message) && !/^Something went wrong/.test(plainShownError(error?.message))}
       <div class='font-size-20 text-center text-muted'>
         Something went wrong.
       </div>

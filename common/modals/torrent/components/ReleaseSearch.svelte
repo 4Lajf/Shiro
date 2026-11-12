@@ -13,7 +13,7 @@
   import { add, stage } from '@/modules/torrent.js'
   import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
   import { displayCardType, modalResolution, scrapeableHash, releasePageUrl, modalDeliveryRoute, readSeederChecks, saveSeederChecks, releaseHostLabel } from '@/modules/seasonal/grab/modalView.js'
-  import { loadRankedModal, rankedViewIsEmpty, withLocalRows, forgetLastUsedInPlace } from '@/modules/seasonal/grab/rankedModal.js'
+  import { loadRankedModal, rankedViewIsEmpty, withLocalRows, forgetLastUsedInPlace, RANK_LOOKING_LINE } from '@/modules/seasonal/grab/rankedModal.js'
   import { extensionModalView } from '@/modules/extensions/extensionResults.js'
   import { releaseIndexClient, shareMeasuredSeeders } from '@/modules/seasonal/grab/releaseIndexClient.js'
   import { mirrorsFor, rowMirrors } from '@/modules/seasonal/grab/mirrorsLookup.js'
@@ -38,7 +38,7 @@
   import Spinner from '@/components/Spinner.svelte'
   import { X, Search, Timer, Clapperboard, MonitorCog, ChevronUp, ChevronDown, RefreshCw, AlertTriangle, RotateCcw, ExternalLink, Lock } from 'lucide-svelte'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
-  import { tabsRow } from '@/modules/lib/tabsRow.js'
+  import { tabsRow, openingTab } from '@/modules/lib/tabsRow.js'
   import { POSSIBLY_INACCURATE_TITLE } from '@/modules/seasonal/grab/possiblyInaccurate.js'
   import Debug from 'debug'
   const debug = Debug('ui:torrents')
@@ -353,6 +353,8 @@
   /** @type {Awaited<ReturnType<typeof loadRankedModal>> | null} the latest list the server gave (or why it gave none) */
   let ranked = null
   let rankRun = 0
+  /** The server is still making this episode's list; the window says so while it waits to ask again (rankedModal.js). */
+  let stillLooking = false
 
   /** The hash of the release last selected for this episode (or the show's batch), or ''. @param {{ media: any, episode?: number }} request */
   function lastSelectedHash (request) {
@@ -367,6 +369,7 @@
    */
   async function rankList (request, resolution) {
     const run = ++rankRun
+    stillLooking = false
     ranked = null
     results.set({})
     // The viewer's own copies, looked up while the server answers: shown as Shiru showed them, whatever the server says.
@@ -383,15 +386,20 @@
         app: settings.value,
         lastUsed: lastGroupFor(request.media.id),
         lastSelected: lastSelectedHash(request),
-        checks: readSeederChecks()
+        checks: readSeederChecks(),
+        // The server is still making this episode's list: the window says so and the list is asked for again by itself.
+        onLooking: () => { if (run === rankRun) stillLooking = true },
+        stillWanted: () => run === rankRun && search != null
       })
     }
+    if (run === rankRun) stillLooking = false
     const localRows = await local
     if (run !== rankRun || search == null) return
     debug(`list ${request.media.id}:${request.episode} ${got.status} from ${got.source || 'none'}, ${localRows.length} local`)
     // A local copy of a listed release marks the server's row; an unlisted one leads Recommended; with no list, they are the list.
     ranked = localRows.length ? { ...got, view: withLocalRows(got.status === 'ok' ? got.view : null, localRows) } : got
     results.set({ resolved: true })
+    openTabFor = run
   }
 
   /** The modal's empty state for the server's answer: the episode not aired yet, nothing found, or the outage in plain words. */
@@ -519,6 +527,13 @@
   ].map((t) => ({ ...t, count: filterResults(t.rows || [], searchText)?.length || 0 }))
     .filter((t) => t.id === 'main' || t.count)
   $: if (!sectionTabs.some((t) => t.id === tab)) tab = 'main'
+  /** The list that has just arrived (its `rankRun`): while the viewer is on the first tab and it is empty, the window opens on the
+      first tab that has rows (tabsRow.js `openingTab`). Once per list; a viewer who chose a tab stays on it. */
+  let openTabFor = 0
+  $: if (openTabFor && $results?.resolved) {
+    openTabFor = 0
+    if (tab === 'main') tab = openingTab(sectionTabs)
+  }
 
   /** @param {string} id @param {Event} e */
   function selectTab (id, e) {
@@ -1288,6 +1303,9 @@
     {/await}
     {#if $results?.torrents?.length && !$results?.resolved && (!best || !Object.values(best)?.length)}
       <TorrentCardSk />
+    {/if}
+    {#if stillLooking && !$results?.resolved}
+      <p class='section-note text-muted font-size-12 px-20 mb-10' role='status'>{RANK_LOOKING_LINE}</p>
     {/if}
     {#if tab === 'main'}
     <!--

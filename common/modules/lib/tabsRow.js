@@ -7,6 +7,21 @@
  */
 
 /**
+ * The tab a new list opens on. The first tab when it has rows; when it has none, the first other tab that has (never the listing
+ * of everything): an episode with nothing in English opens on "Other language", where its Chinese-subbed downloads are (owner
+ * 2026-11-11, on offering those: "yes in the right section of the modal"), not on an empty "Recommended".
+ * @param {Array<{ id: string, count?: number }>} tabs in the row's order
+ * @param {{ first?: string, never?: string[] }} [o] `never`: tabs a list never opens on by itself
+ * @returns {string} a tab's id
+ */
+export function openingTab (tabs, { first = 'main', never = ['raw'] } = {}) {
+  const has = (/** @type {any} */ t) => (Number(t?.count) || 0) > 0
+  const list = Array.isArray(tabs) ? tabs : []
+  if (list.some((t) => t?.id === first && has(t))) return first
+  return list.find((t) => t?.id !== first && !never.includes(t?.id) && has(t))?.id ?? first
+}
+
+/**
  * Whether the tabs fit on one line between the toolbar's left and right controls. All widths in px; widths that do not depend on
  * the layout (each tab keeps its width, the control groups never shrink), so the answer does not flip once applied.
  * @param {{ rowWidth: number, leftWidth: number, rightWidth: number, tabWidths: number[], gap?: number, margin?: number }} o

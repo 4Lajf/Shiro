@@ -720,7 +720,7 @@
 {#if type === 'raw'}
   <!-- One line of the "All releases" listing (ReleaseSearch's raw table): the release as its source lists it, no labels, so the
        name is the raw name. Click and right-click do what the card's do. -->
-  <div class='raw-row' role='row' tabindex='0' class:raw-dead={(result.seeders != null && Number(result.seeders) === 0) || !!blocked} use:click={onCardActivate} on:contextmenu|preventDefault={openMenu}>
+  <div class='raw-row' role='row' tabindex='0' class:raw-dead={(result.seeders != null && Number(result.seeders) === 0) || !!blocked} use:click={onCardActivate} on:contextmenu|preventDefault={openMenu} data-held-menu>
     <span class='raw-cell raw-source'>{releaseHostLabel(result) || '–'}</span>
     <span class='raw-cell raw-name'>{result.title || ''}</span>
     <span class='raw-cell raw-num'>{result.size ? fastPrettyBytes(result.size) : '–'}</span>
@@ -739,7 +739,7 @@
   role='button'
   tabindex='0'
   use:click={onCardActivate}
-  on:contextmenu|preventDefault={openMenu}
+  on:contextmenu|preventDefault={openMenu} data-held-menu
   on:pointerenter={onCardPointerEnter}
   on:pointermove={onCardPointerMove}
   on:pointerleave={onCardPointerLeave}

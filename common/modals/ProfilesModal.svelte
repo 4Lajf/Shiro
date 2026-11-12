@@ -77,7 +77,7 @@
           duration: 10_000
         })
       } else {
-        toast.error('Login Failed', { description: 'Signing in did not work. Try again.', raw: error, duration: 10_000 })
+        toast.error('Sign-in failed', { description: 'Signing in did not work. Try again.', raw: error, duration: 10_000 })
       }
     })
   }
@@ -91,7 +91,7 @@
 <SoftModal class='w-auto mw-350 profile-safe-height d-flex justify-content-center flex-column scrollbar-none bg-very-dark pt-0 pb-10 px-30 pb-md-wh-30 mx-20 rounded' bind:showModal={$modal[modal.PROFILE]} {close} id={modal.PROFILE}>
   <div class='d-flex flex-row'>
     {#if !$currentProfile && !$profiles.length}
-      <h5 class='modal-title mt-20 mr-auto'>Log In</h5>
+      <h5 class='modal-title mt-20 mr-auto'>Sign in</h5>
     {/if}
     <div class='d-flex justify-content-end align-items-start w-auto'>
       <button type='button' class='btn btn-square d-flex align-items-center justify-content-center mt-20' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>

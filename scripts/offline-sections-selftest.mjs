@@ -77,6 +77,27 @@ try {
     assert.deepEqual(uncaught.map((error) => `${error?.name}: ${error?.message}`), [], 'nothing uncaught')
   })
 
+  // A row whose answer fails as a whole (AniList refusing, the network gone): the row makes 50 cards and draws about a dozen. Every
+  // card fails with the row; the ones nothing draws were each an uncaught failure (seen 2026-11-11: 102 of 153 in one look).
+  await ok('a Home row whose answer fails leaves nothing uncaught, and a card that is looked at still sees the failure', async () => {
+    const { default: SectionsManager } = await import('../common/modules/sections.js')
+    uncaught.length = 0
+    const refused = { data: null, errors: [{ message: 'Too Many Requests.', status: 429 }] }
+    const answered = SectionsManager.wrapResponse(Promise.resolve(refused), 50)
+    const gone = SectionsManager.wrapResponse(Promise.reject(new TypeError('Failed to fetch')), 50)
+    assert.equal(answered.length, 50)
+    // The row's own line waits on the first card (ErrorCard.svelte); the other 49 are never looked at.
+    await assert.rejects(answered[0].data, (e) => e?.message === 'Too Many Requests.')
+    await assert.rejects(gone[0].data, /Failed to fetch/)
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
+    assert.deepEqual(uncaught.map((error) => `${error?.name}: ${error?.message}`), [], 'nothing uncaught from 100 cards of two failed rows')
+    // A card looked at later (the row scrolled) still fails, it does not turn into an empty card.
+    await assert.rejects(answered[37].data, (e) => e?.message === 'Too Many Requests.')
+    // A row that answers is untouched.
+    const fine = SectionsManager.wrapResponse(Promise.resolve({ data: { Page: { pageInfo: { hasNextPage: false }, media: [{ id: 1 }, { id: 2 }] } } }), 3)
+    assert.deepEqual(await Promise.all(fine.map((c) => c.data)), [{ id: 1 }, { id: 2 }, undefined])
+  })
+
   console.log(`offline-sections selftest: ${passed} passed`)
   process.exit(0)
 } catch (error) {
