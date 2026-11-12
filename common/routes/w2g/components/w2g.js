@@ -386,8 +386,9 @@ export class W2GClient extends EventTarget {
 
   /**
    * The name every row reads: unique within the lobby (lobbyNames.js; coordinator 2026-11-12). A member picks its own name, so
-   * one could state the host's. The host's name is always the bare one: its row is compared first, also when another member
-   * stood in the lobby under that name before it. After the host, the member that stands earlier on the host's signed list
+   * one could state the creator's or the host's. The creator's name (the key the invite link names) is the bare one for the
+   * whole lobby, and the host's when no creator's row holds it: those two rows are compared first, in that order, also
+   * when another member stood in the lobby under the name before. After them, the member that stands earlier on the host's signed list
    * keeps a name bare and a later one is shown with a number ("Smoke (2)"), in the list, in chat and in every question
    * (`nameOfMember`). Members the list does not hold yet stand after those it holds, the viewer last among them. When the
    * role passes between two members of one name, the number passes with it. A row keeps what its member stated (`said`); what is
@@ -400,7 +401,8 @@ export class W2GClient extends EventTarget {
     for (const [id, row] of Object.entries(peers)) if (row.peer) stated.set(id, row.said?.name)
     const listed = this.memberOrder.filter((id) => id === mine || stated.has(id))
     const joined = [...listed, ...[...stated.keys()].filter((id) => !listed.includes(id)), ...(listed.includes(mine) ? [] : [mine])]
-    const order = joined.includes(this.hostId) ? [this.hostId, ...joined.filter((id) => id !== this.hostId)] : joined
+    const first = [creatorOf(this.code), this.hostId].filter((id, index, both) => id && joined.includes(id) && both.indexOf(id) === index)
+    const order = [...first, ...joined.filter((id) => !first.includes(id))]
     const shown = shownNames(order.map((id) => ({ id, name: id === mine ? this.self?.name : stated.get(id) })))
     const as = (said, name) => name && name !== said.name ? { ...said, name, saidName: said.name } : said
     for (const [id, row] of Object.entries(peers)) if (row.peer) row.user = as(row.said, shown.get(id))
