@@ -345,7 +345,9 @@ async function enqueueNzbCandidate ({ item, target, event, served }) {
 
   if (!res?.ok) {
     debug('the Usenet download was not handed over', res?.error)
-    return failed(target, { cause: res?.notAutomatic ? 'usenet_no_video' : 'nzb_client_error' }, { ...(event || {}), title: item.title, link: nzbUrl })
+    // Not the download program's refusal when the post named no video: the app itself did not hand it over.
+    const detail = res?.notAutomatic ? { cause: 'usenet_no_video' } : { cause: 'nzb_client_error' }
+    return failed(target, detail, { ...(event || {}), title: item.title, link: nzbUrl })
   }
 
   const queued = {
