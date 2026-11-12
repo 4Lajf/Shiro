@@ -370,4 +370,42 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
   }
 }
 
+// The server's words for "nothing was taken" (half-built audit HB16): its sentence, the groups waited for and the end of the
+// wait are kept on both paths (the episode's own file, and a list's pick as server round 12 sends it) by ONE reader, shown as the
+// episode's reason, and read by the "still held" rule. Before, a pick's words were dropped and no path kept the end of the wait.
+{
+  const { serverWords } = await import('./servedDelivery.js')
+  const { eventReasonInfo } = await import('./reasons.js')
+  const { pendingDecisions } = await import('./pendingDecisions.js')
+  const until = Date.parse('2026-11-13T18:00:00Z')
+  const words = { cause: 'wrong_group', message: 'Waiting for SubsPlease or Erai-raws until tomorrow 19:00.', waitingFor: ['SubsPlease', 'Erai-raws'], heldUntil: '2026-11-13T18:00:00Z' }
+  assert.deepEqual(serverWords(words), { message: 'Waiting for SubsPlease or Erai-raws until tomorrow 19:00.', waitingFor: 'SubsPlease, Erai-raws', heldUntil: until })
+  assert.deepEqual(serverWords({ heldUntil: until, waitingFor: ' ASW ' }), { waitingFor: 'ASW', heldUntil: until }, 'a time in ms and one name are read too')
+  for (const none of [null, undefined, {}, { message: '  ', waitingFor: [], heldUntil: 'soon' }, 'text']) assert.deepEqual(serverWords(none), {}, 'only what the server stated')
+  // A list's pick that took nothing, as the server sends it (round 12): the reason code, and its words under `detail`.
+  const body = { sections: { recommended: [], raw: [] }, pick: { btih: null, pass: false, unknownSwarm: false, reason: 'wrong_group', usenetHeld: false, reasonInfo: { label: 'x', summary: 'y' }, detail: words } }
+  const ranked = rankedDeliveryFor({ body, rows: [] })
+  assert.equal(ranked.decision, 'refuse')
+  assert.deepEqual(ranked.detail, { cause: 'wrong_group', message: words.message, waitingFor: 'SubsPlease, Erai-raws', heldUntil: until, ranked: true })
+  // The episode's own file: the same words, the same reader.
+  const served = servedDeliveryFor({ answer: { v: 3, pass: false, reason: 'wrong_group', detail: words }, rows: [] })
+  assert.equal(served.decision, 'refuse')
+  assert.deepEqual([served.detail.message, served.detail.waitingFor, served.detail.heldUntil, served.detail.served], [words.message, 'SubsPlease, Erai-raws', until, true])
+  // An answer without words keeps the shape it had: no message, nothing made up.
+  const bare = servedDeliveryFor({ answer: { v: 3, pass: false, reason: 'no_seeders' }, rows: [] })
+  assert.equal(bare.detail.message, null)
+  assert.ok(!('heldUntil' in bare.detail) && !('waitingFor' in bare.detail))
+  assert.deepEqual(rankedDeliveryFor({ body: { sections: {}, pick: { btih: null, pass: false, reason: 'no_seeders' } }, rows: [] }).detail, { cause: 'no_seeders', ranked: true })
+  // Shown: the record of such a refusal reads the server's sentence, from either path.
+  for (const detail of [ranked.detail, served.detail]) {
+    const ev = { anilistId: 1, episode: 2, status: 'failed', reason: 'wrong_group', detail }
+    assert.equal(eventReasonInfo(ev).detailMessage, words.message)
+  }
+  assert.equal(eventReasonInfo({ status: 'failed', reason: 'wrong_group', detail: { cause: 'wrong_group', message: 'stage threw: ENOENT' } }).detailMessage, '', 'a stored message that is not the server\'s is still never shown')
+  // Read by the "still held" rule: an episode whose wait has a stated end is not put before the viewer as a decision until then.
+  const row = (detail) => ({ anilistId: 1, episode: 2, status: 'failed', reason: 'wrong_group', detail, updatedAt: until - 3_600_000, firstAttemptAt: until - 3_600_000, displayTitle: 'Show' })
+  assert.equal(pendingDecisions([row(ranked.detail)], { now: until - 60_000 }).length, 0, 'held until the stated end')
+  assert.equal(pendingDecisions([row(ranked.detail)], { now: until + 60_000 }).length, 1, 'after it, the viewer decides')
+}
+
 console.log('servedDelivery selftest: ok')
