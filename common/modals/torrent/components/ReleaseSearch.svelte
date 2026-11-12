@@ -132,6 +132,7 @@
     effectivePreferredGroup,
     groupAffinityVersion
   } from '@/modules/seasonal/grab/groupAffinity.js'
+  import { recordDownloadedFile } from '@/modules/library/diskMap.js'
   import { releaseLineOf } from '@/modules/seasonal/grab/releaseLine.js'
 
   /** @type {{ media: Media, episode?: number, autoplayBest?: boolean }} */
@@ -975,6 +976,8 @@
           ...(selection ? { selection } : {})
         }, result.title)
       if (direct?.ok) {
+        // On the Library's list at once, so Home and automatic downloads know the episode is here (library/diskMap.js).
+        recordDownloadedFile({ path: direct.path, mediaId: search?.media?.id, episode: search?.episode, size: direct.bytes })
         rememberGroup(search?.media?.id, result?.parseObject?.release_group, search?.episode, releaseLineOf(result))
         close()
         return

@@ -4,6 +4,7 @@
  */
 import { writable } from 'simple-store-svelte'
 import { getHash } from '@/modules/anime/animehash.js'
+import { libraryDiskMap, libraryHasEpisode } from '@/modules/library/diskMap.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:localDisk')
@@ -48,7 +49,8 @@ export function hasEpisodeLocally (anilistId, episode) {
   if (anilistId == null || episode == null) return false
   if (isOnDisk(anilistId, episode)) return true
   const found = getHash(anilistId, { episode: Number(episode), client: true, fileOnly: true }, false, true, true)
-  return Array.isArray(found) && found.length > 0
+  // Or as a file the torrent engine does not hold: in a Library folder, or saved by the built-in Usenet downloader.
+  return (Array.isArray(found) && found.length > 0) || libraryHasEpisode(anilistId, episode)
 }
 
 /**
@@ -176,6 +178,8 @@ export async function startLocalDiskWatch () {
     mod.seedingTorrents.subscribe(bump)
     mod.completedTorrents.subscribe(bump)
     mod.loadedTorrent.subscribe(bump)
+    // And when the Library's own list changes (a folder scanned, a Usenet download saved).
+    libraryDiskMap.subscribe(bump)
   } catch (e) {
     torrentWatchStarted = false
     debug('local disk watch failed', e)
