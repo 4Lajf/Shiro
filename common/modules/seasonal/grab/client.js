@@ -267,7 +267,8 @@ async function processTargetBody (target, settings, opts, stats) {
   const tried = []
   if (!opts.manual) {
     for (const h of new Set(rows.map((r) => String(r?.infoHash || '').toLowerCase()).filter(Boolean))) {
-      const f = await SEASONAL.ledgerFlags({ infoHash: h })
+      // For this episode: a release that holds several episodes and was taken for another one is not left out here.
+      const f = await SEASONAL.ledgerFlags({ infoHash: h, anilistId: target.anilistId, episode: target.nextEpisode })
       if (f?.seenHash) tried.push(h)
     }
     // The release whose download just moved nothing, also when the episode's rows do not list it (a /rank pick from outside them):

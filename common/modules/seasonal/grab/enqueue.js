@@ -214,7 +214,7 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
       updatedAt: Date.now()
     }
     await SEASONAL.upsertGrab(ready)
-    await SEASONAL.markSeen({ infoHash: hash, guid: item.guid })
+    await SEASONAL.markSeen({ infoHash: hash, guid: item.guid, anilistId: target.anilistId, episode: target.nextEpisode })
     debug(`already local ${target.anilistId}:${target.nextEpisode}`)
     try {
       const { notifyGrabReady } = await import('./notify.js')
@@ -407,7 +407,7 @@ async function enqueueNzbCandidate ({ item, target, event, served }) {
   }
   await SEASONAL.upsertGrab(queued)
   if (item.infoHash) {
-    try { await SEASONAL.markSeen({ infoHash: item.infoHash, title: item.title }) } catch (_) {}
+    try { await SEASONAL.markSeen({ infoHash: item.infoHash, title: item.title, anilistId: target.anilistId, episode: target.nextEpisode }) } catch (_) {}
   }
   debug(`queued_nzb ${target.displayTitle} ep${target.nextEpisode}`)
   return { ok: true, queuedNzb: true, event: queued }

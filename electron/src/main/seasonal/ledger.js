@@ -18,6 +18,17 @@ export const STUCK_MAX_AGE_MS = 24 * 60 * 60 * 1000
  * Either is cleared by a hand download or Retry (owner 2026-11-11: "doing anything as final is scary").
  */
 export const REMOVED_DECLINE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000
+/**
+ * How long an episode's record stands when nothing touches it. A record had no age: a show that left the lists kept its rows
+ * for good, and only the newest 100 rows are ever compared with the downloads, so an old "downloaded" row could keep an episode
+ * from being looked at again (owner 2026-11-11: "doing anything as final is scary"; audit row A38). Past this age a row no
+ * longer claims its episode, and it is dropped when the record is next loaded. The next check then looks at the episode as at
+ * any other: one whose file is on disk is found there and nothing is downloaded.
+ */
+export const GRAB_ROW_MAX_AGE_MS = 60 * 24 * 60 * 60 * 1000
+
+/** Whether a record row is still within its age. @param {{ updatedAt?: number } | null | undefined} row @param {number} [now] */
+const rowStands = (row, now = Date.now()) => !!row && now - (Number(row.updatedAt) || 0) <= GRAB_ROW_MAX_AGE_MS
 /** Whether a "not wanted" record still stands. @param {{ at?: number, reason?: string } | undefined} decline @param {number} [now] */
 function declineStands (decline, now = Date.now()) {
   if (!decline) return false
@@ -29,7 +40,7 @@ function ledgerPath () {
 }
 
 function emptyLedger () {
-  return { seenHashes: {}, stuckHashes: {}, seenGuids: {}, grabs: {}, declined: {} }
+  return { seenHashes: {}, seenFor: {}, stuckHashes: {}, seenGuids: {}, grabs: {}, declined: {} }
 }
 
 /** @type {ReturnType<typeof emptyLedger>} */
@@ -64,6 +75,7 @@ export function loadLedger () {
     if (existsSync(path)) {
       cache = { ...emptyLedger(), ...JSON.parse(readFileSync(path, 'utf8')) }
       cache.seenHashes ||= {}
+      cache.seenFor ||= {}
       cache.stuckHashes ||= {}
       moveOldStuckMarks(cache)
       cache.seenGuids ||= {}
@@ -103,8 +115,16 @@ export function pruneLedger (now = Date.now()) {
   for (const [k, ts] of Object.entries(cache.stuckHashes || {})) {
     if (now - Number(ts) > STUCK_MAX_AGE_MS) delete cache.stuckHashes[k]
   }
+  // Which episodes a release was taken for goes with the release's own mark, and each episode's note by the same age.
+  for (const [hash, episodes] of Object.entries(cache.seenFor || {})) {
+    for (const [key, ts] of Object.entries(episodes || {})) if (now - Number(ts) > HASH_MAX_AGE_MS) delete episodes[key]
+    if (!cache.seenHashes?.[hash] || !Object.keys(episodes || {}).length) delete cache.seenFor[hash]
+  }
   for (const [k, decline] of Object.entries(cache.declined || {})) {
     if (!declineStands(decline, now)) delete cache.declined[k]
+  }
+  for (const [k, row] of Object.entries(cache.grabs || {})) {
+    if (!rowStands(row, now)) delete cache.grabs[k]
   }
 }
 
@@ -131,20 +151,57 @@ export function pruneGrabsByProgress (progressById = {}) {
   return changed
 }
 
-export function isSeenHash (hash) {
+/** The episodes a release was taken for (`seenFor`): one note per show and episode. @param {string} hash @param {string} key */
+function noteSeenFor (hash, key, now = Date.now()) {
+  ((cache.seenFor ||= {})[hash] ||= {})[key] = now
+}
+
+/**
+ * Forget that a release was taken for one episode (or, with no key, for any). The release's own mark goes when no episode
+ * holds it any more.
+ * @param {string} hash @param {string | null} [key]
+ */
+function forgetSeen (hash, key = null) {
+  const episodes = cache.seenFor?.[hash]
+  if (episodes && key != null) {
+    delete episodes[key]
+    if (Object.keys(episodes).length) return
+  }
+  if (cache.seenFor) delete cache.seenFor[hash]
+  delete cache.seenHashes[hash]
+}
+
+/**
+ * Whether a release was already taken, so the next pick leaves it out.
+ *
+ * Asked for an episode (`at`), it answers for THAT episode: a release that holds several episodes (a pack) and was taken for
+ * one of them is not "already taken" for the next. It used to be, for 45 days: the next episode then got another release, or
+ * nothing when the pack was the only one (owner 2026-11-11: "doing anything as final is scary"; audit row A17). A mark from
+ * before this (no note of its episodes) counts for the episodes whose record still names the release.
+ * A release whose download moved nothing is left out for every episode, for a day.
+ * @param {string} hash
+ * @param {{ anilistId: number | string, episode: number | string } | null} [at]
+ */
+export function isSeenHash (hash, at = null) {
   if (!hash) return false
   loadLedger()
-  if (cache.seenHashes[hash]) return true
   // Stuck a moment ago: read by its age each time, so the app need not restart for it to come back.
   const stuckAt = Number(cache.stuckHashes?.[hash]) || 0
-  return !!stuckAt && Date.now() - stuckAt <= STUCK_MAX_AGE_MS
+  if (stuckAt && Date.now() - stuckAt <= STUCK_MAX_AGE_MS) return true
+  if (!cache.seenHashes[hash]) return false
+  if (!at || at.anilistId == null || at.episode == null) return true
+  const key = `${at.anilistId}:${at.episode}`
+  const episodes = cache.seenFor?.[hash]
+  if (episodes && Object.keys(episodes).length) return !!episodes[key]
+  return String(cache.grabs[key]?.hash || '').toLowerCase() === String(hash).toLowerCase()
 }
 
 export function isClaimed (anilistId, episode) {
   loadLedger()
   const ev = cache.grabs[`${anilistId}:${episode}`]
-  // Claim only after torrent accepted — matched/failed/skipped stay retriable
-  return !!ev && ['queued', 'downloading', 'ready'].includes(ev.status)
+  // Claim only after torrent accepted — matched/failed/skipped stay retriable. A row nothing touched for `GRAB_ROW_MAX_AGE_MS`
+  // claims nothing any more (read each time, so the app need not restart for it).
+  return !!ev && ['queued', 'downloading', 'ready'].includes(ev.status) && rowStands(ev)
 }
 
 export function getGrab (anilistId, episode) {
@@ -155,7 +212,10 @@ export function getGrab (anilistId, episode) {
 export function markSeen (item) {
   loadLedger()
   const now = Date.now()
-  if (item?.infoHash) cache.seenHashes[item.infoHash] = now
+  if (item?.infoHash) {
+    cache.seenHashes[item.infoHash] = now
+    if (item.anilistId != null && item.episode != null) noteSeenFor(item.infoHash, `${item.anilistId}:${item.episode}`, now)
+  }
   if (item?.guid) cache.seenGuids[item.guid] = now
   saveLedger()
 }
@@ -191,12 +251,13 @@ export function upsertGrab (event) {
   // Only burn hash after the torrent is actively downloading / ready — not on optimistic "queued".
   if (event.hash && ['downloading', 'ready'].includes(event.status)) {
     cache.seenHashes[event.hash] = Date.now()
+    noteSeenFor(event.hash, key)
   }
   // Allow retry after failed / skipped claims — except a swarm we already watched move
   // nothing. Un-burning that hash would let the picker hand back the same dead torrent
   // on the very next pass, which is a loop rather than a retry.
   if (event.hash && (event.status === 'failed' || event.status === 'skipped')) {
-    delete cache.seenHashes[event.hash]
+    forgetSeen(event.hash, key)
     if (event.reason === 'dead_swarm') (cache.stuckHashes ||= {})[event.hash] = Date.now()
     else delete cache.stuckHashes?.[event.hash]
   }
@@ -209,7 +270,7 @@ export function dismissGrab (anilistId, episode) {
   const key = `${anilistId}:${episode}`
   const prev = cache.grabs[key]
   if (prev) {
-    if (prev.hash) { delete cache.seenHashes[prev.hash]; delete cache.stuckHashes?.[prev.hash] }
+    if (prev.hash) { forgetSeen(prev.hash, key); delete cache.stuckHashes?.[prev.hash] }
     delete cache.grabs[key]
     saveLedger()
   }
@@ -231,7 +292,7 @@ export function declineGrab (anilistId, episode, reason = 'user') {
   if (anilistId == null || episode == null) return
   const key = `${anilistId}:${episode}`
   const prev = cache.grabs[key]
-  if (prev?.hash) { delete cache.seenHashes[prev.hash]; delete cache.stuckHashes?.[prev.hash] }
+  if (prev?.hash) { forgetSeen(prev.hash, key); delete cache.stuckHashes?.[prev.hash] }
   delete cache.grabs[key]
   cache.declined[key] = { at: Date.now(), reason }
   saveLedger()
@@ -255,12 +316,10 @@ export function declineGrabsOfHash (hash, { episode = null, reason = 'removed' }
     if (episode != null && Number(row.episode) !== Number(episode)) continue
     delete cache.grabs[key]
     cache.declined[key] = { at: Date.now(), reason }
+    forgetSeen(wanted, key)
     declined++
   }
-  if (declined) {
-    delete cache.seenHashes[wanted]
-    saveLedger()
-  }
+  if (declined) saveLedger()
   return declined
 }
 

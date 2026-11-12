@@ -145,6 +145,41 @@ try {
   await call('seasonal:undeclineGrab', { anilistId: 7, episode: 3 })
   assert.equal(flags(7, 3).declined, false, 'Retry clears it')
 
+  // A release that holds several episodes (a pack) and was taken for one of them was "already taken" for every other episode
+  // for 45 days: the next episode got another release, or nothing when the pack was the only one (owner 2026-11-11: "doing
+  // anything as final is scary"; audit row A17). Asked for an episode, the record answers for that episode.
+  {
+    const seenAt = (infoHash, anilistId, episode) => call('seasonal:ledgerFlags', { infoHash, anilistId, episode }).seenHash
+    const anyEpisode = (infoHash) => call('seasonal:ledgerFlags', { infoHash }).seenHash
+    const pack = '9'.repeat(40)
+    await call('seasonal:upsertGrab', { anilistId: 30, episode: 3, status: 'ready', hash: pack })
+    assert.equal(seenAt(pack, 30, 3), true, 'taken for episode 3: not picked for it again')
+    assert.equal(seenAt(pack, 30, 4), false, 'the same pack is not "already taken" for episode 4')
+    assert.equal(seenAt(pack, 31, 3), false, 'nor for another show')
+    assert.equal(anyEpisode(pack), true, 'asked without an episode: as before')
+    // Episode 3 is watched and its record goes: the pack is still free for episode 4, and still taken for episode 3.
+    await call('seasonal:pruneByProgress', { 30: 3 })
+    assert.equal(flags(30, 3).grabStatus, null)
+    assert.deepEqual([seenAt(pack, 30, 3), seenAt(pack, 30, 4)], [true, false])
+    // Taken for episode 4 as well; then episode 4's download fails: episode 3's note stays.
+    await call('seasonal:upsertGrab', { anilistId: 30, episode: 4, status: 'downloading', hash: pack })
+    assert.deepEqual([seenAt(pack, 30, 3), seenAt(pack, 30, 4)], [true, true])
+    await call('seasonal:upsertGrab', { anilistId: 30, episode: 4, status: 'failed', reason: 'enqueue_failed', hash: pack })
+    assert.deepEqual([seenAt(pack, 30, 3), seenAt(pack, 30, 4), anyEpisode(pack)], [true, false, true], 'one episode forgotten, the other kept')
+    // A release whose download moved nothing is left out for every episode, for its day.
+    await call('seasonal:upsertGrab', { anilistId: 30, episode: 5, status: 'failed', reason: 'dead_swarm', hash: 'f9'.repeat(20) })
+    assert.deepEqual([seenAt('f9'.repeat(20), 30, 5), seenAt('f9'.repeat(20), 30, 6)], [true, true])
+    // "Already on disk" is noted for its episode too.
+    await call('seasonal:markSeen', { infoHash: '8'.repeat(40), anilistId: 30, episode: 7 })
+    assert.deepEqual([seenAt('8'.repeat(40), 30, 7), seenAt('8'.repeat(40), 30, 8)], [true, false])
+    // A mark from before this change has no note of its episodes: it counts for the episode whose record still names the release.
+    const old = '7'.repeat(40)
+    await call('seasonal:markSeen', { infoHash: old })
+    await call('seasonal:upsertGrab', { anilistId: 33, episode: 2, status: 'queued', hash: old })
+    assert.deepEqual([seenAt(old, 33, 2), seenAt(old, 33, 3), anyEpisode(old)], [true, false, true])
+    for (const [id, episode] of [[30, 4], [30, 5], [33, 2]]) await call('seasonal:dismissGrab', { anilistId: id, episode })
+  }
+
   // A release given up for moving nothing is left out of automatic picks for a day, not for good (owner 2026-11-11: "doing anything
   // as final is scary"); one that was really downloaded stays "tried". The record says when it was written, so a given-up episode
   // can be looked at again a day later.
@@ -353,6 +388,35 @@ try {
     assert.equal(stopped.reason, 'aborted', JSON.stringify(stopped))
     assert.deepEqual(readdirSync(cancelled), [], 'a cancelled download leaves no file and no .part')
     assert.equal(await cancel(null, 'dl-3'), false, 'a finished download is no longer cancellable')
+  }
+
+  // An episode's record had no age: a row nothing touches (a show that left the lists; a row beyond the newest 100, which are
+  // the only ones compared with the downloads) claimed its episode for good (audit row A38). After 60 days it claims nothing,
+  // and it is dropped when the record is next loaded.
+  {
+    const { pruneLedger, GRAB_ROW_MAX_AGE_MS } = await import('./ledger.js')
+    const clock = Date.now
+    await call('seasonal:upsertGrab', { anilistId: 51, episode: 1, status: 'ready', hash: '5a'.repeat(20) })
+    await call('seasonal:upsertGrab', { anilistId: 51, episode: 2, status: 'failed', reason: 'no_result' })
+    assert.equal(flags(51, 1).claimedEpisode, true)
+    try {
+      Date.now = () => clock() + GRAB_ROW_MAX_AGE_MS - 60_000
+      assert.equal(flags(51, 1).claimedEpisode, true, 'within 60 days the row still claims its episode')
+      Date.now = () => clock() + GRAB_ROW_MAX_AGE_MS + 60_000
+      assert.equal(flags(51, 1).claimedEpisode, false, 'after 60 days untouched it claims nothing: the episode is looked at again')
+      assert.equal(flags(51, 1).grabStatus, 'ready', 'the row is still there until the record is loaded again')
+      pruneLedger(Date.now())
+      assert.deepEqual([flags(51, 1).grabStatus, flags(51, 2).grabStatus], [null, null], 'then both old rows are dropped')
+    } finally { Date.now = clock }
+    // A row that is touched starts its age again.
+    await call('seasonal:upsertGrab', { anilistId: 51, episode: 3, status: 'ready', hash: '5b'.repeat(20) })
+    try {
+      Date.now = () => clock() + GRAB_ROW_MAX_AGE_MS - 60_000
+      await call('seasonal:upsertGrab', { anilistId: 51, episode: 3, status: 'ready', hash: '5b'.repeat(20), title: 'seen again' })
+      Date.now = () => clock() + GRAB_ROW_MAX_AGE_MS + 60_000
+      assert.equal(flags(51, 3).claimedEpisode, true)
+    } finally { Date.now = clock }
+    await call('seasonal:dismissGrab', { anilistId: 51, episode: 3 })
   }
 
   console.log(`ipc selftest ok (${electron.handlers.size} handlers, ${invoked.length} preload channels, built-in download progress and cancel)`)
