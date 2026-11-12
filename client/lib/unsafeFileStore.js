@@ -1,7 +1,9 @@
+import { basename } from 'node:path'
 import FSChunkStore from 'fs-chunk-store'
 import { dangerousTorrentFileIndexes, isDangerousTorrentFileName } from '../../common/modules/torrentSafety.js'
 import { keepSmallOnDisk } from './sparseFiles.js'
 import { refusedWritePlaces } from './writePlaces.js'
+import { settleFolder } from './heldFiles.js'
 
 /**
  * Whether a path this store made names a stream inside a file: on Windows, a colon in its last part. Windows reads
@@ -37,11 +39,27 @@ export function storePathNamesStream (storePath, platform = process.platform) {
  *
  * It also keeps an episode the viewer did not ask for from taking its whole length on disk for the few bytes of a piece it
  * shares with a wanted neighbour (`prepare`).
+ *
+ * And it decides where a new download is written (heldFiles.js): one that names a file another download holds goes into a
+ * folder of its own, so no download's bytes are ever written into another's file. This is the one moment the folder can be
+ * chosen: the file list has just arrived and nothing has been opened yet.
  */
 export default class UnsafeFileGuardStore extends FSChunkStore {
   constructor (chunkLength, opts = {}) {
+    /** The folder the download was added to; the places inside it are judged from here. */
+    const addedTo = opts.path
+    const settled = opts.settleFolder && opts.torrent && opts.path && Array.isArray(opts.files) ? settleFolder(opts.torrent, opts.path, opts.files) : null
+    if (settled?.moved) {
+      opts = { ...opts, path: settled.folder }
+      // The engine and the app read a download's folder from here: its saved record, its free space, its files to remove.
+      opts.torrent.path = settled.folder
+      opts.torrent._separateFolder = { folder: settled.folder, because: settled.because }
+    }
     super(chunkLength, opts)
     this.torrent = opts.torrent || null
+    this.addedTo = addedTo || null
+    /** @type {Error | null} Set when a file's place turned out wrong at its first write: nothing more is written. */
+    this.stopped = null
     // The torrent's own number of each file: the list below loses the refused ones.
     this.files.forEach((file, index) => { file.index = index })
     // Judged three times, refused on any: by the name the torrent gives the file, by the path this store itself made for it,
@@ -53,8 +71,10 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
     const byWrittenPath = this.files.flatMap((file, index) => isDangerousTorrentFileName(file.path) || storePathNamesStream(file.path) ? [index] : [])
     // And by place: never into the app's own cache folder, nor onto something that already exists under another spelling of
     // its name (writePlaces.js). Judged on disk, when the store is made.
-    const byPlace = opts.path ? refusedWritePlaces(this.files.map((file) => file.path), opts.path) : []
-    const refusedIndexes = [...new Set([...byName, ...byWrittenPath, ...byPlace])].sort((a, b) => a - b)
+    const byPlace = addedTo ? refusedWritePlaces(this.files.map((file) => file.path), addedTo) : []
+    // And a file another download holds that no folder of its own could be found for (heldFiles.js): never written.
+    const byHolder = settled?.refused || []
+    const refusedIndexes = [...new Set([...byName, ...byWrittenPath, ...byPlace, ...byHolder])].sort((a, b) => a - b)
     /** @type {number[]} */
     this.refusedFileIndexes = refusedIndexes
     /** @type {Set<number>} Pieces holding some refused byte. */
@@ -117,9 +137,28 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
     file.prepared = true
   }
 
+  /**
+   * The place of a file, looked at again right before its first bytes are written (the first look was when the store was made,
+   * and saw nothing of a place that was not there yet). A place that is wrong now stops the download: by now the engine may
+   * hold pieces of the file's neighbours, so the file cannot quietly be left out as at the start. Added again (or after a
+   * restart) the release is judged from the start, and gets its other files.
+   * @param {{ path: string, placeSeen?: boolean }} file
+   */
+  placeStillRight (file) {
+    if (file.placeSeen || !this.addedTo) return true
+    file.placeSeen = true
+    return !refusedWritePlaces([file.path], this.addedTo).length
+  }
+
   put (index, buf, cb) {
+    if (this.stopped) return queueMicrotask(() => cb?.(this.stopped))
     const fresh = this.closed ? [] : (this.chunkMap[index] || []).filter(({ file, from, to }) => to > from && !file.prepared && !this.refusedFiles.has(file))
     if (!fresh.length) return this.write(index, buf, cb)
+    const wrong = fresh.filter(({ file }) => !this.placeStillRight(file))
+    if (wrong.length) {
+      this.stopped = new Error(`${this.torrent?.name || 'A download'} was stopped: "${basename(wrong[0].file.path)}" would have been written over something that is not its own. Add it again to get its other files.`)
+      return queueMicrotask(() => cb?.(this.stopped))
+    }
     Promise.all(fresh.map(({ file }) => (file.preparing ??= this.prepare(file)))).then(() => this.write(index, buf, cb))
   }
 

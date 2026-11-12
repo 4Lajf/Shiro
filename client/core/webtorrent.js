@@ -13,7 +13,7 @@ import { openStreamServer, streamAddress, STREAM_HOST } from '@client/lib/stream
 import { normalizeTorrentInfoHash, validateAutoGrabStagePayload } from '@/modules/seasonal/grab/torrentPayload.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { spawn } from 'node:child_process'
-import { dirname } from 'node:path'
+import { basename, dirname } from 'node:path'
 import Metadata from '@client/lib/metadata.js'
 import Cache from '@client/lib/torrentcache.js'
 import { removeTorrentFiles, filesOnDisk } from '@client/lib/torrentFiles.js'
@@ -697,6 +697,9 @@ export default class TorrentClient extends WebTorrent {
       path,
       // Dangerous files never touch the disk, even through a boundary piece (`enforceTorrentSafety`).
       store: UnsafeFileGuardStore,
+      // A new download that names a file another download holds is written into a folder of its own (heldFiles.js). One with
+      // a saved folder stays there: that was decided when it was first added.
+      storeOpts: { settleFolder: !cacheText(cache?.downloadPath) },
       // The list from Settings joins below, once the release has said whether it is private.
       announce: ownTrackers,
       bitfield: cache?._bitfield,
@@ -777,6 +780,10 @@ export default class TorrentClient extends WebTorrent {
     })
     if (this.destroyed || torrent.destroyed) return
 
+    if (torrent._separateFolder && !torrent._separateFolder.told) {
+      torrent._separateFolder.told = true
+      this.dispatch('info', `${torrent.name} is saved in a folder of its own, "${basename(torrent._separateFolder.folder)}": ${torrent._separateFolder.because || 'another download'} already has a file under the same name.`)
+    }
     // The files are known: from here `applySelection` decides what downloads, and decides again whenever a file finishes.
     for (const file of torrent.files) file.once('done', () => this.onFileDone(torrent))
     // A download that does not fit on disk is not started.

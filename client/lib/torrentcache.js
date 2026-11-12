@@ -2,6 +2,7 @@ import { join } from 'path'
 import { mkdir, readFile, writeFile, unlink, access, readdir } from 'fs/promises'
 import parseTorrent from 'parse-torrent'
 import bencode from 'bencode'
+import { protectWritePlace } from './writePlaces.js'
 
 export default class Cache {
 
@@ -11,6 +12,7 @@ export default class Cache {
    */
   constructor(torrentPath) {
     const targetPath = join(torrentPath, 'shiru-cache')
+    protectWritePlace(targetPath) // No release writes into it, wherever the release itself is written (writePlaces.js).
     this.cacheFolder = mkdir(targetPath, { recursive: true }).then(() => targetPath)
   }
 

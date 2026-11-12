@@ -11,7 +11,8 @@ import parseTorrent from 'parse-torrent'
 import bencode from 'bencode'
 import FSChunkStore from 'fs-chunk-store'
 import UnsafeFileGuardStore from '../client/lib/unsafeFileStore.js'
-import { refusedWritePlaces, CACHE_FOLDER_NAME } from '../client/lib/writePlaces.js'
+import { refusedWritePlaces, protectWritePlace, protectedWritePlaces, CACHE_FOLDER_NAME } from '../client/lib/writePlaces.js'
+import Cache from '../client/lib/torrentcache.js'
 
 let passed = 0
 const ok = async (name, fn) => { await fn(); passed++; console.log(`  ok ${name}`) }
@@ -35,12 +36,12 @@ async function release (top, files) {
   const parsed = await parseTorrent(bencode.encode({ info }))
   return parsed.files.map((file) => ({ path: file.path, name: file.name, length: file.length, offset: file.offset }))
 }
-const storeOf = (Store, files) => new Store(16384, { files: files.map((file) => ({ ...file })), path: downloads, length: files.length * 10, name: 'x' })
+const storeOf = (Store, files, folder = downloads) => new Store(16384, { files: files.map((file) => ({ ...file })), path: folder, length: files.length * 10, name: 'x' })
 const put = (store, bytes) => new Promise((resolve) => store.put(0, bytes, (error) => resolve(error || null)))
 const close = (store) => new Promise((resolve) => store.close(() => resolve()))
 /** Write a release through a store: every file gets ten letters X. @returns {Promise<number[]>} the store's refused indexes (none for the plain store) */
-async function write (Store, files) {
-  const store = storeOf(Store, files)
+async function write (Store, files, folder = downloads) {
+  const store = storeOf(Store, files, folder)
   await put(store, Buffer.from('X'.repeat(files.length * 10)))
   await close(store)
   return store.refusedFileIndexes || []
@@ -133,6 +134,79 @@ try {
   } else {
     console.log('  (no Windows short names on this drive: that check is skipped)')
   }
+
+  await ok('a release written under a PARENT of the download folder (AutoGrab\'s own folder) is kept out of the cache the engine made', async () => {
+    // AutoGrab's folder is `root`, the download folder from Settings is `root/downloads`: the cache is "downloads/shiru-cache" from there.
+    const top = path.basename(downloads)
+    const files = await release(top, [[CACHE_FOLDER_NAME, RECORD], [CACHE_FOLDER_NAME, 'planted'], ['Show - 01.mkv']])
+    const paths = files.map((file) => path.join(root, file.path))
+    // The hazard, as the audit measured it: judged from the folder the release is written to alone, the cache is not seen.
+    assert.deepEqual(refusedWritePlaces(paths, root, { protectedFolders: [] }), [], 'without the engine\'s word the two files are let through')
+    // The engine tells every cache folder it makes (torrentcache.js does, when the cache is made).
+    const made = new Cache(downloads)
+    assert.equal(await made.cacheFolder, cache)
+    assert.ok(protectedWritePlaces().includes(path.resolve(cache)), 'the cache folder is registered by its whole path')
+    assert.deepEqual(refusedWritePlaces(paths, root), [0, 1])
+    assert.deepEqual(await write(UnsafeFileGuardStore, files, root), [0, 1], 'the store refuses both; the episode beside them is written')
+    assert.deepEqual(before().cache, untouched.cache, 'the cache holds what it held, and nothing more')
+    assert.ok(existsSync(path.join(downloads, 'Show - 01.mkv')))
+    // By another spelling of the way there too (letter case; on Windows the short name of the download folder or of the cache).
+    const downloadsShort = shortNameOf(root, top)
+    for (const [first, second] of [...(FOLDS_CASE ? [[top.toUpperCase(), 'SHIRU-CACHE']] : []), ...(downloadsShort ? [[downloadsShort, CACHE_FOLDER_NAME]] : []), ...(cacheShort ? [[top, cacheShort]] : [])]) {
+      assert.deepEqual(await write(UnsafeFileGuardStore, await release(first, [[second, RECORD], [second, 'planted']]), root), [0, 1], `${first}/${second}`)
+      assert.deepEqual(before().cache, untouched.cache, `${first}/${second}`)
+    }
+    // A cache folder the viewer has moved away from stays kept out of; a folder that was never a cache is not.
+    const old = path.join(root, 'old-downloads')
+    mkdirSync(path.join(old, 'kept'), { recursive: true })
+    protectWritePlace(path.join(old, 'kept'))
+    protectWritePlace('not a whole path')
+    assert.deepEqual(refusedWritePlaces([path.join(old, 'kept', 'x'), path.join(old, 'free', 'x')], old), [0])
+    assert.ok(!protectedWritePlaces().includes(path.resolve('not a whole path')))
+  })
+
+  await ok('a place that was not there when the download was added is looked at again before its first bytes are written', async () => {
+    // Added while "Later" does not exist: nothing to refuse yet.
+    const files = await release('Later', [[RECORD], ['Later - 01.mkv']])
+    const store = storeOf(UnsafeFileGuardStore, files)
+    assert.deepEqual(store.refusedFileIndexes, [])
+    // Before anything of it is written, "Later" comes to be a link into the app's cache.
+    try {
+      symlinkSync(cache, path.join(downloads, 'Later'), 'junction'); links.push(path.join(downloads, 'Later'))
+    } catch (error) {
+      console.log(`     (no link could be made here: ${error.code}; skipped)`)
+      await close(store)
+      return
+    }
+    const error = await put(store, Buffer.from('X'.repeat(20)))
+    assert.match(String(error?.message), /was stopped: ".+" would have been written over something that is not its own/, 'the write is refused, in words the viewer can read')
+    assert.deepEqual(before().cache, untouched.cache, 'the cache holds what it held')
+    assert.ok(!existsSync(path.join(cache, 'Later - 01.mkv')), 'the file beside it is not written either: the download is stopped')
+    assert.ok(await put(store, Buffer.from('X'.repeat(20))), 'and stays stopped')
+    await close(store)
+    assert.deepEqual(before().cache, untouched.cache)
+    // Added again, the release is judged from the start: the files that would land in the cache are left out.
+    assert.deepEqual(storeOf(UnsafeFileGuardStore, files).refusedFileIndexes, [0, 1])
+
+    if (WINDOWS) {
+      // A short name that opens nothing when the download is added, and another download's folder by the time it writes.
+      const late = 'Latecomer Show [1080p]'
+      const guess = 'LATECO~1'
+      const sneaky = await release(guess, [['Latecomer - 01.mkv']])
+      const waiting = storeOf(UnsafeFileGuardStore, sneaky)
+      assert.deepEqual(waiting.refusedFileIndexes, [], 'nothing is there yet')
+      mkdirSync(path.join(downloads, late))
+      writeFileSync(path.join(downloads, late, 'Latecomer - 01.mkv'), 'the latecomer')
+      if (shortNameOf(downloads, late) === guess) {
+        assert.ok(await put(waiting, Buffer.from('X'.repeat(10))), 'refused at the first write')
+        assert.equal(readFileSync(path.join(downloads, late, 'Latecomer - 01.mkv'), 'latin1'), 'the latecomer')
+        console.log(`     a short name that came to be another download's folder after the add: ${guess}`)
+      } else {
+        console.log('     (this drive gave the new folder another short name: that part is skipped)')
+      }
+      await close(waiting)
+    }
+  })
 
   await ok('what it costs: the time to judge 2,000 files of one release is printed, and stays within seconds', async () => {
     const many = Array.from({ length: 2000 }, (_, i) => path.join(downloads, 'Big Pack', `Season ${1 + (i % 4)}`, `Big Pack - ${String(i).padStart(4, '0')}.mkv`))

@@ -12,6 +12,16 @@ import path from 'node:path'
  * and a link to it are the same place), another spelling by the folder's own listing (a name that opens but is not listed is
  * an alias). A link inside the download folder that is listed under its own name is the viewer's own and is left alone.
  *
+ * The cache folder is not only the one under the folder a release is written to. AutoGrab can have a folder of its own, and
+ * when that is a parent of the download folder from Settings (D:\Anime and D:\Anime\Downloads) a release written under the
+ * parent reaches the cache as "Downloads/shiru-cache/..." (security audit 2026-11-12, fourth pass). So the engine tells this
+ * module every cache folder it makes, by its whole path (`protectWritePlace`, called by torrentcache.js), and a release is
+ * kept out of each of them wherever it is written from.
+ *
+ * And the look is taken twice: when a release's store is made, and again right before the first bytes go into each file
+ * (unsafeFileStore.js). A place that was not there at the first look (a folder that came to be a link since, a short name
+ * that has come to open another download's folder) is seen at the second.
+ *
  * What it costs, when a release's store is made: one look per file (does it exist already), and per FOLDER of the release its
  * real path once and, on Windows, one look and one listing per level that exists. Measured 2026-11-12 on this PC while it was
  * busy: see scripts/write-places-selftest.mjs, which prints the time for 2,000 files.
@@ -20,8 +30,23 @@ import path from 'node:path'
 /** The app's cache folder inside the download folder (torrentcache.js). */
 export const CACHE_FOLDER_NAME = 'shiru-cache'
 
+/** @type {Set<string>} The app's own folders no release writes into, by whole path: every cache folder the engine made. */
+const protectedPlaces = new Set()
+
+/**
+ * Keep every release out of this folder of the app's own. It stays kept out of for as long as the app runs: a cache folder
+ * the viewer has moved away from in Settings still holds the records of the downloads made there.
+ * @param {string} folder a whole path
+ */
+export function protectWritePlace (folder) {
+  if (typeof folder === 'string' && folder.trim() && path.isAbsolute(folder)) protectedPlaces.add(path.resolve(folder))
+}
+
+/** The folders registered so far (for tests and for a look at what the engine told). */
+export const protectedWritePlaces = () => [...protectedPlaces]
+
 /** A path as the disk has it: the real path of its deepest part that exists, plus the rest as written. Null when nothing of it exists. */
-function realOf (target) {
+export function realOf (target) {
   let rest = []
   let at = path.resolve(target)
   for (;;) {
@@ -49,13 +74,15 @@ const folded = (name) => name.normalize('NFC').toLowerCase()
  * The indexes of the files a release must not write, by place.
  * @param {string[]} filePaths the paths the store made for the release's files
  * @param {string} downloadFolder the folder the release is written under
- * @param {{ cacheName?: string, platform?: string }} [o]
+ * @param {{ cacheName?: string, platform?: string, protectedFolders?: string[] }} [o] `protectedFolders`: the app's own
+ *   folders by whole path (default: the ones the engine registered)
  * @returns {number[]}
  */
-export function refusedWritePlaces (filePaths, downloadFolder, { cacheName = CACHE_FOLDER_NAME, platform = process.platform } = {}) {
+export function refusedWritePlaces (filePaths, downloadFolder, { cacheName = CACHE_FOLDER_NAME, platform = process.platform, protectedFolders = [...protectedPlaces] } = {}) {
   if (!downloadFolder || !Array.isArray(filePaths) || !filePaths.length) return []
   const base = path.resolve(downloadFolder)
-  const cache = realOf(path.join(base, cacheName))
+  // The cache under this very folder, and every cache folder the engine made, each as the disk has it now.
+  const caches = [...new Set([path.join(base, cacheName), ...protectedFolders].map((folder) => realOf(folder)).filter(Boolean))]
   /** @type {Map<string, Set<string> | null>} a folder's own listing, folded; null when it cannot be read */
   const listings = new Map()
   const listed = (folder) => {
@@ -100,7 +127,7 @@ export function refusedWritePlaces (filePaths, downloadFolder, { cacheName = CAC
     // The file itself: only one that is there already can be a link or be reached by its short name.
     const there = folder.state === 'own' && fs.existsSync(target)
     const real = there ? realOf(target) : folder.real && path.join(folder.real, path.basename(target))
-    if (cache && real && isInside(real, cache)) return [index]
+    if (real && caches.some((cache) => isInside(real, cache))) return [index]
     if (there && platform === 'win32') {
       const names = listed(dir)
       if (names && !names.has(folded(path.basename(target)))) return [index]
