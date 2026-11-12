@@ -257,7 +257,7 @@ try {
     const handedOf = async (names, selection) => {
       electron.bodies.length = 0
       const before = electron.requests.length
-      const answer = await enqueue({}, { ...client, nzbContent: post(names), ...(selection ? { selection } : {}) })
+      const answer = await enqueue(FROM_APP, { ...client, nzbContent: post(names), ...(selection ? { selection } : {}) })
       const handed = electron.bodies.find((body) => body.includes('<nzb'))
       if (!handed) assert.equal(electron.requests.length, before, 'nothing was sent to the download program')
       return { answer, names: handed ? names.filter((name) => handed.includes(`&quot;${name}&quot;`)) : null, text: handed }
