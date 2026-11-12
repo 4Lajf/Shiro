@@ -138,8 +138,7 @@ Object.assign(seasonal, {
     const ev = ledger.grabs[`${anilistId}:${episode}`]
     return { seenHash: !!infoHash && ledger.seen.has(infoHash), claimedEpisode: !!ev && ['queued', 'downloading', 'ready'].includes(ev.status), declined: !!ledger.declined?.has(`${anilistId}:${episode}`),
       grabStatus: ev?.status || null, grabReason: ev?.reason || null, grabHash: ev?.hash || null, deadRetries: Number(ev?.deadRetries) || 0, grabUpdatedAt: Number(ev?.updatedAt) || 0,
-      grabNzbJob: ev?.nzbJob || null, nzbFailed: Array.isArray(ev?.nzbFailed) ? ev.nzbFailed : [],
-      besideLost: ev?.besideLost || null }
+      grabNzbJob: ev?.nzbJob || null, nzbFailed: Array.isArray(ev?.nzbFailed) ? ev.nzbFailed : [] }
   },
   // The Usenet download program's answer about a job (`jobs.outcome`; null: still running).
   nzbJobOutcome: async (opts) => { jobs.asked.push(opts); return jobs.outcome },
@@ -156,6 +155,9 @@ Object.assign(seasonal, {
   getStatus: async () => ({}),
   getLedger: async () => ({ seenHashes: {}, seenGuids: {}, grabs: ledger.grabs })
 })
+// The downloads of an episode that lost to a second one (besideRace.js), as the app's own record reader gives them.
+const flagsOf = seasonal.ledgerFlags
+seasonal.ledgerFlags = async (o) => ({ ...(await flagsOf(o)), besideLost: ledger.grabs[`${o.anilistId}:${o.episode}`]?.besideLost || null })
 
 await import('fake-indexeddb/auto')
 const electron = await import(electronStub)
