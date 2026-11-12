@@ -1,6 +1,7 @@
 import FSChunkStore from 'fs-chunk-store'
 import { dangerousTorrentFileIndexes, isDangerousTorrentFileName } from '../../common/modules/torrentSafety.js'
 import { keepSmallOnDisk } from './sparseFiles.js'
+import { refusedWritePlaces } from './writePlaces.js'
 
 /**
  * Whether a path this store made names a stream inside a file: on Windows, a colon in its last part. Windows reads
@@ -50,7 +51,10 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
     // (security audit 2026-11-11, second pass: a name ending in a separator was written as the program before it).
     const byName = Array.isArray(opts.files) ? dangerousTorrentFileIndexes(opts.files) : []
     const byWrittenPath = this.files.flatMap((file, index) => isDangerousTorrentFileName(file.path) || storePathNamesStream(file.path) ? [index] : [])
-    const refusedIndexes = [...new Set([...byName, ...byWrittenPath])].sort((a, b) => a - b)
+    // And by place: never into the app's own cache folder, nor onto something that already exists under another spelling of
+    // its name (writePlaces.js). Judged on disk, when the store is made.
+    const byPlace = opts.path ? refusedWritePlaces(this.files.map((file) => file.path), opts.path) : []
+    const refusedIndexes = [...new Set([...byName, ...byWrittenPath, ...byPlace])].sort((a, b) => a - b)
     /** @type {number[]} */
     this.refusedFileIndexes = refusedIndexes
     /** @type {Set<number>} Pieces holding some refused byte. */
