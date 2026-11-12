@@ -13,7 +13,7 @@ import { resolveVerifiedTorrentStagePayload } from './torrentPayload.js'
 import { servedFileIndexHints } from '../../torrentDelivery.js'
 import { nzbFetchAuth } from './usenetIndexers.js'
 import { nzbDownloadUrl, servedNzbSelection } from './nzbDelivery.js'
-import { nzbJobOf, postOf } from './nzbJobRetry.js'
+import { nzbJobOf, postOf, failedPostsOf, withFailedPost } from './nzbJobRetry.js'
 import { releaseIndexClient } from './releaseIndexClient.js'
 import Debug from 'debug'
 
@@ -346,8 +346,90 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
   }
 }
 
+/** What the built-in Usenet download says went wrong, by what can be done about it (seasonal/usenetFetch.js reasons). */
+const DIRECT = {
+  // The post itself cannot be had this way. A download program can repair missing or damaged parts and unpack archives.
+  program_helps: ['needs_extraction', 'incomplete', 'corrupt'],
+  // Never this post again for this episode (when no program is set to try it).
+  post: ['needs_extraction', 'incomplete', 'corrupt', 'bad_nzb'],
+  disk: ['no_space', 'cannot_write']
+}
+
 /**
- * Hand NZB to SABnzbd / NZBGet.
+ * The built-in Usenet download of an automatic download (owner 2026-11-11 "include built in usent edownlaoder"): the same
+ * call the release window makes (ReleaseSearch.svelte `queueNzb`), into the folder downloads go to, of the files the server
+ * proved or, with none proved, the post's videos and what belongs to them.
+ * @returns {Promise<{ done: any } | { next: 'program' } | { failed: any }>} `done`: the episode is here; `next`: the download
+ *   program is the route for this post; `failed`: the hand-over's result
+ */
+async function downloadNzbBuiltIn ({ item, target, event, served, usenet, nzbUrl, programSet }) {
+  const row = { ...(event || {}), title: item.title, link: nzbUrl }
+  // AutoGrab's own folder when it has one, else the app's. Never a temporary folder: with none chosen the viewer is asked
+  // where downloads go, and this download starts at a later check.
+  const destDir = String(getSeasonalSettings().downloadPath || settings.value?.torrentPathNew || '').trim()
+  if (!destDir) {
+    try { (await import('@/modules/downloadFolder.js')).askForAutomaticDownload() } catch (_) {}
+    return { failed: await failed(target, { cause: 'usenet_no_folder' }, row) }
+  }
+  let direct
+  try {
+    direct = await SEASONAL.downloadNzbDirect({
+      nzbUrl,
+      ...nzbFetchAuth(nzbUrl, usenet),
+      provider: usenet.provider,
+      destDir,
+      name: item.title || target.displayTitle,
+      selection: servedNzbSelection(served?.selectedFiles) || { automatic: true }
+    })
+  } catch (e) {
+    debug('the built-in Usenet download threw', e?.message || e)
+    direct = { ok: false, reason: 'connection' }
+  }
+  if (direct?.ok) {
+    const ready = {
+      ...(event || {}),
+      anilistId: target.anilistId,
+      episode: target.nextEpisode,
+      status: /** @type {const} */ ('ready'),
+      reason: /** @type {const} */ ('usenet_downloaded'),
+      group: event?.group,
+      hash: item.infoHash || undefined,
+      title: item.title,
+      link: nzbUrl,
+      displayTitle: target.displayTitle,
+      cover: target.cover,
+      updatedAt: Date.now(),
+      // Where the file is: nothing else holds it (the torrent engine does not).
+      detail: { cause: 'usenet_downloaded', path: direct.path || null },
+      nzbJob: null
+    }
+    await SEASONAL.upsertGrab(ready)
+    if (item.infoHash) {
+      try { await SEASONAL.markSeen({ infoHash: item.infoHash, title: item.title, anilistId: target.anilistId, episode: target.nextEpisode }) } catch (_) {}
+    }
+    debug(`downloaded over Usenet ${target.displayTitle} ep${target.nextEpisode}`)
+    try {
+      const { notifyGrabReady } = await import('./notify.js')
+      await notifyGrabReady(ready, { force: true })
+    } catch (_) {}
+    return { done: { ok: true, usenetDownloaded: true, event: ready } }
+  }
+  const reason = String(direct?.reason || 'connection')
+  debug('the built-in Usenet download did not finish', reason)
+  if (programSet && (reason === 'no_provider' || DIRECT.program_helps.includes(reason))) return { next: 'program' }
+  if (DIRECT.post.includes(reason)) {
+    // Remembered for this episode, so the next check picks without this post (client.js reads `nzbFailed`).
+    let failedPosts = []
+    try { failedPosts = failedPostsOf(await SEASONAL.ledgerFlags({ anilistId: target.anilistId, episode: target.nextEpisode })) } catch (_) {}
+    return { failed: await failed(target, { cause: 'usenet_post_unusable' }, { ...row, nzbFailed: withFailedPost(failedPosts, postOf(item)) }) }
+  }
+  if (DIRECT.disk.includes(reason)) return { failed: await failed(target, { cause: 'usenet_not_saved' }, row) }
+  return { failed: await failed(target, { cause: 'usenet_server_trouble' }, row) }
+}
+
+/**
+ * A Usenet post for an automatic download: the built-in downloader when a Usenet account is set, SABnzbd / NZBGet for what
+ * it cannot do and when no account is set.
  * @param {{ item: any, target: any, event?: any, served: { selectedFiles?: Array<{ index: number, path: string | null }> } }} opts
  */
 async function enqueueNzbCandidate ({ item, target, event, served }) {
@@ -363,6 +445,16 @@ async function enqueueNzbCandidate ({ item, target, event, served }) {
       cause: 'usenet_key_missing',
       message: `This download is on ${item.nzb?.indexer || 'a Usenet site'}. Add your key for that site in Settings → Seasonal → Usenet to download it.`
     }, { ...(event || {}) })
+  }
+  const programSet = !!(String(usenet.clientUrl || '').trim() && String(usenet.clientApiKey || '').trim())
+  if (String(usenet.provider?.host || '').trim()) {
+    const builtIn = await downloadNzbBuiltIn({ item, target, event, served, usenet, nzbUrl, programSet })
+    if ('done' in builtIn) return builtIn.done
+    if ('failed' in builtIn) return builtIn.failed
+  } else if (!programSet) {
+    // Usenet is on with neither an account nor a program: nothing to hand it to (usenetReady.js keeps such picks away; this
+    // is for a setting changed since the pick).
+    return failed(target, { cause: 'usenet_not_set_up' }, { ...(event || {}), title: item.title, link: nzbUrl })
   }
   const res = await SEASONAL.enqueueNzb({
     client: usenet.client || 'sabnzbd',
