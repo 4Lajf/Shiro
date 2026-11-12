@@ -9,12 +9,14 @@
  */
 
 /**
- * A name as two members' names are compared: capitals, accents, spaces and characters that show as nothing aside.
+ * A name as two members' names are compared: capitals, accents, spaces and characters that show as nothing aside (everything
+ * Unicode marks as ignorable in display, the control and format characters, and the braille blank). Letters of another
+ * alphabet that look like these are NOT folded: "Smoke" with a Cyrillic o is another name here.
  * @param {unknown} name
  * @returns {string}
  */
 export function foldName (name) {
-  return String(typeof name === 'string' ? name : '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[\s\u00ad\u200b-\u200f\u2060-\u2064\ufeff]+/g, '')
+  return String(typeof name === 'string' ? name : '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[\s\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}\u2800]+/gu, '')
 }
 
 /**
