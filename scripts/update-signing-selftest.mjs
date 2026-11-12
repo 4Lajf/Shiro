@@ -86,8 +86,13 @@ await ok('no key is made on a build server, inside a repository, with a weak or 
   notDone(command('update-key.mjs', ['new', fresh], [PASS, PASS + 'x']), /two passphrases differ/, 'two different passphrases')
   assert.ok(!existsSync(fresh), 'not even the folder is made')
   // A folder inside a repository: this one's own scripts folder, and a made-up repository.
-  notDone(command('update-key.mjs', ['new', path.join(here, 'keys-here')], [PASS, PASS]), /inside a repository/, 'inside this repository')
-  assert.ok(!existsSync(path.join(here, 'keys-here')))
+  const inHere = path.join(here, 'keys-made-by-the-selftest')
+  try {
+    notDone(command('update-key.mjs', ['new', inHere], [PASS, PASS]), /inside a repository/, 'inside this repository')
+    assert.ok(!existsSync(inHere))
+  } finally {
+    rmSync(inHere, { recursive: true, force: true }) // were the refusal ever broken, no key of this test stays in the repository
+  }
   const repo = madeUpRepository('some-repo', true)
   notDone(command('update-key.mjs', ['new', path.join(repo, 'deep', 'keys')], [PASS, PASS]), /inside a repository/, 'inside a repository')
   assert.ok(!existsSync(path.join(repo, 'deep')))
