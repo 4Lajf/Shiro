@@ -101,7 +101,7 @@ async function goesThrough ({ updater, auto, sent, closed, file, names }) {
   assert.ok(existsSync(file), 'the installer is kept')
   assert.equal(await updater.readyToInstall(), true)
   assert.equal(updater.install(true), true)
-  await sleep(50)
+  await until(() => auto.calls.includes('quitAndInstall') && closed.length >= 2)
   assert.deepEqual(auto.calls, ['downloadUpdate', 'quitAndInstall'])
   assert.deepEqual(closed, ['main', 'engine'])
 }
@@ -133,7 +133,7 @@ await ok('an installer with a true note: offered and installed, its note asked f
 async function refusedAtDownload (made, why) {
   const { updater, auto, sent, closed, file, names } = made
   auto.emit('update-available', { version: '6.5.0' })
-  await sleep(1_100)
+  await until(() => names().includes('common:onUpdateAvailable'))
   assert.ok(names().includes('common:onUpdateAvailable'), 'while it downloads the window is told an update is on its way')
   auto.emit('update-downloaded', info(file))
   await until(() => sent.some(([event]) => event === 'common:onUpdateRefused') && !existsSync(file))
