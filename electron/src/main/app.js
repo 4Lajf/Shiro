@@ -217,7 +217,7 @@ export default class App {
       if (reason === 'crashed') {
         if (++crashcount > 10) {
           await dialog.showMessageBox({ message: 'Shiru keeps closing unexpectedly.', title: 'Shiru', detail: 'It stopped several times in a row, so it will close now. The help page with fixes opens in your browser.', icon: '/renderer/public/icon_filled.png' })
-          shell.openExternal('https://github.com/RockinChaos/Shiru/wiki/faq/')
+          shell.openExternal('https://github.com/4Lajf/Shiru#readme')
         } else {
           app.relaunch()
         }

@@ -30,7 +30,7 @@ export default class Protocol {
     donate: () => shell.openExternal('https://github.com/sponsors/RockinChaos/'),
     // No `update` link: a link (any web page can carry one) must not make the app quit and install an update. Installing is started
     // from the app's own update window only (security audit 2026-11-11, second pass, row 22).
-    changelog: () => shell.openExternal('https://github.com/RockinChaos/Shiru/releases/latest'),
+    changelog: () => shell.openExternal('https://github.com/4Lajf/Shiru/releases/latest'),
     show: () => ipcMain.emit('electron:showAndFocus')
   }
 
