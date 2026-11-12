@@ -182,9 +182,27 @@ async function processTargetBody (target, settings, opts, stats) {
       return
     }
     if (state === 'done') {
-      // Finished: kept on the record, so the program is not asked again.
-      if (job && job.ended !== 'done') {
-        await SEASONAL.upsertGrab({ anilistId: target.anilistId, episode: target.nextEpisode, status: 'queued_nzb', nzbJob: { ...job, ended: 'done' }, updatedAt: Date.now() })
+      // Finished: the episode is ready (it stayed "with your Usenet app" for good before, and no "ready" note came). Kept on
+      // the record, so the program is not asked again.
+      const news = !!job && job.ended !== 'done'
+      const ready = {
+        anilistId: target.anilistId,
+        episode: target.nextEpisode,
+        status: /** @type {const} */ ('ready'),
+        reason: /** @type {const} */ ('usenet_downloaded'),
+        detail: { cause: 'usenet_downloaded', by: job?.client || 'sabnzbd' },
+        nzbJob: job ? { ...job, ended: 'done' } : null,
+        displayTitle: target.displayTitle,
+        cover: target.cover,
+        updatedAt: Date.now()
+      }
+      await SEASONAL.upsertGrab(ready)
+      // The note only when the program has just said so: a record that was marked done under the old rule becomes ready quietly.
+      if (news) {
+        try {
+          const { notifyGrabReady } = await import('./notify.js')
+          await notifyGrabReady(ready, { force: true })
+        } catch (_) {}
       }
       return
     }
