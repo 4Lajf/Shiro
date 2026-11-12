@@ -4,7 +4,7 @@
 // Run: node --experimental-default-type=module common/modules/lobbyAsks.selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
-import { lobbyCode, askLobbyJoin, makeLobbyDownloads } from './lobbyAsks.js'
+import { lobbyCode, typedLobbyCode, askLobbyJoin, makeLobbyDownloads } from './lobbyAsks.js'
 import { linkedMagnet } from './linkDownload.js'
 
 let passed = 0
@@ -56,6 +56,23 @@ await ok('an invite the viewer pasted inside the app joins at once; an unmarked 
   assert.equal(shown.length, 0)
   for (const mark of [undefined, false, 'true', 1]) assert.equal(askLobbyJoin(CODE, { fromApp: mark, join: (code) => joined.push(code), show }), 'asked', `mark ${String(mark)}`)
   assert.deepEqual(joined, [CODE], 'only the exact mark skips the question')
+})
+
+await ok('the lobby page\'s own field joins on a whole code, typed or pasted, and on a pasted link', () => {
+  // A code of this version: 16 characters and its creator's key (32 more).
+  const WHOLE = `0123456789abcdef${'a1b2c3d4'.repeat(4)}`
+  assert.equal(typedLobbyCode(WHOLE), WHOLE)
+  assert.equal(typedLobbyCode(`  ${WHOLE}\n`), WHOLE, 'spaces around a pasted code')
+  assert.equal(typedLobbyCode(WHOLE.toUpperCase()), WHOLE, 'a code is the same in capitals')
+  // While it is being typed there is no code yet: not at 16 characters (what the field took before), not one short.
+  for (const part of [WHOLE.slice(0, 1), WHOLE.slice(0, 16), WHOLE.slice(0, 47), `${WHOLE}0`, '', null, undefined, 7]) assert.equal(typedLobbyCode(part), '', String(part))
+  // The invite as the app copies it.
+  assert.equal(typedLobbyCode(`shiru://w2g/${WHOLE}`), WHOLE)
+  assert.equal(typedLobbyCode(`shiru://w2g/${WHOLE}/`), WHOLE)
+  // An invite from before hosts had keys: its code is given, so joining it says "Lobby is outdated" instead of nothing.
+  assert.equal(typedLobbyCode('shiru://w2g/0123456789abcdef'), '0123456789abcdef')
+  // Not a lobby link.
+  for (const text of ['shiru://w2g/', 'shiru://w2g/../x', `https://example.com/${WHOLE}`, `${WHOLE} and more`]) assert.equal(typedLobbyCode(text), '', text)
 })
 
 await ok('a link with no lobby code joins nothing and says so', () => {

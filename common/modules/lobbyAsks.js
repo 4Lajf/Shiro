@@ -11,6 +11,7 @@
  */
 import { linkedMagnet, shortFingerprint } from './linkDownload.js'
 import { trustQuestion, TRUST_MEANS } from './lobbyHostWords.js'
+import { creatorOf } from './lobbyHost.js'
 
 /**
  * The lobby code a link names, or '' when it names none. A code is letters and digits only (the app makes 16 of them).
@@ -19,6 +20,23 @@ import { trustQuestion, TRUST_MEANS } from './lobbyHostWords.js'
 export function lobbyCode (text) {
   const value = typeof text === 'string' ? text.trim().replace(/\/+$/, '') : ''
   return /^[a-z0-9]{8,64}$/i.test(value) ? value : ''
+}
+
+/**
+ * The lobby code in what the viewer typed or pasted into the lobby page's own field, or '' while there is none (yet).
+ *
+ * The field took the first 16 letters and digits. Since hosts have keys a lobby's code is longer (it carries its creator's key:
+ * lobbyHost.js `creatorOf`), so the field cut every code short and no lobby could be joined from it (seen 2026-11-12 with two
+ * copies of the app: the second stayed on "Join Lobby"). Now a bare code joins once it is whole, and a pasted `shiru://w2g/…`
+ * link gives whatever code it carries, so an invite from an older version is still answered ("Lobby is outdated").
+ * @param {unknown} text the field's text
+ */
+export function typedLobbyCode (text) {
+  const value = typeof text === 'string' ? text.trim() : ''
+  const link = value.match(/shiru:\/\/w2g\/([a-z0-9]+)\/?$/i)
+  const code = link ? lobbyCode(link[1]) : value
+  if (creatorOf(code)) return code.toLowerCase()
+  return link ? code : ''
 }
 
 /**

@@ -12,7 +12,7 @@
   import { settings } from '@/modules/settings.js'
   import { toast } from 'svelte-sonner'
   import { registerLeave, claimWatchTogether } from '@/modules/watchTogetherKind.js'
-  import { askLobbyJoin } from '@/modules/lobbyAsks.js'
+  import { askLobbyJoin, typedLobbyCode } from '@/modules/lobbyAsks.js'
   import Debug from 'debug'
   const debug = Debug('ui:w2g')
 
@@ -89,10 +89,10 @@
 
   let joinText
 
-  const inviteRx = /([A-z0-9]{16})/i
   function checkInvite (invite) {
     if (!invite) return
-    const match = invite?.match(inviteRx)?.[1]
+    // The whole code (lobbyAsks.js): the first 16 characters are only the start of one since hosts have keys.
+    const match = typedLobbyCode(invite)
     if (!match) return
     page.navigateTo(page.WATCH_TOGETHER)
     joinLobby(match)
