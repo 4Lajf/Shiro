@@ -53,7 +53,7 @@ for (const [text, shown] of [
 ]) {
   for (const type of ['error', 'warn', 'info']) assert.deepEqual(plainTorrentNotice(type, text), { title: 'Downloads', description: shown }, text)
 }
-for (const fact of ['Not enough free space for', 'It is paused. Free up space, then resume it.', 'could not be deleted', 'Nobody who has this file is online']) {
+for (const fact of ['Not enough free space for', 'It is paused, and goes on by itself once there is room.', 'could not be deleted', 'Nobody who has this file is online']) {
   assert.ok(ownErrors.some((t) => t.includes(fact)), `the engine no longer says "${fact}": update TORRENT_OWN in plainWords.js with its new words`)
 }
 // The release window's own messages reach the empty-state card as lists of their sentences, which the card shows as written
@@ -68,7 +68,10 @@ for (const line of Object.values(RANK_OUTAGE_MESSAGES)) {
 }
 assert.deepEqual(ownLines('Shiru could not connect to the search service. Check your internet connection and try again.'), ['Shiru could not connect to the search service.', 'Check your internet connection and try again.'])
 // The owner's own words for the three outages (2026-11-11): "the search service", never "the release list".
-assert.deepEqual(Object.values(RANK_OUTAGE_MESSAGES), ['Shiru cannot look for episodes right now because the search service is unavailable. Try again later.', "Shiru's search service is busy right now. Try again in a moment.", 'Shiru could not connect to the search service. Check your internet connection and try again.'])
+assert.deepEqual([RANK_OUTAGE_MESSAGES.refused, RANK_OUTAGE_MESSAGES.busy, RANK_OUTAGE_MESSAGES.unreachable], ['Shiru cannot look for episodes right now because the search service is unavailable. Try again later.', "Shiru's search service is busy right now. Try again in a moment.", 'Shiru could not connect to the search service. Check your internet connection and try again.'])
+// The fourth line is not an outage: the server is still making the list after every ask (2026-11-12).
+assert.deepEqual(Object.keys(RANK_OUTAGE_MESSAGES), ['refused', 'busy', 'unreachable', 'looking'])
+assert.equal(RANK_OUTAGE_MESSAGES.looking, 'Shiru is still looking for downloads of this episode. Try again in a moment.')
 assert.deepEqual(ownLines(null), [])
 // A library's own error text never reaches the viewer as it is.
 assert.deepEqual(plainTorrentNotice('error', 'Error: ECONNRESET at TCP.onStreamRead'), { title: 'Downloads', description: 'A download ran into a problem. Open Downloads in the Library to see which one.' })

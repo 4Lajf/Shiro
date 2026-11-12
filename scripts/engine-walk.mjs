@@ -1360,7 +1360,7 @@ const points = {
     const said = await until(async () => (await app.toasts()).find((t) => /Not enough free space/.test(t)), 'the viewer is told', 30_000)
     await shot(app, '07a-not-enough-space-message')
     note(`message: ${said}`)
-    check('the message names the release, what it needs, what is free and what to do', /Not enough free space for .*WalkHuge.*it needs .* and .* is free\. It is paused\. Free up space, then resume it\./.test(said), said)
+    check('the message names the release, what it needs, what is free and what to do', /Not enough free space for .*WalkHuge.*it needs .* and .* is free\. It is paused, and goes on by itself once there is room\./.test(said), said)
     await openDrawer(app)
     await until(() => card(app, G), 'its row is listed', 10_000)
     await sleep(5500)
