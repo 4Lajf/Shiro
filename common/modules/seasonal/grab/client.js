@@ -23,7 +23,7 @@ import { defaults as appDefaults } from '@/modules/util.js'
 import { followShiruSource, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from './releaseIndexClient.js'
 import { servedPreflight } from './servedPreflight.js'
 import { usenetDownloadReady, nzbBlockedReason } from './usenetReady.js'
-import { nzbJobState, failedPostsOf, withFailedPost, postOf } from './nzbJobRetry.js'
+import { nzbJobState, failedPostsOf, withFailedPost, postOf, handedOverJobs } from './nzbJobRetry.js'
 import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
 import { startWaitingForRelease, onWaitedChange, catchUpWaiting } from './waitingForRelease.js'
 import { CHECKED_STATUSES } from './waitingEpisodes.js'
@@ -180,34 +180,14 @@ async function processTargetBody (target, settings, opts, stats) {
   let failedPosts = opts.manual ? [] : failedPostsOf(flags)
   if (flags?.grabStatus === 'queued_nzb' && !opts.manual) {
     const job = flags.grabNzbJob || null
-    const state = await nzbJobState({ job, usenet: settings.usenet, ask: (o) => SEASONAL.nzbJobOutcome(o) })
+    // (Asked once a check: a list check has just asked about every open job, `settleHandedOverJobs`.)
+    const state = jobsStillRunning.has(`${target.anilistId}:${target.nextEpisode}`) ? 'running' : await nzbJobState({ job, usenet: settings.usenet, ask: (o) => SEASONAL.nzbJobOutcome(o) })
     if (state === 'running') {
       debug(`skip: with the Usenet download program ${target.anilistId}:${target.nextEpisode}`)
       return
     }
     if (state === 'done') {
-      // Finished: the episode is ready (it stayed "with your Usenet app" for good before, and no "ready" note came). Kept on
-      // the record, so the program is not asked again.
-      const news = !!job && job.ended !== 'done'
-      const ready = {
-        anilistId: target.anilistId,
-        episode: target.nextEpisode,
-        status: /** @type {const} */ ('ready'),
-        reason: /** @type {const} */ ('usenet_downloaded'),
-        detail: { cause: 'usenet_downloaded', by: job?.client || 'sabnzbd' },
-        nzbJob: job ? { ...job, ended: 'done' } : null,
-        displayTitle: target.displayTitle,
-        cover: target.cover,
-        updatedAt: Date.now()
-      }
-      await SEASONAL.upsertGrab(ready)
-      // The note only when the program has just said so: a record that was marked done under the old rule becomes ready quietly.
-      if (news) {
-        try {
-          const { notifyGrabReady } = await import('./notify.js')
-          await notifyGrabReady(ready, { force: true })
-        } catch (_) {}
-      }
+      await nzbJobDone({ anilistId: target.anilistId, episode: target.nextEpisode, displayTitle: target.displayTitle, cover: target.cover }, job)
       return
     }
     failedPosts = withFailedPost(failedPosts, job?.post || '')
@@ -642,12 +622,89 @@ export async function secondBeside ({ anilistId, episode, hash, kept, since }) {
 }
 
 /**
+ * The Usenet app finished a job: the episode is ready (it stayed "with your Usenet app" for good before, and no "ready" note
+ * came). Kept on the record, so the program is not asked again. The note only when the program has just said so: a record
+ * that was marked done under the old rule becomes ready quietly.
+ * @param {{ anilistId: number, episode: number, displayTitle?: string, cover?: string }} of the episode
+ * @param {{ client?: string, id?: string, ended?: string } | null} job
+ */
+async function nzbJobDone (of, job) {
+  const news = !!job && job.ended !== 'done'
+  const ready = {
+    anilistId: of.anilistId,
+    episode: of.episode,
+    status: /** @type {const} */ ('ready'),
+    reason: /** @type {const} */ ('usenet_downloaded'),
+    detail: { cause: 'usenet_downloaded', by: job?.client || 'sabnzbd' },
+    nzbJob: job ? { ...job, ended: 'done' } : null,
+    ...(of.displayTitle ? { displayTitle: of.displayTitle } : {}),
+    ...(of.cover ? { cover: of.cover } : {}),
+    updatedAt: Date.now()
+  }
+  await SEASONAL.upsertGrab(ready)
+  if (news) {
+    try {
+      const { notifyGrabReady } = await import('./notify.js')
+      await notifyGrabReady(ready, { force: true })
+    } catch (_) {}
+  }
+}
+
+/**
+ * Every job still with the viewer's Usenet app is asked about, whatever day its show airs (half-built audit 2026-11-12,
+ * HB24: a job was asked about only inside a check of its own episode, and a list check looks only at shows that air today,
+ * so "ready" came days late). At most `MOST_JOBS_ASKED` a check, the longest-waiting first; one request each to the viewer's
+ * own program. A finished one is ready with its note; a failed one is remembered on the record, and its episode is
+ * returned to be picked again without that post.
+ * @param {any} settings
+ * @returns {Promise<Array<{ anilistId: number, episode: number }>>} the episodes whose job failed
+ */
+async function settleHandedOverJobs (settings) {
+  let queue = []
+  try { queue = await SEASONAL.getQueue() || [] } catch (_) { return [] }
+  const failed = []
+  for (const row of handedOverJobs(queue)) {
+    const job = row.nzbJob
+    const state = await nzbJobState({ job, usenet: settings.usenet, ask: (o) => SEASONAL.nzbJobOutcome(o) })
+    if (state === 'running') { jobsStillRunning.add(`${row.anilistId}:${row.episode}`); continue }
+    if (state === 'done') {
+      await nzbJobDone({ anilistId: row.anilistId, episode: row.episode, displayTitle: row.displayTitle, cover: row.cover }, job)
+      continue
+    }
+    debug(`the Usenet download program could not finish ${row.anilistId}:${row.episode}; it is picked again without that post`)
+    await SEASONAL.upsertGrab({
+      anilistId: row.anilistId,
+      episode: row.episode,
+      status: 'failed',
+      reason: 'nzb_failed',
+      detail: { cause: 'nzb_job_failed', transient: true },
+      nzbJob: null,
+      nzbFailed: withFailedPost(failedPostsOf(row), job?.post || ''),
+      updatedAt: Date.now()
+    })
+    failed.push({ anilistId: row.anilistId, episode: row.episode })
+  }
+  return failed
+}
+
+/** The episodes a list check found with a failed Usenet job: each is checked on its own right after that check. */
+let jobsFailed = []
+/** The episodes whose job this check has asked about and found still running: not asked a second time in the same check. */
+const jobsStillRunning = new Set()
+
+/**
  * One work-queue sweep: search → match → enqueue.
  * @param {{ manual?: boolean, anilistId?: number, episode?: number, preferredGroup?: string }} [opts]
  */
 export async function checkNow (opts = {}) {
   if (sweepPromise) return sweepPromise
   sweepPromise = runSweep(opts).finally(() => { sweepPromise = null })
+  // A job the Usenet app failed, found by this check for a show that is not among today's: its episode is picked again now
+  // (one after the other), not on the day the show next airs.
+  sweepPromise.then(async () => {
+    const again = jobsFailed.splice(0)
+    for (const ep of again) await checkEpisode({ anilistId: ep.anilistId, episode: ep.episode }).catch(() => {})
+  }, () => {})
   return sweepPromise
 }
 
@@ -695,6 +752,10 @@ async function runSweep ({ manual = false, anilistId, episode, preferredGroup = 
     } catch (e) {
       debug('prune failed', e)
     }
+
+    // A list check (not one episode's own): the Usenet app is asked about every job it still has, whatever day the show airs.
+    jobsStillRunning.clear()
+    if (anilistId == null) jobsFailed.push(...await settleHandedOverJobs(settings))
 
     // One missed episode per show per check (the work queue's only mode since the settings cut of 2026-11-10).
     /** @type {{ forceEpisode?: Record<number, number>, todayOnly?: boolean, preferredGroup?: string, statuses?: string[], askedMedia?: Record<number, any> }} */
