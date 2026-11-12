@@ -366,8 +366,9 @@
   /**
    * Ask the server for this episode's list. A newer request (another episode, resolution or a refresh) supersedes it.
    * @param {{ media: any, episode?: number }} request @param {string} resolution the modal's effective resolution
+   * @param {{ fresh?: boolean }} [o] `fresh`: the viewer pressed Refresh: a list kept from a moment ago is not used
    */
-  async function rankList (request, resolution) {
+  async function rankList (request, resolution, { fresh = false } = {}) {
     const run = ++rankRun
     stillLooking = false
     ranked = null
@@ -389,7 +390,8 @@
         checks: readSeederChecks(),
         // The server is still making this episode's list: the window says so and the list is asked for again by itself.
         onLooking: () => { if (run === rankRun) stillLooking = true },
-        stillWanted: () => run === rankRun && search != null
+        stillWanted: () => run === rankRun && search != null,
+        fresh
       })
     }
     if (run === rankRun) stillLooking = false
@@ -738,7 +740,7 @@
   }
 
   function refreshSearch () {
-    if (rankMode) rankList({ ...search }, wantRes)
+    if (rankMode) rankList({ ...search }, wantRes, { fresh: true })
     else queries = queryExtensions({ ...search })
   }
 

@@ -38,7 +38,7 @@ export default { net, ipcMain, app }
 `)
 const stubs = {
   '/common/modules/seasonal/grab/workQueue.js': stub(`
-export async function buildGrabWorkQueue () { return (globalThis.__pollTargets || []).map(t => ({ ...t })) }`),
+export async function buildGrabWorkQueue (opts) { globalThis.__queueOpts = opts; return (globalThis.__pollTargets || []).map(t => ({ ...t })) }`),
   '/common/modules/seasonal/listTargets.js': stub(`
 export async function getSeasonalListEntries () { return [] }`),
   '/common/modules/providers/helper.js': stub('export default class Helper { static isAuthorized () { return true } }'),
@@ -86,6 +86,8 @@ const rankBody = (pick, extra = {}) => ({ anilistId: TARGET.anilistId, episode: 
   sections: { recommended: RELEASES.map((r) => rankRow(r)), usenet: [], private: [], foreign: [], possible: [], unseeded: [], unconfirmed: [], raw: [], ...extra } })
 const index = { answer: SERVED, rank: null, asked: [], requests: 0, existence: null, existenceAsked: [], releases: null }
 const json = (status, body, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } })
+/** Every POST /rank of this whole test: each is the automatic download's or a hand grab's, so each says it is for a download. */
+const everyRankAsk = []
 const indexFetch = async (url, init = {}) => {
   const path = new URL(url).pathname
   index.requests++
@@ -101,6 +103,7 @@ const indexFetch = async (url, init = {}) => {
   if (path === '/rank' && init.method === 'POST') {
     const asked = JSON.parse(String(init.body))
     index.asked.push(asked)
+    everyRankAsk.push(asked)
     // A function answers by the request (by the viewer's `prefs.usenet.enabled`).
     const r = (typeof index.rank === 'function' ? index.rank(asked) : index.rank) || { status: 503, body: { error: 'refused' } }
     return json(r.status, r.body, r.headers || {})
@@ -252,6 +255,7 @@ await ok('a release already tried: POST /rank with it excluded; a hand grab may 
   ledger.seen.add(HASH_A)
   await poll()
   assert.deepEqual(index.asked[0].prefs.excludeHashes, [HASH_A])
+  assert.equal(index.asked[0].for, 'download', "the automatic download's ask says it is for a download")
   assert.deepEqual(taken(), [HASH_B])
   freshPoll()
   ledger.seen.add(HASH_A)
@@ -259,6 +263,7 @@ await ok('a release already tried: POST /rank with it excluded; a hand grab may 
   assert.equal(manual.ok, true, String(manual.error))
   assert.equal(index.asked.length, 1, 'a hand grab is a hand pick: ranked with userInitiated')
   assert.equal(index.asked[0].prefs.userInitiated, true)
+  assert.equal(index.asked[0].for, 'download', 'so does a hand grab\'s')
   assert.equal(index.asked[0].prefs.excludeHashes, undefined, 'nothing excluded by hand')
 })
 
@@ -876,6 +881,53 @@ await ok('a post with the Usenet download program: nothing is handed over again 
   assert.deepEqual([postOf({ guid: 'nzb:amenzb:7' }), postOf({ guid: 'https://nyaa.si/view/1' }), postOf(null)], ['nzb:amenzb:7', '', ''])
   assert.deepEqual([nzbJobOf({ client: 'nzbget', id: 42, post: POST }), nzbJobOf({ id: '' })], [{ client: 'nzbget', id: '42', post: POST }, null])
 })
+
+// —— Home's "Download missing episodes" (half-built audit HB06): every show with an episode waiting, not only today's; said ——
+await ok('"Download missing episodes" looks at every show with an episode waiting (not only shows airing today), with automatic downloads off too, and leaves a running download alone', async () => {
+  freshPoll()
+  await poll()
+  assert.equal(globalThis.__queueOpts.todayOnly, true, 'the automatic check: shows on today\'s schedule')
+  freshPoll()
+  let out = await client.checkMissingNow()
+  assert.equal(globalThis.__queueOpts.todayOnly, undefined, 'the press: every show of the list')
+  assert.deepEqual([out.ok, out.enqueued], [true, 1])
+  assert.deepEqual(taken(), [HASH_A])
+  // With automatic downloads off the press still runs (it is the viewer asking); the automatic check does not.
+  updateSeasonalSettings({ autoGrab: false })
+  try {
+    freshPoll()
+    assert.equal((await poll()).reason, 'disabled')
+    out = await client.checkMissingNow()
+    assert.deepEqual([out.ok, out.enqueued], [true, 1])
+  } finally {
+    updateSeasonalSettings({ autoGrab: true })
+  }
+  // An episode that is already downloading is not taken a second time, and one the viewer removed stays removed.
+  freshPoll()
+  ledger.grabs[`${TARGET.anilistId}:1`] = { anilistId: TARGET.anilistId, episode: 1, status: 'downloading', hash: HASH_A }
+  out = await client.checkMissingNow()
+  assert.deepEqual([out.ok, out.enqueued, taken()], [true, 0, []])
+  freshPoll()
+  ledger.declined = new Set([`${TARGET.anilistId}:1`])
+  out = await client.checkMissingNow()
+  assert.deepEqual([out.enqueued, taken(), ledger.declined.size], [0, [], 1], 'not fetched again, and still marked as removed')
+  ledger.declined = undefined
+  // What Home says.
+  const { missingCheckWords } = await import('../common/modules/seasonal/grab/missingCheckWords.js')
+  assert.deepEqual(missingCheckWords({ ok: true, enqueued: 1, searched: 1 }), { kind: 'success', text: 'Downloading 1 episode.' })
+  assert.deepEqual(missingCheckWords({ ok: true, enqueued: 3, searched: 5 }), { kind: 'success', text: 'Downloading 3 episodes.' })
+  assert.deepEqual(missingCheckWords({ ok: true, enqueued: 8, searched: 8 }, { limit: client.DOWNLOADS_PER_CHECK }), { kind: 'success', text: 'Downloading 8 episodes. Press again for more.' })
+  assert.deepEqual(missingCheckWords({ ok: true, enqueued: 0, searched: 0, matched: 0, skipped: 0 }), { kind: 'message', text: 'No show on your list has an episode waiting.' })
+  assert.deepEqual(missingCheckWords({ ok: true, enqueued: 0, searched: 2, skipped: 2 }), { kind: 'message', text: "Nothing new to download right now. Each show's card says why." })
+  assert.equal(missingCheckWords({ ok: false, reason: 'unauthorized' }).kind, 'message')
+  assert.deepEqual(missingCheckWords({ ok: false, error: 'TypeError: x is undefined' }), { kind: 'error', text: 'Shiru could not check for missing episodes. Try again in a moment.' })
+  assert.equal(missingCheckWords(null).kind, 'error')
+  assert.equal(client.DOWNLOADS_PER_CHECK, 8)
+})
+// Owner 2026-11-12 ("just re-ranked and filter the complete rsults"; coordinator's ruling): the server tells a download's ask from
+// a list's by this mark. Every one of this test's asks is the automatic download's or a hand grab's.
+assert.ok(everyRankAsk.length >= 15, `the test asked ${everyRankAsk.length} times`)
+assert.deepEqual(everyRankAsk.filter((a) => a.for !== 'download'), [], 'every ask for a download says so')
 
 connectReleaseIndex({ url: '' })
 // The relations table refresh (ensureRelations, not a release search) may try GitHub; no release source is ever asked.

@@ -54,6 +54,9 @@ export function modalRowOf (row, { episode = null } = {}) {
     toshoUrl: str(row?.toshoUrl),
     // The Mirrors dialog lists these as served; the app looks no mirror up itself.
     mirrors: Array.isArray(row?.mirrors) ? row.mirrors.filter((m) => m && typeof m.url === 'string') : [],
+    // How many website links the server knows for the release (its `mirrorCount`; null when it does not know): the row's
+    // "Website links" button shows from this count, before anything is looked up (mirrorsLookup.js `knownMirrorCount`).
+    mirrorCount: Number.isSafeInteger(row?.mirrorCount) && row.mirrorCount >= 0 ? row.mirrorCount : null,
     host: str(row?.host),
     // Unknown values are null: the card shows "–" for them, never 0.
     size: Number(row?.size) > 0 ? Number(row.size) : null,
@@ -289,15 +292,36 @@ export function sameRankProfile (prefs, profile) {
 }
 
 /**
+ * How long a list the server made to order is kept (below). The same ten minutes AutoGrab keeps its own pick's reply for
+ * (client.js RANK_ANSWER_TTL_MS): long enough that looking at a list again, going to the next episode and back, or reopening the
+ * window asks nothing; short enough that the seeder counts on the rows are never older than that.
+ */
+export const LIST_REPLY_KEPT_MS = 10 * 60_000
+/** How many lists are kept at once (the oldest goes first). */
+const LIST_REPLIES_KEPT = 60
+/** @type {WeakMap<object, Map<string, { body: any, at: number, version: string }>>} the kept replies, per server client */
+const keptByClient = new WeakMap()
+const keptFor = (client) => { let m = keptByClient.get(client); if (!m) { m = new Map(); keptByClient.set(client, m) } return m }
+/** The preferences as one text, whatever their key order. */
+const prefsKey = (prefs) => JSON.stringify(prefs || {}, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x))
+
+/**
  * Ask the server for the modal's list of one episode with this viewer's preferences.
+ *
+ * A list the server made to order (the viewer's preferences are not the ready-made file's: a remembered group, another
+ * resolution, own trusted groups) is KEPT: opening the same list again asks nothing while the viewer's preferences are the
+ * same, the episode's ready-made file is the same one (its `builtAt`: the server makes a new file when anything about the
+ * episode changed) and the reply is under ten minutes old. Before, every opening of a list by a viewer who remembers a group
+ * cost the server a made-to-order list. What is kept is the server's reply as it came: the app still ranks nothing, and the
+ * rows stand where the server put them. The window's Refresh asks afresh (`fresh`).
  * @param {{ client: { rank: Function } | null, anilistId: number, episode: number, resolution?: string | null, seasonal?: any, app?: any,
  *   lastUsed?: any, lastSelected?: string | null, checks?: Record<string, any>,
- *   onLooking?: (seconds: number) => void, stillWanted?: () => boolean, wait?: (ms: number) => Promise<void> }} o
+ *   onLooking?: (seconds: number) => void, stillWanted?: () => boolean, wait?: (ms: number) => Promise<void>, fresh?: boolean, now?: number }} o
  *   `onLooking`: the server is still making the list and the app waits `seconds` before it asks again; `stillWanted`: false once
- *   the window moved on (no further ask is made)
+ *   the window moved on (no further ask is made); `fresh`: the viewer asked for the list again (Refresh): the kept reply is not used
  * @returns {Promise<{ status: 'ok', view: ReturnType<typeof rankedModalView> } | { status: 'none' | 'refused' | 'busy' | 'looking' | 'unreachable', message: string | null, retryAfterSeconds?: number }>}
  */
-export async function loadRankedModal ({ client, anilistId, episode, resolution = null, seasonal = {}, app = {}, lastUsed = null, lastSelected = null, checks = {}, onLooking = null, stillWanted = () => true, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
+export async function loadRankedModal ({ client, anilistId, episode, resolution = null, seasonal = {}, app = {}, lastUsed = null, lastSelected = null, checks = {}, onLooking = null, stillWanted = () => true, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), fresh = false, now = Date.now() }) {
   if (!client) return { status: 'unreachable', message: RANK_OUTAGE_MESSAGES.unreachable }
   const prefs = rankPrefsFor({ anilistId, seasonal, app, resolution, lastUsed, lastSelected })
   // The server's prebuilt list, when it was built with exactly these preferences: no /rank at all (owner 2026-11-09, R99). Any other
@@ -306,6 +330,14 @@ export async function loadRankedModal ({ client, anilistId, episode, resolution 
   const file = typeof client.rankFile === 'function' ? await client.rankFile({ anilistId, episode }) : null
   const allowAdult = adultAllowed(app)
   if (file && sameRankProfile(prefs, file.profile)) return { status: 'ok', view: rankedModalView(file, { episode, checks, allowAdult }), source: 'file' }
+  const kept = keptFor(client)
+  const keptKey = `${anilistId}:${episode}:${prefsKey(prefs)}`
+  const version = String(file?.builtAt ?? '')
+  const hit = kept.get(keptKey)
+  if (hit && !fresh && hit.version === version && now - hit.at >= 0 && now - hit.at < LIST_REPLY_KEPT_MS) {
+    return { status: 'ok', view: rankedModalView(hit.body, { episode, checks, allowAdult }), source: 'kept' }
+  }
+  kept.delete(keptKey)
   let got = await client.rank({ anilistId, episode }, prefs)
   // "Still looking": asked again by itself after the seconds the server states, while the window still wants this list.
   for (let asks = 1; got?.status === 'looking' && asks < LOOKING_MAX_ASKS && stillWanted(); asks++) {
@@ -316,7 +348,11 @@ export async function loadRankedModal ({ client, anilistId, episode, resolution 
     if (!stillWanted()) break
     got = await client.rank({ anilistId, episode }, prefs)
   }
-  if (got?.status === 'ok') return { status: 'ok', view: rankedModalView(got.body, { episode, checks, allowAdult }), source: 'rank' }
+  if (got?.status === 'ok') {
+    kept.set(keptKey, { body: got.body, at: now, version })
+    if (kept.size > LIST_REPLIES_KEPT) kept.delete(kept.keys().next().value)
+    return { status: 'ok', view: rankedModalView(got.body, { episode, checks, allowAdult }), source: 'rank' }
+  }
   const status = got?.status === 'none' || got?.status === 'refused' || got?.status === 'busy' || got?.status === 'looking' ? got.status : 'unreachable'
   return { status, message: status === 'none' ? null : RANK_OUTAGE_MESSAGES[status], ...(got?.retryAfterSeconds ? { retryAfterSeconds: got.retryAfterSeconds } : {}), ...(typeof got?.error === 'string' ? { error: got.error } : {}) }
 }

@@ -361,13 +361,14 @@ export function usenetStateOf (pref, usenet) {
  * @param {any[]} rows the episode file's served rows
  */
 async function rankCached (indexClient, target, prefs, answer, rows) {
-  if (target.userInitiated) return indexClient.rank(target, prefs)
+  // Every ask from here is for a download the app is about to start: it says so (releaseIndexClient.js `rank`).
+  if (target.userInitiated) return indexClient.rank(target, prefs, { forDownload: true })
   const key = `${target.anilistId}:${target.episode ?? target.nextEpisode}:${JSON.stringify(prefs)}`
   const servedAt = `${answer?.reason ?? ''}|${answer?.pick?.winner?.hash ?? ''}|${(rows || []).map((r) => r?.infoHash).join(',')}`
   const rankAnswers = mapFor(rankAnswersByClient, indexClient)
   const hit = rankAnswers.get(key)
   if (hit && hit.servedAt === servedAt && Date.now() - hit.at < RANK_ANSWER_TTL_MS) return { status: 'ok', body: hit.body }
-  const ranked = await indexClient.rank(target, prefs)
+  const ranked = await indexClient.rank(target, prefs, { forDownload: true })
   rankAnswers.delete(key)
   if (ranked.status === 'ok') {
     rankAnswers.set(key, { body: ranked.body, at: Date.now(), servedAt })
@@ -534,12 +535,12 @@ export async function checkNow (opts = {}) {
   return sweepPromise
 }
 
-async function runSweep ({ manual = false, anilistId, episode, preferredGroup = '', statuses = null, askedMedia = null, event = false } = {}) {
+async function runSweep ({ manual = false, anilistId, episode, preferredGroup = '', statuses = null, askedMedia = null, event = false, everyShow = false } = {}) {
   const settings = getSeasonalSettings()
   const asked = !!askedMedia
   // `askedMedia` (the app's stored data of the show): one episode of a show the viewer asked for with "Download when available" (whenAvailableCore.js). The click is the
   // consent for that show: it is checked with automatic downloads off and signed out too, from the app's stored data of the show.
-  if (!settings.autoGrab && !manual && !asked) {
+  if (!settings.autoGrab && !manual && !asked && !everyShow) {
     debug('skip: autoGrab off')
     return { ok: false, reason: 'disabled' }
   }
@@ -550,7 +551,7 @@ async function runSweep ({ manual = false, anilistId, episode, preferredGroup = 
 
   const quiet = inQuietHours(Date.now(), settings.quietHours)
   grabMeta.value = { ...grabMeta.value, quiet }
-  if (quiet && !manual) {
+  if (quiet && !manual && !everyShow) {
     debug('skip: quiet hours')
     grabMeta.value = { ...grabMeta.value, nextPollAt: Date.now() + POLL_INTERVAL_SEC * 1000 }
     return { ok: false, reason: 'quiet_hours' }
@@ -586,7 +587,7 @@ async function runSweep ({ manual = false, anilistId, episode, preferredGroup = 
       // A waited-for episode of a show on another list than AutoGrab's own (waitingForRelease.js).
       if (statuses) queueOpts.statuses = statuses
       if (asked) queueOpts.askedMedia = { [anilistId]: askedMedia }
-    } else {
+    } else if (!everyShow) {
       // List sweeps (auto poll + Manual Check): only shows with an episode on today's schedule.
       queueOpts.todayOnly = true
     }
@@ -716,6 +717,22 @@ async function stopRemovedRelease (removed) {
 
 /** The lists a waited-for episode's show may be on (Completed and Dropped never are: waitingEpisodes.js). */
 const WAITED_STATUSES = CHECKED_STATUSES
+
+/**
+ * Home's "Download missing episodes": every show on the viewer's lists that has an aired episode they have not watched, whatever
+ * day it aired, one episode per show per press (the automatic check's own measure, with its limits per check). The press is the
+ * viewer asking: it runs with automatic downloads off and in quiet hours. It is not a hand pick of a release: an episode that is
+ * already downloading, or that the viewer removed, is left as it is, and the trust rules are the automatic ones.
+ * Before 2026-11-12 the button looked only at shows airing today and its result was dropped (half-built audit HB06).
+ * @returns {Promise<{ ok: boolean, reason?: string, error?: string, matched?: number, skipped?: number, searched?: number, enqueued?: number }>}
+ */
+export async function checkMissingNow () {
+  // A check already running is waited for first: `checkNow` would hand back that one, which may be today's shows only.
+  for (let running = sweepPromise; running; running = sweepPromise) await running.catch(() => {})
+  return checkNow({ manual: false, everyShow: true })
+}
+/** How many downloads one check may start (Home says "press again for more" at it). */
+export const DOWNLOADS_PER_CHECK = MAX_ENQUEUES_PER_SWEEP
 
 /**
  * Look at one episode now. A sweep already running is waited for first: `checkNow` would hand back that sweep and the episode
