@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { EventEmitter, once } from 'node:events'
-import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, lstat, stat, rename } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, lstat, stat, rename, utimes, appendFile } from 'node:fs/promises'
 import { existsSync, readFileSync } from 'node:fs'
 import { register } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -1486,10 +1486,36 @@ const scenarios = {
     await answered(second, finished, 2)
     assert.deepEqual(answers(second, finished), ['5:true', '6:false'])
     assert.deepEqual(proofs(second, finished).at(-1), ['4242:5@0'])
+    assert.equal(second.worker.diskProof.reads, 1, 'the file was read whole, once')
     await second.destroy()
 
-    // A file that changed on disk (same size) is not confirmed.
+    // A file that passed is written down with its size and change time (client/lib/diskProofMemory.js): at the next start it is
+    // confirmed without being read, so a library of large unwatched episodes is not read whole at every start. A file whose
+    // change time or size differs is read again.
     const file = path.join(finishedDir, finished.paths[0])
+    /** One more start of the app: the finished list comes back, the episode is asked about. @returns what was answered and how many files were read whole */
+    const nextStart = async () => {
+      const worker = makeWorker({ dir: finishedDir, proofSession: RUN2.seasonalProofSessionId })
+      await worker.send('complete_all', [finished.infoHash])
+      await ask(worker, finished, 5)
+      await answered(worker, finished, 1)
+      const result = { answers: answers(worker, finished), proven: proofs(worker, finished).some(mappings => mappings.length), reads: worker.worker.diskProof.reads }
+      await worker.destroy()
+      return result
+    }
+    assert.deepEqual(await nextStart(), { answers: ['5:true'], proven: true, reads: 0 }, 'an unchanged file is confirmed without being read again')
+    const touched = new Date(Date.now() - 3_600_000)
+    await utimes(file, touched, touched)
+    assert.deepEqual(await nextStart(), { answers: ['5:true'], proven: true, reads: 1 }, 'a file with another change time is read again')
+    assert.deepEqual(await nextStart(), { answers: ['5:true'], proven: true, reads: 0 }, 'and is written down again once it passed')
+    // One byte longer, with the change time it was written down with: the size alone says it changed.
+    await appendFile(file, 'x')
+    await utimes(file, touched, touched)
+    assert.deepEqual(await nextStart(), { answers: ['5:false'], proven: false, reads: 1 }, 'a file of another size is not confirmed')
+    await writeFile(file, finished.content)
+    assert.deepEqual(await nextStart(), { answers: ['5:true'], proven: true, reads: 1 }, 'put back as it was, it is read and confirmed again')
+
+    // A file that changed on disk (same size) is not confirmed.
     const bytes = await readFile(file)
     bytes[450_000] ^= 0xff
     await writeFile(file, bytes)
@@ -1499,6 +1525,7 @@ const scenarios = {
     await answered(third, finished, 1)
     assert.deepEqual(answers(third, finished), ['5:false'], 'a changed file is not confirmed')
     assert.ok(!proofs(third, finished).some(mappings => mappings.length), 'and nothing is proven for it')
+    assert.equal(third.worker.diskProof.reads, 1, 'it was read to find that out')
     await third.destroy()
 
     // Shared again at start (loaded by the engine itself): confirmed the same way.
