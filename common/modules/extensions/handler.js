@@ -11,6 +11,7 @@ import { TORRENT } from '@/modules/bridge.js'
 import { parseExtensionResults } from './extensionResults.js'
 import { cache, caches } from '@/modules/cache.js'
 import { installedExtensionsMayRun } from './sourceConflict.js'
+import { atMostEvery } from '@/modules/notFinal.js'
 import Debug from 'debug'
 const debug = Debug('ui:extensions')
 
@@ -94,6 +95,9 @@ export async function getTorrentResults({ media, episode, batch, movie, resoluti
  * @param {object} queryTypes
  * @param {function} processResults
  */
+/** A source that failed its check is checked again when a search needs it: at most once in five minutes per source (notFinal.js). */
+const recheckSource = atMostEvery({ everyMs: 5 * 60_000 })
+
 async function queryExtensions(type, options, queryTypes, processResults) {
   await extensionManager.whenReady.promise
   const promises = new Map()
@@ -112,6 +116,10 @@ async function queryExtensions(type, options, queryTypes, processResults) {
           if (!worker) {
             if (!extensionEnabled) return { results: [], errors: [{ message: 'Extension is not enabled.. skipping...' }] }
             debug(`Extension ${key} is not available`)
+            // A source that failed its check was off until the app was restarted, the viewer pressed its retry button, or the
+            // connection dropped and came back. A search that needs it now has it checked again, quietly and at most once in
+            // five minutes, so the next search finds it if it is back (owner 2026-11-11: "doing anything as final is scary").
+            recheckSource(key, () => extensionManager.validateExtension(key, { quiet: true }))
             return { results: [], errors: [{ message: `Source ${source?.name || source?.id} is currently unavailable` }] }
           }
           const { results, errors } = await worker.query(options, queryTypes, status.value !== 'offline', settings.value.extensionsNew?.[key])

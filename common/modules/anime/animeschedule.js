@@ -1,6 +1,6 @@
 /* eslint-disable indent -- this file keeps upstream's 4-space indentation; a changed line in its class reads wrong at 2 */
 import { toast } from 'svelte-sonner'
-import { seenStamp } from '@/modules/notFinal.js'
+import { seenStamp, nextUntold } from '@/modules/notFinal.js'
 import { humanDay, humanDayTime } from '@/modules/humanDate.js'
 import { writable } from 'simple-store-svelte'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
@@ -157,10 +157,19 @@ class AnimeSchedule {
             debug(`Checking for new ${type} Schedule notifications`)
             const newNotifications = (await this[airingListKey].value)?.filter(entry => (entry?.unaired && ((type !== 'Hentai' && !(entry?.media?.media?.genres || entry?.genres)?.includes('Hentai')) || (type === 'Hentai' && (entry?.media?.media?.genres || entry?.genres)?.includes('Hentai'))) && !cache.getEntry(caches.NOTIFICATIONS, notifyKey).includes(entry?.media?.media?.id || entry?.id))).map(entry => entry?.media?.media || entry)
             debug(`Found ${newNotifications?.length} new ${type} notifications`)
-            if (!newNotifications?.length) return
-            await anilistClient.searchAllIDS({ id: newNotifications.map(media => media.id).filter(Boolean) })
-            for (const media of newNotifications) {
-                const cachedMedia = await cache.requestMedia(media?.id)
+            // Shows seen at an earlier check without a notice (the viewer did not follow them then) are looked at again while
+            // they have not started: once the viewer follows one, the notice goes out. The "announced" mark alone kept them
+            // from ever being told (notFinal.js `nextUntold`). No request is made for these: only what the app already holds.
+            const untoldKey = `untold${type}s`
+            const unaired = ((await this[airingListKey].value) || []).filter(entry => entry?.unaired).map(entry => entry?.media?.media || entry).filter(media => media?.id)
+            const untold = nextUntold(cache.getEntry(caches.NOTIFICATIONS, untoldKey), { unairedIds: unaired.map(media => media.id) })
+            const late = unaired.filter(media => untold.includes(media.id)).map(media => ({ ...media, seenBefore: true }))
+            const toldNow = []
+            const leftUntold = []
+            if (!newNotifications?.length && !late.length) return
+            if (newNotifications?.length) await anilistClient.searchAllIDS({ id: newNotifications.map(media => media.id).filter(Boolean) })
+            for (const media of [...(newNotifications || []), ...late]) {
+                const cachedMedia = media.seenBefore ? cache.getMedia(media.id) : await cache.requestMedia(media?.id)
                 if (settings.value[key] !== 'none' && media?.id) {
                     const res = await Helper.getClient().userLists.value
                     const isFollowing = () => {
@@ -190,10 +199,13 @@ class AnimeSchedule {
                                 launch: `shiru://anime/${media?.id}`
                             }
                         })
-                    }
-                    cache.setEntry(caches.NOTIFICATIONS, notifyKey, (current) => [...current, media?.id])
+                        toldNow.push(media.id)
+                    } else if (media.format !== 'MUSIC' && !media.seenBefore) leftUntold.push(media.id)
+                    if (!media.seenBefore) cache.setEntry(caches.NOTIFICATIONS, notifyKey, (current) => [...current, media?.id])
                 }
             }
+            const stillUntold = nextUntold(untold, { unairedIds: unaired.map(media => media.id), add: leftUntold, told: toldNow })
+            if (JSON.stringify(stillUntold) !== JSON.stringify(cache.getEntry(caches.NOTIFICATIONS, untoldKey) || [])) cache.setEntry(caches.NOTIFICATIONS, untoldKey, stillUntold)
         }
     }
 
