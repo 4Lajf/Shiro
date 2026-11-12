@@ -524,6 +524,27 @@ ok('scan memory: a file the disk map holds unchanged is matched without a lookup
   // The viewer's Rescan does not ask again about a matched file.
   assert.equal(rememberedAnswer({ path: '/t/a - 01.mkv', mtime: 5, size: 9 }, { diskMap, unmatched: {}, force: true }), 'matched')
 })
+// Owner 2026-11-11: "doing anything as final is scary". A match made while AniList could not be asked is a guess from the shows the
+// app already holds; it was kept for good, and no scan or Rescan ever asked again.
+ok('scan memory: a match made while AniList could not be asked is looked up again when it can be, and on Rescan', () => {
+  const diskMap = { '/t/guess - 01.mkv': { mediaId: 7, episode: 1, mtime: 5, size: 9, unsure: true }, '/t/sure - 01.mkv': { mediaId: 8, episode: 1, mtime: 5, size: 9 } }
+  const guess = { path: '/t/guess - 01.mkv', mtime: 5, size: 9 }
+  const sure = { path: '/t/sure - 01.mkv', mtime: 5, size: 9 }
+  assert.equal(rememberedAnswer(guess, { diskMap, unmatched: {} }), 'matched', 'still offline: the guess stands, nothing is asked')
+  assert.equal(rememberedAnswer(guess, { diskMap, unmatched: {}, certain: false }), 'matched')
+  assert.equal(rememberedAnswer(guess, { diskMap, unmatched: {}, certain: true }), null, 'AniList can be asked: the guess is looked up')
+  assert.equal(rememberedAnswer(guess, { diskMap, unmatched: {}, force: true }), null, 'Rescan looks it up')
+  assert.equal(rememberedAnswer(sure, { diskMap, unmatched: {}, certain: true }), 'matched', 'a match AniList gave is not asked about again')
+  assert.equal(rememberedAnswer(sure, { diskMap, unmatched: {}, force: true }), 'matched')
+})
+ok('disk map: a guess is stored as one, and an answer from AniList takes the mark off', () => {
+  const first = mergeDiskEntries({}, [{ path: '/t/guess - 01.mkv', mediaId: 7, episode: 1, mtime: 5, size: 9, unsure: true }])
+  assert.equal(first.next['/t/guess - 01.mkv'].unsure, true)
+  const again = mergeDiskEntries(first.next, [{ path: '/t/guess - 01.mkv', mediaId: 7, episode: 1, mtime: 5, size: 9 }])
+  assert.equal(again.changed, true, 'the same match, now from AniList, is saved as certain')
+  assert.equal('unsure' in again.next['/t/guess - 01.mkv'], false)
+  assert.equal(mergeDiskEntries(again.next, [{ path: '/t/guess - 01.mkv', mediaId: 7, episode: 1, mtime: 5, size: 9 }]).changed, false)
+})
 ok('scan memory: a file that matched nothing is not looked up again while unchanged, for a week; Rescan asks again', () => {
   const now = 1_000_000_000_000
   const unmatched = { '/t/home video.mkv': { mtime: 5, size: 9, at: now - 1000 } }

@@ -204,7 +204,8 @@ export default new class AnimeResolver {
         debug('Failed to compound search and the network is online.')
         throw error
       }
-      if (!search || search?.errors) return
+      // No answer from AniList (an error, nothing at all): counted, so a caller can tell "no such show" from "not answered" (library/scan.js).
+      if (!search || search?.errors) { this.lookupsUnanswered = (this.lookupsUnanswered || 0) + 1; return }
       for (const [key, media] of search) {
         if (!this.animeNameCache[key]) {
           debug(`Found ${key} as ${media?.id}: ${media?.title?.userPreferred}`)

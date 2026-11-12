@@ -106,7 +106,8 @@ export async function initLibrary () {
   await loadDefaultDownloadFolder()
 
   const roots = getLibraryRoots()
-  if (roots.length) {
+  // Not on Android: `pathExists` is a stand-in there that says "missing" for everything, which emptied the Library's memory at every start.
+  if (roots.length && !SUPPORTS.isAndroid) {
     const { removed } = await verifyDiskMap((p) => COMMON.pathExists(p))
     if (removed.length) debug(`Startup verify dropped ${removed.length} missing disk-map entr${removed.length === 1 ? 'y' : 'ies'}`)
   }

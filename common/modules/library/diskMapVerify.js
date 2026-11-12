@@ -9,6 +9,7 @@
  * @property {number} episode
  * @property {number} mtime
  * @property {number} size
+ * @property {boolean} [unsure] matched while AniList could not be asked: looked up again when it can (scanMemory.js)
  */
 
 /**
@@ -41,9 +42,9 @@ export function mergeDiskEntries (map, entries = []) {
   let changed = false
   for (const e of entries) {
     if (!e?.path || !e.mediaId || !e.episode) continue
-    const entry = { mediaId: e.mediaId, episode: e.episode, mtime: e.mtime || 0, size: e.size || 0 }
+    const entry = { mediaId: e.mediaId, episode: e.episode, mtime: e.mtime || 0, size: e.size || 0, ...(e.unsure ? { unsure: true } : {}) }
     const old = next[e.path]
-    if (old && old.mediaId === entry.mediaId && old.episode === entry.episode && old.mtime === entry.mtime && old.size === entry.size) continue
+    if (old && old.mediaId === entry.mediaId && old.episode === entry.episode && old.mtime === entry.mtime && old.size === entry.size && !!old.unsure === !!entry.unsure) continue
     next[e.path] = entry
     changed = true
   }

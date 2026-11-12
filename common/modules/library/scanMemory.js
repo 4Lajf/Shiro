@@ -7,6 +7,9 @@
  * - A file that was looked up and matched nothing is remembered with its size and change time: no lookup while it is unchanged, for
  *   `UNMATCHED_KEEP_MS` (a show AniList adds later is found then), unless the viewer asks for a rescan (`force`).
  * - A lookup made while AniList was refusing requests or the app was offline is no answer and is not remembered (the caller says so).
+ * - A match made in such a moment is a guess from the shows the app already holds (it picks wrong sequels): it is kept, marked
+ *   `unsure`, and looked up again by the next scan that can ask AniList (`certain`), or by a rescan (owner 2026-11-11: "doing
+ *   anything as final is scary maybe we should likmit those cases to minimum, across the whole app?").
  *
  * Pure: the caller hands in the maps and stores the result (scan.js). Selftest: common/modules/library/selftest.mjs.
  */
@@ -18,11 +21,14 @@ const same = (entry, file) => !!entry && (entry.mtime || 0) === (file.mtime || 0
 
 /**
  * @param {{ path: string, mtime?: number, size?: number }} file
- * @param {{ diskMap: Record<string, { mtime?: number, size?: number }>, unmatched: Record<string, { mtime?: number, size?: number, at?: number }>, now?: number, force?: boolean }} o
+ * @param {{ diskMap: Record<string, { mtime?: number, size?: number, unsure?: boolean }>, unmatched: Record<string, { mtime?: number, size?: number, at?: number }>, now?: number, force?: boolean, certain?: boolean }} o
+ *   `certain`: a lookup made now would be an answer (the app is online and AniList is answering)
  * @returns {'matched' | 'unmatched' | null} the remembered answer, or null when the file has to be looked up
  */
-export function rememberedAnswer (file, { diskMap, unmatched, now = Date.now(), force = false }) {
-  if (same(diskMap?.[file.path], file)) return 'matched'
+export function rememberedAnswer (file, { diskMap, unmatched, now = Date.now(), force = false, certain = false }) {
+  const entry = diskMap?.[file.path]
+  // A match that was a guess is asked about again as soon as AniList can be asked, and on a rescan; any other match stands.
+  if (same(entry, file) && !(entry.unsure && (certain || force))) return 'matched'
   if (force) return null
   const no = unmatched?.[file.path]
   if (same(no, file) && now - (Number(no.at) || 0) < UNMATCHED_KEEP_MS) return 'unmatched'

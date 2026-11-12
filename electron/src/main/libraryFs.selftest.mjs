@@ -153,6 +153,24 @@ await okAsync("a folder picked now is written to the store for the next run; the
   assert.ok(reread.includes(path.resolve(savedRoot)), 'earlier folders are kept')
 })
 
+// Owner 2026-11-11: "doing anything as final is scary". The Library forgot every file it could not reach at a start (a drive not
+// plugged in) and looked each one up again afterwards. Only a file gone from a folder that is there is gone.
+console.log('a file is forgotten only when it is gone from a folder that is there')
+await okAsync('there, gone, and not reachable', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiru-libfs-exists-'))
+  const file = path.join(dir, 'Show - 01.mkv')
+  await fs.writeFile(file, 'x')
+  assert.equal(await libraryFs.pathExists(file), true, 'a file that is there')
+  assert.equal(await libraryFs.pathExists(path.join(dir, 'Show - 02.mkv')), false, 'gone from a folder that is there')
+  assert.equal(await libraryFs.pathExists(path.join(dir, 'unplugged', 'Show - 03.mkv')), true, 'its folder is not there: not known to be gone')
+  assert.equal(await libraryFs.pathExists(path.join(file, 'Show - 04.mkv')), true, 'its "folder" is not a folder: not known to be gone')
+  const refused = async () => { throw Object.assign(new Error('refused'), { code: 'EACCES' }) }
+  assert.equal(await libraryFs.pathExists(file, { access: refused }), true, 'a read that was refused says nothing')
+  const busy = async () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }) }
+  assert.equal(await libraryFs.pathExists(file, { access: busy }), true)
+  await fs.rm(dir, { recursive: true, force: true })
+})
+
 await fs.rm(storeDir, { recursive: true, force: true })
 await fs.rm(laterRoot, { recursive: true, force: true })
 await fs.rm(savedRoot, { recursive: true, force: true })

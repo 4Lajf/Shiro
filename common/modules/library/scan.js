@@ -23,8 +23,13 @@ const debug = Debug('ui:library:scan')
 const UPSERT_BATCH_SIZE = 50
 /** The GENERAL store's entry for files a scan looked up and matched to nothing (scanMemory.js). */
 const UNMATCHED_ENTRY = 'libraryScanUnmatched'
-/** A lookup made now is no answer: the app is offline, or AniList is refusing requests and holding them back. */
-const lookupUncertain = () => networkStatus.value === 'offline' || !!anilistClient.rateLimitPromise
+/**
+ * A lookup made now is no answer: the app is offline, AniList is down (the app's "AniList is unreachable" state, which the plain
+ * `=== 'offline'` missed), or AniList is refusing requests and holding them back.
+ */
+const lookupUncertain = () => /offline/i.test(String(networkStatus.value)) || !!anilistClient.rateLimitPromise
+/** How many of the resolver's AniList lookups came back with no answer so far (animeresolver.js counts them). */
+const unanswered = () => Number(AnimeResolver.lookupsUnanswered) || 0
 
 /** The app's own download folder when none is set (the main process names it; null where there is none, as on Android). */
 let defaultDownloadFolder = null
@@ -116,11 +121,12 @@ export async function scanLibraryFolders ({ onProgress, force = false } = {}) {
     const file = files[i]
     onProgress?.({ current: i + 1, total: files.length })
 
-    const known = rememberedAnswer(file, { diskMap: libraryDiskMap.value, unmatched: storedUnmatched, now, force })
+    const known = rememberedAnswer(file, { diskMap: libraryDiskMap.value, unmatched: storedUnmatched, now, force, certain: !lookupUncertain() })
     if (known === 'matched') { matched++; continue }
     if (known === 'unmatched') { unmatched++; continue }
     lookedUp++
     let uncertain = lookupUncertain()
+    const unansweredBefore = unanswered()
 
     const fileResolved = (await AnimeResolver.resolveFileAnime(fileNameOf(file.path)))?.[0]
 
@@ -141,7 +147,8 @@ export async function scanLibraryFolders ({ onProgress, force = false } = {}) {
       folderMediaId: folderResolved?.media?.id,
       folderFailed: folderResolved?.failed
     })
-    uncertain ||= lookupUncertain()
+    // Also no answer: a lookup AniList answered with an error page or nothing at all while the app counted as online.
+    uncertain ||= lookupUncertain() || unanswered() !== unansweredBefore
     if (!match) {
       unmatched++
       // Remembered only when it is an answer: not while AniList was refusing requests or the app was offline.
@@ -151,7 +158,8 @@ export async function scanLibraryFolders ({ onProgress, force = false } = {}) {
 
     matched++
     nowMatched.push(file.path)
-    batch.push({ path: file.path, mediaId: match.mediaId, episode: match.episode, mtime: file.mtime, size: file.size })
+    // A match made while AniList could not be asked is a guess: kept, and looked up again when it can be (scanMemory.js).
+    batch.push({ path: file.path, mediaId: match.mediaId, episode: match.episode, mtime: file.mtime, size: file.size, ...(uncertain ? { unsure: true } : {}) })
     if (batch.length >= UPSERT_BATCH_SIZE) upsertDiskEntries(batch.splice(0, batch.length))
   }
   if (batch.length) upsertDiskEntries(batch)

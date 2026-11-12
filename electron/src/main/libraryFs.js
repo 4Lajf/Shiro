@@ -167,14 +167,25 @@ export async function revealInFolder (filePath) {
  * Cheap existence check used by `verifyDiskMap` to drop disk-map entries whose files were
  * moved/deleted outside the app, without re-walking the whole library.
  *
+ * Answers false only for a file that is gone from a folder that is there. A file that cannot be reached for another reason (its
+ * drive is not plugged in, a network folder is not connected, the read was refused) is not known to be gone and answers true:
+ * the Library forgot such files at every start with the drive away and looked every one up again afterwards (owner 2026-11-11:
+ * "doing anything as final is scary maybe we should likmit those cases to minimum, across the whole app?").
+ *
  * @param {string} filePath
+ * @param {{ access?: (p: string) => Promise<any>, stat?: (p: string) => Promise<{ isDirectory: () => boolean }> }} [io] (a test's own)
  * @returns {Promise<boolean>}
  */
-export async function pathExists (filePath) {
+export async function pathExists (filePath, { access = fs.access, stat = fs.stat } = {}) {
   try {
-    await fs.access(filePath)
+    await access(filePath)
     return true
+  } catch (error) {
+    if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') return true
+  }
+  try {
+    return !(await stat(path.dirname(filePath))).isDirectory()
   } catch {
-    return false
+    return true
   }
 }
