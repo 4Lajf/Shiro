@@ -11,7 +11,7 @@ publish:
 # scripts/verifiedElectron.cjs fetches it and fails the build unless its SHA-256 is the one pinned in electron-checksums.json;
 # the build takes Electron only from the folder that script fills, and downloads none by itself.
 beforePack: ./scripts/verifiedElectron.cjs
-electronDist: node_modules/.cache/shiru-electron/42.3.0
+electronDist: node_modules/.cache/shiru-electron/45.2.3
 protocols:
   name: shiru
   schemes:
