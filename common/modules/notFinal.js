@@ -110,6 +110,25 @@ export function nextUntold (untold, { unairedIds, add = [], told = [], max = 100
 }
 
 /**
+ * A store that could not be read at start is not written over by the app itself. With nothing read, the app starts on its
+ * defaults; saving those at once replaced whatever the store held, so one failed read (a busy disk) cost every setting for
+ * good. While the settings are still the ones the app started with, nothing is saved; the first real change saves as usual.
+ * @param {boolean} unread whether the store could not be read at start
+ * @param {any} initial the settings the app started with
+ * @returns {(value: any) => boolean} whether this value may be saved
+ */
+export function unreadStoreGuard (unread, initial) {
+  if (!unread) return () => true
+  const started = JSON.stringify(initial)
+  let changed = false
+  return (value) => {
+    if (!changed && JSON.stringify(value) === started) return false
+    changed = true
+    return true
+  }
+}
+
+/**
  * The "version seen" stamp to keep after a feed was read. The new stamp is kept only when the content came from that version:
  * when the download failed and an older copy was used instead, the old stamp stays, so the next look still sees a change and
  * downloads it. Recorded as seen, the new version was not fetched until the one after it.

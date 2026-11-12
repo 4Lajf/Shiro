@@ -8,8 +8,9 @@
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/nothing-final-small-selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
-import { storableAnswer, aniListNoAnswer, agedAnswers, agedNo, seenStamp, loadFailed, atMostEvery, nextUntold } from '../common/modules/notFinal.js'
+import { storableAnswer, aniListNoAnswer, agedAnswers, agedNo, seenStamp, loadFailed, atMostEvery, nextUntold, unreadStoreGuard } from '../common/modules/notFinal.js'
 import { createReleaseIndexClient } from '../common/modules/seasonal/grab/releaseIndexClient.js'
+import { playGuessRefuted } from '../common/modules/anime/playGuess.js'
 import { pollReleaseIndexLatest } from '../common/modules/seasonal/grab/releaseIndexEvents.js'
 import { pendingDecisions, pruneDismissed, decisionKey } from '../common/modules/seasonal/grab/pendingDecisions.js'
 import { afterEngineCrash, ENGINE_REST_MS } from '../electron/src/main/workerExit.js'
@@ -148,6 +149,43 @@ await ok('A32 announcements: a show seen without a notice is kept to be told lat
   assert.deepEqual(nextUntold([1], { unairedIds: [1, 5], add: [], told: [5] }), [1])
   assert.deepEqual(nextUntold('nonsense', { unairedIds: [1] }), [])
   assert.equal(nextUntold([], { unairedIds: Array.from({ length: 1500 }, (_, i) => i), add: Array.from({ length: 1500 }, (_, i) => i) }).length, 1000)
+})
+
+await ok('A44 settings: a store that could not be read at start is not written over with defaults; the first real change saves (settings.js seam)', async () => {
+  const defaults = { torrentPathNew: '', seedingLimit: 0 }
+  // Read normally: every value is saved, as always.
+  const read = unreadStoreGuard(false, defaults)
+  assert.equal(read(defaults), true)
+  // Not read: the app starts on defaults. Saving them would replace what the store holds.
+  const unread = unreadStoreGuard(true, defaults)
+  assert.equal(unread({ ...defaults }), false, 'the defaults the app started on are not saved over the unread store')
+  assert.equal(unread({ ...defaults }), false, 'however often the same value comes')
+  assert.equal(unread({ ...defaults, torrentPathNew: 'D:/Anime' }), true, 'the viewer changes something: saved')
+  assert.equal(unread({ ...defaults }), true, 'and from then on every value is saved, a change back to the first one too')
+})
+
+await ok('A24 play: the episode a download was played for is dropped once its own files refute it, and kept whenever they are less than sure (animehash.js, MediaHandler.svelte seams)', async () => {
+  const guess = { mediaId: 7, episode: 13 }
+  const file = (episode, more = {}) => ({ mediaId: 7, episode, ...more })
+  const pack = [file(1), file(2), file(3)]
+  assert.equal(playGuessRefuted(guess, pack, 3), true, 'three files, all episodes of that show, none of them episode 13: the guess is wrong')
+  assert.equal(playGuessRefuted({ mediaId: 7, episode: 2 }, pack, 3), false, 'the episode is among the files')
+  assert.equal(playGuessRefuted(guess, [file(12)], 1), true, 'a single file identified as another episode of that show')
+  // Less than sure: the guess stays.
+  assert.equal(playGuessRefuted(guess, pack, 4), false, 'one video file was not identified: it could be the episode')
+  assert.equal(playGuessRefuted(guess, [file(1), file(2, { failed: true }), file(3)], 3), false, 'a file the lookup failed on')
+  assert.equal(playGuessRefuted(guess, [file(1), { mediaId: 8, episode: 2 }, file(3)], 3), false, 'a file of another show says nothing about this one')
+  assert.equal(playGuessRefuted(guess, [{ mediaId: 6, episode: 13 }], 1), false, 'identified as another season: its numbering may run on')
+  assert.equal(playGuessRefuted(guess, [file('1 ~ 12')], 1), false, 'a file that covers a run of episodes')
+  assert.equal(playGuessRefuted(guess, [file(1, { episodeRange: { first: 1, last: 13 } })], 1), false)
+  assert.equal(playGuessRefuted(guess, [file(undefined)], 1), false, 'no episode number read')
+  assert.equal(playGuessRefuted(guess, [], 0), false, 'no files known yet')
+  // Never touched: the viewer's own mapping, one read from the files, and an entry with no plain episode.
+  assert.equal(playGuessRefuted({ ...guess, locked: true }, pack, 3), false)
+  assert.equal(playGuessRefuted({ ...guess, parseObject: {} }, pack, 3), false)
+  assert.equal(playGuessRefuted({ mediaId: 7 }, pack, 3), false)
+  assert.equal(playGuessRefuted({ mediaId: 7, episode: 0 }, pack, 3), true, 'episode 0 is an episode')
+  assert.equal(playGuessRefuted(null, pack, 3), false)
 })
 
 await ok('A29 schedule: a version whose download failed is not recorded as seen (animeschedule.js seam)', async () => {

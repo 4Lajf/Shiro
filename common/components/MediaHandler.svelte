@@ -2,7 +2,7 @@
   import { writable } from 'simple-store-svelte'
   import { agedAnswers } from '@/modules/notFinal.js'
   import AnimeResolver from '@/modules/anime/animeresolver.js'
-  import { setHash, getHash, getId } from '@/modules/anime/animehash.js'
+  import { setHash, getHash, getId, dropRefutedPlayGuess } from '@/modules/anime/animehash.js'
   import { videoRx, matchPhrase, isValidNumber } from '@/modules/util.js'
   import { tick } from 'svelte'
   import { toast } from 'svelte-sonner'
@@ -392,6 +392,9 @@
             if (parseObject) file.media = { parseObject: { ...parseObject }, ...(parseObject?.episode_number ? { episode: parseObject?.episode_number ? Number(parseObject.episode_number) : 1 } : {}), ...(parseObject?.anime_season ? { season: parseObject?.anime_season ? Number(parseObject.anime_season) : 1 } : {}), failed: true }
         })
     }
+    // The files are identified: the episode this download was played for (a guess written at Play) is dropped when they refute it
+    // (anime/playGuess.js: every video file an episode of that same show, none of them that episode).
+    for (const hash of new Set(videoFiles.map(file => file.infoHash).filter(Boolean))) dropRefutedPlayGuess(hash, videoFiles.filter(file => file.infoHash === hash).length)
     videoFiles?.sort((a, b) => a.media?.media?.id - b.media?.media?.id) // group media ids together for easier readability.
     debug(`Resolved ${videoFiles?.length} video files`, fileListToDebug(videoFiles))
 

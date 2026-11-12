@@ -2,6 +2,7 @@ import { cache, caches } from '@/modules/cache.js'
 import { loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents, stagedTargetMemory } from '@/modules/torrent.js'
 import { writable } from 'simple-store-svelte'
 import { torrentMediaIdForFiles } from '@/modules/torrentEpisodes.js'
+import { playGuessRefuted } from '@/modules/anime/playGuess.js'
 
 // The cache is structured as an array of objects with the following properties: { hash, mediaId, episodeRange: { first, last }, episode, season, parseObject, files: [{ mediaId, episodeRange: { first, last }, episode, season, parseObject, fileHash, cachedAt, updatedAt, locked, failed, seasonalRuntimeVerified }], cachedAt, updatedAt, locked, failed }
 const hashes = writable(cache.getEntry(caches.HISTORY, 'animeResolvedHash') || [])
@@ -215,6 +216,22 @@ export function replaceSeasonalFileMappings (hash, mappings) {
   }
   existing.updatedAt = Date.now()
   write(hashes.value)
+}
+
+/**
+ * The episode a download was played for is a guess written before its files were known. Once they are identified, a guess they
+ * refute is dropped (playGuess.js says when): the download then stands only for the episodes its own files are.
+ * @param {string} hash the download @param {number} videoCount how many video files it has
+ * @returns {boolean} whether a guess was dropped
+ */
+export function dropRefutedPlayGuess (hash, videoCount) {
+  const item = hashes.value.find((entry) => entry.hash === hash)
+  if (!item || !playGuessRefuted(item, item.files, videoCount)) return false
+  delete item.episode
+  delete item.episodeRange
+  item.updatedAt = Date.now()
+  write(hashes.value)
+  return true
 }
 
 export function getHash(mediaId, data, ignoreCached = false, ignoreExpiry = false, allHashes = false) {

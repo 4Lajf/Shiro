@@ -2,8 +2,9 @@ import { cache, caches } from '@/modules/cache.js'
 import { persisted } from 'svelte-persisted-store'
 import { writable } from 'simple-store-svelte'
 import { defaults } from '@/modules/util.js'
-import { withoutRetiredTrackers } from '@/modules/retiredTrackers.js'
+import { settingsTrackersAtStart } from '@/modules/retiredTrackers.js'
 import { applySettingsMoves } from '@/modules/settingsMoves.js'
+import { unreadStoreGuard } from '@/modules/notFinal.js'
 import { toast } from 'svelte-sonner'
 import { COMMON, TORRENT } from '@/modules/bridge.js'
 import { signInGate } from '@/modules/signInGate.js'
@@ -55,8 +56,9 @@ sync.subscribe(value => {
 
 const initialSettings = { ...defaults, ...scopedDefaults, ...storedSettings }
 
-// A stored tracker list keeps what the defaults once held, including trackers that no longer exist (retiredTrackers.js).
-initialSettings.trackers = withoutRetiredTrackers(initialSettings.trackers)
+// A stored tracker list keeps what the defaults once held, including trackers that no longer exist: those are taken out once
+// (retiredTrackers.js). A host the viewer adds back afterwards is theirs and stays.
+initialSettings.trackers = settingsTrackersAtStart(initialSettings)
 
 // Settings the app no longer has (the cut of 2026-11-10: the app does one thing there): dropped from the stored copy, so nothing
 // keeps an old choice nobody can see or change.
@@ -68,8 +70,11 @@ applySettingsMoves(initialSettings, storedSettings === defaults) // one-time cha
 /** @type {import('simple-store-svelte').Writable<typeof defaults>} */
 export const settings = writable(initialSettings)
 
+// Settings that could not be read at this start are not written over with the defaults the app then starts on: nothing is
+// saved until something really changes (notFinal.js `unreadStoreGuard`).
+const maySaveSettings = unreadStoreGuard(!!cache.unreadStores?.has(caches.GENERAL.key), initialSettings)
 settings.subscribe(value => {
-  cache.setEntry(caches.GENERAL, 'settings', value)
+  if (maySaveSettings(value)) cache.setEntry(caches.GENERAL, 'settings', value)
 })
 
 function resetSettings () {

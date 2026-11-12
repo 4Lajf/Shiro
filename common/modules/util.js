@@ -676,8 +676,11 @@ export const defaults = {
    * release for every option (owner 2026-11-01).
    */
   torrentClickAction: 'download',
-  /** How many finished downloads share at once, the newest first; 0 is no limit. */
-  seedingLimit: !SUPPORTS.isAndroid ? 0 : 2,
+  /**
+   * How many finished downloads share at once; 0 is no limit. No limit by default on every system (owner 2026-11-10: "make no
+   * seeding limit by default"); it was 2 on Android, where a played release past the limit is deleted while "Persist Files" is off.
+   */
+  seedingLimit: 0,
   dhtPort: 0,
   missingFont: true,
   maxConns: 100,
