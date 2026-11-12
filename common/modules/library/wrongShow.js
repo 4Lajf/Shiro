@@ -17,6 +17,22 @@ export const WHICH_EPISODE = 'Which episode is this?'
 export const MATCHING_AGAIN = 'Shiru will match this file by itself again.'
 /** The button on the line after the answer. */
 export const UNDO = 'Undo'
+/** Said in the window before the answer: how long the answer holds (coordinator's wording, 2026-11-12). */
+export const MOVE_NOTE = 'If you move or rename this file later, Shiru matches it again by itself.'
+
+/** The Library's standing line for the files the viewer placed. @param {number} count */
+export function placedCountLabel (count) {
+  return `Files you placed yourself: ${Number(count) || 0}`
+}
+
+/**
+ * Under a placed file's name in that list: where the viewer put it.
+ * @param {{ showName?: string, episode?: number | null }} o `showName`: '' when the app does not hold that show's name
+ */
+export function placedUnderLine ({ showName = '', episode = null } = {}) {
+  const name = String(showName || '').trim() || 'a show that is not loaded yet'
+  return Number.isInteger(episode) && episode > 0 ? `Listed under ${name}, episode ${episode}` : `Listed under ${name}`
+}
 
 /**
  * Said before the answer when the chosen show is on none of the viewer's lists: the Library has a card only for shows on a

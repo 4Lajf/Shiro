@@ -11,7 +11,7 @@ import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { setShowByViewer, setShowAutomatically, folderMates, matchedByViewer } from '@/modules/library/diskMap.js'
 import { scanLibraryFolders } from '@/modules/library/scan.js'
 import { openEpisodePicker } from '@/modals/episode/EpisodePickerModal.svelte'
-import { episodePaths, fileName, titleFromPath, alsoLabel, listedLine, notOnListLine, WHICH_SHOW, WHICH_EPISODE, MATCHING_AGAIN, UNDO } from '@/modules/library/wrongShow.js'
+import { episodePaths, fileName, titleFromPath, alsoLabel, listedLine, notOnListLine, WHICH_SHOW, WHICH_EPISODE, MATCHING_AGAIN, UNDO, MOVE_NOTE } from '@/modules/library/wrongShow.js'
 
 // The search page's empty filters, as the series picker's own opener sets them (EditorModal.svelte).
 const SEARCH_DEFAULTS = { format: [], format_not: [], genre: [], genre_not: [], tag: [], tag_not: [], status: [], status_not: [] }
@@ -22,6 +22,7 @@ export const canCorrect = (card, episode) => episodePaths(card, episode).length 
 export const correctedByViewer = (card, episode) => episodePaths(card, episode).some((path) => matchedByViewer(path))
 
 /** The files go back to being matched by the app, and the Library looks them up at once. @param {string[]} paths */
+export const giveBackFiles = (paths) => giveBack(paths)
 async function giveBack (paths) {
   if (!setShowAutomatically(paths).length) return false
   toast.message(MATCHING_AGAIN)
@@ -65,7 +66,8 @@ export function startWrongShow ({ card, episode, isListed = () => true }) {
         also: alsoLabel(mates.length, listedUnder),
         // A show on none of the viewer's lists has no card in the Library: said before the answer, and the viewer can close the
         // window and choose again. (Seen by final-audit 2026-11-12: the file left every card and no row was left to undo on.)
-        note: isListed(Number(media.id)) ? '' : notOnListLine(anilistClient.title(media)),
+        // And how long the answer holds, said in the window itself (not only in a hover text).
+        notes: [MOVE_NOTE, ...(isListed(Number(media.id)) ? [] : [notOnListLine(anilistClient.title(media))])],
         onChoose: (choice, { also = false } = {}) => {
           const changed = setShowByViewer(paths, { mediaId: choice.mediaId, episode: choice.episode })
           const more = also && mates.length ? setShowByViewer(mates, { mediaId: choice.mediaId }) : []

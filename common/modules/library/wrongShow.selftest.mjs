@@ -1,7 +1,7 @@
 // node --experimental-default-type=module common/modules/library/wrongShow.selftest.mjs
 // "Wrong show…" in the Library: the words and the small rules of its screens (wrongShow.js).
 import assert from 'node:assert/strict'
-import { WRONG_SHOW, WRONG_SHOW_TIP, MATCH_AGAIN, WHICH_SHOW, WHICH_EPISODE, MATCHING_AGAIN, UNDO, episodePaths, fileName, titleFromPath, alsoLabel, listedLine, notOnListLine } from './wrongShow.js'
+import { WRONG_SHOW, WRONG_SHOW_TIP, MATCH_AGAIN, WHICH_SHOW, WHICH_EPISODE, MATCHING_AGAIN, UNDO, MOVE_NOTE, episodePaths, fileName, titleFromPath, alsoLabel, listedLine, notOnListLine, placedCountLabel, placedUnderLine } from './wrongShow.js'
 
 // The words (owner's wording rule: plain, no technical term).
 assert.deepEqual([WRONG_SHOW, MATCH_AGAIN, WHICH_SHOW, WHICH_EPISODE], ['Wrong show…', 'Match automatically again', 'Which show is this file?', 'Which episode is this?'])
@@ -50,5 +50,15 @@ assert.equal(listedLine({ episode: 2 }), 'Listed under the show you chose, episo
 assert.equal(notOnListLine('Naruto'), 'Naruto is not on your list. The Library lists only shows on your list, so this file will not appear until it is.')
 assert.ok(notOnListLine('').startsWith('This show is not on your list.'))
 assert.equal(UNDO, 'Undo')
+
+// Said in the window before the answer, not only in a hover text (coordinator's wording).
+assert.equal(MOVE_NOTE, 'If you move or rename this file later, Shiru matches it again by itself.')
+
+// The standing line for the files the viewer placed, and each file's line in its list.
+assert.equal(placedCountLabel(3), 'Files you placed yourself: 3')
+assert.equal(placedCountLabel(1), 'Files you placed yourself: 1')
+assert.equal(placedUnderLine({ showName: 'Naruto', episode: 5 }), 'Listed under Naruto, episode 5')
+assert.equal(placedUnderLine({ showName: 'Naruto' }), 'Listed under Naruto')
+assert.equal(placedUnderLine({ episode: 2 }), 'Listed under a show that is not loaded yet, episode 2')
 
 console.log('wrongShow selftest: ok')

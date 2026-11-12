@@ -34,6 +34,7 @@
   import StatusTabs from '@/routes/library/components/StatusTabs.svelte'
   import LibraryShowCard from '@/routes/library/components/LibraryShowCard.svelte'
   import LibraryDetailsPanel from '@/routes/library/components/LibraryDetailsPanel.svelte'
+  import PlacedFiles from '@/routes/library/components/PlacedFiles.svelte'
   import DeleteFilesDialog from '@/routes/library/components/DeleteFilesDialog.svelte'
   import { settings as appSettings } from '@/modules/settings.js'
   import { temporaryFolder, usesTemporaryFolder, pickDownloadFolder } from '@/modules/downloadFolder.js'
@@ -555,6 +556,8 @@
           {#if otherBytes > 0}
             <button type='button' class='btn btn-link btn-sm text-muted p-0 other-link' on:click={() => { drawerRequest.value = { sort: 'size' } }}>Other downloads: {formatBytes(otherBytes)}</button>
           {/if}
+          <!-- The files the viewer placed under a show themselves ("Wrong show…"), with the way back for each. -->
+          <PlacedFiles />
           <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 ml-auto' disabled={!usedBytes} on:click={startSelect}>Select</button>
         {/if}
       </div>
