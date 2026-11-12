@@ -397,8 +397,8 @@ export default class App {
       })
     })
 
-    ipcMain.on('common:quitAndInstall', () => {
-      if (this.updater.hasUpdate) this.destroy(true)
+    ipcMain.on('common:quitAndInstall', async () => {
+      if (this.updater.hasUpdate && await this.updater.readyToInstall()) this.destroy(true)
     })
   }
 
