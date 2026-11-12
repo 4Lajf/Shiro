@@ -125,6 +125,15 @@ assert.equal(waitingRows({ stored: read6, entries, latestAired, taken }).find((r
 // Watched and taken episodes are forgotten; removals are kept.
 const kept = pruned({ ...withOpened(empty, { anilistId: 1, episode: 4 }), dropped: ['1:7'], notified: ['1:4', '1:6'], readAt: { '1:4': 1, '1:6': 2 }, none: ['1:4', '1:6', '3:5'] }, { entries, latestAired })
 assert.deepEqual(kept, { episodes: [], dropped: ['1:7'], notified: ['1:6'], readAt: { '1:6': 2 }, none: ['1:6'] })
+// A removal was kept for good and the list only grew (owner 2026-11-11: "doing anything as final is scary"). It is forgotten once
+// its episode is watched, read from the show's own list entry: an unwatched episode's removal stays ("removing stops it"), and
+// so does every removal of a show whose list entry is not there (lists that could not be loaded forget nothing).
+{
+  const removals = { ...empty, dropped: ['1:3', '1:4', '1:5', '2:1', '77:2'] }
+  assert.deepEqual(pruned(removals, { entries, latestAired }).dropped, ['1:5', '2:1', '77:2'], 'episodes 3 and 4 of show 1 are watched: their removals go; the rest stay')
+  assert.deepEqual(pruned(removals, { entries: [], latestAired }).dropped, removals.dropped, 'no lists: nothing is forgotten')
+  assert.equal(waitedFor({ anilistId: 1, episode: 5 }, { stored: pruned(removals, { entries, latestAired }), entries, latestAired }), null, 'a removed, unwatched episode is still not waited for')
+}
 
 // A stored wait ends when the download is there, not when one was merely queued (owner 2026-11-10: episodes the app could not get
 // "arrive by themselves"). Planning show 2, episode 3, its window offered nothing: a download is queued and then fails.

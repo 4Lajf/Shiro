@@ -262,7 +262,7 @@ export function withoutShow (stored, anilistId, episodes) {
   return { ...stored, episodes: stored.episodes.filter((e) => e.anilistId !== id), dropped: [...dropped] }
 }
 
-/** Forget what is done: stored episodes watched or taken, and notes and read times of episodes no longer waited for. Keeps removals. @param {ReturnType<typeof normalizeWaiting>} stored @param {{ entries: Array<any>, latestAired: (media: any) => number, taken?: (anilistId: number, episode: number) => boolean }} o */
+/** Forget what is done: stored episodes watched or taken, notes and read times of episodes no longer waited for, and removals of episodes since watched. @param {ReturnType<typeof normalizeWaiting>} stored @param {{ entries: Array<any>, latestAired: (media: any) => number, taken?: (anilistId: number, episode: number) => boolean }} o */
 export function pruned (stored, { entries, latestAired, taken = () => false, arrived = taken, asked = () => null }) {
   const still = (anilistId, episode) => !!waitedFor({ anilistId, episode }, { stored: { ...stored, dropped: [] }, entries, latestAired, taken, asked })
   // A stored wait ends when the episode is watched or its download is THERE (`arrived`), not when a download was merely queued or
@@ -271,7 +271,12 @@ export function pruned (stored, { entries, latestAired, taken = () => false, arr
   const stillStored = (anilistId, episode) => !!waitedFor({ anilistId, episode }, { stored: { ...stored, dropped: [] }, entries, latestAired, taken: arrived, asked })
   const episodes = stored.episodes.filter((e) => stillStored(e.anilistId, e.episode))
   const keep = (key) => { const [id, ep] = key.split(':').map(Number); return still(id, ep) }
-  return { ...stored, episodes, notified: stored.notified.filter(keep), none: (stored.none || []).filter(keep), readAt: Object.fromEntries(Object.entries(stored.readAt).filter(([k]) => keep(k))) }
+  // A removal ("removing stops it") is kept for as long as it can matter. It was kept for good, and the list only grew (owner
+  // 2026-11-11: "doing anything as final is scary"). It is forgotten once the episode is watched: read from the show's own
+  // list entry, so lists that could not be loaded forget nothing, and a removed row never comes back for an unwatched episode.
+  const byId = entriesById(entries)
+  const watched = (key) => { const [id, ep] = key.split(':').map(Number); const entry = byId.get(id); return !!entry && Number(entry.progress || 0) >= ep }
+  return { ...stored, episodes, dropped: stored.dropped.filter((key) => !watched(key)), notified: stored.notified.filter(keep), none: (stored.none || []).filter(keep), readAt: Object.fromEntries(Object.entries(stored.readAt).filter(([k]) => keep(k))) }
 }
 
 /** A show's removals are forgotten: it is asked for again ("Download when available" after "Stop looking"). @param {ReturnType<typeof normalizeWaiting>} stored @param {number} anilistId */
