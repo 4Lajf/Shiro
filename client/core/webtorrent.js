@@ -780,10 +780,21 @@ export default class TorrentClient extends WebTorrent {
     })
     if (this.destroyed || torrent.destroyed) return
 
-    if (torrent._separateFolder && !torrent._separateFolder.told) {
+    // Kept apart from a file that was already there (heldFiles.js): the viewer is told once, whenever that was decided (when
+    // its file list arrived, or before its first write).
+    const tellKeptApart = () => {
+      if (!torrent._separateFolder || torrent._separateFolder.told) return
       torrent._separateFolder.told = true
-      this.dispatch('info', `${torrent.name} is saved in a folder of its own, "${basename(torrent._separateFolder.folder)}": ${torrent._separateFolder.because || 'another download'} already has a file under the same name.`)
+      const why = torrent._separateFolder.because ? `${torrent._separateFolder.because} already has a file under the same name.` : 'a file of the same name was already there.'
+      this.dispatch('info', `${torrent.name} is saved in a folder of its own, "${basename(torrent._separateFolder.folder)}": ${why}`)
     }
+    tellKeptApart()
+    torrent.on('separateFolder', () => {
+      tellKeptApart()
+      // Pieces the engine had read from the file that was there are not this download's: what downloads is decided again, a
+      // moment later (the store is in the middle of a write).
+      setTimeout(() => { if (!this.destroyed && !torrent.destroyed) this.applySelectionAll() })
+    })
     // The files are known: from here `applySelection` decides what downloads, and decides again whenever a file finishes.
     for (const file of torrent.files) file.once('done', () => this.onFileDone(torrent))
     // A download that does not fit on disk is not started.

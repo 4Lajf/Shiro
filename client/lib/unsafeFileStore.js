@@ -1,9 +1,10 @@
-import { basename } from 'node:path'
+import fs from 'node:fs'
+import { basename, dirname } from 'node:path'
 import FSChunkStore from 'fs-chunk-store'
 import { dangerousTorrentFileIndexes, isDangerousTorrentFileName } from '../../common/modules/torrentSafety.js'
 import { keepSmallOnDisk } from './sparseFiles.js'
 import { refusedWritePlaces } from './writePlaces.js'
-import { settleFolder } from './heldFiles.js'
+import { settleFolder, existingFileLook, fitsRelease, freeSeparateFolder, storePaths } from './heldFiles.js'
 
 /**
  * Whether a path this store made names a stream inside a file: on Windows, a colon in its last part. Windows reads
@@ -48,7 +49,19 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
   constructor (chunkLength, opts = {}) {
     /** The folder the download was added to; the places inside it are judged from here. */
     const addedTo = opts.path
-    const settled = opts.settleFolder && opts.torrent && opts.path && Array.isArray(opts.files) ? settleFolder(opts.torrent, opts.path, opts.files) : null
+    // A new download (no saved folder) and a file that is already where it would write one: that file was not made by this
+    // download. Plainly somebody else's sends the download to a folder of its own at once; the rest is checked piece by piece
+    // before the first write (`settleExisting`).
+    const fresh = !!(opts.settleFolder && opts.torrent && opts.path && Array.isArray(opts.files))
+    const hashes = fresh ? (Array.isArray(opts.torrent._hashes) ? opts.torrent._hashes : opts.torrent.pieces) : null
+    let offset = 0
+    const starts = fresh ? opts.files.map((file) => { const at = file.offset ?? offset; offset = at + Number(file.length); return at }) : []
+    // (A file refused for its place, where the download was added, is left out of this: it is never written, wherever the
+    // rest of the download ends up.)
+    const refusedWhereAdded = new Set(fresh ? refusedWritePlaces(storePaths(opts.path, opts.files), opts.path) : [])
+    const foreign = (filePath, index) => !refusedWhereAdded.has(index) &&
+      existingFileLook(filePath, { length: Number(opts.files[index].length), offset: starts[index], pieceLength: chunkLength, hashes }) === 'foreign'
+    const settled = fresh ? settleFolder(opts.torrent, opts.path, opts.files, { foreign }) : null
     if (settled?.moved) {
       opts = { ...opts, path: settled.folder }
       // The engine and the app read a download's folder from here: its saved record, its free space, its files to remove.
@@ -60,6 +73,15 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
     this.addedTo = addedTo || null
     /** @type {Error | null} Set when a file's place turned out wrong at its first write: nothing more is written. */
     this.stopped = null
+    /** The release's files as it lists them (the paths in a folder of its own are worked out from these). */
+    this.listed = Array.isArray(opts.files) ? opts.files.map((file) => ({ path: file.path, length: Number(file.length) })) : null
+    // What was already there when this store was made. For a new download none of it is its own yet (`settleExisting`); a
+    // file that is NOT there now and is there at its first write was put there by somebody else (`put`).
+    for (const file of this.files) file.wasThere = fs.existsSync(file.path)
+    /** Whether the files that were already there still have to be checked against the release before the first write. */
+    this.unsettled = fresh && this.files.some((file) => file.wasThere)
+    /** @type {Promise<void> | null} */
+    this.settling = null
     // The torrent's own number of each file: the list below loses the refused ones.
     this.files.forEach((file, index) => { file.index = index })
     // Judged three times, refused on any: by the name the torrent gives the file, by the path this store itself made for it,
@@ -74,7 +96,7 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
     const byPlace = addedTo ? refusedWritePlaces(this.files.map((file) => file.path), addedTo) : []
     // And a file another download holds that no folder of its own could be found for (heldFiles.js): never written.
     const byHolder = settled?.refused || []
-    const refusedIndexes = [...new Set([...byName, ...byWrittenPath, ...byPlace, ...byHolder])].sort((a, b) => a - b)
+    const refusedIndexes = [...new Set([...byName, ...byWrittenPath, ...byPlace, ...refusedWhereAdded, ...byHolder])].sort((a, b) => a - b)
     /** @type {number[]} */
     this.refusedFileIndexes = refusedIndexes
     /** @type {Set<number>} Pieces holding some refused byte. */
@@ -150,15 +172,85 @@ export default class UnsafeFileGuardStore extends FSChunkStore {
     return !refusedWritePlaces([file.path], this.addedTo).length
   }
 
+  /**
+   * Before the first write of a new download: the files that were already there are held against the release. By now the
+   * engine has checked every piece on disk, so a file fits when each of its pieces passed that check or is empty. All fit
+   * (the release added again, whole or half-finished): it goes on where it is. One does not (somebody else's file of the
+   * same name): the whole download is moved into a folder of its own, and nothing has been written yet.
+   */
+  async settleExisting () {
+    const held = (index) => !!this.torrent?.bitfield?.get?.(index)
+    for (const file of this.files) {
+      if (!file.wasThere) continue
+      const first = Math.floor(file.offset / this.chunkLength)
+      const last = file.length ? Math.floor((file.offset + file.length - 1) / this.chunkLength) : first - 1
+      const pieces = []
+      for (let index = first; index <= last; index++) {
+        const from = Math.max(0, index * this.chunkLength - file.offset)
+        pieces.push({ from, to: Math.min(file.length, (index + 1) * this.chunkLength - file.offset), held: held(index) })
+      }
+      if (!await fitsRelease(file.path, { length: file.length, pieces })) return this.moveAside()
+    }
+  }
+
+  /** Move this download, of which nothing has been written, into a folder of its own; what the engine read from the files that were there counts for nothing. */
+  async moveAside () {
+    const target = this.torrent && this.addedTo && this.listed ? freeSeparateFolder(this.torrent, this.addedTo, this.listed) : null
+    const paths = target ? storePaths(target, this.listed) : null
+    if (!paths || refusedWritePlaces(this.files.map((file) => paths[file.index]), this.addedTo).length) {
+      this.stopped = new Error(`${this.torrent?.name || 'A download'} was stopped: a file of the same name is already there, and no folder of its own could be made for it.`)
+      return
+    }
+    // Let go of the files that were read, then point every file at its new place. Nothing is opened there until it is written.
+    let Opened = null
+    await Promise.all(this.files.map((file) => new Promise((resolve) => file.open((error, opened) => {
+      if (error || !opened) return resolve()
+      Opened = opened.constructor
+      opened.close(() => resolve())
+    }))))
+    if (!Opened) { this.stopped = new Error(`${this.torrent?.name || 'A download'} was stopped: a file of the same name is already there.`); return }
+    for (const file of this.files) {
+      file.path = paths[file.index]
+      file.wasThere = false
+      file.madeHere = false
+      file.placeSeen = false
+      let opening = null
+      file.open = (cb) => {
+        opening ||= new Promise((resolve, reject) => {
+          if (this.closed) return reject(new Error('Storage is closed'))
+          fs.mkdir(dirname(file.path), { recursive: true }, (error) => error || this.closed ? reject(error || new Error('Storage is closed')) : resolve(new Opened(file.path)))
+        })
+        opening.then((opened) => cb(null, opened), (error) => { opening = null; cb(error) })
+      }
+    }
+    this.path = target
+    const torrent = this.torrent
+    torrent.path = target
+    torrent._separateFolder = { folder: target, because: '' }
+    // Pieces the engine found in the files that were there are not this download's: it has none of them in its own folder.
+    const count = torrent.pieces?.length || 0
+    for (let index = 0; index < count; index++) if (torrent.bitfield?.get?.(index)) torrent._markUnverified?.(index)
+    torrent.emit?.('separateFolder', torrent._separateFolder)
+  }
+
   put (index, buf, cb) {
     if (this.stopped) return queueMicrotask(() => cb?.(this.stopped))
+    if (this.settling) return void this.settling.then(() => this.put(index, buf, cb))
+    if (this.unsettled && !this.closed) {
+      this.unsettled = false
+      this.settling = this.settleExisting().catch((error) => { this.stopped = error instanceof Error ? error : new Error(String(error)) }).finally(() => { this.settling = null })
+      return void this.settling.then(() => this.put(index, buf, cb))
+    }
     const fresh = this.closed ? [] : (this.chunkMap[index] || []).filter(({ file, from, to }) => to > from && !file.prepared && !this.refusedFiles.has(file))
     if (!fresh.length) return this.write(index, buf, cb)
-    const wrong = fresh.filter(({ file }) => !this.placeStillRight(file))
+    // The second look, before a file's first bytes: its place (writePlaces.js), and that nobody put a file there since the
+    // store was made (one this store did not make, and that was not there at the first look, is somebody else's).
+    const wrong = fresh.filter(({ file }) => !this.placeStillRight(file) || (!file.wasThere && !file.madeHere && fs.existsSync(file.path)))
     if (wrong.length) {
       this.stopped = new Error(`${this.torrent?.name || 'A download'} was stopped: "${basename(wrong[0].file.path)}" would have been written over something that is not its own. Add it again to get its other files.`)
       return queueMicrotask(() => cb?.(this.stopped))
     }
+    for (const { file } of fresh) file.madeHere = true
     Promise.all(fresh.map(({ file }) => (file.preparing ??= this.prepare(file)))).then(() => this.write(index, buf, cb))
   }
 
