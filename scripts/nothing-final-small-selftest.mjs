@@ -175,6 +175,8 @@ export async function resolve (specifier, context, next) {
   clearInterval(app.availableInterval)
   // An update that is already downloaded is not forgotten by a later error.
   emit('update-downloaded', { version: '1.1.0' })
+  // The app checks a downloaded update before it counts (updateCheck.js): that takes a moment.
+  for (let i = 0; i < 400 && !app.hasUpdate; i++) await new Promise((resolve) => setTimeout(resolve, 5))
   clearInterval(app.downloadedInterval)
   emit('error', new Error('later'))
   assert.equal(app.hasUpdate, true)
