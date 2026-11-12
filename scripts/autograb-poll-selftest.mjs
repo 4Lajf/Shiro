@@ -43,7 +43,7 @@ export async function buildGrabWorkQueue () { return (globalThis.__pollTargets |
 export async function getSeasonalListEntries () { return [] }`),
   '/common/modules/providers/helper.js': stub('export default class Helper { static isAuthorized () { return true } }'),
   '/common/modules/seasonal/grab/enqueue.js': stub(`
-export async function enqueueCandidate (args) { (globalThis.__enqueued ||= []).push(args); return { ok: true } }
+export async function enqueueCandidate (args) { (globalThis.__enqueued ||= []).push(args); return globalThis.__enqueueAnswer ? globalThis.__enqueueAnswer(args) : { ok: true } }
 export async function isAlreadyLocal () { return false }`),
   '/common/modules/seasonal/grab/notify.js': stub(`
 export async function notifyGrabReady (ev) { (globalThis.__notified ||= []).push({ kind: 'ready', ...ev }) }
@@ -734,6 +734,36 @@ await ok('the Shiru source off (owner 2026-11-04 15:45): "Shiru\'s own search is
   freshPoll()
   await poll()
   assert.deepEqual(taken(), [HASH_A])
+})
+
+await ok('a Usenet post that names no video is not handed over, is remembered, and is not asked for again: the torrent is taken at the next check', async () => {
+  const key = `${TARGET.anilistId}:1`
+  const POST = 'nzb:animetosho:664474'
+  const rank = (asked) => (asked.prefs?.usenet?.enabled === false ? torrentPick : nzbPick('animetosho', '664474'))
+  await withUsenet({}, async () => {
+    freshPoll({ answer: servedNzb('animetosho', '664474'), rank })
+    index.releases = [...RELEASES, nzbRow('animetosho', '664474')]
+    // What enqueue.js answers and records for such a post (its own test: scripts/enqueue-selftest.mjs).
+    globalThis.__enqueueAnswer = async ({ item, target }) => {
+      if (item.kind !== 'nzb') return { ok: true }
+      await seasonal.upsertGrab({ anilistId: target.anilistId, episode: target.nextEpisode, status: 'failed', reason: 'enqueue_failed', detail: { cause: 'usenet_no_video' } })
+      return { ok: false, reason: 'enqueue_failed', detail: { cause: 'usenet_no_video' } }
+    }
+    try {
+      await poll()
+      assert.deepEqual(enqueuedKinds(), [`nzb:${HASH_S}`], 'the served post was tried once')
+      assert.deepEqual(ledger.grabs[key].nzbFailed, [POST], 'and is remembered')
+      assert.deepEqual([ledger.grabs[key].status, ledger.grabs[key].detail.cause], ['failed', 'usenet_no_video'])
+      // The next checks: the post is not tried again; the server is asked without Usenet and its torrent is taken.
+      globalThis.__enqueued = []
+      await poll()
+      assert.deepEqual(enqueuedKinds(), [`torrent:${HASH_B}`])
+      assert.deepEqual(ledger.grabs[key].nzbFailed, [POST])
+    } finally {
+      globalThis.__enqueueAnswer = null
+      clearGroup(TARGET.anilistId)
+    }
+  })
 })
 
 // A post handed to the viewer's Usenet download program (nzbJobRetry.js). The hand-off itself is stubbed here, so each case
