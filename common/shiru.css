@@ -122,3 +122,20 @@
 [data-sonner-toast].toast-stacked > button[data-button][data-cancel] {
   margin-left: auto !important;
 }
+
+/* A show poster's box on a card (owner 2026-11-12: "FIX THE POSTERS BNEING not qeual in size in the hogme an other places").
+   The box is the cover's own shape at the card's width, and nothing else on the card decides it. Before, the box was a
+   flexible part of a card of fixed height: with room to spare the image was stretched into it (measured on Home: 145.91 x 214.9),
+   and a card that also carried the "airs in" line squeezed it back (145.91 x 209.98), so posters in one row differed.
+   `flex: none`: never stretched or squeezed by the lines above and below. `min-height: 0`: what is inside cannot make it taller.
+   The image fills the box (its own `w-full h-full`), so a cover that is missing, still loading or of another shape changes
+   nothing about the box, and a row does not move when a cover arrives. */
+.poster-box {
+  flex: none;
+  width: 100%;
+  aspect-ratio: 230 / 331;
+  min-height: 0;
+}
+.poster-box > img {
+  vertical-align: top;
+}

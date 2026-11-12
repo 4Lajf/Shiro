@@ -459,7 +459,7 @@
     {/if}
     <div
       use:trackWidth
-      class="poster-hitbox d-inline-block position-relative mb-5 pointer"
+      class="poster-hitbox poster-box d-inline-block position-relative mb-5 pointer"
       class:has-delay={!!delayNotice}
       role="button"
       tabindex="0"
