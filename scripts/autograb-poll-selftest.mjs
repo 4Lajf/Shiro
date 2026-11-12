@@ -885,7 +885,7 @@ await ok('a post with the Usenet download program: nothing is handed over again 
 // Owner 2026-11-12 ("just re-ranked and filter the complete rsults"; coordinator's ruling): the server tells a download's ask from
 // a list's by this mark. Every one of this test's asks is the automatic download's or a hand grab's.
 assert.ok(everyRankAsk.length >= 15, `the test asked ${everyRankAsk.length} times`)
-assert.deepEqual(everyRankAsk.filter((a) => a.for !== 'download'), [], "every ask for a download says so")
+assert.deepEqual(everyRankAsk.filter((a) => a.for !== 'download'), [], 'every ask for a download says so')
 
 connectReleaseIndex({ url: '' })
 // The relations table refresh (ensureRelations, not a release search) may try GitHub; no release source is ever asked.
