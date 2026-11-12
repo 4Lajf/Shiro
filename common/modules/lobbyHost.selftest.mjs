@@ -571,6 +571,7 @@ await ok('the proof of a key counts for one connection: a member on two connecti
   assert.deepEqual(provenAt.host, [['h1', memberKey.id], ['h2', memberKey.id]], 'each connection proves the key by itself')
   assert.deepEqual(provenAt.member, [['m1', creatorKey.id], ['m2', creatorKey.id]])
   assert.deepEqual(host.connectionsOf(memberKey.id), [h1, h2])
+  assert.deepEqual([host.connectionsOf(creatorKey.id), host.connectionsOf('0'.repeat(32)), member.connectionsOf(creatorKey.id)], [[], [], [m1, m2]], 'the connections of that member, and of nobody else')
   assert.deepEqual(lists.host, [creatorKey.id, memberKey.id], 'one member, listed once')
   assert.equal(await member.hostId(), creatorKey.id)
   // The member's proof for the first connection, handed in on a third one that says hello with the same key: not a proof there.
