@@ -994,6 +994,7 @@ await ok('a second download: the next pick is asked for without the silent one a
     await client.secondBeside({ anilistId: TARGET.anilistId, episode: 1, hash: HASH_A.toUpperCase(), kept: 0, since: 1234 })
     assert.equal(index.asked.length, 1, 'POST /rank')
     assert.ok(index.asked[0].prefs.excludeHashes.includes(HASH_A), 'the silent download is left out')
+    assert.equal(index.asked[0].for, 'download', 'the ask says it is for a download')
     assert.equal(index.asked[0].prefs.usenet.enabled, false, 'a second download is a torrent')
     assert.equal(index.asked[0].prefs.lastUsed.group, 'Group', "asked with the series' own group, as any pick")
     assert.deepEqual(taken(), [HASH_B])

@@ -108,6 +108,32 @@ export function withLost (ev, hash, now) {
   return out
 }
 
+/**
+ * What the downloads list says on each of an episode's two downloads while both run: one plain line, so two rows for one
+ * episode are never unexplained (rules audit 2026-11-12).
+ */
+export const BESIDE_WORDS = Object.freeze({
+  first: 'Nothing has arrived for 3 minutes, so Shiru is also trying another download of this episode. The first one to get data stays and the other is removed.',
+  second: "Shiru started this download because nothing arrived from this episode's first one for 3 minutes. The first one to get data stays and the other is removed."
+})
+
+/**
+ * Which of an episode's two downloads this one is, by the episodes' records: 'first' (a second runs beside it), 'second', or
+ * null (the usual case: the episode has one download).
+ * @param {string | null | undefined} hash @param {Array<{ hash?: string, beside?: any }> | null | undefined} records
+ * @returns {'first' | 'second' | null}
+ */
+export function besideRole (hash, records) {
+  const h = lower(hash)
+  if (!h) return null
+  for (const r of Array.isArray(records) ? records : []) {
+    if (!r?.beside?.hash) continue
+    if (lower(r.beside.hash) === h) return 'second'
+    if (lower(r.hash) === h) return 'first'
+  }
+  return null
+}
+
 /** The downloads that lost to a second within the last day: left out when the episode is picked again. @param {any} ev @param {number} [now] */
 export function lostHashes (ev, now = Date.now()) {
   return Object.entries(ev?.besideLost || {}).filter(([, at]) => now - (Number(at) || 0) < LOST_FOR_MS).map(([h]) => lower(h))

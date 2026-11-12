@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createStallClock, deadSwarmVerdict } from '../common/modules/seasonal/grab/hashRematch.js'
-import { SECOND_AFTER_MS, SECOND_GONE_MS, LOST_FOR_MS, silentSince, secondDue, raceVerdict, secondTakesOver, withLost, lostHashes } from '../common/modules/seasonal/grab/besideRace.js'
+import { SECOND_AFTER_MS, SECOND_GONE_MS, LOST_FOR_MS, silentSince, secondDue, raceVerdict, secondTakesOver, withLost, lostHashes, besideRole, BESIDE_WORDS } from '../common/modules/seasonal/grab/besideRace.js'
 
 const T0 = 1_800_000_000_000
 const MIN = 60_000
@@ -55,6 +55,18 @@ assert.equal(SECOND_AFTER_MS, 3 * MIN, 'three minutes')
   assert.deepEqual(lostHashes({ besideLost: next.besideLost }, T0 + LOST_FOR_MS), ['a'.repeat(40)].filter(() => false), 'after a day it may be picked again')
   assert.deepEqual(withLost(null, undefined, T0), {})
   assert.deepEqual(lostHashes(null), [])
+}
+
+// The downloads list says why an episode has two rows: which of the two a download is, by the episodes' records.
+{
+  const records = [{ hash: 'A'.repeat(40), beside: { hash: 'b'.repeat(40) } }, { hash: 'c'.repeat(40), beside: { none: true, forHash: 'c'.repeat(40) } }, { hash: 'd'.repeat(40) }]
+  assert.equal(besideRole('a'.repeat(40), records), 'first')
+  assert.equal(besideRole('B'.repeat(40), records), 'second')
+  for (const h of ['c'.repeat(40), 'd'.repeat(40), 'e'.repeat(40), '', null]) assert.equal(besideRole(h, records), null, `one download, or none: ${h}`)
+  assert.equal(besideRole('a'.repeat(40), null), null)
+  assert.match(BESIDE_WORDS.first, /^Nothing has arrived for 3 minutes, so Shiru is also trying another download of this episode\./)
+  assert.match(BESIDE_WORDS.second, /^Shiru started this download because nothing arrived from this episode's first one for 3 minutes\./)
+  for (const line of Object.values(BESIDE_WORDS)) assert.ok(line.endsWith('The first one to get data stays and the other is removed.'))
 }
 
 // ---- the rule replayed on the recordings ----
