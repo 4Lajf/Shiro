@@ -19,13 +19,16 @@ const stubs = {
   '/common/modules/seasonal/grab/releaseIndexClient.js': stub('export const releaseIndexClient = () => ({ answer: () => globalThis.__t.answer })'),
   '/common/modules/seasonal/grab/usenetIndexers.js': stub('export const nzbFetchAuth = () => ({})'),
   '/common/modules/seasonal/grab/nzbDelivery.js': stub('export const nzbDownloadUrl = () => globalThis.__t.nzbUrl; export const servedNzbSelection = () => null'),
-  '/common/modules/seasonal/grab/notify.js': stub('export const notifyGrabReady = async () => {}')
+  '/common/modules/seasonal/grab/notify.js': stub('export const notifyGrabReady = async () => {}'),
+  // The rule itself runs for real in scripts/folder-ask-automatic-selftest.mjs; here it is told what to answer, and what it was asked is kept.
+  '/common/modules/downloadFolder.js': stub('const t = globalThis.__t; export const automaticDownloadMay = (o) => { t.folderAsked.push(o); return t.folderMay }; export const askForAutomaticDownload = () => { t.questions++ }')
 }
 register(stub(`
 const stubs = ${JSON.stringify(stubs)}
 export async function resolve (specifier, context, next) {
   // The test hooks give every module their own stand-in for the settings (scripts/shiru-resolve-hook.mjs); this test needs its own.
   if (specifier === '@/modules/settings.js') return { shortCircuit: true, url: stubs['/common/modules/settings.js'] }
+  if (specifier === '@/modules/downloadFolder.js') return { shortCircuit: true, url: stubs['/common/modules/downloadFolder.js'] }
   const resolved = await next(specifier, context)
   for (const [suffix, url] of Object.entries(stubs)) if (resolved.url.endsWith(suffix)) return { shortCircuit: true, url }
   return resolved
@@ -42,9 +45,11 @@ const t = globalThis.__t = {
   rows: [], staged: [], seen: [], nzbs: [],
   cached: [], localHashes: [], answer: null, nzbUrl: null, portReady: true, stageThrows: false,
   seasonalSettings: { downloadPath: '', usenet: { enabled: false } },
+  folderMay: 'go', folderAsked: [], questions: 0, records: [],
   lists: { staging: { value: [] }, seeding: { value: [] }, completed: { value: [] }, loaded: { value: {} } },
   seasonal: {
     upsertGrab: async (row) => { t.rows.push(row) },
+    getQueue: async () => t.records,
     markSeen: async (seen) => { t.seen.push(seen) },
     enqueueNzb: async (job) => { t.nzbs.push(job); return t.nzbAnswer }
   },
@@ -60,14 +65,17 @@ let fetched = []
 globalThis.fetch = async (url) => { fetched.push(url); return new Response(t.fetchBody ?? TORRENT_BYTES, { status: t.fetchStatus ?? 200 }) }
 
 const { enqueueCandidate, isAlreadyLocal } = await import('../common/modules/seasonal/grab/enqueue.js')
+const { reasonInfo } = await import('../common/modules/seasonal/grab/reasons.js')
+const { pendingDecisions } = await import('../common/modules/seasonal/grab/pendingDecisions.js')
 
 const target = { anilistId: 7, nextEpisode: 3, displayTitle: 'Show', cover: 'cover.jpg' }
 const item = { title: '[Group] Show - 03', infoHash: HASH, link: URL_, guid: 'g1' }
 const served = { handoff: { wantedEpisodes: [3], seasonHint: 2 }, selectedFiles: [{ index: 0, path: 'Show - 03.mkv' }] }
 const event = { group: 'Group' }
 const reset = () => {
-  Object.assign(t, { rows: [], staged: [], seen: [], nzbs: [], cached: [], localHashes: [], portReady: true, stageThrows: false, fetchBody: undefined, fetchStatus: undefined, nzbUrl: null, nzbAnswer: { ok: true } })
+  Object.assign(t, { rows: [], staged: [], seen: [], nzbs: [], cached: [], localHashes: [], portReady: true, stageThrows: false, fetchBody: undefined, fetchStatus: undefined, nzbUrl: null, nzbAnswer: { ok: true }, folderMay: 'go', folderAsked: [], questions: 0, records: [] })
   t.lists.staging.value = []
+  t.lists.seeding.value = []
   t.seasonalSettings = { downloadPath: '', usenet: { enabled: false } }
   fetched = []
 }
@@ -88,7 +96,9 @@ assert.equal(t.staged.length, 1)
 const [id, search, hash, downloadPath, episodes, opts] = t.staged[0]
 assert.deepEqual(id, TORRENT_BYTES, 'the proven bytes are what is staged, not the link')
 assert.deepEqual([search.media.id, search.episode, hash, downloadPath, episodes], [7, 3, HASH, undefined, [3]])
-assert.deepEqual(opts, { unattended: true, targetMediaId: 7, targetEpisode: 3, seasonHint: 2, fileIndexHints: opts.fileIndexHints }, "AutoGrab's own download is never held by the download-folder question")
+assert.deepEqual(opts, { unattended: true, targetMediaId: 7, targetEpisode: 3, seasonHint: 2, fileIndexHints: opts.fileIndexHints }, 'the engine is told the app started it')
+assert.deepEqual(t.folderAsked, [{ ownFolder: '', holdsDownloads: false }], 'asked once whether it may go, with no folder of its own and nothing held')
+assert.equal(t.questions, 0, 'nothing to ask the viewer when it may go')
 assert.equal(opts.fileIndexHints.length, 1)
 assert.deepEqual(lastRow(), { anilistId: 7, episode: 3, status: 'queued', group: 'Group', hash: HASH, title: item.title, link: URL_, trusted: false, displayTitle: 'Show', cover: 'cover.jpg' })
 
@@ -183,6 +193,58 @@ for (const trust of [{}, { trusted: false, trustedBy: null }, { trusted: true, t
   assert.ok(!('noRepairData' in t.nzbs.at(-1)), `${JSON.stringify(trust)}: the job is handed over as any other`)
   assert.deepEqual(Object.keys(t.nzbs.at(-1)).sort(), Object.keys(t.nzbs[0]).sort(), `${JSON.stringify(trust)}: the same job whoever posted it`)
 }
+
+// Owner 2026-11-10 (R111): "the user should be asked about the download directory". The app's own download asks before it
+// fetches anything (downloadFolder.js; the rule runs for real in scripts/folder-ask-automatic-selftest.mjs).
+// An install that holds no download yet: the episode waits, with its own plain line, and nothing is fetched or handed over.
+reset()
+t.folderMay = 'wait'
+res = await enqueueCandidate({ item, target, event, served, matchedEpisode: 3 })
+assert.deepEqual(res, { ok: false, reason: 'needs_download_folder' })
+assert.deepEqual([fetched.length, t.staged.length], [0, 0], 'nothing is fetched and nothing reaches the engine')
+assert.equal(t.questions, 1, 'the viewer is asked')
+assert.deepEqual(lastRow(), { anilistId: 7, episode: 3, status: 'skipped', reason: 'needs_download_folder', title: item.title, displayTitle: 'Show', cover: 'cover.jpg' })
+assert.deepEqual(reasonInfo('needs_download_folder'), { label: 'Waiting for you to choose where downloads go', summary: 'Automatic downloads start once you choose a download folder.' })
+// Not a failure: no "could not download" notice is raised for it.
+assert.deepEqual(pendingDecisions([{ ...lastRow(), updatedAt: 0 }], { now: Date.now() + 7 * 86_400_000, airedAt: () => 0 }), [])
+
+// An install that already downloads (a download in its lists): asked, not blocked; stage() is told what was found.
+reset()
+t.folderMay = 'go-and-ask'
+t.lists.seeding.value = [{ infoHash: OTHER }]
+res = await enqueueCandidate({ item, target, event, served, matchedEpisode: 3 })
+assert.equal(res.ok, true)
+assert.equal(t.folderAsked.at(-1).holdsDownloads, true, 'a download in the lists counts as held')
+assert.equal(t.questions, 1)
+assert.equal(t.staged.at(-1)[5].holdsDownloads, true)
+assert.equal(t.staged.at(-1)[5].unattended, true)
+// The lists are empty (they load a moment after start), but AutoGrab's own record shows a download: the same.
+reset()
+t.folderMay = 'go-and-ask'
+t.records = [{ anilistId: 1, episode: 1, status: 'ready', hash: OTHER }, { anilistId: 1, episode: 2, status: 'skipped' }]
+res = await enqueueCandidate({ item, target, event, served, matchedEpisode: 3 })
+assert.equal(res.ok, true)
+assert.equal(t.folderAsked.at(-1).holdsDownloads, true, 'a recorded download counts as held')
+// A record of an episode that was never downloaded does not.
+reset()
+t.records = [{ anilistId: 1, episode: 2, status: 'skipped' }, { anilistId: 1, episode: 3, status: 'failed', hash: OTHER }]
+await enqueueCandidate({ item, target, event, served, matchedEpisode: 3 })
+assert.equal(t.folderAsked.at(-1).holdsDownloads, false)
+// AutoGrab's own folder is passed to the rule.
+reset()
+t.seasonalSettings = { downloadPath: 'E:/AutoGrab', usenet: { enabled: false } }
+await enqueueCandidate({ item, target, event, served, matchedEpisode: 3 })
+assert.equal(t.folderAsked.at(-1).ownFolder, 'E:/AutoGrab')
+
+// A download the viewer asked for by hand (Retry, "download now") is not the app's own: the rule is not consulted here (stage()
+// asks the viewer as for any download by hand), and the engine is not told the app started it.
+reset()
+t.folderMay = 'wait'
+res = await enqueueCandidate({ item, target: { ...target, userInitiated: true }, event, served, matchedEpisode: 3 })
+assert.equal(res.ok, true)
+assert.equal(t.folderAsked.length, 0)
+assert.equal(t.staged.at(-1)[5].unattended, false)
+reset()
 
 console.log('enqueue selftest: ok')
 process.exit(0)

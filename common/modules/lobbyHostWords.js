@@ -5,6 +5,8 @@
  * same thing. Who the host is, is the engine's (lobbyHost.js); these are only the words.
  */
 
+const named = (/** @type {unknown} */ name) => (typeof name === 'string' && name.trim() ? name.trim() : '')
+
 /** Beside the host's name in the member list. */
 export const HOST_MARK = 'Host'
 /** The host's action on another member. */
@@ -17,10 +19,20 @@ export const NOT_DOWNLOADED_BUTTON = 'Download'
  * whose creator has left (it then waits to hear from the present host before it believes anyone: lobbyHost.js).
  */
 export const FINDING_HOST = 'Finding out who hosts this lobby…'
+/**
+ * What the question is about: who plays what. No code of the download beside it: the pick is one the host signed, a "yes" covers
+ * that host's later picks too, and the host's own screen shows no code to compare one with (coordinator 2026-11-12). The whole
+ * code is shown with "Show Error Details" on (lobbyAsks.js).
+ * @param {{ hostName?: string | null, name?: string | null }} o `name`: the download's name; a pick may have none
+ */
+export function playingLine ({ hostName = null, name = null } = {}) {
+  return `${named(hostName) || 'The host'} is playing ${named(name) || 'a download with no name'}.`
+}
+/** The word before a download's code (its info hash), where one is shown. Was "Fingerprint". */
+export const DOWNLOAD_CODE = 'Download code'
 /** The sentence under the question (what a yes means). */
 export const TRUST_MEANS = 'Shiru will download what they choose.'
 
-const named = (/** @type {unknown} */ name) => (typeof name === 'string' && name.trim() ? name.trim() : '')
 
 /**
  * The one question a viewer is asked per host, at that host's first pick.

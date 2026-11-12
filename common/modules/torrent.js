@@ -18,7 +18,7 @@ import { playbackEpisode, stagedEpisodeList, createEpisodeRowMemory, createOnceG
 import { normalizeFileIndexHints, manualDeliveryOpts } from '@/modules/torrentDelivery.js'
 import { makeEngineConnect } from '@/modules/engineConnect.js'
 import { makeStageReplay } from '@/modules/stageReplay.js'
-import { askDownloadFolderOnce } from '@/modules/downloadFolder.js'
+import { askDownloadFolderOnce, automaticDownloadMay, askForAutomaticDownload } from '@/modules/downloadFolder.js'
 import { servedChoiceOf, withServed } from '@/modules/servedChoice.js'
 import { get } from 'svelte/store'
 import Debug from 'debug'
@@ -396,6 +396,14 @@ export async function stage(torrentID, search, hash, downloadPath, episodes, opt
     // ask repeated after the engine came back (`askedAgain`: the question was dealt with the first time), never waits on it.
     // `unattended` says who started the download and nothing else: a repeated ask keeps the one it was made with.
     if (!opts?.unattended && !opts?.askedAgain) await askDownloadFolderOnce()
+    // One the app started: the viewer is asked as well (never over the player), and on an install that holds no download yet
+    // nothing is sent until they answer. AutoGrab asks the same before it fetches anything (grab/enqueue.js); this is the last
+    // door, so no path writes into the temporary folder unasked.
+    else if (opts?.unattended && !opts?.askedAgain) {
+      const may = automaticDownloadMay({ ownFolder: downloadPath, holdsDownloads: opts?.holdsDownloads === true || holdsADownload() })
+      if (may !== 'go') askForAutomaticDownload(page)
+      if (may === 'wait') return { waiting: 'download_folder' }
+    }
     // Kept until the engine acknowledges it. While the engine is known to be away (starting, or restarting after a crash)
     // nothing is sent: the ask is made when it is connected (afterEngineConnected).
     stageReplay.asked([torrentID, search, hash, downloadPath, episodes, opts])
@@ -418,7 +426,7 @@ export async function stage(torrentID, search, hash, downloadPath, episodes, opt
     // the extra rather than the TV episode with the same number. A caller that set any
     // delivery field (AutoGrab) is left exactly as it was.
     // (`unattended` says who started the download, not what to deliver: it does not count as a delivery field.)
-    if (search?.media?.format && (opts == null || !Object.entries(opts).some(([key, value]) => key !== 'unattended' && key !== 'askedAgain' && value !== undefined))) {
+    if (search?.media?.format && (opts == null || !Object.entries(opts).some(([key, value]) => key !== 'unattended' && key !== 'askedAgain' && key !== 'holdsDownloads' && value !== undefined))) {
       opts = manualDeliveryOpts(search, opts)
     }
     // The index server's proven files (`source: 'index'`, torrentDelivery.js); anything else never selects a file.
@@ -452,6 +460,11 @@ export async function stage(torrentID, search, hash, downloadPath, episodes, opt
     )
     if (hash) showAsDownloading(hash)
   }
+}
+
+/** Whether the app holds a download of any kind, in any of its lists (downloadFolder.js `automaticDownloadMay`). */
+export function holdsADownload () {
+  return !!(loadedTorrent.value?.infoHash || stagingTorrents.value?.length || seedingTorrents.value?.length || completedTorrents.value?.length)
 }
 
 /** A finished or seeding card joins the downloading list at once, before the worker lists it there (`resumedAt`, `onStats`). */

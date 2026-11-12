@@ -78,21 +78,42 @@ export class W2GClient extends EventTarget {
   #downloads = makeLobbyDownloads({
     add: (magnet) => add(magnet),
     show: showLinkQuestion,
-    // A viewer who said no to the host is told what the lobby plays and can still take it: a line on the lobby page and a
-    // pop-up, each with "Download" (never desynced silently).
+    // A viewer who said no to the host is told what the lobby plays and can still take it (never desynced silently): a line
+    // of the lobby page with "Download" (`declinedPick`), and while the viewer is elsewhere in the app a pop-up with the same.
     onDeclined: (pick) => {
       this.declinedPick.set(pick)
-      if (pick) toast.message(NOT_DOWNLOADED_LINE, { id: 'lobby-not-downloaded', description: pick.name || undefined, duration: 20_000, action: { label: NOT_DOWNLOADED_BUTTON, onClick: () => this.downloadDeclined() } })
+      if (pick && !this.inPage) toast.message(NOT_DOWNLOADED_LINE, { id: 'lobby-not-downloaded', description: pick.name || undefined, duration: 20_000, action: { label: NOT_DOWNLOADED_BUTTON, onClick: () => this.downloadDeclined() } })
       else toast.dismiss('lobby-not-downloaded')
     }
   })
+
+  /**
+   * Whether the lobby page is what the viewer is looking at (Lobby.svelte says so while it is drawn). What the lobby has to say
+   * is then said in the page's own message column; a pop-up would lie over the member list at the moment the list changes
+   * (seen 2026-11-12 with two copies of the app). Elsewhere in the app (the player, Home) it is a pop-up.
+   */
+  inPage = false
+  /** @param {boolean} on */
+  shownInPage (on) {
+    this.inPage = on === true
+    if (this.inPage) toast.dismiss('lobby-not-downloaded')
+  }
+
+  /** A line of the lobby itself (not a member's message): kept in the message column, and a pop-up while the viewer is elsewhere. @param {string} line */
+  #notice (line) {
+    this.messages.update(messages => [...messages, ({ message: line, user: { id: 'lobby-notice' }, type: 'notice', date: new Date() })])
+    if (!this.inPage) toast.message(line, { duration: 10_000 })
+  }
 
   /** The latest pick of a host the viewer said no to (`{ name, hash }`), or null: the lobby page's line and its "Download". */
   declinedPick = writable(null)
   /** The present host's name as the member list shows it, kept for the line when it leaves. */
   #hostName = null
   code
-  /** @type {import('simple-store-svelte').Writable<{message: string, user: import('@/modules/providers/anilist/al.d.ts').Viewer | {id: string }, type: 'incoming' | 'outgoing', date: Date}[]>} */
+  /**
+   * The message column: what members wrote, and the lobby's own lines (`type: 'notice'`: who the host is now).
+   * @type {import('simple-store-svelte').Writable<{message: string, user: import('@/modules/providers/anilist/al.d.ts').Viewer | {id: string }, type: 'incoming' | 'outgoing' | 'notice', date: Date}[]>}
+   */
   messages = writable([])
 
   self = Helper.getUser() || { id: generateRandomHexCode(16) }
@@ -169,7 +190,7 @@ export class W2GClient extends EventTarget {
         const name = this.nameOfMember(host.id)
         const line = hostChangeLine({ why: host.why, mine: host.mine, newName: name, oldName: this.#hostName })
         this.#hostName = name
-        if (line) toast.message(line, { duration: 10_000 })
+        if (line) this.#notice(line)
         this.dispatchEvent(new CustomEvent('host', { detail: host }))
         // A member that has just become the host tells its newcomers where the lobby is in the episode.
         if (host.mine) for (const { peer } of Object.values(this.peers.value)) if (peer) this.#sendInitialSessionState(peer)

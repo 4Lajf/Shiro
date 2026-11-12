@@ -10,9 +10,10 @@ import LinkQuestionText from '@/components/LinkQuestionText.svelte'
 function show (title, options = {}) {
   const { name, fingerprint, ...rest } = options
   if (!fingerprint) return toast(title, rest)
-  // `ending`: the sentence after the fingerprint, for a question that is not about a link from outside (the lobby's).
-  const { ending, ...options2 } = rest
-  return toast(title, { ...options2, description: LinkQuestionText, componentProps: { name: name || '', fingerprint, ...(ending ? { ending } : {}) } })
+  // `ending`: the sentence after the code, for a question that is not about a link from outside (the lobby's). `lead`: that
+  // question's own first sentence in place of the name; `showCode`: false leaves the code out (the lobby's, by default).
+  const { ending, lead, showCode, ...options2 } = rest
+  return toast(title, { ...options2, description: LinkQuestionText, componentProps: { name: name || '', fingerprint, ...(ending ? { ending } : {}), ...(lead ? { lead } : {}), ...(showCode === false ? { showCode: false } : {}) } })
 }
 
 export const showLinkQuestion = Object.assign(show, { error: (title, options) => toast.error(title, options), dismiss: (id) => toast.dismiss(id) })

@@ -96,15 +96,20 @@ await ok('the host\'s first download asks one thing, whether the viewer trusts t
   assert.deepEqual(added, [])
   assert.equal(shown.length, 1)
   assert.equal(shown[0].title, 'Do you trust this lobby\'s host?')
-  assert.equal(shown[0].description, `The lobby is watching [Group] Show - 05.mkv. Fingerprint ${HASH.slice(0, 8)}…${HASH.slice(-4)}. Shiru will download what they choose.`)
+  // Who plays what and what a yes means; no code of the download by default (the host's screen shows none to compare it with).
+  assert.equal(shown[0].description, 'The host is playing [Group] Show - 05.mkv. Shiru will download what they choose.')
+  assert.equal(shown[0].lead, 'The host is playing [Group] Show - 05.mkv.')
+  assert.equal(shown[0].showCode, false)
+  assert.ok(!/fingerprint/i.test(shown[0].description) && !shown[0].description.includes(HASH.slice(0, 8)))
   assert.deepEqual(shown[0].fingerprint, { short: `${HASH.slice(0, 8)}…${HASH.slice(-4)}`, full: HASH, shown: `${HASH.slice(0, 8)}…${HASH.slice(-4)}` })
   assert.equal(shown[0].name, '[Group] Show - 05.mkv')
   assert.deepEqual([shown[0].action.label, shown[0].cancel.label], ['Yes', 'No'])
   assert.equal(shown[0].duration, Infinity, 'it stays until answered')
-  // A pick with no name; and with the app's "Show Error Details" on, the whole fingerprint is written out.
+  // A pick with no name; and with the app's "Show Error Details" on, the whole code is written out.
   const bare = display()
-  makeLobbyDownloads({ add: () => {}, show: bare.show, details: () => true }).offer(`magnet:?xt=urn:btih:${OTHER}`, { hostId: HOST_A })
-  assert.ok(bare.shown[0].description.startsWith(`The lobby is watching a download. Fingerprint ${OTHER}. `), bare.shown[0].description)
+  makeLobbyDownloads({ add: () => {}, show: bare.show, details: () => true }).offer(`magnet:?xt=urn:btih:${OTHER}`, { hostId: HOST_A, hostName: 'Alice' })
+  assert.equal(bare.shown[0].description, `Alice is playing a download with no name. Download code ${OTHER}. Shiru will download what they choose.`)
+  assert.equal(bare.shown[0].showCode, true)
 })
 
 await ok('after a yes the host\'s later picks are added by themselves: no question, no button, at once', () => {

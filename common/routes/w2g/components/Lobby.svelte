@@ -28,7 +28,10 @@
   function listenTo (client) {
     if (client === listening) return
     for (const type of ['host', 'members']) listening?.removeEventListener?.(type, hostChanged)
+    // While this page is drawn the lobby says its lines here, not in a pop-up over the member list (w2g.js `inPage`).
+    listening?.shownInPage?.(false)
     listening = client
+    listening?.shownInPage?.(true)
     for (const type of ['host', 'members']) listening?.addEventListener?.(type, hostChanged)
     hostChanges++
   }
@@ -94,8 +97,22 @@
   <div class='d-flex flex-md-row flex-column-reverse w-full h-full pt-20 pb-transition'>
     <div class='d-flex flex-column justify-content-end overflow-hidden flex-grow-1 px-20 pb-md-20'>
       {#each groupMessages($messages) as { user, messages, type, date }, groupIndex (groupIndex)}
-        <Message time={date} {user} {messages} {type} />
+        {#if type === 'notice'}
+          <!-- The lobby's own lines (who the host is now): plain lines between the messages, not a member's bubble. -->
+          {#each messages as line, lineIndex (lineIndex)}
+            <div class='lobby-notice text-muted font-size-14 text-center mt-15' role='status'>{line}</div>
+          {/each}
+        {:else}
+          <Message time={date} {user} {messages} {type} />
+        {/if}
       {/each}
+      {#if $declined}
+        <!-- A host the viewer said no to is playing something: said here with the way to take it (it stays while that is so). -->
+        <div class='lobby-notice d-flex align-items-center justify-content-center text-muted font-size-14 mt-15' role='status'>
+          <span class='mr-10'>{NOT_DOWNLOADED_LINE}{$declined.name ? ` ${$declined.name}` : ''}</span>
+          <button type='button' class='btn btn-sm flex-shrink-0' use:click={() => $state?.downloadDeclined()}>{NOT_DOWNLOADED_BUTTON}</button>
+        </div>
+      {/if}
       <div class='d-flex my-10'>
         <button class='btn text-danger d-flex mt-auto align-items-center justify-content-center mr-10 border-0 px-0 shadow-none' title='Leave' type='button' use:click={cleanup} style='height: 3.75rem !important; width: 3.75rem !important;'>
           <DoorOpen size='1.8rem' strokeWidth={2.5} />
@@ -116,7 +133,7 @@
         </button>
       </div>
     </div>
-    <div class='d-flex flex-column w-350 mw-full px-20'>
+    <div class='d-flex flex-column w-350 mw-full px-20 lobby-members'>
       {#if peers}
         <div class='font-size-20 font-weight-bold pl-5 pb-10'>
           {Object.values($peers).length} Member(s)
@@ -124,13 +141,8 @@
         {#if noHostKnown(hostChanges)}
           <div class='text-muted font-size-14 pl-5 pb-10' role='status'>{FINDING_HOST}</div>
         {/if}
-        {#if $declined}
-          <div class='d-flex align-items-center text-muted font-size-14 pl-5 pb-10' role='status'>
-            <span class='mr-10'>{NOT_DOWNLOADED_LINE}</span>
-            <button type='button' class='btn btn-sm flex-shrink-0' use:click={() => $state?.downloadDeclined()}>{NOT_DOWNLOADED_BUTTON}</button>
-          </div>
-        {/if}
-        {#each Object.entries($peers) as [peerId, { user }], peerIndex (user?.id ?? peerIndex)}
+        <!-- Keyed by the list's own key: two members can state the same user id in their hello, and the page stopped on the duplicate. -->
+        {#each Object.entries($peers) as [peerId, { user }] (peerId)}
           <div class='d-flex align-items-center'>
             <div class='flex-grow-1 mw-0'><User {user} /></div>
             {#if isHost(peerId, hostChanges)}

@@ -5,12 +5,17 @@
    * it copies the whole one. With "Show Error Details" on the whole fingerprint is written out (`fingerprint.shown`).
    */
   import { copyErrorDetails } from '@/modules/errorDetails.js'
+  import { DOWNLOAD_CODE } from '@/modules/lobbyHostWords.js'
   /** @type {string} */
   export let name = ''
   /** @type {{ short: string, full: string, shown: string }} */
   export let fingerprint
-  /** The sentence after the fingerprint: where the request came from. @type {string} */
+  /** The sentence after the code: where the request came from. @type {string} */
   export let ending = 'A link outside Shiru asked to add it.'
+  /** A first sentence of the question's own, in place of the name (the lobby's "Alice is playing …."). @type {string} */
+  export let lead = ''
+  /** False leaves the code out (the lobby's question, unless "Show Error Details" is on). */
+  export let showCode = true
 
   function copy (event) {
     event.stopPropagation()
@@ -18,14 +23,14 @@
   }
 </script>
 
-{#if name}{name}. {/if}Fingerprint <span
+{#if lead}{lead} {:else if name}{name}. {/if}{#if showCode}{DOWNLOAD_CODE} <span
   class='link-fingerprint'
   role='button'
   tabindex='0'
   title={fingerprint.shown === fingerprint.full ? 'Copy' : fingerprint.full}
   on:click={copy}
   on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); copy(e) } }}
->{fingerprint.shown}</span>. {ending}
+>{fingerprint.shown}</span>. {/if}{ending}
 
 <style>
   .link-fingerprint {

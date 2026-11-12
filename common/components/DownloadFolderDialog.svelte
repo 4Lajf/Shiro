@@ -43,7 +43,7 @@
       <div class='font-size-18 font-weight-semi-bold mb-10'>Where should downloads go?</div>
       <div class='text-muted font-size-14'>Choose a folder for the episodes you download.</div>
       <div class='text-muted font-size-14 mt-10'>
-        Without one they go to a temporary folder{#if $temporaryFolder}&nbsp;(<span class='text-white path'>{$temporaryFolder}</span>){/if}. Files there are not kept safely: your system or a clean-up tool can delete them.
+        Without one they go to a temporary folder{#if $temporaryFolder}&nbsp;(<span class='text-white path'>{$temporaryFolder}</span>){/if}. Files there are not kept safely: your system or a clean-up tool can delete them. You can choose a folder later in Settings.
       </div>
       <div class='d-flex justify-content-end align-items-center flex-wrap mt-20 gap-10'>
         <button type='button' class='btn btn-link text-muted' disabled={busy} on:click={temporary}>Use the temporary folder for now</button>

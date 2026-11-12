@@ -1,7 +1,7 @@
 // node --experimental-default-type=module common/modules/lobbyHostWords.selftest.mjs
 // Watch Together's words about the host: the one question per host, and the line every member reads when the host changes.
 import assert from 'node:assert/strict'
-import { trustQuestion, hostChangeLine, TRUST_MEANS, HOST_MARK, MAKE_HOST, NOT_DOWNLOADED_LINE, NOT_DOWNLOADED_BUTTON, FINDING_HOST } from './lobbyHostWords.js'
+import { trustQuestion, hostChangeLine, playingLine, DOWNLOAD_CODE, TRUST_MEANS, HOST_MARK, MAKE_HOST, NOT_DOWNLOADED_LINE, NOT_DOWNLOADED_BUTTON, FINDING_HOST } from './lobbyHostWords.js'
 
 // The question (coordinator's ruling 2026-11-12: "Do you trust {host}? Shiru will download what they choose." Yes / No).
 assert.deepEqual(trustQuestion({ hostName: 'Alice' }), { title: 'Do you trust Alice?', yes: 'Yes', no: 'No' })
@@ -20,6 +20,13 @@ assert.equal(trustQuestion({ notCreator: true }).title, 'This lobby has a new ho
 assert.deepEqual([trustQuestion({ notCreator: true }).yes, trustQuestion({ notCreator: true }).no], ['Yes', 'No'])
 // The creator, host again after handing the role on: the plain "is the host now".
 assert.equal(trustQuestion({ hostName: 'Alice', isNew: true, notCreator: false }).title, 'Alice is the host now. Do you trust them?')
+
+// What the question is about: who plays what (no code of the download: coordinator 2026-11-12).
+assert.equal(playingLine({ hostName: 'Alice', name: '[Group] Show - 05.mkv' }), 'Alice is playing [Group] Show - 05.mkv.')
+assert.equal(playingLine({ name: '[Group] Show - 05.mkv' }), 'The host is playing [Group] Show - 05.mkv.')
+assert.equal(playingLine({ hostName: 'Alice' }), 'Alice is playing a download with no name.')
+assert.equal(playingLine(), 'The host is playing a download with no name.')
+assert.equal(DOWNLOAD_CODE, 'Download code')
 
 // The line when the host changes. The lobby's first host is no change.
 assert.equal(hostChangeLine({ why: 'start', mine: true }), '')

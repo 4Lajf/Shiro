@@ -24,6 +24,7 @@
   import { modal } from '@/modules/navigation.js'
   import { grabQueue, retryGrab } from '@/modules/seasonal/grab/client.js'
   import { eventReasonInfo, reasonLabel } from '@/modules/seasonal/grab/reasons.js'
+  import { pickDownloadFolder } from '@/modules/downloadFolder.js'
   import { seasonalSettings } from '@/modules/seasonal/settings.js'
   import { openOverridesPanel } from '@/modules/seasonal/overridesPanel.js'
   import { groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
@@ -548,7 +549,13 @@
               {/if}
               {#if showFailActions}
                 <div class="grab-hover-actions">
-                  <button type="button" class="grab-hover-btn primary" on:click|stopPropagation={openFailReleases}>
+                  {#if grabReason?.code === 'needs_download_folder'}
+                    <!-- The episode waits for the viewer to say where downloads go (owner 2026-11-10); the question can be closed, so the line keeps its own way to answer. -->
+                    <button type="button" class="grab-hover-btn primary" on:click|stopPropagation={() => pickDownloadFolder()}>
+                      Choose folder…
+                    </button>
+                  {/if}
+                  <button type="button" class="grab-hover-btn{grabReason?.code === 'needs_download_folder' ? '' : ' primary'}" on:click|stopPropagation={openFailReleases}>
                     Choose a download yourself
                   </button>
                   {#if showFixSearchHint(grabReason?.code)}

@@ -695,6 +695,8 @@ function connectReleaseIndexEventStream () {
   appSettings.subscribe((s) => {
     followShiruSource({ enabled: shiruSourceEnabled(s), url: s?.releaseIndexUrl ?? RELEASE_INDEX_DEFAULT_URL, wake: wakeForReleaseIndexEvent, removed: stopRemovedRelease })
   })
+  // The viewer said where downloads go: the episodes that waited for that answer are looked at again at once (downloadFolder.js).
+  import('@/modules/downloadFolder.js').then(({ onFolderAnswer }) => onFolderAnswer(() => { checkNow().catch(() => {}) })).catch(() => {})
   // A release its site removed while the app was closed: asked about at start and once a day (removedReleaseWatch.js).
   import('./removedReleaseWatch.js').then(({ startRemovedReleaseChecks }) => startRemovedReleaseChecks(() => releaseIndexClient())).catch(() => {})
 }

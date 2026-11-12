@@ -103,6 +103,14 @@
 
 /* A pop-up message with a long text and two buttons (the fork note): the text takes the whole width and the buttons sit under
    it. Beside the text they left it a column a few words wide (seen in a build 2026-11-12). */
+/* While a lobby is open on the Watch Together page, pop-ups sit beside its member list (the page's right column, 35rem wide),
+   not over it: one covered the names, the "Host" mark and "Make host" at the moment they changed (seen 2026-11-12). Only where
+   the list is a column of its own (the page puts it above the messages on a narrow window). */
+@media (min-width: 769px) {
+  body:has(.lobby-members) [data-sonner-toaster][data-x-position='right'] {
+    right: 39rem !important;
+  }
+}
 [data-sonner-toast].toast-stacked {
   flex-wrap: wrap !important;
   row-gap: 1rem;

@@ -145,6 +145,10 @@ const REASONS = {
     label: 'Search service busy. Shiru will try again.',
     summary: "Shiru's search service was busy, so it could not look for this episode this time."
   },
+  needs_download_folder: {
+    label: 'Waiting for you to choose where downloads go',
+    summary: 'Automatic downloads start once you choose a download folder.'
+  },
   needs_shiru_source: {
     label: "Shiru's own search is turned off",
     summary: "Automatic downloads use Shiru's own search, which is turned off in Settings → Extensions."

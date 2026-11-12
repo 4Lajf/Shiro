@@ -141,8 +141,8 @@ export function askLinkDownload (text, { add, show, details = false }) {
     return 'refused'
   }
   show('Add this download?', {
-    // The fingerprint is what the download really is; the name is only what the link calls it.
-    description: `${link.name ? `${link.name}. ` : ''}Fingerprint ${details ? link.hash : shortFingerprint(link.hash)}. A link outside Shiru asked to add it.`,
+    // The code (the download's fingerprint) is what the download really is; the name is only what the link calls it.
+    description: `${link.name ? `${link.name}. ` : ''}Download code ${details ? link.hash : shortFingerprint(link.hash)}. A link outside Shiru asked to add it.`,
     name: link.name,
     fingerprint: { short: shortFingerprint(link.hash), full: link.hash, shown: details ? link.hash : shortFingerprint(link.hash) },
     duration: 60_000,
