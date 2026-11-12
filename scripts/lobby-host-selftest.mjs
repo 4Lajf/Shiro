@@ -284,6 +284,50 @@ await ok('the host hands the role on: the viewer\'s yes does not pass to the new
   for (const m of [host, viewer, next]) m.client.destroy()
 })
 
+await ok('on the lobby page the lobby says its lines in the page\'s own message column with no pop-up; elsewhere in the app it is a pop-up too', async () => {
+  reset()
+  const host = await member()
+  const viewer = await member(host.client.code)
+  const next = await member(host.client.code)
+  connect(host, viewer); connect(host, next); connect(viewer, next)
+  await until('both know the host', () => [viewer, next].every((m) => m.client.hostId === host.client.memberId))
+  await until('the host has both on its list', () => host.client.memberOrder.length === 3)
+  // The viewer looks at the lobby page (Lobby.svelte says so while it is drawn); the two others are elsewhere (the player).
+  viewer.client.shownInPage(true)
+  const noticesOf = (m) => m.client.messages.value.filter((entry) => entry.type === 'notice').map((entry) => entry.message)
+  const before = x.lines.length
+  assert.equal(await host.client.makeHost(next.client.memberId), true)
+  await until('everyone follows the new host', () => [host, viewer, next].every((m) => m.client.hostId === next.client.memberId))
+  await until('every member has its line', () => [host, viewer, next].every((m) => noticesOf(m).length === 1))
+  assert.deepEqual([noticesOf(host), noticesOf(viewer), noticesOf(next)], [['Another member is now the host.'], ['Another member is now the host.'], ['You are now the host.']])
+  assert.deepEqual(x.lines.slice(before).map((l) => l.title).sort(), ['Another member is now the host.', 'You are now the host.'], 'a pop-up for the two members that are elsewhere, none for the one on the lobby page')
+  // A member's own message and the lobby's lines are kept apart: the line is nobody's message.
+  viewer.client.message('hello')
+  assert.deepEqual(viewer.client.messages.value.map((entry) => entry.type), ['notice', 'outgoing'])
+
+  // The new host picks. The QUESTION is a pop-up for everyone (it must be answered wherever the viewer is).
+  const question = 'This lobby has a new host. They did not create it. Do you trust them?'
+  next.client.magnetLink(A)
+  await until('both are asked', () => viewer.asked(question) && host.asked(question))
+  const linesBefore = x.lines.length
+  // "No" on the lobby page: the page's own line with its Download (declinedPick), and no pop-up over the list.
+  theQuestion(viewer, 'the viewer is asked once').cancel.onClick()
+  assert.deepEqual(viewer.client.declinedPick.value, { name: 'Show - 01.mkv', hash: A.hash })
+  assert.deepEqual(x.lines.slice(linesBefore), [], 'no pop-up for a viewer who is looking at the lobby page')
+  // "No" elsewhere in the app: the pop-up, with the same words and the pick's name.
+  theQuestion(host, 'the old host is asked once').cancel.onClick()
+  assert.deepEqual(host.client.declinedPick.value, { name: 'Show - 01.mkv', hash: A.hash })
+  const raised = x.lines.slice(linesBefore)
+  assert.deepEqual(raised.map((l) => [l.id, l.title, l.description, l.action?.label]), [['lobby-not-downloaded', 'The host is playing something you have not downloaded.', 'Show - 01.mkv', 'Download']])
+  // That member opens the lobby page: the pop-up goes away (the page says it), and the pick is still one press away.
+  x.dismissed.length = 0
+  host.client.shownInPage(true)
+  assert.ok(x.dismissed.includes('lobby-not-downloaded'))
+  assert.equal(host.client.downloadDeclined(), true)
+  assert.deepEqual(x.added, [built(A)])
+  for (const m of [host, viewer, next]) m.client.destroy()
+})
+
 await ok('the host leaves the lobby: the next person in line is the host, and is asked about like any new host', async () => {
   reset()
   const host = await member()
