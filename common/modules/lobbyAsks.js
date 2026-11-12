@@ -133,13 +133,13 @@ export function makeLobbyDownloads ({ add, show, details = () => false, onDeclin
     /**
      * The lobby's host named a download.
      * @param {unknown} text the magnet link the host signed
-     * @param {{ hostId: string, hostName?: string | null, isCreator?: boolean, wanted?: () => boolean }} from `hostId`: whose
-     *   signature it carries; `hostName`: that member's name as the lobby shows it (words only: the id decides); `isCreator`:
-     *   false when that host is not the member who created the lobby (the question then says so); `wanted`: asked again at the moment
-     *   of adding, whether the lobby still wants this one
+     * @param {{ hostId: string, hostName?: string | null, creator?: boolean, wanted?: () => boolean }} from `hostId`: whose
+     *   signature it carries; `hostName`: that member's name as the lobby shows it (words only: the id decides); `creator`:
+     *   whether that host is the one who created the lobby (false: the question says they did not; handed to the question
+     *   as `hostIsCreator` too); `wanted`: asked again at the moment of adding, whether the lobby still wants this one
      * @returns {'added' | 'asked' | 'declined' | 'refused'}
      */
-    offer (text, { hostId, hostName = null, isCreator = undefined, wanted = () => true } = /** @type {any} */ ({})) {
+    offer (text, { hostId, hostName = null, creator = undefined, wanted = () => true } = /** @type {any} */ ({})) {
       const link = linkedMagnet(text)
       if (closed || !link || typeof hostId !== 'string' || !hostId) return 'refused'
       hostIs(hostId)
@@ -155,7 +155,7 @@ export function makeLobbyDownloads ({ add, show, details = () => false, onDeclin
       asking = true
       const asked = host
       const whole = details() === true
-      const words = trustQuestion({ hostName, isNew: hadHost, notCreator: isCreator === false })
+      const words = trustQuestion({ hostName, isNew: hadHost, notCreator: creator === false })
       const ending = TRUST_MEANS
       const decline = () => {
         if (!asking || host !== asked) return
@@ -169,6 +169,7 @@ export function makeLobbyDownloads ({ add, show, details = () => false, onDeclin
         id,
         description: `The lobby is watching ${link.name ? `${link.name}. ` : 'a download. '}Fingerprint ${whole ? link.hash : shortFingerprint(link.hash)}. ${ending}`,
         name: link.name,
+        hostIsCreator: creator === true,
         fingerprint: { short: shortFingerprint(link.hash), full: link.hash, shown: whole ? link.hash : shortFingerprint(link.hash) },
         ending,
         duration: Infinity,

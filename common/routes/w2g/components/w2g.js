@@ -60,6 +60,8 @@ export class W2GClient extends EventTarget {
   isHost = false
   /** The host's id: the fingerprint of the key it proved (lobbyHost.js), or null while this member knows of none. */
   hostId = null
+  /** Whether that host is the one who created the lobby (the key its invite link names); false while no host is known. */
+  hostIsCreator = false
   /** This member's own id in the lobby (the fingerprint of its key). */
   memberId = null
   /** The members on the host's list, as ids, in the order they joined: the next host is the first of them that is still here. */
@@ -159,6 +161,7 @@ export class W2GClient extends EventTarget {
       send: (peer, message) => this.#sendEvent(peer, new Event('host', message)),
       onHost: (host) => {
         this.hostId = host.id
+        this.hostIsCreator = host.creator === true
         this.isHost = host.mine
         // The viewer's answer was for the host before: forgotten, and the new host's first pick asks again (lobbyAsks.js).
         this.#downloads.host(host.id)
@@ -176,7 +179,7 @@ export class W2GClient extends EventTarget {
         const link = linkedMagnet(pick.magnet)
         if (!link || link.hash === this.magnet?.hash) return
         this.magnet = { magnet: pick.magnet, hash: link.hash }
-        this.#downloads.offer(pick.magnet, { hostId: pick.hostId, hostName: this.nameOfMember(pick.hostId), isCreator: pick.hostId === creatorOf(this.code), wanted: () => this.magnet?.hash === link.hash })
+        this.#downloads.offer(pick.magnet, { hostId: pick.hostId, hostName: this.nameOfMember(pick.hostId), creator: pick.hostId === creatorOf(this.code), wanted: () => this.magnet?.hash === link.hash })
       },
       onMembers: (ids) => {
         this.memberOrder = ids
@@ -453,6 +456,7 @@ export class W2GClient extends EventTarget {
     this.removeAllListeners()
     this.magnet = null
     this.hostId = null
+    this.hostIsCreator = false
     this.isHost = false
     this.peers.value = {}
     // (The peer network itself is let go above, after the hand-over; until then it only sends.)

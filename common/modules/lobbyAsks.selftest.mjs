@@ -205,17 +205,17 @@ await ok('a host who did not create the lobby is asked about in other words, als
   const added = []
   const lobby = makeLobbyDownloads({ add: (magnet) => added.push(magnet), show })
   // The first host this viewer hears of is not the creator (a newcomer told so by a member, or one who joined after a hand-over).
-  assert.equal(lobby.offer(MAGNET, { hostId: HOST_B, hostName: 'Bob', isCreator: false }), 'asked')
+  assert.equal(lobby.offer(MAGNET, { hostId: HOST_B, hostName: 'Bob', creator: false }), 'asked')
   assert.equal(shown[0].title, "Bob is now this lobby's host. They did not create it. Do you trust them?")
   assert.ok(shown[0].description.endsWith('Shiru will download what they choose.'), shown[0].description)
   assert.deepEqual([shown[0].action.label, shown[0].cancel.label], ['Yes', 'No'])
   assert.deepEqual(added, [], 'nothing is added while the question is up')
   // The creator, host after that: the plain "is the host now".
-  assert.equal(lobby.offer(MAGNET2, { hostId: HOST_A, hostName: 'Alice', isCreator: true }), 'asked')
+  assert.equal(lobby.offer(MAGNET2, { hostId: HOST_A, hostName: 'Alice', creator: true }), 'asked')
   assert.equal(shown[1].title, 'Alice is the host now. Do you trust them?')
   // With no name known.
   const other = makeLobbyDownloads({ add: () => {}, show })
-  other.offer(MAGNET, { hostId: HOST_B, isCreator: false })
+  other.offer(MAGNET, { hostId: HOST_B, creator: false })
   assert.equal(shown[2].title, 'This lobby has a new host. They did not create it. Do you trust them?')
 })
 
