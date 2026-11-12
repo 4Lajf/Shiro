@@ -3,7 +3,7 @@
 // second toolbar row, wrapping, when they don't; the row no longer scrolls sideways with a hidden scrollbar.
 // Run: node --experimental-default-type=module scripts/tabs-row-selftest.mjs
 import assert from 'node:assert/strict'
-import { tabsFitInline, tabsThatFit } from '../common/modules/lib/tabsRow.js'
+import { tabsFitInline, tabsThatFit, openingTab } from '../common/modules/lib/tabsRow.js'
 
 let passed = 0
 const ok = (name, fn) => { fn(); passed++; console.log(`  ok ${name}`) }
@@ -41,6 +41,19 @@ try {
     assert.deepEqual(tabsThatFit({ rowWidth: 359, tabWidths, gap: 3.07, moreWidth: 64, active: 4 }), [0, 4])
     assert.deepEqual(tabsThatFit({ rowWidth: 100, tabWidths, gap: 3.07, moreWidth: 64, active: 4 }), [4], 'at least the selected tab stays')
     assert.deepEqual(tabsThatFit({ rowWidth: 100, tabWidths, gap: 3.07, moreWidth: 64 }), [0], 'at least one tab stays')
+  })
+
+  ok('a new list opens on Recommended when it has rows, else on the first other tab that has (never the list of everything)', () => {
+    const tabs = (counts) => ['main', 'usenet', 'private', 'foreign', 'possible', 'dead', 'raw'].filter((id) => id === 'main' || counts[id]).map((id) => ({ id, count: counts[id] || 0 }))
+    assert.equal(openingTab(tabs({ main: 4, foreign: 2, raw: 6 })), 'main')
+    // Nothing in English: the two Chinese-subbed downloads are under "Other language" (the server's sample of 2026-11-12).
+    assert.equal(openingTab(tabs({ foreign: 2, raw: 2 })), 'foreign')
+    assert.equal(openingTab(tabs({ usenet: 1, foreign: 2, raw: 3 })), 'usenet', 'the first in the order of the row')
+    assert.equal(openingTab(tabs({ possible: 3, dead: 1, raw: 4 })), 'possible')
+    assert.equal(openingTab(tabs({ raw: 5 })), 'main', 'the list of everything is never opened by itself')
+    assert.equal(openingTab(tabs({})), 'main', 'an empty list stays on Recommended, where its line is')
+    assert.equal(openingTab([]), 'main')
+    assert.equal(openingTab(null), 'main')
   })
 
   console.log(`tabs-row-selftest: ${passed} passed`)

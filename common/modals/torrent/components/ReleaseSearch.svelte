@@ -38,7 +38,7 @@
   import Spinner from '@/components/Spinner.svelte'
   import { X, Search, Timer, Clapperboard, MonitorCog, ChevronUp, ChevronDown, RefreshCw, AlertTriangle, RotateCcw, ExternalLink, Lock } from 'lucide-svelte'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
-  import { tabsRow } from '@/modules/lib/tabsRow.js'
+  import { tabsRow, openingTab } from '@/modules/lib/tabsRow.js'
   import { POSSIBLY_INACCURATE_TITLE } from '@/modules/seasonal/grab/possiblyInaccurate.js'
   import Debug from 'debug'
   const debug = Debug('ui:torrents')
@@ -399,6 +399,7 @@
     // A local copy of a listed release marks the server's row; an unlisted one leads Recommended; with no list, they are the list.
     ranked = localRows.length ? { ...got, view: withLocalRows(got.status === 'ok' ? got.view : null, localRows) } : got
     results.set({ resolved: true })
+    openTabFor = run
   }
 
   /** The modal's empty state for the server's answer: the episode not aired yet, nothing found, or the outage in plain words. */
@@ -526,6 +527,13 @@
   ].map((t) => ({ ...t, count: filterResults(t.rows || [], searchText)?.length || 0 }))
     .filter((t) => t.id === 'main' || t.count)
   $: if (!sectionTabs.some((t) => t.id === tab)) tab = 'main'
+  /** The list that has just arrived (its `rankRun`): while the viewer is on the first tab and it is empty, the window opens on the
+      first tab that has rows (tabsRow.js `openingTab`). Once per list; a viewer who chose a tab stays on it. */
+  let openTabFor = 0
+  $: if (openTabFor && $results?.resolved) {
+    openTabFor = 0
+    if (tab === 'main') tab = openingTab(sectionTabs)
+  }
 
   /** @param {string} id @param {Event} e */
   function selectTab (id, e) {
