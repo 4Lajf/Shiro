@@ -725,7 +725,7 @@ const scenarios = {
     assert.deepEqual([...(away.messages.filter(message => message.type === 'away').at(-1)?.data || [])].sort(), [...hashes].sort(), 'the app is told which downloads are away')
     const notices = away.messages.filter(message => message.type === 'info' && /can't be reached/.test(String(message.data)))
     assert.equal(notices.length, 1, 'the viewer is told once')
-    assert.match(String(notices[0].data), /^3 downloads aren't listed/)
+    assert.equal(String(notices[0].data), "3 downloads aren't listed: their folder can't be reached. They will be back when the folder can be reached again.")
     assert.equal(away.worker.torrents.length, 0, 'nothing is loaded from a folder that is not there')
     await away.destroy()
 

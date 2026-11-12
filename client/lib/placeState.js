@@ -160,6 +160,6 @@ export async function savedEntryState (cache, hash, o = {}) {
  */
 export function awayNotice (count) {
   return count === 1
-    ? "1 download isn't listed: its folder can't be reached. It will be back when the folder is."
-    : `${count} downloads aren't listed: their folder can't be reached. They will be back when the folder is.`
+    ? "1 download isn't listed: its folder can't be reached. It will be back when the folder can be reached again."
+    : `${count} downloads aren't listed: their folder can't be reached. They will be back when the folder can be reached again.`
 }
