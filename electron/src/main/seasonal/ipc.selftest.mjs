@@ -86,7 +86,23 @@ const { registerSeasonalIpc } = await import('./ipc.js')
 const { makePost, startFakeServer } = await import('./nntpFake.testkit.mjs')
 
 try {
-  registerSeasonalIpc({ seasonal: {} })
+  // The app's own window: what it sends is its page's. `page.send` hands on to whichever test listens at the moment.
+  const page = { listener: null, send: (channel, payload) => page.listener?.(channel, payload) }
+  const FROM_APP = { sender: page }
+  registerSeasonalIpc({ seasonal: {}, mainWindow: { webContents: page, isDestroyed: () => false } })
+
+  // Only the app's own window can start a Usenet download or ask the download program about a job (security audit 2026-11-12).
+  {
+    const stranger = { sender: { send: () => {} } }
+    const client = { client: 'sabnzbd', url: 'http://127.0.0.1:8080', apiKey: 'k', name: 'Show - 01', nzbContent: '<nzb></nzb>' }
+    const before = electron.requests.length
+    for (const event of [stranger, {}, { sender: null }]) {
+      assert.deepEqual(await electron.handlers.get('seasonal:enqueueNzb')(event, client), { ok: false, error: 'Only the app itself can start a download.' })
+      assert.deepEqual(await electron.handlers.get('seasonal:downloadNzbDirect')(event, { id: 'x', nzbContent: '<nzb></nzb>', provider: { host: '127.0.0.1', port: 9 }, destDir: userData }), { ok: false, reason: 'connection', detail: 'Only the app itself can start a download.' })
+      assert.equal(await electron.handlers.get('seasonal:nzbJobOutcome')(event, { ...client, id: 'job-1' }), null)
+    }
+    assert.equal(electron.requests.length, before, 'nothing was sent anywhere for a stranger')
+  }
 
   // Every channel the renderer can invoke must be registered.
   const preload = readFileSync(join(here, '..', '..', 'preload', 'preload.js'), 'utf8')
@@ -221,7 +237,7 @@ try {
     const client = { client: 'sabnzbd', url: 'http://127.0.0.1:8080', apiKey: 'k', name: '[G] Show - 05' }
     for (const extra of [{}, { noRepairData: true }]) {
       electron.bodies.length = 0
-      await enqueue({}, { ...client, nzbContent, selection: { files: ['[G] Show - 05.mkv'], archive: false }, ...extra })
+      await enqueue(FROM_APP, { ...client, nzbContent, selection: { files: ['[G] Show - 05.mkv'], archive: false }, ...extra })
       const handed = electron.bodies.find((body) => body.includes('<nzb'))
       assert.ok(handed, 'an NZB was handed to the download program')
       const inIt = names.filter((name) => handed.includes(`&quot;${name}&quot;`))
@@ -285,15 +301,15 @@ try {
     const before = electron.requests.length
     for (const nzbContent of [made, '<nzb>' + ' '.repeat(33 * 1024 * 1024) + '</nzb>']) {
       const from = Date.now()
-      assert.deepEqual(await enqueue({}, { ...client, nzbContent }), { ok: false, error: "This Usenet download couldn't be read." })
-      assert.deepEqual(await enqueue({}, { ...client, nzbContent, selection: { files: ['a.mkv'] } }), { ok: false, error: "This Usenet download couldn't be read." })
-      const refused = await direct({}, { nzbContent, provider, destDir: userData })
+      assert.deepEqual(await enqueue(FROM_APP, { ...client, nzbContent }), { ok: false, error: "This Usenet download couldn't be read." })
+      assert.deepEqual(await enqueue(FROM_APP, { ...client, nzbContent, selection: { files: ['a.mkv'] } }), { ok: false, error: "This Usenet download couldn't be read." })
+      const refused = await direct(FROM_APP, { nzbContent, provider, destDir: userData })
       assert.deepEqual([refused.ok, refused.reason], [false, 'bad_nzb'])
       assert.ok(Date.now() - from < 5000, `refused at once (${Date.now() - from} ms)`)
     }
     assert.equal(electron.requests.length, before, 'the download program was not handed anything')
     // An NZB that keeps arriving is given up at the size the app reads, not kept whole: 32 MB, then one more piece.
-    const fetched = await enqueue({}, { ...client, nzbUrl: 'https://nzb.example/too-big.nzb' })
+    const fetched = await enqueue(FROM_APP, { ...client, nzbUrl: 'https://nzb.example/too-big.nzb' })
     assert.equal(fetched.ok, false)
     assert.match(fetched.error, /provider_response_too_large/)
     assert.equal(electron.big.sent, 33, 'the request was given up at the first piece past 32 MB')
@@ -309,7 +325,8 @@ try {
     const release = makePost({ size: 200_000, parts: 4, seed: 11 })
     const account = { user: 'viewer', pass: 'right' }
     const sent = []
-    const event = { sender: { send: (channel, payload) => sent.push({ channel, payload }) } }
+    page.listener = (channel, payload) => sent.push({ channel, payload })
+    const event = FROM_APP
 
     const fake = await startFakeServer({ articles: release.articles, ...account })
     const provider = { host: '127.0.0.1', port: fake.port, tls: false, connections: 2, ...account }
@@ -328,7 +345,8 @@ try {
     const slow = await startFakeServer({ articles: release.articles, ...account, delayMs: 200 })
     const cancelled = mkdtempSync(join(userData, 'cancel-'))
     sent.length = 0
-    const running = download({ sender: { send: (channel, payload) => { if (payload?.id === 'dl-3') cancel(null, 'dl-3') } } },
+    page.listener = (channel, payload) => { if (payload?.id === 'dl-3') cancel(null, 'dl-3') }
+    const running = download(FROM_APP,
       { id: 'dl-3', nzbContent: release.nzb, provider: { ...provider, port: slow.port, connections: 1 }, destDir: cancelled })
     const stopped = await running
     await slow.close()

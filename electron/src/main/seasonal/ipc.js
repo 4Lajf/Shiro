@@ -34,10 +34,21 @@ const PROGRESS_INTERVAL_MS = 250
  */
 export function registerSeasonalIpc (appCtx) {
   loadLedger()
+  /**
+   * Whether a message came from the app's own window. Handing a download to the download program, fetching one with the
+   * built-in downloader (into a folder the message names) and asking the program about a job (with its password) are for
+   * the app's page alone (security audit 2026-11-12: none of the three looked at who asked).
+   */
+  const fromAppWindow = (event) => {
+    const page = appCtx?.mainWindow
+    return !!page && !page.isDestroyed?.() && event?.sender === page.webContents
+  }
+  const NOT_THE_APP = 'Only the app itself can start a download.'
 
   ipcMain.handle('seasonal:getQueue', () => getGrabs().slice(0, 100))
 
   ipcMain.handle('seasonal:enqueueNzb', async (_e, opts = {}) => {
+    if (!fromAppWindow(_e)) return { ok: false, error: NOT_THE_APP }
     try {
       let nzbContent = opts.nzbContent
       if (!nzbContent && opts.nzbUrl) {
@@ -93,6 +104,7 @@ export function registerSeasonalIpc (appCtx) {
    * `{ ok, repaired?, reason? }`, or null while it runs or when the program does not answer.
    */
   ipcMain.handle('seasonal:nzbJobOutcome', async (_e, opts = {}) => {
+    if (!fromAppWindow(_e)) return null
     try {
       return await nzbJobOutcome({ client: opts.client || 'sabnzbd', url: opts.url, apiKey: opts.apiKey, username: opts.username, password: opts.password }, String(opts.id || ''))
     } catch (error) {
@@ -110,6 +122,7 @@ export function registerSeasonalIpc (appCtx) {
    * different advice.
    */
   ipcMain.handle('seasonal:downloadNzbDirect', async (e, opts = {}) => {
+    if (!fromAppWindow(e)) return { ok: false, reason: 'connection', detail: NOT_THE_APP }
     // The renderer names the download (`id`) so it can follow its progress (`seasonal:nzbProgress`) and cancel it
     // (`seasonal:cancelNzbDirect`) while this call is still waiting.
     const id = typeof opts.id === 'string' && opts.id ? opts.id : null
