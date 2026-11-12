@@ -100,7 +100,12 @@
   import { marked } from 'marked'
   import DOMPurify from 'dompurify'
   import { click } from '@/modules/lib/click.js'
+  import { DESCRIPTION_TAGS, DESCRIPTION_ATTR, webLinksOnly } from '@/modules/descriptionHtml.js'
   export let body = ''
+
+  // The notes' own cleaner, so its link rule does not reach the app's other cleaned texts.
+  const notesCleaner = DOMPurify(window)
+  notesCleaner.addHook('afterSanitizeAttributes', webLinksOnly)
 
   /**
    * Sanitizes markdown content by parsing and cleaning HTML.
@@ -113,29 +118,10 @@
       breaks: true,
       gfm: true
     })
-    return DOMPurify.sanitize(marked.parse(body.trim()).trim(), {
-      ALLOWED_TAGS: [
-        'p', 'br', 'span', 'div',
-        'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
-        'strong', 'em', 'b', 'i', 'u', 's', 'del', 'ins', 'mark',
-        'ul', 'ol', 'li',
-        'blockquote',
-        'code', 'pre',
-        'a',
-        'img',
-        'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td',
-        'hr',
-        'details', 'summary',
-        'input'
-      ],
-      ALLOWED_ATTR: [
-        'href', 'target', 'rel', 'title',
-        'src', 'alt', 'width', 'height',
-        'class', 'id',
-        'align',
-        'type', 'checked', 'disabled'
-      ]
-    })
+    // The same list as a show's description (descriptionHtml.js): text formatting and links. No pictures (one loaded from any
+    // host tells that host the notes were opened), no form fields, none of the app's own styles; a link keeps only a web
+    // address (security audit 2026-11-12).
+    return notesCleaner.sanitize(marked.parse(body.trim()).trim(), { ALLOWED_TAGS: DESCRIPTION_TAGS, ALLOWED_ATTR: DESCRIPTION_ATTR })
   }
 
   /**

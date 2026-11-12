@@ -9,6 +9,9 @@
  * form field has no place in a synopsis), with their attributes, and `class` and `id` (they let the text put on the app's own
  * styles, such as a layer over the whole window).
  * A link keeps only a web address (http or https) and opens in the system browser, never in the app's window.
+ *
+ * The update notes (routes/settings/components/Changelog.svelte, text from the original app's release notes) are cleaned with
+ * the same list since 2026-11-12: they allowed `img` with any address and `input`.
  */
 import { webAddress } from './outsideLinks.js'
 
