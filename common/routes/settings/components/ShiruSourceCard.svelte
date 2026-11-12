@@ -36,7 +36,7 @@
           </div>
         </div>
       </div>
-      <div class='text-muted pre-wrap text-break-word'>Releases Shiru has matched to each episode. Turn off to use only your other extensions.</div>
+      <div class='text-muted pre-wrap text-break-word'>Shiru's own search: it finds the downloads for each episode. Turn off to use only your other extensions.</div>
     </div>
   </div>
 </div>

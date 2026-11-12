@@ -8,7 +8,7 @@ export function seederTier (seeders) {
   if (seeders == null) return { tier: 'unknown', warn: false, label: 'Seeders unknown' }
   const n = Number(seeders) || 0
   if (n <= 0) return { tier: 'dead', warn: true, label: 'No seeders' }
-  if (n <= 3) return { tier: 'low', warn: true, label: 'Low speed' }
+  if (n <= 3) return { tier: 'low', warn: true, label: 'Few people have it, so it may download slowly' }
   if (n <= 19) return { tier: 'ok', warn: false, label: null }
   return { tier: 'good', warn: false, label: null }
 }

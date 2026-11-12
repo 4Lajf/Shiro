@@ -26,7 +26,7 @@ assert.doesNotMatch(shown(tech), /WebTorrent|background window/, 'a technical me
 const raw = eventReasonInfo(failed('stage_exception', 'TypeError: Cannot read properties of undefined'))
 assert.doesNotMatch(shown(raw), /TypeError|undefined/, 'a raw exception is shown nowhere')
 
-const key = eventReasonInfo(failed('usenet_key_missing', 'This release is on ameNZB; add your key for that site in Seasonal settings to download it.'))
+const key = eventReasonInfo(failed('usenet_key_missing', 'This download is on ameNZB. Add your key for that site in Settings → Seasonal → Usenet to download it.'))
 assert.match(key.detailMessage, /ameNZB/, 'the plain key message stays on the hover')
 
 const served = eventReasonInfo({ status: 'failed', reason: 'wrong_group', detail: { cause: 'wrong_group', message: 'Waiting for SubsPlease.', served: true } })

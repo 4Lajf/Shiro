@@ -68,7 +68,7 @@
     <button type='button' class='menu-backdrop' aria-label='Close menu' on:click={close} on:contextmenu|preventDefault={close}></button>
     <div bind:this={menuEl} class='card-menu' style='left: {menuX}px; top: {menuY}px;' role='menu'>
       <button type='button' class='card-menu-item' on:click={() => run('torrentSearch')}>
-        <Search size='1.4rem' class='menu-icon' /><span class='menu-item-text'>Find releases for episode {episode}</span>
+        <Search size='1.4rem' class='menu-icon' /><span class='menu-item-text'>Find downloads for episode {episode}</span>
         {#if label('torrentSearch')}<span class='menu-gesture'>{label('torrentSearch')}</span>{/if}
       </button>
       <button type='button' class='card-menu-item' on:click={() => run('download')}>

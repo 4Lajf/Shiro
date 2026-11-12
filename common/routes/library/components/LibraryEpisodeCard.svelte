@@ -83,7 +83,7 @@
 
   $: progressPct = Math.min(100, Math.max(0, (Number(progress) || 0) * 100))
   $: notAired = blank || !aired
-  $: downloadLabel = statusText || (progressPct > 0 ? `Downloading ${progressPct.toFixed(0)}%` : 'Grabbing…')
+  $: downloadLabel = statusText || (progressPct > 0 ? `Downloading ${progressPct.toFixed(0)}%` : 'Looking for it…')
   // Two cues, each always shown (owner 2026-11-03: not two badges; 2026-11-09: the dots came and went): the number turns blue when
   // watched; every aired episode has a dot, filled amber when its file is on disk, an empty ring when it is not.
   $: missing = !notAired && !downloading && !onDisk

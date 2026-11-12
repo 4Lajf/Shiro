@@ -160,9 +160,9 @@ try {
     const before = electron.requests.length
     for (const nzbContent of [made, '<nzb>' + ' '.repeat(33 * 1024 * 1024) + '</nzb>']) {
       const from = Date.now()
-      assert.deepEqual(await enqueue({}, { ...client, nzbContent }), { ok: false, error: "This Usenet release couldn't be read." })
-      assert.deepEqual(await enqueue({}, { ...client, nzbContent, selection: { files: ['a.mkv'] } }), { ok: false, error: "This Usenet release couldn't be read." })
-      assert.deepEqual(await enqueue({}, { ...client, nzbContent, noRepairData: true }), { ok: false, error: "This Usenet release couldn't be read." })
+      assert.deepEqual(await enqueue({}, { ...client, nzbContent }), { ok: false, error: "This Usenet download couldn't be read." })
+      assert.deepEqual(await enqueue({}, { ...client, nzbContent, selection: { files: ['a.mkv'] } }), { ok: false, error: "This Usenet download couldn't be read." })
+      assert.deepEqual(await enqueue({}, { ...client, nzbContent, noRepairData: true }), { ok: false, error: "This Usenet download couldn't be read." })
       const refused = await direct({}, { nzbContent, provider, destDir: userData })
       assert.deepEqual([refused.ok, refused.reason], [false, 'bad_nzb'])
       assert.ok(Date.now() - from < 5000, `refused at once (${Date.now() - from} ms)`)

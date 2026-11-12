@@ -170,8 +170,8 @@ export const isAnilistDown = newOutageChecker({
   outageToast: (error) => {
     if (hasAniListSession()) {
       return {
-        title: 'AniList Outage',
-        description: 'AniList is not answering. Shiru keeps trying.',
+        title: 'AniList is not answering',
+        description: 'Shiru keeps trying.',
         duration: 45_000
       }
     }

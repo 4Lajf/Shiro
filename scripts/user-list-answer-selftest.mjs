@@ -49,10 +49,10 @@ assert.ok(!/TypeError|undefined|MediaList/.test(LIST_NOT_LOADED))
     assert.ok(!/HTTP \d|timed out|Something went wrong|This took too long/.test(shown), shown)
   }
   assert.equal(plainShownError('Failed to load your AniList anime lists (HTTP 503). The request timed out or returned no data. Try again shortly.'), LIST_NOT_LOADED)
-  assert.equal(plainShownError('Not signed in to AniList. Open Profiles and log in again.'), 'Not signed in to AniList. Open Profiles and log in again.')
+  assert.equal(plainShownError('Not signed in to AniList. Open Profiles and sign in.'), 'Not signed in to AniList. Open Profiles and sign in.')
   // An own line is the whole message. The raw text behind a line is shown by the one "Show error details" component (off by
   // default; scripts/error-details-selftest.mjs), never by a fold of the card's own.
-  for (const text of [...own.filter((t) => /list|signed in|session/i.test(t) && plainShownError(t) !== 'Something went wrong. Try again in a minute.'), LIST_NOT_LOADED]) assert.equal(isOwnShownLine(text), true, text)
+  for (const text of [...own.filter((t) => /list|signed in|sign-in/i.test(t) && plainShownError(t) !== 'Something went wrong. Try again in a minute.'), LIST_NOT_LOADED]) assert.equal(isOwnShownLine(text), true, text)
   for (const text of ['The request timed out', 'Too Many Requests.', "Cannot read properties of undefined (reading 'MediaListCollection')", '', null]) assert.equal(isOwnShownLine(text), false, String(text))
   // A site's or a library's raw text still gets the general line.
   assert.equal(plainShownError('The request timed out'), 'This took too long. Try again.')

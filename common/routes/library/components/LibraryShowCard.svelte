@@ -180,12 +180,12 @@
         </button>
         {#if hasDownloads}
           <button type='button' class='card-menu-item' on:click={runPlay}>
-            <Play size='1.4rem' class='menu-icon' /><span class='menu-item-text'>Play from disk</span>
+            <Play size='1.4rem' class='menu-icon' /><span class='menu-item-text'>Play the downloaded file</span>
           </button>
         {/if}
         {#if card?.files?.length}
           <button type='button' class='card-menu-item' on:click={revealInFolder}>
-            <FolderOpen size='1.4rem' class='menu-icon' /><span class='menu-item-text'>Reveal in folder</span>
+            <FolderOpen size='1.4rem' class='menu-icon' /><span class='menu-item-text'>Show in folder</span>
           </button>
         {/if}
         <button type='button' class='card-menu-item' disabled={!hasFiles} on:click={runRemove}>
@@ -199,7 +199,7 @@
     <div class='title-cell d-flex align-items-center mw-0'>
       {#if selectable}
         <!-- Its own click and keys, so ticking never opens the side panel (Space on the box ticks it; the row's own key handler
-             opened the panel instead); Shift-click ticks a range (named in the page's Select bar). -->
+             opened the panel instead); Shift and a click select a range (named in the page's Select bar). -->
         <input type='checkbox' class='row-check flex-shrink-0' checked={checked} disabled={!bytes} aria-label='Select {title}'
           on:click|stopPropagation={(e) => onCheck(card, e.currentTarget.checked, e)}
           on:keydown|stopPropagation />

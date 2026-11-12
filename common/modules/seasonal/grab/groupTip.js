@@ -34,5 +34,5 @@ export function describeAutoGrabGroup (mediaId, explicit) {
   // a show with no group says nothing.
   if (!group) return ''
   const pinned = String(explicit || '').trim() || String(settings?.perShow?.[mediaId]?.autoGrabGroup || '').trim()
-  return pinned ? `AutoGrab: ${group} (pinned)` : `AutoGrab: ${group}`
+  return pinned ? `Downloads automatically from ${group} (your choice)` : `Downloads automatically from ${group}`
 }

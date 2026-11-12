@@ -31,11 +31,11 @@ assert.equal(nextEpisodeLabel({ nodes: double, now }), 'Episode 2 ~ 3 {suffix}')
 const dubMs = [{ episode: 3, airingAt: now.getTime() - 1000 }, { episode: 4, airingAt: now.getTime() + 60_000 }]
 assert.equal(nextEpisodeLabel({ nodes: dubMs, hideSubs: true, now }), 'Episode 4 {suffix}')
 
-// The label's words: a countdown reads "airs in", an aired episode "out for"; a label with no "{suffix}" is left as it is.
+// The label's words: a countdown reads "airs in", an aired episode "came out"; a label with no "{suffix}" is left as it is.
 assert.equal(airingLabel('Episode 5 {suffix}', 3 * 86_400), 'Episode 5 airs in')
 assert.equal(airingLabel('Episode 2 ~ 3 {suffix}', 1), 'Episode 2 ~ 3 airs in')
-assert.equal(airingLabel('Episode 5 {suffix}', 0), 'Episode 5 out for')
-assert.equal(airingLabel('Episode 5 {suffix}', -7200), 'Episode 5 out for')
+assert.equal(airingLabel('Episode 5 {suffix}', 0), 'Episode 5 came out')
+assert.equal(airingLabel('Episode 5 {suffix}', -7200), 'Episode 5 came out')
 assert.equal(airingLabel('Episode 6', 60), 'Episode 6')
 assert.equal(airingLabel(undefined, 60), '')
 

@@ -248,9 +248,9 @@
     <option value='*'>All</option>
     <option value='ui:*'>Interface</option>
     <option value='net:*'>Network</option>
-    <option value='torrent:*'>Torrent</option>
-    <option value='webtorrent:*,simple-peer,bittorrent-protocol,bittorrent-dht,bittorrent-lsd,torrent-discovery,bittorrent-tracker:*,ut_metadata,nat-pmp,nat-api'>WebTorrent</option>
-    <option value='ui:*,torrent:*,net:*'>Full Stack</option>
+    <option value='torrent:*'>Downloads</option>
+    <option value='webtorrent:*,simple-peer,bittorrent-protocol,bittorrent-dht,bittorrent-lsd,torrent-discovery,bittorrent-tracker:*,ut_metadata,nat-pmp,nat-api'>Downloads (detailed)</option>
+    <option value='ui:*,torrent:*,net:*'>Interface, downloads and network</option>
   </select>
 </SettingCard>
 

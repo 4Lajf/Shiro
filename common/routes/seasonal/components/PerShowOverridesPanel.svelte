@@ -213,9 +213,9 @@
   }
 
   function numberingLabel (n, offset) {
-    if (n === 'absolute') return 'absolute numbers'
-    if (n === 'offset') return `offset ${offset >= 0 ? '+' : ''}${offset}`
-    if (n === 'seasonal') return 'season numbers'
+    if (n === 'absolute') return "counted from the show's start"
+    if (n === 'offset') return `shifted by ${offset >= 0 ? '+' : ''}${offset}`
+    if (n === 'seasonal') return 'counted per season'
     return ''
   }
 
@@ -238,7 +238,8 @@
   }
 
   function resetLearnedGroup () {
-    if (clearGroup(editingRealId)) toast.success('Group reset')
+    const was = learnedGroup?.group
+    if (clearGroup(editingRealId)) toast.success(was ? `${was} is no longer preferred` : 'No group is preferred any more')
   }
 
 </script>
@@ -323,10 +324,10 @@
               <div class="min-w-0 flex-grow-1">
                 <div class="font-weight-semi-bold text-truncate">{displayName(row.id)}</div>
                 <div class="font-size-11 text-muted text-truncate">
-                  {row.enabled ? 'enabled' : 'disabled'}
-                  {#if row.allowUntrusted} · untrusted{/if}
+                  {row.enabled ? 'automatic downloads on' : 'automatic downloads off'}
+                  {#if row.allowUntrusted} · untrusted uploads allowed{/if}
                   {#if row.preferredGroup} · {row.preferredGroup}{/if}
-                  {#if row.autoGrabGroup} · auto: {row.autoGrabGroup}{/if}
+                  {#if row.autoGrabGroup} · automatic: {row.autoGrabGroup}{/if}
                   {#if row.titleOverrides.length} · {row.titleOverrides.length} name{row.titleOverrides.length === 1 ? '' : 's'}{/if}
                   {#if row.episodeNumbering}
                     · {numberingLabel(row.episodeNumbering, row.episodeOffset)}
@@ -351,8 +352,7 @@
 
         <div class="ov-field ov-field-row">
           <div class="ov-field-copy min-w-0">
-            <div class="ov-field-label">AutoGrab</div>
-            <div class="text-muted font-size-12">Include this show in automatic downloads</div>
+            <div class="ov-field-label">Automatic downloads</div>
           </div>
           <div class="custom-switch fit-content flex-shrink-0">
             <input type="checkbox" id="ov-enabled-{editingId}" bind:checked={draftEnabled} />
@@ -362,7 +362,7 @@
 
         <div class="ov-field ov-field-row">
           <div class="ov-field-copy min-w-0">
-            <div class="ov-field-label">Enable untrusted</div>
+            <div class="ov-field-label">Allow uploads that are not trusted</div>
           </div>
           <div class="custom-switch fit-content flex-shrink-0">
             <input type="checkbox" id="ov-untrusted-{editingId}" bind:checked={draftAllowUntrusted} />
@@ -375,23 +375,23 @@
             <div class="min-w-0">
               <div class="ov-field-label mb-0">Last used group</div>
               <div class="text-muted font-size-12">
-                AutoGrab is keeping this show on <strong>{learnedGroup.group}</strong>
-                {#if learnedGroup.episode}(from episode {learnedGroup.episode}){/if}.
+                Shiru keeps downloading this show from <strong>{learnedGroup.group}</strong>
+                {#if learnedGroup.episode}(since episode {learnedGroup.episode}){/if}.
                 {#if draftGroup.trim()}
                   The preferred group below wins over it.
                 {/if}
               </div>
             </div>
             <div class="ov-learned-actions">
-              <button type="button" class="btn btn-sm ov-btn text-nowrap" on:click={pinLearnedGroup}>Pin</button>
-              <button type="button" class="btn btn-sm ov-btn text-nowrap" on:click={resetLearnedGroup}>Reset</button>
+              <button type="button" class="btn btn-sm ov-btn text-nowrap" on:click={pinLearnedGroup}>Always use it</button>
+              <button type="button" class="btn btn-sm ov-btn text-nowrap" on:click={resetLearnedGroup}>Forget it</button>
             </div>
           </div>
         {/if}
 
         {#if showDetails}
           <div class="ov-field">
-            <label class="ov-field-label" for="ov-group-{editingId}">Preferred group (search)</label>
+            <label class="ov-field-label" for="ov-group-{editingId}">Preferred group when you choose yourself</label>
             <input
               id="ov-group-{editingId}"
               class="form-control bg-dark w-full"
@@ -399,11 +399,11 @@
               bind:value={draftGroup}
               placeholder="e.g. SubsPlease"
             />
-            <div class="font-size-12 text-muted mt-5">Ranks this group first when you browse releases.</div>
+            <div class="font-size-12 text-muted mt-5">This group is listed first when you open an episode's downloads.</div>
           </div>
 
           <div class="ov-field">
-            <label class="ov-field-label" for="ov-ag-group-{editingId}">Preferred group (AutoGrab)</label>
+            <label class="ov-field-label" for="ov-ag-group-{editingId}">Group for automatic downloads</label>
             <input
               id="ov-ag-group-{editingId}"
               class="form-control bg-dark w-full"
@@ -412,8 +412,8 @@
               placeholder="Leave blank to follow the last used group"
             />
             <div class="font-size-12 text-muted mt-5">
-              Pins unattended downloads to one group. Left blank, AutoGrab follows the same
-              last-used group as the search list, so a season doesn't arrive as a mix.
+              Automatic downloads take only this group. Left blank, they keep to the group used last,
+              so one season is not a mix of groups.
             </div>
           </div>
 
@@ -431,16 +431,16 @@
           <div class="ov-field">
             <label class="ov-field-label" for="ov-num-{editingId}">Episode numbering</label>
             <select id="ov-num-{editingId}" class="form-control bg-dark w-full" bind:value={draftNumbering}>
-              <option value="">Auto (try season + absolute)</option>
-              <option value="seasonal">Season-relative (01, 02…)</option>
-              <option value="absolute">Absolute episode numbers</option>
-              <option value="offset">Custom offset</option>
+              <option value="">Automatic</option>
+              <option value="seasonal">Counted from this season's first episode (01, 02…)</option>
+              <option value="absolute">Counted from the show's very first episode (26, 27…)</option>
+              <option value="offset">Shifted by a number I set</option>
             </select>
           </div>
 
           {#if draftNumbering === 'offset'}
             <div class="ov-field">
-              <label class="ov-field-label" for="ov-off-{editingId}">Episode offset</label>
+              <label class="ov-field-label" for="ov-off-{editingId}">Shift by</label>
               <input
                 id="ov-off-{editingId}"
                 class="form-control bg-dark w-full"
@@ -466,8 +466,8 @@
           {/if}
         {:else if draftGroup || draftAutoGrabGroup || draftNumbering}
           <div class="font-size-12 text-muted">
-            {#if draftGroup}<div>Group (search): {draftGroup}</div>{/if}
-            {#if draftAutoGrabGroup}<div>Group (AutoGrab): {draftAutoGrabGroup}</div>{/if}
+            {#if draftGroup}<div>Group when you choose: {draftGroup}</div>{/if}
+            {#if draftAutoGrabGroup}<div>Group for automatic downloads: {draftAutoGrabGroup}</div>{/if}
             {#if draftNumbering}<div>Numbering: {numberingLabel(draftNumbering, Number(draftOffset)) || draftNumbering}</div>{/if}
           </div>
         {/if}

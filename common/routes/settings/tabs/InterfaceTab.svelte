@@ -157,16 +157,16 @@
   <ChoiceChips label='New Episode Notifications' options={listStatus.map(([label, value]) => ({ value, label }))} values={settings.releasesNotify} on:change={(e) => { settings.releasesNotify = e.detail }} />
 </SettingCard>
 
-<SettingCard title='RSS Feed' description='Notify about new RSS entries for shows in these lists.'>
-  <ChoiceChips label='RSS Feed' options={listStatus.map(([label, value]) => ({ value, label }))} values={settings.rssNotify} on:change={(e) => { settings.rssNotify = e.detail }} />
+<SettingCard title='Feed Notifications' description='Notify when one of your feeds lists a new episode of a show in these lists.'>
+  <ChoiceChips label='Feed Notifications' options={listStatus.map(([label, value]) => ({ value, label }))} values={settings.rssNotify} on:change={(e) => { settings.rssNotify = e.detail }} />
 </SettingCard>
 
 {#each ['Sub', 'Dub', 'Hentai'] as type}
   {#if type !== 'Hentai' || settings.adult === 'hentai'}
-    <SettingCard title='{type} Announcements' description={`Notify when ${type === 'Dub' ? 'a dub' : type === 'Sub' ? 'a new show' : 'a new hentai'} gets an air date. Following means only shows on your list.`}>
+    <SettingCard title='{type} Announcements' description={`Notify when ${type === 'Dub' ? 'a dub' : type === 'Sub' ? 'a new show' : 'a new hentai'} gets an air date.`}>
       <select class='form-control bg-dark w-120 mw-120 text-truncate' bind:value={settings[`${type.toLowerCase()}Announce`]}>
         <option value='all' selected>All</option>
-        <option value='following'>Following</option>
+        <option value='following'>Only my list</option>
         <option value='none'>None</option>
       </select>
     </SettingCard>
@@ -184,12 +184,12 @@
   </SettingCard>
 {/if}
 
-<SettingCard title='RSS Feeds' description='Release feeds shown as rows on the home screen. More than 5 can get blocked for asking too often.' stacked={true}>
+<SettingCard title='Feeds' description='Lists of newly uploaded episodes from a site, shown as rows on the home screen. More than 5 can get blocked for asking too often.' stacked={true}>
   <div>
     {#each settings.rssFeedsNew as _, i}
       <div class='input-group mb-10 w-500 mw-full'>
         <input type='text' class='form-control w-150 mw-full bg-dark text-truncate' placeholder='New Releases' autocomplete='off' bind:value={settings.rssFeedsNew[i][0]} />
-        <input id='rss-feed-{i}' type='text' list='rss-feed-list-{i}' class='w-400 form-control mw-full bg-dark text-truncate' placeholder='Feed URL' autocomplete='off' bind:value={settings.rssFeedsNew[i][1]} />
+        <input id='rss-feed-{i}' type='text' list='rss-feed-list-{i}' class='w-400 form-control mw-full bg-dark text-truncate' placeholder='Feed address' autocomplete='off' bind:value={settings.rssFeedsNew[i][1]} />
         <div class='input-group-append'>
           <button type='button' use:click={() => { settings.rssFeedsNew.splice(i, 1); settings.rssFeedsNew = settings.rssFeedsNew }} class='btn btn-danger btn-square input-group-append px-5 d-flex align-items-center'><Trash2 size='1.8rem' /></button>
         </div>

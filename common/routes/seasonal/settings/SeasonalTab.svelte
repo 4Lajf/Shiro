@@ -39,10 +39,10 @@
   }
 
   function setDownloadPath () {
-    COMMON.pickFolder('Select AutoGrab download location').then(({ path, cancelled = false }) => {
+    COMMON.pickFolder('Choose the folder for automatic downloads').then(({ path, cancelled = false }) => {
       if (cancelled) {
-        toast.warning('No Path Selected', {
-          description: 'AutoGrab download location was not changed',
+        toast.warning('Nothing chosen', {
+          description: 'The folder for automatic downloads was not changed.',
           duration: 5_000
         })
         return
@@ -64,17 +64,17 @@
 </script>
 
 <h4 class="mb-10 font-weight-bold">Seasonal Home</h4>
-<SettingCard title="List Statuses" description="Which of your lists appear in the Seasonal sections on Home.">
+<SettingCard title="Lists to Show" description="Which of your lists appear in the Seasonal sections on Home.">
   <ChoiceChips
-    label='List Statuses'
+    label='Lists to Show'
     options={[['CURRENT', 'Watching'], ['REPEATING', 'Rewatching'], ['PLANNING', 'Planning']].map(([value, label]) => ({ value, label }))}
     values={settings.seasonal.listStatuses}
     on:change={(e) => { settings.seasonal.listStatuses = e.detail; persist() }}
   />
 </SettingCard>
 
-<h4 class="mb-10 font-weight-bold">AutoGrab</h4>
-<SettingCard title="Enable AutoGrab" description="Downloads the next unwatched episode of shows on your list as they air. Download missing on Home works either way.">
+<h4 class="mb-10 font-weight-bold">Automatic Downloads</h4>
+<SettingCard title="Download New Episodes Automatically" description="Downloads the next episode you have not watched, for shows on your list, when it comes out. The &quot;Download missing episodes&quot; button on Home works either way.">
   <div class="custom-switch fit-content">
     <input
       type="checkbox"
@@ -134,7 +134,7 @@
   </div>
 </SettingCard>
 
-<SettingCard title="Grab Notifications" description="Tell you when an AutoGrab download is ready to watch. Reminders for new episodes are under Interface → New Episode Notifications.">
+<SettingCard title="Download Notifications" description="Tell you when an automatically downloaded episode is ready to watch. Reminders for new episodes are under Interface → New Episode Notifications.">
   <div class="custom-switch fit-content">
     <input
       type="checkbox"
@@ -149,7 +149,7 @@
   </div>
 </SettingCard>
 
-<SettingCard title="AutoGrab Download Location" description="Where AutoGrab saves episodes. Empty uses the Download Location in Client. AutoGrab turns on Persist Files, so its episodes are kept after you watch them.">
+<SettingCard title="Folder for Automatic Downloads" description="Where automatically downloaded episodes are saved. Empty uses the Download Location in Settings → Client. These episodes are kept after you watch them.">
   <div class="input-group w-400 mw-full flex-nowrap">
     <div class="input-group-prepend">
       <button type="button" use:click={setDownloadPath} class="btn btn-primary input-group-append d-flex align-items-center justify-content-center">
@@ -157,12 +157,12 @@
       </button>
     </div>
     {#if !SUPPORTS.isAndroid}
-      <input type="url" class="form-control bg-dark mw-100 text-truncate" readonly value={settings.seasonal.downloadPath || ''} placeholder="Same as Client" />
+      <input type="url" class="form-control bg-dark mw-100 text-truncate" readonly value={settings.seasonal.downloadPath || ''} placeholder="Same as Download Location" />
     {:else}
-      <input type="text" class="form-control bg-dark mw-100 text-truncate" value={settings.seasonal.downloadPath || ''} disabled={true} placeholder="Same as Client" />
+      <input type="text" class="form-control bg-dark mw-100 text-truncate" value={settings.seasonal.downloadPath || ''} disabled={true} placeholder="Same as Download Location" />
     {/if}
     <div class="input-group-prepend">
-      <button type="button" use:click={clearDownloadPath} disabled={!settings.seasonal.downloadPath} class="btn btn-danger btn-square input-group-append px-5 d-flex align-items-center" title="Use the Client folder">
+      <button type="button" use:click={clearDownloadPath} disabled={!settings.seasonal.downloadPath} class="btn btn-danger btn-square input-group-append px-5 d-flex align-items-center" title="Use the Download Location">
         <Eraser size="1.8rem" />
       </button>
     </div>
@@ -171,7 +171,7 @@
 
 <SettingCard
   title="Fix the search"
-  description="Change AutoGrab, the group or the episode numbering for one show. Also opens from a show's right-click menu."
+  description="Turn automatic downloads on or off, choose the group or correct the episode numbers, for one show. Also opens from a show's menu."
   stacked={true}
   class="fix-search"
 >
@@ -185,7 +185,7 @@
 <div class="usenet-settings">
   <h4 class="mb-10 font-weight-bold">Usenet</h4>
   <p class="text-muted mb-15 wm-1200">
-    Optional. Download releases from Usenet as well as torrents, in the release list and with AutoGrab. You need a paid Usenet provider, or SABnzbd or NZBGet.
+    Optional. Usenet is a paid download network, separate from torrents. With it Shiru can also download episodes from there, when you choose one yourself and automatically. You need an account with a Usenet provider, or the app SABnzbd or NZBGet.
   </p>
 
   {#if !settings.seasonal.usenet?.enabled}
@@ -217,7 +217,7 @@
       </div>
     </SettingCard>
 
-    <SettingCard title="Default Download Route" description="For a release that is both a torrent and on Usenet: which one a click in the search downloads, and which one AutoGrab takes when both are equally good.">
+    <SettingCard title="Torrent or Usenet First" description="When an episode can be downloaded both ways: which one a click uses, and which one automatic downloads use when both are equally good.">
       <select
         class="form-control bg-dark w-250 mw-full text-truncate"
         value={settings.seasonal.usenet.preferDelivery || 'auto'}
@@ -229,7 +229,7 @@
           persist()
         }}
       >
-        <option value="auto">Auto (torrent if it has seeders)</option>
+        <option value="auto">Automatic (torrent when people are sharing it)</option>
         <option value="torrent">Torrent</option>
         <option value="usenet">Usenet</option>
       </select>
@@ -281,7 +281,7 @@
       </div>
     </SettingCard>
 
-    <SettingCard title="Download Client" description="SABnzbd or NZBGet on this computer or your network. Used when no provider is set, and for releases that need repair or unpacking." stacked={true}>
+    <SettingCard title="Usenet App" description="SABnzbd or NZBGet on this computer or your network. Used when no provider is set, and for downloads that need repair or unpacking." stacked={true}>
       <div class="d-flex flex-column fields">
         <div class="d-flex flex-wrap align-items-end fields">
           <label class="field mb-0">
@@ -317,7 +317,7 @@
         </div>
         <div class="d-flex flex-wrap align-items-end fields">
           <label class="field mb-0">
-            <span class="field-label">API key or password</span>
+            <span class="field-label">Key or password (from that app's settings)</span>
             <input
               type="password"
               class="form-control bg-dark w-300 mw-full text-truncate"
@@ -347,7 +347,7 @@
 
     <!-- The user's own ameNZB key (owner 2026-11-03: "user still needs their own NZB keys to download the episodes tho we wont share
          ours"). The app never searches with it: the key downloads the NZB the release index names, from ameNZB only. -->
-    <SettingCard title="ameNZB Key" description="Your own key. Used only to download releases Shiru found on ameNZB, and never sent anywhere else.">
+    <SettingCard title="ameNZB Key" description="Your own key from ameNZB, a Usenet search site. Used only to download what Shiru found there, and never sent anywhere else.">
       <input
         type="password"
         class="form-control bg-dark w-300 mw-full text-truncate"

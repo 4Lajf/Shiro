@@ -196,7 +196,7 @@ export default class App {
         if (data === 'graceful-exit') this.destroy()
       })
       electronShutdownHandler.setWindowHandle(this.mainWindow.getNativeWindowHandle())
-      electronShutdownHandler.blockShutdown('Saving torrent data...')
+      electronShutdownHandler.blockShutdown('Saving your downloads...')
       electronShutdownHandler.on('shutdown', async () => {
         await this.destroy()
         electronShutdownHandler.releaseShutdown()

@@ -404,7 +404,7 @@
     if (!plan.paths.length && !plan.removeHashes.length) {
       if (shared) {
         toast.warning('Nothing deleted', {
-          description: `"${title}" was downloaded together with another show, so its files stay. To delete them, remove that download from the download bar.`,
+          description: `"${title}" was downloaded together with another show, so its files stay. To delete them, delete that download in Downloads, at the bottom of the Library.`,
           duration: 9000
         })
       } else toast.warning('Nothing to delete', { duration: 6000 })
@@ -421,7 +421,7 @@
     if (!plan.paths.length && !plan.removeHashes.length) {
       if (plan.keptHashes.length) {
         toast.warning('Nothing deleted', {
-          description: `Episode ${episode} was downloaded together with another show, so its file stays. To delete it, remove that download from the download bar.`,
+          description: `Episode ${episode} was downloaded together with another show, so its file stays. To delete it, delete that download in Downloads, at the bottom of the Library.`,
           duration: 9000
         })
       } else toast.warning('Nothing to delete', { duration: 5000 })
@@ -460,7 +460,7 @@
       const res = await Helper.entry(media, variables)
       const entry = res?.data?.SaveMediaListEntry
       if (!entry) {
-        toast.error('Failed to Update Progress', {
+        toast.error('Your progress was not saved', {
           description: anilistClient.title(media),
           duration: 5000
         })
@@ -532,7 +532,7 @@
       <div class='storage-line d-flex align-items-center flex-wrap text-muted font-size-13 mb-10' bind:this={storageLine}>
         {#if selectMode}
           <span class='text-white'>{checked.size} {checked.size === 1 ? 'show' : 'shows'} · {formatBytes(checkedBytes)}</span>
-          <span class='storage-hint'>Shift-click ticks a range.</span>
+          <span class='storage-hint'>Hold Shift and click to select everything in between.</span>
           <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' on:click={selectWatchedFinished}>Select watched and finished</button>
           <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' disabled={!checked.size} on:click={askDelete}>Delete files…</button>
           <button type='button' class='btn btn-sm btn-link text-muted' on:click={endSelect}>Cancel</button>

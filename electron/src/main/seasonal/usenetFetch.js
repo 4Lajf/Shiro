@@ -43,13 +43,13 @@ export const FAILURE_TEXT = {
   no_provider: 'No Usenet account is set up.',
   no_folder: 'Choose a download folder first: Settings → Client → Download Location.',
   login_refused: 'Your Usenet server refused the login. Check the user name and password.',
-  incomplete: 'Parts of this release are no longer on your Usenet server.',
-  corrupt: 'Part of this release arrived damaged.',
+  incomplete: 'Parts of this download are no longer on your Usenet server.',
+  corrupt: 'Part of this download arrived damaged.',
   no_space: 'Not enough free space on the disk.',
   cannot_write: "The file couldn't be saved in the download folder.",
   connection: "The connection to your Usenet server dropped or couldn't be made.",
-  needs_extraction: 'This release is packed in an archive, which needs a download program to unpack.',
-  bad_nzb: "This Usenet release couldn't be read.",
+  needs_extraction: 'This download is packed like a zip file, which Shiru cannot unpack.',
+  bad_nzb: "This Usenet download couldn't be read.",
   aborted: 'Download cancelled.'
 }
 

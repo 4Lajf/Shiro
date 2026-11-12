@@ -40,8 +40,8 @@
 </script>
 
 <h4 class="mb-10 font-weight-bold">Releases</h4>
-<p class="text-muted mb-15 wm-1200">Which release is taken when you download an episode, by hand or with AutoGrab, and the order of the release list.</p>
-<SettingCard title="Preferred Resolution" description="The resolution AutoGrab looks for first.">
+<p class="text-muted mb-15 wm-1200">Which download of an episode Shiru takes, for you or automatically, and the order downloads are listed in.</p>
+<SettingCard title="Preferred Resolution" description="The resolution automatic downloads look for first.">
   <select
     class="form-control bg-dark w-160 mw-full text-truncate"
     value={settings.seasonal.resolution}
@@ -57,7 +57,7 @@
   </select>
 </SettingCard>
 
-<SettingCard title="Preferred Download Size" description="Size per 24-minute episode; a pack counts only the episodes taken from it. Other sizes are still taken when nothing else fits.">
+<SettingCard title="Preferred Download Size" description="File size of one 24-minute episode. From a download that holds many episodes, only the episodes you take count. Other sizes are still downloaded when nothing else fits.">
   <select
     class="form-control bg-dark w-250 mw-full text-truncate"
     value={settings.seasonal.autoGrabSize || ''}
@@ -77,8 +77,8 @@
 <SettingCard
   title="Preferred Groups"
   description={settings.seasonal.groupPriority === 'ladder'
-    ? 'Fansub groups, comma-separated, best first.'
-    : 'Fansub groups you like, comma-separated. Groups not listed rank lower but are still taken.'}
+    ? 'Groups are the teams that upload episodes; their name starts the file name, like [SubsPlease]. List the ones you like, separated by commas, best first.'
+    : 'Groups are the teams that upload episodes; their name starts the file name, like [SubsPlease]. List the ones you like, separated by commas. Other groups rank lower but are still downloaded.'}
 >
   <input
     class="form-control bg-dark w-md-400 w-full"
@@ -96,7 +96,7 @@
   />
 </SettingCard>
 
-<SettingCard title="Group Priority" description="All equal ranks your preferred groups the same. Ladder gives each group, in listed order, time to release an episode before the next one is taken.">
+<SettingCard title="Group Order" description="All equal: any of your groups is fine. One after another: Shiru waits for the first group, then also accepts the second, and so on.">
   <select
     id="group-priority-mode"
     class="form-control bg-dark w-160 mw-full text-truncate"
@@ -107,7 +107,7 @@
     }}
   >
     <option value="equivalent">All equal</option>
-    <option value="ladder">Ladder</option>
+    <option value="ladder">One after another</option>
   </select>
 </SettingCard>
 
@@ -115,12 +115,12 @@
   {@const step = settings.seasonal.groupLadderStepMins ?? 180}
   {@const hours = (mins) => `${(mins / 60).toFixed(mins % 60 ? 1 : 0)} h`}
   <SettingCard
-    title="Ladder Step"
+    title="Wait Per Group"
     description={settings.seasonal.groups.length > 1
-      ? `How long each group has an episode to itself before the next one joins. Now: ${settings.seasonal.groups[0]} first, then ${settings.seasonal.groups.slice(1).map((g, i) => `${g} after ${hours((i + 1) * step)}`).join(', ')}. An episode none of them releases waits for you to pick one.`
+      ? `How long Shiru waits for one group before it also accepts the next. Now: ${settings.seasonal.groups[0]} first, then ${settings.seasonal.groups.slice(1).map((g, i) => `${g} after ${hours((i + 1) * step)}`).join(', ')}. If none of them uploads an episode, Shiru asks you to choose.`
       : settings.seasonal.groups.length === 1
-        ? `How long each group has an episode to itself before the next one joins. ${settings.seasonal.groups[0]} is the only group listed, so nothing else is taken.`
-        : 'How long each group has an episode to itself before the next one joins. No preferred groups are listed, so any group is taken.'}
+        ? `How long Shiru waits for one group before it also accepts the next. ${settings.seasonal.groups[0]} is the only group listed, so nothing else is downloaded.`
+        : 'How long Shiru waits for one group before it also accepts the next. No preferred groups are listed, so any group is used.'}
   >
     <div class="input-group w-150 mw-full">
       <input
@@ -147,7 +147,7 @@
   </SettingCard>
 {/if}
 
-<SettingCard title="Blacklist Groups" description="Fansub groups AutoGrab never takes, comma-separated. A group set for one show in Fix the search still wins for that show.">
+<SettingCard title="Blocked Groups" description="Groups that automatic downloads never use, separated by commas. A group you chose for one show in Fix the search is still used for that show.">
   <input
     class="form-control bg-dark w-md-400 w-full"
     type="text"
@@ -167,7 +167,7 @@
 <!-- One trust setting (owner 2026-11-03: "only one level and one setting"): Nyaa's flag on the uploader, a release listed on SeaDex
      (owner 2026-11-06: "SeaDex is trusted (also make that clear in the trust settings)"), plus the groups the user adds by name
      ("a derived from name release group not like a trusted nyaa flag on an account"); safety checks run on all three. -->
-<SettingCard title="Trusted Releases" description="Trusted means a Nyaa trusted uploader, a release listed on SeaDex, or a group you add here. A group you add is matched only by the name in the release, so anyone can upload under it. Untrusted Downloads sets when AutoGrab takes the rest; safety checks run on every release.">
+<SettingCard title="Trusted Uploads" description="Trusted means: the uploader is marked as trusted on Nyaa, the upload is listed on SeaDex (a site where fans pick the best version), or it carries the name of a group you add here. A group you add is recognised only by its name in the file name, so anyone can upload under it. &quot;Untrusted Downloads&quot; decides when automatic downloads take the rest. Safety checks run on every download.">
   <div class="d-flex flex-column fields w-md-400 w-full">
     <input
       class="form-control bg-dark w-full"
@@ -190,14 +190,14 @@
         }}
       >
         <option value="never">Never</option>
-        <option value="last">Last resort</option>
+        <option value="last">Only when nothing trusted exists</option>
         <option value="allow">Allowed</option>
       </select>
     </div>
   </div>
 </SettingCard>
 
-<SettingCard title="Allow Re-encodes" description="Take a group's re-encode of another group's release. Often lower quality.">
+<SettingCard title="Allow Re-encodes" description="Download a group's re-encode of another group's upload. Often lower quality.">
   <div class="custom-switch fit-content">
     <input
       type="checkbox"

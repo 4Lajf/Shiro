@@ -72,8 +72,8 @@
     }).catch(error => {
       signInGate.ended()
       if (error.message?.match('common:failedAccount')) {
-        toast.error('Login Cancelled', {
-          description: 'The authorization window was closed. If this was a mistake, please try again.',
+        toast.error('Sign-in cancelled', {
+          description: 'The sign-in window was closed. Try again if you did not mean to.',
           duration: 10_000
         })
       } else {
@@ -121,12 +121,12 @@
           <div class='controls d-flex align-items-center flex-wrap ml-10'>
             <button type='button' tabindex='-1' class='position-absolute profile-safe-area top-0 right-0 h-full w-100 bg-transparent border-0 shadow-none not-reactive' use:click={() => {}}/>
             {#if !profile.reauth}
-              <button type='button' class='custom-switch fit-content bg-transparent border-0 z-1' title='Sync List Entries' use:click|stopPropagation>
+              <button type='button' class='custom-switch fit-content bg-transparent border-0 z-1' title="Also update this profile's list" use:click|stopPropagation>
                 <input type='checkbox' id='sync-{profile.viewer.data.Viewer.id}' checked={$sync.includes(profile.viewer.data.Viewer.id)} use:click={() => toggleSync(profile)} />
                 <label for='sync-{profile.viewer.data.Viewer.id}'><br/></label>
               </button>
             {:else}
-              <button type='button' class='button {profile.reauth ? `pa-button` : `p-button`} pt-5 pb-5 pl-5 pr-5 mr-15 bg-transparent border-0 d-flex align-items-center justify-content-center z-1' title='Authenticate' use:click|stopPropagation={() => reauth(profile)}>
+              <button type='button' class='button {profile.reauth ? `pa-button` : `p-button`} pt-5 pb-5 pl-5 pr-5 mr-15 bg-transparent border-0 d-flex align-items-center justify-content-center z-1' title='Sign in again' use:click|stopPropagation={() => reauth(profile)}>
                 <ClockAlert size='2.2rem' />
               </button>
             {/if}
@@ -163,7 +163,7 @@
         <button type='button' class='box authenticate pointer border-0 pt-10 pb-10 d-flex align-items-center justify-content-center text-center' use:click={() => reauth($currentProfile)}>
           <ClockAlert class='mr-10' size='2.2rem' />
           <div class='mt-4'>
-            Authenticate
+            Sign in again
           </div>
         </button>
       {/if}

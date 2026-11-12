@@ -456,7 +456,7 @@ class ExtensionManager {
         if (!config) {
           await printError('Failed to load source', '', { message: `Failed to load source: ${url} ${status.value !== 'offline' ? 'the source is not valid.' : 'no network connection!'}` })
           this.pending.delete(url)
-          return `Failed to load extension(s) from the provided source '${url}': ${status.value !== 'offline' ? 'the source is not valid.' : 'no network connection!'}`
+          return status.value !== 'offline' ? 'This address has no extensions. Check it and try again.' : 'No internet connection.'
         }
         if (config.every(entry => entry?.main && !entry?.update)) { // source repository manifests
           const normalizedUrl = normalizeUrl(url)
@@ -468,14 +468,14 @@ class ExtensionManager {
           } else {
             debug(`Source repository unchanged: ${normalizedUrl}`)
             this.pending.delete(url)
-            return `Source repository unchanged: ${normalizedUrl}`
+            return 'Nothing new at this address.'
           }
         } else { // extension manifests
           for (const extension of config) {
             if (!this.validateConfig(extension)) {
               await printError('Invalid extension format', '', { message: `Invalid extension config: ${url}` })
               this.pending.delete(url)
-              return `Failed to load extension(s) from '${url}': invalid extension format.`
+              return 'This is not a valid extension.'
             }
           }
           const extensionSources = { ...(cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}) }
@@ -500,7 +500,7 @@ class ExtensionManager {
       } catch (error) {
         await printError('Failed to load source', `An unexpected error occurred loading: ${url}`, error)
         this.pending.delete(url)
-        return `Failed to load extension(s) from '${url}': ${error.message}`
+        return 'These extensions could not be loaded. Check the address and try again.'
       }
     })()
     this.pending.set(url, promise)
@@ -683,8 +683,8 @@ class ExtensionManager {
         const newSourceCounts = await Promise.all(sourceUrls.map(url => this.updateSources(url)))
         const totalNew = newSourceCounts.reduce((sum, count) => sum + count, 0)
         if (totalNew > 0) {
-          toast.success(`Updated source repositor${sourceUrls.length > 1 ? 'ies' : 'y'}`, {
-            description: `${totalNew} new extension source${totalNew > 1 ? 's' : ''} available. Go to the Sources tab on the Extensions settings page to add them.`,
+          toast.success('New extension sources found', {
+            description: `${totalNew} new. Add them in Settings → Extensions → Sources.`,
             duration: 15_000
           })
         }

@@ -42,10 +42,18 @@ for (const { type, text } of notices) {
 // problem."). Read from the engine's own dispatchError calls and from torrentSafety.js, so a reworded one is still checked.
 const ownErrors = [...src.matchAll(/this\.dispatchError\((['`])((?:\\.|(?!\1).)*)\1\)/g)].map((m) => m[2].replace(/\$\{[^}]*\}/g, 'X'))
 assert.ok(ownErrors.length >= 4, `found ${ownErrors.length} of the engine's own error lines; the pattern no longer reads webtorrent.js`)
-for (const text of [...ownErrors, formatDangerousFilesMessage(['setup.exe']), formatDangerousFilesMessage([]), formatSkippedDangerousFilesMessage(['run.bat'])]) {
+for (const text of ownErrors) {
   for (const type of ['error', 'warn', 'info']) assert.deepEqual(plainTorrentNotice(type, text), { title: 'Downloads', description: text }, text)
 }
-for (const fact of ['Not enough free space for', 'It is paused. Free up space, then resume it.', 'could not be deleted', 'No peers found']) {
+// The safety notices are worded in the server's file (torrentSafety.js): the viewer reads them in the app's words, names kept.
+for (const [text, shown] of [
+  [formatDangerousFilesMessage(['setup.exe']), 'Blocked an unsafe download: it contains setup.exe. Shiru never downloads programs or scripts.'],
+  [formatDangerousFilesMessage([]), 'Blocked an unsafe download: it contains dangerous files.'],
+  [formatSkippedDangerousFilesMessage(['run.bat']), 'Skipped unsafe files: run.bat. Shiru never downloads programs or scripts.']
+]) {
+  for (const type of ['error', 'warn', 'info']) assert.deepEqual(plainTorrentNotice(type, text), { title: 'Downloads', description: shown }, text)
+}
+for (const fact of ['Not enough free space for', 'It is paused. Free up space, then resume it.', 'could not be deleted', 'Nobody who has this file is online']) {
   assert.ok(ownErrors.some((t) => t.includes(fact)), `the engine no longer says "${fact}": update TORRENT_OWN in plainWords.js with its new words`)
 }
 // The release window's own messages reach the empty-state card as lists of their sentences, which the card shows as written
@@ -63,8 +71,8 @@ assert.deepEqual(ownLines('Shiru could not connect to the search service. Check 
 assert.deepEqual(Object.values(RANK_OUTAGE_MESSAGES), ['Shiru cannot look for episodes right now because the search service is unavailable. Try again later.', "Shiru's search service is busy right now. Try again in a moment.", 'Shiru could not connect to the search service. Check your internet connection and try again.'])
 assert.deepEqual(ownLines(null), [])
 // A library's own error text never reaches the viewer as it is.
-assert.deepEqual(plainTorrentNotice('error', 'Error: ECONNRESET at TCP.onStreamRead'), { title: 'Downloads', description: 'A download ran into a problem.' })
-assert.deepEqual(plainTorrentNotice('warn', 'something odd'), { title: 'Downloads', description: 'A download ran into a problem.' })
+assert.deepEqual(plainTorrentNotice('error', 'Error: ECONNRESET at TCP.onStreamRead'), { title: 'Downloads', description: 'A download ran into a problem. Open Downloads in the Library to see which one.' })
+assert.deepEqual(plainTorrentNotice('warn', 'something odd'), { title: 'Downloads', description: 'A download ran into a problem. Open Downloads in the Library to see which one.' })
 assert.equal(plainTorrentNotice('info', 'Rescan complete: 2 missing torrents found, 5 removed from cache.').description, 'Check done: 2 missing, 5 removed from the list.')
 // The Usenet hand-off's and Syncplay's own failure texts (electron/src/main/seasonal/sabnzbd.js, ipc.js; syncplay/client.js) in plain words.
 for (const raw of ['SABnzbd HTTP 401', 'SABnzbd HTTP 503', 'NZBGet HTTP 500', 'SABnzbd rejected NZB', 'Download client URL not configured',

@@ -124,8 +124,8 @@ class AnimeSchedule {
                 queueNotification({
                     id: media?.id,
                     title: anilistClient.title(media),
-          // The episode and its new date; with none, the date it was due (owner: dates, never a status).
-          message: `Episode ${entry.episodeNumber} dub · ` + (entry?.delayedIndefinitely ? `due ${humanDay(dueDateOf(entry) || new Date(entry?.delayedFrom))}` : humanDayTime(entry?.delayedUntil)),
+          // "Delayed", the episode and its new date; with none, the date it was due (owner: a delay always carries a date).
+          message: `Delayed · Episode ${entry.episodeNumber} dub · ` + (entry?.delayedIndefinitely ? `was due ${humanDay(dueDateOf(entry) || new Date(entry?.delayedFrom))}` : humanDayTime(entry?.delayedUntil)),
                     icon: media?.coverImage?.medium,
                     iconXL: media?.coverImage?.extraLarge,
                     heroImg: media?.bannerImage || (media?.trailer?.id && `https://i.ytimg.com/vi/${media?.trailer?.id}/hqdefault.jpg`),
@@ -175,7 +175,7 @@ class AnimeSchedule {
                         queueNotification({
                             id: media?.id,
                             title: anilistClient.title(media),
-                            message: `${type === 'Dub' ? 'A dub has just been' : 'Was recently'} announced for ` + humanDayTime(new Date(type === 'Dub' ? media?.airingSchedule?.nodes?.[0]?.airingAt : media?.airingSchedule?.nodes?.[0]?.airingAt * 1000)) + '!',
+                            message: `${type === 'Dub' ? 'A dub was announced' : 'Announced'}: starts ` + humanDayTime(new Date(type === 'Dub' ? media?.airingSchedule?.nodes?.[0]?.airingAt : media?.airingSchedule?.nodes?.[0]?.airingAt * 1000)) + '.',
                             icon: media?.coverImage?.medium,
                             iconXL: media?.coverImage?.extraLarge,
                             heroImg: media?.bannerImage || (media?.trailer?.id && `https://i.ytimg.com/vi/${media?.trailer?.id}/hqdefault.jpg`),
@@ -382,7 +382,7 @@ class AnimeSchedule {
                         queueNotification({
                             id: media?.id,
                             title: anilistClient.title(media),
-                            message: `${media.format !== 'MOVIE' ? `${media?.episodes === media?.episode?.aired ? `The wait is over! ` : ''}Episode ${media?.episode?.aired}` : `The Movie`} (${type}) is out in ${type === 'Dub' ? 'the United States' : 'Japan'}, ${media.format !== 'MOVIE' && media?.episodes === media?.episode?.aired ? `this season should be available to binge soon!` : media.format !== 'MOVIE' ? `it should be available soon.` : 'a cinema release usually takes a few months to reach streaming.'}`,
+                            message: media.format !== 'MOVIE' ? `Episode ${media?.episode?.aired} (${type}) aired in ${type === 'Dub' ? 'the United States' : 'Japan'}.${media?.episodes === media?.episode?.aired ? ' It is the last one of the season.' : ''}` : `The Movie (${type}) is out in cinemas in ${type === 'Dub' ? 'the United States' : 'Japan'}. Cinema releases usually take a few months to reach streaming.`,
                             icon: media?.coverImage?.medium,
                             iconXL: media?.coverImage?.extraLarge,
                             heroImg: media?.bannerImage || (media?.trailer?.id && `https://i.ytimg.com/vi/${media?.trailer?.id}/hqdefault.jpg`),

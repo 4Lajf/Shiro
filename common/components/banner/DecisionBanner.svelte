@@ -86,7 +86,7 @@
     >
       <!-- The count reads as part of the sentence, so it sits beside it rather than at the far edge of the bar. -->
       <span class='banner-label flex-1 text-truncate text-center'>
-        <span class='banner-count'>{count}</span>{` episode${count === 1 ? '' : 's'} AutoGrab could not download`}
+        <span class='banner-count'>{count}</span>{` episode${count === 1 ? '' : 's'} could not be downloaded automatically`}
 
       </span>
       <ChevronUp size='1.6rem' class={open ? 'banner-chevron flex-shrink-0 flipped' : 'banner-chevron flex-shrink-0'} />

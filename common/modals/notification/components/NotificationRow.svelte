@@ -42,7 +42,7 @@
     else if (isValidNumber(n.season)) list.push({ text: `Season ${n.season}`, chip: 'neutral' })
     else {
       // No "Delayed" chip: the message line gives the new date (owner: dates, not statuses).
-      if (!(Array.isArray(n.episode) || isValidNumber(n.episode))) list.push({ text: 'Batch', chip: 'neutral' })
+      if (!(Array.isArray(n.episode) || isValidNumber(n.episode))) list.push({ text: 'Several episodes', chip: 'neutral' })
     }
     list.push({ text: n.dub ? 'Dub' : 'Sub', chip: 'neutral' })
     const said = String(n.message || '').toLowerCase()

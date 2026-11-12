@@ -56,7 +56,7 @@
     $: idleIcon = action === 'watch' ? Play : Download
     $: idleTitle = action === 'watch'
       ? 'Watch Online'
-      : 'Queue for Download'
+      : 'Download'
     $: statusTitle = $completedTorrents.some(torrent => torrent.infoHash === activeHash)
       ? ($completedTorrents.find(torrent => torrent.infoHash === activeHash).incomplete ? 'Download Incomplete' : 'Download Completed')
       : $seedingTorrents.some(torrent => torrent.infoHash === activeHash)

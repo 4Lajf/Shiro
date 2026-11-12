@@ -100,7 +100,7 @@ try {
       { mirrors: [found.mirrors[0]], removed: false, viewPage: 'https://animetosho.net/view/show-01-1080p.n1234567' })
     assert.deepEqual(await mirrorsFor(row, { client: client({ status: 'deleted' }), sourceOn: true }), { mirrors: [], removed: true, viewPage: null })
     for (const answer of [null, new Error('boom')]) {
-      assert.deepEqual(await mirrorsFor(row, { client: client(answer), sourceOn: true }), { mirrors: [], removed: false, viewPage: null }, 'falls back: today\'s "No mirrors found."')
+      assert.deepEqual(await mirrorsFor(row, { client: client(answer), sourceOn: true }), { mirrors: [], removed: false, viewPage: null }, 'falls back: today\'s "No website links found."')
     }
     const own = { hash: H, mirrors: [{ label: 'Own', url: 'https://host.example/f' }] }
     const c = client({ status: 'deleted' })

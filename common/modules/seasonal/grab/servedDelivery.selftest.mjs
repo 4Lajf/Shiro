@@ -295,7 +295,7 @@ assert.equal(servedDeliveryFor({ answer, rows, prefs: { lastPlayedGroup: 'Judas'
   assert.equal(servedNzbUrl(named.item.nzb, {}), 'https://feed.animetosho.net/nzb/777')
   assert.equal(itemOfRankRow({ kind: 'nzb', title: 'T', nzb: { indexer: 'nzbking.com', id: '7' } }).nzb, null, 'a hostname indexer names no post')
   // And the reason the poster shows is plain words.
-  assert.equal(reasonInfo('usenet_unnamed').label, 'Usenet copy not ready, retrying next check')
+  assert.equal(reasonInfo('usenet_unnamed').label, 'Usenet download not ready. Shiru will try again.')
 }
 
 // A Usenet post is a copy of a torrent; that source confirmed deleted from Nyaa is never auto-fetched (owner rule),

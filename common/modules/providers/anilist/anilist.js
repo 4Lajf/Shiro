@@ -259,7 +259,7 @@ class AnilistClient {
       if (json) {
         for (const error of json?.errors || []) {
           if (error.status === 400 && error.message?.match(/invalid token/i) && opts.headers.Authorization && !validateToken(opts.headers.Authorization, true)) {
-            return { data: null, errors: [{ message: 'AniList session has expired. Please go to Profiles and log in again to continue syncing.', status: 401 }] }
+            return { data: null, errors: [{ message: 'Your AniList sign-in has expired. Open Profiles and sign in again.', status: 401 }] }
           }
           printError('Search Failed', 'Failed making request to Anilist!\nTry again in a minute.', error)
         }
@@ -330,7 +330,7 @@ class AnilistClient {
 
   /**
    * An expired sign-in (marked for signing in again, a month past its expiry): requests go without its token (handleRequest), so a
-   * query only a signed-in viewer may make fails. The "Login Expired" message (settings.js validateToken) already told the viewer.
+   * query only a signed-in viewer may make fails. The "Sign-in expired" message (settings.js validateToken) already told the viewer.
    */
   tokenDropped () {
     const viewer = this.userID
@@ -357,7 +357,7 @@ class AnilistClient {
           queueNotification({
             id: media?.id,
             title: media.title.userPreferred,
-            message: type === 'AIRING' ? `${media.format !== 'MOVIE' ? `Episode ${episode}` : `The Movie`} (Sub) is out in Japan, ${media.format !== 'MOVIE' ? `it should be available soon.` : `, if this is a theatrical release it will likely a few months before it is available for streaming.`}` : 'Was recently announced!',
+            message: type === 'AIRING' ? (media.format !== 'MOVIE' ? `Episode ${episode} (Sub) aired in Japan.` : 'The Movie (Sub) is out in cinemas in Japan. Cinema releases usually take a few months to reach streaming.') : 'Newly announced.',
             icon: media.coverImage.medium,
             iconXL: media.coverImage.extraLarge,
             heroImg: media?.bannerImage || (media?.trailer?.id && `https://i.ytimg.com/vi/${media?.trailer?.id}/hqdefault.jpg`),
@@ -445,7 +445,7 @@ class AnilistClient {
     const cacheKey = JSON.stringify(variables)
     if (!variables.id) {
       debug('Cannot fetch user lists: missing AniList user id')
-      return { data: null, errors: [{ message: 'Not signed in to AniList. Open Profiles and log in again.' }] }
+      return { data: null, errors: [{ message: 'Not signed in to AniList. Open Profiles and sign in.' }] }
     }
     const cachedEntry = !ignoreCache && this.sortListEntries(userSort, await cache.cachedEntry(caches.USER_LISTS, cacheKey, ignoreExpiry || status.value.match(/offline/i)))
     if (this.#hasListData(cachedEntry)) return cachedEntry

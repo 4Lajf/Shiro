@@ -97,8 +97,8 @@
   }
 </script>
 
-<h4 class='mb-10 font-weight-bold'>Releases</h4>
-<SettingCard title='Auto-Select Torrents' description='Starts the best release 5 seconds after the list opens, unless you pick another one or switch Autoplay off there.'>
+<h4 class='mb-10 font-weight-bold'>Choosing and Playing</h4>
+<SettingCard title='Play the Best One Without Asking' description='Starts the best download 5 seconds after the list opens, unless you choose another one or switch Autoplay off there.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='rss-autoplay' bind:checked={settings.rssAutoplay} />
     <label for='rss-autoplay'>{settings.rssAutoplay ? 'On' : 'Off'}</label>
@@ -110,13 +110,13 @@
     <label for='rss-autofile'>{settings.rssAutofile ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Live Seeder Counts' description='Check seeder counts when releases load. Slower, but the counts are current.'>
+<SettingCard title='Live Seeder Counts' description='Count how many people are sharing each download when the list opens. Slower, but the numbers are current.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='rss-autoscrape' bind:checked={settings.torrentAutoScrape} />
     <label for='rss-autoscrape'>{settings.torrentAutoScrape ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Click on a Release' description='What clicking a release in the search does.'>
+<SettingCard title='What a Click Does' description="What happens when you click an entry in an episode's list: download it, or play it right away.">
   <select class='form-control bg-dark mw-220 w-220 text-truncate' bind:value={settings.torrentClickAction}>
     <option value='download' selected>Download</option>
     <option value='play'>Play now</option>
@@ -150,17 +150,17 @@
     <option value='idn'>Indonesian</option>
   </select>
 </SettingCard>
-<SettingCard title='Preferred Providers' description='Streaming services whose releases are preferred when choosing the best one.'>
+<SettingCard title='Preferred Streaming Services' description='Downloads taken from these services (for example Crunchyroll) are preferred when Shiru chooses the best one.'>
   <div>
     {#each settings.torrentProvider as _, i}
       <div class='input-group mb-10 w-200 mw-full'>
-        <input id='torrent-provider-{i}' type='text' list='torrent-provider-list-{i}' class='w-400 form-control mw-full bg-dark text-truncate' placeholder={'QuickSubs'} autocomplete='off' bind:value={settings.torrentProvider[i]} />
+        <input id='torrent-provider-{i}' type='text' list='torrent-provider-list-{i}' class='w-400 form-control mw-full bg-dark text-truncate' placeholder={'Crunchyroll'} autocomplete='off' bind:value={settings.torrentProvider[i]} />
         <div class='input-group-append'>
           <button type='button' use:click={() => { settings.torrentProvider.splice(i, 1); settings.torrentProvider = settings.torrentProvider }} class='btn btn-danger btn-square input-group-append px-5 d-flex align-items-center'><Trash2 size='1.8rem' /></button>
         </div>
       </div>
     {/each}
-    <button type='button' use:click={() => { settings.torrentProvider[settings.torrentProvider.length] = '' }} class='btn btn-primary mb-10 d-flex align-items-center justify-content-center'><span>Add Provider</span></button>
+    <button type='button' use:click={() => { settings.torrentProvider[settings.torrentProvider.length] = '' }} class='btn btn-primary mb-10 d-flex align-items-center justify-content-center'><span>Add Service</span></button>
   </div>
 </SettingCard>
 
@@ -232,7 +232,7 @@
                     </div>
                   </div>
                   {#if enabled && shiruSourceEnabled(settings)}
-                    <div class='text-warning-dim font-size-12 mb-5'>Not running while Shiru is on.</div>
+                    <div class='text-warning-dim font-size-12 mb-5'>Not used while Shiru's own search is on.</div>
                   {/if}
                   <ExtensionCodeNote {key} />
                   {#if extension?.description}
@@ -247,7 +247,7 @@
                 {#if extension?.type}<span class='badge border-0 bg-light pl-10 pr-10 mr-10 mt-10 font-scale-16'>{capitalize(extension?.type)}</span>{/if}
                 {#if extension?.speed}<span class='badge border-0 bg-light pl-10 pr-10 mr-10 mt-10 font-scale-16' title='Speed'>{capitalize(extension?.speed)}</span>{/if}
                 {#if extension?.accuracy}<span class='badge border-0 bg-light pl-10 pr-10 mr-10 mt-10 font-scale-16'  title='Accuracy'>{capitalize(extension?.accuracy)} Accuracy</span>{/if}
-                {#if extension?.nsfw} <div class='d-flex align-items-center' title='Query results include adult content'><Adult class='mt-10' size='2.2rem' /></div>{/if}
+                {#if extension?.nsfw} <div class='d-flex align-items-center' title='Its results include adult content'><Adult class='mt-10' size='2.2rem' /></div>{/if}
               </div>
               {#if extension?.settings?.length && viewSettings[key]}
                 <div transition:slide={{ duration: 250, axis: 'y' }}>
@@ -363,7 +363,7 @@
     </div>
   {/if}
   <div class='input-group wm-1200 mb-20'>
-    <input placeholder='https://example.com/index.json, gh:user/repo, or npm:package_name' type='url' class='form-control bg-dark-light mw-full rounded-2 h-43 border text-truncate long-input' disabled={pendingSource} class:cursor-wait={pendingSource} bind:value={sourceUrl} />
+    <input placeholder='Address of an extension source' type='url' class='form-control bg-dark-light mw-full rounded-2 h-43 border text-truncate long-input' disabled={pendingSource} class:cursor-wait={pendingSource} bind:value={sourceUrl} />
     <button class='ml-10 btn btn-primary d-flex align-items-center justify-content-center rounded-2 w-200 h-43 font-scale-16' disabled={pendingSource || !sourceUrl?.length} class:cursor-wait={pendingSource} type='button' use:click={() => addSource()}><SquarePlus class='mr-10' size='1.8rem' /><span>Add Source</span></button>
   </div>
   <div class='wm-1200'>

@@ -856,7 +856,7 @@ export function getAiringInfo(airingAt) {
   if (airingAt.delayedIndefinitely) return { time: airingAt.dueAt instanceof Date ? humanDay(airingAt.dueAt, { weekday: false }) : '', episode: airingAt.episode }
   const airingIn = (airingAt.time.getTime() - Date.now()) / 1000
   // "Episode 5 airs in 3d 5h 30m" (airingEpisode.js `airingLabel`), the day as the hover text (`date`).
-  return { time: countdown(airingIn), episode: airingLabel(airingAt.episode, airingIn), ...(airingIn > 0 ? { date: humanDay(airingAt.time, { relative: false, capital: true }) } : {}) }
+  return { time: airingIn <= 0 ? `${countdown(airingIn)} ago` : countdown(airingIn), episode: airingLabel(airingAt.episode, airingIn), ...(airingIn > 0 ? { date: humanDay(airingAt.time, { relative: false, capital: true }) } : {}) }
 }
 
 /**

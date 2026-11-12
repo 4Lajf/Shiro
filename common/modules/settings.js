@@ -188,8 +188,8 @@ export function validateToken (token, error = false) {
     } else {
       profiles.update(profiles => profiles.map(profile => profile.token === token ? { ...profile, reauth: true } : profile))
     }
-    toast.error(`Login ${isExpired ? 'Expired' : 'Expiring'}`, {
-      description: `Your AniList session for ${profile.viewer.data.Viewer.name} ${isExpired ? 'has expired' : 'is expiring soon'}. Please go to Profiles and log in again to continue syncing.`,
+    toast.error(`Sign-in ${isExpired ? 'expired' : 'expires soon'}`, {
+      description: `Your AniList sign-in for ${profile.viewer.data.Viewer.name} ${isExpired ? 'has expired' : 'expires soon'}. Open Profiles and sign in again to keep your list up to date.`,
       duration: Infinity
     })
     return false
@@ -253,8 +253,8 @@ export async function refreshMalToken (token) {
   }
   if (!refresh || refresh.length <= 0 || !response?.ok) {
     if (profile && !profile.reauth) {
-      toast.error('Login Expired', {
-        description: `Your MyAnimeList session for ${profile.viewer.data.Viewer.name} has expired. Please go to Profiles and log in again to continue syncing.`,
+      toast.error('Sign-in expired', {
+        description: `Your MyAnimeList sign-in for ${profile.viewer.data.Viewer.name} has expired. Open Profiles and sign in again to keep your list up to date.`,
         duration: Infinity
       })
     }

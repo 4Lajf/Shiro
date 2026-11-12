@@ -81,7 +81,7 @@
       const s = total % 60
       return { time: `${m}m ${String(s).padStart(2, '0')}s`, episode, live: true, date }
     }
-    return { time: countdown(airingIn), episode, live: false, date }
+    return { time: airingIn <= 0 ? `${countdown(airingIn)} ago` : countdown(airingIn), episode, live: false, date }
   }
 
   function refreshAiringInfo () {
@@ -94,10 +94,10 @@
       delayNotice.until.getTime() > card.airingAtInfo.time.getTime() + 3600_000) {
       airingInfo = formatLiveCountdown({ ...card.airingAtInfo, time: delayNotice.until })
     }
-    // Subs that normally take a while: "Episode 5 subs expected in 1d 13h" (a countdown to their usual time) in place of "out for 3h" until they appear.
+    // Subs that normally take a while: "Episode 5 subtitles expected in 1d 13h" (a countdown to their usual time) in place of "came out 3h ago" until they appear.
     const subWait = airingInfo && !delayNotice ? resolveSubWait(media?.id, { dub: !!settings.value?.preferDubs }) : null
-    if (subWait && /out for/.test(airingInfo.episode) && Number(airingInfo.episode.match(/\d+/)?.[0]) === subWait.episode) {
-      airingInfo = { time: countdown((subWait.dueMs - Date.now()) / 1000), episode: `Episode ${subWait.episode} subs expected in`, live: false }
+    if (subWait && /came out/.test(airingInfo.episode) && Number(airingInfo.episode.match(/\d+/)?.[0]) === subWait.episode) {
+      airingInfo = { time: countdown((subWait.dueMs - Date.now()) / 1000), episode: `Episode ${subWait.episode} subtitles expected in`, live: false }
     }
 
     if (!card.airingAtInfo) {
@@ -450,7 +450,7 @@
     {/if}
     {#if airingInfo}
       <div class="w-full text-center airing-line text-nowrap" class:tight-top={previewMode === 'episode'} title={airingInfo.date}>
-        {airingInfo.episode}&nbsp;<span class="font-weight-bold" class:text-success={airingInfo.episode.match(/out for/i)} class:text-warning={!!airingInfo.live} class:text-light={!airingInfo.episode.match(/out for/i) && !airingInfo.live}>{airingInfo.time}</span>
+        {airingInfo.episode}&nbsp;<span class="font-weight-bold" class:text-success={airingInfo.episode.match(/came out/i)} class:text-warning={!!airingInfo.live} class:text-light={!airingInfo.episode.match(/came out/i) && !airingInfo.live}>{airingInfo.time}</span>
       </div>
     {:else if behindCount > 0 && grabTargetEp != null}
       <div class="w-full text-center airing-line text-muted text-nowrap" class:tight-top={previewMode === 'episode'}>
@@ -549,7 +549,7 @@
               {#if showFailActions}
                 <div class="grab-hover-actions">
                   <button type="button" class="grab-hover-btn primary" on:click|stopPropagation={openFailReleases}>
-                    See releases
+                    Choose a download yourself
                   </button>
                   {#if showFixSearchHint(grabReason?.code)}
                     <button type="button" class="grab-hover-btn" on:click|stopPropagation={openFailFixSearch}>

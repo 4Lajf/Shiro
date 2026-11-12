@@ -16,8 +16,8 @@ ok('the One Piece case: 435 asked, a pack of 783-786 -> nothing plays, the viewe
   assert.equal(r.file, null)
   assert.equal(r.missing, 435)
   assert.deepEqual(missingEpisodeNotice(435), {
-    title: "Episode 435 isn't in this release",
-    description: 'Its download is paused. Pick another release for this episode.'
+    title: "Episode 435 isn't in this download",
+    description: 'It is paused. Choose another one for this episode.'
   })
 })
 

@@ -56,6 +56,6 @@ export function nzbRowBlocked (row, usenet) {
   if (row?.kind !== 'nzb') return null
   const reason = nzbBlockedReason(row, usenet)
   if (!reason) return null
-  const label = reason === 'usenet_not_ready' ? 'Needs Usenet set up' : reason === 'usenet_key_missing' ? 'Needs your ameNZB key' : "Can't be downloaded here"
+  const label = reason === 'usenet_not_ready' ? 'Needs Usenet set up' : reason === 'usenet_key_missing' ? 'Needs your key for ameNZB (a Usenet site)' : "Can't be downloaded here"
   return { reason, label }
 }

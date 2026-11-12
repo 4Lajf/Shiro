@@ -211,7 +211,7 @@ for (const [k, { body }] of Object.entries(fixture.answers)) {
   assert.deepEqual(nzbRowBlocked(view.usenetResults[0], off), { reason: 'usenet_not_ready', label: 'Needs Usenet set up' })
   assert.deepEqual(nzbRowBlocked(view.usenetResults[0], { enabled: true }), { reason: 'usenet_not_ready', label: 'Needs Usenet set up' }, 'on, no download client')
   assert.equal(nzbRowBlocked(view.usenetResults[0], ready), null, 'Anime Tosho needs no key')
-  assert.deepEqual(nzbRowBlocked(view.usenetResults[1], ready), { reason: 'usenet_key_missing', label: 'Needs your ameNZB key' })
+  assert.deepEqual(nzbRowBlocked(view.usenetResults[1], ready), { reason: 'usenet_key_missing', label: 'Needs your key for ameNZB (a Usenet site)' })
   assert.equal(nzbRowBlocked(view.usenetResults[1], { ...ready, amenzbApiKey: 'viewer-key' }), null)
   // A post the app cannot name, and a served row's own link, never count as downloadable (nzbDelivery.js `nzbDownloadUrl`).
   assert.deepEqual(nzbRowBlocked({ ...view.usenetResults[1], nzb: { indexer: 'nzbsite', id: '7' } }, ready), { reason: 'usenet_unnamed', label: "Can't be downloaded here" })

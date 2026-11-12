@@ -262,7 +262,7 @@ await ok('a release already tried: POST /rank with it excluded; a hand grab may 
 })
 
 await ok('/rank refused, busy or unreachable: nothing taken, `index_unavailable` (asked again next poll), no search of the app\'s own', async () => {
-  // Busy (429 / 504) is its own plain reason, "Release list busy, retrying next check"; not "unavailable".
+  // Busy (429 / 504) is its own plain reason, "Search service busy. Shiru will try again."; not "unavailable".
   const { reasonInfo } = await import('../common/modules/seasonal/grab/reasons.js')
   for (const [rank, reason] of [[{ status: 503, body: { error: 'refused' }, headers: { 'retry-after': '3600' } }, 'index_unavailable'],
     [{ status: 504, body: { error: 'cap', retryAfterSeconds: 30 } }, 'index_busy'], [{ status: 429, body: {}, headers: { 'retry-after': '20' } }, 'index_busy'],
@@ -274,7 +274,7 @@ await ok('/rank refused, busy or unreachable: nothing taken, `index_unavailable`
     const row = ledger.grabs[`${TARGET.anilistId}:1`]
     assert.equal(row.status, 'skipped')
     assert.equal(row.reason, reason, `HTTP ${rank.status}`)
-    assert.equal(reasonInfo(reason).label, reason === 'index_busy' ? 'Search service busy, retrying next check' : 'Search service unavailable, retrying next check')
+    assert.equal(reasonInfo(reason).label, reason === 'index_busy' ? 'Search service busy. Shiru will try again.' : 'Search service unavailable. Shiru will try again.')
     assert.equal(row.detail.transient, true)
     nothingSearched()
   }
@@ -683,7 +683,7 @@ await ok('G7: a 503 "build loading" with retry-after 30 is busy and brings the n
   assert.equal(client.nextPollDelaySec(300, 2), 15, 'never under 15 s')
 })
 
-await ok('the Shiru source off (owner 2026-11-04 15:45): "Needs the Shiru source" on the record, and nothing asked or taken', async () => {
+await ok('the Shiru source off (owner 2026-11-04 15:45): "Shiru\'s own search is turned off" on the record, and nothing asked or taken', async () => {
   // The app settings client.js reads (the Node runs' stand-in for `@/modules/settings.js`).
   const { settings: appSettings } = await import('@/modules/settings.js')
   const { reasonInfo } = await import('../common/modules/seasonal/grab/reasons.js')
@@ -701,7 +701,7 @@ await ok('the Shiru source off (owner 2026-11-04 15:45): "Needs the Shiru source
     nothingSearched()
     // One plain sentence for the poster and the log (owner UI rules: no technical wording).
     const info = reasonInfo('needs_shiru_source')
-    assert.equal(info.label, 'Needs the Shiru source')
+    assert.equal(info.label, "Shiru's own search is turned off")
     for (const text of [info.label, info.summary]) assert.doesNotMatch(text, /\b(index|server|API|HTTP|rank|request)\b/i, text)
     // Not a pending decision: the user turned it off.
     assert.deepEqual(pendingDecisions([{ ...row, updatedAt: 0 }], { now: Date.now() + 7 * 86400_000 }), [])

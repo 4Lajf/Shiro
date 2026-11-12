@@ -167,7 +167,7 @@
     } catch (err) {
       // The error's own text is for the log, not the viewer (plain-words sweep 2026-11-11).
       console.error('grab failed', err)
-      toast.error(showName(), { description: 'Could not get this episode. Try again, or pick a release yourself.', raw: err })
+      toast.error(showName(), { description: 'Could not download this episode. Try again, or choose a download yourself.', raw: err })
     } finally {
       grabbing = false
     }
@@ -225,13 +225,14 @@
     const perShow = { ...(cur.perShow || {}) }
     perShow[media.id] = { ...(perShow[media.id] || {}), enabled }
     updateSeasonalSettings({ perShow })
-    toast.message(showName(), { description: enabled ? 'AutoGrab on for this show' : 'AutoGrab off for this show' })
+    toast.message(showName(), { description: enabled ? 'Automatic downloads on for this show' : 'Automatic downloads off for this show' })
   }
 
   function resetGroupPreference () {
     close()
+    const was = groupPref?.group
     if (!clearGroup(media?.id)) return
-    toast.success(showName(), { description: 'Group reset' })
+    toast.success(showName(), { description: was ? `${was} is no longer preferred` : 'No group is preferred any more' })
   }
 
   function openFixTheSearch () {
@@ -247,21 +248,21 @@
     <div bind:this={menuEl} class='card-menu' style='left: {menuX}px; top: {menuY}px;' role='menu'>
       <button type='button' class='card-menu-item' on:click={() => search()} disabled={grabbing || !hasAiredActions}>
         <Search size='1.4rem' class='menu-icon' />
-        <span class='menu-item-text'>{grabTargetEp != null ? `Search episode ${grabTargetEp}` : 'Search'}</span>
+        <span class='menu-item-text'>{grabTargetEp != null ? `Find downloads for episode ${grabTargetEp}` : 'Find downloads'}</span>
         {#if gestures.search}<span class='menu-gesture'>{gestures.search}</span>{/if}
       </button>
       <button type='button' class='card-menu-item' on:click={downloadBest} disabled={grabbing || !hasAiredActions}>
         <Download size='1.4rem' class='menu-icon' />
-        <span class='menu-item-text'>{grabTargetEp != null ? `Download episode ${grabTargetEp}` : 'Download best'}</span>
+        <span class='menu-item-text'>{grabTargetEp != null ? `Download episode ${grabTargetEp}` : 'Download the best one'}</span>
         {#if gestures.download}<span class='menu-gesture'>{gestures.download}</span>{/if}
       </button>
       <button type='button' class='card-menu-item' on:click={downloadMissing} disabled={grabbing || behindCount < 1}>
         <Download size='1.4rem' class='menu-icon' />
-        <span class='menu-item-text'>Download missing</span>
+        <span class='menu-item-text'>Download missing episodes</span>
       </button>
       <button type='button' class='card-menu-item' on:click={streamBest} disabled={grabbing || !hasAiredActions}>
         <Play size='1.4rem' class='menu-icon' />
-        <span class='menu-item-text'>{grabTargetEp != null ? `Play episode ${grabTargetEp}` : 'Play best'}</span>
+        <span class='menu-item-text'>{grabTargetEp != null ? `Play episode ${grabTargetEp}` : 'Play the best one'}</span>
         {#if gestures.play}<span class='menu-gesture'>{gestures.play}</span>{/if}
       </button>
       <div class='menu-sep'></div>
@@ -279,14 +280,14 @@
         </button>
       {/if}
       <button type='button' class='card-menu-item' on:click={() => toggleAutoGrabForShow(!showEnabled)}>
-        {showEnabled ? 'Disable AutoGrab for this show' : 'Enable AutoGrab for this show'}
+        {showEnabled ? 'Stop automatic downloads for this show' : 'Download this show automatically'}
       </button>
       <!-- Sits next to Fix the search because it answers the same question ("why did it
            pick that?"), and naming the group in the label means the user does not have to
            open a panel to find out what they are about to clear. -->
       {#if hasLearnedGroup}
         <button type='button' class='card-menu-item' on:click={resetGroupPreference}>
-          Reset group ({groupPref.group})
+          Stop preferring {groupPref.group}
         </button>
       {/if}
       <button type='button' class='card-menu-item' on:click={openFixTheSearch}>Fix the search…</button>

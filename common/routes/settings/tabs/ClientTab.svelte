@@ -32,8 +32,8 @@
   function setTorrentPath() {
     COMMON.pickFolder('Select torrent download location').then(({ path, cancelled = false }) => {
       if (cancelled) {
-        toast.warning('No Path Selected', {
-          description: 'The torrent download location was not changed as the action was cancelled',
+        toast.warning('Nothing chosen', {
+          description: 'The download folder was not changed.',
           duration: 5_000
         })
       }
@@ -68,16 +68,16 @@
     <label for='torrent-persist'>{settings.torrentPersist ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Streamed Download' description="From a batch, download only the episode you're watching.">
+<SettingCard title='Streamed Download' description="From a download that holds many episodes, download only the episode you're watching.">
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='torrent-streamed-download' bind:checked={settings.torrentStreamedDownload} />
     <label for='torrent-streamed-download'>{settings.torrentStreamedDownload ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Disable Auto-Load' description="Don't resume the last download when the app starts.">
+<SettingCard title='Resume the Last Download at Start' description='Carry on with the last download when the app starts.'>
   <div class='custom-switch fit-content'>
-    <input type='checkbox' id='disable-torrent-autoload' bind:checked={settings.disableStartupTorrent} />
-    <label for='disable-torrent-autoload'>{settings.disableStartupTorrent ? 'On' : 'Off'}</label>
+    <input type='checkbox' id='disable-torrent-autoload' checked={!settings.disableStartupTorrent} on:change={(e) => { settings.disableStartupTorrent = !e.currentTarget.checked }} />
+    <label for='disable-torrent-autoload'>{settings.disableStartupTorrent ? 'Off' : 'On'}</label>
   </div>
 </SettingCard>
 
@@ -92,7 +92,7 @@
     </div>
   </div>
 </SettingCard>
-<SettingCard title='Max Connections' description="Peers to connect to per download. More is faster but can overload your router.">
+<SettingCard title='Max Connections' description="How many other people's computers to connect to per download. More is faster but can overload your router.">
   <ClampedNumber bind:bindTo={settings.maxConns} min={1} max={512} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
 </SettingCard>
 <SettingCard title={WORDS.seedingLimit} description='Share at most this many finished downloads. The ones the fewest other people share keep sharing; the rest stop uploading but stay on your disk. 0 is no limit.'>
@@ -101,29 +101,29 @@
 <SettingCard title='Torrent Port' description='Network port for downloads. 0 picks one by itself.'>
   <ClampedNumber bind:bindTo={settings.torrentPort} min={0} max={65536} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
 </SettingCard>
-<SettingCard title='DHT Port' description='Network port for finding peers without a tracker. 0 picks one by itself.'>
+<SettingCard title='DHT Port' description='Network port for finding people who have a file without a tracker (a server that lists them). 0 picks one by itself.'>
   <ClampedNumber bind:bindTo={settings.dhtPort} min={0} max={65536} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
 </SettingCard>
-<SettingCard title='Disable DHT' description='Stop finding peers without a tracker. For private trackers; finds far fewer peers.'>
+<SettingCard title='Use DHT' description='Find people who have a file without a tracker. Turn off for private trackers; off finds far fewer people.'>
   <div class='custom-switch fit-content'>
-    <input type='checkbox' id='torrent-dht' bind:checked={settings.torrentDHT} />
-    <label for='torrent-dht'>{settings.torrentDHT ? 'On' : 'Off'}</label>
+    <input type='checkbox' id='torrent-dht' checked={!settings.torrentDHT} on:change={(e) => { settings.torrentDHT = !e.currentTarget.checked }} />
+    <label for='torrent-dht'>{settings.torrentDHT ? 'Off' : 'On'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Disable PeX' description='Stop peers from sharing other peers. For private trackers; finds far fewer peers.'>
+<SettingCard title='Use PeX' description="Let other people's computers tell yours about more people. Turn off for private trackers; off finds far fewer people.">
   <div class='custom-switch fit-content'>
-    <input type='checkbox' id='torrent-pex' bind:checked={settings.torrentPeX} />
-    <label for='torrent-pex'>{settings.torrentPeX ? 'On' : 'Off'}</label>
+    <input type='checkbox' id='torrent-pex' checked={!settings.torrentPeX} on:change={(e) => { settings.torrentPeX = !e.currentTarget.checked }} />
+    <label for='torrent-pex'>{settings.torrentPeX ? 'Off' : 'On'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Disable µTP' description='Stop using the µTP connection type. Can help on some networks, but finds fewer peers.'>
+<SettingCard title='Use µTP' description='Use the µTP connection type. Turning it off can help on some networks, but finds fewer people.'>
   <div class='custom-switch fit-content'>
-    <input type='checkbox' id='torrent-utp' bind:checked={settings.torrentUTP} />
-    <label for='torrent-utp'>{settings.torrentUTP ? 'On' : 'Off'}</label>
+    <input type='checkbox' id='torrent-utp' checked={!settings.torrentUTP} on:change={(e) => { settings.torrentUTP = !e.currentTarget.checked }} />
+    <label for='torrent-utp'>{settings.torrentUTP ? 'Off' : 'On'}</label>
   </div>
 </SettingCard>
 {#if configTrackers()}
-  <SettingCard title='Custom Trackers' description={`Tracker addresses, one per line (${settings.trackers.length} now). Downloads already running pick up changes after a restart.`} stacked={true}>
+  <SettingCard title='Custom Trackers' description={`Trackers are servers that help a download find people who have the file. Tracker addresses, one per line (${settings.trackers.length} now). Downloads already running pick up changes after a restart.`} stacked={true}>
     <div class='d-flex flex-column align-items-start'>
       <textarea class='form-control w-md-500 w-full bg-dark hm-20' placeholder={defaults.trackers.join('\n') || ''} bind:value={trackers} on:input={(event) => { trackers = event.target.value; updateTrackers(event) }} />
       <ConfirmButton click={() => { settings.trackers = defaults.trackers; trackers = defaults.trackers.join('\n') || '' }} class='btn btn-danger d-flex align-items-center justify-content-center mt-10' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex'>

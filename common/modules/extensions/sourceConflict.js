@@ -20,11 +20,11 @@ export function enabledInstalledExtensions (settings) {
 export function canEnableSource (key, settings) {
   if (key === SHIRU_SOURCE_KEY) {
     return enabledInstalledExtensions(settings).length
-      ? { ok: false, blockedBy: 'extensions', message: 'Turn off your other extensions first: Shiru doesn\'t run beside them.' }
+      ? { ok: false, blockedBy: 'extensions', message: 'Turn off your other extensions first: Shiru\'s own search doesn\'t run beside them.' }
       : { ok: true }
   }
   return shiruSourceEnabled(settings)
-    ? { ok: false, blockedBy: 'shiru', message: 'Turn off Shiru first: other extensions don\'t run beside it.' }
+    ? { ok: false, blockedBy: 'shiru', message: 'Turn off Shiru\'s own search first: other extensions don\'t run beside it.' }
     : { ok: true }
 }
 

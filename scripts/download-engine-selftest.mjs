@@ -253,7 +253,7 @@ const scenarios = {
   },
 
   // Walk in the app, 2026-11-10: half a minute into an episode played from a pack, with the episode whole and no peer connected,
-  // the viewer was told "No peers found, try using a different torrent." The check looked at the whole pack, which is never
+  // the viewer was told "No peers found, try using a different torrent." (now "Nobody who has this file is online.") The check looked at the whole pack, which is never
   // whole when one episode is wanted. A torrent with everything it is wanted for needs no peer.
   async 'watched-episode-needs-no-peers' () {
     const dir = path.join(root, 'no-peers')
@@ -273,7 +273,7 @@ const scenarios = {
     await pause(Math.max(0, 31_500 - (Date.now() - started)))
     assert.equal(torrent.numPeers, 0, 'still no peer when the worker looks')
     const said = messages.filter(message => message.type === 'error' || message.type === 'info').map(message => String(message.data))
-    assert.ok(!said.some(text => /No peers found/.test(text)), `a watched episode that is whole is no "No peers found" (${JSON.stringify(said)})`)
+    assert.ok(!said.some(text => /No peers found|Nobody who has this file is online/.test(text)), `a watched episode that is whole is no "Nobody who has this file is online" (${JSON.stringify(said)})`)
     assert.ok(!said.some(text => /Availability Warning/.test(text)), 'nor a warning that the release is poorly seeded')
     await destroy()
   },

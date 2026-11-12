@@ -2,6 +2,7 @@
   import { click } from '@/modules/lib/click.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { sections } from '@/modules/sections.js'
+  import { homeRowTitle } from '@/modules/homeRowTitles.js'
   import { ArrowDownUp, Trash2 } from 'lucide-svelte'
   import CustomDropdown from '@/components/CustomDropdown.svelte'
 
@@ -176,7 +177,7 @@
       <select class='form-control flex-shrink-1 bg-dark fix-border text-truncate w-full' on:change={(event) => { if (event.target.value !== homeSections[index][0]) homeSections[index] = allowedHomeSections.find(([title]) => title === event.target.value) }} bind:value={homeSections[index][0]}>
         {#each allowedHomeSections as section}
           {#if !homeSections.some(([title]) => title === section[0]) || homeSections[index][0] === section[0]}
-            <option>{section[0]}</option>
+            <option value={section[0]}>{homeRowTitle(section[0])}</option>
           {/if}
         {/each}
       </select>

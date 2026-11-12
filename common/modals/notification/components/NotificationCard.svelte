@@ -133,7 +133,7 @@
           <span class='badge text-dark bg-undenary mr-5'>
             {notification.episode != null && (Array.isArray(notification.episode) || isValidNumber(notification.episode))
               ? `Episode ${Array.isArray(notification.episode) ? `${Number(notification.episode[0])} ~ ${Number(notification.episode[1])}` : Number(notification.episode)}`
-              : 'Batch'}
+              : 'Several episodes'}
           </span>
         {:else if isValidNumber(notification.season)}
           <span class='badge text-dark bg-undenary mr-5'>Season {notification.season}</span>

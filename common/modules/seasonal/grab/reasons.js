@@ -16,13 +16,13 @@ import { privatelyAvailableText } from './privateAvailability.js'
 
 /** Several codes say the same thing to a viewer: nothing found could be confirmed as this episode. */
 const NOT_CONFIRMED = {
-  label: 'No release confirmed as this episode',
-  summary: 'None of the releases found could be confirmed as this episode, so nothing was downloaded.'
+  label: 'No download confirmed as this episode',
+  summary: 'Shiru could not make sure that any download it found is this episode, so it downloaded nothing.'
 }
 // The plain endings when nothing can be downloaded (design accepted 2026-11-10 23:08): the episode is waited for
 // (waitingEpisodes.js), so both say so.
 const NOT_FOUND = {
-  label: 'No release found',
+  label: 'Nobody has uploaded it yet',
   summary: 'Nobody has uploaded this episode yet. Shiru keeps looking.'
 }
 
@@ -31,80 +31,80 @@ const REASONS = {
   // What the server found and why it took none of it.
   wrong_group: {
     label: 'Waiting for your group',
-    summary: 'Releases are out, but not yet from the group you follow for this show.'
+    summary: 'This episode was uploaded, but not yet by the group you use for this show.'
   },
   blacklisted_group: {
-    label: 'Only from a blacklisted group',
-    summary: 'The only releases so far are from a group on your blacklist.'
+    label: 'Only from a group you blocked',
+    summary: 'So far only a group you blocked in Settings has uploaded this episode.'
   },
   not_trusted: {
-    label: 'Only untrusted releases',
-    summary: 'The only releases so far are from uploaders AutoGrab does not trust.'
+    label: 'Only from uploaders not marked as trusted',
+    summary: 'So far only uploaders who are not marked as trusted have this episode, so it was not downloaded automatically.'
   },
   // The code is Nyaa's own flag name; the words say what the flag means.
   remake: {
     label: 'Only re-encodes',
-    summary: 'The only releases so far are re-encodes of another release, which your settings leave out.'
+    summary: "So far there are only re-encodes of another group's upload, often in lower quality. Your settings skip those."
   },
   wrong_resolution: {
     label: 'Not in your resolution',
-    summary: 'Releases are out, but not in the resolution you chose.'
+    summary: 'This episode was uploaded, but not in the resolution you chose.'
   },
   wrong_season: {
     label: 'Wrong season',
-    summary: 'The releases found belong to another season of this show.'
+    summary: 'What was found belongs to another season of this show.'
   },
   wrong_sibling: {
     label: 'Related movie or side story',
-    summary: 'The releases found are a related movie or side story, not this show.'
+    summary: 'What was found is a related movie or side story, not this show.'
   },
   wrong_episode: {
     label: 'Wrong episode number',
-    summary: 'The releases found are numbered as other episodes.'
+    summary: 'What was found is numbered as other episodes.'
   },
   junk_extra: {
     label: 'Only openings, endings or trailers',
-    summary: 'The releases found are openings, endings or trailers, not the episode.'
+    summary: 'What was found is only the opening, the ending or a trailer, not the episode.'
   },
   raw_disc: {
-    label: 'Only full disc images',
-    summary: 'The releases found are whole disc images, not playable episodes.'
+    label: 'Only whole-disc downloads',
+    summary: 'What was found is a whole Blu-ray or DVD, which cannot be played as an episode.'
   },
   derivative_work: {
-    label: 'Only fan re-dubs',
-    summary: 'The releases found are fan re-dubs or abridged versions, which AutoGrab never downloads.'
+    label: 'Only fan-made versions',
+    summary: 'What was found is a fan-made re-dub or a shortened parody version. Shiru never downloads those automatically.'
   },
   parse_failed: {
-    label: 'Release names unreadable',
-    summary: 'The group or the episode could not be read from the release names.'
+    label: 'File names unclear',
+    summary: 'Shiru could not tell the group or the episode number from the file names.'
   },
   duplicate: {
-    label: 'Already taken',
+    label: 'Already downloaded or queued',
     summary: 'This episode was already downloaded or queued.'
   },
   no_result: NOT_FOUND,
   missing_anidb_eid: NOT_FOUND,
   no_match: {
-    label: 'No matching release',
-    summary: 'Releases were found, but none matched this show and episode.'
+    label: 'Nothing matched this episode',
+    summary: 'Shiru found uploads with a similar name, but none is this show and episode.'
   },
   foreign_only: {
-    label: 'Only non-English or raw',
-    summary: 'Every release so far is raw or in another language.'
+    label: 'Nothing in English yet',
+    summary: 'Every download so far has no subtitles or is in another language.'
   },
   no_seeders: {
-    label: 'Nobody is sharing it',
+    label: 'Nobody online',
     // The release window adds how it arrives (by itself, or an Inbox note with automatic downloads off): this line is read where
     // that is not known.
     summary: 'This episode was uploaded, but nobody who has it is online right now. Shiru keeps looking.'
   },
   verified_delivery_availability_unknown: {
     label: 'Seeders unknown',
-    summary: 'The right release was found, but it is not known whether anyone is sharing it, so it was not downloaded.'
+    summary: 'The right download was found, but Shiru could not check whether anyone who has it is online, so it did not download it.'
   },
   stronger_release_pending: {
-    label: 'Waiting on a better release',
-    summary: 'A better release could not be checked yet, so a weaker one was not taken.'
+    label: 'Waiting to check a better download',
+    summary: 'A better download exists but could not be checked yet, so Shiru did not take a worse one.'
   },
   delivery_unproven: NOT_CONFIRMED,
   over_size_band: NOT_CONFIRMED,
@@ -112,66 +112,66 @@ const REASONS = {
   size_band_held_unchecked: NOT_CONFIRMED,
   size_band_exhausted: NOT_CONFIRMED,
   unread_delivery_unverified: {
-    label: 'Usenet release not confirmed',
-    summary: 'The best release is on Usenet and could not be confirmed as this episode.'
+    label: 'Usenet download not confirmed',
+    summary: 'The best download is on Usenet, and Shiru could not make sure it is this episode.'
   },
   private_tracker_only: {
     label: 'Only on a private tracker',
-    summary: 'The only release is on a private tracker, which AutoGrab never downloads from.'
+    summary: 'The only download is on a private tracker. Shiru never downloads from those.'
   },
   nyaa_existence_unconfirmed: {
-    label: 'Waiting to confirm the release',
-    summary: 'The best release could not be confirmed as still listed on Nyaa, so nothing was downloaded yet.'
+    label: 'Checking it is still on Nyaa',
+    summary: 'Shiru could not check that the best download is still on Nyaa, the site it was uploaded to, so nothing was downloaded yet.'
   },
   nyaa_unavailable: {
-    label: 'Nyaa did not answer, retrying next check',
-    summary: 'Nyaa did not answer, so nothing was picked from an incomplete list.'
+    label: 'Nyaa is not answering. Shiru will try again.',
+    summary: 'Nyaa, the site most episodes are uploaded to, did not answer, so Shiru did not choose from half a list.'
   },
   nyaa_deleted: {
-    label: 'Release was deleted on Nyaa',
-    summary: 'Nyaa deleted the best release, and a deleted upload is never downloaded.'
+    label: 'Removed from Nyaa',
+    summary: 'Nyaa removed the best download. Shiru never downloads an upload the site removed.'
   },
   unsafe_torrent: {
-    label: 'Unsafe files in release',
-    summary: 'The release contains files that could harm your computer, so it was not downloaded.'
+    label: 'Unsafe files inside',
+    summary: 'This download contains files that could harm your computer, so Shiru did not download it.'
   },
 
   // The app could not ask, or cannot take what the server offers.
   index_unavailable: {
-    label: 'Search service unavailable, retrying next check',
-    summary: "Shiru's search service could not be reached, so nothing was picked this time."
+    label: 'Search service unavailable. Shiru will try again.',
+    summary: 'Shiru could not connect to the search service, so it could not look for this episode this time.'
   },
   index_busy: {
-    label: 'Search service busy, retrying next check',
-    summary: "Shiru's search service was busy, so nothing was picked this time."
+    label: 'Search service busy. Shiru will try again.',
+    summary: "Shiru's search service was busy, so it could not look for this episode this time."
   },
   needs_shiru_source: {
-    label: 'Needs the Shiru source',
-    summary: 'AutoGrab finds releases through the Shiru source, which is turned off.'
+    label: "Shiru's own search is turned off",
+    summary: "Automatic downloads use Shiru's own search, which is turned off in Settings → Extensions."
   },
   usenet_unnamed: {
-    label: 'Usenet copy not ready, retrying next check',
-    summary: 'The pick was a Usenet copy that could not be handed over yet.'
+    label: 'Usenet download not ready. Shiru will try again.',
+    summary: 'The best download is on Usenet and is not ready yet.'
   },
   usenet_not_ready: {
     label: 'Only on Usenet, which is not set up',
-    summary: 'The only release is a Usenet copy, and Usenet downloads are not set up here.'
+    summary: 'The only download is on Usenet, a paid download network, and Usenet is not set up in Settings → Seasonal.'
   },
   usenet_key_missing: {
-    label: 'Usenet copy needs your key',
-    summary: 'The only release is on a Usenet site that needs your own key, and none is set.'
+    label: 'Usenet download needs your key',
+    summary: 'The only download is on a Usenet site that asks for your own key (a code from your account there), and none is saved in Settings.'
   },
   nzb_failed: {
     label: 'Usenet download failed',
-    summary: 'Your Usenet download app could not finish this release. Shiru takes another copy when there is one.'
+    summary: 'Your Usenet app could not finish this download. Shiru takes another one when there is one.'
   },
   adult_blocked: {
     label: 'Adult content is off',
     summary: 'This show is adult content, which your settings hide.'
   },
   disabled: {
-    label: 'AutoGrab is off',
-    summary: 'AutoGrab is turned off for this show.'
+    label: 'Automatic downloads are off',
+    summary: 'Automatic downloads are turned off for this show.'
   },
   quiet_hours: {
     label: 'Quiet hours',
@@ -184,21 +184,21 @@ const REASONS = {
 
   // The download itself.
   already_local: {
-    label: 'Already on disk',
-    summary: 'This episode is already on disk.'
+    label: 'Already downloaded',
+    summary: 'This episode is already on your device.'
   },
   enqueue_failed: {
     label: 'Download did not start',
-    summary: 'A release was found, but its download did not start.'
+    summary: 'A download was found, but it did not start.'
   },
   // A download that received nothing for five minutes (statusBridge.js). Owner 2026-11-06: "dead swarm is too technical".
   dead_swarm: {
-    label: 'Stuck: no one sharing it',
-    summary: 'The download received nothing for 5 minutes, so it was given up.'
+    label: 'Stuck: nobody who has it is online',
+    summary: 'Nothing arrived for 5 minutes, so Shiru stopped this download.'
   },
   delivery_unverified: {
-    label: 'Downloaded file not confirmed',
-    summary: 'The download finished, but no file in it could be confirmed as this episode.'
+    label: 'Downloaded, but it may not be this episode',
+    summary: 'The download finished, but Shiru could not make sure any file in it is this episode.'
   },
   paused: {
     label: 'Paused',
@@ -208,8 +208,8 @@ const REASONS = {
 
 /** A code with no words of its own (a new server code, an internal one) never shows as a code. */
 const UNKNOWN = {
-  label: 'Could not get this episode',
-  summary: 'AutoGrab could not get this episode.'
+  label: 'Could not download this episode',
+  summary: 'Shiru could not download this episode.'
 }
 
 /** Why a found release did not start downloading (`detail.cause` of `enqueue_failed`, written by enqueue.js). */
@@ -217,11 +217,11 @@ const UNKNOWN = {
 const ENQUEUE_CAUSES = {
   missing_candidate: {
     label: 'Nothing to download',
-    summary: 'The download was started without a release.'
+    summary: 'Something went wrong inside Shiru: the download started with nothing chosen. Try again.'
   },
   missing_torrent_id: {
     label: 'No download link',
-    summary: 'The release had no download link.'
+    summary: 'This download had no link.'
   },
   webtorrent_unavailable: {
     label: 'Downloader not ready',
@@ -236,20 +236,20 @@ const ENQUEUE_CAUSES = {
     summary: 'Adding the download failed.'
   },
   torrent_metadata_identity_failed: {
-    label: 'Release could not be checked',
-    summary: 'The release’s file list could not be read, so it was not downloaded.'
+    label: 'Its files could not be checked',
+    summary: 'Shiru could not read the list of files in this download, so it did not download it.'
   },
   usenet_disabled: {
     label: 'Usenet is off',
-    summary: 'The best release is on Usenet, and Usenet downloads are turned off.'
+    summary: 'The best download is on Usenet, and Usenet downloads are turned off.'
   },
   usenet_key_missing: {
     label: 'Usenet key needed',
-    summary: 'The best release is on a Usenet site you have no key for.'
+    summary: 'The best download is on a Usenet site that asks for your own key, and none is saved.'
   },
   nzb_client_error: {
     label: 'Usenet app refused it',
-    summary: 'Your Usenet download app did not accept the release.'
+    summary: 'Your Usenet app (SABnzbd or NZBGet) did not accept this download.'
   }
 }
 
@@ -269,13 +269,13 @@ export function reasonLabel (code) {
  * @type {Record<string, string>}
  */
 const DECISION_TEXT = {
-  wrong_group: 'Not released by your groups',
-  nyaa_unavailable: 'Search did not answer',
-  index_unavailable: 'Search service did not answer',
-  index_busy: 'Search service was busy',
-  usenet_unnamed: 'Usenet copy was not ready',
-  nyaa_existence_unconfirmed: 'Release could not be confirmed',
-  delivery_unverified: 'Downloaded file is not confirmed as this episode'
+  wrong_group: 'Not uploaded by your groups',
+  nyaa_unavailable: 'Nyaa did not answer',
+  index_unavailable: 'The search service did not answer',
+  index_busy: 'The search service was busy',
+  usenet_unnamed: 'Usenet download was not ready',
+  nyaa_existence_unconfirmed: 'Could not check it is still on Nyaa',
+  delivery_unverified: 'Downloaded, but it may not be this episode'
 }
 
 /**

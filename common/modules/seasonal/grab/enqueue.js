@@ -318,7 +318,7 @@ async function enqueueNzbCandidate ({ item, target, event, served }) {
     // The one stored message the poster shows (reasons.js): it names the site that needs a key.
     return failed(target, {
       cause: 'usenet_key_missing',
-      message: `This release is on ${item.nzb?.indexer || 'a Usenet site'}; add your key for that site in Seasonal settings to download it.`
+      message: `This download is on ${item.nzb?.indexer || 'a Usenet site'}. Add your key for that site in Settings → Seasonal → Usenet to download it.`
     }, { ...(event || {}) })
   }
   const res = await SEASONAL.enqueueNzb({
