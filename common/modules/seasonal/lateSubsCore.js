@@ -45,6 +45,18 @@ export function readFileBody (body) {
   return { at: typeof body.at === 'string' ? body.at : null, shows: body.shows }
 }
 
+/**
+ * Whether the file's entry for a show answers for these episodes: it holds at least one of them. An entry with none of the
+ * episodes asked about (2026-11-12: ONE PIECE listed under 1179-1184 and 99999 while 1141-1147 had aired) says nothing about this
+ * show, so the show is read as one the file does not hold.
+ * @param {Record<string, any> | null | undefined} entry the show's map by episode number in the file
+ * @param {Array<{ episode: number }>} eps the episodes asked about
+ */
+export function fileAnswersFor (entry, eps) {
+  if (!entry || typeof entry !== 'object') return false
+  return eps.some((e) => Object.hasOwn(entry, String(e.episode)))
+}
+
 /** `eps` with each episode's arrivals from a map by episode number (null where it holds none). */
 const withArrivals = (eps, byEpisode) => eps.map((e) => ({ ...e, arrivals: byEpisode?.[e.episode] ?? null }))
 
@@ -168,8 +180,9 @@ export function createLateSubs ({ base, fetchFile, fetchEpisode, load, save, pub
           shows[job.id] = { askedAt: job.askedAt, byEpisode }
           saveShows()
           const media = wanted.get(job.id)
+          const eps = media ? episodesToRead(media, now()) : []
           // A show the file took over meanwhile is served from the file.
-          if (media && !(file.state === 'present' && file.shows[job.id])) show([[job.id, withArrivals(episodesToRead(media, now()), byEpisode)]])
+          if (media && !(file.state === 'present' && fileAnswersFor(file.shows[job.id], eps))) show([[job.id, withArrivals(eps, byEpisode)]])
         })
         .finally(() => { reading.delete(job.id); running--; pump() })
     }
@@ -179,8 +192,8 @@ export function createLateSubs ({ base, fetchFile, fetchEpisode, load, save, pub
   function serve (b, media) {
     const eps = episodesToRead(media, now())
     if (eps.length < 2) return null
-    if (file.state === 'present' && file.shows[media.id]) return [media.id, withArrivals(eps, file.shows[media.id])]
-    // Not in the file, or no file on this server: its own episode files. While a reading of the file is under way (its answer
+    if (file.state === 'present' && fileAnswersFor(file.shows[media.id], eps)) return [media.id, withArrivals(eps, file.shows[media.id])]
+    // Not in the file (or in it with none of these episodes), or no file on this server: its own episode files. While a reading of the file is under way (its answer
     // decides: the show may be in it now), or the last one failed (a server that is down or busy is not asked for more), nothing
     // more is asked; what an earlier reading kept is shown.
     if (file.state !== 'unknown' && !fileRead && !fileFailed) readShow(b, media, eps)
