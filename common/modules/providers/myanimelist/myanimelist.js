@@ -2,6 +2,8 @@ import { writable } from 'simple-store-svelte'
 import Bottleneck from 'bottleneck'
 
 import { malToken, refreshMalToken, settings } from '@/modules/settings.js'
+import { MAL_REFRESH_LATER, MAL_REFRESH_RETRY_MS, createAskAgain, isMalListPage, hasMalList } from '@/modules/providers/signInVerdict.js'
+import { LIST_NOT_LOADED } from '@/modules/providers/userListAnswer.js'
 import { mediaCache } from '@/modules/cache.js'
 import { sleep, uniqueStore } from '@/modules/util.js'
 import { printError, status } from '@/modules/networking.js'
@@ -84,6 +86,7 @@ class MALClient {
       //  update userLists every 15 mins
       setInterval(async () => {
         this.getUserLists({ sort: 'list_updated_at' }).then(updatedLists => {
+          if (!hasMalList(updatedLists)) return debug('The scheduled list read failed: the list the app has is kept')
           this.userLists.value = Promise.resolve(updatedLists) // no need to have userLists await the entire query process while we already have previous values, (it's awful to wait 15+ seconds for the query to succeed with large lists)
         }).catch(error => debug('Failed to update user lists at the scheduled interval, this is likely a temporary connection issue:', error))
       }, 1_000 * 60 * 15)
@@ -92,7 +95,8 @@ class MALClient {
         if (value !== 'online') return
         debug(`Back online${this.mutationQueue.hasPending ? ' with pending mutations' : ''}, refreshing user lists`)
         this.getUserLists({ sort: 'list_updated_at' }).then(updatedLists => {
-          this.userLists.value = Promise.resolve(updatedLists)
+          if (hasMalList(updatedLists)) this.userLists.value = Promise.resolve(updatedLists)
+          else debug('The list read after coming online failed: the list the app has is kept')
           if (this.mutationQueue.hasPending) this.#flushMutationQueue()
         }).catch(error => debug('Failed to refresh user lists after coming online:', error))
       })
@@ -126,6 +130,10 @@ class MALClient {
   }
 
   failedRefresh = []
+  // A refresh MyAnimeList gave no answer to (offline, busy) is no verdict on the sign-in: tried again after a minute, never stored.
+  refreshAgain = createAskAgain({ pauseMs: MAL_REFRESH_RETRY_MS })
+  // A sign-in marked "sign in again" is asked about once more per start: a mark made by a bad moment undoes itself.
+  secondLooks = new Set()
   numberOfQueries = 0
 
   /**
@@ -138,16 +146,23 @@ class MALClient {
     trace(`[${this.numberOfQueries}] requesting`, `query: ${JSON.stringify({ ...query, token: query.token ? '[redacted]' : undefined })}`, `options: ${JSON.stringify({ ...options, headers: { ...options.headers, Authorization: options.headers?.Authorization ? '[redacted]' : undefined } })}`)
     this.numberOfQueries++
     let res = {}
-    if (!query.eToken && (this.failedRefresh.includes(query.token ? query.token : this.userID.token) || (!query.token && this.userID.reauth))) return {}
+    const signIn = query.token ? query.token : this.userID.token
+    if (!query.eToken && this.failedRefresh.includes(signIn)) return {}
+    // A sign-in marked "sign in again": nothing is sent with it, except one more refresh per start (a minute apart while
+    // MyAnimeList gives no answer). MyAnimeList takes the refresh: the mark is gone (settings.js refreshMalToken).
+    const marked = !query.eToken && !query.token && !!this.userID.reauth
+    if (marked && (this.secondLooks.has(signIn) || !this.userID.refresh || this.refreshAgain.waiting(signIn))) return {}
     try {
-      if (!query.eToken && (Math.floor(Date.now() / 1_000) >= ((query.token ? query.refresh_in : this.userID.refresh_in) || 0))) {
+      const due = marked || (!query.eToken && (Math.floor(Date.now() / 1_000) >= ((query.token ? query.refresh_in : this.userID.refresh_in) || 0)))
+      if (due && !this.refreshAgain.waiting(signIn)) {
         const oauth = await this.refreshToken(query)
         if (oauth) {
           options.headers = {
             'Authorization': `Bearer ${oauth.access_token}`,
             'Content-Type': 'application/x-www-form-urlencoded'
           }
-        } else return {}
+        } else if (oauth !== null || marked) return {}
+        // else: MyAnimeList gave no answer about the sign-in; this request goes with the token it has.
       }
       res = await fetch(`https://api.myanimelist.net/v2/${query.path}`, options)
     } catch (e) {
@@ -172,6 +187,7 @@ class MALClient {
               break
             case 'invalid_token':
               code = 401
+              if (this.refreshAgain.waiting(signIn)) return {}
               const oauth = await this.refreshToken(query)
               if (oauth) {
                 options.headers = {
@@ -196,7 +212,21 @@ class MALClient {
   })
 
   async refreshToken(query) {
-    const oauth = await refreshMalToken(query.token ? query.token : this.userID.token) // refresh authorization token as it typically expires every 31 days. Refresh token also expires every 31 days, so we refresh every two weeks.
+    const signIn = query.token ? query.token : this.userID.token
+    let oauth
+    try {
+      oauth = await refreshMalToken(signIn) // refresh authorization token as it typically expires every 31 days. Refresh token also expires every 31 days, so we refresh every two weeks.
+    } catch (error) {
+      // The request itself failed (no network): no answer about the sign-in either.
+      this.refreshAgain.noAnswer(signIn)
+      throw error
+    }
+    if (oauth === MAL_REFRESH_LATER) {
+      this.refreshAgain.noAnswer(signIn)
+      return null
+    }
+    this.refreshAgain.answered(signIn)
+    this.secondLooks.add(signIn)
     if (oauth) {
       if (!query.token) {
         this.userID = malToken
@@ -223,7 +253,8 @@ class MALClient {
     clearTimeout(this.#listRefreshTimer)
     this.#listRefreshTimer = setTimeout(async () => {
       try {
-        this.userLists.value = Promise.resolve(await this.getUserLists({ sort: 'list_updated_at' }, true)) // awaited first: no re-render while it loads
+        const lists = await this.getUserLists({ sort: 'list_updated_at' }, true) // awaited first: no re-render while it loads
+        if (hasMalList(lists)) this.userLists.value = Promise.resolve(lists)
       } catch (error) {
         debug('Failed to refresh user lists after an edit:', error)
       }
@@ -254,8 +285,11 @@ class MALClient {
       const res = await this.malRequest(query)
       // A later page failing would otherwise drop every row already fetched (the list would read as emptied): the refresh fails
       // instead and the caller keeps the list it had.
-      if (!res?.data && offset > 0) throw new Error(`MyAnimeList list page at offset ${offset} failed`)
-      allMediaList = res?.data ? allMediaList.concat(res.data) : []
+      if (!isMalListPage(res) && offset > 0) throw new Error(`MyAnimeList list page at offset ${offset} failed`)
+      // A first page that failed is a failed read, never an empty list (the viewer's list looked emptied, with no error): the answer
+      // says so, the callers keep the list they had, and the list is asked for again (helper.js userLists, listRecovery.js).
+      if (!isMalListPage(res)) return { errors: [{ message: LIST_NOT_LOADED }] }
+      allMediaList = allMediaList.concat(res.data)
 
       if ((res?.data?.length < limit) || !res?.data) {
         hasNextPage = false
