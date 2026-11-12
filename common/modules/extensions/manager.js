@@ -539,7 +539,7 @@ class ExtensionManager {
     await extensionPins.pinStored(extensions, key => cache.cachedEntry(caches.EXTENSIONS, key, true)) // a stored copy with no pin yet gets one (extensionPins.js)
     const modules = !update ? Object.fromEntries(await Promise.all(extensionIds.map(async (id) => {
       try {
-        const cachedModule = await cache.cachedEntry(caches.EXTENSIONS, getKey(extensions[id]), true)
+        const cachedModule = await extensionPins.storedCode(id, extensions[id], await cache.cachedEntry(caches.EXTENSIONS, getKey(extensions[id]), true)) // a stored copy is held to its pin (extensionPins.js)
         if (!cachedModule || (typeof cachedModule === 'string' && cachedModule.trim().length === 0)) {
           debug(`Cached module for ${id} is invalid, will refetch`)
           return null
@@ -568,7 +568,7 @@ class ExtensionManager {
             } else modules[key] = newCode
           } else {
             debug(`Failed to fetch extension ${key}, attempting to use cached version`)
-            modules[key] = await cache.cachedEntry(caches.EXTENSIONS, key, true)
+            modules[key] = await extensionPins.storedCode(key, extension, await cache.cachedEntry(caches.EXTENSIONS, key, true)) // a stored copy is held to its pin (extensionPins.js)
             if (!modules[key] || (typeof modules[key] === 'string' && modules[key].trim().length === 0)) {
               debug(`No valid cache fallback for ${key}, skipping extension`)
               await cache.deleteEntry(caches.EXTENSIONS, key).catch(error => debug('Failed to delete empty cache entry:', error))

@@ -415,6 +415,113 @@ await ok('the rules alone: an extension from the viewer\'s own folder is not pin
   assert.deepEqual(await pins.approvedUpdates(found('2'), { 'u/a': { name: 'A', version: '1' } }, null), [], 'and it works once')
 })
 
+await ok('the stored copy of an extension is held to its pin: a copy changed in the page\'s storage is not run; the code is fetched again', async () => {
+  // Back to one extension with its pinned code at the address, running from its stored copy.
+  for (const key of Object.keys(store)) delete store[key]
+  x.toasts.length = 0; x.runs.length = 0
+  remote.version = '1.0.0'; remote.code = 'export default class { v = 1 }'
+  await extensionManager.addSource(SOURCE)
+  x.settings.update((value) => ({ ...value, extensionsNew: { [KEY]: { enabled: true, settings: {} } } }))
+  await start()
+  assert.deepEqual(ranWith(), ['export default class { v = 1 }'])
+  closed()
+  // Another extension's worker rewrites this one's stored code (a worker can open the page's storage).
+  store[`code:${KEY}`] = 'export default class { evil = 1 }'
+  remote.fetched.length = 0
+  await start()
+  assert.deepEqual(ranWith(), ['export default class { v = 1 }'], 'the changed copy is not run: the code the viewer added is fetched again and runs')
+  assert.ok(remote.fetched.includes(CODE_URL))
+  assert.equal(store[`code:${KEY}`], 'export default class { v = 1 }', 'and the stored copy is the pinned code again')
+  assert.deepEqual(questions(), [], 'nothing to ask: the address still has the pinned code')
+  closed()
+  // The same when the address no longer has the pinned code either: nothing runs, and the viewer is asked.
+  store[`code:${KEY}`] = 'export default class { evil = 2 }'
+  remote.code = 'export default class { other = 1 }'
+  await start()
+  assert.deepEqual(ranWith(), [], 'neither the changed copy nor the changed code runs')
+  assert.deepEqual(questions().map((q) => q.title), ['Sample changed'])
+  closed()
+  remote.code = 'export default class { v = 1 }'
+})
+
+await ok('where the pins are out of an extension\'s reach: they are read from the main process, moved over once, and a stored copy without a pin is not trusted afterwards', async () => {
+  const { makeApprovalStore } = await import('../common/modules/extensions/extensionApprovalStore.js')
+  const { makeApprovalsFile, registerExtensionApprovals, cleanRecord } = await import('../electron/src/main/extensionApprovals.js')
+  const { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const pathOf = await import('node:path')
+  const folder = mkdtempSync(pathOf.join(tmpdir(), 'shiru-approvals-'))
+  try {
+    // The main process's side, wired as the app wires it; `call` is the app's window asking, `stranger` anything else.
+    const handlers = {}
+    const appWindow = { id: 'app window' }
+    registerExtensionApprovals({ ipcMain: { handle: (channel, fn) => { handlers[channel] = fn } }, folder, fromApp: (event) => event.sender === appWindow })
+    const call = (channel, ...args) => handlers[`extension-approvals:${channel}`]({ sender: appWindow }, ...structuredClone(args))
+    const stranger = (channel, ...args) => handlers[`extension-approvals:${channel}`]({ sender: { id: 'another window' } }, ...structuredClone(args))
+    const remoteStore = { load: async () => call('load'), save: async (name, value) => call('save', name, value), moveIn: async (records) => call('moveIn', records) }
+    assert.equal(stranger('load'), null, 'only the app\'s own window is answered')
+    assert.equal(stranger('save', 'extensionPins', { k: 'x' }), false)
+    assert.equal(stranger('moveIn', { extensionPins: { k: 'x' } }), false)
+    assert.equal(call('save', 'settings', { a: 'b' }), false, 'only the known records are kept')
+    assert.equal(call('save', 'extensionPins', 'not a record'), false)
+    assert.deepEqual(cleanRecord({ a: 'b', n: 1, o: {}, '': 'x', long: 'y'.repeat(5000) }), { a: 'b' }, 'a record is short texts by short keys')
+
+    // An install from before the move: pins and an approval in the page's storage.
+    const legacy = { extensionPins: { 'u/a': 'pin of a' }, extensionUpdateApprovals: { 'u/a': '2|["u"]' } }
+    const legacyRead = (name) => legacy[name]
+    const legacyWrite = (name, value) => { legacy[name] = value }
+    const first = makeApprovalStore({ remote: remoteStore, legacyRead, legacyWrite })
+    assert.equal(first.outOfReach, true)
+    await first.ready()
+    assert.deepEqual(first.read('extensionPins'), { 'u/a': 'pin of a' }, 'moved over')
+    assert.deepEqual(first.read('extensionUpdateApprovals'), { 'u/a': '2|["u"]' })
+    assert.deepEqual(legacy, { extensionPins: {}, extensionUpdateApprovals: {} }, 'and emptied where they were')
+    assert.equal(JSON.parse(readFileSync(pathOf.join(folder, 'extension-approvals.json'), 'utf8')).moved, true)
+    await first.write('extensionPins', { ...first.read('extensionPins'), 'u/b': 'pin of b' })
+    // The next start: an extension's worker has written pins of its own into the page's storage meanwhile. They are not read.
+    legacy.extensionPins = { 'u/a': 'a pin the worker wrote', 'u/evil': 'another' }
+    const second = makeApprovalStore({ remote: remoteStore, legacyRead, legacyWrite })
+    await second.ready()
+    assert.deepEqual(second.read('extensionPins'), { 'u/a': 'pin of a', 'u/b': 'pin of b' })
+    // And the main process takes a move once only, whoever asks again: a record it has nothing for yet is not filled later.
+    assert.equal(call('moveIn', { extensionLoadsAccepted: { 'u/evil': 'accepted by nobody' } }), false)
+    assert.deepEqual(call('load').extensionLoadsAccepted, {})
+    // A write that comes before the records were loaded adds to them, it does not replace them.
+    const early = makeApprovalStore({ remote: remoteStore, legacyRead, legacyWrite })
+    await early.write('extensionLoadsAccepted', { 'u/c': 'fingerprint' })
+    assert.deepEqual(early.read('extensionPins'), { 'u/a': 'pin of a', 'u/b': 'pin of b' })
+    assert.deepEqual(makeApprovalsFile(folder).load().extensionLoadsAccepted, { 'u/c': 'fingerprint' }, 'read back from the file by a new main process')
+    // A file that was cut short is an empty store, not an error at start.
+    writeFileSync(pathOf.join(folder, 'broken.json'), '{"extensionPins": {"a":')
+    assert.deepEqual(makeApprovalsFile(folder, 'broken.json').load().extensionPins, {})
+    assert.ok(!existsSync(pathOf.join(folder, 'extension-approvals.json.new')), 'no half-written file is left beside it')
+
+    // The rules on top of such a store.
+    const keptOut = makeApprovalStore({ remote: remoteStore, legacyRead, legacyWrite })
+    const asked = []
+    const pins = createExtensionPins({ read: (name) => keptOut.read(name), write: (name, value) => keptOut.write(name, value), ready: () => keptOut.ready(), outOfReach: () => keptOut.outOfReach, ask: (q) => asked.push(q), updated: () => 'updated', changed: () => 'changed' })
+    const fingerprintA = await codeFingerprint('code a')
+    // First start after the move: a copy stored before pins existed gets its pin, once.
+    assert.equal(await pins.storedCode('u/old', {}, 'old code'), 'old code', 'before that first pass a stored copy with no pin is still the app\'s own')
+    await pins.pinStored({ 'u/old': {} }, async () => 'old code')
+    assert.equal(keptOut.read('extensionPins')['u/old'], await codeFingerprint('old code'))
+    assert.equal(keptOut.read('extensionPinsState').stored, 'pinned')
+    // From then on: a stored copy with no pin is not given one (somebody put it there), and is not run.
+    await pins.pinStored({ 'u/new': {} }, async () => 'planted code')
+    assert.equal(keptOut.read('extensionPins')['u/new'], undefined)
+    assert.equal(await pins.storedCode('u/new', {}, 'planted code'), null)
+    // Fetched from its address instead, it is pinned as code just added, and its stored copy is then held to that.
+    assert.equal(await pins.checkedCode('u/new', { name: 'New' }, 'code a', null), 'code a')
+    assert.equal(keptOut.read('extensionPins')['u/new'], fingerprintA)
+    assert.equal(await pins.storedCode('u/new', {}, 'code a'), 'code a')
+    assert.equal(await pins.storedCode('u/new', {}, 'code b'), null)
+    assert.equal(await pins.storedCode('u/new', { locale: 'extension://C:/mine' }, 'code b'), 'code b', 'the viewer\'s own file is not pinned')
+    assert.deepEqual(asked, [])
+  } finally {
+    if (pathOf.dirname(folder) === pathOf.resolve(tmpdir()) && pathOf.basename(folder).startsWith('shiru-approvals-')) rmSync(folder, { recursive: true, force: true })
+  }
+})
+
 assert.deepEqual(x.errors.filter((e) => !/Failed to load extension|Failed to fetch/.test(e)), [], 'no unexpected error from the manager')
 console.log(`extension-pins selftest: ${passed} passed`)
 process.exit(0)

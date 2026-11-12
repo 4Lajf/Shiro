@@ -17,11 +17,19 @@
  * A yes to an update lets the code fetched next set a new pin. An extension loaded from the viewer's own folder (`locale`) is the
  * viewer's own file and is not pinned.
  *
+ * Where the pins and the viewer's answers are kept (security audit 2026-11-12): an extension's code runs in a worker of the
+ * app's page, and such a worker can open the page's own storage, where they used to be kept beside the stored copies of the
+ * code. Any extension could rewrite a fingerprint, or another extension's stored code. So on the desktop app they are kept by
+ * the main process (extensionApprovalStore.js), which no worker can ask, and the stored copy of an extension's code is held to
+ * its pin every time it is loaded (`storedCode`): a copy that no longer matches is not run, and the code is fetched again and
+ * held to the pin like any fetched code.
+ *
  * `createExtensionPins` is pure (its storage, its question and its rerun are given); `extensionPins` at the end is the app's own.
  */
 import { cache, caches } from '@/modules/cache.js'
 import { extensionQuestions } from '@/modules/extensions/extensionQuestions.js'
 import { noteExtensionCode } from '@/modules/extensions/extensionCodeNotes.js'
+import { makeApprovalStore } from '@/modules/extensions/extensionApprovalStore.js'
 
 /** The fingerprint of an extension's code. @param {string} code @returns {Promise<string>} */
 export async function codeFingerprint (code) {
@@ -174,17 +182,20 @@ const keyOf = (source) => (source?.locale || [source?.update]?.flat()?.[0]) + '/
 
 /**
  * @param {{
- *   read: (name: 'extensionPins' | 'extensionUpdateApprovals' | 'extensionLoadsAccepted') => Record<string, string>,
- *   write: (name: 'extensionPins' | 'extensionUpdateApprovals' | 'extensionLoadsAccepted', value: Record<string, string>) => void,
+ *   read: (name: 'extensionPins' | 'extensionUpdateApprovals' | 'extensionLoadsAccepted' | 'extensionPinsState') => Record<string, string>,
+ *   write: (name: 'extensionPins' | 'extensionUpdateApprovals' | 'extensionLoadsAccepted' | 'extensionPinsState', value: Record<string, string>) => void,
+ *   ready?: () => Promise<any>,
+ *   outOfReach?: () => boolean,
  *   ask: (question: { kind: 'update' | 'changed', title: string, description: string, yes: string, no: string, onYes: () => any }) => void,
  *   updated: (manager: any) => any,
  *   changed: (manager: any, key: string) => any,
  *   note?: (key: string, found: { builds: boolean }) => void
  * }} deps `updated`: run the manager's update pass again (an update was approved); `changed`: drop the stored copy of `key` and
  *   load again (changed code was approved); `note`: what the reading of the code that runs found and is not asked about (the
- *   card's quiet line)
+ *   card's quiet line); `ready`: resolves once the records can be read (awaited before anything is decided); `outOfReach`:
+ *   whether the records are kept where an extension's worker cannot reach them (the desktop app)
  */
-export function createExtensionPins ({ read, write, ask, updated, changed, note }) {
+export function createExtensionPins ({ read, write, ask, updated, changed, note, ready = () => Promise.resolve(), outOfReach = () => false }) {
   /** Questions already put this run, so a start asks once. */
   const asked = new Set()
   /** Extensions whose update the viewer approved: the code fetched next for one of these sets its pin. */
@@ -201,6 +212,7 @@ export function createExtensionPins ({ read, write, ask, updated, changed, note 
      * @returns {Promise<Array<{ oldId: string, latest: any }>>}
      */
     async approvedUpdates (found, current, manager) {
+      await ready()
       const said = approvals()
       const yes = found.filter(({ oldId, latest }) => said[oldId] === stampOf(latest))
       const waiting = found.filter(({ oldId, latest }) => said[oldId] !== stampOf(latest))
@@ -242,6 +254,7 @@ export function createExtensionPins ({ read, write, ask, updated, changed, note 
      */
     async checkedCode (key, extension, code, manager) {
       if (!isCode(code) || extension?.locale) return code
+      await ready()
       const fingerprint = await codeFingerprint(/** @type {string} */ (code))
       const held = pins()
       const name = extension?.name || extension?.id || 'An extension'
@@ -299,6 +312,11 @@ export function createExtensionPins ({ read, write, ask, updated, changed, note 
      * @param {Record<string, any>} extensions by key @param {(key: string) => Promise<unknown>} stored the stored code of a key
      */
     async pinStored (extensions, stored) {
+      await ready()
+      // Where the pins are out of an extension's reach this is done once: for the copies stored before pins were kept there.
+      // After that a stored copy always has a pin (code is pinned before it is stored), so one without is not the app's own
+      // doing and is not given a pin (`storedCode` then has the code fetched again).
+      if (outOfReach() && (read('extensionPinsState') || {}).stored === 'pinned') return
       const held = pins()
       let added = false
       for (const [key, extension] of Object.entries(extensions || {})) {
@@ -310,6 +328,22 @@ export function createExtensionPins ({ read, write, ask, updated, changed, note 
         added = true
       }
       if (added) write('extensionPins', held)
+      if (outOfReach()) write('extensionPinsState', { ...(read('extensionPinsState') || {}), stored: 'pinned' })
+    },
+
+    /**
+     * The stored copy of an extension's code, when it may be run: the same code. Null when it is not the code the extension is
+     * pinned to (the storage it lies in can be written by any extension's worker): the manager then fetches the code again, and
+     * that is held to the pin like any fetched code.
+     * @param {string} key @param {any} extension its description @param {unknown} code the stored copy
+     * @returns {Promise<any>}
+     */
+    async storedCode (key, extension, code) {
+      if (!isCode(code) || extension?.locale) return code
+      await ready()
+      const pin = pins()[key]
+      if (!pin) return outOfReach() && (read('extensionPinsState') || {}).stored === 'pinned' ? null : code
+      return (await codeFingerprint(/** @type {string} */ (code))) === pin ? code : null
     }
   }
 }
@@ -318,9 +352,18 @@ export function createExtensionPins ({ read, write, ask, updated, changed, note 
  * The app's own: pins and approvals kept with the extensions' other records, the question as a toast with two buttons that also
  * waits in Settings > Extensions until it is answered (extensionQuestions.js).
  */
+const approvalStore = makeApprovalStore({
+  // The desktop app's main process (electron preload `extensionApprovals`); nothing on Android or in a web build.
+  remote: globalThis.window?.extensionApprovals || null,
+  legacyRead: (name) => cache.getEntry(caches.EXTENSIONS, name) || {},
+  legacyWrite: (name, value) => cache.setEntry(caches.EXTENSIONS, name, value)
+})
+
 export const extensionPins = createExtensionPins({
-  read: (name) => cache.getEntry(caches.EXTENSIONS, name) || {},
-  write: (name, value) => cache.setEntry(caches.EXTENSIONS, name, value),
+  read: (name) => approvalStore.read(name),
+  write: (name, value) => approvalStore.write(name, value),
+  ready: () => approvalStore.ready(),
+  outOfReach: () => approvalStore.outOfReach,
   ask: (question) => { extensionQuestions.put(question) },
   note: (key, found) => noteExtensionCode(key, found),
   updated: (manager) => {
