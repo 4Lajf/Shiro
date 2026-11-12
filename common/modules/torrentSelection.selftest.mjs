@@ -196,6 +196,73 @@ ok('what belongs to an episode, shape by shape', () => {
   assert.deepEqual(sorted(deliveredFiles(files, [])), [], 'and nothing downloads')
 })
 
+ok('a subtitle or audio file named only by its episode number comes with that episode (owner 2026-11-12 "can we fix that")', () => {
+  const belongs = (paths, ...wantedPaths) => {
+    const files = paths.map((p) => file(p))
+    return pathsOf(files, episodeCompanions(files, wantedPaths.map((wantedPath) => paths.indexOf(wantedPath))))
+  }
+  const V4 = 'P/[Group] Long Show Name - 04 [1080p].mkv'
+  const V5 = 'P/[Group] Long Show Name - 05 [1080p].mkv'
+  const V6 = 'P/[Group] Long Show Name - 06 [1080p].mkv'
+  // Each way such a file is named, beside the videos: episode 5's come, episode 4's and 6's do not.
+  for (const form of [(n) => `${n}.ass`, (n) => `E${n}.en.ass`, (n) => `Show - ${n}.srt`, (n) => `ep${n}.eng.srt`, (n) => `S01E${n}.ass`, (n) => `Episode ${Number(n)}.ass`, (n) => `Other Name ${n}.ssa`, (n) => `${n}.jpn.mka`, (n) => `Commentary - ${n}.flac`]) {
+    const paths = [V4, V5, V6, `P/${form('04')}`, `P/${form('05')}`, `P/${form('06')}`]
+    assert.deepEqual(belongs(paths, V5), [`P/${form('05')}`], form('05'))
+    assert.deepEqual(belongs(paths, V4, V6), [`P/${form('04')}`, `P/${form('06')}`], `${form('04')} and ${form('06')}`)
+  }
+  // In a subtitles folder right inside the videos' folder, with the fonts that lie with them.
+  for (const folder of ['Subs', 'subtitles', 'ENG Subs', 'Subs_ENG', 'Sub']) {
+    const paths = [V4, V5, `P/${folder}/04.ass`, `P/${folder}/05.ass`, `P/${folder}/fonts/a.ttf`]
+    assert.deepEqual(belongs(paths, V5), [`P/${folder}/05.ass`, `P/${folder}/fonts/a.ttf`], folder)
+  }
+  // The same on the release's top level (no folder at all).
+  assert.deepEqual(belongs(['Show - 04.mkv', 'Show - 05.mkv', '04.ass', '05.ass', 'Subs/05.srt'], 'Show - 05.mkv'), ['05.ass', 'Subs/05.srt'])
+  // The pictured case, whole: what comes, and what is left out and listed.
+  const pack = [V4, V5, 'P/04.ass', 'P/05.ass', 'P/05.eng.srt', 'P/Fonts/x.ttf', 'P/cover.jpg', 'P/05.zip', 'P/05.exe', 'P/05.txt']
+  const files = pack.map((p) => file(p))
+  const held = deliveredFiles(files, [1])
+  assert.deepEqual(pathsOf(files, held), [V5, 'P/05.ass', 'P/05.eng.srt', 'P/Fonts/x.ttf'], 'only its subtitle files and the fonts: no picture, archive, program or text, whatever number they carry')
+  assert.deepEqual(otherFileRows(files, [1]).rows.filter((row) => row.path.endsWith('/04.ass')).map((row) => [row.kind, row.state, row.withEpisode]), [['subtitle', 'not_downloaded', false]], 'the other episode\'s subtitle is listed, not taken')
+  assert.deepEqual(otherFileRows(files, [1]).rows.filter((row) => row.path.endsWith('/05.ass')).map((row) => [row.state, row.withEpisode]), [['downloading', true]], 'and its own is shown as coming with the episode')
+
+  // What stays out.
+  // Never another episode's file, and never a number with a decimal after it (5.5 is another episode).
+  assert.deepEqual(belongs([V4, V5, 'P/06.ass', 'P/15.ass', 'P/050.ass', 'P/05.5.ass', 'P/5.5.ass'], V5), [])
+  // Two videos of that number in the folder (two releases, or a v2 beside the first): the file is nobody's.
+  assert.deepEqual(belongs([V5, 'P/[Other] Show - 05 [720p].mkv', V4, 'P/05.ass', 'P/04.ass'], V5), [])
+  assert.deepEqual(belongs([V5, 'P/[Other] Show - 05 [720p].mkv', V4, 'P/05.ass', 'P/04.ass'], V4), ['P/04.ass'], 'the number only one video has still works')
+  // A video that covers two episodes shares both numbers.
+  assert.deepEqual(belongs(['P/Show - 05-06.mkv', 'P/Show - 05.mkv', 'P/05.ass'], 'P/Show - 05.mkv'), [])
+  // Not beside the video: another season's folder, a folder two levels down, a folder that is not for subtitles.
+  assert.deepEqual(belongs(['P/Season 1/Show - 05.mkv', 'P/Season 1/Show - 04.mkv', 'P/Season 2/05.ass', 'P/Season 1/Subs/eng/05.ass', 'P/Season 1/Extras/05.ass', 'P/05.ass'], 'P/Season 1/Show - 05.mkv'), [])
+  // Two folders each with an episode 5: each takes the file beside it; a subtitles folder that itself holds a video 5 is shared, so nobody's.
+  assert.deepEqual(belongs(['P/S1/Show - 05.mkv', 'P/S1/Show - 04.mkv', 'P/S2/Show - 05.mkv', 'P/S2/Show - 04.mkv', 'P/S1/05.ass', 'P/S2/05.ass'], 'P/S1/Show - 05.mkv'), ['P/S1/05.ass'])
+  assert.deepEqual(belongs(['P/Show - 05.mkv', 'P/Show - 04.mkv', 'P/Subs/Raw - 05.mkv', 'P/Subs/Raw - 04.mkv', 'P/Subs/05.ass'], 'P/Show - 05.mkv'), [])
+  // Another season, where both names say one.
+  assert.deepEqual(belongs(['P/Show S01E05.mkv', 'P/Show S01E04.mkv', 'P/S02E05.ass', 'P/S01E05.srt'], 'P/Show S01E05.mkv'), ['P/S01E05.srt'])
+  // The video is not wanted: its numbered file does not come with another video.
+  assert.deepEqual(belongs([V4, V5, 'P/05.ass'], V4), [])
+  // Names with no episode number, and the release's extras, are as before.
+  assert.deepEqual(belongs([V4, V5, 'P/english.ass', 'P/NCOP1.ass', 'P/Subs/signs.ass', 'P/1080p.ass'], V5), [])
+  // Nothing the name check refuses, whatever number it carries.
+  const sly = [V4, V5, 'P/05.ass.exe', 'P/05.ass/', 'P/Subs/05.srt.lnk'].map((p) => file(p))
+  assert.deepEqual(pathsOf(sly, deliveredFiles(sly, [1])), [V5])
+  // A font is never taken by a number in its name: fonts come with the folder they lie in, as before.
+  assert.deepEqual(belongs([V4, V5, 'P/Elsewhere/05.ttf'], V5), [])
+
+  // A bare four-digit number is not read as an episode (it could be a year): left out, as before.
+  assert.deepEqual(belongs(['P/Show - 0500.mkv', 'P/Show - 0499.mkv', 'P/0500.ass'], 'P/Show - 0500.mkv'), [])
+  // What it costs: a pack of 900 episodes, each with a numbered subtitle beside it and one in Subs/.
+  const big = Array.from({ length: 900 }, (_, i) => String(i + 1).padStart(3, '0'))
+  const bigFiles = [...big.map((n) => `Big/[Group] Big Show - ${n} [1080p].mkv`), ...big.map((n) => `Big/${n}.ass`), ...big.map((n) => `Big/Subs/${n}.srt`)].map((p) => file(p))
+  const from = performance.now()
+  const took = pathsOf(bigFiles, episodeCompanions(bigFiles, [499]))
+  const ms = performance.now() - from
+  assert.deepEqual(took, ['Big/500.ass', 'Big/Subs/500.srt'])
+  console.log(`     2,700 files, one episode wanted: ${ms.toFixed(0)} ms`)
+  assert.ok(ms < 5000)
+})
+
 ok('a release with no video is held the same way: its audio, subtitle and font files come, the rest only when brought in', () => {
   const files = ['Album/01.flac', 'Album/cover.jpg', 'Album/notes.txt', 'Album/rip.exe', 'Album/evil.exe/', 'Album/Scans.zip'].map((p) => file(p))
   assert.deepEqual(sorted(deliveredFiles(files, [])), [0], 'a pasted torrent with no video writes no program, no archive, no picture by itself')
