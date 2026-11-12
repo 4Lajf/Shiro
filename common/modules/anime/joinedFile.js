@@ -1,0 +1,67 @@
+/**
+ * A file that holds several catalogue episodes ("joined file").
+ *
+ * Some shows are released with several short catalogue episodes in one file (The Disastrous Life of Saiki K., Onipan!: catalogue
+ * episode 7 is in the file named 02). The server proves such a file for the episode asked and states what the file holds on that
+ * proven file: `span: { first, last }` (catalogue episodes, both ends included). The app keeps that statement beside the proof
+ * and reads it here, in one place, wherever it used to assume "one file is one episode".
+ *
+ * Pure: no store, no engine. The stored record is the app's mapping record (animehash.js): its `episodeRange` is the span.
+ */
+
+/**
+ * A span as the server states it, or null. One episode is not a span (a file of one episode states none).
+ * @param {any} value `{ first, last }`
+ * @returns {{ first: number, last: number } | null}
+ */
+export function provenSpan (value) {
+  if (!value || typeof value !== 'object') return null
+  const first = Number(value.first)
+  const last = Number(value.last)
+  if (!Number.isInteger(first) || !Number.isInteger(last) || first < 0 || last <= first) return null
+  return { first, last }
+}
+
+/**
+ * Whether a span holds an episode.
+ * @param {{ first: number, last: number } | null | undefined} span @param {unknown} episode
+ */
+export function spanHolds (span, episode) {
+  if (!span || episode == null || episode === '') return false
+  const n = Number(episode)
+  return Number.isInteger(n) && n >= span.first && n <= span.last
+}
+
+/** @param {any} a @param {any} b */
+export const sameSpan = (a, b) => !!a && !!b && a.first === b.first && a.last === b.last
+
+/**
+ * Two proofs of one file: do they say the same thing? The same episode of the same show does. So do two episodes of the same
+ * show when both proofs state the same span and each episode lies inside it: that is one joined file, proven twice. Anything
+ * else is two claims on one file, and neither stands.
+ * @param {{ mediaId: number, episode: number, span?: { first: number, last: number } | null }} a
+ * @param {{ mediaId: number, episode: number, span?: { first: number, last: number } | null }} b
+ */
+export function proofsAgree (a, b) {
+  if (!a || !b || a.mediaId !== b.mediaId) return false
+  if (a.episode === b.episode) return true
+  return sameSpan(a.span, b.span) && spanHolds(a.span, a.episode) && spanHolds(b.span, b.episode)
+}
+
+/**
+ * The span a stored, proven file record states (a record the server's proof wrote: `seasonalRuntimeVerified`), or null. A range
+ * read off a file's name is not a proof and is never returned.
+ * @param {any} file a mapping record's file
+ */
+export function recordSpan (file) {
+  return file?.seasonalRuntimeVerified ? provenSpan(file.episodeRange) : null
+}
+
+/**
+ * Whether a stored file record answers for an episode: it is that episode, or it is a proven joined file whose span holds it.
+ * @param {any} file @param {unknown} episode
+ */
+export function recordHoldsEpisode (file, episode) {
+  if (!file) return false
+  return file.episode === episode || spanHolds(recordSpan(file), episode)
+}

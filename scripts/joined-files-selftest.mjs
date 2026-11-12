@@ -1,0 +1,177 @@
+// A file that holds several catalogue episodes (common/modules/anime/joinedFile.js): The Disastrous Life of Saiki K. and
+// Onipan! put five short catalogue episodes in each file, so catalogue episode 7 is in the file named 02. The server proves that
+// file for the episode asked and states what it holds (`span: { first, last }` on the proven file). Here: a server-shaped
+// delivery for each show goes the app's own way (the hand-over's file hints, the message to the engine, the files a target may
+// claim, the app's real store of proofs with its storage and download lists stood in for).
+// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/joined-files-selftest.mjs
+import assert from 'node:assert/strict'
+import { register } from 'node:module'
+
+const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
+const stubs = {
+  '/common/modules/cache.js': stub('const kept = globalThis.__kept; export const caches = { HISTORY: "history" }; export const cache = { getEntry: (_, key) => kept[key], setEntry: (_, key, value) => { kept[key] = value }, getMedia: () => ({ status: "FINISHED" }) }'),
+  '/common/modules/torrent.js': stub('const l = globalThis.__lists; export const loadedTorrent = l.loaded, completedTorrents = l.completed, seedingTorrents = l.seeding, stagingTorrents = l.staging; export const stagedTargetMemory = { recall: () => null }')
+}
+register(stub(`
+const stubs = ${JSON.stringify(stubs)}
+export async function resolve (specifier, context, next) {
+  if (specifier.startsWith('@/') && stubs['/common/' + specifier.slice(2)]) return { shortCircuit: true, url: stubs['/common/' + specifier.slice(2)] }
+  const resolved = await next(specifier, context)
+  for (const [suffix, url] of Object.entries(stubs)) if (resolved.url.endsWith(suffix)) return { shortCircuit: true, url }
+  return resolved
+}`))
+
+const SAIKI = 21804
+const ONIPAN = 144676
+const SAIKI_PACK = 'a'.repeat(40)
+const ONIPAN_PACK = 'b'.repeat(40)
+const PLAIN_PACK = 'c'.repeat(40)
+globalThis.__kept = {}
+globalThis.__lists = { loaded: { value: {} }, completed: { value: [{ infoHash: SAIKI_PACK }, { infoHash: ONIPAN_PACK }, { infoHash: PLAIN_PACK }] }, seeding: { value: [] }, staging: { value: [] } }
+
+const { provenSpan, spanHolds, proofsAgree, recordSpan, recordHoldsEpisode } = await import('../common/modules/anime/joinedFile.js')
+const { servedFileIndexHints, normalizeFileIndexHints, servedTargetFileMappings, intentFileSelection } = await import('../common/modules/torrentDelivery.js')
+const { stageMessage } = await import('../common/modules/stageMessage.js')
+const { replaceSeasonalFileMappings, getHash, getId } = await import('../common/modules/anime/animehash.js')
+
+let passed = 0
+const ok = (name, fn) => { fn(); passed++; console.log('ok', name) }
+
+ok('a span is two whole numbers, the second higher; one episode is not a span', () => {
+  assert.deepEqual(provenSpan({ first: 6, last: 10 }), { first: 6, last: 10 })
+  assert.deepEqual(provenSpan({ first: '6', last: '10', more: 1 }), { first: 6, last: 10 })
+  for (const bad of [null, undefined, 7, 'x', {}, { first: 6 }, { first: 6, last: 6 }, { first: 10, last: 6 }, { first: 1.5, last: 3 }, { first: -1, last: 3 }]) assert.equal(provenSpan(bad), null)
+  assert.equal(spanHolds({ first: 6, last: 10 }, 6), true)
+  assert.equal(spanHolds({ first: 6, last: 10 }, 10), true)
+  assert.equal(spanHolds({ first: 6, last: 10 }, 11), false)
+  assert.equal(spanHolds({ first: 6, last: 10 }, null), false)
+  assert.equal(spanHolds(null, 7), false)
+})
+
+// The Saiki K. pack: 24 files, each five catalogue episodes. The server's answer for catalogue episode 7 names the second file.
+const saikiFiles = Array.from({ length: 24 }, (_, i) => ({ path: `[Grp] Saiki Kusuo no Psi Nan/[Grp] Saiki Kusuo no Psi Nan - ${String(i + 1).padStart(2, '0')} [1080p].mkv`, name: `[Grp] Saiki Kusuo no Psi Nan - ${String(i + 1).padStart(2, '0')} [1080p].mkv`, length: 300_000_000 + i }))
+const saikiAnswer = (episode) => {
+  const at = Math.floor((episode - 1) / 5)
+  return { wantedEpisodes: [episode], selectedFiles: [{ index: at, path: saikiFiles[at].path, span: { first: at * 5 + 1, last: at * 5 + 5 } }] }
+}
+
+ok('Saiki K.: the span travels from the server\'s proven file to the engine', () => {
+  const hints = servedFileIndexHints(saikiAnswer(7).selectedFiles)
+  assert.deepEqual(hints, [{ index: 1, path: saikiFiles[1].path, source: 'index', span: { first: 6, last: 10 } }])
+  // The message that hands the download to the engine keeps it (both systems' bridges use this message).
+  const message = stageMessage('magnet:?xt=urn:btih:' + SAIKI_PACK, SAIKI_PACK, undefined, [7], { targetMediaId: SAIKI, targetEpisode: 7, fileIndexHints: hints })
+  assert.deepEqual(message.fileIndexHints, hints)
+  // The engine reads it again with the same rule.
+  assert.deepEqual(normalizeFileIndexHints(message.fileIndexHints), hints)
+  // A proven file of one episode states no span and is passed on as before.
+  assert.deepEqual(servedFileIndexHints([{ index: 3, path: 'Show - 04.mkv' }]), [{ index: 3, path: 'Show - 04.mkv', source: 'index' }])
+  assert.deepEqual(servedFileIndexHints([{ index: 3, path: 'Show - 04.mkv', span: { first: 4, last: 4 } }]), [{ index: 3, path: 'Show - 04.mkv', source: 'index' }])
+  assert.deepEqual(stageMessage('x', PLAIN_PACK, undefined, [4], { fileIndexHints: [{ index: 3, path: 'Show - 04.mkv', source: 'index', span: 'junk' }] }).fileIndexHints, [{ index: 3, path: 'Show - 04.mkv', source: 'index' }])
+})
+
+const intentFor = (mediaId, answer) => ({ wantedEpisodes: answer.wantedEpisodes, targetMediaId: mediaId, targetEpisode: answer.wantedEpisodes[0], fileIndexHints: servedFileIndexHints(answer.selectedFiles) })
+
+ok('Saiki K.: episode 7 downloads the file named 02, and that file is claimed for episode 7 with what it holds', () => {
+  const seven = intentFor(SAIKI, saikiAnswer(7))
+  assert.deepEqual(intentFileSelection(saikiFiles, seven).selectedFileIndexes, [1], 'the proven file, not the file whose name says 07')
+  assert.deepEqual(servedTargetFileMappings(saikiFiles, [seven], [1]), [{ fileIndex: 1, targetMediaId: SAIKI, targetEpisode: 7, span: { first: 6, last: 10 } }])
+  // Episode 8 asked next: the same file, proven again.
+  const eight = intentFor(SAIKI, saikiAnswer(8))
+  assert.deepEqual(servedTargetFileMappings(saikiFiles, [seven, eight], [1]), [
+    { fileIndex: 1, targetMediaId: SAIKI, targetEpisode: 7, span: { first: 6, last: 10 } },
+    { fileIndex: 1, targetMediaId: SAIKI, targetEpisode: 8, span: { first: 6, last: 10 } }
+  ])
+  // A span that leaves the target's episode out is not passed on (the claim itself is the server's and stays).
+  const odd = { ...seven, fileIndexHints: servedFileIndexHints([{ ...saikiAnswer(7).selectedFiles[0], span: { first: 1, last: 5 } }]) }
+  assert.deepEqual(servedTargetFileMappings(saikiFiles, [odd], [1]), [{ fileIndex: 1, targetMediaId: SAIKI, targetEpisode: 7 }])
+})
+
+// Onipan!: the same shape (catalogue episode 7 is in file 02), here with two proven files in one answer.
+const onipanFiles = Array.from({ length: 12 }, (_, i) => ({ path: `Onipan! [BD 1080p]/Onipan! - ${String(i + 1).padStart(2, '0')}.mkv`, name: `Onipan! - ${String(i + 1).padStart(2, '0')}.mkv`, length: 700_000_000 + i }))
+const onipanTwo = {
+  wantedEpisodes: [7],
+  selectedFiles: [
+    { index: 1, path: onipanFiles[1].path, span: { first: 6, last: 10 } },
+    { index: 6, path: onipanFiles[6].path, span: { first: 31, last: 35 } }
+  ]
+}
+
+ok('Onipan!: of two proven files the one whose span holds the episode is the episode\'s, never the one whose name says 07', () => {
+  const intent = intentFor(ONIPAN, onipanTwo)
+  assert.deepEqual(servedTargetFileMappings(onipanFiles, [intent], [1, 6]), [{ fileIndex: 1, targetMediaId: ONIPAN, targetEpisode: 7, span: { first: 6, last: 10 } }])
+  // Without spans the name decides as before: file 07.
+  const bare = { ...intent, fileIndexHints: servedFileIndexHints(onipanTwo.selectedFiles.map(({ span, ...file }) => file)) }
+  assert.deepEqual(servedTargetFileMappings(onipanFiles, [bare], [1, 6]), [{ fileIndex: 6, targetMediaId: ONIPAN, targetEpisode: 7 }])
+})
+
+ok('two proofs of one file agree when they are the same episode, or two episodes inside the one span both state', () => {
+  const span = { first: 6, last: 10 }
+  assert.equal(proofsAgree({ mediaId: 1, episode: 7, span }, { mediaId: 1, episode: 8, span: { first: 6, last: 10 } }), true)
+  assert.equal(proofsAgree({ mediaId: 1, episode: 7 }, { mediaId: 1, episode: 7 }), true)
+  assert.equal(proofsAgree({ mediaId: 1, episode: 7 }, { mediaId: 1, episode: 8 }), false, 'no span: two claims')
+  assert.equal(proofsAgree({ mediaId: 1, episode: 7, span }, { mediaId: 1, episode: 8 }), false, 'only one states the span')
+  assert.equal(proofsAgree({ mediaId: 1, episode: 7, span }, { mediaId: 1, episode: 12, span: { first: 11, last: 15 } }), false, 'two spans')
+  assert.equal(proofsAgree({ mediaId: 1, episode: 7, span }, { mediaId: 2, episode: 8, span }), false, 'two shows')
+})
+
+const strict = (mediaId, episode) => getHash(mediaId, { episode, client: true, fileOnly: true, seasonalRuntimeVerifiedOnly: true }, false, true, true) ?? []
+const proofOf = (mapping, fileHash, files) => ({ ...mapping, fileHash, filePath: files[mapping.fileIndex].path })
+
+ok('Saiki K. in the app\'s store: episodes 7 and 8 proved to file 02 are one record, and it answers for every episode the file holds', () => {
+  const seven = intentFor(SAIKI, saikiAnswer(7))
+  const eight = intentFor(SAIKI, saikiAnswer(8))
+  // First episode 7 alone.
+  replaceSeasonalFileMappings(SAIKI_PACK, servedTargetFileMappings(saikiFiles, [seven], [1]).map((m) => proofOf(m, 'saiki-02', saikiFiles)))
+  assert.deepEqual(strict(SAIKI, 7), [SAIKI_PACK])
+  // Then episode 8 is asked and the engine sends both proofs. Before: two claims on one file, both dropped, and neither episode was here.
+  replaceSeasonalFileMappings(SAIKI_PACK, servedTargetFileMappings(saikiFiles, [seven, eight], [1]).map((m) => proofOf(m, 'saiki-02', saikiFiles)))
+  assert.deepEqual(strict(SAIKI, 7), [SAIKI_PACK], 'episode 7 is still here')
+  assert.deepEqual(strict(SAIKI, 8), [SAIKI_PACK], 'and so is episode 8')
+  const record = globalThis.__kept.animeResolvedHash.find((item) => item.hash === SAIKI_PACK)
+  assert.equal(record.files.length, 1, 'one record for the one file')
+  assert.equal(record.files[0].episode, 6, 'filed under the first episode the file holds, whichever was asked')
+  assert.deepEqual(record.files[0].episodeRange, { first: 6, last: 10 })
+  assert.deepEqual(recordSpan(record.files[0]), { first: 6, last: 10 })
+  // The file holds 6 to 10: all five are here, 5 and 11 are not.
+  for (const episode of [6, 9, 10]) assert.deepEqual(strict(SAIKI, episode), [SAIKI_PACK], `episode ${episode} is in the same file`)
+  for (const episode of [5, 11, 2]) assert.deepEqual(strict(SAIKI, episode), [], `episode ${episode} is not`)
+  assert.equal(getId(SAIKI_PACK, { fileHash: 'saiki-02' }, true)?.episode, 6)
+})
+
+ok('Onipan! in the app\'s store: the same, and a file of another span stays its own record', () => {
+  const a = { fileHash: 'onipan-02', filePath: onipanFiles[1].path, targetMediaId: ONIPAN, targetEpisode: 9, span: { first: 6, last: 10 } }
+  const b = { fileHash: 'onipan-02', filePath: onipanFiles[1].path, targetMediaId: ONIPAN, targetEpisode: 6, span: { first: 6, last: 10 } }
+  const c = { fileHash: 'onipan-07', filePath: onipanFiles[6].path, targetMediaId: ONIPAN, targetEpisode: 33, span: { first: 31, last: 35 } }
+  replaceSeasonalFileMappings(ONIPAN_PACK, [a, b, c])
+  const record = globalThis.__kept.animeResolvedHash.find((item) => item.hash === ONIPAN_PACK)
+  assert.deepEqual(record.files.map((file) => [file.fileHash, file.episode, file.episodeRange]), [['onipan-02', 6, { first: 6, last: 10 }], ['onipan-07', 31, { first: 31, last: 35 }]])
+  assert.deepEqual(strict(ONIPAN, 7), [ONIPAN_PACK])
+  assert.deepEqual(strict(ONIPAN, 31), [ONIPAN_PACK])
+  assert.deepEqual(strict(ONIPAN, 11), [])
+})
+
+ok('what is not a joined file is judged as before', () => {
+  // Two episodes proved to one file with no span: two claims, neither stands.
+  replaceSeasonalFileMappings(PLAIN_PACK, [
+    { fileHash: 'p1', targetMediaId: 5, targetEpisode: 1 },
+    { fileHash: 'p1', targetMediaId: 5, targetEpisode: 2 },
+    { fileHash: 'p3', targetMediaId: 5, targetEpisode: 3 }
+  ])
+  assert.deepEqual(strict(5, 1), [])
+  assert.deepEqual(strict(5, 2), [])
+  assert.deepEqual(strict(5, 3), [PLAIN_PACK])
+  // Spans that differ, or two shows: two claims as well.
+  replaceSeasonalFileMappings(PLAIN_PACK, [
+    { fileHash: 'p1', targetMediaId: 5, targetEpisode: 1, span: { first: 1, last: 5 } },
+    { fileHash: 'p1', targetMediaId: 5, targetEpisode: 2, span: { first: 1, last: 4 } }
+  ])
+  assert.deepEqual(strict(5, 1), [])
+  // A range read off a file's name is not a proof: it answers for no episode but its own.
+  assert.equal(recordHoldsEpisode({ episode: 1, episodeRange: { first: 1, last: 12 } }, 5), false)
+  assert.equal(recordHoldsEpisode({ episode: 1, episodeRange: { first: 1, last: 12 }, seasonalRuntimeVerified: true }, 5), true)
+  assert.equal(recordHoldsEpisode({ episode: 1 }, 1), true)
+  assert.equal(recordHoldsEpisode(null, 1), false)
+})
+
+console.log(`joined-files-selftest: ok (${passed} passed)`)
+process.exit(0)

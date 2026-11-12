@@ -3,6 +3,7 @@ import { loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents, sta
 import { writable } from 'simple-store-svelte'
 import { torrentMediaIdForFiles } from '@/modules/torrentEpisodes.js'
 import { playGuessRefuted } from '@/modules/anime/playGuess.js'
+import { provenSpan, spanHolds, proofsAgree, recordHoldsEpisode } from '@/modules/anime/joinedFile.js'
 
 // The cache is structured as an array of objects with the following properties: { hash, mediaId, episodeRange: { first, last }, episode, season, parseObject, files: [{ mediaId, episodeRange: { first, last }, episode, season, parseObject, fileHash, cachedAt, updatedAt, locked, failed, seasonalRuntimeVerified }], cachedAt, updatedAt, locked, failed }
 const hashes = writable(cache.getEntry(caches.HISTORY, 'animeResolvedHash') || [])
@@ -141,7 +142,9 @@ function normalizedSeasonalFileMapping (value) {
   const episode = Number(value?.targetEpisode ?? value?.episode)
   if (!fileHash || !Number.isInteger(mediaId) || mediaId <= 0 || !Number.isInteger(episode) || episode < 0) return null
   const filePath = String(value?.filePath || '').trim()
-  return { fileHash, mediaId, episode, ...(filePath ? { seasonalFilePath: filePath } : {}) }
+  // What a file of several catalogue episodes holds (joinedFile.js); a span that leaves its own episode out is not kept.
+  const span = provenSpan(value?.span)
+  return { fileHash, mediaId, episode, ...(spanHolds(span, episode) ? { span } : {}), ...(filePath ? { seasonalFilePath: filePath } : {}) }
 }
 
 /**
@@ -165,11 +168,13 @@ export function replaceSeasonalFileMappings (hash, mappings) {
     const mapping = normalizedSeasonalFileMapping(raw)
     if (!mapping) continue
     const previous = byFileHash.get(mapping.fileHash)
-    if (previous && (previous.mediaId !== mapping.mediaId || previous.episode !== mapping.episode)) {
+    if (previous && !proofsAgree(previous, mapping)) {
       conflicting.add(mapping.fileHash)
       continue
     }
-    byFileHash.set(mapping.fileHash, mapping)
+    // Two episodes proved to one file that holds them both (the same span on each proof) are one record; its span answers
+    // for each (`recordHoldsEpisode`). Before, they counted as two claims and both were dropped.
+    byFileHash.set(mapping.fileHash, previous || mapping)
   }
   for (const fileHash of conflicting) byFileHash.delete(fileHash)
 
@@ -204,7 +209,10 @@ export function replaceSeasonalFileMappings (hash, mappings) {
     ...accepted.map((mapping) => ({
       fileHash: mapping.fileHash,
       mediaId: mapping.mediaId,
-      episode: mapping.episode,
+      // A joined file is filed under the first episode it holds, whichever of its episodes was asked: the file starts there,
+      // and its record (the player's saved position, the row's number) must not change with the episode that was proved first.
+      episode: mapping.span ? mapping.span.first : mapping.episode,
+      ...(mapping.span ? { episodeRange: mapping.span } : {}),
       seasonalRuntimeVerified: true,
       ...(mapping.seasonalFilePath ? { seasonalFilePath: mapping.seasonalFilePath } : {}),
       cachedAt: Date.now(),
@@ -269,7 +277,7 @@ export function getHash(mediaId, data, ignoreCached = false, ignoreExpiry = fals
       else {
         const fullMatch = item.files.find(file =>
           file.mediaId === mediaId &&
-          file.episode === requestedEpisode &&
+          recordHoldsEpisode(file, requestedEpisode) &&
           (file.parseObject || data?.client) &&
           (!seasonalRuntimeVerifiedOnly || file.locked || (
             file.seasonalRuntimeVerified && liveSeasonalFileMappings.has(liveSeasonalMappingKey(item.hash, file.fileHash))

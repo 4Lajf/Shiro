@@ -25,7 +25,11 @@ export function stageMessage (id, hash, path, episodes, opts) {
         const index = Number(rawIndex)
         if (!Number.isInteger(index) || index < 0) return []
         const filePath = String(value.path ?? '').trim()
-        return [[`${source}\u0000${index}\u0000${filePath.toLocaleLowerCase()}`, { index, path: filePath, source }]]
+        // What a file of several catalogue episodes holds (anime/joinedFile.js `provenSpan`, which the engine applies again).
+        const first = Number(value.span?.first)
+        const last = Number(value.span?.last)
+        const span = value.span && Number.isInteger(first) && Number.isInteger(last) && first >= 0 && last > first ? { first, last } : null
+        return [[`${source}\u0000${index}\u0000${filePath.toLocaleLowerCase()}`, { index, path: filePath, source, ...(span ? { span } : {}) }]]
       })).entries()].map(([, value]) => value)
     : []
   // (As the desktop bridge had it, to the letter: this commit changes what Android sends, not what the desktop sends.)

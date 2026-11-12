@@ -12,6 +12,7 @@
  */
 import { wantedEpisodeFileIndexes, episodesFromFileName } from './anime/episodeFromName.js'
 import { isVideoFilePath } from './anime/videoFiles.js'
+import { provenSpan, spanHolds } from './anime/joinedFile.js'
 
 /** The one hint source the worker acts on: the index server's proven files. */
 export const SERVED_FILE_HINT_SOURCE = 'index'
@@ -30,7 +31,7 @@ const normalizedPath = (value) => String(value || '').replace(/\\/g, '/').replac
  * The served file hints a stage may carry: `{ index, path, source: 'index' }`, deduplicated. Anything else (another source, a bare
  * number, a negative or fractional index) is dropped: a numeric index alone never selects a file.
  * @param {unknown} values
- * @returns {Array<{ index: number, path: string, source: 'index' }>}
+ * @returns {Array<{ index: number, path: string, source: 'index', span?: { first: number, last: number } }>}
  */
 export function normalizeFileIndexHints (values) {
   if (!Array.isArray(values)) return []
@@ -43,17 +44,21 @@ export function normalizeFileIndexHints (values) {
     if (!Number.isInteger(index) || index < 0) continue
     const path = String(raw.path ?? '').trim()
     const key = `${index}\u0000${normalizedPath(path)}`
-    if (!seen.has(key)) seen.set(key, { index, path, source: SERVED_FILE_HINT_SOURCE })
+    // What a joined file holds (`span`, joinedFile.js) travels with its hint, so the proof can keep it.
+    const span = provenSpan(raw.span)
+    if (!seen.has(key)) seen.set(key, { index, path, source: SERVED_FILE_HINT_SOURCE, ...(span ? { span } : {}) })
+    else if (span && !seen.get(key).span) seen.get(key).span = span
   }
   return [...seen.values()]
 }
 
 /**
- * The served hand-off's files as stage hints (`servedDelivery.js` `selectedFiles`: `{ index, path }`).
- * @param {Array<{ index: number, path?: string | null }> | null | undefined} selectedFiles
+ * The served hand-off's files as stage hints (`servedDelivery.js` `selectedFiles`: `{ index, path }`, and `span` on a file that
+ * holds several catalogue episodes).
+ * @param {Array<{ index: number, path?: string | null, span?: { first: number, last: number } | null }> | null | undefined} selectedFiles
  */
 export function servedFileIndexHints (selectedFiles) {
-  return normalizeFileIndexHints((selectedFiles || []).map((f) => ({ index: f?.index, path: f?.path ?? '', source: SERVED_FILE_HINT_SOURCE })))
+  return normalizeFileIndexHints((selectedFiles || []).map((f) => ({ index: f?.index, path: f?.path ?? '', source: SERVED_FILE_HINT_SOURCE, span: f?.span })))
 }
 
 /**
@@ -123,10 +128,14 @@ export function intentFileSelection (files, intent) {
  * The files a stage's targets may claim as their episode: only a served file (`servedHintIndexes` `used`) that is selected. One
  * served video is the target's; of several, the one whose name states the target's episode, when exactly one does. Anything else
  * claims nothing (it still downloads).
+ *
+ * A file that holds several catalogue episodes carries what it holds (`span`, joinedFile.js) when the server stated it and the
+ * target's episode lies inside: its name's number is then the file's, not an episode's, and is not read. Of several served files
+ * the one whose span holds the target's episode is the target's, when exactly one does.
  * @param {any[]} files
  * @param {any[]} intents
  * @param {Iterable<number>} selected
- * @returns {Array<{ fileIndex: number, targetMediaId: number, targetEpisode: number }>}
+ * @returns {Array<{ fileIndex: number, targetMediaId: number, targetEpisode: number, span?: { first: number, last: number } }>}
  */
 export function servedTargetFileMappings (files, intents, selected) {
   const chosen = new Set([...(selected || [])].map(Number))
@@ -134,14 +143,21 @@ export function servedTargetFileMappings (files, intents, selected) {
   for (const intent of Array.isArray(intents) ? intents : []) {
     const target = normalizeSeasonalTargetReference(intent)
     if (!target) continue
-    const served = servedHintIndexes(files, normalizeFileIndexHints(intent?.fileIndexHints))
+    const hints = normalizeFileIndexHints(intent?.fileIndexHints)
+    const served = servedHintIndexes(files, hints)
     if (served.status !== 'used') continue
+    const spanAt = (index) => hints.find((hint) => hint.index === index)?.span ?? null
     const live = served.indexes.filter((index) => chosen.has(index))
     let owned = live.length === 1 ? live : []
     if (live.length > 1) {
-      owned = live.filter((index) => episodesFromFileName(filePath(files[index]).split('/').at(-1) || '').includes(target.targetEpisode))
+      const holding = live.filter((index) => spanHolds(spanAt(index), target.targetEpisode))
+      owned = holding.length === 1
+        ? holding
+        : live.filter((index) => !spanAt(index) && episodesFromFileName(filePath(files[index]).split('/').at(-1) || '').includes(target.targetEpisode))
     }
-    if (owned.length === 1) out.push({ fileIndex: owned[0], ...target })
+    if (owned.length !== 1) continue
+    const span = spanAt(owned[0])
+    out.push({ fileIndex: owned[0], ...target, ...(spanHolds(span, target.targetEpisode) ? { span } : {}) })
   }
   return out
 }
