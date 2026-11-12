@@ -100,3 +100,17 @@
   white-space: pre-line;
   pointer-events: none;
 }
+
+/* A pop-up message with a long text and two buttons (the fork note): the text takes the whole width and the buttons sit under
+   it. Beside the text they left it a column a few words wide (seen in a build 2026-11-12). */
+[data-sonner-toast].toast-stacked {
+  flex-wrap: wrap !important;
+  row-gap: 1rem;
+}
+[data-sonner-toast].toast-stacked > [data-content] {
+  flex: 1 1 100% !important;
+  padding-right: 3rem;
+}
+[data-sonner-toast].toast-stacked > button[data-button][data-cancel] {
+  margin-left: auto !important;
+}
