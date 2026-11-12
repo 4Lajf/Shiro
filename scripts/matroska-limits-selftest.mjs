@@ -142,7 +142,10 @@ await ok('an element that says it is longer than the limit is passed over as it 
   for await (const piece of reader.parseStream(watched)) out += piece.length
   assert.equal(out, first.length + says + pieces.at(-1).length)
   assert.deepEqual(lines, ['After the long one'], 'the line after it is found')
-  assert.ok(most < 24 * MB, `held at most ${(most / MB).toFixed(1)} MB while 80 MB went by`)
+  // What is measured is memory not yet given back, so it depends on when the collector runs: alone it reads 22.4 MB (four runs), and
+  // once, inside the whole test chain, 24.4 MB (2026-11-12, a red run that was the old bound of 24, not the reader). With the
+  // limit switched off the same case reads 231 MB. 40 tells the two apart with room on both sides.
+  assert.ok(most < 40 * MB, `held at most ${(most / MB).toFixed(1)} MB while 80 MB went by`)
   // One within the limit is still held and read as before (a real frame is far smaller).
   assert.ok(5 * MB < LIMITS.element)
 })
