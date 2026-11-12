@@ -604,6 +604,13 @@ await ok('the proof of a key counts for one connection: a member on two connecti
   await host.receive(h3, { kind: 'hello', key: memberKey.publicKey, nonce: 'again' })
   await host.receive(h3, proofOnFirst)
   assert.equal(host.idOf(h3), null, 'a proof made for one connection does not count on another')
+  // On that third connection (a hello with the member's key, no proof of its own) even a line the member really signed for
+  // it is not taken: a connection says nothing before it has proved its key.
+  const helloOnThird = sent.find((entry) => entry.on === 'h3' && entry.message.kind === 'hello').message
+  const words = 'Said too early.'
+  const early = { kind: 'said', what: 'message', words, seq: 1, sig: await memberKey.sign(['shiru-lobby', 'said', code, memberKey.id, helloOnThird.nonce, 1, 'message', JSON.stringify(words)].join('|')) }
+  await host.receive(h3, early)
+  assert.deepEqual(saidTo.host, [], 'nothing was taken on it')
   assert.deepEqual(host.connectionsOf(memberKey.id), [h1, h2])
   queue.length = 0
   // One of the two closes: still a member. The other closes: gone from the host's list.
