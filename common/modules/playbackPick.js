@@ -45,7 +45,7 @@ export function pickPlaybackFile ({ result, videoFiles = [], pinned = null, want
 /** The viewer's notice for `{ missing }`: plain words, what to do next. @param {number} episode */
 export function missingEpisodeNotice (episode) {
   return {
-    title: `Episode ${episode} isn't in this release`,
-    description: 'Its download is paused. Pick another release for this episode.'
+    title: `Episode ${episode} isn't in this download`,
+    description: 'It is paused. Choose another one for this episode.'
   }
 }

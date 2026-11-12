@@ -202,7 +202,7 @@
     /** @type {Map<number, { progress: number, statusText: string }>} */
     const map = new Map()
     for (const ep of grabbing) {
-      map.set(ep, { progress: 0, statusText: 'Grabbing…' })
+      map.set(ep, { progress: 0, statusText: 'Looking for it…' })
     }
     for (const [ep, hash] of hashes) {
       const torrent = torrents.find(t => t.infoHash === hash)

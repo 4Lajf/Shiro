@@ -85,13 +85,13 @@
       const { matched = 0, unmatched = 0, errors = [] } = scanResult || {}
       scanErrors = errors
       if (unmatched) {
-        toast.warning('Library Scan Complete', {
-          description: `${matched} file${matched === 1 ? '' : 's'} matched, ${unmatched} file${unmatched === 1 ? '' : 's'} could not be identified.`,
+        toast.warning('Files checked', {
+          description: `${matched} recognised, ${unmatched} could not be matched to a show.`,
           duration: 6000
         })
       } else if (matched) {
-        toast.success('Library Scan Complete', {
-          description: `${matched} file${matched === 1 ? '' : 's'} matched.`,
+        toast.success('Files checked', {
+          description: `${matched} recognised.`,
           duration: 5000
         })
       }
@@ -204,14 +204,14 @@
                 class:cursor-wait={scanning || $loadingSession}
               >
                 <RefreshCw size='1.5rem' strokeWidth='2.5' />
-                <span>Rescan</span>
+                <span>Check files again</span>
               </button>
             </div>
           </div>
           <div class='d-none' class:d-inline-block={disableRescan}>
             <div class='alert bg-warning border-warning-dim text-warning-very-dim p-10 pl-15 mb-15 d-flex'>
               <TriangleAlert class='flex-shrink-0' size='1.8rem' />
-              <span class='ml-10'>You are sharing as many downloads as your limit allows. Stop sharing some, raise the limit, or turn on Persist Files in Settings → Client.</span>
+              <span class='ml-10'>You are sharing as many downloads as your Seeding Limit allows. Stop sharing some, raise the Seeding Limit, or turn on Persist Files, both in Settings → Client.</span>
             </div>
           </div>
           {#if scanErrors?.length}

@@ -42,10 +42,10 @@
 
   function ratioType (ratio, progress) {
     if ((Math.round(ratio * 100) / 100 <= 0 || progress < 1) && !data.incomplete) return 'Downloading'
-    else if (ratio < 0.5) return 'Low'
-    else if (ratio < 1.0) return 'Fair'
-    else if (ratio < 2.5) return 'Good'
-    return 'Seeder'
+    else if (ratio < 0.5) return 'little'
+    else if (ratio < 1.0) return 'some'
+    else if (ratio < 2.5) return 'as much as received'
+    return 'more than received'
   }
 
   let resolved
@@ -95,7 +95,7 @@
   function removeFromDisk () {
     if (!infoHash) return
     const label = data.name ? AnimeResolver.cleanFileName(data.name) : infoHash
-    if (typeof window !== 'undefined' && !window.confirm(`Remove "${label}" from the list and delete its files from disk?`)) return
+    if (typeof window !== 'undefined' && !window.confirm(`Delete the files of "${label}"? It is also removed from this list.`)) return
     declineRemovedTorrent(infoHash)
     untrack(infoHash, { destroyStore: true })
   }
@@ -451,7 +451,7 @@
     const label = row.episode != null ? `episode ${row.episode}` : row.name
     const last = wantedRows.length <= 1
     const question = last
-      ? `Stop downloading ${label}? It is the last one left, so the torrent is removed from the list. Files already downloaded are kept.`
+      ? `Stop downloading ${label}? It is the last one left, so this download is removed from the list. Files already downloaded are kept.`
       : `Stop downloading ${label}? Files already downloaded are kept.`
     if (typeof window !== 'undefined' && !window.confirm(question)) return
     if (last) declineRemovedTorrent(infoHash)
@@ -645,8 +645,8 @@
   {#if showAdvanced}
     <div class='row-advanced'>
       <span><span class='adv-label'>Size</span> {sizeLabel}</span>
-      <span><span class='adv-label'>Ratio</span> {ratioLabel}{#if data.name && !completed}<span class='adv-label adv-after'>{ratioType(data.ratio || 0, data.progress)}</span>{/if}</span>
-      <span><span class='adv-label'>Up</span> {upLabel}</span>
+      <span><span class='adv-label'>Sent back</span> {ratioLabel}{#if data.name && !completed}<span class='adv-label adv-after'>{ratioType(data.ratio || 0, data.progress)}</span>{/if}</span>
+      <span><span class='adv-label'>Upload speed</span> {upLabel}</span>
       <span><span class='adv-label'>Seeders</span> {completed ? '—' : `${data.numSeeders || 0}`}{#if !completed}<span class='adv-label adv-after'>of {data.totalSeeders || 0}</span>{/if}</span>
     </div>
   {/if}

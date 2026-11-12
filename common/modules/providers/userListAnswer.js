@@ -6,7 +6,7 @@
  */
 
 /** What the app says when the list could not be loaded and the site gave no reason. */
-export const LIST_NOT_LOADED = 'Failed to load your anime list. Try refreshing or signing in again from Profiles.'
+export const LIST_NOT_LOADED = 'Your anime list could not be loaded. Refresh, or sign in again in Profiles.'
 
 /**
  * @param {any} res a list answer: `{ data }`, `{ errors: [{ message }] }`, or nothing usable
