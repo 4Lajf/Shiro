@@ -19,7 +19,8 @@
               No Extensions Installed
             {:else if errors?.length === 1 && Array.isArray(errors[0].message)}
               {errors[0].message[0]}
-            {:else if errors}
+            {:else if errors && !errors.every((error) => /^Something went wrong/.test(plainShownError(error?.message)))}
+              <!-- Left out when every line below already begins this way (seen in a build 2026-11-12, said twice). -->
               Something went wrong.
             {/if}
           </div>
