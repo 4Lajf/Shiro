@@ -71,6 +71,35 @@ export function listInOrder (file, order) {
 }
 
 /**
+ * The rows the automatic download chooses among: the file's own list of them when it carries one (AutoGrab's rows, each with
+ * its stored proof), else the file's releases.
+ * @param {any} file @returns {any[]}
+ */
+export function downloadRowsOf (file) {
+  return Array.isArray(file?.downloadRows) ? file.downloadRows : releasesOf(file)
+}
+
+/**
+ * The automatic download's choice laid over the file. The choice is AutoGrab's own (the shared choice rules, run in the app
+ * over the rows and stored proofs the file carries: nothing is fetched and nothing is asked of the server); it names a row by
+ * its index with the files proven for the episode, or says why nothing is taken. The order of the release window does not
+ * decide a download: on 300 real lists "the first proven release in the viewer's order" was the walked pick 17% of the time
+ * for a viewer with a remembered group (measured 2026-11-12), so the two are separate answers.
+ * @param {any} file the published file
+ * @param {{ pick?: number | null, pickFiles?: any[] | null, reason?: string | null } | null | undefined} choice
+ * @returns {{ sections: Record<string, any[]>, pick: any } | null} what servedDelivery.js `rankedDeliveryFor` reads; null when the
+ *   choice does not fit the file
+ */
+export function downloadFromChoice (file, choice) {
+  if (!isObject(file) || !isObject(choice)) return null
+  const rows = downloadRowsOf(file)
+  const i = choice.pick
+  if (i != null && !(Number.isInteger(i) && rows[i])) return null
+  const privately = Array.isArray(file.sections?.private) ? file.sections.private : Array.isArray(file.private) ? file.private : []
+  return { sections: { recommended: rows, raw: rows, private: privately }, pick: pickOf(i == null ? null : rows[i], { pickFiles: choice.pickFiles, pickReason: choice.reason }) }
+}
+
+/**
  * The pick as the automatic download and a hand queue read it: the release the order picked, with the files proven for the
  * episode, or that there is none and why.
  * @param {any | null} release @param {{ pickFiles?: any[] | null, pickReason?: string | null }} order

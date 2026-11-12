@@ -8,7 +8,7 @@
  * server then makes it, as for any episode it has not looked at), and the file is read again when it is there.
  */
 import { rankPrefsFor } from './rankPrefs.js'
-import { listInOrder } from './orderedList.js'
+import { listInOrder, downloadFromChoice } from './orderedList.js'
 import { rankedModalView } from './rankedModal.js'
 import { adultAllowed } from './sukebei.js'
 
@@ -52,6 +52,18 @@ export function orderedList (file, viewer, order) {
   let made = null
   try { made = order(file, viewer) } catch { made = null }
   return made ? listInOrder(file, made) : null
+}
+
+/**
+ * The automatic download's choice for this viewer, from the file alone: what `rankedDeliveryFor` reads, or null when the
+ * choice rules gave nothing that fits the file.
+ * @param {any} file the published list @param {ReturnType<typeof viewerOf>} viewer
+ * @param {(file: any, viewer: any) => any} choose the shared choice rules' entry point (AutoGrab's own choice)
+ */
+export function chosenDownload (file, viewer, choose) {
+  let made = null
+  try { made = choose(file, viewer) } catch { made = null }
+  return made ? downloadFromChoice(file, made) : null
 }
 
 /**

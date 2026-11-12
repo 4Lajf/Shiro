@@ -4,7 +4,7 @@
 // themselves are the shared ones and have their own tests.
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/ordered-list-selftest.mjs
 import assert from 'node:assert/strict'
-import { listInOrder, releasesOf, ORDERED_SECTIONS } from '../common/modules/seasonal/grab/orderedList.js'
+import { listInOrder, releasesOf, downloadFromChoice, downloadRowsOf, ORDERED_SECTIONS } from '../common/modules/seasonal/grab/orderedList.js'
 import { rankedModalView } from '../common/modules/seasonal/grab/rankedModal.js'
 import { rankedDeliveryFor } from '../common/modules/seasonal/grab/servedDelivery.js'
 
@@ -84,6 +84,23 @@ const order = (more = {}) => ({ sections: { recommended: [2, 0], usenet: [4], po
   assert.equal(listInOrder(file(), null), null)
   assert.equal(listInOrder(file(), {}), null)
   assert.equal(listInOrder(null, order()), null)
+}
+
+// 6. The automatic download's own choice: a row of the file's download rows by index, with its proven files, or why none.
+{
+  const f = { ...file(), downloadRows: [rel('1', 'Alpha'), rel('2', 'Beta')] }
+  assert.equal(downloadRowsOf(f).length, 2)
+  assert.equal(downloadRowsOf(file()).length, 5, 'a file without them: its releases')
+  const body = downloadFromChoice(f, { pick: 1, pickFiles: [{ index: 0, path: '2.mkv' }] })
+  const taken = rankedDeliveryFor({ body, rows: [] })
+  assert.deepEqual([taken.decision, taken.item.infoHash, taken.selectedFiles], ['take', hex('2'), [{ index: 0, path: '2.mkv' }]])
+  const none = rankedDeliveryFor({ body: downloadFromChoice(f, { pick: null, reason: 'wrong_episode' }), rows: [] })
+  assert.deepEqual([none.decision, none.reason], ['refuse', 'wrong_episode'], 'nothing is taken, and its reason stands')
+  assert.equal(downloadFromChoice(f, { pick: 7 }), null, 'a row the file does not have')
+  assert.equal(downloadFromChoice(f, null), null)
+  // A private-tracker-only copy is never taken, whatever the choice says.
+  const priv = { ...f, downloadRows: [{ ...rel('e', 'Alpha') }] }
+  assert.equal(rankedDeliveryFor({ body: downloadFromChoice(priv, { pick: 0 }), rows: [] }).reason, 'private_tracker_only')
 }
 
 console.log('ordered-list selftest: ok')

@@ -4,7 +4,7 @@
 // The ordering rules are a stand-in here (they are the shared ones, with their own tests): it puts a remembered group first.
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/episode-list-selftest.mjs
 import assert from 'node:assert/strict'
-import { loadEpisodeList, viewerOf, orderedList, LIST_MESSAGES, LIST_MAX_READS, LIST_WAIT_SECONDS } from '../common/modules/seasonal/grab/episodeList.js'
+import { loadEpisodeList, viewerOf, orderedList, chosenDownload, LIST_MESSAGES, LIST_MAX_READS, LIST_WAIT_SECONDS } from '../common/modules/seasonal/grab/episodeList.js'
 import { createReleaseIndexClient, listFilePath } from '../common/modules/seasonal/grab/releaseIndexClient.js'
 import { DEFAULT_SEASONAL } from '../common/modules/seasonal/defaults.js'
 
@@ -104,6 +104,17 @@ const open = (s, more = {}) => loadEpisodeList({ client: s.client, order, anilis
   }
   assert.equal(orderedList(FILE, viewerOf({ anilistId: 7 }), order).sections.recommended.length, 3)
   for (const line of Object.values(LIST_MESSAGES)) assert.ok(!/rank|json|file|request|server|http/i.test(line), line)
+}
+
+// 5. The automatic download's choice is its own answer (the shared choice rules), not the first row of the window's order.
+{
+  const viewer = viewerOf({ anilistId: 7, seasonal: DEFAULT_SEASONAL, lastUsed: { group: 'Gamma' }, excludeHashes: [hex('c')], now: 5 })
+  const choose = (file, v) => { const i = file.releases.findIndex((r) => !v.excludeHashes.includes(r.hash) && r.group === 'Beta'); return { pick: i, pickFiles: [{ index: 0, path: 'b.mkv' }] } }
+  const body = chosenDownload(FILE, viewer, choose)
+  assert.equal(body.pick.btih, hex('b'))
+  assert.equal(orderedList(FILE, viewer, order).pick.btih, hex('c'), "the window's order leads with another release: the two are separate")
+  assert.equal(chosenDownload(FILE, viewer, () => ({ pick: null, reason: 'no_seeders' })).pick.reason, 'no_seeders')
+  for (const broken of [() => null, () => { throw new Error('boom') }, () => ({ pick: 99 })]) assert.equal(chosenDownload(FILE, viewer, broken), null)
 }
 
 console.log('episode-list selftest: ok')
