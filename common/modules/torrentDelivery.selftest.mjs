@@ -92,7 +92,20 @@ assert.equal(normalizeSeasonalTargetReference({ targetMediaId: 5 }), null)
   const got = rowDeliveryStage(delivery)
   assert.deepEqual(got, { episodes: [5], opts: { fileIndexHints: [{ index: 4, path: 'Pack/[G] Show - 05.mkv', source: 'index' }], seasonHint: 2 }, paths: ['Pack/[G] Show - 05.mkv'] })
   assert.equal(callerSetDeliveryOpts(got.opts), true, 'stage() keeps them as given (no name-derived hints over them)')
-  assert.ok(!('targetMediaId' in got.opts) && !('targetEpisode' in got.opts), 'a hand stage never claims a file for a target')
+  assert.ok(!('targetMediaId' in got.opts) && !('targetEpisode' in got.opts), 'with no window named, a hand stage claims no file for a target')
+  // Picked in an episode's window: the row's proven file is the server's statement for that show and episode, and the stage names them.
+  const inWindow = rowDeliveryStage(delivery, { mediaId: 77, episode: 5 })
+  assert.deepEqual(inWindow.opts, { fileIndexHints: [{ index: 4, path: 'Pack/[G] Show - 05.mkv', source: 'index' }], targetMediaId: 77, targetEpisode: 5, seasonHint: 2 })
+  assert.deepEqual([inWindow.episodes, inWindow.paths], [got.episodes, got.paths], 'nothing else changes')
+  // A proven file that holds several episodes (the server's `joined`, the file's own numbering): its span in catalogue episodes.
+  const joined = rowDeliveryStage({ selectedFiles: [{ index: 1, path: 'Pack/Show - 02.mkv', joined: { lo: 31, hi: 35, episode: 33, place: 3, episodes: 5 } }], wantedEpisodes: [33] }, { mediaId: 77, episode: 13 })
+  assert.deepEqual(joined.opts, { fileIndexHints: [{ index: 1, path: 'Pack/Show - 02.mkv', source: 'index', span: { first: 11, last: 15 } }], targetMediaId: 77, targetEpisode: 13 })
+  // The row's own hints keep their place and take the span of the same file.
+  assert.deepEqual(rowDeliveryStage({ fileIndexHints: [{ index: 1, path: 'Pack/Show - 02.mkv', source: 'index' }], selectedFiles: [{ index: 1, path: 'Pack/Show - 02.mkv', joined: { place: 2, episodes: 5 } }] }, { mediaId: 77, episode: 7 }).opts.fileIndexHints,
+    [{ index: 1, path: 'Pack/Show - 02.mkv', source: 'index', span: { first: 6, last: 10 } }])
+  // A window with no episode (a whole show), or no show: nothing is named. A row with no proven file: null, as before.
+  for (const none of [{ mediaId: 77 }, { episode: 5 }, { mediaId: 0, episode: 5 }, {}, null]) assert.ok(!('targetMediaId' in rowDeliveryStage(delivery, none).opts))
+  assert.equal(rowDeliveryStage({ ...delivery, selectedFiles: [] }, { mediaId: 77, episode: 5 }), null, 'no proven file: no claim, whatever the window')
   assert.deepEqual(rowDeliveryStage({ ...delivery, selectedFiles: [], fileIndexHints: [{ index: 1, path: 'a.mkv', source: 'index' }], extrasTarget: true, extrasKind: 'ova' }).opts,
     { fileIndexHints: [{ index: 1, path: 'a.mkv', source: 'index' }], seasonHint: 2, extrasTarget: true, extrasKind: 'ova' })
   for (const none of [null, undefined, {}, { ...delivery, selectedFiles: [] }]) assert.equal(rowDeliveryStage(none), null, 'no proven file: the hand stage as before')

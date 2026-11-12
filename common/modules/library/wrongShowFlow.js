@@ -11,7 +11,7 @@ import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { setShowByViewer, setShowAutomatically, folderMates, matchedByViewer } from '@/modules/library/diskMap.js'
 import { scanLibraryFolders } from '@/modules/library/scan.js'
 import { openEpisodePicker } from '@/modals/episode/EpisodePickerModal.svelte'
-import { episodePaths, fileName, titleFromPath, alsoLabel, listedLine, notOnListLine, WHICH_SHOW, WHICH_EPISODE, MATCHING_AGAIN, UNDO, MOVE_NOTE } from '@/modules/library/wrongShow.js'
+import { episodePaths, fileName, titleFromPath, alsoLabel, listedLine, notOnListLine, sameEpisodeLine, WHICH_SHOW, WHICH_EPISODE, MATCHING_AGAIN, UNDO, MOVE_NOTE } from '@/modules/library/wrongShow.js'
 
 // The search page's empty filters, as the series picker's own opener sets them (EditorModal.svelte).
 const SEARCH_DEFAULTS = { format: [], format_not: [], genre: [], genre_not: [], tag: [], tag_not: [], status: [], status_not: [] }
@@ -67,7 +67,8 @@ export function startWrongShow ({ card, episode, isListed = () => true }) {
         // A show on none of the viewer's lists has no card in the Library: said before the answer, and the viewer can close the
         // window and choose again. (Seen by final-audit 2026-11-12: the file left every card and no row was left to undo on.)
         // And how long the answer holds, said in the window itself (not only in a hover text).
-        notes: [MOVE_NOTE, ...(isListed(Number(media.id)) ? [] : [notOnListLine(anilistClient.title(media))])],
+        // And every file the answer moves: the Library can list more than one file as this episode, the heading names one.
+        notes: [MOVE_NOTE, ...(isListed(Number(media.id)) ? [] : [notOnListLine(anilistClient.title(media))]), ...(paths.length > 1 ? [sameEpisodeLine(paths.slice(1).map(fileName))] : [])],
         onChoose: (choice, { also = false } = {}) => {
           const changed = setShowByViewer(paths, { mediaId: choice.mediaId, episode: choice.episode })
           const more = also && mates.length ? setShowByViewer(mates, { mediaId: choice.mediaId }) : []

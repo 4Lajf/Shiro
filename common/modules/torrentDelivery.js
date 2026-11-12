@@ -216,16 +216,26 @@ export function manualDeliveryOpts (search, opts) {
  * A release queued or played by hand from the search modal, with the delivery its /rank row carries (`row.delivery`:
  * Shiru's inspection of the row's file list against the episode, in answer.handoff's field names). Without it the
  * worker would pick a pack's files by name. Returns the stage's wanted episodes and options (the proven files as `fileIndexHints`, the
- * season and extras hints), and `paths` for playback (`servedPlaybackFile`); null when the row has no proven file. Never adds
- * `targetMediaId` / `targetEpisode`: a hand stage never claims a file for a target.
+ * season and extras hints), and `paths` for playback (`servedPlaybackFile`); null when the row has no proven file.
+ *
+ * `target` (the show and episode of the window the row was picked in): the row's proven file is the server's statement for
+ * exactly that show and episode, so the stage names them (`targetMediaId` / `targetEpisode`) and the engine writes the proof
+ * when the file is done, as for an automatic download; a file that holds several episodes carries its span
+ * (coordinator's ruling 2026-11-12: "it is the server's statement, not the viewer's claim"). Without `target`, and for a
+ * row with no proven file (null here), nothing is named: a hand stage claims no file by itself.
  * @param {any} delivery
+ * @param {{ mediaId?: number, episode?: number } | null} [target]
  * @returns {{ episodes: number[] | undefined, opts: Record<string, any>, paths: string[] } | null}
  */
-export function rowDeliveryStage (delivery) {
+export function rowDeliveryStage (delivery, target = null) {
   if (!delivery || typeof delivery !== 'object') return null
+  const claim = normalizeSeasonalTargetReference(target)
   // (Index, path and source only: a span is made from the server's `joined` in `servedFileIndexHints` and nowhere else.)
   const own = normalizeFileIndexHints((Array.isArray(delivery.fileIndexHints) ? delivery.fileIndexHints : []).map((h) => ({ index: h?.index, path: h?.path, source: h?.source })))
-  const fileIndexHints = own.length ? own : servedFileIndexHints(Array.isArray(delivery.selectedFiles) ? delivery.selectedFiles : [])
+  const proven = servedFileIndexHints(Array.isArray(delivery.selectedFiles) ? delivery.selectedFiles : [], claim?.targetEpisode ?? null)
+  // The row's own hints keep their place; what a proven file holds is added to the hint of the same file.
+  const spanAt = new Map(proven.filter((h) => h.span).map((h) => [h.index, h.span]))
+  const fileIndexHints = (own.length ? own : proven).map((h) => (!h.span && spanAt.has(h.index) ? { ...h, span: spanAt.get(h.index) } : h))
   if (!fileIndexHints.length) return null
   const wanted = Array.isArray(delivery.wantedEpisodes) ? delivery.wantedEpisodes : delivery.deliveryPlan?.wantedEpisodes
   const episodes = (Array.isArray(wanted) ? wanted : []).map(Number).filter((n) => Number.isInteger(n) && n >= 0)
@@ -234,6 +244,7 @@ export function rowDeliveryStage (delivery) {
     episodes: episodes.length ? episodes : undefined,
     opts: {
       fileIndexHints,
+      ...(claim || {}),
       ...(Number.isInteger(seasonHint) && seasonHint > 0 ? { seasonHint } : {}),
       ...(delivery.extrasTarget === true ? { extrasTarget: true, extrasKind: delivery.extrasKind ?? null } : {})
     },
