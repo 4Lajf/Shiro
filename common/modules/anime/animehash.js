@@ -3,7 +3,7 @@ import { loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents, sta
 import { writable } from 'simple-store-svelte'
 import { torrentMediaIdForFiles } from '@/modules/torrentEpisodes.js'
 import { playGuessRefuted } from '@/modules/anime/playGuess.js'
-import { provenSpan, spanHolds, proofsAgree, recordHoldsEpisode } from '@/modules/anime/joinedFile.js'
+import { provenSpan, spanHolds, proofsAgree, recordHoldsEpisode, provenFileOf } from '@/modules/anime/joinedFile.js'
 
 // The cache is structured as an array of objects with the following properties: { hash, mediaId, episodeRange: { first, last }, episode, season, parseObject, files: [{ mediaId, episodeRange: { first, last }, episode, season, parseObject, fileHash, cachedAt, updatedAt, locked, failed, seasonalRuntimeVerified }], cachedAt, updatedAt, locked, failed }
 const hashes = writable(cache.getEntry(caches.HISTORY, 'animeResolvedHash') || [])
@@ -224,6 +224,19 @@ export function replaceSeasonalFileMappings (hash, mappings) {
   }
   existing.updatedAt = Date.now()
   write(hashes.value)
+}
+
+/**
+ * The file of a download that is known to be an episode (joinedFile.js `provenFileOf`: the server's proof, or the viewer's own
+ * choice for that file), as its file key; null when there is none. A play of that episode pins this file (torrent.js `add`).
+ * @param {unknown} hash the download @param {unknown} mediaId @param {unknown} episode
+ * @returns {string | null}
+ */
+export function provenFileHash (hash, mediaId, episode) {
+  const wanted = String(hash || '').trim().toLowerCase()
+  if (!wanted) return null
+  const item = hashes.value.find((entry) => String(entry?.hash || '').toLowerCase() === wanted)
+  return provenFileOf(item?.files, mediaId, episode)?.fileHash || null
 }
 
 /**

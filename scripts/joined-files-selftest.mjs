@@ -29,10 +29,10 @@ const PLAIN_PACK = 'c'.repeat(40)
 globalThis.__kept = {}
 globalThis.__lists = { loaded: { value: {} }, completed: { value: [{ infoHash: SAIKI_PACK }, { infoHash: ONIPAN_PACK }, { infoHash: PLAIN_PACK }] }, seeding: { value: [] }, staging: { value: [] } }
 
-const { provenSpan, spanHolds, proofsAgree, recordSpan, recordHoldsEpisode } = await import('../common/modules/anime/joinedFile.js')
+const { provenSpan, spanHolds, proofsAgree, recordSpan, recordHoldsEpisode, provenFileOf } = await import('../common/modules/anime/joinedFile.js')
 const { servedFileIndexHints, normalizeFileIndexHints, servedTargetFileMappings, intentFileSelection } = await import('../common/modules/torrentDelivery.js')
 const { stageMessage } = await import('../common/modules/stageMessage.js')
-const { replaceSeasonalFileMappings, getHash, getId } = await import('../common/modules/anime/animehash.js')
+const { replaceSeasonalFileMappings, getHash, getId, provenFileHash } = await import('../common/modules/anime/animehash.js')
 
 let passed = 0
 const ok = (name, fn) => { fn(); passed++; console.log('ok', name) }
@@ -171,6 +171,25 @@ ok('what is not a joined file is judged as before', () => {
   assert.equal(recordHoldsEpisode({ episode: 1, episodeRange: { first: 1, last: 12 }, seasonalRuntimeVerified: true }, 5), true)
   assert.equal(recordHoldsEpisode({ episode: 1 }, 1), true)
   assert.equal(recordHoldsEpisode(null, 1), false)
+})
+
+ok('playing an episode: the download\'s one file known to be that episode is named, whatever the files are called', () => {
+  // Saiki K. (stored above): any episode of 6 to 10 is the file 02; an episode of another file is not known here.
+  for (const episode of [6, 7, 8, 10, '9']) assert.equal(provenFileHash(SAIKI_PACK, SAIKI, episode), 'saiki-02')
+  for (const episode of [5, 11, 31, null, undefined, '', 'x']) assert.equal(provenFileHash(SAIKI_PACK, SAIKI, episode), null)
+  assert.equal(provenFileHash(SAIKI_PACK.toUpperCase(), SAIKI, 7), 'saiki-02')
+  assert.equal(provenFileHash(SAIKI_PACK, ONIPAN, 7), null, 'another show')
+  assert.equal(provenFileHash('d'.repeat(40), SAIKI, 7), null, 'a download with no record')
+  assert.equal(provenFileHash(ONIPAN_PACK, ONIPAN, 33), 'onipan-07')
+  // The rule itself: proven or the viewer's own choice, exactly one file.
+  const read = { fileHash: 'n7', mediaId: 9, episode: 7, parseObject: { file_name: 'Show - 07' } }
+  const joined = { fileHash: 'n2', mediaId: 9, episode: 6, episodeRange: { first: 6, last: 10 }, seasonalRuntimeVerified: true }
+  assert.equal(provenFileOf([read, joined], 9, 7), joined, 'the proven file, not the one whose name says 07')
+  assert.equal(provenFileOf([read], 9, 7), null, 'a number read off a name is not asked here')
+  assert.equal(provenFileOf([{ ...read, locked: true }], 9, 7)?.fileHash, 'n7', "the viewer's own choice counts")
+  assert.equal(provenFileOf([{ ...read, locked: true }, joined], 9, 7), null, 'two files claim it: neither is named')
+  assert.equal(provenFileOf([{ ...joined, failed: true }], 9, 7), null)
+  assert.equal(provenFileOf(null, 9, 7), null)
 })
 
 console.log(`joined-files-selftest: ok (${passed} passed)`)

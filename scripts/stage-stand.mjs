@@ -18,7 +18,7 @@ const stubs = {
   '/common/modules/linkQuestion.js': stub('export const showLinkQuestion = async () => {}'),
   '/common/modules/errorDetails.js': stub('export const errorDetailsOn = () => false'),
   '/common/modules/lib/clipboard.js': stub('export default { addEventListener () {} }'),
-  '/common/modules/anime/animehash.js': stub('export const clearSeasonalRuntimeProofs = () => {}, replaceSeasonalFileMappings = () => {}, setHash = () => {}'),
+  '/common/modules/anime/animehash.js': stub('export const clearSeasonalRuntimeProofs = () => {}, replaceSeasonalFileMappings = () => {}, setHash = () => {}, provenFileHash = (...a) => globalThis.__provenFile?.(...a) ?? null'),
   '/common/modules/bridge.js': stub('export const TORRENT = globalThis.__engine; export const ELECTRON = {}; export const COMMON = { defaultDownloadFolder: async () => "T:/tmp/webtorrent", pickFolder: async () => globalThis.__pick() }'),
   '/common/modules/servedChoice.js': stub('export const servedChoiceOf = async () => null; export const withServed = (search) => search')
 }

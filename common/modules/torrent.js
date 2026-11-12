@@ -12,7 +12,7 @@ import { askLinkDownload, ownDownload } from '@/modules/linkDownload.js'
 import { showLinkQuestion } from '@/modules/linkQuestion.js'
 import { errorDetailsOn } from '@/modules/errorDetails.js'
 import clipboard from '@/modules/lib/clipboard.js'
-import { clearSeasonalRuntimeProofs, replaceSeasonalFileMappings, setHash } from '@/modules/anime/animehash.js'
+import { clearSeasonalRuntimeProofs, replaceSeasonalFileMappings, setHash, provenFileHash } from '@/modules/anime/animehash.js'
 import { TORRENT, ELECTRON } from '@/modules/bridge.js'
 import { playbackEpisode, stagedEpisodeList, createEpisodeRowMemory, createOnceGate, createStagedTargetMemory } from '@/modules/torrentEpisodes.js'
 import { normalizeFileIndexHints, manualDeliveryOpts } from '@/modules/torrentDelivery.js'
@@ -374,6 +374,13 @@ export async function add(torrentID, search, hash, magnet, base64 = false) {
     // A row played from the release window says so (`listed`) and is not asked about again.
     if (!base64 && typeof torrentID === 'string' && /^(https?:|magnet:)/i.test(torrentID) && search && !search.delivery && !search.listed) {
       search = withServed(search, await servedChoiceOf(search, hash))
+    }
+    // A download that holds a file known to be this episode (the server's proof, or the viewer's own choice for the file) plays
+    // that file, and no episode number goes to the engine: read off the names, episode 7 of a show released five to a file is
+    // the file named 07, which holds episodes 31 to 35 (animehash.js `provenFileHash`).
+    if (search && !search.fileHash && typeof hash === 'string' && search.media?.id) {
+      const fileHash = provenFileHash(hash, search.media.id, search.episode)
+      if (fileHash) search = { ...search, fileHash }
     }
     // A play downloads too: the viewer is asked once where downloads go (downloadFolder.js).
     await askDownloadFolderOnce()

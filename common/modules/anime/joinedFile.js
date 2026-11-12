@@ -65,3 +65,17 @@ export function recordHoldsEpisode (file, episode) {
   if (!file) return false
   return file.episode === episode || spanHolds(recordSpan(file), episode)
 }
+
+/**
+ * The one file of a download that is known to be an episode: the server's proof says so, or the viewer did (their own choice
+ * for that file). Null when no file is, or more than one claims it. A number in a file's name is not asked: episode 7 of a
+ * show released five to a file is in the file named 02, and the file named 07 holds episodes 31 to 35.
+ * @param {any[] | null | undefined} files a download's file records @param {unknown} mediaId @param {unknown} episode
+ */
+export function provenFileOf (files, mediaId, episode) {
+  const show = Number(mediaId)
+  const n = episode == null || episode === '' ? NaN : Number(episode)
+  if (!Array.isArray(files) || !Number.isInteger(n) || !(show > 0)) return null
+  const hits = files.filter((file) => file?.fileHash && (file.locked || file.seasonalRuntimeVerified) && !file.failed && Number(file.mediaId) === show && recordHoldsEpisode(file, n))
+  return hits.length === 1 ? hits[0] : null
+}

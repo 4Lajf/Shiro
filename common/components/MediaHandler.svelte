@@ -18,6 +18,7 @@
   import { malEpisode } from '@/modules/episodes.js'
   import { servedPlaybackFile } from '@/modules/torrentDelivery.js'
   import { pickPlaybackFile, missingEpisodeNotice } from '@/modules/playbackPick.js'
+  import { provenFileOf } from '@/modules/anime/joinedFile.js'
   import { TORRENT } from '@/modules/bridge.js'
   import Debug from 'debug'
   const debug = Debug('ui:mediahandler')
@@ -57,7 +58,10 @@
     const oldNowPlaying = nowPlaying.value
     if ((oldNowPlaying.media?.id === obj.media?.id && oldNowPlaying.episode === obj.episode)) return false
     const fileList = sortFiles(processedFiles?.value?.length >= 1 ? processedFiles.value : files.value, oldNowPlaying)
-    let targetFile = fileList.find(file => file.media?.media?.id === obj.media?.id && (Number(file.media?.parseObject?.episode_number || 0) === obj.episode || obj.media?.episodes === 1 || (!obj.media?.episodes && (obj.episode === 1 || !obj.episode) && (oldNowPlaying.episode === 1 || !oldNowPlaying.episode)))) // movie check
+    // A file known to be this episode (the server's proof, or the viewer's own choice for it) before any name is read: episode 7
+    // of a show released five to a file is in the file named 02 (joinedFile.js).
+    const proven = provenFileOf(fileList.map(file => file.media), obj.media?.id, obj.episode)
+    let targetFile = (proven && fileList.find(file => file.media === proven)) || fileList.find(file => file.media?.media?.id === obj.media?.id && (Number(file.media?.parseObject?.episode_number || 0) === obj.episode || obj.media?.episodes === 1 || (!obj.media?.episodes && (obj.episode === 1 || !obj.episode) && (oldNowPlaying.episode === 1 || !oldNowPlaying.episode)))) // movie check
     if (!targetFile) targetFile = fileList.find(file => file.media?.media?.id === obj.media.id && (file.media?.episode === obj.episode || obj.media?.episodes === 1 || (!obj.media?.episodes && (obj.episode === 1 || !obj.episode) && (oldNowPlaying.episode === 1 || !oldNowPlaying.episode)))) // movie check
     if (!targetFile) {
       const resolvedHash = getHash(obj.media?.id, { episode: obj.episode, client: true, batchGuess: true }, false, true)
