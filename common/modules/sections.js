@@ -79,7 +79,7 @@ export default class SectionsManager {
   static wrapResponse (res, length, type) {
     res.then(res => {
       hasNextPage.value = res?.data?.Page.pageInfo.hasNextPage
-    }).catch(() => {}) // a failed row is said once, on the row (RowError.svelte)
+    }).catch(() => {}) // a failed row is said once, by the row's own card (ErrorCard.svelte)
     return Array.from({ length }, (_, i) => ({ type, data: SectionsManager.seen(SectionsManager.fromPending(res, i)) }))
   }
 

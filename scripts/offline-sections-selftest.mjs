@@ -86,7 +86,7 @@ try {
     const answered = SectionsManager.wrapResponse(Promise.resolve(refused), 50)
     const gone = SectionsManager.wrapResponse(Promise.reject(new TypeError('Failed to fetch')), 50)
     assert.equal(answered.length, 50)
-    // The row's own line waits on the first card (RowError.svelte); the other 49 are never looked at.
+    // The row's own line waits on the first card (ErrorCard.svelte); the other 49 are never looked at.
     await assert.rejects(answered[0].data, (e) => e?.message === 'Too Many Requests.')
     await assert.rejects(gone[0].data, /Failed to fetch/)
     for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
