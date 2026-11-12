@@ -327,8 +327,10 @@ export function droppedAfterRequest (files, dropped, intent) {
  * @param {any[]} files the torrent's files, in its own order
  * @param {{ intents?: any[], played?: Iterable<number>, dropped?: Iterable<number>, streamOnly?: boolean, streamedDownload?: boolean }} [record]
  * @returns {{ wanted: Set<number>, whole: boolean, wholePackFallback: boolean, usedFileIndexHint: boolean, hintStatuses: string[] }}
- *   `whole`: every video is wanted because none was named. `wholePackFallback`: an episode was named and no file matched it, so
- *   every video is taken rather than none (the download list says so and asks which file it is).
+ *   `whole`: every video is wanted because none was named. `wholePackFallback` (the name is from when every video was taken
+ *   then): an episode was named, the release has several videos and no file matched it. NONE of them is taken for it (owner:
+ *   "by default you should only download the episode"; until 2026-11-12 every video of the pack came down instead). The
+ *   download's row says so and lists the videos, each with "Download this file too"; a release with one video is taken as it is.
  */
 export function wantedFiles (files, record = {}) {
   const list = Array.isArray(files) ? files : []
@@ -348,11 +350,12 @@ export function wantedFiles (files, record = {}) {
     if (selection.usedFileIndexHint) usedFileIndexHint = true
     const matches = selection.selectedFileIndexes.filter((index) => isVideo.has(index))
     if (!matches.length) {
-      // Nothing of this one request matched. Another request's file never stands in for it; the videos are taken instead, since
-      // a queued download that selects nothing never finishes.
+      // Nothing of this one request matched. Another request's file never stands in for it. One video is the only thing the
+      // release can be wanted for: taken. Of several, none: which one is the episode is the viewer's to say, and a guess would
+      // download the wrong episode, or all of a pack, unasked.
       if ((intent?.wantedEpisodes?.length || intent?.fileIndexHints?.length) && videos.length) {
-        fallbackToVideos = true
-        if (videos.length > 1) wholePackFallback = true
+        if (videos.length === 1) fallbackToVideos = true
+        else wholePackFallback = true
       }
       continue
     }

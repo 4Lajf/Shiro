@@ -272,13 +272,27 @@ ok('a release with no video is held the same way: its audio, subtitle and font f
   assert.deepEqual(sorted(deliveredFiles(onlyPictures, [])), [], 'nothing downloads until the viewer brings a file in')
 })
 
-ok('a named episode that no file name carries: every video is taken and the download says so; a file that carries it, or a single video, does not', () => {
-  // What the download's row reads then: "Shiru could not tell which file is this episode, so it is downloading all of them."
+const numbered0 = () => ['Pack/Show - 01.mkv', 'Pack/Show - 02.mkv'].map((p) => file(p))
+
+ok('a named episode that no file name carries: NONE of the videos is taken and the download says so; a file that carries it, or a single video, is taken', () => {
+  // Owner: "by default you should only download the episode". What the download's row reads then: "Shiru could not tell which
+  // file is the episode you asked for, so it downloaded none of them. Choose the file below."
   const pack = ['Pack/Opening Night.mkv', 'Pack/The Long Road.mkv', 'Pack/Farewell.mkv', 'Pack/notes.txt'].map((p) => file(p))
   const none = wantedFiles(pack, { intents: [{ wantedEpisodes: [2] }] })
-  assert.deepEqual(sorted(none.wanted), [0, 1, 2], 'every video rather than none')
+  assert.deepEqual(sorted(none.wanted), [], 'none of the pack, not all of it')
   assert.equal(none.wholePackFallback, true)
-  const numbered = ['Pack/Show - 01.mkv', 'Pack/Show - 02.mkv'].map((p) => file(p))
+  assert.deepEqual(sorted(deliveredFiles(pack, none.wanted)), [], 'so nothing of the release is fetched')
+  assert.equal(wantedProgress(pack, none.wanted).done, false, 'and it is not "finished": it waits for the viewer')
+  // The viewer says which file it is ("Download this file too" makes it a played file): that one comes, and only that one.
+  const chosen = wantedFiles(pack, { intents: [{ wantedEpisodes: [2] }], played: [1] })
+  assert.deepEqual(sorted(chosen.wanted), [1])
+  // The server's proven files that are no longer at their place, with names that say nothing: the same.
+  const moved = wantedFiles(pack, { intents: [{ wantedEpisodes: [2], fileIndexHints: [{ index: 7, path: 'Pack/Gone.mkv', source: 'index' }] }] })
+  assert.deepEqual([sorted(moved.wanted), moved.wholePackFallback], [[], true])
+  // Two requests, one of which matches: its file is taken, the other request's is the viewer's to say; nothing stands in for it.
+  const mixed = wantedFiles([...numbered0(), file('Pack/Farewell.mkv')], { intents: [{ wantedEpisodes: [1] }, { wantedEpisodes: [9] }] })
+  assert.deepEqual([sorted(mixed.wanted), mixed.wholePackFallback], [[0], true])
+  const numbered = numbered0()
   const hit = wantedFiles(numbered, { intents: [{ wantedEpisodes: [2] }] })
   assert.deepEqual(sorted(hit.wanted), [1])
   assert.equal(hit.wholePackFallback, false)

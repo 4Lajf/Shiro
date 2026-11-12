@@ -13,6 +13,9 @@ export const OTHER_FILES_WORDS = Object.freeze({
   bring: 'Download this file too',
   leave: 'Stop downloading this file',
   notDownloaded: 'Not downloaded',
+  // A release of several videos where no file could be matched to the asked episode: none is downloaded (owner: "by default you
+  // should only download the episode"), and the row says what to do. The button it names is `bring`, on each video's row.
+  couldNotTell: 'Shiru could not tell which file is the episode you asked for, so it downloaded none of them. Find it in the list below and choose "Download this file too".',
   downloaded: 'Downloaded',
   blocked: 'Blocked: Shiru never downloads this kind of file',
   // An archive (.zip, .rar, .7z) can be brought in, after one plain question (owner 2026-11-11: other files come "with option to

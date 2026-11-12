@@ -359,12 +359,10 @@
   let episodesOpen = unfolded.has(data?.infoHash)
   $: if (data?.infoHash) { if (episodesOpen) unfolded.add(data.infoHash); else unfolded.delete(data.infoHash) }
   /**
-   * The fallback opens the list by itself.
+   * The list opens by itself when the app could not tell which file is the asked episode.
    *
-   * The worker takes every video file when it cannot tell which one holds the
-   * wanted episode, so on this path the whole pack really is coming down. That is the one
-   * moment a collapsed summary would be actively misleading, so it is also the one moment
-   * the list opens without being asked.
+   * None of the release's videos is downloaded then (torrentSelection.js `wantedFiles`): the list is where the viewer says
+   * which file it is ("Download this file too" on its row), so it is the one moment the list opens without being asked.
    */
   $: if (data.wholePackFallback) episodesOpen = true
 
@@ -374,12 +372,8 @@
   }
 
   /**
-   * The correction the whole-pack fallback makes necessary.
-   *
-   * When the wanted episode could not be matched to a file, every video file is fetched and
-   * the rows are labelled by whatever the parser could read off their names — which, on the
-   * pack that triggered the fallback, is by definition not much. Re-pointing the mapping is
-   * the fix: the bytes are already coming down, only the number is wrong.
+   * "Change episode" on a file's row: the file is right, the episode number read off its name is not. Re-pointing the
+   * mapping is the fix.
    */
   function fixEpisode (row) {
     if (!infoHash || !row.fileHash || !resolvedId) return
@@ -546,11 +540,7 @@
   {#if wholePackFallback}
     <div class='row-detail' on:click|stopPropagation on:keydown|stopPropagation role='presentation'>
       <p class='episode-warning'>
-        {#if completed}
-          Shiru could not tell which file is this episode, so it downloaded all of them.
-        {:else}
-          Shiru could not tell which file is this episode, so it is downloading all of them.
-        {/if}
+        {OTHER_FILES_WORDS.couldNotTell}
       </p>
     </div>
   {/if}
