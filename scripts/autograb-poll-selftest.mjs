@@ -895,6 +895,66 @@ await ok('a post with the Usenet download program: nothing is handed over again 
   assert.deepEqual([nzbJobOf({ client: 'nzbget', id: 42, post: POST }), nzbJobOf({ id: '' })], [{ client: 'nzbget', id: '42', post: POST }, null])
 })
 
+// —— A job with the Usenet app for a show that is not among today's (half-built audit HB24) ——
+await ok('every job still with the Usenet app is asked about at each automatic check, whatever day its show airs: ready with its note, or failed and picked again; twenty a check at most', async () => {
+  const OTHER = 778899 // a show the work queue does not hold today
+  const key = `${OTHER}:5`
+  const job = { client: 'sabnzbd', id: 'SABnzbd_nzo_other', post: 'nzb:animetosho:900001' }
+  const handedOver = (at = 1) => { ledger.grabs[key] = { anilistId: OTHER, episode: 5, status: 'queued_nzb', nzbJob: { ...job }, displayTitle: 'Another show', updatedAt: at } }
+  await withUsenet({}, async () => {
+    // Still running: asked once in the check, the record untouched.
+    freshPoll()
+    jobs.asked.length = 0
+    jobs.outcome = null
+    handedOver()
+    await poll()
+    assert.deepEqual(jobs.asked.map((a) => a.id), ['SABnzbd_nzo_other'], 'asked, though its show is not among today\'s')
+    assert.equal(ledger.grabs[key].status, 'queued_nzb')
+    // Finished: ready, the note sent once, and asked no more.
+    jobs.outcome = { ok: true }
+    globalThis.__notified = []
+    await poll()
+    assert.deepEqual([ledger.grabs[key].status, ledger.grabs[key].reason, ledger.grabs[key].nzbJob.ended], ['ready', 'usenet_downloaded', 'done'])
+    assert.deepEqual(globalThis.__notified.map((n) => [n.kind, n.anilistId, n.episode]), [['ready', OTHER, 5]])
+    jobs.asked.length = 0
+    await poll()
+    assert.deepEqual([jobs.asked.length, globalThis.__notified.length], [0, 1])
+    // Failed: remembered on the record, and that episode is checked on its own right after this check (not on the day its
+    // show next airs).
+    freshPoll()
+    jobs.asked.length = 0
+    jobs.outcome = { ok: false, reason: 'articles missing' }
+    handedOver()
+    await poll()
+    assert.deepEqual([ledger.grabs[key].status, ledger.grabs[key].reason, ledger.grabs[key].nzbJob, ledger.grabs[key].nzbFailed], ['failed', 'nzb_failed', null, ['nzb:animetosho:900001']])
+    for (let waited = 0; waited < 5000 && globalThis.__queueOpts?.forceEpisode?.[OTHER] !== 5; waited += 20) await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.deepEqual(globalThis.__queueOpts.forceEpisode, { [OTHER]: 5 }, 'its episode was looked at again at once')
+    // One episode's own check asks about no other episode's job.
+    freshPoll()
+    jobs.asked.length = 0
+    jobs.outcome = null
+    handedOver()
+    await client.checkNow({ manual: false, anilistId: TARGET.anilistId, episode: 1 })
+    assert.deepEqual(jobs.asked, [], 'only a list check asks about them all')
+    delete ledger.grabs[key]
+  })
+  // The bound, and who goes first: the longest-waiting; a job with no number, an ended one and other states are not asked.
+  const { handedOverJobs, MOST_JOBS_ASKED } = await import('../common/modules/seasonal/grab/nzbJobRetry.js')
+  assert.equal(MOST_JOBS_ASKED, 20)
+  const open = Array.from({ length: 30 }, (_, i) => ({ anilistId: 1000 + i, episode: 1, status: 'queued_nzb', nzbJob: { id: 'job' + i }, updatedAt: 100 - i }))
+  const picked = handedOverJobs([...open,
+    { anilistId: 1, episode: 1, status: 'queued_nzb', nzbJob: null, updatedAt: 0 },
+    { anilistId: 2, episode: 1, status: 'queued_nzb', nzbJob: { id: ' ' }, updatedAt: 0 },
+    { anilistId: 3, episode: 1, status: 'queued_nzb', nzbJob: { id: 'x', ended: 'done' }, updatedAt: 0 },
+    { anilistId: 4, episode: 1, status: 'ready', nzbJob: { id: 'y' }, updatedAt: 0 },
+    { anilistId: 5, episode: 1, status: 'failed', nzbJob: { id: 'z' }, updatedAt: 0 }])
+  assert.equal(picked.length, 20)
+  assert.deepEqual(picked.slice(0, 3).map((row) => row.nzbJob.id), ['job29', 'job28', 'job27'], 'the longest-waiting first')
+  assert.ok(picked.every((row) => /^job\d+$/.test(row.nzbJob.id)))
+  assert.deepEqual(handedOverJobs(null), [])
+  assert.deepEqual(handedOverJobs(open, { most: 2 }).length, 2)
+})
+
 // —— Home's "Download missing episodes" (half-built audit HB06): every show with an episode waiting, not only today's; said ——
 await ok('"Download missing episodes" looks at every show with an episode waiting (not only shows airing today), with automatic downloads off too, and leaves a running download alone', async () => {
   freshPoll()

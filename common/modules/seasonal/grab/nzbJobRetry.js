@@ -43,6 +43,25 @@ export function withFailedPost (list, post) {
   return (post ? [...kept, post] : kept).slice(-MAX_FAILED_POSTS)
 }
 
+/** The most jobs asked about in one check: one request each to the viewer's own Usenet app. The oldest go first. */
+export const MOST_JOBS_ASKED = 20
+
+/**
+ * The episodes whose job is still with the Usenet app, to ask about at a check: those handed over with a job number and not
+ * yet known to have ended, the longest-waiting first, at most `MOST_JOBS_ASKED`. With more than that open, each check takes
+ * the next ones: asking moves a record's time forward only when its state changes, so `skip` (the ones a check already
+ * asked) keeps one check from asking twice.
+ * @param {Array<{ anilistId?: number, episode?: number, status?: string, nzbJob?: { id?: string, ended?: string } | null, updatedAt?: number }>} queue the episodes' records
+ * @param {{ most?: number }} [o]
+ * @returns {Array<any>}
+ */
+export function handedOverJobs (queue, { most = MOST_JOBS_ASKED } = {}) {
+  return (Array.isArray(queue) ? queue : [])
+    .filter((row) => row?.status === 'queued_nzb' && row.anilistId != null && row.episode != null && String(row.nzbJob?.id || '').trim() && row.nzbJob.ended !== 'done')
+    .sort((a, b) => (Number(a.updatedAt) || 0) - (Number(b.updatedAt) || 0))
+    .slice(0, Math.max(0, most))
+}
+
 /**
  * How the job a record holds stands now.
  * - `running`: no answer yet. Also when there is nothing to ask (no job number), when the program does not answer, and when the
