@@ -157,7 +157,7 @@ export default class FinishedShelf {
         else client.dispatch('untrack', hash)
         continue
       }
-      const files = await placeState(client.folderOf(cache), cache.name)
+      const files = await placeState(client.folderOf(cache), cache.name, { roots: client.downloadRoots?.() })
       if (files === 'gone') {
         client.dispatch('untrack', hash)
         continue
@@ -176,7 +176,7 @@ export default class FinishedShelf {
     const names = [...this.rows].filter(([hash]) => !unknown.includes(hash))
     for (let at = 0; at < names.length; at += 25) {
       await Promise.all(names.slice(at, at + 25).map(async ([hash, row]) => {
-        const files = await placeState(row.folder, row.name)
+        const files = await placeState(row.folder, row.name, { roots: client.downloadRoots?.() })
         if (files === 'there') return
         if (files === 'away') {
           row.away = true

@@ -287,6 +287,11 @@ export default class TorrentClient extends WebTorrent {
     // Downloads whose folder cannot be reached at this start (placeState.js): nothing of theirs is forgotten. The app is told which
     // (AutoGrab must not take them for removed and fetch their episodes again), and the viewer is told once.
     this.away = new Set()
+    // The folders the app writes downloads into: the download folder (the one from Settings and the app's own), AutoGrab's folder
+    // from its settings, and every folder a download was asked into in this run. A download's own subfolder that is missing
+    // under one of these is gone (deleted, or never made), not away (placeState.js).
+    this.stagedInto = new Set()
+    this.downloadRoots = () => [this.torrentPath, TMP, this.settings?.seasonal?.downloadPath, ...this.stagedInto].filter(folder => typeof folder === 'string' && folder)
     this.noteAway = (hash) => {
       if (!hash || this.away.has(hash)) return
       this.away.add(hash)
@@ -1521,7 +1526,7 @@ export default class TorrentClient extends WebTorrent {
             missingCount++
             this.addTorrent(torrent, torrent, false, true)
           }
-          else if ((files = await placeState(this.folderOf(torrent), torrent.name)) === 'there') {
+          else if ((files = await placeState(this.folderOf(torrent), torrent.name, { roots: this.downloadRoots() })) === 'there') {
             missingCount++
             const stats = { ...saved.stats, missing_pieces: !saved.verified }
             this.completed = Array.from(new Map([...(this.completed || []), stats].map(item => [item.infoHash, item])).values())
@@ -1627,6 +1632,7 @@ export default class TorrentClient extends WebTorrent {
         const hash = data.data && data.data.hash
         const torrentID = data.data && data.data.id
         const downloadPath = data.data && data.data.path
+        if (typeof downloadPath === 'string' && downloadPath) this.stagedInto.add(downloadPath)
         const episodes = data.data && data.data.episodes
         const fileIndexHints = normalizeFileIndexHints(data.data?.fileIndexHints)
         const target = normalizeSeasonalTargetReference(data.data)
@@ -1704,7 +1710,7 @@ export default class TorrentClient extends WebTorrent {
           }
           // Only files that are gone from a folder that is there take the download off the list. A folder that cannot be reached
           // (a drive not plugged in) keeps its row, marked, until it can.
-          const files = await placeState(this.folderOf(cache), cache.name)
+          const files = await placeState(this.folderOf(cache), cache.name, { roots: this.downloadRoots() })
           if (files === 'gone') {
             this.dispatch('untrack', hash)
             return null

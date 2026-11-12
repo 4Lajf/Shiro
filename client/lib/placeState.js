@@ -7,26 +7,34 @@
  * likmit those cases to minimum, across the whole app?").
  *
  * - 'there': it can be reached.
- * - 'gone':  its folder can be reached and does not hold it. Only this lets a download leave the lists by itself.
- * - 'away':  no answer: its folder cannot be reached, or the read failed some other way. Nothing is forgotten; the next start asks again.
+ * - 'gone':  it is not where it should be, and that place can be reached: its folder is there without it, or its folder is
+ *            missing (deleted, or never made) under a folder the app writes downloads into that is there (`roots`). Only this
+ *            lets a download leave the lists by itself.
+ * - 'away':  no answer: the place itself cannot be reached (walking up from its folder, no download folder of the app's is
+ *            found: the drive, or the download folder itself, is missing), or the read failed some other way. Nothing is
+ *            forgotten; the next start asks again.
  *
- * Not told apart: a download folder that was deleted, and one whose drive is not there. Both are 'away', so a download whose
- * whole folder was deleted stays listed (as "Folder not found") until the viewer removes it.
+ * Not told apart: a whole download folder that was deleted, and one whose drive is not there. Both are 'away', so the downloads
+ * of a deleted download folder stay as they are until the viewer removes them. A download's own subfolder that is missing under
+ * a download folder that is there is 'gone' (coordinator 2026-11-12: a release kept apart in a folder of its own that never
+ * fetched anything has no folder at all, and a rescan must still forget it).
  *
  * Test: scripts/download-engine-selftest.mjs "folder-away-at-start".
  */
 import { access, stat } from 'fs/promises'
-import { join } from 'path'
+import { join, dirname, resolve, sep } from 'path'
 
 const NOT_THERE = new Set(['ENOENT', 'ENOTDIR'])
 
 /**
  * @param {string} folder the folder it should be in
  * @param {string} name its name in that folder
- * @param {{ accessImpl?: (path: string) => Promise<any>, statImpl?: (path: string) => Promise<{ isDirectory: () => boolean }> }} [o] (a test's own)
+ * @param {{ roots?: Array<string | null | undefined>, accessImpl?: (path: string) => Promise<any>,
+ *   statImpl?: (path: string) => Promise<{ isDirectory: () => boolean }>, platform?: string }} [o] `roots`: the folders the app
+ *   writes downloads into (the download folder, AutoGrab's folder); the rest is a test's own
  * @returns {Promise<'there' | 'gone' | 'away'>}
  */
-export async function placeState (folder, name, { accessImpl = access, statImpl = stat } = {}) {
+export async function placeState (folder, name, { roots = [], accessImpl = access, statImpl = stat, platform = process.platform } = {}) {
   if (!folder || !name) return 'away'
   try {
     await accessImpl(join(String(folder), String(name)))
@@ -34,12 +42,29 @@ export async function placeState (folder, name, { accessImpl = access, statImpl 
   } catch (error) {
     if (!NOT_THERE.has(error?.code)) return 'away'
   }
-  try {
-    // The folder itself has to be there, as a folder: only then does "not in it" mean gone.
-    return (await statImpl(String(folder))).isDirectory() ? 'gone' : 'away'
-  } catch {
-    return 'away'
+  // Up from its folder to the nearest folder that is there.
+  let dir = String(folder)
+  for (;;) {
+    try {
+      // Something that is no folder stands in the way: the place cannot be reached.
+      if (!(await statImpl(dir)).isDirectory()) return 'away'
+      // Its own folder is there without it: gone. A folder above is there: gone only when that is one of the app's download folders
+      // or lies inside one (the missing part was deleted or never made); else the place itself is missing.
+      return dir === String(folder) || insideOne(dir, roots, platform) ? 'gone' : 'away'
+    } catch (error) {
+      if (!NOT_THERE.has(error?.code)) return 'away'
+    }
+    const parent = dirname(dir)
+    if (parent === dir) return 'away'
+    dir = parent
   }
+}
+
+/** Whether `dir` is one of `roots` or lies inside one. Names compare without case on Windows. */
+function insideOne (dir, roots, platform = process.platform) {
+  const norm = (p) => { const r = resolve(String(p)); return platform === 'win32' ? r.toLowerCase() : r }
+  const d = norm(dir)
+  return (roots || []).filter(Boolean).some((root) => { const r = norm(root); return d === r || d.startsWith(r.endsWith(sep) ? r : r + sep) })
 }
 
 /**

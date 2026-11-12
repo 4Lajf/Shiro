@@ -766,6 +766,23 @@ const scenarios = {
     assert.deepEqual(untracked(gone.messages).sort(), [own[1].infoHash, 'f'.repeat(40)].sort())
     assert.ok(!gone.messages.some(message => message.type === 'away'))
     await gone.destroy()
+
+    // A download kept in a subfolder of its own inside the download folder, and that subfolder is gone (deleted, or never made):
+    // the download folder is there, so this is gone, not away. It leaves the lists and a rescan forgets its record (coordinator
+    // 2026-11-12, with scripts/rescan-own-folder-selftest.mjs).
+    const subDir = path.join(settingsDir, 'Sub - 01 (separate copy 0123abcd)')
+    const [sub] = await fabricateFinished(subDir, 1, 'Sub', settingsDir)
+    await rm(subDir, { recursive: true, force: true })
+    const subGone = makeWorker({ dir: settingsDir, persist: false })
+    await subGone.send('complete_all', [sub.infoHash])
+    await until(() => untracked(subGone.messages).includes(sub.infoHash), 'a download whose own subfolder is missing under a reachable download folder leaves the lists')
+    assert.ok(!subGone.messages.some(message => message.type === 'away'), 'it is not taken for away')
+    assert.ok(existsSync(path.join(settingsDir, 'shiru-cache', sub.infoHash)), 'its record is still there before a rescan')
+    await subGone.send('rescan')
+    await until(() => subGone.messages.some(message => message.type === 'rescan_done'), 'the rescan ends')
+    assert.ok(!existsSync(path.join(settingsDir, 'shiru-cache', sub.infoHash)), 'and a rescan forgets its record')
+    assert.ok(!existsSync(subDir), 'nothing was made in its place')
+    await subGone.destroy()
   },
 
   // App start with 30 finished downloads and a seeding limit of 2: exactly the two newest are loaded and announced. The other
