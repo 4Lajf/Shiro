@@ -31,7 +31,9 @@ export default class Subtitles {
     this.tracks = []
     this._tracksString = []
     this._stylesMap = []
-    this.fonts = ['/Roboto.ttf', './NotoSansCJK.otf']
+    // (Shiru: as full addresses beside the app's page. '/Roboto.ttf' is the drive's root for an app opened from a file, and the
+    // renderer's worker asked for file:///D:/Roboto.ttf at every playback: subtitleFonts.js.)
+    this.fonts = Object.values(fallbackFonts())
     this.renderer = null
     this.parsed = false
     this.stream = null
