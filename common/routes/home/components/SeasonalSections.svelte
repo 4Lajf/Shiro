@@ -32,9 +32,12 @@
     grabStatus,
     grabMeta,
     grabQueue,
-    checkNow,
+    checkMissingNow,
+    DOWNLOADS_PER_CHECK,
     refreshGrabQueue
   } from '@/modules/seasonal/grab/client.js'
+  import { missingCheckWords } from '@/modules/seasonal/grab/missingCheckWords.js'
+  import { toast } from 'svelte-sonner'
   import { sortCatchUpCards } from '@/modules/seasonal/grab/sortCatchUp.js'
   import { localDiskMap } from '@/modules/seasonal/grab/localDisk.js'
 
@@ -82,15 +85,17 @@
   }
 
   /**
-   * Manual Grab for this day's shows (the index server's answer + queue).
+   * "Download missing episodes": every show on the list with an episode waiting (client.js `checkMissingNow`), and what came of
+   * it is said (missingCheckWords.js).
    * @param {MouseEvent} [_e]
    */
   async function runGrabCheck (_e) {
     if (grabBusy) return
     checking = true
     try {
-      await checkNow({ manual: true })
+      const said = missingCheckWords(await checkMissingNow(), { limit: DOWNLOADS_PER_CHECK })
       await refreshGrabQueue()
+      toast[said.kind]('Missing episodes', { description: said.text })
     } finally {
       checking = false
     }
