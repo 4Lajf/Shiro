@@ -18,6 +18,7 @@ import { rememberGroup, lastGroupFor } from './groupAffinity.js'
 import { takenLineOf } from './releaseLine.js'
 import { deadRetriesExhausted, giveUpReopens } from './hashRematch.js'
 import { lostHashes } from './besideRace.js'
+import { rowStands } from './rowAge.js'
 import { settings as appSettings } from '@/modules/settings.js'
 import { defaults as appDefaults } from '@/modules/util.js'
 import { followShiruSource, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from './releaseIndexClient.js'
@@ -157,8 +158,11 @@ async function processTargetBody (target, settings, opts, stats) {
     debug(`skip claimed ${target.anilistId}:${target.nextEpisode}`)
     return
   }
+  // Only while the row is within its age (rowAge.js, the record's own 60 days): the record stops claiming an old row each time
+  // it is asked (`claimedEpisode` above), and this hold read the status alone, so in a running app an old row kept its
+  // episode until the next start (audit row A38; found by the half-built audit 2026-11-12).
   const hold = ['queued', 'downloading', 'ready']
-  if (hold.includes(flags?.grabStatus) && !opts.manual && !opts.beside) {
+  if (hold.includes(flags?.grabStatus) && rowStands({ updatedAt: flags.grabUpdatedAt }) && !opts.manual && !opts.beside) {
     debug(`skip active ${flags.grabStatus} ${target.anilistId}:${target.nextEpisode}`)
     return
   }

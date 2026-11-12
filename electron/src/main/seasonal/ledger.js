@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from 'node:fs'
 import Debug from 'debug'
 import { mergePrivatelyAvailable } from '../../../../common/modules/seasonal/grab/privateAvailability.js'
+import { GRAB_ROW_MAX_AGE_MS, rowStands } from '../../../../common/modules/seasonal/grab/rowAge.js'
 const debug = Debug('ui:seasonal:ledger')
 
 const HASH_MAX_AGE_MS = 45 * 24 * 60 * 60 * 1000
@@ -18,17 +19,9 @@ export const STUCK_MAX_AGE_MS = 24 * 60 * 60 * 1000
  * Either is cleared by a hand download or Retry (owner 2026-11-11: "doing anything as final is scary").
  */
 export const REMOVED_DECLINE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000
-/**
- * How long an episode's record stands when nothing touches it. A record had no age: a show that left the lists kept its rows
- * for good, and only the newest 100 rows are ever compared with the downloads, so an old "downloaded" row could keep an episode
- * from being looked at again (owner 2026-11-11: "doing anything as final is scary"; audit row A38). Past this age a row no
- * longer claims its episode, and it is dropped when the record is next loaded. The next check then looks at the episode as at
- * any other: one whose file is on disk is found there and nothing is downloaded.
- */
-export const GRAB_ROW_MAX_AGE_MS = 60 * 24 * 60 * 60 * 1000
-
-/** Whether a record row is still within its age. @param {{ updatedAt?: number } | null | undefined} row @param {number} [now] */
-const rowStands = (row, now = Date.now()) => !!row && now - (Number(row.updatedAt) || 0) <= GRAB_ROW_MAX_AGE_MS
+// How long an episode's record stands when nothing touches it, and whether a row is within that age: rowAge.js, the one place
+// the record and the automatic check both read it from.
+export { GRAB_ROW_MAX_AGE_MS }
 /** Whether a "not wanted" record still stands. @param {{ at?: number, reason?: string } | undefined} decline @param {number} [now] */
 function declineStands (decline, now = Date.now()) {
   if (!decline) return false

@@ -996,6 +996,28 @@ await ok('every job still with the Usenet app is asked about at each automatic c
   assert.deepEqual(handedOverJobs(open, { most: 2 }).length, 2)
 })
 
+// —— An episode's record holds it only while the record is within its age (audit row A38; rowAge.js). The record's own answer
+//    ("is this episode taken") had the 60 days since 11-12; the check's second hold read the row's status alone, so in an app
+//    left running an old row kept its episode until the next start. ——
+await ok('a record nothing touched for 60 days no longer holds its episode while the app runs; a younger one holds', async () => {
+  const { GRAB_ROW_MAX_AGE_MS } = await import('../common/modules/seasonal/grab/rowAge.js')
+  assert.equal(real.GRAB_ROW_MAX_AGE_MS, GRAB_ROW_MAX_AGE_MS, 'the record and the check read one number')
+  const key = `${TARGET.anilistId}:1`
+  const row = (status, age) => ({ anilistId: TARGET.anilistId, episode: 1, status, hash: HASH_B, updatedAt: Date.now() - age })
+  for (const status of ['queued', 'downloading', 'ready']) {
+    // Within its age: held.
+    freshPoll()
+    ledger.grabs[key] = row(status, GRAB_ROW_MAX_AGE_MS - 60_000)
+    await poll()
+    assert.deepEqual([taken(), index.asked], [[], []], `a ${status} row within its age holds its episode`)
+    // Past it, with the record still loaded (the app was not restarted): the episode is looked at like any other.
+    freshPoll()
+    ledger.grabs[key] = row(status, GRAB_ROW_MAX_AGE_MS + 60_000)
+    await poll()
+    assert.deepEqual(taken(), [HASH_A], `a ${status} row past its age no longer holds its episode`)
+  }
+})
+
 // —— Home's "Download missing episodes" (half-built audit HB06): every show with an episode waiting, not only today's; said ——
 await ok('"Download missing episodes" looks at every show with an episode waiting (not only shows airing today), with automatic downloads off too, and leaves a running download alone', async () => {
   freshPoll()
@@ -1018,7 +1040,7 @@ await ok('"Download missing episodes" looks at every show with an episode waitin
   }
   // An episode that is already downloading is not taken a second time, and one the viewer removed stays removed.
   freshPoll()
-  ledger.grabs[`${TARGET.anilistId}:1`] = { anilistId: TARGET.anilistId, episode: 1, status: 'downloading', hash: HASH_A }
+  ledger.grabs[`${TARGET.anilistId}:1`] = { anilistId: TARGET.anilistId, episode: 1, status: 'downloading', hash: HASH_A, updatedAt: Date.now() }
   out = await client.checkMissingNow()
   assert.deepEqual([out.ok, out.enqueued, taken()], [true, 0, []])
   freshPoll()
