@@ -3,7 +3,7 @@ import { loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents, sta
 import { writable } from 'simple-store-svelte'
 import { torrentMediaIdForFiles } from '@/modules/torrentEpisodes.js'
 import { playGuessRefuted } from '@/modules/anime/playGuess.js'
-import { provenSpan, spanHolds, proofsAgree, recordHoldsEpisode, provenFileOf } from '@/modules/anime/joinedFile.js'
+import { provenSpan, spanHolds, proofsAgree, recordHoldsEpisode, provenFileOf, provenPaths } from '@/modules/anime/joinedFile.js'
 
 // The cache is structured as an array of objects with the following properties: { hash, mediaId, episodeRange: { first, last }, episode, season, parseObject, files: [{ mediaId, episodeRange: { first, last }, episode, season, parseObject, fileHash, cachedAt, updatedAt, locked, failed, seasonalRuntimeVerified }], cachedAt, updatedAt, locked, failed }
 const hashes = writable(cache.getEntry(caches.HISTORY, 'animeResolvedHash') || [])
@@ -238,6 +238,15 @@ export function provenFileHash (hash, mediaId, episode) {
   const item = hashes.value.find((entry) => String(entry?.hash || '').toLowerCase() === wanted)
   return provenFileOf(item?.files, mediaId, episode)?.fileHash || null
 }
+
+/**
+ * What the stored proofs say a file on disk is (joinedFile.js `provenPaths`), for the Library's scan: a file the server
+ * proved is listed as what it was proved to be, not as what its name reads as. `provenFileLookup` reads the proofs once
+ * for a whole scan.
+ */
+export const provenFileLookup = () => provenPaths(hashes.value)
+/** @param {unknown} diskPath */
+export const provenFileAtPath = (diskPath) => provenFileLookup()(diskPath)
 
 /**
  * The episode a download was played for is a guess written before its files were known. Once they are identified, a guess they

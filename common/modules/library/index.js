@@ -9,6 +9,7 @@
 import { getId } from '@/modules/anime/animehash.js'
 import { loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents } from '@/modules/torrent.js'
 import { planRemoval, torrentInfoByMedia } from './actions.js'
+import { holdsEpisode } from '@/modules/anime/joinedFile.js'
 import { COMMON } from '@/modules/bridge.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { getLibraryRoots, scanLibraryFolders, loadDefaultDownloadFolder } from './scan.js'
@@ -58,7 +59,8 @@ export function torrentHashesForEpisode (mediaId, episode) {
     if (!item) continue
 
     if (Array.isArray(item.files) && item.files.length) {
-      if (item.files.some(f => f.mediaId === mediaId && Number(f.episode) === ep)) hashSet.add(hash)
+      // A file proved to hold several episodes is each one's download (anime/joinedFile.js).
+      if (item.files.some(f => f.mediaId === mediaId && (Number(f.episode) === ep || holdsEpisode(f, ep)))) hashSet.add(hash)
     } else if (item.mediaId === mediaId && Number(item.episode) === ep) {
       hashSet.add(hash)
     }
