@@ -1,5 +1,6 @@
 <script>
   import { onMount, onDestroy } from 'svelte'
+  import { listStatusName } from '@/modules/listStatusNames.js'
   import { airingAt, getAiringInfo, formatMap, getMediaMaxEp, statusColorMap, formatAiringWeekday, formatAiringClock } from '@/modules/anime/anime.js'
   import { click } from '@/modules/lib/click.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
@@ -62,7 +63,7 @@
         <div class='px-15 py-10 bg-very-dark'>
           <h5 class='m-0 text-white text-capitalize font-weight-bold title'>
             {#if media.mediaListEntry?.status}
-              <div style:--statusColor={statusColorMap[media.mediaListEntry.status]} class='list-status-circle d-inline-flex overflow-hidden mr-5' title={media.mediaListEntry.status} />
+              <div style:--statusColor={statusColorMap[media.mediaListEntry.status]} class='list-status-circle d-inline-flex overflow-hidden mr-5' title={listStatusName(media.mediaListEntry.status)} />
             {/if}
             {anilistClient.title(media)}
           </h5>

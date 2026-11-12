@@ -84,7 +84,7 @@
       icon: Puzzle
     },
     releases: {
-      name: 'Releases',
+      name: 'Download choice',
       icon: SlidersHorizontal
     },
     seasonal: {
