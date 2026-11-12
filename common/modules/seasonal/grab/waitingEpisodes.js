@@ -41,20 +41,23 @@ export const CHECKED_STATUSES = ['CURRENT', 'REPEATING', 'PLANNING', 'PAUSED']
  * @param {{ status?: string | null, autoGrab?: boolean, adultRefused?: boolean, asked?: boolean }} o `status`: the show's list
  *   status, if it is on a list; `adultRefused`: the show is one the viewer's adult-content setting refuses (nsfwHosts.js
  *   `classifyNsfwMode` gives null); `asked`: the viewer asked for this show's episode
- * @returns {'arrives' | 'note' | null}
+ *   `notes`: false when the viewer switched Download Notifications off: the app then tells nobody, so it does not say it will
+ * @returns {'arrives' | 'note' | 'look' | null} 'look': the app keeps looking and will tell nobody (the notifications are off)
  */
-export function waitPromise ({ status = null, autoGrab = false, adultRefused = false, asked = false } = {}) {
+export function waitPromise ({ status = null, autoGrab = false, adultRefused = false, asked = false, notes = true } = {}) {
   if (adultRefused) return null
   if (asked) return 'arrives'
   if (status && NEVER_STATUSES.has(status)) return null
-  return autoGrab && status && CHECKED_STATUSES.includes(status) ? 'arrives' : 'note'
+  if (autoGrab && status && CHECKED_STATUSES.includes(status)) return 'arrives'
+  // A promise the app would not keep is not made (half-built audit HB10): with the notifications off no Inbox line is sent.
+  return notes === false ? 'look' : 'note'
 }
 /**
  * The release window's lines for an episode with nothing to download: what is the matter, then what the app will do about it
  * (`waitPromise`), or nothing more when it will do nothing. Owner 2026-11-11 answered "what" to "It will arrive by itself when
  * someone shares it."; and the "no release found" case now says what happens too, as the "nobody online" case did.
  * @param {'none' | 'unshared'} ending no release was ever found / copies exist but nobody who has one is online
- * @param {'arrives' | 'note' | null | undefined} promised
+ * @param {'arrives' | 'note' | 'look' | null | undefined} promised
  * @returns {string[]}
  */
 export function emptyWindowLines (ending, promised) {
@@ -62,6 +65,7 @@ export function emptyWindowLines (ending, promised) {
   const first = unshared ? 'This episode was uploaded, but nobody who has it is online right now.' : 'Nobody has uploaded this episode yet.'
   if (promised === 'arrives') return [first, unshared ? 'Shiru keeps looking and will download it for you as soon as someone is.' : 'Shiru keeps looking and will download it for you when it is there.']
   if (promised === 'note') return [first, unshared ? 'Shiru keeps looking and will tell you in the Inbox as soon as it can be downloaded.' : 'Shiru keeps looking and will tell you in the Inbox when it is there.']
+  if (promised === 'look') return [first, 'Shiru keeps looking. Download Notifications are switched off in Settings, so it will not tell you: look here again later.']
   return [first]
 }
 /** AutoGrab record statuses that mean the episode is taken (downloading, downloaded, or handed to Usenet). */

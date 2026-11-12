@@ -446,7 +446,7 @@
   // the Inbox; a Completed or Dropped show is promised nothing and is not stored.
   // Read from the viewer's list (waitPromiseFor), for the show the window is open on; unknown until it is read, and then nothing is
   // promised or stored yet.
-  /** @type {'arrives' | 'note' | null | undefined} */
+  /** @type {'arrives' | 'note' | 'look' | null | undefined} */
   let promised
   let promisedFor = null
   // Read again when the viewer asks for the show ("Download when available") or stops, wherever that click was: this window, the
@@ -1289,7 +1289,7 @@
                release exists, for a show that is not downloaded for by itself (owner 2026-11-11). -->
           {#if rankMode && search?.media?.id && (errorResult.notAired || emptyEnding === 'none')}
             <div class='text-center when-available' class:after-streams={errorResult.officialOnly && streams.length}>
-              <WhenAvailableButton media={search.media} episode={search.episode} aired={!errorResult.notAired} offer={promised === 'note'} on:change={() => { promisedFor = null }} />
+              <WhenAvailableButton media={search.media} episode={search.episode} aired={!errorResult.notAired} offer={promised === 'note' || promised === 'look'} on:change={() => { promisedFor = null }} />
             </div>
           {/if}
           <!-- No download of the episode at all, but the show streams officially (coordinator 2026-11-10: 10 of 30 sampled episodes with
@@ -1335,7 +1335,7 @@
     {#if emptyEnding === 'unshared'}
       <div class='text-center text-muted font-size-16 py-20 px-20'>
         {#each emptyWindowLines('unshared', promised) as line}<div>{line}</div>{/each}
-        <div class='mt-10'><WhenAvailableButton media={search.media} episode={search.episode} aired={true} offer={promised === 'note'} on:change={() => { promisedFor = null }} /></div>
+        <div class='mt-10'><WhenAvailableButton media={search.media} episode={search.episode} aired={true} offer={promised === 'note' || promised === 'look'} on:change={() => { promisedFor = null }} /></div>
       </div>
     {/if}
     <!--

@@ -92,7 +92,7 @@ export const automaticDownloads = () => { const s = getSeasonalSettings(); retur
  */
 export async function waitPromiseFor (anilistId) {
   const entry = (await listEntries()).find((e) => Number(e?.media?.id) === Number(anilistId))
-  return waitPromise({ status: entry?.status || entry?.media?.mediaListEntry?.status || null, autoGrab: automaticDownloads(), adultRefused: adultRefused(anilistId, entry?.media), asked: asked(anilistId) != null })
+  return waitPromise({ notes: getSeasonalSettings().grabNotify !== false, status: entry?.status || entry?.media?.mediaListEntry?.status || null, autoGrab: automaticDownloads(), adultRefused: adultRefused(anilistId, entry?.media), asked: asked(anilistId) != null })
 }
 
 /**
