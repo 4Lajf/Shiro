@@ -28,52 +28,126 @@ export async function codeFingerprint (code) {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-const REMOTE = '(https?:\\/\\/[^"\'`\\s)]+)'
-const STATIC_LOAD = new RegExp(`\\b(?:import|export)\\b(?:[^"'\`;()]*?\\bfrom\\b)?\\s*(["'\`])${REMOTE}\\1`, 'g')
-const DYNAMIC_LOAD = new RegExp(`\\bimport\\s*\\(\\s*(["'\`])${REMOTE}\\1`, 'g')
-const DYNAMIC_UNNAMED = /\bimport\s*\(\s*(?!["'`)\s])/g
-const SCRIPT_LOAD = /\bimportScripts\s*\(([^)]*)\)/g
+const REMOTE = /^(?:https?:)?\/\/([^/?#\s]+)/i
+/** Between a word and its opening bracket: spaces and comments (`import/**\/("...")` is still an import). */
+const GAP = '(?:\\s|\\/\\*[\\s\\S]*?\\*\\/)*'
+const STATIC_LOAD = /\b(?:import|export)\b(?:[^"'`;()]*?\bfrom\b)?\s*(["'`])((?:\\[\s\S]|(?!\1)[^\\])*)\1/g
+const DYNAMIC_LOAD = new RegExp(`\\bimport${GAP}\\(`, 'g')
+const SCRIPT_LOAD = new RegExp(`\\bimportScripts${GAP}\\(`, 'g')
+const WORKER = new RegExp(`\\bnew\\s+(?:Shared)?Worker${GAP}\\(`, 'g')
+const TIMER = new RegExp(`\\bset(?:Timeout|Interval)${GAP}\\(`, 'g')
+/** Ways to make code out of text or bytes while running: eval (also `(0, eval)(...)`), the Function constructor reached by name or through `.constructor(...)`, and WebAssembly. */
+const BUILDERS = [
+  new RegExp(`\\beval${GAP}(?:\\)${GAP})?\\(`, 'g'),
+  new RegExp(`\\bFunction${GAP}\\(`, 'g'),
+  new RegExp(`\\.${GAP}constructor${GAP}\\(`, 'g'),
+  /\bWebAssembly\s*\.\s*(?:instantiate|instantiateStreaming|compile|compileStreaming|Module)\b/g
+]
 
 /**
- * The other code an extension's code loads each time it runs, read from its text: a static `import ... from "https://..."`
- * (or `export ... from`), an `import("https://...")`, an `importScripts(...)`. The app fetched, checked and pinned only the code
- * it was given; what that code loads from elsewhere can change at any time and is never seen by the app.
- * Read from the text, so on the careful side: such a line inside a comment or a string counts too. A load whose address is not
- * written out (`import(address)`) is counted without a host.
+ * The other code an extension's code loads or can build each time it runs, read from its text. The app fetched, checked and
+ * pinned only the code it was given; what that code loads from elsewhere can change at any time and is never seen by the app.
+ * - `hosts`: where a load's address is written out in one piece: a static `import ... from "https://..."` (or `export ... from`),
+ *   `import("https://...")`, `importScripts("https://...")`, `new Worker("https://...")`, also written `//host/...` or with
+ *   escapes in it;
+ * - `unnamed`: loads whose address the code works out as it runs: `import(address)`, an address joined from pieces or with a
+ *   value put into it, a blob made from fetched text;
+ * - `builds`: ways to make code out of text or bytes while running: `eval`, `new Function`, `.constructor(...)`, a timer given
+ *   text instead of a function, a worker made from anything but a written address, WebAssembly, a `data:` module.
+ * Read from the text, so on the careful side (such a line inside a comment or a string counts too) and never complete: code can
+ * hide any of these, and an extension can fetch anything from the network without loading it as code. The question says so.
  * @param {unknown} code
- * @returns {{ count: number, hosts: string[], unnamed: number }} `hosts`: where from, each once, in order of appearance;
- *   `unnamed`: loads whose address the code works out as it runs
+ * @returns {{ count: number, hosts: string[], unnamed: number, builds: number }} `count`: everything found
  */
 export function remoteLoads (code) {
   const text = typeof code === 'string' ? code : ''
   const hosts = []
-  let count = 0
+  let named = 0
   let unnamed = 0
-  const note = (address) => {
-    count++
-    let host = ''
-    try { host = new URL(address).host } catch { host = '' }
-    if (!host) unnamed++
-    else if (!hosts.includes(host)) hosts.push(host)
+  let builds = 0
+  /** A string as the engine would read it: its escapes turned into the characters they stand for. */
+  const plain = (literal) => literal.replace(/\\u\{([0-9a-f]+)\}|\\u([0-9a-f]{4})|\\x([0-9a-f]{2})|\\([\s\S])/gi, (_, a, b, c, d) => {
+    if (d !== undefined) return d
+    try { return String.fromCodePoint(parseInt(a || b || c, 16)) } catch { return '' }
+  })
+  /** One written address: a place to load from, code carried in the address itself, or neither (a file of the extension's own). */
+  const address = (literal) => {
+    const value = plain(literal).trim()
+    const remote = REMOTE.exec(value)
+    if (remote) { named++; const host = remote[1].toLowerCase(); if (!hosts.includes(host)) hosts.push(host) } else if (/^(?:data|javascript):/i.test(value)) builds++
+    else if (/^blob:/i.test(value)) unnamed++
   }
-  for (const match of text.matchAll(STATIC_LOAD)) note(match[2])
-  for (const match of text.matchAll(DYNAMIC_LOAD)) note(match[2])
-  for (const _ of text.matchAll(DYNAMIC_UNNAMED)) { count++; unnamed++ }
+  /** Skip spaces and comments from `at`. */
+  const skip = (at) => {
+    for (;;) {
+      while (at < text.length && /\s/.test(text[at])) at++
+      if (text.startsWith('/*', at)) { const end = text.indexOf('*/', at + 2); at = end < 0 ? text.length : end + 2 } else return at
+    }
+  }
+  /**
+   * The first argument after an opening bracket at `at`: `{ literal }` when it is one string written out and nothing else,
+   * `{ worked: true }` when it is anything the code works out (a name, a call, pieces joined, a value put into a template),
+   * `{ start }` with how it begins for the rest, null when there is none.
+   */
+  const firstArgument = (at) => {
+    at = skip(at)
+    const quote = text[at]
+    if (quote === ')' || at >= text.length) return null
+    if (quote !== '"' && quote !== "'" && quote !== '`') return { worked: true, start: text.slice(at, at + 12) }
+    let end = at + 1
+    while (end < text.length && text[end] !== quote) end += text[end] === '\\' ? 2 : 1
+    const literal = text.slice(at + 1, end)
+    const next = text[skip(end + 1)]
+    if ((quote === '`' && literal.includes('${')) || (next !== ')' && next !== ',' && next !== undefined)) return { worked: true, start: quote }
+    return { literal }
+  }
+
+  for (const match of text.matchAll(STATIC_LOAD)) address(match[2])
+  for (const match of text.matchAll(DYNAMIC_LOAD)) {
+    const argument = firstArgument(match.index + match[0].length)
+    if (argument?.worked) unnamed++
+    else if (argument) address(argument.literal)
+  }
   for (const match of text.matchAll(SCRIPT_LOAD)) {
-    const named = [...match[1].matchAll(new RegExp(`(["'\`])${REMOTE}\\1`, 'g'))]
-    if (named.length) for (const address of named) note(address[2])
-    else { count++; unnamed++ }
+    // Every argument is a script: read the written addresses up to the closing bracket; with none written, it is worked out.
+    const from = match.index + match[0].length
+    const upTo = text.indexOf(')', from)
+    const written = [...text.slice(from, upTo < 0 ? text.length : upTo).matchAll(/(["'`])((?:\\[\s\S]|(?!\1)[^\\])*)\1/g)]
+    const before = named + builds + unnamed
+    for (const literal of written) address(literal[2])
+    if (named + builds + unnamed === before) unnamed++
   }
-  return { count, hosts, unnamed }
+  for (const match of text.matchAll(WORKER)) {
+    const argument = firstArgument(match.index + match[0].length)
+    if (!argument) continue
+    if (argument.worked) builds++
+    else address(argument.literal)
+  }
+  for (const match of text.matchAll(TIMER)) {
+    // A timer given text runs that text as code; one given a function (a name, an arrow, `function`) does not.
+    const argument = firstArgument(match.index + match[0].length)
+    if (argument && (argument.literal !== undefined || /^["'`]|^await\b/.test(argument.start || ''))) builds++
+  }
+  for (const builder of BUILDERS) builds += [...text.matchAll(builder)].length
+  return { count: named + unnamed + builds, hosts, unnamed, builds }
 }
 
-/** The plain sentence for a code's loads, '' when it has none. @param {ReturnType<typeof remoteLoads>} loads */
+/** The plain sentence for a code's loads is built below. */
+/**
+ * The question's words for what the reading found, '' when it found nothing. Honest about its limit: the app read the text it
+ * was given, and an extension can fetch anything from the network while it runs.
+ * @param {ReturnType<typeof remoteLoads>} loads
+ */
 export function remoteLoadsSentence (loads) {
   if (!loads?.count) return ''
   const places = [...loads.hosts.slice(0, 3), ...(loads.hosts.length > 3 ? [`${loads.hosts.length - 3} more place${loads.hosts.length - 3 === 1 ? '' : 's'}`] : []),
     ...(loads.unnamed && !loads.hosts.length ? ['an address it picks as it runs'] : loads.unnamed ? ['addresses it picks as it runs'] : [])]
   const from = places.length > 1 ? `${places.slice(0, -1).join(', ')} and ${places.at(-1)}` : places[0]
-  return `This extension loads more code from ${from} every time it runs. Shiru cannot check that code.`
+  const found = [
+    ...(places.length ? [`It loads more code from ${from} every time it runs.`] : []),
+    ...(loads.builds ? [places.length ? 'It can also build or load more code while it runs.' : 'It can build or load more code while it runs.'] : [])
+  ]
+  return `Shiru read this extension's code. ${found.join(' ')} An extension can fetch anything from the network while it runs. Use it only if you trust where it comes from.`
 }
 
 /** What marks one version of an extension's description: its version and where its updates come from. @param {any} config */
