@@ -352,7 +352,7 @@ export default class Helper {
       const error = '\n' + plainStatusLine({ status: 429 })
       debug(`Error: Failed to update user list${who} with: ${description.replace(/\n/g, ', ')} ${error}`)
       if (settings.value.toasts.includes('All') || settings.value.toasts.includes('Errors')) {
-        toast.error('Failed to Update List' + who, {
+        toast.error('Your list was not updated' + who, {
           description: description + error,
           duration: 9000
         })

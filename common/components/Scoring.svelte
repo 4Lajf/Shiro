@@ -151,7 +151,7 @@
       const error = '\n' + plainStatusLine({ status: 429 })
       debug(`Error: Failed to ${(save ? 'update' : 'delete title from')} user list${who} with: ${description.replace(/\n/g, ', ')} ${error}`)
       if (settings.value.toasts.includes('All') || settings.value.toasts.includes('Errors')) {
-        toast.error('Failed to ' + (save ? 'Update' : 'Delete') + ' List' + who, {
+        toast.error((save ? 'Your list was not updated' : 'The show was not removed from your list') + who, {
           description: description + error,
           duration: 9000
         })
@@ -195,7 +195,7 @@
 
 
 <div class='score-dropdown {viewAnime ? `z-10` : `z-1`} {$$restProps.class}' class:ml-10={!$$restProps.class}>
-  <button type='button' id='list-btn' data-placement={previewAnime ? 'top-right' : 'top'} title='List Editor' class='btn scoring-btn font-size-{viewAnime ? `20 btn-lg` : `16`} btn-square shadow-none border-0 d-flex align-items-center justify-content-center' class:bg-dark-light={!previewAnime} use:click={() => toggleModal({ toggle: !$showModal })} disabled={disabled || !Helper.isAuthorized()}>
+  <button type='button' id='list-btn' data-placement={previewAnime ? 'top-right' : 'top'} title='Your list entry' class='btn scoring-btn font-size-{viewAnime ? `20 btn-lg` : `16`} btn-square shadow-none border-0 d-flex align-items-center justify-content-center' class:bg-dark-light={!previewAnime} use:click={() => toggleModal({ toggle: !$showModal })} disabled={disabled || !Helper.isAuthorized()}>
     {#if media?.mediaListEntry}
       <PencilLine size='1.7rem' />
     {:else}
@@ -205,7 +205,7 @@
   {#if Helper.isAuthorized()}
     <div bind:this={scoringModal} class='modal scoring position-absolute bg-very-dark shadow-lg rounded-3 p-20 z-30 {$showModal ? `visible` : `invisible`} {!previewAnime && !viewAnime ? `banner ${SUPPORTS.isAndroid ? `ml--255` : ``}` : !previewAnime ? `viewAnime` : `previewAnime`} {(!previewAnime || !viewAnime) ? `w-auto h-auto` : ``}' use:click={() => {}}>
       <div class='d-flex justify-content-between align-items-center mb-2'>
-        <h5 class='font-weight-bold'>List Editor</h5>
+        <h5 class='font-weight-bold'>Your list entry</h5>
         <button type='button' class='btn btn-square d-flex align-items-center justify-content-center' use:click={() => toggleModal({ toggle: false })}><X size='1.7rem' strokeWidth='3'/></button>
       </div>
       <div class='modal-body'>

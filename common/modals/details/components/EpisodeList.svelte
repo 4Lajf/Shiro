@@ -252,7 +252,7 @@
           return null
         }
         const zeroEpisode = findZeroEpisode(title, mappings?.episodes)
-        zeroSummary = zeroEpisode?.summary || zeroEpisode?.[0]?.summary || zeroEpisode?.overview || zeroEpisode?.[0]?.overview || 'This is a zero episode which means a prequel, prologue or a teaser which may be important to the story.'
+        zeroSummary = zeroEpisode?.summary || zeroEpisode?.[0]?.summary || zeroEpisode?.overview || zeroEpisode?.[0]?.overview || 'Episode 0: a prequel, prologue or teaser that may matter to the story.'
         lastDuration = zeroEpisode?.length || zeroEpisode?.[0]?.length || lastDuration
       }
       if (zeroEpisode && episode === 1 && /episode\s*0/i.test(newTitle?.en || newTitle?.['x-jat'] || (typeof oldTitle === 'string' ? oldTitle : ''))) {

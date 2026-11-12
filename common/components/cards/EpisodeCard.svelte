@@ -229,7 +229,7 @@
               </div>
             {/if}
             <div class='text-muted font-size-12 title overflow-hidden'>
-              Confidence: {Math.round(data.similarity * 100)}%
+              Match: {Math.round(data.similarity * 100)}% sure
             </div>
           {/if}
         </div>

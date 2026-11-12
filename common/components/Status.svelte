@@ -12,7 +12,7 @@
   $: void $profiles
   $: hasAniSession = !!(alToken?.token && !alToken?.reauth)
   $: offerAniLogin = $status === 'offline_anilist' && !hasAniSession
-  $: outageLabel = $status === 'offline' ? 'Offline' : offerAniLogin ? 'AniList limited' : 'AniList Outage'
+  $: outageLabel = $status === 'offline' ? 'Offline' : offerAniLogin ? 'AniList limited' : 'AniList is not answering'
   $: {
     const root = document.documentElement
     if ($status.match(/offline/i)) root.style.setProperty('--wrapper-offset', 'calc(var(--statusbar-height) + var(--safe-area-top))')

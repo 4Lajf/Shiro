@@ -143,18 +143,22 @@ const TORRENT_NOTICES = /** @type {Array<[RegExp, string | ((m: RegExpMatchArray
   [/^Rescan complete: (\d+) missing torrents found, (\d+) removed/i, (m) => `Check done: ${m[1]} missing, ${m[2]} removed from the list.`],
   [/^A Magnet Link has been detected/i, 'Adding the download. Its files will show shortly.'],
   [/^Reannounce successful for (.+)$/i, (m) => `Looking again for people sharing ${m[1]}.`],
-  [/^Tracker \S+ is not answering, so its seeder counts are unknown for the next (\d+) minutes/i, (m) => `Some sharing counts are missing for the next ${m[1]} minutes.`],
+  [/^Tracker \S+ is not answering, so its seeder counts are unknown for the next (\d+) minutes/i, (m) => `For the next ${m[1]} minutes Shiru cannot count how many people are sharing some downloads.`],
   [/^Failed to update seeder counts/i, 'Could not count who is sharing right now.'],
-  [/^Availability Warning!/i, 'Few people are sharing this release, so it may stop to load while playing.'],
-  [/^This torrent is already queued and downloading in the background/i, 'This one is already downloading.']
+  [/^Availability Warning!/i, 'Few people are sharing this one, so it may pause to load while you watch.'],
+  [/^This torrent is already queued and downloading in the background/i, 'This one is already downloading.'],
+  // The safety notices are worded in torrentSafety.js, the server's file: said plainly here until its words change there.
+  [/^Blocked unsafe torrent \(dangerous files detected\)/i, 'Blocked an unsafe download: it contains dangerous files.'],
+  [/^Blocked unsafe torrent: contains (.+)\. Shiru never downloads executables or scripts\.$/i, (m) => `Blocked an unsafe download: it contains ${m[1]}. Shiru never downloads programs or scripts.`],
+  [/^Skipped unsafe files: (.+)\. Shiru never downloads executables or scripts\.$/i, (m) => `Skipped unsafe files: ${m[1]}. Shiru never downloads programs or scripts.`]
 ])
 
 /**
  * Warnings and errors the engine words itself for the viewer (client/core/webtorrent.js: no free space, files that could not be
  * deleted, no one to download from; common/modules/torrentSafety.js: an unsafe release). They say what happened and what to do, so
- * they are shown as written (2026-11-11: each had become "A download ran into a problem.").
+ * they are shown as written (2026-11-11: each had become the fixed "A download ran into a problem." line).
  */
-const TORRENT_OWN = [/^Not enough free space for /, /^Some files of .+ could not be deleted/, /^Blocked unsafe torrent/, /^Skipped unsafe files/, /^No peers found/]
+const TORRENT_OWN = [/^Not enough free space for /, /^Some files of .+ could not be deleted/, /^Blocked an unsafe download/, /^Skipped unsafe files/, /^Nobody who has this file is online/]
 
 /**
  * A download engine notice as the viewer sees it: a plain title and line. A known notice is reworded; one the engine words itself
@@ -171,7 +175,7 @@ export function plainTorrentNotice (type, message) {
     if (m) return { title: 'Downloads', description: typeof words === 'function' ? words(m) : words }
   }
   if (TORRENT_OWN.some((pattern) => pattern.test(text))) return { title: 'Downloads', description: text }
-  if (type === 'warn' || type === 'error') return { title: 'Downloads', description: 'A download ran into a problem.' }
+  if (type === 'warn' || type === 'error') return { title: 'Downloads', description: 'A download ran into a problem. Open Downloads in the Library to see which one.' }
   return { title: 'Downloads', description: text }
 }
 
@@ -186,7 +190,7 @@ export function plainUsenetError (raw) {
   if (/URL not configured|address/i.test(text)) return "Your Usenet app's address is not set. Add it in Settings."
   if (/HTTP (401|403)|api ?key|unauthori/i.test(text)) return 'Your Usenet app turned it down. Check its address and key in Settings.'
   if (/HTTP \d{3}|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|fetch failed/i.test(text)) return 'Your Usenet app is not answering. Check that it is running.'
-  if (/no longer holds the files/i.test(text)) return "This Usenet copy no longer has the episode's files. Pick another release."
+  if (/no longer holds the files/i.test(text)) return "This Usenet download no longer has the episode's files. Choose another one."
   if (/could not be fetched|No NZB content|requires NZB content/i.test(text)) return 'The Usenet file could not be downloaded. Try again in a minute.'
   if (/rejected/i.test(text)) return 'Your Usenet app did not accept it.'
   return 'Your Usenet app did not take it.'
@@ -213,8 +217,8 @@ export function plainSyncplayError (raw) {
  * @returns {string}
  */
 export function plainFileError (raw) {
-  if (/No playable files/i.test(String(raw || ''))) return 'This download has no video Shiru can play. Pick another release.'
-  return 'Shiru could not open this download. Try again, or pick another release.'
+  if (/No playable files/i.test(String(raw || ''))) return 'This download has no video Shiru can play. Choose another one.'
+  return 'Shiru could not open this download. Try again, or choose another one.'
 }
 
 /**
@@ -237,7 +241,7 @@ export function ownLines (text) {
  * wrong."
  */
 const OWN_LIST_NOT_LOADED = /^Failed to load your (AniList |MyAnimeList )?anime lists?\b/
-const OWN_SHOWN_AS_WRITTEN = [/^Not signed in to (AniList|MyAnimeList)\. /, /^(AniList|MyAnimeList) session has expired\. /]
+const OWN_SHOWN_AS_WRITTEN = [/^Not signed in to (AniList|MyAnimeList)\. /, /^Your (AniList|MyAnimeList) sign-in has expired\. /]
 
 /**
  * Whether a text the card is about to show is the app's own line (about the viewer's list or sign-in). Such a line is the whole

@@ -140,7 +140,7 @@
               </div>
             {/if}
             <div class='text-muted font-size-12 title overflow-hidden'>
-              Confidence: {Math.round(data.similarity * 100)}%
+              Match: {Math.round(data.similarity * 100)}% sure
             </div>
           {/if}
         </div>
@@ -169,14 +169,14 @@
   <div class='overlay position-absolute w-full h-200 z-40 d-flex flex-column justify-content-center align-items-center transition-opacity' class:transparent={!prompt}>
     <p class='ml-20 mr-20 font-size-24 text-white text-center'>
       {#if !media?.mediaListEntry?.progress}
-        You Haven't Watched Any Episodes Yet!
+        You haven't watched any episodes yet
       {:else}
-        Your Current Progress Is At <b>Episode {media?.mediaListEntry?.progress - (zeroEpisode ? 1 : 0)}</b>
+        You're at <b>Episode {media?.mediaListEntry?.progress - (zeroEpisode ? 1 : 0)}</b>
       {/if}
     </p>
     <button class='cont-button btn btn-lg btn-secondary w-250 text-dark font-weight-bold shadow-none border-0 d-flex align-items-center justify-content-center mt-10' tabindex={!prompt ? '-1' : '0'} use:click={() => { data.onclick() || modal.open(modal.ANIME_DETAILS, media) }}>
       <Play class='mr-10' fill='currentColor' size='1.6rem' />
-      Continue Anyway?
+      Continue anyway
     </button>
    </div>
 </div>

@@ -155,8 +155,8 @@
     }
     if ('audioTracks' in HTMLVideoElement.prototype) {
       if (!video.audioTracks.length) {
-        toast.error('This release cannot be played', {
-          description: 'Its sound is in a format Shiru cannot play. Try another release, or turn off "Play the Best One Without Asking" in Settings → Extensions.'
+        toast.error('This one cannot be played', {
+          description: 'Its sound is in a format Shiru cannot play. Try another one, or turn off "Play the Best One Without Asking" in Settings → Extensions.'
         })
       } else if (video.audioTracks.length > 1) {
         const preferredTrack = [...video.audioTracks].find(({ language }) => language === $settings.audioLanguage)
@@ -1525,7 +1525,7 @@
           saveAnimeProgress(true)
           toast.error('This video cannot be played', {
             raw: target.error,
-            description: 'It could not be loaded, or its format is not supported. Try another release, or turn off "Play the Best One Without Asking" in Settings → Extensions.',
+            description: 'It could not be loaded, or its format is not supported. Try another one, or turn off "Play the Best One Without Asking" in Settings → Extensions.',
             duration: 30_000
           })
         }
@@ -1587,7 +1587,7 @@
       } : undefined
        activity = {
         details,
-        state: (details && (np.media?.format === 'MOVIE' && (np.media?.episodes ?? 0) <= 1 ? 'The Movie' : (np.episode ? 'Episode: ' + np.episode + (np.media?.episodes ? ' of ' + np.media.episodes : '') : 'Streaming the Universe'))),
+        state: (details && (np.media?.format === 'MOVIE' && (np.media?.episodes ?? 0) <= 1 ? 'The Movie' : (np.episode ? 'Episode: ' + np.episode + (np.media?.episodes ? ' of ' + np.media.episodes : '') : 'Watching'))),
         timestamps,
         party: {
           size: (np.episode && np.media?.episodes && [np.episode, np.media.episodes]) || undefined
@@ -1625,8 +1625,8 @@
     } else {
       activity = {
         timestamps: { start: Date.now() },
-        details: 'Streaming anime instantly',
-        state: 'Exploring the anime library...',
+        details: 'Watching anime',
+        state: 'Browsing',
         assets: {
           large_image: 'icon',
           large_text: 'https://github.com/RockinChaos/Shiru',
@@ -1780,7 +1780,7 @@
       {#if resolvePrompt}
         <div class='position-absolute text-monospace rounded skipPrompt d-flex flex-column align-items-center text-center bg-dark-light p-20 z-50 mt-60' class:w-500={SUPPORTS.isAndroid}>
           <div class='skipFont'>
-            Failed to <b>identify</b> the media from the file name, would you like to fix it?
+            Shiru could not tell which show this file is. Do you want to choose it?
           </div>
           <div class='d-flex justify-content-center mt-20'>
             <button class='btn btn-primary mx-2 mr-20 d-flex align-items-center justify-content-center' type='button' use:click={() => resolveResponse(true)}>
@@ -1794,7 +1794,7 @@
       {:else if skipPrompt}
         <div class='position-absolute text-monospace rounded skipPrompt d-flex flex-column align-items-center text-center bg-dark-light p-20 z-50 mt-60' class:w-500={SUPPORTS.isAndroid}>
           <div class='skipFont'>
-            This episode has been marked as a <b>{filler || recap}</b>, do you want to skip?
+            {#if filler}This episode is a <b>filler</b> (not part of the main story). Skip it?{:else}This episode is a <b>recap</b>. Skip it?{/if}
           </div>
           <div class='d-flex justify-content-center mt-20'>
             <button class='btn btn-primary mx-2 mr-20 d-flex align-items-center justify-content-center' type='button' use:click={() => skipResponse(true)}>
@@ -2020,16 +2020,16 @@
           ...(!externalPlayback ? [{
             icon: Milestone,
             label: 'Chapter Source',
-            value: $settings.playerChapterSkip === 'embedded' ? 'Embedded' : 'Aniskip',
+            value: $settings.playerChapterSkip === 'embedded' ? 'Video file' : 'AniSkip',
             children: [
               {
-                label: 'Embedded',
+                label: 'Video file',
                 value: $settings.playerChapterSkip === 'embedded' ? '✓' : undefined,
                 valueCSS: 'text-primary font-size-18 font-weight-very-bold',
                 onSelect: () => { $settings.playerChapterSkip = 'embedded'; chapters = embeddedChapters; }
               },
               {
-                label: 'Aniskip',
+                label: 'AniSkip',
                 value: $settings.playerChapterSkip === 'aniskip' ? '✓' : undefined,
                 valueCSS: 'text-primary font-size-18 font-weight-very-bold',
                 onSelect: () => { $settings.playerChapterSkip = 'aniskip'; findChapters(); }
@@ -2079,7 +2079,7 @@
           }] : []),
           ...(!externalPlayback ? [{
             icon: Contrast,
-            label: 'Video Debanding',
+            label: 'Deband Video',
             value: $settings.playerDeband ? 'On' : 'Off',
             onSelect: () => { $settings.playerDeband = !$settings.playerDeband }
           }] : []),

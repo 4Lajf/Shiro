@@ -6,8 +6,8 @@ export default class Discord {
   defaultStatus = {
     activity: {
       timestamps: { start: Date.now() },
-      details: 'Streaming anime instantly',
-      state: 'Enjoying an anime episode...',
+      details: 'Watching anime',
+      state: 'Watching an episode',
       assets: {
         large_image: 'icon',
         large_text: 'https://github.com/RockinChaos/Shiru',

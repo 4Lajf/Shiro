@@ -105,8 +105,8 @@
         <p class='font-scale-12 my-5 mr-40 text-muted text-break-word overflow-hidden line-2'>{file?.name || '—'}</p>
         <div class='d-flex align-items-center mt-5'>
             {#if playing}<span class='badge text-dark bg-duodenary'>Now Playing</span>{/if}
-            {#if file?.locked || file?.media?.locked}<span class='badge text-dark bg-success' class:ml-5={playing} title='Set by you'>Locked</span>{/if}
-            {#if failed}<span class='badge text-dark bg-danger-dim ml-auto h-27 mr-5 d-flex align-items-center justify-content-center' title='Show not recognised from the file name'>Failed</span>{/if}
+            {#if file?.locked || file?.media?.locked}<span class='badge text-dark bg-success' class:ml-5={playing}>Set by you</span>{/if}
+            {#if failed}<span class='badge text-dark bg-danger-dim ml-auto h-27 mr-5 d-flex align-items-center justify-content-center' title='Show not recognised from the file name'>Not recognised</span>{/if}
             {#if file?.media?.media?.format === 'MOVIE' && (file?.media?.media?.episodes ?? 0) <= 1}
                 <span class='badge text-dark bg-undenary h-27 mr-5 d-flex align-items-center justify-content-center' class:ml-auto={!failed}>Movie</span>
             {:else if episode && (file?.media?.media?.episodes !== 1 || episode !== 1) || episode === 0 || file?.media?.media?.episodes > 1 || (!file?.media?.media && failed)}
@@ -144,14 +144,14 @@
     <div class='prompt position-absolute w-full h-full z-40 d-flex flex-column align-items-center' class:visible={prompt} class:invisible={!prompt}>
         <p class='mx-20 font-scale-20 text-white text-center mt-auto mb-0'>
             {#if !$mediaCache[file?.media?.media?.id]?.mediaListEntry?.progress}
-                You Haven't Watched Any Episodes Yet!
+                You haven't watched any episodes yet
             {:else}
-                Your Current Progress Is At <b>Episode {$mediaCache[file?.media?.media?.id]?.mediaListEntry?.progress}</b>
+                You're at <b>Episode {$mediaCache[file?.media?.media?.id]?.mediaListEntry?.progress}</b>
             {/if}
         </p>
         <button type='button' class='cnt-button btn btn-lg btn-secondary w-230 h-33 text-dark font-scale-16 font-weight-bold shadow-none border-0 d-flex align-items-center mt-10 mb-auto' use:click={() => { prompt = false; modal.close(modal.FILE_MANAGER); playFile(file) } }>
             <Play class='mr-10' fill='currentColor' size='1.4rem' />
-            Continue Anyway?
+            Continue anyway
         </button>
     </div>
 </div>

@@ -36,7 +36,7 @@
   <div class='d-flex mt-10 mb-10'>
     <div class='mb-0 mr-5 ml-20'>
       <h3 class='mb-0 font-weight-bold text-white title font-size-24'>File Manager</h3>
-      <h5 class='mb-0 mt-0 text-muted info font-size-12'>Something didn't resolve correctly? Please open an issue on GitHub so we can investigate and fix it!</h5>
+      <h5 class='mb-0 mt-0 text-muted info font-size-12'>Is a file matched to the wrong show or episode? Correct it here.</h5>
     </div>
     <button type='button' class='btn btn-square ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0 mt-10 mr-10' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
   </div>

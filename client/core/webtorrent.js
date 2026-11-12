@@ -526,7 +526,7 @@ export default class TorrentClient extends WebTorrent {
       if (this.destroyed || torrent.destroyed) return
       // A torrent with everything it is wanted for needs no peer: a pack played for one episode is never whole.
       if (!this.wantedDone(torrent)) {
-        if (torrent.numPeers === 0 && this.networking !== 'offline') this.dispatchError('No peers found, try using a different torrent.')
+        if (torrent.numPeers === 0 && this.networking !== 'offline') this.dispatchError('Nobody who has this file is online. Choose another one.')
       }
     }, 30_000)
     this.timeouts.push(timeout)
@@ -754,7 +754,7 @@ export default class TorrentClient extends WebTorrent {
     if (torrent.staging && torrent.infoHash && !torrent._restoringFinished) this.dispatch('staging', torrent.infoHash)
     const timeout = setTimeout(() => {
       const seeders = torrent?.wires?.filter(wire => wire.isSeeder)?.length
-      if (!this.destroyed && !torrent.destroyed && torrent.current && !torrent.progress && !torrent.ready && torrent.numPeers === 0 && this.networking !== 'offline') this.dispatchError('No peers found, try using a different torrent.')
+      if (!this.destroyed && !torrent.destroyed && torrent.current && !torrent.progress && !torrent.ready && torrent.numPeers === 0 && this.networking !== 'offline') this.dispatchError('Nobody who has this file is online. Choose another one.')
       else if (!this.destroyed && !torrent.destroyed && torrent.current && !this.wantedDone(torrent) && torrent.progress < .95 && isValidNumber(seeders) && seeders < 5 && isValidNumber(torrent.numPeers) && torrent.numPeers < 25 && this.networking !== 'offline') this.dispatch('info', 'Availability Warning! This release is poorly seeded and likely will have playback issues such as buffering!')
     }, 30_000)
     this.timeouts.push(timeout)
@@ -1059,9 +1059,9 @@ export default class TorrentClient extends WebTorrent {
    * episode named, gets nothing more selected: it is not "queued and downloading", and the message says what is so.
    */
   alreadyHereMessage (torrent) {
-    if (torrent._streamOnly && !this.keepsFiles(torrent)) return 'This release is only being played and is not kept. Turn on Persist Files in Settings to keep what you play.'
+    if (torrent._streamOnly && !this.keepsFiles(torrent)) return 'This one is only being played and is not kept. Turn on Persist Files in Settings to keep what you play.'
     // With "Streamed Download" off a played release downloads whole, so the usual words fit it.
-    if (torrent._streamOnly && this.settings.torrentStreamedDownload) return 'This release is already in your downloads: what you played from it is kept. Nothing more was added.'
+    if (torrent._streamOnly && this.settings.torrentStreamedDownload) return 'This one is already in your downloads: what you played from it is kept. Nothing more was added.'
     return 'This torrent is already queued and downloading in the background...'
   }
 

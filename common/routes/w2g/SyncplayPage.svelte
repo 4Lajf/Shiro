@@ -190,7 +190,7 @@
       if (parsed.host) server = `${parsed.host}:${parsed.port || 8999}`
       if (parsed.room) room = parsed.room
       if (parsed.username) username = parsed.username
-      toast.message('Syncplay invite loaded — review and Connect')
+      toast.message('Invite filled in. Check it and press Connect.')
       return
     }
 
@@ -199,7 +199,7 @@
 
   async function connect () {
     if (SUPPORTS.isAndroid) {
-      toast.error('Syncplay Watch Together is desktop-only')
+      toast.error('Watch Together with Syncplay works only in the desktop app.')
       return
     }
     const parsed = parseServerAddress(server)
