@@ -78,6 +78,10 @@ await ok('the host\'s first download is asked about; nothing is added before the
   assert.equal(shown[0].title, 'Download what this lobby is watching?')
   assert.match(shown[0].description, /^\[Group\] Show - 05\.mkv\. /, 'the question names the download')
   assert.equal(shown[0].duration, Infinity, 'it stays until answered')
+  // A link with no name: the fingerprint in the form a person can compare, never all 40 characters.
+  const bare = display()
+  makeLobbyDownloads({ add: () => {}, show: bare.show }).offer(`magnet:?xt=urn:btih:${HASH}`)
+  assert.equal(bare.shown[0].description, `Fingerprint ${HASH.slice(0, 8)}…${HASH.slice(-4)}. The lobby's host chose it. "Don't download" also turns down what this host picks next.`)
 })
 
 await ok('"Download" adds that one pick; the host\'s next pick is asked about again, naming the new download', () => {

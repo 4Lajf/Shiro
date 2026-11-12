@@ -159,7 +159,9 @@ export function remoteLoadsSentence (loads) {
   const from = places.length > 1 ? `${places.slice(0, -1).join(', ')} and ${places.at(-1)}` : places[0]
   const found = [
     ...(places.length ? [`It loads more code from ${from} every time it runs.`] : []),
-    ...(loads.builds ? [places.length ? 'It can also build or load more code while it runs.' : 'It can build or load more code while it runs.'] : [])
+    // Said only when it is all the reading found (the "changed" question): a question that names a place the code loads from
+    // is long enough, and the building case is the line on the extension's card (`BUILDS_NOTE`).
+    ...(loads.builds && !places.length ? ['It can build or load more code while it runs.'] : [])
   ]
   return `Shiru read this extension's code. ${found.join(' ')} ${CLOSING}`
 }

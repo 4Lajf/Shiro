@@ -277,7 +277,7 @@ await ok('the reading of an extension\'s code: where it loads more code from, lo
   assert.equal(say(cases[12][0]), `${LEAD}It loads more code from an address it picks as it runs every time it runs.${CLOSING}`)
   assert.equal(say(cases[15][0]), `${LEAD}It loads more code from an address it picks as it runs every time it runs.${CLOSING}`, 'a value put into the address is not shown as a place')
   assert.equal(say(cases[19][0]), `${LEAD}It can build or load more code while it runs.${CLOSING}`)
-  assert.equal(say(cases[29][0]), `${LEAD}It loads more code from a.example, b.example, c.example, 2 more places and addresses it picks as it runs every time it runs. It can also build or load more code while it runs.${CLOSING}`)
+  assert.equal(say(cases[29][0]), `${LEAD}It loads more code from a.example, b.example, c.example, 2 more places and addresses it picks as it runs every time it runs.${CLOSING}`, 'with a place named, the building case is left to the line on the card')
   assert.equal(say('export default 1'), '')
 })
 
@@ -386,7 +386,7 @@ await ok('what is asked and what is only noted: loads from another place are ask
   assert.equal(await pins.checkedCode('k3', { name: 'Loader' }, both, {}), null, 'it does not run before the answer')
   assert.equal(put.length, 1)
   assert.equal(put[0].title, 'Loader loads more code')
-  assert.equal(put[0].description, `Shiru read this extension's code. It loads more code from cdn.example every time it runs. It can also build or load more code while it runs. ${CLOSING_SENTENCE}`)
+  assert.equal(put[0].description, `Shiru read this extension's code. It loads more code from cdn.example every time it runs. ${CLOSING_SENTENCE}`)
   assert.ok(!notes.some(([key]) => key === 'k3'))
   // Every question ends on what an extension can do: changed code in which nothing was found, and an update.
   assert.equal(await pins.checkedCode('k2', { name: 'Plain' }, 'export default class { v = 2 }', {}), null)

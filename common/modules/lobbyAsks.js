@@ -10,7 +10,7 @@
  *
  * Pure: the caller gives the question's display (`show`: the app's toast) and what joins or adds.
  */
-import { linkedMagnet } from './linkDownload.js'
+import { linkedMagnet, shortFingerprint } from './linkDownload.js'
 
 /**
  * The lobby code a link names, or '' when it names none. A code is letters and digits only (the app makes 16 of them).
@@ -83,7 +83,8 @@ export function makeLobbyDownloads ({ add, show }) {
       asking = true
       show('Download what this lobby is watching?', {
         id,
-        description: `${link.name || link.hash}. The lobby's host chose it. "Don't download" also turns down what this host picks next.`,
+        // A link with no name is shown by its fingerprint in the short form (linkDownload.js), as in "Add this download?".
+        description: `${link.name || `Fingerprint ${shortFingerprint(link.hash)}`}. The lobby's host chose it. "Don't download" also turns down what this host picks next.`,
         duration: Infinity,
         action: {
           label: 'Download',
