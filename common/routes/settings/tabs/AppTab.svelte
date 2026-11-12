@@ -6,7 +6,6 @@
   import { hideSecrets, withoutSecrets, keepLocalSecrets } from '@/modules/settingsSecrets.js'
   import { toast } from 'svelte-sonner'
   import PickerBenchSetting from '@/routes/settings/components/PickerBenchSetting.svelte'
-  import ForkCard from '@/routes/settings/components/ForkCard.svelte'
 
   async function importSettings() {
     try {
@@ -174,8 +173,6 @@
     </select>
   </div>
 </SettingCard>
-
-<ForkCard />
 
 <h4 class='mb-10 font-weight-bold'>Reset</h4>
 

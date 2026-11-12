@@ -8,8 +8,8 @@
   import { updateState } from '@/modals/UpdateModal.svelte'
   import Helper from '@/modules/providers/helper.js'
   import { settings } from '@/modules/settings.js'
-  import { COMMON } from '@/modules/bridge.js'
   import { toast } from 'svelte-sonner'
+  import { donatePressed } from '@/modules/forkNotice.js'
 
   /** @type {string} */
   export let item
@@ -43,7 +43,7 @@
    * @returns {() => void}
    */
   function getClick(item) {
-    if (item === 'DONATE') return () => { closeDrawer(); COMMON.openURI('https://github.com/sponsors/RockinChaos/') }
+    if (item === 'DONATE') return () => { closeDrawer(); donatePressed() }
     else if (item === 'UPDATE_DOWNLOADING') return () => { closeDrawer(); toast('The update will be ready shortly.') }
     else if (item === 'UPDATE_READY') {
       return () => {

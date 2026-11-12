@@ -7,14 +7,11 @@ import '@/typography.css'
 import '@/shiru.css'
 import { installTitleTips } from '@/modules/lib/hoverTip.js'
 import { ignoreInterruptedPlay } from '@/modules/lib/playInterrupted.js'
-import { startForkNotice } from '@/modules/forkNotice.js'
 
 // Native title tooltips are drawn as the app's styled tip instead (owner 2026-11-01).
 installTitleTips()
 // A pause or a new file before playback starts is not an error (lib/playInterrupted.js).
 ignoreInterruptedPlay()
-// Once per install: this app is a fork, and where to support the original author (forkNoticeCore.js).
-startForkNotice()
 
 let migration = null
 const unsubscribe = migrationStatus.subscribe(value => {

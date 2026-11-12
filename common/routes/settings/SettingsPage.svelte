@@ -6,6 +6,7 @@
   import { toast } from 'svelte-sonner'
   import { ANDROID, COMMON, ELECTRON } from '@/modules/bridge.js'
   import Debug from 'debug'
+  import { donatePressed } from '@/modules/forkNotice.js'
   const debug = Debug('ui:settings-view')
 
   export const platformMap = {
@@ -108,7 +109,7 @@
     donate: {
       name: 'Donate',
       icon: Heart,
-      action: () => COMMON.openURI('https://github.com/sponsors/RockinChaos/'),
+      action: donatePressed,
       sidebar: true
     }
   }
