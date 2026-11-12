@@ -57,6 +57,19 @@ assert.deepEqual(calls, { check: 1, notify: 1, mark: 1 })
 // Not waited for: nothing at all.
 assert.equal(await actOnChange({ anilistId: 9, episode: 1 }, { waited: null, ...deps() }), 'ignored')
 assert.deepEqual(calls, { check: 1, notify: 1, mark: 1 })
+// The Inbox line says "can be downloaded now": a change whose answer delivers nothing (a raw, a release nobody shares), or whose
+// answer cannot be read, sends nothing and is not remembered, so the release that can be downloaded is still announced later
+// (owner 2026-11-11: "doing anything as final is scary").
+assert.equal(await actOnChange({ anilistId: 1, episode: 7 }, { waited: 'list', ...deps({ autoGrab: false, delivers: async () => false }) }), 'nothing-yet')
+assert.equal(await actOnChange({ anilistId: 1, episode: 7 }, { waited: 'list', ...deps({ autoGrab: false, delivers: async () => null }) }), 'nothing-yet')
+assert.deepEqual(calls, { check: 1, notify: 1, mark: 1 }, 'nothing sent, nothing remembered')
+assert.equal(await actOnChange({ anilistId: 1, episode: 7 }, { waited: 'list', ...deps({ autoGrab: false, delivers: async () => true }) }), 'notified')
+assert.deepEqual(calls, { check: 1, notify: 2, mark: 2 }, 'the answer delivers: one line, remembered')
+// With automatic downloads on the answer is the check's to read: nothing is read here.
+assert.equal(await actOnChange({ anilistId: 2, episode: 3 }, { waited: 'opened', ...deps({ delivers: async () => { throw new Error('not read') } }) }), 'checked')
+calls.check--
+calls.notify--
+calls.mark--
 
 // 4. Removing a show's row stops it: its stored and worked-out episodes are no longer waited for, the rest of the show's are.
 const removed = withoutShow(opened, 2, [3])
@@ -112,6 +125,22 @@ assert.equal(waitingRows({ stored: read6, entries, latestAired, taken }).find((r
 // Watched and taken episodes are forgotten; removals are kept.
 const kept = pruned({ ...withOpened(empty, { anilistId: 1, episode: 4 }), dropped: ['1:7'], notified: ['1:4', '1:6'], readAt: { '1:4': 1, '1:6': 2 }, none: ['1:4', '1:6', '3:5'] }, { entries, latestAired })
 assert.deepEqual(kept, { episodes: [], dropped: ['1:7'], notified: ['1:6'], readAt: { '1:6': 2 }, none: ['1:6'] })
+
+// A stored wait ends when the download is there, not when one was merely queued (owner 2026-11-10: episodes the app could not get
+// "arrive by themselves"). Planning show 2, episode 3, its window offered nothing: a download is queued and then fails.
+{
+  const waiting2 = withOpened(empty, { anilistId: 2, episode: 3 })
+  const inFlight = (id, ep) => id === 2 && ep === 3
+  const none = () => false
+  const whileQueued = pruned(waiting2, { entries, latestAired, taken: inFlight, arrived: none })
+  assert.deepEqual(whileQueued.episodes.map((e) => [e.anilistId, e.episode]), [[2, 3]], 'a queued download does not end the wait')
+  assert.equal(waitedFor({ anilistId: 2, episode: 3 }, { stored: whileQueued, entries, latestAired, taken: inFlight }), null, 'while it runs the episode is not looked for a second time')
+  assert.equal(waitedFor({ anilistId: 2, episode: 3 }, { stored: whileQueued, entries, latestAired, taken: none }), 'opened', 'the download failed: the episode is waited for again')
+  const whenThere = pruned(whileQueued, { entries, latestAired, taken: inFlight, arrived: inFlight })
+  assert.deepEqual(whenThere.episodes, [], 'the download is there: the wait ends')
+  // A caller that tells no difference (the old call) keeps the old meaning.
+  assert.deepEqual(pruned(waiting2, { entries, latestAired, taken: inFlight }).episodes, [])
+}
 
 // 7. The window says only what the app will do, and the change does that (audit 2026-11-11, D1 and D2).
 for (const status of ['CURRENT', 'REPEATING', 'PLANNING', 'PAUSED']) {

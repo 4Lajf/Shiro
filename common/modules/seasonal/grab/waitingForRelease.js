@@ -15,7 +15,7 @@ import { releaseIndexClient } from './releaseIndexClient.js'
 import { notifyCanDownload } from './notify.js'
 import { classifyNsfwMode } from './nsfwHosts.js'
 import { settings as appSettings } from '@/modules/settings.js'
-import { normalizeWaiting, waitedFor, actOnChange, catchUpEpisodes, waitingRows, withOpened, withoutShow, withAnswer, waitPromise, pruned, isTakenRow, waitingKey, withoutRemovals, afterCatchUpRead } from './waitingEpisodes.js'
+import { normalizeWaiting, waitedFor, actOnChange, catchUpEpisodes, waitingRows, withOpened, withoutShow, withAnswer, waitPromise, pruned, isTakenRow, isArrivedRow, waitingKey, withoutRemovals, afterCatchUpRead } from './waitingEpisodes.js'
 import { askedFrom, askedShows } from './whenAvailableCore.js'
 import Debug from 'debug'
 
@@ -40,6 +40,32 @@ const save = (value) => cache.setEntry(caches.GENERAL, ENTRY, value)
 function taken (anilistId, episode) {
   const rows = deps?.grabQueue?.value || []
   return rows.some((r) => Number(r?.anilistId) === anilistId && Number(r?.episode) === episode && isTakenRow(r))
+}
+
+/** Whether the episode's download is there (not merely queued or running). @param {number} anilistId @param {number} episode */
+function arrived (anilistId, episode) {
+  const rows = deps?.grabQueue?.value || []
+  return rows.some((r) => Number(r?.anilistId) === anilistId && Number(r?.episode) === episode && isArrivedRow(r))
+}
+
+/**
+ * Whether the episode's own answer delivers a release now: true, false, or null when it cannot be read (no server connected, a
+ * failed read). One read of the episode's file, kept ten minutes by the client; no search.
+ * @param {{ anilistId: number, episode: number }} ep
+ */
+async function deliversNow (ep) {
+  const client = releaseIndexClient()
+  if (!client) return null
+  const target = { anilistId: ep.anilistId, nextEpisode: ep.episode }
+  try {
+    await client.peek(target)
+    if (afterCatchUpRead(client.status?.(target)) !== 'keep') return null
+    const answer = client.answer(target)
+    return answer ? !!answer.delivered : null
+  } catch (e) {
+    debug('the answer could not be read', e)
+    return null
+  }
 }
 
 /** The whole list, every status; empty when signed out or when it cannot be read now. */
@@ -84,7 +110,7 @@ export function adultRefused (anilistId, media) {
 export async function refreshWaitingShows () {
   const entries = await listEntries()
   const ctx = { entries, latestAired: latestAiredEpisode, taken, asked }
-  const stored = pruned(load(), ctx)
+  const stored = pruned(load(), { ...ctx, arrived })
   save(stored)
   // A show the adult-content setting refuses is not listed (it stays stored: switching the setting back on lists it again).
   waitingShows.value = waitingRows({ stored, ...ctx }).filter((row) => !adultRefused(row.anilistId, row.media))
@@ -137,6 +163,7 @@ export async function onWaitedChange (ep) {
     // The show's stored data goes with it: an asked-for show may be on no list for the check to find it on.
     check: (e) => deps?.check({ ...e, asked: byHand, media: byHand ? cache.getMedia(e.anilistId) : null }),
     notify: (e) => notifyCanDownload(e),
+    delivers: deliversNow,
     markNotified: () => { const now = load(); if (!now.notified.includes(key)) save({ ...now, notified: [...now.notified, key] }) }
   })
   if (result !== 'ignored') {

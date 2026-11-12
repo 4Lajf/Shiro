@@ -134,15 +134,20 @@ export function waitedFor ({ anilistId, episode }, { stored, entries, latestAire
  * @param {{ anilistId: number, episode: number }} ep
  * @param {{ waited: 'opened' | 'list' | null, autoGrab: boolean, notified: boolean, check: (ep: { anilistId: number, episode: number }) => any,
  *   notify: (ep: { anilistId: number, episode: number }) => Promise<boolean> | boolean, markNotified: (ep: { anilistId: number, episode: number }) => any }} o
- * @returns {Promise<'ignored' | 'checked' | 'notified' | 'already' | 'held'>}
+ * @returns {Promise<'ignored' | 'checked' | 'notified' | 'already' | 'held' | 'nothing-yet'>}
  */
-export async function actOnChange (ep, { waited, autoGrab, notified, check, notify, markNotified }) {
+export async function actOnChange (ep, { waited, autoGrab, notified, check, notify, markNotified, delivers = null }) {
   if (!waited) return 'ignored'
   if (autoGrab) {
     await check(ep)
     return 'checked'
   }
   if (notified) return 'already'
+  // The one Inbox line says "can be downloaded now", so it is sent, and remembered as sent, only for an answer that delivers
+  // (`delivers`: the episode's own answer, read now). A change that brings nothing to download (a raw, another language, a release
+  // nobody shares) or an answer that could not be read sends nothing and is not remembered: the next change is looked at again.
+  // Before, any change marked the episode as told, and the release that could be downloaded then came in silence.
+  if (delivers && (await delivers(ep)) !== true) return 'nothing-yet'
   // Not sent (notes off, quiet hours): not remembered either, so the next change tries again.
   if ((await notify(ep)) === false) return 'held'
   await markNotified(ep)
@@ -258,9 +263,13 @@ export function withoutShow (stored, anilistId, episodes) {
 }
 
 /** Forget what is done: stored episodes watched or taken, and notes and read times of episodes no longer waited for. Keeps removals. @param {ReturnType<typeof normalizeWaiting>} stored @param {{ entries: Array<any>, latestAired: (media: any) => number, taken?: (anilistId: number, episode: number) => boolean }} o */
-export function pruned (stored, { entries, latestAired, taken = () => false, asked = () => null }) {
+export function pruned (stored, { entries, latestAired, taken = () => false, arrived = taken, asked = () => null }) {
   const still = (anilistId, episode) => !!waitedFor({ anilistId, episode }, { stored: { ...stored, dropped: [] }, entries, latestAired, taken, asked })
-  const episodes = stored.episodes.filter((e) => still(e.anilistId, e.episode))
+  // A stored wait ends when the episode is watched or its download is THERE (`arrived`), not when a download was merely queued or
+  // is running: one that then fails leaves the episode waited for, as it was (owner 2026-11-10: episodes the app could not get
+  // "arrive by themselves"). While the download runs the episode is not looked for a second time (`waitedFor` says taken).
+  const stillStored = (anilistId, episode) => !!waitedFor({ anilistId, episode }, { stored: { ...stored, dropped: [] }, entries, latestAired, taken: arrived, asked })
+  const episodes = stored.episodes.filter((e) => stillStored(e.anilistId, e.episode))
   const keep = (key) => { const [id, ep] = key.split(':').map(Number); return still(id, ep) }
   return { ...stored, episodes, notified: stored.notified.filter(keep), none: (stored.none || []).filter(keep), readAt: Object.fromEntries(Object.entries(stored.readAt).filter(([k]) => keep(k))) }
 }
@@ -274,5 +283,7 @@ export function withoutRemovals (stored, anilistId) {
 
 /** Whether an AutoGrab record row says its episode is taken. @param {any} row */
 export const isTakenRow = (row) => TAKEN_STATUSES.has(row?.status)
+/** Whether an AutoGrab record row says its episode's download is there. @param {any} row */
+export const isArrivedRow = (row) => row?.status === 'ready'
 
 export { keyOf as waitingKey }
