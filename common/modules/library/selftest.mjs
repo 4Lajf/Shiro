@@ -17,7 +17,7 @@ import {
   UNKNOWN_EPISODE_TOTAL
 } from './episodeMath.js'
 import { buildLibraryCard } from './aggregate.js'
-import { verifyMapEntries, mergeDiskEntries, groupFilesByMedia } from './diskMapVerify.js'
+import { verifyMapEntries, mergeDiskEntries, groupFilesByMedia, matchByViewer, matchAutomaticallyAgain, sameFolderSameShow } from './diskMapVerify.js'
 import { rememberedAnswer, nextUnmatched, UNMATCHED_KEEP_MS } from './scanMemory.js'
 import { flattenUserLists, BUCKET_STATUSES, STATUSES, watchingMedia, libraryTabCounts } from './lists.js'
 import { formatBytes, showBytes, libraryBytes, otherDownloadBytes, watchedAndFinished, driveUsage } from './storage.js'
@@ -536,6 +536,73 @@ ok('scan memory: a match made while AniList could not be asked is looked up agai
   assert.equal(rememberedAnswer(guess, { diskMap, unmatched: {}, force: true }), null, 'Rescan looks it up')
   assert.equal(rememberedAnswer(sure, { diskMap, unmatched: {}, certain: true }), 'matched', 'a match AniList gave is not asked about again')
   assert.equal(rememberedAnswer(sure, { diskMap, unmatched: {}, force: true }), 'matched')
+})
+// Owner 2026-11-12, about a file AniList itself matched to the wrong show (the same lookup gives the same answer, so no scan and
+// no Rescan could correct it): "so what about it should we do something as according to the mission and goals of this app".
+// The viewer says which show the file is ("Wrong show…"), and can take that back ("Match automatically again").
+ok('wrong show: the viewer\'s match stands through every scan and Rescan, and against any automatic match of the same file', () => {
+  const start = { 'D:/Anime/Pack/Show - 01.mkv': { mediaId: 7, episode: 1, mtime: 5, size: 9 }, 'D:/Anime/Pack/Show - 02.mkv': { mediaId: 7, episode: 2, mtime: 6, size: 9 } }
+  const first = 'D:/Anime/Pack/Show - 01.mkv'
+  const file = { path: first, mtime: 5, size: 9 }
+  const { next, changed } = matchByViewer(start, [first], { mediaId: 99 })
+  assert.deepEqual(changed, [first])
+  assert.deepEqual(next[first], { mediaId: 99, episode: 1, mtime: 5, size: 9, byViewer: true }, 'the same entry, the chosen show, its own episode number, marked')
+  assert.deepEqual(next['D:/Anime/Pack/Show - 02.mkv'], start['D:/Anime/Pack/Show - 02.mkv'], 'the other file is not touched')
+  assert.deepEqual(start[first], { mediaId: 7, episode: 1, mtime: 5, size: 9 }, 'the map handed in is not changed')
+  // No scan asks about it again: not the next one, not one that can ask AniList, not a Rescan.
+  for (const how of [{}, { certain: true }, { force: true }, { certain: true, force: true }]) assert.equal(rememberedAnswer(file, { diskMap: next, unmatched: {}, ...how }), 'matched', JSON.stringify(how))
+  // And a match the app makes by itself for the same file (a finished download's own, a lookup) does not replace it.
+  const pushed = mergeDiskEntries(next, [{ path: first, mediaId: 7, episode: 1, mtime: 5, size: 9 }])
+  assert.equal(pushed.changed, false)
+  assert.equal(pushed.next[first].mediaId, 99)
+  // The episode number can be corrected with the show, for one file.
+  assert.deepEqual(matchByViewer(start, [first], { mediaId: 99, episode: 12 }).next[first], { mediaId: 99, episode: 12, mtime: 5, size: 9, byViewer: true })
+  // Nothing to do: a file the map does not hold, no show, the same choice twice.
+  assert.deepEqual(matchByViewer(start, ['D:/Anime/none.mkv'], { mediaId: 99 }).changed, [])
+  assert.deepEqual(matchByViewer(start, [first], { mediaId: 0 }).changed, [])
+  assert.deepEqual(matchByViewer(next, [first], { mediaId: 99 }).changed, [])
+})
+ok('wrong show: a file that changed is a new file and is matched automatically again', () => {
+  const first = 'D:/Anime/Pack/Show - 01.mkv'
+  const map = matchByViewer({ [first]: { mediaId: 7, episode: 1, mtime: 5, size: 9 } }, [first], { mediaId: 99 }).next
+  assert.equal(rememberedAnswer({ path: first, mtime: 6, size: 9 }, { diskMap: map, unmatched: {} }), null, 'another change time: looked up')
+  assert.equal(rememberedAnswer({ path: first, mtime: 5, size: 10 }, { diskMap: map, unmatched: {} }), null, 'another size: looked up')
+  const replaced = mergeDiskEntries(map, [{ path: first, mediaId: 7, episode: 1, mtime: 6, size: 9 }])
+  assert.deepEqual(replaced.next[first], { mediaId: 7, episode: 1, mtime: 6, size: 9 }, 'and its new match is stored without the mark')
+})
+ok('wrong show: "Match automatically again" takes the mark off and has the next scan that can ask look the file up', () => {
+  const first = 'D:/Anime/Pack/Show - 01.mkv'
+  const other = 'D:/Anime/Pack/Show - 02.mkv'
+  const chosen = matchByViewer({ [first]: { mediaId: 7, episode: 1, mtime: 5, size: 9 }, [other]: { mediaId: 7, episode: 2, mtime: 6, size: 9 } }, [first], { mediaId: 99 }).next
+  const { next, changed } = matchAutomaticallyAgain(chosen, [first, other])
+  assert.deepEqual(changed, [first], 'only a file the viewer matched is touched')
+  assert.deepEqual(next[first], { mediaId: 99, episode: 1, mtime: 5, size: 9, unsure: true }, 'it stays where the viewer put it until it is looked up')
+  const file = { path: first, mtime: 5, size: 9 }
+  assert.equal(rememberedAnswer(file, { diskMap: next, unmatched: {} }), 'matched', 'offline: nothing is asked yet')
+  assert.equal(rememberedAnswer(file, { diskMap: next, unmatched: {}, certain: true }), null, 'AniList can be asked: it is looked up')
+  assert.equal(rememberedAnswer(file, { diskMap: next, unmatched: {}, force: true }), null, 'a Rescan looks it up')
+  // The lookup answers: stored as any automatic match.
+  assert.deepEqual(mergeDiskEntries(next, [{ path: first, mediaId: 7, episode: 1, mtime: 5, size: 9 }]).next[first], { mediaId: 7, episode: 1, mtime: 5, size: 9 })
+})
+ok('wrong show: the folder checkbox offers the other files of the same folder matched to the same show, and no others', () => {
+  const map = {
+    'D:/Anime/Pack/Show - 01.mkv': { mediaId: 7, episode: 1, mtime: 1, size: 1 },
+    'D:/Anime/Pack/Show - 02.mkv': { mediaId: 7, episode: 2, mtime: 1, size: 1 },
+    'D:/Anime/Pack/Show - 03.mkv': { mediaId: 7, episode: 3, mtime: 1, size: 1, byViewer: true },
+    'D:/Anime/Pack/Other - 01.mkv': { mediaId: 8, episode: 1, mtime: 1, size: 1 },
+    'D:/Anime/Pack/Extras/Show - NCOP.mkv': { mediaId: 7, episode: 1, mtime: 1, size: 1 },
+    'D:/Anime/Elsewhere/Show - 04.mkv': { mediaId: 7, episode: 4, mtime: 1, size: 1 },
+    'C:\\Videos\\Pack\\Show - 05.mkv': { mediaId: 7, episode: 5, mtime: 1, size: 1 },
+    'C:\\Videos\\Pack\\Show - 06.mkv': { mediaId: 7, episode: 6, mtime: 1, size: 1 }
+  }
+  assert.deepEqual(sameFolderSameShow(map, 'D:/Anime/Pack/Show - 01.mkv'), ['D:/Anime/Pack/Show - 02.mkv'], 'not another show, not a subfolder, not another folder, not one the viewer matched')
+  assert.deepEqual(sameFolderSameShow(map, 'C:\\Videos\\Pack\\Show - 05.mkv'), ['C:\\Videos\\Pack\\Show - 06.mkv'], 'Windows paths too')
+  assert.deepEqual(sameFolderSameShow(map, 'D:/Anime/none.mkv'), [])
+  // Moved together: each file keeps its own episode number.
+  const all = ['D:/Anime/Pack/Show - 01.mkv', ...sameFolderSameShow(map, 'D:/Anime/Pack/Show - 01.mkv')]
+  const moved = matchByViewer(map, all, { mediaId: 99 }).next
+  assert.deepEqual(all.map((path) => [moved[path].mediaId, moved[path].episode]), [[99, 1], [99, 2]])
+  assert.equal(groupFilesByMedia(moved).get(99).length, 2, 'the Library lists them under the chosen show')
 })
 ok('disk map: a guess is stored as one, and an answer from AniList takes the mark off', () => {
   const first = mergeDiskEntries({}, [{ path: '/t/guess - 01.mkv', mediaId: 7, episode: 1, mtime: 5, size: 9, unsure: true }])

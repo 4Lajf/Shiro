@@ -1,6 +1,6 @@
 import { writable } from 'simple-store-svelte'
 import { cache, caches } from '@/modules/cache.js'
-import { verifyMapEntries, mergeDiskEntries, groupFilesByMedia } from './diskMapVerify.js'
+import { verifyMapEntries, mergeDiskEntries, groupFilesByMedia, matchByViewer, matchAutomaticallyAgain, sameFolderSameShow } from './diskMapVerify.js'
 
 /** @typedef {import('./diskMapVerify.js').DiskMapEntry} DiskMapEntry */
 
@@ -55,6 +55,39 @@ export function removeDiskPaths (paths = []) {
     persistDiskMap()
   }
 }
+
+/**
+ * "Wrong show": the viewer says which show the given files are (diskMapVerify.js `matchByViewer`). Kept at once.
+ * @param {string[]} paths @param {{ mediaId: number, episode?: number | null }} to
+ * @returns {string[]} the paths that changed
+ */
+export function setShowByViewer (paths, to) {
+  const { next, changed } = matchByViewer(libraryDiskMap.value, paths, to)
+  if (changed.length) {
+    libraryDiskMap.value = next
+    persistDiskMap()
+  }
+  return changed
+}
+
+/**
+ * "Match automatically again": the viewer's match comes off; the next scan that can ask AniList, or a Rescan, looks the files up.
+ * @param {string[]} paths @returns {string[]} the paths that changed
+ */
+export function setShowAutomatically (paths) {
+  const { next, changed } = matchAutomaticallyAgain(libraryDiskMap.value, paths)
+  if (changed.length) {
+    libraryDiskMap.value = next
+    persistDiskMap()
+  }
+  return changed
+}
+
+/** Whether the viewer matched this file themselves. @param {string} path */
+export const matchedByViewer = (path) => !!libraryDiskMap.value?.[path]?.byViewer
+
+/** The other files in this file's folder matched to the same show (the "Wrong show…" window's checkbox). @param {string} path */
+export const folderMates = (path) => sameFolderSameShow(libraryDiskMap.value, path)
 
 /** Every tracked file grouped by show (`groupFilesByMedia`). */
 export function filesByMedia () {
