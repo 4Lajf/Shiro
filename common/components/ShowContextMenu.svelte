@@ -279,9 +279,14 @@
           <span class='menu-item-text'>{askedShow ? WHEN_AVAILABLE_WORDS.stopShow : WHEN_AVAILABLE_WORDS.ask}</span>
         </button>
       {/if}
-      <button type='button' class='card-menu-item' on:click={() => toggleAutoGrabForShow(!showEnabled)}>
-        {showEnabled ? 'Stop automatic downloads for this show' : 'Download this show automatically'}
-      </button>
+      <!-- A show's own switch means something only while automatic downloads are on as a whole: with them off it changed
+           nothing and still said "Automatic downloads on for this show" (half-built audit HB10). "Download when available"
+           above is the offer that works then. -->
+      {#if $seasonalSettings.autoGrab}
+        <button type='button' class='card-menu-item' on:click={() => toggleAutoGrabForShow(!showEnabled)}>
+          {showEnabled ? 'Stop automatic downloads for this show' : 'Download this show automatically'}
+        </button>
+      {/if}
       <!-- Sits next to Fix the search because it answers the same question ("why did it
            pick that?"), and naming the group in the label means the user does not have to
            open a panel to find out what they are about to clear. -->

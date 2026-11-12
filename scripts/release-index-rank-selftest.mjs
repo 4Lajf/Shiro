@@ -226,8 +226,9 @@ const check = (prefs) => {
   assert.ok(!sameRankProfile({ a: 1 }, null))
 }
 
-// 9b. A list the server made to order is kept (coordinator 2026-11-12, on the limit test's finding: a viewer who remembers a group
-//     cost the server a made-to-order list at EVERY opening of a list). The asks are counted: opening the same list again asks
+// 9b. A list asked from the server is kept (coordinator 2026-11-12, on the limit test's finding: a viewer who remembers a group
+//     sent the server a request at EVERY opening of a list). A stopgap until the app orders the published list itself (owner
+//     2026-11-12: "do re-ordering on the client"). The asks are counted: opening the same list again asks
 //     nothing while the viewer's preferences are the same, the ready-made file is the same one and ten minutes have not passed.
 {
   const { loadRankedModal, LIST_REPLY_KEPT_MS } = await import('../common/modules/seasonal/grab/rankedModal.js')
@@ -241,8 +242,8 @@ const check = (prefs) => {
       server.posts.push(JSON.parse(String(init.body)))
       if (server.rankStatus !== 200) return { status: server.rankStatus, ok: false, headers: { get: () => null }, json: async () => ({ error: 'busy' }) }
       server.made++
-      // Each made-to-order list is its own: a reply shown twice is the kept one, not a second one that happens to be equal.
-      return { status: 200, ok: true, headers: { get: () => null }, json: async () => ({ sections: { ...sections, recommended: [{ ...row('b'), title: `made to order ${server.made}` }] } }) }
+      // Each reply is its own: a reply shown twice is the kept one, not a second one that happens to be equal.
+      return { status: 200, ok: true, headers: { get: () => null }, json: async () => ({ sections: { ...sections, recommended: [{ ...row('b'), title: `reply ${server.made}` }] } }) }
     }
     if (String(url).endsWith('.rank.json')) { server.gets++; return server.file ? { status: 200, ok: true, json: async () => ({ sections, profile: defaults, builtAt: server.builtAt }) } : { status: 404, ok: false, json: async () => null } }
     return { status: 404, ok: false, json: async () => null }
@@ -253,9 +254,9 @@ const check = (prefs) => {
   const asks = () => server.posts.length
 
   let got = await open()
-  assert.deepEqual([got.source, asks(), got.view.results[0].title], ['rank', 1, 'made to order 1'], 'the first opening asks')
+  assert.deepEqual([got.source, asks(), got.view.results[0].title], ['rank', 1, 'reply 1'], 'the first opening asks')
   got = await open({ now: T + 60_000 })
-  assert.deepEqual([got.source, asks(), got.view.results[0].title], ['kept', 1, 'made to order 1'], 'the same list a minute later: nothing asked, the same reply')
+  assert.deepEqual([got.source, asks(), got.view.results[0].title], ['kept', 1, 'reply 1'], 'the same list a minute later: nothing asked, the same reply')
   got = await open({ now: T + LIST_REPLY_KEPT_MS - 1 })
   assert.deepEqual([got.source, asks()], ['kept', 1], 'still within ten minutes')
   // The viewer's own seeder checks are laid onto the kept rows at each opening, as onto a fresh list.
@@ -263,7 +264,7 @@ const check = (prefs) => {
   assert.equal(asks(), 1)
   // Other preferences are another list: asked, and kept beside the first.
   got = await open({ lastUsed: { group: 'Erai-raws' }, now: T + 120_000 })
-  assert.deepEqual([got.source, asks(), got.view.results[0].title], ['rank', 2, 'made to order 2'], 'another remembered group')
+  assert.deepEqual([got.source, asks(), got.view.results[0].title], ['rank', 2, 'reply 2'], 'another remembered group')
   got = await open({ resolution: '720', now: T + 120_000 })
   assert.deepEqual([got.source, asks()], ['rank', 3], 'another resolution')
   got = await open({ lastSelected: hex('c'), now: T + 120_000 })
@@ -271,12 +272,12 @@ const check = (prefs) => {
   got = await loadRankedModal({ client, anilistId: 7, episode: 2, seasonal: DEFAULT_SEASONAL, app: {}, lastUsed: { group: 'ASW' }, now: T + 120_000 })
   assert.deepEqual([got.source, asks()], ['rank', 5], 'another episode')
   got = await open({ now: T + 180_000 })
-  assert.deepEqual([got.source, asks(), got.view.results[0].title], ['kept', 5, 'made to order 1'], 'back to the first list: still kept')
+  assert.deepEqual([got.source, asks(), got.view.results[0].title], ['kept', 5, 'reply 1'], 'back to the first list: still kept')
   // Refresh asks afresh, and what it gets is the kept reply from then on.
   got = await open({ fresh: true, now: T + 200_000 })
-  assert.deepEqual([got.source, asks(), got.view.results[0].title], ['rank', 6, 'made to order 6'], 'Refresh')
+  assert.deepEqual([got.source, asks(), got.view.results[0].title], ['rank', 6, 'reply 6'], 'Refresh')
   got = await open({ now: T + 210_000 })
-  assert.deepEqual([got.source, asks(), got.view.results[0].title], ['kept', 6, 'made to order 6'])
+  assert.deepEqual([got.source, asks(), got.view.results[0].title], ['kept', 6, 'reply 6'])
   // The server made a new ready-made file for the episode (something about it changed): asked.
   server.builtAt = '2026-11-12T10:07:00Z'
   got = await open({ now: T + 220_000 })

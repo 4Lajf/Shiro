@@ -52,6 +52,7 @@ export async function notifyCanDownload (ev) { (globalThis.__notified ||= []).pu
   // Waiting for a release has its own selftest (waiting-episodes-selftest.mjs); here a change it would get is only recorded.
   '/common/modules/seasonal/grab/waitingForRelease.js': stub(`
 export function startWaitingForRelease () {}
+export async function catchUpWaiting () { globalThis.__caughtUp = (globalThis.__caughtUp || 0) + 1; return 0 }
 export async function onWaitedChange (ep) { (globalThis.__waited ||= []).push(ep); return 'ignored' }`)
 }
 register(stub(`
@@ -154,6 +155,9 @@ Object.assign(seasonal, {
   getStatus: async () => ({}),
   getLedger: async () => ({ seenHashes: {}, seenGuids: {}, grabs: ledger.grabs })
 })
+// The downloads of an episode that lost to a second one (besideRace.js), as the app's own record reader gives them.
+const flagsOf = seasonal.ledgerFlags
+seasonal.ledgerFlags = async (o) => ({ ...(await flagsOf(o)), besideLost: ledger.grabs[`${o.anilistId}:${o.episode}`]?.besideLost || null })
 
 await import('fake-indexeddb/auto')
 const electron = await import(electronStub)
@@ -928,6 +932,125 @@ await ok('"Download missing episodes" looks at every show with an episode waitin
 // a list's by this mark. Every one of this test's asks is the automatic download's or a hand grab's.
 assert.ok(everyRankAsk.length >= 15, `the test asked ${everyRankAsk.length} times`)
 assert.deepEqual(everyRankAsk.filter((a) => a.for !== 'download'), [], 'every ask for a download says so')
+
+// —— Quiet hours hold nothing back for good (half-built audit HB07) ——
+await ok('a check that quiet hours stopped is made when they end, with the catch-up of the waited-for episodes; nothing is taken while they last', async () => {
+  const hhmm = (ms) => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
+  const { msUntilQuietEnds, inQuietHours } = await import('../common/modules/seasonal/grab/grabPrefs.js')
+  const quiet = { start: hhmm(Date.now() - 60 * 60_000), end: hhmm(Date.now() + 60 * 60_000) }
+  freshPoll()
+  globalThis.__caughtUp = 0
+  updateSeasonalSettings({ quietHours: quiet })
+  try {
+    // The server says a release appeared (one episode's check), and the timer's own check: both stopped.
+    assert.equal((await client.checkNow({ manual: false, anilistId: TARGET.anilistId, episode: 1, event: true })).reason, 'quiet_hours')
+    assert.equal((await poll()).reason, 'quiet_hours')
+    assert.deepEqual(taken(), [])
+    assert.equal(await client.quietHoursEnded(), 0, 'still quiet: nothing is checked, it waits for the end')
+    assert.deepEqual([taken(), globalThis.__caughtUp], [[], 0])
+  } finally {
+    updateSeasonalSettings({ quietHours: null })
+  }
+  // They end: the stopped check is made, and the waited-for episodes are caught up.
+  assert.equal(await client.quietHoursEnded(), 1)
+  assert.deepEqual([taken(), globalThis.__caughtUp], [[HASH_A], 1])
+  assert.equal(await client.quietHoursEnded(), 0, 'once: nothing is checked a second time')
+  assert.deepEqual(taken(), [HASH_A])
+  // How long until they end, for the timer.
+  const at = (h, m, s = 0) => new Date(2026, 10, 12, h, m, s).getTime()
+  assert.equal(msUntilQuietEnds(at(1, 20), { start: '01:00', end: '08:00' }), (6 * 60 + 40) * 60_000)
+  assert.equal(msUntilQuietEnds(at(23, 30, 30), { start: '22:00', end: '06:00' }), (6 * 60 + 30) * 60_000 - 30_000, 'over midnight')
+  assert.equal(msUntilQuietEnds(at(7, 59, 59), { start: '01:00', end: '08:00' }), 1000)
+  assert.equal(msUntilQuietEnds(at(9, 0), { start: '01:00', end: '08:00' }), 0, 'outside them')
+  assert.equal(msUntilQuietEnds(at(9, 0), null), 0)
+  assert.equal(inQuietHours(at(1, 20) + msUntilQuietEnds(at(1, 20), { start: '01:00', end: '08:00' }), { start: '01:00', end: '08:00' }), false, 'at that moment they are over')
+})
+
+// —— NZBGet's user name (half-built audit HB08): every hand-over, and asking how a job ended, sign in the same way ——
+await ok('NZBGet is signed in to with the user name from the settings and the key as its password; SABnzbd with its key alone', async () => {
+  const { usenetAppSignIn } = await import('../common/modules/seasonal/grab/usenetAppSignIn.js')
+  const { nzbJobState } = await import('../common/modules/seasonal/grab/nzbJobRetry.js')
+  const nzbget = { client: 'nzbget', clientUrl: 'http://127.0.0.1:6789', clientApiKey: 'secret', clientUsername: ' nzbget ' }
+  assert.deepEqual(usenetAppSignIn(nzbget), { client: 'nzbget', url: 'http://127.0.0.1:6789', apiKey: 'secret', username: 'nzbget', password: 'secret' })
+  assert.deepEqual(usenetAppSignIn({ ...nzbget, clientUsername: undefined }).username, '', 'none set: none sent, never a guessed one')
+  assert.deepEqual(usenetAppSignIn({ client: 'sabnzbd', clientUrl: 'http://x', clientApiKey: 'k', clientUsername: 'left over' }), { client: 'sabnzbd', url: 'http://x', apiKey: 'k', username: '', password: 'k' }, 'SABnzbd is sent no user name')
+  assert.equal(usenetAppSignIn(null).client, 'sabnzbd')
+  // Asking the app how a job ended carries the same sign-in.
+  const asked = []
+  await nzbJobState({ job: { client: 'nzbget', id: '42', post: 'nzb:a:1' }, usenet: nzbget, ask: async (o) => { asked.push(o); return null } })
+  assert.deepEqual(asked, [{ client: 'nzbget', url: 'http://127.0.0.1:6789', apiKey: 'secret', username: 'nzbget', password: 'secret', id: '42' }])
+})
+
+// —— A second download beside a silent one (besideRace.js; owner 2026-11-12 "yes": after three minutes with no byte the next
+//    download starts beside the silent one) ——
+const pickB = { btih: HASH_B, pass: true, unknownSwarm: false, reason: null, name: RELEASES[1].name, via: 'shiru', kind: 'torrent', selectedFiles: [{ index: 0, path: 'b.mkv' }] }
+const silentFirst = () => { ledger.grabs[`${TARGET.anilistId}:1`] = { anilistId: TARGET.anilistId, episode: 1, status: 'queued', hash: HASH_A, title: 'the first', group: 'Group', updatedAt: 5 } }
+
+await ok('a second download: the next pick is asked for without the silent one and without Usenet, started, and noted beside the episode\'s own download', async () => {
+  freshPoll({ rank: { status: 200, body: rankBody(pickB) } })
+  silentFirst()
+  rememberGroup(TARGET.anilistId, 'Group', 1)
+  try {
+    await client.secondBeside({ anilistId: TARGET.anilistId, episode: 1, hash: HASH_A.toUpperCase(), kept: 0, since: 1234 })
+    assert.equal(index.asked.length, 1, 'POST /rank')
+    assert.ok(index.asked[0].prefs.excludeHashes.includes(HASH_A), 'the silent download is left out')
+    assert.equal(index.asked[0].for, 'download', 'the ask says it is for a download')
+    assert.equal(index.asked[0].prefs.usenet.enabled, false, 'a second download is a torrent')
+    assert.equal(index.asked[0].prefs.lastUsed.group, 'Group', "asked with the series' own group, as any pick")
+    assert.deepEqual(taken(), [HASH_B])
+    assert.equal(globalThis.__enqueued[0].target.beside.hash, HASH_A, 'the hand-off knows it is a second download (it leaves the record alone)')
+    const row = ledger.grabs[`${TARGET.anilistId}:1`]
+    assert.equal(row.hash, HASH_A, "the episode's own download is still the first")
+    assert.equal(row.status, 'queued')
+    assert.equal(row.title, 'the first')
+    assert.equal(row.beside.hash, HASH_B)
+    assert.equal(row.beside.group, 'Erai-raws')
+    assert.equal(row.beside.firstKept, 0)
+    assert.equal(row.clockFrom, 1234, 'the first is silent since when it was, not since this note')
+    assert.equal(events.length, 1, 'one note on the record: the second')
+    const { lastGroupFor } = await import('../common/modules/seasonal/grab/groupAffinity.js')
+    assert.equal(lastGroupFor(TARGET.anilistId).group, 'Group', 'the group remembered for the series is not changed by a second download')
+    nothingSearched()
+  } finally {
+    clearGroup(TARGET.anilistId)
+  }
+})
+
+await ok('a second download: nothing else to take, the server out of reach, or only the same release again: noted once as "none", and nothing else on the record changes', async () => {
+  for (const rank of [{ status: 404, body: { error: 'not found' } }, { status: 503, body: { error: 'refused' } }, { status: 200, body: rankBody({ btih: null, pass: false, unknownSwarm: false, reason: 'no_seeders' }) },
+    { status: 200, body: rankBody({ btih: HASH_A, pass: true, unknownSwarm: false, reason: null, name: RELEASES[0].name, via: 'shiru', kind: 'torrent', selectedFiles: [] }) }]) {
+    freshPoll({ rank })
+    silentFirst()
+    await client.secondBeside({ anilistId: TARGET.anilistId, episode: 1, hash: HASH_A, kept: 77, since: 1234 })
+    const row = ledger.grabs[`${TARGET.anilistId}:1`]
+    assert.deepEqual(taken(), [], JSON.stringify(rank))
+    assert.deepEqual(row.beside, { none: true, forHash: HASH_A }, JSON.stringify(rank))
+    assert.equal(row.clockFrom, 1234)
+    assert.deepEqual([row.status, row.hash, row.reason, row.title], ['queued', HASH_A, undefined, 'the first'], 'the record says nothing of a failure')
+    assert.equal(events.length, 1)
+  }
+})
+
+await ok('a second download: the episode\'s own download finished or went meanwhile: nothing is noted', async () => {
+  freshPoll({ rank: { status: 404, body: { error: 'not found' } } })
+  ledger.grabs[`${TARGET.anilistId}:1`] = { anilistId: TARGET.anilistId, episode: 1, status: 'ready', hash: HASH_A }
+  await client.secondBeside({ anilistId: TARGET.anilistId, episode: 1, hash: HASH_A, kept: 0, since: 1 })
+  assert.deepEqual(events, [])
+  freshPoll({ rank: { status: 404, body: { error: 'not found' } } })
+  await client.secondBeside({ anilistId: TARGET.anilistId, episode: 1, hash: HASH_A, kept: 0, since: 1 })
+  assert.deepEqual(events.filter((e) => 'beside' in e), [], 'no record is made for an episode that has none')
+})
+
+await ok('a download that lost to a second one is left out of the next pick for a day', async () => {
+  freshPoll({ rank: { status: 200, body: rankBody(pickB) } })
+  ledger.grabs[`${TARGET.anilistId}:1`] = { anilistId: TARGET.anilistId, episode: 1, status: 'failed', reason: 'enqueue_failed', hash: HASH_E, besideLost: { [HASH_A]: Date.now() - 60_000, [hex('9')]: Date.now() - 25 * 60 * 60_000 } }
+  await poll()
+  assert.deepEqual(index.asked[0].prefs.excludeHashes, [HASH_A], 'the one from a minute ago, not the one from yesterday')
+  assert.deepEqual(taken(), [HASH_B])
+  const row = ledger.grabs[`${TARGET.anilistId}:1`]
+  assert.equal(row.beside, null, 'a new download of the episode starts with no second beside it')
+  assert.equal(row.clockFrom, null)
+})
 
 connectReleaseIndex({ url: '' })
 // The relations table refresh (ensureRelations, not a release search) may try GitHub; no release source is ever asked.

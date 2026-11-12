@@ -29,7 +29,8 @@
   import { getId } from '@/modules/anime/animehash.js'
   import { modal, page } from '@/modules/navigation.js'
   import { openEpisodePicker } from '@/modals/episode/EpisodePickerModal.svelte'
-  import { declineRemovedTorrent } from '@/modules/seasonal/grab/client.js'
+  import { declineRemovedTorrent, grabQueue } from '@/modules/seasonal/grab/client.js'
+  import { BESIDE_WORDS, besideRole } from '@/modules/seasonal/grab/besideRace.js'
 
   export let data
   export let current = false
@@ -295,6 +296,8 @@
   $: progressPct = data.size && !data.missing_pieces ? Math.min(100, Math.max(0, (data.progress || 0) * 100)) : 0
   $: progressLabel = data.size && !data.missing_pieces ? `${Math.floor(progressPct)}%` : '—'
   $: notShared = notSharedWhy(data, $settings.seedingLimit)
+  // An episode with two downloads at once (the first kept nothing for three minutes, besideRace.js): each row says why.
+  $: besideLine = BESIDE_WORDS[besideRole(infoHash, $grabQueue)] || ''
   $: statusLabel = completed
     ? (data.away
       ? 'Folder not found'
@@ -535,6 +538,10 @@
          2026-11-11: "wouldnt that make it take more space and disturb the UI"); a line of the row only where there is no hover
          (a TV remote, a touch screen: owner, Android/TV matters). -->
     <div class='row-detail'><p class='row-note'>{notShared}</p></div>
+  {/if}
+
+  {#if besideLine}
+    <div class='row-detail'><p class='row-note'>{besideLine}</p></div>
   {/if}
 
   {#if wholePackFallback}

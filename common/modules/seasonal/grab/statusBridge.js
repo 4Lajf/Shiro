@@ -5,7 +5,8 @@
 import { SEASONAL } from '@/modules/bridgeShiru.js'
 import Debug from 'debug'
 
-import { createStallClock, deadSwarmVerdict } from './hashRematch.js'
+import { createStallClock, deadSwarmVerdict, wantsNoFile, MAX_DEAD_RETRIES } from './hashRematch.js'
+import { secondDue, raceVerdict, secondTakesOver, silentSince } from './besideRace.js'
 
 const debug = Debug('ui:seasonal:status')
 
@@ -33,6 +34,27 @@ let stores = null
 let onGaveUp = null
 /** Stops a given-up download where it is (its files stay, the viewer can resume it): set at start from torrent.js. */
 let pauseStuck = null
+/** Called with `{ anilistId, episode, hash, kept, since }` when an episode's download has kept nothing for three minutes (besideRace.js). */
+let onSilent = null
+/** Removes a download from the app's lists with what it fetched (the one of two that does not stay): set at start from torrent.js. */
+let removeWithFiles = null
+/** The episodes a second download is being asked for right now. */
+const askingSecond = new Set()
+/** Episode -> its second download, as of the last look: a second whose episode's record is gone is removed. */
+let secondsSeen = new Map()
+
+/** The bytes a download holds of the files it is wanted for, as the stuck-download clock reads them (hashRematch.js). @param {any} torrent */
+function keptOf (torrent) {
+  const kept = Number(torrent?.keptBytes)
+  return Number.isFinite(kept) ? kept : (Number(torrent?.progress) || 0)
+}
+
+/** Remove the one of an episode's two downloads that does not stay, with its partial file; it is not shared. @param {string} hash */
+async function dropLoser (hash) {
+  if (!hash) return
+  debug('removing the download that does not stay, with its files', hash)
+  try { await removeWithFiles?.(hash, { destroyStore: true }) } catch (e) { debug('removing a download that does not stay failed', e) }
+}
 /** When each torrent being downloaded last received bytes, as seen while the app runs (hashRematch.js). */
 const stallClock = createStallClock()
 
@@ -222,13 +244,66 @@ async function syncOnce () {
         next = await nextState(ev, torrent)
         if (!next || !sessionReady()) return
       }
+      // A second download beside a silent one (besideRace.js). Every note on the record ends this look of the episode: the next
+      // look reads the record again.
+      const watched = !offline && staged.has(hash) && !staged.get(hash).priorityPaused && !staged.get(hash).waiting
+      const second = String(ev.beside?.hash || '').toLowerCase()
+      if (second && next.status === 'ready') {
+        // The episode's own download delivered: the second is not needed.
+        await SEASONAL.upsertGrab({ anilistId: ev.anilistId, episode: ev.episode, beside: null })
+        await dropLoser(second)
+        continue
+      }
+      if (second && watched && next.reason !== 'paused') {
+        const secondTorrent = byHash.get(second)
+        const verdict = raceVerdict(ev.beside, { firstKept: keptOf(staged.get(hash)), secondKept: keptOf(secondTorrent), secondPresent: !!secondTorrent, now })
+        if (verdict === 'first') {
+          debug(`${ev.anilistId}:${ev.episode} the first download kept bytes again: it stays, the second goes`)
+          await SEASONAL.upsertGrab({ anilistId: ev.anilistId, episode: ev.episode, beside: null })
+          await dropLoser(second)
+          continue
+        }
+        if (verdict === 'second') {
+          debug(`${ev.anilistId}:${ev.episode} the second download kept a byte first: it stays, the first goes`)
+          // The record names the second before the first is removed: a removed download whose record still names it reads as deleted.
+          await SEASONAL.upsertGrab({ ...ev, ...secondTakesOver(ev, { now, kept: true }) })
+          await dropLoser(hash)
+          continue
+        }
+        if (verdict === 'gone') {
+          await SEASONAL.upsertGrab({ anilistId: ev.anilistId, episode: ev.episode, beside: { none: true, forHash: hash } })
+          continue
+        }
+      }
+      const key = `${ev.anilistId}:${ev.episode}`
+      if (!second && watched && onSilent && !askingSecond.has(key) && next.status !== 'ready' && next.status !== 'failed' && next.reason !== 'paused' &&
+        secondDue(ev, { now, idleSince: stallClock.idleSince(hash) })) {
+        askingSecond.add(key)
+        const silent = { anilistId: ev.anilistId, episode: ev.episode, hash, kept: keptOf(staged.get(hash)), since: silentSince(ev, stallClock.idleSince(hash)) }
+        Promise.resolve().then(() => onSilent(silent)).catch((e) => debug('asking for a second download failed', e)).finally(() => { askingSecond.delete(key); scheduleSync() })
+      }
       // A download that has kept nothing of its file for twelve minutes (hashRematch.js DEAD_SWARM_MS), whether it never
       // started or stopped part-way, is given up so the next release gets a turn; the alternative is an episode that sits
       // behind a torrent nobody is sending.
       if (!offline && next.status !== 'ready' && next.status !== 'failed' && next.reason !== 'paused' && staged.has(hash) && !staged.get(hash).priorityPaused && !staged.get(hash).waiting) {
-        const { dead, exhausted } = deadSwarmVerdict(ev, { now, idleSince: stallClock.idleSince(hash) })
+        // By the record's own clock (`clockFrom`): a note about a second download does not start the twelve minutes again.
+        // A release none of whose videos could be matched to the episode wants no file: nothing will arrive, so it is given up
+        // at once, with its own reason on the record.
+        const noFile = wantsNoFile(staged.get(hash))
+        const { dead, exhausted } = noFile
+          ? { dead: true, exhausted: (Number(ev.deadRetries) || 0) + 1 >= MAX_DEAD_RETRIES }
+          : deadSwarmVerdict({ ...ev, updatedAt: Number(ev.clockFrom) || ev.updatedAt }, { now, idleSince: stallClock.idleSince(hash) })
         if (dead) {
           const deadRetries = (Number(ev.deadRetries) || 0) + 1
+          if (second && !exhausted && byHash.has(second)) {
+            // Both silent: the first is given up as before, and the second is the episode's download from here on.
+            debug(`${ev.anilistId}:${ev.episode} nothing of the file for 12 min (try ${deadRetries}) → the second download takes over`)
+            await SEASONAL.upsertGrab({ ...ev, ...secondTakesOver(ev, { now }), deadRetries })
+            await dropLoser(hash)
+            continue
+          }
+          // The episode's tries are used up: its second download goes with it.
+          if (second) await dropLoser(second)
           debug(`${ev.anilistId}:${ev.episode} nothing of the file for 12 min (try ${deadRetries}) → ${exhausted ? 'skipped' : 'failed'}`)
           await SEASONAL.upsertGrab({
             ...ev,
@@ -236,11 +311,16 @@ async function syncOnce () {
             // different release. Either way the dead hash stays burned in the ledger.
             status: exhausted ? 'skipped' : 'failed',
             reason: 'dead_swarm',
+            // Why it was given up, when it was not silence (reasons.js words it).
+            detail: noFile ? { cause: 'no_file_for_episode' } : undefined,
             deadRetries,
+            beside: null,
             updatedAt: now
           })
           // Left running, it could wake up later and download the episode a second time beside the next release.
-          try { await pauseStuck?.(hash) } catch (e) { debug('pausing a stuck download failed', e) }
+          // (One that wants no file holds nothing: it is removed, so no empty row is left in the downloads list.)
+          if (noFile) await dropLoser(hash)
+          else try { await pauseStuck?.(hash) } catch (e) { debug('pausing a stuck download failed', e) }
           if (!exhausted) Promise.resolve().then(() => onGaveUp?.({ anilistId: ev.anilistId, episode: ev.episode })).catch((e) => debug('retry after a stuck download failed', e))
           continue
         }
@@ -280,6 +360,14 @@ async function syncOnce () {
 
     const age = now - Number(ev.updatedAt || 0)
 
+    // The episode's download is gone and a second runs beside it: the second is the episode's download now. (One the viewer
+    // removed by hand took the episode's record with it, and is not seen here.)
+    const beside = String(ev.beside?.hash || '').toLowerCase()
+    if (beside && byHash.has(beside) && (ev.status === 'downloading' || age >= ORPHAN_QUEUED_MS)) {
+      await SEASONAL.upsertGrab({ ...ev, ...secondTakesOver(ev, { now, kept: keptOf(byHash.get(beside)) > 0 }) })
+      continue
+    }
+
     // Active download / match disappeared → deleted; clear badge, no fail state.
     if (ev.status === 'downloading' || ev.status === 'matched') {
       await dismissGone(ev, 'active removed')
@@ -295,6 +383,18 @@ async function syncOnce () {
   for (const ev of queue || []) {
     if (ev?.status === 'queued' && !ev.hash && now - Number(ev.updatedAt || 0) >= QUEUED_NO_RELEASE_MS) await dismissGone(ev, 'queued without a release')
   }
+
+  // A second download whose episode's record is gone (the viewer removed the episode's download, or dismissed the episode):
+  // removed too, with what it fetched.
+  const seconds = new Map((queue || []).filter((ev) => ev?.beside?.hash).map((ev) => [`${ev.anilistId}:${ev.episode}`, String(ev.beside.hash).toLowerCase()]))
+  for (const [key, hash] of secondsSeen) {
+    if (seconds.has(key) || !byHash.has(hash)) continue
+    const [anilistId, episode] = key.split(':').map(Number)
+    let flags = null
+    try { flags = await SEASONAL.ledgerFlags({ anilistId, episode }) } catch (e) { debug('ledgerFlags failed', e); continue }
+    if (!flags?.grabStatus) await dropLoser(hash)
+  }
+  secondsSeen = seconds
 
   await cleanupReadyOrphans(queue, byHash)
 }
@@ -335,16 +435,20 @@ export function requestStatusBridgeSync () {
 
 /**
  * Start watching torrent stores. Idempotent.
- * @param {{ onGaveUp?: (t: { anilistId: number, episode: number }) => any }} [o] `onGaveUp`: asked to look at an episode again
- *   when its download is given up for moving nothing
+ * @param {{ onGaveUp?: (t: { anilistId: number, episode: number }) => any,
+ *   onSilent?: (t: { anilistId: number, episode: number, hash: string, kept: number, since: number }) => any }} [o]
+ *   `onGaveUp`: asked to look at an episode again when its download is given up for moving nothing; `onSilent`: asked to start
+ *   the next download beside one that has kept nothing for three minutes (besideRace.js)
  */
-export async function startStatusBridge ({ onGaveUp: gaveUp = null } = {}) {
+export async function startStatusBridge ({ onGaveUp: gaveUp = null, onSilent: silent = null } = {}) {
   if (started) return
   started = true
   onGaveUp = gaveUp
+  onSilent = silent
   try {
     const [mod, net] = await Promise.all([import('@/modules/torrent.js'), import('@/modules/networking.js')])
     pauseStuck = mod.pause
+    removeWithFiles = mod.untrack
     stores = {
       network: net.status,
       stagingTorrents: mod.stagingTorrents,

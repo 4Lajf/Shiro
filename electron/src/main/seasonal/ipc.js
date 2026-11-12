@@ -201,7 +201,9 @@ export function registerSeasonalIpc (appCtx) {
       grabUpdatedAt: Number(grab?.updatedAt) || 0,
       // A post handed to the Usenet download program, and the posts that program failed on for this episode (nzbJobRetry.js).
       grabNzbJob: grab?.nzbJob || null,
-      nzbFailed: Array.isArray(grab?.nzbFailed) ? grab.nzbFailed : []
+      nzbFailed: Array.isArray(grab?.nzbFailed) ? grab.nzbFailed : [],
+      // The downloads of this episode that lost to a second one started beside them (besideRace.js): left out of the next pick for a day.
+      besideLost: grab?.besideLost && typeof grab.besideLost === 'object' ? grab.besideLost : null
     }
   })
 

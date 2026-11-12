@@ -328,6 +328,22 @@
               }}
             />
           </label>
+          {#if settings.seasonal.usenet.client === 'nzbget'}
+            <!-- NZBGet signs a caller in by user name and password (SABnzbd by its key alone). -->
+            <label class="field mb-0">
+              <span class="field-label">User name (NZBGet's own is nzbget)</span>
+              <input
+                type="text"
+                class="form-control bg-dark w-150 mw-full text-truncate"
+                autocomplete="off"
+                value={settings.seasonal.usenet.clientUsername || ''}
+                on:change={(e) => {
+                  settings.seasonal.usenet = { ...settings.seasonal.usenet, clientUsername: e.currentTarget.value.trim() }
+                  persist()
+                }}
+              />
+            </label>
+          {/if}
           <label class="field mb-0">
             <span class="field-label">Category</span>
             <input

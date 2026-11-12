@@ -14,6 +14,8 @@ import { servedFileIndexHints } from '../../torrentDelivery.js'
 import { nzbFetchAuth } from './usenetIndexers.js'
 import { nzbDownloadUrl, servedNzbSelection } from './nzbDelivery.js'
 import { nzbJobOf, postOf, failedPostsOf, withFailedPost } from './nzbJobRetry.js'
+import { usenetAppSignIn } from './usenetAppSignIn.js'
+import { USENET_DAY_LIMIT } from '@/modules/plainWords.js'
 import { releaseIndexClient } from './releaseIndexClient.js'
 import Debug from 'debug'
 
@@ -114,6 +116,13 @@ export async function isAlreadyLocal (anilistId, episode, expectedHash) {
 }
 
 /**
+ * Write the episode's record. A second download started beside a silent one (`target.beside`, besideRace.js) leaves the record
+ * to its caller: the episode's own download, status and reason stay as they are.
+ * @param {any} target @param {Record<string, any>} row
+ */
+const record = (target, row) => (target?.beside ? Promise.resolve() : SEASONAL.upsertGrab(row))
+
+/**
  * A hand-off that failed: its cause goes on the episode's row (`detail.cause`, which reasons.js words for the poster's mark) and
  * back to the caller. The technical particulars are logged by the caller, not stored: nothing reads them from a row. The one
  * exception is `error`, a single short line of why, kept for whoever looks at the row after the log is gone.
@@ -122,7 +131,7 @@ export async function isAlreadyLocal (anilistId, episode, expectedHash) {
  * @param {Record<string, any>} [row] what else the row carries (the release's hash, title and link, or the earlier event)
  */
 async function failed (target, detail, row = {}) {
-  await SEASONAL.upsertGrab({
+  await record(target, {
     ...row,
     anilistId: target.anilistId,
     episode: target.nextEpisode,
@@ -213,8 +222,8 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
       cover: target.cover,
       updatedAt: Date.now()
     }
-    await SEASONAL.upsertGrab(ready)
-    await SEASONAL.markSeen({ infoHash: hash, guid: item.guid, anilistId: target.anilistId, episode: target.nextEpisode })
+    await record(target, ready)
+    if (!target.beside) await SEASONAL.markSeen({ infoHash: hash, guid: item.guid, anilistId: target.anilistId, episode: target.nextEpisode })
     debug(`already local ${target.anilistId}:${target.nextEpisode}`)
     try {
       const { notifyGrabReady } = await import('./notify.js')
@@ -242,7 +251,7 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
     // the episode (reasons.js `needs_download_folder`). Not a failure: the next check, or the viewer's answer, looks again.
     const folderAnswer = target.userInitiated ? 'go' : await folderAnswerFor(api)
     if (folderAnswer === 'wait') {
-      await SEASONAL.upsertGrab({
+      await record(target, {
         anilistId: target.anilistId,
         episode: target.nextEpisode,
         status: 'skipped',
@@ -337,7 +346,7 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
       cover: target.cover,
       updatedAt: Date.now()
     }
-    await SEASONAL.upsertGrab(queued)
+    await record(target, queued)
     debug(`queued ${target.displayTitle} ep${target.nextEpisode}`)
     return { ok: true, event: queued }
   } catch (e) {
@@ -457,11 +466,7 @@ async function enqueueNzbCandidate ({ item, target, event, served }) {
     return failed(target, { cause: 'usenet_not_set_up' }, { ...(event || {}), title: item.title, link: nzbUrl })
   }
   const res = await SEASONAL.enqueueNzb({
-    client: usenet.client || 'sabnzbd',
-    url: usenet.clientUrl,
-    apiKey: usenet.clientApiKey,
-    username: usenet.clientUsername,
-    password: usenet.clientApiKey,
+    ...usenetAppSignIn(usenet),
     category: usenet.category,
     nzbUrl,
     // Only the NZB's own indexer gets a key (usenetIndexers.js); Anime Tosho's NZBs are fetched without one.
@@ -477,7 +482,8 @@ async function enqueueNzbCandidate ({ item, target, event, served }) {
   if (!res?.ok) {
     debug('the Usenet download was not handed over', res?.error)
     // Not the download program's refusal when the post named no video: the app itself did not hand it over.
-    const detail = res?.notAutomatic ? { cause: 'usenet_no_video' } : { cause: 'nzb_client_error' }
+    // Nor when the day's limit for the post's Usenet site is used up (the app's own stop: newznab.js `dailyLimit`).
+    const detail = res?.notAutomatic ? { cause: 'usenet_no_video' } : USENET_DAY_LIMIT.test(String(res?.error || '')) ? { cause: 'usenet_day_limit' } : { cause: 'nzb_client_error' }
     return failed(target, detail, { ...(event || {}), title: item.title, link: nzbUrl })
   }
 

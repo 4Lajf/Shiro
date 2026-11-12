@@ -93,6 +93,17 @@ export function deadSwarmVerdict (ev, opts = {}) {
 }
 
 /**
+ * Whether a download wants no file at all because none of the release's several videos could be matched to the episode
+ * (torrentSelection.js `wantedFiles`: none is taken then). Nothing will ever arrive for it, so it is given up at once and not
+ * after twelve minutes, and its record says the true reason (reasons.js `no_file_for_episode`).
+ * @param {{ wholePackFallback?: boolean, episodes?: Array<{ wanted?: boolean }> } | null | undefined} torrent the engine's report of it
+ */
+export function wantsNoFile (torrent) {
+  const rows = Array.isArray(torrent?.episodes) ? torrent.episodes : []
+  return torrent?.wholePackFallback === true && rows.length > 1 && !rows.some((row) => row?.wanted)
+}
+
+/**
  * Whether this ledger row is an episode whose stuck-download tries are used up.
  *
  * `deadSwarmVerdict` marks the last allowed stuck pick `skipped`. A row this answers true for is held: no

@@ -19,6 +19,7 @@
   import { mirrorsFor, rowMirrors } from '@/modules/seasonal/grab/mirrorsLookup.js'
   import { rowDeliveryStage } from '@/modules/torrentDelivery.js'
   import { usenetDownloadReady, nzbRowBlocked } from '@/modules/seasonal/grab/usenetReady.js'
+  import { usenetAppSignIn } from '@/modules/seasonal/grab/usenetAppSignIn.js'
   import { nzbFetchAuth, servedNzbIdentity } from '@/modules/seasonal/grab/usenetIndexers.js'
   import { nzbDownloadUrl, handQueueNzbSelection } from '@/modules/seasonal/grab/nzbDelivery.js'
   import { nowPlaying as currentMedia } from '@/components/MediaHandler.svelte'
@@ -343,10 +344,11 @@
   })
 
   /**
-   * The built-in Shiru source's list is the index server's (`POST /rank`, rankedModal.js; owner 2026-11-03 "Finder only in the
-   * API"): its sections, order, crowns and autoplay row, ranked with this viewer's settings, the modal's resolution, the group the
-   * show was last taken in and the release last selected for this episode. The app ranks nothing, and when the server cannot answer
-   * the modal says so in plain words (no list of its own). Installed extensions run only while the Shiru source is off
+   * The built-in Shiru source's list comes from the index server (rankedModal.js): the releases, their facts and proofs are the
+   * server's. Owner 2026-11-12: the app is to order and filter the episode's published list for this viewer's settings itself
+   * (the modal's resolution, the group the show was last taken in, the release last selected); until that is in, a list for
+   * other settings than the published one's is asked from the server. When the server cannot answer the modal says so in plain
+   * words. Installed extensions run only while the Shiru source is off
    * (sourceConflict.js) and list their rows as they came (extensionResults.js).
    */
   const rankMode = shiruSourceEnabled()
@@ -445,7 +447,7 @@
   // the Inbox; a Completed or Dropped show is promised nothing and is not stored.
   // Read from the viewer's list (waitPromiseFor), for the show the window is open on; unknown until it is read, and then nothing is
   // promised or stored yet.
-  /** @type {'arrives' | 'note' | null | undefined} */
+  /** @type {'arrives' | 'note' | 'look' | null | undefined} */
   let promised
   let promisedFor = null
   // Read again when the viewer asks for the show ("Download when available") or stops, wherever that click was: this window, the
@@ -1014,10 +1016,7 @@
     const { nzbUrl, selection, title } = nzb
     try {
       const res = await SEASONAL.enqueueNzb({
-        client: usenet.client || 'sabnzbd',
-        url: usenet.clientUrl,
-        apiKey: usenet.clientApiKey,
-        password: usenet.clientApiKey,
+        ...usenetAppSignIn(usenet),
         category: usenet.category,
         nzbUrl,
         ...nzbFetchAuth(nzbUrl, usenet),
@@ -1291,7 +1290,7 @@
                release exists, for a show that is not downloaded for by itself (owner 2026-11-11). -->
           {#if rankMode && search?.media?.id && (errorResult.notAired || emptyEnding === 'none')}
             <div class='text-center when-available' class:after-streams={errorResult.officialOnly && streams.length}>
-              <WhenAvailableButton media={search.media} episode={search.episode} aired={!errorResult.notAired} offer={promised === 'note'} on:change={() => { promisedFor = null }} />
+              <WhenAvailableButton media={search.media} episode={search.episode} aired={!errorResult.notAired} offer={promised === 'note' || promised === 'look'} on:change={() => { promisedFor = null }} />
             </div>
           {/if}
           <!-- No download of the episode at all, but the show streams officially (coordinator 2026-11-10: 10 of 30 sampled episodes with
@@ -1337,7 +1336,7 @@
     {#if emptyEnding === 'unshared'}
       <div class='text-center text-muted font-size-16 py-20 px-20'>
         {#each emptyWindowLines('unshared', promised) as line}<div>{line}</div>{/each}
-        <div class='mt-10'><WhenAvailableButton media={search.media} episode={search.episode} aired={true} offer={promised === 'note'} on:change={() => { promisedFor = null }} /></div>
+        <div class='mt-10'><WhenAvailableButton media={search.media} episode={search.episode} aired={true} offer={promised === 'note' || promised === 'look'} on:change={() => { promisedFor = null }} /></div>
       </div>
     {/if}
     <!--

@@ -187,6 +187,9 @@ export function plainTorrentNotice (type, message) {
  */
 export function plainUsenetError (raw) {
   const text = String(raw || '')
+  // The app's own stop: a Usenet site allows so many downloads a day, and the app does not go past it (newznab.js `dailyLimit`).
+  // Until 2026-11-12 this read "Your Usenet app did not take it.", which blamed the wrong thing (half-built audit HB10).
+  if (USENET_DAY_LIMIT.test(text)) return USENET_DAY_LIMIT_WORDS
   if (/URL not configured|address/i.test(text)) return "Your Usenet app's address is not set. Add it in Settings."
   if (/HTTP (401|403)|api ?key|unauthori/i.test(text)) return 'Your Usenet app turned it down. Check its address and key in Settings.'
   if (/HTTP \d{3}|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|fetch failed/i.test(text)) return 'Your Usenet app is not answering. Check that it is running.'
@@ -195,6 +198,10 @@ export function plainUsenetError (raw) {
   if (/rejected/i.test(text)) return 'Your Usenet app did not accept it.'
   return 'Your Usenet app did not take it.'
 }
+
+/** The app's own text for the day's limit of a Usenet site (electron/src/main/seasonal/newznab.js `dailyLimit`). */
+export const USENET_DAY_LIMIT = /daily (NZB download|API request) limit reached/i
+export const USENET_DAY_LIMIT_WORDS = "Today's limit for that Usenet site is used up. Try again tomorrow, or choose another download."
 
 /**
  * A Syncplay connection problem in plain words (electron/src/main/syncplay/client.js texts carry error codes and protocol names).
