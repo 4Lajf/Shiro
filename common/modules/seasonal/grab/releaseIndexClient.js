@@ -280,11 +280,15 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
    * A 400 (preferences the server refuses: an app bug, never a viewer's) is `refused` with the server's `error`.
    * @param {{ anilistId: number, episode?: number, nextEpisode?: number }} target
    * @param {Record<string, any>} [prefs] `rankPrefs.js` `rankPrefsFor`
-   * @param {{ timeoutMs?: number }} [o]
+   * @param {{ timeoutMs?: number, forDownload?: boolean }} [o] `forDownload`: the ask is for a download the app is about to start
+   *   (the automatic download's pick, a second download beside a silent one, a start by hand): sent as `for: 'download'` beside
+   *   the show and the episode. The release window's ask, which only shows a list, sends none: the server answers that one by
+   *   re-sorting what it holds and keeps its own check of the files for a download (coordinator's ruling 2026-11-12, on the
+   *   owner's "just re-ranked and filter the complete rsults").
    *   503 `{ lookingUp: true, retryAfterSeconds }`: the server has no list for this episode yet and is making one: 'looking'.
    * @returns {Promise<{ status: 'ok', body: any } | { status: 'none' | 'refused' | 'busy' | 'looking' | 'unreachable', retryAfterSeconds?: number, error?: string }>}
    */
-  async function rank (target, prefs, { timeoutMs: rankTimeoutMs = RELEASE_INDEX_RANK_TIMEOUT_MS } = {}) {
+  async function rank (target, prefs, { timeoutMs: rankTimeoutMs = RELEASE_INDEX_RANK_TIMEOUT_MS, forDownload = false } = {}) {
     const id = Number(target?.anilistId)
     const ep = Number(target?.episode ?? target?.nextEpisode)
     if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(ep) || ep <= 0) return { status: 'none' }
@@ -295,7 +299,7 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
         method: 'POST',
         signal: controller.signal,
         headers: { 'content-type': 'application/json', accept: 'application/json' },
-        body: JSON.stringify(prefs && typeof prefs === 'object' && Object.keys(prefs).length ? { anilistId: id, episode: ep, prefs } : { anilistId: id, episode: ep })
+        body: JSON.stringify({ anilistId: id, episode: ep, ...(forDownload === true ? { for: 'download' } : {}), ...(prefs && typeof prefs === 'object' && Object.keys(prefs).length ? { prefs } : {}) })
       })
       const body = await res.json().catch(() => null)
       const header = Number(res.headers?.get?.('retry-after'))

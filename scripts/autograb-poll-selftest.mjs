@@ -86,6 +86,8 @@ const rankBody = (pick, extra = {}) => ({ anilistId: TARGET.anilistId, episode: 
   sections: { recommended: RELEASES.map((r) => rankRow(r)), usenet: [], private: [], foreign: [], possible: [], unseeded: [], unconfirmed: [], raw: [], ...extra } })
 const index = { answer: SERVED, rank: null, asked: [], requests: 0, existence: null, existenceAsked: [], releases: null }
 const json = (status, body, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } })
+/** Every POST /rank of this whole test: each is the automatic download's or a hand grab's, so each says it is for a download. */
+const everyRankAsk = []
 const indexFetch = async (url, init = {}) => {
   const path = new URL(url).pathname
   index.requests++
@@ -101,6 +103,7 @@ const indexFetch = async (url, init = {}) => {
   if (path === '/rank' && init.method === 'POST') {
     const asked = JSON.parse(String(init.body))
     index.asked.push(asked)
+    everyRankAsk.push(asked)
     // A function answers by the request (by the viewer's `prefs.usenet.enabled`).
     const r = (typeof index.rank === 'function' ? index.rank(asked) : index.rank) || { status: 503, body: { error: 'refused' } }
     return json(r.status, r.body, r.headers || {})
@@ -252,6 +255,7 @@ await ok('a release already tried: POST /rank with it excluded; a hand grab may 
   ledger.seen.add(HASH_A)
   await poll()
   assert.deepEqual(index.asked[0].prefs.excludeHashes, [HASH_A])
+  assert.equal(index.asked[0].for, 'download', "the automatic download's ask says it is for a download")
   assert.deepEqual(taken(), [HASH_B])
   freshPoll()
   ledger.seen.add(HASH_A)
@@ -259,6 +263,7 @@ await ok('a release already tried: POST /rank with it excluded; a hand grab may 
   assert.equal(manual.ok, true, String(manual.error))
   assert.equal(index.asked.length, 1, 'a hand grab is a hand pick: ranked with userInitiated')
   assert.equal(index.asked[0].prefs.userInitiated, true)
+  assert.equal(index.asked[0].for, 'download', 'so does a hand grab\'s')
   assert.equal(index.asked[0].prefs.excludeHashes, undefined, 'nothing excluded by hand')
 })
 
@@ -876,6 +881,11 @@ await ok('a post with the Usenet download program: nothing is handed over again 
   assert.deepEqual([postOf({ guid: 'nzb:amenzb:7' }), postOf({ guid: 'https://nyaa.si/view/1' }), postOf(null)], ['nzb:amenzb:7', '', ''])
   assert.deepEqual([nzbJobOf({ client: 'nzbget', id: 42, post: POST }), nzbJobOf({ id: '' })], [{ client: 'nzbget', id: '42', post: POST }, null])
 })
+
+// Owner 2026-11-12 ("just re-ranked and filter the complete rsults"; coordinator's ruling): the server tells a download's ask from
+// a list's by this mark. Every one of this test's asks is the automatic download's or a hand grab's.
+assert.ok(everyRankAsk.length >= 15, `the test asked ${everyRankAsk.length} times`)
+assert.deepEqual(everyRankAsk.filter((a) => a.for !== 'download'), [], "every ask for a download says so")
 
 connectReleaseIndex({ url: '' })
 // The relations table refresh (ensureRelations, not a release search) may try GitHub; no release source is ever asked.

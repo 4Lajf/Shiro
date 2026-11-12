@@ -46,7 +46,8 @@ export async function servedChoiceFor ({ anilistId, episode, hash }, { client, p
   const read = (async () => {
     const file = typeof client.rankFile === 'function' ? await client.rankFile({ anilistId: id, episode: ep }) : null
     if (file) return rowDeliveryStage(deliveryOfHash(file, hash))
-    const got = await client.rank({ anilistId: id, episode: ep }, prefs, { timeoutMs })
+    // A start by hand: the files the server proved for this release are what is downloaded, so the ask says it is for a download.
+    const got = await client.rank({ anilistId: id, episode: ep }, prefs, { timeoutMs, forDownload: true })
     return got?.status === 'ok' ? rowDeliveryStage(deliveryOfHash(got.body, hash)) : null
   })().catch(() => null)
   let timer = null

@@ -226,6 +226,107 @@ const check = (prefs) => {
   assert.ok(!sameRankProfile({ a: 1 }, null))
 }
 
+// 9b. A list the server made to order is kept (coordinator 2026-11-12, on the limit test's finding: a viewer who remembers a group
+//     cost the server a made-to-order list at EVERY opening of a list). The asks are counted: opening the same list again asks
+//     nothing while the viewer's preferences are the same, the ready-made file is the same one and ten minutes have not passed.
+{
+  const { loadRankedModal, LIST_REPLY_KEPT_MS } = await import('../common/modules/seasonal/grab/rankedModal.js')
+  assert.equal(LIST_REPLY_KEPT_MS, 10 * 60_000, 'ten minutes')
+  const row = (c) => ({ key: `torrent:${hex(c)}`, hash: hex(c), title: `[G] Show - 01 [${c}]`, kind: 'torrent', group: 'G' })
+  const sections = { recommended: [row('a')], usenet: [], private: [], foreign: [], possible: [], unseeded: [], unconfirmed: [], raw: [row('a')] }
+  const defaults = rankPrefsFor({ anilistId: 7, seasonal: DEFAULT_SEASONAL, app: {} })
+  const server = { builtAt: '2026-11-12T10:00:00Z', file: true, rankStatus: 200, posts: [], gets: 0, made: 0 }
+  const fetch = async (url, init = {}) => {
+    if (String(url).endsWith('/rank')) {
+      server.posts.push(JSON.parse(String(init.body)))
+      if (server.rankStatus !== 200) return { status: server.rankStatus, ok: false, headers: { get: () => null }, json: async () => ({ error: 'busy' }) }
+      server.made++
+      // Each made-to-order list is its own: a reply shown twice is the kept one, not a second one that happens to be equal.
+      return { status: 200, ok: true, headers: { get: () => null }, json: async () => ({ sections: { ...sections, recommended: [{ ...row('b'), title: `made to order ${server.made}` }] } }) }
+    }
+    if (String(url).endsWith('.rank.json')) { server.gets++; return server.file ? { status: 200, ok: true, json: async () => ({ sections, profile: defaults, builtAt: server.builtAt }) } : { status: 404, ok: false, json: async () => null } }
+    return { status: 404, ok: false, json: async () => null }
+  }
+  const client = createReleaseIndexClient({ base: 'http://idx', fetch })
+  const T = 1_800_000_000_000
+  const open = (more = {}) => loadRankedModal({ client, anilistId: 7, episode: 1, seasonal: DEFAULT_SEASONAL, app: {}, lastUsed: { group: 'ASW' }, now: T, ...more })
+  const asks = () => server.posts.length
+
+  let got = await open()
+  assert.deepEqual([got.source, asks(), got.view.results[0].title], ['rank', 1, 'made to order 1'], 'the first opening asks')
+  got = await open({ now: T + 60_000 })
+  assert.deepEqual([got.source, asks(), got.view.results[0].title], ['kept', 1, 'made to order 1'], 'the same list a minute later: nothing asked, the same reply')
+  got = await open({ now: T + LIST_REPLY_KEPT_MS - 1 })
+  assert.deepEqual([got.source, asks()], ['kept', 1], 'still within ten minutes')
+  // The viewer's own seeder checks are laid onto the kept rows at each opening, as onto a fresh list.
+  got = await open({ now: T + 120_000, checks: { [hex('b')]: { seeders: 44, at: T + 100_000 } } })
+  assert.equal(asks(), 1)
+  // Other preferences are another list: asked, and kept beside the first.
+  got = await open({ lastUsed: { group: 'Erai-raws' }, now: T + 120_000 })
+  assert.deepEqual([got.source, asks(), got.view.results[0].title], ['rank', 2, 'made to order 2'], 'another remembered group')
+  got = await open({ resolution: '720', now: T + 120_000 })
+  assert.deepEqual([got.source, asks()], ['rank', 3], 'another resolution')
+  got = await open({ lastSelected: hex('c'), now: T + 120_000 })
+  assert.deepEqual([got.source, asks()], ['rank', 4], 'after the viewer took a release (it leads the list)')
+  got = await loadRankedModal({ client, anilistId: 7, episode: 2, seasonal: DEFAULT_SEASONAL, app: {}, lastUsed: { group: 'ASW' }, now: T + 120_000 })
+  assert.deepEqual([got.source, asks()], ['rank', 5], 'another episode')
+  got = await open({ now: T + 180_000 })
+  assert.deepEqual([got.source, asks(), got.view.results[0].title], ['kept', 5, 'made to order 1'], 'back to the first list: still kept')
+  // Refresh asks afresh, and what it gets is the kept reply from then on.
+  got = await open({ fresh: true, now: T + 200_000 })
+  assert.deepEqual([got.source, asks(), got.view.results[0].title], ['rank', 6, 'made to order 6'], 'Refresh')
+  got = await open({ now: T + 210_000 })
+  assert.deepEqual([got.source, asks(), got.view.results[0].title], ['kept', 6, 'made to order 6'])
+  // The server made a new ready-made file for the episode (something about it changed): asked.
+  server.builtAt = '2026-11-12T10:07:00Z'
+  got = await open({ now: T + 220_000 })
+  assert.deepEqual([got.source, asks()], ['rank', 7], 'a new ready-made file')
+  got = await open({ now: T + 230_000 })
+  assert.deepEqual([got.source, asks()], ['kept', 7])
+  // Ten minutes: asked.
+  got = await open({ now: T + 220_000 + LIST_REPLY_KEPT_MS })
+  assert.deepEqual([got.source, asks()], ['rank', 8], 'ten minutes after it was made')
+  // An answer that is not a list is never kept: the next opening asks again.
+  server.rankStatus = 429
+  got = await open({ fresh: true, now: T + 30 * 60_000 })
+  assert.deepEqual([got.status, asks()], ['busy', 9])
+  server.rankStatus = 200
+  got = await open({ now: T + 30 * 60_000 + 1000 })
+  assert.deepEqual([got.source, asks()], ['rank', 10], 'a busy answer was not kept (nor was the list from before it)')
+  // The ready-made file itself (a viewer on default settings) is read at each opening, as before, and never asks.
+  const before = asks()
+  for (let i = 0; i < 3; i++) assert.equal((await loadRankedModal({ client, anilistId: 7, episode: 1, seasonal: DEFAULT_SEASONAL, app: {}, now: T })).source, 'file')
+  assert.equal(asks(), before)
+  // The clock set back (a kept reply "from the future"): asked.
+  got = await open({ now: T })
+  assert.equal(got.source, 'rank')
+}
+
+// 9c. A request for a download says so (`for: 'download'`), and the release window's does not: the server re-sorts what it holds
+//     for a list and keeps its own check of the files for a download (coordinator's ruling 2026-11-12). Read here on the
+//     window's ask and the start by hand; on the automatic download's and the hand grab's in autograb-poll-selftest.mjs.
+{
+  const { loadRankedModal } = await import('../common/modules/seasonal/grab/rankedModal.js')
+  const { servedChoiceFor } = await import('../common/modules/seasonal/grab/servedChoiceCore.js')
+  const posts = []
+  const fetch = async (url, init = {}) => {
+    if (String(url).endsWith('/rank')) { posts.push(JSON.parse(String(init.body))); return { status: 200, ok: true, headers: { get: () => null }, json: async () => ({ sections: { recommended: [], raw: [] } }) } }
+    return { status: 404, ok: false, json: async () => null }
+  }
+  const client = createReleaseIndexClient({ base: 'http://idx', fetch })
+  await loadRankedModal({ client, anilistId: 7, episode: 1, seasonal: DEFAULT_SEASONAL, app: {}, lastUsed: { group: 'ASW' } })
+  assert.equal(posts.length, 1)
+  assert.deepEqual(Object.keys(posts[0]).sort(), ['anilistId', 'episode', 'prefs'], "the release window's ask carries no mark")
+  await servedChoiceFor({ anilistId: 7, episode: 1, hash: hex('a') }, { client, prefs: { resolution: '1080' } })
+  assert.equal(posts.length, 2)
+  assert.equal(posts[1].for, 'download', 'a start by hand asks for a download')
+  assert.deepEqual([posts[1].anilistId, posts[1].episode, posts[1].prefs], [7, 1, { resolution: '1080' }])
+  await client.rank({ anilistId: 7, episode: 1 }, {}, { forDownload: true })
+  assert.deepEqual(posts[2], { anilistId: 7, episode: 1, for: 'download' }, 'with no preferences the mark still goes')
+  await client.rank({ anilistId: 7, episode: 1 }, {})
+  assert.deepEqual(posts[3], { anilistId: 7, episode: 1 })
+}
+
 // 10. The profile the server stamps on every prebuilt list is what this app sends for a viewer on default settings. The profile is one
 //     file whose text is the same in both repos: here scripts/app-default-rank-prefs.fixture.json, in the index
 //     test/fixtures/app-default-rank-prefs.json (its test holds the server's DEFAULT_APP_PROFILE to it). Until 2026-11-10 the server's

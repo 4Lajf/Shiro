@@ -361,13 +361,14 @@ export function usenetStateOf (pref, usenet) {
  * @param {any[]} rows the episode file's served rows
  */
 async function rankCached (indexClient, target, prefs, answer, rows) {
-  if (target.userInitiated) return indexClient.rank(target, prefs)
+  // Every ask from here is for a download the app is about to start: it says so (releaseIndexClient.js `rank`).
+  if (target.userInitiated) return indexClient.rank(target, prefs, { forDownload: true })
   const key = `${target.anilistId}:${target.episode ?? target.nextEpisode}:${JSON.stringify(prefs)}`
   const servedAt = `${answer?.reason ?? ''}|${answer?.pick?.winner?.hash ?? ''}|${(rows || []).map((r) => r?.infoHash).join(',')}`
   const rankAnswers = mapFor(rankAnswersByClient, indexClient)
   const hit = rankAnswers.get(key)
   if (hit && hit.servedAt === servedAt && Date.now() - hit.at < RANK_ANSWER_TTL_MS) return { status: 'ok', body: hit.body }
-  const ranked = await indexClient.rank(target, prefs)
+  const ranked = await indexClient.rank(target, prefs, { forDownload: true })
   rankAnswers.delete(key)
   if (ranked.status === 'ok') {
     rankAnswers.set(key, { body: ranked.body, at: Date.now(), servedAt })
