@@ -40,6 +40,7 @@
   import { temporaryFolder, usesTemporaryFolder, pickDownloadFolder } from '@/modules/downloadFolder.js'
   import { formatBytes, showBytes, libraryBytes, otherDownloadBytes, watchedAndFinished, driveUsage } from '@/modules/library/storage.js'
   import { drawerRequest } from '@/modules/library/drawerRequest.js'
+  import { deletedDescription, notAgainLine } from '@/modules/library/deletedWords.js'
 
   const debug = Debug('ui:library:page')
 
@@ -265,9 +266,11 @@
     deleting = true
     let freed = 0
     let failedCount = 0
+    let markedCount = 0
     try {
       for (const { card, plan } of deleteAsk.plans) {
-        const { deleted, failed } = await carryOutRemoval(card, plan, { quiet: true })
+        const { deleted, failed, marked } = await carryOutRemoval(card, plan, { quiet: true })
+        markedCount += marked || 0
         freed += deleted.reduce((sum, p) => sum + (Number(card.files.find((f) => f.path === p)?.size) || 0), 0)
         failedCount += failed.length
       }
@@ -280,7 +283,7 @@
     await refreshDrives()
     const free = drives.length === 1 ? ` Free on ${drives[0].drive.replace(/\\$/, '')} ${formatBytes(drives[0].free)}.` : ''
     if (failedCount) toast.error('Some files were not deleted', { description: `Deleted ${formatBytes(freed)}. ${failedCount} file${failedCount === 1 ? '' : 's'} could not be deleted: one may be open in the player or another program.`, duration: 9000 })
-    else toast.success(`Deleted ${formatBytes(freed)}`, { description: free.trim() || undefined, duration: 6000 })
+    else toast.success(`Deleted ${formatBytes(freed)}`, { description: [free.trim(), notAgainLine(markedCount)].filter(Boolean).join(' ') || undefined, duration: markedCount ? 9000 : 6000 })
   }
 
   $: filteredCards = cards
@@ -346,12 +349,14 @@
    */
   async function declineDeletedEpisodes (mediaId, episodes) {
     const seen = new Set()
+    // Returns how many episodes were marked, so the message can say so (deletedWords.js).
     for (const raw of episodes || []) {
       const episode = Number(raw)
       if (!Number.isFinite(episode) || seen.has(episode)) continue
       seen.add(episode)
       await declineGrab({ anilistId: mediaId, episode, reason: 'deleted' })
     }
+    return seen.size
   }
 
   /** "episode 3", "episodes 1, 2 and 4", or a count when the list is long. */
@@ -377,9 +382,9 @@
       if (deleted?.length) removeDiskPaths(deleted)
     }
     for (const hash of plan.removeHashes) await untrack(hash, { destroyStore: true })
-    await declineDeletedEpisodes(card.media.id, episodesGone({ plan, files: card.files, deleted, episode }))
+    const marked = await declineDeletedEpisodes(card.media.id, episodesGone({ plan, files: card.files, deleted, episode }))
 
-    if (quiet) return { deleted: deleted || [], failed: failed || [] }
+    if (quiet) return { deleted: deleted || [], failed: failed || [], marked }
     if (failed?.length) {
       debug('Files not deleted:', failed)
       const count = `${failed.length} file${failed.length === 1 ? '' : 's'} could not be deleted.`
@@ -391,11 +396,11 @@
       })
     } else if (deleted?.length || plan.removeHashes.length) {
       toast.success('Deleted', {
-        description: label || (deleted?.length ? `${deleted.length} file${deleted.length === 1 ? '' : 's'}` : undefined),
-        duration: 5000
+        description: deletedDescription({ label, files: deleted?.length || 0, episodes: marked }),
+        duration: marked ? 9000 : 5000
       })
     }
-    return { deleted: deleted || [], failed: failed || [] }
+    return { deleted: deleted || [], failed: failed || [], marked }
   }
 
   // A download that also holds another show is never removed from here (`planRemoval`): its files stay, and the viewer is told
