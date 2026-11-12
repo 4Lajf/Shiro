@@ -5,6 +5,8 @@
 // unwatched episode lost its mark, and handing the same release over again could not bring it back (measured 2026-11-12, audit
 // row A18). Here the engine reads the file itself and compares every piece that holds a byte of it with the release's own piece
 // hashes. A pass counts as what a finished download counts: the bytes on disk are that file of that release, checked in this run.
+// A file that passed is written down with its size and change time (diskProofMemory.js); while both stay the same it is not read
+// again at later starts.
 //
 // Which episode a file is does not change: it still comes only from the file the server proved for the target, at its index and
 // under its path (torrentDelivery.js `servedTargetFileMappings`). Nothing here reads a file name to decide an episode.
@@ -12,6 +14,7 @@ import { open, lstat } from 'fs/promises'
 import { createHash } from 'crypto'
 import Debug from 'debug'
 import { diskPath } from './torrentFiles.js'
+import DiskProofMemory from './diskProofMemory.js'
 import { normalizeSeasonalTargetReference, servedTargetFileMappings } from '@/modules/torrentDelivery.js'
 import { savedFiles, wantedFiles } from '@/modules/torrentSelection.js'
 
@@ -88,6 +91,17 @@ export async function fileMatchesRelease (release, fileIndex, { stopped = () => 
   }
 }
 
+/** A plain file's size and change time as they are now, or null when it is not there. @param {any} release @param {number} index */
+async function statOf (release, index) {
+  try {
+    const target = diskPath(release?.folder, release?.files?.[index]?.path)
+    const stats = target ? await lstat(target) : null
+    return stats?.isFile() ? { size: stats.size, mtimeMs: stats.mtimeMs } : null
+  } catch {
+    return null
+  }
+}
+
 /** A loaded torrent as `fileMatchesRelease` reads it. @param {any} torrent */
 const loadedRelease = (torrent) => ({ folder: torrent.path, files: torrent.files, pieceLength: torrent.pieceLength, length: torrent.length, pieces: torrent._hashes })
 
@@ -116,6 +130,35 @@ export default class DiskProof {
     this.checks = new WeakMap()
     /** Downloads that are not loaded, as far as they were confirmed in this run: hash -> a stand-in `publishSeasonalFileMappings` reads. */
     this.saved = new Map()
+    /** The files read and found right, with their size and change time then (diskProofMemory.js). */
+    this.memory = null
+    /** How many files were read whole in this run of the engine. */
+    this.reads = 0
+  }
+
+  /**
+   * Whether a file is its release's: the same size and change time as when it was last read and found right, or read now.
+   * A file is read whole once, and again only after it changed.
+   * @param {any} holder @param {number} index @param {() => boolean} stopped
+   */
+  async confirm (holder, index, stopped) {
+    const release = holder._savedRelease || loadedRelease(holder)
+    const hash = holder.infoHash
+    this.memory ||= new DiskProofMemory(this.client.torrentCache)
+    const before = await statOf(release, index)
+    if (await this.memory.unchanged(hash, index, before, Number(release.files?.[index]?.length) || 0)) return true
+    if (!before) {
+      await this.memory.forget(hash, index)
+      return false
+    }
+    this.reads++
+    const ok = await fileMatchesRelease(release, index, { stopped })
+    if (stopped()) return false
+    const after = ok ? await statOf(release, index) : null
+    // Written down only for a file that did not change while it was read.
+    if (after && after.size === before.size && after.mtimeMs === before.mtimeMs) await this.memory.passed(hash, index, after)
+    else await this.memory.forget(hash, index)
+    return ok
   }
 
   /**
@@ -132,7 +175,7 @@ export default class DiskProof {
     if (!byFile.has(index)) {
       const gone = () => this.client.destroyed || holder.destroyed
       const run = this.queue
-        .then(() => (gone() ? false : fileMatchesRelease(holder._savedRelease || loadedRelease(holder), index, { stopped: gone })))
+        .then(() => (gone() ? false : this.confirm(holder, index, gone)))
         .catch(() => false)
         .then((ok) => {
           // Counted only in the run that asked: a newer run has its own set and asks for itself.
