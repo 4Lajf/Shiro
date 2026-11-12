@@ -5,12 +5,20 @@ import Helper from '@/modules/providers/helper.js'
 import { add } from '@/modules/torrent.js'
 import { generateRandomHexCode } from '@/modules/util.js'
 import { makeLobbyDownloads } from '@/modules/lobbyAsks.js'
+import { makeMemberKey, makeLobbyHost, lobbyCodeFor, creatorOf } from '@/modules/lobbyHost.js'
+import { linkedMagnet } from '@/modules/linkDownload.js'
 import { showLinkQuestion } from '@/modules/linkQuestion.js'
 import { writable } from 'simple-store-svelte'
 import Debug from 'debug'
 const debug = Debug('ui:w2g')
 
-const version = 1
+// 2: the host is known by its key (lobbyHost.js). A member of an earlier version cannot be in such a lobby.
+const version = 2
+
+/** A member key made ahead of time, so a lobby the viewer creates has its code (which ends in that key's fingerprint) at once. */
+let spareKey = null
+const makeSpareKey = () => { makeMemberKey().then((key) => { spareKey = key }).catch(() => {}) }
+makeSpareKey()
 
 /**
  * @typedef {Record<string, {user: import('@/modules/providers/anilist/al.d.ts').Viewer | {id: string }, peer?: import('p2pt').Peer<any>}>} PeerList
@@ -48,10 +56,21 @@ export class W2GClient extends EventTarget {
   /** @type {{magnet: string, hash: string} | null} */
   magnet = null
   isHost = false
+  /** The host's id: the fingerprint of the key it proved (lobbyHost.js), or null while this member knows of none. */
   hostId = null
+  /** This member's own id in the lobby (the fingerprint of its key). */
+  memberId = null
+  /** The members on the host's list, as ids, in the order they joined: the next host is the first of them that is still here. */
+  memberOrder = []
+  /** Resolves once the lobby has its code and is looking for its members (at once, but for a lobby created in the app's first moment). */
+  ready = Promise.resolve()
   #p2pt
   #announceInterval
-  // What the host names is downloaded only after the viewer agreed, pick by pick (lobbyAsks.js; security audit 2026-11-11 and -12).
+  #tickInterval
+  /** @type {ReturnType<typeof makeLobbyHost> | null} who the host is, by key */
+  #host = null
+  // The viewer is asked once per host whether they trust it; after a yes that host's picks are added by themselves (lobbyAsks.js;
+  // owner 2026-11-12). "That host" is the key a pick was signed with, never a name or an id a member states.
   #downloads = makeLobbyDownloads({ add: (magnet) => add(magnet), show: showLinkQuestion })
   code
   /** @type {import('simple-store-svelte').Writable<{message: string, user: import('@/modules/providers/anilist/al.d.ts').Viewer | {id: string }, type: 'incoming' | 'outgoing', date: Date}[]>} */
@@ -62,7 +81,7 @@ export class W2GClient extends EventTarget {
   peers = writable({ [this.self.id]: { user: this.self } })
 
   get inviteLink () {
-    return `shiru://w2g/${this.code}`
+    return this.code ? `shiru://w2g/${this.code}` : ''
   }
 
   /**
@@ -92,13 +111,57 @@ export class W2GClient extends EventTarget {
    */
   constructor (code) {
     super()
+    // The creator of a lobby is its host (owner 2026-11-12); who joins learns the host from the lobby's signed chain.
     this.isHost = !code
+    this.code = code ?? null
+    const key = spareKey
+    spareKey = null
+    makeSpareKey()
+    if (key) this.#begin(key, code)
+    else this.ready = makeMemberKey().then((made) => this.#begin(made, code)).catch((error) => debug('lobby key failed: %o', error))
+  }
 
-    this.hostId = !code ? this.self.id : null
-
-    this.code = code ?? generateRandomHexCode(16)
-
+  /** @param {Awaited<ReturnType<typeof makeMemberKey>>} key this member's key for this lobby @param {string | undefined} code */
+  #begin (key, code) {
+    if (this.#destroyed) return
+    this.memberId = key.id
+    this.code = code ?? lobbyCodeFor(generateRandomHexCode(16), key.id)
     debug(`W2GClient: ${this.code}, ${this.isHost}`)
+    if (!creatorOf(this.code)) {
+      // An invite from before hosts had keys: there is nobody in it this version could believe. Said the way a version
+      // mismatch is said (the page's own message), a moment later so the page has its listener in place.
+      setTimeout(() => {
+        this.dispatchEvent(new CustomEvent('reject', { detail: { peerId: null, peerVersion: 1, hostVersion: version, isNewer: true } }))
+        this.destroy()
+      })
+      return
+    }
+    this.#host = makeLobbyHost({
+      code: this.code,
+      key,
+      send: (peer, message) => this.#sendEvent(peer, new Event('host', message)),
+      onHost: (host) => {
+        this.hostId = host.id
+        this.isHost = host.mine
+        // The viewer's answer was for the host before: forgotten, and the new host's first pick asks again (lobbyAsks.js).
+        this.#downloads.host(host.id)
+        this.dispatchEvent(new CustomEvent('host', { detail: host }))
+        // A member that has just become the host tells its newcomers where the lobby is in the episode.
+        if (host.mine) for (const { peer } of Object.values(this.peers.value)) if (peer) this.#sendInitialSessionState(peer)
+      },
+      onPick: (pick) => {
+        // Only a download the present host signed gets here. The viewer is asked whether they trust that host, once.
+        const link = linkedMagnet(pick.magnet)
+        if (!link || link.hash === this.magnet?.hash) return
+        this.magnet = { magnet: pick.magnet, hash: link.hash }
+        this.#downloads.offer(pick.magnet, { hostId: pick.hostId, wanted: () => this.magnet?.hash === link.hash })
+      },
+      onMembers: (ids) => {
+        this.memberOrder = ids
+        this.dispatchEvent(new CustomEvent('members', { detail: ids }))
+      }
+    })
+    this.#host.start()
 
     this.#p2pt = new P2PT(W2GClient.#announce, this.code)
 
@@ -109,14 +172,40 @@ export class W2GClient extends EventTarget {
     this.#announceInterval = setInterval(() => {
       this.#p2pt?.requestMorePeers()
     }, 15_000)
+    // A host that vanished without a word is followed by the next member in line after a wait (lobbyHost.js).
+    this.#tickInterval = setInterval(() => { this.#host?.tick() }, 1_000)
+    if (this.#queuedPick) this.magnetLink(this.#queuedPick)
   }
 
+  #destroyed = false
+  /** A download the creator named before its lobby had its key (the app's first moment): named once it has. */
+  #queuedPick = null
+
+  /**
+   * The viewer, as host, names what the lobby watches. From a member that is not the host this does nothing: the role is not
+   * taken by naming a download.
+   */
   magnetLink (magnet) {
     debug(`magnetLink: ${this.magnet?.hash} ${magnet.hash}`)
+    if (!this.#host) { this.#queuedPick = magnet; return }
+    this.#queuedPick = null
+    if (!this.isHost || typeof magnet?.magnet !== 'string') return
     this.magnet = magnet
-    this.isHost = true
-    this.hostId = this.self.id
-    this.#sendToPeers(new Event('magnet', magnet))
+    this.#host.pick(magnet.magnet)
+  }
+
+  /**
+   * The viewer, as host, hands the role to a member (owner 2026-11-12: the host "can transfer it").
+   * @param {string} id the member's id (`memberIdOf`) @returns {Promise<boolean>} false when the viewer is not the host or the member is not on its list
+   */
+  makeHost (id) {
+    return this.#host ? this.#host.handOver(id) : Promise.resolve(false)
+  }
+
+  /** The id a connected member proved (the fingerprint of its key), or null. @param {string} peerId the key of `peers` */
+  memberIdOf (peerId) {
+    const peer = this.peers.value[peerId]?.peer
+    return peer && this.#host ? this.#host.idOf(peer) : null
   }
 
   /** @param {number} index */
@@ -179,14 +268,16 @@ export class W2GClient extends EventTarget {
    * @param {import('p2pt').Peer} peer
    */
   #sendInitialSessionState (peer) {
-    this.#sendEvent(peer, new Event('magnet', this.magnet))
+    // What the lobby watches reaches a newcomer as the host's signed pick (lobbyHost.js), not from here.
     this.#sendEvent(peer, new Event('index', this.index))
     this.#sendEvent(peer, new Event('player', this.player))
   }
 
   async #onPeerconnect (peer) {
     debug(`#onPeerconnect: ${peer.id}`)
-    this.#sendEvent(peer, new Event('init', { ...this.self, isHost: this.isHost, version: version }))
+    this.#sendEvent(peer, new Event('init', { ...this.self, version: version }))
+    // And this member's key, with a number for the other side to sign (lobbyHost.js).
+    this.#host?.connected(peer)
   }
 
   /**
@@ -199,7 +290,7 @@ export class W2GClient extends EventTarget {
 
     switch (data.type) {
       case EventTypes.SessionInitEvent: {
-        const { version: peerVersion, isHost, ...user } = data.payload
+        const { version: peerVersion, isHost: _said, ...user } = data.payload
         if (peerVersion !== version) {
           if (this.isHost) {
             this.#p2pt.send(peer, JSON.stringify(new Event('reject', {
@@ -214,10 +305,13 @@ export class W2GClient extends EventTarget {
           peers[peer.id] = { peer, user }
           return peers
         })
-        // The first host stays the host until it leaves: a hello never takes the place of a host that is here, nor the viewer's
-        // own (security audit 2026-11-12: any member's hello with isHost made it the host, and its next pick was downloaded).
-        if (isHost && !this.hostId) this.hostId = peer.id
+        // Who the host is never comes from a hello: it is the key the lobby's signed chain leads to (lobbyHost.js; security
+        // audit 2026-11-12: any member's hello with "I am the host" made it the host).
         if (this.isHost) this.#sendInitialSessionState(peer)
+        break
+      }
+      case EventTypes.HostEvent: {
+        this.#host?.receive(peer, data.payload)
         break
       }
       case EventTypes.SessionRejectEvent: {
@@ -233,18 +327,7 @@ export class W2GClient extends EventTarget {
         break
       }
       case EventTypes.MagnetLinkEvent: {
-        if (data.payload?.magnet == null) break
-        if (this.hostId && peer.id !== this.hostId) break // Ignore if not from host. TODO: Make this optional.
-        // No host here (it left, or none said hello yet): whoever names a download first is the host from now on.
-        if (!this.hostId) this.hostId = peer.id
-        const { hash, magnet } = data.payload
-        if (hash !== this.magnet?.hash) {
-          this.isHost = false
-          this.magnet = data.payload
-          // Asked about first; added only if it is still this lobby's choice when the viewer answers.
-          this.#downloads.offer(magnet, () => this.magnet?.hash === hash)
-        }
-
+        // A download named in a plain message is nobody's: only the host's signed pick counts (lobbyHost.js `onPick`).
         break
       }
       case EventTypes.MediaIndexEvent: {
@@ -273,12 +356,8 @@ export class W2GClient extends EventTarget {
 
   #onPeerclose (peer) {
     debug(`#onPeerclose: ${peer.id}`)
-    // The host left: there is none until another takes its place, and the viewer's "Download" was for that host only, so the
-    // next host's first pick is asked about again (lobbyAsks.js).
-    if (peer.id === this.hostId) {
-      this.hostId = null
-      this.#downloads.forget()
-    }
+    // A host that left handed the role on first; one that vanished is followed by the next in line after a wait (lobbyHost.js).
+    this.#host?.disconnected(peer)
     this.peers.update(peers => {
       delete peers[peer.id]
       return peers
@@ -295,14 +374,25 @@ export class W2GClient extends EventTarget {
 
   destroy () {
     debug('destroy')
+    if (this.#destroyed) return
+    this.#destroyed = true
     clearInterval(this.#announceInterval)
-    this.#p2pt?.destroy()
+    clearInterval(this.#tickInterval)
+    // A host that leaves hands the role to the next member in line on its way out; the connections are closed a moment later,
+    // once that word is on its way.
+    const p2pt = this.#p2pt
+    const host = this.#host
+    this.#host = null
+    if (p2pt && host) host.leaving().finally(() => setTimeout(() => p2pt.destroy(), 250))
+    else p2pt?.destroy()
     this.#downloads.close()
     this.removeAllListeners()
-    this.#p2pt = null
     this.magnet = null
     this.hostId = null
     this.isHost = false
     this.peers.value = {}
+    // (The peer network itself is let go above, after the hand-over; until then it only sends.)
+    if (!host) this.#p2pt = null
+    else setTimeout(() => { this.#p2pt = null }, 250)
   }
 }

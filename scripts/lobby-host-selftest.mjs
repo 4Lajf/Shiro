@@ -1,26 +1,41 @@
-// Watch Together's online lobby: who its host is (security audit 2026-11-12). Any member's hello that said "I am the host" made it
-// the host, and once the viewer had said "Download" in that lobby the new host's next pick was downloaded with no question.
-// Now the first host stays the host until it leaves; a hello never takes the place of a host that is here, nor the viewer's own;
-// and when the host leaves, the "Download" answer goes with it.
+// Watch Together's online lobby, end to end in one process (owner 2026-11-12, R150 and R155; security audit 2026-11-12): the
+// creator is the host, the host can hand the role on, it passes to the next person in line when the host leaves, and the
+// viewer is asked once per host whether they trust it, after which that host's picks are added by themselves. No member can
+// become the host by saying so, by naming a download, or by copying an id.
 //
-// The app's real lobby client (common/routes/w2g/components/w2g.js) and the real question (lobbyAsks.js), with stand-ins for the
-// peer network (the test plays the other members), the toast and the torrent engine's `add`.
+// The app's real lobby client (common/routes/w2g/components/w2g.js) with the real host rules (lobbyHost.js, real keys and
+// signatures) and the real question (lobbyAsks.js). Stand-ins: the peer network (a hub in this file joins the clients and lets
+// the test speak as a made-up member), the toast, and the torrent engine's `add`. The wait before a vanished host is replaced
+// is tested with a clock in common/modules/lobbyHost.selftest.mjs, not here.
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/lobby-host-selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 
 const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
 const bySpecifier = {
-  // The peer network: records what the client wires up and sends, so the test can speak as any member.
-  p2pt: stub(`export default class P2PT {
-    constructor (announce, code) { this.handlers = {}; this.sent = []; globalThis.__lobby.nets.push(this) }
+  // The peer network: every client gets one; the hub below joins two of them, and what one sends the other receives.
+  p2pt: stub(`let n = 0
+  export default class P2PT {
+    constructor (announce, code) { this.code = code; this.handlers = {}; this.id = 'net' + (++n); this.links = new Map(); globalThis.__lobby.nets.push(this) }
     on (name, fn) { this.handlers[name] = fn }
     start () { return Promise.resolve() }
     requestMorePeers () {}
-    send (peer, text) { this.sent.push({ to: peer.id, event: JSON.parse(text) }); return Promise.resolve() }
-    destroy () { this.destroyed = true }
+    send (peer, text) {
+      const back = peer.net.links?.get(this.id)
+      if (!this.destroyed && back) setImmediate(() => { if (!peer.net.destroyed) peer.net.handlers.msg?.(back, text) })
+      return Promise.resolve()
+    }
+    destroy () {
+      this.destroyed = true
+      for (const peer of this.links.values()) {
+        const back = peer.net.links.get(this.id)
+        peer.net.links.delete(this.id)
+        if (back) setImmediate(() => peer.net.handlers.peerclose?.(back))
+      }
+      this.links.clear()
+    }
   }`),
-  'svelte-sonner': stub('const x = globalThis.__lobby; const toast = (title, o) => { x.shown.push({ title, ...o }) }; toast.error = (title, o) => { x.shown.push({ error: true, title, ...o }) }; toast.dismiss = (id) => { x.dismissed.push(id) }; export { toast }'),
+  'svelte-sonner': stub('const x = globalThis.__lobby; const toast = (title, o) => { x.shown.push({ title, ...o }) }; toast.error = (title, o) => { x.shown.push({ error: true, title, ...o }) }; toast.dismiss = (id) => { x.dismissed.push(id) }; toast.custom = (component, o) => { x.shown.push({ ...o }) }; export { toast }'),
   '@/modules/torrent.js': stub('export const add = (magnet) => { globalThis.__lobby.added.push(magnet) }'),
   '@/modules/providers/helper.js': stub('export default class Helper { static getUser () { return { id: "viewer" } } }'),
   '@/modules/util.js': stub('let n = 0; export const generateRandomHexCode = (len) => (++n).toString(16).padStart(len, "0")')
@@ -35,6 +50,7 @@ export async function resolve (specifier, context, next) {
 const x = globalThis.__lobby = { nets: [], shown: [], dismissed: [], added: [] }
 const { W2GClient } = await import('../common/routes/w2g/components/w2g.js')
 const { linkedMagnet } = await import('../common/modules/linkDownload.js')
+const { makeMemberKey, creatorOf } = await import('../common/modules/lobbyHost.js')
 
 let passed = 0
 const ok = async (name, fn) => { await fn(); passed++; console.log(`  ok ${name}`) }
@@ -43,189 +59,209 @@ const magnetOf = (c, name) => ({ hash: hash(c), magnet: `magnet:?xt=urn:btih:${h
 const built = (m) => linkedMagnet(m.magnet).magnet
 const A = magnetOf('a', 'Show+-+01.mkv')
 const B = magnetOf('b', 'Show+-+02.mkv')
+const C = magnetOf('c', 'Show+-+03.mkv')
 const EVIL = magnetOf('e', 'not+what+you+think.mkv')
-const EVIL2 = magnetOf('f', 'another.mkv')
 
-/** A lobby the viewer joined (or made, with no code), and the members the test plays. @param {string | null} [code] */
-function lobby (code = '0a1b2c3d4e5f6071') {
-  x.shown.length = 0; x.dismissed.length = 0; x.added.length = 0
+let clients = 0
+const made = []
+/** A member of a lobby: the app's real client. With no code it creates the lobby. */
+async function member (code) {
   const client = new W2GClient(code)
+  await client.ready
   const net = x.nets.at(-1)
-  const member = (id) => ({ id })
-  return {
+  const questionId = `lobby-download-${++clients}`
+  const m = {
     client,
-    /** A member connects and says hello. */
-    hello (id, isHost) { net.handlers.peerconnect(member(id)); net.handlers.msg(member(id), JSON.stringify({ type: 'init', payload: { id: `user-${id}`, isHost, version: 1 } })) },
-    /** A member names the lobby's download. */
-    pick (id, magnet) { net.handlers.msg(member(id), JSON.stringify({ type: 'magnet', payload: magnet })) },
-    leaves (id) { net.handlers.peerclose(member(id)) },
-    /** The questions put since this was last read (the lobby's own toast). */
-    questions: () => x.shown.splice(0).filter((s) => s.action),
-    /** The questions taken down since this was last read. */
-    takenDown: () => x.dismissed.splice(0),
-    added: () => x.added.splice(0)
+    net,
+    /** This member's questions put since last read (its own toast id tells them from the other members'). */
+    questions: () => { const mine = x.shown.filter((s) => s.id === questionId && s.action); x.shown = x.shown.filter((s) => s.id !== questionId); globalThis.__lobby.shown = x.shown; return mine },
+    hosts: []
+  }
+  client.addEventListener('host', ({ detail }) => m.hosts.push(detail))
+  made.push(m)
+  return m
+}
+/** Join two members' networks: each gets a peer for the other, and the clients say hello. */
+function connect (a, b) {
+  const forA = { id: b.net.id, net: b.net }
+  const forB = { id: a.net.id, net: a.net }
+  a.net.links.set(b.net.id, forA)
+  b.net.links.set(a.net.id, forB)
+  a.net.handlers.peerconnect(forA)
+  b.net.handlers.peerconnect(forB)
+}
+const until = async (what, check, ms = 5000) => {
+  const from = Date.now()
+  while (!check()) {
+    if (Date.now() - from > ms) assert.fail(`never happened: ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 5))
   }
 }
-/** The one question just put; fails when there is not exactly one. */
-const theQuestion = (l, why) => { const asked = l.questions(); assert.equal(asked.length, 1, why); return asked[0] }
-const sayDownload = (l, why) => theQuestion(l, why).action.onClick()
-/** What a question names, as the app shows it: the download's name and its whole fingerprint (behind the short one). */
+const quiet = (ms = 150) => new Promise((resolve) => setTimeout(resolve, ms))
+const theQuestion = (m, why) => { const asked = m.questions(); assert.equal(asked.length, 1, why); return asked[0] }
 const namedBy = (question) => [question.componentProps?.name, question.componentProps?.fingerprint?.full]
+const reset = () => { x.shown.length = 0; x.dismissed.length = 0; x.added.length = 0 }
+/** A made-up member the test speaks as: it is connected to `to`, and what the client sends it is kept. */
+function stranger (to, id = 'evil') {
+  const got = []
+  const net = { id, links: new Map(), handlers: { msg: (_peer, text) => got.push(JSON.parse(text)) } }
+  const atVictim = { id, net }
+  to.net.links.set(id, atVictim)
+  net.links.set(to.net.id, { id: to.net.id, net: to.net })
+  to.net.handlers.peerconnect(atVictim)
+  return { got, say: (event) => to.net.handlers.msg(atVictim, JSON.stringify(event)), leave: () => { to.net.links.delete(id); to.net.handlers.peerclose(atVictim) } }
+}
 
-await ok('the first host stays the host: another member\'s "I am the host" changes nothing, and its picks are ignored', () => {
-  const l = lobby()
-  l.hello('host', true)
-  l.hello('guest', false)
-  assert.equal(l.client.hostId, 'host')
-  l.pick('host', A)
-  sayDownload(l, 'the host\'s first pick is asked about')
-  assert.deepEqual(l.added(), [built(A)])
-  // The takeover the audit showed: a member says hello again, now as "the host", and names its own download.
-  l.hello('guest', true)
-  assert.equal(l.client.hostId, 'host', 'the host is still the first one')
-  l.pick('guest', EVIL)
-  assert.deepEqual(l.added(), [], 'nothing of the member\'s pick is downloaded')
-  assert.equal(l.client.magnet.hash, A.hash, 'and the lobby still watches the host\'s choice')
-  // A newcomer claiming to be the host: the same.
-  l.hello('stranger', true)
-  l.pick('stranger', EVIL2)
-  assert.equal(l.client.hostId, 'host')
-  assert.deepEqual(l.added(), [])
-  assert.deepEqual(l.questions(), [], 'and nothing is asked about them either')
-  // The host's next pick is asked about again: "Download" covered the one pick it named.
-  l.pick('host', B)
-  assert.deepEqual(l.added(), [], 'not added on the earlier yes')
-  const next = theQuestion(l, 'the second pick is asked about')
-  assert.deepEqual(namedBy(next), ['Show - 02.mkv', B.hash])
-  next.action.onClick()
-  assert.deepEqual(l.added(), [built(B)])
-  l.client.destroy()
+await ok('whoever creates a lobby is its host; its code carries the creator\'s key, and those who join learn the host from it', async () => {
+  reset()
+  const host = await member()
+  const viewer = await member(host.client.code)
+  assert.equal(host.client.isHost, true)
+  assert.equal(host.client.code.length, 48)
+  assert.equal(creatorOf(host.client.code), host.client.memberId)
+  assert.equal(host.client.inviteLink, `shiru://w2g/${host.client.code}`)
+  assert.equal(viewer.client.isHost, false)
+  assert.equal(viewer.client.hostId, null, 'not known before anyone is reached')
+  connect(host, viewer)
+  await until('the viewer knows the host', () => viewer.client.hostId === host.client.memberId)
+  await until('the list reached the viewer', () => viewer.client.memberOrder.length === 2)
+  assert.deepEqual(viewer.client.memberOrder, [host.client.memberId, viewer.client.memberId])
+  assert.equal(viewer.client.memberIdOf(host.net.id), host.client.memberId, 'the screen can tell which member is which')
+  assert.deepEqual(viewer.hosts, [{ id: host.client.memberId, mine: false, term: 1, why: 'start' }])
+  host.client.destroy(); viewer.client.destroy()
 })
 
-await ok('a member that states the host\'s own id: its pick is asked about like any pick, never added on an earlier "Download"', () => {
-  const l = lobby()
-  l.hello('host', true)
-  l.pick('host', A)
-  sayDownload(l, 'the host\'s pick is asked about')
-  assert.deepEqual(l.added(), [built(A)])
-  // A second connection under the id "host" (the lobby's library takes it for another channel of the same member, so the app
-  // cannot tell it from the host): what it names is a pick of "the host".
-  l.pick('host', EVIL)
-  assert.deepEqual(l.added(), [], 'nothing is downloaded without a new answer')
-  const asked = theQuestion(l, 'it is asked about')
-  assert.deepEqual(namedBy(asked), ['not what you think.mkv', EVIL.hash], 'and the question names what would be downloaded')
-  asked.cancel.onClick()
-  l.pick('host', EVIL2)
-  assert.deepEqual([l.added().length, l.questions().length], [0, 0], '"Don\'t download" turns the later picks under that id down')
-  l.client.destroy()
+await ok('the host\'s first pick asks the viewer once whether they trust the host; after a yes its later picks are added by themselves', async () => {
+  reset()
+  const host = await member()
+  const viewer = await member(host.client.code)
+  connect(host, viewer)
+  host.client.magnetLink(A)
+  await until('the viewer is asked', () => x.shown.some((s) => s.action))
+  const asked = theQuestion(viewer, 'one question')
+  assert.equal(asked.title, 'Do you trust this lobby\'s host?')
+  assert.deepEqual(namedBy(asked), ['Show - 01.mkv', A.hash])
+  assert.deepEqual(x.added, [], 'nothing is added before the answer')
+  asked.action.onClick()
+  assert.deepEqual(x.added, [built(A)])
+  host.client.magnetLink(B)
+  await until('the next pick is added by itself', () => x.added.length === 2)
+  host.client.magnetLink(C)
+  await until('and the one after', () => x.added.length === 3)
+  assert.deepEqual(x.added, [built(A), built(B), built(C)])
+  assert.deepEqual(viewer.questions(), [], 'with no further question')
+  assert.deepEqual(host.questions(), [], 'the host itself is asked nothing')
+  host.client.destroy(); viewer.client.destroy()
 })
 
-await ok('a second pick under the host\'s id while the question is open: the first button adds nothing; the new one only after a second, and only its own pick', async () => {
-  const l = lobby()
-  l.hello('host', true)
-  l.pick('host', A)
-  const first = theQuestion(l, 'the host\'s pick is asked about')
-  assert.deepEqual(namedBy(first), ['Show - 01.mkv', A.hash])
-  // Before the viewer answers, another pick arrives under the host's id, with the first one's name and another fingerprint.
-  const SAME_NAME = magnetOf('c', 'Show+-+01.mkv')
-  l.pick('host', SAME_NAME)
-  const second = theQuestion(l, 'the question is put again for the new pick')
-  assert.deepEqual(namedBy(second), ['Show - 01.mkv', SAME_NAME.hash], 'same name, and the fingerprint tells them apart')
-  assert.equal(second.id, first.id, 'in the place of the first question')
-  first.action.onClick()
-  second.action.onClick()
-  assert.deepEqual(l.added(), [], 'neither the earlier button nor a press right after the swap adds anything')
-  await new Promise((resolve) => setTimeout(resolve, 1100))
-  first.action.onClick()
-  assert.deepEqual(l.added(), [], 'the earlier button still adds nothing')
-  second.action.onClick()
-  assert.deepEqual(l.added(), [built(SAME_NAME)], 'a second later the new question\'s button adds the pick it names')
-  l.client.destroy()
+await ok('a member cannot be the host by saying so, by naming a download, or by signing with its own key: also after the viewer trusted the host', async () => {
+  reset()
+  const host = await member()
+  const viewer = await member(host.client.code)
+  connect(host, viewer)
+  host.client.magnetLink(A)
+  await until('the viewer is asked', () => x.shown.some((s) => s.action))
+  theQuestion(viewer).action.onClick()
+  x.added.length = 0
+  const evil = stranger(viewer)
+  const key = await makeMemberKey()
+  // The old ways: a hello that says "I am the host", and a download named in a plain message (also under the host's ids).
+  evil.say({ type: 'init', payload: { id: 'user-evil', isHost: true, version: 2 } })
+  evil.say({ type: 'magnet', payload: EVIL })
+  evil.say({ type: 'magnet', payload: { ...EVIL, hostId: host.client.memberId, id: host.net.id } })
+  // The new way, without the host's key: its own key in a hello, a chain that starts at its own key, a pick it signed itself.
+  evil.say({ type: 'host', payload: { kind: 'hello', key: key.publicKey, nonce: 'n' } })
+  await until('the client answered the hello', () => evil.got.some((event) => event.type === 'host' && event.payload.kind === 'proof'))
+  const mine = evil.got.find((event) => event.type === 'host' && event.payload.kind === 'hello').payload
+  evil.say({ type: 'host', payload: { kind: 'proof', sig: await key.sign(['shiru-lobby', 'proof', viewer.client.code, key.id, viewer.client.memberId, mine.nonce].join('|')) } })
+  await until('the stranger is a proven member (as itself)', () => viewer.client.memberIdOf('evil') === key.id)
+  const pick = { kind: 'pick', term: 1, seq: 99, magnet: EVIL.magnet }
+  const signedPick = { ...pick, sig: await key.sign(['shiru-lobby', 'pick', viewer.client.code, 1, 99, JSON.stringify(pick.magnet)].join('|')) }
+  const real = evil.got.findLast((event) => event.type === 'host' && event.payload.kind === 'state').payload
+  evil.say({ type: 'host', payload: { kind: 'state', chain: real.chain, list: real.list, pick: signedPick } })
+  evil.say({ type: 'host', payload: { kind: 'state', chain: { creator: key.publicKey, links: [] }, list: null, pick: signedPick } })
+  await quiet()
+  assert.deepEqual(x.added, [], 'nothing of it is added on the yes the viewer gave the host')
+  assert.deepEqual(viewer.questions(), [], 'and nothing is asked')
+  assert.equal(viewer.client.hostId, host.client.memberId)
+  assert.equal(viewer.client.magnet.hash, A.hash, 'the lobby still watches what the host named')
+  // A member's own client cannot take the role by naming a download either.
+  viewer.client.magnetLink(EVIL)
+  await quiet()
+  assert.equal(host.client.hostId, host.client.memberId)
+  assert.equal(viewer.client.isHost, false)
+  // The real host's next pick still arrives and is added.
+  host.client.magnetLink(B)
+  await until('the host\'s pick is added', () => x.added.length === 1)
+  assert.deepEqual(x.added, [built(B)])
+  host.client.destroy(); viewer.client.destroy()
 })
 
-await ok('while the viewer is the host nobody else becomes it, by a hello or by a pick', () => {
-  const l = lobby(null) // no code: the viewer made this lobby
-  assert.equal(l.client.isHost, true)
-  const own = l.client.hostId
-  l.hello('guest', true)
-  assert.equal(l.client.hostId, own, 'a hello does not take the viewer\'s place')
-  l.pick('guest', EVIL)
-  assert.deepEqual([l.client.hostId, l.client.isHost, l.questions().length, l.added().length], [own, true, 0, 0])
-  // The viewer picks a download in a lobby it joined: it is the host from then on, and stays it.
-  const joined = lobby()
-  joined.hello('host', true)
-  joined.client.magnetLink(A)
-  assert.equal(joined.client.hostId, joined.client.self.id)
-  joined.hello('guest', true)
-  joined.pick('host', EVIL)
-  joined.pick('guest', EVIL2)
-  assert.deepEqual([joined.client.hostId, joined.questions().length, joined.added().length], [joined.client.self.id, 0, 0])
-  l.client.destroy(); joined.client.destroy()
+await ok('the host hands the role on: the viewer\'s yes does not pass to the new host, whose first pick asks again and says the host is new', async () => {
+  reset()
+  const host = await member()
+  const viewer = await member(host.client.code)
+  const next = await member(host.client.code)
+  connect(host, viewer); connect(host, next); connect(viewer, next)
+  host.client.magnetLink(A)
+  await until('the viewer is asked', () => viewer.questions.length >= 0 && x.shown.filter((s) => s.action).length >= 2)
+  theQuestion(viewer).action.onClick()
+  next.questions()
+  x.added.length = 0
+  assert.equal(await viewer.client.makeHost(next.client.memberId), false, 'a member cannot hand over a role it does not have')
+  await until('the host knows its members', () => host.client.memberOrder.length === 3)
+  assert.equal(await host.client.makeHost(next.client.memberId), true)
+  await until('everyone follows the new host', () => [host, viewer, next].every((m) => m.client.hostId === next.client.memberId))
+  assert.deepEqual([host.client.isHost, next.client.isHost, viewer.client.isHost], [false, true, false])
+  assert.deepEqual(viewer.hosts.at(-1), { id: next.client.memberId, mine: false, term: 2, why: 'handover' })
+  // The old host names a download: it is the host no more, nothing happens.
+  host.client.magnetLink(EVIL)
+  await quiet()
+  assert.deepEqual(x.added, [])
+  next.client.magnetLink(B)
+  await until('the viewer is asked about the new host', () => x.shown.some((s) => s.action && s.title.startsWith('This lobby has a new host')))
+  const asked = viewer.questions().find((s) => s.title === 'This lobby has a new host. Do you trust it?')
+  assert.ok(asked, 'asked again')
+  assert.deepEqual(namedBy(asked), ['Show - 02.mkv', B.hash])
+  assert.deepEqual(x.added, [], 'nothing is added on the yes given to the host before')
+  asked.action.onClick()
+  assert.deepEqual(x.added, [built(B)])
+  for (const m of [host, viewer, next]) m.client.destroy()
 })
 
-await ok('the host leaves: its "Download" is forgotten, and the next host\'s first pick is asked about again', () => {
-  const l = lobby()
-  l.hello('host', true)
-  l.hello('guest', false)
-  l.pick('host', A)
-  sayDownload(l, 'the first host\'s pick is asked about')
-  assert.deepEqual(l.added(), [built(A)])
-  l.leaves('host')
-  assert.equal(l.client.hostId, null, 'no host until another takes its place')
-  // A member names a download: it is the host now, but the viewer said "Download" to the one that left.
-  l.pick('guest', EVIL)
-  assert.equal(l.client.hostId, 'guest')
-  assert.deepEqual(l.added(), [], 'not downloaded on the old answer')
-  const again = theQuestion(l, 'asked again')
-  assert.deepEqual(namedBy(again), ['not what you think.mkv', EVIL.hash])
-  // "Don't download" holds for this host; and a third member cannot take over while it is here.
-  again.cancel.onClick()
-  l.pick('guest', EVIL2)
-  l.hello('third', true)
-  l.pick('third', B)
-  assert.deepEqual([l.client.hostId, l.added().length, l.questions().length], ['guest', 0, 0])
-  l.client.destroy()
+await ok('the host leaves the lobby: the next person in line is the host, and is asked about like any new host', async () => {
+  reset()
+  const host = await member()
+  const second = await member(host.client.code)
+  const third = await member(host.client.code)
+  connect(host, second)
+  await until('second is on the list', () => host.client.memberOrder.length === 2)
+  connect(host, third); connect(second, third)
+  await until('third is on the list', () => third.client.memberOrder.length === 3)
+  host.client.magnetLink(A)
+  await until('both are asked', () => x.shown.filter((s) => s.action).length >= 2)
+  theQuestion(third).action.onClick()
+  second.questions()
+  x.added.length = 0
+  host.client.destroy()
+  await until('the next in line is the host', () => second.client.isHost && third.client.hostId === second.client.memberId)
+  assert.deepEqual(third.hosts.at(-1), { id: second.client.memberId, mine: false, term: 2, why: 'handover' })
+  second.client.magnetLink(B)
+  await until('third is asked about the new host', () => x.shown.some((s) => s.action && s.title.startsWith('This lobby has a new host')))
+  assert.deepEqual(x.added, [])
+  theQuestion(third).action.onClick()
+  assert.deepEqual(x.added, [built(B)])
+  second.client.destroy(); third.client.destroy()
 })
 
-await ok('the host leaves while its first pick is still being asked about: the question goes away and "Download" does nothing', () => {
-  const l = lobby()
-  l.hello('host', true)
-  l.pick('host', A)
-  const open = theQuestion(l, 'asked about')
-  l.leaves('host')
-  assert.deepEqual(l.takenDown(), [open.id], 'the question about the old host\'s pick is taken down')
-  open.action.onClick()
-  assert.deepEqual(l.added(), [], 'a late "Download" on it adds nothing')
-  // A new host by hello (none is here): asked afresh.
-  l.hello('next', true)
-  assert.equal(l.client.hostId, 'next')
-  l.pick('next', B)
-  sayDownload(l, 'the new host\'s first pick is asked about')
-  assert.deepEqual(l.added(), [built(B)])
-  // A member that is not the host leaving changes nothing.
-  l.hello('guest', false)
-  l.leaves('guest')
-  l.pick('next', A)
-  assert.deepEqual([l.client.hostId, l.added().length, l.questions().length], ['next', 0, 1], 'still the host; its next pick is asked about')
-  l.client.destroy()
-})
-
-await ok('joining before any host said hello: the first to name a download is the host, and it is asked about', () => {
-  const l = lobby()
-  l.hello('one', false)
-  l.hello('two', false)
-  assert.equal(l.client.hostId, null)
-  l.pick('one', A)
-  assert.equal(l.client.hostId, 'one')
-  const first = theQuestion(l, 'asked about')
-  assert.deepEqual(l.added(), [], 'nothing before the answer')
-  l.pick('two', EVIL)
-  l.hello('two', true)
-  assert.equal(l.client.hostId, 'one')
-  assert.deepEqual(l.questions(), [], 'the other member\'s pick is not asked about')
-  first.action.onClick()
-  assert.deepEqual(l.added(), [built(A)])
-  l.client.destroy()
+await ok('an invite from before hosts had keys is not joined: the viewer is told, and nothing is listened to', async () => {
+  reset()
+  const old = new W2GClient('0a1b2c3d4e5f6071')
+  const told = []
+  old.addEventListener('reject', ({ detail }) => told.push(detail))
+  await until('the viewer is told', () => told.length === 1)
+  assert.equal(told[0].isNewer, true)
+  assert.equal(old.hostId, null)
 })
 
 console.log(`lobby-host selftest: ${passed} passed`)

@@ -13,5 +13,7 @@ export const EventTypes = {
   MagnetLinkEvent: 'magnet',
   MediaIndexEvent: 'index',
   PlayerStateEvent: 'player',
-  MessageEvent: 'message'
+  MessageEvent: 'message',
+  // Who the host is: keys, proofs and the host's signed records (common/modules/lobbyHost.js)
+  HostEvent: 'host'
 }
