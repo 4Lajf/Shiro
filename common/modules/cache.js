@@ -492,6 +492,8 @@ class Cache {
   query_search_ids
   /** @type {Map<string, any>} */
   #pending = new Map()
+  /** The stores that could not be read at this start (their names): started empty, which is not the same as being empty. */
+  unreadStores = new Set()
   /** @type {import('simple-store-svelte').Writable<string>} */
   status
   /** @type {PageStore} */
@@ -710,12 +712,16 @@ class Cache {
             } catch (restoreError) {
               debug(`Recovery: Failed to restore ${key.key}, will use recovered data in-memory only:`, restoreError)
             }
-          } else debug(`Recovery: No data could be recovered from ${key.key}, returning empty cache`)
+          } else {
+            debug(`Recovery: No data could be recovered from ${key.key}, returning empty cache`)
+            this.unreadStores.add(key.key) // not read: what it holds is not written over with defaults unasked (settings.js)
+          }
           data = recovered
         }
         cacheMap.set(key.key, data)
       } catch (error) {
         debug(`Recovery: Critical error loading ${key.key}, using empty cache:`, error)
+        this.unreadStores.add(key.key)
         cacheMap.set(key.key, {})
       }
     }

@@ -8,7 +8,7 @@
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/nothing-final-small-selftest.mjs
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
-import { storableAnswer, aniListNoAnswer, agedAnswers, agedNo, seenStamp, loadFailed, atMostEvery, nextUntold } from '../common/modules/notFinal.js'
+import { storableAnswer, aniListNoAnswer, agedAnswers, agedNo, seenStamp, loadFailed, atMostEvery, nextUntold, unreadStoreGuard } from '../common/modules/notFinal.js'
 import { createReleaseIndexClient } from '../common/modules/seasonal/grab/releaseIndexClient.js'
 import { pollReleaseIndexLatest } from '../common/modules/seasonal/grab/releaseIndexEvents.js'
 import { pendingDecisions, pruneDismissed, decisionKey } from '../common/modules/seasonal/grab/pendingDecisions.js'
@@ -148,6 +148,19 @@ await ok('A32 announcements: a show seen without a notice is kept to be told lat
   assert.deepEqual(nextUntold([1], { unairedIds: [1, 5], add: [], told: [5] }), [1])
   assert.deepEqual(nextUntold('nonsense', { unairedIds: [1] }), [])
   assert.equal(nextUntold([], { unairedIds: Array.from({ length: 1500 }, (_, i) => i), add: Array.from({ length: 1500 }, (_, i) => i) }).length, 1000)
+})
+
+await ok('A44 settings: a store that could not be read at start is not written over with defaults; the first real change saves (settings.js seam)', async () => {
+  const defaults = { torrentPathNew: '', seedingLimit: 0 }
+  // Read normally: every value is saved, as always.
+  const read = unreadStoreGuard(false, defaults)
+  assert.equal(read(defaults), true)
+  // Not read: the app starts on defaults. Saving them would replace what the store holds.
+  const unread = unreadStoreGuard(true, defaults)
+  assert.equal(unread({ ...defaults }), false, 'the defaults the app started on are not saved over the unread store')
+  assert.equal(unread({ ...defaults }), false, 'however often the same value comes')
+  assert.equal(unread({ ...defaults, torrentPathNew: 'D:/Anime' }), true, 'the viewer changes something: saved')
+  assert.equal(unread({ ...defaults }), true, 'and from then on every value is saved, a change back to the first one too')
 })
 
 await ok('A29 schedule: a version whose download failed is not recorded as seen (animeschedule.js seam)', async () => {
