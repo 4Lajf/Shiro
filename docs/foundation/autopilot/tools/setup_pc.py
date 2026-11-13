@@ -2,8 +2,9 @@
 
 usage:
   python setup_pc.py --check-only [--zip <bundle.zip>] [--root <folder for the repos>]
-  python setup_pc.py [--zip <bundle.zip>] [--zip-data <data.zip>] --root <folder for the repos> [--map-drive]
-                     [--claude-home <folder>] [--no-clone] [--no-install] [--no-venv] [--no-preflight]
+  python setup_pc.py [--zip <bundle.zip>] [--zip-data <data.zip>] [--root <folder for the repos>] [--no-map-drive]
+                     [--claude-home <folder>] [--user-home <folder>] [--no-clone] [--no-install] [--no-venv] [--no-preflight]
+  python setup_pc.py --old-name-only [--root <folder for the repos>]
 
 --zip-data    the second zip with the recorded data (make_bundle.py --out-data); its files are placed after the first
               zip's, streamed with their checksum checked, under the same rules. preflight checks both lists.
@@ -30,7 +31,19 @@ The global rules installed in Claude's folder are always the app repo's docs/fou
 (from the cloned repo, else the zip's copy), byte for byte; an older different file is kept beside it as
 CLAUDE.md.before-bundle, which no chat loads. The old PC's rules, memory and notes (only in a zip made with --with-history)
 go to old-pc-archive/ beside the repos, never into Claude's folder or a repo.
-D:/Projekty: printed with the exact command; run only with --map-drive.
+D:/Projekty (the old folder name, kept on every PC on purpose: hundreds of older tools name it). Without --root the repos go
+to D:/Projekty itself when the PC has a drive D: and D:/Projekty is free (or holds only the repos). With --root elsewhere,
+the set-up makes D:/Projekty lead there by itself, before anything else changes: a folder link (junction) when drive D:
+exists; with no drive D:, the folder <root's parent>/shiru-drive-d (holding a link Projekty to the root; or the root's
+parent when the root is itself named Projekty) gets the letter D: by subst, a file in the user's Startup folder gives it
+back at every sign-in, and the scheduled tasks' wrappers give it back to themselves (no admin rights anywhere). A
+D:/Projekty that already holds something else stops the set-up with a line saying what is there; it is never deleted or
+replaced. --no-map-drive leaves the old name out; --old-name-only does only this step (and rewrites the wrappers).
+The wrappers also set SHIRU_APP_REPO, SHIRU_GUARDS_DIR, SHIRU_GUARDS_INDEX_CHECKOUT and ARI_HOME; the chats' settings get
+the same four.
+The server login: the first zip's keys/ssh/ goes into the user's own .ssh (--user-home, else SHIRU_USER_HOME, else this
+user's folder): the two key files never over a different file of that name, the host block appended to .ssh/config only
+when no block lycoris-new is there (a backup first), the known-hosts lines that are not there yet appended.
 Hooks: the command guard, the delete guard, the lookup guard and the helper-brief guard are merged into Claude's
 settings.json (hooks already there are kept; a second run adds nothing twice; the guards' paths are rewritten to this
 PC's app repo).
@@ -160,9 +173,24 @@ def find_claude():
     return str(local) if local.is_file() else None
 
 
-def task_specs(paths: dict, with_watcher: bool = True, python: str = None) -> list:
+def wrapper_env(paths: dict) -> dict:
+    """The variables every scheduled task's wrapper sets (the tasks do not get the chats' settings): the app repo, the
+    guard checks folder and the server repo, so the tools that read them need no old folder name."""
+    app = Path(paths['app'])
+    server = Path(paths.get('server') or app.parent / mb.SERVER_NAME)
+    guards = Path(paths.get('guards') or app.parent / 'shiru-guards')
+    return {'SHIRU_APP_REPO': mb.posix(app), 'SHIRU_GUARDS_DIR': mb.posix(guards),
+            'SHIRU_GUARDS_INDEX_CHECKOUT': mb.posix(server), 'ARI_HOME': mb.posix(server)}
+
+
+def task_specs(paths: dict, with_watcher: bool = True, python: str = None, drive_base=None) -> list:
+    """drive_base: the folder given the drive letter D: on a PC with no drive D: (config.local.json's old_root_drive_base);
+    each wrapper then gives the letter back to itself first when it is missing."""
     python = python or sys.executable
     ap = Path(paths['app']).joinpath(*AUTOPILOT_REL)
+    head = [f'set "{k}={v}"' for k, v in wrapper_env(paths).items()]
+    if drive_base:
+        head.append(drive_line(os.path.splitdrive(OLD_ROOT)[0] or OLD_ROOT[:2], drive_base))
     tools, state = ap / 'tools', ap / 'state'
     specs = [{'name': TASK_RESTART, 'tool': 'restart.py', 'args': 'run', 'wrapper': state / 'task-restart.cmd',
               'log': state / 'restart-task.log'}]
@@ -174,8 +202,9 @@ def task_specs(paths: dict, with_watcher: bool = True, python: str = None) -> li
     for s in specs:
         runs = s['args'] if isinstance(s['args'], list) else [s['args']]
         s['every'] = s.get('every', TASK_EVERY_MIN)
-        s['lines'] = ['@echo off', f'cd /d "{Path(paths["app"])}"'] + [
-            f'"{python}" "{tools / s["tool"]}" {arg} >> "{s["log"]}" 2>&1' for arg in runs]
+        s['head'] = head
+        s['runs'] = [f'"{python}" "{tools / s["tool"]}" {arg} >> "{s["log"]}" 2>&1' for arg in runs]
+        s['lines'] = ['@echo off'] + head + [f'cd /d "{Path(paths["app"])}"'] + s['runs']
         s['create'] = ['schtasks', '/Create', '/TN', s['name'], '/SC', 'MINUTE', '/MO', str(s['every']),
                        '/TR', str(s['wrapper']), '/F']
     return specs
@@ -188,7 +217,7 @@ def shown(cmd: list) -> str:
 def write_wrappers(specs: list):
     for s in specs:
         Path(s['wrapper']).parent.mkdir(parents=True, exist_ok=True)
-        Path(s['wrapper']).write_text('\r\n'.join(s['lines']) + '\r\n', encoding='utf-8')
+        Path(s['wrapper']).write_text('\r\n'.join(s['lines']) + '\r\n', encoding='utf-8', newline='')
 
 
 def default_runner(cmd):
@@ -227,7 +256,8 @@ def print_schedule(specs: list):
     print('The PC\'s scheduler (not changed; add --schedule to make these, after the wrapper files are written):')
     for s in specs:
         print(f'  {shown(s["create"])}')
-        for line in s['lines'][2:]:
+        print(f'    {mb.posix(s["wrapper"])} first sets: ' + '; '.join(s.get('head', [])))
+        for line in s.get('runs', s['lines'][2:]):
             print(f'    runs {mb.posix(s["wrapper"])}: {line}')
     print('  To remove them: ' + '   and   '.join(f'schtasks /Delete /TN "{s["name"]}" /F' for s in specs))
 
@@ -301,49 +331,220 @@ def print_prereqs(rows, gh_ok):
               'MISSING  GitHub sign-in. Both repos are private: run "gh auth login" (choose GitHub.com, HTTPS, sign in with a browser)')
 
 
-# ---------------------------------------------------------------- the D:/Projekty mapping
+# ---------------------------------------------------------------- the old folder name D:/Projekty
+# Hundreds of older tools and notes name D:/Projekty/... directly (the audit of 13 Nov 2026: 578 places in 295 files of the
+# app's .local tools, 489 in 260 of the server's). Rather than edit them all, every PC keeps that name leading to the folder
+# that holds the three repos: the repos sit there (the default), or D:/Projekty is a folder link (junction) to them, or,
+# on a PC with no drive D:, the drive letter D: is given to a folder whose Projekty leads to them.
 
-def drive_plan(root: Path, d_exists=None, projekty_exists=None):
-    """-> (needed: bool, commands [str], explanation)"""
+OLD_ROOT = 'D:/Projekty'
+OUR_NAMES = {'shiru', 'anime-release-index', 'shiru-guards', 'old-pc-archive'}
+DRIVE_FOLDER = 'shiru-drive-d'          # with no drive D: this folder gets the letter D:; its Projekty leads to the repos
+STARTUP_NAME = 'shiru-drive-d.cmd'      # in the user's Startup folder: gives D: back after every sign-in (no admin rights)
+
+
+def win(p) -> str:
+    return str(p).replace('/', '\\')
+
+
+def same_folder(a, b) -> bool:
+    """The same folder by real path (through any folder link) and by the file system's own identity."""
+    try:
+        if not (os.path.exists(a) and os.path.exists(b)):
+            return False
+        return (os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))) or os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def old_root_facts(root=None, old: str = OLD_ROOT, drive_exists=None):
+    """(the drive of `old` exists, what `old` is now, detail). What it is: 'absent', 'same' (leads to root already),
+    'link' (a folder link to another folder; detail: where), 'file', 'empty', 'ours' (a real folder holding only the
+    repos' names), 'other' (a real folder with other content; detail: how many entries and the first names)."""
+    drive = os.path.splitdrive(os.path.abspath(old))[0] + os.sep
+    d = os.path.exists(drive) if drive_exists is None else drive_exists
+    if not d or not os.path.lexists(old):
+        return d, 'absent', ''
+    if root is not None and same_folder(old, root):
+        return d, 'same', ''
+    if mb.is_link(Path(old)):
+        return d, 'link', mb.posix(os.path.realpath(old))
+    if not os.path.isdir(old):
+        return d, 'file', ''
+    try:
+        names = sorted(os.listdir(old))
+    except OSError as e:
+        return d, 'other', f'it could not be read ({type(e).__name__})'
+    if not names:
+        return d, 'empty', ''
+    if all(n.lower() in OUR_NAMES for n in names):
+        return d, 'ours', ', '.join(names)
+    return d, 'other', f'{len(names)} entries, the first: {", ".join(names[:5])}'
+
+
+def default_root(old: str = OLD_ROOT, facts=None):
+    """(root, the line that says so) when --root is not given, or (None, why not)."""
+    d, state, detail = facts if facts is not None else old_root_facts(None, old)
+    if not d:
+        return None, (f'This PC has no drive {old[:2]}, so {old} cannot be the folder for the repos: give --root <folder> '
+                      f'(the set-up then gives that folder the old name {old} by itself).')
+    if state in ('absent', 'empty', 'ours'):
+        return Path(old), (f'No --root given: the repos go to {old} itself, the folder name the older tools use, so nothing '
+                           'has to be linked.')
+    if state == 'link':
+        return Path(detail), f'No --root given: {old} is a folder link to {detail}; the repos go there.'
+    return None, (f'{old} is already on this PC and holds other things ({detail or "a file"}): give --root <another folder>. '
+                  f'{old} itself is never changed.')
+
+
+def describe_taken(old: str, state: str, detail: str) -> str:
+    if state == 'link':
+        return f'{old} is already a folder link to another folder ({detail})'
+    if state == 'file':
+        return f'{old} is already a file'
+    if state == 'empty':
+        return f'{old} is already an empty folder'
+    return f'{old} is already a folder that holds other things ({detail})'
+
+
+def plan_old_root(root: Path, old: str = OLD_ROOT, facts=None) -> dict:
+    """What makes `old` lead to root. {'mode': 'itself'|'already'|'junction'|'drive'|'stop', 'steps': [...], 'why': str,
+    'drive_base': folder given the drive letter (mode 'drive') or None}. A step is (kind, args...): ('mkdir', folder),
+    ('junction', link, target), ('subst', 'D:', folder), ('startup', 'D:', folder)."""
     root = Path(os.path.abspath(root))
-    target = Path('D:/Projekty')
-    if os.path.normcase(str(root)) == os.path.normcase(str(target)):
-        return False, [], 'Your folder is D:/Projekty itself, so the older tools find the repos with no mapping.'
-    d_exists = os.path.exists('D:\\') if d_exists is None else d_exists
-    if d_exists:
-        projekty_exists = os.path.exists('D:\\Projekty') if projekty_exists is None else projekty_exists
-        if projekty_exists:
-            return True, [], ('D:/Projekty already exists on this PC and is a different folder. The older tools would read that '
-                              'one. Either move your repos there and run setup again with --root D:/Projekty, or rename that folder.')
-        return True, [f'cmd /c mklink /J "D:\\Projekty" "{root}"'], (
-            'This PC has a D: drive but no D:/Projekty folder. The command makes D:/Projekty a junction (a second name) for '
-            'your folder; no file is copied or moved, and deleting the junction later does not touch your files.')
-    if root.name.lower() == 'projekty':
-        return True, [f'subst D: "{root.parent}"'], (
-            'This PC has no D: drive. The command gives the folder above yours the drive letter D:, so D:/Projekty is your '
-            'folder. It lasts until the PC restarts: run setup_pc.py --map-drive again after a restart.')
-    link = root.parent / 'Projekty'
-    return True, [f'cmd /c mklink /J "{link}" "{root}"', f'subst D: "{root.parent}"'], (
-        'This PC has no D: drive. The first command makes a second name "Projekty" for your folder, the second gives the '
-        'folder above it the drive letter D:, so D:/Projekty is your folder. Nothing is copied or moved. The drive letter '
-        'lasts until the PC restarts: run setup_pc.py --map-drive again after a restart.')
+    plan = {'mode': 'stop', 'steps': [], 'why': '', 'drive_base': None, 'old': old, 'root': root}
+    if os.path.normcase(str(root)) == os.path.normcase(os.path.abspath(old)):
+        plan.update(mode='itself', why=f'Your folder is {old} itself: the older tools find the repos with nothing to link.')
+        return plan
+    d, state, detail = facts if facts is not None else old_root_facts(root, old)
+    if state == 'same':
+        plan.update(mode='already', why=f'{old} already leads to your folder.')
+        return plan
+    drive = os.path.splitdrive(os.path.abspath(old))[0] or old[:2]
+    if d:
+        if state != 'absent':
+            plan['why'] = (describe_taken(old, state, detail) + '. The set-up never deletes or replaces it, so the older '
+                           f'tools would read that one, not your repos. Either move your repos into {old} and run the set-up '
+                           f'with --root {old}, or rename or move what is at {old} yourself and run the set-up again '
+                           '(--no-map-drive goes on without the old name; then hundreds of older tools find nothing).')
+            return plan
+        plan.update(mode='junction', steps=[('junction', old, root)],
+                    why=f'This PC has a drive {drive} but no {old}: the set-up makes {old} a folder link (a second name) '
+                        'for your folder. Nothing is copied or moved; the link stays after a restart.')
+        return plan
+    # no drive with the old name's letter: give that letter to a folder whose "Projekty" leads to the repos
+    name = Path(old).name
+    if root.name.lower() == name.lower():
+        base = root.parent
+        steps = []
+    else:
+        base = root.parent / DRIVE_FOLDER
+        link = base / name
+        steps = [('mkdir', base)]
+        if os.path.lexists(link):
+            if not same_folder(link, root):
+                plan['why'] = (f'{mb.posix(link)} is already there and does not lead to your folder; the set-up never changes '
+                               'it. Move it away yourself and run the set-up again.')
+                return plan
+        else:
+            steps.append(('junction', link, root))
+    steps += [('subst', drive, base), ('startup', drive, base)]
+    plan.update(mode='drive', steps=steps, drive_base=base,
+                why=f'This PC has no drive {drive}: the set-up gives the folder {mb.posix(base)} the drive letter {drive} '
+                    f'(subst), so {old} is your folder. A drive letter made that way ends at sign-out, so a small file in '
+                    'your Startup folder gives it back at every sign-in, and the three scheduled tasks give it back to '
+                    'themselves before they run. No admin rights are needed. Programs started "as administrator" do not see it.')
+    return plan
 
 
-def explain_drive(root: Path, hard_counts: dict | None):
-    needed, cmds, why = drive_plan(root)
+def startup_dir() -> Path:
+    return Path(os.environ.get('APPDATA') or Path.home() / 'AppData' / 'Roaming') / 'Microsoft' / 'Windows' / 'Start Menu' \
+        / 'Programs' / 'Startup'
+
+
+def drive_line(drive: str, base) -> str:
+    """The cmd line that gives the drive letter back when it is missing (the Startup file and the task wrappers)."""
+    return f'if not exist {drive}\\ subst {drive} "{win(base)}"'
+
+
+def step_text(step, startup: Path = None) -> str:
+    kind = step[0]
+    if kind == 'mkdir':
+        return f'make the folder {mb.posix(step[1])}'
+    if kind == 'junction':
+        return f'cmd /c mklink /J "{win(step[1])}" "{win(step[2])}"'
+    if kind == 'subst':
+        return f'subst {step[1]} "{win(step[2])}"'
+    return f'write {mb.posix((startup or startup_dir()) / STARTUP_NAME)} with the line: {drive_line(step[1], step[2])}'
+
+
+def default_link_runner(cmd: list):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, errors='replace', timeout=60)
+        return r.returncode, (r.stdout + r.stderr).strip()
+    except (OSError, subprocess.SubprocessError) as e:
+        return None, str(e)
+
+
+def apply_old_root(plan: dict, runner=None, startup: Path = None, verify=None) -> tuple[bool, list]:
+    """Carry out the plan's steps. Never deletes or replaces anything: a link step whose name is already taken fails.
+    -> (ok, one line per step). verify() (default: the old name and the root are the same folder) is asked at the end."""
+    runner = runner or default_link_runner
+    startup = startup or startup_dir()
+    lines, ok = [], True
+    for step in plan['steps']:
+        kind, text = step[0], step_text(step, startup)
+        if kind == 'mkdir':
+            try:
+                Path(step[1]).mkdir(parents=True, exist_ok=True)
+                lines.append(f'  done: {text}')
+            except OSError as e:
+                lines.append(f'  FAILED: {text} ({type(e).__name__})')
+                ok = False
+                break
+            continue
+        if kind == 'startup':
+            f = Path(startup) / STARTUP_NAME
+            try:
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_text('@echo off\r\n' + drive_line(step[1], step[2]) + '\r\n', encoding='utf-8', newline='')
+                lines.append(f'  done: {text}')
+            except OSError as e:
+                lines.append(f'  FAILED: {text} ({type(e).__name__})')
+                ok = False
+            continue
+        if kind == 'junction':
+            if os.path.lexists(step[1]):
+                lines.append(f'  FAILED: {text} ({mb.posix(step[1])} is already there; it is left as it is)')
+                ok = False
+                break
+            code, out = runner(['cmd', '/c', 'mklink', '/J', win(step[1]), win(step[2])])
+        else:   # subst
+            code, out = runner(['subst', step[1], win(step[2])])
+        if code == 0:
+            lines.append(f'  done: {text}')
+        else:
+            lines.append(f'  FAILED: {text} ({(out or "no answer")[:200]})')
+            ok = False
+            break
+    if ok and plan['steps']:
+        good = verify() if verify else same_folder(plan['old'], plan['root'])
+        lines.append(f'  {plan["old"]} now leads to {mb.posix(plan["root"])}: ' + ('yes' if good else 'NO'))
+        ok = ok and good
+    return ok, lines
+
+
+def explain_drive(root: Path, hard_counts: dict | None, plan: dict = None) -> dict:
+    plan = plan or plan_old_root(root)
     n = ''
     if hard_counts:
         n = ' (' + '; '.join(f'{c["occurrences"]} places in {c["files"]} packed files name {r}' for r, c in hard_counts.items()) + ')'
     print()
-    print('About D:/Projekty: many older tools and notes name the folder D:/Projekty directly' + n + '. On the old PC '
-          'the two repos and the guard folder sit there. On this PC they only find them if D:/Projekty leads to the folder '
-          'you chose. The guard that compares the app with the server and the rented-machine tool do not need it any more '
-          '(the server repo\'s place is in Claude\'s settings); without it the older notes and tools point nowhere. ' + why)
-    for c in cmds:
-        print(f'  command: {c}')
-    if needed and cmds:
-        print('  It is run only when you add --map-drive.')
-    return needed, cmds
+    print(f'About {OLD_ROOT}: many older tools and notes name the folder {OLD_ROOT} directly' + n + '. Every PC keeps that '
+          'name leading to the folder that holds the three repos, on purpose: then all of them work unchanged. ' + plan['why'])
+    for s in plan['steps']:
+        print(f'  step: {step_text(s)}')
+    return plan
 
 
 # ---------------------------------------------------------------- repos
@@ -598,12 +799,16 @@ def install_settings_hooks(zf, man: dict, home: Path, app: Path = None):
 
 
 SERVER_ENV = ('SHIRU_GUARDS_INDEX_CHECKOUT', 'ARI_HOME')   # the guard and the rented-machine tool read these (else D:/Projekty)
+# The app repo and the guard checks folder, for the tools that every check depends on (coord-app-batch.sh, cdp.mjs,
+# new-worktree.ps1, the server's compose test): they read these first, so one broken old folder name does not stop them.
+APP_ENV = (('SHIRU_APP_REPO', 'app', 'the app repo'), ('SHIRU_GUARDS_DIR', 'guards', 'the guard checks folder'))
 
 
 def install_settings_env(home: Path, paths: dict) -> list:
     """Write the server repo's place for the guard that compares the app with the server (SHIRU_GUARDS_INDEX_CHECKOUT)
-    and the rented-machine tool (ARI_HOME) into the env block of Claude's settings.json, so every chat on this PC has
-    them. Merged: every other key is kept; a variable already set to another folder is kept and named."""
+    and the rented-machine tool (ARI_HOME), and the app repo's and the guard folder's (SHIRU_APP_REPO, SHIRU_GUARDS_DIR,
+    when paths has them) into the env block of Claude's settings.json, so every chat on this PC has them. Merged: every
+    other key is kept; a variable already set to another folder is kept and named."""
     target = Path(home) / 'settings.json'
     cur = {}
     if target.is_file():
@@ -621,16 +826,19 @@ def install_settings_env(home: Path, paths: dict) -> list:
     if not isinstance(env, dict):
         print('The env part of Claude settings is not a list of names and values: the server repo\'s place was not written.')
         return []
-    want = mb.posix(paths['server'])
+    wanted = [(name, mb.posix(paths['server']), 'the server repo') for name in SERVER_ENV]
+    for name, key, what in APP_ENV:
+        if paths.get(key):
+            wanted.append((name, mb.posix(paths[key]), what))
     changes = []
-    for name in SERVER_ENV:
+    for name, want, what in wanted:
         have = env.get(name)
         if have is None:
             env[name] = want
             changes.append(f'env {name} = {want} added')
         elif os.path.normcase(os.path.normpath(str(have))) != os.path.normcase(os.path.normpath(want)):
-            print(f'Claude settings: {name} is already set to {have}, not to the server repo {want}; left as it is '
-                  '(the preflight says whether it finds the server repo)')
+            print(f'Claude settings: {name} is already set to {have}, not to {what} {want}; left as it is '
+                  '(the preflight says whether it finds it)')
     if not changes:
         return []
     Path(home).mkdir(parents=True, exist_ok=True)
@@ -641,6 +849,96 @@ def install_settings_env(home: Path, paths: dict) -> list:
     for c in changes:
         print(f'Claude settings: {c}')
     return changes
+
+
+# ---------------------------------------------------------------- the server login (owner 13 Nov 2026: "yes")
+SSH_ARC = 'keys/ssh/'
+SSH_KEYS = ('id_ed25519_lycoris', 'id_ed25519_lycoris.pub')
+SSH_CONFIG_ARC = SSH_ARC + 'config.lycoris-new'
+SSH_KNOWN_ARC = SSH_ARC + 'known_hosts.lycoris-new'
+SSH_HOST = 'lycoris-new'
+
+
+def user_home(arg=None) -> Path:
+    """The user's own folder (its .ssh holds the server login): --user-home, else SHIRU_USER_HOME, else this user's."""
+    return Path(arg or os.environ.get('SHIRU_USER_HOME') or Path.home())
+
+
+def has_host_block(text: str, host: str = SSH_HOST) -> bool:
+    """A "Host" line that names host (alone or among other names)."""
+    return re.search(r'(?im)^[ \t]*Host[ \t]+(?:[^\r\n]*[ \t])?%s(?:[ \t\r]|$)' % re.escape(host), text or '') is not None
+
+
+def install_ssh_login(zf: zipfile.ZipFile, home: Path) -> tuple[bool, list]:
+    """The server login from the first zip's keys/ssh/ into <home>/.ssh: the two key files (never over a different file
+    of that name: the packed one then goes beside it as <name>.from-bundle), the host block appended to .ssh/config only
+    when no block named lycoris-new is there (a backup copy first; every byte already there kept), and the known-hosts
+    lines that are not there yet appended. A key is named with its size only; its content is never printed.
+    -> (ok, lines). Nothing to do (no keys/ssh/ in the zip) -> (True, [])."""
+    names = set(zf.namelist())
+    if not any(n.startswith(SSH_ARC) for n in names):
+        return True, []
+    ssh = Path(home) / '.ssh'
+    ssh.mkdir(parents=True, exist_ok=True)
+    lines, ok = [], True
+    for key in SSH_KEYS:
+        arc = SSH_ARC + key
+        if arc not in names:
+            lines.append(f'The server login: {key} is not in the zip')
+            ok = False
+            continue
+        data = zf.read(arc)
+        dest = ssh / key
+        if dest.is_file():
+            if dest.read_bytes() == data:
+                lines.append(f'The server login: {key} ({len(data)} bytes) already the same in {mb.posix(ssh)}')
+                continue
+            side = dest.with_name(key + '.from-bundle')
+            side.write_bytes(data)
+            lines.append(f'The server login: a different {key} is already in {mb.posix(ssh)} and is kept; the packed one '
+                         f'({len(data)} bytes) is beside it as {side.name}. The host block names {key}, so the login uses '
+                         'the file that is there: swap them by hand if that one is not the server\'s key.')
+            continue
+        dest.write_bytes(data)
+        lines.append(f'The server login: {key} placed in {mb.posix(ssh)} ({len(data)} bytes)')
+    cfg = ssh / 'config'
+    if SSH_CONFIG_ARC in names:
+        block = zf.read(SSH_CONFIG_ARC)
+        have = cfg.read_bytes() if cfg.is_file() else b''
+        if has_host_block(have.decode('utf-8', errors='replace')):
+            lines.append(f'The server login: {mb.posix(cfg)} already has a block for {SSH_HOST}; left as it is')
+        else:
+            if cfg.is_file():
+                backup = cfg.with_name('config.before-bundle')
+                if backup.exists():
+                    backup = cfg.with_name(f'config.before-bundle-{datetime.datetime.now():%Y%m%d-%H%M%S}')
+                shutil.copy2(cfg, backup)
+                lines.append(f'The server login: {mb.posix(cfg)} copied to {backup.name} first')
+            nl = b'\r\n' if b'\r\n' in have else b'\n'
+            add = (b'' if not have or have.endswith(b'\n') else nl) + (nl if have else b'') + block
+            if not add.endswith(b'\n'):
+                add += nl
+            with open(cfg, 'ab') as f:
+                f.write(add)
+            lines.append(f'The server login: the host block {SSH_HOST} added at the end of {mb.posix(cfg)}')
+    else:
+        lines.append('The server login: the host block is not in the zip')
+        ok = False
+    kh = ssh / 'known_hosts'
+    if SSH_KNOWN_ARC in names:
+        have = kh.read_bytes() if kh.is_file() else b''
+        present = {l.strip() for l in have.decode('utf-8', errors='replace').splitlines()}
+        new = [l.strip() for l in zf.read(SSH_KNOWN_ARC).decode('utf-8', errors='replace').splitlines()
+               if l.strip() and l.strip() not in present]
+        new = list(dict.fromkeys(new))
+        if new:
+            nl = '\r\n' if b'\r\n' in have else '\n'
+            text = ('' if not have or have.endswith(b'\n') else nl) + nl.join(new) + nl
+            with open(kh, 'ab') as f:
+                f.write(text.encode('utf-8'))
+        lines.append(f'The server login: {len(new)} known-hosts lines added to {mb.posix(kh)}'
+                     + ('' if new else ' (all were there)'))
+    return ok, lines
 
 
 def restore_guards(zf: zipfile.ZipFile, guards: Path):
@@ -690,6 +988,22 @@ def install_packages(paths: dict) -> bool:
         print(f'Packages of {Path(repo).name}: ' + ('installed' if code == 0 else f'failed ({(out.splitlines() or [""])[-1]})'))
         ok = ok and code == 0
     return ok
+
+
+def write_old_root_config(app: Path, plan: dict):
+    """Record in config.local.json how the old folder name is kept (old_root_mode; old_root_drive_base when a folder got
+    the drive letter), so `setup_pc.py --schedule` alone writes the wrappers' drive line too."""
+    cfg_path = Path(app).joinpath(*AUTOPILOT_REL, 'config.local.json')
+    cur = {}
+    if cfg_path.is_file():
+        try:
+            cur = json.loads(cfg_path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            cur = {}
+    cur['old_root_mode'] = plan['mode']
+    cur['old_root_drive_base'] = mb.posix(plan['drive_base']) if plan.get('drive_base') else None
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text(json.dumps(cur, indent=2) + '\n', encoding='utf-8', newline='\n')
 
 
 def write_config(paths: dict, app: Path, claude: str = None):
@@ -802,12 +1116,48 @@ def closing_lines(paths: dict, a, done: list, ok: bool, pf_code, hard: dict | No
     for r, c in (hard or {}).items():
         if 'Projekty' in r:
             places = f' ({c["occurrences"]} places in {c["files"]} packed files)'
-    out.append('D:/Projekty:')
-    out.append('  No longer needs it: the guard that compares the app with the server, and the rented-machine tool (the '
-               'server repo\'s place is in Claude\'s settings as ' + ' and '.join(SERVER_ENV) + ').')
-    out.append('  Still needs it: the older notes and tools that name D:/Projekty directly' + places
-               + ('; map it with setup_pc.py --map-drive if you want them to work.' if drive_needed else '; it is mapped.'))
+    out.append(f'{OLD_ROOT} (the old folder name, kept on every PC on purpose):')
+    out.append('  No longer needs it: the guard that compares the app with the server, the rented-machine tool, the '
+               'coordinator\'s app checks, the look helper and the server\'s compose test (their folders are in Claude\'s '
+               'settings and the scheduled tasks\' wrappers as ' + ', '.join(SERVER_ENV + tuple(n for n, _k, _w in APP_ENV))
+               + ').')
+    root = mb.posix(Path(paths['app']).parent)
+    out.append(f'  Still needs it: the older notes and tools that name {OLD_ROOT} directly' + places
+               + (f'; {OLD_ROOT} does NOT lead to your repos yet: run '
+                  f'{py} "{mb.posix(tools / "setup_pc.py")}" --old-name-only --root "{root}"' if drive_needed
+                  else f'; {OLD_ROOT} leads to your repos.'))
     return out
+
+
+def pick_root(a):
+    """(root or None, a line to print or ''). --root when given, else D:/Projekty when it can be the folder."""
+    if a.root:
+        return Path(a.root).resolve(), ''
+    return default_root()
+
+
+def old_name_only(a) -> int:
+    """--old-name-only: make D:/Projekty lead to the root and rewrite the wrappers; nothing else is changed."""
+    root, line = pick_root(a)
+    if line:
+        print(line)
+    if root is None:
+        return 3
+    plan = explain_drive(root, None)
+    if plan['mode'] == 'stop':
+        print(f'Stopped: {OLD_ROOT} was not changed.')
+        return 1
+    ok, lines = apply_old_root(plan)
+    for l in lines:
+        print(l)
+    app = root / mb.APP_NAME
+    if app.joinpath(*AUTOPILOT_REL).is_dir():
+        write_old_root_config(app, plan)
+        paths = mb.resolve_paths({}, {'app': str(app), 'server': str(root / mb.SERVER_NAME),
+                                      'guards': str(root / 'shiru-guards')})
+        write_wrappers(task_specs(paths, drive_base=plan.get('drive_base')))
+        print('The scheduled tasks\' wrapper files rewritten (their folders and the drive line).')
+    return 0 if ok else 1
 
 
 def main(argv=None) -> int:
@@ -817,7 +1167,14 @@ def main(argv=None) -> int:
     ap.add_argument('--root', help='the folder that holds (or will hold) Shiru, anime-release-index and shiru-guards')
     ap.add_argument('--claude-home', help='Claude\'s folder (default: .claude in your user folder)')
     ap.add_argument('--check-only', action='store_true', help='list what is present and missing; change nothing')
-    ap.add_argument('--map-drive', action='store_true', help='also run the D:/Projekty mapping command')
+    ap.add_argument('--map-drive', action='store_true',
+                    help='kept for old command lines; changes nothing (the old folder name D:/Projekty is now made by default)')
+    ap.add_argument('--no-map-drive', action='store_true',
+                    help='do not make the old folder name D:/Projekty lead to the repos (hundreds of older tools then find nothing)')
+    ap.add_argument('--old-name-only', action='store_true',
+                    help='only make D:/Projekty lead to --root (and rewrite the scheduled tasks\' wrapper files); nothing else')
+    ap.add_argument('--user-home', help='your own user folder, whose .ssh gets the server login (default: SHIRU_USER_HOME, '
+                                        'else this user\'s folder)')
     ap.add_argument('--no-clone', action='store_true', help='do not clone or update the repos')
     ap.add_argument('--no-install', action='store_true', help='do not install the repos\' packages')
     ap.add_argument('--no-venv', action='store_true', help='do not make the rented-machine tool\'s Python')
@@ -837,10 +1194,13 @@ def main(argv=None) -> int:
             if not mb.IN_REPO:
                 print(mb.outside_repo_text('setup_pc.py', True))
                 return 3
-            paths = mb.resolve_paths(mb.load_config())
+            cfg = mb.load_config()
+            paths = mb.resolve_paths(cfg)
             if a.unschedule:
                 return 0 if unschedule() else 1
-            return 0 if schedule(task_specs(paths)) else 1
+            return 0 if schedule(task_specs(paths, drive_base=cfg.get('old_root_drive_base'))) else 1
+        if a.old_name_only:
+            return old_name_only(a)
         rows, gh_ok = check_prereqs()
         print('Programs this PC needs:')
         print_prereqs(rows, gh_ok)
@@ -873,7 +1233,9 @@ def main(argv=None) -> int:
             print(f'Note: this zip was made together with a data zip ({dz["name"]}, {dz["files"]} files, '
                   f'{mb.human(dz["bytes"])}) that was not given: the work that reads recorded data cannot run until it is '
                   'placed (run again with --zip-data <that zip>).')
-        root = Path(a.root).resolve() if a.root else None
+        root, root_line = pick_root(a)
+        if root_line:
+            print(root_line)
         if a.check_only:
             if root:
                 paths = mb.resolve_paths({}, {'app': str(root / mb.APP_NAME), 'server': str(root / mb.SERVER_NAME),
@@ -892,14 +1254,16 @@ def main(argv=None) -> int:
                     print(f'  place {len(man_data["files"])} files of recorded data from the data zip ({mb.human(nb)}; '
                           'about as much free disk is needed again beside the zip)')
                 print(f'  write {mb.posix(paths["app"] / "docs/foundation/autopilot/config.local.json")}')
-                explain_drive(root, (man or {}).get('hardcoded_paths'))
+                plan = explain_drive(root, (man or {}).get('hardcoded_paths'))
+                if plan['mode'] == 'stop':
+                    print(f'  A real run would stop here, before changing anything (or go on without it with --no-map-drive).')
                 print()
-                print_schedule(task_specs(paths))
+                print_schedule(task_specs(paths, drive_base=plan.get('drive_base')))
             print()
             print('Nothing was changed (--check-only).')
             return 0 if not missing and gh_ok else 1
         if not root:
-            print('A real run needs --root (and --zip the first time; or use --check-only).')
+            print('A real run needs a folder for the repos (--root; and --zip the first time; or use --check-only).')
             return 3
         hard_missing = [r for r in missing if r[1] in NEEDED_TO_START]
         if hard_missing or (which('gh') and not gh_ok):
@@ -908,9 +1272,33 @@ def main(argv=None) -> int:
         home = Path(a.claude_home) if a.claude_home else Path.home() / '.claude'
         paths = mb.resolve_paths({}, {'app': str(root / mb.APP_NAME), 'server': str(root / mb.SERVER_NAME),
                                       'guards': str(root / 'shiru-guards'), 'home': str(home)})
+        # the old folder name first, before anything is changed: a D:/Projekty that holds something else stops the set-up
+        plan = {'mode': 'off', 'steps': [], 'why': '', 'drive_base': None}
+        if not a.no_map_drive:
+            plan = plan_old_root(root)
+            if plan['mode'] == 'stop':
+                explain_drive(root, None, plan)
+                print(f'Stopped before changing anything: {OLD_ROOT} was found as described above and is never changed.')
+                return 1
         root.mkdir(parents=True, exist_ok=True)
         ok = True
         done = []
+        mapped_now = plan['mode'] in ('itself', 'already')
+        if plan['mode'] == 'itself':
+            print(f'{OLD_ROOT}: your folder is {OLD_ROOT} itself; nothing to link.')
+        elif plan['mode'] == 'already':
+            print(f'{OLD_ROOT}: already leads to your folder.')
+        elif plan['steps']:
+            print(f'{OLD_ROOT}: ' + plan['why'])
+            linked, lines = apply_old_root(plan)
+            for l in lines:
+                print(l)
+            ok &= linked
+            mapped_now = linked
+        else:
+            print(f'{OLD_ROOT}: not made (--no-map-drive); hundreds of older tools that name it will find nothing.')
+        if plan['mode'] != 'off':
+            done.append(f'the old folder name {OLD_ROOT}: ' + ('leads to your repos' if mapped_now else 'NOT made'))
         source = (man or {}).get('source') or {}
         if not a.no_clone:
             ok &= clone_or_update(mb.APP_NAME, source.get('app_remote') or mb.APP_URL, paths['app'])
@@ -971,7 +1359,15 @@ def main(argv=None) -> int:
         install_settings_hooks(zf, man, paths['home'], paths['app'])
         install_settings_env(paths['home'], paths)
         done.append(f'Claude\'s settings ({mb.posix(Path(paths["home"]) / "settings.json")}): the guards\' hooks, and the '
-                    f'server repo\'s place as {" and ".join(SERVER_ENV)}')
+                    f'folders as {", ".join(SERVER_ENV + tuple(n for n, _k, _w in APP_ENV))}')
+        if zf is not None:
+            uh = user_home(a.user_home)
+            login_ok, login_lines = install_ssh_login(zf, uh)
+            for l in login_lines:
+                print(l)
+            ok &= login_ok
+            if login_lines:
+                done.append(f'the server login in {mb.posix(uh / ".ssh")}' + ('' if login_ok else ' (with a gap: see its lines)'))
         if not a.no_venv:
             made = make_venv(paths['server'])
             ok &= made
@@ -988,22 +1384,16 @@ def main(argv=None) -> int:
                     + ('' if claude else ' (no restart command: the Claude Code program was not found)'))
         install_hooks(paths)
         done.append('the git checks (pre-commit in the app repo, pre-push in both)')
-        specs = task_specs(paths)
+        if plan['mode'] != 'off':
+            write_old_root_config(paths['app'], plan)
+        specs = task_specs(paths, drive_base=plan.get('drive_base'))
         if a.schedule:
             ok &= schedule(specs)
             done.append('the three scheduled tasks')
         else:
             write_wrappers(specs)
             print_schedule(specs)
-        needed, cmds = explain_drive(root, man_hard)
-        mapped_now = False
-        if a.map_drive and cmds:
-            for c in cmds:
-                line = c[len('cmd /c '):] if c.startswith('cmd /c ') else c
-                r = subprocess.run(line, shell=True, capture_output=True, text=True, errors='replace')   # cmd.exe reads it as printed
-                print(f'  ran: {c} -> ' + ('done' if r.returncode == 0 else f'failed ({(r.stdout + r.stderr).strip()[:200]})'))
-                ok &= r.returncode == 0
-                mapped_now = r.returncode == 0
+        explain_drive(root, man_hard, plan if plan['mode'] != 'off' else None)
         pf_code = None
         if not a.no_preflight:
             print()
@@ -1016,7 +1406,7 @@ def main(argv=None) -> int:
                 sys.stdout.flush()
                 pf_code = subprocess.call(preflight_command(pf, root, paths['home'], manifests))
             ok &= pf_code == 0
-        for line in closing_lines(paths, a, done, ok, pf_code, man_hard, needed and not mapped_now):
+        for line in closing_lines(paths, a, done, ok, pf_code, man_hard, not mapped_now):
             print(line)
         return 0 if ok else 1
     except Exception as e:

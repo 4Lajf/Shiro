@@ -14,6 +14,11 @@ usage:
 The server repo's place for the guard that compares the app with the server (SHIRU_GUARDS_INDEX_CHECKOUT) and for the
 rented-machine tool (ARI_HOME) is met by the variable in Claude's settings, the variable in this program's environment,
 or the D:/Projekty mapping; the line says which.
+The old folder name: a hard line that D:/Projekty/Shiru, D:/Projekty/anime-release-index and D:/Projekty/shiru-guards are
+the repos the set-up placed (same folder by real path), and a second that the three scheduled tasks' wrapper files would
+see them too; missing is "not ready", with the command that fixes it (setup_pc.py --old-name-only).
+The server login (--user-home, else SHIRU_USER_HOME, else this user's folder): the key's size and the host block in
+.ssh/config, no network; server and matcher work need it.
 
 Exit 0: everything the work list's green items need is here (with no work list: everything for app and server work).
 Exit 1: something they need is missing (each missing thing has its own line). 3 bad usage, 4 the tool itself broke.
@@ -194,7 +199,7 @@ def server_var_check(name: str, paths: dict, senv: dict = None) -> Check:
         return Check(check_name, True, f'{label}: {how}', kinds)
     return Check(check_name, False, f'{label}: it will not find it' + (f' ({wrong})' if wrong else '')
                  + f'. setup_pc.py writes {name} into Claude\'s settings; or set {name} to {mb.posix(paths["server"])}; '
-                 'or map D:/Projekty with setup_pc.py --map-drive', kinds)
+                 'or make D:/Projekty lead to the repos with setup_pc.py --old-name-only', kinds)
 
 
 def guards_checks(paths: dict) -> list:
@@ -267,10 +272,94 @@ def home_checks(paths: dict) -> list:
     ok = (h / 'hooks' / 'bash_guard.py').is_file()
     out.append(Check('hooks/bash_guard.py', ok, 'The command guard: ' + ('present' if ok else f'missing in {mb.posix(h)}'),
                      {'read'}))
-    out.append(Check('old root', old_root_ok(paths), 'D:/Projekty leads to your repos: ' + (
-        'yes' if old_root_ok(paths) else 'no (older tools and notes that name D:/Projekty will not find them)'),
-        set(), warn=True))
     return out
+
+
+# ---------------------------------------------------------------- the old folder name D:/Projekty (kept on every PC)
+REPO_NAMES = (('app', 'Shiru'), ('server', 'anime-release-index'), ('guards', 'shiru-guards'))
+WRAPPERS = ('task-restart.cmd', 'task-watcher.cmd', 'task-orders.cmd')
+
+
+def same_real(a, b) -> bool:
+    """The same folder: by real path through any folder link, or by the file system's own identity."""
+    try:
+        if not (os.path.exists(a) and os.path.exists(b)):
+            return False
+        return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b)) or os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def old_name_fix(paths: dict) -> str:
+    app = Path(paths['app'])
+    return (f'python "{mb.posix(app.joinpath(*AUTOPILOT_REL, "tools", "setup_pc.py"))}" --old-name-only '
+            f'--root "{mb.posix(app.parent)}"')
+
+
+def old_root_checks(paths: dict, cfg: dict = None) -> list:
+    """Two hard lines: D:/Projekty/<repo> is each repo the set-up placed (same folder by real path), and the three
+    scheduled tasks' wrapper files would see it too (they set the four folders; with a drive letter made by subst they
+    give it back to themselves first)."""
+    cfg = cfg or {}
+    kinds = {'app', 'server', 'read'}
+    bad = [f'{OLD_ROOT}/{name} is not {mb.posix(paths[key])}' for key, name in REPO_NAMES
+           if not same_real(Path(OLD_ROOT, name), paths[key])]
+    if not bad:
+        line = (f'The old folder name {OLD_ROOT} leads to the three repos (Shiru, anime-release-index, shiru-guards; '
+                'hundreds of older tools name it): yes')
+    else:
+        line = (f'The old folder name {OLD_ROOT} leads to the three repos: NO ({"; ".join(bad)}). Hundreds of older tools '
+                f'name {OLD_ROOT} and find nothing. Fix: {old_name_fix(paths)}')
+    out = [Check('old folder name', not bad, line, kinds)]
+    state = Path(paths['app']).joinpath(*AUTOPILOT_REL, 'state')
+    base = cfg.get('old_root_drive_base')
+    want_set = f'set "SHIRU_APP_REPO={mb.posix(paths["app"])}"'
+    problems = []
+    for w in WRAPPERS:
+        f = state / w
+        if not f.is_file():
+            problems.append(f'{w} not written')
+            continue
+        text = f.read_text(encoding='utf-8', errors='replace')
+        if want_set.lower() not in text.lower():
+            problems.append(f'{w} does not set SHIRU_APP_REPO to the app repo')
+        if base and 'subst ' not in text.lower():
+            problems.append(f'{w} does not give the drive letter back to itself')
+    how = (f'they give the drive letter {OLD_ROOT[:2]} back to themselves ({mb.posix(base)})' if base else
+           f'{OLD_ROOT} is a folder or folder link every program of this user sees')
+    out.append(Check('old folder name for tasks', not problems,
+                     'The scheduled tasks would see the repos too: ' + (
+                         f'yes (each wrapper sets the four folders; {how})' if not problems else
+                         f'NO ({"; ".join(problems)}). Fix: {old_name_fix(paths)}'), kinds))
+    return out
+
+
+# ---------------------------------------------------------------- the server login (owner 13 Nov 2026: "yes")
+SSH_KEY = 'id_ed25519_lycoris'
+SSH_HOST = 'lycoris-new'
+
+
+def user_home(arg=None) -> Path:
+    return Path(arg or os.environ.get('SHIRU_USER_HOME') or Path.home())
+
+
+def login_checks(home) -> list:
+    """One line, no network: the login key is there (its size only, never opened) and ~/.ssh/config has a block for the
+    server. Server and matcher work need it (the matcher's full check runs on the live server)."""
+    ssh = Path(home) / '.ssh'
+    key = ssh / SSH_KEY
+    size = key.stat().st_size if key.is_file() else 0
+    try:
+        cfg = (ssh / 'config').read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        cfg = ''
+    block = re.search(r'(?im)^[ \t]*Host[ \t]+(?:[^\r\n]*[ \t])?%s(?:[ \t\r]|$)' % re.escape(SSH_HOST), cfg) is not None
+    ok = size > 0 and block
+    line = ('The server login: ' + (f'key present ({size} bytes)' if size else f'key missing ({mb.posix(key)})')
+            + ', ' + ('host block present' if block else f'host block {SSH_HOST} missing in {mb.posix(ssh / "config")}'))
+    if not ok:
+        line += ' (it comes in the keys folder of the first zip; setup_pc.py places it)'
+    return [Check('server login', ok, line, {'server', 'matcher'})]
 
 
 AUTOPILOT_REL = ('docs', 'foundation', 'autopilot')
@@ -605,6 +694,8 @@ def main(argv=None) -> int:
                                    'copy is not inside the app repo, as the kit/ copy of the zip is)')
     ap.add_argument('--claude-home', help='Claude\'s folder (default: claude_home of config.local.json, else .claude in '
                                           'your user folder)')
+    ap.add_argument('--user-home', help='your own user folder, whose .ssh holds the server login (default: SHIRU_USER_HOME, '
+                                        'else this user\'s folder)')
     ap.add_argument('--after-setup', action='store_true',
                     help='as setup_pc.py runs it: what the next steps set (the weekend list\'s starting commits) is a '
                          '"next step" line, and every other missing line is a gap (exit 1)')
@@ -640,6 +731,8 @@ def main(argv=None) -> int:
         checks += guards_checks(paths)
         checks += rented_checks(paths)
         checks += home_checks(paths)
+        checks += old_root_checks(paths, cfg)
+        checks += login_checks(user_home(a.user_home))
         checks += delete_guard_checks(paths)
         checks += exact_check_lines(paths)
         checks += kit_checks(paths, cfg)
@@ -672,10 +765,11 @@ def main(argv=None) -> int:
         print('Server and matcher changes: ' + ('can run' if not srv_miss else
               'read-only (no change can be checked), missing: ' + '; '.join(c.name for c in srv_miss)))
         matcher_miss = missing_for('matcher')
+        what = {'hidden test set': 'the hidden test set is missing', 'server login': 'the server login is missing'}
         print('Matcher versions (the server\'s full check of one): ' + (
             'can run' if not matcher_miss and srv_miss == [] else
-            'cannot run: the hidden test set is missing' if matcher_miss else
-            'cannot run: the server changes above cannot run'))
+            'cannot run: ' + '; '.join(dict.fromkeys(what.get(c.name, c.name + ' is missing') for c in sorted(matcher_miss, key=lambda c: c.name != 'hidden test set')))
+            if matcher_miss else 'cannot run: the server changes above cannot run'))
         read_miss = missing_for('read')
         print('Read-only items: ' + ('can run' if not read_miss else 'cannot run, missing: ' + '; '.join(c.name for c in read_miss)))
         print('Deploys: no tool deploys. The Coolify sign-in cannot be checked by any tool; only you hold it.')

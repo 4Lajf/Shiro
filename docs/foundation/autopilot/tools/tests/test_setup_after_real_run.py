@@ -52,8 +52,10 @@ class KitCopyOutsideRepo(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_kit(self, tool, *args):
+        env = clean_env()
+        env['SHIRU_USER_HOME'] = str(self.base / 'user-home')       # never this PC's own .ssh
         r = subprocess.run([sys.executable, str(self.kit / tool), *args], capture_output=True, text=True,
-                           encoding='utf-8', errors='replace', timeout=300, env=clean_env(), cwd=str(self.base))
+                           encoding='utf-8', errors='replace', timeout=300, env=env, cwd=str(self.base))
         return r.returncode, r.stdout + r.stderr
 
     def test_the_repo_copy_knows_it_is_in_the_repo(self):
@@ -113,7 +115,8 @@ class FakeRepoSetup(unittest.TestCase):
     def run_setup(self, *extra):
         with mock.patch.object(sp, 'check_prereqs', return_value=([], True)), \
                 mock.patch.object(sp, 'find_claude', return_value=None), \
-                mock.patch.object(sp, 'install_hooks', return_value=None):
+                mock.patch.object(sp, 'install_hooks', return_value=None), \
+                mock.patch.object(sp, 'old_root_facts', return_value=(True, 'same', '')):   # never this PC's D:/Projekty
             return call(sp.main, ['--root', str(self.root), '--claude-home', str(self.home), '--no-clone', '--no-install',
                                   '--no-venv', *extra])
 
@@ -127,7 +130,7 @@ class FakeRepoSetup(unittest.TestCase):
         self.assertIn('No zip given: no file is placed', out)
         for want in ('setup_pc.py" --schedule', 'worklist.py" set-base', 'decisions_lock.py" snapshot',
                      'claude --model claude-opus-5-5', 'docs/foundation/autopilot/README.md',
-                     'No longer needs it: the guard that compares the app with the server, and the rented-machine tool',
+                     'No longer needs it: the guard that compares the app with the server, the rented-machine tool',
                      'Still needs it: the older notes and tools that name D:/Projekty'):
             self.assertIn(want, out)
         self.assertLess(out.index('setup_pc.py" --schedule'), out.index('worklist.py" set-base'))
@@ -277,7 +280,7 @@ class PreflightAfterSetup(unittest.TestCase):
                 C('task x', False, 'Scheduled task "x": not there', set(), warn=True)]
         patches = [mock.patch.object(pf, n, return_value=[]) for n in
                    ('tool_checks', 'repo_checks', 'guards_checks', 'rented_checks', 'home_checks', 'delete_guard_checks',
-                    'exact_check_lines', 'carried_checks')]
+                    'exact_check_lines', 'carried_checks', 'old_root_checks', 'login_checks')]
         patches += [mock.patch.object(pf, 'kit_checks', return_value=base + list(extra_checks)),
                     mock.patch.object(pf, 'task_checks', return_value=[])]
         buf = io.StringIO()

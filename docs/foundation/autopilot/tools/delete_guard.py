@@ -143,6 +143,11 @@ def protected_places():
     if server:
         places[norm(server)] = 'the server repo'
         data = norm(Path(server) / 'data')
+    for p, name in list(places.items()):          # each place also by its real path (a place named through a folder link)
+        try:
+            places.setdefault(norm(os.path.realpath(p)), name)
+        except (OSError, ValueError):
+            pass
     return places, data
 
 
@@ -225,15 +230,27 @@ def check_target(path, ctx, kind):
     if base == '.local':
         raise Refuse('%s is a .local folder; delete only named folders inside it' % shown)
     places, data = ctx['places']
-    if n in places:
-        raise Refuse('%s is %s' % (shown, places[n]))
-    for p, name in places.items():
-        if p.startswith(n + os.sep) or (n.endswith(os.sep) and p.startswith(n)):
-            raise Refuse('%s holds %s' % (shown, name))
-    if data and (n == data or n.startswith(data + os.sep)):
-        raise Refuse('%s is the server repo\'s data folder or inside it' % shown)
-    if data and data.startswith(n + os.sep):
-        raise Refuse('%s holds the server repo\'s data folder' % shown)
+    # the path as written and its real path: a folder link above it (D:/Projekty leading to the repos on another PC)
+    # must not hide a protected place
+    forms = [n]
+    try:
+        real = norm(os.path.realpath(path))
+        if real != n:
+            forms.append(real)
+    except (OSError, ValueError):
+        pass
+    datas = [d for d in ([data] + ([norm(os.path.realpath(data))] if data else [])) if d]
+    for m in forms:
+        if m in places:
+            raise Refuse('%s is %s' % (shown, places[m]))
+        for p, name in places.items():
+            if p.startswith(m + os.sep) or (m.endswith(os.sep) and p.startswith(m)):
+                raise Refuse('%s holds %s' % (shown, name))
+        for d in datas:
+            if m == d or m.startswith(d + os.sep):
+                raise Refuse('%s is the server repo\'s data folder or inside it' % shown)
+            if d.startswith(m + os.sep):
+                raise Refuse('%s holds the server repo\'s data folder' % shown)
     if kind != 'worktree' and os.path.isdir(os.path.join(path, '.git')) and not is_link(os.path.join(path, '.git')):
         raise Refuse('%s is the root of a git repo' % shown)
     if not os.path.isdir(path):

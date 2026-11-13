@@ -41,7 +41,8 @@ class PreflightTests(unittest.TestCase):
     def run_pf(self, *extra):
         buf = io.StringIO()
         empty = Path(self.tmp.name) / 'no-secrets'
-        env = {'ARI_SECRETS_DIR': str(empty), 'ARI_HOME': str(self.paths['server'])}
+        env = {'ARI_SECRETS_DIR': str(empty), 'ARI_HOME': str(self.paths['server']),
+               'SHIRU_USER_HOME': str(Path(self.tmp.name) / 'user-home')}      # never this PC's own .ssh
         with contextlib.redirect_stdout(buf), mock.patch.dict('os.environ', env):
             code = pf.main(['--config', str(self.cfg), '--quick', '--list', str(Path(self.tmp.name) / 'none.json'), *extra])
         return code, buf.getvalue()

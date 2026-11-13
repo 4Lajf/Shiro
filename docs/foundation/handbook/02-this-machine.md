@@ -19,7 +19,7 @@ Every item says whether it was **tried on the old PC on 13 Nov 2026** (and what 
 | Free disk | C: 66 GB, D: 123 GB | `df -h /c /d` |
 | Display scaling | 125% (carried over, not re-checked) | Windows display settings |
 
-Many older scripts in the repos' `.local` folders name `D:/Projekty/...` directly. On a PC without that path, either place the repos there or map it (the autopilot kit's `setup_pc.py` offers `subst` or a junction; it is being built, not checked here).
+The old folder name `D:/Projekty` is kept on every PC on purpose: hundreds of older scripts in the repos' `.local` folders name `D:/Projekty/...` directly (the audit of 13 Nov counted 578 places in the app's and 489 in the server's), and with the name in place they all work unchanged. The set-up (`setup_pc.py`) puts the repos at `D:/Projekty` by default, or makes `D:/Projekty` lead to the folder you chose (a folder link; with no drive D: a drive letter given back at every sign-in); it never changes a `D:/Projekty` that already holds something else. When the readiness check (`preflight.py`) says "The old folder name D:/Projekty leads to the three repos: NO", run the command printed on that line (`setup_pc.py --old-name-only --root <folder that holds the repos>`).
 
 ## The Bash tool (Git Bash)
 
