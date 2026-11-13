@@ -2219,6 +2219,24 @@
           "find": "no-seeders-empty.jsonl"
         }
       ]
+    },
+    {
+      "from": "{server}/.local/capacity",
+      "to": "repos-local/anime-release-index/.local/capacity",
+      "why": "the capacity chat's notes with its 300-episode comparison (the tool and the episodes) that two list-file tasks compare against; fetched back from the owner's pixeldrain storage on 13 Nov and equal to what was uploaded",
+      "group": "base",
+      "max_file_mb": 60,
+      "measured_mb": 65,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/weekend-list.json",
+          "find": "p4-4-11-list-maker-given"
+        },
+        {
+          "page": "app:docs/foundation/autopilot/weekend-list.json",
+          "find": "p4-4-12-list-file"
+        }
+      ]
     }
   ],
   "helper_file_audit": "done 13 Nov 2026 16:30: 1,516 spent helper files of the coordinator were removed from the old PC (kept in one archive there, which does not travel); the three entries once flagged here carry only what the handbook names",

@@ -1390,7 +1390,7 @@
     "test/*.test.mjs",
     "test/lib/**"
    ],
-   "check": "A commit on the server repo's weekend line tagged [item:p4-4-11-list-maker-given]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0); and a comparison of the lists of 300 recorded episodes before and after, 0 different. Not deployed (red line 15). The capacity chat's notes with its 300-episode comparison (its tool and the episodes) are NOT in the copy: they left the old PC on 13 Nov for the owner's pixeldrain file storage as `archive/2026-11-13-pc/server-.local__capacity.tar.gz` (32,066,488 bytes, read back equal at 18:47, record `.local/jobs/coord-pixeldrain-1113/all.log` line 39 on the old PC). Fetch that one file with the pixeldrain key of the keys folder (read, never printed); without it this part is written \"could not run\" and the item is parked, not guessed.",
+   "check": "A commit on the server repo's weekend line tagged [item:p4-4-11-list-maker-given]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0); and a comparison of the lists of 300 recorded episodes before and after, 0 different. Not deployed (red line 15). The capacity chat's notes with its 300-episode comparison (its tool and the episodes) are in the copy, in the server repo's `.local/capacity/` (fetched back from the owner's pixeldrain storage on 13 Nov at 22:34 and equal, by size and checksum, to what was uploaded there at 18:47).",
    "seen": "cannot be seen until deployed: stays 'tests only'",
    "proof_needed": "log",
    "proof_marker": [
@@ -1458,7 +1458,7 @@
     "test/*.test.mjs",
     "test/lib/**"
    ],
-   "check": "A commit on the server repo's weekend line tagged [item:p4-4-12-list-file]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0); plus the 300-episode comparison of the choice from the file against the server's own (five settings), the 9 that differ in a count explained. Not deployed (red line 15). The capacity chat's notes with its 300-episode comparison (its tool and the episodes) are NOT in the copy: they left the old PC on 13 Nov for the owner's pixeldrain file storage as `archive/2026-11-13-pc/server-.local__capacity.tar.gz` (32,066,488 bytes, read back equal at 18:47, record `.local/jobs/coord-pixeldrain-1113/all.log` line 39 on the old PC). Fetch that one file with the pixeldrain key of the keys folder (read, never printed); without it this part is written \"could not run\" and the item is parked, not guessed.",
+   "check": "A commit on the server repo's weekend line tagged [item:p4-4-12-list-file]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0); plus the 300-episode comparison of the choice from the file against the server's own (five settings), the 9 that differ in a count explained. Not deployed (red line 15). The capacity chat's notes with its 300-episode comparison (its tool and the episodes) are in the copy, in the server repo's `.local/capacity/` (fetched back from the owner's pixeldrain storage on 13 Nov at 22:34 and equal, by size and checksum, to what was uploaded there at 18:47).",
    "seen": "cannot be seen until deployed: stays 'tests only'",
    "proof_needed": "log",
    "proof_marker": [
@@ -6758,7 +6758,7 @@
    "section": "read",
    "size_hours": 3,
    "paths": [],
-   "check": "From the live server's own log of its last start (the deploy of 13 Nov 17:38:44; no start is caused for this): the read-ahead of the two database files (waits of the main thread), the first list answered after the start and none failed, the Usenet queue saved at the stop. Saved; whether the read-ahead's gain repeated is written; taking it out is a ledger entry, not code. Commit \"none\".",
+   "check": "From the live server's own log of its last start (the deploy of 13 Nov 17:38:44; no start is caused for this): the read-ahead of the two database files (waits of the main thread), the first list answered after the start and none failed, the Usenet queue saved at the stop. Saved; whether the read-ahead's gain repeated is written; taking it out is a ledger entry, not code. Commit \"none\". The owner, 13 Nov 22:35, of the two readings that partly need the Coolify sign-in: \"the two verify only to the point that would require sign in\": read everything that can be read without that sign-in (the server's own log through the server login, the public status page); where the Coolify page would be needed, stop there, write exactly what was read, what was not, and that it needs the sign-in; the task then closes as read \"as far as possible without the sign-in\". Never sign in, never ask for the sign-in.",
    "proof_needed": "measure",
    "done_means": "The three repairs read at a second start."
   },
@@ -7046,7 +7046,7 @@
    "section": "read",
    "size_hours": 3,
    "paths": [],
-   "check": "The end of that deployment's log read in Coolify (read only; no value written, red line 15) and the server's own log around 23:26:49 to 23:28:28; the cause, or \"not readable\" with where it was looked for. Written into the ledger. Commit \"none\".",
+   "check": "The end of that deployment's log read in Coolify (read only; no value written, red line 15) and the server's own log around 23:26:49 to 23:28:28; the cause, or \"not readable\" with where it was looked for. Written into the ledger. Commit \"none\". The owner, 13 Nov 22:35, of the two readings that partly need the Coolify sign-in: \"the two verify only to the point that would require sign in\": read everything that can be read without that sign-in (the server's own log through the server login, the public status page); where the Coolify page would be needed, stop there, write exactly what was read, what was not, and that it needs the sign-in; the task then closes as read \"as far as possible without the sign-in\". Never sign in, never ask for the sign-in.",
    "proof_needed": "measure",
    "done_means": "The cause read, or where it could not be."
   },
@@ -7900,7 +7900,7 @@
    "section": "read",
    "size_hours": 3,
    "paths": [],
-   "check": "Read (no process stopped): on this PC, whether the freeze watch and the memory record of the live server still run (process list); on the server, whether the once-a-second recorder ended at the deploy of 12 Nov 23:26 (9a says the recorders were removed on 13 Nov). Ledger with --read-from; commit \"none\".",
+   "check": "Read (no process stopped). The old PC's half is done: read there on 13 Nov at 22:34 from its list of running programs and its scheduled tasks: neither the freeze watch nor the memory record of the live server runs any more (the only Python programs running were the command guard and the set-up test; no Node or SSH program; no task of that kind). What is left, on the server: on the server, whether the once-a-second recorder ended at the deploy of 12 Nov 23:26 (9a says the recorders were removed on 13 Nov). Ledger with --read-from; commit \"none\".",
    "proof_needed": "measure",
    "done_means": "Their state read."
   },
