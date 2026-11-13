@@ -1,4 +1,4 @@
-// The app check's build folder (scripts/smoke.mjs, scripts/engine-walk.mjs `build`) is emptied before a build: webpack writes into it
+// The app check's build folder (scripts/smoke.mjs) is emptied before a build: webpack writes into it
 // and leaves what an earlier build wrote, so chunks of older builds sat beside the new one (2026-11-11: 495/744.renderer.js from
 // 04:42 and 00:49 beside an 08:52 build). They are not loaded, but a search of the build for a text (run-app-checks.sh --needle, a
 // reader comparing builds) could match a stale chunk. Two webpack configs write into the folder, so webpack's own output.clean (per

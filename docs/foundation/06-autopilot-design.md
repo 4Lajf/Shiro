@@ -202,7 +202,7 @@ The kit's tests, run then: "Ran 142 tests in 154.663s", "OK". "Tested" below mea
 | The build spec | written (`autopilot/SPEC.md`); where a tool's own help differs, the tool wins |
 | The rules list in the repo; the foundation's check running from any folder | done, on the main line |
 | The weekend list (`autopilot/weekend-list.json`): 25 items from section 5 as you kept it (13 green, 6 read-only, 6 yours with all 37 confirm-page questions and their examples) | written; passes the list tool's own check |
-| The red-line file list (`autopilot/red-lines.json`): 11 lines, 405 of the original author's files among them | written; the gate refused a practice commit that crossed it and passed the handed-over pieces |
+| The red-line file list (`autopilot/red-lines.json`): 11 lines, 405 of the original author's files among them (403 since 14 Nov, when the two Android template tests were removed) | written; the gate refused a practice commit that crossed it and passed the handed-over pieces |
 | The kit's shared settings (`autopilot/config.json`) and the start page for a new coordinator (`autopilot/README.md`) | written |
 | The handbook (six pages) and a short instructions file for the other PC | written |
 | G1 the closed list | built and tested, not tested in a real run |

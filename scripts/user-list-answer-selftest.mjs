@@ -1,36 +1,89 @@
 // Home's list rows (sections.js, upstream's lines) never read a list off an answer that has neither data nor an error: such an
 // answer reaches them as an error in the app's own words, and the card shows that line as written (audit 2026-11-11, item 4).
+// The rows are the real ones of sections.js, asking the real providers/helper.js `userLists` of a stand-in list site.
+// Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/user-list-answer-selftest.mjs
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { register } from 'node:module'
 import { userListAnswer, LIST_NOT_LOADED } from '../common/modules/providers/userListAnswer.js'
 import { plainShownError, isOwnShownLine } from '../common/modules/plainWords.js'
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
 
-// Upstream's own lines of a row, as sections.js has them: what a row does with the answer.
-const row = (res) => {
-  if (!res?.data && res?.errors) throw res.errors[0]
-  return (res.data.MediaListCollection?.lists || []).find(({ status }) => status === 'COMPLETED')?.entries
+// sections.js loads as in scripts/offline-sections-selftest.mjs: the schedule and the stored data (IndexedDB) are stand-ins.
+const list = 'const list = () => { let v = Promise.resolve(null); const subs = new Set(); return { get value () { return v }, set value (n) { v = n; for (const f of subs) f(v) }, subscribe (f) { subs.add(f); f(v); return () => subs.delete(f) } } }'
+const schedule = 'data:text/javascript,' + encodeURIComponent(`${list}
+export const feedOrNull = async () => null
+export const animeSchedule = { async feedChanged () { return false }, subAiringLists: list(), dubAiringLists: list(), hentaiAiringLists: list(), subAiredLists: list(), dubAiredLists: list(), hentaiAiredLists: list() }`)
+const cacheStub = 'data:text/javascript,' + encodeURIComponent(`
+export const caches = new Proxy({}, { get: (_, key) => ({ key: String(key).toLowerCase() }) })
+const store = new Map()
+const id = (c, k) => (c?.key ?? c) + ':' + k
+export const cache = new Proxy({
+  getEntry: (c, k) => store.get(id(c, k)),
+  setEntry: (c, k, v) => { store.set(id(c, k), typeof v === 'function' ? v(store.get(id(c, k))) : v) },
+  peekEntry: () => null, cachedEntry: async () => null, cacheEntry: async () => {}, getMedia: () => null, requestMedia: async () => null
+}, { get: (target, key) => key in target ? target[key] : () => undefined })
+const box = (value) => { let v = value; const subs = new Set(); return { get value () { return v }, set value (n) { v = n; for (const f of subs) f(v) }, subscribe (f) { subs.add(f); f(v); return () => subs.delete(f) }, set (n) { this.value = n }, update (f) { this.value = f(v) } } }
+export const mediaCache = box({})
+export const cacheReady = Promise.resolve()
+export const migrationStatus = box(null)
+export const mapStatus = (s) => s
+export const fromCache = () => null
+export default cache`)
+register('data:text/javascript,' + encodeURIComponent(`export async function resolve (specifier, context, next) {
+  if (specifier === '@/modules/anime/animeschedule.js') return { shortCircuit: true, url: ${JSON.stringify(schedule)} }
+  if (specifier === '@/modules/cache.js') return { shortCircuit: true, url: ${JSON.stringify(cacheStub)} }
+  return next(specifier, context)
+}`))
+globalThis.addEventListener ??= () => {}
+
+const { defaults } = await import('../common/modules/util.js')
+const { settings } = await import('@/modules/settings.js')
+settings.value = { ...structuredClone(defaults), ...settings.value, rssFeedsNew: [], customSections: [], homeSections: [] }
+// sections.js first: it and helper.js import each other, and loaded the other way round sections.js stops at its first line that
+// reads Helper.
+const { sections } = await import('../common/modules/sections.js')
+const { default: Helper } = await import('@/modules/providers/helper.js')
+
+// A viewer signed in to AniList whose list site answers `site.answer` (the stored list and every fresh ask alike).
+const site = { answer: undefined }
+const client = { userLists: { get value () { return Promise.resolve(site.answer) }, set value (v) {} }, getUserLists: async () => site.answer }
+Object.assign(Helper, { isAniAuth: () => true, isMalAuth: () => false, isAuthorized: () => true, getClient: () => client })
+const rows = sections.value.filter((section) => section.variables?.userList)
+assert.deepEqual(rows.map((r) => r.title), ['Sequels You Missed', 'Stories You Missed', 'Continue Watching', 'Watching List', 'Rewatching List', 'Completed List', 'Planning List', 'Paused List', 'Dropped List'])
+// Nothing here reaches a site.
+globalThis.fetch = async (url) => { throw new Error(`user-list-answer selftest: no network (${url})`) }
+/** What each list row's first card gets from `answer`: { error } or { value }. */
+const cardsOf = async (answer, of = rows) => {
+  site.answer = answer
+  const got = []
+  for (const row of of) {
+    // Each row asks afresh (helper.js keeps a failed recovery's answer for 30 s; listRecovery.js has its own test).
+    Helper.listRecoveries.clear()
+    got.push(await row.load(1, 50, {})[0].data.then((value) => ({ value }), (error) => ({ error })))
+  }
+  return got
 }
 
 // An answer with neither: before, the row threw a raw TypeError (or, for an empty error list, `undefined`).
 for (const empty of [undefined, null, {}, { errors: [] }, { data: null }, { data: undefined, errors: null }]) {
-  // (an empty error list makes upstream's line throw nothing at all: `undefined`)
-  assert.throws(() => row(empty), (e) => e === undefined || e instanceof TypeError, `upstream's line alone reads a list off ${JSON.stringify(empty)}`)
-  const answer = userListAnswer(empty)
-  assert.deepEqual(answer, { errors: [{ message: LIST_NOT_LOADED }] })
-  assert.throws(() => row(answer), (e) => !(e instanceof TypeError) && e.message === LIST_NOT_LOADED, 'the row throws the plain line, not a TypeError')
+  assert.deepEqual(userListAnswer(empty), { errors: [{ message: LIST_NOT_LOADED }] })
+  for (const [i, card] of (await cardsOf(empty)).entries()) {
+    assert.ok(card.error && !(card.error instanceof TypeError) && card.error.message === LIST_NOT_LOADED, `${rows[i].title} on ${JSON.stringify(empty)}: ${card.error?.stack || JSON.stringify(card)}`)
+  }
 }
 // An answer with data or with the site's own error is left as it is.
 const withData = { data: { MediaListCollection: { lists: [{ status: 'COMPLETED', entries: [1] }] } } }
 assert.equal(userListAnswer(withData), withData)
-assert.deepEqual(row(userListAnswer(withData)), [1])
 const emptyList = { data: { MediaListCollection: null } }
 assert.equal(userListAnswer(emptyList), emptyList)
-assert.equal(row(userListAnswer(emptyList)), undefined)
+// (Continue Watching goes on to ask for the shows' airing times with an empty list: not this test's matter.)
+const listRows = rows.filter((r) => r.title !== 'Continue Watching')
+for (const [i, card] of (await cardsOf(emptyList, listRows)).entries()) assert.deepEqual(card, { value: undefined }, `${listRows[i].title}: an empty list is an empty row`)
 const siteError = { errors: [{ message: 'Too Many Requests.', status: 429 }] }
 assert.equal(userListAnswer(siteError), siteError)
-assert.throws(() => row(userListAnswer(siteError)), (e) => e.message === 'Too Many Requests.')
+for (const [i, card] of (await cardsOf(siteError)).entries()) assert.equal(card.error?.message, 'Too Many Requests.', rows[i].title)
 
 // The card shows the app's own line as written; the site's raw text still gets the general line.
 assert.equal(plainShownError(LIST_NOT_LOADED), LIST_NOT_LOADED)
@@ -67,3 +120,4 @@ assert.ok(!/TypeError|undefined|MediaList/.test(LIST_NOT_LOADED))
 }
 
 console.log('user-list-answer selftest: PASS')
+process.exit(0)
