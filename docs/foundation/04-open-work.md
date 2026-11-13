@@ -59,8 +59,8 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 | 2 | On the main line but not seen working | 50 |
 | 3 | Broken or half working today | 32 |
 | 4 | Built, not on the main line | 20 |
-| 5 | Planned, not built | 79 |
-| 6 | Measurements and checks never made | 26 |
+| 5 | Planned, not built (5.80 to 5.83 added 13 Nov from the Hayase comparison) | 83 |
+| 6 | Measurements and checks never made (6.27 added 13 Nov) | 27 |
 | 7 | State not known | 25 |
 | 9 | Where everything stopped on 13 Nov, and what to pick from | 33 |
 | 8 | From the six audits of 13 Nov and that afternoon | 78 |
@@ -473,6 +473,15 @@ One line each, by area. "Planned" means a source names it as wanted, found or de
 - **5.78 The intro/ending detector: four lines wait on your review answers (1.32)** — The storage clean-up rule for run media, the pre-registered improvements to score, the notes that sit on a branch only, and a labelling rule to apply. Size: not known. Depends on: 1.32. Sources: open list 61, 62, 63, 101.
 - **5.79 The behaviour benchmark for sessions, and the clean-up of the rule files** — Two runs you asked for on 11 Nov did not run (an account limit); the rule files grew instead of shrinking and were to be cut only after the benchmark shows which rules change behaviour. That session has been idle since 11 Nov. Size: not known. Depends on: nothing. Sources: open list 747, 904.
 
+### 5n. From the comparison with Hayase (13 Nov; your "can we do the same in shiru? add them to the feature list")
+
+Written down while everything is stopped; none of it is picked or built. Checked in this app's code on 13 Nov: media keys (play, pause, next, previous, seek) are already there (`common/routes/player/PlayerPage.svelte` 1166-1172); so are pausing when the window is hidden ("Pause On Minimize", the same file 527-535) and seek previews on the desktop.
+
+- **5.80 A list kept on this device, with no account, that can be sent to AniList or MyAnimeList later** — Your words of 13 Nov: "we ar eplanning on adding local lists to shiru actually with ability to import them to anilkist or mal later". Hayase keeps such a list in the browser's own storage (its `src/lib/modules/auth/local.ts`); no way to send it to AniList or MyAnimeList was found in that file. Size: not known. Depends on: your pick.
+- **5.81 Finer volume steps at low volume** — Hayase's features page says "Exponential volume [better control at lower volumes]"; its volume control file (`src/lib/components/ui/player/volume.svelte`) was read and the curve was not found there, so how it does it is not known. Ours goes up in even steps, with a boost above 100%. Size: small (my estimate). Depends on: your pick.
+- **5.82 Picture-in-picture by itself when the window loses focus** — Hayase has it as a setting (`playerAutoPiP`, off by default). Ours only pauses. Size: small (my estimate). Depends on: your pick.
+- **5.83 Seek previews on Android** — The desktop makes them while the file loads; on Android they are switched off in the code (`PlayerPage.svelte` 1388, "TODO: Generate and show thumbnails on android when seeking"). Size: not known. Depends on: your pick.
+
 ## PART 6. Measurements and checks never made
 
 Reads and counts that were promised or needed and did not happen. Most are read-only.
@@ -511,6 +520,7 @@ Reads and counts that were promised or needed and did not happen. Most are read-
 - **6.24 Does the Android app's request header pass the server's rule?** — The desktop sends none; a request marked as coming from "null" is refused by default. Never measured. Size: small. Depends on: an Android device. Sources: parked/held-replay 3.16; parked/capacity C; open list 1008.
 - **6.25 Rules that need a look, not a code read** — Labels that repeat each other on a screen; the warnings and errors that pop up at a fresh start (needs a start with its log open); the extra sources for delays (not re-read). Size: small each. Depends on: nothing. Sources: rules audit R7, R174, R172.
 - **6.26 46 older rules of July to mid-October were never read against the code** — The rules audit listed them and read none. Also not covered by it: Android, the app's main process and the player (word-scanned only); 30 open-list lines it could not judge. Size: large (my estimate). Depends on: your pick. Sources: rules audit sections 1 and 5.
+- **6.27 Our picks against Hayase's way of picking, on the same episodes** — Your question of 13 Nov: "how does it compare to the app we are building". Never measured. Hayase picks at the click from what its extensions return: downloads you already have first, then ones an extension marked best, then the most seeders above 15; it does not check the episode inside the download before playing (its own wiki lists Episode 00 shifting everything by one, multi-season packs losing the season, shows with the same name mixed up). A fair test: for a fixed set of episodes (airing, long-running, old), apply Hayase's ordering to the releases our server knows and count how often its first pick is a download our server proved to hold the wrong episode or none. Read-only. Size: medium (my estimate). Depends on: your word (work is stopped).
 
 ## PART 7. State not known
 
