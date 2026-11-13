@@ -9,13 +9,13 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 **In work now.**
 - Server: the matcher's fix version (items 4.1 and 4.2). It gives back the downloads the 12 Nov matcher version wrongly refuses (One Piece and five more long shows, Bofuri 2, Zom 100, Fullmetal Alchemist Brotherhood, iDOLM@STER). In the matcher chat, one branch; the server's full check runs before the version is switched (your ruling R311).
 - App: the first batch of your rulings that need no further word from you (R292 a seeding limit of 10 for everyone; R293 the disabled "Watch online" entry; R283 the "wrong episode" entry in the right-click menu), then the Settings page (R326).
+- Server, second branch, being built since 13 Nov 06:20 by the chat that owns the nightly job; it lands after the fix version: a deleted torrent is removed and not fetched again, with a site outage told apart (R295); the 434 empty answers removed (R315); and, read-only, whether "Stale" downloads are of value to the server (R294).
+- Read-only, since 06:15: the 64 rules still marked UNCLEAR are being read against the code by two helpers; each ends as kept, as a fault to fix, or on the waiting list.
 
 **Next, in this order (all clear).**
-1. Server, after the fix version is live: a deleted torrent is removed and not fetched again, with a site outage told apart (R295); the 434 empty answers removed (R315); the 77 approvals re-marked (R303); the account name a4 to a5 (R317) with the same deploy.
-2. Server, read-only: are "Stale" downloads of value to the server (R294)? The answer decides whether the tag goes.
+1. Server, with the fix version's deploy: the account name a4 to a5 (R317; already on the fix branch). After it: the 77 approvals re-marked (R303).
 3. The matcher: JoJo Steel Ball Run (2nd and 3rd stage), an airing show with no download at all although well-seeded releases exist (found 13 Nov; see the top of part 2). Then the next matcher version, piece by piece through the server's full check: the oversized curated download (R279), the Pokémon packs (R297), the fake-name protections that R306 waits for.
 4. App: one real automatic download watched to the finished file (R310); the pictures owed to you ("Loading downloads…", the second wording round).
-5. The rules of `02-decisions.md` marked UNCLEAR are read against the code, one area at a time; each ends as kept, as a fault to fix, or on the waiting list.
 6. The rules marked BROKEN, PARTLY and NOT BUILT, in the order of that page.
 
 **Waiting for your input (nothing here is being decided for you).**
