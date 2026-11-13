@@ -4,7 +4,9 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 
 **What this file is.** Every piece of open work that any stopped session, any audit of 10-12 Nov, the shared open list or the coordinator's last log entries left open, merged into one list in plain words. The same item appears in several sources; here it appears once, with all its sources named. Nothing was started, changed or judged while writing it: every state below is what the sources say, not something read from the code or seen in the app.
 
-**The rule.** One item at a time, picked by you. Nothing in this file is being worked on.
+**The rule.** One item at a time. You pick; while your standing order "keep executing on the open issues ... answer them in my behalf" is switched on and you have not picked, the coordinator picks the next item on your behalf and writes the pick and its reason here.
+
+**In work now (one item):** 4.1, the matcher's fix version, with 4.2 in the same deploy. Picked on your behalf on 13 Nov at 05:10: it is the fault you asked about by name ("did you fix them"), and it is already built. Worked on by the matcher chat on one branch; the coordinator checks, merges, deploys and takes the live reads. Brief: `.local/coordinator-audit-2026-11-13/brief-matcher-fix-1113.md`. Nothing else in this file is being worked on.
 
 **Counts.** 271 items.
 
