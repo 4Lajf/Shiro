@@ -194,7 +194,11 @@ class IncludeListTests(unittest.TestCase):
                    or 'foundation-choices' in src)
             audit_cited = (e.get('group') == 'registry-data' and src.startswith('{app}/.local/')
                            and any(r['page'] == 'app:docs/foundation/04-open-work.md' for r in e['needed_for']))
-            if old and not audit_cited:     # an audit open work cites as a source travels in place with the registry data
+            # the old open list may also travel frozen, read-only, to its own folder beside the app's notes (13 Nov evening:
+            # open work and weekend tasks cite its lines by number); never to a place a chat loads or writes
+            frozen_ref = (src == '{home}/open-items.md' and e.get('reference_only') is True and e.get('group') == 'base'
+                          and e['to'].startswith('repos-local/Shiru/.local/old-open-list/'))
+            if old and not audit_cited and not frozen_ref:   # an audit open work cites travels in place with the registry data
                 self.assertEqual(e.get('group'), 'history', src)
                 self.assertTrue(e['to'].startswith('old-pc-archive/'), src)
             if e.get('group') == 'history':
@@ -464,18 +468,20 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(sum('bash_guard.py' in h['command'] for g in st['hooks']['PreToolUse'] for h in g['hooks']), 1)
 
     def test_drive_plan(self):
-        needed, cmds, _ = sp.drive_plan(Path('D:/Projekty'))
-        self.assertFalse(needed)
-        needed, cmds, _ = sp.drive_plan(Path('E:/work/Projekty'), d_exists=False)
-        self.assertEqual(cmds, ['subst D: "E:\\work"' if os.name == 'nt' else 'subst D: "E:/work"'])
-        needed, cmds, _ = sp.drive_plan(Path('E:/code'), d_exists=True, projekty_exists=False)
-        self.assertEqual(len(cmds), 1)
-        self.assertTrue(cmds[0].startswith('cmd /c mklink /J "D:\\Projekty"'))
-        needed, cmds, why = sp.drive_plan(Path('E:/code'), d_exists=True, projekty_exists=True)
-        self.assertEqual(cmds, [])
-        self.assertIn('already exists', why)
-        needed, cmds, _ = sp.drive_plan(Path('E:/code'), d_exists=False)
-        self.assertEqual(len(cmds), 2)
+        # made-up facts only: nothing here looks at or changes this PC's real D:/Projekty
+        plan = sp.plan_old_root(Path('D:/Projekty'), facts=(True, 'other', 'x'))
+        self.assertEqual(plan['mode'], 'itself')
+        plan = sp.plan_old_root(Path('E:/work/Projekty'), facts=(False, 'absent', ''))
+        self.assertEqual([s[0] for s in plan['steps']], ['subst', 'startup'])
+        self.assertEqual(sp.step_text(plan['steps'][0]), 'subst D: "E:\\work"' if os.name == 'nt' else 'subst D: "E:/work"')
+        plan = sp.plan_old_root(Path('E:/code'), facts=(True, 'absent', ''))
+        self.assertEqual(len(plan['steps']), 1)
+        self.assertTrue(sp.step_text(plan['steps'][0]).startswith('cmd /c mklink /J "D:\\Projekty"'))
+        plan = sp.plan_old_root(Path('E:/code'), facts=(True, 'other', '3 entries, the first: a, b, c'))
+        self.assertEqual((plan['mode'], plan['steps']), ('stop', []))
+        self.assertIn('already a folder that holds other things (3 entries, the first: a, b, c)', plan['why'])
+        plan = sp.plan_old_root(Path('E:/code'), facts=(False, 'absent', ''))
+        self.assertEqual([s[0] for s in plan['steps']], ['mkdir', 'junction', 'subst', 'startup'])
 
     def test_check_only_changes_nothing(self):
         root = self.base / 'fresh'

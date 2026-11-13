@@ -4,12 +4,12 @@ Made by worklist.py render from weekend-list.json. Do not edit by hand. The regi
 
 Started from: app not given, server not given.
 
-**287 tasks in three sections:**
-- To build: 77. Clear work: built, checked and landed on the weekend line, one item at a time.
-- To build after your answer: 73. Each waits for a choice of yours and stays parked until you answer; the question is under the item.
-- To read or measure: 137. Read, measured or prepared only; nothing lands in the code.
+**286 tasks in three sections:**
+- To build: 76. Clear work: built, checked and landed on the weekend line, one item at a time.
+- To build after your answer: 75. Each waits for a choice of yours and stays parked until you answer; the question is under the item.
+- To read or measure: 135. Read, measured or prepared only; nothing lands in the code.
 
-## To build (77)
+## To build (76)
 
 ### app-dates · Dates and the clock by the patterns set by hand in Windows (written, not built)
 
@@ -19,7 +19,7 @@ Done means: Dates and times in the app follow the patterns set by hand in Window
 ### app-last-group · The last-used group as a setting with a wait you can set (default 1 hour)
 
 Repo: app. Area: app. Registry: 9.13, 8.19.
-Done means: The setting works both ways and the wait of 1 hour holds, seen in a built app; its words wait for the owner.
+Done means: The setting works both ways and the wait of 1 hour holds, seen in a built app with the stand-in words "WORDS PENDING X9"; its words wait for the owner (choice X9).
 
 ### app-error-after-add · The unexplained error a few seconds after a download is added
 
@@ -64,12 +64,12 @@ Done means: The health answer comes at once after a start; checks pass. Not live
 ### server-small-cleanups · The small clean-ups the over-engineering audit called clear
 
 Repo: server. Area: server. Registry: 8.3, 8.8, 8.11, 8.14.
-Done means: The five one-time or unused parts are gone; checks pass. Not live.
+Done means: The start-time repair (8.3, when the read shows no start found anything) and the 12 Nov version's hold file (8.14) are gone; checks pass. Not live. Waiting, not this weekend: the daily job for the 187-item list (8.8) until its list has run out, about 18 Nov by its own note; the fault window of 12 Nov (8.11) until its 768 episodes have been judged again once, which only a read on the live server can say; the fix version's hold file (8.14, df08a0bf) until a newer matcher version is live. The app part (8.17) is the item app-late-subs-fallback.
 
 ### app-late-subs-fallback · The small clean-up of the late-subtitles fallback (the app half of the clean-ups the over-engineering audit called clear)
 
 Repo: app. Area: app. Registry: 8.17.
-Done means: The five one-time or unused parts are gone; checks pass. Not live.
+Done means: The fallback that reads every episode file when the server's one file is missing is gone (your rule: no backwards compatibility); the "later than usual" banner reads only the server's one file; checks pass. Not live.
 
 ### matcher-next-version · The matcher's next version to the end of its full check, not switched on
 
@@ -83,7 +83,7 @@ Done means: Later seasons get their episode list; full check passed, the 52 show
 
 ### p1-1-16-wrong-episode-report · A "wrong episode" mark is also sent to the server's log (the app's half of your R346)
 
-Repo: app. Area: app. Registry: 1.16.
+Repo: app. Area: app. Registry: 1.16, 9.13.
 Done means: Marking a download "wrong episode" sends one report to the server's log; nothing else changes. Not live until the server's half is deployed.
 
 ### p1-1-27-played-file-in-library · A file only played from the release window is listed in the Library by its episodes too (your R325)
@@ -259,7 +259,7 @@ Done means: A Usenet download of a file that holds several episodes keeps a note
 ### p5-5-30-engine-away-notice · A download asked for while the download engine was away is no longer dropped silently after 10 minutes
 
 Repo: app. Area: app. Registry: 5.30.
-Done means: After 10 minutes without the engine, one plain line names the download that was not started.
+Done means: After 10 minutes without the engine, one notice names the download that was not started, seen in a built app with the stand-in words "WORDS PENDING X10"; its words wait for you (choice X10).
 
 ### p5-5-31-clear-folder-asks · Clearing the download folder in Settings makes the app ask again where downloads go
 
@@ -269,7 +269,7 @@ Done means: After the folder is cleared, the app asks again as on a first start;
 ### p5-5-35-home-row-error · A failed Home row shows one plain line with "Show Error Details"; an episode the server says to ask again later says Shiru is still looking
 
 Repo: app. Area: app. Registry: 5.35.
-Done means: A Home row that fails shows one plain line and "Show Error Details"; an episode answered "come back in N seconds" reads "Shiru is still looking for downloads of this episode".
+Done means: A Home row that fails shows one plain line and "Show Error Details"; an episode answered "come back in N seconds" shows the stand-in "WORDS PENDING X11", seen in a built app; its words wait for you (choice X11).
 
 ### p5-5-39-library-scan · The Library shows a new file as on the device as soon as it is matched, and one failed look-up no longer ends the scan
 
@@ -391,12 +391,7 @@ Done means: The five places of ours show whole at 320 pixels, seen in a built ap
 Repo: app. Area: app. Registry: 9.13.
 Done means: The five picture-only buttons say their existing words without hovering, seen in a built app.
 
-### p9-9-13-wrong-episode-report · The app half of R346: a "wrong episode" mark also sends one line to the server
-
-Repo: app. Area: app. Registry: 9.13.
-Done means: A wrong-episode mark sends one line the server's log accepts; tests only, the server half is not live.
-
-## To build after your answer (73)
+## To build after your answer (75)
 
 ### never-deploy · Any deploy after the two pieces of 13 Nov
 
@@ -735,7 +730,7 @@ Waits for:
 
 Repo: none. Area: yours. Registry: 5.52.
 Waits for:
-- After the weekend: go ahead with each, by exact path?
+- After the weekend: go ahead with each, by exact path (upload to your pixeldrain storage, read back, compare, delete)?
 
 ### p5-5-54-split-server · Splitting the server into an answering process and a working process
 
@@ -771,7 +766,7 @@ Waits for:
 
 Repo: none. Area: yours. Registry: 5.74.
 Waits for:
-- Delete these?
+- Delete these (all on the old PC)?
 
 ### p5-5-79-behaviour-bench · The behaviour benchmark for chats and the clean-up of the rule files
 
@@ -894,7 +889,19 @@ Repo: none. Area: yours. Registry: 9.50.
 Waits for:
 - Outside the weekend: should chats answer questions for you and save the answers, or wait for your input?
 
-## To read or measure (137)
+### p6-6-19-upload-memory · Does the upload tool hold a whole file in memory?
+
+Repo: none. Area: yours. Registry: 6.19.
+Waits for:
+- May the weekend upload one file of a few GB to your pixeldrain storage, to measure whether the upload tool holds the whole file in memory, and then ...
+
+### p6-6-23-security-tools-again · The security audit's tools run again on today's app and the running server
+
+Repo: none. Area: yours. Registry: 6.23.
+Waits for:
+- May the weekend send the 60 seeder posts to the live server (they write to it), or does the whole re-run of the security tools wait until you are ...
+
+## To read or measure (135)
 
 ### read-open-work · Bring parts 1 to 7 of the open-work list up to date
 
@@ -1216,10 +1223,6 @@ Repo: none. Area: server. Registry: 6.16.
 
 Repo: none. Area: load. Registry: 6.17.
 
-### p6-6-19-upload-memory · Does the upload tool hold a whole file in memory?
-
-Repo: none. Area: server. Registry: 6.19.
-
 ### p6-6-20-request-limits-basis · The per-minute request limits against the viewer-limit test's results
 
 Repo: none. Area: load. Registry: 6.20.
@@ -1231,10 +1234,6 @@ Repo: none. Area: app. Registry: 6.21.
 ### p6-6-22-cold-disk-check · How long the restart check of downloaded files takes on a cold disk
 
 Repo: none. Area: app. Registry: 6.22.
-
-### p6-6-23-security-tools-again · The security audit's tools run again on today's app and the running server
-
-Repo: none. Area: app. Registry: 6.23.
 
 ### p6-6-24-android-header · Does the Android app's request header pass the server's rule?
 
@@ -1446,7 +1445,7 @@ Repo: none. Area: coordinator. Registry: 9.52.
 
 ## Progress
 
-214 to do, 0 being worked on, 0 done, 73 parked (the 73 to build after your answer are parked until you answer).
+211 to do, 0 being worked on, 0 done, 75 parked (the 75 to build after your answer are parked until you answer).
 
 ## Being worked on (0)
 

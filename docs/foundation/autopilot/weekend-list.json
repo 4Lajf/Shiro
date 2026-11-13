@@ -85,7 +85,7 @@
    "must_not_touch": [
     "Any other setting or default",
     "package.json beyond the test lists",
-    "The words of the new setting: none are on file. R334 says only \"describe it clearly in settings ... dont write a wall of text\". The piece may be built and checked; the exact words go to the confirm page and it does not land before the owner has them (red line 10)"
+    "The words of the new setting: none are on file. R334 says only \"describe it clearly in settings ... dont write a wall of text\". The piece is built with the stand-in \"WORDS PENDING X9\" in every place a word goes; no other words are written (red line 10); the words wait for choice X9"
    ],
    "id": "app-last-group",
    "title": "The last-used group as a setting with a wait you can set (default 1 hour)",
@@ -119,11 +119,12 @@
    ],
    "check": "A commit on the app repo's weekend line tagged [item:app-last-group]; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a; pass marker GUARDS_EXIT=0); and a look at it in a built app (handbook 04, job f): the picture is given as --seen (both choices, the wait at its default of 1 hour).",
    "proof_needed": "seen",
-   "done_means": "The setting works both ways and the wait of 1 hour holds, seen in a built app; its words wait for the owner.",
+   "done_means": "The setting works both ways and the wait of 1 hour holds, seen in a built app with the stand-in words \"WORDS PENDING X9\"; its words wait for the owner (choice X9).",
    "proof_marker": [
     "TEST_EXIT=0",
     "GUARDS_EXIT=0"
-   ]
+   ],
+   "words_on_screen": "Not on file: the setting's title, its description and the labels of its two choices and of its wait are the owner's (choice X9 on the choices page). Built now with the stand-in text \"WORDS PENDING X9\" in each of those places, marked so it cannot pass as final; the piece may land on the weekend line only with that stand-in, and the Monday report lists it as \"built with stand-in words\". His pick on X9 replaces the stand-in after the weekend."
   },
   {
    "state": "todo",
@@ -369,7 +370,7 @@
     "test/reason-codes-1113.test.mjs"
    ],
    "start_from": "commit 097108b1 on branch claude/server-answers-1113 (suite on a rented machine: 1,479 pass, 0 fail)",
-   "check": "A commit on the server repo's weekend line tagged [item:server-reason-codes]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0); plus a before-and-after read of the audit's named episodes from the replay (.local/held-replay/rc-replay-20261113-1523.json) saved as --seen. Not deployed.",
+   "check": "A commit on the server repo's weekend line tagged [item:server-reason-codes]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0); plus a before-and-after read of the audit's named episodes from the replay (.local/held-replay/rc-replay-20261113-1523.json, in the copy) saved as --seen. Not deployed.",
    "proof_needed": "log",
    "done_means": "An answer's reason is the real cause; its checks pass and the named episodes read right before and after. Not live.",
    "proof_marker": [
@@ -485,9 +486,9 @@
     "config/pin-hold/308d89c83b57678405f218581db3bb0f701f7bcf.txt",
     "test/*.test.mjs"
    ],
-   "check": "Each clean-up its own commit tagged [item:server-small-cleanups] on its repo's weekend line. The four server ones (8.3, 8.8, 8.11, 8.14): a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b). The app one (8.17): a proof log with TEST_EXIT=0 and GUARDS_EXIT=0 (handbook 04, job a). Not deployed.",
+   "check": "Each clean-up its own commit on the server repo's weekend line tagged [item:server-small-cleanups], each with a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b). Two parts may go this weekend: (1) 8.3, the repair of the wrong \"deleted\" marks of 11 Nov that runs at every server start, once a read of the server's own start lines since 11 Nov (server login, handbook 04 job g; written into the ledger with --read-from) shows that no start found a mark to repair; if one did, 8.3 stays and the ledger says which start; (2) 8.14 for the hold file of the 12 Nov version only (config/pin-hold/308d89c83b57678405f218581db3bb0f701f7bcf.txt, 1,567 lines, read 13 Nov evening), which no running version reads. Not deployed (red line 15).",
    "proof_needed": "log",
-   "done_means": "The five one-time or unused parts are gone; checks pass. Not live.",
+   "done_means": "The start-time repair (8.3, when the read shows no start found anything) and the 12 Nov version's hold file (8.14) are gone; checks pass. Not live. Waiting, not this weekend: the daily job for the 187-item list (8.8) until its list has run out, about 18 Nov by its own note; the fault window of 12 Nov (8.11) until its 768 episodes have been judged again once, which only a read on the live server can say; the fix version's hold file (8.14, df08a0bf) until a newer matcher version is live. The app part (8.17) is the item app-late-subs-fallback.",
    "proof_marker": [
     "GATE_EXIT=0"
    ],
@@ -501,9 +502,8 @@
     "package.json"
    ],
    "must_not_touch": [
-    "config/pin-hold of the version in force (638ff2cf) and of the fix version (df08a0bf)",
-    "Removing 8.8 before its list is run out (its own note: about a week from 11 Nov)",
-    "Removing 8.11 before the 768 episodes are judged again once"
+    "What the \"later than usual\" banner shows when the server's one file is there: only the fallback for an older server goes",
+    "package.json beyond the test lists"
    ],
    "id": "app-late-subs-fallback",
    "title": "The small clean-up of the late-subtitles fallback (the app half of the clean-ups the over-engineering audit called clear)",
@@ -517,7 +517,7 @@
    "owner": "app",
    "colour": "green",
    "section": "build",
-   "size_hours": 6,
+   "size_hours": 2,
    "paths": [
     "common/modules/seasonal/lateSubs.js",
     "common/modules/seasonal/lateSubsCore.js",
@@ -527,7 +527,7 @@
    ],
    "check": "A commit on the app repo's weekend line tagged [item:app-late-subs-fallback]; a proof log with TEST_EXIT=0 and GUARDS_EXIT=0 (handbook 04, job a: the whole test and the guards).",
    "proof_needed": "log",
-   "done_means": "The five one-time or unused parts are gone; checks pass. Not live.",
+   "done_means": "The fallback that reads every episode file when the server's one file is missing is gone (your rule: no backwards compatibility); the \"later than usual\" banner reads only the server's one file; checks pass. Not live.",
    "proof_marker": [
     "TEST_EXIT=0",
     "GUARDS_EXIT=0"
@@ -626,6 +626,7 @@
    ],
    "must_not_touch": [
     "What the mark does on the install (R283, on the main line since 13 Nov): only the sending is added",
+    "Anything about the viewer in the report: show, episode, the download, the app's version, the hour, as the server's half takes them",
     "Any other request of releaseIndexClient.js",
     "No new text on screen",
     "package.json beyond the test lists"
@@ -633,7 +634,8 @@
    "id": "p1-1-16-wrong-episode-report",
    "title": "A \"wrong episode\" mark is also sent to the server's log (the app's half of your R346)",
    "registry": [
-    "1.16"
+    "1.16",
+    "9.13"
    ],
    "decisions": [
     "R283",
@@ -648,6 +650,7 @@
     "common/modules/library/wrongEpisode.js",
     "common/modules/library/wrongEpisodeCore.js",
     "common/modules/library/wrongEpisodeFlow.js",
+    "common/modules/library/wrongEpisode*.js",
     "common/modules/seasonal/grab/linkMismatchReport.js",
     "common/modules/seasonal/grab/linkMismatchReportCore.js",
     "common/modules/seasonal/grab/releaseIndexClient.js",
@@ -667,7 +670,8 @@
     "server-wrong-episode-log"
    ],
    "after_why": "The server route exists only on commit 7a2bb380 (item server-wrong-episode-log); the app half is built against its shape.",
-   "his_words": "R346: \"only locally but logged in the sever to put in a future admin console\" (13 Nov), allowing the change to releaseIndexClient.js that sends it"
+   "his_words": "R346: \"only locally but logged in the sever to put in a future admin console\" (13 Nov), allowing the change to releaseIndexClient.js that sends it",
+   "merged_from": "p9-9-13-wrong-episode-report (the same work: the same files and the same half of R346, with a tests-only proof). Made one task on 13 Nov evening; this item's look in a built app is the proof kept; its registry number 9.13 (that part of it) is on this item now."
   },
   {
    "state": "todo",
@@ -746,7 +750,7 @@
     "config/pin-parity/308d89c83b57678405f218581db3bb0f701f7bcf.json",
     "test/*.test.mjs"
    ],
-   "check": "A commit on the server repo's weekend line tagged [item:p2-r303-remark-approvals]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0). Not deployed (red line 15). Before and after: the count of \"by\": \"owner\" per file (72, 81, 79 read on 13 Nov) goes to 0 except rows that are his own words.",
+   "check": "A commit on the server repo's weekend line tagged [item:p2-r303-remark-approvals]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0). Not deployed (red line 15). Before and after: the count of \"by\": \"owner\" per file (27bb8b02: 72, c2d9ebd0: 79, 308d89c8: 81, the order of its paths; read again 13 Nov evening) goes to 0 except rows that are his own words.",
    "proof_needed": "log",
    "seen": "cannot be seen until deployed: stays 'tests only'",
    "done_means": "The three older records mark the chats' approvals \"approved by the coordinator on your behalf\" (72, 79 and 81 rows read on 13 Nov); the publish guard still accepts them; checks pass. Not live.",
@@ -1386,7 +1390,7 @@
     "test/*.test.mjs",
     "test/lib/**"
    ],
-   "check": "A commit on the server repo's weekend line tagged [item:p4-4-11-list-maker-given]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0); and a comparison of the lists of 300 recorded episodes before and after, 0 different. Not deployed (red line 15).",
+   "check": "A commit on the server repo's weekend line tagged [item:p4-4-11-list-maker-given]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0); and a comparison of the lists of 300 recorded episodes before and after, 0 different. Not deployed (red line 15). The capacity chat's notes with its 300-episode comparison (its tool and the episodes) are NOT in the copy: they left the old PC on 13 Nov for the owner's pixeldrain file storage as `archive/2026-11-13-pc/server-.local__capacity.tar.gz` (32,066,488 bytes, read back equal at 18:47, record `.local/jobs/coord-pixeldrain-1113/all.log` line 39 on the old PC). Fetch that one file with the pixeldrain key of the keys folder (read, never printed); without it this part is written \"could not run\" and the item is parked, not guessed.",
    "seen": "cannot be seen until deployed: stays 'tests only'",
    "proof_needed": "log",
    "proof_marker": [
@@ -1454,7 +1458,7 @@
     "test/*.test.mjs",
     "test/lib/**"
    ],
-   "check": "A commit on the server repo's weekend line tagged [item:p4-4-12-list-file]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0); plus the 300-episode comparison of the choice from the file against the server's own (five settings), the 9 that differ in a count explained. Not deployed (red line 15).",
+   "check": "A commit on the server repo's weekend line tagged [item:p4-4-12-list-file]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0); plus the 300-episode comparison of the choice from the file against the server's own (five settings), the 9 that differ in a count explained. Not deployed (red line 15). The capacity chat's notes with its 300-episode comparison (its tool and the episodes) are NOT in the copy: they left the old PC on 13 Nov for the owner's pixeldrain file storage as `archive/2026-11-13-pc/server-.local__capacity.tar.gz` (32,066,488 bytes, read back equal at 18:47, record `.local/jobs/coord-pixeldrain-1113/all.log` line 39 on the old PC). Fetch that one file with the pixeldrain key of the keys folder (read, never printed); without it this part is written \"could not run\" and the item is parked, not guessed.",
    "seen": "cannot be seen until deployed: stays 'tests only'",
    "proof_needed": "log",
    "proof_marker": [
@@ -1465,7 +1469,7 @@
     "\"okay so fuck it do re-ordering on the client and erase any menations that it was meant ot be different\" (2026-11-12 19:21, R-ONCE)"
    ],
    "may_touch_red_why": "The list file is made where the server makes its lists (rank-files.mjs, list-sweep.mjs); .env.example and the container test's own script only for the file's switch and its shape check. Nothing about how the server is deployed changes.",
-   "start_from": "the 16 commits of .local/parked-work/server-list-file-and-conversion.bundle, ref refs/archive/parked/claude/r12-listfile (head e73d8a05); its commit af9207a2 is already on the main line as f2683b13 and is left out",
+   "start_from": "the work of .local/parked-work/server-list-file-and-conversion.bundle, ref refs/archive/parked/claude/r12-listfile (head e73d8a05). Read 13 Nov evening (git bundle list-heads, then git log after fetching it into a scratch clone of the server repo): the head stands 39 commits above the main line, 38 of its own and one merge of the main line into it (a3fdddb8). Of the 38: af9207a2 is already on the main line as f2683b13 and is left out; 0ca3de3e and d590c9ee are each undone by a revert in the same line (ff72cc82 and 66dbd3c0), so those four together change nothing; the other 33 are the work to bring over (git cherry-pick -x, oldest first, leaving out the merge and those five). The bundle needs the main-line commits 40fb3ce7 and a65fe21b, which a clone of the server repo holds.",
    "paths_note": "Every file the bundle changes; new files (list-file.mjs, list-import.mjs and their tests) come from the bundle.",
    "done_means": "The server writes one complete list file per episode; the choice from the file alone equals the server's own on 300 episodes for five settings, the 9 differing counts explained; checks pass. Not live, not converted."
   },
@@ -1481,7 +1485,7 @@
    "must_not_touch": [
     "No searching or judging in the app (red line 6): it orders and filters the server's one list only",
     "The app keeps working with the release finder switched off (red line 8)",
-    "The two guards that pin today's requests are in D:/Projekty/shiru-guards, outside the kit: if GUARDS_EXIT fails on them, park the item and name the two guards in the ledger",
+    "The two guards that pin today's requests are in the guard checks folder beside the app repo (`shiru-guards`), outside the kit: if GUARDS_EXIT fails on them, park the item and name the two guards in the ledger",
     "package.json beyond the test lists"
    ],
    "id": "p4-4-14-app-reads-list-file",
@@ -1978,7 +1982,7 @@
     "test/lib/**",
     "test/fixtures/**"
    ],
-   "check": "Each change its own commit on the server repo's weekend line tagged [item:p5-5-16-two-live-misses]. Handbook 04, job e steps 1 to 5: its own tests; self-tests and suite on a rented machine; a replay before and after on the same recorded inputs, every changed row read by name, obscure shows apart, 0 lost and 0 wrong episodes; the comparison of the 9,291 known rows, every differing row read; the server's full check; its exit written as FULLCHECK_EXIT=0 into the proof log. The show with 941 answers ending \"wrong kind of work\" and the film pack (a film's own number or year names the file) named from open list 1132 and 1135. Not switched on (red line 16), not deployed (red line 15).",
+   "check": "Each change its own commit on the server repo's weekend line tagged [item:p5-5-16-two-live-misses]. Handbook 04, job e steps 1 to 5: its own tests; self-tests and suite on a rented machine; a replay before and after on the same recorded inputs, every changed row read by name, obscure shows apart, 0 lost and 0 wrong episodes; the comparison of the 9,291 known rows, every differing row read; the server's full check; its exit written as FULLCHECK_EXIT=0 into the proof log. The show with 941 answers ending \"wrong kind of work\" and the film pack (a film's own number or year names the file) named from open list 1132 and 1135 (the old shared open list; its copy frozen on 13 Nov is `.local/old-open-list/open-items-2026-11-13.md` in the app repo (read-only: look line numbers up there, never write to it)). Not switched on (red line 16), not deployed (red line 15).",
    "seen": "cannot be seen until switched on and deployed: stays 'tests only'; the replay's changed rows read by name are the proof",
    "proof_needed": "log",
    "proof_marker": [
@@ -2149,8 +2153,11 @@
     "TEST_EXIT=0",
     "GUARDS_EXIT=0"
    ],
-   "after_note": "Registry 2.42 (the torrent path) must be seen working first; it is another builder's item.",
-   "done_means": "A Usenet download of a file that holds several episodes keeps a note of what it holds and is labelled and counted as the torrent path does (2.42)."
+   "done_means": "A Usenet download of a file that holds several episodes keeps a note of what it holds and is labelled and counted as the torrent path does (2.42).",
+   "after": [
+    "p2-library-looks"
+   ],
+   "after_why": "Registry 2.42, the torrent path for a file of five episodes (Saiki K. 13), is seen working first in the read task p2-library-looks; this item copies that path for Usenet."
   },
   {
    "state": "todo",
@@ -2193,8 +2200,8 @@
     "GUARDS_EXIT=0"
    ],
    "may_touch_red_why": "Only a one-line seam in each original file, named in the commit (red line 12); everything else in our own file.",
-   "words_on_screen": "\"<name> was not started: the downloader did not come back. Try again.\" (the registry's words, not yours: they go to your confirm page with the piece and it does not land before you have them; \"downloader\" may need to read \"download engine\" or your noun \"download\")",
-   "done_means": "After 10 minutes without the engine, one plain line names the download that was not started."
+   "words_on_screen": "Not on file: the line \"<name> was not started: the downloader did not come back. Try again.\" is the registry's, not yours (choice X10 on the choices page). Built now with the stand-in \"WORDS PENDING X10: <name>\" as the notice, marked so it cannot pass as final; the piece may land on the weekend line only with that stand-in, and the Monday report lists it as \"built with stand-in words\". Your pick on X10 replaces it.",
+   "done_means": "After 10 minutes without the engine, one notice names the download that was not started, seen in a built app with the stand-in words \"WORDS PENDING X10\"; its words wait for you (choice X10)."
   },
   {
    "state": "todo",
@@ -2287,8 +2294,8 @@
     "GUARDS_EXIT=0"
    ],
    "may_touch_red_why": "The Home row is the original author's HomeSection.svelte; one-line seam only (red line 12).",
-   "words_on_screen": "\"Show Error Details\" (the app's existing button words) and \"Shiru is still looking for downloads of this episode\" (the registry's words); the plain line itself uses the app's existing error words. New words go to your confirm page with the piece and it does not land before you have them.",
-   "done_means": "A Home row that fails shows one plain line and \"Show Error Details\"; an episode answered \"come back in N seconds\" reads \"Shiru is still looking for downloads of this episode\"."
+   "words_on_screen": "\"Show Error Details\" is the app's existing button. Not on file: \"Shiru is still looking for downloads of this episode\" on a Home row is the registry's words, not yours, even though the release window already shows the same sentence today (common/modules/seasonal/grab/rankedModal.js lines 21 and 25, read 13 Nov evening): choice X11 on the choices page. Built now with the stand-in \"WORDS PENDING X11\" on the Home row, marked so it cannot pass as final; the piece may land on the weekend line only with that stand-in, and the Monday report lists it as \"built with stand-in words\". Your pick on X11 replaces it.",
+   "done_means": "A Home row that fails shows one plain line and \"Show Error Details\"; an episode answered \"come back in N seconds\" shows the stand-in \"WORDS PENDING X11\", seen in a built app; its words wait for you (choice X11)."
   },
   {
    "state": "todo",
@@ -2675,7 +2682,7 @@
     "p4-4-17-screens-out"
    ],
    "after_why": "Built on the copy without screens.",
-   "paths_note": "wide: src/shiru/** because 117,991 of its 204,050 lines are loaded by nothing; the slice is listed in open list 533 and 812.",
+   "paths_note": "wide: src/shiru/** because 117,991 of its 204,050 lines are loaded by nothing; the slice is listed in open list 533 and 812 (the old shared open list; its copy frozen on 13 Nov is `.local/old-open-list/open-items-2026-11-13.md` in the app repo (read-only: look line numbers up there, never write to it)).",
    "done_means": "The first slice of 33 files is out; the thirteen switches that exist only for the old replay harness folded into one behaviour; every answer of the 9,291-row comparison the same; checks pass. Not live."
   },
   {
@@ -3273,56 +3280,6 @@
    ]
   },
   {
-   "state": "todo",
-   "attempts": 0,
-   "try_limit": 2,
-   "may_touch_red": [
-    "common/modules/seasonal/grab/releaseIndexClient.js",
-    "package.json"
-   ],
-   "must_not_touch": [
-    "What the mark does on the viewer's own install (unchanged)",
-    "Anything about the viewer in the report: show, episode, the download, the app's version, the hour, as the server's half takes them",
-    "package.json beyond the test lists"
-   ],
-   "id": "p9-9-13-wrong-episode-report",
-   "title": "The app half of R346: a \"wrong episode\" mark also sends one line to the server",
-   "registry": [
-    "9.13"
-   ],
-   "decisions": [
-    "R346"
-   ],
-   "repo": "app",
-   "owner": "app",
-   "colour": "green",
-   "section": "build",
-   "size_hours": 3,
-   "his_words": "R346: \"only locally but logged in the sever to put in a future admin console\" (13 Nov): the client gets one call to send the report; nothing else of the finder changes.",
-   "paths": [
-    "common/modules/library/wrongEpisode.js",
-    "common/modules/library/wrongEpisodeCore.js",
-    "common/modules/library/wrongEpisodeFlow.js",
-    "common/modules/library/wrongEpisode*.js",
-    "common/modules/seasonal/grab/releaseIndexClient.js",
-    "scripts/*-selftest.mjs",
-    "common/**/*.selftest.mjs",
-    "package.json"
-   ],
-   "after": [
-    "server-wrong-episode-log"
-   ],
-   "after_why": "It sends to the server's log, which lands first on the server's weekend line (and is not live).",
-   "check": "A commit on the app repo's weekend line tagged [item:p9-9-13-wrong-episode-report]; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a; pass marker GUARDS_EXIT=0); and a test against a stand-in server that receives exactly one line per mark.",
-   "seen": "Cannot be seen until the server's half is deployed: stays \"tests only\".",
-   "proof_needed": "log",
-   "done_means": "A wrong-episode mark sends one line the server's log accepts; tests only, the server half is not live.",
-   "proof_marker": [
-    "TEST_EXIT=0",
-    "GUARDS_EXIT=0"
-   ]
-  },
-  {
    "state": "parked",
    "attempts": 0,
    "try_limit": 2,
@@ -3536,7 +3493,11 @@
     {
      "id": "S4",
      "question": "Two files on your server that do nothing today",
-     "examples": []
+     "examples": [
+      "/etc/cron.hourly/free on the server machine: not marked runnable, so it never runs. If it were made runnable it would empty the machine's file cache every hour and push the server's data out of memory each time.",
+      "/etc/cron.hourly/fstrim on the server machine: not marked runnable, so it never runs. What it would do if made runnable was not read; the choices page names it only by its name.",
+      "The choices on the page: leave both, or you delete \"free\" yourself (rm /etc/cron.hourly/free). A chat does not change your machine (start page: no setting changed on the server)."
+     ]
     },
     {
      "id": "C1",
@@ -3681,7 +3642,7 @@
      "id": "X2",
      "question": "The release window: three rows of controls where you allowed two",
      "examples": [
-      "Today, at full window width (picture 26 of the 13 Nov pictures): row 1 the filter box; row 2 Autoplay, the episode and the quality menu; row 3 the six tabs (Recommended, Usenet, ...)."
+      "Today, at full window width (picture 26 of the 13 Nov pictures: `.local/shiru-ui/owed-pictures-2026-11-13/26-2-release-window-1.png` on the old PC; the owed pictures stay out of the copy, as you skipped them on 13 Nov, so on the other PC this line is the description): row 1 the filter box; row 2 Autoplay, the episode and the quality menu; row 3 the six tabs (Recommended, Usenet, ...)."
      ]
     },
     {
@@ -3730,7 +3691,8 @@
      "id": "Y1",
      "question": "The load chat's older record files on your server",
      "examples": [
-      "Copy them to this PC and delete them on the server: they stay readable; it is one small copy.",
+      "The files: the load chat's recordings of 10 to 12 Nov in the server machine's memory disk (/dev/shm). Its notes name about forty of them: the perf-*.data recordings (for example perf-957e-132702.data, perf-ae39-133934.data, perf-cf7c-162543.data, perf-7c17-213109.data, perf-start-212055.data), the main-watch-*.txt and vcpu-gaps3*.txt files, cg-cpu.txt, execsnoop-2133.txt, fixed-work.txt and the symfs folder (list: the server repo's `.local/load-under-1s/state.md`). Which of them are still there is known only from a listing on the server (ls -la /dev/shm, a read the server login allows); 13 Nov's own recordings (/dev/shm/load-ssh-1113) were already copied off and removed at 15:22.",
+      "Copy them to the PC and delete them on the server: they stay readable; it is one small copy.",
       "Just delete them: their results are already in the notes."
      ]
     },
@@ -3881,7 +3843,8 @@
      "id": "Y1",
      "question": "The load chat's older record files on your server",
      "examples": [
-      "Copy them to this PC and delete them on the server: they stay readable; it is one small copy.",
+      "The files: the load chat's recordings of 10 to 12 Nov in the server machine's memory disk (/dev/shm). Its notes name about forty of them: the perf-*.data recordings (for example perf-957e-132702.data, perf-ae39-133934.data, perf-cf7c-162543.data, perf-7c17-213109.data, perf-start-212055.data), the main-watch-*.txt and vcpu-gaps3*.txt files, cg-cpu.txt, execsnoop-2133.txt, fixed-work.txt and the symfs folder (list: the server repo's `.local/load-under-1s/state.md`). Which of them are still there is known only from a listing on the server (ls -la /dev/shm, a read the server login allows); 13 Nov's own recordings (/dev/shm/load-ssh-1113) were already copied off and removed at 15:22.",
+      "Copy them to the PC and delete them on the server: they stay readable; it is one small copy.",
       "Just delete them: their results are already in the notes."
      ]
     },
@@ -3890,7 +3853,8 @@
      "question": "Two open chats that are not part of the stopped work",
      "examples": [
       "\"Single server API traffic optimization\": stopped on 12 Nov; everything it left is in the open-work list (29 items cite its note).",
-      "\"Hayase vs Shiru app differences\": not started by the coordinator; it was working when everything else was stopped, and I did not touch it."
+      "\"Hayase vs Shiru app differences\": not started by the coordinator; it was working when everything else was stopped, and I did not touch it.",
+      "Both chats are on the old PC; from the other PC nothing can be done about them."
      ]
     }
    ],
@@ -4026,7 +3990,8 @@
     }
    ],
    "done_means": "Not worked on.",
-   "proof_needed": "log"
+   "proof_needed": "log",
+   "not_for_the_other_pc": "It needs a test account on AniList or MyAnimeList that only the owner makes; none is in the copy."
   },
   {
    "state": "parked",
@@ -4061,7 +4026,8 @@
     }
    ],
    "done_means": "Not worked on.",
-   "proof_needed": "log"
+   "proof_needed": "log",
+   "not_for_the_other_pc": "It needs a Usenet account or a real SABnzbd/NZBGet set up by the owner; none is in the copy."
   },
   {
    "state": "parked",
@@ -4094,7 +4060,8 @@
     }
    ],
    "done_means": "Not worked on.",
-   "proof_needed": "log"
+   "proof_needed": "log",
+   "not_for_the_other_pc": "It needs an Android device or emulator and the Android tools; the other PC has neither, and only the owner can provide them."
   },
   {
    "state": "parked",
@@ -4340,7 +4307,8 @@
     }
    ],
    "done_means": "Not worked on.",
-   "proof_needed": "log"
+   "proof_needed": "log",
+   "not_for_the_other_pc": "Every case is on the old PC: the rented-machine runs started from it, the data copy of about 31 GB, the 291 MB answers pack (D:/Projekty/anime-release-index/data/kept/answers-pipeline-20261109-275bddf2/). After an answer the work is done there, not here."
   },
   {
    "state": "parked",
@@ -5409,13 +5377,14 @@
    "questions": [
     {
      "id": "p5-5-52-old-server-data-a",
-     "question": "After the weekend: go ahead with each, by exact path?",
+     "question": "After the weekend: go ahead with each, by exact path (upload to your pixeldrain storage, read back, compare, delete)?",
      "examples": [
-      "About 12 GB of old job folders (your \"delete\" of 12 Nov).",
-      "The 80.5 MB of thin lists kept to 19 Nov.",
-      "A list of other kept copies; one big archive is done and checked.",
-      "Two folders need the matcher's keep list first.",
-      "One listing of the check's folder is owed."
+      "Your 12 Nov \"delete\" named about 12 GB on the server; by the records of 12 Nov much of it is done: jobs/pipeline-20261109b-58fa9cd4 (2,872 MB) was removed at 02:25; harness/parity27 (3,688 MB) and harness/inputs-r9 (563 MB) were archived in 10 pieces, read back equal and removed at 19:42-19:43; the gate folders jobs/gate-proof2, gate-s3f8bcea9, gate-sc6abb2f5, gate-se7b34d72 and 16 old runs under harness/local/daytona/runs/ were archived and removed at 18:55-19:04 (records: `.local/held-replay/pixeldrain-archives-20261112.md`, open list 976).",
+      "Left of that: harness/local/daytona (4,357 MB on 12 Nov 02:21): the server's full check reads its cache and pool (3,686 MB, they stay); its runs/ folder (589 MB) waits for the matcher's keep list.",
+      "The round-9 thin lists, /data/archive/round9-thin-lists-20261112.tar (80.5 MB), kept to 19 Nov.",
+      "The gate folders still under jobs/ on 12 Nov: gate-s28842cf1, gate-sf6c8fc13 and gate-s27bb8b02 (the last is kept by the 11 Nov ruling).",
+      "\"A list of other kept copies\" in /data/archive: no file of it is named in any record; only a listing on the server can name them (a read the server login allows). Not invented here.",
+      "The listing owed of the check's folder (jobs/, open list 803): one read-only listing by the matcher."
      ]
     }
    ],
@@ -5613,17 +5582,18 @@
    "questions": [
     {
      "id": "p5-5-74-leftover-folders-a",
-     "question": "Delete these?",
+     "question": "Delete these (all on the old PC)?",
      "examples": [
-      "Three old working folders in the app repo.",
-      "One empty server folder held open by a process.",
-      "One folder of old data.",
-      "The server repo's three working folders (the main one and two chats' own)."
+      "Three old work folders of the app repo named on 12 Nov: D:/Projekty/Shiru/.claude/worktrees/nontv-reprobe, online-lobby-1110 and ui-release-index-6e6d27 (decisions log 654). Read 13 Nov evening: none of the three is there any more; the folder holds only short-words-1113 (the app chat's line).",
+      "The empty folder D:/Projekty/ari-r28, held open by a process on 12 Nov (it is on the old PC, not on the server); still there, read 13 Nov evening.",
+      "The folder of old data D:/Projekty/Shiru-benchmark-seeder-proof; still there, read 13 Nov evening.",
+      "The server repo's three work folders read 13 Nov evening: the main checkout D:/Projekty/anime-release-index and the two chats' own, .claude/worktrees/held-replay-346c18 (line claude/server-answers-1113) and .claude/worktrees/matcher-batch5-64cb80 (line claude/matcher-after-1113); also .claude/worktrees/paths-1113 (line claude/paths-1113, the old-folder fix of 13 Nov)."
      ]
     }
    ],
    "proof_needed": "log",
-   "done_means": "Not worked on."
+   "done_means": "Not worked on.",
+   "not_for_the_other_pc": "Every folder named is on the old PC; none is in the copy."
   },
   {
    "state": "parked",
@@ -5654,7 +5624,8 @@
     }
    ],
    "proof_needed": "log",
-   "done_means": "Not worked on."
+   "done_means": "Not worked on.",
+   "not_for_the_other_pc": "The benchmark lives outside both repos, in ~/.claude/behavior-bench on the old PC, and does not travel."
   },
   {
    "state": "parked",
@@ -5785,7 +5756,8 @@
     }
    ],
    "proof_needed": "log",
-   "done_means": "Not worked on."
+   "done_means": "Not worked on.",
+   "not_for_the_other_pc": "It needs an outside paid provider the owner picks and pays; nothing for it is in the copy."
   },
   {
    "state": "parked",
@@ -6246,7 +6218,8 @@
     }
    ],
    "done_means": "Not worked on.",
-   "proof_needed": "log"
+   "proof_needed": "log",
+   "not_for_the_other_pc": "Every case is on the old PC: its global rules file C:/Users/4Lajf/.claude/CLAUDE.md (the other PC installs the handbook's own claude-home/CLAUDE.md instead), its 245 memory notes, its open list and the leftover folders under its .claude/worktrees."
   },
   {
    "state": "parked",
@@ -6281,7 +6254,8 @@
    ],
    "done_means": "Not worked on.",
    "proof_needed": "log",
-   "answered_note": "The Cloudflare question is answered and taken off (R382). What is left is choice Z6: delete the archive and the files held back, or not."
+   "answered_note": "The Cloudflare question is answered and taken off (R382). What is left is choice Z6: delete the archive and the files held back, or not.",
+   "not_for_the_other_pc": "The archive .local/removed-helper-files-2026-11-13.zip and the files held back are on the old PC only; the archive does not travel."
   },
   {
    "state": "parked",
@@ -6318,6 +6292,88 @@
    ],
    "done_means": "Not worked on.",
    "proof_needed": "log"
+  },
+  {
+   "state": "parked",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "Keys, sign-ins and the hidden test set never go to pixeldrain",
+    "No key printed"
+   ],
+   "id": "p6-6-19-upload-memory",
+   "title": "Does the upload tool hold a whole file in memory?",
+   "registry": [
+    "6.19"
+   ],
+   "decisions": [],
+   "repo": "none",
+   "owner": "owner",
+   "colour": "never",
+   "section": "after-answer",
+   "size_hours": 0,
+   "paths": [],
+   "proof_needed": "log",
+   "done_means": "Not worked on.",
+   "parked_from": "read task until 13 Nov evening; parked because it uploads to your pixeldrain storage and then deletes there, against the start page's red lines (\"nothing deleted or uploaded\")",
+   "check_after_answer": "The memory of the project's pixeldrain upload tool measured during one upload of a file of a few GB of the weekend's own scratch data (no key printed; the file is not one of the hidden test set): flat, or growing with the file. Written into the ledger with --read-from the saved output; commit \"none\".",
+   "parked_why": "Yours: it uploads to your pixeldrain storage and then deletes there, against the start page's red lines (\"nothing deleted or uploaded\").",
+   "questions": [
+    {
+     "id": "p6-6-19-upload-memory-a",
+     "question": "May the weekend upload one file of a few GB to your pixeldrain storage, to measure whether the upload tool holds the whole file in memory, and then remove that file there again?",
+     "examples": [
+      "The upload itself: one file of a few GB made from the weekend's own scratch data (never a key, a sign-in or the hidden test set), sent with the project's pixeldrain upload tool while its memory is measured. The start page says nothing is uploaded this weekend.",
+      "Removing that test file from your pixeldrain storage afterwards is a delete there (red line 19).",
+      "Why it is asked: a 4.46 GB archive was killed at a 2 GB memory limit on 12 Nov (registry 6.19); the cause is suspected, not measured.",
+      "The key: data/cloud/pixeldrain-key travels only in the keys folder of the first zip (made with --with-keys); it is read, never printed.",
+      "Without your yes: nothing is uploaded; the tool's code can still be read for whether it streams the file, written as \"read in the code, not measured\"."
+     ]
+    }
+   ],
+   "his_words_searched": "02-decisions.md searched 13 Nov evening for pixeldrain, upload and memory: R156, R390, R391 and R392 allow archiving and the zips' uploads, none a test upload during the weekend."
+  },
+  {
+   "state": "parked",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "Nothing is changed on the live server or its machine: reads only, through the heavy-job lock for anything that reads gigabytes or runs for minutes (handbook 04, job g); no heap walk",
+    "At most the 60 posts the item names to the live server"
+   ],
+   "id": "p6-6-23-security-tools-again",
+   "title": "The security audit's tools run again on today's app and the running server",
+   "registry": [
+    "6.23"
+   ],
+   "decisions": [],
+   "repo": "none",
+   "owner": "owner",
+   "colour": "never",
+   "section": "after-answer",
+   "size_hours": 0,
+   "paths": [],
+   "proof_needed": "log",
+   "done_means": "Not worked on.",
+   "parked_from": "read task until 13 Nov evening; parked because one of its parts sends 60 posts that write to the live server, against the start page's red lines (nothing changed on the live server)",
+   "check_after_answer": "The tools of .local/untrusted-security-audit-2026-11-11/tools/ run on today's app main line (the two write-place cases; the download forgotten by its name; the Usenet hand-over with no proven files; the lobby) and the fake-name, airing-window and \"Allowed\" tools against the live matcher version; on the live server the 60 seeder posts for the post limit and the case where a checked trusted download is picked instead of \"none\". Each: holes found or 0. Written into the ledger with --read-from the saved output; commit \"none\".",
+   "parked_why": "Yours: one of its parts sends 60 posts that write to the live server, against the start page's red lines (nothing changed on the live server).",
+   "questions": [
+    {
+     "id": "p6-6-23-security-tools-again-a",
+     "question": "May the weekend send the 60 seeder posts to the live server (they write to it), or does the whole re-run of the security tools wait until you are back?",
+     "examples": [
+      "On the live server: the 60 posts of seeder counts that test the post limit. They are writes to the live server, not a read through its public address (red lines: nothing changed on the live server).",
+      "On the live server: the case where a checked trusted download is picked instead of \"none\" (a read of the served answer).",
+      "Against the live matcher version: the fake-name, airing-window and \"Allowed\" tools (the three fake-name cases failed before the repair).",
+      "On today's app main line, on this PC only: the two write-place cases; the download forgotten by its name; the Usenet hand-over with no proven files; the lobby (it needs a look in a built app).",
+      "With your \"no\" to the posts: everything but the 60 posts may run; with \"wait\": none of it runs this weekend."
+     ]
+    }
+   ],
+   "his_words_searched": "02-decisions.md searched 13 Nov evening for seeder posts, post limit and security audit: no words of yours for posts to the live server during the weekend."
   },
   {
    "state": "todo",
@@ -7222,7 +7278,7 @@
    "try_limit": 2,
    "may_touch_red": [],
    "must_not_touch": [
-    "D:/Projekty/shiru-guards is not changed"
+    "The guard checks folder beside the app repo (`shiru-guards`) is not changed"
    ],
    "id": "p4-4-19-guard-checks",
    "title": "Where the three written guard checks and the two more to register are, and what registering them takes",
@@ -7236,7 +7292,7 @@
    "section": "read",
    "size_hours": 3,
    "paths": [],
-   "check": "Each of the five named with the file it is in today (or \"not found\"): download hand-over on both systems, the graphics safety line, the update check's one line, the check that the five kept original files equal the original app's, the poster-size check; and that registering them is a change in D:/Projekty/shiru-guards, a third repo the weekend's gate cannot check (so not built this weekend). Written into the ledger with --read-from; commit \"none\".",
+   "check": "Each of the five named with the file it is in today (or \"not found\"): download hand-over on both systems, the graphics safety line, the update check's one line, the check that the five kept original files equal the original app's, the poster-size check; and that registering them is a change in the guard checks folder beside the app repo (`shiru-guards`), a third repo the weekend's gate cannot check (so not built this weekend). Written into the ledger with --read-from; commit \"none\".",
    "proof_needed": "measure",
    "done_means": "The five checks found and named; registering them waits for a pick."
   },
@@ -7485,7 +7541,7 @@
    "section": "read",
    "size_hours": 3,
    "paths": [],
-   "check": "On the 329 affected episodes: how many sat on a trickling download, for how long, by show (from the server's answers and the app's download records of test profiles only, never your profile, red line 20). A rule for giving up would change what is downloaded: the count goes to you with the episodes named. Ledger with --read-from; commit \"none\".",
+   "check": "On the 329 affected episodes: how many sat on a trickling download, for how long, by show (from the server's answers and the app's download records of test profiles only, never your profile, red line 20). A rule for giving up would change what is downloaded: the count goes to you with the episodes named. Ledger with --read-from; commit \"none\". Its sources named \"open list N\" are lines of the old shared open list; its copy frozen on 13 Nov is `.local/old-open-list/open-items-2026-11-13.md` in the app repo (read-only: look line numbers up there, never write to it).",
    "proof_needed": "measure",
    "done_means": "The count by show."
   },
@@ -7798,7 +7854,7 @@
    "section": "read",
    "size_hours": 3,
    "paths": [],
-   "check": "The six places the checklist names a file the app no longer uses and the one row that says \"not built\" for something built, each with the right text; the 26 old open-list lines with no checkbox named. The checklist is a protected file (red line 18): the corrections are listed for you, not made. Ledger with --read-from; commit \"none\".",
+   "check": "The six places the checklist names a file the app no longer uses and the one row that says \"not built\" for something built, each with the right text; the 26 old open-list lines with no checkbox named. The checklist is a protected file (red line 18): the corrections are listed for you, not made. Ledger with --read-from; commit \"none\". Its sources named \"open list N\" are lines of the old shared open list; its copy frozen on 13 Nov is `.local/old-open-list/open-items-2026-11-13.md` in the app repo (read-only: look line numbers up there, never write to it).",
    "proof_needed": "measure",
    "done_means": "The corrections listed."
   },
@@ -7820,7 +7876,7 @@
    "section": "read",
    "size_hours": 3,
    "paths": [],
-   "check": "Each named line (the second download after 3 silent minutes; the hover text on a PC; Kanipan 31 of 31; the round-9 rollback and the empty answers of 12 Nov; the rounds and batches of 12 Nov; the three audits; \"merge everything and delete branches\"; the rules check; the new version reaching few episodes; status counters off the main thread; two measuring tools dropped; the two \"parked\" pointer lines) checked against its source and marked in the registry. Ledger with --read-from; the registry line updated in the hourly state commit.",
+   "check": "Each named line (the second download after 3 silent minutes; the hover text on a PC; Kanipan 31 of 31; the round-9 rollback and the empty answers of 12 Nov; the rounds and batches of 12 Nov; the three audits; \"merge everything and delete branches\"; the rules check; the new version reaching few episodes; status counters off the main thread; two measuring tools dropped; the two \"parked\" pointer lines) checked against its source and marked in the registry. Ledger with --read-from; the registry line updated in the hourly state commit. Its sources named \"open list N\" are lines of the old shared open list; its copy frozen on 13 Nov is `.local/old-open-list/open-items-2026-11-13.md` in the app repo (read-only: look line numbers up there, never write to it).",
    "proof_needed": "measure",
    "done_means": "Each line confirmed or reopened."
   },
@@ -8062,7 +8118,7 @@
    "section": "read",
    "size_hours": 6,
    "paths": [],
-   "check": "(a) the 1,731 never-asked-again \"deleted from its site\" marks, asked from this PC one request every 3 seconds (2 of 2,237 asked were wrong); (b) for the 48 of 300 sampled empty episodes whose file list downloads today: does the server hold the file; (c) whether three live fixes changed the numbers (245 empty episodes behind 92 downloads; 39 of 300 \"no seeders\"); (d) of the 141 \"listed nowhere\" refusals, the 40 with a file list inside Anime Tosho's record: does the server read it. If a site does not answer this PC, that part is written as \"could not run\". Written into the ledger with --read-from the saved output; commit \"none\".",
+   "check": "(a) the 1,731 never-asked-again \"deleted from its site\" marks, asked from this PC one request every 3 seconds (2 of 2,237 asked were wrong); (b) for the 48 of 300 sampled empty episodes whose file list downloads today: does the server hold the file; (c) whether three live fixes changed the numbers (245 empty episodes behind 92 downloads; 39 of 300 \"no seeders\"); (d) of the 141 \"listed nowhere\" refusals, the 40 with a file list inside Anime Tosho's record: does the server read it. If a site does not answer this PC, that part is written as \"could not run\". Written into the ledger with --read-from the saved output; commit \"none\". Its two big sample lists travel in the data zip: `.local/final-decisions-audit-2026-11-11/measure/lists/no-seeders-empty.jsonl` (307,604,682 bytes) and `transient-empty.jsonl` (35,561,362 bytes) beside it.",
    "proof_needed": "measure",
    "done_means": "The four counts, or each part that could not run named."
   },
@@ -8206,7 +8262,7 @@
    "section": "read",
    "size_hours": 3,
    "paths": [],
-   "check": "The 571-list comparison run again on today's main line (it found 2 different); each difference named with its cause. Written into the ledger with --read-from the saved output; commit \"none\".",
+   "check": "The 571-list comparison run again on today's main line (it found 2 different); each difference named with its cause. Written into the ledger with --read-from the saved output; commit \"none\". Its sources named \"open list N\" are lines of the old shared open list; its copy frozen on 13 Nov is `.local/old-open-list/open-items-2026-11-13.md` in the app repo (read-only: look line numbers up there, never write to it).",
    "proof_needed": "measure",
    "done_means": "The rerun with every difference named."
   },
@@ -8230,7 +8286,7 @@
    "section": "read",
    "size_hours": 3,
    "paths": [],
-   "check": "That episode's stored answer and list read on the live server: made by a full run or not. Written into the ledger with --read-from the saved output; commit \"none\".",
+   "check": "That episode's stored answer and list read on the live server: made by a full run or not. Written into the ledger with --read-from the saved output; commit \"none\". Its sources named \"open list N\" are lines of the old shared open list; its copy frozen on 13 Nov is `.local/old-open-list/open-items-2026-11-13.md` in the app repo (read-only: look line numbers up there, never write to it).",
    "proof_needed": "measure",
    "done_means": "One look; closed or reopened."
   },
@@ -8258,31 +8314,6 @@
    "check": "12 quiet minutes on the server with the prepared detailed recorder, through the heavy-job lock, removed afterwards: its processor and memory cost. If no quiet slot exists, written as \"not run\". Written into the ledger with --read-from the saved output; commit \"none\".",
    "proof_needed": "measure",
    "done_means": "The cost measured, or \"not run\"."
-  },
-  {
-   "state": "todo",
-   "attempts": 0,
-   "try_limit": 2,
-   "may_touch_red": [],
-   "must_not_touch": [
-    "Keys, sign-ins and the hidden test set never go to pixeldrain",
-    "No key printed"
-   ],
-   "id": "p6-6-19-upload-memory",
-   "title": "Does the upload tool hold a whole file in memory?",
-   "registry": [
-    "6.19"
-   ],
-   "decisions": [],
-   "repo": "none",
-   "owner": "server",
-   "colour": "read",
-   "section": "read",
-   "size_hours": 3,
-   "paths": [],
-   "check": "The memory of the project's pixeldrain upload tool measured during one upload of a file of a few GB of the weekend's own scratch data (no key printed; the file is not one of the hidden test set): flat, or growing with the file. Written into the ledger with --read-from the saved output; commit \"none\".",
-   "proof_needed": "measure",
-   "done_means": "Measured."
   },
   {
    "state": "todo",
@@ -8355,31 +8386,6 @@
    "check": "The check timed on a file not in memory (after the file cache is cleared by a reboot or a file larger than memory), test profile only; the message between the app and the download engine noted as having no test of its own. Written into the ledger with --read-from the saved output; commit \"none\".",
    "proof_needed": "measure",
    "done_means": "Timed on a cold disk."
-  },
-  {
-   "state": "todo",
-   "attempts": 0,
-   "try_limit": 2,
-   "may_touch_red": [],
-   "must_not_touch": [
-    "Nothing is changed on the live server or its machine: reads only, through the heavy-job lock for anything that reads gigabytes or runs for minutes (handbook 04, job g); no heap walk",
-    "At most the 60 posts the item names to the live server"
-   ],
-   "id": "p6-6-23-security-tools-again",
-   "title": "The security audit's tools run again on today's app and the running server",
-   "registry": [
-    "6.23"
-   ],
-   "decisions": [],
-   "repo": "none",
-   "owner": "app",
-   "colour": "read",
-   "section": "read",
-   "size_hours": 6,
-   "paths": [],
-   "check": "The tools of .local/untrusted-security-audit-2026-11-11/tools/ run on today's app main line (the two write-place cases; the download forgotten by its name; the Usenet hand-over with no proven files; the lobby) and the fake-name, airing-window and \"Allowed\" tools against the live matcher version; on the live server the 60 seeder posts for the post limit and the case where a checked trusted download is picked instead of \"none\". Each: holes found or 0. Written into the ledger with --read-from the saved output; commit \"none\".",
-   "proof_needed": "measure",
-   "done_means": "Each tool's result."
   },
   {
    "state": "todo",
@@ -8653,7 +8659,7 @@
    "section": "read",
    "size_hours": 3,
    "paths": [],
-   "check": "Found in the sources (open list 762, the 11 Nov message that named it, the app half's fix) and described with its server half's state. The state is written into the ledger with --read-from (file and line, or the saved read), and the registry line is brought up to date in the hourly state commit; commit \"none\".",
+   "check": "Found in the sources (open list 762, in the old shared open list; its copy frozen on 13 Nov is `.local/old-open-list/open-items-2026-11-13.md` in the app repo (read-only: look line numbers up there, never write to it); the 11 Nov message that named it, the app half's fix) and described with its server half's state. The state is written into the ledger with --read-from (file and line, or the saved read), and the registry line is brought up to date in the hourly state commit; commit \"none\".",
    "proof_needed": "measure",
    "done_means": "What it is, or \"not found\" with where was searched."
   },
@@ -8725,7 +8731,7 @@
    "section": "read",
    "size_hours": 6,
    "paths": [],
-   "check": "From the kept lists of names and ids (.local/coordinator-audit-2026-11-12/branch-cleanup/): which commits still exist in each repo's objects, and for the two counted as \"in the main line in a later form\" (\"one Home for everyone\", \"delays for every anime\") a line-by-line comparison. Nothing deleted or restored. The state is written into the ledger with --read-from (file and line, or the saved read), and the registry line is brought up to date in the hourly state commit; commit \"none\".",
+   "check": "From the kept lists of names and ids (.local/coordinator-audit-2026-11-12/branch-cleanup/: the 38 lists taken back out of the 13 Nov archive on 13 Nov evening, plus the two lists of deleted archive references; all 40 travel in the copy): which commits still exist in each repo's objects, and for the two counted as \"in the main line in a later form\" (\"one Home for everyone\", \"delays for every anime\") a line-by-line comparison. Nothing deleted or restored. The state is written into the ledger with --read-from (file and line, or the saved read), and the registry line is brought up to date in the hourly state commit; commit \"none\".",
    "proof_needed": "measure",
    "done_means": "What could be read and what is gone."
   },
@@ -9552,7 +9558,7 @@
    "section": "read",
    "size_hours": 3,
    "paths": [],
-   "check": "The logs of the three failed container tests on that account read against the passing one on the second account; the cause, or \"not found\" with what was read. Written to the ledger. Commit \"none\".",
+   "check": "The logs of the three failed container tests of 13 Nov on the first account, `.local/jobs/gates/gate-3c1a80d3-20261113T130448/` (the matcher's version; its compose part ended 2), `compose2-3c1a80d3-20261113T133752` and `compose-control-e129c878-20261113T134408` (each a folder and a .log beside it; both ended \"DaytonaBadGatewayError\" at 13:52), read against the passing one on the second account, `compose3-a6-3c1a80d3-20261113T134839` (COMPOSE3_EXIT=0), and the first account's next passing run, `gate-158be03a-20261113T151159` (compose 0); all five are in the copy. The cause, or \"not found\" with what was read. Written to the ledger. Commit \"none\".",
    "proof_needed": "measure",
    "done_means": "A cause, or the reads that did not find one."
   },

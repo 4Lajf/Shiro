@@ -523,6 +523,9 @@ class RealListTests(unittest.TestCase):
         for e in self.spec['entries']:
             text = json.dumps([e['from'], e.get('include') or []]).lower()
             if e.get('group') == 'keys':
+                if e.get('generate'):                               # a file cut out at pack time (the login's host block
+                    self.assertNotIn('allow', e, e['to'])           # and known-hosts lines) is no key: it lifts nothing
+                    continue
                 self.assertTrue(e.get('allow'), e['from'])          # every keys entry says which refusal it lifts
                 if 'holdout' in text:
                     self.assertEqual(e['allow'], ['holdout'], e['from'])
@@ -554,6 +557,9 @@ class RealListTests(unittest.TestCase):
         self.assertEqual(sorted(keys['keys/anime-release-index/data/cloud']['include']), sorted(CLOUD_KEYS))
         paths = mb.resolve_paths({}, {'app': 'C:/n/Shiru', 'server': 'C:/n/anime-release-index'})
         for e in keys.values():                                     # each lands at the same place in its repo
+            if e['from'].startswith('{user}/'):                     # the server login: under keys/ssh/, which the set-up
+                self.assertTrue(e['to'].startswith('keys/ssh/'), e)  # side puts into the user's .ssh
+                continue
             repo, _, rel = e['from'].partition('}/')
             root = {'{app': 'C:/n/Shiru', '{server': 'C:/n/anime-release-index'}[repo]
             self.assertEqual(mb.posix(mb.dest_for(e['to'], paths)), f'{root}/{rel}', e)

@@ -36,6 +36,9 @@ The three refusals "key", "holdout" and "video" are lifted for one entry only by
 entry counts for nothing, so the same file reached through another entry is still refused ("env" is read as "key").
 Nothing of a key or a hidden test set is ever opened or printed: the packer copies the bytes and the manifest records
 size and checksum.
+{user} in the list is this PC's own user folder (--user overrides it). An entry with "generate" packs a file made at
+pack time instead of a copy (see GENERATE_KINDS): the server login's one SSH host block and its known_hosts lines, cut
+out of the user's .ssh files so no other host's block or line goes in, and short head files beside a packed file.
 Exit codes: 0 fine, 1 something the list needs is missing, 3 bad usage, 4 the tool itself broke.
 """
 from __future__ import annotations
@@ -157,7 +160,10 @@ def resolve_paths(cfg: dict, overrides: dict | None = None) -> dict:
     home = Path(o.get('home') or cfg.get('claude_home') or Path.home() / '.claude')
     memory = Path(o.get('memory') or home / 'projects' / memory_slug(app) / 'memory')
     archive = Path(o.get('archive') or cfg.get('archive_dir') or app.parent / 'old-pc-archive')
-    return {'app': app, 'server': server, 'guards': guards, 'home': home, 'memory': memory, 'archive': archive}
+    # the user's own folder ({user} in the list): the server login's files are under its .ssh (the owner's yes of 13 Nov)
+    user = Path(o.get('user') or cfg.get('user_home') or Path.home())
+    return {'app': app, 'server': server, 'guards': guards, 'home': home, 'memory': memory, 'archive': archive,
+            'user': user}
 
 
 def is_link(path: Path) -> bool:
@@ -255,6 +261,138 @@ def fill(template: str, paths: dict) -> str:
     for k, v in paths.items():
         out = out.replace('{' + k + '}', posix(v))
     return out.replace('{memory_name}', Path(paths['memory']).parent.name)
+
+
+# ---------------------------------------------------------------- files made at pack time
+# An entry with "generate" packs a file made when packing, never a copy of "from" as it is:
+#   "ssh_host_block"  the one "Host" block of an SSH config ("from") that names "host", with its IdentityFile line pointed
+#                     at ~/.ssh/<the key's file name>; no other block of that config goes in
+#   "known_hosts_for" only the lines of a known_hosts file ("from") for that host, by every name and address the config
+#                     block ("config") gives it (hashed lines too)
+#   "text"            the entry's own "text" (a short head file beside a packed file; "from" is the file it describes)
+# None of them opens a key: a config and a known_hosts file hold no secret, and they are read only to cut them down.
+GENERATE_KINDS = ('ssh_host_block', 'known_hosts_for', 'text')
+
+
+class Generated:
+    """Bytes made at pack time; written to a temp file only when the zip is written."""
+
+    def __init__(self, name: str, data: bytes, origin: str):
+        self.name = name
+        self.data = data
+        self.origin = origin            # the file it was made from, for the listings
+        self.suffix = Path(name).suffix
+
+    def read_text(self, encoding='utf-8', errors='replace'):
+        return self.data.decode(encoding, errors)
+
+    def __str__(self):
+        return f'{self.origin} (made when packing)'
+
+
+def _ssh_lines(text: str):
+    """(keyword in lower case, value, the line) for each line of an SSH config."""
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s.startswith('#'):
+            yield '', '', line
+            continue
+        m = re.match(r'(\S+?)\s*(?:=\s*|\s+)(.*)$', s)
+        yield (m.group(1).lower(), m.group(2).strip(), line) if m else (s.lower(), '', line)
+
+
+def ssh_host_block(text: str, host: str):
+    """-> (block lines, names) of the first Host block whose patterns name host exactly; ([], []) when there is none.
+    names: the block's own patterns (no wildcards) and its HostName."""
+    block, names, inside = [], [], False
+    for key, value, line in _ssh_lines(text):
+        if key in ('host', 'match'):
+            if inside:
+                break
+            pats = value.split() if key == 'host' else []
+            if host in pats:
+                inside = True
+                names = [p for p in pats if not any(c in p for c in '*?!')]
+                block.append(line)
+            continue
+        if inside:
+            block.append(line)
+            if key == 'hostname' and value and value not in names:
+                names.append(value)
+    while block and not block[-1].strip():
+        block.pop()
+    return block, names
+
+
+def known_host_matches(field: str, names) -> bool:
+    """Does the host field of a known_hosts line name one of names (plain, [name]:port, or hashed |1|salt|hash)?"""
+    import base64
+    import hmac
+    for pat in field.split(','):
+        if pat.startswith('|1|'):
+            try:
+                _, _, salt, digest = pat.split('|')
+                salt_b, want = base64.b64decode(salt), base64.b64decode(digest)
+            except (ValueError, TypeError):
+                continue
+            for n in names:
+                for form in (n, f'[{n}]:22'):
+                    if hmac.compare_digest(hmac.new(salt_b, form.encode(), hashlib.sha1).digest(), want):
+                        return True
+            continue
+        plain = pat[1:].split(']:', 1)[0] if pat.startswith('[') else pat
+        if plain.lstrip('!') in names and not pat.startswith('!'):
+            return True
+    return False
+
+
+def generate_entry(entry: dict, paths: dict):
+    """-> (files, problem): the one made file of a "generate" entry, or why it could not be made."""
+    kind = entry['generate']
+    src = Path(fill(entry['from'], paths))
+    to = fill(entry['to'], paths).strip('/')
+    name = to.rsplit('/', 1)[-1]
+    if kind == 'text':
+        if not src.is_file():
+            return [], None
+        data = str(entry.get('text') or '').encode('utf-8')
+        return [(Generated(name, data, posix(src)), to, len(data), clock.now().timestamp())], None
+    host = entry.get('host') or ''
+    conf = Path(fill(entry.get('config') or entry['from'], paths))
+    if not src.is_file() or not conf.is_file():
+        return [], None
+    try:
+        block, names = ssh_host_block(conf.read_text(encoding='utf-8', errors='replace'), host)
+    except OSError as e:
+        return [], f'{posix(conf)} could not be read ({e.strerror})'
+    if not block:
+        return [], f'{posix(conf)} has no "Host" block for {host}'
+    if kind == 'ssh_host_block':
+        out = []
+        for line in block:
+            m = re.match(r'(\s*)(IdentityFile)(\s*=?\s*)(\S.*)$', line, re.I)
+            if m:
+                keyname = re.split(r'[/\\]', m.group(4).strip().strip('"'))[-1]
+                line = f'{m.group(1)}{m.group(2)} ~/.ssh/{keyname}'
+            out.append(line)
+        data = ('\n'.join(out) + '\n').encode('utf-8')
+    else:
+        try:
+            lines = src.read_text(encoding='utf-8', errors='replace').splitlines()
+        except OSError as e:
+            return [], f'{posix(src)} could not be read ({e.strerror})'
+        keep = []
+        for line in lines:
+            parts = line.split()
+            if not parts or parts[0].startswith('#'):
+                continue
+            field = parts[1] if parts[0].startswith('@') and len(parts) > 1 else parts[0]
+            if known_host_matches(field, names):
+                keep.append(line)
+        if not keep:
+            return [], f'{posix(src)} has no line for {host} ({", ".join(names)})'
+        data = ('\n'.join(keep) + '\n').encode('utf-8')
+    return [(Generated(name, data, posix(src)), to, len(data), src.stat().st_mtime)], None
 
 
 def collect_entry(entry: dict, paths: dict, global_max_mb: float):
@@ -472,10 +610,20 @@ def plan(paths: dict, include_file: Path, with_keys: bool, with_server_data: boo
         if bad or not isinstance(e.get('allow', []), list):
             raise Usage(f'the entry {e["from"]} in {include_file.name} has an "allow" that is not a list of '
                         f'{", ".join(sorted(ALLOWABLE))}: {bad or e.get("allow")}')
+        if e.get('generate') is not None and e.get('generate') not in GENERATE_KINDS:
+            raise Usage(f'the entry {e["from"]} in {include_file.name} has a "generate" that is not one of '
+                        f'{", ".join(GENERATE_KINDS)}: {e.get("generate")}')
         if g not in groups:
             off.append(e)
             continue
-        files, skipped, links, miss = collect_entry(e, paths, global_max_mb)
+        if e.get('generate'):
+            files, prob = generate_entry(e, paths)
+            skipped, links, miss = [], [], not files and prob is None
+            if prob:
+                (missing if e.get('optional') else problems).append(prob)
+                continue
+        else:
+            files, skipped, links, miss = collect_entry(e, paths, global_max_mb)
         if miss:
             line = f'{fill(e["from"], paths)} is not on this PC'
             (missing if e.get('optional') else problems).append(line)
@@ -545,10 +693,11 @@ old PC, the guard checks, the working rules for chats, and (only if it was made 
    app repo), not the old PC's. If this zip was made with --with-history, the old PC's rules, memory notes, open list,
    stop notes and audit notes are in old-pc-archive/; setup puts that folder beside the repos, where no chat loads it by
    itself. It is history to look things up in, not rules: a new start reads the foundation pages and the handbook.
-4. Many older tools name the folder D:/Projekty directly. The guard that compares the app with the server and the
-   rented-machine tool no longer need it: setup writes the server repo's place into Claude's settings for them
-   (SHIRU_GUARDS_INDEX_CHECKOUT and ARI_HOME). For the older notes and tools, setup_pc.py prints the one command that
-   makes D:/Projekty lead to your folder; it runs it only when you add --map-drive.
+4. Many older tools name the folder D:/Projekty directly, so every PC keeps that name on purpose: without --root the
+   repos go to D:/Projekty itself; with --root elsewhere setup_pc.py makes D:/Projekty lead to that folder by itself (a
+   folder link, or with no drive D: a drive letter given back at every sign-in), and stops without changing anything when
+   D:/Projekty already holds something else. The few tools every check depends on also read the folders from Claude's
+   settings and the scheduled tasks (SHIRU_APP_REPO, SHIRU_GUARDS_DIR, SHIRU_GUARDS_INDEX_CHECKOUT and ARI_HOME).
 5. Keys: if this zip has a keys folder (made with --with-keys), it holds the key files, the two hidden test sets of the
    server repo (data/holdout and data/harness/local/holdout-2026-10-09) and the one real episode the looks play.
    setup_pc.py puts each at the same path in its repo as on the old PC and prints only its name and size (a hidden test
@@ -636,6 +785,10 @@ def build_zip(p: dict, out: Path, paths: dict, store_over_mb: float, with_keys: 
                 if arc == PARKED_README and made_ok:
                     parked_readme = src      # written below with the lines for the bundles made now
                     continue
+                if isinstance(src, Generated):   # made at pack time: into a temp file, removed with the temp folder
+                    gen = tmpdir / f'gen-{len(main.files) + (len(data.files) if data else 0)}-{src.name}'
+                    gen.write_bytes(src.data)
+                    src = gen
                 w.put_file(src, arc, size, mtime, group)
                 if arc.startswith('keys/'):
                     keys_listed.append((arc, size))
@@ -841,8 +994,10 @@ def main(argv=None) -> int:
     ap.add_argument('--force', action='store_true', help='replace an existing zip at --out')
     ap.add_argument('--include', default=str(INCLUDE_FILE), help='the include list (default: ../bundle-include.json)')
     ap.add_argument('--config', help='a settings file instead of config.json / config.local.json')
-    for k in ('app', 'server', 'guards', 'home', 'memory'):
-        ap.add_argument(f'--{k}', help=f'the {k} folder (default: from the settings file or found next to this repo)')
+    for k in ('app', 'server', 'guards', 'home', 'memory', 'user'):
+        ap.add_argument(f'--{k}', help=f'the {k} folder (default: from the settings file or found next to this repo; '
+                                       f'user: this PC\'s own user folder)' if k == 'user' else
+                        f'the {k} folder (default: from the settings file or found next to this repo)')
     ap.add_argument('--max-file-mb', type=float, default=DEFAULT_MAX_FILE_MB, help='files bigger than this are left out')
     ap.add_argument('--store-over-mb', type=float, default=DEFAULT_STORE_OVER_MB, help='files bigger than this are stored without compression')
     try:
@@ -854,7 +1009,8 @@ def main(argv=None) -> int:
             print(outside_repo_text('make_bundle.py', False) + ' (or name every folder with --app, --server, --guards, '
                   '--home and --include)')
             return 3
-        paths = resolve_paths(load_config(a.config), {k: getattr(a, k) for k in ('app', 'server', 'guards', 'home', 'memory')})
+        paths = resolve_paths(load_config(a.config), {k: getattr(a, k) for k in ('app', 'server', 'guards', 'home', 'memory',
+                                                                                   'user')})
         if a.out_data and not (a.with_server_data or a.with_registry_data):
             print('--out-data needs --with-server-data or --with-registry-data: without them there is no data to put in it')
             return 3

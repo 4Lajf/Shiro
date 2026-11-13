@@ -62,12 +62,12 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 
 | Section | Tasks | Registry items |
 |---|---|---|
-| A. To build | 77 | 112 |
-| B. To build after your answer | 73 | 84 |
-| C. To read or measure | 137 | 166 |
+| A. To build | 76 | 112 |
+| B. To build after your answer | 75 | 86 |
+| C. To read or measure | 135 | 164 |
 | D. Set-up before the weekend, not weekend work | - | 8 |
 | E. Found during the weekend, waiting for your pick | - | 0 |
-| All | 287 (77 + 73 + 137) | 370 (112 + 84 + 166 + 8) |
+| All | 286 (76 + 75 + 135) | 370 (112 + 86 + 164 + 8) |
 
 **From the old parts to the sections** (registry items; each old part's count = A + B + C + D):
 
@@ -78,11 +78,11 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 | 3 (broken today) | 34 | 16 | 7 | 11 | 0 |
 | 4 (built, not on the main line) | 20 | 11 | 5 | 4 | 0 |
 | 5 (planned, not built) | 81 | 27 | 35 | 19 | 0 |
-| 6 (measurement never made) | 27 | 0 | 1 | 26 | 0 |
+| 6 (measurement never made) | 27 | 0 | 3 | 24 | 0 |
 | 7 (state not known) | 24 | 0 | 1 | 23 | 0 |
 | 8 (from the audits of 13 Nov) | 72 | 36 | 12 | 24 | 0 |
 | 9 (where work stopped on 13 Nov) | 57 | 20 | 14 | 15 | 8 |
-| All | 370 | 112 | 84 | 166 | 8 |
+| All | 370 | 112 | 86 | 164 | 8 |
 
 **One late change to know before reading.** The coordinator's log, written at 23:21, says the server's newest main line was not yet switched on. The open list's newest line, written after it, says it was switched on at 23:26 and that the server then restarted once by itself (items 2.1 and 3.8). This file follows the later source. Nothing that went live at 23:26 has been read since.
 
@@ -105,7 +105,7 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 
 **What the pointers in "Sources" mean.**
 - `parked/<name> N`: block N of that session's parking note, in the app repo under `.local/coordinator-audit-2026-11-12/parked/`.
-- `open list N`: line N of the shared open list `C:/Users/4Lajf/.claude/open-items.md`.
+- `open list N`: line N of the shared open list `C:/Users/4Lajf/.claude/open-items.md`. On the other PC: its copy frozen on 13 Nov, `.local/old-open-list/open-items-2026-11-13.md` in the app repo, read-only (look numbers up there; nothing is written to it).
 - `HBnn`, `half-built audit`: `.local/half-built-audit-2026-11-12/hb-findings.md`.
 - `rules audit Rnnn`: `.local/owner-rules-audit-2026-11-12/ora-audit.md`.
 - `nothing-final audit Sn`: `.local/final-decisions-audit-2026-11-11/` (closing table and server cases).
@@ -116,7 +116,7 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 
 ---
 
-## A. To build: 77 tasks, 112 registry items
+## A. To build: 76 tasks, 112 registry items
 
 Clear work: built, checked and landed on the weekend line, one task at a time. Under each task: the registry items it covers.
 
@@ -235,6 +235,8 @@ Clear work: built, checked and landed on the weekend line, one task at a time. U
 ### p1-1-16-wrong-episode-report · A "wrong episode" mark is also sent to the server's log (the app's half of your R346)
 
 - **1.16 Do you want a "Wrong episode?" button on a download?** — [13 Nov, from the audits: ANSWERED by your ruling R283 and your answer R346.] You asked for one in August; later you said the server chooses for everything. Running meanwhile: no such button. Size: not known. Depends on: nothing. Sources: open list 1219; rules audit section 4. [was part 1a: questions waiting for you]
+
+- (9.13: full text under app-dates above; here only the part for this task: the app half of R346, a "wrong episode" mark also sends one line to the server; until 13 Nov evening the task p9-9-13-wrong-episode-report, now one task with this one)
 
 ### p1-1-27-played-file-in-library · A file only played from the release window is listed in the Library by its episodes too (your R325)
 
@@ -507,11 +509,7 @@ Clear work: built, checked and landed on the weekend line, one task at a time. U
 
 - (9.13: full text under app-dates above; here only the part for this task: Settings buttons that are only a picture show their name without hovering)
 
-### p9-9-13-wrong-episode-report · The app half of R346: a "wrong episode" mark also sends one line to the server
-
-- (9.13: full text under app-dates above; here only the part for this task: The app half of R346: a "wrong episode" mark also sends one line to the server)
-
-## B. To build after your answer: 73 tasks, 84 registry items
+## B. To build after your answer: 75 tasks, 86 registry items
 
 Each task waits for a choice of yours and stays parked until you answer; its question is on `autopilot/weekend-list.md` and on the choices page.
 
@@ -857,7 +855,15 @@ Each task waits for a choice of yours and stays parked until you answer; its que
 
 - **9.50 Two of your orders on deciding for you do not fit together** — On 13 Nov: "answer them on my behalf ... but save them", then about 40 minutes later "wait for my input"; your midday answer (R351) kept the first. For the weekend the design says: questions that are yours wait (R368). Outside the weekend it is unsettled; yours to say. [was part 9h: where work stopped on 13 Nov]
 
-## C. To read or measure: 137 tasks, 166 registry items
+### p6-6-19-upload-memory · Does the upload tool hold a whole file in memory?
+
+- **6.19 Does the upload tool hold a whole file in memory?** — Suspected: a 4.46 GB archive was killed at a 2 GB limit. Left: measure memory during one upload, else send the file in pieces. Size: small. Depends on: nothing. Sources: open list 1239. [was part 6b: measurement never made]
+
+### p6-6-23-security-tools-again · The security audit's tools run again on today's app and the running server
+
+- **6.23 The security audit's tools run again on today's app and on the running server** — Owed: the two write-place cases; the download forgotten by its name; the Usenet hand-over with no proven files; the lobby; the fake-name, airing-window and "Allowed" tools against tonight's matcher version on the server (the three fake-name cases failed before the repair); on the live server the 60 seeder posts for the post limit and the case where a checked trusted download is picked instead of "none". Size: medium (my estimate). Depends on: nothing. Sources: open list 1034, 1028, 1089, 1086, 1054, 982, 870; security audit (state of every finding; live server checks). [was part 6c: measurement never made]
+
+## C. To read or measure: 135 tasks, 164 registry items
 
 Read, measured or prepared only; nothing lands in the code.
 
@@ -1296,10 +1302,6 @@ Read, measured or prepared only; nothing lands in the code.
 
 - **6.17 What the detailed recording of the server costs** — Every "it was the machine, not us" call rests on a once-a-second recorder. A measured cost would let the detailed recording run all the time, so each freeze gets a checked answer. Prepared, not run. Size: small (12 quiet minutes on the server). Depends on: a quiet slot on the server. Sources: parked/load-under-1s 12. [was part 6b: measurement never made]
 
-### p6-6-19-upload-memory · Does the upload tool hold a whole file in memory?
-
-- **6.19 Does the upload tool hold a whole file in memory?** — Suspected: a 4.46 GB archive was killed at a 2 GB limit. Left: measure memory during one upload, else send the file in pieces. Size: small. Depends on: nothing. Sources: open list 1239. [was part 6b: measurement never made]
-
 ### p6-6-20-request-limits-basis · The per-minute request limits against the viewer-limit test's results
 
 - **6.20 The per-minute request limits are picked numbers** — They were not taken from the viewer-limit test's results. Size: small. Depends on: 5.55. Sources: parked/held-replay 3.16; parked/capacity C; open list 1008. [was part 6b: measurement never made]
@@ -1311,10 +1313,6 @@ Read, measured or prepared only; nothing lands in the code.
 ### p6-6-22-cold-disk-check · How long the restart check of downloaded files takes on a cold disk
 
 - **6.22 How long the restart check of downloaded files takes on a cold disk** — Measured only with the file still in memory (463 MB/s). A file just downloaded is read once at the next start. The message between the app and the download engine has no test of its own. Size: small. Depends on: nothing. Sources: parked/final-audit 2. [was part 6c: measurement never made]
-
-### p6-6-23-security-tools-again · The security audit's tools run again on today's app and the running server
-
-- **6.23 The security audit's tools run again on today's app and on the running server** — Owed: the two write-place cases; the download forgotten by its name; the Usenet hand-over with no proven files; the lobby; the fake-name, airing-window and "Allowed" tools against tonight's matcher version on the server (the three fake-name cases failed before the repair); on the live server the 60 seeder posts for the post limit and the case where a checked trusted download is picked instead of "none". Size: medium (my estimate). Depends on: nothing. Sources: open list 1034, 1028, 1089, 1086, 1054, 982, 870; security audit (state of every finding; live server checks). [was part 6c: measurement never made]
 
 ### p6-6-24-android-header · Does the Android app's request header pass the server's rule?
 
@@ -1744,11 +1742,11 @@ Your words: "can you write all of that to the registry, answer my questions and 
 ## RECONCILIATION
 
 **The sections and the old parts (13 Nov 2026 evening).** The 370 open registry items were in nine parts by state; they now stand in four sections:
-- A. To build: 112 registry items in 77 tasks = part 1: 2 + part 3: 16 + part 4: 11 + part 5: 27 + part 8: 36 + part 9: 20.
-- B. To build after your answer: 84 registry items in 73 tasks = part 1: 2 + part 2: 7 + part 3: 7 + part 4: 5 + part 5: 35 + part 6: 1 + part 7: 1 + part 8: 12 + part 9: 14.
-- C. To read or measure: 166 registry items in 137 tasks = part 1: 2 + part 2: 42 + part 3: 11 + part 4: 4 + part 5: 19 + part 6: 26 + part 7: 23 + part 8: 24 + part 9: 15.
+- A. To build: 112 registry items in 76 tasks = part 1: 2 + part 3: 16 + part 4: 11 + part 5: 27 + part 8: 36 + part 9: 20.
+- B. To build after your answer: 86 registry items in 75 tasks = part 1: 2 + part 2: 7 + part 3: 7 + part 4: 5 + part 5: 35 + part 6: 3 + part 7: 1 + part 8: 12 + part 9: 14.
+- C. To read or measure: 164 registry items in 135 tasks = part 1: 2 + part 2: 42 + part 3: 11 + part 4: 4 + part 5: 19 + part 6: 24 + part 7: 23 + part 8: 24 + part 9: 15.
 - D. Set-up before the weekend: 8 registry items = part 9: 8.
-- In all: 370 = 112 + 84 + 166 + 8. Tasks: 287 = 77 + 73 + 137 (the weekend list).
+- In all: 370 = 112 + 86 + 164 + 8. Tasks: 286 = 76 + 75 + 135 (the weekend list; 13 Nov evening the two wrong-episode tasks became one, and 6.19 and 6.23 moved from C to B because each needs your word).
 - The right-hand column of the table below counts items by their sources; moving items between sections changes none of it.
 
 How each source was carried into this file. "Open items" is what the source itself holds as open; "entries here" is how many distinct items of this file name that source. One item usually has several sources, so the right-hand column does not add up to 271. On 13 Nov 2026 evening 40 items of parts 1 to 7 moved to `08-completed.md`; each figure of the right-hand column is lowered by the moved items whose Sources name that source (counted by script over the moved lines), and the arithmetic stands in the cell.

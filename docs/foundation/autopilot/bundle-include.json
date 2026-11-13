@@ -433,6 +433,99 @@
       ]
     },
     {
+      "from": "{home}/open-items.md",
+      "to": "repos-local/Shiru/.local/old-open-list/open-items-2026-11-13.md",
+      "why": "the old PC's shared open list, frozen as it stood when packed: open work and weekend tasks cite its lines as \"open list N\"; a read-only reference to look numbers up in, never a list to write to",
+      "group": "base",
+      "reference_only": true,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "old-open-list/open-items-2026-11-13.md"
+        },
+        {
+          "page": "app:docs/foundation/autopilot/weekend-list.json",
+          "find": "open list 1132 and 1135"
+        }
+      ]
+    },
+    {
+      "from": "{home}/open-items.md",
+      "to": "repos-local/Shiru/.local/old-open-list/README.md",
+      "generate": "text",
+      "text": "Frozen history: the old PC's shared open list as it stood when this copy was packed; open work and weekend tasks cite its lines as \"open list N\", and this is where to look those numbers up.\nNever a list to write to: nothing here is to do, and new work goes into docs/foundation/04-open-work.md.\n",
+      "why": "the two-line head beside the frozen open list: frozen history to look numbers up in, never a list to write to",
+      "group": "base",
+      "reference_only": true,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "old-open-list/open-items-2026-11-13.md"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/held-replay/rc-replay-20261113-1523.json",
+      "to": "repos-local/Shiru/.local/held-replay/rc-replay-20261113-1523.json",
+      "why": "the server chat's replay of the reason-code fixes, the before-and-after read of the named episodes",
+      "group": "base",
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/weekend-list.json",
+          "find": "rc-replay-20261113-1523.json"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/held-replay/parked",
+      "to": "repos-local/Shiru/.local/held-replay/parked",
+      "why": "the two parked patch files of the server chat (the dropped index-tests trial and the tracker-count change)",
+      "group": "base",
+      "include": [
+        "*.patch"
+      ],
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/weekend-list.json",
+          "find": "index-tests-glob-83ccb0f9-dropped.patch"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/coordinator-audit-2026-11-12/branch-cleanup",
+      "to": "repos-local/Shiru/.local/coordinator-audit-2026-11-12/branch-cleanup",
+      "why": "the branch clean-up lists of 12 Nov (names and ids of every deleted and kept branch; 38 taken back out of the 13 Nov archive), read by the task on the deleted branches",
+      "group": "base",
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/weekend-list.json",
+          "find": "coordinator-audit-2026-11-12/branch-cleanup/"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/jobs/gates",
+      "to": "repos-local/Shiru/.local/jobs/gates",
+      "why": "the logs of the three container tests that failed on the first rented-machine account on 13 Nov, the passing one on the second account and the first account's next passing run",
+      "group": "base",
+      "include": [
+        "gate-3c1a80d3-20261113T130448/**",
+        "compose2-3c1a80d3-20261113T133752/**",
+        "compose2-3c1a80d3-20261113T133752.log",
+        "compose-control-e129c878-20261113T134408/**",
+        "compose-control-e129c878-20261113T134408.log",
+        "compose3-a6-3c1a80d3-20261113T134839/**",
+        "compose3-a6-3c1a80d3-20261113T134839.log",
+        "gate-158be03a-20261113T151159/**"
+      ],
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/weekend-list.json",
+          "find": "compose3-a6-3c1a80d3-20261113T134839"
+        }
+      ]
+    },
+    {
       "from": "{server}/.local/daytona",
       "to": "keys/anime-release-index/.local/daytona",
       "why": "rented-machine account keys and the relay token",
@@ -646,6 +739,69 @@
         {
           "page": "app:docs/foundation/handbook/04-recurring-jobs.md",
           "find": "e45-installer-and-look.sh"
+        }
+      ]
+    },
+    {
+      "from": "{user}/.ssh/id_ed25519_lycoris",
+      "to": "keys/ssh/id_ed25519_lycoris",
+      "why": "the server login, by the owner's yes of 13 Nov (about 21:40): for reading the live server and running the matcher's full check there (start page); never printed: the key",
+      "group": "keys",
+      "allow": [
+        "key"
+      ],
+      "optional": false,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/README.md",
+          "find": "`keys/ssh/`"
+        }
+      ]
+    },
+    {
+      "from": "{user}/.ssh/id_ed25519_lycoris.pub",
+      "to": "keys/ssh/id_ed25519_lycoris.pub",
+      "why": "the server login, by the owner's yes of 13 Nov (about 21:40): for reading the live server and running the matcher's full check there (start page); never printed: the key's public half",
+      "group": "keys",
+      "allow": [
+        "key"
+      ],
+      "optional": false,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/README.md",
+          "find": "`keys/ssh/`"
+        }
+      ]
+    },
+    {
+      "from": "{user}/.ssh/config",
+      "to": "keys/ssh/config.lycoris-new",
+      "generate": "ssh_host_block",
+      "host": "lycoris-new",
+      "why": "the server login, by the owner's yes of 13 Nov (about 21:40): for reading the live server and running the matcher's full check there (start page); never printed: only the host block lycoris-new of the SSH config, its key line pointed at ~/.ssh (no other block goes in)",
+      "group": "keys",
+      "optional": false,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/README.md",
+          "find": "host block `lycoris-new`"
+        }
+      ]
+    },
+    {
+      "from": "{user}/.ssh/known_hosts",
+      "config": "{user}/.ssh/config",
+      "to": "keys/ssh/known_hosts.lycoris-new",
+      "generate": "known_hosts_for",
+      "host": "lycoris-new",
+      "why": "the server login, by the owner's yes of 13 Nov (about 21:40): for reading the live server and running the matcher's full check there (start page); never printed: only the known-hosts lines of that host, by the name and the address its block gives",
+      "group": "keys",
+      "optional": false,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/README.md",
+          "find": "host block `lycoris-new`"
         }
       ]
     },
@@ -2042,6 +2198,25 @@
         {
           "page": "app:docs/foundation/handbook/06-where-each-chat-left-off.md",
           "find": "coord-deploy5-1113"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/final-decisions-audit-2026-11-11/measure/lists",
+      "to": "repos-local/Shiru/.local/final-decisions-audit-2026-11-11/measure/lists",
+      "why": "the two big sample lists of the nothing-final audit (293.4 MB and 33.9 MB) its four counts read; the entry for the audit folder leaves files over 20 MB out",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "no-seeders-empty.jsonl",
+        "transient-empty.jsonl"
+      ],
+      "max_file_mb": 400,
+      "measured_mb": 327.4,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/weekend-list.json",
+          "find": "no-seeders-empty.jsonl"
         }
       ]
     }

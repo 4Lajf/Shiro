@@ -43,6 +43,8 @@ His words (13 Nov, 19:49): **"touch anything if that pushes the porject forward"
 19. Nothing deleted outside a chat's own scratch folder; no chat archived or deleted.
 20. His real sign-ins and his own app profile are never used by a test.
 
+**The server login, by his "yes" (13 Nov, about 21:40)** to "Server login: should it travel in the small zip, and may the weekend run the matcher's full check on the live server? It is a heavy job there, not a deploy". The login comes in the first zip's `keys/ssh/` (the key, the one host block `lycoris-new` and that host's known-hosts lines). It is for two things only: reading the server (its logs, counts and the state of its jobs; anything that reads gigabytes or runs for minutes goes through the server's heavy-job lock, handbook 04 job g), and running the matcher's full check there as handbook 04 job (e) step 5 describes (`server_job.sh gate`, a heavy job under the server's own lock; the check's own inputs step that step names, `server_job.sh seed-gate`, is part of it). Every other red line about the server stays: no deploy, no file placed by hand into the live volume or the fetch queue, no whole-heap inspection, nothing deleted there, no setting changed. The key is never printed or copied elsewhere; it also opens one unrelated machine, which no task touches.
+
 **Never on the main line** (`master`): every finished piece lands on the line `weekend` of its repo.
 
 ## 4. The first ten minutes
@@ -77,6 +79,8 @@ python docs/foundation/autopilot/tools/watcher.py last --max-min 20
 python docs/foundation/autopilot/tools/worklist.py check
 python docs/foundation/autopilot/tools/worklist.py render
 ```
+
+**The old folder name `D:/Projekty` is kept on every PC on purpose.** Hundreds of older tools and notes name `D:/Projekty/...` directly; with that name leading to the three repos they all work unchanged (the set-up puts the repos there, or makes the name lead to them). When the preflight says "The old folder name D:/Projekty leads to the three repos: NO", run the command printed on that line (`setup_pc.py --old-name-only --root <folder that holds the repos>`) before any other work.
 
 `watcher.py once` prints one line per check (`ok`, `FAIL`, or `n/a` = could not run). "no weekend branch yet" means the weekend lines were not cut: cut them before any work (`git checkout -b weekend master` in each repo, then `git push origin weekend`), and write the commit each was cut from into the list's `base` (the gate and the watcher read it):
 
