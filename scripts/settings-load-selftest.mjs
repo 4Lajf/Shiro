@@ -1,6 +1,7 @@
 // What a start does to the settings an install already has: the real common/modules/settings.js loaded over stored settings.
 //   - an older install is moved once to Persist Files on and a sharing limit of 10 (owner 2026-11-11), a later choice of the
-//     viewer stays, and a fresh install starts on the current defaults;
+//     viewer stays, and a fresh install starts on the current defaults (a limit of 10: owner 2026-11-13);
+//   - an install that still holds "no limit" from the days it was the default starts with 10, once;
 //   - trackers that no longer exist are dropped from a saved tracker list.
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/settings-load-selftest.mjs
 import assert from 'node:assert/strict'
@@ -36,10 +37,20 @@ try {
     const first = await loadSettings(undefined)
     assert.equal(first.value.torrentPersist, defaults.torrentPersist)
     assert.equal(first.value.seedingLimit, defaults.seedingLimit)
-    assert.notEqual(defaults.seedingLimit, 10, 'the default is not the moved value, so the checks above and below can tell them apart')
-    const later = await loadSettings({ ...first.value, seedingLimit: defaults.seedingLimit })
-    assert.equal(later.value.seedingLimit, defaults.seedingLimit, 'no move on the second start of a fresh install')
-    assert.equal(later.value.torrentPersist, defaults.torrentPersist)
+    assert.equal(defaults.seedingLimit, 10, 'a new install shares at most 10 finished downloads')
+    // The viewer of that install chooses "no limit" and Persist Files off: a move would bring back 10 and on; none runs.
+    const later = await loadSettings({ ...first.value, seedingLimit: 0, torrentPersist: false })
+    assert.equal(later.value.seedingLimit, 0, 'no move on a later start of a fresh install')
+    assert.equal(later.value.torrentPersist, false)
+  })
+
+  await ok('an install that began while "no limit" was the default (10 to 13 Nov) starts with a limit of 10, once', async () => {
+    const stored = { seedingLimit: 0, torrentPersist: true, playerSeek: 7, [SETTINGS_MOVES_KEY]: ['2026-11-11-keep-files-seed-10'] }
+    const { value } = await loadSettings(stored)
+    assert.equal(value.seedingLimit, 10)
+    assert.equal(value.playerSeek, 7, 'another saved setting is untouched')
+    const again = await loadSettings({ ...value, seedingLimit: 0 })
+    assert.equal(again.value.seedingLimit, 0, 'the viewer sets "no limit" afterwards: it stays')
   })
 
   await ok('a saved tracker list loses the trackers that no longer exist and keeps the rest, the viewer\'s own entries included', async () => {

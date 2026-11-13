@@ -677,10 +677,11 @@ export const defaults = {
    */
   torrentClickAction: 'download',
   /**
-   * How many finished downloads share at once; 0 is no limit. No limit by default on every system (owner 2026-11-10: "make no
-   * seeding limit by default"); it was 2 on Android, where a played release past the limit is deleted while "Persist Files" is off.
+   * How many finished downloads share at once; 0 is no limit. 10 by default on every system, new installs included (owner
+   * 2026-11-13: "Everyone gets a limit of 10."; from 10 Nov to then the default was no limit). An install that still holds that
+   * "no limit" is moved to 10 once (settingsMoves.js); a limit never deletes a file while "Persist Files" is on, the default.
    */
-  seedingLimit: 0,
+  seedingLimit: 10,
   dhtPort: 0,
   missingFont: true,
   maxConns: 100,

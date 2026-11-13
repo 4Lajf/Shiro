@@ -3,7 +3,7 @@
   // the same in the same places"): the seasonal poster's menu, item for item. A surface adds its own items only below,
   // in the `extra` slot. No mouse-button glyphs beside the items (owner 2026-11-03: usage hints removed).
   import { tick } from 'svelte'
-  import { Search, Download, Play } from 'lucide-svelte'
+  import { Search, Download, Play, MonitorPlay } from 'lucide-svelte'
   import { toast } from 'svelte-sonner'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { modal } from '@/modules/navigation.js'
@@ -265,6 +265,14 @@
         <Play size='1.4rem' class='menu-icon' />
         <span class='menu-item-text'>{grabTargetEp != null ? `Play episode ${grabTargetEp}` : 'Play the best one'}</span>
         {#if gestures.play}<span class='menu-gesture'>{gestures.play}</span>{/if}
+      </button>
+      <!-- A placeholder, back beside Play where it was until 10 Nov (owner 2026-11-13: "this would be opening the unoficial
+           streams from other websites but isint implemented yet hence it should be a button placeholder disabled now"). Never
+           enabled and no setting; why it cannot be pressed is said in the row itself, not in a hover text. -->
+      <button type='button' class='card-menu-item' disabled>
+        <MonitorPlay size='1.4rem' class='menu-icon' />
+        <span class='menu-item-text'>Watch online</span>
+        <span class='menu-gesture'>Not available yet</span>
       </button>
       <div class='menu-sep'></div>
       <button type='button' class='card-menu-item' on:click={openDetails}>
