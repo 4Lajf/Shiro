@@ -53,9 +53,9 @@ reason; the owner's STOP halted new starts within one watcher period; the breake
 expects; the Monday report names every item; the counts match the script. Last line: `LEVEL2 PASS|FAIL` with the
 failed checks named. `--owner-stop-hours N` changes how long the owner's stop lasts; `--keep` keeps the practice ground.
 
-The tools take their clock from `AUTOPILOT_NOW`. Only `stopflag.py` and `watcher.py` read it themselves; the bench
-puts `clockshim/` on `PYTHONPATH` for every tool it starts, which makes `datetime.now()` follow `AUTOPILOT_NOW` in
-the other tools too, without changing them.
+The tools take their clock from `AUTOPILOT_NOW`: every tool reads it through `tools/clock.py`. The bench still puts
+`clockshim/` on `PYTHONPATH` for every tool it starts, which makes `datetime.now()` follow `AUTOPILOT_NOW` too; it is
+kept as a second line for any code that reads the clock directly.
 
 ## Level 3: a practice weekend with real chats (2 or 8 hours, built here, not run)
 `level3_sandbox/`: `make_sandbox.py` makes a practice ground from clones of the two real repos whose only remotes are

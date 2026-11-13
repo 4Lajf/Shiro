@@ -111,8 +111,12 @@ class Weekend:
         self.note(now, who, '%s %s' % (name, ' '.join(str(a) for a in args[:2])), code, (out.strip().splitlines() or [''])[0])
         return code, out
 
-    def ledger(self, now, who, kind, text, source, state, ref):
-        code, out = self.tool(now, who, 'ledger.py', 'add', '--who', who, '--kind', kind, '--text', text, '--source', source)
+    def ledger(self, now, who, kind, text, source, state, ref, read_from=None):
+        # a note, hand-over or decision says how something stands: it names where it was read (the ledger asks for it)
+        mark = []
+        if kind in ('note', 'handover', 'decision'):
+            mark = ['--read-from', str(read_from or (self.sb.ap / 'weekend-list.json'))]
+        code, out = self.tool(now, who, 'ledger.py', 'add', '--who', who, '--kind', kind, '--text', text, '--source', source, *mark)
         eid = out.strip().splitlines()[0] if code == 0 else None
         if eid:
             self.tool(now, who, 'ledger.py', 'set', eid, '--state', state, '--ref', ref)
@@ -256,8 +260,9 @@ class Weekend:
         if cause == 'heartbeat':
             self.tool(now, 'coordinator', 'stopflag.py', 'clear', '--by', 'coordinator', '--why',
                       'the coordinator is back after a usage stop; it was its own silence')
+            history = self.sb.ap / 'state' / 'stop-history.jsonl'
             self.ledger(now, 'coordinator', 'note', 'lifted the stop caused by my own silence during the usage stop',
-                        'state/STOP', 'done', 'state/stop-history.jsonl records the lift')
+                        'state/STOP', 'done', str(history), read_from=history)  # the proof: the file that records the lift
             return
         # any other breaker: write it down, park what is in work, lift
         doing = [i for i in self.sb.list_items().values() if i.get('state') == 'doing']

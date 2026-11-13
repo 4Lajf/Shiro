@@ -181,7 +181,7 @@ class LedgerTest(unittest.TestCase):
     def test_root_argument_wins(self):
         other = Path(self.tmp.name) / 'other'
         other.mkdir()
-        code, out = self.run_tool('--root', str(other), 'add', '--who', 'a', '--kind', 'note', '--text', 't', '--source', 's')
+        code, out = self.run_tool('--root', str(other), 'add', '--who', 'a', '--kind', 'finding', '--text', 't', '--source', 's')
         self.assertEqual(code, 0, out)
         self.assertTrue((other / 'ledger.jsonl').exists())
         self.assertFalse((self.adir / 'ledger.jsonl').exists())

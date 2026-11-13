@@ -54,6 +54,9 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import clock  # noqa: E402  (the kit's one clock: AUTOPILOT_NOW when set)
+
 TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
 import stopflag  # noqa: E402
@@ -89,11 +92,7 @@ def config():
 
 
 def now():
-    fixed = os.environ.get('AUTOPILOT_NOW')
-    if fixed:
-        t = datetime.fromisoformat(fixed)
-        return t if t.tzinfo else t.astimezone()
-    return datetime.now().astimezone()
+    return clock.now()
 
 
 def iso(t):
@@ -241,12 +240,16 @@ def ledger_note(d):
     eid = r.stdout.strip().splitlines()[0] if r.returncode == 0 and r.stdout.strip() else ''
     if not eid:
         return None, (r.stdout + r.stderr).strip().splitlines()[:1]
-    r = subprocess.run([sys.executable, str(tool), 'set', eid, '--state', 'done', '--ref',
-                        'state/restarts.jsonl, restart %d' % d['n']], capture_output=True, text=True,
-                       encoding='utf-8', errors='replace', env=env, timeout=120)
-    if r.returncode != 0:
-        return None, (r.stdout + r.stderr).strip().splitlines()[:1]
     return eid, None
+
+
+def ledger_close(eid):
+    """Marks the restart's entry done, its proof the restart record (which now exists)."""
+    r = subprocess.run([sys.executable, str(TOOLS / 'ledger.py'), 'set', eid, '--state', 'done', '--ref',
+                        str(state_dir() / 'restarts.jsonl')], capture_output=True, text=True,
+                       encoding='utf-8', errors='replace', env=dict(os.environ, AUTOPILOT_DIR=str(autopilot_dir())),
+                       timeout=120)
+    return r.returncode == 0, (r.stdout + r.stderr).strip()
 
 
 def start_detached(cmd, cwd, log_path):
@@ -315,7 +318,9 @@ def cmd_run(a):
         return 2
     record({'at': iso(t), 'action': 'restart', 'weekend': d['key'], 'n': d['n'], 'pid': pid, 'ledger': eid,
             'log': log_path.as_posix(), 'program': Path(cmd[0]).name, 'silent_min': d['silent_min']})
-    print('restarted the coordinator: %s; ledger %s; its output goes to %s' % (d['why'], eid, log_path.as_posix()))
+    closed, why = ledger_close(eid)
+    print('restarted the coordinator: %s; ledger %s%s; its output goes to %s' % (
+        d['why'], eid, '' if closed else ' (still open: %s)' % why[:120], log_path.as_posix()))
     return 0
 
 

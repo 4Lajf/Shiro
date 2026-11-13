@@ -561,7 +561,9 @@ class WiringTests(unittest.TestCase):
         self.assertIn(str(self.app.joinpath(*sp.AUTOPILOT_REL, 'state')), text)
         self.assertIn('watcher.py" once >>', Path(specs[1]['wrapper']).read_text(encoding='utf-8'))
 
-    def test_default_schedules_only_the_restart(self):
+    def test_default_schedules_the_restart_and_the_watcher(self):
+        # the watching is done by a program the scheduler runs, not by a chat (a usage stop ends every chat at once)
+        self.assertEqual([s['name'] for s in sp.task_specs(self.paths)], [sp.TASK_RESTART, sp.TASK_WATCHER])
         self.assertEqual([s['name'] for s in sp.task_specs(self.paths, with_watcher=False)], [sp.TASK_RESTART])
 
     def test_print_only_runs_nothing(self):

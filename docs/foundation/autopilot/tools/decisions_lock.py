@@ -29,6 +29,9 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import clock  # noqa: E402  (the kit's one clock: AUTOPILOT_NOW when set)
+
 TOOLS = Path(__file__).resolve().parent
 REPO_ROOT = TOOLS.parents[3]
 PAGE = 'docs/foundation/02-decisions.md'
@@ -116,7 +119,7 @@ def snapshot(a):
         return 1
     rules = parse(read_text(page))
     record = {
-        'made_at': datetime.now().astimezone().isoformat(timespec='seconds'),
+        'made_at': clock.iso_now(),
         'source': PAGE,
         'rules': [{'key': k, 'id': r['id'], 'line': r['line'],
                    'sha256': hashlib.sha256(r['text'].encode('utf-8')).hexdigest(), 'text': r['text']}

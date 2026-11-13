@@ -36,6 +36,9 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import clock  # noqa: E402  (the kit's one clock: AUTOPILOT_NOW when set)
+
 HERE = Path(__file__).resolve().parent            # .../docs/foundation/autopilot/tools
 KIT = HERE.parent                                  # .../docs/foundation/autopilot (the kit's own files)
 # The autopilot folder for config and state: AUTOPILOT_DIR when set (practice runs and tests), like the other tools.
@@ -446,7 +449,7 @@ def build_zip(p: dict, out: Path, paths: dict, store_over_mb: float, with_keys: 
                                        'group': ent['entry'].get('group', 'base')})
                 if arc.startswith('keys/'):
                     keys_listed.append((arc, size))
-        for tool in ('make_bundle.py', 'setup_pc.py', 'preflight.py'):   # so setup can run straight from the unpacked zip
+        for tool in ('make_bundle.py', 'setup_pc.py', 'preflight.py', 'clock.py'):   # so setup can run straight from the unpacked zip
             src = HERE / tool
             if src.is_file():
                 st = src.stat()
@@ -462,7 +465,7 @@ def build_zip(p: dict, out: Path, paths: dict, store_over_mb: float, with_keys: 
                                    'sha256': put_file(guards_bundle, 'guards-history/guards.bundle', st.st_size, st.st_mtime),
                                    'group': 'base'})
         manifest = {
-            'made_at': _dt.datetime.now().astimezone().isoformat(timespec='seconds'),
+            'made_at': clock.iso_now(),
             'made_by': 'make_bundle.py',
             'with_keys': with_keys,
             'groups': p['groups'],
@@ -505,7 +508,7 @@ def report(p: dict, hard: dict, with_keys: bool, out=None):
         w(f'  {human(e["bytes"]):>10}  {len(e["files"]):6d}  {e["to"]}  ({e["entry"]["why"]})')
     w('  plus claude-home/settings.hooks.json (only the hooks block of settings.json; tokens and account state stay)')
     w('  plus guards-history/guards.bundle (the guard folder\'s git history, made when packing)')
-    w('  plus kit/ (make_bundle.py, setup_pc.py, preflight.py, so setup runs straight from the unpacked zip)')
+    w('  plus kit/ (make_bundle.py, setup_pc.py, preflight.py and the clock they share, so setup runs straight from the unpacked zip)')
     w(f'Total: {human(total)} in {files} files.')
     big = sorted(p['entries'], key=lambda e: -e['bytes'])[:5]
     w('Five largest parts: ' + '; '.join(f'{e["to"]} {human(e["bytes"])}' for e in big))

@@ -8,6 +8,7 @@ Usage:
   watcher.py job done --name <name>
   watcher.py failure --item <id> --text "..."
   watcher.py why
+  watcher.py last [--max-min 20]   how long ago the watcher last ran (exit 1 when older or never)
 
 The checks, in order (each a small function returning (ok, one plain line); ok None = could not run):
   1 ledger      ledger.py check
@@ -30,6 +31,10 @@ The checks, in order (each a small function returning (ok, one plain line); ok N
                 "suspended" in the last 6 hours, read from the server repo's pool record
                 data/harness/local/daytona/pool/suspended.json (config pool_dir overrides); never the network
   13 chats      more chats with an item in work at once than chats_in_work_max (4)
+  main-line     a repo's master (or main), on this PC or as last seen on its remote (no fetch), is no longer the commit
+                recorded at the start (the list's main_at_start from worklist.py set-base; its base when missing)
+The six-hour "nothing finished" counter runs from the latest of: the last item done or commit on a weekend line, the
+start of an item in work, and the moment the last stop was lifted (time spent stopped does not count).
 The numbers above are defaults: config.json / config.local.json may set heartbeat_max_min, job_quiet_max_min,
 no_progress_max_hours, same_failure_max, ledger_day_max, live_fails_max, extra_branches_max, chats_in_work_max,
 disk_min_gb_system, disk_min_gb_data (see LIMITS).
@@ -54,6 +59,9 @@ import time
 import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import clock  # noqa: E402  (the kit's one clock: AUTOPILOT_NOW when set)
 
 TOOLS = Path(__file__).resolve().parent
 REPO_ROOT = TOOLS.parents[3]
@@ -116,11 +124,7 @@ def fmt(n):
 
 
 def now():
-    fixed = os.environ.get('AUTOPILOT_NOW')
-    if fixed:
-        t = datetime.fromisoformat(fixed)
-        return t if t.tzinfo else t.astimezone()
-    return datetime.now().astimezone()
+    return clock.now()
 
 
 def iso(t):
@@ -417,6 +421,15 @@ def check_circles(ctx):
     last = parse_time(seen.get('changed_at')) or ctx['now']
     if newest_commit and newest_commit > last:
         last = newest_commit
+    # A start of an item counts as a change, and time spent stopped does not count: the counter runs from the later
+    # of the last change, the last start of an item in work, and the moment the last stop was lifted.
+    for i in doing:
+        started = parse_time(i.get('started_at'))
+        if started and started > last:
+            last = started
+    lifted = last_clear_time()
+    if lifted and lifted > last:
+        last = lifted
     if doing and ctx['now'] - last > timedelta(hours=limit('no_progress_max_hours')):
         problems.append('running in circles: no item done and no new commit for %s while %s is being worked on'
                         % (plain_age(ctx['now'] - last), ', '.join(str(i.get('id')) for i in doing)))
@@ -497,6 +510,48 @@ def check_live(ctx):
     if isinstance(publish, dict) and publish.get('ok') is False:
         return False, 'the live server says it cannot publish'
     return True, 'the live server publishes'
+
+
+def check_main_lines(ctx):
+    """Each repo's main line, on this PC and as last seen on its remote (no fetch), is still the commit recorded at the
+    start (the list's main_at_start, written by worklist.py set-base; the list's base when that is missing). A push
+    with --no-verify goes round the hook; this catches it at the next look."""
+    wl = weekend_list()
+    if wl is None:
+        return None, 'could not check the main lines: the weekend list is missing'
+    remote = config().get('remote', 'origin')
+    mains = wl.get('main_at_start') if isinstance(wl.get('main_at_start'), dict) else {}
+    bases = wl.get('base') if isinstance(wl.get('base'), dict) else {}
+    moved, checked, notes = [], [], []
+    for name, repo in ctx['repos'].items():
+        rec = mains.get(name) if isinstance(mains.get(name), dict) else None
+        want = (rec or {}).get('commit') or bases.get(name)
+        branch = (rec or {}).get('branch')
+        if not want:
+            notes.append('no starting commit recorded for the %s repo' % name)
+            continue
+        if not branch:
+            branch = next((b for b in ('master', 'main')
+                           if git(repo, 'rev-parse', '--verify', '--quiet', 'refs/heads/' + b).returncode == 0), None)
+        if not branch:
+            notes.append('the %s repo has no master or main branch' % name)
+            continue
+        want_full = out_text(git(repo, 'rev-parse', '--verify', '--quiet', want + '^{commit}')).strip() or want
+        want_remote = (rec or {}).get('remote_commit') or want_full
+        for ref, where, expect in (('refs/heads/' + branch, 'on this PC', want_full),
+                                   ('refs/remotes/%s/%s' % (remote, branch), 'on its remote', want_remote)):
+            r = git(repo, 'rev-parse', '--verify', '--quiet', ref)
+            if r.returncode != 0:
+                continue
+            got = out_text(r).strip()
+            if got != expect:
+                moved.append('the %s repo\'s %s %s moved from %s to %s' % (name, branch, where, expect[:12], got[:12]))
+        checked.append(name)
+    if moved:
+        return False, 'the main line moved during the weekend: ' + '; '.join(moved)
+    if not checked:
+        return None, 'could not check the main lines: ' + '; '.join(notes)
+    return True, 'the main lines are where the weekend started (%s)%s' % (', '.join(checked), ('; ' + '; '.join(notes)) if notes else '')
 
 
 def check_disk(ctx):
@@ -580,6 +635,7 @@ CHECKS = [
     ('circles', check_circles),
     ('owner-stop', check_owner_stop),
     ('live-status', check_live),
+    ('main-line', check_main_lines),
     ('disk', check_disk),
     ('rented', check_rented),
     ('chats', check_chats),
@@ -702,6 +758,28 @@ def cmd_failure(a):
     return 0
 
 
+def cmd_last(a):
+    """How long ago the watcher last ran (its last line in state/watch.log): exit 0 when under --max-min, 1 otherwise."""
+    p = state_dir() / 'watch.log'
+    last = None
+    if p.exists():
+        for line in reversed(p.read_text(encoding='utf-8', errors='replace').splitlines()):
+            try:
+                last = parse_time(json.loads(line).get('at'))
+            except (ValueError, AttributeError):
+                continue
+            if last:
+                break
+    if last is None:
+        print('the watcher has never run here (no run in state/watch.log)')
+        return 1
+    age = now() - last
+    ok = age <= timedelta(minutes=a.max_min)
+    print('the watcher last ran %s ago, at %s (%s)' % (plain_age(age), last.astimezone().strftime('%d %b %H:%M'),
+                                                       'fine' if ok else 'older than %s min: it is not running' % fmt(a.max_min)))
+    return 0 if ok else 1
+
+
 def cmd_why(a):
     flag = stop_flag()
     if flag is not None:
@@ -755,6 +833,8 @@ def main(argv=None):
     f.add_argument('--item', required=True)
     f.add_argument('--text', required=True)
     sub.add_parser('why')
+    la = sub.add_parser('last', help='how long ago the watcher last ran; exit 1 when older than --max-min')
+    la.add_argument('--max-min', type=float, default=20)
     try:
         a = ap.parse_args(argv)
     except SystemExit as e:
@@ -765,7 +845,8 @@ def main(argv=None):
     if a.cmd == 'once':
         return cmd_once(a)
     try:
-        return {'loop': cmd_loop, 'beat': cmd_beat, 'job': cmd_job, 'failure': cmd_failure, 'why': cmd_why}[a.cmd](a)
+        return {'loop': cmd_loop, 'beat': cmd_beat, 'job': cmd_job, 'failure': cmd_failure, 'why': cmd_why,
+                'last': cmd_last}[a.cmd](a)
     except Exception as e:  # noqa: BLE001
         print('the watcher broke: %s' % type(e).__name__)
         return 4

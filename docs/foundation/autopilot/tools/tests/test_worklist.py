@@ -82,12 +82,16 @@ class WorklistTest(unittest.TestCase):
               'paths': paths if paths is not None else ['src/**'], 'may_touch_red': [], 'done_means': 'it works',
               'proof_needed': 'commit', 'size_hours': 2, 'state': 'todo', 'attempts': 0, 'started_at': None,
               'proof': {}, 'parked_why': ''}
+        if colour == 'green':
+            it['proof_marker'] = 'EXIT=0'  # a green item names its own pass line (the list tool refuses one without)
         it.update(kw)
         return it
 
     def write_list(self, items):
         with io.open(str(self.adir / 'weekend-list.json'), 'w', encoding='utf-8') as f:
-            json.dump({'base': {'app': 'x', 'server': 'y'}, 'items': items}, f, indent=2)
+            # the real starting commits: "done" refuses a commit from before the weekend's start
+            json.dump({'base': {'app': git(self.app, 'merge-base', 'master', 'weekend'),
+                                'server': git(self.server, 'merge-base', 'master', 'weekend')}, 'items': items}, f, indent=2)
 
     def items(self):
         with io.open(str(self.adir / 'weekend-list.json'), encoding='utf-8') as f:

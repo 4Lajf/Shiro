@@ -12,9 +12,18 @@ the items' states.
   worklist.py set-base [--app <commit>] [--server <commit>] [--force]
       writes the commit each weekend line starts from into the list's "base" (what the gate and the watcher
       read): by default where the weekend line left master (master's tip when there is no weekend line yet);
-      refuses to replace a different commit already written unless --force.
+      refuses to replace a different commit already written unless --force. It also records where each repo's
+      main line stands on this PC and on its remote ("main_at_start"); watcher.py stops the work when either moves.
 
 start and done refuse while the stop flag (state/STOP) is set (exit 2).
+
+What done needs beyond its arguments:
+  - a green item names its own pass line(s) as "proof_marker" in the list (a text or a list of texts); every one must
+    be in the log's last 30 lines. --pass-marker is used only for an item without one (a read item). start and
+    check refuse a green item without a proof_marker.
+  - a log that shows nothing ran ("Ran 0 tests", "# tests 0", "0 passed", "collected 0 items") is refused.
+  - the commit must come after the weekend line's starting commit (the list's "base", see set-base) and not be it.
+  - a commit that changes only tests is refused, unless every path the item names is a test path.
 
 A second pair of eyes (guardrail G13): when config.json or config.local.json
 says "require_review": true (the weekend's config does; when the key is absent
@@ -46,6 +55,9 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import clock  # noqa: E402  (the kit's one clock: AUTOPILOT_NOW when set)
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pathmatch  # noqa: E402
 
 COLOURS = ('green', 'read', 'never')
@@ -73,7 +85,7 @@ def own_repo_root():
 
 
 def now_local():
-    return dt.datetime.now().astimezone()
+    return clock.now()
 
 
 def iso_now():
@@ -273,22 +285,47 @@ def line_shows_failure(line):
             or re.search(r'\b(?:fail|failed)\b', rest) is not None)
 
 
+# A run that ran nothing is not a pass: "Ran 0 tests", "# tests 0", "0 passed", "0 tests", "tests: 0", "0 checks".
+ZERO_RUN = re.compile(r'(?i)\bran\s+0\s+(?:tests?|checks?)\b|#\s*(?:tests?|pass)\s+0(?![\d.])|(?<![\w./])0\s+(?:tests?|checks?|passed|passing)\b'
+                      r'|\b(?:tests?|checks?)\s*[:=]\s*0(?![\d.])|\bno\s+tests?\s+(?:ran|run|found|collected)\b|\bcollected\s+0\s+items\b')
+
+
 def check_log(path, marker):
-    """Returns None when the log ends in a pass, else the plain reason."""
+    """Returns None when the log ends in a pass, else the plain reason. `marker` is one text or a list of texts that
+    must all be in the last lines (the item's proof_marker, or --pass-marker for an item without one)."""
     p = Path(path)
     if not p.is_file():
         return 'the log file %s does not exist' % p.as_posix()
     with io.open(str(p), encoding='utf-8', errors='replace') as f:
         tail = f.read().splitlines()[-LOG_TAIL:]
-    if not any(marker in line for line in tail):
-        return 'the log does not show a pass: "%s" is not in its last %d lines' % (marker, LOG_TAIL)
     for line in tail:
         if line_shows_failure(line):
             return 'the log shows a failure in its last %d lines: "%s"' % (LOG_TAIL, line.strip()[:120])
         for m in re.finditer(r'EXIT=(-?\d+)', line):
             if int(m.group(1)) != 0:
                 return 'the log shows a command that ended with an error (EXIT=%s) in its last %d lines' % (m.group(1), LOG_TAIL)
+        if ZERO_RUN.search(line):
+            return 'the log shows a run in which no test or check ran: "%s"' % line.strip()[:120]
+    for one in ([marker] if isinstance(marker, str) else list(marker)):
+        if not any(str(one) in line for line in tail):
+            return 'the log does not show a pass: "%s" is not in its last %d lines' % (one, LOG_TAIL)
     return None
+
+
+def proof_marker_of(it):
+    """The item's own pass line(s): a text or a list of texts its proof log must hold. None when not given."""
+    m = it.get('proof_marker')
+    if isinstance(m, str) and m.strip():
+        return [m.strip()]
+    if isinstance(m, list) and m and all(isinstance(x, str) and x.strip() for x in m):
+        return [x.strip() for x in m]
+    return None
+
+
+def is_test_item(it):
+    """An item whose whole job is tests says so by its paths: every path it names is a test path."""
+    paths = [str(p) for p in it.get('paths') or []]
+    return bool(paths) and all(is_test_file(p.replace('**', 'x').replace('*', 'x')) for p in paths)
 
 
 def repo_paths(adir, which):
@@ -303,12 +340,14 @@ def repo_paths(adir, which):
     return out, cfg.get('weekend_branch') or 'weekend'
 
 
-def check_commit(adir, it, sha):
-    """Returns a list of plain problems (empty when the commit is acceptable)."""
+def check_commit(adir, it, sha, bases=None):
+    """Returns a list of plain problems (empty when the commit is acceptable). `bases`: the list's starting commit per
+    repo; the commit must come after it (a commit from before the weekend is not this weekend's work)."""
     which = it.get('repo', 'app')
     if which == 'none':
         return []
     repos, branch = repo_paths(adir, which)
+    bases = bases if isinstance(bases, dict) else {}
     attempts = []
     for name, repo in repos:
         if not repo:
@@ -326,6 +365,16 @@ def check_commit(adir, it, sha):
         code, _ = git(repo, 'merge-base', '--is-ancestor', sha, branch)
         if code != 0:
             probs.append('the commit %s is not on the %s repo\'s branch "%s"' % (sha, name, branch))
+        base = str(bases.get(name) or '').strip()
+        if not base or git(repo, 'cat-file', '-e', base + '^{commit}')[0] != 0:
+            probs.append('the list names no starting commit for the %s repo that exists there, so "done" cannot tell this '
+                         'weekend\'s work from older work: run worklist.py set-base' % name)
+        else:
+            full = git(repo, 'rev-parse', sha + '^{commit}')[1].strip()
+            base_full = git(repo, 'rev-parse', base + '^{commit}')[1].strip()
+            if full == base_full or git(repo, 'merge-base', '--is-ancestor', base, sha)[0] != 0:
+                probs.append('the commit %s is not one made on the weekend line after its start (%s): a commit from before '
+                             'the weekend is not this weekend\'s proof' % (sha, base[:12]))
         if it.get('colour') != 'read':
             code, out = git(repo, 'show', '--name-only', '--format=', '-m', '--first-parent', sha)
             files = [l.strip() for l in out.splitlines() if l.strip()]
@@ -335,7 +384,7 @@ def check_commit(adir, it, sha):
                 probs.append('the commit %s changes no file' % sha)
             elif not inside:
                 probs.append('the commit %s changes no file inside the item\'s folders' % sha)
-            elif not real:
+            elif not real and not is_test_item(it):
                 probs.append('the commit %s changes only test files inside the item\'s folders; a fix must change the code itself' % sha)
         if not probs:
             return []
@@ -402,6 +451,12 @@ def review_problems(adir, it, sha):
     return probs
 
 
+def lands_a_change(it, sha):
+    """A review reads a change that lands on a weekend line; an item with no repo whose proof is a measurement
+    (commit "none") lands nothing, so it needs no review."""
+    return not (it.get('repo') == 'none' and str(sha or '').strip().lower() == 'none')
+
+
 def proof_problems(it):
     """For check: what is missing from a done item's proof."""
     pr = it.get('proof') or {}
@@ -434,6 +489,8 @@ def cmd_start(adir, a):
     def fn(data, it):
         if it.get('colour') not in ('green', 'read'):
             raise Refused('item %s is marked "%s": it is not to be worked on unattended' % (it['id'], it.get('colour')))
+        if it.get('colour') == 'green' and proof_marker_of(it) is None:
+            raise Refused('item %s names no proof_marker (the result line of its own check); the list must give one first' % it['id'])
         if it.get('state') in ('done', 'parked'):
             raise Refused('item %s is already %s' % (it['id'], it.get('state')))
         if it.get('state') == 'doing':
@@ -457,6 +514,8 @@ def cmd_done(adir, a):
     if flag:
         say('refused: ' + flag)
         return 2
+    a.pass_marker_given = a.pass_marker is not None
+    a.pass_marker = a.pass_marker or 'EXIT=0'
     data = load_list(adir)
     it = find_item(data, a.id)
     probs = []
@@ -466,8 +525,17 @@ def cmd_done(adir, a):
     if not sha:
         probs.append('no commit given')
     elif not (it.get('repo') == 'none' and sha == 'none'):
-        probs.extend(check_commit(adir, it, sha))
-    reason = check_log(a.log, a.pass_marker)
+        probs.extend(check_commit(adir, it, sha, data.get('base')))
+    marker = proof_marker_of(it)
+    if marker is None and it.get('colour') == 'green':
+        probs.append('item %s names no proof_marker (the result line of its own check that the proof log must hold); '
+                     'the list must give one before it can be done' % it['id'])
+        reason = None
+    else:
+        if marker is not None and a.pass_marker_given and a.pass_marker not in marker:
+            say('note: item %s names its own pass line (%s); --pass-marker %s is not used'
+                % (it['id'], ', '.join(marker), a.pass_marker))
+        reason = check_log(a.log, marker if marker is not None else a.pass_marker)
     if reason:
         probs.append(reason)
     seen = (a.seen or '').strip()
@@ -481,7 +549,7 @@ def cmd_done(adir, a):
         probs.append('the picture or saved read %s does not exist' % Path(seen).as_posix())
     if not (a.covers_not or '').strip():
         probs.append('--covers-not is empty: say what this does not cover')
-    if review_required(adir) and sha:
+    if review_required(adir) and sha and lands_a_change(it, sha):
         probs.extend(review_problems(adir, it, sha))
     if probs:
         for p in probs:
@@ -494,7 +562,10 @@ def cmd_done(adir, a):
         it['state'] = 'done'
         it['proof'] = {'commit': sha, 'log': Path(a.log).resolve().as_posix(),
                        'seen': seen if seen == TESTS_ONLY else Path(seen).resolve().as_posix(),
-                       'covers_not': a.covers_not.strip(), 'pass_marker': a.pass_marker, 'done_at': iso_now()}
+                       'covers_not': a.covers_not.strip(),
+                       'pass_marker': marker[-1] if marker else a.pass_marker,
+                       'pass_markers': marker or [a.pass_marker],
+                       'done_at': iso_now()}
         return 'item %s is done%s' % (it['id'], ' (tests only: not seen working)' if seen == TESTS_ONLY else '')
     return change(adir, a.id, fn)
 
@@ -547,6 +618,8 @@ def cmd_check(adir, a):
             probs.append('item %s has an unknown state "%s"' % (iid, it.get('state')))
         if it.get('colour') not in COLOURS:
             probs.append('item %s has an unknown colour "%s"' % (iid, it.get('colour')))
+        if it.get('colour') == 'green' and proof_marker_of(it) is None:
+            probs.append('item %s is green but names no proof_marker (the result line of its own check that a proof log must hold)' % iid)
         if it.get('colour') == 'read' and any(
                 not str(p).replace('\\', '/').startswith('docs/') or '..' in str(p) for p in it.get('paths') or []):
             probs.append('item %s is not green but names paths outside docs/; it may only land a page under docs/' % iid)
@@ -554,7 +627,7 @@ def cmd_check(adir, a):
             missing = proof_problems(it)
             if missing:
                 probs.append('item %s is marked done without full proof: %s' % (iid, ', '.join(missing)))
-            if reviews:
+            if reviews and lands_a_change(it, (it.get('proof') or {}).get('commit')):
                 for r in review_problems(adir, it, (it.get('proof') or {}).get('commit') or ''):
                     probs.append('item %s is marked done but %s' % (iid, r))
         if it.get('state') == 'doing':
@@ -627,6 +700,19 @@ def cmd_set_base(adir, a):
     if not found:
         say('refused: neither repo is known, so no starting commit was written')
         return 1
+    # the main line's tip in each repo now: the watcher checks that it never moves during the weekend
+    tips = {}
+    for name, repo in repos:
+        if name in found:
+            for main in ('master', 'main'):
+                code, out = git(repo, 'rev-parse', '--verify', '--quiet', 'refs/heads/' + main)
+                if code == 0 and out.strip():
+                    tips[name] = {'branch': main, 'commit': out.strip()}
+                    remote = read_config(adir).get('remote') or 'origin'
+                    rc, rout = git(repo, 'rev-parse', '--verify', '--quiet', 'refs/remotes/%s/%s' % (remote, main))
+                    if rc == 0 and rout.strip():
+                        tips[name]['remote_commit'] = rout.strip()
+                    break
 
     lock = take_lock(adir)
     if not lock:
@@ -635,18 +721,26 @@ def cmd_set_base(adir, a):
     try:
         data = load_list(adir)
         base = data.get('base') if isinstance(data.get('base'), dict) else {}
+        mains = data.get('main_at_start') if isinstance(data.get('main_at_start'), dict) else {}
         for name, (sha, how) in found.items():
             old = base.get(name)
             if old and old != sha and not a.force:
                 raise Refused('the %s line already starts from %s; give --force to write %s instead' % (name, old, sha))
+            old_tip = (mains.get(name) or {}).get('commit') if isinstance(mains.get(name), dict) else None
+            if old_tip and name in tips and old_tip != tips[name]['commit'] and not a.force:
+                raise Refused('the %s main line was recorded at %s and is now at %s; give --force to record the new one'
+                              % (name, old_tip, tips[name]['commit']))
         for name, (sha, how) in found.items():
             base[name] = sha
+        mains.update(tips)
         data['base'] = base
+        data['main_at_start'] = mains
         save_list(adir, data)
     finally:
         drop_lock(lock)
     for name, (sha, how) in sorted(found.items()):
-        say('the %s weekend line starts from %s (%s)' % (name, sha, how))
+        say('the %s weekend line starts from %s (%s)%s' % (name, sha, how, '; its %s is recorded at %s' % (
+            tips[name]['branch'], tips[name]['commit']) if name in tips else ''))
     return 0
 
 
@@ -715,7 +809,9 @@ def build_parser():
     s.add_argument('--log', required=True)
     s.add_argument('--seen', required=True, help='a picture or saved read, or the words "tests only"')
     s.add_argument('--covers-not', required=True)
-    s.add_argument('--pass-marker', default='EXIT=0')
+    s.add_argument('--pass-marker', default=None,
+                   help='only for an item without its own proof_marker (read items): the text the log must hold '
+                        '(default EXIT=0); a green item\'s pass line comes from its proof_marker in the list, never from here')
     s = sub.add_parser('park', help='park an item with the reason')
     s.add_argument('id')
     s.add_argument('--why', required=True)

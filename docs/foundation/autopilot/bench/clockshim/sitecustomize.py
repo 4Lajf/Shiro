@@ -1,10 +1,10 @@
 """The bench's clock: when AUTOPILOT_NOW is set, datetime.now() and datetime.today() in this Python process return
 that time instead of the real one.
 
-Why it exists: stopflag.py and watcher.py read AUTOPILOT_NOW themselves, but ledger.py, worklist.py and report.py
-take the real clock. The bench puts this folder on PYTHONPATH for every tool it starts (and the watcher passes it
-on to the tools it starts), so all of them share one simulated clock. Python loads a file named sitecustomize.py
-from PYTHONPATH by itself at start-up; the tools' own code is not changed.
+Why it exists: the kit's tools now all read AUTOPILOT_NOW through tools/clock.py; this shim was written when only
+stopflag.py and watcher.py did, and stays as a second line for any code that reads the clock directly. The bench
+puts this folder on PYTHONPATH for every tool it starts (and the watcher passes it on to the tools it starts), so all
+of them share one simulated clock. Python loads a file named sitecustomize.py from PYTHONPATH by itself at start-up.
 
 The time is read from the environment at each call, so a process that changes AUTOPILOT_NOW sees the new time.
 File times (os.stat) and lock ages (time.time) stay real; the bench sets file times itself where a check reads them.

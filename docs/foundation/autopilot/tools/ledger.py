@@ -17,8 +17,11 @@ list docs/foundation/04-open-work.md (such as 9.47 or 3.11; it must exist
 there as an item line "- **9.47 ..."), or the word to-list for new work the
 coordinator writes into the open-work list at the next hourly state commit
 (to-list counts as placed for 3 hours, then check fails on it);
-done = the proof, yours = the confirm-page question id, dropped = the reason
-(only with --by owner).
+done = the proof: a file that exists, or an item of the weekend list that is
+done (a word like "ok" is refused); yours = the confirm-page question id,
+dropped = the reason (only with --by owner).
+A new entry of kind note, handover or decision says how something stands, so
+it needs --read-from or --reported-by (older entries stay valid).
 
 Read or reported (guardrail G16): an entry that says how something stands
 ("the goal is cleared", "the job is running") carries one of two marks, on add
@@ -49,6 +52,9 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import clock  # noqa: E402  (the kit's one clock: AUTOPILOT_NOW when set)
+
 KINDS = ('finding', 'fault', 'handover', 'promise', 'question', 'order', 'decision', 'note')
 STATES = ('open', 'listed', 'done', 'yours', 'dropped')
 REQUIRED = ('id', 'at', 'who', 'kind', 'text', 'source', 'state', 'ref')
@@ -60,6 +66,7 @@ REF_MEANS = {
 }
 LOCK_STALE_S = 120
 NOT_CHECKED = 'not checked'
+STATE_KINDS = ('note', 'handover', 'decision')   # new entries of these kinds must say where it was read or who said it
 TO_LIST = 'to-list'          # listed, to be written into the open-work list at the next hourly state commit
 TO_LIST_HOURS = 3
 OPEN_WORK_NUMBER = r'\d+\.\d+[a-z]?'
@@ -79,7 +86,7 @@ def autopilot_dir(arg=None):
 
 
 def now_local():
-    return dt.datetime.now().astimezone()
+    return clock.now()
 
 
 def iso_now():
@@ -286,6 +293,30 @@ def listed_at(e):
     return e.get('at')
 
 
+def done_ref_problem(adir, ref):
+    """None when `ref` names an existing file (the proof) or an item of the weekend list that is done."""
+    if not ref:
+        return None  # handled by the "needs --ref" rule
+    wl = adir / 'weekend-list.json'
+    if wl.exists():
+        try:
+            with io.open(str(wl), encoding='utf-8') as f:
+                items = {str(i.get('id')): i for i in json.load(f).get('items', [])}
+        except (ValueError, AttributeError, OSError):
+            items = {}
+        if ref in items:
+            if items[ref].get('state') == 'done':
+                return None
+            return 'item %s is %s, not done; an entry is done only with a proof file or a done item' % (
+                ref, items[ref].get('state') or 'todo')
+    p = as_local_path(ref)
+    candidates = [p] if p.is_absolute() else [Path.cwd() / p, guarded_roots(adir)[0] / p, adir / p]
+    if any(c.is_file() for c in candidates):
+        return None
+    return ('"%s" is neither a file that exists nor an item of the weekend list that is done; give the proof file '
+            '(a log, a saved read) or the done item' % ref)
+
+
 def looks_like_path(text):
     if re.match(r'^[a-z][a-z0-9+.-]*://', text, re.I):
         return False  # a web link
@@ -377,6 +408,10 @@ def cmd_add(adir, a):
     if a.is_state and mark is None:
         say('refused: an entry that states how something stands needs --read-from (where you read it) or --reported-by (who told you)')
         return 1
+    if a.kind in STATE_KINDS and mark is None:
+        say('refused: a %s says how something stands, so it needs --read-from (where you read it) or --reported-by '
+            '(who told you; it is then marked "not checked")' % a.kind)
+        return 1
     lock = take_lock(adir)
     if not lock:
         say('could not take the write lock for 30 seconds; nothing was written')
@@ -413,6 +448,11 @@ def cmd_set(adir, a):
     if a.state in REF_MEANS and not ref:
         say('refused: marking an entry %s needs --ref with %s' % (a.state, REF_MEANS[a.state]))
         return 1
+    if a.state == 'done':
+        why = done_ref_problem(adir, ref)
+        if why:
+            say('refused: ' + why)
+            return 1
     if a.state == 'dropped' and (a.by or '').strip().lower() != 'owner':
         say('refused: only the owner may drop an entry (give --by owner with his reason in --ref)')
         return 1

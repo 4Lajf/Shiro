@@ -65,7 +65,11 @@
       "check": "A commit on the app repo's weekend line tagged [item:app-dates]; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a; pass marker GUARDS_EXIT=0); and a look at it in a built app (handbook 04, job f): the picture is given as --seen with both sets of patterns (walk step B31, --dates iso24 and dmy12).",
       "proof_needed": "seen",
       "also_for_owner": "Two choices the app chat made go to the confirm page with the piece (9.36): the year shows only when it is another year; the raw list's Date column always reads like \"2026-01-22 05:11\".",
-      "done_means": "Dates and times in the app follow the patterns set by hand in Windows, seen in a built app with two sets of patterns."
+      "done_means": "Dates and times in the app follow the patterns set by hand in Windows, seen in a built app with two sets of patterns.",
+      "proof_marker": [
+        "TEST_EXIT=0",
+        "GUARDS_EXIT=0"
+      ]
     },
     {
       "state": "todo",
@@ -113,7 +117,11 @@
       ],
       "check": "A commit on the app repo's weekend line tagged [item:app-last-group]; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a; pass marker GUARDS_EXIT=0); and a look at it in a built app (handbook 04, job f): the picture is given as --seen (both choices, the wait at its default of 1 hour).",
       "proof_needed": "seen",
-      "done_means": "The setting works both ways and the wait of 1 hour holds, seen in a built app; its words wait for the owner."
+      "done_means": "The setting works both ways and the wait of 1 hour holds, seen in a built app; its words wait for the owner.",
+      "proof_marker": [
+        "TEST_EXIT=0",
+        "GUARDS_EXIT=0"
+      ]
     },
     {
       "state": "todo",
@@ -147,7 +155,11 @@
       ],
       "check": "A commit on the app repo's weekend line tagged [item:app-error-after-add]; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a; pass marker GUARDS_EXIT=0); and the app log of one added download with no error line, saved as --seen.",
       "proof_needed": "seen",
-      "done_means": "Adding a download no longer logs an error, seen in the app's log."
+      "done_means": "Adding a download no longer logs an error, seen in the app's log.",
+      "proof_marker": [
+        "TEST_EXIT=0",
+        "GUARDS_EXIT=0"
+      ]
     },
     {
       "state": "todo",
@@ -180,7 +192,11 @@
       "words_on_screen": "The words that today show only on hover, unchanged: \"Also on <tracker names> (private)\", or \"Also on a private tracker\" (privateAvailability.js, privatelyAvailableNote)",
       "check": "A commit on the app repo's weekend line tagged [item:app-poster-lock]; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a; pass marker GUARDS_EXIT=0); and a look at it in a built app (handbook 04, job f): the picture is given as --seen (a poster of a show whose downloads are only on private trackers).",
       "proof_needed": "seen",
-      "done_means": "The poster says \"Also on ... (private)\" without hovering, seen in a built app."
+      "done_means": "The poster says \"Also on ... (private)\" without hovering, seen in a built app.",
+      "proof_marker": [
+        "TEST_EXIT=0",
+        "GUARDS_EXIT=0"
+      ]
     },
     {
       "state": "todo",
@@ -217,7 +233,11 @@
       ],
       "check": "A commit on the app repo's weekend line tagged [item:app-deleted-episode]; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a; pass marker GUARDS_EXIT=0); and a run in a built app where the episode after a hand-deleted one is taken, its log saved as --seen.",
       "proof_needed": "seen",
-      "done_means": "A show whose episode was deleted by hand still gets its next episode by itself, seen in a run of a built app."
+      "done_means": "A show whose episode was deleted by hand still gets its next episode by itself, seen in a run of a built app.",
+      "proof_marker": [
+        "TEST_EXIT=0",
+        "GUARDS_EXIT=0"
+      ]
     },
     {
       "state": "todo",
@@ -259,7 +279,11 @@
       "words_on_screen": "Only words that are on file: \"Nobody has uploaded it yet\" for \"released before it aired\" (8.22); \"Shiru does not have this download's full file list yet\" (8.24). Words for the twelve codes with none (8.27) and the replacement for \"Seeders unknown ... so it did not download it\" (8.26) are not on file: they go to the confirm page and do not land (red line 11).",
       "check": "A commit on the app repo's weekend line tagged [item:app-reason-words]; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a; pass marker GUARDS_EXIT=0); and a look at it in a built app (handbook 04, job f): the picture is given as --seen (the release window or a show menu showing one fixed reason).",
       "proof_needed": "seen",
-      "done_means": "An episode that was not downloaded says the real reason in words already agreed, seen in a built app."
+      "done_means": "An episode that was not downloaded says the real reason in words already agreed, seen in a built app.",
+      "proof_marker": [
+        "TEST_EXIT=0",
+        "GUARDS_EXIT=0"
+      ]
     },
     {
       "state": "todo",
@@ -298,7 +322,10 @@
       "start_from": "commit 7a2bb380 on branch claude/server-answers-1113 (its suite and container test passed on rented machines)",
       "check": "A commit on the server repo's weekend line tagged [item:server-wrong-episode-log]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0). Not deployed (red line 15).",
       "proof_needed": "log",
-      "done_means": "The server writes down \"wrong episode\" reports and changes nothing for viewers; its checks pass. Not live."
+      "done_means": "The server writes down \"wrong episode\" reports and changes nothing for viewers; its checks pass. Not live.",
+      "proof_marker": [
+        "GATE_EXIT=0"
+      ]
     },
     {
       "state": "todo",
@@ -336,7 +363,10 @@
       "start_from": "commit 097108b1 on branch claude/server-answers-1113 (suite on a rented machine: 1,479 pass, 0 fail)",
       "check": "A commit on the server repo's weekend line tagged [item:server-reason-codes]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0); plus a before-and-after read of the audit's named episodes from the replay (.local/held-replay/rc-replay-20261113-1523.json) saved as --seen. Not deployed.",
       "proof_needed": "log",
-      "done_means": "An answer's reason is the real cause; its checks pass and the named episodes read right before and after. Not live."
+      "done_means": "An answer's reason is the real cause; its checks pass and the named episodes read right before and after. Not live.",
+      "proof_marker": [
+        "GATE_EXIT=0"
+      ]
     },
     {
       "state": "todo",
@@ -370,7 +400,10 @@
       ],
       "check": "A commit on the server repo's weekend line tagged [item:server-nightly-order]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0); plus the plan's dry count before and after (how many of the opened list a night takes, how many wait), saved as --seen. Two commits: the order, then every show. Not deployed.",
       "proof_needed": "log",
-      "done_means": "The nightly plan goes by time since last judged and asks every show's missing episodes in the room left; checks pass. Not live."
+      "done_means": "The nightly plan goes by time since last judged and asks every show's missing episodes in the room left; checks pass. Not live.",
+      "proof_marker": [
+        "GATE_EXIT=0"
+      ]
     },
     {
       "state": "todo",
@@ -397,7 +430,10 @@
       ],
       "check": "A commit on the server repo's weekend line tagged [item:server-start-wait]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0) (the container test times the first /status answer after a start). Not deployed.",
       "proof_needed": "log",
-      "done_means": "The health answer comes at once after a start; checks pass. Not live."
+      "done_means": "The health answer comes at once after a start; checks pass. Not live.",
+      "proof_marker": [
+        "GATE_EXIT=0"
+      ]
     },
     {
       "state": "todo",
@@ -445,7 +481,10 @@
       ],
       "check": "Each clean-up its own commit tagged [item:server-small-cleanups] on its repo's weekend line. The four server ones (8.3, 8.8, 8.11, 8.14): a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b). The app one (8.17): a proof log with TEST_EXIT=0 and GUARDS_EXIT=0 (handbook 04, job a). Not deployed.",
       "proof_needed": "log",
-      "done_means": "The five one-time or unused parts are gone; checks pass. Not live."
+      "done_means": "The five one-time or unused parts are gone; checks pass. Not live.",
+      "proof_marker": [
+        "GATE_EXIT=0"
+      ]
     },
     {
       "state": "todo",
@@ -481,7 +520,10 @@
       "start_from": "branch claude/matcher-after-1113 (tested head ab5887ce; 370e7ee3 is work in progress)",
       "check": "Commits on the server repo's weekend line tagged [item:matcher-next-version]; a proof log with FULLCHECK_EXIT=0 from the server's full check (handbook 04, job e step 5: verdict PASS, 0 new real and 0 new unclear wrong rows, recall PASS); and as --seen the comparison read by name (job e step 4): every episode that loses its download, named by show, obscure shows apart, wrong picks 0, both sides on the same data. Lost must be 0 or each named with a reason the owner accepted (\"deleted from its site\", \"nobody sharing\").",
       "proof_needed": "seen",
-      "done_means": "The next matcher version passes its full check and loses no episode and no delivered release; not switched on."
+      "done_means": "The next matcher version passes its full check and loses no episode and no delivered release; not switched on.",
+      "proof_marker": [
+        "FULLCHECK_EXIT=0"
+      ]
     },
     {
       "state": "todo",
@@ -514,7 +556,10 @@
       ],
       "check": "As matcher-next-version, after it; the 52 shows (16 deliver 384 episodes today) read by name in the comparison.",
       "proof_needed": "seen",
-      "done_means": "Later seasons get their episode list; full check passed, the 52 shows read by name; not switched on."
+      "done_means": "Later seasons get their episode list; full check passed, the 52 shows read by name; not switched on.",
+      "proof_marker": [
+        "FULLCHECK_EXIT=0"
+      ]
     },
     {
       "state": "todo",

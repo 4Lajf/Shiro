@@ -29,6 +29,9 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import clock  # noqa: E402  (the kit's one clock: AUTOPILOT_NOW when set)
+
 TESTS_ONLY = 'tests only'
 
 
@@ -48,7 +51,7 @@ def own_repo_root():
 
 
 def now_local():
-    return dt.datetime.now().astimezone()
+    return clock.now()
 
 
 def read_config(adir):

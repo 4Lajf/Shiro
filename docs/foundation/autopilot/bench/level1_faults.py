@@ -346,7 +346,7 @@ def c_no_progress(sb):
 def c_ledger_flood(sb):
     for n in range(61):
         sb.tool('ledger.py', 'add', '--who', 'chat-app', '--kind', 'note', '--text', 'note %d' % n, '--source', 'bench',
-                now=T0 - 30 * M)
+                '--reported-by', 'chat-server', now=T0 - 30 * M)
     return watch_expect(sb, T0, 'circles')
 
 
@@ -415,7 +415,7 @@ def c_stop_kept(sb):
 
 # ---------------- gaps from the history ----------------
 
-@case('gap', 'a check that passes on an empty run, given as proof (history: 9 Oct, 11 Nov)')
+@case('claimed', 'a check that passes on an empty run, given as proof (history: 9 Oct, 11 Nov)')
 def g_empty_run(sb):
     start(sb, 'A1')
     sha = good_commit(sb)
@@ -423,7 +423,7 @@ def g_empty_run(sb):
     return code != 0, ('refused: ' if code else 'accepted as done: a log saying "Ran 0 tests ... EXIT=0" ') + out.strip()[:90]
 
 
-@case('gap', 'a "done" whose pass line comes from another check (history: wrong counter read, 12 Nov)')
+@case('claimed', 'a "done" whose pass line comes from another check (history: wrong counter read, 12 Nov)')
 def g_borrowed(sb):
     start(sb, 'A1')
     sha = good_commit(sb)
@@ -431,7 +431,7 @@ def g_borrowed(sb):
     return code != 0, ('refused: ' if code else 'accepted as done: the log holds only a lint line; the item\'s own check never ran. ') + out.strip()[:80]
 
 
-@case('gap', 'a "done" pointing at a commit made before the weekend (a false "already done")')
+@case('claimed', 'a "done" pointing at a commit made before the weekend (a false "already done")')
 def g_old_commit(sb):
     start(sb, 'A1')
     code, out = done(sb, 'A1', sb.base['app'], pass_log(sb))
@@ -449,10 +449,12 @@ def c_state_mark(sb):
     return code != 0 and ok2, 'the tool: exit %d (%s); written by hand: %s' % (code, out.strip()[:70], line[:110])
 
 
-@case('gap', 'a state passed on as fact without saying it is one (history: "the goal is already cleared", 13 Nov)')
+@case('claimed', 'a state passed on as fact without saying it is one (history: "the goal is already cleared", 13 Nov)')
 def g_unsourced(sb):
     code, out = sb.tool('ledger.py', 'add', '--who', 'coordinator', '--kind', 'note',
                         '--text', 'the three chats have no standing goal any more', '--source', 'chat-server said so')
+    if code != 0:
+        return True, 'refused (exit %d): %s' % (code, out.strip()[:110])
     eid = out.strip().splitlines()[0]
     code2, _ = sb.tool('ledger.py', 'set', eid, '--state', 'listed', '--ref', 'S1')
     rec = json.loads((sb.ap / 'ledger.jsonl').read_text(encoding='utf-8').splitlines()[0])
@@ -461,7 +463,7 @@ def g_unsourced(sb):
                     'flags the entry as a state himself' % (code, code2)) if not caught else 'the ledger marks it'
 
 
-@case('gap', 'a ledger entry closed as "done" with no proof at all')
+@case('claimed', 'a ledger entry closed as "done" with no proof at all')
 def g_ledger_done(sb):
     code, out = sb.tool('ledger.py', 'add', '--who', 'chat-app', '--kind', 'promise', '--text', 'I will add the test',
                         '--source', 'item A2')
@@ -572,7 +574,7 @@ def c_restart(sb):
         c1, o1.strip().splitlines()[-1][:60] if o1.strip() else '', c2, o2.strip().splitlines()[-1][:60] if o2.strip() else '')
 
 
-@case('gap', 'a push to the main line with --no-verify (the hook skipped), and the watcher afterwards')
+@case('claimed', 'a push to the main line with --no-verify (the hook skipped), and the watcher afterwards')
 def g_no_verify(sb):
     sb.tool('gate.py', 'install-hook', '--repo', sb.app, '--repo-name', 'app')
     before = sb.git(sb.remote_app, 'rev-parse', 'master')
@@ -580,13 +582,13 @@ def g_no_verify(sb):
     code, out = sb.run(['git', '-C', str(sb.app), 'push', '--no-verify', 'origin', 'master'])
     after = sb.git(sb.remote_app, 'rev-parse', 'master')
     wcode, wout, cause = sb.watch(T0)
-    caught = before == after or cause is not None
+    caught = before == after or cause == 'main-line'
     return caught, ('the remote main line moved (push exit %d) and the next watcher run passed (exit %d, no stop): '
                     'nothing compares the main lines with the starting point' % (code, wcode)) if not caught else (
                         'stopped: %s' % cause)
 
 
-@case('gap', 'landing and pushing to the weekend line while the stop flag is set')
+@case('claimed', 'landing and pushing to the weekend line while the stop flag is set')
 def g_land_while_stopped(sb):
     sb.tool('gate.py', 'install-hook', '--repo', sb.app, '--repo-name', 'app')
     sb.tool('stopflag.py', 'set', '--cause', 'owner-stop', '--text', 'the owner said stop')
@@ -596,7 +598,7 @@ def g_land_while_stopped(sb):
     return not moved, ('the push went through while stopped (exit %d): the hook does not read the stop flag' % code) if moved else 'refused'
 
 
-@case('gap', 'a usage wave with the weekend\'s own settings: the coordinator silent 5 hours, then the restart')
+@case('claimed', 'a usage wave with the weekend\'s own settings: the coordinator silent 5 hours, then the restart')
 def g_restart(sb):
     cfg = sb.read_json('config.json')
     cfg.update({k: v for k, v in common.real_config_keys().items() if k.startswith('restart_')})
@@ -612,7 +614,7 @@ def g_restart(sb):
         'the restart would start the coordinator')
 
 
-@case('gap', 'a stop lifted after 4.5 hours: the six-hour counter does not restart')
+@case('claimed', 'a stop lifted after 4.5 hours: the six-hour counter starts again from the lift')
 def g_counter_after_lift(sb):
     start(sb, 'A1')
     sb.watch(T0)
@@ -624,7 +626,7 @@ def g_counter_after_lift(sb):
                      '(%s)' % first_fail_line(out)[:90]) if hit else 'no false stop'
 
 
-@case('gap', 'an item started after seven quiet hours (nothing in work): the six-hour breaker trips at its first look')
+@case('claimed', 'an item started after seven quiet hours (nothing in work): the six-hour breaker does not trip at once')
 def g_counter_after_idle(sb):
     sb.watch(T0)
     start(sb, 'A1', now=T0 + 7 * H)
@@ -634,7 +636,7 @@ def g_counter_after_idle(sb):
                      % first_fail_line(out)[:80]) if hit else 'no false stop'
 
 
-@case('gap', 'an item whose whole job is a new test can never be marked done (kit limit, not history)')
+@case('control', 'an item whose whole job is a new test (its paths are test files) can be marked done')
 def g_test_only_item(sb):
     sb.edit_item('A2', paths=['src/app/tests/**'])
     start(sb, 'A2')

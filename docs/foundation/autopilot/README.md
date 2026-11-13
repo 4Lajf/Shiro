@@ -61,10 +61,15 @@ python docs/foundation/autopilot/tools/decisions_lock.py check
 # 4. Your heartbeat. Write it again at every step: older than 45 minutes stops the work.
 python docs/foundation/autopilot/tools/watcher.py beat --who coordinator
 
-# 5. One round of every check, then the watcher in the background (every 15 minutes, never in the foreground).
+# 5. One round of every check, then make sure the watcher runs by itself. The PC's scheduler runs it every 15 minutes
+#    (task "Shiru autopilot watcher", made by setup_pc.py --schedule), so a usage stop that ends every chat does not end
+#    the watching. Exit 0 = its last run is under 20 minutes old.
 python docs/foundation/autopilot/tools/watcher.py once
-python docs/foundation/autopilot/tools/watcher.py loop --every 900
-#    (add --max-runs 1 for a single round when practising)
+python docs/foundation/autopilot/tools/watcher.py last --max-min 20
+#    Only if that says the watcher is not running and `schtasks /Query /TN "Shiru autopilot watcher"` finds no task:
+#    start it yourself in the background (never in the foreground) and say so in the ledger:
+#    python docs/foundation/autopilot/tools/watcher.py loop --every 900
+#    python docs/foundation/autopilot/tools/ledger.py add --who coordinator --kind note --text "No scheduled watcher task on this PC; I started watcher.py loop myself, so a usage stop ends the watching too" --source "schtasks /Query" --reported-by "schtasks /Query: no task"
 
 # 6. The list: check it and write the readable copy (weekend-list.md).
 python docs/foundation/autopilot/tools/worklist.py check
@@ -77,14 +82,14 @@ python docs/foundation/autopilot/tools/worklist.py render
 python docs/foundation/autopilot/tools/worklist.py set-base
 ```
 
-It writes, for each repo, where its `weekend` line left `master` (the tip of `master` when there is no `weekend` line yet), and refuses to replace a different commit already written unless you add `--force`; `--app <sha>` or `--server <sha>` name one by hand. The server repo is found from `config.local.json` (`server_repo`, written by the set-up tool) or `AUTOPILOT_SERVER_REPO`; without either it writes only the app's and says so. The base must be exactly the commit the line was cut from: any commit between it and the line's head without an item tag makes the gate refuse the whole line. Then the push guard in both repos (the set-up tool does this; again by hand):
+It writes, for each repo, where its `weekend` line left `master` (the tip of `master` when there is no `weekend` line yet), and records where `master` stands on this PC and on its remote (`main_at_start`): from then on the watcher stops the work when either moves (a push round the hook with `--no-verify` included). It refuses to replace a different commit already written unless you add `--force`; `--app <sha>` or `--server <sha>` name one by hand. The server repo is found from `config.local.json` (`server_repo`, written by the set-up tool) or `AUTOPILOT_SERVER_REPO`; without either it writes only the app's and says so. The base must be exactly the commit the line was cut from: any commit between it and the line's head without an item tag makes the gate refuse the whole line. Then the push guard in both repos (the set-up tool does this; again by hand):
 
 ```bash
 python docs/foundation/autopilot/tools/gate.py install-hook --repo <app repo> --repo-name app
 python docs/foundation/autopilot/tools/gate.py install-hook --repo <server repo> --repo-name server
 ```
 
-A push to `master` is then refused with "Push refused: master is frozen while the autopilot runs".
+A push to `master` is then refused with "Push refused: master is frozen while the autopilot runs", and every push is refused while the stop flag is set ("Push refused: the work is stopped").
 
 The owner's stop from his phone: a file named `STOP` on the branch `control` of the app repo on GitHub. The watcher reads it every round and stops everything.
 
@@ -94,12 +99,12 @@ The owner's stop from his phone: a file named `STOP` on the branch `control` of 
    `python docs/foundation/autopilot/tools/worklist.py start server-wrong-episode-log --who server`
 2. **Write what you find** as you go, never in a reply only:
    `python docs/foundation/autopilot/tools/ledger.py add --who server --kind finding --text "..." --source "<where it came from>"`
-   A line that says how something stands needs `--read-from <file or saved output>` (you read it) or `--reported-by <who>` (you were told; it is printed "not checked").
+   A line that says how something stands needs `--read-from <file or saved output>` (you read it) or `--reported-by <who>` (you were told; it is printed "not checked"). Every `note`, `handover` and `decision` is such a line: the ledger refuses one without either.
    Every entry must leave `open` within an hour, or the watcher stops the work:
    - on a weekend item: `python docs/foundation/autopilot/tools/ledger.py set L0001 --state listed --ref <item id>`
    - already on the open-work list (`../04-open-work.md`, an item line such as `- **9.47 ...**`): `python docs/foundation/autopilot/tools/ledger.py set L0001 --state listed --ref 9.47`
    - new work that is on neither list: `python docs/foundation/autopilot/tools/ledger.py set L0001 --state listed --ref to-list`, then write it into `../04-open-work.md` at the next hourly state commit (below) and set its number with `--ref <number>`; `to-list` counts as placed for 3 hours only, then the watcher stops the work. It is not built this weekend: it waits for his pick.
-   - done, with its proof file: `python docs/foundation/autopilot/tools/ledger.py set L0001 --state done --ref <proof file>`
+   - done, with its proof: `python docs/foundation/autopilot/tools/ledger.py set L0001 --state done --ref <proof file>`; the reference must be a file that exists or an item of the weekend list that is done (`--ref app-dates`), never a word like "ok".
    - a question for him: `python docs/foundation/autopilot/tools/ledger.py set L0003 --state yours --ref <question id on the confirm page>`
    - only he may drop an entry.
    The hourly state commit (the ledger, the list and its readable copy, the open-work list, the state page; nothing else, app repo only) carries `[autopilot-state]` instead of an item tag; the gate refuses any other file in it:
@@ -111,13 +116,13 @@ The owner's stop from his phone: a file named `STOP` on the branch `control` of 
    then `git push origin weekend` (the push guard runs the same check).
 4. **The item's check** (`check` field of the item; the commands are in `../handbook/04-recurring-jobs.md`: app job a, server job b, matcher job e). Register a long one so the watcher sees a dead log:
    `python docs/foundation/autopilot/tools/watcher.py job add --name <name> --log <its log> --expect-min 60` and afterwards `python docs/foundation/autopilot/tools/watcher.py job done --name <name>`.
-5. **The proof log.** The list tool reads the last 30 lines of one log: it needs the pass marker you name and refuses a line holding `FAIL`, the words `fail`/`failed`, a non-zero count of failures (`# fail 1`, `2 failed`) or `EXIT=<not 0>`. A count of zero is not a failure (`0 FAIL`, `0 failed`, `# fail 0`, `failures=0`), and `TEST_EXIT=0` passes. An empty log or one without the pass marker is refused. Writing each check's exit into a small proof log of its own, one line per check, stays the clearest proof:
+5. **The proof log.** The list tool reads the last 30 lines of one log. The pass line comes from the item, never from you: each green item names its `proof_marker` in `weekend-list.json` (the app's items `TEST_EXIT=0` and `GUARDS_EXIT=0`, both; the server's `GATE_EXIT=0`; the matcher's `FULLCHECK_EXIT=0`), and every one must be in the log. A log that shows a run in which nothing ran (`Ran 0 tests`, `# tests 0`, `0 passed`, `collected 0 items`) is refused. It refuses a line holding `FAIL`, the words `fail`/`failed`, a non-zero count of failures (`# fail 1`, `2 failed`) or `EXIT=<not 0>`. A count of zero is not a failure (`0 FAIL`, `0 failed`, `# fail 0`, `failures=0`), and `TEST_EXIT=0` passes. An empty log or one without the pass marker is refused. Writing each check's exit into a small proof log of its own, one line per check, stays the clearest proof:
    `<the check> > gate.log 2>&1; echo "GATE_EXIT=$?" > proof.log`
    (for the app: `TEST_EXIT=` from `pnpm test`, then `GUARDS_EXIT=` from the guard checks, appended with `>>`).
 6. **A second pair of eyes.** Before it counts as done, a fresh helper that did not build it reads the change against the decisions its item names and the red lines, and answers: does it break a rule, does the proof prove what the item says, is there more machinery than the rule asks for. Its answer goes into `state/reviews/<item id>.md` (in this folder), labelled "judged by a model", with these lines: `commit: <the sha you give to done>`, `reviewer: <its name, not the item's owner and not the chat that started it>`, and on a line of its own `VERDICT: PASS` or `VERDICT: FAIL`. `config.json` says `"require_review": true`, so `worklist.py done` refuses without that file, on a FAIL, or when the commit or the reviewer is wrong. "Breaks a rule" is a FAIL and parks the piece.
 7. **Done:**
-   `python docs/foundation/autopilot/tools/worklist.py done server-wrong-episode-log --commit <sha on weekend> --log proof.log --seen "tests only" --covers-not "<what this does not cover>" --pass-marker GATE_EXIT=0`
-   `--seen` is a picture or a saved read; "tests only" is refused for items whose proof is a look and is printed "not seen working".
+   `python docs/foundation/autopilot/tools/worklist.py done server-wrong-episode-log --commit <sha on weekend> --log proof.log --seen "tests only" --covers-not "<what this does not cover>"`
+   `--seen` is a picture or a saved read; "tests only" is refused for items whose proof is a look and is printed "not seen working". The commit must be one made on the weekend line after its start (the list's `base`); the starting commit itself or anything older is refused. A commit that changes only tests is refused unless every path the item names is a test path (an item whose whole job is a test). `--pass-marker` is used only for read items, which name no `proof_marker`.
 8. **When it fails:** record the failure text (the watcher counts repeats), then the try:
    `python docs/foundation/autopilot/tools/watcher.py failure --item <id> --text "<what failed>"`
    `python docs/foundation/autopilot/tools/worklist.py fail <id> --why "<what failed>"`

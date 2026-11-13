@@ -309,10 +309,18 @@ def task_checks(runner=None) -> list:
         except (OSError, subprocess.SubprocessError):
             return None
     runner = runner or default
+    what = {'Shiru autopilot restart': 'opens the coordinator again after a usage stop',
+            'Shiru autopilot watcher': 'runs every check every 15 minutes, whether or not a chat is alive'}
     for name in TASK_NAMES:
         code = runner(['schtasks', '/Query', '/TN', name])
-        out.append(Check(f'task {name}', code == 0, f'Scheduled task "{name}": ' + (
-            'there' if code == 0 else 'not there (setup_pc.py --schedule makes it; or start it by hand)'), set(), warn=True))
+        if code == 0:
+            line = f'Scheduled task "{name}" ({what.get(name, "")}): there'
+        elif name == 'Shiru autopilot watcher':
+            line = (f'Scheduled task "{name}" ({what[name]}): not there; setup_pc.py --schedule makes it. Without it the '
+                    'coordinator must start "watcher.py loop --every 900" itself, and a usage stop ends the watching too')
+        else:
+            line = f'Scheduled task "{name}" ({what.get(name, "")}): not there (setup_pc.py --schedule makes it)'
+        out.append(Check(f'task {name}', code == 0, line, set(), warn=True))
     return out
 
 

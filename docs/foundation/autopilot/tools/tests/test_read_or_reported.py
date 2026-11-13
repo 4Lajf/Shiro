@@ -39,7 +39,9 @@ class ReadOrReportedTest(unittest.TestCase):
         return r.returncode, r.stdout + r.stderr
 
     def add(self, *extra, text='the goal of chat B is cleared'):
-        return self.tool(LEDGER, 'add', '--who', 'coordinator', '--kind', 'note', '--text', text, '--source', 'test', *extra)
+        # a note needs its read-or-reported mark; an entry added here without one is a finding
+        kind = 'note' if any(x in extra for x in ('--read-from', '--reported-by', '--is-state', '--read-at')) else 'finding'
+        return self.tool(LEDGER, 'add', '--who', 'coordinator', '--kind', kind, '--text', text, '--source', 'test', *extra)
 
     def entries(self):
         with io.open(str(self.adir / 'ledger.jsonl'), encoding='utf-8') as f:

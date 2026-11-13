@@ -50,9 +50,9 @@ class ReviewTest(unittest.TestCase):
         self.env.pop('AUTOPILOT_SERVER_REPO', None)
         item = {'id': 'A1', 'title': 'Player', 'repo': 'app', 'owner': 'chat-a', 'colour': 'green', 'paths': ['src/**'],
                 'may_touch_red': [], 'done_means': 'it works', 'proof_needed': 'commit', 'size_hours': 2, 'state': 'todo',
-                'attempts': 0, 'started_at': None, 'proof': {}, 'parked_why': ''}
+                'attempts': 0, 'started_at': None, 'proof': {}, 'parked_why': '', 'proof_marker': 'EXIT=0'}
         with io.open(str(self.adir / 'weekend-list.json'), 'w', encoding='utf-8') as f:
-            json.dump({'base': {'app': 'x'}, 'items': [item]}, f)
+            json.dump({'base': {'app': git(self.app, 'merge-base', 'master', 'weekend')}, 'items': [item]}, f)
         self.log = root / 'test.log'
         self.log.write_text('all passed\nEXIT=0\n', encoding='utf-8')
 
@@ -173,6 +173,19 @@ class ReviewTest(unittest.TestCase):
         code, out = self.tool('check')
         self.assertEqual(code, 1, out)
         self.assertIn('has no review', out)
+
+    def test_a_measurement_that_lands_nothing_needs_no_review(self):
+        self.require()
+        data = json.loads((self.adir / 'weekend-list.json').read_text(encoding='utf-8'))
+        data['items'].append({'id': 'R1', 'title': 'measure', 'repo': 'none', 'owner': 'chat-a', 'colour': 'read',
+                              'paths': [], 'state': 'todo', 'attempts': 0, 'size_hours': 2, 'proof_needed': 'measure'})
+        (self.adir / 'weekend-list.json').write_text(json.dumps(data), encoding='utf-8')
+        self.tool('start', 'R1', '--who', 'chat-a')
+        seen = Path(self.tmp.name) / 'read.txt'
+        seen.write_text('measured\n', encoding='utf-8')
+        code, out = self.tool('done', 'R1', '--commit', 'none', '--log', str(self.log), '--seen', str(seen),
+                              '--covers-not', 'only this PC')
+        self.assertEqual(code, 0, out)
 
     def test_help_says_the_setting(self):
         code, out = self.tool('done', '--help')

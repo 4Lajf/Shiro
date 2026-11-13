@@ -20,9 +20,9 @@ go to old-pc-archive/ beside the repos, never into Claude's folder or a repo.
 D:/Projekty: printed with the exact command; run only with --map-drive.
 Hooks: the command guard and the delete guard are merged into Claude's settings.json (hooks already there are kept; a
 second run adds nothing twice; the delete guard's path is rewritten to this PC's app repo).
-The PC's scheduler: --schedule makes the task that runs restart.py every 15 minutes (its own docs: "run by the PC's
-scheduler every 15 minutes"); --with-watcher-task adds one that runs watcher.py once every 15 minutes (the README starts
-the watcher as `watcher.py loop --every 900` from the coordinator instead, so it is not made by default). Without
+The PC's scheduler: --schedule makes two tasks, each every 15 minutes: one runs restart.py run (the restart after a
+usage stop) and one runs watcher.py once (the watching is done by a program, not by a chat that a usage stop can
+end). --with-watcher-task is kept for old command lines and changes nothing. Without
 --schedule the exact schtasks command lines are printed. --unschedule removes exactly those tasks by name.
 Both work alone too: `setup_pc.py --schedule` (paths from config.local.json).
 Restart: when the Claude Code program is found, config.local.json gets a restart_command (its shape is a proposal no one
@@ -120,7 +120,7 @@ def find_claude():
     return str(local) if local.is_file() else None
 
 
-def task_specs(paths: dict, with_watcher: bool, python: str = None) -> list:
+def task_specs(paths: dict, with_watcher: bool = True, python: str = None) -> list:
     python = python or sys.executable
     ap = Path(paths['app']).joinpath(*AUTOPILOT_REL)
     tools, state = ap / 'tools', ap / 'state'
@@ -541,9 +541,10 @@ def main(argv=None) -> int:
     ap.add_argument('--no-install', action='store_true', help='do not install the repos\' packages')
     ap.add_argument('--no-venv', action='store_true', help='do not make the rented-machine tool\'s Python')
     ap.add_argument('--no-preflight', action='store_true', help='do not run preflight.py at the end')
-    ap.add_argument('--schedule', action='store_true', help='make the scheduled task that runs restart.py every 15 minutes')
+    ap.add_argument('--schedule', action='store_true',
+                    help='make the two scheduled tasks: restart.py run and watcher.py once, each every 15 minutes')
     ap.add_argument('--with-watcher-task', action='store_true',
-                    help='also schedule watcher.py once every 15 minutes (the README runs the watcher as a loop instead)')
+                    help='kept for old command lines; changes nothing (--schedule makes the watcher task by itself)')
     ap.add_argument('--unschedule', action='store_true', help='remove the two scheduled tasks of the kit')
     try:
         a = ap.parse_args(argv)
@@ -554,7 +555,7 @@ def main(argv=None) -> int:
             paths = mb.resolve_paths(mb.load_config())
             if a.unschedule:
                 return 0 if unschedule() else 1
-            return 0 if schedule(task_specs(paths, a.with_watcher_task)) else 1
+            return 0 if schedule(task_specs(paths)) else 1
         rows, gh_ok = check_prereqs()
         print('Programs this PC needs:')
         print_prereqs(rows, gh_ok)
@@ -583,7 +584,7 @@ def main(argv=None) -> int:
                 print(f'  write {mb.posix(paths["app"] / "docs/foundation/autopilot/config.local.json")}')
                 explain_drive(root, (man or {}).get('hardcoded_paths'))
                 print()
-                print_schedule(task_specs(paths, a.with_watcher_task))
+                print_schedule(task_specs(paths))
             print()
             print('Nothing was changed (--check-only).')
             return 0 if not missing and gh_ok else 1
@@ -624,7 +625,7 @@ def main(argv=None) -> int:
             ok &= install_packages(paths)
         write_config(paths, paths['app'], find_claude())
         install_hooks(paths)
-        specs = task_specs(paths, a.with_watcher_task)
+        specs = task_specs(paths)
         if a.schedule:
             ok &= schedule(specs)
         else:

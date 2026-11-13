@@ -27,6 +27,9 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import clock  # noqa: E402  (the kit's one clock: AUTOPILOT_NOW when set)
+
 TOOLS = Path(__file__).resolve().parent
 
 
@@ -41,11 +44,7 @@ def state_dir():
 
 
 def now():
-    fixed = os.environ.get('AUTOPILOT_NOW')
-    if fixed:
-        t = datetime.fromisoformat(fixed)
-        return t if t.tzinfo else t.astimezone()
-    return datetime.now().astimezone()
+    return clock.now()
 
 
 def iso(t):

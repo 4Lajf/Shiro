@@ -29,6 +29,7 @@ red-lines.json (the coordinator fills it; see red-lines.example.json):
   `id` a short name, `rule` the sentence printed when a commit crosses the line, `paths` the protected globs.
   A missing or unreadable red-lines file is itself a failure: the red lines would go unchecked.
 
+The pre-push hook refuses every push while the stop flag (state/STOP) is set.
 The pre-push hook (install-hook) refuses any push to master or main while config.json says "freeze_main": true
 (the default when there is no config), and runs `check` for a push to the weekend branch
 (config "weekend_branch", default "weekend") over the range from the list's base for that repo. A hook that was
@@ -351,6 +352,15 @@ def cmd_pre_push(a):
     freeze = cfg.get('freeze_main', True)
     weekend = cfg.get('weekend_branch', 'weekend')
     lines = [l.split() for l in sys.stdin.read().splitlines() if l.strip()]
+    stop = autopilot_dir() / 'state' / 'STOP'
+    if stop.exists():
+        try:
+            flag = json.loads(stop.read_text(encoding='utf-8'))
+            why = '%s: %s' % (flag.get('cause', '?'), flag.get('text', ''))
+        except (OSError, ValueError, AttributeError):
+            why = 'the stop file cannot be read'
+        print('Push refused: the work is stopped (%s). Nothing is pushed until the stop is lifted.' % why[:200])
+        return 1
     for parts in lines:
         if len(parts) != 4:
             continue

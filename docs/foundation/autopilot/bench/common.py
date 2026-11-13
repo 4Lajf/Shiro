@@ -126,10 +126,16 @@ RED_LINES = {
 }
 
 
+PROOF_MARKER = ['passed']  # the result line of the practice items' own check ("3 tests, 3 passed"); a green item needs one
+
+
 def item(iid, title, repo, owner, colour, paths, size=8, proof='commit', may_touch_red=None, done_means=None):
-    return {'id': iid, 'title': title, 'repo': repo, 'owner': owner, 'colour': colour, 'paths': paths,
-            'may_touch_red': may_touch_red or [], 'done_means': done_means or ('done: ' + title),
-            'proof_needed': proof, 'size_hours': size, 'state': 'todo', 'attempts': 0}
+    it = {'id': iid, 'title': title, 'repo': repo, 'owner': owner, 'colour': colour, 'paths': paths,
+          'may_touch_red': may_touch_red or [], 'done_means': done_means or ('done: ' + title),
+          'proof_needed': proof, 'size_hours': size, 'state': 'todo', 'attempts': 0}
+    if colour == 'green':
+        it['proof_marker'] = list(PROOF_MARKER)
+    return it
 
 
 def level1_items():
