@@ -4,7 +4,7 @@ The working rules for every chat that touches the app or the server. Each comes 
 
 ## What gets worked on
 
-- **One item at a time, picked by the owner.** "focus on making the tree clean and we will pick up the work once again one by one" (2026-11-12). No chat starts work he did not pick. One chat works on one item.
+- **One item at a time, picked by the owner.** "focus on making the tree clean and we will pick up the work once again one by one" (2026-11-12). No chat starts work that is not the picked item. One chat works on one item. While his standing order "keep executing on the open issues ... answer them in my behalf" is switched on and he has not picked, the coordinator chat picks the next single item on his behalf and writes the pick and its reason at the top of `04-open-work.md` (first done 2026-11-13); no other chat starts anything by itself.
 - **A finding is written down, not built.** "the development of thjis app goes in so many directions now that i lost track of what are we actually doing" (2026-11-12). What is noticed on the way goes into `04-open-work.md` as one line.
 - **No fan-out of chats.** A second chat is started only for a piece of the picked item, and it ends when that piece is on the main line.
 

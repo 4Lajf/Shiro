@@ -2,7 +2,7 @@
 
 This folder is the one place that says what the Shiru app is meant to be, what the owner has decided, where things stand, and what is open. It was made on 2026-11-12 after the work had spread over a dozen chats and two repos with about 380 branches, on the owner's order: "before doing any further moves i want to have a rock solid foundation that is as i say ... so i can start a new chat and not worry about decsions being skipped".
 
-A new chat reads this page first and then the page its task touches. Nothing is built that is not picked by the owner from `04-open-work.md`.
+A new chat reads this page first and then the page its task touches. Nothing is built that is not the one picked item of `04-open-work.md`. While his standing order "keep executing on the open issues ... answer them in my behalf" is switched on and he has not picked, the coordinator chat picks the next single item on his behalf and writes the pick and its reason at the top of `04-open-work.md` (first done 2026-11-13); no other chat starts anything by itself.
 
 ## The pages
 

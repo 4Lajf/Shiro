@@ -6,7 +6,7 @@ This repo is the Shiru app (an anime player that finds, downloads and plays epis
 
 ## Rules for every chat (the owner's; details in `docs/foundation/05-how-we-work.md`)
 
-1. **Work on one item, and only an item the owner picked** from `docs/foundation/04-open-work.md`. What you notice on the way is added there as a line; it is not built.
+1. **Work on one item, and only the item that is picked** at the top of `docs/foundation/04-open-work.md` (by the owner, or by the coordinator chat on his behalf while his standing "keep executing" order is on). What you notice on the way is added there as a line; it is not built.
 2. **Look up his decisions first** (`docs/foundation/02-decisions.md`). A change that breaks one does not ship. A new decision of his is written there at once, with his own words and the date. The same decision gets a row in `.local/owner-rules-checklist.md` (with how it is checked), and `python -I docs/foundation/check.py` must exit 0 afterwards.
 3. **Say only what you checked in this turn.** "Done" and "fixed" mean seen working in the running app or on the live server; tests passing is "not checked live". Say what a result does not cover in the same message.
 4. **Keep the tree clean.** One working branch for your item; delete it, and its worktree, in the turn its work is on `master`. Never leave a base, backup, probe or pre-rebase branch behind. Check "is it on master" by content (`git merge-tree --write-tree master <branch>`), not by ancestry.
