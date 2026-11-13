@@ -1,5 +1,5 @@
 {
-  "about": "What make_bundle.py packs. Each entry: from (a folder or file on this PC; {app} {server} {guards} {home} {memory} are filled in from config), to (where it lands inside the zip), why (plain words), needed_for (the pages or scripts that use it: page is app:<path> or server:<path> in that repo, find is text that page holds; tests/test_bundle.py checks both), optional (a missing source is skipped with a line instead of failing), group (base: always; keys: only with --with-keys; history: only with --with-history, unpacked under old-pc-archive/ beside the repos and never where a chat loads it; server-data: only with --with-server-data; registry-data: only with --with-registry-data, which also switches on server-data: the recorded data the waiting fixes of the registry read, the smallest part each reads as the 13 Nov audits of old data state it, to the same place under repos-local), include / exclude (patterns relative to from; ** crosses folders, * does not), max_file_mb (bigger files are left out and listed), measured_mb (the size measured on 13 Nov 2026 for anything over 200 MB). Never packed whatever an entry says: node_modules, .git, .claude and .cursor folders, build output, chat transcripts, links and junctions, files named CLAUDE.md or AGENTS.md (except the handbook's global file), the old PC's account state (settings, plugins, scheduled tasks, retired hooks), anything that looks like a key outside the keys group (also *.env, *-key and Cookies files), the hidden test sets (a folder named holdout or holdout-...), and video files (real episodes never travel). branch_bundles: branches that exist only on this PC; each is made into a git bundle when packing (never into the repos) and placed in the app's .local/parked-work/ with a line in its README; a branch already on GitHub is not bundled.",
+  "about": "What make_bundle.py packs. Each entry: from (a folder or file on this PC; {app} {server} {guards} {home} {memory} are filled in from config), to (where it lands inside the zip), why (plain words), needed_for (the pages or scripts that use it: page is app:<path> or server:<path> in that repo, find is text that page holds; tests/test_bundle.py checks both), optional (a missing source is skipped with a line instead of failing), group (base: always; keys: only with --with-keys; history: only with --with-history, unpacked under old-pc-archive/ beside the repos and never where a chat loads it; server-data: only with --with-server-data; registry-data: only with --with-registry-data, which also switches on server-data: the recorded data the waiting fixes of the registry read, the smallest part each reads as the 13 Nov audits of old data state it, to the same place under repos-local), include / exclude (patterns relative to from; ** crosses folders, * does not), max_file_mb (bigger files are left out and listed), measured_mb (the size measured on 13 Nov 2026 for anything over 200 MB). Never packed whatever an entry says: node_modules, .git, .claude and .cursor folders, build output, chat transcripts, links and junctions, files named CLAUDE.md or AGENTS.md (except the handbook's global file), the old PC's account state (settings, plugins, scheduled tasks, retired hooks), and, unless the entry itself lifts the refusal: anything that looks like a key (also *.env, *-key and Cookies files), the hidden test sets (a folder named holdout or holdout-...), and video files. allow: the refusals one entry lifts for itself (key, holdout, video; env is read as key); the packer honours it only for an entry of the keys group, so the same file reached through any other entry is still refused, and without --with-keys none of them is packed. The keys group carries the key files, the server's two hidden test sets and the one real episode the looks play (owner 13 Nov: \"can you import all too\"); it always goes into the first zip, never into the data zip; nothing of it is opened or printed (names and sizes only, a hidden test set only by folder, file count and bytes). branch_bundles: branches that exist only on this PC; each is made into a git bundle when packing (never into the repos) and placed in the app's .local/parked-work/ with a line in its README; a branch already on GitHub is not bundled.",
   "measured_on": "2026-11-13",
   "to_be_cut_by_helper_file_audit": [],
   "left_behind": [
@@ -40,8 +40,8 @@
       "why": "no page points to them"
     },
     {
-      "what": "{app}/.local/usenet, {app}/.local/decodo, {app}/.local/animeschedule-from-delay-worktree token, {server}/.local/usenet, {server}/.local/decodo",
-      "why": "keys used only by old probe scripts that are not packed"
+      "what": "{app}/.local/usenet (all but amenzb.key and amenzb-usage.json: the other keys are the same as the server's copies, the nzbfinder usage file, the samples and the slice markers), {app}/.local/decodo (all but credentials.json and credentials-dc.json: the old probe scripts), {app}/.local/animeschedule-from-delay-worktree token, {app}/.local/holdout-2026-10-09",
+      "why": "the key files the tools read travel in the keys group (--with-keys); these copies are read by no packed tool. The app's holdout-2026-10-09 is the source the server's harness copy was made from (same 1855 files; the harness copy adds its own two copy-record files) and no app-side tool reads it; the server's copy travels in the keys group"
     },
     {
       "what": "{server}/.local/capacity notes",
@@ -438,6 +438,9 @@
       "why": "rented-machine account keys and the relay token",
       "optional": true,
       "group": "keys",
+      "allow": [
+        "key"
+      ],
       "include": [
         "key-*",
         "relay-token"
@@ -450,6 +453,199 @@
         {
           "page": "server:tools/daytona/shiru_bench/common.py",
           "find": "RELAY_TOKEN_FILE"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/holdout",
+      "to": "keys/anime-release-index/data/holdout",
+      "why": "the server's frozen hidden test set (12 files, 70,654 bytes on 13 Nov); without it the full check of a matcher version cannot be built or scored. Copied as bytes, never opened; listed only by folder, file count and bytes (owner 13 Nov: \"can you import all too\")",
+      "optional": true,
+      "group": "keys",
+      "allow": [
+        "holdout"
+      ],
+      "needed_for": [
+        {
+          "page": "server:docs/owner-rules.md",
+          "find": "data/holdout/frozen.json"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/harness/local/holdout-2026-10-09",
+      "to": "keys/anime-release-index/data/harness/local/holdout-2026-10-09",
+      "why": "the hidden test set the rented-machine checks of a matcher version stage (holdout.json and the rest of its folder: 1,857 files, 9,049,084 bytes on 13 Nov). Copied as bytes, never opened; listed only by folder, file count and bytes (owner 13 Nov: \"can you import all too\")",
+      "optional": true,
+      "group": "keys",
+      "allow": [
+        "holdout"
+      ],
+      "needed_for": [
+        {
+          "page": "server:tools/daytona/shiru_bench/stage_data.py",
+          "find": "holdout-2026-10-09/holdout.json"
+        },
+        {
+          "page": "server:tools/daytona/gate_set.py",
+          "find": "holdout-2026-10-09/holdout.json"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/cloud",
+      "to": "keys/anime-release-index/data/cloud",
+      "why": "the release store's four key files (the Coolify paste files, the ledger token, the pixeldrain key); the rest of data/cloud travels with the server data. Names and sizes only",
+      "optional": true,
+      "group": "keys",
+      "allow": [
+        "key"
+      ],
+      "include": [
+        "coolify.env",
+        "coolify-amenzb.env",
+        "ledger-token",
+        "pixeldrain-key"
+      ],
+      "needed_for": [
+        {
+          "page": "server:docs/coolify.md",
+          "find": "data/cloud/coolify.env"
+        },
+        {
+          "page": "server:test/no-committed-secrets.test.mjs",
+          "find": "cloud/ledger-token"
+        },
+        {
+          "page": "server:test/no-committed-secrets.test.mjs",
+          "find": "cloud/pixeldrain-key"
+        }
+      ]
+    },
+    {
+      "from": "{server}/.local/usenet",
+      "to": "keys/anime-release-index/.local/usenet",
+      "why": "the Usenet site keys of the server repo (five .key files; aninzb.key is empty on this PC too)",
+      "optional": true,
+      "group": "keys",
+      "allow": [
+        "key"
+      ],
+      "include": [
+        "*.key"
+      ],
+      "needed_for": [
+        {
+          "page": "server:tools/harness/copy_secrets.py",
+          "find": "usenet/*.key"
+        },
+        {
+          "page": "server:docs/harness.md",
+          "find": ".local/usenet/*.key"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/usenet",
+      "to": "keys/Shiru/.local/usenet",
+      "why": "the ameNZB key and its usage counter at the app-side place the server's ameNZB scripts read them from (the key is the same as the server's copy; the usage counter is only here)",
+      "optional": true,
+      "group": "keys",
+      "allow": [
+        "key"
+      ],
+      "include": [
+        "amenzb.key",
+        "amenzb-usage.json"
+      ],
+      "needed_for": [
+        {
+          "page": "server:src/shiru/scripts/strict-usenet-indexer.mjs",
+          "find": "D:/Projekty/Shiru/.local/usenet/amenzb.key"
+        },
+        {
+          "page": "server:scripts/amenzb-ledger-sync.mjs",
+          "find": "D:/Projekty/Shiru/.local/usenet/amenzb-usage.json"
+        }
+      ]
+    },
+    {
+      "from": "{server}/.local/decodo/credentials-dc.json",
+      "to": "keys/anime-release-index/.local/decodo/credentials-dc.json",
+      "why": "the proxy service's datacenter sign-in file of the server repo",
+      "optional": true,
+      "group": "keys",
+      "allow": [
+        "key"
+      ],
+      "needed_for": [
+        {
+          "page": "server:tools/daytona/egress_test.py",
+          "find": "credentials-dc.json"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/decodo/credentials-dc.json",
+      "to": "keys/Shiru/.local/decodo/credentials-dc.json",
+      "why": "the same proxy sign-in file at the app-side place the server's egress pool script reads first",
+      "optional": true,
+      "group": "keys",
+      "allow": [
+        "key"
+      ],
+      "needed_for": [
+        {
+          "page": "server:src/shiru/.local/scripts/egress-pool.mjs",
+          "find": "D:/Projekty/Shiru/.local/decodo/credentials-dc.json"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/decodo/credentials.json",
+      "to": "keys/Shiru/.local/decodo/credentials.json",
+      "why": "the proxy gateway sign-in file, only on the app side; the Decodo check scripts beside it read it there (those scripts are not packed)",
+      "optional": true,
+      "group": "keys",
+      "allow": [
+        "key"
+      ],
+      "needed_for": [
+        {
+          "page": "server:docs/harness-copy-manifest.json",
+          "find": "shiru:.local/decodo"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/harness/local/decodo/credentials.json",
+      "to": "keys/anime-release-index/data/harness/local/decodo/credentials.json",
+      "why": "the harness copy of the app's credentials.json (same bytes); no tool was found that reads it at this place, carried because the owner asked for all of them",
+      "optional": true,
+      "group": "keys",
+      "allow": [
+        "key"
+      ],
+      "needed_for": [
+        {
+          "page": "server:docs/harness-copy-manifest.json",
+          "find": "shiru:.local/decodo"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/code-reduction/e45-look/[Look] Sousou no Frieren - 01 [720p].mkv",
+      "to": "keys/Shiru/.local/code-reduction/e45-look/[Look] Sousou no Frieren - 01 [720p].mkv",
+      "why": "the one real episode file the looks in a built app play (49,335,588 bytes); the look scripts beside it travel with the registry data. Stored as it is, never played or opened by the packer",
+      "optional": true,
+      "group": "keys",
+      "allow": [
+        "video"
+      ],
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/04-recurring-jobs.md",
+          "find": "e45-installer-and-look.sh"
         }
       ]
     },
@@ -510,7 +706,7 @@
     {
       "from": "{server}/data/cloud",
       "to": "repos-local/anime-release-index/data/cloud",
-      "why": "the release store copy a rebuild packs; its key files (coolify.env, coolify-amenzb.env, ledger-token, pixeldrain-key) are left out by name and travel only by hand",
+      "why": "the release store copy a rebuild packs; its key files (coolify.env, coolify-amenzb.env, ledger-token, pixeldrain-key) are left out of this entry by name and travel through their own keys entry (--with-keys, first zip)",
       "optional": true,
       "group": "server-data",
       "max_file_mb": 2000,
@@ -1557,7 +1753,7 @@
     {
       "from": "{app}/.local/code-reduction",
       "to": "repos-local/Shiru/.local/code-reduction",
-      "why": "the installer and look scripts and notes at the top of the code-reduction folder and the e45 look's own scripts (its pictures and the episode file stay; the episode is carried by hand) (the installer steps of the app's start brief)",
+      "why": "the installer and look scripts and notes at the top of the code-reduction folder and the e45 look's own scripts (its pictures stay; the episode file is refused here and travels through its own keys entry, with --with-keys) (the installer steps of the app's start brief)",
       "group": "registry-data",
       "optional": false,
       "include": [

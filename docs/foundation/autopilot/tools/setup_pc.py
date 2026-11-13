@@ -32,7 +32,10 @@ records; nothing is written into a chat). --with-watcher-task is kept for old co
 --schedule the exact schtasks command lines are printed. --unschedule removes exactly those tasks by name.
 Both work alone too: `setup_pc.py --schedule` (paths from config.local.json).
 Restart: when the Claude Code program is found, config.local.json gets a restart_command (its shape is a proposal no one
-has verified) and restart_cwd.
+has verified; it names the model with --model claude-opus-5-5, R387) and restart_cwd.
+The keys folder of the first zip (made with --with-keys: the key files, the server's two hidden test sets, the one real
+episode the looks play) is placed at the same paths in the repos as on the old PC; each key file is named with its size,
+a hidden test set only by its folder, file count and bytes. Nothing of them is opened; preflight checks them by size.
 Exit codes: 0 fine, 1 something is missing or failed, 3 bad usage, 4 the tool itself broke.
 """
 from __future__ import annotations
@@ -77,6 +80,7 @@ TASK_WATCHER = 'Shiru autopilot watcher'
 TASK_ORDERS = 'Shiru autopilot orders'      # orders.py scan, then orders.py page: the owner's open orders (R380)
 TASK_EVERY_MIN = 15
 TASK_ORDERS_EVERY_MIN = 5
+WEEKEND_MODEL = 'claude-opus-5-5'           # owner 13 Nov 2026: "Opus 5.5 runs the weekend" (R387); claude --model takes a full name
 RESTART_PROMPT = 'Read docs/foundation/autopilot/README.md and continue the weekend from where it stopped.'
 
 
@@ -424,6 +428,7 @@ def place_stream(zf: zipfile.ZipFile, arc: str, expect_sha: str, dest: Path, pac
 def unpack(zf: zipfile.ZipFile, man: dict, paths: dict) -> tuple[dict, list]:
     rec, problems = {}, []
     counts = {'written': 0, 'same': 0, 'kept-newer': 0}
+    hidden_sets = {}
     old_home = (man.get('source') or {}).get('claude_home', '')
     new_home = mb.posix(paths['home'])
     for f in man['files']:
@@ -455,11 +460,21 @@ def unpack(zf: zipfile.ZipFile, man: dict, paths: dict) -> tuple[dict, list]:
                 problems.append(f'{arc}: damaged in the zip (checksum differs); not placed')
                 continue
         counts[how] += 1
-        if secret:
-            print(f'key file placed: {dest.name} ({f["size"]} bytes)' + (' (a newer one was there; the packed one is beside it)'
-                                                                          if how == 'kept-newer' else ''))
+        hidden = mb.hidden_folder(arc) if secret else None
+        if hidden:                      # a hidden test set: one line for its folder at the end, never a name inside it
+            h = hidden_sets.setdefault(hidden, [0, 0, 0])
+            h[0] += 1
+            h[1] += int(f['size'])
+            h[2] += how == 'kept-newer'
+        elif secret:
+            print(f'key file placed: {dest.name} ({f["size"]} bytes) in {mb.posix(dest.parent)}'
+                  + (' (a newer one was there; the packed one is beside it)' if how == 'kept-newer' else ''))
         elif how == 'kept-newer':
             print(f'kept the newer {mb.posix(dest)}; the packed one is beside it as {dest.name}.from-bundle')
+    for folder, (n, b, newer) in hidden_sets.items():
+        dest = mb.dest_for(folder + '/x', paths).parent
+        print(f'hidden test set placed: {mb.posix(dest)} ({n} files, {b} bytes; never open it)'
+              + (f' ({newer} newer files were there; the packed ones are beside them)' if newer else ''))
     print(f'Placed {counts["written"]} files, {counts["same"]} were already the same, {counts["kept-newer"]} newer files kept.')
     return rec, problems
 
@@ -581,10 +596,12 @@ def write_config(paths: dict, app: Path, claude: str = None):
                 'guards_dir': mb.posix(paths['guards']), 'claude_home': mb.posix(paths['home']),
                 'scratch_root': mb.posix(Path(tempfile.gettempdir()) / 'shiru-autopilot')})
     if claude:
-        cur['restart_command'] = [claude, '--bg', '-n', 'coordinator', '--permission-mode', 'auto', RESTART_PROMPT]
+        cur['restart_command'] = [claude, '--bg', '-n', 'coordinator', '--permission-mode', 'auto', '--model', WEEKEND_MODEL,
+                                  RESTART_PROMPT]
         cur['restart_cwd'] = mb.posix(paths['app'])
-        print(f'Restart after a usage stop: restart_command written with {claude}. Its shape is a proposal that no one has '
-              'verified: start it once by hand before the weekend.')
+        print(f'Restart after a usage stop: restart_command written with {claude}, on the model {WEEKEND_MODEL} (Opus 5.5, '
+              'the owner\'s "Opus 5.5 runs the weekend", R387). Its shape is a proposal that no one has verified: start it '
+              'once by hand before the weekend.')
     else:
         print('Restart after a usage stop: the Claude Code program was not found (not on PATH, not in '
               '%USERPROFILE%/.local/bin), so no restart_command was written: the weekend then ends at the first full usage stop.')

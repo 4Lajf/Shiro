@@ -117,6 +117,40 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(kinds, {'app', 'server', 'read'})
         self.assertIn('no work list', why)
 
+    def test_carried_files_by_size_and_the_matcher_line(self):
+        spec = Path(self.tmp.name) / 'include.json'
+        spec.write_text(json.dumps({'entries': [
+            {'from': '{server}/data/holdout', 'to': 'keys/anime-release-index/data/holdout', 'group': 'keys',
+             'allow': ['holdout']},
+            {'from': '{server}/data/cloud', 'to': 'keys/anime-release-index/data/cloud', 'group': 'keys',
+             'allow': ['key'], 'include': ['ledger-token']},
+            {'from': '{app}/.local/x.mkv', 'to': 'keys/Shiru/.local/x.mkv', 'group': 'keys', 'allow': ['video']},
+            {'from': '{server}/data/nyaa', 'to': 'repos-local/anime-release-index/data/nyaa', 'group': 'server-data'},
+        ]}), encoding='utf-8')
+        write(self.paths['server'] / 'data' / 'cloud' / 'scrape.json', '{}')     # not a carried file
+        checks = pf.carried_checks(self.paths, spec)
+        self.assertEqual(len(checks), 3)
+        self.assertFalse(any(c.ok for c in checks))
+        hidden = [c for c in checks if c.name == 'hidden test set'][0]
+        self.assertEqual(hidden.kinds, {'matcher'})
+        self.assertIn('missing', hidden.line)
+        write(self.paths['server'] / 'data' / 'holdout' / 'cases.json', KEY_TEXT)
+        write(self.paths['server'] / 'data' / 'cloud' / 'ledger-token', KEY_TEXT)
+        write(self.paths['app'] / '.local' / 'x.mkv', 'v' * 10)
+        checks = pf.carried_checks(self.paths, spec)
+        self.assertTrue(all(c.ok for c in checks), [c.line for c in checks])
+        text = ' '.join(c.line for c in checks)
+        self.assertIn(f'present (1 files, {len(KEY_TEXT)} bytes)', text)
+        self.assertIn('x.mkv: present (10 bytes)', text)
+        self.assertNotIn(KEY_TEXT, text)
+        self.assertNotIn('cases.json', text)
+
+    def test_matcher_verdict_line_when_the_hidden_set_is_missing(self):
+        code, out = self.run_pf()
+        self.assertIn('Matcher versions (the server\'s full check of one): cannot run: the hidden test set is missing', out)
+        self.assertIn('The hidden test set', out)
+        self.assertIn('note    The model: set it to Opus 5.5 (claude-opus-5-5) before the coordinator starts', out)
+
     def test_bad_usage(self):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(pf.main(['--no-such-flag']), 3)

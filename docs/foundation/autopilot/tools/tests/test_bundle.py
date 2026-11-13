@@ -104,7 +104,7 @@ class Tree:
             {'from': '{app}/.local', 'to': 'old-pc-archive/Shiru-local', 'why': 'history', 'group': 'history',
              'include': ['*.md'], 'needed_for': NF},
             {'from': '{server}/.local/daytona', 'to': 'keys/anime-release-index/.local/daytona', 'why': 'keys',
-             'group': 'keys', 'include': ['key-*', 'relay-token'], 'needed_for': NF},
+             'group': 'keys', 'allow': ['key'], 'include': ['key-*', 'relay-token'], 'needed_for': NF},
         ]}), encoding='utf-8')
 
     def args(self, *extra):
@@ -602,7 +602,8 @@ class WiringTests(unittest.TestCase):
         c = json.loads(cfg.read_text(encoding='utf-8'))
         self.assertEqual(c['restart_command'][:6], ['C:/u/.local/bin/claude.exe', '--bg', '-n', 'coordinator',
                                                    '--permission-mode', 'auto'])
-        self.assertIn('README.md', c['restart_command'][6])
+        self.assertEqual(c['restart_command'][6:8], ['--model', 'claude-opus-5-5'])     # R387: Opus 5.5 runs the weekend
+        self.assertIn('README.md', c['restart_command'][-1])
         self.assertEqual(c['restart_cwd'], mb.posix(self.app))
         self.assertIn('no one has verified', buf.getvalue())
         cfg.unlink()

@@ -8,7 +8,10 @@ usage:
 
 Exit 0: everything the work list's green items need is here (with no work list: everything for app and server work).
 Exit 1: something they need is missing (each missing thing has its own line). 3 bad usage, 4 the tool itself broke.
-It reads no key: for a key it only looks whether the file is there and not empty.
+It reads no key: for a key it only looks whether the file is there and not empty. Each file of the bundle list's keys group
+(the key files, the server's two hidden test sets, the look's episode) gets a line, present or missing, by size only; a
+missing hidden test set gives "Matcher versions ...: cannot run: the hidden test set is missing". That line does not
+change the exit code.
 """
 from __future__ import annotations
 
@@ -416,6 +419,50 @@ def kit_checks(paths: dict, cfg: dict) -> list:
     return out
 
 
+def carried_checks(paths: dict, include_file: Path = None) -> list:
+    """A line for each entry of the bundle list's keys group (key files, the hidden test sets, the look's episode): present
+    or missing at its place on this PC, by size only. Nothing is opened; a hidden test set is named by its folder, file
+    count and bytes. A missing hidden test set marks matcher work as unable to run; the rest are lines that stop nothing."""
+    include_file = Path(include_file or mb.INCLUDE_FILE)
+    try:
+        spec = json.loads(include_file.read_text(encoding='utf-8'))
+    except (OSError, ValueError) as e:
+        return [Check('carried files', False, f'The bundle list {include_file.name}: could not be read ({type(e).__name__})',
+                      set(), warn=True)]
+    out = []
+    for e in spec.get('entries', []):
+        if e.get('group') != 'keys':
+            continue
+        dest = mb.dest_for(mb.fill(e['to'], paths).strip('/'), paths)
+        if dest is None:
+            continue
+        hidden = 'holdout' in (e.get('allow') or [])
+        kinds = {'matcher'} if hidden else set()
+        what = 'The hidden test set' if hidden else 'Carried file'
+        if dest.is_file():
+            size = dest.stat().st_size
+            out.append(Check(f'carried {dest.name}', True, f'{what} {mb.posix(dest)}: present ({size} bytes'
+                             + (', empty' if size == 0 else '') + ')', kinds))
+            continue
+        if dest.is_dir():
+            inc = e.get('include')
+            n = b = 0
+            for dp, _dn, fn in os.walk(dest):
+                for f in fn:
+                    rel = mb.posix(Path(dp, f).relative_to(dest))
+                    if inc and not any(mb.glob_match(rel, p) for p in inc):
+                        continue
+                    n += 1
+                    b += os.lstat(Path(dp, f)).st_size
+            ok = n > 0
+            label = f'{what} {mb.posix(dest)}/: ' + (f'present ({n} files, {b} bytes)' if ok else 'missing (the folder holds none of its files)')
+            out.append(Check('hidden test set' if hidden else f'carried {dest.name}', ok, label, kinds))
+            continue
+        out.append(Check('hidden test set' if hidden else f'carried {dest.name}', False,
+                         f'{what} {mb.posix(dest)}: missing (it comes in the keys folder of a zip made with --with-keys)', kinds))
+    return out
+
+
 def manifest_checks(manifest_path: Path, paths: dict, record_path: Path) -> list:
     try:
         man = json.loads(manifest_path.read_text(encoding='utf-8'))
@@ -504,11 +551,14 @@ def main(argv=None) -> int:
         checks += exact_check_lines(paths)
         checks += kit_checks(paths, cfg)
         checks += task_checks()
+        checks += carried_checks(paths)
         for m in a.manifest or []:
             checks += manifest_checks(Path(m), paths, mb.AUTOPILOT / 'state' / 'setup-record.json')
         for c in checks:
             mark = 'ok     ' if c.ok else ('note   ' if c.warn else 'MISSING')
             print(f'{mark} {c.line}')
+        print('note    The model: set it to Opus 5.5 (claude-opus-5-5) before the coordinator starts, and for every chat and '
+              'helper it starts ("Opus 5.5 runs the weekend", R387). No tool can read which model a chat runs on.')
         stop = mb.AUTOPILOT / 'state' / 'STOP'
         if stop.is_file():
             print('note    The stop flag is set (state/STOP): nothing may start until it is cleared.')
@@ -521,6 +571,11 @@ def main(argv=None) -> int:
         srv_miss = missing_for('server')
         print('Server and matcher changes: ' + ('can run' if not srv_miss else
               'read-only (no change can be checked), missing: ' + '; '.join(c.name for c in srv_miss)))
+        matcher_miss = missing_for('matcher')
+        print('Matcher versions (the server\'s full check of one): ' + (
+            'can run' if not matcher_miss and srv_miss == [] else
+            'cannot run: the hidden test set is missing' if matcher_miss else
+            'cannot run: the server changes above cannot run'))
         read_miss = missing_for('read')
         print('Read-only items: ' + ('can run' if not read_miss else 'cannot run, missing: ' + '; '.join(c.name for c in read_miss)))
         print('Deploys: no tool deploys. The Coolify sign-in cannot be checked by any tool; only you hold it.')

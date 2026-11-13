@@ -95,7 +95,8 @@ class DataTree(Tree):
              'needed_for': NF},
         ]
         # the real list's entry for data/cloud, as it is written in bundle-include.json
-        spec['entries'] += [e for e in real_spec()['entries'] if e['from'] == '{server}/data/cloud']
+        spec['entries'] += [e for e in real_spec()['entries'] if e['from'] == '{server}/data/cloud'
+                            and e.get('group') != 'keys']    # its keys entry is tried in CarriedTree
         self.include.write_text(json.dumps(spec), encoding='utf-8')
 
 
@@ -248,6 +249,174 @@ class StreamPlaceTests(unittest.TestCase):
             self.assertFalse(list((tmp / 'out').glob('*.bundle-part')))
 
 
+EPISODE = '[Look] Sousou no Frieren - 01 [720p].mkv'
+S_ = 'repos-local/anime-release-index'
+
+
+class CarriedTree(DataTree):
+    """DataTree plus made-up copies of the four carried kinds, the real list's keys entries for them, the real
+    code-reduction entry, and other entries that try to reach the same files with an "allow" of their own."""
+
+    def __init__(self, base: Path):
+        super().__init__(base)
+        write(self.server / 'data' / 'harness' / 'local' / 'holdout-2026-10-09' / 'ids.txt', HIDDEN_TEXT)
+        for k in ('amenzb.key', 'aninzb.key', 'nzbfinder.key'):
+            write(self.server / '.local' / 'usenet' / k, KEY_TEXT)
+        write(self.server / '.local' / 'usenet' / 'notes.md', 'not a key')
+        write(self.server / '.local' / 'decodo' / 'credentials-dc.json', KEY_TEXT)
+        write(self.server / 'data' / 'harness' / 'local' / 'decodo' / 'credentials.json', KEY_TEXT)
+        write(self.app / '.local' / 'usenet' / 'amenzb.key', KEY_TEXT)
+        write(self.app / '.local' / 'usenet' / 'amenzb-usage.json', '{"day": 1}')
+        write(self.app / '.local' / 'usenet' / 'nzbfinder.key', KEY_TEXT)
+        write(self.app / '.local' / 'decodo' / 'credentials.json', KEY_TEXT)
+        write(self.app / '.local' / 'decodo' / 'credentials-dc.json', KEY_TEXT)
+        write(self.app / '.local' / 'code-reduction' / 'e45-look' / 'look.mjs', '// look')
+        write(self.app / '.local' / 'code-reduction' / 'e45-look' / EPISODE, size=3000)
+        spec = json.loads(self.include.read_text(encoding='utf-8'))
+        real = real_spec()['entries']
+        spec['entries'] += [e for e in real if e.get('group') == 'keys' and e['from'] != '{server}/.local/daytona']
+        spec['entries'] += [e for e in real if e['from'] == '{app}/.local/code-reduction']
+        spec['entries'] += [      # other entries asking to lift a refusal: the packer ignores their "allow"
+            {'from': '{server}/data/holdout', 'to': f'{S_}/data/holdout-copy', 'why': 'try', 'group': 'base',
+             'allow': ['holdout'], 'needed_for': NF},
+            {'from': '{server}/data/harness/local', 'to': f'{S_}/data/harness/local', 'why': 'try',
+             'group': 'registry-data', 'include': ['holdout-2026-10-09/**'], 'allow': ['holdout'], 'needed_for': NF},
+            {'from': '{app}/.local/code-reduction/e45-look', 'to': 'repos-local/Shiru/.local/e45-copy', 'why': 'try',
+             'group': 'base', 'allow': ['video'], 'needed_for': NF},
+            {'from': '{server}/data/cloud', 'to': f'{S_}/cloud-copy', 'why': 'try', 'group': 'server-data',
+             'include': list(CLOUD_KEYS), 'allow': ['key', 'env'], 'needed_for': NF},
+            {'from': '{server}/.local/usenet', 'to': f'{S_}/.local/usenet', 'why': 'try', 'group': 'history',
+             'allow': ['key'], 'needed_for': NF},
+            {'from': '{app}/.local/decodo/credentials.json', 'to': 'repos-local/Shiru/.local/decodo/credentials.json',
+             'why': 'try', 'group': 'base', 'allow': ['key'], 'needed_for': NF},
+        ]
+        self.include.write_text(json.dumps(spec), encoding='utf-8')
+
+
+def carried(name: str) -> bool:
+    """A zip path of something only the keys group may carry."""
+    last = name.rsplit('/', 1)[-1]
+    return ('holdout' in name or last.endswith('.mkv') or last in CLOUD_KEYS or last.endswith('.key')
+            or last.startswith('credentials'))
+
+
+class CarriedTests(unittest.TestCase):
+    ALL = ['--with-registry-data', '--with-server-data', '--with-history']
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name)
+        self.t = CarriedTree(self.base / 'src')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def names(self, z):
+        with zipfile.ZipFile(z) as zf:
+            return zf.namelist()
+
+    def assert_nothing_shown(self, out):
+        self.assertNotIn(KEY_TEXT, out)
+        self.assertNotIn(HIDDEN_TEXT, out)
+        for inside in ('cases.json', 'ids.txt'):     # no name found inside a hidden test set is listed
+            self.assertNotIn(inside, out)
+
+    def test_with_keys_they_travel_under_keys_and_only_there(self):
+        z = self.base / 'k.zip'
+        code, out = call(mb.main, ['--out', str(z), '--with-keys', *self.ALL, *self.t.args()])
+        self.assertEqual(code, 0, out)
+        names = self.names(z)
+        for want in ('keys/anime-release-index/data/holdout/cases.json',
+                     'keys/anime-release-index/data/harness/local/holdout-2026-10-09/holdout.json',
+                     'keys/anime-release-index/data/harness/local/holdout-2026-10-09/ids.txt',
+                     *(f'keys/anime-release-index/data/cloud/{k}' for k in CLOUD_KEYS),
+                     'keys/anime-release-index/.local/usenet/amenzb.key',
+                     'keys/anime-release-index/.local/decodo/credentials-dc.json',
+                     'keys/anime-release-index/data/harness/local/decodo/credentials.json',
+                     'keys/Shiru/.local/usenet/amenzb.key', 'keys/Shiru/.local/usenet/amenzb-usage.json',
+                     'keys/Shiru/.local/decodo/credentials.json', 'keys/Shiru/.local/decodo/credentials-dc.json',
+                     f'keys/Shiru/.local/code-reduction/e45-look/{EPISODE}'):
+            self.assertIn(want, names)
+        self.assertNotIn('keys/anime-release-index/.local/usenet/notes.md', names)       # the include holds
+        self.assertNotIn('keys/Shiru/.local/usenet/nzbfinder.key', names)
+        stray = [n for n in names if carried(n) and not n.startswith('keys/')]
+        self.assertEqual(stray, [])                                  # the other entries' "allow" counted for nothing
+        self.assertIn('repos-local/Shiru/.local/code-reduction/e45-look/look.mjs', names)
+        self.assertIn('(its "allow" counts only in the keys group)', out)
+        self.assertIn('a hidden test set: 2 files', out)
+        self.assert_nothing_shown(out)
+        with zipfile.ZipFile(z) as zf:
+            man = json.loads(zf.read('MANIFEST.json'))
+            by = {f['path']: f for f in man['files']}
+            f = by['keys/anime-release-index/data/holdout/cases.json']
+            self.assertEqual(f['size'], len(HIDDEN_TEXT))
+            self.assertEqual(len(f['sha256']), 64)
+            self.assertEqual(zf.getinfo(f'keys/Shiru/.local/code-reduction/e45-look/{EPISODE}').compress_type,
+                             zipfile.ZIP_STORED)
+            readme = zf.read('README-FIRST.txt').decode('utf-8')
+        self.assertNotIn('by hand', readme)
+        self.assertIn('hidden test sets', readme)
+
+    def test_without_keys_none_of_them_is_packed(self):
+        z = self.base / 'n.zip'
+        code, out = call(mb.main, ['--out', str(z), *self.ALL, *self.t.args()])
+        self.assertEqual(code, 0, out)
+        names = self.names(z)
+        self.assertEqual([n for n in names if carried(n) or n.startswith('keys/')], [])
+        self.assertIn('a hidden test set: never packed', out)
+        self.assertIn('a video file', out)
+        self.assertIn('looks like a key', out)
+        self.assert_nothing_shown(out)
+
+    def test_dry_run_lists_paths_and_sizes_only(self):
+        code, out = call(mb.main, ['--dry-run', '--with-keys', *self.t.args()])
+        self.assertEqual(code, 0, out)
+        self.assertIn(f'keys/anime-release-index/data/cloud/coolify.env  {len(KEY_TEXT)} bytes', out)
+        self.assertIn(f'keys/Shiru/.local/code-reduction/e45-look/{EPISODE}  3000 bytes', out)
+        self.assertIn('keys/anime-release-index/data/holdout/  (a hidden test set: 1 files, '
+                      f'{len(HIDDEN_TEXT)} bytes; names not listed)', out)
+        self.assert_nothing_shown(out)
+        code, out = call(mb.main, ['--dry-run', *self.t.args()])
+        self.assertIn('Keys: not packed', out)
+
+    def test_data_zip_holds_none_of_them_and_setup_places_them(self):
+        a, d = self.base / 'a.zip', self.base / 'd.zip'
+        code, out = call(mb.main, ['--out', str(a), '--out-data', str(d), '--with-keys', '--with-registry-data',
+                                   *self.t.args()])
+        self.assertEqual(code, 0, out)
+        self.assertIn('none into the data zip', out)
+        na, nd = self.names(a), self.names(d)
+        self.assertEqual([n for n in nd if carried(n) or n.startswith('keys/')], [])
+        self.assertIn('keys/anime-release-index/data/holdout/cases.json', na)
+        root = self.base / 'dst'
+        paths = mb.resolve_paths({}, {'app': str(root / 'Shiru'), 'server': str(root / 'anime-release-index'),
+                                      'guards': str(root / 'shiru-guards'), 'home': str(self.base / 'newhome')})
+        buf = io.StringIO()
+        with zipfile.ZipFile(a) as za, contextlib.redirect_stdout(buf):
+            rec, problems = sp.unpack(za, json.loads(za.read('MANIFEST.json')), paths)
+        out = buf.getvalue()
+        self.assertEqual(problems, [])
+        srv, app = Path(paths['server']), Path(paths['app'])
+        for rel_src, placed in ((self.t.server / 'data' / 'holdout' / 'cases.json', srv / 'data' / 'holdout' / 'cases.json'),
+                                (self.t.server / 'data' / 'cloud' / 'ledger-token', srv / 'data' / 'cloud' / 'ledger-token'),
+                                (self.t.app / '.local' / 'decodo' / 'credentials.json',
+                                 app / '.local' / 'decodo' / 'credentials.json'),
+                                (self.t.app / '.local' / 'code-reduction' / 'e45-look' / EPISODE,
+                                 app / '.local' / 'code-reduction' / 'e45-look' / EPISODE)):
+            self.assertEqual(placed.read_bytes(), rel_src.read_bytes(), placed)
+        self.assertIn('hidden test set placed: ' + mb.posix(srv / 'data' / 'holdout') + ' (1 files', out)
+        self.assertIn('key file placed: ledger-token', out)
+        self.assert_nothing_shown(out)
+
+    def test_an_unknown_allow_is_refused(self):
+        spec = json.loads(self.t.include.read_text(encoding='utf-8'))
+        spec['entries'][-1]['allow'] = ['everything']
+        self.t.include.write_text(json.dumps(spec), encoding='utf-8')
+        code, out = call(mb.main, ['--dry-run', *self.t.args()])
+        self.assertEqual(code, 3, out)
+        self.assertIn('"allow"', out)
+
+
 @unittest.skipUnless(shutil.which('git'), 'git is not installed')
 class BranchBundleTests(unittest.TestCase):
     def setUp(self):
@@ -353,14 +522,43 @@ class RealListTests(unittest.TestCase):
     def test_no_entry_names_a_hidden_test_set_or_a_key(self):
         for e in self.spec['entries']:
             text = json.dumps([e['from'], e.get('include') or []]).lower()
+            if e.get('group') == 'keys':
+                self.assertTrue(e.get('allow'), e['from'])          # every keys entry says which refusal it lifts
+                if 'holdout' in text:
+                    self.assertEqual(e['allow'], ['holdout'], e['from'])
+                continue
+            self.assertNotIn('allow', e, e['from'])                 # no other entry even asks
             self.assertNotIn('holdout', text, e['from'])
-            if e.get('group') != 'keys':
-                for k in CLOUD_KEYS + ('.local/usenet', '.local/decodo', 'credentials', '.al-token'):
-                    self.assertNotIn(k, text, e['from'])
-        cloud = [e for e in self.spec['entries'] if e['from'] == '{server}/data/cloud']
+            for k in CLOUD_KEYS + ('.local/usenet', '.local/decodo', 'credentials', '.al-token'):
+                self.assertNotIn(k, text, e['from'])
+        cloud = [e for e in self.spec['entries'] if e['from'] == '{server}/data/cloud' and e.get('group') != 'keys']
         self.assertEqual(len(cloud), 1)
         for k in CLOUD_KEYS:
             self.assertIn(k, cloud[0]['exclude'])
+
+    def test_the_four_carried_kinds_are_keys_entries(self):
+        keys = {e['to']: e for e in self.spec['entries'] if e.get('group') == 'keys'}
+        want = {
+            'keys/anime-release-index/data/holdout': ['holdout'],
+            'keys/anime-release-index/data/harness/local/holdout-2026-10-09': ['holdout'],
+            'keys/anime-release-index/data/cloud': ['key'],
+            'keys/anime-release-index/.local/usenet': ['key'],
+            'keys/anime-release-index/.local/decodo/credentials-dc.json': ['key'],
+            'keys/anime-release-index/data/harness/local/decodo/credentials.json': ['key'],
+            'keys/Shiru/.local/decodo/credentials.json': ['key'],
+            'keys/Shiru/.local/code-reduction/e45-look/[Look] Sousou no Frieren - 01 [720p].mkv': ['video'],
+        }
+        for to, allow in want.items():
+            self.assertIn(to, keys)
+            self.assertEqual(keys[to]['allow'], allow, to)
+        self.assertEqual(sorted(keys['keys/anime-release-index/data/cloud']['include']), sorted(CLOUD_KEYS))
+        paths = mb.resolve_paths({}, {'app': 'C:/n/Shiru', 'server': 'C:/n/anime-release-index'})
+        for e in keys.values():                                     # each lands at the same place in its repo
+            repo, _, rel = e['from'].partition('}/')
+            root = {'{app': 'C:/n/Shiru', '{server': 'C:/n/anime-release-index'}[repo]
+            self.assertEqual(mb.posix(mb.dest_for(e['to'], paths)), f'{root}/{rel}', e)
+        text = json.dumps(self.spec['left_behind'])
+        self.assertNotIn('by hand', text)
 
     def test_branch_bundles_name_existing_users(self):
         bb = self.spec.get('branch_bundles') or []

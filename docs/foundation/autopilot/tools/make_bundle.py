@@ -18,7 +18,9 @@ What goes in is read from ../bundle-include.json. The zip holds, each under a to
   repos-local/anime-release-index/... files for the server repo's folder
   guards/                             the guard checks folder, and guards-history/guards.bundle (its git history)
   claude-home/                        the handbook's global rules, the command guard, the hill-climb skill
-  keys/                               only with --with-keys; listed by name and size, never shown
+  keys/                               only with --with-keys (always in the first zip, never in the data zip): the key files,
+                                      the hidden test sets and the one real episode the looks play; listed by name and size
+                                      (a hidden test set by its folder, file count and bytes only), never shown
   old-pc-archive/                     only with --with-history: the old PC's rules, memory, notes and stop notes, as history;
                                       unpacked beside the repos, never where a chat loads it by itself
   kit/                                these three tools, so setup runs straight from the unpacked zip
@@ -27,9 +29,13 @@ What goes in is read from ../bundle-include.json. The zip holds, each under a to
 Never packed: node_modules, .git, .claude and .cursor folders, build output, chat transcripts, links and junctions (listed
 as skipped, never followed), files named CLAUDE.md or AGENTS.md (a chat would load them as live rules; only entries marked
 rules_file may carry one), the old PC's account state (settings, plugins, scheduled tasks, retired hooks), anything that
-looks like a key outside the keys group (also *.env, *-key and Cookies files), the hidden test sets (any folder named
-holdout or holdout-...: never walked into), video files (real episodes never travel), files over the size limit unless the
-list raises it.
+looks like a key (also *.env, *-key and Cookies files), the hidden test sets (any folder named holdout or holdout-...:
+never walked into), video files, files over the size limit unless the list raises it.
+The three refusals "key", "holdout" and "video" are lifted for one entry only by its own "allow" field (for example
+"allow": ["key"]), and only when that entry is in the keys group (packed only with --with-keys); an "allow" on any other
+entry counts for nothing, so the same file reached through another entry is still refused ("env" is read as "key").
+Nothing of a key or a hidden test set is ever opened or printed: the packer copies the bytes and the manifest records
+size and checksum.
 Exit codes: 0 fine, 1 something the list needs is missing, 3 bad usage, 4 the tool itself broke.
 """
 from __future__ import annotations
@@ -94,6 +100,9 @@ KEYLIKE = ['*.key', 'key-*', '*token', '*token.txt', '*token.json', 'relay-token
 PARKED_README = 'repos-local/Shiru/.local/parked-work/README.md'
 PARKED_DIR = 'repos-local/Shiru/.local/parked-work'
 TEXT_SUFFIXES = {'.md', '.py', '.mjs', '.cjs', '.js', '.sh', '.ps1', '.json', '.txt', '.html', '.tsv', '.yml', '.yaml', '.toml'}
+# Refusals one keys-group entry may lift for itself with "allow" ("env" is another word for "key").
+ALLOWABLE = {'key', 'env', 'holdout', 'video'}
+HIDDEN_WHY = 'a hidden test set: never packed, never opened (it travels only through its own keys entry, with --with-keys)'
 DEFAULT_MAX_FILE_MB = 100
 DEFAULT_STORE_OVER_MB = 50
 REPARSE = getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0x400)
@@ -246,6 +255,9 @@ def collect_entry(entry: dict, paths: dict, global_max_mb: float):
     rules_ok = bool(entry.get('rules_file'))
     home = Path(paths['home']) if paths.get('home') else None
     files, skipped, links = [], [], []
+    asked = {'key' if a == 'env' else a for a in (entry.get('allow') or [])}
+    allow = asked if group == 'keys' else set()          # honoured only in the keys group, only for this entry
+    not_here = ' (its "allow" counts only in the keys group)' if asked and group != 'keys' else ''
 
     def home_never(fp: Path):
         if home is None:
@@ -261,8 +273,8 @@ def collect_entry(entry: dict, paths: dict, global_max_mb: float):
         return None
     if is_link(src):
         return files, skipped, [posix(src)], False
-    if is_hidden_test(src.parts[:-1] if src.is_file() else src.parts):
-        return files, [(posix(src), 'a hidden test set: never packed, never opened (the owner carries it by hand)')], links, False
+    if is_hidden_test(src.parts[:-1] if src.is_file() else src.parts) and 'holdout' not in allow:
+        return files, [(posix(src), HIDDEN_WHY + not_here)], links, False
     if not src.exists():
         return files, skipped, links, True
 
@@ -287,11 +299,12 @@ def collect_entry(entry: dict, paths: dict, global_max_mb: float):
         if suf in SKIP_SUFFIXES:
             skipped.append((posix(fp), SKIP_SUFFIXES[suf]))
             return
-        if suf in VIDEO_SUFFIXES:
-            skipped.append((posix(fp), 'a video file: real episode files never travel'))
+        if suf in VIDEO_SUFFIXES and 'video' not in allow:
+            skipped.append((posix(fp), 'a video file: an episode travels only through its own keys entry' + not_here))
             return
-        if group != 'keys' and looks_like_key(name):
-            skipped.append((posix(fp), 'looks like a key: keys go only through the keys list with --with-keys'))
+        if looks_like_key(name) and 'key' not in allow:
+            skipped.append((posix(fp), 'looks like a key: keys go only through a keys entry that allows them, with --with-keys'
+                            + not_here))
             return
         try:
             st = os.lstat(fp)
@@ -325,8 +338,8 @@ def collect_entry(entry: dict, paths: dict, global_max_mb: float):
                 continue
             if include and not any(could_hold(rel, p) for p in include):
                 continue        # no include pattern reaches into this folder: do not go down
-            if HIDDEN_TEST_RE.match(d):
-                skipped.append((posix(full), 'a hidden test set: never packed, never opened (the owner carries it by hand)'))
+            if HIDDEN_TEST_RE.match(d) and 'holdout' not in allow:
+                skipped.append((posix(full), HIDDEN_WHY + not_here))
                 continue
             why = home_never(full / 'x')
             if why:
@@ -443,6 +456,10 @@ def plan(paths: dict, include_file: Path, with_keys: bool, with_server_data: boo
         g = e.get('group', 'base')
         if g not in GROUPS:
             raise Usage(f'unknown group "{g}" in {include_file.name}')
+        bad = [a for a in (e.get('allow') or []) if a not in ALLOWABLE]
+        if bad or not isinstance(e.get('allow', []), list):
+            raise Usage(f'the entry {e["from"]} in {include_file.name} has an "allow" that is not a list of '
+                        f'{", ".join(sorted(ALLOWABLE))}: {bad or e.get("allow")}')
         if g not in groups:
             off.append(e)
             continue
@@ -514,8 +531,10 @@ old PC, the guard checks, the working rules for chats, and (only if it was made 
    itself. It is history to look things up in, not rules: a new start reads the foundation pages and the handbook.
 4. Many older tools name the folder D:/Projekty directly. setup_pc.py explains this and prints the one command that
    makes D:/Projekty lead to your folder; it runs it only when you add --map-drive.
-5. Keys: if this zip has a keys folder, setup_pc.py puts each key file where the tools look for it and prints only its
-   name and size. Never send this zip to anyone.
+5. Keys: if this zip has a keys folder (made with --with-keys), it holds the key files, the two hidden test sets of the
+   server repo (data/holdout and data/harness/local/holdout-2026-10-09) and the one real episode the looks play.
+   setup_pc.py puts each at the same path in its repo as on the old PC and prints only its name and size (a hidden test
+   set only by its folder, file count and bytes; never open it). Never send this zip to anyone and never upload it.
 
 6. The recorded data (only if the zip was made with --with-server-data or --with-registry-data) may be in a second zip
    made with --out-data. Give it to setup as --zip-data <that zip> next to --zip; MANIFEST.json says whether one was made.
@@ -530,8 +549,8 @@ DATA_README_TEXT = """READ ME FIRST (the data zip)
 This second zip holds only recorded data for the server repo's folder (the site listing copies and the data the waiting
 fixes of the registry read). It is placed by setup_pc.py together with the first zip:
      python kit/setup_pc.py --zip <the first zip> --zip-data <this zip> --root <folder for the repos>
-(kit/ is in the first zip). MANIFEST.json here lists every file with its size and checksum. It holds no key: the key
-files of data/cloud are left out by name and travel by hand.
+(kit/ is in the first zip). MANIFEST.json here lists every file with its size and checksum. It holds no key and no hidden
+test set: the key files of data/cloud are left out of it by name, and they travel in the first zip's keys folder.
 """
 
 
@@ -547,7 +566,7 @@ class _ZipWriter:
         self.files = []
 
     def put_file(self, src: Path, arc: str, size: int, mtime: float, group: str):
-        ct = zipfile.ZIP_STORED if (size > self.store_over or src.suffix.lower() in COMPRESSED_SUFFIXES) \
+        ct = zipfile.ZIP_STORED if (size > self.store_over or src.suffix.lower() in COMPRESSED_SUFFIXES | VIDEO_SUFFIXES) \
             else zipfile.ZIP_DEFLATED
         dt = _dt.datetime.fromtimestamp(max(mtime, 315532800 + 86400))
         zi = zipfile.ZipInfo(arc, date_time=dt.timetuple()[:6])
@@ -698,13 +717,40 @@ def size_classes(p: dict, store_over_mb: float = DEFAULT_STORE_OVER_MB, groups=N
             continue
         for src, _, size, _ in e['files']:
             out['files'] += 1
-            if src.suffix.lower() in COMPRESSED_SUFFIXES:
+            if src.suffix.lower() in COMPRESSED_SUFFIXES | VIDEO_SUFFIXES:
                 out['stored_compressed'] += size
             elif size > store_over_mb * 1048576:
                 out['stored_large'] += size
             else:
                 out['deflated'] += size
     return out
+
+
+def hidden_folder(zip_path: str):
+    """The zip path of the hidden test set folder a file sits in, or None."""
+    parts = zip_path.split('/')
+    for i, x in enumerate(parts[:-1]):
+        if HIDDEN_TEST_RE.match(x):
+            return '/'.join(parts[:i + 1])
+    return None
+
+
+def keys_lines(keys) -> list:
+    """One line per key file (zip path and size); a hidden test set as one line for its folder (file count and bytes),
+    so no name inside it is ever listed."""
+    lines, hidden = [], {}
+    for _src, arc, size, _ in keys:
+        h = hidden_folder(arc)
+        if h is None:
+            lines.append(f'{arc}  {size} bytes')
+            continue
+        if h not in hidden:
+            hidden[h] = [0, 0]
+            lines.append(h)
+        hidden[h][0] += 1
+        hidden[h][1] += size
+    return [f'{l}/  (a hidden test set: {hidden[l][0]} files, {hidden[l][1]} bytes; names not listed)' if l in hidden else l
+            for l in lines]
 
 
 def report(p: dict, hard: dict, with_keys: bool, out=None, out_data: bool = False):
@@ -737,9 +783,10 @@ def report(p: dict, hard: dict, with_keys: bool, out=None, out_data: bool = Fals
     w('Ten largest parts: ' + '; '.join(f'{part_label(e)} {human(e["bytes"])}' for e in big))
     keys = [f for e in p['entries'] if e['entry'].get('group') == 'keys' for f in e['files']]
     if with_keys:
-        w(f'Keys ({len(keys)} files, names and sizes only):')
-        for src, arc, size, _ in keys:
-            w(f'  {arc}  {size} bytes')
+        w(f'Keys group ({len(keys)} files, {human(sum(f[2] for f in keys))}, into the first zip'
+          + (', none into the data zip' if out_data else '') + '; names and sizes only):')
+        for line in keys_lines(keys):
+            w(f'  {line}')
     else:
         w('Keys: not packed (add --with-keys to pack them).')
     if p['off']:
