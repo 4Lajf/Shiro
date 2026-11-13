@@ -293,12 +293,14 @@
     {/if}
 
     {#if view === 'list'}
+      <!-- What to type stands above the field (as a hint inside it, it was gone with the first digit). -->
+      <div class="ov-field-label ov-add-label" id="ov-add-label-{mode}">Number at the end of the show's AniList address</div>
       <div class="ov-toolbar input-group w-full">
         <input
           class="form-control bg-dark"
           type="number"
           min="1"
-          placeholder="Number at the end of the show's AniList address"
+          aria-labelledby="ov-add-label-{mode}"
           bind:value={addIdDraft}
           on:keydown={(e) => { if (e.key === 'Enter') resolveAddId() }}
         />
@@ -559,6 +561,20 @@
   }
   .ov-toolbar {
     margin: 1rem 0 0.85rem;
+  }
+  .ov-add-label {
+    margin-top: 1rem;
+  }
+  .ov-add-label + .ov-toolbar {
+    margin-top: 0;
+  }
+  /* On the Settings page the label looks like the names over the Usenet fields beside it. */
+  .ov-panel.ov-embedded .ov-add-label {
+    margin-top: 0;
+    margin-bottom: 0.4rem;
+    font-size: 1.3rem;
+    font-weight: 400;
+    color: var(--dm-muted-text-color);
   }
   /* The editor wears the app's dropdown panel (--tip-*), like its menus and tooltips. */
   .ov-editor {

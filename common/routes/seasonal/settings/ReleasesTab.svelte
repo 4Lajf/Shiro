@@ -169,7 +169,7 @@
 <!-- One trust setting (owner 2026-11-03: "only one level and one setting"): Nyaa's flag on the uploader, a release listed on SeaDex
      (owner 2026-11-06: "SeaDex is trusted (also make that clear in the trust settings)"), plus the groups the user adds by name
      ("a derived from name release group not like a trusted nyaa flag on an account"); safety checks run on all three. -->
-<SettingCard title="Trusted Downloads" description="Trusted means the uploader is marked as trusted on Nyaa, the download is listed on SeaDex (a site where fans pick the best version), or it carries the name of a group you add here. A group you add is recognised only by its name in the file name, so anyone can upload under it; safety checks run on every download.">
+<SettingCard title="Trusted Downloads" description="Trusted means the uploader is marked as trusted on Nyaa, the download is listed on SeaDex (a site where fans pick the best version), or it carries the name of a group you add here. A group you add is recognised only by its name in the file name, so anyone can upload under it; safety checks run on every download. &quot;Untrusted Downloads&quot; decides when automatic downloads take the rest.">
   <div class="d-flex flex-column fields w-md-400 w-full">
     <div class="field">
       <label class="field-label mb-0" for="seasonal-trusted-groups">Trusted Groups</label>
@@ -184,7 +184,7 @@
       />
     </div>
     <div class="field">
-      <label class="field-label mb-0" for="seasonal-allow-untrusted">Untrusted Downloads, Taken Automatically</label>
+      <label class="field-label mb-0" for="seasonal-allow-untrusted">Untrusted Downloads</label>
       <select
         class="form-control bg-dark w-full text-truncate"
         id="seasonal-allow-untrusted"

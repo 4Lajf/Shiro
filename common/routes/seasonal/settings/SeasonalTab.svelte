@@ -1,5 +1,5 @@
 <script>
-  import { Eraser, ChevronUp, ChevronDown } from 'lucide-svelte'
+  import { ChevronUp, ChevronDown } from 'lucide-svelte'
   import { click } from '@/modules/lib/click.js'
   import { toast } from 'svelte-sonner'
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
@@ -161,21 +161,13 @@
 </SettingCard>
 
 <SettingCard title="Folder for Automatic Downloads" description="Where automatically downloaded episodes are saved. Empty uses the Download Location in Settings → Client. These episodes are kept after you watch them.">
-  <div class="input-group w-400 mw-full flex-nowrap">
-    <div class="input-group-prepend">
-      <button type="button" use:click={setDownloadPath} class="btn btn-primary input-group-append d-flex align-items-center justify-content-center">
-        <span>Select Folder</span>
-      </button>
-    </div>
-    {#if !SUPPORTS.isAndroid}
-      <input type="url" class="form-control bg-dark mw-100 text-truncate folder-field" readonly value={settings.seasonal.downloadPath || ''} placeholder="Download Location" />
-    {:else}
-      <input type="text" class="form-control bg-dark mw-100 text-truncate folder-field" value={settings.seasonal.downloadPath || ''} disabled={true} placeholder="Download Location" />
-    {/if}
-    <div class="input-group-prepend">
-      <button type="button" use:click={clearDownloadPath} disabled={!settings.seasonal.downloadPath} class="btn btn-danger btn-square input-group-append px-5 d-flex align-items-center" title="Use the Download Location">
-        <Eraser size="1.8rem" />
-      </button>
+  <!-- The chosen folder is shown whole, on as many lines as it needs: squeezed between two buttons it had 104 px, about 16
+       letters. Both buttons carry their words: the second was an eraser icon whose only name was a hover text. -->
+  <div class="folder">
+    <div class="folder-path" class:unset={!settings.seasonal.downloadPath}>{settings.seasonal.downloadPath || 'Download Location'}</div>
+    <div class="folder-buttons">
+      <button type="button" use:click={setDownloadPath} class="btn btn-primary">Select Folder</button>
+      <button type="button" use:click={clearDownloadPath} disabled={!settings.seasonal.downloadPath} class="btn btn-primary">Clear</button>
     </div>
   </div>
 </SettingCard>
@@ -198,7 +190,7 @@
 <div class="usenet-settings">
   <h4 class="mb-10 font-weight-bold">Usenet</h4>
   <p class="text-muted mb-15 wm-1200">
-    Optional. Usenet is a paid download network, separate from torrents. With it Shiru can also download episodes from there, when you choose one yourself and automatically. You need an account with a Usenet provider, or the app SABnzbd or NZBGet.
+    Optional. Usenet is a paid download network, separate from torrents. With it Shiru can also download episodes from there, both the ones you choose yourself and the automatic ones. With a Usenet provider filled in, Shiru downloads them itself; without one, they go to the app SABnzbd or NZBGet, which is also used for downloads that need repair or unpacking.
   </p>
 
   <button
@@ -212,7 +204,7 @@
   </button>
 
   {#if usenetSetupOpen}
-    <SettingCard title="Enable Usenet" description="Turn on once a Usenet provider, SABnzbd or NZBGet is filled in below.">
+    <SettingCard title="Enable Usenet" description="Turn on once a provider or an app is filled in below.">
       <div class="custom-switch fit-content">
         <input
           type="checkbox"
@@ -228,7 +220,7 @@
       </div>
     </SettingCard>
 
-    <SettingCard title="Torrent or Usenet First" description="When an episode can be downloaded both ways: which one a click uses, and which one automatic downloads use when both are equally good. Automatic: the torrent when people are sharing it.">
+    <SettingCard title="Torrent or Usenet First" description="When an episode can be downloaded both ways: which one a click uses, and which one automatic downloads use when both are equally good. Automatic: the torrent when people are sharing it, Usenet when nobody is.">
       <select
         class="form-control bg-dark w-250 mw-full text-truncate"
         value={settings.seasonal.usenet.preferDelivery || 'auto'}
@@ -248,7 +240,7 @@
 
     <!-- Owner 2026-11-01: "What is a news provider? it does not explain that and for what it is needed". The built-in downloader reads
          these (`usenet.provider`, usenetReady.js); nothing could set them before. -->
-    <SettingCard title="Usenet Provider" description="The paid account your Usenet downloads come from. With one, Shiru downloads them itself; without one, they go to SABnzbd or NZBGet." stacked={true}>
+    <SettingCard title="Usenet Provider" description="The paid account your Usenet downloads come from." stacked={true}>
       <div class="field-block provider-grid">
         <div class="field-row provider">
           <label class="field mb-0 span-2">
@@ -292,7 +284,7 @@
       </div>
     </SettingCard>
 
-    <SettingCard title="Usenet App" description="SABnzbd or NZBGet on this computer or your network. Used when no provider is set, and for downloads that need repair or unpacking." stacked={true}>
+    <SettingCard title="Usenet App" description="SABnzbd or NZBGet, on this computer or your network." stacked={true}>
       <div class="field-block field-rows">
         <div class="field-row app">
           <label class="field mb-0">
@@ -481,11 +473,34 @@
     margin-top: auto !important;
     margin-bottom: auto !important;
   }
-  /* The folder field between its two buttons is 104 px wide: with the app's 6 px at each side its hint "Download Location"
-     (94 px) was cut off by 2 px. */
-  .folder-field {
-    padding-left: 0.5rem !important;
-    padding-right: 0.5rem !important;
+  /* The folder: its path in a box like a field's, as high as the path needs; under it the two buttons, half the column each. */
+  .folder {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .folder-path {
+    display: flex;
+    align-items: center;
+    min-height: 3.2rem;
+    padding: 0.5rem 0.8rem;
+    border-radius: 0.4rem;
+    background-color: var(--dark-color);
+    font-size: 1.4rem;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+  .folder-path.unset {
+    color: hsla(var(--white-color-hsl), 0.45);
+  }
+  .folder-buttons {
+    display: flex;
+    gap: 0.5rem;
+  }
+  .folder-buttons .btn {
+    flex: 1 1 0;
+    min-width: 0;
   }
   .setup-toggle {
     height: 5rem;
