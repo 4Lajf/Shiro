@@ -1,4 +1,5 @@
-// When AutoGrab's next check comes after one that failed (pollRetry.js), and that client.js's poll timer uses it.
+// When AutoGrab's next check comes after one that failed (pollRetry.js). That client.js's poll timer follows it is checked on the
+// running client by scripts/autograb-poll-selftest.mjs ("the poll timer follows pollRetry.js").
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/pollRetry.selftest.mjs
 import assert from 'node:assert/strict'
 import { afterCheck, RETRY_SEC, RETRY_MAX } from './pollRetry.js'

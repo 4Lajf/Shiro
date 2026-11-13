@@ -41,7 +41,11 @@ export default { net, ipcMain, app }
 `)
 const stubs = {
   '/common/modules/seasonal/grab/workQueue.js': stub(`
-export async function buildGrabWorkQueue (opts) { globalThis.__queueOpts = opts; return (globalThis.__pollTargets || []).map(t => ({ ...t })) }`),
+export async function buildGrabWorkQueue (opts) {
+  globalThis.__queueOpts = opts
+  if (globalThis.__queueFails) throw new Error('Failed to load your anime list.')
+  return (globalThis.__pollTargets || []).map(t => ({ ...t }))
+}`),
   '/common/modules/seasonal/listTargets.js': stub(`
 export async function getSeasonalListEntries () { return [] }`),
   '/common/modules/providers/helper.js': stub('export default class Helper { static isAuthorized () { return true } }'),
@@ -1288,6 +1292,59 @@ await ok('a show reported right after it was given an episode waits: nothing is 
 })
 
 connectReleaseIndex({ url: '' })
+
+console.log('AutoGrab poll: the poll timer')
+await ok('the poll timer follows pollRetry.js: a failed check is tried again after RETRY_SEC, at most RETRY_MAX times in a row, then the usual 5 min; a check that did not fail resets it', async () => {
+  const { RETRY_SEC, RETRY_MAX } = await import('../common/modules/seasonal/grab/pollRetry.js')
+  const { settings: appSettings } = await import('@/modules/settings.js')
+  const { grabMeta } = client
+  // The Shiru source off: starting the client opens no event stream to the real server. It stays off: this is the file's last case.
+  appSettings.value = { ...appSettings.value, extensionsNew: { ...(appSettings.value?.extensionsNew || {}), shiru: { enabled: false } } }
+  // The poll timer is the one set for the moment grabMeta's nextPollAt names; it is fired here, not by the clock.
+  const realSetTimeout = globalThis.setTimeout
+  const realClearTimeout = globalThis.clearTimeout
+  const timers = []
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    const at = grabMeta.value.nextPollAt
+    if (ms >= 10_000 && typeof at === 'number' && Math.abs(at - Date.now() - ms) < 1_000) {
+      const handle = { pollTimer: true }
+      timers.push({ sec: ms / 1000, fire: () => fn(...args) })
+      return handle
+    }
+    return realSetTimeout(fn, ms, ...args)
+  }
+  globalThis.clearTimeout = (handle) => (handle?.pollTimer ? undefined : realClearTimeout(handle))
+  const setAgain = async (n) => {
+    for (let waited = 0; waited < 5_000 && timers.length < n; waited += 10) await new Promise((resolve) => realSetTimeout(resolve, 10))
+    assert.equal(timers.length, n, `the poll timer was set again after check ${n - 1}`)
+  }
+  const targetsBefore = globalThis.__pollTargets
+  try {
+    globalThis.__pollTargets = []
+    globalThis.__queueFails = true
+    client.startGrabClient()
+    await setAgain(1)
+    // Every check fails (the list is not loaded): RETRY_MAX quick tries, then the usual interval.
+    for (let n = 1; n <= RETRY_MAX + 1; n++) {
+      timers[n - 1].fire()
+      await setAgain(n + 1)
+    }
+    // A check that did not fail (it found nothing): the usual interval, and the count starts over.
+    globalThis.__queueFails = false
+    timers.at(-1).fire()
+    await setAgain(RETRY_MAX + 3)
+    globalThis.__queueFails = true
+    timers.at(-1).fire()
+    await setAgain(RETRY_MAX + 4)
+    assert.deepEqual(timers.map((t) => t.sec), [10, ...Array(RETRY_MAX).fill(RETRY_SEC), 300, 300, RETRY_SEC])
+  } finally {
+    globalThis.setTimeout = realSetTimeout
+    globalThis.clearTimeout = realClearTimeout
+    globalThis.__queueFails = false
+    globalThis.__pollTargets = targetsBefore
+  }
+})
+
 // The relations table refresh (ensureRelations, not a release search) may try GitHub; no release source is ever asked.
 assert.deepEqual(untraced.filter((url) => /nyaa|animetosho|newznab|index\.test|\/rank/.test(url)), [], 'no release source and no index request bypasses the scripted index')
 console.log(`autograb poll selftest ok (${passed} checks)`)
