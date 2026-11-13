@@ -62,7 +62,7 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 | 5 | Planned, not built (5.80 to 5.83 added 13 Nov from the Hayase comparison) | 83 |
 | 6 | Measurements and checks never made (6.27 added 13 Nov) | 27 |
 | 7 | State not known | 25 |
-| 9 | Where everything stopped on 13 Nov, and what to pick from | 56 |
+| 9 | Where everything stopped on 13 Nov, and what to pick from | 57 |
 | 8 | From the six audits of 13 Nov and that afternoon | 78 |
 
 **One late change to know before reading.** The coordinator's log, written at 23:21, says the server's newest main line was not yet switched on. The open list's newest line, written after it, says it was switched on at 23:26 and that the server then restarted once by itself (items 2.1 and 3.8). This file follows the later source. Nothing that went live at 23:26 has been read since.
@@ -750,6 +750,8 @@ Your words: "can you write all of that to the registry, answer my questions and 
 - **9.55 Can the old data on this PC be deleted, or moved to pixeldrain (your R373)** — The audit runs since 13 Nov 18:10, read-only. Known before it: of the weekend's 13 work items, 11 need none of that data; the two matcher items need three folders of recorded inputs, about 19.8 GB together (measured), which are NOT in the packing list: whether they travel to the other PC, or the two matcher items are left out there, is yours to say. Read on pixeldrain's own pages on 13 Nov: a file is public to anyone who has its link; on the free plan a file is removed when nobody has fetched it for 60 days; uploading needs an account and its key; prices and size limits per plan are not stated on the pages that could be read. That reading was beside the point: the project already uploads to your own pixeldrain storage with its own tool, which reads each file back and compares it (10 Nov from this PC, 12 Nov from the server, the server's backup every night); your word of 13 Nov 18:13: "just upload it to our filesystem like you've done many times". Keys, sign-ins and the hidden test set never go there.
 
 - **9.56 The weekend works the whole registry, and the zip carries the heavy files too (your R374)** — Two things follow and neither is done: (1) the weekend list is widened from its 25 items to every open item of this list: clear work as work (each with the files it may touch, its check and its proof), what only needs reading as read-only, what is yours to decide as parked with every example; (2) the packing list carries the data that work reads (the matcher's recorded inputs, about 19.8 GB, are known; the rest comes from the audit of the old data, item 9.55). The zip will then be large (tens of GB or more: not measured yet); its size is told to you before it is made.
+
+- **9.57 Why the coordinator keeps saying stale things, answers outside the project and forgets: audit and a lasting fix (your R375)** — Running since 13 Nov 18:20, read-only. Its result comes to you as: every earlier time you asked for this and whether the answer held; today's corrections sorted by cause; each steering file rule by rule (needed, true, doubled, against a later decision, enforced or only written); your three guesses tested (too much to read, wrong places, wrong kind of enforcement); and three to five ways to a lasting fix, with what each does not cover. What is changed afterwards is yours to choose.
 
 ## RECONCILIATION
 
