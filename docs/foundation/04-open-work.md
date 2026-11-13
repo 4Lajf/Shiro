@@ -62,7 +62,7 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 | 5 | Planned, not built (5.80 to 5.83 added 13 Nov from the Hayase comparison) | 83 |
 | 6 | Measurements and checks never made (6.27 added 13 Nov) | 27 |
 | 7 | State not known | 25 |
-| 9 | Where everything stopped on 13 Nov, and what to pick from | 57 |
+| 9 | Where everything stopped on 13 Nov, and what to pick from | 58 |
 | 8 | From the six audits of 13 Nov and that afternoon | 78 |
 
 **One late change to know before reading.** The coordinator's log, written at 23:21, says the server's newest main line was not yet switched on. The open list's newest line, written after it, says it was switched on at 23:26 and that the server then restarted once by itself (items 2.1 and 3.8). This file follows the later source. Nothing that went live at 23:26 has been read since.
@@ -752,6 +752,8 @@ Your words: "can you write all of that to the registry, answer my questions and 
 - **9.56 The weekend works the whole registry, and the zip carries the heavy files too (your R374)** — Two things follow and neither is done: (1) the weekend list is widened from its 25 items to every open item of this list: clear work as work (each with the files it may touch, its check and its proof), what only needs reading as read-only, what is yours to decide as parked with every example; (2) the packing list carries the data that work reads (the matcher's recorded inputs, about 19.8 GB, are known; the rest comes from the audit of the old data, item 9.55). The zip will then be large (tens of GB or more: not measured yet); its size is told to you before it is made.
 
 - **9.57 Why the coordinator keeps saying stale things, answers outside the project and forgets: audit and a lasting fix (your R375)** — Running since 13 Nov 18:20, read-only. Its result comes to you as: every earlier time you asked for this and whether the answer held; today's corrections sorted by cause; each steering file rule by rule (needed, true, doubled, against a later decision, enforced or only written); your three guesses tested (too much to read, wrong places, wrong kind of enforcement); and three to five ways to a lasting fix, with what each does not cover. What is changed afterwards is yours to choose.
+
+- **9.58 Your replies of 13 Nov 19:07 and what follows from each (R376 to R382)** — (1) No GitHub Pro and no second login: the design's first choice is replaced; open: does the other PC use GitHub at all. (2) Everything important goes into the zip: the server project's still-true notes are carried into the handbook. (3) The 121 registry numbers that are not weekend items are looked at again: done ones move to a page of completed work, real actions become items. (4) Nothing is trimmed for time. (5) The lasting fix: the short start on this PC, the exact checks, the orders list. (6) The old data: delete, upload then remove, keep, as the table says. (7) Not added to Cloudflare; the detector is another project; the pictures are skipped.
 
 ## RECONCILIATION
 
