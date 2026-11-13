@@ -2,7 +2,7 @@
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import { click } from '@/modules/lib/click.js'
   import { fastPrettyBytes, since, matchPhrase, createListener } from '@/modules/util.js'
-  import { humanDayTime } from '@/modules/humanDate.js'
+  import { humanDay, humanDayTime } from '@/modules/humanDate.js'
   import LinkNote from './LinkNote.svelte'
   import { getEpisodeMetadataForMedia, getKitsuMappings } from '@/modules/anime/anime.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
@@ -651,7 +651,9 @@
     const d = new Date(value)
     if (!value || !Number.isFinite(d.getTime())) return ''
     const pad = (n) => String(n).padStart(2, '0')
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+    // The day in the viewer's own day-and-month order, as every other date of the app (humanDate.js; owner 2026-11-13: "Follow
+    // the viewer's Windows setting."); the clock as it was.
+    return `${humanDay(d, { weekday: false, relative: false, shortMonth: true })} ${pad(d.getHours())}:${pad(d.getMinutes())}`
   }
   /** @param {unknown} n */
   const rawCount = (n) => (n == null || n === '' || !Number.isFinite(Number(n)) ? '–' : String(n))

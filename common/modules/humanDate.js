@@ -45,18 +45,19 @@ function daysFromToday (date, now) {
 
 /**
  * @param {Date | number | string} date
- * @param {{ now?: Date | number, locale?: string, weekday?: boolean, relative?: boolean, capital?: boolean }} [o] `weekday: false`
- *   leaves the weekday out ("14 November"), `relative: false` never says today / tomorrow / yesterday, `capital` starts with a capital
+ * @param {{ now?: Date | number, locale?: string, weekday?: boolean, relative?: boolean, capital?: boolean, shortMonth?: boolean }} [o] `weekday: false`
+ *   leaves the weekday out ("14 November"), `relative: false` never says today / tomorrow / yesterday, `capital` starts with a capital,
+ *   `shortMonth` writes the month short ("14 Nov"), for a chip or a table column
  * @returns {string} '' for no date
  */
-export function humanDay (date, { now = Date.now(), locale = undefined, weekday = true, relative = true, capital = false } = {}) {
+export function humanDay (date, { now = Date.now(), locale = undefined, weekday = true, relative = true, capital = false, shortMonth = false } = {}) {
   const d = asDate(date)
   const n = asDate(now)
   if (!valid(d) || !valid(n)) return ''
   const days = daysFromToday(d, n)
   let text = relative ? { 0: 'today', 1: 'tomorrow', [-1]: 'yesterday' }[days] : undefined
   if (!text) {
-    const month = new Intl.DateTimeFormat(WORDS, { month: 'long' }).format(d)
+    const month = new Intl.DateTimeFormat(WORDS, { month: shortMonth ? 'short' : 'long' }).format(d)
     const first = dayFirst(locale)
     text = first ? `${d.getDate()} ${month}` : `${month} ${d.getDate()}`
     if (d.getFullYear() !== n.getFullYear()) text += first ? ` ${d.getFullYear()}` : `, ${d.getFullYear()}`

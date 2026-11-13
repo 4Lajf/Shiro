@@ -89,8 +89,12 @@ try {
     const staleRow = { lastSeenAt: '2026-10-12T04:00:00Z' }
     assert.deepEqual([possiblyInaccurateBadge(STALE_REASON), possiblyInaccurateTone(STALE_REASON), possiblyInaccurateTone('files_unproven')], ['Stale', 'chip-bad', 'chip-warn'])
     assert.equal(possiblyInaccurateWhy(STALE_REASON, [], staleRow), `Not found since ${lastSeenDay('2026-10-12T04:00:00Z')}`)
-    assert.equal(lastSeenDay('2026-10-12T04:00:00Z', new Date('2026-11-03T00:00:00Z')), '12 Oct')
-    assert.equal(lastSeenDay('2025-10-12T04:00:00Z', new Date('2026-11-03T00:00:00Z')), '12 Oct 2025')
+    // In the viewer's own day-and-month order (owner 2026-11-13: "Follow the viewer's Windows setting.").
+    assert.equal(lastSeenDay('2026-10-12T04:00:00Z', new Date('2026-11-03T00:00:00Z'), 'en-GB'), '12 Oct')
+    assert.equal(lastSeenDay('2025-10-12T04:00:00Z', new Date('2026-11-03T00:00:00Z'), 'en-GB'), '12 Oct 2025')
+    assert.equal(lastSeenDay('2026-10-12T04:00:00Z', new Date('2026-11-03T00:00:00Z'), 'en-US'), 'Oct 12')
+    assert.equal(lastSeenDay('2025-10-12T04:00:00Z', new Date('2026-11-03T00:00:00Z'), 'en-US'), 'Oct 12, 2025')
+    assert.equal(lastSeenDay('2026-10-12T04:00:00Z', new Date('2026-11-03T00:00:00Z'), 'pl-PL'), '12 Oct', 'the words stay English; the order is the viewer\'s')
     assert.equal(possiblyInaccurateWhy(STALE_REASON, [], {}), '', 'no date, no hover')
     // The hover is worded from the server's `staleReason` (index staleReasonOf), in the index's words. An audit on 2026-11-06 found all
     // 35 served stale rows still listed, where "Not found since" was false; no code or raw reason is ever shown (owner 2026-11-05).
