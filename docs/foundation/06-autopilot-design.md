@@ -214,13 +214,13 @@ The kit's tests, run then: "Ran 142 tests in 154.663s", "OK". "Tested" below mea
 | G7 what is yours waits | written only (the red-line files are its built part) |
 | G8 breakers | built and tested, not tested in a real run; not built: a nearly full disk, the rented-machine provider saying "suspended", one stop interrupting every chat |
 | G9 running in circles | built and tested, not tested in a real run; not built: more chats active than the list allows |
-| G10 money and usage | written only; the restart after a usage stop: in work on 13 Nov |
+| G10 money and usage | the restart after a usage stop: built and tested by its own tests (13 Nov), switched on in the weekend config; it acts only once the command that opens the coordinator again is set on the other PC, and that command has not been tried. Breakers for disk room and for the rented-machine provider saying "suspended": built and tested. Spend caps per run: written only |
 | G11 your decisions locked | built and tested, not tested in a real run; your three suspended permissions are written in the weekend list |
 | G12 one coordinator, few chats | written only (the watcher counts branches) |
-| G13 a second pair of eyes | in work on 13 Nov |
-| G14 deleting made hard | in work on 13 Nov |
+| G13 a second pair of eyes | built and tested by its own tests (13 Nov): an item is not done without a review file by someone other than its worker, naming the proof commit, with a pass verdict; switched on in the weekend config; not tried in a real run |
+| G14 deleting made hard | built and tested by its own tests (13 Nov, with a real folder link, 68 command lines): a guard refuses a recursive delete through a link, of a protected folder, or of a path not written out exactly; the set-up tool wires it on the other PC (in work); not installed on this PC |
 | G15 the Monday report | built and tested, not tested in a real run |
-| G16 read or reported | in work on 13 Nov (the ledger already takes the two marks) |
+| G16 read or reported | built and tested by its own tests (13 Nov): a ledger entry that states a state is marked "read" with where, or "reported" with who and "not checked"; the Monday report prints the two apart and refuses a state with neither. What a chat says in between: written only |
 | The zip maker, the setup tool, the preflight | built and tested; the preflight run on this PC (13 Nov, before 16:41) passed all but one line: this PC's global rules file is the older one, not the handbook's |
 | The benchmark of the kit (`autopilot/bench/`, R370) | in work on 13 Nov |
 | A dry run with every breaker tripped once on purpose | in work on 13 Nov (the benchmark's first level) |
