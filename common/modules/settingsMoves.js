@@ -6,6 +6,11 @@
  *
  * Owner 2026-11-11, asked about installs that keep Persist Files off and a seeding limit of 5 from older defaults:
  * "change / And seeding limit to 10".
+ * Owner 2026-11-13: "Everyone gets a limit of 10." From 10 Nov to that day a new install started with no limit (0), so an
+ * install that began in those days still holds 0 and the first move, recorded as done at its first start, never touched it. The
+ * second move gives such an install 10. It changes only a stored "no limit": a limit of 1 to 10 stays, whether the first move
+ * or the viewer set it. A stored 0 cannot be told from one the viewer chose by hand; that viewer gets 10 once, and a 0 they
+ * set again stays.
  */
 export const SETTINGS_MOVES_KEY = 'settingsMovesDone'
 
@@ -16,6 +21,12 @@ export const SETTINGS_MOVES = [
     apply (settings) {
       settings.torrentPersist = true
       settings.seedingLimit = 10
+    }
+  },
+  {
+    id: '2026-11-13-seed-limit-10-for-everyone',
+    apply (settings) {
+      if (!(Number(settings.seedingLimit) > 0)) settings.seedingLimit = 10
     }
   }
 ]
