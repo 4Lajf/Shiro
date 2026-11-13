@@ -2,7 +2,7 @@
 
 usage:
   python setup_pc.py --check-only [--zip <bundle.zip>] [--root <folder for the repos>]
-  python setup_pc.py --zip <bundle.zip> [--zip-data <data.zip>] --root <folder for the repos> [--map-drive]
+  python setup_pc.py [--zip <bundle.zip>] [--zip-data <data.zip>] --root <folder for the repos> [--map-drive]
                      [--claude-home <folder>] [--no-clone] [--no-install] [--no-venv] [--no-preflight]
 
 --zip-data    the second zip with the recorded data (make_bundle.py --out-data); its files are placed after the first
@@ -16,7 +16,16 @@ its place (a newer file already there is kept, and the packed one goes beside it
 command guard's hook lines into Claude's settings only where there are none; makes the rented-machine tool's Python;
 installs the repos' packages; writes this PC's paths into docs/foundation/autopilot/config.local.json; installs the
 app repo's pre-commit check of the foundation pages (tools/hooks/git_pre_commit.py) and the pre-push checks when
-gate.py exists; runs preflight.py.
+gate.py exists; runs the cloned app repo's own preflight.py (<root>/Shiru/docs/foundation/autopilot/tools/preflight.py,
+with --root, --claude-home and --after-setup; never the kit/ copy beside this file, which cannot know where the repos are);
+ends with a short list: what is done, the next steps with the exact command for each, and what still needs D:/Projekty.
+Placing prints one line per packed folder (placed, kept because this PC's file was newer, placed over an older different
+file, already the same); the line of every single file goes to state/setup-placed-files-<date-time>.txt in the app repo.
+Without --zip (a re-run after the zips were placed once) nothing is placed and the lists the earlier run left in state/
+are checked.
+The server repo's place: SHIRU_GUARDS_INDEX_CHECKOUT (the guard that compares the app with the server) and ARI_HOME (the
+rented-machine tool) are merged into the env block of Claude's settings.json (every other key kept; a variable already
+set to another folder is kept and named), so those two no longer need D:/Projekty.
 The global rules installed in Claude's folder are always the app repo's docs/foundation/handbook/claude-home/CLAUDE.md
 (from the cloned repo, else the zip's copy), byte for byte; an older different file is kept beside it as
 CLAUDE.md.before-bundle, which no chat loads. The old PC's rules, memory and notes (only in a zip made with --with-history)
@@ -36,11 +45,14 @@ has verified; it names the model with --model claude-opus-5-5, R387) and restart
 The keys folder of the first zip (made with --with-keys: the key files, the server's two hidden test sets, the one real
 episode the looks play) is placed at the same paths in the repos as on the old PC; each key file is named with its size,
 a hidden test set only by its folder, file count and bytes. Nothing of them is opened; preflight checks them by size.
-Exit codes: 0 fine, 1 something is missing or failed, 3 bad usage, 4 the tool itself broke.
+Exit codes: 0 fine (only what the next steps set is left: the weekend list's starting commits, and the scheduled tasks
+when --schedule was not given), 1 something is missing or failed (a repo, the packages, a key file, a hidden test set,
+any other MISSING line of the final check), 3 bad usage, 4 the tool itself broke.
 """
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import json
 import os
@@ -323,11 +335,10 @@ def explain_drive(root: Path, hard_counts: dict | None):
     if hard_counts:
         n = ' (' + '; '.join(f'{c["occurrences"]} places in {c["files"]} packed files name {r}' for r, c in hard_counts.items()) + ')'
     print()
-    print('About D:/Projekty: many older tools, notes and one guard name the folder D:/Projekty directly' + n + '. On the old PC '
+    print('About D:/Projekty: many older tools and notes name the folder D:/Projekty directly' + n + '. On the old PC '
           'the two repos and the guard folder sit there. On this PC they only find them if D:/Projekty leads to the folder '
-          'you chose. Without it: the guard that compares the app with the server cannot find the server repo, the '
-          'rented-machine tool cannot find its keys (unless ARI_HOME is set to the server repo), and older notes point '
-          'nowhere. ' + why)
+          'you chose. The guard that compares the app with the server and the rented-machine tool do not need it any more '
+          '(the server repo\'s place is in Claude\'s settings); without it the older notes and tools point nowhere. ' + why)
     for c in cmds:
         print(f'  command: {c}')
     if needed and cmds:
@@ -382,11 +393,14 @@ def place(data: bytes, dest: Path, packed_mtime: int, rec: dict, arc: str, secre
             rec[arc] = {'dest': mb.posix(side), 'sha_after': sha}
             return 'kept-newer'
         shutil.copy2(dest, dest.with_name(dest.name + '.before-bundle'))
+        how = 'replaced'
+    else:
+        how = 'written'
     dest.write_bytes(data)
     if packed_mtime:
         os.utime(dest, (packed_mtime, packed_mtime))
     rec[arc] = {'dest': mb.posix(dest), 'sha_after': sha}
-    return 'written'
+    return how
 
 
 def place_stream(zf: zipfile.ZipFile, arc: str, expect_sha: str, dest: Path, packed_mtime: int, rec: dict):
@@ -418,16 +432,45 @@ def place_stream(zf: zipfile.ZipFile, arc: str, expect_sha: str, dest: Path, pac
             rec[arc] = {'dest': mb.posix(side), 'sha_after': sha}
             return 'kept-newer'
         shutil.copy2(dest, dest.with_name(dest.name + '.before-bundle'))
+        how = 'replaced'
+    else:
+        how = 'written'
     os.replace(tmp, dest)
     if packed_mtime:
         os.utime(dest, (packed_mtime, packed_mtime))
     rec[arc] = {'dest': mb.posix(dest), 'sha_after': sha}
-    return 'written'
+    return how
 
 
-def unpack(zf: zipfile.ZipFile, man: dict, paths: dict) -> tuple[dict, list]:
+HOW_WORDS = {'written': 'placed', 'replaced': 'placed over an older different file (that one kept as .before-bundle)',
+             'kept-newer': "kept because this PC's file was newer (the packed one is beside it as .from-bundle)",
+             'same': 'already the same'}
+
+
+def entry_of(arc: str, targets: list) -> str:
+    """The packed entry (its "to" in MANIFEST.json) a file came from: the longest one that holds it."""
+    for t in targets:
+        if arc == t or arc.startswith(t.rstrip('/') + '/'):
+            return t
+    return 'other packed files (' + arc.split('/')[0] + ')'
+
+
+def entry_dest(to: str, paths: dict) -> str:
+    d = mb.dest_for(to, paths)
+    if d is None:
+        x = mb.dest_for(to.rstrip('/') + '/x', paths)
+        d = x.parent if x is not None else None
+    return mb.posix(d) if d is not None else to
+
+
+def unpack(zf: zipfile.ZipFile, man: dict, paths: dict, files_log=None, totals: dict = None) -> tuple[dict, list]:
+    """Place every packed file. Prints one line per packed entry (how many placed, kept because this PC's was newer,
+    placed over an older different one, already the same), a line per key file (name and size) and per hidden test set
+    (folder, count, bytes). files_log (an open text file) gets one line per file; never a name inside a hidden test set."""
     rec, problems = {}, []
-    counts = {'written': 0, 'same': 0, 'kept-newer': 0}
+    counts = {'written': 0, 'replaced': 0, 'same': 0, 'kept-newer': 0}
+    targets = sorted({e['to'] for e in man.get('entries', []) if e.get('to')}, key=len, reverse=True)
+    per_entry = {}
     hidden_sets = {}
     old_home = (man.get('source') or {}).get('claude_home', '')
     new_home = mb.posix(paths['home'])
@@ -447,13 +490,13 @@ def unpack(zf: zipfile.ZipFile, man: dict, paths: dict) -> tuple[dict, list]:
                 problems.append(f'{arc}: damaged in the zip (checksum differs); not placed')
                 continue
             if arc == GLOBAL_RULES:
-                counts[install_global_rules(global_rules_bytes(zf, paths), Path(paths['home']), rec)] += 1
-                continue
-            if old_home and old_home != new_home:
-                text = data.decode('utf-8', errors='surrogateescape')
-                if text.count(old_home):
-                    data = text.replace(old_home, new_home).encode('utf-8', errors='surrogateescape')
-            how = place(data, dest, int(f.get('mtime') or 0), rec, arc, secret)
+                how = install_global_rules(global_rules_bytes(zf, paths), Path(paths['home']), rec)
+            else:
+                if old_home and old_home != new_home:
+                    text = data.decode('utf-8', errors='surrogateescape')
+                    if text.count(old_home):
+                        data = text.replace(old_home, new_home).encode('utf-8', errors='surrogateescape')
+                how = place(data, dest, int(f.get('mtime') or 0), rec, arc, secret)
         else:
             how = place_stream(zf, arc, f['sha256'], dest, int(f.get('mtime') or 0), rec)
             if how is None:
@@ -461,21 +504,40 @@ def unpack(zf: zipfile.ZipFile, man: dict, paths: dict) -> tuple[dict, list]:
                 continue
         counts[how] += 1
         hidden = mb.hidden_folder(arc) if secret else None
+        ent = per_entry.setdefault(entry_of(arc, targets), {'written': 0, 'replaced': 0, 'same': 0, 'kept-newer': 0,
+                                                             'secret': True})
+        ent[how] += 1
+        ent['secret'] = ent['secret'] and secret
         if hidden:                      # a hidden test set: one line for its folder at the end, never a name inside it
             h = hidden_sets.setdefault(hidden, [0, 0, 0])
             h[0] += 1
             h[1] += int(f['size'])
             h[2] += how == 'kept-newer'
-        elif secret:
+            continue
+        if files_log is not None:
+            placed_at = rec.get(arc, {}).get('dest') or mb.posix(dest)
+            files_log.write(f'{HOW_WORDS[how]}\t{arc}\t{placed_at}\n')
+        if secret:
             print(f'key file placed: {dest.name} ({f["size"]} bytes) in {mb.posix(dest.parent)}'
                   + (' (a newer one was there; the packed one is beside it)' if how == 'kept-newer' else ''))
-        elif how == 'kept-newer':
-            print(f'kept the newer {mb.posix(dest)}; the packed one is beside it as {dest.name}.from-bundle')
+    for to, c in per_entry.items():
+        if c['secret']:                 # key files and hidden test sets have their own lines
+            continue
+        n = c['written'] + c['replaced'] + c['same'] + c['kept-newer']
+        print(f'{to} -> {entry_dest(to, paths)}: {n} files: {c["written"]} placed, {c["kept-newer"]} kept because this '
+              f"PC's file was newer, {c['replaced']} placed over an older different file, {c['same']} already the same")
     for folder, (n, b, newer) in hidden_sets.items():
         dest = mb.dest_for(folder + '/x', paths).parent
-        print(f'hidden test set placed: {mb.posix(dest)} ({n} files, {b} bytes; never open it)'
-              + (f' ({newer} newer files were there; the packed ones are beside them)' if newer else ''))
-    print(f'Placed {counts["written"]} files, {counts["same"]} were already the same, {counts["kept-newer"]} newer files kept.')
+        line = (f'hidden test set placed: {mb.posix(dest)} ({n} files, {b} bytes; never open it)'
+                + (f' ({newer} newer files were there; the packed ones are beside them)' if newer else ''))
+        print(line)
+        if files_log is not None:
+            files_log.write(line + '\n')
+    print(f'Placed {counts["written"] + counts["replaced"]} files ({counts["replaced"]} of them over an older different '
+          f'file), {counts["same"]} were already the same, {counts["kept-newer"]} newer files kept.')
+    if totals is not None:
+        for k, v in counts.items():
+            totals[k] = totals.get(k, 0) + v
     return rec, problems
 
 
@@ -526,6 +588,52 @@ def install_settings_hooks(zf, man: dict, home: Path, app: Path = None):
     if not changes:
         print('Claude settings already hold every guard\'s hook: nothing changed.')
         return []
+    backup = target.with_name('settings.json.before-bundle')
+    if target.is_file() and not backup.exists():
+        shutil.copy2(target, backup)
+    target.write_text(json.dumps(cur, indent=2) + '\n', encoding='utf-8', newline='\n')
+    for c in changes:
+        print(f'Claude settings: {c}')
+    return changes
+
+
+SERVER_ENV = ('SHIRU_GUARDS_INDEX_CHECKOUT', 'ARI_HOME')   # the guard and the rented-machine tool read these (else D:/Projekty)
+
+
+def install_settings_env(home: Path, paths: dict) -> list:
+    """Write the server repo's place for the guard that compares the app with the server (SHIRU_GUARDS_INDEX_CHECKOUT)
+    and the rented-machine tool (ARI_HOME) into the env block of Claude's settings.json, so every chat on this PC has
+    them. Merged: every other key is kept; a variable already set to another folder is kept and named."""
+    target = Path(home) / 'settings.json'
+    cur = {}
+    if target.is_file():
+        try:
+            cur = json.loads(target.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            print('Claude settings could not be read: the server repo\'s place was not written into them.')
+            return []
+        if not isinstance(cur, dict):
+            print('Claude settings are not a settings object: the server repo\'s place was not written into them.')
+            return []
+    env = cur.get('env')
+    if env is None:
+        env = cur['env'] = {}
+    if not isinstance(env, dict):
+        print('The env part of Claude settings is not a list of names and values: the server repo\'s place was not written.')
+        return []
+    want = mb.posix(paths['server'])
+    changes = []
+    for name in SERVER_ENV:
+        have = env.get(name)
+        if have is None:
+            env[name] = want
+            changes.append(f'env {name} = {want} added')
+        elif os.path.normcase(os.path.normpath(str(have))) != os.path.normcase(os.path.normpath(want)):
+            print(f'Claude settings: {name} is already set to {have}, not to the server repo {want}; left as it is '
+                  '(the preflight says whether it finds the server repo)')
+    if not changes:
+        return []
+    Path(home).mkdir(parents=True, exist_ok=True)
     backup = target.with_name('settings.json.before-bundle')
     if target.is_file() and not backup.exists():
         shutil.copy2(target, backup)
@@ -636,6 +744,72 @@ def install_hooks(paths: dict):
         print(f'Pre-push check in {Path(paths[key]).name}: ' + ('installed' if code == 0 else f'not installed ({out[:200]})'))
 
 
+def preflight_command(pf: Path, root: Path, home: Path, manifests: list) -> list:
+    """The final check: the cloned app repo's own preflight.py (never the kit/ copy beside this file, which cannot know
+    where the repos are), told the root and Claude's folder, in its after-set-up mode."""
+    return ([sys.executable, str(pf), '--root', str(root), '--claude-home', str(home), '--after-setup']
+            + [x for m in manifests for x in ('--manifest', str(m))])
+
+
+def weekend_base_set(app: Path) -> bool:
+    try:
+        wl = json.loads(Path(app).joinpath(*AUTOPILOT_REL, 'weekend-list.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return False
+    base = wl.get('base') or {}
+    return bool(base.get('app') and base.get('server'))
+
+
+def closing_lines(paths: dict, a, done: list, ok: bool, pf_code, hard: dict | None, drive_needed: bool) -> list:
+    """The short list the set-up ends with: what is done, what is next with the exact command for each, and what still
+    needs the D:/Projekty mapping."""
+    app = Path(paths['app'])
+    tools = app.joinpath(*AUTOPILOT_REL, 'tools')
+    py = 'python'
+    out = ['', '-' * 80]
+    if ok:
+        out.append('Set-up finished. Nothing is missing except what the next steps below set.')
+    elif pf_code not in (None, 0):
+        out.append('Set-up NOT finished: the final check found real gaps (the lines marked MISSING above, named in its '
+                   '"After the set-up" line). Fix them and run the set-up again (with --no-clone, and without the zips '
+                   'when they were placed already).')
+    else:
+        out.append('Set-up NOT finished: a step above failed (its line says which). Fix it and run the set-up again.')
+    out.append('Done:')
+    out += [f'  - {d}' for d in done]
+    out.append(f'Next, in this order (all from the app repo, {mb.posix(app)}):')
+    n = 0
+    if not a.schedule:
+        n += 1
+        out.append(f'  {n}. Make the three scheduled tasks (restart after a usage stop, the watcher, his orders page):')
+        out.append(f'       {py} "{mb.posix(tools / "setup_pc.py")}" --schedule')
+    if not weekend_base_set(app):
+        n += 1
+        out.append(f'  {n}. Cut the weekend lines and write where they start: in each repo')
+        out.append(f'       git -C "{mb.posix(app)}" checkout -b weekend master && git -C "{mb.posix(app)}" push origin weekend')
+        out.append(f'       git -C "{mb.posix(paths["server"])}" checkout -b weekend master && git -C '
+                   f'"{mb.posix(paths["server"])}" push origin weekend')
+        out.append(f'     then: {py} "{mb.posix(tools / "worklist.py")}" set-base')
+    if not app.joinpath(*AUTOPILOT_REL, 'decisions.lock.json').is_file():
+        n += 1
+        out.append(f'  {n}. Record the words of every rule on the decisions page (once):')
+        out.append(f'       {py} "{mb.posix(tools / "decisions_lock.py")}" snapshot')
+    n += 1
+    out.append(f'  {n}. Start the coordinator on Opus 5.5 with the start page (docs/foundation/autopilot/README.md):')
+    out.append(f'       cd /d "{app}" && claude --model {WEEKEND_MODEL} "Read docs/foundation/autopilot/README.md and '
+               'start the weekend."')
+    places = ''
+    for r, c in (hard or {}).items():
+        if 'Projekty' in r:
+            places = f' ({c["occurrences"]} places in {c["files"]} packed files)'
+    out.append('D:/Projekty:')
+    out.append('  No longer needs it: the guard that compares the app with the server, and the rented-machine tool (the '
+               'server repo\'s place is in Claude\'s settings as ' + ' and '.join(SERVER_ENV) + ').')
+    out.append('  Still needs it: the older notes and tools that name D:/Projekty directly' + places
+               + ('; map it with setup_pc.py --map-drive if you want them to work.' if drive_needed else '; it is mapped.'))
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description='Set up this PC for the unattended run from a bundle zip.')
     ap.add_argument('--zip', help='the bundle made by make_bundle.py')
@@ -659,7 +833,10 @@ def main(argv=None) -> int:
     except SystemExit as e:
         return 0 if e.code == 0 else 3
     try:
-        if (a.schedule or a.unschedule) and not a.zip and not a.check_only:
+        if (a.schedule or a.unschedule) and not a.zip and not a.check_only and not a.root:
+            if not mb.IN_REPO:
+                print(mb.outside_repo_text('setup_pc.py', True))
+                return 3
             paths = mb.resolve_paths(mb.load_config())
             if a.unschedule:
                 return 0 if unschedule() else 1
@@ -721,8 +898,8 @@ def main(argv=None) -> int:
             print()
             print('Nothing was changed (--check-only).')
             return 0 if not missing and gh_ok else 1
-        if not a.zip or not root:
-            print('A real run needs --zip and --root (or use --check-only).')
+        if not root:
+            print('A real run needs --root (and --zip the first time; or use --check-only).')
             return 3
         hard_missing = [r for r in missing if r[1] in NEEDED_TO_START]
         if hard_missing or (which('gh') and not gh_ok):
@@ -733,63 +910,114 @@ def main(argv=None) -> int:
                                       'guards': str(root / 'shiru-guards'), 'home': str(home)})
         root.mkdir(parents=True, exist_ok=True)
         ok = True
+        done = []
+        source = (man or {}).get('source') or {}
         if not a.no_clone:
-            ok &= clone_or_update(mb.APP_NAME, (man.get('source') or {}).get('app_remote') or mb.APP_URL, paths['app'])
-            srv_url = (man.get('source') or {}).get('server_remote', '')
+            ok &= clone_or_update(mb.APP_NAME, source.get('app_remote') or mb.APP_URL, paths['app'])
+            srv_url = source.get('server_remote', '')
             if srv_url:
                 ok &= clone_or_update(mb.SERVER_NAME, srv_url, paths['server'])
             else:
-                print('The bundle does not name the server repo\'s address: clone it by hand into ' + mb.posix(paths['server']))
+                print('The ' + ('bundle does' if man else 'run without a zip does') + ' not name the server repo\'s address: '
+                      'clone it by hand into ' + mb.posix(paths['server']))
                 ok = False
-        restore_guards(zf, paths['guards'])
-        rec, problems = unpack(zf, man, paths)
-        if zf_data is not None:
-            print('Placing the recorded data from the data zip ...')
-            sys.stdout.flush()
-            rec_data, problems_data = unpack(zf_data, man_data, paths)
-            rec.update(rec_data)
-            problems += problems_data
-        for p in problems:
-            print(p)
-        ok &= not problems
-        install_settings_hooks(zf, man, paths['home'], paths['app'])
-        state = paths['app'] / 'docs' / 'foundation' / 'autopilot' / 'state'
+        done.append(f'the repos: {mb.posix(paths["app"])} and {mb.posix(paths["server"])}'
+                    + (' (left as they were: --no-clone)' if a.no_clone else ' (cloned or brought up to date)'))
+        state = paths['app'].joinpath(*AUTOPILOT_REL, 'state')
         state.mkdir(parents=True, exist_ok=True)
-        (state / 'bundle-MANIFEST.json').write_bytes(zf.read('MANIFEST.json'))
-        manifests = [state / 'bundle-MANIFEST.json']
-        if zf_data is not None:
-            (state / 'bundle-data-MANIFEST.json').write_bytes(zf_data.read('MANIFEST.json'))
-            manifests.append(state / 'bundle-data-MANIFEST.json')
-        (state / 'setup-record.json').write_text(json.dumps({'zip': mb.posix(Path(a.zip).resolve()),
-                                                             'zip_data': mb.posix(Path(a.zip_data).resolve()) if a.zip_data else None,
-                                                             'installed': rec},
-                                                            indent=1) + '\n', encoding='utf-8', newline='\n')
+        files_log_path = None
+        if zf is not None:
+            restore_guards(zf, paths['guards'])
+            files_log_path = state / f'setup-placed-files-{datetime.datetime.now():%Y%m%d-%H%M%S}.txt'
+            totals = {}
+            with open(files_log_path, 'w', encoding='utf-8', newline='\n') as files_log:
+                files_log.write('# one line per placed file: what happened, the packed path, where it is now '
+                                '(a hidden test set only as its folder)\n')
+                print('Placing the files of the first zip, one line per packed folder ...')
+                rec, problems = unpack(zf, man, paths, files_log, totals)
+                if zf_data is not None:
+                    print('Placing the recorded data from the data zip, one line per packed folder ...')
+                    sys.stdout.flush()
+                    rec_data, problems_data = unpack(zf_data, man_data, paths, files_log, totals)
+                    rec.update(rec_data)
+                    problems += problems_data
+            for p in problems:
+                print(p)
+            ok &= not problems
+            done.append(f'packed files: {totals.get("written", 0) + totals.get("replaced", 0)} placed, '
+                        f'{totals.get("kept-newer", 0)} kept because this PC\'s file was newer, '
+                        f'{totals.get("replaced", 0)} placed over an older different file, {totals.get("same", 0)} already '
+                        f'the same; the line of every file is in {mb.posix(files_log_path)}')
+            (state / 'bundle-MANIFEST.json').write_bytes(zf.read('MANIFEST.json'))
+            if zf_data is not None:
+                (state / 'bundle-data-MANIFEST.json').write_bytes(zf_data.read('MANIFEST.json'))
+            (state / 'setup-record.json').write_text(json.dumps({'zip': mb.posix(Path(a.zip).resolve()),
+                                                                 'zip_data': mb.posix(Path(a.zip_data).resolve()) if a.zip_data else None,
+                                                                 'installed': rec},
+                                                                indent=1) + '\n', encoding='utf-8', newline='\n')
+        else:
+            print('No zip given: no file is placed. The files an earlier run placed are checked against the lists it left '
+                  f'in {mb.posix(state)}.')
+            done.append('packed files: none placed in this run (no zip given); the earlier run\'s lists are checked')
+        # the lists of the zips placed by this run or an earlier one, for the preflight's file check
+        manifests = [m for m in (state / 'bundle-MANIFEST.json', state / 'bundle-data-MANIFEST.json') if m.is_file()]
+        if man is None and manifests:
+            try:
+                man_hard = json.loads(manifests[0].read_text(encoding='utf-8')).get('hardcoded_paths')
+            except (OSError, ValueError):
+                man_hard = None
+        else:
+            man_hard = (man or {}).get('hardcoded_paths')
+        install_settings_hooks(zf, man, paths['home'], paths['app'])
+        install_settings_env(paths['home'], paths)
+        done.append(f'Claude\'s settings ({mb.posix(Path(paths["home"]) / "settings.json")}): the guards\' hooks, and the '
+                    f'server repo\'s place as {" and ".join(SERVER_ENV)}')
         if not a.no_venv:
-            ok &= make_venv(paths['server'])
+            made = make_venv(paths['server'])
+            ok &= made
+            if made:
+                done.append('the rented-machine tool\'s Python')
         if not a.no_install:
-            ok &= install_packages(paths)
-        write_config(paths, paths['app'], find_claude())
+            installed = install_packages(paths)
+            ok &= installed
+            if installed:
+                done.append('the packages of both repos')
+        claude = find_claude()
+        write_config(paths, paths['app'], claude)
+        done.append(f'this PC\'s paths in {mb.posix(paths["app"].joinpath(*AUTOPILOT_REL, "config.local.json"))}'
+                    + ('' if claude else ' (no restart command: the Claude Code program was not found)'))
         install_hooks(paths)
+        done.append('the git checks (pre-commit in the app repo, pre-push in both)')
         specs = task_specs(paths)
         if a.schedule:
             ok &= schedule(specs)
+            done.append('the three scheduled tasks')
         else:
             write_wrappers(specs)
             print_schedule(specs)
-        needed, cmds = explain_drive(root, man.get('hardcoded_paths'))
+        needed, cmds = explain_drive(root, man_hard)
+        mapped_now = False
         if a.map_drive and cmds:
             for c in cmds:
                 line = c[len('cmd /c '):] if c.startswith('cmd /c ') else c
                 r = subprocess.run(line, shell=True, capture_output=True, text=True, errors='replace')   # cmd.exe reads it as printed
                 print(f'  ran: {c} -> ' + ('done' if r.returncode == 0 else f'failed ({(r.stdout + r.stderr).strip()[:200]})'))
                 ok &= r.returncode == 0
+                mapped_now = r.returncode == 0
+        pf_code = None
         if not a.no_preflight:
             print()
-            print('Preflight:')
-            sys.stdout.flush()
-            code = subprocess.call([sys.executable, str(Path(__file__).with_name('preflight.py'))]
-                                   + [x for m in manifests for x in ('--manifest', str(m))])
-            ok &= code == 0
+            pf = paths['app'].joinpath(*AUTOPILOT_REL, 'tools', 'preflight.py')
+            if not pf.is_file():
+                print(f'Preflight: the app repo has no preflight.py ({mb.posix(pf)}), so the final check could not run.')
+                pf_code = 1
+            else:
+                print(f'Preflight (the app repo\'s own, {mb.posix(pf)}):')
+                sys.stdout.flush()
+                pf_code = subprocess.call(preflight_command(pf, root, paths['home'], manifests))
+            ok &= pf_code == 0
+        for line in closing_lines(paths, a, done, ok, pf_code, man_hard, needed and not mapped_now):
+            print(line)
         return 0 if ok else 1
     except Exception as e:
         print(f'setup_pc broke: {type(e).__name__}: {e}')

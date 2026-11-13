@@ -433,7 +433,9 @@ class SetupTests(unittest.TestCase):
         rec, problems, out = self.unpack()
         self.assertEqual((home / 'hooks' / 'bash_guard.py').read_text(encoding='utf-8'), 'my newer guard')
         self.assertTrue((home / 'hooks' / 'bash_guard.py.from-bundle').is_file())
-        self.assertIn('kept the newer', out)
+        # one line per packed folder on the screen (since 13 Nov: the per-file lines filled 93,000 lines of the log)
+        self.assertIn("1 kept because this PC's file was newer", out)
+        self.assertNotIn('kept the newer', out)
 
     def test_older_different_file_is_replaced_with_a_backup(self):
         home = Path(self.paths['home'])

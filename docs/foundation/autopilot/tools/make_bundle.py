@@ -62,6 +62,17 @@ KIT = HERE.parent                                  # .../docs/foundation/autopil
 AUTOPILOT = Path(os.environ['AUTOPILOT_DIR']).resolve() if os.environ.get('AUTOPILOT_DIR') else KIT
 APP_ROOT = KIT.parent.parent.parent                # the app repo this file sits in
 INCLUDE_FILE = KIT / 'bundle-include.json'         # the packing list is part of the kit, never of a practice folder
+# True when this file sits at <app repo>/docs/foundation/autopilot/tools. The kit/ copy in the zip does not: there
+# APP_ROOT would be a guess (on 13 Nov it was D:/), so a kit copy must be told the folder (--root) or refuse.
+IN_REPO = (HERE.name == 'tools' and KIT.name == 'autopilot' and KIT.parent.name == 'foundation'
+           and (APP_ROOT / 'docs' / 'foundation').is_dir())
+
+
+def outside_repo_text(tool: str, takes_root: bool) -> str:
+    """The plain refusal of a kit tool started outside the app repo."""
+    return (f'This copy of {tool} is not inside the app repo ({posix(HERE)}), so it cannot tell where the repos are. '
+            f'Run me from the app repo: <folder for the repos>/{APP_NAME}/docs/foundation/autopilot/tools/{tool}'
+            + (', or give --root <folder for the repos>.' if takes_root else '.'))
 
 APP_NAME = 'Shiru'
 SERVER_NAME = 'anime-release-index'
@@ -118,10 +129,11 @@ def posix(p) -> str:
     return str(p).replace('\\', '/')
 
 
-def load_config(config_path: str | None = None) -> dict:
-    """config.local.json wins over config.json; both optional."""
+def load_config(config_path: str | None = None, folder: Path | None = None) -> dict:
+    """config.local.json wins over config.json; both optional. folder: another autopilot folder to read them from."""
     cfg: dict = {}
-    files = [Path(config_path)] if config_path else [AUTOPILOT / 'config.json', AUTOPILOT / 'config.local.json']
+    base = Path(folder) if folder else AUTOPILOT
+    files = [Path(config_path)] if config_path else [base / 'config.json', base / 'config.local.json']
     for f in files:
         if f.is_file():
             try:
@@ -524,12 +536,18 @@ old PC, the guard checks, the working rules for chats, and (only if it was made 
    changes nothing. The same three tools are also in the app repo at docs/foundation/autopilot/tools/.
 2. Then run the same command without --check-only. It clones or updates both repos, puts every packed file in its place
    (never over a newer file: the packed one is then kept beside it as <name>.from-bundle), writes this PC's paths into
-   docs/foundation/autopilot/config.local.json, and runs the preflight check.
+   docs/foundation/autopilot/config.local.json, and runs the preflight check of the cloned app repo. It prints one line
+   per packed folder (the line for every single file goes to a file it names) and ends with what is done and the next
+   commands. Exit 0 means only those next steps are left.
+   The copies in kit/ are for the set-up only. Every later check runs from the app repo, for example:
+     python <folder for the repos>/Shiru/docs/foundation/autopilot/tools/preflight.py --quick
 3. The global rules installed for every chat are the handbook's (docs/foundation/handbook/claude-home/CLAUDE.md in the
    app repo), not the old PC's. If this zip was made with --with-history, the old PC's rules, memory notes, open list,
    stop notes and audit notes are in old-pc-archive/; setup puts that folder beside the repos, where no chat loads it by
    itself. It is history to look things up in, not rules: a new start reads the foundation pages and the handbook.
-4. Many older tools name the folder D:/Projekty directly. setup_pc.py explains this and prints the one command that
+4. Many older tools name the folder D:/Projekty directly. The guard that compares the app with the server and the
+   rented-machine tool no longer need it: setup writes the server repo's place into Claude's settings for them
+   (SHIRU_GUARDS_INDEX_CHECKOUT and ARI_HOME). For the older notes and tools, setup_pc.py prints the one command that
    makes D:/Projekty lead to your folder; it runs it only when you add --map-drive.
 5. Keys: if this zip has a keys folder (made with --with-keys), it holds the key files, the two hidden test sets of the
    server repo (data/holdout and data/harness/local/holdout-2026-10-09) and the one real episode the looks play.
@@ -832,6 +850,10 @@ def main(argv=None) -> int:
     except SystemExit as e:
         return 0 if e.code == 0 else 3
     try:
+        if not IN_REPO and not a.app:
+            print(outside_repo_text('make_bundle.py', False) + ' (or name every folder with --app, --server, --guards, '
+                  '--home and --include)')
+            return 3
         paths = resolve_paths(load_config(a.config), {k: getattr(a, k) for k in ('app', 'server', 'guards', 'home', 'memory')})
         if a.out_data and not (a.with_server_data or a.with_registry_data):
             print('--out-data needs --with-server-data or --with-registry-data: without them there is no data to put in it')

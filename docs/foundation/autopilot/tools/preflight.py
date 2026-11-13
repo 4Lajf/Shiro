@@ -2,9 +2,18 @@
 
 usage:
   python preflight.py [--config <file>] [--list <weekend-list.json>] [--manifest <MANIFEST.json>] [--quick]
+                      [--root <folder for the repos>] [--claude-home <folder>] [--after-setup]
 
-  --manifest  also check every file a bundle placed on this PC against the bundle's list of sizes and checksums
-  --quick     leave out the slow parts (the foundation's own check)
+  --manifest     also check every file a bundle placed on this PC against the bundle's list of sizes and checksums
+                 (the first 20 that do not match are printed; all of them go to a file under state/ it names)
+  --quick        leave out the slow parts (the foundation's own check)
+  --root         the folder that holds the three repos; the app repo's config files are read from there. A copy of this
+                 file outside the app repo (kit/ in the zip) refuses to run without it instead of guessing.
+  --after-setup  as setup_pc.py runs it: the weekend list's starting commits are a "next step" line, every other
+                 MISSING line is a gap, and the exit code says only that (0: no gap).
+The server repo's place for the guard that compares the app with the server (SHIRU_GUARDS_INDEX_CHECKOUT) and for the
+rented-machine tool (ARI_HOME) is met by the variable in Claude's settings, the variable in this program's environment,
+or the D:/Projekty mapping; the line says which.
 
 Exit 0: everything the work list's green items need is here (with no work list: everything for app and server work).
 Exit 1: something they need is missing (each missing thing has its own line). 3 bad usage, 4 the tool itself broke.
@@ -16,6 +25,7 @@ change the exit code.
 from __future__ import annotations
 
 import argparse
+import datetime as _dt
 import json
 import os
 import re
@@ -29,6 +39,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import make_bundle as mb  # noqa: E402
 
 ATTACK_TOOLS = ['name-attack', 'store-attack', 'bringin-attack', 'bringin-types', 'round3']
+MANIFEST_LINES_SHOWN = 20          # more files that do not match go to a file under state/, not onto the screen
+# What the steps after the set-up set by design: after setup_pc.py these are "next step" lines, not gaps (--after-setup).
+NEXT_STEP_CHECKS = {'base commits': 'set when the weekend lines are cut (worklist.py set-base)'}
 HANDBOOK_RULES = ('docs', 'foundation', 'handbook', 'claude-home', 'CLAUDE.md')
 OLD_ROOT = 'D:/Projekty'
 
@@ -122,12 +135,66 @@ def repo_checks(paths: dict, quick: bool) -> list:
     return out
 
 
-def old_root_ok(paths: dict) -> bool:
-    """Whether D:/Projekty leads to the folder that holds the repos (the old tools name it directly)."""
+def same_folder(a, b) -> bool:
     try:
-        return Path(OLD_ROOT, 'Shiru').exists() and os.path.samefile(Path(OLD_ROOT, 'Shiru'), paths['app'])
+        return Path(a).exists() and os.path.samefile(a, b)
     except OSError:
         return False
+
+
+def old_root_ok(paths: dict) -> bool:
+    """Whether D:/Projekty leads to the folder that holds the repos (the old tools name it directly)."""
+    return same_folder(Path(OLD_ROOT, 'Shiru'), paths['app'])
+
+
+def settings_env(home) -> dict:
+    """The env block of Claude's settings.json (every chat on this PC gets it), or {}."""
+    try:
+        st = json.loads((Path(home) / 'settings.json').read_text(encoding='utf-8'))
+        env = st.get('env') if isinstance(st, dict) else None
+        return env if isinstance(env, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+# The two things that named the old PC's folder for the server repo, and the variable each reads instead.
+SERVER_VARS = {
+    'SHIRU_GUARDS_INDEX_CHECKOUT': ('guards server path', 'One guard reads the server repo (on the old PC at D:/Projekty)',
+                                    {'app'}),
+    'ARI_HOME': ('ARI_HOME', 'The rented-machine tool finds the server repo (on the old PC at D:/Projekty)', {'server'}),
+}
+
+
+def server_var(name: str, paths: dict, senv: dict = None):
+    """(folder the tool will use or None, how it is met, why not). Ways, in this order: the variable in Claude's
+    settings (what every chat gets), the variable in this program's own environment, the D:/Projekty mapping."""
+    server = paths['server']
+    senv = settings_env(paths['home']) if senv is None else senv
+    wrong = []
+    v = senv.get(name)
+    if v:
+        if same_folder(v, server):
+            return Path(v), f'met by the variable {name} in Claude\'s settings ({mb.posix(v)})', ''
+        wrong.append(f'{name} in Claude\'s settings is {mb.posix(v)}, which is not the server repo')
+    v = os.environ.get(name)
+    if v:
+        if same_folder(v, server):
+            return Path(v), f'met by the variable {name} in this program\'s own environment ({mb.posix(v)})', ''
+        wrong.append(f'{name} in this program\'s environment is {mb.posix(v)}, which is not the server repo')
+    mapped = Path(OLD_ROOT, mb.SERVER_NAME)
+    if same_folder(mapped, server):
+        return mapped, f'met by the drive mapping ({OLD_ROOT} leads to your repos)', ''
+    return None, '', '; '.join(wrong)
+
+
+def server_var_check(name: str, paths: dict, senv: dict = None) -> Check:
+    check_name, label, kinds = SERVER_VARS[name]
+    folder, how, wrong = server_var(name, paths, senv)
+    if folder is not None:
+        return Check(check_name, True, f'{label}: {how}', kinds)
+    return Check(check_name, False, f'{label}: it will not find it' + (f' ({wrong})' if wrong else '')
+                 + f'. setup_pc.py writes {name} into Claude\'s settings; or set {name} to {mb.posix(paths["server"])}; '
+                 'or map D:/Projekty with setup_pc.py --map-drive', kinds)
 
 
 def guards_checks(paths: dict) -> list:
@@ -147,12 +214,7 @@ def guards_checks(paths: dict) -> list:
             ok = code == 0 and first.isdigit() and int(first) > 0
             out.append(Check('guards', ok, f'The guard checks folder: ' + (
                 f'present, {first} guards' if ok else f'present but its list did not load ({first})'), {'app'}))
-    mapped = old_root_ok(paths)
-    env_ok = bool(os.environ.get('SHIRU_GUARDS_INDEX_CHECKOUT'))
-    out.append(Check('guards server path', mapped or env_ok, 'One guard reads the server repo at D:/Projekty: ' + (
-        'it finds it' if (mapped or env_ok) else
-        'it will not find it (map D:/Projekty with setup_pc.py --map-drive, or set SHIRU_GUARDS_INDEX_CHECKOUT to the server repo)'),
-        {'app'}))
+    out.append(server_var_check('SHIRU_GUARDS_INDEX_CHECKOUT', paths))
     tools = Path(paths['app']) / '.local' / 'untrusted-security-audit-2026-11-11' / 'tools'
     have = [t for t in ATTACK_TOOLS if (tools / f'secaudit-{t}.mjs').is_file()]
     out.append(Check('attack tools', len(have) == len(ATTACK_TOOLS),
@@ -164,8 +226,11 @@ def guards_checks(paths: dict) -> list:
 def rented_checks(paths: dict) -> list:
     out = []
     server = Path(paths['server'])
-    ari_home = Path(os.environ.get('ARI_HOME') or (OLD_ROOT + '/anime-release-index'))
-    secrets = Path(os.environ.get('ARI_SECRETS_DIR') or (ari_home / '.local' / 'daytona'))
+    senv = settings_env(paths['home'])
+    ari_found, _how, _wrong = server_var('ARI_HOME', paths, senv)
+    # where the tool will look: the folder found above, else what it falls back to (common.py: D:/Projekty/...)
+    ari_home = ari_found or Path(senv.get('ARI_HOME') or os.environ.get('ARI_HOME') or (OLD_ROOT + '/anime-release-index'))
+    secrets = Path(senv.get('ARI_SECRETS_DIR') or os.environ.get('ARI_SECRETS_DIR') or (ari_home / '.local' / 'daytona'))
     py = server / '.local' / 'daytona' / 'venv' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
     if not py.is_file():
         out.append(Check('rented python', False, 'The rented-machine tool\'s Python: missing (setup_pc.py makes it)', {'server'}))
@@ -177,17 +242,14 @@ def rented_checks(paths: dict) -> list:
     usable = [k for k in keys if k.is_file() and k.stat().st_size > 0]
     where = mb.posix(secrets)
     if not usable:
-        out.append(Check('rented key', False, f'A rented-machine key file: missing (looked in {where}; the tool looks there '
-                         'because of D:/Projekty or ARI_HOME)', {'server'}))
+        out.append(Check('rented key', False, f'A rented-machine key file: missing (looked in {where}, where the tool '
+                         'looks: ARI_SECRETS_DIR, else ARI_HOME, else D:/Projekty)', {'server'}))
     else:
         out.append(Check('rented key', True, f'A rented-machine key file: present ({len(usable)} files in {where})', {'server'}))
     budget = server / 'data' / 'harness' / 'local' / 'daytona' / 'pool' / 'budget.json'
     out.append(Check('spend caps', budget.is_file(), 'The rented machines\' spending caps (budget.json): ' + (
         'present' if budget.is_file() else 'missing (without it no spending cap holds)'), {'server'}))
-    if not old_root_ok(paths) and not os.environ.get('ARI_HOME'):
-        out.append(Check('ARI_HOME', False, 'The rented-machine tool looks for the server repo at D:/Projekty/anime-release-index: '
-                         'not found there (map D:/Projekty with setup_pc.py --map-drive, or set ARI_HOME to the server repo)',
-                         {'server'}))
+    out.append(server_var_check('ARI_HOME', paths, senv))
     return out
 
 
@@ -497,9 +559,18 @@ def manifest_checks(manifest_path: Path, paths: dict, record_path: Path) -> list
             good += 1
         else:
             bad.append(f'{f["path"]}: the file at {mb.posix(dest)} differs from the packed one')
-    out = [Check('manifest', not bad, f'Files placed from the bundle: {good} match, {len(bad)} do not'
+    out = [Check('manifest', not bad, f'Files placed from the bundle ({manifest_path.name}): {good} match, {len(bad)} do not'
                  + (f', {not_placed} not placed as files (by design)' if not_placed else ''), {'read'})]
-    out += [Check('manifest file', False, '  ' + line, {'read'}) for line in bad]
+    out += [Check('manifest file', False, '  ' + line, {'read'}) for line in bad[:MANIFEST_LINES_SHOWN]]
+    if len(bad) > MANIFEST_LINES_SHOWN:
+        listed = record_path.parent / f'preflight-unmatched-{manifest_path.stem}-{_dt.datetime.now():%Y%m%d-%H%M%S}.txt'
+        try:
+            listed.parent.mkdir(parents=True, exist_ok=True)
+            listed.write_text('\n'.join(bad) + '\n', encoding='utf-8', newline='\n')
+            where = f'every one is listed in {mb.posix(listed)}'
+        except OSError as e:
+            where = f'the full list could not be written ({type(e).__name__})'
+        out.append(Check('manifest file', False, f'  ... and {len(bad) - MANIFEST_LINES_SHOWN} more; {where}', {'read'}))
     return out
 
 
@@ -525,22 +596,44 @@ def needed_kinds(list_path: Path):
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description='Check that this PC has what the unattended run needs.')
     ap.add_argument('--config', help='a settings file instead of config.json / config.local.json')
-    ap.add_argument('--list', default=str(mb.AUTOPILOT / 'weekend-list.json'), help='the work list (default: ../weekend-list.json)')
+    ap.add_argument('--list', help='the work list (default: ../weekend-list.json)')
     ap.add_argument('--manifest', action='append',
                     help='a bundle\'s MANIFEST.json: check the placed files against it (may be given twice: the first zip '
                          'and the data zip)')
     ap.add_argument('--quick', action='store_true', help='leave out the foundation\'s own check')
+    ap.add_argument('--root', help='the folder that holds Shiru, anime-release-index and shiru-guards (needed when this '
+                                   'copy is not inside the app repo, as the kit/ copy of the zip is)')
+    ap.add_argument('--claude-home', help='Claude\'s folder (default: claude_home of config.local.json, else .claude in '
+                                          'your user folder)')
+    ap.add_argument('--after-setup', action='store_true',
+                    help='as setup_pc.py runs it: what the next steps set (the weekend list\'s starting commits) is a '
+                         '"next step" line, and every other missing line is a gap (exit 1)')
     try:
         a = ap.parse_args(argv)
     except SystemExit as e:
         return 0 if e.code == 0 else 3
     try:
         try:
-            cfg = mb.load_config(a.config)
-            paths = mb.resolve_paths(cfg)
+            if a.root:
+                root = Path(a.root).resolve()
+                ap_dir = (root / mb.APP_NAME).joinpath(*AUTOPILOT_REL)
+                cfg = mb.load_config(a.config, folder=ap_dir)
+                paths = mb.resolve_paths(cfg, {'app': str(root / mb.APP_NAME), 'server': str(root / mb.SERVER_NAME),
+                                               'guards': str(root / 'shiru-guards'), 'home': a.claude_home})
+                include = ap_dir / 'bundle-include.json'
+            else:
+                cfg = mb.load_config(a.config)
+                if not mb.IN_REPO and not os.environ.get('AUTOPILOT_DIR') and not cfg.get('app_repo'):
+                    print(mb.outside_repo_text('preflight.py', True))
+                    return 3
+                paths = mb.resolve_paths(cfg, {'home': a.claude_home})
+                ap_dir = mb.AUTOPILOT if (mb.IN_REPO or os.environ.get('AUTOPILOT_DIR')) else \
+                    Path(paths['app']).joinpath(*AUTOPILOT_REL)
+                include = mb.INCLUDE_FILE if mb.IN_REPO else ap_dir / 'bundle-include.json'
         except mb.Usage as e:
             print(str(e))
             return 3
+        list_path = Path(a.list) if a.list else ap_dir / 'weekend-list.json'
         checks = []
         checks += tool_checks(paths)
         checks += repo_checks(paths, a.quick)
@@ -551,15 +644,22 @@ def main(argv=None) -> int:
         checks += exact_check_lines(paths)
         checks += kit_checks(paths, cfg)
         checks += task_checks()
-        checks += carried_checks(paths)
+        checks += carried_checks(paths, include)
         for m in a.manifest or []:
-            checks += manifest_checks(Path(m), paths, mb.AUTOPILOT / 'state' / 'setup-record.json')
+            checks += manifest_checks(Path(m), paths, ap_dir / 'state' / 'setup-record.json')
+        next_steps = []
+        if a.after_setup:
+            for c in checks:
+                if not c.ok and c.name in NEXT_STEP_CHECKS:
+                    c.warn = True
+                    c.next_step = True
+                    next_steps.append(c)
         for c in checks:
-            mark = 'ok     ' if c.ok else ('note   ' if c.warn else 'MISSING')
-            print(f'{mark} {c.line}')
+            mark = 'ok     ' if c.ok else ('next   ' if getattr(c, 'next_step', False) else 'note   ' if c.warn else 'MISSING')
+            print(f'{mark} {c.line}' + ('; a next step, not a gap' if getattr(c, 'next_step', False) else ''))
         print('note    The model: set it to Opus 5.5 (claude-opus-5-5) before the coordinator starts, and for every chat and '
               'helper it starts ("Opus 5.5 runs the weekend", R387). No tool can read which model a chat runs on.')
-        stop = mb.AUTOPILOT / 'state' / 'STOP'
+        stop = ap_dir / 'state' / 'STOP'
         if stop.is_file():
             print('note    The stop flag is set (state/STOP): nothing may start until it is cleared.')
 
@@ -579,11 +679,19 @@ def main(argv=None) -> int:
         read_miss = missing_for('read')
         print('Read-only items: ' + ('can run' if not read_miss else 'cannot run, missing: ' + '; '.join(c.name for c in read_miss)))
         print('Deploys: no tool deploys. The Coolify sign-in cannot be checked by any tool; only you hold it.')
-        need, why = needed_kinds(Path(a.list))
+        need, why = needed_kinds(list_path)
         blocked = [k for k in sorted(need) if missing_for(k)]
         print(f'Verdict ({why}): ' + ('everything needed is here' if not blocked else
               'not ready, missing for ' + ', '.join({'app': 'app items', 'server': 'server items', 'read': 'read-only items'}[k]
                                                    for k in blocked)))
+        if a.after_setup:
+            gaps = [c for c in checks if not c.ok and not c.warn]
+            names = sorted({c.name for c in gaps})
+            print('After the set-up: ' + (
+                'nothing is missing' + (' except what the next steps set (' + '; '.join(c.name for c in next_steps) + ')'
+                                        if next_steps else '')
+                if not gaps else f'{len(gaps)} missing lines above are real gaps: ' + '; '.join(names)))
+            return 1 if gaps else 0
         return 0 if not blocked else 1
     except Exception as e:
         print(f'preflight broke: {type(e).__name__}: {e}')
