@@ -47,7 +47,7 @@
       {#if offerAniLogin}
         <button type='button' class='btn btn-sm btn-primary ml-15 d-inline-flex align-items-center py-5 px-10 font-weight-semi-bold' use:click={openProfiles}>
           <LogIn size='1.4rem' strokeWidth='2.5' class='mr-5' />
-          Log in
+          Sign in
         </button>
       {/if}
     {/if}
