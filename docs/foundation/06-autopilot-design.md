@@ -222,8 +222,8 @@ The kit's tests, run then: "Ran 142 tests in 154.663s", "OK". "Tested" below mea
 | G15 the Monday report | built and tested, not tested in a real run |
 | G16 read or reported | built and tested by its own tests (13 Nov): a ledger entry that states a state is marked "read" with where, or "reported" with who and "not checked"; the Monday report prints the two apart and refuses a state with neither. What a chat says in between: written only |
 | The zip maker, the setup tool, the preflight | built and tested; the preflight run on this PC (13 Nov, before 16:41) passed all but one line: this PC's global rules file is the older one, not the handbook's |
-| The benchmark of the kit (`autopilot/bench/`, R370) | in work on 13 Nov |
-| A dry run with every breaker tripped once on purpose | in work on 13 Nov (the benchmark's first level) |
+| The benchmark of the kit (`autopilot/bench/`, R370) | built; levels 1 and 2 pass in the coordinator's own run of 13 Nov (56 of 56 planted faults caught; the scripted weekend 29 of 29 checks); level 3, the practice run with real chats, built and never run |
+| A dry run with every breaker tripped once on purpose | done as the benchmark's first level, in a sandbox (13 Nov 18:39: 56 of 56); not done on the real state folder of a real run |
 
 ## 8. Decisions you have made for it (13 Nov, 15:45 to 15:56)
 When the strongest model's limit is reached, the work goes on with Opus 5.5 (R367). The other PC gets the keys and every tool (R358). Everything is packed into one zip (R359). Built today (R360). The live server: the two checked pieces before you leave, then nobody (R361). No cap on rented machines (R362). A check against running in circles (R363). Watchdogs and goals cleared (R364). Portable, a fresh start there and here (R365). Built on the whole history (R366).
