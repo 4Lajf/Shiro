@@ -149,6 +149,16 @@ class GitDiffTest(unittest.TestCase):
         self.assertNotIn(':3:', out)
         self.assertNotIn('19:00', out)
 
+    def test_a_moved_or_tagged_line_is_not_new_writing(self):
+        self.page.write_text('# State\n\n## Moved\n\n- Old: read 13 Nov 23:00 on the server. [was part 2b: on the main line, not seen working]\n',
+                             encoding='utf-8')
+        code, out = self.tool()
+        self.assertEqual(code, 0, out)
+        self.page.write_text('# State\n\n- Old: read 13 Nov 23:30 on the server. [was part 2b: on the main line]\n', encoding='utf-8')
+        code, out = self.tool()
+        self.assertEqual(code, 1, out)
+        self.assertIn('13 Nov 23:30', out)
+
     def test_staged_reads_only_what_is_staged(self):
         with open(self.page, 'a', encoding='utf-8') as f:
             f.write('- New: read 13 Nov 18:30.\n')

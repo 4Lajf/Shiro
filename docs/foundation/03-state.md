@@ -1,6 +1,6 @@
 # Where things stand
 
-**EVERYTHING IS STOPPED since 13 Nov 15:23, on the owner's order** ("stop all of the work for now"). What was left to end by itself, what is built and not deployed, and what to pick from when work resumes: PART 9 of `04-open-work.md`. The notes of the four chats: `.local/coordinator-audit-2026-11-13/parked/`.
+**EVERYTHING IS STOPPED since 13 Nov 15:23, on the owner's order** ("stop all of the work for now"). What was left to end by itself, what is built and not deployed, and what to pick from when work resumes: the items tagged "was part 9" in `04-open-work.md` (since 13 Nov evening arranged by the weekend list's tasks). The notes of the four chats: `.local/coordinator-audit-2026-11-13/parked/`.
 
 First written 2026-11-12 at 23:28; the server part rewritten 2026-11-13 at 08:40 and 09:00 and added to at 12:50 and 13:10, the app part at 10:05, the tree at 12:50, each from what was read at that moment (the commit history of both repos, the live server's status page, the files on disk). It is rewritten whenever the main line or the live server changes; a line that is older than the last change is wrong and gets fixed, not trusted.
 

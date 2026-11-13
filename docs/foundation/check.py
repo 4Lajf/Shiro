@@ -40,9 +40,11 @@ for name, rows in (('MISSING from the page', missing), ('DOUBLED on the page', d
 # The exact checks on the lines a change adds (the owner's "yes" of 13 Nov 2026, R380): no past time later than the
 # clock in a foundation page (autopilot/tools/timecheck.py), and every added state on 03-state.md or in a parked note
 # names where it was read (autopilot/tools/statecheck.py). Each prints one line per problem; exit 1 when one fails.
+# And the registry 04-open-work.md shows the same tasks as the weekend list, in the same sections and order
+# (autopilot/tools/registry_sync.py; the owner's order of 13 Nov 2026 evening).
 exact_failed = False
 sys.path.insert(0, os.path.join(HERE, 'autopilot', 'tools'))
-for tool in ('timecheck', 'statecheck'):
+for tool in ('timecheck', 'statecheck', 'registry_sync'):
     if not os.path.isfile(os.path.join(HERE, 'autopilot', 'tools', tool + '.py')):
         print(f'{tool}: not run (autopilot/tools/{tool}.py is not in this copy)')
         continue

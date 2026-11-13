@@ -9,6 +9,9 @@ the items' states.
   worklist.py fail <id> --why "..."
   worklist.py check
   worklist.py render
+      writes weekend-list.md, the page a person reads: the three sections (to build; to build after your answer; to
+      read or measure) in the list's order, then the progress. It is also written again after every change the tool
+      makes, and it holds no time, so the same list always gives the same page (registry_sync.py compares them).
   worklist.py set-base [--app <commit>] [--server <commit>] [--force]
       writes the commit each weekend line starts from into the list's "base" (what the gate and the watcher
       read): by default where the weekend line left master (master's tip when there is no weekend line yet);
@@ -224,6 +227,16 @@ def save_list(adir, data):
     write_atomic(list_path(adir), json.dumps(data, ensure_ascii=False, indent=2) + '\n')
 
 
+def refresh_page(adir, data):
+    """After every change of the list its page weekend-list.md is written again, so the page never lags the list
+    (registry_sync.py check fails on a page that differs from what render writes). A failure here never undoes the
+    change: it is said, and render can be run by hand."""
+    try:
+        write_page(adir, data)
+    except Exception as e:  # noqa: BLE001
+        say('note: weekend-list.md was not written again (%s: %s); run worklist.py render' % (type(e).__name__, e))
+
+
 def find_item(data, iid):
     for it in data['items']:
         if str(it.get('id')) == str(iid):
@@ -246,6 +259,7 @@ def change(adir, iid, fn):
         it = find_item(data, iid)
         msg = fn(data, it)
         save_list(adir, data)
+        refresh_page(adir, data)
     finally:
         drop_lock(lock)
     say(msg)
@@ -618,6 +632,8 @@ def cmd_check(adir, a):
             probs.append('item %s has an unknown state "%s"' % (iid, it.get('state')))
         if it.get('colour') not in COLOURS:
             probs.append('item %s has an unknown colour "%s"' % (iid, it.get('colour')))
+        elif 'section' in it and it.get('section') != section_of(it):
+            probs.append('item %s says section "%s" but its colour "%s" puts it in "%s"' % (iid, it.get('section'), it.get('colour'), section_of(it)))
         if it.get('colour') == 'green' and proof_marker_of(it) is None:
             probs.append('item %s is green but names no proof_marker (the result line of its own check that a proof log must hold)' % iid)
         if it.get('colour') == 'read' and any(
@@ -736,6 +752,7 @@ def cmd_set_base(adir, a):
         data['base'] = base
         data['main_at_start'] = mains
         save_list(adir, data)
+        refresh_page(adir, data)
     finally:
         drop_lock(lock)
     for name, (sha, how) in sorted(found.items()):
@@ -748,21 +765,113 @@ def cell(text):
     return ' '.join(str(text or '').split()).replace('|', '/')
 
 
-def cmd_render(adir, a):
-    data = load_list(adir)
-    groups = [('doing', 'Being worked on'), ('todo', 'To do'), ('done', 'Done'), ('parked', 'Parked')]
+# The three sections of the list (the owner's order of 13 Nov 2026 evening: the weekend file and the registry of open
+# work show the same tasks in the same sections and order; tools/registry_sync.py proves it). Each item's "section"
+# follows from its colour.
+SECTIONS = (
+    ('build', 'green', 'To build', 'clear work: built, checked and landed on the weekend line, one item at a time.'),
+    ('after-answer', 'never', 'To build after your answer',
+     'each waits for a choice of yours and stays parked until you answer; the question is under the item.'),
+    ('read', 'read', 'To read or measure', 'read, measured or prepared only; nothing lands in the code.'),
+)
+SECTION_OF_COLOUR = {colour: key for key, colour, _, _ in SECTIONS}
+CHOICE_ID = re.compile(r'^[A-Z]\d{1,2}$')
+
+
+def section_of(it):
+    return SECTION_OF_COLOUR.get(it.get('colour'))
+
+
+def short(text, limit=160):
+    """One line, cut at a word before `limit` characters."""
+    s = ' '.join(str(text or '').split())
+    if len(s) <= limit:
+        return s
+    cut = s[:limit].rsplit(' ', 1)[0].rstrip(' ,;:')
+    return cut + ' ...'
+
+
+def question_lines(it):
+    """The parked item's question(s) in short, with the choice id on the choices page when the item names one."""
+    out = []
+    for q in it.get('questions') or []:
+        if not isinstance(q, dict):
+            continue
+        qid = str(q.get('id') or '')
+        text = short(q.get('question'), 150)
+        out.append('- %s%s' % ('Choice %s on the choices page: ' % qid if CHOICE_ID.match(qid) else '', text))
+    if not out and str(it.get('question') or '').strip():
+        out.append('- ' + short(it.get('question'), 150))
+    if not out:
+        out.append('- ' + short(it.get('parked_why') or 'no question written', 150))
+    return out
+
+
+def state_words(it):
+    state = it.get('state') or 'todo'
+    if state == 'done':
+        seen = (it.get('proof') or {}).get('seen') or ''
+        return 'done, ' + ('not seen working (tests only)' if seen == TESTS_ONLY else ('seen in ' + seen if seen else 'where seen not said'))
+    if state == 'doing':
+        return 'being worked on by %s' % (who_of(it) or 'nobody named')
+    if state == 'parked' and it.get('colour') != 'never':
+        return 'parked: %s' % short(it.get('parked_why') or 'no reason given', 120)
+    return None
+
+
+def render_text(data):
+    """The page a person reads (weekend-list.md): a short head with the three counts, then the three sections, then
+    the progress tables. Made only from the list, so the same list always gives the same page."""
+    items = data['items']
+    by_section = {key: [it for it in items if section_of(it) == key] for key, _, _, _ in SECTIONS}
     out = ['# The weekend list', '',
-           'Made by worklist.py render from weekend-list.json at %s. Do not edit by hand.' % now_local().strftime('%d %b %Y %H:%M'), '']
+           'Made by worklist.py render from weekend-list.json. Do not edit by hand. The registry of open work '
+           '(`docs/foundation/04-open-work.md`) shows the same tasks in the same sections and the same order; '
+           '`tools/registry_sync.py check` proves that the two agree.', '']
     base = data.get('base') or {}
     if base:
         out.append('Started from: app %s, server %s.' % (base.get('app') or 'not given', base.get('server') or 'not given'))
         out.append('')
-    colour_words = {'green': 'build and land', 'read': 'read and measure only', 'never': "the owner's, not to be touched"}
-    for state, title in groups:
-        items = [it for it in data['items'] if (it.get('state') or 'todo') == state]
-        out.append('## %s (%d)' % (title, len(items)))
+    out.append('**%d tasks in three sections:**' % len(items))
+    for key, _, title, meaning in SECTIONS:
+        out.append('- %s: %d. %s' % (title, len(by_section[key]), meaning[0].upper() + meaning[1:]))
+    other = [it for it in items if section_of(it) is None]
+    if other:
+        out.append('- In no section (unknown colour): %d.' % len(other))
+    out.append('')
+    for key, _, title, _ in SECTIONS:
+        out.append('## %s (%d)' % (title, len(by_section[key])))
         out.append('')
-        if not items:
+        if not by_section[key]:
+            out.append('Nothing.')
+            out.append('')
+        for it in by_section[key]:
+            out.append('### %s · %s' % (it.get('id'), cell(it.get('title'))))
+            out.append('')
+            area = 'yours' if it.get('owner') == 'owner' else (it.get('owner') or 'not given')
+            out.append('Repo: %s. Area: %s. Registry: %s.' % (it.get('repo') or 'not given', area,
+                                                             ', '.join(str(r) for r in it.get('registry') or []) or 'none'))
+            words = state_words(it)
+            if words:
+                out.append('State: %s.' % words.rstrip('.'))
+            if key == 'build':
+                out.append('Done means: %s' % cell(it.get('done_means')))
+            elif key == 'after-answer':
+                out.append('Waits for:')
+                out.extend(question_lines(it))
+            out.append('')
+    counts = {s: sum(1 for it in items if (it.get('state') or 'todo') == s) for s in ITEM_STATES}
+    out.append('## Progress')
+    out.append('')
+    out.append('%d to do, %d being worked on, %d done, %d parked (the %d to build after your answer are parked until you answer).'
+               % (counts['todo'], counts['doing'], counts['done'], counts['parked'], len(by_section['after-answer'])))
+    out.append('')
+    groups = [('doing', 'Being worked on'), ('done', 'Done'), ('parked', 'Parked during the work')]
+    for state, title in groups:
+        rows = [it for it in items if (it.get('state') or 'todo') == state and not (state == 'parked' and it.get('colour') == 'never')]
+        out.append('## %s (%d)' % (title, len(rows)))
+        out.append('')
+        if not rows:
             out.append('Nothing.')
             out.append('')
             continue
@@ -771,21 +880,30 @@ def cmd_render(adir, a):
         elif state == 'parked':
             out.append('| Item | What | Who | Done means | Why parked (tries) |')
         else:
-            out.append('| Item | What | Who | Done means | Kind of work |')
+            out.append('| Item | What | Who | Done means | Started |')
         out.append('|---|---|---|---|---|')
-        for it in items:
+        for it in rows:
             if state == 'done':
                 seen = (it.get('proof') or {}).get('seen') or ''
                 last = 'not seen working (tests only)' if seen == TESTS_ONLY else ('seen in ' + seen if seen else 'not said')
             elif state == 'parked':
                 last = '%s (%d)' % (it.get('parked_why') or 'no reason given', int(it.get('attempts') or 0))
             else:
-                last = colour_words.get(it.get('colour'), str(it.get('colour')))
+                last = it.get('started_at') or 'not said'
             who = who_of(it) if state == 'doing' else (it.get('owner') or '')
             out.append('| %s | %s | %s | %s | %s |' % (cell(it.get('id')), cell(it.get('title')), cell(who),
                                                         cell(it.get('done_means')), cell(last)))
         out.append('')
-    write_atomic(adir / 'weekend-list.md', '\n'.join(out))
+    return '\n'.join(out).rstrip('\n') + '\n'
+
+
+def write_page(adir, data):
+    write_atomic(adir / 'weekend-list.md', render_text(data))
+
+
+def cmd_render(adir, a):
+    data = load_list(adir)
+    write_page(adir, data)
     say('wrote %s' % (adir / 'weekend-list.md').as_posix())
     return 0
 
@@ -819,7 +937,7 @@ def build_parser():
     s.add_argument('id')
     s.add_argument('--why', required=True)
     sub.add_parser('check', help='fail on done without proof, two items at once, items over twice their time')
-    sub.add_parser('render', help='write weekend-list.md')
+    sub.add_parser('render', help='write weekend-list.md (the three sections, then the progress)')
     s = sub.add_parser('set-base', help='write the commit each weekend line starts from into the list (the gate reads it)')
     s.add_argument('--app', help='a commit of the app repo (default: where the weekend line left master, else master\'s tip)')
     s.add_argument('--server', help='a commit of the server repo (default: the same rule there)')

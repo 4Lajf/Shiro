@@ -5,7 +5,7 @@ questions and stop all of the work for now?"). Each of the four working chats wr
 `<app>/.local/coordinator-audit-2026-11-13/parked/app.md`, `server.md`, `matcher.md`, `load.md` (not in git; they stay on the old
 PC). This page turns each into a one-page start brief for a NEW chat that never saw the old one. Branch states were re-read on
 13 Nov at 16:12 with `git log`; nothing on the live server was read for this page, so every "live" line below is as of the stop
-(`03-state.md`). Read `README.md`, `02-decisions.md` and PART 9 of `04-open-work.md` first; a brief here does not replace the owner's
+(`03-state.md`). Read `README.md`, `02-decisions.md` and the items tagged "was part 9" in `04-open-work.md` first; a brief here does not replace the owner's
 pick of what is worked on.
 
 `<app>` = the app repo, `<server>` = the server repo. "Main line" = `master` on GitHub.

@@ -202,11 +202,16 @@ def git(*args, repo=None):
     return r.stdout.decode('utf-8', 'replace')
 
 
+# The tag the registry's rebuild of 13 Nov 2026 evening put at the end of each item line ("[was part 3a: broken today]").
+RE_OLD_PART_TAG = re.compile(r' \[was part \d+[a-z]?: [^\]]+\]$')
+
+
 def added_lines(path, staged=False, repo=None):
-    """[(line number, text)] that the change adds to path: from git diff -U0 (never old lines)."""
+    """[(line number, text)] that the change adds to path: from git diff -U0 (never old lines). A line the change only
+    moves (its text is among the lines it removes), or only gives its old-part tag, is not new writing and is left out."""
     args = ['diff', '-U0', '--no-color', '--no-ext-diff'] + (['--cached'] if staged else ['HEAD']) + ['--', str(path)]
     out = git(*args, repo=repo)
-    lines, n = [], 0
+    lines, n, removed = [], 0, set()
     for raw in out.splitlines():
         if raw.startswith('@@'):
             m = re.match(r'@@ -\S+ \+(\d+)(?:,\d+)? @@', raw)
@@ -214,7 +219,9 @@ def added_lines(path, staged=False, repo=None):
         elif raw.startswith('+') and not raw.startswith('+++'):
             lines.append((n, raw[1:].rstrip('\r')))
             n += 1
-    return lines
+        elif raw.startswith('-') and not raw.startswith('---'):
+            removed.add(raw[1:].rstrip('\r'))
+    return [(n, t) for n, t in lines if t not in removed and RE_OLD_PART_TAG.sub('', t) not in removed]
 
 
 def whole_file(path):
