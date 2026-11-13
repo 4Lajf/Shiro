@@ -13,6 +13,7 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 - Read-only, since 06:15: the 64 rules still marked UNCLEAR are being read against the code by two helpers; each ends as kept, as a fault to fix, or on the waiting list.
 
 **Next, in this order (all clear).**
+0. Server, after "deleted means gone": the 1,123 "Stale" rows become ordinary downloads, judged like every other one and without the tag (R294; the investigation of 13 Nov found them of value: the only download for 100 episodes of 43 shows), and the reason the search stopped finding 1,026 of them on 9 Nov is looked for. File: `.local/held-replay/r294-stale-20261113-0630.json`.
 1. Server, with the fix version's deploy: the account name a4 to a5 (R317; already on the fix branch). After it: the 77 approvals re-marked (R303).
 3. The matcher: JoJo Steel Ball Run (2nd and 3rd stage), an airing show with no download at all although well-seeded releases exist (found 13 Nov; see the top of part 2). Then the next matcher version, piece by piece through the server's full check: the oversized curated download (R279), the Pokémon packs (R297), the fake-name protections that R306 waits for.
 4. App: one real automatic download watched to the finished file (R310); the pictures owed to you ("Loading downloads…", the second wording round).
