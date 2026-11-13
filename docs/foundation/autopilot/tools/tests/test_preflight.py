@@ -122,5 +122,72 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(pf.main(['--no-such-flag']), 3)
 
 
+REAL_GUARD = TOOLS / 'hooks' / 'pre_delete_guard.py'
+
+
+class WiringChecks(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        b = Path(self.tmp.name)
+        self.paths = {'app': b / 'Shiru', 'server': b / 's', 'guards': b / 'g', 'home': b / 'home', 'memory': b / 'm'}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def wire(self, script, matcher='Bash|PowerShell'):
+        write(self.paths['home'] / 'settings.json', json.dumps({'hooks': {'PreToolUse': [{'matcher': matcher, 'hooks': [
+            {'type': 'command', 'command': f'python -I "{mb.posix(script)}"'}]}]}}))
+
+    def by_name(self, checks):
+        return {c.name: c for c in checks}
+
+    @unittest.skipUnless(REAL_GUARD.is_file(), 'the delete guard is not in this checkout')
+    def test_wired_guard_answers_and_refuses(self):
+        self.wire(REAL_GUARD)
+        c = self.by_name(pf.delete_guard_checks(self.paths))
+        self.assertTrue(c['delete guard wired'].ok, c['delete guard wired'].line)
+        self.assertTrue(c['delete guard answers'].ok, c['delete guard answers'].line)
+        refuses = c['delete guard refuses']
+        self.assertTrue(refuses.ok or refuses.warn, refuses.line)   # warn only where no link can be made
+        self.assertEqual(list(Path(tempfile.gettempdir()).glob('pf-delete-guard-*/box/link')), [])
+
+    def test_not_wired_is_a_missing_line(self):
+        c = self.by_name(pf.delete_guard_checks(self.paths))
+        self.assertFalse(c['delete guard wired'].ok)
+        self.assertIn('not wired', c['delete guard wired'].line)
+        self.wire(REAL_GUARD, matcher='Read')
+        c = self.by_name(pf.delete_guard_checks(self.paths))
+        self.assertIn('does not cover the Bash tool', c['delete guard wired'].line)
+
+    def test_tasks_are_lines_not_failures(self):
+        if pf.os.name != 'nt':
+            self.skipTest('Windows only')
+        seen = []
+        checks = pf.task_checks(runner=lambda cmd: (seen.append(cmd) or (0 if 'restart' in cmd[3] else 1)))
+        self.assertEqual([c[:3] for c in seen], [['schtasks', '/Query', '/TN']] * 2)
+        self.assertTrue(all(c.warn for c in checks))
+        self.assertIn('there', checks[0].line)
+        self.assertIn('not there', checks[1].line)
+
+    def test_kit_checks(self):
+        ap = self.paths['app'].joinpath(*pf.AUTOPILOT_REL)
+        write(ap / 'config.json', json.dumps({'require_review': False}))
+        write(ap / 'red-lines.json', '{not json')
+        write(ap / 'weekend-list.json', json.dumps({'base': {'app': None, 'server': 'abc'}, 'items': []}))
+        c = self.by_name(pf.kit_checks(self.paths, {'require_review': False}))
+        self.assertTrue(c['config.json'].ok)
+        self.assertFalse(c['red-lines.json'].ok)
+        self.assertFalse(c['require_review'].ok)
+        self.assertIn('set-base', c['base commits'].line)
+        self.assertIn('not set for app', c['base commits'].line)
+        self.assertFalse(c['worklist check'].ok)                  # worklist.py is not in the made-up repo
+        write(ap / 'tools' / 'worklist.py', 'import sys; print("work list fine: 0 items"); sys.exit(0)')
+        write(ap / 'weekend-list.json', json.dumps({'base': {'app': 'a1', 'server': 'b2'}, 'items': []}))
+        c = self.by_name(pf.kit_checks(self.paths, {'require_review': True}))
+        self.assertTrue(c['worklist check'].ok, c['worklist check'].line)
+        self.assertTrue(c['base commits'].ok)
+        self.assertTrue(c['require_review'].ok)
+
+
 if __name__ == '__main__':
     unittest.main()

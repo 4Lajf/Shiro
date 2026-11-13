@@ -80,7 +80,9 @@ class Tree:
         write(self.home / '.credentials.json', KEY_TEXT)
         write(self.home / 'scripts' / 'open_items.py', 'print(2)')
         write(self.home / 'settings.json', json.dumps({'env': {'PYTHONUTF8': '1', 'ANTHROPIC_AUTH_TOKEN': KEY_TEXT},
-                                                        'hooks': {'PreToolUse': [{'matcher': 'Bash'}]},
+                                                        'hooks': {'PreToolUse': [{'matcher': 'Bash', 'hooks': [
+                                                            {'type': 'command', 'command':
+                                                             'python -I "C:/fake/home/.claude/hooks/bash_guard.py"'}]}]},
                                                         'enabledPlugins': {'x': True}}))
         write(self.memory / 'MEMORY.md', 'old memory index')
         self.include = base / 'include.json'
@@ -446,11 +448,16 @@ class SetupTests(unittest.TestCase):
         st = json.loads((home / 'settings.json').read_text(encoding='utf-8'))
         self.assertIn('hooks', st)
         self.assertNotIn('ANTHROPIC_AUTH_TOKEN', json.dumps(st))
-        write(home / 'settings.json', json.dumps({'hooks': {'Stop': []}, 'model': 'x'}))
-        with contextlib.redirect_stdout(io.StringIO()):
-            sp.install_settings_hooks(self.zf, self.man, home)
-        self.assertEqual(json.loads((home / 'settings.json').read_text(encoding='utf-8'))['hooks'], {'Stop': []})
-        self.assertTrue((home / 'settings.hooks.from-bundle.json').is_file())
+        guard = [h['command'] for g in st['hooks']['PreToolUse'] for h in g['hooks']]
+        self.assertEqual(guard, [f'python -I "{mb.posix(home)}/hooks/bash_guard.py"'])   # old home rewritten
+        write(home / 'settings.json', json.dumps({'hooks': {'Stop': [{'hooks': [{'command': 'x.py'}]}]}, 'model': 'x'}))
+        for _ in range(2):                                     # merged, kept, and not added twice
+            with contextlib.redirect_stdout(io.StringIO()):
+                sp.install_settings_hooks(self.zf, self.man, home)
+        st = json.loads((home / 'settings.json').read_text(encoding='utf-8'))
+        self.assertEqual(st['hooks']['Stop'], [{'hooks': [{'command': 'x.py'}]}])
+        self.assertEqual(st['model'], 'x')
+        self.assertEqual(sum('bash_guard.py' in h['command'] for g in st['hooks']['PreToolUse'] for h in g['hooks']), 1)
 
     def test_drive_plan(self):
         needed, cmds, _ = sp.drive_plan(Path('D:/Projekty'))
@@ -479,6 +486,129 @@ class SetupTests(unittest.TestCase):
     def test_real_run_needs_zip_and_root(self):
         code, out = call(sp.main, [])
         self.assertIn(code, (1, 3))
+
+
+DG_OLD = {'hooks': {'PreToolUse': [{'matcher': 'Bash|PowerShell', 'hooks': [{
+    'type': 'command', 'command': 'python -I "D:/Projekty/Shiru/docs/foundation/autopilot/tools/hooks/pre_delete_guard.py"',
+    'timeout': 60}]}]}}
+
+
+class WiringTests(unittest.TestCase):
+    """The delete guard's hook, the scheduled tasks and the restart command, on made-up folders; schtasks is faked."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name)
+        self.app = self.base / 'E' / 'work' / 'Shiru'
+        self.home = self.base / 'home'
+        write(self.app.joinpath(*sp.DELETE_GUARD_SETTINGS), json.dumps(DG_OLD, indent=2))
+        self.paths = {'app': self.app, 'home': self.home}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def settings(self):
+        return json.loads((self.home / 'settings.json').read_text(encoding='utf-8'))
+
+    def delete_guard_commands(self):
+        return [h['command'] for g in self.settings()['hooks'].get('PreToolUse', []) for h in g['hooks']
+                if 'pre_delete_guard.py' in h['command']]
+
+    def test_delete_guard_wired_with_this_pcs_path_once_and_others_kept(self):
+        write(self.home / 'settings.json', json.dumps({'model': 'x', 'hooks': {'PreToolUse': [
+            {'matcher': 'Bash', 'hooks': [{'type': 'command', 'command': 'python -I "C:/u/.claude/hooks/bash_guard.py"'}]}],
+            'Stop': [{'hooks': [{'type': 'command', 'command': 'python other.py'}]}]}}))
+        with contextlib.redirect_stdout(io.StringIO()):
+            sp.install_settings_hooks(None, {}, self.home, self.app)
+        cmds = self.delete_guard_commands()
+        self.assertEqual(len(cmds), 1)
+        self.assertIn(mb.posix(self.app.joinpath(*sp.DELETE_GUARD_SCRIPT)), cmds[0])
+        self.assertNotIn('D:/Projekty', cmds[0])
+        st = self.settings()
+        self.assertEqual(st['model'], 'x')
+        self.assertTrue(any('bash_guard.py' in h['command'] for g in st['hooks']['PreToolUse'] for h in g['hooks']))
+        self.assertEqual(st['hooks']['Stop'][0]['hooks'][0]['command'], 'python other.py')
+        before = (self.home / 'settings.json').read_text(encoding='utf-8')
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            sp.install_settings_hooks(None, {}, self.home, self.app)          # a second run adds nothing
+        self.assertEqual((self.home / 'settings.json').read_text(encoding='utf-8'), before)
+        self.assertIn('nothing changed', buf.getvalue())
+
+    def test_an_old_pc_path_already_wired_is_pointed_here_not_doubled(self):
+        write(self.home / 'settings.json', json.dumps(DG_OLD))
+        with contextlib.redirect_stdout(io.StringIO()):
+            sp.install_settings_hooks(None, {}, self.home, self.app)
+        cmds = self.delete_guard_commands()
+        self.assertEqual(len(cmds), 1)
+        self.assertIn(mb.posix(self.app), cmds[0])
+
+    def test_schedule_with_a_fake_runner(self):
+        calls = []
+        specs = sp.task_specs(self.paths, with_watcher=True, python='C:/py/python.exe')
+        with contextlib.redirect_stdout(io.StringIO()):
+            ok = sp.schedule(specs, runner=lambda cmd: (calls.append(cmd) or (0, '')))
+        self.assertTrue(ok)
+        self.assertEqual([c[3] for c in calls], [sp.TASK_RESTART, sp.TASK_WATCHER])
+        for c in calls:
+            self.assertEqual(c[:2], ['schtasks', '/Create'])
+            self.assertEqual(c[c.index('/MO') + 1], '15')
+            self.assertNotIn('/RU', c)                       # the current user, no admin rights
+        restart = specs[0]
+        text = Path(restart['wrapper']).read_text(encoding='utf-8')
+        self.assertIn('restart.py" run >>', text)
+        self.assertIn('C:/py/python.exe', text)
+        self.assertIn(str(self.app.joinpath(*sp.AUTOPILOT_REL, 'state')), text)
+        self.assertIn('watcher.py" once >>', Path(specs[1]['wrapper']).read_text(encoding='utf-8'))
+
+    def test_default_schedules_only_the_restart(self):
+        self.assertEqual([s['name'] for s in sp.task_specs(self.paths, with_watcher=False)], [sp.TASK_RESTART])
+
+    def test_print_only_runs_nothing(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            sp.print_schedule(sp.task_specs(self.paths, with_watcher=True))
+        out = buf.getvalue()
+        self.assertIn(f'schtasks /Create /TN "{sp.TASK_RESTART}" /SC MINUTE /MO 15 /TR', out)
+        self.assertIn(sp.TASK_WATCHER, out)
+        self.assertFalse(self.app.joinpath(*sp.AUTOPILOT_REL, 'state').exists())
+
+    def test_unschedule_removes_exactly_the_two_names(self):
+        calls = []
+
+        def runner(cmd):
+            calls.append(cmd)
+            return (0 if cmd[1] == '/Delete' or cmd[3] == sp.TASK_RESTART else 1), ''
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(sp.unschedule(runner=runner))
+        deletes = [c for c in calls if c[1] == '/Delete']
+        self.assertEqual(deletes, [['schtasks', '/Delete', '/TN', sp.TASK_RESTART, '/F']])
+        self.assertEqual({c[3] for c in calls}, {sp.TASK_RESTART, sp.TASK_WATCHER})
+
+    def test_restart_command_only_when_claude_is_found(self):
+        paths = {'app': self.app, 'server': self.base / 's', 'guards': self.base / 'g', 'home': self.home}
+        cfg = self.app.joinpath(*sp.AUTOPILOT_REL, 'config.local.json')
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            sp.write_config(paths, self.app, 'C:/u/.local/bin/claude.exe')
+        c = json.loads(cfg.read_text(encoding='utf-8'))
+        self.assertEqual(c['restart_command'][:6], ['C:/u/.local/bin/claude.exe', '--bg', '-n', 'coordinator',
+                                                   '--permission-mode', 'auto'])
+        self.assertIn('README.md', c['restart_command'][6])
+        self.assertEqual(c['restart_cwd'], mb.posix(self.app))
+        self.assertIn('no one has verified', buf.getvalue())
+        cfg.unlink()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            sp.write_config(paths, self.app, None)
+        self.assertNotIn('restart_command', json.loads(cfg.read_text(encoding='utf-8')))
+        self.assertIn('ends at the first full usage stop', buf.getvalue())
+
+    def test_the_old_hook_tests_are_not_packed(self):
+        spec = json.loads(mb.INCLUDE_FILE.read_text(encoding='utf-8'))
+        hooks = [e for e in spec['entries'] if e['to'] == 'claude-home/hooks']
+        self.assertEqual(len(hooks), 1)
+        self.assertEqual(hooks[0].get('include'), ['bash_guard.py'])
 
 
 if __name__ == '__main__':

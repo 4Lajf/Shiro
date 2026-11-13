@@ -18,6 +18,15 @@ The global rules installed in Claude's folder are always the app repo's docs/fou
 CLAUDE.md.before-bundle, which no chat loads. The old PC's rules, memory and notes (only in a zip made with --with-history)
 go to old-pc-archive/ beside the repos, never into Claude's folder or a repo.
 D:/Projekty: printed with the exact command; run only with --map-drive.
+Hooks: the command guard and the delete guard are merged into Claude's settings.json (hooks already there are kept; a
+second run adds nothing twice; the delete guard's path is rewritten to this PC's app repo).
+The PC's scheduler: --schedule makes the task that runs restart.py every 15 minutes (its own docs: "run by the PC's
+scheduler every 15 minutes"); --with-watcher-task adds one that runs watcher.py once every 15 minutes (the README starts
+the watcher as `watcher.py loop --every 900` from the coordinator instead, so it is not made by default). Without
+--schedule the exact schtasks command lines are printed. --unschedule removes exactly those tasks by name.
+Both work alone too: `setup_pc.py --schedule` (paths from config.local.json).
+Restart: when the Claude Code program is found, config.local.json gets a restart_command (its shape is a proposal no one
+has verified) and restart_cwd.
 Exit codes: 0 fine, 1 something is missing or failed, 3 bad usage, 4 the tool itself broke.
 """
 from __future__ import annotations
@@ -49,6 +58,133 @@ NEEDED_TO_START = {'git', 'python', 'node', 'gh'}
 INSTALL_REWRITE = ('.md', '.py', '.json')     # claude-home files whose old home folder is replaced by the new one
 GLOBAL_RULES = 'claude-home/CLAUDE.md'
 HANDBOOK_RULES = ('docs', 'foundation', 'handbook', 'claude-home', 'CLAUDE.md')
+
+
+AUTOPILOT_REL = ('docs', 'foundation', 'autopilot')
+DELETE_GUARD_SETTINGS = AUTOPILOT_REL + ('claude-home', 'settings.hooks.delete-guard.json')
+DELETE_GUARD_SCRIPT = AUTOPILOT_REL + ('tools', 'hooks', 'pre_delete_guard.py')
+TASK_RESTART = 'Shiru autopilot restart'
+TASK_WATCHER = 'Shiru autopilot watcher'
+TASK_EVERY_MIN = 15
+RESTART_PROMPT = 'Read docs/foundation/autopilot/README.md and continue the weekend from where it stopped.'
+
+
+def hook_scripts(command: str) -> set:
+    """The script names a hook command runs (bash_guard.py, pre_delete_guard.py): a hook is the same hook when they match."""
+    return {m.lower() for m in re.findall(r'([\w.-]+\.py)\b', command or '')}
+
+
+def merge_hooks(cur: dict, incoming: dict) -> list:
+    """Merge incoming {'hooks': {event: [groups]}} into cur in place. A hook already there (same script) gets the new
+    command; a new one is added once; every other hook is kept. Returns what changed, one line each."""
+    changes = []
+    hooks = cur.setdefault('hooks', {})
+    for event, groups in (incoming.get('hooks') or {}).items():
+        have = hooks.get(event, [])
+        for g in groups:
+            for h in g.get('hooks', []):
+                names = hook_scripts(h.get('command', ''))
+                found = False
+                for eg in have:
+                    for eh in eg.get('hooks', []):
+                        if names and names & hook_scripts(eh.get('command', '')):
+                            found = True
+                            if eh.get('command') != h.get('command'):
+                                eh['command'] = h.get('command')
+                                changes.append(f'{event}: {", ".join(sorted(names))} now points to this PC')
+                if not found:
+                    ng = {k: v for k, v in g.items() if k != 'hooks'}
+                    ng['hooks'] = [h]
+                    have.append(ng)
+                    hooks[event] = have
+                    changes.append(f'{event}: {", ".join(sorted(names)) or "a hook"} added')
+    return changes
+
+
+def delete_guard_blob(app: Path):
+    """The delete guard's settings entry from the app repo, its script path rewritten to this PC's app repo."""
+    f = Path(app).joinpath(*DELETE_GUARD_SETTINGS)
+    if not f.is_file():
+        return None
+    text = f.read_text(encoding='utf-8')
+    script = mb.posix(Path(app).joinpath(*DELETE_GUARD_SCRIPT))
+    text = re.sub(r'(\\?")[^"\\]*pre_delete_guard\.py(\\?")', lambda m: m.group(1) + script + m.group(2), text)
+    return json.loads(text)
+
+
+def find_claude():
+    exe = which('claude')
+    if exe:
+        return exe
+    local = Path.home() / '.local' / 'bin' / 'claude.exe'
+    return str(local) if local.is_file() else None
+
+
+def task_specs(paths: dict, with_watcher: bool, python: str = None) -> list:
+    python = python or sys.executable
+    ap = Path(paths['app']).joinpath(*AUTOPILOT_REL)
+    tools, state = ap / 'tools', ap / 'state'
+    specs = [{'name': TASK_RESTART, 'tool': 'restart.py', 'args': 'run', 'wrapper': state / 'task-restart.cmd',
+              'log': state / 'restart-task.log'}]
+    if with_watcher:
+        specs.append({'name': TASK_WATCHER, 'tool': 'watcher.py', 'args': 'once', 'wrapper': state / 'task-watcher.cmd',
+                      'log': state / 'watcher-task.log'})
+    for s in specs:
+        s['lines'] = ['@echo off', f'cd /d "{Path(paths["app"])}"',
+                      f'"{python}" "{tools / s["tool"]}" {s["args"]} >> "{s["log"]}" 2>&1']
+        s['create'] = ['schtasks', '/Create', '/TN', s['name'], '/SC', 'MINUTE', '/MO', str(TASK_EVERY_MIN),
+                       '/TR', str(s['wrapper']), '/F']
+    return specs
+
+
+def shown(cmd: list) -> str:
+    return ' '.join(f'"{c}"' if (' ' in c or not c) else c for c in cmd)
+
+
+def write_wrappers(specs: list):
+    for s in specs:
+        Path(s['wrapper']).parent.mkdir(parents=True, exist_ok=True)
+        Path(s['wrapper']).write_text('\r\n'.join(s['lines']) + '\r\n', encoding='utf-8')
+
+
+def default_runner(cmd):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, errors='replace', timeout=60)
+        return r.returncode, (r.stdout + r.stderr).strip()
+    except (OSError, subprocess.SubprocessError) as e:
+        return None, str(e)
+
+
+def schedule(specs: list, runner=default_runner) -> bool:
+    write_wrappers(specs)
+    ok = True
+    for s in specs:
+        code, out = runner(s['create'])
+        print(f'Scheduled task "{s["name"]}" (every {TASK_EVERY_MIN} minutes, output to {mb.posix(s["log"])}): '
+              + ('made' if code == 0 else f'NOT made ({(out or "no answer")[:200]})'))
+        ok = ok and code == 0
+    return ok
+
+
+def unschedule(runner=default_runner) -> bool:
+    ok = True
+    for name in (TASK_RESTART, TASK_WATCHER):
+        code, _ = runner(['schtasks', '/Query', '/TN', name])
+        if code != 0:
+            print(f'Scheduled task "{name}": not there')
+            continue
+        code, out = runner(['schtasks', '/Delete', '/TN', name, '/F'])
+        print(f'Scheduled task "{name}": ' + ('removed' if code == 0 else f'NOT removed ({(out or "")[:200]})'))
+        ok = ok and code == 0
+    return ok
+
+
+def print_schedule(specs: list):
+    print('The PC\'s scheduler (not changed; add --schedule to make these, after the wrapper files are written):')
+    for s in specs:
+        print(f'  {shown(s["create"])}')
+        print(f'    runs {mb.posix(s["wrapper"])}: {s["lines"][-1]}')
+    print(f'  To remove them: schtasks /Delete /TN "{TASK_RESTART}" /F   and   schtasks /Delete /TN "{TASK_WATCHER}" /F')
 
 
 def global_rules_bytes(zf: zipfile.ZipFile, paths: dict) -> bytes:
@@ -258,38 +394,54 @@ def unpack(zf: zipfile.ZipFile, man: dict, paths: dict) -> tuple[dict, list]:
     return rec, problems
 
 
-def install_settings_hooks(zf: zipfile.ZipFile, man: dict, home: Path):
-    names = set(zf.namelist())
-    if 'claude-home/settings.hooks.json' not in names:
-        return
-    blob = json.loads(zf.read('claude-home/settings.hooks.json').decode('utf-8'))
-    old_home = (man.get('source') or {}).get('claude_home', '')
-    text = json.dumps(blob)
-    if old_home:
-        text = text.replace(old_home, mb.posix(home))
-    blob = json.loads(text)
+def install_settings_hooks(zf, man: dict, home: Path, app: Path = None):
+    """Merge the command guard's hook (from the zip) and the delete guard's hook (from the app repo) into Claude's
+    settings.json. Hooks already there are kept; one already there is pointed at this PC instead of added twice."""
+    blobs = []
+    if zf is not None and 'claude-home/settings.hooks.json' in set(zf.namelist()):
+        blob = json.loads(zf.read('claude-home/settings.hooks.json').decode('utf-8'))
+        old_home = ((man or {}).get('source') or {}).get('claude_home', '')
+        text = json.dumps(blob)
+        if old_home:
+            text = text.replace(old_home, mb.posix(home))
+        blobs.append(json.loads(text))
+    if app is not None:
+        dg = delete_guard_blob(app)
+        if dg is None:
+            print('The delete guard was not wired: its settings entry is not in the app repo.')
+        else:
+            blobs.append(dg)
+    if not blobs:
+        return []
     target = home / 'settings.json'
     home.mkdir(parents=True, exist_ok=True)
-    if not target.is_file():
-        target.write_text(json.dumps(blob, indent=2) + '\n', encoding='utf-8', newline='\n')
-        print('Claude settings written with the command guard\'s hook lines (no other settings).')
-        return
-    try:
-        cur = json.loads(target.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        cur = None
-    if isinstance(cur, dict) and not cur.get('hooks'):
-        cur['hooks'] = blob.get('hooks', {})
-        env = cur.setdefault('env', {})
-        for k, v in (blob.get('env') or {}).items():
-            env.setdefault(k, v)
-        shutil.copy2(target, target.with_name('settings.json.before-bundle'))
-        target.write_text(json.dumps(cur, indent=2) + '\n', encoding='utf-8', newline='\n')
-        print('The command guard\'s hook lines added to Claude settings (the old file kept as settings.json.before-bundle).')
-    else:
-        side = home / 'settings.hooks.from-bundle.json'
-        side.write_text(json.dumps(blob, indent=2) + '\n', encoding='utf-8', newline='\n')
-        print(f'Claude settings already have hook lines: left as they are; the packed ones are in {mb.posix(side)} to compare.')
+    cur = {}
+    if target.is_file():
+        try:
+            cur = json.loads(target.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            print('Claude settings could not be read: left as they are; the hook lines were not added.')
+            return []
+        if not isinstance(cur, dict):
+            return []
+    changes = []
+    for b in blobs:
+        changes += merge_hooks(cur, b)
+        env = cur.setdefault('env', {}) if b.get('env') else None
+        for k, v in (b.get('env') or {}).items():
+            if k not in env:
+                env[k] = v
+                changes.append(f'env {k} added')
+    if not changes:
+        print('Claude settings already hold the command guard and the delete guard: nothing changed.')
+        return []
+    backup = target.with_name('settings.json.before-bundle')
+    if target.is_file() and not backup.exists():
+        shutil.copy2(target, backup)
+    target.write_text(json.dumps(cur, indent=2) + '\n', encoding='utf-8', newline='\n')
+    for c in changes:
+        print(f'Claude settings: {c}')
+    return changes
 
 
 def restore_guards(zf: zipfile.ZipFile, guards: Path):
@@ -341,7 +493,7 @@ def install_packages(paths: dict) -> bool:
     return ok
 
 
-def write_config(paths: dict, app: Path):
+def write_config(paths: dict, app: Path, claude: str = None):
     cfg_path = app / 'docs' / 'foundation' / 'autopilot' / 'config.local.json'
     cur = {}
     if cfg_path.is_file():
@@ -352,6 +504,14 @@ def write_config(paths: dict, app: Path):
     cur.update({'app_repo': mb.posix(paths['app']), 'server_repo': mb.posix(paths['server']),
                 'guards_dir': mb.posix(paths['guards']), 'claude_home': mb.posix(paths['home']),
                 'scratch_root': mb.posix(Path(tempfile.gettempdir()) / 'shiru-autopilot')})
+    if claude:
+        cur['restart_command'] = [claude, '--bg', '-n', 'coordinator', '--permission-mode', 'auto', RESTART_PROMPT]
+        cur['restart_cwd'] = mb.posix(paths['app'])
+        print(f'Restart after a usage stop: restart_command written with {claude}. Its shape is a proposal that no one has '
+              'verified: start it once by hand before the weekend.')
+    else:
+        print('Restart after a usage stop: the Claude Code program was not found (not on PATH, not in '
+              '%USERPROFILE%/.local/bin), so no restart_command was written: the weekend then ends at the first full usage stop.')
     cfg_path.parent.mkdir(parents=True, exist_ok=True)
     cfg_path.write_text(json.dumps(cur, indent=2) + '\n', encoding='utf-8', newline='\n')
     print(f'This PC\'s paths written to {mb.posix(cfg_path)}.')
@@ -381,11 +541,20 @@ def main(argv=None) -> int:
     ap.add_argument('--no-install', action='store_true', help='do not install the repos\' packages')
     ap.add_argument('--no-venv', action='store_true', help='do not make the rented-machine tool\'s Python')
     ap.add_argument('--no-preflight', action='store_true', help='do not run preflight.py at the end')
+    ap.add_argument('--schedule', action='store_true', help='make the scheduled task that runs restart.py every 15 minutes')
+    ap.add_argument('--with-watcher-task', action='store_true',
+                    help='also schedule watcher.py once every 15 minutes (the README runs the watcher as a loop instead)')
+    ap.add_argument('--unschedule', action='store_true', help='remove the two scheduled tasks of the kit')
     try:
         a = ap.parse_args(argv)
     except SystemExit as e:
         return 0 if e.code == 0 else 3
     try:
+        if (a.schedule or a.unschedule) and not a.zip and not a.check_only:
+            paths = mb.resolve_paths(mb.load_config())
+            if a.unschedule:
+                return 0 if unschedule() else 1
+            return 0 if schedule(task_specs(paths, a.with_watcher_task)) else 1
         rows, gh_ok = check_prereqs()
         print('Programs this PC needs:')
         print_prereqs(rows, gh_ok)
@@ -413,6 +582,8 @@ def main(argv=None) -> int:
                     print(f'  place {n} packed files ({len(keys)} of them key files), never over a newer file')
                 print(f'  write {mb.posix(paths["app"] / "docs/foundation/autopilot/config.local.json")}')
                 explain_drive(root, (man or {}).get('hardcoded_paths'))
+                print()
+                print_schedule(task_specs(paths, a.with_watcher_task))
             print()
             print('Nothing was changed (--check-only).')
             return 0 if not missing and gh_ok else 1
@@ -441,7 +612,7 @@ def main(argv=None) -> int:
         for p in problems:
             print(p)
         ok &= not problems
-        install_settings_hooks(zf, man, paths['home'])
+        install_settings_hooks(zf, man, paths['home'], paths['app'])
         state = paths['app'] / 'docs' / 'foundation' / 'autopilot' / 'state'
         state.mkdir(parents=True, exist_ok=True)
         (state / 'bundle-MANIFEST.json').write_bytes(zf.read('MANIFEST.json'))
@@ -451,8 +622,14 @@ def main(argv=None) -> int:
             ok &= make_venv(paths['server'])
         if not a.no_install:
             ok &= install_packages(paths)
-        write_config(paths, paths['app'])
+        write_config(paths, paths['app'], find_claude())
         install_hooks(paths)
+        specs = task_specs(paths, a.with_watcher_task)
+        if a.schedule:
+            ok &= schedule(specs)
+        else:
+            write_wrappers(specs)
+            print_schedule(specs)
         needed, cmds = explain_drive(root, man.get('hardcoded_paths'))
         if a.map_drive and cmds:
             for c in cmds:

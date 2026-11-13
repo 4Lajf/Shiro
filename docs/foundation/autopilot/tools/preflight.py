@@ -17,6 +17,7 @@ import json
 import os
 import re
 import shutil
+import tempfile
 import subprocess
 import sys
 from pathlib import Path
@@ -207,6 +208,152 @@ def home_checks(paths: dict) -> list:
     return out
 
 
+AUTOPILOT_REL = ('docs', 'foundation', 'autopilot')
+GUARD_SCRIPT_REL = AUTOPILOT_REL + ('tools', 'hooks', 'pre_delete_guard.py')
+TASK_NAMES = ('Shiru autopilot restart', 'Shiru autopilot watcher')
+
+
+def wired_delete_guard(home: Path):
+    """The delete guard's script path as Claude's settings.json runs it, or None (with why)."""
+    f = home / 'settings.json'
+    if not f.is_file():
+        return None, f'no settings.json in {mb.posix(home)}'
+    try:
+        st = json.loads(f.read_text(encoding='utf-8'))
+    except (OSError, ValueError) as e:
+        return None, f'settings.json could not be read ({e})'
+    for g in ((st.get('hooks') or {}).get('PreToolUse') or []):
+        for h in g.get('hooks', []):
+            cmd = h.get('command') or ''
+            if 'pre_delete_guard.py' in cmd:
+                if 'Bash' not in (g.get('matcher') or ''):
+                    return None, 'its settings entry does not cover the Bash tool'
+                m = re.search(r'"([^"]*pre_delete_guard\.py)"', cmd) or re.search(r'(\S*pre_delete_guard\.py)', cmd)
+                return Path(m.group(1)), ''
+    return None, 'not in the PreToolUse hooks of settings.json'
+
+
+def ask_guard(script: Path, command: str, cwd: str = None):
+    payload = json.dumps({'tool_name': 'Bash', 'tool_input': {'command': command}, 'cwd': cwd or os.getcwd()})
+    try:
+        r = subprocess.run([sys.executable, '-I', str(script)], input=payload, capture_output=True, text=True,
+                           timeout=60, encoding='utf-8', errors='replace')
+    except (OSError, subprocess.SubprocessError) as e:
+        return None, str(e)
+    return r.returncode, (r.stdout or '').strip()
+
+
+def make_link(link: Path, target: Path) -> bool:
+    if os.name == 'nt':
+        r = subprocess.run(f'mklink /J "{link}" "{target}"', shell=True, capture_output=True)
+        return r.returncode == 0
+    try:
+        os.symlink(target, link, target_is_directory=True)
+        return True
+    except OSError:
+        return False
+
+
+def delete_guard_checks(paths: dict) -> list:
+    out = []
+    kinds = {'app', 'server'}
+    script, why = wired_delete_guard(Path(paths['home']))
+    if script is None:
+        out.append(Check('delete guard wired', False, f'The delete guard: not wired ({why}; setup_pc.py wires it)', kinds))
+        script = Path(paths['app']).joinpath(*GUARD_SCRIPT_REL)
+    elif not script.is_file():
+        out.append(Check('delete guard wired', False, f'The delete guard: wired to {mb.posix(script)}, which is not there', kinds))
+        return out
+    else:
+        out.append(Check('delete guard wired', True, f'The delete guard: wired ({mb.posix(script)})', kinds))
+    if not script.is_file():
+        return out
+    code, text = ask_guard(script, 'ls')
+    ok = code == 0 and text == ''
+    out.append(Check('delete guard answers', ok, 'The delete guard lets a plain command through: ' + (
+        'yes' if ok else f'no (exit {code}, said: {text[:120]})'), kinds))
+    tmp = Path(tempfile.mkdtemp(prefix='pf-delete-guard-'))
+    link = tmp / 'box' / 'link'
+    try:
+        (tmp / 'box').mkdir()
+        (tmp / 'target').mkdir()
+        if not make_link(link, tmp / 'target'):
+            out.append(Check('delete guard refuses', False, 'The delete guard\'s refusal: not tried (this PC could not make a '
+                             'folder link to test with)', set(), warn=True))
+        else:
+            code, text = ask_guard(script, f'rm -rf "{mb.posix(tmp / "box")}"', str(tmp))
+            ok = code == 0 and '"deny"' in text
+            out.append(Check('delete guard refuses', ok, 'The delete guard refuses deleting a folder that holds a link: ' + (
+                'yes' if ok else f'no (exit {code}, said: {text[:120] or "nothing"})'), kinds))
+    finally:
+        try:
+            if mb.is_link(link):
+                os.rmdir(link) if os.name == 'nt' else os.unlink(link)
+        except OSError:
+            pass
+        if not mb.is_link(link):
+            shutil.rmtree(tmp, ignore_errors=True)
+    return out
+
+
+def task_checks(runner=None) -> list:
+    """Whether the kit's scheduled tasks exist: a line each, never a failure (the owner may start them by hand)."""
+    out = []
+    if os.name != 'nt':
+        return [Check('tasks', True, 'Scheduled tasks: not a Windows PC, not checked', set(), warn=True)]
+
+    def default(cmd):
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, errors='replace', timeout=30)
+            return r.returncode
+        except (OSError, subprocess.SubprocessError):
+            return None
+    runner = runner or default
+    for name in TASK_NAMES:
+        code = runner(['schtasks', '/Query', '/TN', name])
+        out.append(Check(f'task {name}', code == 0, f'Scheduled task "{name}": ' + (
+            'there' if code == 0 else 'not there (setup_pc.py --schedule makes it; or start it by hand)'), set(), warn=True))
+    return out
+
+
+def kit_checks(paths: dict, cfg: dict) -> list:
+    """The kit's own files load, review is required, the list's starting commits are set, worklist.py check passes."""
+    out = []
+    kinds = {'app', 'server', 'read'}
+    ap = Path(paths['app']).joinpath(*AUTOPILOT_REL)
+    loaded = {}
+    for name in ('config.json', 'red-lines.json', 'weekend-list.json'):
+        f = ap / name
+        try:
+            loaded[name] = json.loads(f.read_text(encoding='utf-8'))
+            out.append(Check(name, True, f'{name}: loads', kinds))
+        except (OSError, ValueError) as e:
+            out.append(Check(name, False, f'{name}: does not load ({type(e).__name__})', kinds))
+    rr = cfg.get('require_review')
+    out.append(Check('require_review', rr is True, 'A second review before an item is done (require_review): ' + (
+        'on' if rr is True else 'NOT on: set "require_review": true in config.json'), kinds))
+    wl = loaded.get('weekend-list.json')
+    if wl is not None:
+        base = wl.get('base') or {}
+        unset = [k for k in ('app', 'server') if not base.get(k)]
+        out.append(Check('base commits', not unset, 'The weekend list\'s starting commits: ' + (
+            'set' if not unset else f'not set for {", ".join(unset)} (run: python docs/foundation/autopilot/tools/worklist.py '
+            'set-base --app <commit> --server <commit>)'), kinds))
+    wtool = ap / 'tools' / 'worklist.py'
+    if wtool.is_file():
+        try:
+            r = subprocess.run([sys.executable, str(wtool), 'check'], capture_output=True, text=True, timeout=120,
+                               encoding='utf-8', errors='replace', cwd=str(paths['app']))
+            first = next((l.strip() for l in (r.stdout + r.stderr).splitlines() if l.strip()), '')
+            out.append(Check('worklist check', r.returncode == 0, f'worklist.py check: ' + (
+                f'passes ({first})' if r.returncode == 0 else f'fails (exit {r.returncode}: {first})'), kinds))
+        except (OSError, subprocess.SubprocessError) as e:
+            out.append(Check('worklist check', False, f'worklist.py check: could not run ({e})', kinds))
+    else:
+        out.append(Check('worklist check', False, f'worklist.py: missing in {mb.posix(ap / "tools")}', kinds))
+    return out
+
+
 def manifest_checks(manifest_path: Path, paths: dict, record_path: Path) -> list:
     try:
         man = json.loads(manifest_path.read_text(encoding='utf-8'))
@@ -278,7 +425,8 @@ def main(argv=None) -> int:
         return 0 if e.code == 0 else 3
     try:
         try:
-            paths = mb.resolve_paths(mb.load_config(a.config))
+            cfg = mb.load_config(a.config)
+            paths = mb.resolve_paths(cfg)
         except mb.Usage as e:
             print(str(e))
             return 3
@@ -288,6 +436,9 @@ def main(argv=None) -> int:
         checks += guards_checks(paths)
         checks += rented_checks(paths)
         checks += home_checks(paths)
+        checks += delete_guard_checks(paths)
+        checks += kit_checks(paths, cfg)
+        checks += task_checks()
         if a.manifest:
             checks += manifest_checks(Path(a.manifest), paths, mb.AUTOPILOT / 'state' / 'setup-record.json')
         for c in checks:

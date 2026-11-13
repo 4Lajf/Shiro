@@ -100,8 +100,8 @@
       "why": "no page points to it; a fresh start begins with an empty memory"
     },
     {
-      "what": "{home}/hooks/retired, {home}/scheduled-tasks",
-      "why": "retired or switched off on this PC; never packed"
+      "what": "{home}/hooks/retired, {home}/scheduled-tasks, {home}/hooks/tests/test_hooks.py",
+      "why": "retired or switched off on this PC; never packed. The command guard's old test file tests the old open list (open_items.py) and reads the old PC's open-items.md and settings.json, so it would fail on a new PC. Its command-guard cases (lines 72-89 with the helpers of lines 9-24) could be cut out into a file of their own, but they also name the old PC's folder; not done"
     },
     {
       "what": "{home}/projects (chat transcripts)",
@@ -131,10 +131,10 @@
     {
       "from": "{home}/hooks",
       "to": "claude-home/hooks",
-      "why": "the command guard (bash_guard.py, the one hook still running) and its tests",
+      "why": "the command guard (bash_guard.py, the one hook still running); its old test file stays behind because it tests the old open list and reads the old PC's own files",
       "group": "base",
-      "exclude": [
-        "retired/**"
+      "include": [
+        "bash_guard.py"
       ],
       "needed_for": [
         {
