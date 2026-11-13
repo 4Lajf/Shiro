@@ -165,6 +165,11 @@ Each: what it stops, how it works, what enforces it, what it does not cover. All
 ### G15. The Monday report
 - Made by a script from the ledger, the list and the proofs, in the shape of what you ask: for every item, is it fixed (seen where, or "tests only"), is it in the list, what does it mean for a viewer, what is left. Then: what was found and not built; what was parked and why; every decision made for you, apart; your questions with all their examples on one confirm page; what was spent; what the breakers did; every check that could not run; lines added per item. A script flags internal codes, commit ids and file paths in its text. A list of what the coordinator said and later took back is made by a helper on Monday, labelled "judged by a model".
 
+### G16. Nothing is passed on as a fact that nobody checked
+- **Your words (13 Nov):** "the goal is already cleared and you once again didnt check before you say that also should be in the guardraiils". The coordinator had told you that three chats still had a standing goal set; it had that only from those chats' own messages, could not read a chat's goal itself, and did not say so. It is the most repeated failure in the history (at least 6 times after its rule was written).
+- **How:** a state is one of two things. **Read**: it names where it was read (a file, a saved command output, a live read kept with the proofs) and when. **Reported**: it names who said it and carries the words "not checked". A ledger entry that states a state takes one of the two; the Monday report prints the two kinds apart and its script refuses a state line that is neither. What one chat tells another is "reported" until the receiver has read it for itself.
+- **Enforced by:** script, for the ledger and the report. For what a chat says in between: written.
+
 ## 4. Starting fresh: making the project portable (your R365)
 - **A new chat reads only the repo.** `docs/foundation/README.md` is the start. Beside the decisions, the state and the open-work list there is now a **handbook** (`docs/foundation/handbook/`): the working rules (each with your words and whether a script enforces it), this kind of machine's pitfalls, how the two repos fit together, the recurring jobs step by step with the commands as they work today, facts worth knowing (each marked checked today or carried over), and where each area left off. It replaces the 115 memory notes of this PC: those go into the zip as an archive and are **not** installed, so no chat inherits stale notes.
 - **The rules list is in the repo** (it was only on this PC), and the foundation's check runs from any folder.
@@ -205,8 +210,8 @@ Each: what it stops, how it works, what enforces it, what it does not cover. All
 ## 8. Decisions you have made for it (13 Nov, about 16:00)
 When the strongest model's limit is reached, the work goes on with Opus 5.5 (R367). The other PC gets the keys and every tool (R358). Everything is packed into one zip (R359). Built today (R360). The live server: the two checked pieces before you leave, then nobody (R361). No cap on rented machines (R362). A check against running in circles (R363). Watchdogs and goals cleared (R364). Portable, a fresh start there and here (R365). Built on the whole history (R366).
 
-## 9. Still yours to say (my default first)
-1. **GitHub's protected main line, and a separate login for the weekend PC without admin rights** (GitHub Pro, about $4 a month; a second GitHub account or a restricted token, made by you): yes or no. *Default: yes to both. Without them G3 is a script a chat can go round.*
+## 9. Settled on 13 Nov, about 16:30: "they are good and stay" (R368). The six choices as you kept them
+1. **GitHub's protected main line, and a separate login for the weekend PC without admin rights: YES.** Two things only you can do: buy GitHub Pro (about $4 a month) and make the second login or restricted token. Until both exist, G3 is a script a chat can go round.
 2. **Where finished work lands:** the weekend line, or the main lines as today. *Default: the weekend line.*
 3. **Questions:** the narrower rule of G7 (yours wait, with every example; technical ones are answered with data and listed), or your wider order of 04:45 (answer everything on your behalf and save it). *Default: the narrower.*
 4. **After a usage wave:** may a small scheduled program open the coordinator again when the stop flag is clear? *Default: yes, at most 3 times; without it the weekend ends at the first wave.*

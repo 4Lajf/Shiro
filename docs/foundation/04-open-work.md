@@ -62,7 +62,7 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 | 5 | Planned, not built (5.80 to 5.83 added 13 Nov from the Hayase comparison) | 83 |
 | 6 | Measurements and checks never made (6.27 added 13 Nov) | 27 |
 | 7 | State not known | 25 |
-| 9 | Where everything stopped on 13 Nov, and what to pick from | 43 |
+| 9 | Where everything stopped on 13 Nov, and what to pick from | 45 |
 | 8 | From the six audits of 13 Nov and that afternoon | 78 |
 
 **One late change to know before reading.** The coordinator's log, written at 23:21, says the server's newest main line was not yet switched on. The open list's newest line, written after it, says it was switched on at 23:26 and that the server then restarted once by itself (items 2.1 and 3.8). This file follows the later source. Nothing that went live at 23:26 has been read since.
@@ -732,6 +732,9 @@ Your words: "can you write all of that to the registry, answer my questions and 
 - **9.42 Questions for you that are on no page yet** — Added to your confirm page on 13 Nov after the check: the load chat's older record files on the server (copy off and delete, or delete); whether a night recording across midnight and the tops of the hour should be made, where the freezes of a second were seen; whether the provider should be asked at all; whether the chat "Hayase vs Shiru app differences" (not started by the coordinator, still open) should be left alone; whether "Single server API traffic optimization" may be archived.
 
 - **9.43 Guardrails for an unattended weekend ("autopilot")** — Your order of 13 Nov: "prepare a design on how to make strong guardrails for the project so that it won't go astray ... and won't lose anything reported / i want to put this project in autopilot mode for this weekend on another PC". The design is written as a PROPOSAL: `docs/foundation/06-autopilot-design.md` (twelve guardrails, what the other PC lacks today, what would have to be built: about three days, none of it exists). Nothing of it is built or in force. It ends in seven choices for you.
+
+- **9.44 For the unattended weekend, two things only you can do** — Buy GitHub Pro and switch on the protected main line for both repos; make a second GitHub login (or a restricted token) without admin rights for the other PC. Your "they are good and stay" (R368). Until both exist, the weekend PC can push to a main line if a chat goes round the kit's own refusal. Also yours: the Claude app's set-up on the other PC and the sign-in to Coolify there.
+- **9.45 The kit does not yet mark what was read against what was only reported (G16, your R369)** — The ledger takes no "read where" field yet and the report does not print the two kinds apart. Small; before the weekend starts.
 
 ## RECONCILIATION
 
