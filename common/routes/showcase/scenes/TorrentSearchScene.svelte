@@ -92,7 +92,7 @@
       <div class='d-flex align-items-center px-15 pt-15 flex-shrink-0'>
         <h3 class='mb-0 font-weight-bold text-white font-size-22 mr-10 text-truncate'>
           {media.title.userPreferred}
-          <span class='text-muted font-weight-semi-bold'>· Ep {episode}</span>
+          <span class='text-muted font-weight-semi-bold'>· Episode {episode}</span>
         </h3>
         <button type='button' class='btn btn-square ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0' title='Close (showcase)'>
           <X size='1.7rem' strokeWidth='3' />

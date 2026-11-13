@@ -79,7 +79,7 @@
   <div class='body'>
     <div class='meta'>
       <span class='clock'>{entry.clock}</span>
-      <span class='ep'>Ep {entry.episode}{#if total}<span class='total'>{` / ${total}`}</span>{/if}</span>
+      <span class='ep'>Episode {entry.episode}{#if total}<span class='total'>{` / ${total}`}</span>{/if}</span>
     </div>
     <div class='title'>{entry.title}</div>
     {#if watched}
