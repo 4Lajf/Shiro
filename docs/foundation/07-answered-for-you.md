@@ -79,7 +79,7 @@ Q1.9 is question 1.9 there, and so on. Questions 1.6, 1.16, 1.17, 1.18, 1.19, 1.
 - 1.33: Six questions you asked on the evening of 11 Nov have no recorded answer (for example "different from the waiting for an airing show right?").
 - 1.34: A correction: shrinking the window's style files did not make the app start faster (2,223 ms against 2,240 ms); it was reported to you as a gain.
 - 1.35: Decisions taken for you on 11 Nov never put to you in one list: the trust default "Last resort", the not-shared reason as a hover text, the date shown on press where there is no hover; also owed: why one judging job took 117 seconds.
-- 1.36: Two of your examples were never read on the live server after you were told the refusals were right: Fate/stay night UBW (2014) episode 1 and Gintama. (2017) episode 1.
+- 1.36: Two of your examples, read on the live server on 13 Nov at 04:58: Gintama. (2017) episode 1 is now served from the SeaDex release (the Sylvar BD remux), so that refusal is gone. Fate/stay night UBW (2014) episode 1 is served from the HorribleSubs 1080p batch; its curated release, a 190 GiB remux, is not served and sits under "Possibly inaccurate" as too large, not in a high spot as your 12 Nov rule asks.
 - 1.37: Your yes to letting Cloudflare keep the Home row's file for 60 seconds: no source says it was applied.
 - 1.38: Ten named examples of "a curated download far too large" were promised before that rule ships, and not shown.
 - 1.39: You have not been shown "Loading downloads…" and the rows of the second wording round.
