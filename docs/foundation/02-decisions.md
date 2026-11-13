@@ -618,7 +618,7 @@ Older words of yours with no rule number that a rule above replaced (from the ch
 
 ## Decisions that contradict each other or are unclear
 
-For you to rule on. Nothing here is resolved by this document.
+For you to rule on. Nothing here is decided by this document. Since 2026-11-13 each point has an answer given on your behalf in `07-answered-for-you.md`; you confirm or change them on the page `.local/foundation-choices/choices.html`.
 
 ### Pairs that cannot both hold
 

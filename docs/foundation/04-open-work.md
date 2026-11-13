@@ -51,7 +51,7 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 
 ## PART 1. Questions waiting for you
 
-Each is one question. "Running meanwhile" is what happens until you answer.
+Each is one question. "Running meanwhile" is what happens until you answer. Since 2026-11-13 each also has an answer given on your behalf in `07-answered-for-you.md`, which you confirm or change on the page `.local/foundation-choices/choices.html`; nothing is built from those answers.
 
 ### 1a. Questions
 
