@@ -10,7 +10,7 @@ import Helper from '@/modules/providers/helper.js'
 import { status as networkStatus } from '@/modules/networking.js'
 import { getSeasonalSettings } from '../settings.js'
 import { getSeasonalListEntries } from '../listTargets.js'
-import { latestAiredEpisode } from './airing.js'
+import { latestAiredEpisode, airingWindowState } from './airing.js'
 import { releaseIndexClient } from './releaseIndexClient.js'
 import { notifyCanDownload } from './notify.js'
 import { classifyNsfwMode } from './nsfwHosts.js'
@@ -35,6 +35,12 @@ const load = () => normalizeWaiting(cache.getEntry(caches.GENERAL, ENTRY))
 const asked = (anilistId) => askedFrom(getSeasonalSettings().perShow, anilistId)
 /** @param {ReturnType<typeof normalizeWaiting>} value */
 const save = (value) => cache.setEntry(caches.GENERAL, ENTRY, value)
+/**
+ * Whether a show is still airing, the day of its last episode included (airing.js; the timed check uses the same measure). Only
+ * such a show's unwatched episodes are taken by themselves (owner 2026-11-13: "only airing shows that are not yet watched").
+ * @param {any} media
+ */
+const airing = (media) => airingWindowState(media) !== 'closed'
 
 /** Whether AutoGrab has the episode (downloading, downloaded or handed to Usenet). @param {number} anilistId @param {number} episode */
 function taken (anilistId, episode) {
@@ -118,7 +124,7 @@ export function adultRefused (anilistId, media) {
 /** Work out the drawer's rows again (and forget what is done). */
 export async function refreshWaitingShows () {
   const entries = await listEntries()
-  const ctx = { entries, latestAired: latestAiredEpisode, taken, asked }
+  const ctx = { entries, latestAired: latestAiredEpisode, taken, asked, airing }
   const stored = pruned(load(), { ...ctx, arrived })
   save(stored)
   // A show the adult-content setting refuses is not listed (it stays stored: switching the setting back on lists it again).
@@ -158,7 +164,7 @@ export async function onWaitedChange (ep) {
   const stored = load()
   const entryOf = entries.find((e) => Number(e?.media?.id) === Number(ep.anilistId))
   // Nothing is done for a show the adult-content setting refuses: no check, no note.
-  const waited = adultRefused(ep.anilistId, entryOf?.media) ? null : waitedFor(ep, { stored, entries, latestAired: latestAiredEpisode, taken, asked })
+  const waited = adultRefused(ep.anilistId, entryOf?.media) ? null : waitedFor(ep, { stored, entries, latestAired: latestAiredEpisode, taken, asked, airing })
   // Asked for by hand ("Download when available"): downloaded like a Watching show's episode, with no list entry needed.
   const byHand = waited != null && asked(ep.anilistId) != null
   const key = waitingKey(ep.anilistId, ep.episode)
@@ -200,7 +206,7 @@ export function catchUpWaiting () {
     const entries = await listEntries()
     let stored = load()
     const now = Date.now()
-    const episodes = catchUpEpisodes({ stored, entries, latestAired: latestAiredEpisode, taken, now, asked, askedShows: askedShows(getSeasonalSettings().perShow, (id) => cache.getMedia(id)) })
+    const episodes = catchUpEpisodes({ stored, entries, latestAired: latestAiredEpisode, taken, now, asked, airing, askedShows: askedShows(getSeasonalSettings().perShow, (id) => cache.getMedia(id)) })
     let acted = 0
     for (const ep of episodes) {
       const target = { anilistId: ep.anilistId, nextEpisode: ep.episode }

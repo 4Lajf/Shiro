@@ -79,7 +79,7 @@
      where there is none (Android). "Fix the search" below also serves a download started by hand, and stays. -->
 {#if KEEPS_DOWNLOAD_RECORDS}
 <h4 class="mb-10 font-weight-bold">Automatic Downloads</h4>
-<SettingCard title="Download New Episodes Automatically" description="Downloads the next episode you have not watched, for shows on your list, when it comes out. The &quot;Download missing episodes&quot; button on Home works either way.">
+<SettingCard title="Download New Episodes Automatically" description="For shows you are watching that are still airing: downloads the episodes you have not watched, one after another, and each new one when it comes out. Shows that have finished airing are left alone: use &quot;Download missing episodes&quot; in the show&apos;s menu for those.">
   <div class="custom-switch fit-content">
     <input
       type="checkbox"

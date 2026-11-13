@@ -106,9 +106,7 @@ export async function buildGrabWorkQueue (opts = {}) {
     if (todayIds && !todayIds.has(media.id) && windowState !== 'grace' && !also.has(Number(media.id))) continue
     // Finished shows belong to the search modal, where the user is present to choose. A
     // forced episode is a user asking for one thing by hand, so it is never swept away.
-    // A reported show is looked at even when it has finished airing: until 2026-11-13 the start's read took such a show's next
-    // episode itself, and reporting it must not take that away.
-    if (windowState === 'closed' && opts.forceEpisode?.[media.id] == null && !also.has(Number(media.id))) continue
+    if (windowState === 'closed' && opts.forceEpisode?.[media.id] == null) continue
     const perShow = settings.perShow?.[media.id] || {}
     if (perShow.enabled === false) continue
 

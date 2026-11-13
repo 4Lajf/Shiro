@@ -8,6 +8,7 @@ import { rankPrefsFor, picksDifferently } from './rankPrefs.js'
 import { DEFAULT_SEASONAL } from '../defaults.js'
 import { releaseIndexSearchRows } from './releaseIndexSearch.js'
 import { missingEpisodeList, runMissingSequence, withManualPicker } from './runMissing.js'
+import { airingWindowState } from './airing.js'
 import { enqueueCandidate, isAlreadyLocal } from './enqueue.js'
 import { startStatusBridge } from './statusBridge.js'
 import { afterCheck } from './pollRetry.js'
@@ -986,7 +987,10 @@ async function wakeForReleaseIndexEvent ({ anilistId, episode }) {
   if (s.autoGrab && Helper.isAuthorized()) {
     const entry = (await getSeasonalListEntries()).find((e) => Number(e.media?.id) === anilistId)
     // The notice names an episode; which one the show gets is the check's to decide (its next one in order): the show is reported.
-    if (entry && Number(entry.progress || 0) < episode) {
+    // Only a show that is still airing is reported (owner 2026-11-13: "only airing shows that are not yet watched"). A finished
+    // show's episode goes on to the waited-for rules below: taken only when the viewer opened its downloads window and found
+    // nothing, or asked for the show.
+    if (entry && Number(entry.progress || 0) < episode && airingWindowState(entry.media) !== 'closed') {
       await reportShow(anilistId, { eventEpisode: episode })
       return
     }
