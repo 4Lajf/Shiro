@@ -197,6 +197,16 @@
   </div>
 </SettingCard>
 
+<!-- Shown, never changeable (owner 2026-07-20: "expose this as an option in the settings but make it always on and you cant turn
+     it off it is htere purerly for information purposes"). The check itself is the download engine's and the Usenet
+     downloader's (torrentSafety.js); nothing here can reach it. -->
+<SettingCard title="Dangerous File Protection" description="Program and script files that come inside a download (.exe, .bat and the like) are never saved to your disk. A download that holds nothing else is refused. Always on: it cannot be switched off.">
+  <div class="custom-switch fit-content">
+    <input type="checkbox" id="seasonal-dangerous-files" checked disabled />
+    <label for="seasonal-dangerous-files">On</label>
+  </div>
+</SettingCard>
+
 <SettingCard title="Allow Re-encodes" description="Download a group's re-encode of another group's upload. Often lower quality.">
   <div class="custom-switch fit-content">
     <input

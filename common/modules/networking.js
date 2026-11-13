@@ -177,10 +177,10 @@ export const isAnilistDown = newOutageChecker({
     }
     return {
       title: 'AniList Unavailable',
-      description: 'Public AniList access is limited. Log in with AniList to keep loading shows; until then Shiru shows only what it already loaded.',
+      description: 'Public AniList access is limited. Sign in with AniList to keep loading shows; until then Shiru shows only what it already loaded.',
       duration: 60_000,
       action: {
-        label: 'Log in',
+        label: 'Sign in',
         onClick: () => {
           import('@/modules/navigation.js').then(({ modal }) => modal.open(modal.PROFILE))
         }

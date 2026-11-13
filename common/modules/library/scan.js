@@ -42,7 +42,8 @@ export async function loadDefaultDownloadFolder () {
 
 /**
  * @returns {string[]} Unique, non-empty library root folders: the download folder (the app's own when none is set: a viewer
- * who never picked one still sees what the app downloaded, coordinator 2026-11-10) and the folders the user added.
+ * who never picked one still sees what the app downloaded, coordinator 2026-11-10), the folder for automatic downloads when one
+ * is set, and the folders the user added.
  */
 export function getLibraryRoots () {
   const roots = []
@@ -50,6 +51,11 @@ export function getLibraryRoots () {
   // Also once a folder is chosen: what was downloaded before stays where it is (nothing is moved) and stays in the Library. Its
   // files are looked up on AniList once and remembered (scanMemory.js), not at every Library open.
   if (defaultDownloadFolder) roots.push(defaultDownloadFolder)
+  // The "Folder for Automatic Downloads" (Settings, Seasonal) when it is set: what the app saved there is the Library's too.
+  // Until 2026-11-13 it was left out, so an episode downloaded there counted in no size and was listed only while its download
+  // was in the Downloads list (seen in a real automatic download: "Library: 0 B" beside a finished 391 MB file).
+  const automatic = String(settings.value.seasonal?.downloadPath || '').trim()
+  if (automatic) roots.push(automatic)
   for (const folder of settings.value.libraryFolders || []) {
     if (folder) roots.push(folder)
   }

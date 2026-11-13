@@ -21,11 +21,11 @@ export function isUnderWay (ev) {
  */
 export function badgeLabel (ev) {
   if (!ev) return ''
-  if (ev.reason === 'paused') return `Paused · Ep ${ev.episode}`
-  if (ev.status === 'downloading') return `Downloading · Ep ${ev.episode}`
-  if (ev.status === 'queued' || ev.status === 'matched') return `Queued · Ep ${ev.episode}`
-  if (ev.status === 'queued_nzb') return `With your Usenet app · Ep ${ev.episode}`
+  if (ev.reason === 'paused') return `Paused · Episode ${ev.episode}`
+  if (ev.status === 'downloading') return `Downloading · Episode ${ev.episode}`
+  if (ev.status === 'queued' || ev.status === 'matched') return `Queued · Episode ${ev.episode}`
+  if (ev.status === 'queued_nzb') return `With your Usenet app · Episode ${ev.episode}`
   // The reason is the hover's own red line, so the title says only which episode was not downloaded.
-  if (ev.status === 'failed' || ev.status === 'skipped') return `Not downloaded · Ep ${ev.episode}`
+  if (ev.status === 'failed' || ev.status === 'skipped') return `Not downloaded · Episode ${ev.episode}`
   return ''
 }

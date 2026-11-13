@@ -39,7 +39,7 @@ export function matchDelayInList (lists, mediaId, episode, source, now = Date.no
       const due = [entry.delayedFrom, entry.episodeDate].map((x) => (x && !String(x).startsWith('0001-01-01') ? Date.parse(x) : NaN)).find(Number.isFinite)
       if (!Number.isFinite(due)) return null
       const ep = Number.isFinite(epStart) ? epStart : Number(episode) || 0
-      return { indefinite: true, episode: ep, until: null, source, label: dueLabel(`${ep ? `Ep ${ep} ` : ''}${source}`, due) }
+      return { indefinite: true, episode: ep, until: null, source, label: dueLabel(`${ep ? `Episode ${ep} ` : ''}${source}`, due) }
     }
 
     const from = entry.delayedFrom ? new Date(entry.delayedFrom).getTime() : NaN
@@ -53,7 +53,7 @@ export function matchDelayInList (lists, mediaId, episode, source, now = Date.no
         episode: ep,
         until: untilDate,
         source,
-        label: dateLabel(`${ep ? `Ep ${ep} ` : ''}${source}`, until, now)
+        label: dateLabel(`${ep ? `Episode ${ep} ` : ''}${source}`, until, now)
       }
     }
   }
@@ -74,11 +74,11 @@ export function countdownLabel (ms) {
 }
 
 /**
- * Every banner starts with "Delayed" and gives no weekday or date (owner 2026-11-09, on "Ep 6 · Sat, Nov 14 · in 4d 19h": "Remove
- * "Sat, Nov 14" leave only days and instead preface with delayed"). With no new date: "Delayed · Ep 7"; the banner still shows, so
+ * Every banner starts with "Delayed" and gives no weekday or date (owner 2026-11-09, on "Episode 6 · Sat, Nov 14 · in 4d 19h": "Remove
+ * "Sat, Nov 14" leave only days and instead preface with delayed"). With no new date: "Delayed · Episode 7"; the banner still shows, so
  * nobody takes the episode for on schedule (owner 2026-11-08: "actually still show banner to not make user miunderstand that episode
  * iwll come"). Never a lateness duration ("7d late").
- * @param {string} what "Ep 7", "Ep 5 subs"
+ * @param {string} what "Episode 7", "Episode 5 subs"
  * @param {number} _dueMs when it was due (kept for callers; not shown)
  */
 export function dueLabel (what, _dueMs) {
@@ -87,7 +87,7 @@ export function dueLabel (what, _dueMs) {
 
 /**
  * The banner's text on a poster, given the line above that poster. A broadcast delay with a new air time puts the same episode
- * and the same countdown in both places ("Episode 6 airs in 4d 19h 2m" above, "Delayed · Ep 6 · in 4d 19h" on the poster); a
+ * and the same countdown in both places ("Episode 6 airs in 4d 19h 2m" above, "Delayed · Episode 6 · in 4d 19h" on the poster); a
  * card says a thing once (owner 2026-11-01), so the banner is then the one word the line does not say: "Delayed". Everywhere
  * else the banner keeps its whole text: a delay with no new time (the line above has no countdown), late subs or a dub's delay
  * (the line counts to another moment), and the schedule page (no line above).
@@ -103,17 +103,17 @@ export function posterBannerLabel (notice, { lineEpisode = null, lineCountsDown 
   return same ? 'Delayed' : notice.label
 }
 
-/** The new air time as a countdown while it is ahead ("Delayed · Ep 6 · in 4d 19h"); once past, as `dueLabel`. */
+/** The new air time as a countdown while it is ahead ("Delayed · Episode 6 · in 4d 19h"); once past, as `dueLabel`. */
 export function dateLabel (what, atMs, now) {
   return `Delayed · ${what}${atMs > now ? ` · ${countdownLabel(atMs - now)}` : ''}`
 }
 
 /**
  * The banner of a broadcast break (docs/episode-delays-research-2026-11-07.md): the episode, the day it airs instead
- * and a countdown to it ("Ep 5 · Sun, Nov 8 · in 2d 3h"), no "7d late".
+ * and a countdown to it ("Episode 5 · Sun, Nov 8 · in 2d 3h"), no "7d late".
  */
 const breakNotice = (episode, untilMs, via, now) => {
-  const what = episode ? `Ep ${episode}` : 'Next ep'
+  const what = episode ? `Episode ${episode}` : 'Next episode'
   return { indefinite: false, episode: episode || 0, until: new Date(untilMs), source: 'broadcast', via, label: dateLabel(what, untilMs, now) }
 }
 
@@ -254,7 +254,7 @@ export function breakNoticeFrom ({ nodes = [], nextAiringEpisode = null, syoboi 
 
 /**
  * A weekly show that stopped with no next date (owner 2026-11-07: build "Next episode date not announced"; 2026-11-08: no status
- * words, and "still show banner to not make user miunderstand that episode iwll come"): "Ep 7 · due Sun, Nov 1", the
+ * words, and "still show banner to not make user miunderstand that episode iwll come"): "Episode 7 · due Sun, Nov 1", the
  * slot the next episode missed. Shown only when a source proves the stop, not because AniList simply has no date entered (180 of 305
  * airing AniList entries had none on 2026-11-07, most of them never scheduled at all):
  * - AniList calls the show on hiatus: that is the proof, however long ago the last episode aired.
@@ -269,7 +269,7 @@ export function unannouncedNoticeFrom ({ media = null, syoboi = null, now = Date
   const nodes = Array.isArray(media.airingSchedule?.nodes) ? media.airingSchedule.nodes : []
   const times = airTimes(nodes).filter((t) => t.at <= now)
   /** @type {(episode: number, lastAt: number, via: string) => DelayNotice} */
-  const notice = (episode, lastAt, via) => ({ indefinite: true, episode, until: null, source: 'broadcast', via, label: dueLabel(episode ? `Ep ${episode}` : 'Next ep', lastAt + 7 * DAY) })
+  const notice = (episode, lastAt, via) => ({ indefinite: true, episode, until: null, source: 'broadcast', via, label: dueLabel(episode ? `Episode ${episode}` : 'Next episode', lastAt + 7 * DAY) })
   const left = (ep) => !media.episodes || ep < media.episodes
   if (media.status === 'HIATUS') {
     const last = times[times.length - 1]
@@ -357,7 +357,7 @@ export function lateSubNoticeFrom ({ episodes = [], group = null, now = Date.now
     until: null,
     source: 'sub',
     via,
-    label: dueLabel(`Ep ${target.episode} subs`, dueMs, true)
+    label: dueLabel(`Episode ${target.episode} subs`, dueMs, true)
   })
 
   const prev = aired.find((e) => e.episode === target.episode - 1)
@@ -416,8 +416,8 @@ export function usualSubWaitFrom ({ episodes = [], group = null, now = Date.now(
  * AnimeSchedule.net's delays, from the release index's list (scheduleDelays.js; owner 2026-11-08: "Server serves a list"): `air` 'raw'
  * (Japanese TV, for everyone), 'sub' (the official stream, for a sub viewer) or 'dub' (for a dub viewer). Of the show's rows of that
  * kind, the earliest episode whose delay is still ahead, or has no end date; shown from a week before the missed slot. Same wording
- * as the other banners: "Ep 3 · Thu, Dec 31 · in 53d 1h", "Ep 5 subs · Sun, Nov 8 · in 8h 30m"; a row with no end date gives the date
- * it was due, "Ep 383 · due Sun, Oct 5" (owner 2026-11-08). Measured 2026-11-07: it alone knew Chiikawa's TV break (no end date) and
+ * as the other banners: "Episode 3 · Thu, Dec 31 · in 53d 1h", "Episode 5 subs · Sun, Nov 8 · in 8h 30m"; a row with no end date gives the date
+ * it was due, "Episode 383 · due Sun, Oct 5" (owner 2026-11-08). Measured 2026-11-07: it alone knew Chiikawa's TV break (no end date) and
  * Wanmei Shijie 7's.
  * @param {{ entries?: any[], air: 'raw' | 'sub' | 'dub', now?: number }} o
  * @returns {DelayNotice | null}
@@ -430,10 +430,10 @@ export function scheduledNoticeFrom ({ entries = [], air, now = Date.now() }) {
   const first = rows[0]
   if (!first) return null
   const ep = Number(first.d.episode) || 0
-  const what = `${ep ? `Ep ${ep}` : 'Next ep'}${air === 'raw' ? '' : air === 'sub' ? ' subs' : ' dub'}`
+  const what = `${ep ? `Episode ${ep}` : 'Next episode'}${air === 'raw' ? '' : air === 'sub' ? ' subs' : ' dub'}`
   /** @type {'broadcast' | 'sub' | 'dub'} */
   const source = air === 'raw' ? 'broadcast' : air
-  // No end date (Chiikawa on 2026-11-07): the date it was due, the delay's start ("Ep 383 · due Sun, Oct 5"; owner 2026-11-08).
+  // No end date (Chiikawa on 2026-11-07): the date it was due, the delay's start ("Episode 383 · due Sun, Oct 5"; owner 2026-11-08).
   if (!Number.isFinite(first.until)) {
     if (!Number.isFinite(first.from)) return null
     return { indefinite: true, episode: ep, until: null, source, via: 'animeschedule', label: dueLabel(what, first.from) }
