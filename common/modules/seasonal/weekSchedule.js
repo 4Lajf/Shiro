@@ -1,4 +1,5 @@
 import { formatAiringClock, formatAiringWeekday, roundAiringDate } from '@/modules/anime/anime.js'
+import { humanWeekday, humanMonthDay } from '@/modules/humanDate.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { animeSchedule } from '@/modules/anime/animeschedule.js'
 import Helper from '@/modules/providers/helper.js'
@@ -114,8 +115,8 @@ export function bucketIntoWeekColumns (entries, weekStart) {
     cols.push({
       date: dayDate,
       dayKey: dayDate.toISOString().slice(0, 10),
-      label: dayDate.toLocaleDateString(undefined, { weekday: 'short' }),
-      dateLabel: dayDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
+      label: humanWeekday(dayDate),
+      dateLabel: humanMonthDay(dayDate),
       isToday: startOfLocalDay(Date.now()).getTime() === dayStart,
       entries: dayEntries
     })

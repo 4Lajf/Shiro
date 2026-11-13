@@ -1,7 +1,7 @@
 import { codes, DOMPARSER, getRandomInt, countdown, sleep, isValidNumber } from '@/modules/util.js'
 import { storableAnswer, agedAnswers } from '@/modules/notFinal.js'
 import { nextAiring, lastAired, nextEpisodeLabel, airingLabel } from './airingEpisode.js'
-import { humanDay } from '@/modules/humanDate.js'
+import { humanDay, humanTime, humanWeekday } from '@/modules/humanDate.js'
 import { printError } from '@/modules/networking.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { anitomyscript as parseAnitomy } from '@/modules/anime/anitomyParse.js'
@@ -887,14 +887,15 @@ export function roundAiringDate (date) {
 export function formatAiringWeekday (date) {
   const rounded = roundAiringDate(date)
   if (!rounded) return null
-  return rounded.toLocaleDateString(undefined, { weekday: 'short' })
+  return humanWeekday(rounded)
 }
 
 /** Local clock time for next air in 24h, minutes snapped to :00/:05 (e.g. "22:30"). */
 export function formatAiringClock (date) {
   const rounded = roundAiringDate(date)
   if (!rounded) return null
-  return rounded.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
+  // The viewer's own clock (humanDate.js; owner 2026-11-13: the clock follows the Windows setting).
+  return humanTime(rounded)
 }
 
 export function episode(media, variables) {

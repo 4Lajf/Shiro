@@ -7,11 +7,31 @@
  *   humanDayTime(date)  "today at 17:30", "Saturday, 14 November at 17:30"
  *   airsLine(what, at)  { line: "Episode 5 airs in 2d 5h 30m.", date: "Saturday, 14 November" }
  *
- * The words are English, as the rest of the app is. The viewer's locale decides what a locale decides here: whether the day or the
- * month comes first ("14 November" / "November 14") and whether the clock is a 24-hour one.
+ * The words are English, as the rest of the app is. The ORDER and the clock are the viewer's own:
+ * - on Windows, the patterns the viewer set by hand (owner 2026-11-13: "yes" to "Should it follow your hand-set patterns
+ *   exactly?" and to the clock): the time pattern for every clock time ("17:30" or "5:30 PM"), the long-date pattern for a date
+ *   in words ("Saturday, November 14"; its weekday or its year left out where a line leaves them out; the year only when it is
+ *   another year, as before), and the short-date pattern, exactly as set, where a date stands by itself in a column or a chip
+ *   ("2026-11-14"). The app's start hands them in once (`setDatePatterns`; humanDateSetup.js, windowsPatterns.js);
+ * - without them (not Windows, or a pattern that is no date), the viewer's language and region decide what they decided
+ *   before: whether the day or the month comes first, and whether the clock is a 24-hour one.
+ * This is the one place that decides it: every date and time the app words goes through here.
  *
- * No store and no DOM: pass `now` and `locale` in tests (scripts/human-date-selftest.mjs).
+ * No store and no DOM: pass `now` and `locale` in tests (scripts/human-date-selftest.mjs); `patterns` there too.
  */
+import { readPatterns, without, writeDate, writeTime } from './windowsPatterns.js'
+
+/** The viewer's hand-set patterns (windowsPatterns.js `readPatterns`), or null. */
+let PATTERNS = null
+/**
+ * Hand in the viewer's patterns as Windows holds them (`{ shortDate, longDate, shortTime, am, pm }`), once at the app's start;
+ * null or nothing usable: the language and region decide. Returns what is used.
+ * @param {any} raw
+ */
+export function setDatePatterns (raw) {
+  PATTERNS = readPatterns(raw)
+  return PATTERNS
+}
 
 const WORDS = 'en-GB'
 const valid = (d) => d instanceof Date && !Number.isNaN(d.getTime())
@@ -45,17 +65,21 @@ function daysFromToday (date, now) {
 
 /**
  * @param {Date | number | string} date
- * @param {{ now?: Date | number, locale?: string, weekday?: boolean, relative?: boolean, capital?: boolean, shortMonth?: boolean }} [o] `weekday: false`
+ * @param {{ now?: Date | number, locale?: string, weekday?: boolean, relative?: boolean, capital?: boolean, shortMonth?: boolean, patterns?: any }} [o] `weekday: false`
  *   leaves the weekday out ("14 November"), `relative: false` never says today / tomorrow / yesterday, `capital` starts with a capital,
- *   `shortMonth` writes the month short ("14 Nov"), for a chip or a table column
+ *   `shortMonth`: the date stands by itself in a chip or a table column: the viewer's short-date pattern exactly ("2026-11-14"),
+ *   else the month written short ("14 Nov"); `patterns`: for tests, in place of the ones handed in at the start
  * @returns {string} '' for no date
  */
-export function humanDay (date, { now = Date.now(), locale = undefined, weekday = true, relative = true, capital = false, shortMonth = false } = {}) {
+export function humanDay (date, { now = Date.now(), locale = undefined, weekday = true, relative = true, capital = false, shortMonth = false, patterns = PATTERNS } = {}) {
   const d = asDate(date)
   const n = asDate(now)
   if (!valid(d) || !valid(n)) return ''
   const days = daysFromToday(d, n)
   let text = relative ? { 0: 'today', 1: 'tomorrow', [-1]: 'yesterday' }[days] : undefined
+  // The viewer's own patterns: the short date as it is set, or the long date without what this line leaves out.
+  if (!text && shortMonth && patterns?.shortDate) text = writeDate(d, patterns.shortDate)
+  if (!text && patterns?.longDate) text = writeDate(d, without(patterns.longDate, { weekday, year: d.getFullYear() !== n.getFullYear() }), { shortNames: shortMonth })
   if (!text) {
     const month = new Intl.DateTimeFormat(WORDS, { month: shortMonth ? 'short' : 'long' }).format(d)
     const first = dayFirst(locale)
@@ -66,10 +90,11 @@ export function humanDay (date, { now = Date.now(), locale = undefined, weekday 
   return capital ? text.charAt(0).toUpperCase() + text.slice(1) : text
 }
 
-/** @param {Date | number | string} date @param {{ locale?: string }} [o] @returns {string} */
-export function humanTime (date, { locale = undefined } = {}) {
+/** @param {Date | number | string} date @param {{ locale?: string, patterns?: any }} [o] @returns {string} */
+export function humanTime (date, { locale = undefined, patterns = PATTERNS } = {}) {
   const d = asDate(date)
   if (!valid(d)) return ''
+  if (patterns?.time) return writeTime(d, patterns.time, patterns)
   return twelveHour(locale)
     ? new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }).format(d)
     : new Intl.DateTimeFormat(WORDS, { hour: '2-digit', minute: '2-digit', hour12: false }).format(d)
@@ -79,6 +104,33 @@ export function humanTime (date, { locale = undefined } = {}) {
 export function humanDayTime (date, o = {}) {
   const day = humanDay(date, o)
   return day ? `${day} at ${humanTime(date, o)}` : ''
+}
+
+/** The weekday short, in English ("Fri"): a column's head, the day beside an air time. @param {Date | number | string} date @returns {string} */
+export function humanWeekday (date) {
+  const d = asDate(date)
+  return valid(d) ? new Intl.DateTimeFormat(WORDS, { weekday: 'short' }).format(d) : ''
+}
+
+/**
+ * A day beside its weekday or in a range, short: "Nov 9" / "9 Nov", with the year only when asked ("Nov 15, 2026").
+ * @param {Date | number | string} date @param {{ year?: boolean, locale?: string, patterns?: any }} [o] @returns {string}
+ */
+export function humanMonthDay (date, { year = false, locale = undefined, patterns = PATTERNS } = {}) {
+  const d = asDate(date)
+  if (!valid(d)) return ''
+  if (patterns?.longDate) return writeDate(d, without(patterns.longDate, { weekday: false, year }), { shortNames: true })
+  const month = new Intl.DateTimeFormat(WORDS, { month: 'short' }).format(d)
+  const first = dayFirst(locale)
+  const text = first ? `${d.getDate()} ${month}` : `${month} ${d.getDate()}`
+  return year ? (first ? `${text} ${d.getFullYear()}` : `${text}, ${d.getFullYear()}`) : text
+}
+
+/** A week (or any span of days) by its two ends: "Nov 9 – Nov 15, 2026". @param {Date | number | string} start @param {Date | number | string} end @param {Parameters<typeof humanMonthDay>[1]} [o] */
+export function humanDayRange (start, end, o = {}) {
+  const a = humanMonthDay(start, { ...o, year: false })
+  const b = humanMonthDay(end, { ...o, year: true })
+  return a && b ? `${a} – ${b}` : ''
 }
 
 /** "2d 5h 30m", "5h 30m", "30m": the app's countdown words (util.js `countdown`), never less than "1m". @param {number} seconds */

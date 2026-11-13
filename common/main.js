@@ -7,6 +7,7 @@ import '@/typography.css'
 import '@/shiru.css'
 import { installTitleTips } from '@/modules/lib/hoverTip.js'
 import { ignoreInterruptedPlay } from '@/modules/lib/playInterrupted.js'
+import '@/modules/humanDateSetup.js' // dates and the clock by the viewer's hand-set Windows patterns, before anything is drawn
 
 // Native title tooltips are drawn as the app's styled tip instead (owner 2026-11-01).
 installTitleTips()

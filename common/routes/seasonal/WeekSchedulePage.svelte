@@ -5,6 +5,7 @@
   import Spinner from '@/components/Spinner.svelte'
   import { status } from '@/modules/networking.js'
   import { modal } from '@/modules/navigation.js'
+  import { humanDayRange } from '@/modules/humanDate.js'
   import Helper from '@/modules/providers/helper.js'
   import WeekColumn from './components/WeekColumn.svelte'
   import {
@@ -75,10 +76,8 @@
     if (!start) return ''
     const end = new Date(start)
     end.setDate(end.getDate() + 6)
-    const format = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
-    // "Nov 2 – 8, 2026": the range format drops what both ends share.
-    if (format.formatRange) return format.formatRange(start, end)
-    return `${start.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} – ${format.format(end)}`
+    // "Nov 9 – Nov 15, 2026", in the viewer's own order (humanDate.js).
+    return humanDayRange(start, end)
   })()
 </script>
 

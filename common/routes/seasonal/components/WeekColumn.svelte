@@ -1,5 +1,6 @@
 <script>
   import WeekEntry from './WeekEntry.svelte'
+  import { humanTime } from '@/modules/humanDate.js'
 
   /** @type {import('@/modules/seasonal/types.js').WeekColumn} */
   export let column
@@ -9,8 +10,8 @@
   /** Split entries into before/after now for placing the marker */
   $: before = showNow ? column.entries.filter((e) => e.airsAtMs <= nowMs) : column.entries
   $: after = showNow ? column.entries.filter((e) => e.airsAtMs > nowMs) : []
-  // 24-hour like every airing time on the page (formatAiringClock); the viewer walk saw "12:16 AM" beside 13:25.
-  $: nowClock = new Date(nowMs).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
+  // The same clock as every airing time on the page (humanDate.js, the viewer's own; the viewer walk once saw "12:16 AM" beside 13:25).
+  $: nowClock = humanTime(nowMs)
 </script>
 
 <!-- One column of the framed week table: a sticky shaded head (as the Library's), the day's entries below. An empty
