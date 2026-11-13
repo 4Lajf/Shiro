@@ -94,8 +94,8 @@
   </div>
 </SettingCard>
 
-<SettingCard title="Quiet Hours" description="No automatic checks and no download notifications between these times.">
-  <div class="quiet">
+<SettingCard title="Quiet Hours" description="No automatic checks and no download notifications between these times." class={quietEnabled ? 'quiet-open' : ''}>
+  <div class="quiet" class:on={quietEnabled}>
     <div class="custom-switch fit-content">
       <input
         type="checkbox"
@@ -250,8 +250,8 @@
          these (`usenet.provider`, usenetReady.js); nothing could set them before. -->
     <SettingCard title="Usenet Provider" description="The paid account your Usenet downloads come from. With one, Shiru downloads them itself; without one, they go to SABnzbd or NZBGet." stacked={true}>
       <div class="field-block field-rows">
-        <div class="field-row provider-server">
-          <label class="field mb-0">
+        <div class="field-row provider">
+          <label class="field mb-0 span-2">
             <span class="field-label">Server</span>
             <input type="text" class="form-control bg-dark w-full" placeholder="news.example.com" autocomplete="off"
               value={settings.seasonal.usenet.provider?.host || ''}
@@ -269,7 +269,7 @@
             <label for="seasonal-usenet-tls">Secure</label>
           </div>
         </div>
-        <div class="field-row provider-account">
+        <div class="field-row provider">
           <label class="field mb-0">
             <span class="field-label">Username</span>
             <input type="text" class="form-control bg-dark w-full" autocomplete="off"
@@ -282,7 +282,7 @@
               value={settings.seasonal.usenet.provider?.pass || ''}
               on:change={(e) => setProvider({ pass: e.currentTarget.value })} />
           </label>
-          <label class="field mb-0">
+          <label class="field mb-0 span-2">
             <span class="field-label">Connections</span>
             <input type="number" min="1" max="50" class="form-control text-right bg-dark w-full" placeholder="8"
               value={settings.seasonal.usenet.provider?.connections ?? 8}
@@ -294,7 +294,7 @@
 
     <SettingCard title="Usenet App" description="SABnzbd or NZBGet on this computer or your network. Used when no provider is set, and for downloads that need repair or unpacking." stacked={true}>
       <div class="field-block field-rows">
-        <div class="field-row app-address">
+        <div class="field-row app">
           <label class="field mb-0">
             <span class="field-label">App</span>
             <select
@@ -344,19 +344,7 @@
             </label>
           </div>
         {/if}
-        <div class="field-row app-key">
-          <label class="field mb-0">
-            <span class="field-label">Key or password (from that app's settings)</span>
-            <input
-              type="password"
-              class="form-control bg-dark w-full text-truncate"
-              value={settings.seasonal.usenet.clientApiKey || ''}
-              on:change={(e) => {
-                settings.seasonal.usenet = { ...settings.seasonal.usenet, clientApiKey: e.currentTarget.value.trim() }
-                persist()
-              }}
-            />
-          </label>
+        <div class="field-row app">
           <label class="field mb-0">
             <span class="field-label">Category</span>
             <input
@@ -366,6 +354,18 @@
               value={settings.seasonal.usenet.category || ''}
               on:change={(e) => {
                 settings.seasonal.usenet = { ...settings.seasonal.usenet, category: e.currentTarget.value.trim() }
+                persist()
+              }}
+            />
+          </label>
+          <label class="field mb-0">
+            <span class="field-label">Key or password (from that app's settings)</span>
+            <input
+              type="password"
+              class="form-control bg-dark w-full text-truncate"
+              value={settings.seasonal.usenet.clientApiKey || ''}
+              on:change={(e) => {
+                settings.seasonal.usenet = { ...settings.seasonal.usenet, clientApiKey: e.currentTarget.value.trim() }
                 persist()
               }}
             />
@@ -402,6 +402,17 @@
     align-items: flex-end;
     gap: 1rem;
   }
+  /* Switched on, the card grows downwards only: its text and its switch stay exactly where they were (in a wide window the
+     card centres its two halves, which moved the switch up by 11 px under the pointer that had just pressed it). The space
+     above the switch is what centring gives it in the closed card: half of (title + one line of description - the switch). */
+  @media (min-width: 769px) {
+    :global(.quiet-open) {
+      align-items: flex-start !important;
+    }
+    .quiet.on {
+      padding-top: 1.35rem;
+    }
+  }
   .quiet-times {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -432,17 +443,16 @@
     gap: 1rem;
     align-items: end;
   }
-  .field-row.provider-server {
-    grid-template-columns: minmax(0, 1fr) 10rem auto;
+  /* One set of columns per card, so the fields of its rows stand under each other: Server over Username and Password, Port
+     over Connections (which also takes the room of the "Secure" switch above it); App over Category, Address over the key. */
+  .field-row.provider {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 10rem auto;
   }
-  .field-row.provider-account {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 10rem;
-  }
-  .field-row.app-address {
+  .field-row.app {
     grid-template-columns: 15rem minmax(0, 1fr);
   }
-  .field-row.app-key {
-    grid-template-columns: minmax(0, 1fr) 15rem;
+  .span-2 {
+    grid-column: span 2;
   }
   .field {
     display: flex;

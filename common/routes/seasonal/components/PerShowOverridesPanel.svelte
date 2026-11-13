@@ -170,7 +170,7 @@
   function saveRow () {
     const id = editingId === -1 ? Number(addIdDraft) : editingId
     if (!Number.isFinite(id) || id <= 0) {
-      toast.error('Enter the number from the show’s AniList link')
+      toast.error('Enter the number at the end of the show’s AniList address')
       return
     }
     const entry = buildEntry()
@@ -196,7 +196,7 @@
   async function resolveAddId () {
     const id = Number(addIdDraft)
     if (!Number.isFinite(id) || id <= 0) {
-      toast.error('Enter the number from the show’s AniList link')
+      toast.error('Enter the number at the end of the show’s AniList address')
       return
     }
     addBusy = true
@@ -325,7 +325,7 @@
                 <div class="font-weight-semi-bold text-truncate">{displayName(row.id)}</div>
                 <div class="font-size-11 text-muted text-truncate">
                   {row.enabled ? 'automatic downloads on' : 'automatic downloads off'}
-                  {#if row.allowUntrusted} · untrusted uploads allowed{/if}
+                  {#if row.allowUntrusted} · untrusted downloads allowed{/if}
                   {#if row.preferredGroup} · {row.preferredGroup}{/if}
                   {#if row.autoGrabGroup} · automatic: {row.autoGrabGroup}{/if}
                   {#if row.titleOverrides.length} · {row.titleOverrides.length} name{row.titleOverrides.length === 1 ? '' : 's'}{/if}
@@ -362,7 +362,7 @@
 
         <div class="ov-field ov-field-row">
           <div class="ov-field-copy min-w-0">
-            <div class="ov-field-label">Allow uploads that are not trusted</div>
+            <div class="ov-field-label">Allow untrusted downloads</div>
           </div>
           <div class="custom-switch fit-content flex-shrink-0">
             <input type="checkbox" id="ov-untrusted-{editingId}" bind:checked={draftAllowUntrusted} />
@@ -453,14 +453,13 @@
 
           {#if editingId === -1}
             <div class="ov-field">
-              <label class="ov-field-label" for="ov-id-new">Number from the show's AniList link</label>
+              <label class="ov-field-label" for="ov-id-new">Number at the end of the show's AniList address</label>
               <input
                 id="ov-id-new"
                 class="form-control bg-dark w-full"
                 type="number"
                 min="1"
                 bind:value={addIdDraft}
-                placeholder="Number from the AniList link"
               />
             </div>
           {/if}
