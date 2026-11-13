@@ -18,6 +18,8 @@
   import { askWhenAvailable, stopWhenAvailable } from '@/modules/seasonal/grab/whenAvailable.js'
   import { adultRefused } from '@/modules/seasonal/grab/waitingForRelease.js'
   import { settings as appSettings } from '@/modules/settings.js'
+  import Helper from '@/modules/providers/helper.js'
+  import { showMenuRows } from '@/modules/seasonal/showMenuRows.js'
   import { effectivePreferredGroup, clearGroup, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
 
   /** @type {import('@/modules/seasonal/types.js').MissedCard & { targetEpisode?: number | null }} */
@@ -35,7 +37,11 @@
   $: behindCount = Math.max(0, card?.behind || (airedCount - watchedCount))
   /** The episode the menu acts on: the card's own episode, else the next unwatched aired one. */
   $: grabTargetEp = card?.targetEpisode ?? (behindCount > 0 ? (Number(card?.nextEpisode) || watchedCount + 1) : null)
-  $: hasAiredActions = grabTargetEp != null
+  // Which of the four top rows are greyed, why, and the episode "Find downloads" and "Play" open (showMenuRows.js): signed
+  // out, those two work for the newest aired episode, as a plain click on the card does (owner 2026-11-10: the default view
+  // must work with no AniList sign-in). Whether the viewer is signed in is read each time the menu opens.
+  let signedIn = true
+  $: rows = showMenuRows({ behindEpisode: grabTargetEp, latestAired: card?.latestAired, behind: behindCount, signedIn })
   $: showEnabled = $seasonalSettings.perShow?.[media?.id]?.enabled !== false
   $: groupPref = ($groupAffinityVersion, effectivePreferredGroup(media?.id, $seasonalSettings.perShow?.[media?.id]?.preferredGroup))
   $: hasLearnedGroup = ($groupAffinityVersion, !!groupPref && groupPref.source === 'learned')
@@ -97,6 +103,7 @@
     const clientY = e?.clientY ?? 0
     menuX = clientX
     menuY = clientY
+    try { signedIn = !!Helper.isAuthorized() } catch { signedIn = true }
     menuOpen = true
     await tick()
     ensureBody(menuLayerEl)
@@ -247,24 +254,26 @@
   <div class='menu-layer' bind:this={menuLayerEl} use:portal>
     <button type='button' class='menu-backdrop' aria-label='Close menu' on:click={close} on:contextmenu|preventDefault={close}></button>
     <div bind:this={menuEl} class='card-menu' style='left: {menuX}px; top: {menuY}px;' role='menu'>
-      <button type='button' class='card-menu-item' on:click={() => search()} disabled={grabbing || !hasAiredActions}>
+      <!-- A greyed row says why in the row itself, where a working row names its gesture (no hover-only text). -->
+      <button type='button' class='card-menu-item' on:click={() => search()} disabled={grabbing || rows.find.off}>
         <Search size='1.4rem' class='menu-icon' />
-        <span class='menu-item-text'>{grabTargetEp != null ? `Find downloads for episode ${grabTargetEp}` : 'Find downloads'}</span>
-        {#if gestures.search}<span class='menu-gesture'>{gestures.search}</span>{/if}
+        <span class='menu-item-text'>{rows.openEpisode != null ? `Find downloads for episode ${rows.openEpisode}` : 'Find downloads'}</span>
+        {#if rows.find.why}<span class='menu-gesture'>{rows.find.why}</span>{:else if gestures.search}<span class='menu-gesture'>{gestures.search}</span>{/if}
       </button>
-      <button type='button' class='card-menu-item' on:click={downloadBest} disabled={grabbing || !hasAiredActions}>
+      <button type='button' class='card-menu-item' on:click={downloadBest} disabled={grabbing || rows.download.off}>
         <Download size='1.4rem' class='menu-icon' />
         <span class='menu-item-text'>{grabTargetEp != null ? `Download episode ${grabTargetEp}` : 'Download the best one'}</span>
-        {#if gestures.download}<span class='menu-gesture'>{gestures.download}</span>{/if}
+        {#if rows.download.why}<span class='menu-gesture'>{rows.download.why}</span>{:else if gestures.download}<span class='menu-gesture'>{gestures.download}</span>{/if}
       </button>
-      <button type='button' class='card-menu-item' on:click={downloadMissing} disabled={grabbing || behindCount < 1}>
+      <button type='button' class='card-menu-item' on:click={downloadMissing} disabled={grabbing || rows.missing.off}>
         <Download size='1.4rem' class='menu-icon' />
         <span class='menu-item-text'>Download missing episodes</span>
+        {#if rows.missing.why}<span class='menu-gesture'>{rows.missing.why}</span>{/if}
       </button>
-      <button type='button' class='card-menu-item' on:click={streamBest} disabled={grabbing || !hasAiredActions}>
+      <button type='button' class='card-menu-item' on:click={streamBest} disabled={grabbing || rows.play.off}>
         <Play size='1.4rem' class='menu-icon' />
-        <span class='menu-item-text'>{grabTargetEp != null ? `Play episode ${grabTargetEp}` : 'Play the best one'}</span>
-        {#if gestures.play}<span class='menu-gesture'>{gestures.play}</span>{/if}
+        <span class='menu-item-text'>{rows.openEpisode != null ? `Play episode ${rows.openEpisode}` : 'Play the best one'}</span>
+        {#if rows.play.why}<span class='menu-gesture'>{rows.play.why}</span>{:else if gestures.play}<span class='menu-gesture'>{gestures.play}</span>{/if}
       </button>
       <!-- A placeholder, back beside Play where it was until 10 Nov (owner 2026-11-13: "this would be opening the unoficial
            streams from other websites but isint implemented yet hence it should be a button placeholder disabled now"). Never
