@@ -23,6 +23,9 @@
   import { noHover } from '@/modules/lib/noHover.js'
   import { WORDS } from '@/modules/plainWords.js'
   import { mediaCache } from '@/modules/cache.js'
+  import { wrongEpisodeChanged, wrongMarksOf, markedWrong } from '@/modules/library/wrongEpisode.js'
+  import { WRONG_EPISODE, NOT_WRONG, markedNote } from '@/modules/library/wrongEpisodeCore.js'
+  import { reportWrongEpisode, notWrongAfterAll } from '@/modules/library/wrongEpisodeFlow.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import AnimeResolver from '@/modules/anime/animeresolver.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
@@ -279,6 +282,10 @@
       }
     ] : []),
     { type: 'separator' },
+    // "Wrong episode" (owner 2026-11-13): for a download that is one episode of a known show; on a marked one, the way back.
+    ...(canReportWrong ? [{ label: WRONG_EPISODE, close: true, onSelect: () => reportWrongEpisode({ mediaId: resolvedId, episode: reportEpisode, hashes: [infoHash] }) }] : []),
+    ...wrongMarks.map((mark) => ({ label: wrongMarks.length > 1 ? `${NOT_WRONG} (episode ${mark.episode})` : NOT_WRONG, close: true, onSelect: () => notWrongAfterAll({ ...mark, hash: infoHash }) })),
+    { type: 'separator' },
     ...(infoHash ? [{ label: 'Remove from this list', close: true, onSelect: () => removeFromList() }] : []),
     ...(infoHash ? [{ label: 'Delete the file', close: true, onSelect: () => removeFromDisk() }] : []),
     { type: 'separator' },
@@ -297,6 +304,12 @@
   $: progressPct = data.size && !data.missing_pieces ? Math.min(100, Math.max(0, (data.progress || 0) * 100)) : 0
   $: progressLabel = data.size && !data.missing_pieces ? `${Math.floor(progressPct)}%` : '—'
   $: notShared = notSharedWhy(data, $settings.seedingLimit)
+  // What this download is marked as not being ("Wrong episode"), read again when a mark changes.
+  $: wrongMarks = ($wrongEpisodeChanged, infoHash ? wrongMarksOf(infoHash) : [])
+  $: wrongNote = markedNote(wrongMarks.map((mark) => mark.episode))
+  // The one episode this download stands for: its own record's, else the one it was taken for while it is still downloading.
+  $: reportEpisode = !episodeRange && isEpisodeNumber(episode) && Number(episode) > 0 ? Number(episode) : (!resolved?.files?.length && isEpisodeNumber(stagedEpisode) && Number(stagedEpisode) > 0 ? Number(stagedEpisode) : null)
+  $: canReportWrong = ($wrongEpisodeChanged, !!(infoHash && resolvedId && $mediaCache[resolvedId] && reportEpisode != null && !markedWrong(infoHash, resolvedId, reportEpisode)))
   // An episode with two downloads at once (the first kept nothing for three minutes, besideRace.js): each row says why.
   $: besideLine = BESIDE_WORDS[besideRole(infoHash, $grabQueue)] || ''
   $: statusLabel = completed
@@ -516,8 +529,10 @@
       <span class='row-fill' class:done={progressPct >= 100 && !isPausedState} class:paused={isPausedState} style='width: {progressPct}%'></span>
     </span>
     <span class='row-stat pct'>{progressLabel}</span>
-    <!-- Focusable when it has a reason to tell, so a keyboard or a TV remote can read it (hoverTip.js shows a hover text on focus). -->
-    <span class='row-stat status' title={notShared || undefined} tabindex={notShared ? 0 : undefined}>{statusLabel}</span>
+    <!-- Focusable when it has a reason to tell, so a keyboard or a TV remote can read it (hoverTip.js shows a hover text on focus).
+         And it answers its own click and Enter with that reason, on a PC too (owner 2026-11-13: "Shown on click or press
+         everywhere, like the countdown line"): the row around it does not open or close for that click (tipPress.js). -->
+    <span class='row-stat status' class:tells={!!notShared} title={notShared || undefined} tabindex={notShared ? 0 : undefined} data-tip-own-click={notShared ? '' : undefined}>{statusLabel}</span>
     <span class='row-stat speed'>{downLabel}</span>
     <span class='row-stat eta'>{etaLabel}</span>
     <!-- Keeps a click or Enter on these buttons from also unfolding the row. -->
@@ -532,6 +547,11 @@
       </button>
     </div>
   </div>
+
+  {#if wrongNote}
+    <!-- Said in the row itself: a marked download looks like any paused one otherwise. -->
+    <div class='row-detail'><p class='row-note'>{wrongNote}</p></div>
+  {/if}
 
   {#if notShared && $noHover}
     <!-- Why a finished download is not shared. With a mouse it is the status word's hover text and takes no room (owner
@@ -807,6 +827,10 @@
     width: 13rem;
     white-space: normal;
     line-height: 1.15;
+  }
+  /* The status word that has a reason to tell: the question-mark pointer says a click on it answers. */
+  .row-stat.status.tells {
+    cursor: help;
   }
   .row-stat.speed {
     width: 8rem;

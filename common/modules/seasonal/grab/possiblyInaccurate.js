@@ -4,6 +4,7 @@
  * (`POST /rank` `sections.possible`, a row's `possibleReason`); this is only the section's title, badges, chip colours and hover
  * words. Nothing here decides anything: the walk and its records are the server's.
  */
+import { humanDay } from '../../humanDate.js'
 
 export const POSSIBLY_INACCURATE_TITLE = 'Possibly inaccurate'
 
@@ -38,11 +39,15 @@ export function possiblyInaccurateTone (reason) {
   return reason === STALE_REASON ? 'chip-bad' : 'chip-warn'
 }
 
-/** "12 Oct", with the year when it isn't this one; '' for no date. @param {unknown} value @param {Date} [today] */
-export function lastSeenDay (value, today = new Date()) {
+/**
+ * "12 Oct" or "Oct 12", in the viewer's own day-and-month order (humanDate.js; owner 2026-11-13: "Follow the viewer's Windows
+ * setting."), with the year when it isn't this one; '' for no date.
+ * @param {unknown} value @param {Date} [today] @param {string} [locale] for tests
+ */
+export function lastSeenDay (value, today = new Date(), locale = undefined) {
   const d = new Date(/** @type {any} */ (value))
   if (!value || !Number.isFinite(d.getTime())) return ''
-  return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', ...(d.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}) }).format(d)
+  return humanDay(d, { now: today, locale, weekday: false, relative: false, shortMonth: true })
 }
 
 /**

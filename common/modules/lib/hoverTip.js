@@ -1,5 +1,5 @@
 import { createHold, HELD_TIP_MS } from './pressHold.js'
-import { actsOnClick, keyShowsTip, needsFocusStop } from './tipPress.js'
+import { actsOnClick, keyShowsTip, needsFocusStop, ownsItsClick } from './tipPress.js'
 import { hasNoHover } from './noHover.js'
 import { raiseMenu, dropNativeEcho } from './heldMenu.js'
 
@@ -388,6 +388,8 @@ export function installTitleTips () {
   function onClick (e) {
     const el = titled(e.target)
     if (!el || actsOnClick(e.target)) return
+    // A hover text that answers its own click inside a clickable row: the row does not act for this click.
+    if (ownsItsClick(e.target)) e.stopPropagation()
     showFor(el, e.clientX, e.clientY)
   }
 
@@ -399,6 +401,7 @@ export function installTitleTips () {
     if (!(focused instanceof Element) || !keyShowsTip(e.key, focused)) return
     if (!focused.matches(`[title], [${TITLE_STASH}]`) || !textOf(focused)) return
     e.preventDefault()
+    if (ownsItsClick(focused)) e.stopPropagation()
     const rect = focused.getBoundingClientRect()
     showFor(focused, rect.left - GAP, rect.bottom)
   }

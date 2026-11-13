@@ -29,6 +29,7 @@ import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
 import { startWaitingForRelease, onWaitedChange, catchUpWaiting } from './waitingForRelease.js'
 import { CHECKED_STATUSES } from './waitingEpisodes.js'
 import { adultAllowed } from './sukebei.js'
+import { wrongHashesFor } from './wrongMarks.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:grab')
@@ -287,6 +288,9 @@ async function processTargetBody (target, settings, opts, stats) {
     // A download that lost to a second one within the last day, and the silent download a second is asked for beside.
     for (const h of [...lostHashes({ besideLost: flags?.besideLost }), String(opts.beside?.hash || '').toLowerCase()]) if (h && !tried.includes(h)) tried.push(h)
   }
+  // A download the viewer marked as the wrong episode ("Wrong episode: get another download", wrongMarks.js) is never
+  // taken for this episode again, by a download by hand either.
+  for (const h of wrongHashesFor(target.anilistId, target.nextEpisode)) if (!tried.includes(h)) tried.push(h)
   // Continuity: the group the show was last taken in (or a multi-episode run's lock) and its line, as AutoGrab's own gate reads them.
   const groupPrefs = groupPreferencesFor(target, settings)
   const lastUsed = groupPrefs.lastPlayedGroup

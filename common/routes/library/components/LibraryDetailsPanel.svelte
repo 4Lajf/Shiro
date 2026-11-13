@@ -25,6 +25,7 @@
   import LibraryEpisodeCard from './LibraryEpisodeCard.svelte'
   import EpisodeContextMenu from './EpisodeContextMenu.svelte'
   import { canCorrect, correctedByViewer, startWrongShow, matchAgain } from '@/modules/library/wrongShowFlow.js'
+  import { downloadsOfEpisode, reportWrongEpisode } from '@/modules/library/wrongEpisodeFlow.js'
 
   /** @type {import('@/modules/library/types.js').LibraryCard | null} */
   export let card = null
@@ -357,12 +358,15 @@
   let menuEpisode = null
   let menuCanCorrect = false
   let menuByViewer = false
+  let menuCanReport = false
   /** @param {MouseEvent} e @param {number} ep */
   function openEpisodeMenu (e, ep) {
     menuEpisode = ep
     // Read each time the menu opens: "Wrong show…" and its undo change what the Library lists for this file.
     menuCanCorrect = canCorrect(card, ep)
     menuByViewer = correctedByViewer(card, ep)
+    // A download counts as this episode: it can be reported as the wrong one.
+    menuCanReport = !!media?.id && !media.unlinked && downloadsOfEpisode(media.id, ep).length > 0
     episodeMenu?.open(e)
   }
 
@@ -511,8 +515,8 @@
           {/each}
         </div>
         <EpisodeContextMenu bind:this={episodeMenu} episode={menuEpisode} canDelete={menuEpisode != null && episodeHasDownload(card, menuEpisode)} gestures={episodeGestures}
-          canCorrect={menuCanCorrect} byViewer={menuByViewer}
-          onAction={(action) => menuEpisode != null && (action === 'delete' ? removeEpisode(menuEpisode) : action === 'wrongShow' ? startWrongShow({ card, episode: menuEpisode, isListed }) : action === 'matchAgain' ? matchAgain({ card, episode: menuEpisode }) : runEpisodeAction(action, menuEpisode))} />
+          canCorrect={menuCanCorrect} byViewer={menuByViewer} canReport={menuCanReport}
+          onAction={(action) => menuEpisode != null && (action === 'delete' ? removeEpisode(menuEpisode) : action === 'wrongShow' ? startWrongShow({ card, episode: menuEpisode, isListed }) : action === 'matchAgain' ? matchAgain({ card, episode: menuEpisode }) : action === 'wrongEpisode' ? reportWrongEpisode({ mediaId: media?.id, episode: menuEpisode }) : runEpisodeAction(action, menuEpisode))} />
       </div>
       {/if}
     </div>

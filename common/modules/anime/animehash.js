@@ -4,6 +4,7 @@ import { writable } from 'simple-store-svelte'
 import { torrentMediaIdForFiles } from '@/modules/torrentEpisodes.js'
 import { playGuessRefuted } from '@/modules/anime/playGuess.js'
 import { provenSpan, spanHolds, proofsAgree, recordHoldsEpisode, provenFileOf, provenPaths, keptPastExpiry } from '@/modules/anime/joinedFile.js'
+import { markedWrong } from '@/modules/library/wrongEpisode.js'
 
 // The cache is structured as an array of objects with the following properties: { hash, mediaId, episodeRange: { first, last }, episode, season, parseObject, files: [{ mediaId, episodeRange: { first, last }, episode, season, parseObject, fileHash, cachedAt, updatedAt, locked, failed, seasonalRuntimeVerified }], cachedAt, updatedAt, locked, failed }
 const hashes = writable(cache.getEntry(caches.HISTORY, 'animeResolvedHash') || [])
@@ -309,7 +310,8 @@ export function getHash(mediaId, data, ignoreCached = false, ignoreExpiry = fals
         if (fullMatch && (ignoreExpiry || fullMatch.locked || keptPastExpiry(fullMatch) || (fullMatch.updatedAt >= Date.now() - cacheDuration))) matchFound = true
       }
     } else if (!fileOnly && !seasonalRuntimeVerifiedOnly && data?.batchGuess && item.mediaId === mediaId && !item.episode && item.episode !== 0 && (item.parseObject || data?.client) && (ignoreExpiry || item.locked || (item.updatedAt >= Date.now() - cacheDuration))) matchFound = true
-    if (matchFound) foundHashes.push(item.hash)
+    // A download the viewer marked as not this episode ("Wrong episode", library/wrongEpisode.js) is not this episode's.
+    if (matchFound && !markedWrong(item.hash, mediaId, requestedEpisode)) foundHashes.push(item.hash)
   }
 
   if (foundHashes.length === 0) return allHashes ? [] : null

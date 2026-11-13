@@ -595,7 +595,7 @@
     { key: 'source', label: 'Site', width: 7.5 },
     { key: 'title', label: 'Name' },
     { key: 'size', label: 'Size', num: true, width: 8 },
-    { key: 'date', label: 'Date', num: true, width: 12.5 },
+    { key: 'date', label: 'Date', num: true, width: 14 },
     { key: 'seeders', label: 'Seeders', num: true, width: 8 },
     { key: 'downloads', label: 'Times downloaded', num: true, width: 13 }
   ]
