@@ -61,11 +61,11 @@ page toward three 9s (R326, R345). Two wait on a server piece (R333, R346).
 
 ## 2. The server
 
-**What is live** (as of the stop): server code `7e833c43`, started 14:34:39; matcher version `638ff2cf`; served base build
+**What is live** (since the last deploy before the weekend, 13 Nov 17:38:44): server code `f4bed580` (at the stop it was `7e833c43`, started 14:34:39); matcher version `638ff2cf`; served base build
 `pipeline-20261109-275bddf2`. It holds "not found means gone" in its simple form (R341) and the nightly plan stopping at a finished
 show's own episode count.
 
-**On the main line, NOT deployed:** `158be03a` (GitHub). It adds (i) the file-list repair `85016383`: every merge of judged answers
+**On the main line and DEPLOYED on 13 Nov at 17:38 (as `f4bed580`, which is `158be03a` plus the rules pages):** It adds (i) the file-list repair `85016383`: every merge of judged answers
 hands what they wait for to the fetch queue, and the queue goes by newest air date, never popularity (R330); (ii) the way back for a
 torrent wrongly marked gone `365249db`: the site's own listing showing it again clears the mark. Both passed the coordinator's check
 (whole suite 1,459 of 1,478 and 1,464 of 1,483, 0 failed; container test 138 passed). One deploy carries both.
@@ -90,7 +90,7 @@ the fetch queue.
    `cap / candidates / replaced / waiting`), the note; `/root/held-replay-aff/rolling-hand.log` last line; `/status`
    `ops.rollingImport` until `idle`; and that none of its machines is left (labels in `rolling/20261113-1341/box-labels`). Done = the
    bill, the merged counts and "no machine left" written into `03-state.md`.
-2. Merge and check `7a2bb380` and `097108b1` (job b), then deploy `158be03a` plus them in one deploy (job c), after the import is idle
+2. Merge and check `7a2bb380` and `097108b1` (job b), then, only when the owner is back and says so (no deploy during the unattended weekend, R361), deploy them in one deploy (job c), after the import is idle
    and the pre-deploy check is clean. Done = live `code.commit` is the new main line, one start, `publish.ok`.
 3. Hand the waiting lists of that run to the fetch queue, once:
    `ssh <login> 'bash -s -- check 20261113-1341' < <app>/.local/held-replay/tools/nights_add_host.sh`, then `add` (tell the coordinator
