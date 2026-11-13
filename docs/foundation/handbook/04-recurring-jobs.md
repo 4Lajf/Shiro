@@ -1,0 +1,387 @@
+# 04. The recurring jobs, step by step
+
+How each job that comes back again and again is done today, with the commands as they work on 2026-11-13. Every command was checked
+by reading the script it calls; where a run changes nothing, it was also run (marked **ran**). A command marked **not run by me**
+was only read. `<app>` = the app repo root, `<server>` = the server repo root. Times are the owner's local time; durations come from
+the timestamps of the logs under `<app>/.local/jobs/` and the chats' own logs, read on 13 Nov.
+
+**Before any job on a new PC:** most tools below live in `.local/` folders that are not in git, and in `D:/Projekty/shiru-guards`
+(a local git repo with no remote). A clone of the two repos does not bring them. The table at the end lists every hard-coded path.
+
+## Rules that hold for every job
+- One heavy run on the PC at a time (whole test, build, look, guard run). Before one, list running node processes
+  (PowerShell `Get-CimInstance Win32_Process` filtered on `--test|webpack|selftest`). A red run that passes alone was load first.
+- Long jobs run in the background; never wait in the foreground. Read the log's own exit line, not the shell's exit code.
+- One working branch per chat; it and its worktree are deleted in the turn its work is on `master` (checked by content:
+  `git merge-tree --write-tree master <branch>` gives master's own tree).
+- The server is not in production (owner, 12 Nov): merge and deploy fast, check after, report the result.
+
+---
+
+## (a) Merging an app piece
+
+**Prerequisites:** a hand-over = one branch and one commit id that passed its own tests; the app's main checkout `<app>` on `master`;
+the guard repo at `D:/Projekty/shiru-guards`; the attack tools at `<app>/.local/untrusted-security-audit-2026-11-11/tools/`; nothing
+heavy running on the PC.
+
+**Steps**
+1. In `<app>` (on `master`): `git merge --no-ff <branch>` (or the hand-over's commit). Look at the diff for files listed in
+   `scripts/shared-with-server.json` `files`: those must not be edited in the app.
+2. Run the coordinator's batch check in the background (**not run by me**; script read):
+   ```bash
+   bash .local/jobs/coord-app-batch.sh coord-batch<NN>
+   ```
+   It records the commit, then runs one after another: `pnpm test` → `whole-test.log`; `node D:/Projekty/shiru-guards/run-guards.mjs D:/Projekty/Shiru`
+   → `guards.log`; the five attack tools (`secaudit-name-attack`, `-store-attack`, `-bringin-attack`, `-bringin-types`, `-round3`) →
+   `attack-*.log`. Each log ends with a `*_EXIT=` line; the script ends `BATCH_BAD=0` (exit 0) or `BATCH_BAD=1`. It also fails if
+   `HEAD` moved during the checks. It publishes nothing.
+3. **What a pass looks like** (from `coord-batch40`, 13 Nov 15:12-15:25):
+   - `whole-test.log`: last line `WHOLE_TEST_EXIT=0`.
+   - `guards.log`: `22 guards run against D:\Projekty\Shiru in 95.4 s: 22 held, 0 failed, 0 could not run`, `VERDICT PASS`, `GUARDS_EXIT=0`.
+   - Each `attack-*.log`: `holes: 0` (or `holes (...): 0` on every part) and `ATTACK_<name>_EXIT=0`.
+   - Last line of the script: `BATCH_BAD=0`.
+4. If the piece changes a screen: a look at it in a built app (job f) before publishing. "Done" means seen there.
+5. Publish only after reading `BATCH_BAD=0` in the logs: `git push origin master` (**not run by me**).
+6. Delete the branch and its worktree (links first: list them with `find <dir> -type l` and `dir /AL`, remove only the links with
+   `rmdir`, then the folder). Correct any line of `docs/foundation/` the piece made wrong, in the same commit.
+
+**Verified:** `node D:/Projekty/shiru-guards/run-guards.mjs` with no argument prints its usage and exits 2 (**ran**);
+`node .local/jobs/coord-run-all-tests.mjs` with no argument exits 2 with its usage (**ran**).
+
+**How long:** 13 Nov batches 38-40: whole test 11.4 / 12.1 / 14.0 min, all steps 13.0 / 15.0 / 16.0 min. On 11-12 Nov the whole test
+alone took 5-24 min (the `pnpm-test-batch*` folders, leaving out two that stopped within 4 min; the long ones ran beside other
+chats' builds). The guards take about 95 s, 91 s of it the web page build.
+**Cost:** none (all on the PC).
+
+**How it has failed before**
+- Red from load, not code (12 Nov: a crash with exit 3221226505, a lobby test whose wait raced, an app look that did not answer in
+  15 s): rerun alone before blaming the code.
+- A test elsewhere pinned a sentence the piece reworded (three merges on 12 Nov). `pnpm test` stops at the first failure; to see
+  every failing command in one run: `node .local/jobs/coord-run-all-tests.mjs <repo> <out folder>` (about 110 commands; `failures.txt`,
+  last line `DONE n commands, m failed`; exit 0/1/2). It is a finding tool; the push still needs a real `pnpm test` exit 0.
+- A wrapper printed exit 0 for a failed run (10 Nov). Always read the `*_EXIT=` lines and `BATCH_BAD=`, never `cmd; echo $?`.
+- Trap seen in today's pass: `attack-round3.log` prints `could not run: remoteLoads not found in this tree` and still exits 0. That
+  part of the attack check is not running.
+
+---
+
+## (b) Merging a server piece
+
+**Prerequisites:** a hand-over commit; the server's main checkout `<server>` on `master`, clean; the rented-machine python at
+`<server>/.local/daytona/venv` (used by `tools/daytona/py`); a key file for an account with credit (`<server>/.local/daytona/key-5`
+or `key-6` today); node for the three content tests.
+
+**Steps**
+1. In `<server>`: `git merge --no-ff <branch>`.
+2. Start the check on rented machines in the background, on the exact merged commit (**not run by me**; script read):
+   ```bash
+   cd D:/Projekty/anime-release-index
+   SHIRU_POOL_ACCOUNTS=a5 RI_GATE_OUT=D:/Projekty/Shiru/.local/jobs/gates bash tools/daytona/gate-commit.sh <full sha>
+   ```
+   It refuses (exit 3) unless the sha is a full commit id equal to this worktree's `HEAD` with no uncommitted changes, and unless the
+   three content tests pass on the PC first (`test/no-shiru-paths`, `test/no-committed-secrets`, `test/env-example`). Then:
+   the suite (`run_selftests.py --boxes 2 --index-tests --max-spend 1`: every matcher self-test against its frozen counts, plus this
+   repo's own `node --test` suite on box 0), decided by `tools/daytona/gate_verdict.py`; then the container test
+   (`coolify_compose_test.py --max-spend 2`: builds the images on a machine with Docker, starts the compose, 138 checks). While the
+   provider has no room it retries every 5 min for up to 90 min. Output: `<RI_GATE_OUT>/gate-<sha8>-<start time>/`.
+   - **Set `SHIRU_POOL_ACCOUNTS` yourself.** The script's own default is `a4`, which is out of credit since 12 Nov.
+   - The coordinator's wrapper `.local/jobs/coord-gate-retry.sh <worktree> <full sha> [max minutes]` retries a try that never ran a
+     test; it sets `RI_GATE_OUT` but not the account (exit 0 clean, 10 not clean, 4 gave up, 5 refused).
+3. **What a pass looks like** (gate of `158be03a`, 13 Nov 15:12-15:29): the folder's `result` file reads
+   `suite: selftests 155/158 passed, check rc 0; suite 1464/1483 pass, 0 fail, 0 cancelled; compose 0`; `compose/report.txt` ends
+   `DONE 138 PASS, 0 FAIL` with `PASS GET /status code: the image's codeDigest is this commit's`. "155/158" and "19 skipped" are the
+   known state; any `fail` above 0 or a compose code other than 0 is not a pass.
+4. Publish: `git push origin master` (**not run by me**). A push does not deploy (the Coolify resource is on manual deploys).
+5. Delete the branch and worktree. Deploy is job (c), usually together with other pieces.
+
+**Verified:** `bash tools/daytona/gate-commit.sh notasha` refuses with exit 3 (**ran**). `tools/daytona/py tools/daytona/run_selftests.py --help`
+and `coolify_compose_test.py --help` print their options (**ran**).
+
+**How long:** 66 gate folders of 10-13 Nov: suite + container test 12.6-23.3 min in most; 35.9 and 47.9 min when the provider had no
+room or a container test had to be repeated; a suite alone 1.8-7.8 min. **Cost** (the logs' own figures): suite about $0.044, container
+test about $0.031-0.033.
+
+**Account:** whichever account has credit and its box images; on 13 Nov the coordinator ran on `a5`, and moved to `a6` after three
+container tests on the first account hung (below).
+
+**How it has failed before**
+- 13 Nov about 13:10: three container tests on one account (two of the matcher's version, one control of the live version) all stopped
+  at the first start of the built image; the same test on account `a6` passed (`compose3-a6-3c1a80d3`, 716 s, $0.033). Cause not
+  looked for (open item 9.31). Rerun on another account and compare with a control of the live version.
+- "no Daytona account can take this box" / "Total CPU limit exceeded": the launcher waits; the account may also be jammed or out of
+  credit (job h).
+- A content test failing only on a box was invisible until 11 Nov (a PC path in a comment); that is why the launcher runs them on the
+  PC first. A move-only commit once broke the secret scan's commit count (11 Nov); the launcher now excludes such commits.
+- `delete …: DaytonaConflictError: … Sandbox state change in progress` at the end of a suite log is a late delete, not a failure;
+  list the job's machines afterwards (job h).
+
+---
+
+## (c) A deploy
+
+**Prerequisites:** `master` pushed and gated (job b); the owner's go or the standing "merge and deploy fast"; an SSH login to the
+server that can run `docker` (the login is in `HOST` of `<app>/.local/scripts/predeploy_check.py`); someone signed in to Coolify.
+
+**Steps**
+1. **Pre-deploy check** (**not run by me**: it opens SSH to the live server):
+   `python D:/Projekty/Shiru/.local/scripts/predeploy_check.py`. It lists every process in the live `index` container besides the
+   server itself and reads the host's heavy-job lock. **Exit 0** nothing else runs and the lock is free; **exit 2** a job runs or the
+   lock is held: do not deploy (a deploy replaces the container and kills every job in it, 10 Nov: a matcher check died this way);
+   **exit 1** it could not look. A clean answer ends `nothing else runs in the live container` / `heavy-job lock: free`.
+   To wait for a clean answer: `python -I .local/coordinator-audit-2026-11-13/coord-wait-predeploy.py <max minutes>` (0 clean, 3 still
+   busy, 4 the check failed three times). To press just after a clock mark: `coord-wait-until.py HH:MM:SS` (runs the check once at that time).
+2. Note the current `startedAt` from `/status` (job g). Start the outside watch in the background before pressing:
+   `python D:/Projekty/Shiru/.local/scripts/deploy_gap.py <old startedAt> <out.json>` (reads one episode file and `/status` every
+   second; prints the down stretches once the new start settles; exit 0 measured, 3 no new start within 30 min).
+3. **Press Redeploy** in Coolify (the release-index resource). There is no tool for this: a person does it, or a chat in a browser
+   signed in to Coolify (the owner allowed the coordinator to press it). Never on top of a running job (step 1).
+4. Wait for the new start: `python -I .local/coordinator-audit-2026-11-13/coord-wait-deployed.py <old startedAt> <max minutes>` (**not
+   run by me**): exit 0 new start and healthy (prints the version, `publish ok`, the served build), 3 not within the limit, **5 it
+   started more than once** (a restart by itself: report it).
+5. Reads after it (light GETs; **not run by me**): `python D:/Projekty/Shiru/.local/scripts/post-deploy-reads.py [expected startedAt-after]`
+   (start time and build, `publish ok`, a few named episodes, the scoreboard file); `coord-delivered-check.py` (lanes deliver rows;
+   exit 3 = the pipeline rebuilt itself). Then confirm `code.commit` equals the pushed commit and `publish.ok` is true, and rewrite the
+   server part of `03-state.md` from what was read.
+
+**How long** (13 Nov, from `coord-deploy3/4/5-1113/wait.log` and the press times in the load chat's note): pressed 13:00 / 14:02:58 /
+14:31:33, new start 13:03:57 / 14:06:23 / 14:34:39, healthy 13:05:50 / 14:07:37 / 14:35:53: about 3.1-3.5 min to the new start and
+4.3-5 min to healthy. The episode files never stopped answering; `/status` did not answer for 26-35 s around the start (502/525).
+**Cost:** none.
+
+**How it has failed before**
+- A deploy killed a job running in the container (10 Nov) → step 1 exists.
+- A restart by itself after the 12 Nov 23:26 deploy (cause not found); every deploy since is watched for a second start.
+- The nightly run waiting for machines blocked the pre-deploy check for up to 180 min (12 Nov); since 13 Nov it gives up after 30 min
+  (exit 7). A deploy over a job that only waits for machines loses nothing, but the check still says 2.
+- `deploy_gap.py` prints its times in UTC and shows many `429` lines: one `/status` read a second is over its limit (120 a minute,
+  burst 10). The 429s are the watcher's own, not the server failing.
+
+---
+
+## (d) A hand-started nightly run and reading its result
+
+**Prerequisites:** SSH login to the server; the deployed image has the nightly script with the sizing by 4,000 and the partly-judged
+ending; the account's key set in Coolify (`RI_DAYTONA_KEY`, the owner's) and that account with credit; no other rolling run alive;
+free disk (the job wants 6 GB).
+
+**Steps** (the held-replay chat's launcher; **not run by me**, script read)
+1. Check: `ssh <login> 'bash -s -- check' < D:/Projekty/Shiru/.local/held-replay/tools/nightly_hand_host.sh` → live commit, matcher
+   version, the account name (`RI_ROLLING_DAYTONA_ACCOUNT`, default `a5`), whether the key is set (never the key), free MB, lock, alive.
+   Exit 0 ok, 2 a check failed, 4 a run is already going.
+2. Start: same with `start [max pairs|-] [spend cap $]` (e.g. `start - 5`). It runs the image's own `deploy/coolify/rolling-rejudge.sh`
+   inside the live container, detached, holding the heavy-job lock until the machines are launched. Logs:
+   `/root/held-replay-aff/rolling-hand.log` (last line `the rolling run ended: exit N`) and `/data/rolling/<stamp>/job.log`.
+   Named extra episodes: a file of `id episode` lines in `RI_ROLLING_ALSO_PAIRS`; to leave some out: `RI_ROLLING_SKIP_PAIRS`.
+3. Wait: `bash D:/Projekty/Shiru/.local/held-replay/tools/wait_hand_run.sh launched|end` (asks every 120 s; 0 happened, 5 ended before
+   launch, 6 job log unchanged 40 min, 3 no answer five times, 4 over 240 min), or from outside
+   `python -I .local/coordinator-audit-2026-11-13/coord-wait-nightly-end.py <max minutes>` (0 ended, 3 still running).
+4. Read the result:
+   - `job.log`: `due:` (the plan's counts), `frozen:`, `… ready in …` (machines), `run done` (with the bill), `merged:` (counts, and the
+     line `cap / candidates / replaced / waiting`), and the note. A note starting `PARTLY JUDGED` = exit 11 (merged what came back; the
+     rest is due again). A note starting `fetch queue list NOT updated` = the hand-over to the fetch queue failed.
+   - `/status` `ops.scheduledTasks.rolling`: `lastExit.code` and `note`, `lastOkAt`, `lastPartlyAt`, `late`, `why`, and `lostByVerdict`
+     (episodes a night replaced with nothing, by show).
+   - The import of the changed answers: `/status` `ops.rollingImport`. Wait with
+     `python -I .local/coordinator-audit-2026-11-13/coord-wait-import-done.py <max minutes>` (exit 0 when `state` reads `idle` twice in a
+     row). `waiting for requests` is a pause between batches, not the end.
+   - Exit codes: `<server>/docs/rolling-rejudge.md` "Exit codes".
+
+**How long and what it cost** (from `03-state.md` and the server chat's note): 12 Nov evening 8,023 episodes, $0.94; 13 Nov 09:00-10:40
+20,488 episodes on 6 machines, 78 min of judging, $2.41, then the server's import of 28,719 changed answers ran until about 12:53;
+13 Nov 14:41 run 12,557 episodes on 4 machines, machines ready 14:51, 5,113 done at 15:21, still running at 16:00 (the coordinator's
+waiter log `coord-deploy5-1113/wait-run-end2.log`); its own worst case $3.72, cap $5. Plan and pack: started 14:41:07, plan 14:42:38,
+pack frozen 14:48:11.
+
+**How it has failed before**
+- 13 Nov 04:04: one machine for 10,962 episodes hit its time limit at 7,896 and nothing was merged (exit 1). Fixed the same day: one
+  machine per 4,000 and the partly-judged merge (exit 11).
+- 12 Nov night: the provider was jammed; the job waited 180 min, judged nothing and blocked a deploy. Now 30 min (exit 7).
+- A machine that finished but left no exit-code file made the tool end with 1 and the night was called partly judged although all
+  20,488 were merged (13 Nov); the count of merged answers now decides.
+- Account out of credit: exit 8 with the provider's words in the note; only the owner adds credit.
+
+---
+
+## (e) A matcher change
+
+The matcher's own procedure, as the matcher chat ran it for version `638ff2cf` on 13 Nov (`<server>/.local/matcher/state.md`, lines
+1636-1745). All tools named `tools/…` here are in `<server>/.local/matcher/tools/` (not in git) unless the path says otherwise.
+
+**Prerequisites:** a worktree under `<server>/.claude/worktrees/<name>` with `src/shiru/node_modules` junctioned to the main checkout's
+(unlink it with `rmdir` before removing the worktree); the durable venv; an account with credit and its box images; the frozen replay
+inputs on the PC (`<server>/data/rebuild/rebuild-1109/frozen`, `<server>/data/parity27`, `<server>/data/pack-frozen/inputs-r9`; not in git).
+
+**Steps**
+1. **Own tests.** One test file per rule under `<server>/test/` (e.g. `test/season-label-counted-on.test.mjs`); run it and its
+   neighbours on the PC: `node --test test/<file>.test.mjs`. Never change an existing test of the live version.
+2. **Self-tests and suite on a rented machine:** `bash tools/fix1113-selftests.sh <sha> <out name>` (account `a6` set inside; runs
+   `run_selftests.py --no-check --index-tests` then `node scripts/shiru-selftests-frozen.mjs --check <results.json>`). Pass: self-tests
+   `155/158` as frozen; a changed assert count is named and re-frozen with the version (step 6); the suite's only failure before the
+   version switch is the version check itself. About $0.032-0.034.
+3. **A replay** of the episodes the change is about, before and after, on the same recorded inputs:
+   `bash tools/ab.sh <name> <control sha> <arm sha> <pairs file> <frozen dir> [machines per arm]` (account `a5` by default; refuses with
+   exit 3 when a server check needs the room). Results `<server>/data/rebuild/ab/<name>-ctl`, `-arm`, `<name>.report.txt` (gains,
+   losses, changed picks). Read every changed row by name (`tools/ab_diff.py`, `tools/changed_detail.py`). A replay cannot fetch file
+   lists that were not recorded. Costs seen: $0.04-0.96 per replay.
+4. **The comparison of the 9,291 known rows:** `bash tools/fix1113-parity.sh <sha> <out name>` (6 machines, account `a6`, deadline 60
+   min, cap $2; refuses unless the sha is the runner checkout's `HEAD`). Read row by row: `python tools/parity_rows_by_name.py <base run>
+   <new run>`; classes `python <server>/scripts/owner-approval-classes.py`. Every differing row must be approved, by class or by row,
+   into the version's parity record (`tools/pin_parity_approve.py`). Costs seen: $0.82-0.93.
+5. **The server's full check** (the gate started on the server; holds the server's heavy-job lock):
+   ```bash
+   RI_HEAVY_MAX_MIN=170 bash tools/daytona/server_job.sh gate <sha> --job gate-s<sha8> --side s<sha8> --prev-side <last check's side> --dry-run
+   ```
+   then without `--dry-run`; wait with `bash <server>/.local/matcher/tools/gate-wait-1113.sh <job> 150` (0 job exit 0, 9 non-zero).
+   Pass = verdict PASS, 0 new real and 0 new unclear wrong rows, recall PASS on single episodes and packs, NZB and file-proof stages
+   PASS. Took 65 and 68 min on 13 Nov (10:33-11:38, 11:45-12:53). Needs the gate inputs on the server volume (`server_job.sh seed-gate`).
+6. **The version files**, in one commit: `config/pin-hold/<sha>.txt` (episodes that deliver today and that this version would judge
+   worse: kept from being judged again; `#` lines say why), `config/pin-affected/<sha>.jsonl` (the episodes to judge again first:
+   `tools/affected_next.py`), `config/pin-parity/<sha>.json` (the approved comparison), the re-frozen self-test counts
+   (`node scripts/shiru-selftests-frozen.mjs --freeze <results.json> --run <name>`), then the switch:
+   `node scripts/pin-index-commit.mjs --commit <sha> --certified-by "<check, comparison, replays>"` (appends the version to `certified`
+   and makes it the current one). Run the content tests and the pin tests on the PC; hand the one sha over.
+7. The coordinator merges (job b) and deploys (job c). The new version's answers appear only when episodes are judged again: its
+   affected list comes first in the next nightly run or a hand-started one (job d). Then read the named episodes on live (job g).
+
+**Verified:** `bash tools/ab.sh` with no argument stops at its first required argument (**ran**, exit 1);
+`tools/daytona/py tools/daytona/run_pipeline_rebuild.py --help` and `run_pipeline_parity.py --help` (**ran**); `bash tools/daytona/server_job.sh`
+prints its usage, exit 2 (**ran**). Everything else in this job: **not run by me**.
+
+**How it has failed before**
+- A replay showed a change wrong before any hand-over (13 Nov, One Piece: 37 episodes lost their curated pack): read every changed row.
+- A defect showed only in the 9,291-row comparison (13 Nov: a new search step stopped later steps; 3 rows lost): never skip step 4.
+- `tools/gen-arm.sh` still points at `D:/Projekty/ari-runner` (gone) and account `a4` (out of credit); use `ab.sh` or set `RUNNER` and
+  the account.
+
+---
+
+## (f) A look at the app in a build
+
+**Prerequisites:** nothing else heavy on the PC; a worktree **under `D:/Projekty/Shiru/.claude/worktrees/`** (a build of a worktree
+elsewhere opens no window: Electron's main process finds one package only by walking up to `D:/Projekty/Shiru/node_modules`).
+
+**Steps**
+1. Worktree with its four package links: `powershell -File D:/Projekty/Shiru/.local/scripts/new-worktree.ps1 -Name <name> -Branch <branch> [-Base master]`
+   (**not run by me**; it prints `junctions bad: 0` when the links are right).
+2. Build: `node D:/Projekty/Shiru/.local/shiru-ui/shiru-ui-build-only.mjs <worktree>` → `<worktree>/.local/smoke/build`, last line
+   `BUILT <sha> of <worktree> in N s` (exit 0) or `BUILD FAILED` (exit 1). Measured "built in" times in the look runs: 10-276 s.
+3. Look: a script that drives the build imports `file:///D:/Projekty/Shiru/.local/scripts/cdp.mjs` (`launch`, `connect`, `maxRunTime`:
+   every call has a time limit; the 10 Nov two-window check hung 86 min without one). Existing looks in `<app>/.local/shiru-ui/`, e.g.
+   `node .local/shiru-ui/shiru-ui-settings-look.mjs --build <build dir> --shots <dir>`. The app check `pnpm smoke` builds and opens the
+   main screens: exit 0 PASS, 3 NOT JUDGED (AniList answered "too many requests" twice), else FAIL.
+4. **Test profiles:** every look starts a new temp profile. Never the owner's profile or his sign-in; a signed-in look uses the app
+   check's made-up account (`<app>/scripts/smoke-fixture.json`) with AniList stood in for.
+5. **Its own download folder:** start the app with its working folder in its own temp folder on C:, e.g.
+   `launch(BUILD, { cwd: OWN_TMP, env: { TMP: OWN_TMP, TEMP: OWN_TMP } })`. Otherwise the download folder is `D:\tmp\webtorrent`, which
+   holds real video files on this PC, and every test profile's Library lists them. Check with `window.common.defaultDownloadFolder()`.
+6. Installer and packaged app: `bash .local/shiru-ui/shiru-ui-installer-run.sh <full sha> <run folder>` in `D:/Projekty/shiru-e45`
+   whose detached `HEAD` must already be that commit (exit 0 ok, 1 a look missed something, 3 refused, 4 build failed, 5 packaging failed).
+
+**How long:** a build 10-276 s (warm folder and idle PC fastest; 10 Nov median 218 s over 50 builds); a look a few minutes (the
+scripts cap themselves at 13-14 min). **Cost:** none.
+
+**How it has failed before**
+- A worktree outside `.claude/worktrees` built but no window opened, 6 min of silent failures (13 Nov).
+- A worktree whose `node_modules` is linked to the main checkout's built the MAIN checkout's `common/` (new UI strings missing):
+  grep the build for a string unique to the change.
+- A real file in `D:\tmp\webtorrent` counted as a second file of the look's episode (12 Nov, three failed runs).
+- An AniList stand-in in a look must read long request bodies another way (the browser tool leaves them out), answer the browser's
+  `OPTIONS` itself, and never pass requests on to the real AniList (by day it refuses this PC; a 429 makes the app hold everything).
+
+---
+
+## (g) Reading the live server
+
+- **Address:** `https://anime.anithing.moe` (the app's own default; Cloudflare in front). The old direct address stopped serving on
+  13 Nov. Episode file: `/anime/anilist/<AniList id>/<episode>.json` (its `answer` holds `pass`, `reason`, `attempts`, the version
+  that judged it). Status: `/status`. Health: `/healthz` (server), `/web-healthz` (the web front alone).
+- **User-Agent:** send one. Cloudflare answers 403 to Python's default name (`<server>/docs/coolify.md`). The coordinator's scripts send
+  `shiru-coord-check`.
+- **Limits per caller** (`<server>/scripts/vps-server.mjs` 330-357, defaults): `/status` 120 a minute, burst 10; episode reads 120 a
+  minute, burst 240; `POST /requests` 20 a minute, burst 40; `POST /rank` 20 a minute, burst 20. Past them: 429 with Retry-After.
+- **Read-only tools** (all **not run by me**): `.local/coordinator-audit-2026-11-13/coord-live-reads.py <out.json>` (named shows and
+  ranges: delivered or not, by which version), `coord-why-tries.py <id>/<ep> …` (what was tried for an episode), `coord-status-find.py
+  <saved status.json> <word> …` (find a field in a saved copy), `.local/jobs/coord-delivered-check.py`.
+- **On the machine itself** (SSH): only short read-only looks; anything that reads gigabytes or runs for minutes goes through the
+  heavy-job lock (`/root/ri-heavy/ri-heavy run|take …`, `status`). Never a heap walk on the live process (11 Nov: one froze the server
+  for about 5 min). Changing a system setting of the server is the owner's own click, even after his yes.
+
+---
+
+## (h) Rented machines (Daytona)
+
+- **Accounts by number** (`<server>/tools/daytona/shiru_bench/pool.py` `KEY_FILES` = a1..a6; key files `<server>/.local/daytona/key-<n>`,
+  copies in `<app>/.local/daytona/`, never in git, never printed). State read on 13 Nov from `<server>/data/harness/local/daytona/pool/budget.json`
+  and `suspended.json`:
+
+  | Account | State |
+  |---|---|
+  | a1 | Capped at $38.99 in `budget.json`: the rest is the owner's GPU money. Not used. |
+  | a2, a3 | Out of credit ("Organization is suspended: Depleted credits", recorded 11 Nov 18:50). |
+  | a4 | Out of credit since 12 Nov 09:11. |
+  | a5 | In use; the nightly run's default account. |
+  | a6 | In use since 12 Nov 19:38 (100 cores, 200 GiB memory, 300 GB disk, read that evening). |
+
+- **How a tool picks one:** `SHIRU_POOL_ACCOUNTS=a5` (a comma list) if set; otherwise `budget.json` `prefer` (today a5, a6, a4, a3, a1,
+  a2) minus an account at its cap or one that answered "suspended" in the last 6 hours (`SUSPEND_HOLD_S`, recorded in
+  `pool/suspended.json`). `SHIRU_POOL_KEYFILES=a5:key-5` points at a key file directly. Several scripts set their own account
+  (`gate-commit.sh` defaults to a4, `fix1113-*.sh` a6, `ab.sh` a5): set it yourself.
+- **What "out of credit" looks like:** creating a machine fails with `Failed to create sandbox: Organization is suspended: Depleted credits`.
+  The hours before it on a4 (12 Nov) showed creates timing out at 600 s, a 502 on the machine list, deletes refused with "Sandbox
+  state change in progress", working machines listed as DESTROYING, and then every machine removed at once. Only the owner adds
+  credit; no chat enters payment details. When credit is back, remove that account's entry from `pool/suspended.json`.
+- **Limits:** no outside internet on these accounts (inputs are uploaded from the PC or baked into the image); 4 cores per machine,
+  100 per account; images are per account (`tools/daytona/py -m shiru_bench.image [--post --lean]` with `SHIRU_POOL_ACCOUNTS=a<n>`).
+- **List and delete only your own machines, by exact label:**
+  `SHIRU_POOL_ACCOUNTS=a5 tools/daytona/py D:/Projekty/Shiru/.local/coordinator-audit-2026-11-13/coord-list-box-by-label.py <job label>`
+  (read-only), then `… coord-delete-my-boxes.py <job label> <id prefix of 8+ characters> …` (deletes only machines carrying that job
+  label and this project's owner label), or `python D:/Projekty/Shiru/.local/scripts/daytona_delete_box.py <id> <job label>` (refuses
+  when the label differs). Never by a date or commit prefix alone: those match other chats' machines. Labels: `owner=ari-bench` (bench
+  tools) or `owner=release-index` (the container test), `job=<tag>` (`--job-tag`/`ARI_JOB_TAG`). All **not run by me** (they call
+  the provider).
+- **Machines left by a stop:** the matcher's seeder-line runs and its comparison (13 Nov) delete themselves; check by label afterwards.
+
+---
+
+## (i) The foundation's own check and the rules list
+
+- `python -I docs/foundation/check.py` (from `<app>`). **Ran** on 13 Nov 16:00: `checklist rules 368 | page entries 368 | missing 0 |
+  doubled 0 | on the page only 0`, exit 0. Exit 1 = a rule missing, doubled or only on one side (each printed); 2 = a file unreadable.
+- A new decision of the owner: a line in `docs/foundation/02-decisions.md` carrying `· R<id> · STATE: …` with his words and the date,
+  and a row `| R<id> | …` with how it is checked in `docs/foundation/owner-rules-checklist.md` (moved into the repo on 13 Nov; the old
+  `<app>/.local/owner-rules-checklist.md` is only a pointer now). Then run the check.
+- Before claiming a complete list of his rules: read his raw messages,
+  `python D:/Projekty/Shiru/.local/scripts/extract-owner-messages-full.py <out.jsonl>` (reads every transcript under
+  `C:/Users/4Lajf/.claude/projects`; on a new PC those transcripts are not there).
+
+---
+
+## Hard-coded paths the tools need
+
+Read on 13 Nov in each script. A new PC needs these exact folders, or the scripts edited, or the environment variable where one exists.
+
+| Script | Hard-coded path(s) | Override |
+|---|---|---|
+| `<app>/.local/jobs/coord-app-batch.sh` | `/d/Projekty/Shiru`, `D:/Projekty/shiru-guards/run-guards.mjs`, `.local/untrusted-security-audit-2026-11-11/tools/` | none |
+| `<app>/.local/jobs/coord-gate-retry.sh` | `D:/Projekty/Shiru/.local/jobs/gates` | none |
+| `<server>/tools/daytona/gate-commit.sh` | `D:/Projekty/anime-release-index/data/harness/tmp/load/gates` (output) | `RI_GATE_OUT` |
+| `<server>/tools/daytona/py` | `D:/Projekty/anime-release-index/.local/daytona/venv` | `ARI_DAYTONA_VENV` |
+| `<server>/tools/daytona/shiru_bench/common.py` | `D:/Projekty/anime-release-index` (data, keys) | `ARI_HOME`, `ARI_HARNESS_LOCAL`, `ARI_SECRETS_DIR` |
+| `<server>/tools/daytona/coolify_compose_test.py`, `web_ui_build.py` | `D:/Projekty/Shiru` (the app checkout the web page is built from) | `--shiru` |
+| `<server>/deploy/coolify/seed-data.sh` | `D:/Projekty/anime-release-index/data/harness/local/at-data/anizip` | its variable |
+| `<server>/scripts/owner-approval-classes.py` | `D:/Projekty/anime-release-index` | none |
+| `<app>/scripts/release-index-rank-selftest.mjs` (in the whole test) | `file:///D:/Projekty/anime-release-index/src/live/prefs.mjs` | falls back to a copied key list when absent |
+| `<app>/.local/scripts/predeploy_check.py`, `<server>/tools/daytona/server_job.sh`, held-replay `wait_hand_run.sh`, `nights_dry_run.sh` | the server's SSH login | `RI_SERVER_SSH` (server_job.sh only) |
+| `<app>/.local/coordinator-audit-2026-11-13/coord-wait-predeploy.py`, `coord-wait-until.py`, `<app>/.local/jobs/coord-wait-host-free.py` | `D:/Projekty/Shiru/.local/scripts/predeploy_check.py` | none |
+| `<app>/.local/scripts/daytona_list_boxes.py`, `daytona_delete_box.py`, `daytona_box_by_prefix.py` | `D:/Projekty/anime-release-index/tools/daytona` | none |
+| `<app>/.local/scripts/new-worktree.ps1` | `D:\Projekty\Shiru`; appends to `.local/app-audit-2026-11-10/walk/junctions-to-unlink.txt` | none |
+| `<app>/.local/scripts/cdp.mjs` and every look in `<app>/.local/shiru-ui/` | `D:/Projekty/Shiru/electron/node_modules/electron`, fallback `D:/Projekty/Shiru/node_modules/.pnpm/electron@42.3.0/…`; looks import `file:///D:/Projekty/Shiru/.local/scripts/cdp.mjs` | `SHIRU_LOOK_ELECTRON` |
+| `<app>/.local/shiru-ui/shiru-ui-installer-run.sh` | `D:/Projekty/shiru-e45`, `D:/Projekty/Shiru/.local/code-reduction/e45-installer-and-look.sh` | none |
+| `<app>/.local/shiru-ui/shiru-ui-handover-run.sh` | `D:/Projekty/Shiru/.local/shiru-ui/runs` | none |
+| `<app>/.local/scripts/extract-owner-messages-full.py` | `C:/Users/4Lajf/.claude/projects` | none |
+| `<app>/.local/scripts/worktree_cleanup.py` | `D:/Projekty/anime-release-index` | none |
+| `<server>/.local/matcher/tools/ab.sh`, `fix1113-parity.sh`, `fix1113-selftests.sh`, `fix1113-heldcopy.sh`, `gate-wait-1113.sh` | `D:/Projekty/anime-release-index`, its `.claude/worktrees/matcher-batch5-64cb80`, `.local/daytona/venv` | `RUNNER`, `SHIRU_POOL_ACCOUNTS` |
+| `<server>/.local/matcher/tools/gen-arm.sh` | `D:/Projekty/ari-runner` (**missing on 13 Nov**), account a4 | none |
+| `<app>/.local/held-replay/tools/box_run_tests.sh` | `D:/Projekty/ari-wt-usenet` (**missing on 13 Nov**), account a4 | none |
+| `<app>/.local/held-replay/tools/nights_dry_run.sh` | `D:/Projekty/Shiru/.local/held-replay`, `<server>/.claude/worktrees/held-replay-346c18` | none |
+| pnpm in `<app>` | the package store `D:\.pnpm-store\v10` (recorded in `node_modules/.modules.yaml`) | `pnpm install --store-dir` |
