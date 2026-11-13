@@ -3,6 +3,7 @@
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
   import ShowContextMenu from '@/components/ShowContextMenu.svelte'
+  import FitWords from '@/components/FitWords.svelte'
   import Spinner from '@/components/Spinner.svelte'
   import { formatMap, formatAiringWeekday, formatAiringClock, getEpisodeTitle } from '@/modules/anime/anime.js'
   import { countdown } from '@/modules/util.js'
@@ -261,22 +262,10 @@
   $: menuCard = { ...card, media }
   let grabbing = false
   let grabHover = false
-  // The line above the poster ("Episode 7 subtitles expected in 4h 30m") is never cut off: when its words do not fit one line it
-  // takes a second one, upward, into the episode title's line (the title then gives way on that card) or the card's own top
-  // space. The poster stays where its neighbours' posters are (owner 2026-11-01). Measured on a hidden one-line copy.
-  let airingLong = false
-  function airingFit (node) {
-    const check = () => {
-      const probe = node.querySelector('.airing-measure')
-      airingLong = !!probe && probe.getBoundingClientRect().width > node.clientWidth + 1
-    }
-    const sized = new ResizeObserver(check)
-    sized.observe(node)
-    const changed = new MutationObserver(check)
-    changed.observe(node, { childList: true, characterData: true, subtree: true })
-    check()
-    return { destroy () { sized.disconnect(); changed.disconnect() } }
-  }
+  // The card's three lines of ours (the line above the poster, the delay banner, the words of the download mark) stay on one line
+  // and are never cut off: where the full words have no room, shorter ones are shown ("Ep", "subs": FitWords.svelte, owner
+  // 2026-11-13). The mark's box grows by what its shortest words still lack.
+  let grabTitleNeed = 0
   let grabHoverTimer = null
   let progressHover = false
   let progressHoverTimer = null
@@ -454,16 +443,15 @@
       <div
         class="w-full text-center episode-title font-weight-very-bold"
         class:text-white={!!episodeTitle}
-        class:episode-title-empty={!episodeTitle || (!!airingInfo && airingLong)}
+        class:episode-title-empty={!episodeTitle}
         title={episodeTitle || undefined}
       >
         {episodeTitle || '\u00a0'}
       </div>
     {/if}
     {#if airingInfo}
-      <div class="w-full text-center airing-line" class:two-lines={airingLong} class:tight-top={previewMode === 'episode'} title={airingInfo.date} use:airingFit>
-        <span class="airing-measure" aria-hidden="true">{airingInfo.episode}&nbsp;<span class="font-weight-bold">{airingInfo.time}</span></span>
-        <span class="airing-text">{airingInfo.episode}&nbsp;<span class="font-weight-bold" class:text-success={airingInfo.episode.match(/came out/i)} class:text-warning={!!airingInfo.live} class:text-light={!airingInfo.episode.match(/came out/i) && !airingInfo.live}>{airingInfo.time}</span></span>
+      <div class="w-full text-center airing-line" class:tight-top={previewMode === 'episode'} title={airingInfo.date}>
+        <FitWords text={airingInfo.episode} let:words><span class="airing-text">{words}&nbsp;<span class="font-weight-bold" class:text-success={airingInfo.episode.match(/came out/i)} class:text-warning={!!airingInfo.live} class:text-light={!airingInfo.episode.match(/came out/i) && !airingInfo.live}>{airingInfo.time}</span></span></FitWords>
       </div>
     {:else if behindCount > 0 && grabTargetEp != null}
       <div class="w-full text-center airing-line text-muted text-nowrap" class:tight-top={previewMode === 'episode'}>
@@ -495,12 +483,12 @@
       />
       <AudioLabel {media} style="transform: scaleY(-1) scale({scale}) !important; transform-origin: right !important; width: {100 / scale}% !important; bottom: {.4 * scale}rem !important;" />
 
-      <!-- The delay banner and the download mark, one under the other: a banner of two lines moves the mark down instead of
-           lying over it (seen 2026-11-13 with "Delayed · Episode 12 subs · in 53d 0h"). -->
+      <!-- The delay banner and the download mark, one under the other, so the mark never lies under the banner's words. The
+           banner is one line: "Delayed · Episode 1100 subs · in 53d 0h" reads "Ep 1100" where the poster is too narrow. -->
       <div class="poster-top">
       {#if delayNotice}
         <div class="delay-banner">
-          {posterBannerLabel(delayNotice, { lineEpisode: Number(airingInfo?.episode?.match(/\d+/)?.[0]), lineCountsDown: /airs in$/.test(airingInfo?.episode || '') })}
+          <FitWords text={posterBannerLabel(delayNotice, { lineEpisode: Number(airingInfo?.episode?.match(/\d+/)?.[0]), lineCountsDown: /airs in$/.test(airingInfo?.episode || '') })} />
         </div>
       {/if}
 
@@ -540,9 +528,10 @@
               data-popover
               on:pointerenter={onGrabBadgeEnter}
               on:pointerleave={onGrabBadgeLeave}
+              style:min-width={grabTitleNeed ? `calc(${grabTitleNeed}px + 1.3rem + 2px)` : null}
             >
-              <!-- Never cut off: "With your Usenet app · Episode 1100" takes a second line. -->
-              <div class="grab-hover-title">{grabLabel}</div>
+              <!-- One line, never cut off: "With your Usenet app · Episode 1100" reads "Ep 1100" where it has no room. -->
+              <div class="grab-hover-title"><FitWords text={grabLabel} smallest={1} bind:need={grabTitleNeed} /></div>
               {#if grabReason && showFailActions}
                 <div class="grab-hover-fail text-danger">{grabReason.label}</div>
                 <div class="grab-hover-summary">{grabReason.summary}</div>
@@ -836,7 +825,6 @@
     font-weight: 700;
     line-height: 1.25;
     margin-bottom: 0.2rem;
-    overflow-wrap: anywhere;
   }
   .grab-hover-meta {
     font-size: 1.05rem;
@@ -991,45 +979,16 @@
     font-size: 1.1rem;
     line-height: 1.3;
   }
+  /* One line, never cut off: its words give way to shorter ones where they have no room (FitWords.svelte). */
   .airing-line {
     position: relative;
     font-size: 1.2rem;
     line-height: 1.2;
     padding-bottom: 1rem;
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
   .airing-line.tight-top {
     padding-bottom: 0.65rem;
-  }
-  /* The same words on one line, never shown: what the line would need. */
-  .airing-measure {
-    position: absolute;
-    left: 0;
-    top: 0;
-    visibility: hidden;
-    white-space: nowrap;
-    pointer-events: none;
-  }
-  /* Too long for one line: two lines, growing upward from where the one line sits. */
-  .airing-line.two-lines {
-    overflow: visible;
-    height: calc(1.2em + 1rem);
-  }
-  .airing-line.two-lines.tight-top {
-    height: calc(1.2em + 0.65rem);
-  }
-  .airing-line.two-lines .airing-text {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 1rem;
-    white-space: normal;
-    text-wrap: balance;
-  }
-  .airing-line.two-lines.tight-top .airing-text {
-    bottom: 0.65rem;
   }
   .airing-line-empty {
     visibility: hidden;
