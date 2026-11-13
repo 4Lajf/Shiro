@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import make_bundle as mb  # noqa: E402
 
 ATTACK_TOOLS = ['name-attack', 'store-attack', 'bringin-attack', 'bringin-types', 'round3']
-STOP_NOTES = ['app.md', 'load.md', 'matcher.md', 'server.md']
+HANDBOOK_RULES = ('docs', 'foundation', 'handbook', 'claude-home', 'CLAUDE.md')
 OLD_ROOT = 'D:/Projekty'
 
 
@@ -112,10 +112,9 @@ def repo_checks(paths: dict, quick: bool) -> list:
     else:
         out.append(Check('foundation check', False, 'The foundation\'s own check: missing (docs/foundation/check.py)',
                          {'app', 'server', 'read'}))
-    notes = app / '.local' / 'coordinator-audit-2026-11-13' / 'parked'
-    have = [n for n in STOP_NOTES if (notes / n).is_file()]
-    out.append(Check('stop notes', len(have) == len(STOP_NOTES), f'The four stop notes of 13 Nov: {len(have)} of 4 present',
-                     {'read'}))
+    briefs = app / 'docs' / 'foundation' / 'handbook' / '06-where-each-chat-left-off.md'
+    out.append(Check('start briefs', briefs.is_file(), 'The start briefs of the four stopped chats (handbook page 06): ' + (
+        'present' if briefs.is_file() else 'missing'), {'read'}))
     return out
 
 
@@ -191,11 +190,17 @@ def rented_checks(paths: dict) -> list:
 def home_checks(paths: dict) -> list:
     h = Path(paths['home'])
     out = []
-    for rel, label in (('CLAUDE.md', 'The working rules for chats (CLAUDE.md)'),
-                       ('hooks/bash_guard.py', 'The command guard'),
-                       ('scripts/open_items.py', 'The open-list script')):
-        ok = (h / rel).is_file()
-        out.append(Check(rel, ok, f'{label}: ' + ('present' if ok else f'missing in {mb.posix(h)}'), {'read'}))
+    rules, handbook = h / 'CLAUDE.md', Path(paths['app']).joinpath(*HANDBOOK_RULES)
+    if not rules.is_file():
+        out.append(Check('CLAUDE.md', False, f'The global rules for chats: missing in {mb.posix(h)}', {'read'}))
+    elif handbook.is_file() and rules.read_bytes() != handbook.read_bytes():
+        out.append(Check('CLAUDE.md', False, 'The global rules for chats: an older file, not the handbook\'s '
+                         '(setup_pc.py installs the handbook\'s)', {'read'}))
+    else:
+        out.append(Check('CLAUDE.md', True, 'The global rules for chats: the handbook\'s', {'read'}))
+    ok = (h / 'hooks' / 'bash_guard.py').is_file()
+    out.append(Check('hooks/bash_guard.py', ok, 'The command guard: ' + ('present' if ok else f'missing in {mb.posix(h)}'),
+                     {'read'}))
     out.append(Check('old root', old_root_ok(paths), 'D:/Projekty leads to your repos: ' + (
         'yes' if old_root_ok(paths) else 'no (older tools and notes that name D:/Projekty will not find them)'),
         set(), warn=True))

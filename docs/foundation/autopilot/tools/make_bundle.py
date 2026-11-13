@@ -1,19 +1,24 @@
 """Pack what a fresh PC needs beside the two GitHub repos into one zip.
 
 usage:
-  python make_bundle.py --dry-run [--with-keys] [--with-server-data]
-  python make_bundle.py --out <file.zip> [--with-keys] [--with-server-data] [--force]
+  python make_bundle.py --dry-run [--with-keys] [--with-history] [--with-server-data]
+  python make_bundle.py --out <file.zip> [--with-keys] [--with-history] [--with-server-data] [--force]
 
 What goes in is read from ../bundle-include.json. The zip holds, each under a top folder that says where it goes:
   repos-local/Shiru/...               files for the app repo's folder (its .local notes and tools)
   repos-local/anime-release-index/... files for the server repo's folder
   guards/                             the guard checks folder, and guards-history/guards.bundle (its git history)
-  claude-home/                        the working rules, the command guard, scripts, skills; memory-archive/ (archive only)
+  claude-home/                        the handbook's global rules, the command guard, the hill-climb skill
   keys/                               only with --with-keys; listed by name and size, never shown
+  old-pc-archive/                     only with --with-history: the old PC's rules, memory, notes and stop notes, as history;
+                                      unpacked beside the repos, never where a chat loads it by itself
+  kit/                                these three tools, so setup runs straight from the unpacked zip
   MANIFEST.json, README-FIRST.txt
 
-Never packed: node_modules, .git, build output, chat transcripts, links and junctions (listed as skipped, never followed),
-anything that looks like a key outside the keys group, files over the size limit unless the list raises it.
+Never packed: node_modules, .git, .claude and .cursor folders, build output, chat transcripts, links and junctions (listed
+as skipped, never followed), files named CLAUDE.md or AGENTS.md (a chat would load them as live rules; only entries marked
+rules_file may carry one), the old PC's account state (settings, plugins, scheduled tasks, retired hooks), anything that
+looks like a key outside the keys group, files over the size limit unless the list raises it.
 Exit codes: 0 fine, 1 something the list needs is missing, 3 bad usage, 4 the tool itself broke.
 """
 from __future__ import annotations
@@ -47,7 +52,17 @@ SKIP_DIRS = {
     'dist': 'build output', 'build': 'build output', '.svelte-kit': 'build output', '.vite': 'build output',
     '.turbo': 'build output', '.cache': 'build output', 'venv': 'a Python environment only works on the PC that made it',
     '.venv': 'a Python environment only works on the PC that made it',
+    '.claude': 'a chat folder (settings, worktrees) a chat would load',
+    '.cursor': 'a chat folder a chat would load',
 }
+# Files a chat loads by itself as rules when they sit in a folder it works in.
+RULES_NAMES = {'claude.md', 'claude.local.md', 'agents.md', 'gemini.md', '.cursorrules'}
+# Parts of the old Claude folder that are never packed, whatever an entry says.
+HOME_NEVER_DIRS = {'retired', 'scheduled-tasks', 'plugins', 'sessions', 'session-env', 'file-history', 'shell-snapshots',
+                   'statsig', 'todos', 'ide', 'desktop-code-sessions', 'desktop-code-sessions-backups', 'backups', 'cache'}
+HOME_NEVER_FILES = {'settings.json', 'settings.local.json', '.credentials.json', '.claude.json', 'policy-limits.json',
+                    'remote-settings.json', 'mcp-needs-auth-cache.json'}
+GROUPS = ('base', 'keys', 'history', 'server-data')
 SKIP_SUFFIXES = {'.exe': 'build output', '.msi': 'build output', '.blockmap': 'build output', '.asar': 'build output',
                  '.pyc': 'Python build output', '.dll': 'build output', '.node': 'build output'}
 TRANSCRIPT_RE = re.compile(r'^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|agent-[0-9a-f]{6,})\.jsonl$', re.I)
@@ -95,7 +110,8 @@ def resolve_paths(cfg: dict, overrides: dict | None = None) -> dict:
     guards = Path(o.get('guards') or cfg.get('guards_dir') or app.parent / 'shiru-guards')
     home = Path(o.get('home') or cfg.get('claude_home') or Path.home() / '.claude')
     memory = Path(o.get('memory') or home / 'projects' / memory_slug(app) / 'memory')
-    return {'app': app, 'server': server, 'guards': guards, 'home': home, 'memory': memory}
+    archive = Path(o.get('archive') or cfg.get('archive_dir') or app.parent / 'old-pc-archive')
+    return {'app': app, 'server': server, 'guards': guards, 'home': home, 'memory': memory, 'archive': archive}
 
 
 def is_link(path: Path) -> bool:
@@ -145,9 +161,9 @@ def dest_for(zip_path: str, paths: dict) -> Path | None:
     if top == 'claude-home' and len(parts) > 1:
         if parts[1] == 'settings.hooks.json':
             return None
-        if parts[1] == 'archive':
-            return Path(paths['home']).joinpath('bundle-archive', *parts[2:])
         return Path(paths['home']).joinpath(*parts[1:])
+    if top == 'old-pc-archive' and len(parts) > 1:
+        return Path(paths['archive']).joinpath(*parts[1:])
     return None
 
 
@@ -183,7 +199,22 @@ def collect_entry(entry: dict, paths: dict, global_max_mb: float):
     group = entry.get('group', 'base')
     include, exclude = entry.get('include'), entry.get('exclude') or []
     max_b = float(entry.get('max_file_mb', global_max_mb)) * 1024 * 1024
+    rules_ok = bool(entry.get('rules_file'))
+    home = Path(paths['home']) if paths.get('home') else None
     files, skipped, links = [], [], []
+
+    def home_never(fp: Path):
+        if home is None:
+            return None
+        try:
+            rel_home = fp.resolve().relative_to(home.resolve())
+        except (ValueError, OSError):
+            return None
+        parts = rel_home.parts
+        if any(p in HOME_NEVER_DIRS for p in parts[:-1]) or (len(parts) == 1 and parts[0] in HOME_NEVER_FILES) \
+                or (parts and parts[0] in HOME_NEVER_DIRS):
+            return "the old PC's account state or a retired part: never packed"
+        return None
     if is_link(src):
         return files, skipped, [posix(src)], False
     if not src.exists():
@@ -195,6 +226,13 @@ def collect_entry(entry: dict, paths: dict, global_max_mb: float):
             return
         if any(glob_match(rel, p) for p in exclude):
             skipped.append((posix(fp), 'left out by the list'))
+            return
+        if name.lower() in RULES_NAMES and not rules_ok:
+            skipped.append((posix(fp), 'a rules file a chat would load as live rules: never packed'))
+            return
+        why = home_never(fp)
+        if why:
+            skipped.append((posix(fp), why))
             return
         if TRANSCRIPT_RE.match(name):
             skipped.append((posix(fp), 'a chat transcript (chats do not move)'))
@@ -235,6 +273,10 @@ def collect_entry(entry: dict, paths: dict, global_max_mb: float):
                 continue
             if d in SKIP_DIRS:
                 skipped.append((posix(full), SKIP_DIRS[d]))
+                continue
+            why = home_never(full / 'x')
+            if why:
+                skipped.append((posix(full), why))
                 continue
             if any(p.endswith('/**') and glob_match(rel, p[:-3]) for p in exclude):
                 skipped.append((posix(full), 'left out by the list'))
@@ -277,17 +319,19 @@ def git_out(repo: Path, *args) -> str:
         return ''
 
 
-def plan(paths: dict, include_file: Path, with_keys: bool, with_server_data: bool, global_max_mb: float) -> dict:
+def plan(paths: dict, include_file: Path, with_keys: bool, with_server_data: bool, global_max_mb: float,
+         with_history: bool = False) -> dict:
     spec = json.loads(include_file.read_text(encoding='utf-8'))
-    groups = {'base'} | ({'keys'} if with_keys else set()) | ({'server-data'} if with_server_data else set())
+    groups = {'base'} | ({'keys'} if with_keys else set()) | ({'server-data'} if with_server_data else set()) \
+        | ({'history'} if with_history else set())
     entries, all_skipped, all_links, missing, problems, off = [], [], [], [], [], []
     seen = set()
     for e in spec['entries']:
-        for k in ('from', 'to', 'why'):
+        for k in ('from', 'to', 'why', 'needed_for'):
             if k not in e:
                 raise Usage(f'an entry in {include_file.name} has no "{k}"')
         g = e.get('group', 'base')
-        if g not in ('base', 'keys', 'server-data'):
+        if g not in GROUPS:
             raise Usage(f'unknown group "{g}" in {include_file.name}')
         if g not in groups:
             off.append(e)
@@ -348,8 +392,10 @@ old PC, the guard checks, the working rules for chats, and (only if it was made 
 2. Then run the same command without --check-only. It clones or updates both repos, puts every packed file in its place
    (never over a newer file: the packed one is then kept beside it as <name>.from-bundle), writes this PC's paths into
    docs/foundation/autopilot/config.local.json, and runs the preflight check.
-3. The old memory notes are in claude-home/memory-archive. They are NOT installed as live memory on purpose: a new start
-   reads the foundation pages and the handbook in the app repo instead.
+3. The global rules installed for every chat are the handbook's (docs/foundation/handbook/claude-home/CLAUDE.md in the
+   app repo), not the old PC's. If this zip was made with --with-history, the old PC's rules, memory notes, open list,
+   stop notes and audit notes are in old-pc-archive/; setup puts that folder beside the repos, where no chat loads it by
+   itself. It is history to look things up in, not rules: a new start reads the foundation pages and the handbook.
 4. Many older tools name the folder D:/Projekty directly. setup_pc.py explains this and prints the one command that
    makes D:/Projekty lead to your folder; it runs it only when you add --map-drive.
 5. Keys: if this zip has a keys folder, setup_pc.py puts each key file where the tools look for it and prints only its
@@ -494,6 +540,8 @@ def main(argv=None) -> int:
     mode.add_argument('--out', help='the zip file to write')
     ap.add_argument('--with-keys', action='store_true', help='also pack the key files named in the keys group')
     ap.add_argument('--with-server-data', action='store_true', help='also pack the server data copies a replay packs (large)')
+    ap.add_argument('--with-history', action='store_true',
+                    help="also pack the old PC's rules, memory, notes and stop notes as history under old-pc-archive/")
     ap.add_argument('--force', action='store_true', help='replace an existing zip at --out')
     ap.add_argument('--include', default=str(INCLUDE_FILE), help='the include list (default: ../bundle-include.json)')
     ap.add_argument('--config', help='a settings file instead of config.json / config.local.json')
@@ -507,7 +555,7 @@ def main(argv=None) -> int:
         return 0 if e.code == 0 else 3
     try:
         paths = resolve_paths(load_config(a.config), {k: getattr(a, k) for k in ('app', 'server', 'guards', 'home', 'memory')})
-        p = plan(paths, Path(a.include), a.with_keys, a.with_server_data, a.max_file_mb)
+        p = plan(paths, Path(a.include), a.with_keys, a.with_server_data, a.max_file_mb, a.with_history)
         hard = count_hardcoded(p['entries'], paths)
         if a.dry_run:
             report(p, hard, a.with_keys)

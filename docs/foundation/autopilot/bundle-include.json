@@ -1,76 +1,883 @@
 {
-  "about": "What make_bundle.py packs. Each entry: from (a folder or file on this PC; {app} {server} {guards} {home} {memory} are filled in from config), to (where it lands inside the zip), why (plain words), optional (a missing source is skipped with a line instead of failing), group (base: always; keys: only with --with-keys; server-data: only with --with-server-data), include / exclude (patterns relative to from; ** crosses folders, * does not), max_file_mb (bigger files are left out and listed), measured_mb (the size measured on 13 Nov 2026 for anything over 200 MB). Never packed whatever an entry says: node_modules, .git, build output, chat transcripts, links and junctions, and anything that looks like a key outside the keys group.",
+  "about": "What make_bundle.py packs. Each entry: from (a folder or file on this PC; {app} {server} {guards} {home} {memory} are filled in from config), to (where it lands inside the zip), why (plain words), needed_for (the pages or scripts that use it: page is app:<path> or server:<path> in that repo, find is text that page holds; tests/test_bundle.py checks both), optional (a missing source is skipped with a line instead of failing), group (base: always; keys: only with --with-keys; history: only with --with-history, unpacked under old-pc-archive/ beside the repos and never where a chat loads it; server-data: only with --with-server-data), include / exclude (patterns relative to from; ** crosses folders, * does not), max_file_mb (bigger files are left out and listed), measured_mb (the size measured on 13 Nov 2026 for anything over 200 MB). Never packed whatever an entry says: node_modules, .git, .claude and .cursor folders, build output, chat transcripts, links and junctions, files named CLAUDE.md or AGENTS.md (except the handbook's global file), the old PC's account state (settings, plugins, scheduled tasks, retired hooks), and anything that looks like a key outside the keys group.",
   "measured_on": "2026-11-13",
+  "to_be_cut_by_helper_file_audit": [],
   "left_behind": [
-    {"what": "{app}/.local/audit-2026-10-10", "measured_mb": 37152, "why": "old benchmark rounds of October, finished; nothing today reads it"},
-    {"what": "{app}/.local/daytona", "measured_mb": 23839, "why": "the app's old copy of the rented-machine runs; the tools moved to the server repo on 3 Nov"},
-    {"what": "{app}/.local/worktree-archives", "measured_mb": 7750, "why": "archived worktrees, kept on this PC only"},
-    {"what": "{app}/.local: every other entry (about 500, among them determinism-2026-10-19, scratch-archive, at-data, downloads, code-reduction, torrent-store), less the few small parts packed above", "measured_mb": 40549, "why": "finished runs and their outputs"},
-    {"what": "{server}/.local/top-band-100 (all but its notes and tools)", "measured_mb": 5894, "why": "raw output of a finished measurement"},
-    {"what": "{server}/.local/worktree-archives", "measured_mb": 3057, "why": "archived worktrees"},
-    {"what": "{server}/.local/daytona/venv", "measured_mb": 90, "why": "a Python environment only works on the PC that made it; setup_pc.py makes a new one from tools/daytona/requirements.txt"},
-    {"what": "{server}/data/harness/local", "measured_mb": 83028, "why": "the replay library; replays that need it can only run on this PC"},
-    {"what": "{server}/data/harness/tmp", "measured_mb": 30968, "why": "scratch output"},
-    {"what": "{server}/data/live", "measured_mb": 61467, "why": "copies of the live server's files"},
-    {"what": "{server}/data/rebuild", "measured_mb": 61780, "why": "rebuild runs and their results"},
-    {"what": "{server}/data/parity*, walkfix-ab, trustall-ab, proof-47b, rankpar-1107 and other run folders", "measured_mb": 48360, "why": "finished comparison runs"},
-    {"what": "{home}/projects (chat transcripts)", "measured_mb": 7824, "why": "chats do not move; new chats start from the foundation pages"},
-    {"what": "{home}/skills/synced, plugins, sessions, file-history, desktop-code-sessions*, settings.json, .credentials.json", "measured_mb": 1288, "why": "account and app state of this PC; the new PC makes its own"}
+    {
+      "what": "{app}/.local/audit-2026-10-10",
+      "measured_mb": 37152,
+      "why": "old benchmark rounds of October, finished; nothing today reads it"
+    },
+    {
+      "what": "{app}/.local/daytona",
+      "measured_mb": 23839,
+      "why": "the app's old copy of the rented-machine runs; the tools moved to the server repo on 3 Nov"
+    },
+    {
+      "what": "{app}/.local/worktree-archives",
+      "measured_mb": 7750,
+      "why": "archived worktrees, kept on this PC only"
+    },
+    {
+      "what": "{app}/.local: every other entry (about 500, among them determinism-2026-10-19, scratch-archive, at-data, downloads, code-reduction, torrent-store), less the few small parts packed above",
+      "measured_mb": 40549,
+      "why": "finished runs and their outputs"
+    },
+    {
+      "what": "{app}/.local/scripts: every script the handbook does not name (old archives, probes, one-off reads)",
+      "why": "no page or packed script uses them"
+    },
+    {
+      "what": "{app}/.local/jobs: the coordinator scripts the handbook does not name, and every log",
+      "why": "no page or packed script uses them"
+    },
+    {
+      "what": "{app}/.local/tools",
+      "why": "no page or packed script uses them"
+    },
+    {
+      "what": "{app}/.local/code-reduction-2026-11-10 notes",
+      "why": "no page points to them"
+    },
+    {
+      "what": "{app}/.local/usenet, {app}/.local/decodo, {app}/.local/animeschedule-from-delay-worktree token, {server}/.local/usenet, {server}/.local/decodo",
+      "why": "keys used only by old probe scripts that are not packed"
+    },
+    {
+      "what": "{server}/.local/capacity notes",
+      "why": "no page points to them"
+    },
+    {
+      "what": "{server}/.local/top-band-100 (all but its notes and tools)",
+      "measured_mb": 5894,
+      "why": "raw output of a finished measurement"
+    },
+    {
+      "what": "{server}/.local/worktree-archives",
+      "measured_mb": 3057,
+      "why": "archived worktrees"
+    },
+    {
+      "what": "{server}/.local/daytona/venv",
+      "measured_mb": 90,
+      "why": "a Python environment only works on the PC that made it; setup_pc.py makes a new one from tools/daytona/requirements.txt"
+    },
+    {
+      "what": "{server}/data/harness/local",
+      "measured_mb": 83028,
+      "why": "the replay library; replays that need it can only run on this PC"
+    },
+    {
+      "what": "{server}/data/harness/tmp",
+      "measured_mb": 30968,
+      "why": "scratch output"
+    },
+    {
+      "what": "{server}/data/live",
+      "measured_mb": 61467,
+      "why": "copies of the live server's files"
+    },
+    {
+      "what": "{server}/data/rebuild",
+      "measured_mb": 61780,
+      "why": "rebuild runs and their results"
+    },
+    {
+      "what": "{server}/data/parity*, walkfix-ab, trustall-ab, proof-47b, rankpar-1107 and other run folders",
+      "measured_mb": 48360,
+      "why": "finished comparison runs"
+    },
+    {
+      "what": "{home}/CLAUDE.md as live rules",
+      "why": "the old global rules mislead a fresh start; the handbook's claude-home/CLAUDE.md is installed instead (the old file only with --with-history, as old-pc-archive/claude-home/old-global-rules.md)"
+    },
+    {
+      "what": "{home}/behavior-bench, {home}/rec-ledger.jsonl",
+      "why": "no page or packed script uses them"
+    },
+    {
+      "what": "{home}/projects/D--Projekty-anime-release-index/memory (the server chats' memory)",
+      "why": "no page points to it; a fresh start begins with an empty memory"
+    },
+    {
+      "what": "{home}/hooks/retired, {home}/scheduled-tasks",
+      "why": "retired or switched off on this PC; never packed"
+    },
+    {
+      "what": "{home}/projects (chat transcripts)",
+      "measured_mb": 7824,
+      "why": "chats do not move; new chats start from the foundation pages"
+    },
+    {
+      "what": "{home}/skills/synced, plugins, sessions, file-history, desktop-code-sessions*, settings.json, .credentials.json",
+      "measured_mb": 1288,
+      "why": "account and app state of this PC, with a gateway token; the new PC makes its own"
+    }
   ],
   "entries": [
-    {"from": "{app}/.local/coordinator-audit-2026-11-13", "to": "repos-local/Shiru/.local/coordinator-audit-2026-11-13", "why": "the four stop notes (parked/), the briefs of 13 Nov and the coordinator's small scripts", "optional": false, "group": "base", "exclude": ["audits/**"], "max_file_mb": 10},
-    {"from": "{app}/.local/coordinator-audit-2026-11-13/audits", "to": "repos-local/Shiru/.local/coordinator-audit-2026-11-13/audits", "why": "the audits of 13 Nov, text files only (the large raw files stay)", "optional": true, "group": "base", "max_file_mb": 2},
-    {"from": "{app}/.local/untrusted-security-audit-2026-11-11/tools", "to": "repos-local/Shiru/.local/untrusted-security-audit-2026-11-11/tools", "why": "the five attack tools every app merge runs (jobs/coord-app-batch.sh)", "optional": false, "group": "base"},
-    {"from": "{app}/.local/untrusted-security-audit-2026-11-11", "to": "repos-local/Shiru/.local/untrusted-security-audit-2026-11-11", "why": "the security audit's write-up and the fix requests for the server", "optional": true, "group": "base", "include": ["*.md"]},
-    {"from": "{app}/.local/scripts", "to": "repos-local/Shiru/.local/scripts", "why": "the owner-messages reader and the check before a server deploy, named in the working rules", "optional": false, "group": "base", "max_file_mb": 10},
-    {"from": "{app}/.local/jobs", "to": "repos-local/Shiru/.local/jobs", "why": "the coordinator's run-every-test and app-merge check scripts (scripts only, not their logs)", "optional": false, "group": "base", "include": ["coord-*.sh", "coord-*.mjs", "coord-*.py"]},
-    {"from": "{app}/.local/tools", "to": "repos-local/Shiru/.local/tools", "why": "small helpers: the lint for undefined names after a merge, job runner and waiter", "optional": true, "group": "base"},
-    {"from": "{app}/.local/parked-work", "to": "repos-local/Shiru/.local/parked-work", "why": "work that was kept but is not on the main line (git bundle files and their README)", "optional": false, "group": "base"},
-    {"from": "{app}/.local/foundation-choices", "to": "repos-local/Shiru/.local/foundation-choices", "why": "the confirm pages and the owner's choices of 13 Nov", "optional": false, "group": "base"},
-    {"from": "{app}/.local/shiru-ui", "to": "repos-local/Shiru/.local/shiru-ui", "why": "the look tools (pictures of the built app, the Settings read-out) and their results; old runs stay", "optional": false, "group": "base", "exclude": ["runs/**", "android/**", "engine-crash-smoke-*/**"], "max_file_mb": 10},
-    {"from": "{app}/.local/held-replay", "to": "repos-local/Shiru/.local/held-replay", "why": "the server chat's replay tools and the results the server stop note points to", "optional": false, "group": "base", "max_file_mb": 5},
-    {"from": "{app}/.local", "to": "repos-local/Shiru/.local", "why": "loose notes at the top of the app's .local folder (written by earlier chats; raw material, not rules)", "optional": true, "group": "base", "include": ["*.md"], "max_file_mb": 2},
-    {"from": "{app}/.local/half-built-audit-2026-11-12", "to": "repos-local/Shiru/.local/half-built-audit-2026-11-12", "why": "audit notes the foundation pages point to (text only)", "optional": true, "group": "base", "include": ["**/*.md"], "max_file_mb": 2},
-    {"from": "{app}/.local/owner-rules-audit-2026-11-12", "to": "repos-local/Shiru/.local/owner-rules-audit-2026-11-12", "why": "audit notes the foundation pages point to (text only)", "optional": true, "group": "base", "include": ["**/*.md"], "max_file_mb": 2},
-    {"from": "{app}/.local/owner-was-right-audit-2026-11-12", "to": "repos-local/Shiru/.local/owner-was-right-audit-2026-11-12", "why": "audit notes the foundation pages point to (text only)", "optional": true, "group": "base", "include": ["**/*.md"], "max_file_mb": 2},
-    {"from": "{app}/.local/final-decisions-audit-2026-11-11", "to": "repos-local/Shiru/.local/final-decisions-audit-2026-11-11", "why": "audit notes the foundation pages point to (text only)", "optional": true, "group": "base", "include": ["**/*.md"], "max_file_mb": 2},
-    {"from": "{app}/.local/app-tests-audit-2026-11-11", "to": "repos-local/Shiru/.local/app-tests-audit-2026-11-11", "why": "audit notes the foundation pages point to (text only)", "optional": true, "group": "base", "include": ["**/*.md"], "max_file_mb": 2},
-    {"from": "{app}/.local/app-audit-2026-11-10", "to": "repos-local/Shiru/.local/app-audit-2026-11-10", "why": "audit notes the foundation pages point to (text only)", "optional": true, "group": "base", "include": ["**/*.md"], "max_file_mb": 2},
-    {"from": "{app}/.local/coordinator-audit-2026-11-12", "to": "repos-local/Shiru/.local/coordinator-audit-2026-11-12", "why": "the day before's stop notes and archive decisions (text only)", "optional": true, "group": "base", "include": ["**/*.md"], "max_file_mb": 2},
-    {"from": "{app}/.local/registry-audit-2026-11-12", "to": "repos-local/Shiru/.local/registry-audit-2026-11-12", "why": "audit notes (text only)", "optional": true, "group": "base", "include": ["**/*.md"], "max_file_mb": 2},
-    {"from": "{app}/.local/code-reduction-2026-11-10", "to": "repos-local/Shiru/.local/code-reduction-2026-11-10", "why": "the code-reduction audit notes (text only)", "optional": true, "group": "base", "include": ["**/*.md"], "max_file_mb": 2},
-
-    {"from": "{server}/.local/matcher", "to": "repos-local/anime-release-index/.local/matcher", "why": "the matcher chat's running notes, tables of 13 Nov and its tools (the matcher stop note points here)", "optional": false, "group": "base", "max_file_mb": 5},
-    {"from": "{server}/.local/load-under-1s", "to": "repos-local/anime-release-index/.local/load-under-1s", "why": "the load chat's recordings and tools (the load stop note points here)", "optional": false, "group": "base", "max_file_mb": 10},
-    {"from": "{server}/.local/top-band-100", "to": "repos-local/anime-release-index/.local/top-band-100", "why": "the top-band measurement's notes and tools; its 5.9 GB of raw output stays", "optional": true, "group": "base", "include": ["**/*.md", "**/*.py", "**/*.mjs", "**/*.sh"], "max_file_mb": 2},
-    {"from": "{server}/.local/capacity", "to": "repos-local/anime-release-index/.local/capacity", "why": "capacity measurement notes (text only)", "optional": true, "group": "base", "include": ["**/*.md"], "max_file_mb": 2},
-    {"from": "{server}/.local/daytona/prebuilds", "to": "repos-local/anime-release-index/.local/daytona/prebuilds", "why": "a prebuilt part the rented machines are given", "optional": true, "group": "base"},
-    {"from": "{server}/data/harness/local/daytona/pool", "to": "repos-local/anime-release-index/data/harness/local/daytona/pool", "why": "the rented-machine accounts' spending caps and spend so far (budget.json): without it the credit cap does not hold", "optional": false, "group": "base", "max_file_mb": 10},
-
-    {"from": "{server}/data/nyaa", "to": "repos-local/anime-release-index/data/nyaa", "why": "Nyaa listing copy a replay packs for the rented machines", "optional": true, "group": "server-data", "max_file_mb": 2000, "exclude": ["**/*.bak-*"], "measured_mb": 1046},
-    {"from": "{server}/data/sukebei", "to": "repos-local/anime-release-index/data/sukebei", "why": "Sukebei listing copy a replay packs", "optional": true, "group": "server-data", "max_file_mb": 2000, "exclude": ["**/*.bak-*"], "measured_mb": 1878},
-    {"from": "{server}/data/at", "to": "repos-local/anime-release-index/data/at", "why": "Anime Tosho records a replay packs", "optional": true, "group": "server-data", "max_file_mb": 2000, "exclude": ["**/*.bak-*"], "measured_mb": 743},
-    {"from": "{server}/data/cloud", "to": "repos-local/anime-release-index/data/cloud", "why": "the release store copy a replay packs", "optional": true, "group": "server-data", "max_file_mb": 2000, "exclude": ["**/*.bak-*"], "measured_mb": 662},
-    {"from": "{server}/data/search", "to": "repos-local/anime-release-index/data/search", "why": "search copies a replay packs", "optional": true, "group": "server-data", "max_file_mb": 2000, "exclude": ["**/*.bak-*"], "measured_mb": 271},
-    {"from": "{server}/data/meta", "to": "repos-local/anime-release-index/data/meta", "why": "show metadata a replay packs", "optional": true, "group": "server-data", "max_file_mb": 2000},
-    {"from": "{server}/data/seadex", "to": "repos-local/anime-release-index/data/seadex", "why": "SeaDex copy a replay packs", "optional": true, "group": "server-data", "max_file_mb": 2000},
-    {"from": "{server}/data/catalog.json", "to": "repos-local/anime-release-index/data/catalog.json", "why": "the catalog a replay packs", "optional": true, "group": "server-data", "max_file_mb": 2000},
-
-    {"from": "{guards}", "to": "guards", "why": "the guard checks every app change must pass (no copy on GitHub); its history goes in as guards-history.bundle", "optional": false, "group": "base", "exclude": ["runs/**"]},
-
-    {"from": "{home}/CLAUDE.md", "to": "claude-home/CLAUDE.md", "why": "the working rules for every chat on the machine", "optional": false, "group": "base"},
-    {"from": "{home}/hooks", "to": "claude-home/hooks", "why": "the command guard (bash_guard.py, the one hook still running) and its tests", "optional": false, "group": "base", "exclude": ["retired/**"]},
-    {"from": "{home}/scripts", "to": "claude-home/scripts", "why": "open_items.py, the one safe way to change the open list", "optional": false, "group": "base"},
-    {"from": "{home}/skills/hillclimb", "to": "claude-home/skills/hillclimb", "why": "the hill-climbing method the rules require for repeated measure-and-change work", "optional": false, "group": "base"},
-    {"from": "{home}/behavior-bench", "to": "claude-home/behavior-bench", "why": "the behaviour bench: real failure cases run on fresh chats", "optional": true, "group": "base", "exclude": ["runs/**"], "max_file_mb": 2},
-    {"from": "{memory}", "to": "claude-home/memory-archive/{memory_name}", "why": "the old memory notes, as an archive to look things up in; NOT installed as live memory", "optional": false, "group": "base"},
-    {"from": "{home}/open-items.md", "to": "claude-home/archive/open-items.md", "why": "the old open list, as an archive; the new start uses the ledger", "optional": true, "group": "base"},
-
-    {"from": "{server}/.local/daytona", "to": "keys/anime-release-index/.local/daytona", "why": "rented-machine account keys and the relay token", "optional": true, "group": "keys", "include": ["key-*", "relay-token"]},
-    {"from": "{server}/.local/usenet", "to": "keys/anime-release-index/.local/usenet", "why": "Usenet search keys", "optional": true, "group": "keys", "include": ["*.key"]},
-    {"from": "{server}/.local/decodo", "to": "keys/anime-release-index/.local/decodo", "why": "the proxy service's sign-in", "optional": true, "group": "keys", "include": ["credentials*.json"]},
-    {"from": "{app}/.local/decodo", "to": "keys/Shiru/.local/decodo", "why": "the proxy service's sign-in (app copy)", "optional": true, "group": "keys", "include": ["credentials*.json"]},
-    {"from": "{app}/.local/usenet", "to": "keys/Shiru/.local/usenet", "why": "Usenet search keys (app copy)", "optional": true, "group": "keys", "include": ["*.key"]},
-    {"from": "{app}/.local/animeschedule-from-delay-worktree/animeschedule-token.txt", "to": "keys/Shiru/.local/animeschedule-from-delay-worktree/animeschedule-token.txt", "why": "the animeschedule.net token the owner gave on 7 Nov", "optional": true, "group": "keys"}
-  ]
+    {
+      "from": "{app}/docs/foundation/handbook/claude-home/CLAUDE.md",
+      "to": "claude-home/CLAUDE.md",
+      "why": "the global working rules for every chat on the new PC (the handbook's, not the old PC's)",
+      "group": "base",
+      "rules_file": true,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/claude-home/CLAUDE.md",
+          "find": "install as ~/.claude/CLAUDE.md"
+        }
+      ]
+    },
+    {
+      "from": "{home}/hooks",
+      "to": "claude-home/hooks",
+      "why": "the command guard (bash_guard.py, the one hook still running) and its tests",
+      "group": "base",
+      "exclude": [
+        "retired/**"
+      ],
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/01-working-rules.md",
+          "find": "hooks/bash_guard.py"
+        }
+      ]
+    },
+    {
+      "from": "{home}/skills/hillclimb",
+      "to": "claude-home/skills/hillclimb",
+      "why": "the hill-climbing method the rules require for repeated measure-and-change work",
+      "group": "base",
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/01-working-rules.md",
+          "find": "the `hillclimb` skill"
+        }
+      ]
+    },
+    {
+      "from": "{guards}",
+      "to": "guards",
+      "why": "the guard checks every app change must pass (no copy on GitHub); its history goes in as guards-history.bundle",
+      "group": "base",
+      "exclude": [
+        "runs/**"
+      ],
+      "needed_for": [
+        {
+          "page": "app:CLAUDE.md",
+          "find": "shiru-guards/run-guards.mjs"
+        },
+        {
+          "page": "app:docs/foundation/handbook/04-recurring-jobs.md",
+          "find": "## (a) Merging an app piece"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/untrusted-security-audit-2026-11-11/tools",
+      "to": "repos-local/Shiru/.local/untrusted-security-audit-2026-11-11/tools",
+      "why": "the five attack tools every app merge runs",
+      "group": "base",
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/04-recurring-jobs.md",
+          "find": ".local/untrusted-security-audit-2026-11-11/tools/"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/jobs",
+      "to": "repos-local/Shiru/.local/jobs",
+      "why": "the coordinator's merge, whole-test, gate-retry and waiting scripts the handbook names (scripts only, no logs)",
+      "group": "base",
+      "include": [
+        "coord-app-batch.sh",
+        "coord-run-all-tests.mjs",
+        "coord-gate-retry.sh",
+        "coord-delivered-check.py",
+        "coord-wait-host-free.py"
+      ],
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/04-recurring-jobs.md",
+          "find": "coord-app-batch.sh"
+        },
+        {
+          "page": "app:docs/foundation/handbook/04-recurring-jobs.md",
+          "find": "coord-run-all-tests.mjs"
+        },
+        {
+          "page": "app:docs/foundation/handbook/04-recurring-jobs.md",
+          "find": "coord-gate-retry.sh"
+        },
+        {
+          "page": "app:docs/foundation/handbook/04-recurring-jobs.md",
+          "find": "coord-delivered-check.py"
+        },
+        {
+          "page": "app:docs/foundation/handbook/04-recurring-jobs.md",
+          "find": "coord-wait-host-free.py"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/coordinator-audit-2026-11-13",
+      "to": "repos-local/Shiru/.local/coordinator-audit-2026-11-13",
+      "why": "the two waiting scripts around a deploy that the handbook names (nothing else of that folder)",
+      "group": "base",
+      "include": [
+        "coord-wait-predeploy.py",
+        "coord-wait-until.py"
+      ],
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/04-recurring-jobs.md",
+          "find": "coord-wait-predeploy.py"
+        },
+        {
+          "page": "app:docs/foundation/handbook/04-recurring-jobs.md",
+          "find": "coord-wait-until.py"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/scripts",
+      "to": "repos-local/Shiru/.local/scripts",
+      "why": "the scripts the handbook names: the check before a deploy and the reads around it, the new-worktree script, the browser driver for looks, the rented-machine box list and delete, the worktree clean-up",
+      "group": "base",
+      "include": [
+        "predeploy_check.py",
+        "deploy_gap.py",
+        "post-deploy-reads.py",
+        "new-worktree.ps1",
+        "cdp.mjs",
+        "daytona_list_boxes.py",
+        "daytona_delete_box.py",
+        "daytona_box_by_prefix.py",
+        "worktree_cleanup.py"
+      ],
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/04-recurring-jobs.md",
+          "find": "predeploy_check.py"
+        },
+        {
+          "page": "app:docs/foundation/handbook/04-recurring-jobs.md",
+          "find": "post-deploy-reads.py"
+        },
+        {
+          "page": "app:docs/foundation/handbook/04-recurring-jobs.md",
+          "find": "new-worktree.ps1"
+        },
+        {
+          "page": "app:docs/foundation/handbook/04-recurring-jobs.md",
+          "find": "cdp.mjs"
+        },
+        {
+          "page": "app:docs/foundation/handbook/04-recurring-jobs.md",
+          "find": "daytona_box_by_prefix.py"
+        },
+        {
+          "page": "app:docs/foundation/handbook/04-recurring-jobs.md",
+          "find": "worktree_cleanup.py"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/shiru-ui",
+      "to": "repos-local/Shiru/.local/shiru-ui",
+      "why": "the look tools (build, pictures of the built app, the Settings read-out, the installer run) and the Settings rubric; results and old runs stay",
+      "group": "base",
+      "include": [
+        "*.mjs",
+        "*.cjs",
+        "*.js",
+        "*.sh",
+        "*.py",
+        "*.ps1",
+        "settings-r326/**"
+      ],
+      "max_file_mb": 10,
+      "exclude": [
+        "runs/**",
+        "android/**",
+        "owed-pictures-2026-11-13/**",
+        "engine-crash-smoke-*/**"
+      ],
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/04-recurring-jobs.md",
+          "find": "## (f) A look at the app in a build"
+        },
+        {
+          "page": "app:docs/foundation/handbook/06-where-each-chat-left-off.md",
+          "find": "shiru-ui-settings-rubric.md"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/code-reduction/e45-installer-and-look.sh",
+      "to": "repos-local/Shiru/.local/code-reduction/e45-installer-and-look.sh",
+      "why": "the installer step the installer look calls",
+      "group": "base",
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/04-recurring-jobs.md",
+          "find": "e45-installer-and-look.sh"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/held-replay",
+      "to": "repos-local/Shiru/.local/held-replay",
+      "why": "the server chat's nightly-run and replay tools, its decisions record and the one result its start brief reads",
+      "group": "base",
+      "include": [
+        "tools/**",
+        "reasons-097108b1/**",
+        "held-replay-decisions.md"
+      ],
+      "max_file_mb": 5,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/04-recurring-jobs.md",
+          "find": "## (d) A hand-started nightly run"
+        },
+        {
+          "page": "app:docs/foundation/handbook/06-where-each-chat-left-off.md",
+          "find": "held-replay-decisions.md"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/parked-work",
+      "to": "repos-local/Shiru/.local/parked-work",
+      "why": "work that was kept but is not on the main line (git bundle files and their README)",
+      "group": "base",
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/README.md",
+          "find": ".local/parked-work/"
+        }
+      ]
+    },
+    {
+      "from": "{server}/.local/matcher",
+      "to": "repos-local/anime-release-index/.local/matcher",
+      "why": "the matcher chat's tools, running notes and the 13 Nov results its start brief reads",
+      "group": "base",
+      "include": [
+        "tools/**",
+        "state.md",
+        "*1113*"
+      ],
+      "max_file_mb": 5,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/04-recurring-jobs.md",
+          "find": "## (e) A matcher change"
+        },
+        {
+          "page": "app:docs/foundation/handbook/06-where-each-chat-left-off.md",
+          "find": "<server>/.local/matcher/state.md"
+        }
+      ]
+    },
+    {
+      "from": "{server}/.local/load-under-1s",
+      "to": "repos-local/anime-release-index/.local/load-under-1s",
+      "why": "the load chat's recordings and tools its start brief reads",
+      "group": "base",
+      "max_file_mb": 10,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/06-where-each-chat-left-off.md",
+          "find": "<server>/.local/load-under-1s/"
+        }
+      ]
+    },
+    {
+      "from": "{server}/.local/daytona/prebuilds",
+      "to": "repos-local/anime-release-index/.local/daytona/prebuilds",
+      "why": "a prebuilt part the rented machines are given when its download fails",
+      "group": "base",
+      "optional": true,
+      "needed_for": [
+        {
+          "page": "server:tools/daytona/shiru_bench/replay_shards.py",
+          "find": "PREBUILD_DIR"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/harness/local/daytona/pool",
+      "to": "repos-local/anime-release-index/data/harness/local/daytona/pool",
+      "why": "the rented-machine accounts' spending caps and spend so far (budget.json): without it the credit cap does not hold",
+      "group": "base",
+      "max_file_mb": 10,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/04-recurring-jobs.md",
+          "find": "budget.json"
+        },
+        {
+          "page": "server:tools/daytona/shiru_bench/pool.py",
+          "find": "budget.json"
+        }
+      ]
+    },
+    {
+      "from": "{server}/.local/daytona",
+      "to": "keys/anime-release-index/.local/daytona",
+      "why": "rented-machine account keys and the relay token",
+      "optional": true,
+      "group": "keys",
+      "include": [
+        "key-*",
+        "relay-token"
+      ],
+      "needed_for": [
+        {
+          "page": "server:tools/daytona/shiru_bench/pool.py",
+          "find": "KEY_FILES"
+        },
+        {
+          "page": "server:tools/daytona/shiru_bench/common.py",
+          "find": "RELAY_TOKEN_FILE"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/nyaa",
+      "to": "repos-local/anime-release-index/data/nyaa",
+      "why": "Nyaa listing copy a rebuild packs for the rented machines",
+      "optional": true,
+      "group": "server-data",
+      "max_file_mb": 2000,
+      "exclude": [
+        "**/*.bak-*"
+      ],
+      "measured_mb": 1046,
+      "needed_for": [
+        {
+          "page": "server:tools/daytona/run_pipeline_rebuild.py",
+          "find": "data/nyaa"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/sukebei",
+      "to": "repos-local/anime-release-index/data/sukebei",
+      "why": "Sukebei listing copy a rebuild packs",
+      "optional": true,
+      "group": "server-data",
+      "max_file_mb": 2000,
+      "exclude": [
+        "**/*.bak-*"
+      ],
+      "measured_mb": 1878,
+      "needed_for": [
+        {
+          "page": "server:tools/daytona/run_pipeline_rebuild.py",
+          "find": "data/sukebei"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/at",
+      "to": "repos-local/anime-release-index/data/at",
+      "why": "Anime Tosho records a rebuild packs",
+      "optional": true,
+      "group": "server-data",
+      "max_file_mb": 2000,
+      "exclude": [
+        "**/*.bak-*"
+      ],
+      "measured_mb": 743,
+      "needed_for": [
+        {
+          "page": "server:tools/daytona/run_pipeline_rebuild.py",
+          "find": "data/at"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/cloud",
+      "to": "repos-local/anime-release-index/data/cloud",
+      "why": "the release store copy a rebuild packs",
+      "optional": true,
+      "group": "server-data",
+      "max_file_mb": 2000,
+      "exclude": [
+        "**/*.bak-*"
+      ],
+      "measured_mb": 662,
+      "needed_for": [
+        {
+          "page": "server:tools/daytona/run_pipeline_rebuild.py",
+          "find": "data/cloud"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/search",
+      "to": "repos-local/anime-release-index/data/search",
+      "why": "search copies a rebuild packs",
+      "optional": true,
+      "group": "server-data",
+      "max_file_mb": 2000,
+      "exclude": [
+        "**/*.bak-*"
+      ],
+      "measured_mb": 271,
+      "needed_for": [
+        {
+          "page": "server:tools/daytona/run_pipeline_rebuild.py",
+          "find": "data/search"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/meta",
+      "to": "repos-local/anime-release-index/data/meta",
+      "why": "show metadata a rebuild packs",
+      "optional": true,
+      "group": "server-data",
+      "max_file_mb": 2000,
+      "needed_for": [
+        {
+          "page": "server:tools/daytona/run_pipeline_rebuild.py",
+          "find": "data/meta"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/seadex",
+      "to": "repos-local/anime-release-index/data/seadex",
+      "why": "SeaDex copy a rebuild packs",
+      "optional": true,
+      "group": "server-data",
+      "max_file_mb": 2000,
+      "needed_for": [
+        {
+          "page": "server:tools/daytona/run_pipeline_rebuild.py",
+          "find": "data/seadex"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/catalog.json",
+      "to": "repos-local/anime-release-index/data/catalog.json",
+      "why": "the catalog the catalog builder reads and writes",
+      "optional": true,
+      "group": "server-data",
+      "max_file_mb": 2000,
+      "needed_for": [
+        {
+          "page": "server:scripts/build-catalog.mjs",
+          "find": "data/catalog.json"
+        }
+      ]
+    },
+    {
+      "from": "{home}/CLAUDE.md",
+      "to": "old-pc-archive/claude-home/old-global-rules.md",
+      "why": "the old PC's global rules, as history only (the handbook's page 00 says what was dropped from it)",
+      "group": "history",
+      "rules_file": true,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/00-what-was-dropped.md",
+          "find": "C:/Users/4Lajf/.claude/CLAUDE.md"
+        }
+      ]
+    },
+    {
+      "from": "{memory}",
+      "to": "old-pc-archive/memory/{memory_name}",
+      "why": "the old memory notes of the app chats, as history only; never installed as live memory",
+      "group": "history",
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/00-what-was-dropped.md",
+          "find": "projects/D--Projekty-Shiru/memory/"
+        }
+      ]
+    },
+    {
+      "from": "{home}/scripts/open_items.py",
+      "to": "old-pc-archive/claude-home/scripts/open_items.py",
+      "why": "the old open-list script, as history only (page 00: stale on a new PC)",
+      "group": "history",
+      "optional": true,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/00-what-was-dropped.md",
+          "find": "scripts/open_items.py"
+        }
+      ]
+    },
+    {
+      "from": "{home}/open-items.md",
+      "to": "old-pc-archive/claude-home/open-items.md",
+      "why": "the old open list, as history only; the one list is 04-open-work.md",
+      "group": "history",
+      "optional": true,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/00-what-was-dropped.md",
+          "find": "open-items.md"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/coordinator-audit-2026-11-13",
+      "to": "old-pc-archive/Shiru-local/coordinator-audit-2026-11-13",
+      "why": "the four stop notes of 13 Nov, the day's briefs and status reads, as history (page 06 of the handbook turned the stop notes into start briefs)",
+      "group": "history",
+      "exclude": [
+        "audits/**",
+        "coord-wait-predeploy.py",
+        "coord-wait-until.py"
+      ],
+      "max_file_mb": 10,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/06-where-each-chat-left-off.md",
+          "find": "coordinator-audit-2026-11-13/parked/app.md"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/coordinator-audit-2026-11-13/audits",
+      "to": "old-pc-archive/Shiru-local/coordinator-audit-2026-11-13/audits",
+      "why": "the 13 Nov audits, text files only, as history",
+      "optional": true,
+      "group": "history",
+      "max_file_mb": 2,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/01-working-rules.md",
+          "find": "coordinator-audit-2026-11-13/audits/"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/coordinator-audit-2026-11-12",
+      "to": "old-pc-archive/Shiru-local/coordinator-audit-2026-11-12",
+      "why": "the day before's stop notes and archive decisions, as history",
+      "optional": true,
+      "group": "history",
+      "include": [
+        "**/*.md"
+      ],
+      "max_file_mb": 2,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/00-what-was-dropped.md",
+          "find": ".local/coordinator-audit-2026-11-12/parked/"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/foundation-choices",
+      "to": "old-pc-archive/Shiru-local/foundation-choices",
+      "why": "the confirm pages he used on 13 Nov, as history (page 07: kept only as history)",
+      "optional": true,
+      "group": "history",
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/07-answered-for-you.md",
+          "find": ".local/foundation-choices/choices.html"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local",
+      "to": "old-pc-archive/Shiru-local",
+      "why": "loose notes at the top of the app's .local folder (raw material of the foundation, as history)",
+      "optional": true,
+      "group": "history",
+      "include": [
+        "*.md"
+      ],
+      "max_file_mb": 2,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/README.md",
+          "find": "The raw material this folder was made from"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/untrusted-security-audit-2026-11-11",
+      "to": "old-pc-archive/Shiru-local/untrusted-security-audit-2026-11-11",
+      "why": "the security audit's write-up and fix requests, as history",
+      "optional": true,
+      "group": "history",
+      "include": [
+        "*.md"
+      ],
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/06-audits.md",
+          "find": "untrusted-security-audit-2026-11-11"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/half-built-audit-2026-11-12",
+      "to": "old-pc-archive/Shiru-local/half-built-audit-2026-11-12",
+      "why": "audit notes, as history",
+      "optional": true,
+      "group": "history",
+      "include": [
+        "**/*.md"
+      ],
+      "max_file_mb": 2,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/06-audits.md",
+          "find": "half-built-audit-2026-11-12"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/owner-rules-audit-2026-11-12",
+      "to": "old-pc-archive/Shiru-local/owner-rules-audit-2026-11-12",
+      "why": "audit notes, as history",
+      "optional": true,
+      "group": "history",
+      "include": [
+        "**/*.md"
+      ],
+      "max_file_mb": 2,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/06-audits.md",
+          "find": "owner-rules-audit-2026-11-12"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/owner-was-right-audit-2026-11-12",
+      "to": "old-pc-archive/Shiru-local/owner-was-right-audit-2026-11-12",
+      "why": "audit notes, as history",
+      "optional": true,
+      "group": "history",
+      "include": [
+        "**/*.md"
+      ],
+      "max_file_mb": 2,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/06-audits.md",
+          "find": "owner-was-right-audit-2026-11-12"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/final-decisions-audit-2026-11-11",
+      "to": "old-pc-archive/Shiru-local/final-decisions-audit-2026-11-11",
+      "why": "audit notes, as history",
+      "optional": true,
+      "group": "history",
+      "include": [
+        "**/*.md"
+      ],
+      "max_file_mb": 2,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/06-audits.md",
+          "find": "final-decisions-audit-2026-11-11"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/app-tests-audit-2026-11-11",
+      "to": "old-pc-archive/Shiru-local/app-tests-audit-2026-11-11",
+      "why": "audit notes, as history",
+      "optional": true,
+      "group": "history",
+      "include": [
+        "**/*.md"
+      ],
+      "max_file_mb": 2,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/06-audits.md",
+          "find": "app-tests-audit-2026-11-11"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/app-audit-2026-11-10",
+      "to": "old-pc-archive/Shiru-local/app-audit-2026-11-10",
+      "why": "audit notes, as history",
+      "optional": true,
+      "group": "history",
+      "include": [
+        "**/*.md"
+      ],
+      "max_file_mb": 2,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/06-audits.md",
+          "find": "app-audit-2026-11-10"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/registry-audit-2026-11-12",
+      "to": "old-pc-archive/Shiru-local/registry-audit-2026-11-12",
+      "why": "audit notes, as history",
+      "optional": true,
+      "group": "history",
+      "include": [
+        "**/*.md"
+      ],
+      "max_file_mb": 2,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/06-audits.md",
+          "find": "registry-audit-2026-11-12"
+        }
+      ]
+    },
+    {
+      "from": "{server}/.local/top-band-100",
+      "to": "old-pc-archive/anime-release-index-local/top-band-100",
+      "why": "the archived top-band chat's notes and tools, as history",
+      "optional": true,
+      "group": "history",
+      "include": [
+        "**/*.md",
+        "**/*.py",
+        "**/*.mjs",
+        "**/*.sh"
+      ],
+      "max_file_mb": 2,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "Top band to 100%"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/coordinator-audit-2026-11-13/audits/history-failure-modes/owner.jsonl",
+      "to": "repos-local/Shiru/.local/coordinator-audit-2026-11-13/audits/history-failure-modes/owner.jsonl",
+      "why": "the owner's own typed messages from the Claude Code chats since July: where a chat looks up his words before it asks him or decides",
+      "group": "base",
+      "max_file_mb": 20,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/01-working-rules.md",
+          "find": "history-failure-modes/owner.jsonl"
+        }
+      ]
+    }
+  ],
+  "helper_file_audit": "done 13 Nov 2026 16:30: 1,516 spent helper files of the coordinator were removed from the old PC (kept in one archive there, which does not travel); the three entries once flagged here carry only what the handbook names"
 }

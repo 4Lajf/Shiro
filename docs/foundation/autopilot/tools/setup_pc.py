@@ -13,7 +13,10 @@ its place (a newer file already there is kept, and the packed one goes beside it
 command guard's hook lines into Claude's settings only where there are none; makes the rented-machine tool's Python;
 installs the repos' packages; writes this PC's paths into docs/foundation/autopilot/config.local.json; installs the
 pre-push checks when gate.py exists; runs preflight.py.
-The old memory notes are unpacked to <claude home>/memory-archive/ only, never as live memory.
+The global rules installed in Claude's folder are always the app repo's docs/foundation/handbook/claude-home/CLAUDE.md
+(from the cloned repo, else the zip's copy), byte for byte; an older different file is kept beside it as
+CLAUDE.md.before-bundle, which no chat loads. The old PC's rules, memory and notes (only in a zip made with --with-history)
+go to old-pc-archive/ beside the repos, never into Claude's folder or a repo.
 D:/Projekty: printed with the exact command; run only with --map-drive.
 Exit codes: 0 fine, 1 something is missing or failed, 3 bad usage, 4 the tool itself broke.
 """
@@ -44,6 +47,33 @@ PREREQS = [
 ]
 NEEDED_TO_START = {'git', 'python', 'node', 'gh'}
 INSTALL_REWRITE = ('.md', '.py', '.json')     # claude-home files whose old home folder is replaced by the new one
+GLOBAL_RULES = 'claude-home/CLAUDE.md'
+HANDBOOK_RULES = ('docs', 'foundation', 'handbook', 'claude-home', 'CLAUDE.md')
+
+
+def global_rules_bytes(zf: zipfile.ZipFile, paths: dict) -> bytes:
+    """The handbook's global rules: from the cloned app repo when it has them, else the zip's copy."""
+    f = Path(paths['app']).joinpath(*HANDBOOK_RULES)
+    if f.is_file():
+        return f.read_bytes()
+    return zf.read(GLOBAL_RULES)
+
+
+def install_global_rules(data: bytes, home: Path, rec: dict) -> str:
+    """Always the handbook's file, whatever the dates: an old global file would be loaded by every chat."""
+    dest = home / 'CLAUDE.md'
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    sha = hashlib.sha256(data).hexdigest()
+    if dest.is_file() and mb.sha256_file(dest) == sha:
+        how = 'same'
+    else:
+        if dest.is_file():
+            shutil.copy2(dest, dest.with_name('CLAUDE.md.before-bundle'))
+            print('The global rules in Claude\'s folder replaced by the handbook\'s; the old file is kept as CLAUDE.md.before-bundle.')
+        dest.write_bytes(data)
+        how = 'written'
+    rec[GLOBAL_RULES] = {'dest': mb.posix(dest), 'sha_after': sha}
+    return how
 
 
 def which(name):
@@ -204,7 +234,13 @@ def unpack(zf: zipfile.ZipFile, man: dict, paths: dict) -> tuple[dict, list]:
         if hashlib.sha256(data).hexdigest() != f['sha256']:
             problems.append(f'{arc}: damaged in the zip (checksum differs); not placed')
             continue
-        is_claude = arc.startswith('claude-home/') and not arc.startswith(('claude-home/memory-archive/', 'claude-home/archive/'))
+        if arc == GLOBAL_RULES:
+            counts[install_global_rules(global_rules_bytes(zf, paths), Path(paths['home']), rec)] += 1
+            continue
+        if dest.name.lower() in mb.RULES_NAMES:
+            problems.append(f'{arc}: a rules file a chat would load; not placed')
+            continue
+        is_claude = arc.startswith('claude-home/')
         if is_claude and old_home and old_home != new_home and dest.suffix.lower() in INSTALL_REWRITE:
             text = data.decode('utf-8', errors='surrogateescape')
             n = text.count(old_home)

@@ -1,4 +1,4 @@
-"""Tests for make_bundle.py and setup_pc.py on small made-up folders (never real data).
+"""Tests for make_bundle.py, setup_pc.py and bundle-include.json, on small made-up folders (never real data).
 Run: python -m unittest discover -s docs/foundation/autopilot/tools/tests"""
 import contextlib
 import io
@@ -18,6 +18,9 @@ import make_bundle as mb  # noqa: E402
 import setup_pc as sp  # noqa: E402
 
 KEY_TEXT = 'SECRET-VALUE-never-printed-1234567890'
+HANDBOOK_TEXT = '# Global instructions (install as ~/.claude/CLAUDE.md)\nthe handbook rules\n'
+OLD_RULES_TEXT = 'old global rules; see C:/fake/home/.claude/scripts/open_items.py'
+NF = [{'page': 'app:x.md', 'find': 'x'}]
 
 
 def write(p: Path, text='x', size=None):
@@ -25,7 +28,7 @@ def write(p: Path, text='x', size=None):
     if size is not None:
         p.write_bytes(b'a' * size)
     else:
-        p.write_text(text, encoding='utf-8')
+        p.write_text(text, encoding='utf-8', newline='\n')
     return p
 
 
@@ -50,37 +53,56 @@ class Tree:
         self.guards = base / 'Projekty' / 'shiru-guards'
         self.home = base / 'home' / '.claude'
         self.memory = self.home / 'projects' / 'X--Shiru' / 'memory'
-        write(self.app / '.local' / 'notes' / 'a.md', 'note naming D:/Projekty/Shiru twice: D:/Projekty')
-        write(self.app / '.local' / 'notes' / 'node_modules' / 'pkg' / 'index.js', 'module')
-        write(self.app / '.local' / 'notes' / '.git' / 'HEAD', 'ref')
-        write(self.app / '.local' / 'notes' / 'big.bin', size=3000)
-        write(self.app / '.local' / 'notes' / 'key-9', KEY_TEXT)
-        write(self.app / '.local' / 'notes' / '0f9c53ee-ebf9-49e9-ba70-d5bc28dff83d.jsonl', '{"chat": 1}')
-        write(self.app / '.local' / 'notes' / 'runs' / 'old.log', 'old')
-        write(self.app / '.local' / 'notes' / 'dist' / 'app.js', 'built')
+        write(self.app.joinpath(*sp.HANDBOOK_RULES), HANDBOOK_TEXT)
+        notes = self.app / '.local' / 'notes'
+        write(notes / 'a.md', 'note naming D:/Projekty/Shiru twice: D:/Projekty')
+        write(notes / 'node_modules' / 'pkg' / 'index.js', 'module')
+        write(notes / '.git' / 'HEAD', 'ref')
+        write(notes / 'big.bin', size=3000)
+        write(notes / 'key-9', KEY_TEXT)
+        write(notes / '0f9c53ee-ebf9-49e9-ba70-d5bc28dff83d.jsonl', '{"chat": 1}')
+        write(notes / 'runs' / 'old.log', 'old')
+        write(notes / 'dist' / 'app.js', 'built')
+        write(notes / 'old-server-copy' / 'CLAUDE.md', 'old server rules')
+        write(notes / 'old-server-copy' / 'AGENTS.md', 'old agent rules')
+        write(notes / 'old-server-copy' / '.claude' / 'settings.json', '{}')
+        write(self.app / '.local' / 'loose-note.md', 'an old loose note')
         write(self.server / '.local' / 'daytona' / 'key-1', KEY_TEXT)
         write(self.server / '.local' / 'daytona' / 'relay-token', KEY_TEXT)
         write(self.server / '.local' / 'daytona' / 'venv' / 'pyvenv.cfg', 'home = x')
         write(self.guards / 'run-guards.mjs', '// runner')
         write(self.guards / 'runs' / 'r.log', 'old run')
-        write(self.home / 'CLAUDE.md', 'rules; see C:/fake/home/.claude/scripts/open_items.py')
+        write(self.home / 'CLAUDE.md', OLD_RULES_TEXT)
         write(self.home / 'hooks' / 'bash_guard.py', 'print(1)')
         write(self.home / 'hooks' / 'retired' / 'old.py', 'old')
+        write(self.home / 'scheduled-tasks' / 'task' / 'SKILL.md', 'old task')
+        write(self.home / 'plugins' / 'p.json', '{}')
+        write(self.home / '.credentials.json', KEY_TEXT)
+        write(self.home / 'scripts' / 'open_items.py', 'print(2)')
         write(self.home / 'settings.json', json.dumps({'env': {'PYTHONUTF8': '1', 'ANTHROPIC_AUTH_TOKEN': KEY_TEXT},
                                                         'hooks': {'PreToolUse': [{'matcher': 'Bash'}]},
                                                         'enabledPlugins': {'x': True}}))
         write(self.memory / 'MEMORY.md', 'old memory index')
         self.include = base / 'include.json'
         self.include.write_text(json.dumps({'entries': [
+            {'from': '{app}/docs/foundation/handbook/claude-home/CLAUDE.md', 'to': 'claude-home/CLAUDE.md', 'why': 'rules',
+             'rules_file': True, 'needed_for': NF},
             {'from': '{app}/.local/notes', 'to': 'repos-local/Shiru/.local/notes', 'why': 'notes', 'optional': False,
-             'group': 'base', 'exclude': ['runs/**'], 'max_file_mb': 0.002},
-            {'from': '{app}/.local/absent', 'to': 'repos-local/Shiru/.local/absent', 'why': 'absent', 'optional': True},
-            {'from': '{guards}', 'to': 'guards', 'why': 'guards', 'exclude': ['runs/**']},
-            {'from': '{home}/CLAUDE.md', 'to': 'claude-home/CLAUDE.md', 'why': 'rules'},
-            {'from': '{home}/hooks', 'to': 'claude-home/hooks', 'why': 'hook', 'exclude': ['retired/**']},
-            {'from': '{memory}', 'to': 'claude-home/memory-archive/{memory_name}', 'why': 'archive'},
+             'group': 'base', 'exclude': ['runs/**'], 'max_file_mb': 0.002, 'needed_for': NF},
+            {'from': '{app}/.local/absent', 'to': 'repos-local/Shiru/.local/absent', 'why': 'absent', 'optional': True,
+             'needed_for': NF},
+            {'from': '{guards}', 'to': 'guards', 'why': 'guards', 'exclude': ['runs/**'], 'needed_for': NF},
+            {'from': '{home}/hooks', 'to': 'claude-home/hooks', 'why': 'hook', 'needed_for': NF},
+            {'from': '{home}/CLAUDE.md', 'to': 'old-pc-archive/claude-home/old-global-rules.md', 'why': 'history',
+             'group': 'history', 'rules_file': True, 'needed_for': NF},
+            {'from': '{home}/scripts/open_items.py', 'to': 'old-pc-archive/claude-home/scripts/open_items.py',
+             'why': 'history', 'group': 'history', 'needed_for': NF},
+            {'from': '{memory}', 'to': 'old-pc-archive/memory/{memory_name}', 'why': 'history', 'group': 'history',
+             'needed_for': NF},
+            {'from': '{app}/.local', 'to': 'old-pc-archive/Shiru-local', 'why': 'history', 'group': 'history',
+             'include': ['*.md'], 'needed_for': NF},
             {'from': '{server}/.local/daytona', 'to': 'keys/anime-release-index/.local/daytona', 'why': 'keys',
-             'group': 'keys', 'include': ['key-*', 'relay-token']},
+             'group': 'keys', 'include': ['key-*', 'relay-token'], 'needed_for': NF},
         ]}), encoding='utf-8')
 
     def args(self, *extra):
@@ -93,6 +115,15 @@ def call(fn, argv):
     with contextlib.redirect_stdout(buf):
         code = fn(argv)
     return code, buf.getvalue()
+
+
+def unlink_links(root: Path):
+    for p in root.rglob('*'):
+        if mb.is_link(p):
+            try:
+                os.rmdir(p) if p.is_dir() else p.unlink()
+            except OSError:
+                pass
 
 
 class GlobTests(unittest.TestCase):
@@ -114,19 +145,69 @@ class GlobTests(unittest.TestCase):
         self.assertEqual(mb.memory_slug(Path('D:/Projekty/Shiru')), 'D--Projekty-Shiru')
 
 
+class IncludeListTests(unittest.TestCase):
+    """The real bundle-include.json: every entry names who uses it, and that page or script exists and says so."""
+
+    def setUp(self):
+        self.spec = json.loads(mb.INCLUDE_FILE.read_text(encoding='utf-8'))
+        self.paths = mb.resolve_paths(mb.load_config())
+
+    def test_every_entry_names_an_existing_user(self):
+        bad = []
+        for e in self.spec['entries']:
+            nf = e.get('needed_for')
+            if not nf or not isinstance(nf, list):
+                bad.append(f'{e["from"]}: no needed_for')
+                continue
+            for ref in nf:
+                repo, _, rel = (ref.get('page') or '').partition(':')
+                if repo not in ('app', 'server') or not rel or not ref.get('find'):
+                    bad.append(f'{e["from"]}: needed_for entry {ref} is not app:<path>/server:<path> with find')
+                    continue
+                base = mb.APP_ROOT if repo == 'app' else self.paths['server']
+                page = Path(base) / rel
+                if repo == 'server' and not Path(base).is_dir():
+                    self.skipTest('the server repo is not on this PC')
+                if not page.is_file():
+                    bad.append(f'{e["from"]}: {ref["page"]} does not exist')
+                elif ref['find'] not in page.read_text(encoding='utf-8', errors='replace'):
+                    bad.append(f'{e["from"]}: {ref["page"]} does not hold "{ref["find"]}"')
+        self.assertEqual(bad, [])
+
+    def test_only_the_handbook_rules_go_to_the_live_global_file(self):
+        live = [e for e in self.spec['entries'] if e['to'] == 'claude-home/CLAUDE.md']
+        self.assertEqual(len(live), 1)
+        self.assertEqual(live[0]['from'], '{app}/docs/foundation/handbook/claude-home/CLAUDE.md')
+        for e in self.spec['entries']:
+            if e['from'].startswith('{home}/CLAUDE.md'):
+                self.assertTrue(e['to'].startswith('old-pc-archive/'), e)
+                self.assertEqual(e.get('group'), 'history', e)
+
+    def test_old_tools_and_notes_are_history_only(self):
+        for e in self.spec['entries']:
+            src = e['from']
+            old = (src in ('{memory}', '{home}/open-items.md', '{home}/scripts/open_items.py', '{home}/scripts')
+                   or 'behavior-bench' in src or 'rec-ledger' in src or src == '{app}/.local'
+                   or 'audit' in src.split('/')[-1] and '/tools' not in src and src != '{app}/.local/coordinator-audit-2026-11-13'
+                   or 'foundation-choices' in src)
+            if old:
+                self.assertEqual(e.get('group'), 'history', src)
+                self.assertTrue(e['to'].startswith('old-pc-archive/'), src)
+            if e.get('group') == 'history':
+                self.assertTrue(e['to'].startswith('old-pc-archive/'), src)
+            if e['to'].startswith('claude-home/'):
+                self.assertNotIn('memory', e['to'])
+                self.assertFalse(any(x in src for x in ('open_items', 'open-items', 'behavior-bench', 'rec-ledger', 'retired',
+                                                        'scheduled-tasks')), src)
+
+
 class BundleTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.t = Tree(Path(self.tmp.name))
 
     def tearDown(self):
-        # unlink links first so the clean-up never walks into a target
-        for p in Path(self.tmp.name).rglob('*'):
-            if mb.is_link(p):
-                try:
-                    os.rmdir(p) if p.is_dir() else p.unlink()
-                except OSError:
-                    pass
+        unlink_links(Path(self.tmp.name))
         self.tmp.cleanup()
 
     def test_dry_run_lists_sizes_and_skips(self):
@@ -143,18 +224,27 @@ class BundleTests(unittest.TestCase):
         self.assertIn('build output', out)                  # dist/
         self.assertIn('not packed:', out)                   # the optional absent entry
         self.assertIn('Keys: not packed', out)
+        self.assertIn('(history)', out)                     # history parts named as left out
         self.assertNotIn(KEY_TEXT, out)
         self.assertFalse(any(Path(self.tmp.name).glob('*.zip')))
 
     def test_required_missing_is_exit_1(self):
         spec = json.loads(self.t.include.read_text(encoding='utf-8'))
-        spec['entries'][1]['optional'] = False
+        spec['entries'][2]['optional'] = False
         self.t.include.write_text(json.dumps(spec), encoding='utf-8')
         code, out = call(mb.main, ['--dry-run', *self.t.args()])
         self.assertEqual(code, 1)
         self.assertIn('PROBLEM', out)
 
-    def test_zip_contents_without_keys(self):
+    def test_entry_without_needed_for_is_refused(self):
+        spec = json.loads(self.t.include.read_text(encoding='utf-8'))
+        del spec['entries'][1]['needed_for']
+        self.t.include.write_text(json.dumps(spec), encoding='utf-8')
+        code, out = call(mb.main, ['--dry-run', *self.t.args()])
+        self.assertEqual(code, 3)
+        self.assertIn('needed_for', out)
+
+    def test_zip_contents_default(self):
         z = Path(self.tmp.name) / 'b.zip'
         code, out = call(mb.main, ['--out', str(z), '--store-over-mb', '0.000001', *self.t.args()])
         self.assertEqual(code, 0, out)
@@ -165,10 +255,10 @@ class BundleTests(unittest.TestCase):
             self.assertIn('kit/setup_pc.py', names)
             self.assertIsNone(mb.dest_for('kit/setup_pc.py', mb.resolve_paths({})))
             self.assertIn('repos-local/Shiru/.local/notes/a.md', names)
-            self.assertIn('claude-home/memory-archive/X--Shiru/MEMORY.md', names)
-            self.assertIn('claude-home/CLAUDE.md', names)
+            self.assertEqual(zf.read('claude-home/CLAUDE.md').decode('utf-8'), HANDBOOK_TEXT)
             self.assertIn('claude-home/hooks/bash_guard.py', names)
             self.assertFalse(any('retired' in n for n in names))
+            self.assertFalse(any(n.startswith('old-pc-archive/') for n in names))     # history only with --with-history
             self.assertFalse(any('node_modules' in n or '/.git/' in n or n.endswith('.jsonl') for n in names))
             self.assertFalse(any(n.startswith('keys/') for n in names))
             self.assertFalse(any('runs/' in n for n in names))
@@ -183,8 +273,43 @@ class BundleTests(unittest.TestCase):
             self.assertEqual(by['repos-local/Shiru/.local/notes/a.md']['sha256'],
                              mb.sha256_file(self.t.app / '.local' / 'notes' / 'a.md'))
             self.assertFalse(man['with_keys'])
-            root = mb.posix(self.t.app.parent)
-            self.assertGreaterEqual(man['hardcoded_paths'][root]['occurrences'], 0)
+
+    def test_no_rules_file_from_a_packed_folder(self):
+        z = Path(self.tmp.name) / 'r.zip'
+        code, out = call(mb.main, ['--out', str(z), '--with-history', '--with-keys', *self.t.args()])
+        self.assertEqual(code, 0, out)
+        self.assertIn('a rules file a chat would load', out)
+        with zipfile.ZipFile(z) as zf:
+            loaded = [n for n in zf.namelist() if n.rsplit('/', 1)[-1].lower() in mb.RULES_NAMES]
+            self.assertEqual(loaded, ['claude-home/CLAUDE.md'])
+            self.assertFalse(any('/.claude/' in n for n in zf.namelist()))
+
+    def test_history_goes_to_old_pc_archive_only(self):
+        z = Path(self.tmp.name) / 'h.zip'
+        code, out = call(mb.main, ['--out', str(z), '--with-history', *self.t.args()])
+        self.assertEqual(code, 0, out)
+        with zipfile.ZipFile(z) as zf:
+            names = set(zf.namelist())
+            self.assertEqual(zf.read('old-pc-archive/claude-home/old-global-rules.md').decode('utf-8'), OLD_RULES_TEXT)
+            self.assertIn('old-pc-archive/memory/X--Shiru/MEMORY.md', names)
+            self.assertIn('old-pc-archive/claude-home/scripts/open_items.py', names)
+            self.assertIn('old-pc-archive/Shiru-local/loose-note.md', names)
+            self.assertFalse(any(n.startswith('repos-local/') and n.endswith('loose-note.md') for n in names))
+            self.assertFalse(any(n.startswith('claude-home/') and ('memory' in n or 'open_items' in n) for n in names))
+
+    def test_old_pc_account_state_never_packed(self):
+        spec = json.loads(self.t.include.read_text(encoding='utf-8'))
+        spec['entries'].append({'from': '{home}', 'to': 'claude-home/everything', 'why': 'test', 'needed_for': NF})
+        self.t.include.write_text(json.dumps(spec), encoding='utf-8')
+        z = Path(self.tmp.name) / 's.zip'
+        code, out = call(mb.main, ['--out', str(z), *self.t.args()])
+        self.assertEqual(code, 0, out)
+        with zipfile.ZipFile(z) as zf:
+            names = zf.namelist()
+            for bad in ('scheduled-tasks', 'retired', 'plugins', '.credentials.json', 'everything/settings.json'):
+                self.assertFalse(any(bad in n for n in names), bad)
+            for n in names:
+                self.assertNotIn(KEY_TEXT, zf.read(n).decode('utf-8', errors='replace'), n)
 
     def test_zip_with_keys_lists_names_only(self):
         z = Path(self.tmp.name) / 'k.zip'
@@ -227,7 +352,7 @@ class SetupTests(unittest.TestCase):
         self.base = Path(self.tmp.name)
         self.t = Tree(self.base / 'src')
         self.zip = self.base / 'b.zip'
-        code, out = call(mb.main, ['--out', str(self.zip), '--with-keys', *self.t.args()])
+        code, out = call(mb.main, ['--out', str(self.zip), '--with-keys', '--with-history', *self.t.args()])
         assert code == 0, out
         self.zf = zipfile.ZipFile(self.zip)
         self.man = json.loads(self.zf.read('MANIFEST.json'))
@@ -235,46 +360,82 @@ class SetupTests(unittest.TestCase):
         root = self.base / 'dst'
         self.paths = mb.resolve_paths({}, {'app': str(root / 'Shiru'), 'server': str(root / 'anime-release-index'),
                                            'guards': str(root / 'shiru-guards'), 'home': str(self.base / 'newhome')})
+        # the cloned app repo on the new PC holds the handbook's rules
+        self.handbook = write(Path(self.paths['app']).joinpath(*sp.HANDBOOK_RULES), HANDBOOK_TEXT)
 
     def tearDown(self):
         self.zf.close()
         self.tmp.cleanup()
 
-    def test_unpack_places_files_memory_archive_only(self):
+    def unpack(self):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             rec, problems = sp.unpack(self.zf, self.man, self.paths)
-        out = buf.getvalue()
+        return rec, problems, buf.getvalue()
+
+    def assert_global_is_handbook(self):
+        installed = Path(self.paths['home']) / 'CLAUDE.md'
+        self.assertEqual(installed.read_bytes(), self.handbook.read_bytes())
+
+    def test_installed_global_rules_are_the_handbook_byte_for_byte(self):
+        rec, problems, out = self.unpack()
         self.assertEqual(problems, [])
+        self.assert_global_is_handbook()
+
+    def test_a_newer_old_global_file_is_still_replaced(self):
         home = Path(self.paths['home'])
-        self.assertTrue((home / 'memory-archive' / 'X--Shiru' / 'MEMORY.md').is_file())
-        self.assertFalse((home / 'projects').exists())          # never installed as live memory
+        write(home / 'CLAUDE.md', OLD_RULES_TEXT)
+        future = time.time() + 3600
+        os.utime(home / 'CLAUDE.md', (future, future))
+        self.unpack()
+        self.assert_global_is_handbook()
+        self.assertEqual((home / 'CLAUDE.md.before-bundle').read_text(encoding='utf-8'), OLD_RULES_TEXT)
+        self.assertFalse((home / 'CLAUDE.md.from-bundle').exists())
+
+    def test_handbook_from_the_zip_when_the_repo_is_not_cloned(self):
+        self.handbook.unlink()
+        self.unpack()
+        self.assertEqual((Path(self.paths['home']) / 'CLAUDE.md').read_text(encoding='utf-8'), HANDBOOK_TEXT)
+
+    def test_history_lands_beside_the_repos_never_where_chats_load(self):
+        rec, problems, out = self.unpack()
+        home, archive = Path(self.paths['home']), Path(self.paths['archive'])
+        self.assertTrue((archive / 'memory' / 'X--Shiru' / 'MEMORY.md').is_file())
+        self.assertTrue((archive / 'claude-home' / 'old-global-rules.md').is_file())
+        self.assertTrue((archive / 'Shiru-local' / 'loose-note.md').is_file())
+        self.assertFalse((home / 'projects').exists())          # never live memory
+        self.assertFalse((home / 'scripts').exists())           # open_items.py not a live tool
+        self.assertFalse((Path(self.paths['app']) / '.local' / 'loose-note.md').exists())
+        for repo in (self.paths['app'], self.paths['server']):
+            self.assertNotIn(Path(repo).resolve(), archive.resolve().parents)
+        for p in self.base.rglob('*'):
+            if p.name.lower() in mb.RULES_NAMES and p.is_file():
+                self.assertTrue(p == home / 'CLAUDE.md' or p == self.handbook or str(p).startswith(str(self.base / 'src')), p)
+
+    def test_unpack_places_files_and_keys_quietly(self):
+        rec, problems, out = self.unpack()
+        self.assertEqual(problems, [])
         self.assertTrue((Path(self.paths['app']) / '.local' / 'notes' / 'a.md').is_file())
         self.assertTrue((Path(self.paths['server']) / '.local' / 'daytona' / 'key-1').is_file())
         self.assertIn('key file placed: key-1', out)
         self.assertNotIn(KEY_TEXT, out)
-        # the old home folder named in CLAUDE.md is replaced by the new one
-        text = (home / 'CLAUDE.md').read_text(encoding='utf-8')
-        self.assertIn(mb.posix(home) + '/scripts/open_items.py', text)
         self.assertIn('claude-home/CLAUDE.md', rec)
 
     def test_newer_file_is_kept_and_packed_one_goes_beside(self):
         home = Path(self.paths['home'])
-        write(home / 'CLAUDE.md', 'my newer rules')
+        write(home / 'hooks' / 'bash_guard.py', 'my newer guard')
         future = time.time() + 3600
-        os.utime(home / 'CLAUDE.md', (future, future))
-        with contextlib.redirect_stdout(io.StringIO()) as buf:
-            sp.unpack(self.zf, self.man, self.paths)
-        self.assertEqual((home / 'CLAUDE.md').read_text(encoding='utf-8'), 'my newer rules')
-        self.assertTrue((home / 'CLAUDE.md.from-bundle').is_file())
-        self.assertIn('kept the newer', buf.getvalue())
+        os.utime(home / 'hooks' / 'bash_guard.py', (future, future))
+        rec, problems, out = self.unpack()
+        self.assertEqual((home / 'hooks' / 'bash_guard.py').read_text(encoding='utf-8'), 'my newer guard')
+        self.assertTrue((home / 'hooks' / 'bash_guard.py.from-bundle').is_file())
+        self.assertIn('kept the newer', out)
 
     def test_older_different_file_is_replaced_with_a_backup(self):
         home = Path(self.paths['home'])
         write(home / 'hooks' / 'bash_guard.py', 'old guard')
         os.utime(home / 'hooks' / 'bash_guard.py', (1000000000, 1000000000))
-        with contextlib.redirect_stdout(io.StringIO()):
-            sp.unpack(self.zf, self.man, self.paths)
+        self.unpack()
         self.assertEqual((home / 'hooks' / 'bash_guard.py').read_text(encoding='utf-8'), 'print(1)')
         self.assertEqual((home / 'hooks' / 'bash_guard.py.before-bundle').read_text(encoding='utf-8'), 'old guard')
 
