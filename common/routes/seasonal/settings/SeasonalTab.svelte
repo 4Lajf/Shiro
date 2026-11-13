@@ -168,9 +168,9 @@
       </button>
     </div>
     {#if !SUPPORTS.isAndroid}
-      <input type="url" class="form-control bg-dark mw-100 text-truncate" readonly value={settings.seasonal.downloadPath || ''} placeholder="Download Location" />
+      <input type="url" class="form-control bg-dark mw-100 text-truncate folder-field" readonly value={settings.seasonal.downloadPath || ''} placeholder="Download Location" />
     {:else}
-      <input type="text" class="form-control bg-dark mw-100 text-truncate" value={settings.seasonal.downloadPath || ''} disabled={true} placeholder="Download Location" />
+      <input type="text" class="form-control bg-dark mw-100 text-truncate folder-field" value={settings.seasonal.downloadPath || ''} disabled={true} placeholder="Download Location" />
     {/if}
     <div class="input-group-prepend">
       <button type="button" use:click={clearDownloadPath} disabled={!settings.seasonal.downloadPath} class="btn btn-danger btn-square input-group-append px-5 d-flex align-items-center" title="Use the Download Location">
@@ -188,7 +188,7 @@
   stacked={true}
   class="fix-search"
 >
-  <div class="form-block">
+  <div class="field-block">
     <PerShowOverridesPanel mode="embedded" forceOpen={true} />
   </div>
 </SettingCard>
@@ -249,8 +249,8 @@
     <!-- Owner 2026-11-01: "What is a news provider? it does not explain that and for what it is needed". The built-in downloader reads
          these (`usenet.provider`, usenetReady.js); nothing could set them before. -->
     <SettingCard title="Usenet Provider" description="The paid account your Usenet downloads come from. With one, Shiru downloads them itself; without one, they go to SABnzbd or NZBGet." stacked={true}>
-      <div class="form-block form-rows">
-        <div class="form-row provider-server">
+      <div class="field-block field-rows">
+        <div class="field-row provider-server">
           <label class="field mb-0">
             <span class="field-label">Server</span>
             <input type="text" class="form-control bg-dark w-full" placeholder="news.example.com" autocomplete="off"
@@ -269,7 +269,7 @@
             <label for="seasonal-usenet-tls">Secure</label>
           </div>
         </div>
-        <div class="form-row provider-account">
+        <div class="field-row provider-account">
           <label class="field mb-0">
             <span class="field-label">Username</span>
             <input type="text" class="form-control bg-dark w-full" autocomplete="off"
@@ -293,8 +293,8 @@
     </SettingCard>
 
     <SettingCard title="Usenet App" description="SABnzbd or NZBGet on this computer or your network. Used when no provider is set, and for downloads that need repair or unpacking." stacked={true}>
-      <div class="form-block form-rows">
-        <div class="form-row app-address">
+      <div class="field-block field-rows">
+        <div class="field-row app-address">
           <label class="field mb-0">
             <span class="field-label">App</span>
             <select
@@ -328,7 +328,7 @@
         </div>
         {#if settings.seasonal.usenet.client === 'nzbget'}
           <!-- NZBGet signs a caller in by user name and password (SABnzbd by its key alone). -->
-          <div class="form-row">
+          <div class="field-row">
             <label class="field mb-0">
               <span class="field-label">User name (NZBGet's own is nzbget)</span>
               <input
@@ -344,7 +344,7 @@
             </label>
           </div>
         {/if}
-        <div class="form-row app-key">
+        <div class="field-row app-key">
           <label class="field mb-0">
             <span class="field-label">Key or password (from that app's settings)</span>
             <input
@@ -411,36 +411,37 @@
   /* A card that lays out its own fields ("Fix the search", "Usenet Provider", "Usenet App"): one block of one width, every
      row filling it, so the three end at the same right edge. A narrow window stacks cards, and the block takes the full width
      as the control column does there (SettingCard.svelte). */
-  .form-block {
+  /* (Named field-*, not form-*: the app's base styles give "form-row" a margin of their own.) */
+  .field-block {
     width: 52rem;
     max-width: 100%;
   }
   @media (max-width: 768px) {
-    .form-block {
+    .field-block {
       width: 100%;
     }
   }
-  .form-rows {
+  .field-rows {
     display: flex;
     flex-direction: column;
     gap: 1rem;
   }
-  .form-row {
+  .field-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 1rem;
     align-items: end;
   }
-  .form-row.provider-server {
+  .field-row.provider-server {
     grid-template-columns: minmax(0, 1fr) 10rem auto;
   }
-  .form-row.provider-account {
+  .field-row.provider-account {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 10rem;
   }
-  .form-row.app-address {
+  .field-row.app-address {
     grid-template-columns: 15rem minmax(0, 1fr);
   }
-  .form-row.app-key {
+  .field-row.app-key {
     grid-template-columns: minmax(0, 1fr) 15rem;
   }
   .field {
@@ -453,10 +454,21 @@
     font-size: 1.3rem;
     color: var(--dm-muted-text-color);
   }
+  /* As high as the fields beside it, its switch and word in the middle of that height (they sat 5 px above it). */
   .switch-field {
     height: 3.2rem;
     display: flex;
     align-items: center;
+  }
+  .switch-field :global(label) {
+    margin-top: auto !important;
+    margin-bottom: auto !important;
+  }
+  /* The folder field between its two buttons is 104 px wide: with the app's 6 px at each side its hint "Download Location"
+     (94 px) was cut off by 2 px. */
+  .folder-field {
+    padding-left: 0.5rem !important;
+    padding-right: 0.5rem !important;
   }
   .setup-toggle {
     height: 5rem;
