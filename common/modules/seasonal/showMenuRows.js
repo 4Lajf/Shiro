@@ -10,13 +10,16 @@
  *   only when nothing has aired.
  * - "Download" (the app picks by itself) and "Download missing episodes": need the episode the viewer is behind on. Signed
  *   out there is no list to be behind on, and the app's own pick is not made without a sign-in (grab/client.js).
- * A greyed row says why in the row itself, as "Watch online · Not available yet" does.
+ *   Signed in and caught up there is no such episode: "Nothing to download".
+ * A greyed row says why in the row itself, as "Watch online · Not available yet" does. No greyed row is without a reason.
  */
 
 /** A show with no episode out yet. */
 export const NOTHING_AIRED = 'Nothing aired yet'
 /** A row that needs the viewer's list, signed out. */
 export const SIGN_IN_FIRST = 'Sign in first'
+/** A row that needs an aired episode the viewer has not watched, signed in and caught up. */
+export const NOTHING_TO_DOWNLOAD = 'Nothing to download'
 
 /**
  * @param {{ behindEpisode?: number | null, latestAired?: number | null, behind?: number | null, signedIn?: boolean }} [o]
@@ -32,8 +35,8 @@ export function showMenuRows ({ behindEpisode = null, latestAired = 0, behind = 
   const openEpisode = behindOn ?? (Number.isFinite(newest) && newest >= 1 ? newest : null)
   const nothing = openEpisode == null
   const opens = { off: nothing, why: nothing ? NOTHING_AIRED : '' }
-  // Why a row that needs "behind" is off: nothing aired; else signed out; else (signed in and caught up) nothing to say.
-  const why = (off) => (!off ? '' : nothing ? NOTHING_AIRED : !signedIn ? SIGN_IN_FIRST : '')
+  // Why a row that needs "behind" is off: nothing aired; else signed out; else the viewer is signed in and caught up.
+  const why = (off) => (!off ? '' : nothing ? NOTHING_AIRED : !signedIn ? SIGN_IN_FIRST : NOTHING_TO_DOWNLOAD)
   // Signed out both are off even on a card that names its own episode: the app's own pick is refused without a sign-in.
   const downloadOff = behindOn == null || !signedIn
   const missingOff = !(Number(behind) >= 1) || !signedIn

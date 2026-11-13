@@ -3,7 +3,7 @@
 // Owner 2026-11-10: the default view must work with no AniList sign-in. Signed out, "Find downloads" and "Play" work for the
 // newest aired episode (what a plain click opens); the two rows that need the viewer's list say "Sign in first".
 import assert from 'node:assert/strict'
-import { showMenuRows, NOTHING_AIRED, SIGN_IN_FIRST } from '../common/modules/seasonal/showMenuRows.js'
+import { showMenuRows, NOTHING_AIRED, SIGN_IN_FIRST, NOTHING_TO_DOWNLOAD } from '../common/modules/seasonal/showMenuRows.js'
 
 // Signed out, a show whose episode 3 is out: the cards are built with nobody behind on anything.
 let r = showMenuRows({ behindEpisode: null, latestAired: 3, behind: 0, signedIn: false })
@@ -28,13 +28,29 @@ assert.equal(r.openEpisode, 4)
 for (const row of [r.find, r.play, r.download, r.missing]) assert.deepEqual(row, { off: false, why: '' })
 
 // Signed in and caught up: the window still opens for the newest episode (as a click does); the app's own download and
-// "missing" have nothing to take, and "Sign in first" would be untrue there.
+// "missing" have nothing to take and say so ("Sign in first" would be untrue there).
 r = showMenuRows({ behindEpisode: null, latestAired: 6, behind: 0, signedIn: true })
 assert.equal(r.openEpisode, 6)
 assert.deepEqual(r.find, { off: false, why: '' })
 assert.deepEqual(r.play, { off: false, why: '' })
-assert.deepEqual(r.download, { off: true, why: '' })
-assert.deepEqual(r.missing, { off: true, why: '' })
+assert.deepEqual(r.download, { off: true, why: NOTHING_TO_DOWNLOAD })
+assert.deepEqual(r.missing, { off: true, why: NOTHING_TO_DOWNLOAD })
+
+// Signed in, behind on one episode's card but with no count of missed episodes: only "missing" is off, with the reason.
+r = showMenuRows({ behindEpisode: 7, latestAired: 7, behind: 0, signedIn: true })
+assert.deepEqual(r.missing, { off: true, why: NOTHING_TO_DOWNLOAD })
+
+// No greyed row is ever without a reason, whatever the card.
+for (const behindEpisode of [null, 0, 2]) {
+  for (const latestAired of [0, 1, 5]) {
+    for (const behind of [0, 1, 4]) {
+      for (const signedIn of [true, false]) {
+        const m = showMenuRows({ behindEpisode, latestAired, behind, signedIn })
+        for (const row of [m.find, m.play, m.download, m.missing]) assert.equal(row.off, row.why !== '', JSON.stringify({ behindEpisode, latestAired, behind, signedIn, row }))
+      }
+    }
+  }
+}
 
 // A card that is one episode's (a schedule slot that has aired): that episode, signed in or out.
 r = showMenuRows({ behindEpisode: 7, latestAired: 7, behind: 0, signedIn: false })
@@ -56,5 +72,6 @@ assert.equal(showMenuRows({ behindEpisode: 0, latestAired: 3 }).openEpisode, 0, 
 // The words: plain, no technical terms.
 assert.equal(NOTHING_AIRED, 'Nothing aired yet')
 assert.equal(SIGN_IN_FIRST, 'Sign in first')
+assert.equal(NOTHING_TO_DOWNLOAD, 'Nothing to download')
 
 console.log('show-menu-rows selftest: ok')
