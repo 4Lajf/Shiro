@@ -1,4 +1,5 @@
 <script context='module'>
+  import { RANK_RESOLUTIONS } from '@/modules/seasonal/grab/rankPrefs.js'
   import { settings } from '@/modules/settings.js'
   import { rememberEmptyWindow, waitPromiseFor } from '@/modules/seasonal/grab/waitingForRelease.js'
   import { emptyWindowLines } from '@/modules/seasonal/grab/waitingEpisodes.js'
@@ -104,13 +105,9 @@
     return cleaned.replace(/\\n/g, ' ').trim() || 'This source did not answer.'
   }
 
-  const QUALITY_OPTIONS = [
-    { value: '1080', label: '1080p' },
-    { value: '720', label: '720p' },
-    { value: '540', label: '540p' },
-    { value: '480', label: '480p' },
-    { value: '', label: 'Any' }
-  ]
+  // Every resolution the setting can hold (rankPrefs.js), so the button always names what is applied. Until 2026-11-13 the list
+  // had no 2160p: with the setting on 2160p the button read "Any" while 2160p was applied.
+  const QUALITY_OPTIONS = RANK_RESOLUTIONS.map((value) => ({ value, label: value ? `${value}p` : 'Any' }))
 </script>
 
 <script>
@@ -160,7 +157,8 @@
    */
   let resolutionOverride = null
   $: wantRes = modalResolution($settings, resolutionOverride)
-  $: qualityLabel = QUALITY_OPTIONS.find((o) => o.value === wantRes)?.label || 'Any'
+  // A value the list does not hold (an old or hand-written setting) is still named, never shown as "Any".
+  $: qualityLabel = QUALITY_OPTIONS.find((o) => o.value === wantRes)?.label || (wantRes ? `${wantRes}p` : 'Any')
   $: qualityMenuItems = QUALITY_OPTIONS.map((o) => ({
     label: o.label,
     value: wantRes === o.value ? '✓' : undefined,
