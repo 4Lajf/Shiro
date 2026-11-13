@@ -351,8 +351,11 @@
   .card-menu {
     position: fixed;
     z-index: 1;
+    /* As wide as its longest row: no row of the menu takes a second line (owner 2026-11-13: texts do not wrap). At 28rem
+       "Find downloads for episode 6" beside "Click, Enter" was broken over two lines. */
     min-width: 22rem;
-    max-width: 28rem;
+    width: max-content;
+    max-width: calc(100vw - 1.6rem);
     padding: 0.4rem 0;
     /* The app's dropdown panel, the same surface as its tooltips and modal menus. */
     background: var(--tip-bg);
@@ -389,10 +392,12 @@
   .card-menu :global(.menu-item-text) {
     flex: 1;
     min-width: 0;
+    white-space: nowrap;
   }
   /* The gesture that does the same thing as the entry. */
   .card-menu :global(.menu-gesture) {
     flex-shrink: 0;
+    white-space: nowrap;
     margin-left: 1.5rem;
     font-size: 1.2rem;
     color: var(--dm-muted-text-color);
