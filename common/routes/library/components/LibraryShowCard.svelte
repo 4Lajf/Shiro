@@ -165,6 +165,7 @@
 <div
   class='library-row'
   class:selected
+  class:has-downloads={(card?.onDisk || 0) > 0}
   role='button'
   tabindex='0'
   on:click={() => onSelect(card)}
@@ -275,8 +276,16 @@
     content-visibility: auto;
     contain-intrinsic-size: auto 6rem;
   }
+  /* A show with downloaded episodes: a lighter fill, the same shows the list puts first (owner 2026-07-20: "shows with
+     downloaded episodes highlighted and listed first"). Plain, like every highlight here; the selected row's fill is stronger. */
+  .library-row.has-downloads {
+    background: hsla(0, 0%, 100%, 0.035);
+  }
   .library-row:hover {
     background: hsla(0, 0%, 100%, 0.04);
+  }
+  .library-row.has-downloads:hover {
+    background: hsla(0, 0%, 100%, 0.065);
   }
   /* Plain lighter fills only: no accent bar or ring (owner 2026-11-02). */
   .library-row:focus-visible {
