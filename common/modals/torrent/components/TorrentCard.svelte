@@ -9,6 +9,7 @@
   import { COMMON } from '@/modules/bridge.js'
   import { malDubs } from '@/modules/anime/animedubs.js'
   import { settings } from '@/modules/settings.js'
+  import { packOnlyLine, PACK_WHOLE_SIZE } from '@/modules/seasonal/grab/packWords.js'
   import { toast } from 'svelte-sonner'
   import { Database, BadgeCheck, HardDrive, FileQuestion, AlertCircle, TriangleAlert, Award } from 'lucide-svelte'
   import { seederTier } from '@/modules/seasonal/grab/seedTier.js'
@@ -609,6 +610,8 @@
   /** @type {HTMLElement | null} */
   let menuEl = null
   $: clickAction = $settings.torrentClickAction || 'download'
+  // A download of several episodes: the row says that only this one is downloaded (packWords.js).
+  $: packOnly = result?.batch && packSize ? packOnlyLine({ episode, streamed: $settings.torrentStreamedDownload !== false }) : ''
   $: hasTorrent = result?.kind !== 'nzb' && !!result?.link
   $: hasNzb = result?.kind === 'nzb' || !!result?.nzbUrl
   // Why the row is trusted (owner 2026-11-06: "SeaDex is trusted"): a group the user trusts, a SeaDex listing, or Nyaa's flag.
@@ -876,11 +879,14 @@
         <div class='primary-metadata py-5 d-flex flex-row align-items-center flex-wrap gap-5'>
           <!-- A pack shows what the wanted episode weighs (owner 2026-11-02: "just the weight of an episode from a pack"); the
                whole pack is its tooltip. `~` marks the estimate: the pack over the episodes it covers. -->
+          <!-- And it says in words that only this episode is downloaded (owner 2026-08-10: "user can think we are downloading
+               the whole batch while we not so we should indicate that somehow"): text of the row, not a hover text. -->
           {#if packSize?.perEpisode}
-            <div class='text-light d-flex align-items-center text-nowrap' title='All episodes together: {fastPrettyBytes(result.size)}'>{packSize.estimate ? '~' : ''}{fastPrettyBytes(packSize.perEpisode)}</div>
+            <div class='text-light d-flex align-items-center text-nowrap pack-only' title='All episodes together: {fastPrettyBytes(result.size)}'>{#if packOnly}{packOnly}:&nbsp;{/if}{packSize.estimate ? '~' : ''}{fastPrettyBytes(packSize.perEpisode)}</div>
           {:else}
-            <!-- A size nobody stated is a dash, never "0 B" (owner: no made-up numbers). -->
-            <div class='text-light d-flex align-items-center text-nowrap'>{Number(result.size) > 0 ? fastPrettyBytes(result.size) : '–'}</div>
+            <!-- A size nobody stated is a dash, never "0 B" (owner: no made-up numbers). A pack with nothing to divide its
+                 size by shows the whole download's size, and says that it is the whole. -->
+            <div class='text-light d-flex align-items-center text-nowrap pack-only'>{#if packOnly}{packOnly}.&nbsp;{PACK_WHOLE_SIZE}&nbsp;{/if}{Number(result.size) > 0 ? fastPrettyBytes(result.size) : '–'}</div>
           {/if}
           {#if showSeeders}
             <div class='text-light d-flex align-items-center text-nowrap'>&nbsp;•&nbsp;</div>
