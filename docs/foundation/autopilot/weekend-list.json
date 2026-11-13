@@ -1,5 +1,5 @@
 {
- "_about": "The closed list of work for the unattended weekend, taken from section 5 of docs/foundation/06-autopilot-design.md as the owner kept it (R368: \"they are good and stay\"). worklist.py is the only writer of the items' states. Green: may be built, checked and landed on the weekend line. Read: measured or prepared only, nothing lands. Never: the owner's, parked with the question and every example. Try limit 2 for every item (worklist.py MAX_ATTEMPTS). base: the commit each weekend line was cut from, written when the lines are cut. Widened on 13 Nov 2026 to the whole registry (the owner: \"all of the registry is weekend work\"; of what needs his word: \"they should be parked\"): the first 26 items are the list as first approved (one item split per repo); after them every other open item of 04-open-work.md in the registry's own order, made by three builders and checked by script (shape, coverage, paths, red lines), not re-read item by item. Fields the tools do not read and a chat must: after (do it only after those items), seen, paths_note, his_words, questions. Registry numbers that are not items are in weekend-list.skipped.json with the reason.",
+ "_about": "The closed list of work for the unattended weekend, taken from section 5 of docs/foundation/06-autopilot-design.md as the owner kept it (R368: \"they are good and stay\"). worklist.py is the only writer of the items' states. Green: may be built, checked and landed on the weekend line. Read: measured or prepared only, nothing lands. Never: the owner's, parked with the question and every example. Try limit 2 for every item (worklist.py MAX_ATTEMPTS). base: the commit each weekend line was cut from, written when the lines are cut. Widened on 13 Nov 2026 to the whole registry (the owner: \"all of the registry is weekend work\"; of what needs his word: \"they should be parked\"): the first 26 items are the list as first approved (one item split per repo); after them every other open item of 04-open-work.md in the registry's own order, made by three builders and checked by script (shape, coverage, paths, red lines), not re-read item by item. Fields the tools do not read and a chat must: after (do it only after those items), seen, paths_note, his_words, questions. Registry numbers that are not items are in weekend-list.skipped.json with the reason. Parked items whose question the owner has already answered, or that are his to-do and not a choice, carry answered_note (13 Nov, from the second pass over the choices page: the page .local/foundation-choices/choices-2.html holds every open choice, and each choice of its group W names the item ids his answer un-parks).",
  "made_at": "2026-11-13 18:51",
  "base": {
   "app": null,
@@ -1467,7 +1467,8 @@
     }
    ],
    "done_means": "Not worked on.",
-   "proof_needed": "log"
+   "proof_needed": "log",
+   "answered_note": "His to-do, not a choice: R329 \"I will do them\"."
   },
   {
    "state": "todo",
@@ -1887,7 +1888,8 @@
     }
    ],
    "done_means": "Not worked on.",
-   "proof_needed": "log"
+   "proof_needed": "log",
+   "answered_note": "Answered: R321. It stays unseen; nothing to do."
   },
   {
    "state": "parked",
@@ -3225,7 +3227,8 @@
     }
    ],
    "proof_needed": "log",
-   "done_means": "Not worked on."
+   "done_means": "Not worked on.",
+   "answered_note": "The acg.rip half of question 2 is answered: R133, R282. What is open: choice W45."
   },
   {
    "state": "todo",
@@ -5300,7 +5303,8 @@
     }
    ],
    "proof_needed": "log",
-   "done_means": "Not worked on."
+   "done_means": "Not worked on.",
+   "answered_note": "Question 1 is answered: R182 \"later\". Questions 2 and 3 are open: choice W13."
   },
   {
    "state": "parked",
@@ -5426,7 +5430,8 @@
     }
    ],
    "proof_needed": "log",
-   "done_means": "Not worked on."
+   "done_means": "Not worked on.",
+   "answered_note": "Question 2 is answered: R318, the owner removed the old address himself. Question 1 is open: choice W27 on the choices page."
   },
   {
    "state": "parked",
@@ -5465,7 +5470,8 @@
     }
    ],
    "proof_needed": "log",
-   "done_means": "Not worked on."
+   "done_means": "Not worked on.",
+   "answered_note": "Answered: R354 (accepted), R308, R289. Nothing here blocks other work; it stays a list, not a question."
   },
   {
    "state": "todo",
@@ -5518,7 +5524,8 @@
     }
    ],
    "proof_needed": "log",
-   "done_means": "Not worked on."
+   "done_means": "Not worked on.",
+   "answered_note": "Answered: R122, files both sides share are edited on the server's side, so the server's newer file is the right one. Taking it into the app is clear work but touches a red line (files shared with the server): a coordinator who makes it work must name the exact file under may_touch_red with these words of his."
   },
   {
    "state": "todo",
@@ -5705,7 +5712,8 @@
     }
    ],
    "proof_needed": "log",
-   "done_means": "Not worked on."
+   "done_means": "Not worked on.",
+   "answered_note": "Answered: R192 \"delete\". It is for after the weekend (red line 19: nothing is deleted while he is away); not a question."
   },
   {
    "state": "todo",
@@ -6126,7 +6134,8 @@
     }
    ],
    "proof_needed": "log",
-   "done_means": "Not worked on."
+   "done_means": "Not worked on.",
+   "answered_note": "Answered: R303. The re-marking of the old records is the green item of the same registry number in part 2."
   },
   {
    "state": "todo",
@@ -6324,7 +6333,8 @@
     }
    ],
    "proof_needed": "log",
-   "done_means": "Not worked on."
+   "done_means": "Not worked on.",
+   "answered_note": "His to-do first (R329), then the four lines."
   },
   {
    "state": "parked",
@@ -8942,7 +8952,8 @@
     }
    ],
    "done_means": "Not worked on.",
-   "proof_needed": "log"
+   "proof_needed": "log",
+   "answered_note": "Answered: R209 \"comes later\". Not weekend work."
   },
   {
    "state": "parked",
@@ -9188,7 +9199,8 @@
     }
    ],
    "done_means": "Not worked on.",
-   "proof_needed": "log"
+   "proof_needed": "log",
+   "answered_note": "His to-dos (R368): GitHub Pro with the protected main line; a login without admin rights; the Claude app on the other PC; the Coolify sign-in there."
   },
   {
    "state": "parked",
@@ -9299,7 +9311,8 @@
     }
    ],
    "done_means": "Not worked on.",
-   "proof_needed": "log"
+   "proof_needed": "log",
+   "answered_note": "Question 1 is his to-do (R177, R329): add /scoreboard.json to the Cloudflare rule. Question 2 is choice Z6."
   },
   {
    "state": "parked",
