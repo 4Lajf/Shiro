@@ -1,23 +1,26 @@
 # Where things stand
 
-First written 2026-11-12 at 23:28; the server part rewritten 2026-11-13 at 08:40 from what was read at that moment (the commit history of both repos, the live server's status page, the files on disk). It is rewritten whenever the main line or the live server changes; a line that is older than the last change is wrong and gets fixed, not trusted.
+First written 2026-11-12 at 23:28; the server part rewritten 2026-11-13 at 08:40 and 09:00, the app part at 10:05, each from what was read at that moment (the commit history of both repos, the live server's status page, the files on disk). It is rewritten whenever the main line or the live server changes; a line that is older than the last change is wrong and gets fixed, not trusted.
 
 ## The app
 
-- **Main line:** the last change to the app's code is commit `900b2b778`, published to GitHub (4Lajf/Shiru, private) on 2026-11-12 at 23:15. The commits after it that night only add this folder and the root `CLAUDE.md`. Before it was published: the whole test passed (exit 0), the 22 guard checks held, the five attack tools found 0 holes.
-- **Installer:** `D:/Projekty/shiru-e45/electron/dist/win-Shiru-v6.8.0-beta.2-installer.exe`, 152,778,858 bytes, built at 22:15 from the commit BEFORE the last one (`3081fba82`). Not signed. Never run on the owner's own installed app. It does not have what the last update added: Android without automatic downloads, "Wrong show…" naming the other files it moves, a hand-picked download recording the server's proof, the 60-day fix for old download records, the Library watch trying again when AniList did not answer, and the "About this version" card back in Settings.
-- **Runs on:** Electron 45.2.3 (read from the app's package file).
+- **Main line:** the last change to the app's code is commit `67f26db98` (13 Nov 09:34), published to GitHub (4Lajf/Shiru, private); the commits after it only change this folder. Seven merges went onto the main line on 13 Nov between 05:53 and 09:34, each after the whole test (exit 0), the 22 guard checks and the five attack tools (0 holes): a seeding limit of 10 for everyone; a disabled "Watch online" row in both right-click menus; "Wrong episode: get another download"; the not-shared reason on a click; our date lines in one order; a pack's row saying that only the episode is downloaded; "Episode" instead of "Ep"; the quality menu naming 2160p; a lighter fill on Library shows with downloads; the "Dangerous File Protection" row; the Library counting the folder for automatic downloads; the outage bar's "Sign in" button; the signed-out show menu; two rounds of fixes in the Settings tabs Seasonal and Download choice.
+- **Installer:** `D:/Projekty/shiru-e45/electron/dist/win-Shiru-v6.8.0-beta.2-installer.exe`, 152,818,311 bytes, dated 13 Nov 09:38:33, sha256 `c28a712cfb1497b20fef83523d0cc93e9945350aaeae29ab3b9d2966b8a3d2dd`, built from `67f26db98`, which is the main line's code (checked 10:05: no code difference). Not signed. The installer program itself was not run; what was checked is the app it installs. Never run on the owner's own installed app. Its name is the same as the installer of 12 Nov (the version number did not change); that one is kept in `.local/code-reduction/runs/dist-before/dist-093511/`.
+- **Installing it changes on the owner's own profile, once, at the first start** (read in the code, not seen on a profile): a seeding limit of "no limit" becomes 10; if the installed app is from before 11 Nov, "keep files" is switched on and the seeding limit set to 10.
+- **Runs on:** Electron 45.2.3.
 
-### Seen working in a built app on 2026-11-12 (on `3081fba82`)
-From two checks of that evening (their pictures and reports: `.local/code-reduction/e45-look/out/installer-3081fba8-221055/` and `.local/shiru-ui/runs/q3-1112-222427/`): start; the release window; playback with subtitles; a whole download from a local seeder; the sandbox; both subtitle fonts; a downloaded episode still "downloaded" after a restart; the fork note only after pressing Donate; posters at one size per page on Home, Search and a show's page at three window widths; the Watch Together lobby (29 checks); the second download after three silent minutes (10 checks); "Wrong show…" (10 of 11 checks); the "nothing was downloaded, and why" sentence; a properly named video saved into the Library folder counted without opening the Library.
+### Seen working on 2026-11-13 on the packaged app the installer is made from (fresh made-up profiles, their own download folders)
+Table with every picture: `.local/shiru-ui/shiru-ui-installer-67f26db9-result.md`. Start as a packaged app; the release window; playback with subtitles for ten seconds; a whole 49 MB download from a seeder on this PC; the graphics process sandboxed; subtitle fonts 3 of 3; posters one size; the fork note only when Donate is pressed; a downloaded episode still "downloaded" after a restart; a seeding limit of 10 on a new profile; "Watch online · Not available yet" greyed in a show's menu and a download row's menu; the signed-out show menu (two rows working, the greyed rows saying "Sign in first"); "Nothing to download" and "Nothing aired yet"; the pack row's words on 23 rows of a real list; the outage bar's "Sign in" opening the sign-in window; the Settings tabs Seasonal and Download choice with nothing of ours cut off; "Wrong episode: get another download" present in both menus (not pressed); the first minute of a new install without a message, window or warning; the Inbox line "Episode 1 is ready to watch" after a finished download.
+Also seen on 13 Nov at 05:57, in a build, not the installer: one real automatic download from the app's start to the finished file in 90 seconds with nothing clicked.
 
-### Not seen working (known on 2026-11-12)
-- The row line "its site removed this download" (looked for, not found; the test or the row is at fault, not known which).
-- The button "Support the original author" (not pressed in the check).
-- The poster's hover text appearing after about a second (it appeared at once; not explained).
-- The changelog page (the fork has no published version).
-- Everything in the last update (`900b2b778`): tested, not looked at in a built app.
+### Not seen working (known on 2026-11-13 at 10:05)
+- The installer program itself, and anything on the owner's own profile.
+- The one-time change of an older profile's seeding limit (no older profile was planted).
+- "Wrong episode: get another download" pressed on a real wrong file.
+- A file saved into the Library folder being noticed at once (the first look did not see it in 40 s; the look after a restart did).
+- The row line "its site removed this download"; the button "Support the original author"; the changelog page (the fork has no published version).
 - Anything on Android: nothing was run on a device.
+- The original author's Settings tabs are as they were.
 - The fuller list is part 2 of `04-open-work.md`.
 
 ## The server
