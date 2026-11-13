@@ -16,6 +16,7 @@ A new chat reads this page first and then the page its task touches. Nothing is 
 | [05-how-we-work.md](05-how-we-work.md) | The working rules every chat follows. |
 | [06-audits.md](06-audits.md) | Every audit that was made, what it found, and where its open findings went. |
 | [07-answered-for-you.md](07-answered-for-you.md) | History only: the answers proposed for the owner on 13 Nov. He ruled on all of them that morning; his rulings are section 13 of page 02. |
+| [08-completed.md](08-completed.md) | Completed work: items moved out of `04-open-work.md` because they are done, answered with nothing left, or ruled out by the owner, each with its text unchanged and why it moved. |
 | [06-autopilot-design.md](06-autopilot-design.md) | The guardrails for the unattended weekend on another PC (G1 to G16), the weekend list as proposed, and the six choices he kept (R368). Section 7 says what is built. |
 | [handbook/](handbook/) | Everything a fresh chat on any PC needs beside this folder, so nothing depends on an old chat's memory: |
 | [handbook/00-what-was-dropped.md](handbook/00-what-was-dropped.md) | What of the old PC's instructions and memory notes was not carried over, and why. |

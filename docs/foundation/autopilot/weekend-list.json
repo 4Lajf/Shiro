@@ -382,7 +382,8 @@
    "title": "The nightly plan's order and its opening to every show",
    "registry": [
     "9.11",
-    "8.33"
+    "8.33",
+    "3.26"
    ],
    "decisions": [
     "R355",
@@ -536,7 +537,11 @@
    "registry": [
     "9.4",
     "8.77",
-    "9.10"
+    "9.10",
+    "3.6c",
+    "4.10",
+    "8.41",
+    "8.57"
    ],
    "decisions": [
     "R356"
@@ -574,7 +579,8 @@
    "registry": [
     "9.5",
     "8.76",
-    "8.55"
+    "8.55",
+    "3.6d"
    ],
    "decisions": [],
    "repo": "server",
@@ -673,7 +679,8 @@
     "9.16",
     "9.17",
     "9.18",
-    "9.19"
+    "9.19",
+    "3.7"
    ],
    "decisions": [],
    "repo": "none",
@@ -777,7 +784,8 @@
    "title": "The untrusted default and the seeder line",
    "registry": [
     "9.30",
-    "1a"
+    "1a",
+    "1.9"
    ],
    "decisions": [
     "R335",
@@ -848,7 +856,15 @@
    "title": "Everything on the confirm page",
    "registry": [
     "9.21",
-    "9.42"
+    "9.42",
+    "1.1",
+    "8.18",
+    "8.35",
+    "8.59",
+    "8.61",
+    "8.63",
+    "8.64",
+    "9.35"
    ],
    "decisions": [
     "R368"
@@ -1436,41 +1452,6 @@
    "done_means": "Ten named examples written for you."
   },
   {
-   "state": "parked",
-   "attempts": 0,
-   "try_limit": 2,
-   "may_touch_red": [],
-   "must_not_touch": [],
-   "id": "p1-1-32-intro-detector-pages",
-   "title": "The intro/ending detector (another project) waits for your review pages",
-   "registry": [
-    "1.32"
-   ],
-   "decisions": [
-    "R329"
-   ],
-   "repo": "none",
-   "owner": "owner",
-   "colour": "never",
-   "size_hours": 0,
-   "paths": [],
-   "parked_why": "Yours (R329: \"I will do them\"): only you answer those review pages.",
-   "questions": [
-    {
-     "id": "p1-1.32",
-     "question": "The intro/ending detector's review pages of batches 6 and 7 still wait for your answers (another project, not Shiru).",
-     "examples": [
-      "Batch 6 review page: your answers are not on record (you wrote on 6 Nov \"I'll do them soon\").",
-      "Batch 7 review page: the same.",
-      "Waiting on them: that project's scoring, its next freeze and the push of its branch; until then it is idle."
-     ]
-    }
-   ],
-   "done_means": "Not worked on.",
-   "proof_needed": "log",
-   "answered_note": "His to-do, not a choice: R329 \"I will do them\"."
-  },
-  {
    "state": "todo",
    "attempts": 0,
    "try_limit": 2,
@@ -1514,7 +1495,8 @@
     "2.13",
     "2.16",
     "2.19",
-    "2.20"
+    "2.20",
+    "2.1"
    ],
    "decisions": [],
    "repo": "none",
@@ -2927,6 +2909,75 @@
    "try_limit": 2,
    "may_touch_red": [],
    "must_not_touch": [
+    "config/shiru-commit.json and every config/pin-* file: the version is NOT switched on (red line 16)",
+    "Any existing test of the live version",
+    "src/live/rank-*.mjs (red line: one list per episode)",
+    "The hold of the version in force: its 28 One Piece episodes (518-572) and Hamefura 1-12 stay held unless the comparison shows the new pick is better"
+   ],
+   "id": "p3-3-1-curated-many-files",
+   "title": "A curated download with many files is judged file by file, not as the one episode its first file names",
+   "registry": [
+    "3.1"
+   ],
+   "decisions": [
+    "R356"
+   ],
+   "repo": "server",
+   "owner": "matcher",
+   "colour": "green",
+   "size_hours": 6,
+   "paths": [
+    "src/shiru/**",
+    "test/*.test.mjs",
+    "test/lib/**",
+    "test/fixtures/**"
+   ],
+   "after": [
+    "matcher-next-version"
+   ],
+   "after_why": "One matcher line: built on top of the next version.",
+   "cases": "ONE PIECE 423-457: the curated Season 13 pack was listed under its first file's name and refused as the wrong episode (35 episodes; row 39 of anime-release-index/.local/matcher/fault-table-1113.md: \"NOT FIXED, not built\"; the version live since 13 Nov 14:06 only goes around it with the season search). Read along, not to be changed by this item: the 28 held One Piece episodes 518-572 (row 22: the new pick and the held pack both have 6 seeders, so the hold stays) and the one hidden-test pack 3.1 names as still unproven.",
+   "check": "Commits on the server repo's weekend line tagged [item:p3-3-1-curated-many-files]; a proof log with FULLCHECK_EXIT=0 from the server's full check (handbook 04, job e step 5: verdict PASS, 0 new real and 0 new unclear wrong rows, recall PASS); and as --seen the comparison read by name (job e step 4): every episode that loses its download, named by show, obscure shows apart, wrong picks 0, both sides on the same data. Lost must be 0 or each named with a reason the owner accepted (\"deleted from its site\", \"nobody sharing\"). A test shows a curated download of many files judged per file: ONE PIECE 423-457 each get their own file of the Season 13 pack without the season search.",
+   "seen": "The comparison read by name, saved as --seen. Not switched on.",
+   "proof_needed": "seen",
+   "done_means": "A curated download with many files is judged file by file; ONE PIECE 423-457 get the Season 13 pack by that path too; full check passed; not switched on.",
+   "proof_marker": [
+    "FULLCHECK_EXIT=0"
+   ]
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [],
+   "id": "p3-3-6a-two-unread-airing",
+   "title": "The two airing shows of 3.6a nobody read by name: Sore Ike! Anpanman 1419-1421 and GROTESQQQUE 1",
+   "registry": [
+    "3.6a"
+   ],
+   "decisions": [
+    "R330"
+   ],
+   "repo": "none",
+   "owner": "matcher",
+   "colour": "read",
+   "size_hours": 2,
+   "paths": [],
+   "check": "Each read by name on the replay of the next version and on the live server's stored answer: Sore Ike! Anpanman (AniList 1960) 1419, 1420, 1421 and GROTESQQQUE (AniList 178972) 1, the two of the 17 shows of 3.6a that the matcher chat's airing table of 13 Nov (anime-release-index/.local/matcher/airing-table-1113.md) marks \"not re-read\" and \"not read\". Each: delivers, or nothing was released (with what was searched), or the fault in one line. Faults go to the ledger. Commit \"none\".",
+   "proof_needed": "measure",
+   "done_means": "Both shows read by name: delivers, nothing released, or the fault named.",
+   "after": [
+    "matcher-next-version"
+   ],
+   "after_why": "Read on the next version's replay."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
     "Nothing is changed on the live server or its machine: reads only, through the heavy-job lock for anything that reads gigabytes or runs for minutes (handbook 04, job g); no heap walk"
    ],
    "id": "p4-4-1-fix-version-gains",
@@ -3290,7 +3341,8 @@
     "8.5",
     "8.37",
     "8.51",
-    "9.40"
+    "9.40",
+    "3.9"
    ],
    "decisions": [
     "R-ONCE",
@@ -3348,7 +3400,8 @@
    "id": "p4-4-13-conversion",
    "title": "The one-time run that makes the list file for all 268,325 episodes, and its import on the live server",
    "registry": [
-    "4.13"
+    "4.13",
+    "3.10"
    ],
    "decisions": [
     "R-ONCE"
@@ -3392,7 +3445,8 @@
    "id": "p4-4-14-app-reads-list-file",
    "title": "The app reads the episode's list file and orders and filters it itself (wired into the release window and the automatic download)",
    "registry": [
-    "4.14"
+    "4.14",
+    "3.23"
    ],
    "decisions": [
     "R-ONCE",
@@ -6306,42 +6360,6 @@
    "try_limit": 2,
    "may_touch_red": [],
    "must_not_touch": [],
-   "id": "p5-5-78-intro-detector",
-   "title": "The intro/ending detector: four lines wait on your review pages",
-   "registry": [
-    "5.78"
-   ],
-   "decisions": [
-    "R329"
-   ],
-   "repo": "none",
-   "owner": "owner",
-   "colour": "never",
-   "size_hours": 0,
-   "paths": [],
-   "parked_why": "Yours: you said you do the review pages of batches 6 and 7 yourself (R329); that project is outside both repos.",
-   "questions": [
-    {
-     "id": "p5-5-78-intro-detector-a",
-     "question": "Your review answers for batches 6 and 7; then these four:",
-     "examples": [
-      "The storage clean-up rule for run media.",
-      "The pre-registered improvements to score.",
-      "The notes that sit on a branch only.",
-      "A labelling rule to apply."
-     ]
-    }
-   ],
-   "proof_needed": "log",
-   "done_means": "Not worked on.",
-   "answered_note": "His to-do first (R329), then the four lines."
-  },
-  {
-   "state": "parked",
-   "attempts": 0,
-   "try_limit": 2,
-   "may_touch_red": [],
-   "must_not_touch": [],
    "id": "p5-5-79-behaviour-bench",
    "title": "The behaviour benchmark for chats and the clean-up of the rule files",
    "registry": [
@@ -9174,33 +9192,33 @@
    "may_touch_red": [],
    "must_not_touch": [],
    "id": "p9-9-44-github-and-other-pc",
-   "title": "Four things for the weekend PC that only you can do",
+   "title": "What only you set up on the weekend PC",
    "registry": [
     "9.44"
    ],
    "decisions": [
-    "R368"
+    "R368",
+    "R376"
    ],
    "repo": "none",
    "owner": "owner",
    "colour": "never",
    "size_hours": 0,
    "paths": [],
-   "parked_why": "Yours (R368: \"they are good and stay\"): purchases, accounts and sign-ins.",
+   "parked_why": "Yours (R368, R376): the set-up and the sign-ins on the other PC. GitHub Pro with the protected main line and a second login without admin rights are dropped by your word (R376: \"we wont do that\").",
    "questions": [
     {
-     "question": "Done before the weekend starts?",
+     "question": "Set up on the other PC before the weekend starts?",
      "examples": [
-      "Buy GitHub Pro and switch on the protected main line for both repos. Until then the weekend PC can push to a main line if a chat goes round the kit's refusal.",
-      "A second GitHub login (or a restricted token) without admin rights for the other PC.",
-      "The Claude app's set-up on the other PC.",
-      "The sign-in to Coolify in a browser on the other PC."
+      "The Claude app, set up on the other PC.",
+      "The other programs the weekend needs there, and the sign-in to Coolify in a browser on that PC.",
+      "Dropped, not asked: GitHub Pro with the protected main line, and a second GitHub login without admin rights (R376: \"we wont do that\")."
      ]
     }
    ],
    "done_means": "Not worked on.",
    "proof_needed": "log",
-   "answered_note": "His to-dos (R368): GitHub Pro with the protected main line; a login without admin rights; the Claude app on the other PC; the Coolify sign-in there."
+   "answered_note": "His to-dos (R368, R376): the Claude app and the other programs on the other PC, and the Coolify sign-in there. GitHub Pro and the second login are dropped (R376)."
   },
   {
    "state": "parked",
@@ -9280,28 +9298,21 @@
    "may_touch_red": [],
    "must_not_touch": [],
    "id": "p9-9-48-cloudflare-archive",
-   "title": "A Cloudflare rule and the removed helper files",
+   "title": "The archive of removed helper files",
    "registry": [
     "9.48"
    ],
    "decisions": [
-    "R372"
+    "R372",
+    "R382"
    ],
    "repo": "none",
    "owner": "owner",
    "colour": "never",
    "size_hours": 0,
    "paths": [],
-   "parked_why": "Yours: a change in your Cloudflare account, and deletes (red line 19). The packing list is set-up before the weekend.",
+   "parked_why": "Yours: deletes (red line 19). The packing list is set-up before the weekend. Its Cloudflare question is answered: /scoreboard.json is not added (R382: \"i asked if we should add it and you said no\").",
    "questions": [
-    {
-     "question": "Add the two addresses to the Cloudflare rule that lets Cloudflare answer from its own copy?",
-     "examples": [
-      "/airing-arrivals.json: recorded as seen working on 13 Nov 05:35 (item 1.37).",
-      "/scoreboard.json: whether it was added is not checked.",
-      "The text: .local/coordinator-audit-2026-11-12/cloudflare-rule-for-owner.md."
-     ]
-    },
     {
      "question": "Delete the archive of removed helper files and the files held back?",
      "examples": [
@@ -9312,7 +9323,7 @@
    ],
    "done_means": "Not worked on.",
    "proof_needed": "log",
-   "answered_note": "Question 1 is his to-do (R177, R329): add /scoreboard.json to the Cloudflare rule. Question 2 is choice Z6."
+   "answered_note": "The Cloudflare question is answered and taken off (R382). What is left is choice Z6: delete the archive and the files held back, or not."
   },
   {
    "state": "parked",
