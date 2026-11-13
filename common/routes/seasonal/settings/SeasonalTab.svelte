@@ -20,7 +20,9 @@
   $: quiet = settings.seasonal.quietHours || { start: '01:00', end: '08:00' }
   $: quietEnabled = !!settings.seasonal.quietHours
 
-  let usenetSetupOpen = false
+  // The bar "Set up Usenet" stays where it is whether Usenet is on or off (it used to vanish when Usenet was switched on, and
+  // everything under it jumped up). With Usenet on, the section starts opened.
+  let usenetSetupOpen = !!settings?.seasonal?.usenet?.enabled
   /** The built-in downloader's news-server account (`usenet.provider`). @param {Record<string, any>} patch */
   function setProvider (patch) {
     settings.seasonal.usenet = { ...settings.seasonal.usenet, provider: { ...DEFAULT_SEASONAL.usenet.provider, ...(settings.seasonal.usenet.provider || {}), ...patch } }
@@ -93,7 +95,7 @@
 </SettingCard>
 
 <SettingCard title="Quiet Hours" description="No automatic checks and no download notifications between these times.">
-  <div class="d-flex align-items-center justify-content-end flex-wrap quiet-row">
+  <div class="quiet">
     <div class="custom-switch fit-content">
       <input
         type="checkbox"
@@ -111,28 +113,34 @@
       <label for="seasonal-quiet-enabled">{quietEnabled ? 'On' : 'Off'}</label>
     </div>
     {#if quietEnabled}
-      <label class="text-muted mb-0" for="seasonal-quiet-start">From</label>
-      <input
-        id="seasonal-quiet-start"
-        class="form-control bg-dark w-120"
-        type="time"
-        value={quiet.start}
-        on:change={(e) => {
-          settings.seasonal.quietHours = { ...quiet, start: e.currentTarget.value }
-          persist()
-        }}
-      />
-      <label class="text-muted mb-0" for="seasonal-quiet-end">to</label>
-      <input
-        id="seasonal-quiet-end"
-        class="form-control bg-dark w-120"
-        type="time"
-        value={quiet.end}
-        on:change={(e) => {
-          settings.seasonal.quietHours = { ...quiet, end: e.currentTarget.value }
-          persist()
-        }}
-      />
+      <div class="quiet-times">
+        <label class="field mb-0">
+          <span class="field-label">From</span>
+          <input
+            id="seasonal-quiet-start"
+            class="form-control bg-dark w-full"
+            type="time"
+            value={quiet.start}
+            on:change={(e) => {
+              settings.seasonal.quietHours = { ...quiet, start: e.currentTarget.value }
+              persist()
+            }}
+          />
+        </label>
+        <label class="field mb-0">
+          <span class="field-label">To</span>
+          <input
+            id="seasonal-quiet-end"
+            class="form-control bg-dark w-full"
+            type="time"
+            value={quiet.end}
+            on:change={(e) => {
+              settings.seasonal.quietHours = { ...quiet, end: e.currentTarget.value }
+              persist()
+            }}
+          />
+        </label>
+      </div>
     {/if}
   </div>
 </SettingCard>
@@ -160,9 +168,9 @@
       </button>
     </div>
     {#if !SUPPORTS.isAndroid}
-      <input type="url" class="form-control bg-dark mw-100 text-truncate" readonly value={settings.seasonal.downloadPath || ''} placeholder="Same as Download Location" />
+      <input type="url" class="form-control bg-dark mw-100 text-truncate" readonly value={settings.seasonal.downloadPath || ''} placeholder="Download Location" />
     {:else}
-      <input type="text" class="form-control bg-dark mw-100 text-truncate" value={settings.seasonal.downloadPath || ''} disabled={true} placeholder="Same as Download Location" />
+      <input type="text" class="form-control bg-dark mw-100 text-truncate" value={settings.seasonal.downloadPath || ''} disabled={true} placeholder="Download Location" />
     {/if}
     <div class="input-group-prepend">
       <button type="button" use:click={clearDownloadPath} disabled={!settings.seasonal.downloadPath} class="btn btn-danger btn-square input-group-append px-5 d-flex align-items-center" title="Use the Download Location">
@@ -180,7 +188,7 @@
   stacked={true}
   class="fix-search"
 >
-  <div class="w-full" style="max-width: 52rem;">
+  <div class="form-block">
     <PerShowOverridesPanel mode="embedded" forceOpen={true} />
   </div>
 </SettingCard>
@@ -193,19 +201,17 @@
     Optional. Usenet is a paid download network, separate from torrents. With it Shiru can also download episodes from there, when you choose one yourself and automatically. You need an account with a Usenet provider, or the app SABnzbd or NZBGet.
   </p>
 
-  {#if !settings.seasonal.usenet?.enabled}
-    <button
-      type="button"
-      class="btn setup-toggle bg-dark-light rounded px-20 mb-15 wm-1200 w-full d-flex align-items-center font-size-16 font-weight-semi-bold shadow-none border-0"
-      aria-expanded={usenetSetupOpen}
-      use:click={() => { usenetSetupOpen = !usenetSetupOpen }}
-    >
-      <span class="text-left text-truncate">Set up Usenet</span>
-      <svelte:component this={usenetSetupOpen ? ChevronUp : ChevronDown} class="ml-auto flex-shrink-0" size="2.2rem" />
-    </button>
-  {/if}
+  <button
+    type="button"
+    class="btn setup-toggle bg-dark-light rounded px-20 mb-15 wm-1200 w-full d-flex align-items-center font-size-16 font-weight-semi-bold shadow-none border-0"
+    aria-expanded={usenetSetupOpen}
+    use:click={() => { usenetSetupOpen = !usenetSetupOpen }}
+  >
+    <span class="text-left text-truncate">Set up Usenet</span>
+    <svelte:component this={usenetSetupOpen ? ChevronUp : ChevronDown} class="ml-auto flex-shrink-0" size="2.2rem" />
+  </button>
 
-  {#if settings.seasonal.usenet?.enabled || usenetSetupOpen}
+  {#if usenetSetupOpen}
     <SettingCard title="Enable Usenet" description="Turn on once a Usenet provider, SABnzbd or NZBGet is filled in below.">
       <div class="custom-switch fit-content">
         <input
@@ -222,7 +228,7 @@
       </div>
     </SettingCard>
 
-    <SettingCard title="Torrent or Usenet First" description="When an episode can be downloaded both ways: which one a click uses, and which one automatic downloads use when both are equally good.">
+    <SettingCard title="Torrent or Usenet First" description="When an episode can be downloaded both ways: which one a click uses, and which one automatic downloads use when both are equally good. Automatic: the torrent when people are sharing it.">
       <select
         class="form-control bg-dark w-250 mw-full text-truncate"
         value={settings.seasonal.usenet.preferDelivery || 'auto'}
@@ -234,7 +240,7 @@
           persist()
         }}
       >
-        <option value="auto">Automatic (torrent when people are sharing it)</option>
+        <option value="auto">Automatic</option>
         <option value="torrent">Torrent</option>
         <option value="usenet">Usenet</option>
       </select>
@@ -243,17 +249,17 @@
     <!-- Owner 2026-11-01: "What is a news provider? it does not explain that and for what it is needed". The built-in downloader reads
          these (`usenet.provider`, usenetReady.js); nothing could set them before. -->
     <SettingCard title="Usenet Provider" description="The paid account your Usenet downloads come from. With one, Shiru downloads them itself; without one, they go to SABnzbd or NZBGet." stacked={true}>
-      <div class="d-flex flex-column fields">
-        <div class="d-flex flex-wrap align-items-end fields">
+      <div class="form-block form-rows">
+        <div class="form-row provider-server">
           <label class="field mb-0">
             <span class="field-label">Server</span>
-            <input type="text" class="form-control bg-dark w-250 mw-full" placeholder="news.example.com" autocomplete="off"
+            <input type="text" class="form-control bg-dark w-full" placeholder="news.example.com" autocomplete="off"
               value={settings.seasonal.usenet.provider?.host || ''}
               on:change={(e) => setProvider({ host: e.currentTarget.value.trim() })} />
           </label>
           <label class="field mb-0">
             <span class="field-label">Port</span>
-            <input type="number" min="1" max="65535" class="form-control text-right bg-dark w-100" placeholder="563"
+            <input type="number" min="1" max="65535" class="form-control text-right bg-dark w-full" placeholder="563"
               value={settings.seasonal.usenet.provider?.port ?? 563}
               on:change={(e) => setProvider({ port: Number(e.currentTarget.value) || 563 })} />
           </label>
@@ -263,22 +269,22 @@
             <label for="seasonal-usenet-tls">Secure</label>
           </div>
         </div>
-        <div class="d-flex flex-wrap align-items-end fields">
+        <div class="form-row provider-account">
           <label class="field mb-0">
             <span class="field-label">Username</span>
-            <input type="text" class="form-control bg-dark w-200 mw-full" autocomplete="off"
+            <input type="text" class="form-control bg-dark w-full" autocomplete="off"
               value={settings.seasonal.usenet.provider?.user || ''}
               on:change={(e) => setProvider({ user: e.currentTarget.value.trim() })} />
           </label>
           <label class="field mb-0">
             <span class="field-label">Password</span>
-            <input type="password" class="form-control bg-dark w-200 mw-full" autocomplete="off"
+            <input type="password" class="form-control bg-dark w-full" autocomplete="off"
               value={settings.seasonal.usenet.provider?.pass || ''}
               on:change={(e) => setProvider({ pass: e.currentTarget.value })} />
           </label>
           <label class="field mb-0">
             <span class="field-label">Connections</span>
-            <input type="number" min="1" max="50" class="form-control text-right bg-dark w-100" placeholder="8"
+            <input type="number" min="1" max="50" class="form-control text-right bg-dark w-full" placeholder="8"
               value={settings.seasonal.usenet.provider?.connections ?? 8}
               on:change={(e) => setProvider({ connections: Math.max(1, Math.min(50, Number(e.currentTarget.value) || 8)) })} />
           </label>
@@ -287,12 +293,12 @@
     </SettingCard>
 
     <SettingCard title="Usenet App" description="SABnzbd or NZBGet on this computer or your network. Used when no provider is set, and for downloads that need repair or unpacking." stacked={true}>
-      <div class="d-flex flex-column fields">
-        <div class="d-flex flex-wrap align-items-end fields">
+      <div class="form-block form-rows">
+        <div class="form-row app-address">
           <label class="field mb-0">
             <span class="field-label">App</span>
             <select
-              class="form-control bg-dark w-150 mw-full text-truncate"
+              class="form-control bg-dark w-full text-truncate"
               value={settings.seasonal.usenet.client || 'sabnzbd'}
               on:change={(e) => {
                 settings.seasonal.usenet = {
@@ -310,7 +316,7 @@
             <span class="field-label">Address</span>
             <input
               type="url"
-              class="form-control bg-dark w-300 mw-full text-truncate"
+              class="form-control bg-dark w-full text-truncate"
               placeholder="http://127.0.0.1:8080"
               value={settings.seasonal.usenet.clientUrl || ''}
               on:change={(e) => {
@@ -320,26 +326,14 @@
             />
           </label>
         </div>
-        <div class="d-flex flex-wrap align-items-end fields">
-          <label class="field mb-0">
-            <span class="field-label">Key or password (from that app's settings)</span>
-            <input
-              type="password"
-              class="form-control bg-dark w-300 mw-full text-truncate"
-              value={settings.seasonal.usenet.clientApiKey || ''}
-              on:change={(e) => {
-                settings.seasonal.usenet = { ...settings.seasonal.usenet, clientApiKey: e.currentTarget.value.trim() }
-                persist()
-              }}
-            />
-          </label>
-          {#if settings.seasonal.usenet.client === 'nzbget'}
-            <!-- NZBGet signs a caller in by user name and password (SABnzbd by its key alone). -->
+        {#if settings.seasonal.usenet.client === 'nzbget'}
+          <!-- NZBGet signs a caller in by user name and password (SABnzbd by its key alone). -->
+          <div class="form-row">
             <label class="field mb-0">
               <span class="field-label">User name (NZBGet's own is nzbget)</span>
               <input
                 type="text"
-                class="form-control bg-dark w-150 mw-full text-truncate"
+                class="form-control bg-dark w-full text-truncate"
                 autocomplete="off"
                 value={settings.seasonal.usenet.clientUsername || ''}
                 on:change={(e) => {
@@ -348,12 +342,26 @@
                 }}
               />
             </label>
-          {/if}
+          </div>
+        {/if}
+        <div class="form-row app-key">
+          <label class="field mb-0">
+            <span class="field-label">Key or password (from that app's settings)</span>
+            <input
+              type="password"
+              class="form-control bg-dark w-full text-truncate"
+              value={settings.seasonal.usenet.clientApiKey || ''}
+              on:change={(e) => {
+                settings.seasonal.usenet = { ...settings.seasonal.usenet, clientApiKey: e.currentTarget.value.trim() }
+                persist()
+              }}
+            />
+          </label>
           <label class="field mb-0">
             <span class="field-label">Category</span>
             <input
               type="text"
-              class="form-control bg-dark w-150 mw-full text-truncate"
+              class="form-control bg-dark w-full text-truncate"
               placeholder="Optional"
               value={settings.seasonal.usenet.category || ''}
               on:change={(e) => {
@@ -387,16 +395,59 @@
   .usenet-settings {
     margin-top: 3rem;
   }
-  .quiet-row {
+  /* Quiet Hours: the switch at the column's right edge; switched on, the two times under it, half the column each. */
+  .quiet {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
     gap: 1rem;
   }
-  .fields {
+  .quiet-times {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 1rem;
+    width: 100%;
+  }
+  /* A card that lays out its own fields ("Fix the search", "Usenet Provider", "Usenet App"): one block of one width, every
+     row filling it, so the three end at the same right edge. A narrow window stacks cards, and the block takes the full width
+     as the control column does there (SettingCard.svelte). */
+  .form-block {
+    width: 52rem;
+    max-width: 100%;
+  }
+  @media (max-width: 768px) {
+    .form-block {
+      width: 100%;
+    }
+  }
+  .form-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+  .form-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+    align-items: end;
+  }
+  .form-row.provider-server {
+    grid-template-columns: minmax(0, 1fr) 10rem auto;
+  }
+  .form-row.provider-account {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 10rem;
+  }
+  .form-row.app-address {
+    grid-template-columns: 15rem minmax(0, 1fr);
+  }
+  .form-row.app-key {
+    grid-template-columns: minmax(0, 1fr) 15rem;
   }
   .field {
     display: flex;
     flex-direction: column;
     gap: 0.4rem;
+    min-width: 0;
   }
   .field-label {
     font-size: 1.3rem;
@@ -410,8 +461,11 @@
   .setup-toggle {
     height: 5rem;
   }
+  /* A full-width bar: under the pointer it only gets lighter. The app's buttons grow there, which pushed this one 18 px out
+     of both sides of the cards. */
   .setup-toggle:hover {
     background-color: var(--dark-color-very-light) !important;
+    scale: 1 !important;
   }
   /* The panel's own "Fix the search" heading would repeat the card's title right above it. */
   :global(.fix-search .ov-embedded .ov-head) {

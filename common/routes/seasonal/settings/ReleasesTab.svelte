@@ -84,6 +84,7 @@
     class="form-control bg-dark w-md-400 w-full"
     type="text"
     aria-label="Preferred groups"
+    spellcheck="false"
     placeholder="e.g. SubsPlease, Erai-raws"
     value={settings.seasonal.groups.join(', ')}
     on:change={(e) => {
@@ -152,6 +153,7 @@
     class="form-control bg-dark w-md-400 w-full"
     type="text"
     aria-label="Blacklisted groups"
+    spellcheck="false"
     value={(settings.seasonal.blacklistGroups || []).join(', ')}
     placeholder="e.g. HorribleSubs, FFF"
     on:change={(e) => {
@@ -167,19 +169,22 @@
 <!-- One trust setting (owner 2026-11-03: "only one level and one setting"): Nyaa's flag on the uploader, a release listed on SeaDex
      (owner 2026-11-06: "SeaDex is trusted (also make that clear in the trust settings)"), plus the groups the user adds by name
      ("a derived from name release group not like a trusted nyaa flag on an account"); safety checks run on all three. -->
-<SettingCard title="Trusted Uploads" description="Trusted means: the uploader is marked as trusted on Nyaa, the upload is listed on SeaDex (a site where fans pick the best version), or it carries the name of a group you add here. A group you add is recognised only by its name in the file name, so anyone can upload under it. &quot;Untrusted Downloads&quot; decides when automatic downloads take the rest. Safety checks run on every download.">
+<SettingCard title="Trusted Downloads" description="Trusted means the uploader is marked as trusted on Nyaa, the download is listed on SeaDex (a site where fans pick the best version), or it carries the name of a group you add here. A group you add is recognised only by its name in the file name, so anyone can upload under it; safety checks run on every download.">
   <div class="d-flex flex-column fields w-md-400 w-full">
-    <input
-      class="form-control bg-dark w-full"
-      type="text"
-      id="seasonal-trusted-groups"
-      aria-label="Trusted groups"
-      value={(settings.seasonal.trustedGroups || []).join(', ')}
-      placeholder="Trusted groups, e.g. ASW, Judas"
-      on:change={(e) => setTrustedGroups(e.currentTarget.value)}
-    />
     <div class="field">
-      <label class="field-label mb-0" for="seasonal-allow-untrusted">Untrusted Downloads</label>
+      <label class="field-label mb-0" for="seasonal-trusted-groups">Trusted Groups</label>
+      <input
+        class="form-control bg-dark w-full"
+        type="text"
+        id="seasonal-trusted-groups"
+        spellcheck="false"
+        value={(settings.seasonal.trustedGroups || []).join(', ')}
+        placeholder="e.g. ASW, Judas"
+        on:change={(e) => setTrustedGroups(e.currentTarget.value)}
+      />
+    </div>
+    <div class="field">
+      <label class="field-label mb-0" for="seasonal-allow-untrusted">Untrusted Downloads, Taken Automatically</label>
       <select
         class="form-control bg-dark w-full text-truncate"
         id="seasonal-allow-untrusted"
@@ -207,7 +212,7 @@
   </div>
 </SettingCard>
 
-<SettingCard title="Allow Re-encodes" description="Download a group's re-encode of another group's upload. Often lower quality.">
+<SettingCard title="Allow Re-encodes" description="Download a group's re-encode of another group's download. Often lower quality.">
   <div class="custom-switch fit-content">
     <input
       type="checkbox"

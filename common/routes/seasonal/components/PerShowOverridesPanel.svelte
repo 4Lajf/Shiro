@@ -298,7 +298,7 @@
           class="form-control bg-dark"
           type="number"
           min="1"
-          placeholder="Number from the AniList link"
+          placeholder="Number at the end of the show's AniList address"
           bind:value={addIdDraft}
           on:keydown={(e) => { if (e.key === 'Enter') resolveAddId() }}
         />
@@ -316,7 +316,7 @@
       </div>
 
       {#if !rows.length}
-        <div class="text-muted font-size-13 py-10">No search fixes yet — add a show or open Fix the search from a poster.</div>
+        <div class="text-muted font-size-13 py-10">No search fixes yet.</div>
       {:else}
         <div class="ov-list">
           {#each rows as row (`ov:${row.id}`)}
