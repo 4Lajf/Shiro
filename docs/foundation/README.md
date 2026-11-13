@@ -10,7 +10,7 @@ A new chat reads this page first and then the page its task touches. Nothing is 
 |---|---|
 | [01-what-the-app-is.md](01-what-the-app-is.md) | What the app promises and how it is built. A draft the owner has not yet confirmed. |
 | [02-decisions.md](02-decisions.md) | Every decision and rule the owner stated, in plain words, with his own words beside each, and whether the app keeps it today. |
-| `check.py` | A script: fails when page 02 and the detailed rules list (`.local/owner-rules-checklist.md`, which also holds how each rule is checked) no longer name the same rules. Run it after writing a new decision into both. |
+| `check.py` | A script: fails when page 02 and the detailed rules list (`docs/foundation/owner-rules-checklist.md`, which also holds how each rule is checked) no longer name the same rules. Run it after writing a new decision into both. |
 | [03-state.md](03-state.md) | What is published and what runs on the server right now, and what has not been seen working. |
 | [04-open-work.md](04-open-work.md) | Everything that is open: questions for the owner, faults, unfinished work, plans. The only list work is picked from. |
 | [05-how-we-work.md](05-how-we-work.md) | The working rules every chat follows. |

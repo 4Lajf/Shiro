@@ -21,14 +21,14 @@ Written 2026-11-12, late evening. This is the list of what you decided, in plain
 
 ## Counts
 
-- Rules in the checklist: **359** (R1 to R357, plus R-ONCE and R128b). All are in this file, each once (checked by a script: missing 0, duplicated 0).
+- Rules in the checklist: **368** (R1 to R366, plus R-ONCE and R128b). Since 13 Nov the checklist is in the repo: `docs/foundation/owner-rules-checklist.md`. All are in this file, each once (checked by a script: missing 0, duplicated 0).
 - By state, counted by the foundation's check on 2026-11-13 at 12:45 over all 364 lines of this file (the 354 checklist rules, N1 to N7 and W1 to W3): **KEPT 156**, **PROCESS 79**, **PARTLY 69**, **NOT BUILT 28**, **BROKEN 13**, **UNCLEAR 10**, **REPLACED 9** (N5 settled at 13:35 the same day). On 2026-11-12 it was KEPT 115, PARTLY 39, BROKEN 7, NOT BUILT 4, PROCESS 54, UNCLEAR 56, REPLACED 5 of 280.
 - What each count means today: KEPT is "in the code", not "seen working" (the line says where it was also seen). PARTLY names its missing part on the line. BROKEN: the 13 are six about which download is tried first (R118, R119, R239, R269, R287, R290: the next matcher version and the ranking work), two about a hand-picked resolution (R233, R286), two about one ready-made list per episode that the app only re-orders (R-ONCE, R99), and R2, R4 and R203 (server data on the PC, made-up numbers, answers under a second). NOT BUILT: 28, of which 13 are your answers of 13 Nov midday and 7 your rulings of that morning.
 - The 10 UNCLEAR: seven aims with no single check (R157, R181, R216, R154, R178, R182, R107), two that need a look at a running app (R7, R174) and one not re-read (R319, what the updater checks). All ten are on your second confirm page (`.local/foundation-choices/choices-2.html`) since 13 Nov 13:35, each with a proposed check.
 - Not in the checklist: **7** decisions of the evening of 2026-11-12 (N1 to N7) and **3** working rules the audit proposed (W1 to W3, PROCESS).
 - The last section lists **27** points that were unclear; you ruled on all of them on 2026-11-13.
 - Section 13 holds your **54** rulings of 2026-11-13 (R279 to R332).
-- Section 14 holds your **25** answers of 2026-11-13 (R333 to R352 at midday, R353 and R354 at about 13:45, R357 at 13:28, R355 at about 15:20, R356 at about 15:40).
+- Section 14 holds your **34** answers of 2026-11-13 (R333 to R352 at midday, R353 and R354 at about 13:45, R357 at 13:28, R355 at about 15:20, R356 at about 15:40, R358 to R366 at about 16:00 on the unattended weekend).
 
 ## Sources
 
@@ -673,6 +673,16 @@ From your replies in the coordinator chat. Where one differs from an older line,
 - **No release the server once delivered may drop out. Losing a release is a loss even when the episode still has another download.** — "yes but we still are losing releases and we shouldnt do that" (2026-11-13) · R356 · STATE: BROKEN (1,002 downloads the server once delivered are no longer offered as an answer: 174 downloads in 930 episodes of 143 shows, counted by the server chat on 13 Nov; the repairs are open-work item 9.25 and the items it names; nothing of it is built)
 
 - **Audits and other heavy work may run on Opus 5.5.** — "you can run the audits and other heavy work on opus 5.5" (2026-11-13) · R357 · STATE: PROCESS (the six audits, the verification and the check of the stopped state of 13 Nov ran on it; written down, not enforced by a check)
+
+- **The other PC gets the keys and every tool the chats may need: the unattended run is set up to succeed, not starved.** — "actually it can get the key i want to setup the agents for sucess so we will end up in something usefull at the end of it, share every tool the agents may need" (2026-11-13) · R358 · STATE: NOT BUILT (the first design withheld every key; changed)
+- **Everything the other PC needs that is not on GitHub is packed into one zip that you extract there.** — "so pack it all to the zip and i will extract it like do whatever you need to really" (2026-11-13) · R359 · STATE: NOT BUILT (the packing and setup tools are being built on 13 Nov)
+- **The guardrails are built today, not over the weekend.** — "your timings are always wrong so i bet we can finish it by today" (2026-11-13) · R360 · STATE: PROCESS (in work since 13 Nov 16:10)
+- **The live server during the unattended weekend: the two pieces checked on 13 Nov are deployed before you leave; after that nobody deploys.** — "yes (to: "You deploy the two pieces checked today before you leave, then nobody touches it")" (2026-11-13) · R361 · STATE: NOT BUILT (the deploy waits for the afternoon's run to leave the server)
+- **No spending cap on rented machines for the weekend.** — "unlitikmed across both machines" (2026-11-13) · R362 · STATE: PROCESS (read as: both rented-machine accounts, no cap; what was spent is still reported per run)
+- **The unattended run has a check that stops it from running in circles.** — "also design check to stop yourself from running in circles" (2026-11-13) · R363 · STATE: NOT BUILT (specified in `autopilot/SPEC.md`: no item done and no commit for 6 hours while work is open, a third try at the same item, the same failure three times, or more than 60 new ledger entries in a day sets the stop)
+- **All watchdogs and standing goals are cleared.** — "clear all watchdogs goals etc" (2026-11-13) · R364 · STATE: KEPT (13 Nov: the coordinator's half-hourly watchdog prompt is deleted; you cleared the standing "keep executing" goal yourself; the four other chats were told to delete theirs)
+- **The whole project and what the chats know is made portable, so work can start fresh on another PC, and again on this PC after the weekend, without depending on what an old chat remembers.** — "make this entire repository and session knowledege portable i want to launch it from another PC a new so i won't trip on the same old knowledge this chat has and i will also want to do the same on this pc after the weekend" (2026-11-13) · R365 · STATE: NOT BUILT (a handbook in the repo, the rules list moved into the repo, a zip and a setup tool: in work on 13 Nov)
+- **The autopilot design is built on the whole history of the project, not on one day.** — "go even further back and expand this plan with the findings" (2026-11-13) · R366 · STATE: PROCESS (three reads of the history on 13 Nov: your own words since July, every way the work failed and whether a written rule stopped it, every incident with damage or cost)
 
 ## Replaced decisions (history)
 
