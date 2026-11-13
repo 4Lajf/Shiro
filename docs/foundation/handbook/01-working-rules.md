@@ -216,7 +216,7 @@ Where these rules and `05-how-we-work.md` differ, his later words win. On 13 Nov
 - Why: on 10 and 11 Nov a push chained after a failing test went out.
 - WRITTEN ONLY.
 
-**5.6 Server changes pass their check on rented machines before they go live; a new matcher version passes the server's full check even when he says "ship now".** Server changes are gated on the exact commit (the server repo's gate runs the whole suite and a container test on rented machines). Before any server hand-over, docs too, run the content tests: `node --test test/no-shiru-paths.test.mjs test/no-committed-secrets.test.mjs test/env-example.test.mjs` (they need no installed packages). When a change touches `tools/daytona/`, also run on the PC the tests that need Python (the rented machines have none and skip them).
+**5.6 Server changes pass their check on rented machines before they go live; a new matcher version passes the server's full check even when he says "ship now".** Server changes are gated on the exact commit (the server repo's gate runs the whole suite and a container test on rented machines). Before any server hand-over, docs too, run the content tests: `node --test test/no-shiru-paths.test.mjs test/no-committed-secrets.test.mjs test/env-example.test.mjs` (they need no installed packages). When a change touches `tools/daytona/`, also run on the PC the tests that need Python (the rented machines have none and skip them): `node --test $(grep -l "hasPython\|no python here\|Daytona venv" test/*.mjs)` (the coordinator's command; the three markers checked in `<server>/test` on 13 Nov). Never write a PC path (`D:/Projekty/Shiru/...`) in a server comment outside `src/shiru`: name the file in words (on 11 Nov two such comments passed green gates and failed `no-shiru-paths` later).
 - His words: "Yes, the check first. "Merge fast" still holds for everything else on the server." (2026-11-13, his pick on the confirm page, from `02-decisions.md`) · R311
 - Why: on 4, 8 and 11 Nov "docs only" merges broke the content tests; on 4 Nov an ungated change went live.
 - ENFORCED BY the server's publish guard (`src/live/publish-guard.mjs`: refuses to publish a build from an older matcher or without its comparison report; file present, behaviour carried over, not re-checked) and by the gate when it is run.
@@ -349,12 +349,12 @@ Where these rules and `05-how-we-work.md` differ, his later words win. On 13 Nov
 
 ## 9. The live server
 
-**9.1 Until he says the server is in production: merge and deploy finished work fast, check after, report the result.** No staging, no quiet windows, no "risk" questions to him about shipping before the check. Exception: rule 5.6 (a new matcher version passes its full check first).
+**9.1 Until he says the server is in production: merge and deploy finished work fast, check after, report the result.** No staging, no quiet windows, no "risk" questions to him about shipping before the check. Exceptions: rule 5.6 (a new matcher version passes its full check first, R311); and for the unattended weekend of 14-15 Nov nothing lands on a main line and nothing is deployed after the two pieces checked on 13 Nov (R361, R368: "You deploy the two pieces checked today before you leave, then nobody touches it", answered "yes"). The gates, the content tests and his other rules still hold: "not prod" is about caution, never about skipping a rule check.
 - His words: "make whatever changes you need you dont needto becautios becuase this is no prod enviroment / merge every fix and everything now" (2026-11-11, from `02-decisions.md`); "oh shut up itsn ot a risk becuase the server is notiin production i tolf you that already" (2026-11-12, checked); "merge and ship everything NOW" (2026-11-12, checked) · R137
 - Why: evenings were staged around quiet windows for a server nobody uses yet.
 - WRITTEN ONLY.
 
-**9.2 The coordinator presses Redeploy itself; before it, check that nothing runs inside the server.** Tell the chats whose server jobs a restart would hit. Run `python D:/Projekty/Shiru/.local/scripts/predeploy_check.py` (exit 2: a job is running inside the live container, do not deploy). A deploy replaces the container and kills every job in it.
+**9.2 The coordinator presses Redeploy itself; before it, check that nothing runs inside the server.** Suspended for the unattended weekend (R361, R368, rule 9.1). After every redeploy, watch `/status` for a start that does not come up or repeats, and roll back at once if it does (one redeploy crash-looped on 7 Nov until a second press). Tell the chats whose server jobs a restart would hit. Run `python D:/Projekty/Shiru/.local/scripts/predeploy_check.py` (exit 2: a job is running inside the live container, do not deploy). A deploy replaces the container and kills every job in it.
 - His words: "im giving you permission to redeploy anytime using your built in browser" (2026-11-07, checked); "but i have you many times permission so you can click yourself" (2026-11-09, checked) · R89
 - Why: faster searches waited hours for a click he had allowed; on 10 Nov a deploy killed a running check.
 - ENFORCED BY `predeploy_check.py` when it is run (it fails by itself; running it is a habit). The script lives in `.local` on the old PC.
@@ -381,7 +381,7 @@ Where these rules and `05-how-we-work.md` differ, his later words win. On 13 Nov
 
 ## 10. Deleting and links
 
-**10.1 Before any recursive delete, find and remove the links first.** On Windows a folder can hold junctions and links that point into real data; a recursive delete (`rm -rf`, `git worktree remove --force`, `Remove-Item -Recurse`) goes through them and empties the target. List links with two tools (see `02-this-machine.md`), delete each link alone, then the rest. An empty listing from one untested tool is not proof. Never link irreplaceable data into a throwaway folder.
+**10.1 Before any recursive delete, find and remove the links first.** On Windows a folder can hold junctions and links that point into real data; a recursive delete (`rm -rf`, `git worktree remove --force`, `Remove-Item -Recurse`) goes through them and empties the target. List links with two tools (see `02-this-machine.md`), delete each link alone, then the rest. An empty listing from one untested tool is not proof. Never link irreplaceable data into a throwaway folder. After any removal near a link's target, check inside the target (for pnpm: the package folders under `node_modules/.pnpm/<pkg>/node_modules/`), not its top-level count: on 7 Nov the top level still counted 973 entries while 230 package folders inside `.pnpm` were empty.
 - No words of his: a session's rule
 - Why: 18 Aug a recursive delete went through a junction and destroyed a test corpus with no copy; 29 Oct a near miss; 12 Nov four packages of the main checkout were emptied (after the rule was written).
 - WRITTEN ONLY (the autopilot design proposes a command guard for this; not built).
@@ -435,6 +435,90 @@ The product rules for screens and words (which words, which order, how dates rea
 **12.5 A stand-in for a library copies the real one's shape.** Where the code depends on object identity, number of calls or order, read the library's source and copy that shape. When what a viewer types or pastes changes shape, test it through the page's own input field.
 - No words of his: a session's rule
 - Why: on 12 Nov two Watch Together faults reached `master` with green tests.
+- WRITTEN ONLY.
+
+## 13. Server and matcher work
+
+Added 13 Nov 2026 (evening) from the server project's own memory notes (`C:/Users/4Lajf/.claude/projects/D--Projekty-anime-release-index/memory-aside-2026-11-13/`, on the old PC only), which no page carried before. Where each of those notes went: `00-what-was-dropped.md` section 7. File paths below were checked to exist on 13 Nov unless marked otherwise; tools under `.local/` exist only on the old PC unless the bundle brought them.
+
+**13.1 The hidden test set stays hidden in every printout.** Every per-show line a tool prints, a file lists, a page shows or a message names goes through the hidden-set filter first, and only the count of dropped lines is shown. Put the filter into the tool that makes the sample or the printout, not into the message afterwards. Lists used only as job input may hold those shows but are never printed. Before publishing a page, run `python <app>/.local/scripts/holdout-page-check.py <files>` (counts only; its `anidb` and `named` counts must be 0). The tools are in 05, "The hidden test set and the matcher's tools".
+- No words of his: the server repo's own rule (`<server>/CLAUDE.md`, "Evaluation discipline") and a session's lessons
+- Why: on 11 Nov the first filter was itself wrong (it tested AniList ids against a file of AniDB ids), and one chat's samples, drawn from live data with no filter, had named 362 hidden shows over its transcript.
+- ENFORCED BY the filter tool's own size checks (`holdout_ids.py` stops if the hidden set's sizes change; read 13 Nov), only when the tool is used. Using it: WRITTEN ONLY.
+
+**13.2 A cause is "found" only from a run of the pipeline itself, with the count it explains.** A reading of code, of stored rows or of a standalone probe is sent with "suspected" as its first word, with the run that would settle it. A fix to the matcher's per-file check is probed through the delivery plan (`manifestInspection` in `src/shiru/common/modules/seasonal/grab/candidateInspection.js`, as `test/lib/native-scene-year-run.mjs` does), because the plan picks files before the check sees them; a gain is stated only after a replay.
+- No words of his: a session's rule (the coordinator's, 11 Nov: "a cause goes to me as 'found' only from a run of the pipeline itself, with the count")
+- Why: on 11 Nov three causes read from code or rows were each wrong, one reached him; on 12 Nov a file-check fix "worth up to 80 episodes" in a probe gained 0 in the pipeline.
+- WRITTEN ONLY.
+
+**13.3 An estimate built on "candidates exist" is not a number yet.** Count distinct downloads, not episodes; read whether the matcher tried each one and why not; hand-read about 40 sampled rows by name. Until then write "not measured", no range.
+- No words of his: a session's rule
+- Why: on 12 Nov "300 to 1,200 episodes" from 2,336 undelivered episodes with an untried seeded download was called the biggest lever; 98 % of those downloads were never tried for other reasons (one raw download of other episodes sits in every episode's pool of a long show).
+- WRITTEN ONLY.
+
+**13.4 Before changing what a field means, read who writes it and who reads it.** Grep every reader of a returned field before changing its value; when anything decides on it, add a new field for display. Before reporting what a result field means, open the code that writes it and quote the two things it compares. Before adding a field to a stored record, look for hashes or equality over the whole record.
+- No words of his: a session's rule
+- Why: on 10 Nov a wording fix to the walk's `reason` switched off the Usenet step (it opens only on certain reasons, `NZB_FALLBACK_ENDINGS` in `verifiedSelection.js`; the display field is now `shownReason`); on 11 Nov a misread compare field reversed a conclusion sent to the coordinator; adding one field to the server's AniList query would have marked all ~22,666 stored entries as changed (`entryHash` in `src/live/metadata-overlay.mjs` hashes the whole entry).
+- WRITTEN ONLY.
+
+**13.5 A fix round starts from a read sample of real failures.** Before building a recall fix, read about 60 answers of the failure bucket (spread over popularity and over single episodes and packs), bucket why each failed, and send the buckets with counts and one example each before building. Readings by a helper are "model-judged". Tools: `<server>/.local/matcher/tools/unproven_triage.py`, `refused_sample.py`.
+- No words of his: a session's rule (approved by the coordinator, 10 Nov)
+- Why: on 10 Nov half of an apparent loss of 22,000 episodes was not real (episodes a film does not have; downloads of another show rightly refused).
+- WRITTEN ONLY.
+
+**13.6 Before a before-and-after replay: the whole suite, on every branch the change lands on.** Run `node --test test/*.test.mjs` in a worktree pinned at the commit (never one being edited) on each branch a change is carried to, and the tests that import every module the change touches. A check decided by the new rule itself ("file number = episode, 63 of 63") is self-certified.
+- No words of his: a session's rule (the coordinator's, 11 Nov)
+- Why: on 11 Nov a "+63, 0 lost" round broke an older guard test only the whole suite held; a change tested on one branch broke two assertions on the other.
+- WRITTEN ONLY.
+
+**13.7 Reading a replay or the row comparison: every changed row by name, in both runs.** A row that "no longer differs" can be a right download that stopped being delivered. Count "another download" rows per show and read by name the shows where a whole family of downloads stopped being tried. A change that can only refuse is measured on every stored answer delivered by the route it narrows. A rule that changes how an entry's season is read gets a probe on that entry's season-named packs before it is merged.
+- No words of his: a session's rule (the coordinator's, 11 Nov: "a parity row is read by name before it is called fine"); his R330 rule 1.8 asks the same show by show
+- Why: on 11 Nov two lost right downloads were reported as "two rows no longer differ"; on 12 Nov an episode replay showed 0 One Piece losses while every season-named One Piece pack was refused (only the server's full check saw it).
+- WRITTEN ONLY.
+
+**13.8 A speed change keeps the same answers, proven.** Profile first and count calls (wall times on a busy PC vary by about 30 %); key anything kept between calls by content, never by array identity; hand out frozen results, not copies that drop properties; then the file-check tests, the self-tests and suite on a rented machine, and a before-and-after replay with 0 changed rows. Keep the speed change as its own commit.
+- No words of his: a session's rule (the coordinator's: speed work MUST keep the same answers)
+- Why: on 12 Nov a reuse in the file check changed answers twice before tests caught it (`test/file-check-reuse.test.mjs` now guards it).
+- WRITTEN ONLY.
+
+**13.9 Prove the wire with a real call; after a deploy read what was delivered.** Before a hand-over, run every server entry point that reaches the changed code once for real, with a time limit that reports "never returned" (`test/answer-path.test.mjs` is the pattern); anything that queues is checked for being called from inside the same queue. A counter fed by hand in a test does not test its wiring: one test sends a real request through the server's own handler (the container test is the place). After a deploy, read the stored answers by hour (answers, delivered, "no result" with an empty pool) right after the start and again about an hour later; "0 delivered in an hour while answers are made" is an alarm whatever other counters say. A speed-up read on live is reported only after the output was shown to be the same size and right.
+- No words of his: a session's rule (the coordinator's, 12 Nov: "after any deploy a check on DELIVERED answers, not on asked counts")
+- Why: on 12 Nov three live faults in one day: a header read back as nothing; a fill that waited on its own queue and stopped every lane for 17 minutes; and from 05:57 to 09:40 every answer came out empty while the counters said "it judges".
+- WRITTEN ONLY. The read by hour: job (c) step 5 of `04-recurring-jobs.md`.
+
+**13.10 A change to the server's start script is handed over only after a real start.** For `scripts/vps-server.mjs`, `deploy/coolify/entrypoint.sh` or anything they run at load: the whole suite on a rented machine (it holds `test/server-starts.test.mjs`, which runs the real script to its last line) and the container test, both named in the hand-over. A green suite and `node --check` say nothing about a top-level script no test runs.
+- No words of his: a session's rule (the coordinator's MUST, 12 Nov)
+- Why: on 12 Nov a line read `env` 34 lines above `const env = process.env` (line 148 on 13 Nov): every start crashed; only the gate's container test caught it.
+- WRITTEN ONLY.
+
+**13.11 Tests for the server run on its rented machines too.** A test that starts a child process loading the matcher passes `cwd` set to the repo and `SHIRU_BENCHMARK_NETWORKING_STUB: '1'` in its environment (copy the start from `test/usenet-untrusted.test.mjs`), and the child sets an offline `fetch`. Changed test files run once on a rented machine (Linux, no internet) before the hand-over. Tests count, never time: no assertion on milliseconds.
+- No words of his: a session's rule (the coordinator's, 12 Nov)
+- Why: on 12 Nov a test passed every PC run and turned a gate red: its child loaded the real network code and on a machine with no internet printed nothing for 240 s.
+- WRITTEN ONLY.
+
+**13.12 No disk work on the server's main thread.** A `/status` field or anything on a request path reads a value already in memory; a database query over a whole table, a read of a big file or a directory walk runs in the job that owns the data, in slices, and `/status` shows that job's last result with its time.
+- His words: "so fix it or at least plan to fix it when capacity allows" (2026-11-11, relayed by the coordinator, about "any heavy disk job can pause the machine"; not on the decisions page as such; nearest there: R141, R203)
+- Why: on 11 Nov a 2.8 s freeze came from a 1 KB read waiting on the disk while an import wrote 20,000 small files; on 12 Nov one new `/status` count held the main thread 6.8 s after a start.
+- WRITTEN ONLY.
+
+**13.13 Never record or print command lines on the server.** Container events only for start and die; no capture of every program's arguments on the host; before printing a raw line of a host-wide record, print counts first and cut to the leading fields. A secret found in a file of yours: rewrite the file without it at once and tell the owner what it was and how long it stays valid; only he can revoke it.
+- No words of his: a session's rule (rule 8.5's)
+- Why: on 12 Nov a recorder stored the command lines of Coolify's deploy helper, which carry a GitHub token for an hour, and one grep printed a still-valid token into a chat.
+- WRITTEN ONLY.
+
+**13.14 Freeze reports give two counts: the server's own freezes and the machine's stops.** A thread's processor time read from the system is billed even while the host does not run the core; call time "our own work" only from the sampling profile's samples for those seconds. The goal "no freeze over 1 s" is worked on the first kind only; no more probes whose only purpose is evidence for the provider.
+- His words: "i wont send it becuase that would mean jumping to higher tier so if nothing cna be done that we cant do anything about it" (2026-11-12, relayed by the coordinator)
+- Why: on 12 Nov a 2.8 s freeze showed about 1.9 s of "processor time" while the profile showed the thread ran about 0.3 s.
+- WRITTEN ONLY.
+
+**13.15 Nothing "final" from an answer that was not an answer.** A stored final verdict (gone, never ask again, gave up) needs a real answer from the source about that item; a paused host, a rate limit, a budget, a cap, a time-out or an error means "not asked" and is never a try. Since R341, a torrent its site answers "not found" for while the site is up is simply gone. Before adding any "done for good" state, say who can undo it.
+- His words: "doing anything as final is scary maybe we should likmit those cases to minimum, across the whole app?" (2026-11-11) · R125, R341
+- Why: on 11 Nov 1,289 downloads were refused for good after a site was paused for ten minutes, and adult-site downloads were marked deleted after being asked on the main site.
+- WRITTEN ONLY.
+
+**13.16 Big reads on the server run beside it, never in it.** A read that takes a core or about a gigabyte runs in a throwaway container with the data volume mounted read-only, at low priority, under the heavy-job lock (`03-how-it-fits-together.md`); a script that computes on the server checks the lock itself and exits unless it is free. One scan of the answers writes one line per row with every field, so follow-up questions are answered on the PC. A script run against the live image is checked against the live image's code, not the branch's. After stopping a local job that ran over SSH, list and stop its remote processes too (an SSH command without a terminal keeps running on the server).
+- No words of his: sessions' rules (the coordinator's of 10 and 12 Nov, and a chat's self-audit of 10 Nov)
+- Why: on 10 Nov 4-6 minute reads inside the live container ran beside the freezes being measured; on 12 Nov SSH jobs queued on the lock stayed on the server after their chat stopped them.
 - WRITTEN ONLY.
 
 ---

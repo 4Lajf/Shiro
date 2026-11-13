@@ -14,7 +14,9 @@ the timestamps of the logs under `<app>/.local/jobs/` and the chats' own logs, r
 - Long jobs run in the background; never wait in the foreground. Read the log's own exit line, not the shell's exit code.
 - One working branch per chat; it and its worktree are deleted in the turn its work is on `master` (checked by content:
   `git merge-tree --write-tree master <branch>` gives master's own tree).
-- The server is not in production (owner, 12 Nov): merge and deploy fast, check after, report the result.
+- The server is not in production (owner, 12 Nov): merge and deploy fast, check after, report the result. Except: a new matcher
+  version passes the server's full check first (R311), and during the unattended weekend of 14-15 Nov nobody deploys (R361, R368;
+  `01-working-rules.md` rule 9.1).
 
 ---
 
@@ -142,6 +144,12 @@ server that can run `docker` (the login is in `HOST` of `<app>/.local/scripts/pr
    (start time and build, `publish ok`, a few named episodes, the scoreboard file); `coord-delivered-check.py` (lanes deliver rows;
    exit 3 = the pipeline rebuilt itself). Then confirm `code.commit` equals the pushed commit and `publish.ok` is true, and rewrite the
    server part of `03-state.md` from what was read.
+6. Read what was DELIVERED, by hour, right after the start and again about an hour later (after the first metadata job has ended;
+   `01-working-rules.md` rule 13.9): on the server host, `python3 pool0_count.py <answers file> <start time in UTC, ISO>` over
+   `live/episode-answers.jsonl` on the data volume (the tool is `<app>/.local/held-replay/tools/pool0_count.py`, copied to the host;
+   read-only, counts only: answers, delivered, "no result" with an empty pool, and episodes that delivered before and now stand empty).
+   **Not run by me**; the tool and the file name were read on 13 Nov. "0 delivered in an hour while answers are made" is an alarm.
+   Within five minutes of the start, the lanes' `asked` counters (`/status` `ops.lanes`) must move: all at zero means stuck.
 
 **How long** (13 Nov, from `coord-deploy3/4/5-1113/wait.log` and the press times in the load chat's note): pressed 13:00 / 14:02:58 /
 14:31:33, new start 13:03:57 / 14:06:23 / 14:34:39, healthy 13:05:50 / 14:07:37 / 14:35:53: about 3.1-3.5 min to the new start and
@@ -305,6 +313,10 @@ scripts cap themselves at 13-14 min). **Cost:** none.
 - **On the machine itself** (SSH): only short read-only looks; anything that reads gigabytes or runs for minutes goes through the
   heavy-job lock (`/root/ri-heavy/ri-heavy run|take …`, `status`). Never a heap walk on the live process (11 Nov: one froze the server
   for about 5 min). Changing a system setting of the server is the owner's own click, even after his yes.
+- **A big read-only analysis** (a core or about a gigabyte: the swarm state, the build's show files, the release database) runs in a
+  throwaway container with the volume mounted read-only, never as `docker exec` inside the live `index` container:
+  `docker run --rm -v <volume>:/data:ro node:22 …` at low priority, under the heavy-job lock (`01-working-rules.md` rule 13.16;
+  carried over from the coordinator's rule of 10 Nov, **not run by me**). Never record command lines on the host (rule 13.13).
 
 ---
 
@@ -353,6 +365,36 @@ scripts cap themselves at 13-14 min). **Cost:** none.
 - Before claiming a complete list of his rules: read his raw messages,
   `python D:/Projekty/Shiru/.local/scripts/extract-owner-messages-full.py <out.jsonl>` (reads every transcript under
   `C:/Users/4Lajf/.claude/projects`; on a new PC those transcripts are not there).
+
+---
+
+## (j) Moving old data off the server or the PC (pixeldrain)
+
+Added 13 Nov evening from the server project's note "archive-to-pixeldrain-then-delete" and his decisions R156 (server data: "maybe can
+you like download stuff off the server and send it to pixeldrain than delete it on the server", 12 Nov) and R381 (the PC's table: "make
+sure it goes to the FILESYSTEM", 13 Nov). The tool and its key: 05, bullet "Moving files off a machine". **Not run by me.**
+
+**Prerequisites:** his word for that data, read at its source (`02-decisions.md`); the key in the environment (`RI_PIXELDRAIN_KEY`,
+never printed, never on a command line; if it is not set, stop: it is his to set); not during a deploy, a load test or the nightly run
+(it starts about 04:04); on the server, the heavy-job lock (`ri-heavy run …`).
+
+**Steps**
+1. Check the exact path: what reads it (a grep of both repos, the gate's input files, open files, the pre-deploy check), whether an
+   earlier ruling on that same path said "pack, verify, remove" (search `04-open-work.md` and `02-decisions.md` for the folder's name),
+   and whether data with no other copy is inside. A later "delete" does not cancel an earlier "archive first".
+2. Pack it into one archive; send big files in pieces (`--piece-mb N`).
+3. `node <server>/scripts/pixeldrain-copy.mjs put --file <archive> --to <folder/name>`: it uploads, reads the file back and compares
+   the checksum; only an equal read-back counts as a copy.
+4. Write the place, size and checksum into a record file under the repo's `.local/` (the 12 Nov one is
+   `<app>/.local/held-replay/pixeldrain-archives-20261112.md`); links are private: never in a commit message or a chat.
+5. Only then remove the original by exact path: links first (`01-working-rules.md` rule 10.1), a guarded variable (`rm -r "${dir:?}"`),
+   free space read before and after.
+
+Never uploaded (R381): keys, sign-ins, cookies, real episode files, the hidden test sets.
+
+**How it has failed before:** 12 Nov 02:24, a server folder was removed on his "delete" while an earlier ruling on that folder said
+"pack, verify, remove": its 32 result files (1,463 MB) went without a copy. 12 Nov, a 4.46 GB archive sent as one piece was killed at
+the container's 2 GB memory limit.
 
 ---
 

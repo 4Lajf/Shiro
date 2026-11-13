@@ -12,6 +12,56 @@ Each fact has its date, where it came from, and a mark:
 
 `<app>` = the app repo, `<server>` = the server repo. No key, token, password, login or private address is written here.
 
+Facts 26a-26d, 32a-32b and 45-56 were added on 13 Nov evening from the server project's own memory notes
+(`C:/Users/4Lajf/.claude/projects/D--Projekty-anime-release-index/memory-aside-2026-11-13/`, old PC only), with the same marks.
+
+## Where to look: if the question is about X, read Y
+
+`01` = `01-working-rules.md`, `02m` = `02-this-machine.md`, `03` = `03-how-it-fits-together.md`, `04` = `04-recurring-jobs.md`,
+`06` = `06-where-each-chat-left-off.md`, `D` = `../02-decisions.md` (his decisions; it wins over every handbook page).
+
+| If the question is about | Read |
+|---|---|
+| what to work on, who picks, what waits for him | `../04-open-work.md` (top); `01` §1; `D` §13 R332 |
+| what the app is for, the big direction, obscure shows | `D` §1; `01` rule 1.8 |
+| which download is right, trust, seeders, size, curated, ranking, Usenet, private trackers, other languages, sources | `D` §2 (one heading each) |
+| automatic downloads | `D` §3 |
+| the release window, its order, rows and sections | `D` §4 |
+| Home, posters, dates and countdowns, look, wording, show data | `D` §5; `01` §12 |
+| Library, Downloads, sharing, player, Watch Together; Settings | `D` §6, §7 |
+| what the server does and never does, speed, rented machines and costs | `D` §8; `03` |
+| the original project, merging its updates | `D` §9; 05 fact 42 |
+| safety and security | `D` §10; `01` rules 8.5, 13.13 |
+| how chats work, one-time orders, his rulings of 13 Nov, replaced decisions, open contradictions | `D` §11, §12, §13, §14, the last two sections |
+| checking his rules before a change, writing a new decision | `01` §2; `04` (i) |
+| numbers, "done", claims, reports | `01` §3 |
+| talking to him: plain words, times, examples, reports | `01` §4 |
+| branches, merging, tests before `master`, lint, Svelte, commits | `01` §5; `04` (a), (b) |
+| long jobs, waiting, background exits, stopping processes | `01` §6; `02m` "Processes" |
+| heavy runs on the PC; nothing of the server's on the PC | `01` §7 |
+| a rented-machine account, its credit, images, limits, deleting machines | `04` (h); 05 "Rented machines (Daytona)"; `01` §8 |
+| a deploy, Redeploy, the pre-deploy check, the weekend freeze | `04` (c); `01` rules 9.1, 9.2; `D` §11 "Merging, deploying and branches" (R361) |
+| the live server: reading it, its limits, heavy reads, freezes | `04` (g); `01` §9 and rules 13.12-13.16; 05 "The server, Cloudflare and the machine"; `06` §4 |
+| deleting, links and junctions | `01` §10; `02m` "Links, junctions and deleting" |
+| helper chats and reviewers | `01` §11 |
+| server and matcher work: causes, estimates, replays, speed changes, start script, tests on rented machines | `01` §13; `04` (e) |
+| the hidden test set | `03` "The hidden test set"; `01` rule 13.1; 05 "The hidden test set and the matcher's tools" |
+| merging an app piece / a server piece | `04` (a) / (b) |
+| a nightly run started by hand | `04` (d); `03` "The nightly run" |
+| a matcher change, start to finish | `04` (e); `06` §3 |
+| a look at the app in a build; test profiles; download folder | `04` (f); 05 facts 36-40 |
+| the foundation's check and the rules list | `04` (i) |
+| uploading files off the PC or the server (pixeldrain) | 05 "The server, Cloudflare and the machine", bullet "Moving files off a machine"; `04` (j) |
+| paths the tools need on a new PC | `04` "Hard-coded paths the tools need"; `02m` |
+| a site's request limit or behaviour (Nyaa, Sukebei, Anime Tosho, Syoboi, AniList, MyAnimeList, ameNZB) | 05 "Nyaa and Sukebei", "Anime Tosho", "The catalogue", "Usenet"; `01` rule 9.6 |
+| our own server's per-caller limits | 05 fact 20; `04` (g) |
+| the app's build, packages, lint, Electron, shared files | 05 "The app's build and tools"; `02m` |
+| words of his found only in old notes | 05 "Words of his found only in old notes" |
+| Windows, Git Bash, PowerShell traps | `02m` |
+| where each chat stopped, branches, owed reads | `06` |
+| what was left out of the old notes and why | `00-what-was-dropped.md`; 05 "Dropped as stale", "Left out on purpose" |
+| a rule he took back | `01` "Reversed: do not follow"; `D` "Replaced decisions" |
+
 ## Nyaa and Sukebei
 
 1. **The RSS search (`?page=rss&q=`) is not a plain text search.** Bare words are prefix matches (`Dan` matches `Dancing`); `(A B C)`
@@ -109,8 +159,22 @@ Each fact has its date, where it came from, and a mark:
 26. **A timed start script that was stopped from the chat's side can stay alive on the PC** and wake later (2026-11-12: it took the
     server's heavy-job lock at 10:10). Before every armed start and at every end, list your own bash/ssh/node processes and end them
     by id. CARRIED OVER.
+26a. **The server's disk: free space under 15 GB shows as a warning on `/status`** (`RI_DISK_WARN_FREE_GB` changes it; the health
+    check itself fails only at its lower floor). CHECKED TODAY: `<server>/src/live/ops.mjs` lines 15-20. The rest (11 Nov, note
+    "disk-growth-measured-and-bounded"): the disk is 145 GB, shared with the owner's other services' images; free space went from 25 to
+    17 GB in one day of deploys and jobs; a deploy leaves about 1.4 GB until Coolify's daily clean-up (about 01:08); each server-side
+    full check left 4.1 GB of inputs and sides, which `<server>/deploy/coolify/gate-archive.sh` packs, verifies and removes (script
+    present, CHECKED TODAY). Readings of folder sizes: `<server>/.local/capacity/server-du-*.txt`. CARRIED OVER.
+26b. **Behind Cloudflare every caller looks like a Cloudflare address**: the real caller is `Cf-Connecting-Ip`, believed only from
+    Cloudflare's own address ranges. CHECKED TODAY: `<server>/deploy/coolify/Caddyfile` lines 40-47. Never let Cloudflare cache a
+    "not judged yet" answer: a cached 404 is shared by everyone (2026-11-09, note "prod-domain-behind-cloudflare"). CARRIED OVER.
+26c. **Coolify's deploy helper runs a git command whose line carries a GitHub token valid for an hour**, so any recorder of command
+    lines on the server stores live tokens (2026-11-12, note "no-command-line-recording-on-server"; rule 13.13 of `01`). CARRIED OVER.
+26d. **On this server a thread's processor time keeps counting while the host is not running its core**, so a freeze can look like
+    seconds of "our own work"; only the sampling profile's samples tell (2026-11-12, note "thread-cpu-time-includes-machine-stops";
+    rule 13.14 of `01`). The provider's host reports no stolen time. CARRIED OVER.
 
-- **Moving files off a machine: the owner's pixeldrain storage, with the project's own tool.** CHECKED TODAY (13 Nov, files and records read; no upload made today). The server repo's `scripts/pixeldrain-copy.mjs put --file <file> --to <folder/name> [--piece-mb N] [--remove-file]` uploads one file to his pixeldrain storage, reads it back and compares the checksum; it counts as a copy only when they are equal, and `--remove-file` removes the local file only after that. The key is read from the environment (`RI_PIXELDRAIN_KEY`); on the server it is in the index container's settings; on the old PC it is the file `<server>/data/cloud/pixeldrain-key` (ignored by git): hand it to the tool through the environment, never print it, never put it on a command line. Done before: 10 Nov from the PC (8 archives read back equal), 12 Nov from the server (the wrappers `pixeldrain_archive.sh` and `pixeldrain_file.sh` under the app repo's `.local/held-replay/tools/`, record `.local/held-replay/pixeldrain-archives-20261112.md`), and every night the server's own backup (`scripts/backup-pixeldrain.mjs`, 03:30). On 12 Nov a 4.46 GB archive sent as one piece was killed at the container's 2 GB memory limit: send large files in pieces. The owner, 13 Nov, when the coordinator instead read pixeldrain's public pages about the free plan: "dont care about it just upload it to our filesystem like you've done many times". Links to the files are private: write the place, size and checksum into a record file, never into a commit message.
+- **Moving files off a machine: the owner's pixeldrain storage, with the project's own tool.** CHECKED TODAY (13 Nov, files and records read; no upload made today). The server repo's `scripts/pixeldrain-copy.mjs put --file <file> --to <folder/name> [--piece-mb N] [--remove-file]` uploads one file to his pixeldrain storage, reads it back and compares the checksum; it counts as a copy only when they are equal, and `--remove-file` removes the local file only after that. The key is read from the environment (`RI_PIXELDRAIN_KEY`); on the server it is in the index container's settings; on the old PC it is the file `<server>/data/cloud/pixeldrain-key` (ignored by git): hand it to the tool through the environment, never print it, never put it on a command line. Done before: 10 Nov from the PC (8 archives read back equal), 12 Nov from the server (the wrappers `pixeldrain_archive.sh` and `pixeldrain_file.sh` under the app repo's `.local/held-replay/tools/`, record `.local/held-replay/pixeldrain-archives-20261112.md`), and every night the server's own backup (`scripts/backup-pixeldrain.mjs`, 03:30). On 12 Nov a 4.46 GB archive sent as one piece was killed at the container's 2 GB memory limit: send large files in pieces. The same tool's `harness --data /data [--to harness] [--keep 2]` packs the server's check inputs (the gate's and the comparison's) as one tar, uploads, verifies and removes copies older than `--keep` days (CHECKED TODAY: header of `scripts/pixeldrain-copy.mjs`). The steps for old server data: `04-recurring-jobs.md` job (j). The owner, 13 Nov, when the coordinator instead read pixeldrain's public pages about the free plan: "dont care about it just upload it to our filesystem like you've done many times". Links to the files are private: write the place, size and checksum into a record file, never into a commit message.
 
 ## Rented machines (Daytona)
 
@@ -132,6 +196,14 @@ Each fact has its date, where it came from, and a mark:
 32. **The nightly run's machine sizing:** one machine per 4,000 due episodes, at most 24 machines, at most 40,000 episodes a night,
     30 min wait for a machine, default account a5. CHECKED TODAY: `<server>/deploy/coolify/rolling-rejudge.sh` (`PER_BOX=4000`,
     `RI_ROLLING_BOXES_MAX` 24, `RI_ROLLING_MAX_PAIRS` 40,000, `RI_ROLLING_WAIT_MIN` 30, `RI_ROLLING_DAYTONA_ACCOUNT` a5).
+32a. **A replay worker that fills its machine's disk can die unseen**: on 2026-11-11 eight machines stalled about 2 hours because each
+    shard's uncompressed output plus the inputs outgrew the image's small disk, and the worker could not even write its exit code
+    (note "daytona-workers-die-silently-on-full-disk"; CARRIED OVER). Since then the rebuild runner calls a worker stuck when its output
+    and log have not grown for 20 minutes (`STALL_MIN = 20`, `--stall-min`; CHECKED TODAY: `<server>/tools/daytona/run_pipeline_rebuild.py`
+    line 343). Size shards so output and inputs fit the disk.
+32b. **The rented machines' suite runs the whole `test/*.test.mjs`; there is no option to run only some files.** CHECKED TODAY:
+    `<server>/tools/daytona/run_selftests.py` line 100 (`--index-tests`). A chat once narrowed it in an uncommitted local copy; check
+    the tool again before relying on a narrower run.
 
 ## The app's build and tools
 
@@ -174,6 +246,62 @@ Each fact has its date, where it came from, and a mark:
 44. **The gate's old input files are still read**: the server's v2 gate (`tools/daytona/gate/gate.sh`) reads `round30/fixF/sf.txt` and
     `gate_all.py` counts sets from old `hunt-*`/`review5wa` case files. "Old by date" is not "unused" (2026-11-06: a clean-up deleted
     them and a gate died). CARRIED OVER, NOT RE-CHECKED.
+
+## The hidden test set and the matcher's tools
+
+Added 13 Nov 2026 (evening) from the server project's notes; where each note went: `00-what-was-dropped.md` section 7.
+
+45. **The hidden test set's file holds AniDB ids, not AniList ids**: `<server>/data/holdout/frozen.json` has `holdoutAids` (2,110) and
+    `devAids` (5,185); the hidden shows as AniList ids are `holdoutAids` mapped through `<server>/data/catalog.json`, 2,105 ids. Never
+    walk the file for numbers and never test AniList ids against it directly (on 11 Nov that made every hidden-set count of the day
+    wrong). CHECKED TODAY: the filter tool asserts these three sizes (`holdout_ids.py` lines 28-29); the file itself was not opened.
+46. **The filter tools** (rule 13.1 of `01`): `<server>/.local/matcher/tools/holdout_ids.py` (`holdout_ids()`) and `holdout_ids.mjs`
+    (`holdoutIds()`), `showprint.py` (prints a show line or "hidden"); `<app>/.local/held-replay/tools/holdout_pipe.py` (put at the end
+    of the same command: drops lines naming a hidden show, prints how many); `<app>/.local/scripts/holdout-page-check.py <files>` (for
+    pages: counts only). CHECKED TODAY that all exist (not in git; on another PC only if the bundle brought `.local`).
+47. **The matcher chat's reading tools** are in `<server>/.local/matcher/tools/`: `ab_diff.py` and `changed_detail.py` (changed rows of a
+    replay, hidden shows filtered, counts only), `unproven_triage.py` and `refused_sample.py` (rule 13.5), `server_side_diff.sh <A> <B>`
+    (compares two sides of the server's full check when its own compare step exits 10 without a difference; note
+    "matcher-state-file-and-resume"). CHECKED TODAY that they exist; their behaviour: CARRIED OVER.
+48. **The Usenet step opens only on certain endings of the walk**: `NZB_FALLBACK_ENDINGS` in
+    `<server>/src/shiru/common/modules/seasonal/grab/verifiedSelection.js` line 1865; the reason a viewer sees is the separate
+    `shownReason` (`src/live/answer-detail.mjs` line 296). CHECKED TODAY. Changing `reason` itself switches the Usenet step (rule 13.4).
+49. **Files are chosen before they are proven**: the delivery plan (`deliveryPlan.js`, `seasonalManifestIntentFileSelection`, its
+    `inTargetSeason` at line 1217) drops files before the per-file check sees them; a probe goes through `manifestInspection`
+    (`candidateInspection.js` line 36), as `test/lib/native-scene-year-run.mjs` does. CHECKED TODAY (both in `<server>/src/shiru/…/grab/`).
+50. **Nyaa's trusted flag weighs 60 in the ranking** (`sortEngine.js` lines 78 and 132, CHECKED TODAY), while a release's group is read
+    from its NAME, so a fake upload under a known group's name gets that group's points. The fake-name audit is
+    `<app>/.local/untrusted-security-audit-2026-11-11/security-audit.md` (present). Its two protections (between releases claiming the
+    same group, the flagged or curated one first; an untrusted upload under a normally trusted group's name is never the automatic
+    pick) are live in the matcher version of 12 Nov by R306's state line in `02-decisions.md`. CARRIED OVER, NOT RE-CHECKED in the code.
+51. **The server's full check takes `--nzb-max-spend`** for its Usenet step (`<server>/tools/daytona/server_job.sh` line 6; default $1.20
+    in `gate/gate_all.py` line 1773; CHECKED TODAY). Set it from the last passing run's log line `nzb-dt: … est $Y (cap X)`
+    (`gate/nzb_daytona.py` writes the prefix), not from a first try: on 5 Nov a copied cap of $0.35 against an estimate of $0.396 was
+    refused after 41 minutes ($0.23 lost). CARRIED OVER.
+
+## Words of his found only in old notes
+
+Found on 13 Nov in the old memory notes; **not found on `02-decisions.md`** by a search for their words. They are leads, not rules:
+the coordinator checks each against his raw messages and, if they are his, writes them into `02-decisions.md` (only that page holds
+his decisions). Each says how it was passed on.
+
+52. **AutoGrab: best overall and also the most consistent with what the show already got, while the release window keeps variety.**
+    "can we like alligb the modal and autograb search cause i think that fundamentally the autograb should pick the release that will
+    be best overall and also the most seemless and consistent (the same sub group size preferences etc) while we are maintaining high
+    variety of releases" (2026-11-01, relayed verbatim by the coordinator; app note "autograb-continuity-first"). Nearest on the page:
+    R211, R280 (the last-used group is only preferred, never waited for).
+53. **The waste audit of 6 Nov was approved as a batch**: "Yes, fix them" (2026-11-06; app note "waste-audit-items-owner-approved").
+    Its items are numbered B1 onward; for example B14 made the update check hourly instead of every 5 minutes. Before calling one of our
+    changes "no recorded reason" (for instance while preparing to take the original project's updates, R182), check whether it came
+    from that batch; on 11 Nov the hourly check was wrongly given back to the original's 30 minutes and had to be restored.
+54. **Releases of the old index from before the matcher moved to the server are never shown as stale**: "Keep them hidden"
+    (2026-11-06, a button answer, server note "stale-hides-pre-shiru-rows"; 185,254 such rows then). A stale row needs a receipt from
+    the matcher (`src/live/build-import.mjs`, `src/cloud/site.mjs`). Whether such rows still exist after R294: not checked.
+55. **The hidden test set: keep all 2,105 shows and report two scores every time; a matcher change counts only if neither score
+    drops.** His answer "yeah" to that question (2026-11-11, relayed by the coordinator; server note "split-episode-files-order").
+56. **A bump in hardware is on the table when measurements show it is needed**: "if you determine we need a bump in hardware tell me"
+    (2026-11-07, about 02:30 his time, relayed; server note "no-more-cpu-first"). It sits beside R69 (every other way first) and R95
+    (advice only from a finished measurement); R178 rules out a higher hosting tier.
 
 ## Dropped as stale
 

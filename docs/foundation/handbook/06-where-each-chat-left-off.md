@@ -111,6 +111,9 @@ count of 9 Nov answers that deliver and still wait for a file list (`RI_BUILD=1 
 **Traps**
 - A deploy kills every job in the container. The hand-started run must be finished (or only waiting for machines) before a deploy.
 - The decisions this chat made on the owner's behalf are entries #163-#166 of `<app>/.local/held-replay/held-replay-decisions.md`.
+  That file (present, checked 13 Nov) is the server chat's whole log of questions it decided for him since 7 Nov, each with its data
+  and how to undo it (#1-#64 by 10 Nov). Those are the chat's decisions, never his words; under R332 new unclear questions wait for him
+  instead (server note "held-replay-decisions-log-location").
 - The run started at 14:41 is called 12,557 episodes in the server chat's note and 12,568 in `03-state.md` and `04-open-work.md`:
   read the real count in its `job.log`.
 
@@ -164,7 +167,11 @@ Cangqiong: Nian Fan 4 48/60/61, Girls und Panzer: Motto Love Love Sakusen desu! 
 **Traps**
 - A replay runs on recorded search results of 9 Nov and cannot fetch file lists that were not stored: "no file list" in a replay is
   not a verdict on live.
-- The matcher chat's own running notes: `<server>/.local/matcher/state.md` (append-only; the last block is "13 Nov 15:32").
+- The matcher chat's own running notes: `<server>/.local/matcher/state.md` (append-only; the last block is "13 Nov 15:32"). It gets
+  one line before every long step (what runs, where its log is, what comes next). After any restart read its last lines, then each
+  log's last-write age and the process list, before saying anything runs. Replays are resumable: the same command into the same out
+  folder runs only the shards with no `done-<k>.json`; a new job needs a new out folder (server note "matcher-state-file-and-resume",
+  10 Nov; carried over, not re-checked).
 - `tools/gen-arm.sh` points at a folder that no longer exists and an account out of credit; use `tools/ab.sh`.
 - Never open or print the hidden test set (`<server>/data/holdout/frozen.json`).
 
@@ -183,7 +190,10 @@ chat's older record files of 10-12 Nov (`cg-cpu.txt`, `docker-events.txt`, `io-s
 **Where the data is:** `<server>/.local/load-under-1s/` (not in git): `ssh-1113/raw-final/` (everything copied from the server, 12:53 to
 15:22:50), the per-second, per-core and per-container records, the outside probe files, the server's own freeze lists per version,
 results so far (`ssh-1113/table-a.txt`, `why-a.txt`), the tools (`sec_rec.py`, `net_rec.py`, `ssh_merge.py`, `ssh_table.py`,
-`ssh_why.py`, `freeze_calendar.py`) and the chat's running record `state.md`. Times in `vcpu-gaps`, `cg-cpu` and `main-watch` files are
+`ssh_why.py`, `freeze_calendar.py`) and the chat's running record `state.md`. Older records in the same folder (since 10 Nov; server
+note "load-under-1s-records-location"): the climb log `hillclimb-load-under-1s.md`, the freeze watch files `live-stalls-<sha>.jsonl`,
+the outside timing `viewer-wait-<sha>.jsonl`, and `freeze_report.py` (one command per check-in: `python freeze_report.py --started
+<server startedAt> live-stalls-*.jsonl`). The folder, the climb log, `state.md` and `freeze_report.py` exist (checked 13 Nov). Times in `vcpu-gaps`, `cg-cpu` and `main-watch` files are
 UTC (add one hour).
 
 **The interim result (13:09 to 15:09, with its limits):** the server's own list holds no freeze of 1 s or more outside the three starts;
