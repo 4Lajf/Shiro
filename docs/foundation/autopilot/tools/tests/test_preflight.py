@@ -152,6 +152,23 @@ class PreflightTests(unittest.TestCase):
         self.assertIn('The hidden test set', out)
         self.assertIn('note    The model: set it to Opus 5.5 (claude-opus-5-5) before the coordinator starts', out)
 
+    def test_electron_program_missing_then_present(self):
+        # 13 Nov: a set-up installed every package and Electron's program was absent; the check must say so.
+        app = self.paths['app']
+        write(app / 'package.json', '{}')
+        (app / '.git').mkdir(parents=True)
+        (app / 'node_modules').mkdir()
+        pkg = app / 'electron' / 'node_modules' / 'electron'
+        write(pkg / 'install.js', '')
+        line = [c for c in pf.repo_checks(self.paths, quick=True) if c.name == 'electron program']
+        self.assertEqual(len(line), 1)
+        self.assertFalse(line[0].ok)
+        self.assertIn('node install.js', line[0].line)
+        write(pkg / 'path.txt', 'electron.exe')
+        write(pkg / 'dist' / 'electron.exe', 'x')
+        line = [c for c in pf.repo_checks(self.paths, quick=True) if c.name == 'electron program']
+        self.assertTrue(line[0].ok)
+
     def test_bad_usage(self):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(pf.main(['--no-such-flag']), 3)

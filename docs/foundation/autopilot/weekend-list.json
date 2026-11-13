@@ -1390,14 +1390,15 @@
     "test/*.test.mjs",
     "test/lib/**"
    ],
-   "check": "A commit on the server repo's weekend line tagged [item:p4-4-11-list-maker-given]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0); and a comparison of the lists of 300 recorded episodes before and after, 0 different. Not deployed (red line 15). The capacity chat's notes with its 300-episode comparison (its tool and the episodes) are in the copy, in the server repo's `.local/capacity/` (fetched back from the owner's pixeldrain storage on 13 Nov at 22:34 and equal, by size and checksum, to what was uploaded there at 18:47).",
+   "check": "A commit on the server repo's weekend line tagged [item:p4-4-11-list-maker-given]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0); and a comparison of the lists of 300 recorded episodes before and after, 0 different. Not deployed (red line 15). The capacity chat's notes with its 300-episode comparison (its tool and run logs; the list of the 300 episodes is `data/harness/tmp/load/pass/pairs-orders300.txt`) are in the copy, in the server repo's `.local/capacity/` (fetched back from the owner's pixeldrain storage on 13 Nov at 22:34 and equal, by size and checksum, to what was uploaded there at 18:47).",
    "seen": "cannot be seen until deployed: stays 'tests only'",
    "proof_needed": "log",
    "proof_marker": [
     "GATE_EXIT=0"
    ],
    "start_from": "commit e7c1e59f in .local/parked-work/server-matcher-next-version.bundle (ref refs/heads/claude/matcher-next-pin-r28)",
-   "done_means": "The list maker takes what it reads as an argument; every list the same as before; checks pass. Not live."
+   "done_means": "The list maker takes what it reads as an argument; every list the same as before; checks pass. Not live.",
+   "files_in_copy": "In the copy (added after the confirming audit of 13 Nov): the 300 recorded episodes of the before-and-after comparison: the server repo's `data/harness/tmp/load/pass/pairs-orders300.txt`; the 291 MB answers pack: the server repo's `data/kept/answers-pipeline-20261109-275bddf2/`."
   },
   {
    "state": "todo",
@@ -1458,7 +1459,7 @@
     "test/*.test.mjs",
     "test/lib/**"
    ],
-   "check": "A commit on the server repo's weekend line tagged [item:p4-4-12-list-file]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0); plus the 300-episode comparison of the choice from the file against the server's own (five settings), the 9 that differ in a count explained. Not deployed (red line 15). The capacity chat's notes with its 300-episode comparison (its tool and the episodes) are in the copy, in the server repo's `.local/capacity/` (fetched back from the owner's pixeldrain storage on 13 Nov at 22:34 and equal, by size and checksum, to what was uploaded there at 18:47).",
+   "check": "A commit on the server repo's weekend line tagged [item:p4-4-12-list-file]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0); plus the 300-episode comparison of the choice from the file against the server's own (five settings), the 9 that differ in a count explained. Not deployed (red line 15). The capacity chat's notes with its 300-episode comparison (its tool and run logs; the list of the 300 episodes is `data/harness/tmp/load/pass/pairs-orders300.txt`) are in the copy, in the server repo's `.local/capacity/` (fetched back from the owner's pixeldrain storage on 13 Nov at 22:34 and equal, by size and checksum, to what was uploaded there at 18:47).",
    "seen": "cannot be seen until deployed: stays 'tests only'",
    "proof_needed": "log",
    "proof_marker": [
@@ -1471,7 +1472,8 @@
    "may_touch_red_why": "The list file is made where the server makes its lists (rank-files.mjs, list-sweep.mjs); .env.example and the container test's own script only for the file's switch and its shape check. Nothing about how the server is deployed changes.",
    "start_from": "the work of .local/parked-work/server-list-file-and-conversion.bundle, ref refs/archive/parked/claude/r12-listfile (head e73d8a05). Read 13 Nov evening (git bundle list-heads, then git log after fetching it into a scratch clone of the server repo): the head stands 39 commits above the main line, 38 of its own and one merge of the main line into it (a3fdddb8). Of the 38: af9207a2 is already on the main line as f2683b13 and is left out; 0ca3de3e and d590c9ee are each undone by a revert in the same line (ff72cc82 and 66dbd3c0), so those four together change nothing; the other 33 are the work to bring over (git cherry-pick -x, oldest first, leaving out the merge and those five). The bundle needs the main-line commits 40fb3ce7 and a65fe21b, which a clone of the server repo holds.",
    "paths_note": "Every file the bundle changes; new files (list-file.mjs, list-import.mjs and their tests) come from the bundle.",
-   "done_means": "The server writes one complete list file per episode; the choice from the file alone equals the server's own on 300 episodes for five settings, the 9 differing counts explained; checks pass. Not live, not converted."
+   "done_means": "The server writes one complete list file per episode; the choice from the file alone equals the server's own on 300 episodes for five settings, the 9 differing counts explained; checks pass. Not live, not converted.",
+   "files_in_copy": "In the copy (added after the confirming audit of 13 Nov): the 300 recorded episodes of the before-and-after comparison: the server repo's `data/harness/tmp/load/pass/pairs-orders300.txt`."
   },
   {
    "state": "todo",
@@ -1670,7 +1672,8 @@
     "p4-4-8-joined-short-episodes"
    ],
    "after_why": "One matcher version at a time, on top of the one before.",
-   "done_means": "Your rule R309 holds in the version built on today's: the 1,203 sampled lists read again, every list where an untrusted download still passes a curated best named; full check passed; not switched on."
+   "done_means": "Your rule R309 holds in the version built on today's: the 1,203 sampled lists read again, every list where an untrusted download still passes a curated best named; full check passed; not switched on.",
+   "files_in_copy": "In the copy (added after the confirming audit of 13 Nov): the coverage notes and extracts: the server repo's `.local/coverage/`; the top-band pair lists and notes: the server repo's `.local/top-band-100/` (for the last 474 episodes: `tb100-pairs-ab5.txt` and `tb100-pairs-range-rows.txt`; the raw outputs were removed on 13 Nov)."
   },
   {
    "state": "todo",
@@ -1754,7 +1757,8 @@
     "p5-5-1-curated-under-allowed"
    ],
    "after_why": "One matcher version at a time.",
-   "done_means": "The upscale reading in the version built on today's; the 310 changed episodes read by name, the 1 loss settled, the count against 460 private-tracker downloads made; full check passed; not switched on."
+   "done_means": "The upscale reading in the version built on today's; the 310 changed episodes read by name, the 1 loss settled, the count against 460 private-tracker downloads made; full check passed; not switched on.",
+   "files_in_copy": "In the copy (added after the confirming audit of 13 Nov): the coverage notes and extracts: the server repo's `.local/coverage/`; the top-band pair lists and notes: the server repo's `.local/top-band-100/` (for the last 474 episodes: `tb100-pairs-ab5.txt` and `tb100-pairs-range-rows.txt`; the raw outputs were removed on 13 Nov)."
   },
   {
    "state": "todo",
@@ -1802,7 +1806,8 @@
     "p5-5-4-upscale"
    ],
    "after_why": "Needs the upscale reading (R118 depends on it).",
-   "done_means": "Your rulings R279/R287/R309 held in the version built on today's: the 162 and 133 counted episodes read again by name; the 576p curated row (the Gintama DVD download) no longer dropped from the list; full check passed; not switched on."
+   "done_means": "Your rulings R279/R287/R309 held in the version built on today's: the 162 and 133 counted episodes read again by name; the 576p curated row (the Gintama DVD download) no longer dropped from the list; full check passed; not switched on.",
+   "files_in_copy": "In the copy (added after the confirming audit of 13 Nov): the coverage notes and extracts: the server repo's `.local/coverage/`; the top-band pair lists and notes: the server repo's `.local/top-band-100/` (for the last 474 episodes: `tb100-pairs-ab5.txt` and `tb100-pairs-range-rows.txt`; the raw outputs were removed on 13 Nov)."
   },
   {
    "state": "todo",
@@ -1878,7 +1883,8 @@
    "proof_marker": [
     "FULLCHECK_EXIT=0"
    ],
-   "done_means": "Of the 42 test episodes, the 16 read-but-unproven posts each delivered or named with why; the 228 \"no seeders\" Usenet rows counted again; full check passed; not switched on."
+   "done_means": "Of the 42 test episodes, the 16 read-but-unproven posts each delivered or named with why; the 228 \"no seeders\" Usenet rows counted again; full check passed; not switched on.",
+   "files_in_copy": "In the copy (added after the confirming audit of 13 Nov): the second list of dead torrents with Usenet posts: the server repo's `data/rebuild/dead-usenet2-2026-11-10.tsv`."
   },
   {
    "state": "todo",
@@ -1916,7 +1922,8 @@
     "p5-5-6-sequel-numbered-under-first"
    ],
    "after_why": "One matcher version at a time.",
-   "done_means": "The 11 of 60 triaged copies and the 10 packs holding several works read by name, the faults changed; PriPara 111 and Ling Jian Zun 183 (in a 1-660 pack) read; full check passed; not switched on."
+   "done_means": "The 11 of 60 triaged copies and the 10 packs holding several works read by name, the faults changed; PriPara 111 and Ling Jian Zun 183 (in a 1-660 pack) read; full check passed; not switched on.",
+   "files_in_copy": "In the copy (added after the confirming audit of 13 Nov): the arrived episodes still unproven: the server repo's `data/rebuild/arrived-still-unproven-2026-11-10.txt`."
   },
   {
    "state": "todo",
@@ -1992,7 +1999,8 @@
     "p5-5-15-ranking-oddities"
    ],
    "after_why": "One matcher version at a time.",
-   "done_means": "Both cases named and delivered in the replay, or named with why not; full check passed; not switched on."
+   "done_means": "Both cases named and delivered in the replay, or named with why not; full check passed; not switched on.",
+   "files_in_copy": "In the copy (added after the confirming audit of 13 Nov): the examples of the two misses: the app repo's `.local/held-replay/not-coming-range-20261112-1616.examples.jsonl`."
   },
   {
    "state": "todo",
@@ -2073,7 +2081,8 @@
    "his_words": [
     "\"gate the anime that have not yet released as the status becuase obviously they are not released yet also do that for status cancelled\" (2026-08-02, R242)"
    ],
-   "done_means": "Episodes with no air date, of not-yet-released and of cancelled shows are not asked or scored as aired; the scoreboard reads the server's show list; checks pass. Not live."
+   "done_means": "Episodes with no air date, of not-yet-released and of cancelled shows are not asked or scored as aired; the scoreboard reads the server's show list; checks pass. Not live.",
+   "files_in_copy": "In the copy (added after the confirming audit of 13 Nov): the coverage notes and extracts: the server repo's `.local/coverage/`; the top-band pair lists and notes: the server repo's `.local/top-band-100/` (for the last 474 episodes: `tb100-pairs-ab5.txt` and `tb100-pairs-range-rows.txt`; the raw outputs were removed on 13 Nov)."
   },
   {
    "state": "todo",
@@ -2111,7 +2120,8 @@
     "p5-5-4-upscale"
    ],
    "after_why": "The upscale reading comes from the matcher piece.",
-   "done_means": "The scoreboard reads an upscale, does not call your resolution's weak pick poor, and counts the 417 \"good\" deliveries with no stored seeder figure apart; checks pass. Not live."
+   "done_means": "The scoreboard reads an upscale, does not call your resolution's weak pick poor, and counts the 417 \"good\" deliveries with no stored seeder figure apart; checks pass. Not live.",
+   "files_in_copy": "In the copy (added after the confirming audit of 13 Nov): the coverage notes and extracts: the server repo's `.local/coverage/`; the top-band pair lists and notes: the server repo's `.local/top-band-100/` (for the last 474 episodes: `tb100-pairs-ab5.txt` and `tb100-pairs-range-rows.txt`; the raw outputs were removed on 13 Nov)."
   },
   {
    "state": "todo",
@@ -2683,7 +2693,8 @@
    ],
    "after_why": "Built on the copy without screens.",
    "paths_note": "wide: src/shiru/** because 117,991 of its 204,050 lines are loaded by nothing; the slice is listed in open list 533 and 812 (the old shared open list; its copy frozen on 13 Nov is `.local/old-open-list/open-items-2026-11-13.md` in the app repo (read-only: look line numbers up there, never write to it)).",
-   "done_means": "The first slice of 33 files is out; the thirteen switches that exist only for the old replay harness folded into one behaviour; every answer of the 9,291-row comparison the same; checks pass. Not live."
+   "done_means": "The first slice of 33 files is out; the thirteen switches that exist only for the old replay harness folded into one behaviour; every answer of the 9,291-row comparison the same; checks pass. Not live.",
+   "files_in_copy": "In the copy (added after the confirming audit of 13 Nov): the 33 files to remove: the server repo's `.local/code-reduction-2026-11-10/shiru-slice-1.tsv`."
   },
   {
    "state": "todo",
@@ -4308,7 +4319,8 @@
    ],
    "done_means": "Not worked on.",
    "proof_needed": "log",
-   "not_for_the_other_pc": "Every case is on the old PC: the rented-machine runs started from it, the data copy of about 31 GB, the 291 MB answers pack (D:/Projekty/anime-release-index/data/kept/answers-pipeline-20261109-275bddf2/). After an answer the work is done there, not here."
+   "not_for_the_other_pc": "Every case is on the old PC: the rented-machine runs started from it, the data copy of about 31 GB, the 291 MB answers pack (D:/Projekty/anime-release-index/data/kept/answers-pipeline-20261109-275bddf2/). After an answer the work is done there, not here.",
+   "files_in_copy": "In the copy (added after the confirming audit of 13 Nov): the 291 MB answers pack: the server repo's `data/kept/answers-pipeline-20261109-275bddf2/`."
   },
   {
    "state": "parked",
@@ -7999,7 +8011,8 @@
    "paths": [],
    "check": "The remaining 474 episodes run through the check on a rented machine (handbook 04, job h; account a5 first; its cost read from its log): differences named, expected 0 (1,450 read with 0). Written into the ledger with --read-from the saved output; commit \"none\".",
    "proof_needed": "measure",
-   "done_means": "The 474 compared; every difference named."
+   "done_means": "The 474 compared; every difference named.",
+   "files_in_copy": "In the copy (added after the confirming audit of 13 Nov): the top-band pair lists and notes: the server repo's `.local/top-band-100/` (for the last 474 episodes: `tb100-pairs-ab5.txt` and `tb100-pairs-range-rows.txt`; the raw outputs were removed on 13 Nov)."
   },
   {
    "state": "todo",
@@ -8733,7 +8746,8 @@
    "paths": [],
    "check": "From the kept lists of names and ids (.local/coordinator-audit-2026-11-12/branch-cleanup/: the 38 lists taken back out of the 13 Nov archive on 13 Nov evening, plus the two lists of deleted archive references; all 40 travel in the copy): which commits still exist in each repo's objects, and for the two counted as \"in the main line in a later form\" (\"one Home for everyone\", \"delays for every anime\") a line-by-line comparison. Nothing deleted or restored. The state is written into the ledger with --read-from (file and line, or the saved read), and the registry line is brought up to date in the hourly state commit; commit \"none\".",
    "proof_needed": "measure",
-   "done_means": "What could be read and what is gone."
+   "done_means": "What could be read and what is gone.",
+   "files_in_copy": "In the copy (added after the confirming audit of 13 Nov): the commits of the deleted branches: they existed only in the old PC's git storage; every one the kept lists name and that PC still held on 13 Nov is either on the main line on GitHub or in the git bundles `.local/coordinator-audit-2026-11-12/branch-cleanup/bundles/deleted-branches-app.bundle` (123) and `deleted-branches-server.bundle` (198) in the app repo (fetch one into a repo with `git fetch <bundle> \"refs/carry-deleted/*:refs/carry-deleted/*\"`, read, then delete those refs)."
   },
   {
    "state": "todo",

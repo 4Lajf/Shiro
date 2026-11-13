@@ -249,7 +249,7 @@
     {
       "from": "{app}/.local/scripts",
       "to": "repos-local/Shiru/.local/scripts",
-      "why": "the scripts the handbook names: the check before a deploy and the reads around it, the new-worktree script, the browser driver for looks, the rented-machine box list and delete, the worktree clean-up",
+      "why": "the scripts the handbook names: the check before a deploy and the reads around it, the new-worktree script, the browser driver for looks, the rented-machine box list and delete, the worktree clean-up; the hidden-set check every page goes through before it is published (rule 13.1)",
       "group": "base",
       "include": [
         "predeploy_check.py",
@@ -260,7 +260,8 @@
         "daytona_list_boxes.py",
         "daytona_delete_box.py",
         "daytona_box_by_prefix.py",
-        "worktree_cleanup.py"
+        "worktree_cleanup.py",
+        "holdout-page-check.py"
       ],
       "needed_for": [
         {
@@ -286,6 +287,10 @@
         {
           "page": "app:docs/foundation/handbook/04-recurring-jobs.md",
           "find": "worktree_cleanup.py"
+        },
+        {
+          "page": "app:docs/foundation/handbook/01-working-rules.md",
+          "find": "holdout-page-check.py"
         }
       ]
     },
@@ -494,12 +499,16 @@
     {
       "from": "{app}/.local/coordinator-audit-2026-11-12/branch-cleanup",
       "to": "repos-local/Shiru/.local/coordinator-audit-2026-11-12/branch-cleanup",
-      "why": "the branch clean-up lists of 12 Nov (names and ids of every deleted and kept branch; 38 taken back out of the 13 Nov archive), read by the task on the deleted branches",
+      "why": "the branch clean-up lists of 12 Nov (names and ids of every deleted and kept branch; 38 taken back out of the 13 Nov archive), read by the task on the deleted branches; with bundles/ holding the deleted branches' commits that only the old PC had (13 Nov)",
       "group": "base",
       "needed_for": [
         {
           "page": "app:docs/foundation/autopilot/weekend-list.json",
           "find": "coordinator-audit-2026-11-12/branch-cleanup/"
+        },
+        {
+          "page": "app:docs/foundation/autopilot/weekend-list.json",
+          "find": "bundles/deleted-branches-app.bundle"
         }
       ]
     },
@@ -2235,6 +2244,147 @@
         {
           "page": "app:docs/foundation/autopilot/weekend-list.json",
           "find": "p4-4-12-list-file"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/harness/tmp/load/pass/pairs-orders300.txt",
+      "to": "repos-local/anime-release-index/data/harness/tmp/load/pass/pairs-orders300.txt",
+      "why": "the list of the 300 recorded episodes the capacity chat compared before and after (its sources are no longer on any PC; the list itself is all the comparison needs)",
+      "group": "base",
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/weekend-list.json",
+          "find": "pairs-orders300.txt"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/kept",
+      "to": "repos-local/anime-release-index/data/kept",
+      "why": "the 291 MB answers pack of 9 Nov (answers-pipeline-20261109-275bddf2) two held-replay tools and the 300-episode list were made from; fetched back from the owner's pixeldrain storage on 13 Nov at 23:16, equal by checksum to the upload",
+      "group": "base",
+      "max_file_mb": 300,
+      "measured_mb": 294,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/weekend-list.json",
+          "find": "answers-pipeline-20261109-275bddf2"
+        }
+      ]
+    },
+    {
+      "from": "{server}/.local/code-reduction-2026-11-10",
+      "to": "repos-local/anime-release-index/.local/code-reduction-2026-11-10",
+      "why": "the server's code-reduction notes of 10 Nov, among them shiru-slice-1.tsv (the 33 files the unused-finder-code task removes); fetched back from pixeldrain on 13 Nov at 23:16, equal by checksum",
+      "group": "base",
+      "measured_mb": 28,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/weekend-list.json",
+          "find": "shiru-slice-1.tsv"
+        }
+      ]
+    },
+    {
+      "from": "{server}/.local/coverage",
+      "to": "repos-local/anime-release-index/.local/coverage",
+      "why": "the coverage notes and extracts that five matcher tasks name as their before-lists; fetched back from pixeldrain on 13 Nov at 23:16, equal by checksum",
+      "group": "base",
+      "max_file_mb": 60,
+      "measured_mb": 237,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/weekend-list.json",
+          "find": ".local/coverage/"
+        }
+      ]
+    },
+    {
+      "from": "{server}/.local/top-band-100",
+      "to": "repos-local/anime-release-index/.local/top-band-100",
+      "why": "the top-band check's pair lists and notes (tb100-pairs-ab5.txt is the input of the last 474 episodes of the same-answers check); its raw outputs were removed on 13 Nov",
+      "group": "base",
+      "max_file_mb": 30,
+      "measured_mb": 46,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/weekend-list.json",
+          "find": ".local/top-band-100/"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/rebuild/arrived-still-unproven-2026-11-10.txt",
+      "to": "repos-local/anime-release-index/data/rebuild/arrived-still-unproven-2026-11-10.txt",
+      "why": "the list of arrived episodes whose number is still unproven, named by the readable-number task",
+      "group": "base",
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/weekend-list.json",
+          "find": "arrived-still-unproven-2026-11-10.txt"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/rebuild/dead-usenet2-2026-11-10.tsv",
+      "to": "repos-local/anime-release-index/data/rebuild/dead-usenet2-2026-11-10.tsv",
+      "why": "the dead torrents with Usenet posts, second list, named by the Usenet-for-dead-torrents task",
+      "group": "base",
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/weekend-list.json",
+          "find": "dead-usenet2-2026-11-10.tsv"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/held-replay/not-coming-range-20261112-1616.examples.jsonl",
+      "to": "repos-local/Shiru/.local/held-replay/not-coming-range-20261112-1616.examples.jsonl",
+      "why": "the examples of the two live misses (the not-coming range), named by that task",
+      "group": "base",
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/weekend-list.json",
+          "find": "not-coming-range-20261112-1616.examples.jsonl"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/server-limit-test-2026-11-11",
+      "to": "repos-local/Shiru/.local/server-limit-test-2026-11-11",
+      "why": "the server limit test of 11 Nov (its REPORT.md is cited by handbook 05 and by the server's scripts/vps-server.mjs; background of the list-file tasks)",
+      "group": "base",
+      "max_file_mb": 50,
+      "measured_mb": 159,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/05-facts-worth-knowing.md",
+          "find": "server-limit-test"
+        }
+      ]
+    },
+    {
+      "from": "{home}/projects/D--Projekty-Shiru/memory-aside-2026-11-13",
+      "to": "old-pc-archive/memory-aside-2026-11-13/D--Projekty-Shiru",
+      "why": "the old memory notes of the app chats, set aside on 13 Nov (the live memory folder is empty since); history only, never installed as live memory",
+      "group": "history",
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/00-what-was-dropped.md",
+          "find": "projects/D--Projekty-Shiru/memory/"
+        }
+      ]
+    },
+    {
+      "from": "{home}/projects/D--Projekty-anime-release-index/memory-aside-2026-11-13",
+      "to": "old-pc-archive/memory-aside-2026-11-13/D--Projekty-anime-release-index",
+      "why": "the old memory notes of the server chats, set aside on 13 Nov (the live memory folder is empty since); history only, never installed as live memory",
+      "group": "history",
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/00-what-was-dropped.md",
+          "find": "projects/D--Projekty-Shiru/memory/"
         }
       ]
     }

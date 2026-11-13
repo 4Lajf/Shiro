@@ -387,3 +387,45 @@ class ManifestLinesCapped(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ElectronProgram(unittest.TestCase):
+    """13 Nov, the second real set-up (D:/shiru-fresh2): every package installed and Electron's program absent, so no look
+    could start. The set-up now runs the package's own install script when the program is missing."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.app = Path(self.tmp.name) / 'Shiru'
+        self.pkg = self.app / 'electron' / 'node_modules' / 'electron'
+        write(self.pkg / 'install.js', '')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_missing_program_is_fetched_by_the_install_script(self):
+        calls = []
+
+        def fake_run(cmd, cwd=None, timeout=None):
+            calls.append((cmd, cwd))
+            write(self.pkg / 'path.txt', 'electron.exe')
+            write(self.pkg / 'dist' / 'electron.exe', 'x')
+            return 0, 'done'
+        with mock.patch.object(sp, 'run', side_effect=fake_run):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertTrue(sp.ensure_electron({'app': self.app}))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0][0], 'node')
+        self.assertTrue(calls[0][0][1].endswith('install.js'))
+        self.assertIn('fetched', out.getvalue())
+
+    def test_present_program_runs_nothing(self):
+        write(self.pkg / 'path.txt', 'electron.exe')
+        write(self.pkg / 'dist' / 'electron.exe', 'x')
+        with mock.patch.object(sp, 'run', side_effect=AssertionError('must not run')):
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertTrue(sp.ensure_electron({'app': self.app}))
+
+    def test_failed_fetch_is_a_failure(self):
+        with mock.patch.object(sp, 'run', return_value=(1, 'network down')):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertFalse(sp.ensure_electron({'app': self.app}))
+        self.assertIn('NOT fetched (network down)', out.getvalue())

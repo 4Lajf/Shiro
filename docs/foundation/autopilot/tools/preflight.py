@@ -123,6 +123,18 @@ def repo_checks(paths: dict, quick: bool) -> list:
             cmd = 'pnpm install' if key == 'app' else 'npm ci'
             out.append(Check(f'{label} packages', nm, f'Installed packages of {label}: ' + (
                 'present' if nm else f'missing (run "{cmd}" in {mb.posix(p)})'), {key}))
+            if key == 'app' and nm:
+                # Every look starts the app's pinned Electron (.local/scripts/cdp.mjs reads the same path.txt). On 13 Nov a
+                # set-up installed every package and this program was absent, which the old check did not see.
+                pkg = p / 'electron' / 'node_modules' / 'electron'
+                try:
+                    exe = pkg / 'dist' / (pkg / 'path.txt').read_text(encoding='utf-8').strip()
+                    has = exe.is_file()
+                except OSError:
+                    has = False
+                out.append(Check('electron program', has, 'The app\'s Electron program (every look starts it): ' + (
+                    'present' if has else f'missing (run "node install.js" in {mb.posix(pkg)}; it downloads about 360 MB)'),
+                    {'app', 'read'}))
     app = Path(paths['app'])
     chk = app / 'docs' / 'foundation' / 'check.py'
     if quick:

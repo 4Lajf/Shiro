@@ -990,6 +990,36 @@ def install_packages(paths: dict) -> bool:
     return ok
 
 
+def electron_exe(app) -> Path:
+    """The program a look starts (the app's pinned Electron), or None when its package has not fetched it. The package says
+    where its program is in path.txt; .local/scripts/cdp.mjs reads the same two files."""
+    pkg = Path(app, 'electron', 'node_modules', 'electron')
+    try:
+        exe = pkg / 'dist' / (pkg / 'path.txt').read_text(encoding='utf-8').strip()
+    except OSError:
+        return None
+    return exe if exe.is_file() else None
+
+
+def ensure_electron(paths: dict) -> bool:
+    """The package install does not always fetch Electron's program: on 13 Nov a set-up from the zips installed every package
+    and the program was absent (pnpm took the package from its store without running its install script), so no look could
+    start. Run the package's own install script when the program is missing. It downloads the program (about 360 MB)."""
+    app = paths['app']
+    if electron_exe(app):
+        print('The app\'s Electron program: present.')
+        return True
+    script = Path(app, 'electron', 'node_modules', 'electron', 'install.js')
+    if not script.is_file():
+        print('The app\'s Electron program: its package is not installed (install the app\'s packages first).')
+        return False
+    print('The app\'s Electron program is missing: fetching it with the package\'s own install script ...')
+    code, out = run(['node', str(script)], cwd=str(script.parent), timeout=1800)
+    ok = code == 0 and electron_exe(app) is not None
+    print('The app\'s Electron program: ' + ('fetched' if ok else f'NOT fetched ({(out.splitlines() or [""])[-1]})'))
+    return ok
+
+
 def write_old_root_config(app: Path, plan: dict):
     """Record in config.local.json how the old folder name is kept (old_root_mode; old_root_drive_base when a folder got
     the drive letter), so `setup_pc.py --schedule` alone writes the wrappers' drive line too."""
@@ -1378,6 +1408,10 @@ def main(argv=None) -> int:
             ok &= installed
             if installed:
                 done.append('the packages of both repos')
+            got = ensure_electron(paths)
+            ok &= got
+            if got:
+                done.append('the app\'s Electron program (every look starts it)')
         claude = find_claude()
         write_config(paths, paths['app'], claude)
         done.append(f'this PC\'s paths in {mb.posix(paths["app"].joinpath(*AUTOPILOT_REL, "config.local.json"))}'
