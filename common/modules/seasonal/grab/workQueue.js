@@ -3,6 +3,7 @@ import { getSeasonalSettings } from '../settings.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { collectScheduleEntries, startOfLocalDay } from '../weekSchedule.js'
 import { airingWindowState, latestAiredEpisode as latestAiredFromSchedule, isAiringOrJustFinished, episodeAiredAt } from './airing.js'
+import { nextInOrder } from './byItself.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:workQueue')
@@ -58,12 +59,15 @@ export async function todayAiringMediaIds (dayAnchor = Date.now()) {
 }
 
 /**
- * Build AutoGrab work queue: one target per show, its next aired episode (progress+1) or the forced one.
+ * Build AutoGrab work queue: one target per show, the forced episode or its next one in order (byItself.js `nextInOrder`: the
+ * first aired episode after the last watched one that the app does not have yet, `taken`).
+ * `alsoShows`: with `todayOnly`, shows looked at besides the day's own: the reported ones (byItself.js).
  * `statuses`: list statuses other than AutoGrab's own, for a forced episode only (a waited-for episode of a Planning or Paused show,
  * waitingForRelease.js).
  * `askedMedia`: for a forced episode of a show the viewer asked for by hand ("Download when available", whenAvailableCore.js), the
  * app's stored data of the show: it is a target with or without a list entry, signed in or not.
- * @param {{ forceEpisode?: Record<number, number>, todayOnly?: boolean, preferredGroup?: string, statuses?: string[], askedMedia?: Record<number, any> }} [opts]
+ * @param {{ forceEpisode?: Record<number, number>, todayOnly?: boolean, preferredGroup?: string, statuses?: string[], askedMedia?: Record<number, any>,
+ *   alsoShows?: number[], taken?: (anilistId: number, episode: number) => boolean }} [opts]
  * @returns {Promise<import('./types.js').GrabTarget[]>}
  */
 export async function buildGrabWorkQueue (opts = {}) {
@@ -78,6 +82,7 @@ export async function buildGrabWorkQueue (opts = {}) {
   }
   const todayOnly = !!opts.todayOnly
   const todayIds = todayOnly ? await todayAiringMediaIds() : null
+  const also = new Set((opts.alsoShows || []).map(Number))
   if (todayOnly) debug(`todayOnly: ${todayIds?.size || 0} shows airing today`)
 
   /** @type {import('./types.js').GrabTarget[]} */
@@ -98,10 +103,12 @@ export async function buildGrabWorkQueue (opts = {}) {
      * Grace shows are admitted only while they are still behind; once caught up they fall out on the `episodes` check below like
      * anything else.
      */
-    if (todayIds && !todayIds.has(media.id) && windowState !== 'grace') continue
+    if (todayIds && !todayIds.has(media.id) && windowState !== 'grace' && !also.has(Number(media.id))) continue
     // Finished shows belong to the search modal, where the user is present to choose. A
     // forced episode is a user asking for one thing by hand, so it is never swept away.
-    if (windowState === 'closed' && opts.forceEpisode?.[media.id] == null) continue
+    // A reported show is looked at even when it has finished airing: until 2026-11-13 the start's read took such a show's next
+    // episode itself, and reporting it must not take that away.
+    if (windowState === 'closed' && opts.forceEpisode?.[media.id] == null && !also.has(Number(media.id))) continue
     const perShow = settings.perShow?.[media.id] || {}
     if (perShow.enabled === false) continue
 
@@ -118,8 +125,9 @@ export async function buildGrabWorkQueue (opts = {}) {
     if (forced != null) {
       episodes.push(forced)
     } else {
-      const ep = progress + 1
-      if (ep >= 1 && ep <= latestAired) episodes.push(ep)
+      // In episode order: never a later episode while an earlier one is missing, never one the app already has.
+      const ep = nextInOrder({ anilistId: media.id, progress, latestAired, taken: opts.taken })
+      if (ep != null) episodes.push(ep)
     }
 
     for (const nextEpisode of episodes) {

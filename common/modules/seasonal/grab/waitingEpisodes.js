@@ -19,6 +19,7 @@
  * Nothing here reads the app's stores or the network: the caller hands in the list, the stored rows and what to do (selftest:
  * scripts/waiting-episodes-selftest.mjs).
  */
+import { nextInOrder } from './byItself.js'
 
 /** The list statuses whose aired, unwatched episodes are waited for without the release window being opened. */
 export const FOLLOWED_STATUSES = new Set(['CURRENT', 'REPEATING'])
@@ -187,12 +188,10 @@ export function catchUpEpisodes ({ stored, entries, latestAired, taken = () => f
   }
   for (const entry of Array.isArray(entries) ? entries : []) {
     if (!okId(entry?.media?.id) || !FOLLOWED_STATUSES.has(statusOf(entry) || '')) continue
-    // The next episode not taken: one already downloading or downloaded is not read again.
-    for (let ep = Number(entry.progress || 0) + 1; ep <= Number(latestAired(entry.media) || 0); ep++) {
-      if (taken(Number(entry.media.id), ep) || stored.dropped.includes(keyOf(entry.media.id, ep))) continue
-      consider(entry.media.id, ep)
-      break
-    }
+    // The show's next episode in order, the one the automatic check would take (byItself.js): one already downloading or
+    // downloaded, or removed by the viewer, is passed over.
+    const ep = nextInOrder({ anilistId: entry.media.id, progress: entry.progress, latestAired: latestAired(entry.media), taken: (id, e) => taken(id, e) || stored.dropped.includes(keyOf(id, e)) })
+    if (ep != null) consider(entry.media.id, ep)
   }
   return [...out.values()]
 }

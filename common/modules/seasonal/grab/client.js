@@ -26,7 +26,8 @@ import { servedPreflight } from './servedPreflight.js'
 import { usenetDownloadReady, nzbBlockedReason } from './usenetReady.js'
 import { nzbJobState, failedPostsOf, withFailedPost, postOf, handedOverJobs } from './nzbJobRetry.js'
 import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
-import { startWaitingForRelease, onWaitedChange, catchUpWaiting } from './waitingForRelease.js'
+import { startWaitingForRelease, onWaitedChange, catchUpWaiting, passedOver } from './waitingForRelease.js'
+import { createByItself } from './byItself.js'
 import { CHECKED_STATUSES } from './waitingEpisodes.js'
 import { adultAllowed } from './sukebei.js'
 import { wrongHashesFor } from './wrongMarks.js'
@@ -74,6 +75,12 @@ let indexRetryAfterSec = null
 const INDEX_RETRY_FLOOR_SEC = 15
 // How often AutoGrab looks for new episodes (fixed since the settings cut of 2026-11-10).
 const POLL_INTERVAL_SEC = 300
+// What a show gets by itself is decided by the automatic check alone: its next episode in order, one per show per check. The
+// start's read and a server notice only report a show (byItself.js). A show given an episode is left alone until just before
+// the next timed check.
+const byItself = createByItself({ gapMs: POLL_INTERVAL_SEC * 1000 - 30_000 })
+/** Start the round over: no show is reported, none was given an episode lately (the selftest's fresh polls). */
+export const forgetByItselfRound = () => byItself.forget()
 
 /**
  * Seconds until the next automatic poll: the poll interval (at least a minute), or sooner when the index answered busy and said when
@@ -716,7 +723,7 @@ export async function checkNow (opts = {}) {
   return sweepPromise
 }
 
-async function runSweep ({ manual = false, anilistId, episode, preferredGroup = '', statuses = null, askedMedia = null, event = false, everyShow = false, beside = null } = {}) {
+async function runSweep ({ manual = false, anilistId, episode, preferredGroup = '', statuses = null, askedMedia = null, event = false, eventEpisode = null, everyShow = false, beside = null } = {}) {
   const settings = getSeasonalSettings()
   const asked = !!askedMedia
   // `askedMedia` (the app's stored data of the show): one episode of a show the viewer asked for with "Download when available" (whenAvailableCore.js). The click is the
@@ -776,12 +783,19 @@ async function runSweep ({ manual = false, anilistId, episode, preferredGroup = 
       if (statuses) queueOpts.statuses = statuses
       if (asked) queueOpts.askedMedia = { [anilistId]: askedMedia }
     } else if (!everyShow) {
-      // List sweeps (auto poll + Manual Check): only shows with an episode on today's schedule.
+      // List sweeps (auto poll + Manual Check): only shows with an episode on today's schedule, and the reported ones
+      // (byItself.js); a check of one show (a reported one, looked at at once) is that show whatever day it airs.
       queueOpts.todayOnly = true
+      queueOpts.alsoShows = anilistId != null ? [anilistId] : byItself.reported()
     }
+    // Which episode a show gets when none is named: its next one in order, passing over what the app has (byItself.js).
+    queueOpts.taken = passedOver
 
     let targets = await buildGrabWorkQueue(queueOpts)
     if (anilistId != null) targets = targets.filter((t) => t.anilistId === anilistId)
+    // The check decides by itself (no episode named, no hand grab): one episode per show per check. Home's "Download missing
+    // episodes" is the viewer pressing: no show waits its turn for it, but what it starts counts for the next timed check.
+    const decides = !manual && episode == null
 
     if (!targets.length) {
       debug('no targets')
@@ -796,9 +810,18 @@ async function runSweep ({ manual = false, anilistId, episode, preferredGroup = 
     }
 
     for (let i = 0; i < targets.length; i++) {
+      // A show given another episode moments ago (its own reported check, or the check before) waits for the next timed check.
+      if (decides && !everyShow && byItself.holds(targets[i].anilistId, targets[i].nextEpisode)) { debug(`one per check: ${targets[i].anilistId}:${targets[i].nextEpisode} waits`); continue }
+      // This check has done what one check may do: the shows left are not looked at now, and a reported one stays reported.
+      if (decides && (stats.searched >= MAX_SEARCHES_PER_SWEEP || stats.enqueued >= MAX_ENQUEUES_PER_SWEEP)) continue
       // Space out show searches on automatic polls so cascades don't back-to-back hammer APIs.
       if (!manual && i > 0) await sleep(SEARCH_GAP_MS)
-      await processTarget(targets[i], settings, { manual, event, beside }, stats)
+      const startedBefore = stats.enqueued
+      // "The server has something new" holds for the episode the notice named, not for whichever one the show gets.
+      await processTarget(targets[i], settings, { manual, event: event && (eventEpisode == null || Number(targets[i].nextEpisode) === Number(eventEpisode)), beside }, stats)
+      // A show that is still airing, was given an episode and has a later aired one is looked at again by the next timed check,
+      // so it catches up at one episode per check. A finished show gets one episode per report, as before.
+      if (decides) byItself.looked(targets[i].anilistId, { given: stats.enqueued > startedBefore, episode: targets[i].nextEpisode, more: !!targets[i].airing && Number(targets[i].latestAired) > Number(targets[i].nextEpisode) })
     }
 
     await refreshGrabQueue()
@@ -853,7 +876,7 @@ export function startGrabClient () {
   // waiting for the timer (which only covers shows airing today).
   startStatusBridge({ onGaveUp: checkEpisode, onSilent: secondBeside })
   // Episodes that could not be got arrive by themselves (owner 2026-11-10, always on): checked here when automatic downloads are on.
-  startWaitingForRelease({ check: (ep) => checkEpisode({ anilistId: ep.anilistId, episode: ep.episode, statuses: WAITED_STATUSES, askedMedia: ep.asked ? ep.media : null, event: true }), grabQueue })
+  startWaitingForRelease({ check: (ep) => checkEpisode({ anilistId: ep.anilistId, episode: ep.episode, statuses: WAITED_STATUSES, askedMedia: ep.asked ? ep.media : null, event: true }), report: (ep) => reportShow(ep.anilistId, { eventEpisode: ep.episode }), grabQueue })
 
   SEASONAL.onQueueUpdated((queue) => {
     grabQueue.value = Array.isArray(queue) ? queue : []
@@ -934,6 +957,24 @@ async function checkEpisode ({ anilistId, episode, statuses = null, askedMedia =
 }
 
 /**
+ * Something may be there for a show on the list (the start's read found its next episode on the server; the server said a release
+ * came out). The automatic check looks at the show, at once unless it was given an episode in this round: then the next timed
+ * check does (byItself.js). No episode is named here.
+ * @param {number} anilistId @param {{ eventEpisode?: number | null }} [o] `eventEpisode`: the episode the server said it has
+ *   something new for
+ * @returns {Promise<'checked' | 'waits' | 'ignored'>}
+ */
+export async function reportShow (anilistId, { eventEpisode = null } = {}) {
+  const said = byItself.report(anilistId)
+  if (said !== 'now') return said
+  while (sweepPromise) await sweepPromise.catch(() => {})
+  // A check that ran meanwhile has looked at it.
+  if (!byItself.isReported(anilistId)) return 'checked'
+  await checkNow({ manual: false, anilistId: Number(anilistId), event: eventEpisode != null, eventEpisode })
+  return 'checked'
+}
+
+/**
  * An entry of the server's change file: a new release of an episode, or (`kind: 'answer-changed'`) an episode the server could not
  * deliver that it now delivers.
  * @param {{ anilistId: number, episode: number, kind?: string }} lead
@@ -944,8 +985,9 @@ async function wakeForReleaseIndexEvent ({ anilistId, episode }) {
   const s = getSeasonalSettings()
   if (s.autoGrab && Helper.isAuthorized()) {
     const entry = (await getSeasonalListEntries()).find((e) => Number(e.media?.id) === anilistId)
+    // The notice names an episode; which one the show gets is the check's to decide (its next one in order): the show is reported.
     if (entry && Number(entry.progress || 0) < episode) {
-      await checkEpisode({ anilistId, episode, event: true })
+      await reportShow(anilistId, { eventEpisode: episode })
       return
     }
   }
