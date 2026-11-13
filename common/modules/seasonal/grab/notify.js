@@ -2,7 +2,7 @@
  * AutoGrab → Shiru notification bridge (grab complete / foreign-only miss).
  * Air reminders stay on stock animeschedule / Interface → releasesNotify.
  */
-import { queueNotification } from '@/modules/notification/manager.js'
+import { queueNotification, notifyAtOnce } from '@/modules/notification/manager.js'
 import { cache } from '@/modules/cache.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { getSeasonalSettings } from '../settings.js'
@@ -67,7 +67,8 @@ export async function notifyGrabReady (ev, opts = {}) {
   const { media, title, cover } = await mediaBits(ev.anilistId, ev.displayTitle, ev.cover)
   const link = ev.link || (ev.hash ? `magnet:?xt=urn:btih:${ev.hash}` : '')
 
-  queueNotification({
+  // In the Inbox at once (owner 2026-11-13): a finished download is there to be watched now, not after the batch's 15 seconds.
+  notifyAtOnce({
     id: ev.anilistId,
     title,
     message: `Episode ${ev.episode} is ready to watch${ev.group ? ` · ${ev.group}` : ''}`,
