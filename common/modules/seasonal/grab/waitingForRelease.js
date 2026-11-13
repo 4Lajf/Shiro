@@ -10,7 +10,7 @@ import Helper from '@/modules/providers/helper.js'
 import { status as networkStatus } from '@/modules/networking.js'
 import { getSeasonalSettings } from '../settings.js'
 import { getSeasonalListEntries } from '../listTargets.js'
-import { latestAiredEpisode } from './airing.js'
+import { latestAiredEpisode, airingWindowState } from './airing.js'
 import { releaseIndexClient } from './releaseIndexClient.js'
 import { notifyCanDownload } from './notify.js'
 import { classifyNsfwMode } from './nsfwHosts.js'
@@ -27,7 +27,7 @@ const ALL_STATUSES = ['CURRENT', 'REPEATING', 'PLANNING', 'PAUSED', 'COMPLETED',
 /** The Downloads drawer's rows: `[{ anilistId, episodes, media, title }]`, one per show (waitingEpisodes.js `waitingRows`). */
 export const waitingShows = writable(/** @type {Array<{ anilistId: number, episodes: number[], media: any, title: string | null }>} */ ([]))
 
-/** @type {{ check: (ep: { anilistId: number, episode: number }) => Promise<any>, grabQueue: { value: any[], subscribe: Function } } | null} */
+/** @type {{ check: (ep: { anilistId: number, episode: number }) => Promise<any>, report?: (ep: { anilistId: number, episode: number }) => Promise<any>, grabQueue: { value: any[], subscribe: Function } } | null} */
 let deps = null
 
 const load = () => normalizeWaiting(cache.getEntry(caches.GENERAL, ENTRY))
@@ -35,11 +35,26 @@ const load = () => normalizeWaiting(cache.getEntry(caches.GENERAL, ENTRY))
 const asked = (anilistId) => askedFrom(getSeasonalSettings().perShow, anilistId)
 /** @param {ReturnType<typeof normalizeWaiting>} value */
 const save = (value) => cache.setEntry(caches.GENERAL, ENTRY, value)
+/**
+ * Whether a show is still airing, the day of its last episode included (airing.js; the timed check uses the same measure). Only
+ * such a show's unwatched episodes are taken by themselves (owner 2026-11-13: "only airing shows that are not yet watched").
+ * @param {any} media
+ */
+const airing = (media) => airingWindowState(media) !== 'closed'
 
 /** Whether AutoGrab has the episode (downloading, downloaded or handed to Usenet). @param {number} anilistId @param {number} episode */
 function taken (anilistId, episode) {
   const rows = deps?.grabQueue?.value || []
   return rows.some((r) => Number(r?.anilistId) === anilistId && Number(r?.episode) === episode && isTakenRow(r))
+}
+
+/**
+ * An episode the automatic check passes over when it picks a show's next one (byItself.js `nextInOrder`): the app has it, or the
+ * viewer removed it from what is waited for ("removing stops it"). The same two reasons the start's read passes one over for.
+ * @param {number} anilistId @param {number} episode
+ */
+export function passedOver (anilistId, episode) {
+  return taken(Number(anilistId), Number(episode)) || load().dropped.includes(waitingKey(anilistId, episode))
 }
 
 /** Whether the episode's download is there (not merely queued or running). @param {number} anilistId @param {number} episode */
@@ -109,7 +124,7 @@ export function adultRefused (anilistId, media) {
 /** Work out the drawer's rows again (and forget what is done). */
 export async function refreshWaitingShows () {
   const entries = await listEntries()
-  const ctx = { entries, latestAired: latestAiredEpisode, taken, asked }
+  const ctx = { entries, latestAired: latestAiredEpisode, taken, asked, airing }
   const stored = pruned(load(), { ...ctx, arrived })
   save(stored)
   // A show the adult-content setting refuses is not listed (it stays stored: switching the setting back on lists it again).
@@ -149,7 +164,7 @@ export async function onWaitedChange (ep) {
   const stored = load()
   const entryOf = entries.find((e) => Number(e?.media?.id) === Number(ep.anilistId))
   // Nothing is done for a show the adult-content setting refuses: no check, no note.
-  const waited = adultRefused(ep.anilistId, entryOf?.media) ? null : waitedFor(ep, { stored, entries, latestAired: latestAiredEpisode, taken, asked })
+  const waited = adultRefused(ep.anilistId, entryOf?.media) ? null : waitedFor(ep, { stored, entries, latestAired: latestAiredEpisode, taken, asked, airing })
   // Asked for by hand ("Download when available"): downloaded like a Watching show's episode, with no list entry needed.
   const byHand = waited != null && asked(ep.anilistId) != null
   const key = waitingKey(ep.anilistId, ep.episode)
@@ -160,8 +175,13 @@ export async function onWaitedChange (ep) {
     // Checked only for a show AutoGrab can download for; a show on no list gets the Inbox line it was promised (waitPromise).
     autoGrab: waitPromise({ status: entryOf?.status || entryOf?.media?.mediaListEntry?.status || null, autoGrab: automaticDownloads(), asked: byHand }) === 'arrives',
     notified: stored.notified.includes(key),
-    // The show's stored data goes with it: an asked-for show may be on no list for the check to find it on.
-    check: (e) => deps?.check({ ...e, asked: byHand, media: byHand ? cache.getMedia(e.anilistId) : null }),
+    // An unwatched episode of a show on the list ('list') is not taken from here: the show is REPORTED to the automatic check,
+    // which alone decides what a show gets by itself, in episode order, one per check (byItself.js). An episode the viewer
+    // pointed at (its window opened with nothing in it, or the show asked for) is that one episode and is checked as before;
+    // the show's stored data goes with it: an asked-for show may be on no list for the check to find it on.
+    check: (e) => (waited === 'list' && !byHand && deps?.report
+      ? deps.report(e)
+      : deps?.check({ ...e, asked: byHand, media: byHand ? cache.getMedia(e.anilistId) : null })),
     notify: (e) => notifyCanDownload(e),
     delivers: deliversNow,
     markNotified: () => { const now = load(); if (!now.notified.includes(key)) save({ ...now, notified: [...now.notified, key] }) }
@@ -186,7 +206,7 @@ export function catchUpWaiting () {
     const entries = await listEntries()
     let stored = load()
     const now = Date.now()
-    const episodes = catchUpEpisodes({ stored, entries, latestAired: latestAiredEpisode, taken, now, asked, askedShows: askedShows(getSeasonalSettings().perShow, (id) => cache.getMedia(id)) })
+    const episodes = catchUpEpisodes({ stored, entries, latestAired: latestAiredEpisode, taken, now, asked, airing, askedShows: askedShows(getSeasonalSettings().perShow, (id) => cache.getMedia(id)) })
     let acted = 0
     for (const ep of episodes) {
       const target = { anilistId: ep.anilistId, nextEpisode: ep.episode }
@@ -208,8 +228,8 @@ export function catchUpWaiting () {
 }
 
 /**
- * Called once by AutoGrab's client at start.
- * @param {{ check: (ep: { anilistId: number, episode: number, asked?: boolean, media?: any }) => Promise<any>, grabQueue: any }} d
+ * Called once by AutoGrab's client at start. `report`: tell the automatic check that something may be there for a show on the list.
+ * @param {{ check: (ep: { anilistId: number, episode: number, asked?: boolean, media?: any }) => Promise<any>, report?: (ep: { anilistId: number, episode: number }) => Promise<any>, grabQueue: any }} d
  */
 export function startWaitingForRelease (d) {
   if (deps) return

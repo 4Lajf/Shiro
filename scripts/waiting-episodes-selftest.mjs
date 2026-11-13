@@ -189,4 +189,26 @@ assert.equal(waitPromise({ status: 'CURRENT', autoGrab: true, adultRefused: fals
     assert.deepEqual(emptyWindowLines('unshared', nothing), ['This episode was uploaded, but nobody who has it is online right now.'])
   }
 }
+// Only airing shows are taken by themselves (owner 2026-11-13, on how far back automatic downloads go: "only airing shows that
+// are not yet watched"). Show 1 (Watching, 6 unwatched aired episodes) has finished airing; show 5 (Rewatching) still airs.
+{
+  const airing = (m) => m?.id !== 1
+  assert.equal(waitedFor({ anilistId: 1, episode: 5 }, { stored: empty, entries, latestAired, airing }), null, 'a finished show on Watching: nothing by itself')
+  assert.equal(waitedFor({ anilistId: 5, episode: 2 }, { stored: empty, entries, latestAired, airing }), 'list', 'an airing show: as before')
+  // The viewer opened its downloads window and found nothing, or asked for the show: waited for, finished or not.
+  const openedFinished = withOpened(empty, { anilistId: 1, episode: 5 }, 1000)
+  assert.equal(waitedFor({ anilistId: 1, episode: 5 }, { stored: openedFinished, entries, latestAired, airing }), 'opened')
+  assert.equal(waitedFor({ anilistId: 1, episode: 5 }, { stored: empty, entries, latestAired, airing, asked: (id) => (id === 1 ? 5 : null) }), 'asked')
+  // What a start reads once: the airing show's next episode, not the finished show's.
+  assert.deepEqual(catchUpEpisodes({ stored: empty, entries, latestAired, airing, now: 5_000_000 }), [{ anilistId: 5, episode: 2 }])
+  assert.deepEqual(catchUpEpisodes({ stored: openedFinished, entries, latestAired, airing, now: 5_000_000 }), [{ anilistId: 1, episode: 5 }, { anilistId: 5, episode: 2 }], 'an opened one is still read')
+  // The Downloads list and the clean-up follow the same rule: a "no release" mark of a finished show's episode nobody opened is forgotten.
+  const marked = { ...empty, none: ['1:5', '5:2'], notified: ['1:5'], readAt: { '1:5': 1, '5:2': 2 } }
+  assert.deepEqual(waitingRows({ stored: marked, entries, latestAired, airing }).map((r) => r.anilistId), [5])
+  const kept2 = pruned(marked, { entries, latestAired, airing })
+  assert.deepEqual(kept2.none, ['5:2'])
+  assert.deepEqual(kept2.notified, [])
+  // Without the measure (a caller that does not pass it) nothing changes.
+  assert.equal(waitedFor({ anilistId: 1, episode: 5 }, { stored: empty, entries, latestAired }), 'list')
+}
 console.log('waiting-episodes selftest: ok')

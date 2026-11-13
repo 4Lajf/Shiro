@@ -56,7 +56,8 @@ export async function notifyCanDownload (ev) { (globalThis.__notified ||= []).pu
   '/common/modules/seasonal/grab/waitingForRelease.js': stub(`
 export function startWaitingForRelease () {}
 export async function catchUpWaiting () { globalThis.__caughtUp = (globalThis.__caughtUp || 0) + 1; return 0 }
-export async function onWaitedChange (ep) { (globalThis.__waited ||= []).push(ep); return 'ignored' }`)
+export async function onWaitedChange (ep) { (globalThis.__waited ||= []).push(ep); return 'ignored' }
+export function passedOver () { return false }`)
 }
 register(stub(`
 const stubs = ${JSON.stringify(stubs)}
@@ -232,6 +233,8 @@ function freshPoll ({ answer = SERVED, rank = null } = {}) {
   index.releases = null
   globalThis.__enqueued = []
   globalThis.__notified = []
+  // Each scenario is its own round: no show was given an episode a moment ago (byItself.js).
+  client.forgetByItselfRound()
 }
 const poll = () => client.checkNow({ manual: false })
 const taken = () => (globalThis.__enqueued || []).map((e) => e.item.infoHash)
@@ -1225,6 +1228,63 @@ await ok('the record follows the app\'s own rules: a running download marks its 
   await seasonal.upsertGrab({ anilistId: TARGET.anilistId, episode: 1, hash: HASH_B, status: 'downloading' })
   assert.equal((await about()).grabReason, null, 'the failure\'s reason is gone with the next write')
   assert.ok(ledger.grabs[`${TARGET.anilistId}:1`].firstAttemptAt > 0 && ledger.grabs[`${TARGET.anilistId}:1`].updatedAt > 0, 'and the row carries when it was first tried and last written')
+})
+
+console.log('AutoGrab poll: one episode per show per check; the start\'s read and a server notice only report')
+// The server's pick for the show's episode, whatever this file's earlier scenarios left in the settings.
+const ROUND = { rank: { status: 200, body: rankBody({ btih: HASH_A, pass: true, unknownSwarm: false, reason: null, via: 'shiru', kind: 'torrent', selectedFiles: [] }) } }
+
+await ok('a show given an episode waits for the next timed check: a second check right after takes nothing for it and asks the server nothing', async () => {
+  freshPoll(ROUND)
+  await poll()
+  assert.deepEqual(taken(), [HASH_A])
+  // The show's next episode in order is episode 2 now (the work queue passes over the one it has).
+  globalThis.__pollTargets = [{ ...TARGET, nextEpisode: 2 }]
+  try {
+    globalThis.__enqueued = []
+    const requestsBefore = index.requests
+    const out = await poll()
+    assert.equal(out.ok, true, String(out.error))
+    assert.deepEqual(taken(), [], 'no second episode within one round')
+    assert.equal(index.requests, requestsBefore, 'the show was not even asked about')
+  } finally { globalThis.__pollTargets = [TARGET] }
+  // The episode it was given is still looked after within the round: its download failed, the check takes it again.
+  ledger.grabs = {}
+  ledger.seen = new Set()
+  globalThis.__enqueued = []
+  await poll()
+  assert.deepEqual(taken(), [HASH_A], 'the same episode is not held back')
+  // A hand grab is the viewer asking: it never waits.
+  ledger.grabs = {}
+  ledger.seen = new Set()
+  globalThis.__enqueued = []
+  await client.grabShow({ anilistId: TARGET.anilistId, episode: 1 })
+  assert.deepEqual(taken(), [HASH_A], 'a hand grab is not held back')
+})
+
+await ok('a reported show is looked at at once when it got nothing lately, and the check picks the episode (none is named)', async () => {
+  freshPoll(ROUND)
+  assert.equal(await client.reportShow(TARGET.anilistId), 'checked')
+  assert.deepEqual(taken(), [HASH_A], 'the check took the show\'s next episode')
+  assert.deepEqual(globalThis.__queueOpts.alsoShows, [TARGET.anilistId], 'the reported show is looked at whatever day it airs')
+  assert.equal(globalThis.__queueOpts.forceEpisode, undefined, 'no episode is named by the report')
+  assert.equal(typeof globalThis.__queueOpts.taken, 'function', 'the check passes over what the app already has')
+})
+
+await ok('a show reported right after it was given an episode waits: nothing is taken until the next timed check, which then looks at it', async () => {
+  freshPoll(ROUND)
+  await poll()
+  assert.deepEqual(taken(), [HASH_A])
+  ledger.grabs = {}
+  ledger.seen = new Set()
+  globalThis.__enqueued = []
+  assert.equal(await client.reportShow(TARGET.anilistId), 'waits')
+  assert.deepEqual(taken(), [], 'episodes 1 and 2 are not started within one round')
+  // The next timed check carries the reported show along with the day's own.
+  client.forgetByItselfRound()
+  assert.equal(await client.reportShow(TARGET.anilistId), 'checked')
+  assert.deepEqual(taken(), [HASH_A])
+  assert.equal(await client.reportShow('not a show'), 'ignored')
 })
 
 connectReleaseIndex({ url: '' })

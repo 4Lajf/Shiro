@@ -37,9 +37,10 @@
   $: behindCount = Math.max(0, card?.behind || (airedCount - watchedCount))
   /** The episode the menu acts on: the card's own episode, else the next unwatched aired one. */
   $: grabTargetEp = card?.targetEpisode ?? (behindCount > 0 ? (Number(card?.nextEpisode) || watchedCount + 1) : null)
-  // Which of the four top rows are greyed, why, and the episode "Find downloads" and "Play" open (showMenuRows.js): signed
-  // out, those two work for the newest aired episode, as a plain click on the card does (owner 2026-11-10: the default view
-  // must work with no AniList sign-in). Whether the viewer is signed in is read each time the menu opens.
+  // Which of the four top rows are greyed, why, and the episode "Find downloads", "Play" and "Download" are about
+  // (showMenuRows.js): signed out, those three work for the newest aired episode, as a plain click on the card does (owner
+  // 2026-11-10: the default view must work with no AniList sign-in; 2026-11-13: "Download" too). Whether the viewer is signed
+  // in is read each time the menu opens.
   let signedIn = true
   $: rows = showMenuRows({ behindEpisode: grabTargetEp, latestAired: card?.latestAired, behind: behindCount, signedIn })
   $: showEnabled = $seasonalSettings.perShow?.[media?.id]?.enabled !== false
@@ -181,10 +182,18 @@
     }
   }
 
+  /**
+   * The app picks a download for the row's episode and starts it. Also the card's double-click, which can come with the menu
+   * never opened: whether the viewer is signed in is read now. False when there is no episode to take (the caller may open the
+   * downloads window instead).
+   */
   export function downloadBest () {
-    if (grabTargetEp == null) return
-    const ep = grabTargetEp
-    return runGrab(() => grabShow({ anilistId: media.id, episode: ep }), `Episode ${ep} queued`)
+    let signedInNow = true
+    try { signedInNow = !!Helper.isAuthorized() } catch { signedInNow = true }
+    const ep = showMenuRows({ behindEpisode: grabTargetEp, latestAired: card?.latestAired, behind: behindCount, signedIn: signedInNow }).downloadEpisode
+    if (ep == null || !media?.id) return false
+    // Signed out the show is on no list: the app's stored data of the show goes with the request (grab/client.js `grabShow`).
+    return runGrab(() => grabShow({ anilistId: media.id, episode: ep, media }), `Episode ${ep} queued`)
   }
 
   function downloadMissing () {
@@ -262,7 +271,7 @@
       </button>
       <button type='button' class='card-menu-item' on:click={downloadBest} disabled={grabbing || rows.download.off}>
         <Download size='1.4rem' class='menu-icon' />
-        <span class='menu-item-text'>{grabTargetEp != null ? `Download episode ${grabTargetEp}` : 'Download the best one'}</span>
+        <span class='menu-item-text'>{rows.downloadEpisode != null ? `Download episode ${rows.downloadEpisode}` : 'Download the best one'}</span>
         {#if rows.download.why}<span class='menu-gesture'>{rows.download.why}</span>{:else if gestures.download}<span class='menu-gesture'>{gestures.download}</span>{/if}
       </button>
       <button type='button' class='card-menu-item' on:click={downloadMissing} disabled={grabbing || rows.missing.off}>
@@ -342,8 +351,11 @@
   .card-menu {
     position: fixed;
     z-index: 1;
+    /* As wide as its longest row: no row of the menu takes a second line (owner 2026-11-13: texts do not wrap). At 28rem
+       "Find downloads for episode 6" beside "Click, Enter" was broken over two lines. */
     min-width: 22rem;
-    max-width: 28rem;
+    width: max-content;
+    max-width: calc(100vw - 1.6rem);
     padding: 0.4rem 0;
     /* The app's dropdown panel, the same surface as its tooltips and modal menus. */
     background: var(--tip-bg);
@@ -380,10 +392,12 @@
   .card-menu :global(.menu-item-text) {
     flex: 1;
     min-width: 0;
+    white-space: nowrap;
   }
   /* The gesture that does the same thing as the entry. */
   .card-menu :global(.menu-gesture) {
     flex-shrink: 0;
+    white-space: nowrap;
     margin-left: 1.5rem;
     font-size: 1.2rem;
     color: var(--dm-muted-text-color);

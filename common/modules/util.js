@@ -651,7 +651,7 @@ export const defaults = {
   preferDubs: false,
   adult: 'none',
   hentaiBanner: false,
-  rssAutoplay: true,
+  rssAutoplay: false, // owner 2026-11-13: "off by default" (a new install played by itself 5 seconds after one click on a show)
   rssAutofile: true,
   rssFeedsNew: [],
   rssNotify: ['CURRENT', 'PLANNING'],

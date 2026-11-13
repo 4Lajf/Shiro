@@ -19,6 +19,7 @@
  * Nothing here reads the app's stores or the network: the caller hands in the list, the stored rows and what to do (selftest:
  * scripts/waiting-episodes-selftest.mjs).
  */
+import { nextInOrder } from './byItself.js'
 
 /** The list statuses whose aired, unwatched episodes are waited for without the release window being opened. */
 export const FOLLOWED_STATUSES = new Set(['CURRENT', 'REPEATING'])
@@ -109,13 +110,13 @@ const statusOf = (entry) => entry?.status || entry?.media?.mediaListEntry?.statu
 /**
  * Whether an episode is waited for, and why: 'opened' (its release window offered nothing), 'asked' (the viewer asked for the
  * show from this episode or an earlier one: "Download when available"), 'list' (an aired, unwatched episode of a show on Watching
- * or Rewatching), or null.
+ * or Rewatching that is still airing: `airing`, given the entry's show), or null.
  * @param {{ anilistId: number, episode: number }} ep
  * @param {{ stored: ReturnType<typeof normalizeWaiting>, entries: Array<any>, latestAired: (media: any) => number, taken?: (anilistId: number, episode: number) => boolean,
  *   asked?: (anilistId: number) => number | null }} o `asked`: the first episode the viewer asked a show for, or null
  * @returns {'opened' | 'asked' | 'list' | null}
  */
-export function waitedFor ({ anilistId, episode }, { stored, entries, latestAired, taken = () => false, asked = () => null }) {
+export function waitedFor ({ anilistId, episode }, { stored, entries, latestAired, taken = () => false, asked = () => null, airing = () => true }) {
   if (!okId(anilistId) || !okId(episode)) return null
   const key = keyOf(anilistId, episode)
   if (stored.dropped.includes(key) || taken(Number(anilistId), Number(episode))) return null
@@ -128,7 +129,10 @@ export function waitedFor ({ anilistId, episode }, { stored, entries, latestAire
   if (entry && Number(entry.progress || 0) >= Number(episode)) return null
   if (stored.episodes.some((e) => keyOf(e.anilistId, e.episode) === key)) return 'opened'
   if (isAsked) return 'asked'
-  if (entry && status && FOLLOWED_STATUSES.has(status) && Number(episode) <= Number(latestAired(entry.media) || 0)) return 'list'
+  // Only a show that is still airing (owner 2026-11-13, on how far back automatic downloads go by themselves: "only airing shows
+  // that are not yet watched"). A finished show on Watching gets nothing by itself; its episode is waited for only when the viewer
+  // opened its downloads window and found nothing ('opened') or asked for the show ('asked').
+  if (entry && status && FOLLOWED_STATUSES.has(status) && airing(entry.media) && Number(episode) <= Number(latestAired(entry.media) || 0)) return 'list'
   return null
 }
 
@@ -159,7 +163,7 @@ export async function actOnChange (ep, { waited, autoGrab, notified, check, noti
 }
 
 /**
- * The episodes a start reads once: every stored one, and the NEXT missing episode of each Watching or Rewatching show (one per show:
+ * The episodes a start reads once: every stored one, and the NEXT missing episode of each Watching or Rewatching show that is still airing (one per show:
  * the owner's Watching list has 1,245 aired unwatched episodes; a later one is read once the earlier one is downloaded or watched).
  * An episode read within `CATCH_UP_GAP_MS` is left out. The same one-per-show for each show the viewer asked for ("Download when
  * available"): its next episode not taken, from the first one asked for to the latest aired (`askedShows`: whenAvailableCore.js).
@@ -167,13 +171,13 @@ export async function actOnChange (ep, { waited, autoGrab, notified, check, noti
  *   asked?: (anilistId: number) => number | null, askedShows?: Array<{ anilistId: number, from: number, media: any }> }} o
  * @returns {Array<{ anilistId: number, episode: number }>}
  */
-export function catchUpEpisodes ({ stored, entries, latestAired, taken = () => false, now = Date.now(), asked = () => null, askedShows = [] }) {
+export function catchUpEpisodes ({ stored, entries, latestAired, taken = () => false, now = Date.now(), asked = () => null, askedShows = [], airing = () => true }) {
   /** @type {Map<string, { anilistId: number, episode: number }>} */
   const out = new Map()
   const consider = (anilistId, episode) => {
     const key = keyOf(anilistId, episode)
     if (out.has(key) || now - (Number(stored.readAt[key]) || -Infinity) < CATCH_UP_GAP_MS) return
-    if (waitedFor({ anilistId, episode }, { stored, entries, latestAired, taken, asked })) out.set(key, { anilistId: Number(anilistId), episode: Number(episode) })
+    if (waitedFor({ anilistId, episode }, { stored, entries, latestAired, taken, asked, airing })) out.set(key, { anilistId: Number(anilistId), episode: Number(episode) })
   }
   for (const e of stored.episodes) consider(e.anilistId, e.episode)
   for (const show of askedShows) {
@@ -186,13 +190,11 @@ export function catchUpEpisodes ({ stored, entries, latestAired, taken = () => f
     }
   }
   for (const entry of Array.isArray(entries) ? entries : []) {
-    if (!okId(entry?.media?.id) || !FOLLOWED_STATUSES.has(statusOf(entry) || '')) continue
-    // The next episode not taken: one already downloading or downloaded is not read again.
-    for (let ep = Number(entry.progress || 0) + 1; ep <= Number(latestAired(entry.media) || 0); ep++) {
-      if (taken(Number(entry.media.id), ep) || stored.dropped.includes(keyOf(entry.media.id, ep))) continue
-      consider(entry.media.id, ep)
-      break
-    }
+    if (!okId(entry?.media?.id) || !FOLLOWED_STATUSES.has(statusOf(entry) || '') || !airing(entry.media)) continue
+    // The show's next episode in order, the one the automatic check would take (byItself.js): one already downloading or
+    // downloaded, or removed by the viewer, is passed over.
+    const ep = nextInOrder({ anilistId: entry.media.id, progress: entry.progress, latestAired: latestAired(entry.media), taken: (id, e) => taken(id, e) || stored.dropped.includes(keyOf(id, e)) })
+    if (ep != null) consider(entry.media.id, ep)
   }
   return [...out.values()]
 }
@@ -207,11 +209,11 @@ export function catchUpEpisodes ({ stored, entries, latestAired, taken = () => f
  *   asked?: (anilistId: number) => number | null }} o
  * @returns {Array<{ anilistId: number, episodes: number[], media: any, title: string | null }>}
  */
-export function waitingRows ({ stored, entries, latestAired, taken = () => false, asked = () => null }) {
+export function waitingRows ({ stored, entries, latestAired, taken = () => false, asked = () => null, airing = () => true }) {
   /** @type {Map<number, Set<number>>} */
   const byShow = new Map()
   const add = (anilistId, episode) => {
-    if (!waitedFor({ anilistId, episode }, { stored, entries, latestAired, taken, asked })) return
+    if (!waitedFor({ anilistId, episode }, { stored, entries, latestAired, taken, asked, airing })) return
     if (!byShow.has(anilistId)) byShow.set(anilistId, new Set())
     byShow.get(anilistId)?.add(episode)
   }
@@ -267,12 +269,12 @@ export function withoutShow (stored, anilistId, episodes) {
 }
 
 /** Forget what is done: stored episodes watched or taken, notes and read times of episodes no longer waited for, and removals of episodes since watched. @param {ReturnType<typeof normalizeWaiting>} stored @param {{ entries: Array<any>, latestAired: (media: any) => number, taken?: (anilistId: number, episode: number) => boolean }} o */
-export function pruned (stored, { entries, latestAired, taken = () => false, arrived = taken, asked = () => null }) {
-  const still = (anilistId, episode) => !!waitedFor({ anilistId, episode }, { stored: { ...stored, dropped: [] }, entries, latestAired, taken, asked })
+export function pruned (stored, { entries, latestAired, taken = () => false, arrived = taken, asked = () => null, airing = () => true }) {
+  const still = (anilistId, episode) => !!waitedFor({ anilistId, episode }, { stored: { ...stored, dropped: [] }, entries, latestAired, taken, asked, airing })
   // A stored wait ends when the episode is watched or its download is THERE (`arrived`), not when a download was merely queued or
   // is running: one that then fails leaves the episode waited for, as it was (owner 2026-11-10: episodes the app could not get
   // "arrive by themselves"). While the download runs the episode is not looked for a second time (`waitedFor` says taken).
-  const stillStored = (anilistId, episode) => !!waitedFor({ anilistId, episode }, { stored: { ...stored, dropped: [] }, entries, latestAired, taken: arrived, asked })
+  const stillStored = (anilistId, episode) => !!waitedFor({ anilistId, episode }, { stored: { ...stored, dropped: [] }, entries, latestAired, taken: arrived, asked, airing })
   const episodes = stored.episodes.filter((e) => stillStored(e.anilistId, e.episode))
   const keep = (key) => { const [id, ep] = key.split(':').map(Number); return still(id, ep) }
   // A removal ("removing stops it") is kept for as long as it can matter. It was kept for good, and the list only grew (owner

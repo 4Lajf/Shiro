@@ -264,7 +264,7 @@
   let grabHover = false
   // The card's three lines of ours (the line above the poster, the delay banner, the words of the download mark) stay on one line
   // and are never cut off: where the full words have no room, shorter ones are shown ("Ep", "subs": FitWords.svelte, owner
-  // 2026-11-13). The mark's box grows by what its shortest words still lack.
+  // 2026-11-13); the letters are never drawn smaller. The mark's box grows by what its shortest words still lack.
   let grabTitleNeed = 0
   let grabHoverTimer = null
   let progressHover = false
@@ -334,8 +334,8 @@
       clearTimeout(clickTimer)
       clickTimer = null
     }
-    if (grabTargetEp != null) grabNext()
-    else openTorrentSearch()
+    // The menu's "Download episode N" (signed out: the newest aired one); with no episode to take, the downloads window.
+    if (grabNext() === false) openTorrentSearch()
   }
 
   function handlePosterMouseDown (e) {
@@ -381,7 +381,7 @@
 
   /** Double-click: the menu's Download best. */
   function grabNext () {
-    return showMenu?.downloadBest()
+    return showMenu ? showMenu.downloadBest() : false
   }
 
   function onGrabBadgeEnter () {
@@ -531,7 +531,7 @@
               style:min-width={grabTitleNeed ? `calc(${grabTitleNeed}px + 1.3rem + 2px)` : null}
             >
               <!-- One line, never cut off: "With your Usenet app · Episode 1100" reads "Ep 1100" where it has no room. -->
-              <div class="grab-hover-title"><FitWords text={grabLabel} smallest={1} bind:need={grabTitleNeed} /></div>
+              <div class="grab-hover-title"><FitWords text={grabLabel} bind:need={grabTitleNeed} /></div>
               {#if grabReason && showFailActions}
                 <div class="grab-hover-fail text-danger">{grabReason.label}</div>
                 <div class="grab-hover-summary">{grabReason.summary}</div>

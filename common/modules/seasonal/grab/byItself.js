@@ -1,0 +1,89 @@
+/**
+ * What a show gets by itself, decided in ONE place (the coordinator on the owner's behalf, 2026-11-13: "one part decides what a
+ * show gets by itself, in episode order, one episode per show per check; the other only reports to it").
+ *
+ * Until that day two parts each took an episode shortly after the app's start: the timed check (the first unwatched episode of
+ * the shows airing today) and the "keep looking" read (the next episode the app did not have, of every show on Watching), and a
+ * server notice took whichever episode it named. A viewer with nothing watched got episodes 1 and 2 of a show within 20 seconds.
+ *
+ * Now:
+ * - the automatic check (client.js `runSweep`) is the one part that takes an episode by itself. For each show it looks at it takes
+ *   the NEXT episode in order (`nextInOrder`): the first aired episode after the last watched one that the app does not have yet;
+ * - one episode per show per check: a show that was given an episode gets no OTHER episode until the next timed check
+ *   (`holds`). The episode it was given is still the check's to look after (a download that failed is replaced);
+ * - the start's read and a server notice only REPORT a show (`report`): "something may be there for it". A reported show is
+ *   looked at by the check: at once when it was given nothing lately, else at the next timed check. They name no episode;
+ * - a show that was given an episode and has a later aired one stays reported, so it goes on at one episode per timed check
+ *   until it has caught up.
+ *
+ * An episode the viewer asks for by hand (the menu, "Download when available", a downloads window opened on an episode with
+ * nothing in it) is that one episode and is not decided here.
+ *
+ * Pure: the clock is given. The plain-Node selftest covers it (scripts/by-itself-selftest.mjs).
+ */
+
+/**
+ * The next episode a show gets by itself: the first aired one after the last watched that is not taken, or null.
+ * @param {{ anilistId?: number, progress?: number, latestAired?: number, taken?: (anilistId: number, episode: number) => boolean }} o
+ *   `taken`: the app has the episode (downloading, downloaded, handed to Usenet) or the viewer removed it from what is waited for
+ * @returns {number | null}
+ */
+export function nextInOrder ({ anilistId, progress = 0, latestAired = 0, taken = () => false } = {}) {
+  const first = Math.max(0, Math.floor(Number(progress) || 0)) + 1
+  const last = Math.floor(Number(latestAired) || 0)
+  for (let ep = first; ep <= last; ep++) if (!taken(Number(anilistId), ep)) return ep
+  return null
+}
+
+/**
+ * The reported shows and when each was last given an episode.
+ * @param {{ gapMs: number, now?: () => number }} o `gapMs`: how long after an episode a show is left alone (a little under the
+ *   time between two timed checks, so each timed check may give one)
+ */
+export function createByItself ({ gapMs, now = Date.now }) {
+  /** @type {Set<number>} */
+  const reported = new Set()
+  /** @type {Map<number, { at: number, episode: number | null }>} */
+  const givenAt = new Map()
+  const idOf = (anilistId) => Number(anilistId)
+  const givenLately = (anilistId) => now() - (givenAt.get(idOf(anilistId))?.at ?? -Infinity) < gapMs
+  return {
+    /**
+     * Something may be there for the show. 'now': the check may look at it at once; 'waits': it was given an episode lately and
+     * is looked at by the next timed check; 'ignored': no show.
+     * @param {number} anilistId @returns {'now' | 'waits' | 'ignored'}
+     */
+    report (anilistId) {
+      const id = idOf(anilistId)
+      if (!Number.isInteger(id) || id <= 0) return 'ignored'
+      reported.add(id)
+      return givenLately(id) ? 'waits' : 'now'
+    },
+    /** The reported shows a timed check looks at besides the day's own. @returns {number[]} */
+    reported: () => [...reported],
+    /** @param {number} anilistId */
+    isReported: (anilistId) => reported.has(idOf(anilistId)),
+    givenLately,
+    /**
+     * Whether the check leaves this episode of the show for the next timed check: the show was given ANOTHER episode lately.
+     * @param {number} anilistId @param {number} episode
+     */
+    holds: (anilistId, episode) => givenLately(anilistId) && givenAt.get(idOf(anilistId))?.episode !== Number(episode),
+    /**
+     * A check looked at the show. `given`: it started a download of `episode` for it; `more`: a later aired episode is left. A
+     * show that was given one and has more stays reported; any other is done until it is reported again.
+     * @param {number} anilistId @param {{ given?: boolean, more?: boolean, episode?: number | null }} [o]
+     */
+    looked (anilistId, { given = false, more = false, episode = null } = {}) {
+      const id = idOf(anilistId)
+      if (given) givenAt.set(id, { at: now(), episode: episode == null ? null : Number(episode) })
+      if (given && more) reported.add(id)
+      else reported.delete(id)
+    },
+    /** Forget every report and every "given lately" (a round started over: the selftest's fresh polls). */
+    forget () {
+      reported.clear()
+      givenAt.clear()
+    }
+  }
+}
