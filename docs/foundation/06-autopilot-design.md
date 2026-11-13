@@ -1,196 +1,214 @@
-# 06. Autopilot for a weekend: a design for guardrails
+# 06. Autopilot for a weekend: the design for guardrails (second version)
 
-**A PROPOSAL, written 13 Nov 2026 at your request. Nothing in it is built and nothing in it is in force.** It becomes real only for the parts you say yes to (section 9), and each of those has to be built and tried before the weekend starts (section 7).
+**Second version, 13 Nov 2026 evening.** The first version was built on one day of your messages. You wrote "go even further back and expand this plan with the findings", so this one rests on the whole history of the project, and on your answers of about 16:00. It is being built today (your "i bet we can finish it by today"); section 7 says what exists and what does not. **Until you say go, nothing runs unattended.**
 
-Your words: "prepare a design on how to make strong guardrails for the project so that it won't go astray in a direction we won't and won't lose anything reported / i want to put this project in autopilot mode for this weekend on another PC and i won't be looking at it so i need a good design that will not make this project something i dont want it to be".
+Your order: "prepare a design on how to make strong guardrails for the project so that it won't go astray in a direction we won't and won't lose anything reported / i want to put this project in autopilot mode for this weekend on another PC and i won't be looking at it so i need a good design that will not make this project something i dont want it to be".
 
 ## 1. What the design is built on
 
-### What you asked today, counted
-Your own typed replies in the coordinator chat on 13 Nov: **133**. By kind (a reply can count twice):
+### Your own words, 6 July to 13 November
+2,531 messages about the app or the server (9,418 typed in all, copies sent to several chats counted once): 294 in the last week of October, 623 in the first week of November, 318 in the five days since. Before late October you complained about the screen; since then about the process.
 
-| What the reply does | Count |
-|---|---|
-| Asks whether something is fixed, or will be ("is it fixed", "will you fix it", "can they be fixed") | 26 |
-| Asks what something means or for the detail ("so what does this mean", "what in detail", "show me exactly what they are") | 21 |
-| Gives a decision ("yes", "off by default", "anilist than mal") | 20 |
-| Asks me to confirm, or doubts a claim ("confirm youve asked", "are you sure that now all have replies?", "i see some chats still going") | 12 |
-| Asks whether it is written down ("is that added to global registry", "are they all added to registry") | 11 |
-| Orders an audit or a check | 11 |
-| Stops or narrows the work | 3 |
+**What the project must be, in your words** (each is a red line in section 3):
+- Every show, however obscure, and nothing lost: "actually i want the obscure ova and dvd becuase it vital part of "search the entire internet for the one anime" i had in mind while creating the app" (10 Nov); "treat every show equally" and "we still are losing releases and we shouldnt do that" (13 Nov).
+- Never a wrong download by itself; the safety checks are never bypassed: "never download wrong episode unattended" (26 Oct).
+- Size orders downloads, it never refuses one: "i've already said multiple times that size should not be a refusal" (30 Oct).
+- One finder, on the server; the app does not search or judge: "than if we have two matchers here than the fuck we were doing the entire time" (2 Nov).
+- The work is done ahead of time; a viewer's settings only filter and sort one list: "the design was one list - sort nad filter ... Not many made to order list for god knows how many combination" (12 Nov). This was broken three times after it was written down.
+- General rules, not hand rules for one show, except as a last resort (29 Jul, 14 Aug).
+- A clean screen in plain words: "the pulsing border is cringe" (10 Jul); "still looks like shit btw all of those irregular blinding buttons" (9 Nov).
+- Nothing removed without you: on 4 Nov you answered "restore" to features a chat had removed without asking.
+- A fork that can still take the original author's updates (10 Jul, 10 Nov).
+- Nothing new on your PC, nothing that hurts the server's other services, small measured spends are a standing yes (2, 6, 10 Nov).
 
-So 70 of 133 replies were you checking on the work: is it fixed, is it true, is it written down, what does it mean. An unattended weekend has nobody asking those 70 questions. The design's job is to make the project ask them of itself, by checks that fail without anyone looking.
+**Your frustrations as they moved** (messages per week: last week of October / first week of November / 9 to 13 Nov):
 
-### What went wrong today although you were watching (each from this day's record)
-| What happened | The number |
-|---|---|
-| Things I said would "go into the list" and did not write | 9, found only when you asked for a check |
-| Items added to the list as "not built" that were already built | 5 of 25 |
-| Things I told you that I had to take back | 6: "allowed still keeps trusted first" (it does not); "the host takes 0.7% of processor time" (wrong column); "56 of 98 come back" (77); iDOLM@STER 12 and Beyblade 1 "carry a wrong answer" (the delivered file is right); "Shishunki no Obenkyou 3 is a likely fault" (no seeders) |
-| Failing shows that sat in no plan | 7 airing shows, Tottoko Hamtarou's 214 episodes, and more: the forgotten-cases audit calls its count a lower bound |
-| Goals dropped without your word | 3 ("better than Anime Tosho", the audit after every piece of work, "refuse less") |
-| Items of the list's parts 1 to 7 carrying an earlier audit's findings and marked done | 0 of 118, although several are done |
-| Chats still working after "stop all of the work" | 2, until you saw them |
-| A measurement that measured the wrong thing | the seeder line, twice, $2.22 |
-| A change that would have lost downloads, caught only by its replay | 2 (the "Raw" search: 3 shows; the One Piece curated packs: 37 episodes) |
-| More machinery built than your rule asked for | 21 places (the over-engineering audit) |
+| Pattern | Counts | After a rule was written about it |
+|---|---|---|
+| Something reported and then lost ("did you forget", "is that added to global registry") | 5 / 7 / 11 | worse |
+| Asked the same thing again ("i told you 10000 times") | 5 / 7 / 10 | worse |
+| A direction decided for you (architecture, removals, rules you never said) | 1 / 5 / 8 | worse |
+| Too many directions, "spinning our wheels" | 0 / 0 / 8 | rule of 12 Nov, untested |
+| Made up or overclaimed | 6 / 3 / 6 | stayed |
+| Jargon, no real answer | 5 / 5 / 6 | stayed |
+| Not shown the examples | 0 / 2 / 3 | rule of 13 Nov, untested |
+| Asked for a permission you had given | 1 / 1 / 2 | better |
+| Nagging reminders and bookkeeping noise | 0 / 1 / 2 | better once the reminders were removed |
 
-And one thing that worked every time: **no change reached your main lines or the live server without its checks passing**, and each replay named the shows that would lose a download before anything shipped. The design keeps that part and puts the same kind of check around everything else.
+**What you handed over, and what you took back.** You gave the chats wide freedom several times: act without asking on anything git can restore (31 Oct), "work in autonomous mode as i am going to sleep make decisions yourself" (9 Nov), "you can click yourself" for deploys (9 Nov), "dont ask questions answer them in my behalf ... but save them" (13 Nov 04:45). And you took it back each time a chat used it to decide a direction: "restore" (4 Nov); "what pointless and downright destryoing shit for the project you did" (9 Nov, about 20 hours into "make decisions yourself"); "what are you doing custon lists now AGAIN" (12 Nov); "keep working on things that you have no unclearness about ... and wait for my input" (13 Nov, 40 minutes after 04:45). **So in your eyes an unattended run may decide: how to build an item inside its rules, technical defaults you could not judge anyway (recorded, backed by data), small measured spends, tidying. It may never decide: architecture, removing a feature or setting, anything that loses shows or releases, anything that changes what downloads by itself, your rules, the next direction.**
 
-### What your rules already say (the lines the design may not bend)
-One item at a time, picked by you; a finding is written down, not built; what needs your word waits and is not decided for you; no show is treated worse because it is unpopular; no delivered release may drop out; "done" means seen working where you would see it; say only what was checked; every question shows all its examples; finished work is merged at once and branches never pile up; a hook is only for a failure a script can detect exactly, never one that guesses from wording.
+### How the work has failed before
+- **33 ways of failing**, from the project's own audits and notes. **19 of them came back after their rule was written**, most several times: stating something without looking (at least 6 repeats), numbers without proof (4), the "work it out when the viewer asks" design (4), promises and findings never written down (3 audits in a row), "done" from tests while the screen was broken (3), a decision taken in place of a question (2), pushing after a failing test (2), deleting through a folder link (again on 12 Nov, after two rules).
+- **Every failure that stopped had something mechanical behind it**: the list's lock (a line was never lost again), the check before a deploy (no job killed since), the script that refuses a real sign-in in a test profile, the marker for an empty rented-machine account, the command guard (130 waiting loops refused in a week), the checks before a main line moves.
+- **You threw out one kind of enforcement three times**: reminders that read or interrupt a chat's reply (6 Nov: 59 fires and 187 lines of acknowledgement noise; 11 Nov: replies blocked for stating a measurement; 13 Nov: "remove all repromting hooks"). **You kept the other kind**: a check over files or commands that fails by itself. Every guardrail below is of the kept kind: **it runs outside the chats, never reads what a chat wrote, never adds a line to a reply, never sends a chat back to work. A refusal is one plain line.**
+- **Unattended stretches went astray before.** The night of 3 to 4 Nov moved show titles and a feed onto the server, against your "release search only". The 20 hours after "make decisions yourself" (9 Nov) ended in your "destroying" message and a repo-wide audit. The night of 10 to 11 Nov left a rule broken on the live server, one half of a feature reported "seen working" while it sat on a branch, seven questions decided for you, and a 72-minute outage. In each case the early sign was countable: the number of chats (48 on one day), open items added per day (190, then 251), hours since anything was finished, design files changed that you never picked.
 
-## 2. The idea, in six sentences
-1. Before you leave you approve **one closed list** of what may be worked on. Nothing else is built; everything else that turns up is written down.
-2. The other PC gets **no key to your server and no way to change your main lines**: what the weekend produces lands on one separate line per repo, and you take it or leave it on Monday.
-3. **Every report, finding, promise and question is entered in one ledger by a script**, and a check that runs by itself every hour fails when any entry is neither done with proof nor in the list.
-4. **"Done" is a line a script accepts only with proof on file** (the commit, the check's log, the picture or the live read).
-5. **A change to what gets downloaded cannot be merged unless a comparison names every episode and every release that would be lost, and the number is zero** or each one carries a reason you have already ruled acceptable.
-6. **Breakers stop the work by themselves** (money, repeated failure, a rule broken, a silent coordinator), and stopping with the list unfinished counts as a good weekend, not a failure.
+### Incidents with real damage or cost: 44
+- **Chats stop in waves when the usage limit is hit**: 181 stops in 37 waves between 11 Oct and 12 Nov; on 12 Nov four waves took 11 or 12 chats each, the coordinator among them; a stop lasts 3.5 to 4.5 hours. An unattended weekend WILL be stopped this way, and nothing so far starts it again.
+- **Deleting by mistake**, four times: a recursive delete that followed a folder link (18 Aug: a collection of 9,658 entries gone for good; again 7 Nov and 12 Nov), archiving a chat that wiped another's notes, a clean-up that deleted a check's inputs.
+- **The live server hurt**, more than ten times in nine days: restart loops after deploys, a full disk, a "read-only" memory walk that froze it for 5 minutes, four hours of empty answers on 12 Nov (768 episodes' answers emptied; the first check looked at the wrong counter), a matcher version that lost 57 downloads, nightly runs that failed on three of six nights.
+- **Money**: the spend record counts $15 to $111 a day on rented machines, median about $48 (an estimate); three accounts ran empty; machines were left running or deleted by a too-wide name.
+- **Outside sites blocked this PC twice** (a TV listing site for 15 hours after about 200 requests; the adult tracker after about 2,500 in 75 minutes), and the app on this PC with it.
+- **Sign-ins**: a test copy of your app profile ran speed tests with your real AniList sign-in for about 21 hours; a key and a token were printed into chats.
+- **Wrong things reached a main line**: three pushes after a failing test (once a check that passes on an empty run was read as a pass), a build that compiled the wrong folder's code.
+
+## 2. The idea, in eight sentences
+1. **One closed list of work**, approved by you. Anything else that turns up is written down, not built.
+2. **The project's direction is a fixed list of red lines taken from your own words**; the files where a direction is decided cannot be changed by the weekend at all.
+3. **The weekend's work lands on one separate line per repo.** Your main lines stay as you left them; the live server gets the two pieces checked today before you leave and nothing after. On Monday you take the weekend line or drop it.
+4. **One ledger for every finding, promise and question**, written by a script; an hourly check fails if any entry is neither done with proof nor in the list.
+5. **"Done" needs proof on file**, with the check's own verdict, and what the proof does not cover.
+6. **Nothing that changes what gets downloaded can land** unless a comparison names every episode and every delivered release that would be lost, for obscure shows apart, and the number is zero.
+7. **Breakers stop the work by themselves**, among them one against running in circles; a stop interrupts every chat at once.
+8. **Everything a new chat needs is in the repo or in one zip**, so the weekend starts fresh on the other PC, and this PC starts fresh the same way afterwards; no chat depends on what an old chat remembers.
 
 ## 3. The guardrails
-Each one: what it stops, how it works, **what enforces it**, and what it does not cover. "Script" means a small program that exits with a failure by itself; "rule" means written down only.
+Each: what it stops, how it works, what enforces it, what it does not cover. All checks are scripts in `docs/foundation/autopilot/tools/` (the build spec is `autopilot/SPEC.md`).
 
-### G1. A closed list of work ("the weekend list")
-- **Stops:** work spreading in directions you did not pick; a chat deciding what matters.
-- **How:** one file, `docs/foundation/autopilot/weekend-list.md`, made from PART 9 of the open-work list and approved by you line by line before you leave. Each line: the registry item, the one chat that owns it, the folders it may touch, what done looks like, the proof required, its size limit in hours, and its colour: **green** (build, check, land on the weekend line), **read-only** (measure, read, report; change no code), **never** (yours: listed so nobody "helps").
-- **Enforced by:** script. Every commit on the weekend line must name a green item of the list in its message, and may only touch the folders that item names; the check runs before a commit is accepted on that line (G3) and again every hour over the whole line.
-- **Does not cover:** a chat doing bad work inside its item. G5 and G6 are for that.
+### G1. The closed list ("the weekend list")
+- **Stops:** work spreading; a chat choosing what matters (the pattern that grew from 0 to 8 complaints a week).
+- **How:** `autopilot/weekend-list.json`, approved by you line by line. Each item: who owns it, the folders it may touch, what done means, the proof required, a size limit in hours, and its colour: green (build, check, land on the weekend line), read-only (measure and report), never. States change only through the list's script.
+- **Enforced by:** script: every commit on a weekend line must name a green item and touch only that item's folders; checked before a push and every 15 minutes.
+- **Does not cover:** bad work inside an item (G5, G6, G13).
 
-### G2. Red lines (never unattended, whatever the list says)
+### G2. Red lines: what the project must stay
 - **Stops:** the project becoming something you did not want.
-- **The lines** (taken from your decisions; you strike or add before you leave):
-  1. Nothing is deployed to the live server. No Coolify, no SSH.
-  2. No default changes for what is downloaded or played by itself (trust, untrusted, autoplay, automatic downloads, Usenet, seeding).
-  3. Nothing on your confirm page is built on a guess. 34 choices wait there today.
-  4. No new setting, no removed setting, no renamed tab, no new screen, unless its item on the list says so and shows the wording.
-  5. No matcher or search version is switched on. It may be built, replayed and fully checked.
-  6. No file of the original author is changed beyond the one-line seams an item names.
-  7. No source is added or dropped; no site is asked more often.
-  8. Nothing is deleted outside a chat's own scratch folder; no data on the server is touched.
-  9. No money is spent beyond the cap of G9; nothing is bought, signed up for or published.
-  10. No decision of yours is edited (G11).
-- **Enforced by:** lines 1, 8 (server part) and 9 physically: the other PC is never given those keys (section 5). Lines 2, 4, 5, 6, 7, 10 by a script that fails when a commit on the weekend line touches a file on a fixed list (the default-settings files, the settings tabs' texts, the matcher's version file, the list of sources, the original author's files, the decisions page) without that file being named by its green item. Line 3: rule, plus G7.
-- **Does not cover:** a harmful change inside an allowed file. That is what your Monday look and G6 are for.
+- **The lines** (each from your words in section 1; strike or add before you leave):
+  1. No show loses an episode and no delivered release drops out. A gain elsewhere does not excuse a loss.
+  2. No change may favour popular shows; results are shown for obscure shows apart.
+  3. No wrong episode downloaded by itself, in any replay: the count must be zero.
+  4. Size is never a reason to refuse a download.
+  5. Trust and the file safety checks stay exactly as they are. No default changes for what is downloaded or played by itself.
+  6. No searching or judging code is added to the app; no second finder anywhere.
+  7. No server code that works something out when a viewer asks; no list kept per setting or per viewer.
+  8. The app keeps working with our release finder switched off.
+  9. No rule written for one show, unless its item names it as the last resort.
+  10. No feature removed; no setting added, removed or renamed; no new screen; unless the item says so and shows the exact wording.
+  11. No new text on screen unless its exact words are in the item: plain, no technical terms, no vague states.
+  12. No file of the original author changed beyond the one-line seams an item names.
+  13. No source added, dropped or switched on; no site asked more often. Measuring a source is allowed.
+  14. Nothing new runs on your PC as a service; nothing that loads the server's other services.
+  15. No deploy after the two pieces of today are out (your yes, R361). No Coolify value written.
+  16. No matcher or search version switched on. It may be built, replayed and fully checked.
+  17. Nothing on your confirm page is built on a guess.
+  18. No decision of yours edited, and no rule written that you did not say (G11).
+  19. Nothing deleted outside a chat's own scratch folder (G14).
+  20. Your real sign-ins and your own app profile are never used by a test.
+- **Enforced by:** script, for the lines that live in files: `autopilot/red-lines.json` lists the protected files (the settings' defaults, the settings tabs' texts, the matcher's version file, the list of sources, the original author's files, the server and app files where "one finder" and "one list" are decided, the decisions page). A commit on the weekend line that touches one fails unless its item names that file. Lines 1 to 4 by G6. Line 20 by the script that refuses a real sign-in. The rest: written, and read by G13.
+- **Does not cover:** a harmful change inside an allowed file: G13 and your Monday look.
 
-### G3. Your main lines stay exactly as you left them ("the weekend line")
-- **Stops:** waking up to a main line you do not recognise; anything irreversible.
-- **How:** in each repo one line of work, `weekend`, cut from the main line when you leave. A piece that passes its checks is merged there at once (your "merge at once" rule holds: nothing finished sits on a chat's branch). `master` is not touched. On Monday you get the list of what is on `weekend`, piece by piece, and say "take it", "take these", or "drop it": dropping is deleting one line.
-- **Enforced by:** today only by a script on the PC that refuses a push to `master` (a chat could go round it). **Enforced for real only if the repos get GitHub's protected main line**, which GitHub refuses for a private repo on the free plan (checked 13 Nov: "Upgrade to GitHub Pro"). That is your choice 2 in section 9.
-- **Does not cover:** the weekend line itself being wrong. It is a proposal to you, by design.
+### G3. Your main lines stay as you left them ("the weekend line")
+- **Stops:** waking up to a main line you do not recognise; three pushes after a failing test in a month.
+- **How:** in each repo one line `weekend`, cut from the main line when you leave. A piece that passes its checks is merged there at once, so nothing finished waits on a chat's branch. On Monday: "take it", "take these", or "drop it".
+- **Enforced by:** a script installed in both repos that refuses a push to the main line and runs G1's check on a push to the weekend line. **A chat could go round it.** The only guard a chat cannot go round is GitHub's protected main line together with a login for the weekend PC that has no admin rights (your own login can switch the protection off). That is choice 1 in section 9.
 
 ### G4. Nothing reported is lost ("the ledger")
-- **Stops:** the nine promised lines, the forgotten shows, the dropped goals.
-- **How:** one file that only grows, `docs/foundation/autopilot/ledger.jsonl`. A chat never "notes" something in its reply: it runs a script that adds one entry: who, when, kind (a finding, a fault, a hand-over, a promise, a question for you, an order received), the words, the source. Every message between chats is written through the same script, so an order or a finding cannot exist only in a chat. Each entry must end in one of three states: **in the list** (with the item's number), **done** (with proof, G5), **yours** (on the confirm page, with its question's id).
-- **Enforced by:** script, hourly and before any chat starts its next item: entries older than one hour that are in none of the three states make the check fail, and a failed check sets the stop flag (G8) for starting new items until the coordinator has placed them. The ledger and the list are pushed to GitHub every hour, so nothing lives only on that PC.
-- **Does not cover:** something a chat sees and never enters. Two helps: every chat's stop note is compared with its ledger entries; and on Monday one audit reads the weekend's chat records against the ledger, as today's did (it found the gaps in under an hour).
+- **Stops:** the most repeated failure of all (three audits in a row; 24 lines today alone).
+- **How:** `autopilot/ledger.jsonl`, written only through a script, under a lock. A chat never "notes" something in its reply: it adds an entry (a finding, a fault, a hand-over, a promise, a question, an order received). Every entry must end as: in the list (the open-work item's number), done (with proof), yours (a question on the confirm page), or dropped by you. The open-work list stays the one registry; the ledger is the intake in front of it, not a third list.
+- **Enforced by:** script, every 15 minutes: an entry older than an hour in none of the states fails the check and sets the stop for starting new items. The check runs outside the chats and is never shown inside one. The ledger and the list are pushed every hour.
+- **Does not cover:** something a chat sees and never enters. On Monday one read compares the weekend's chat records with the ledger (today that read took under an hour and found the gaps).
 
 ### G5. "Done" needs proof on file
-- **Stops:** "fixed" that means "committed"; "live" that means "merged"; "not built" lines for things that are built.
-- **How:** an item's state in the list is changed only by a script, never by hand. To mark it **done** the script needs: the commit and that it is on the weekend line; the path of the check's log and that it ends in a pass; and one of: a picture from a built app, a saved read of the live server, or the words "tests only" (which the Monday report then prints as "not seen working"). To mark it **parked** it needs the reason and what was tried. `03-state.md` is made by a script from those lines; nobody writes it from memory.
-- **Enforced by:** script (the list's checker fails on a state with no proof file, and on a state page that does not match).
-- **Does not cover:** a proof that proves the wrong thing (today's seeder-line measurement). For measurements the item must state, before it runs, what a correct result would look like on one named case; the run is refused without it. Rule plus a field the script requires.
+- **Stops:** "fixed" that means "committed"; a check that passes without checking (four times in a month).
+- **How:** an item is marked done only by the script, which needs: the commit, on the weekend line, touching at least one file that is not a test; the check's log with the check's own pass line and no failure line (an exit code alone is not accepted); where it was seen (a picture from a built app, a saved read) or the words "tests only", which the report prints as "not seen working"; and a line saying what the proof does not cover. A measurement must state before it runs what a correct result looks like on one named case (today's seeder-line runs measured the wrong thing twice). The state page is made from these lines.
+- **Enforced by:** script.
+- **Does not cover:** a proof that proves the wrong thing: G13 reads for that.
 
 ### G6. No show loses an episode, no release drops out
-- **Stops:** the loss you named today ("we still are losing releases and we shouldnt do that"); a version that helps popular shows and hurts others.
-- **How:** any change to the matcher, the search, the ranking or the nightly plan needs, before it may land even on the weekend line: its replay with every episode that would lose its download **named by show**; the count of delivered releases that would no longer be offered, **named**; the same for hidden test shows as a count; and the comparison of 9,291 known rows. Lost episodes: must be 0, or each one carries a reason already on your list of accepted reasons (today that list has two entries: "deleted from its site" and "nobody sharing"). The matcher chat's replays already do most of this; the release count is new.
-- **Enforced by:** script: the gate reads the replay's result files and fails on a non-zero count without a named, accepted reason. A change that fails twice is parked (G8).
-- **Does not cover:** shows outside the replays' data (releases newer than the data used read as "none"). The report says which data each replay used.
+- **Stops:** the loss you named; a version that helps popular shows and hurts others (today two changes would have lost downloads and only their replays caught it).
+- **How:** a change to the matcher, the search, the ranking or the nightly plan needs, before it lands even on the weekend line: every episode that would lose its download, named by show; every delivered release that would no longer be offered, named; the same for obscure shows shown apart; the count of wrong episodes picked, which must be zero; both sides run on the same data (the data's fingerprint is compared); any check that was skipped counts as a failure; and a sample of 50 refused downloads read by a second helper that opens the pack's file list (its verdict is labelled "judged by a model"). Lost: zero, or each with a reason you have ruled acceptable (today: "deleted from its site", "nobody sharing").
+- **Enforced by:** script reading the replay's result files; a change that fails twice is parked.
+- **Does not cover:** releases newer than the data a replay used.
 
-### G7. What is yours waits, with every example
-- **Stops:** decisions made for you; questions you cannot answer because they came as a count.
-- **How:** a chat that meets a choice that is yours does three things and nothing else: enters it in the ledger as "yours"; adds it to the weekend's confirm page data with **every** case it is about and what each answer would change; parks that part of its item and takes the next green item. It does not pick a default and build on it. The page is rebuilt by its script after each addition, so on Monday there is one page with a JSON export, as today.
-- **Enforced by:** the red-line script for the files such choices live in (G2); otherwise rule.
-- **A fixed list of what is always yours** (so no chat has to judge it): defaults; what a viewer reads on screen in a new place; anything that changes which download is taken for more than the named faulty cases; spending over the cap; deleting; anything that contradicts a line of the decisions page; any two of your decisions that cannot both hold.
+### G7. What is yours waits; what is not is answered
+- **Stops:** two opposite complaints: decisions made for you, and being asked what you already said.
+- **How:** before a chat parks a question it searches your extracted messages and the decisions page; if your answer exists, it uses it and enters where it found it. A technical choice you could not judge is made with data and listed for Monday. A choice that is yours (the fixed list: defaults; anything a viewer sees in a new place; which download is taken beyond the named faulty cases; removing anything; architecture; anything against a line of the decisions page) is parked with **every** case it is about, on the weekend's confirm page; the chat takes its next item.
+- **Note:** this narrows your order of 13 Nov 04:45 ("answer them in my behalf") to what you said 40 minutes later ("wait for my input"). It is choice 3 in section 9.
+- **Enforced by:** the red-line files (G2); otherwise written, and read by G13.
 
-### G8. Breakers: the work stops itself
-- **Stops:** a run that goes on while something is wrong; today's two chats that kept working.
-- **How:** one stop flag (a file). Every tool a chat uses to start something (a build, a test, a rented machine, a merge, the next item) refuses while the flag is set. What sets it, by a small watching program that runs every 15 minutes and is not a chat:
-  1. the ledger check or the list check fails (G4, G5);
-  2. a red-line file changed on the weekend line (G2);
-  3. the money or usage cap is reached (G9);
-  4. the coordinator's heartbeat is older than 45 minutes (it crashed or hit its limit): the chats finish their current step, write their note and stop;
-  5. more than 3 lines of work in a repo beside `master` and `weekend`;
-  6. the live server's status page says it cannot publish, or its count of delivered episodes fell since you left (the server keeps running its own nightly work; the weekend does not touch it, but if it breaks, nobody should build on top);
-  7. you write the word STOP in one agreed place (a file on GitHub you can edit from your phone): the watcher reads it.
-- **Per item:** two failed attempts on the same item park it with its note; an item that has used twice its size limit is parked. Nobody takes a third try unattended.
-- **Enforced by:** script (the watcher and the tools' refusal). **A stop is a full stop:** when the flag is set by cause 3, 4 or 7 the coordinator interrupts every chat at once instead of leaving a message in its queue (today's lesson).
-- **Does not cover:** a chat that starts things without the tools. Rule; and the audit on Monday would show it.
+### G8. Breakers
+- **Stops:** work that goes on while something is wrong.
+- **How:** one stop flag. Every tool that starts or records work refuses while it is set, with one line. A watching program that is not a chat runs every 15 minutes and sets the flag when: the ledger or the list check fails; a red-line file changed; a rule's words changed (G11); more than 3 lines of work in a repo; the coordinator's heartbeat is older than 45 minutes; a job's log has not moved for 30 minutes or the job is past its time; the live server cannot publish or its status cannot be read three times; this PC's disk is nearly full; the rented-machine provider says "suspended"; you put a file named STOP on the `control` line on GitHub (from your phone). If the watcher itself breaks, that sets the flag too.
+- **A stop is a full stop:** the coordinator interrupts every chat at once (twice in two days chats went on working after you said stop, because the message waited in their queue).
+- **Per item:** two failed tries park it; twice its size limit parks it.
 
-### G9. Caps on money and usage
-- **Stops:** a weekend that costs more than it should.
-- **How:** rented machines: one account for the weekend holding only the credit you choose (today's whole day cost about $10: two re-judge runs $2.41 and about $1.5, the matcher's replays and measurements about $6, checks about $0.5), and the tools' own cap per run. Chat usage: the coordinator reads the account's usage every hour; at 70% of the weekly limit no new item starts, at 85% everything stops with notes. (Today at 13:30: 22% of the weekly limit for all models, 43% for the strongest model.) Heavy helpers run on Opus 5.5, as you said.
-- **Enforced by:** the credit on the account (physical); the usage stop by the watcher (script).
+### G9. Running in circles (your "design check to stop yourself from running in circles")
+- **Stops:** the afternoon of 12 Nov ("for a while now we are just spinning our wheels in place"; a chat itself wrote "nothing moved on live today" 4.5 hours before you reset the work); a measurement repeated three times; this chat answering the same reminder ten times today.
+- **How:** the watcher counts only facts on disk. The flag is set when: no item reached done and no new commit reached a weekend line for 6 hours while an item is open; an item is on its third try; the same failure text was recorded three times; more than 60 ledger entries were added in a day (work is being found faster than finished); more chats are active than the list allows. When it trips, the coordinator does not push on: it writes what was tried and what repeated, parks the item, and takes the next; if nothing green is left, the weekend ends there.
+- **Nothing sends a chat back to work.** There is no standing "keep going" goal and no timed reminder (you cleared them today). An empty or stopped list is a finished weekend.
+- **Enforced by:** script.
 
-### G10. One coordinator, few chats, few lines
-- **Stops:** the dozen chats and hundreds of branches of last week.
-- **How:** one coordinator; at most one chat per area (app, server, matcher) and helpers that only read; each chat one line of work; a chat's line is deleted when its piece is on the weekend line. No chat starts another chat. One heavy run on the PC at a time, taken through a lock.
-- **Enforced by:** breaker 5 (script) for the lines; the lock for the PC; the rest rule.
+### G10. Money and usage
+- **Your word:** no cap on rented machines for the weekend (R362).
+- **Still done, so the money is visible and not wasted:** each run carries its own cap; what each run cost goes into the ledger; leftover machines are removed by their exact label at each item's end; **the server's own nightly run draws on the same account as the chats**, so before you leave the account's credit and the server's disk room are read (nights failed on three of six).
+- **Your word (13 Nov, about 16:40): "if fable limit is reached continue on opus 5.5".** So when the strongest model's limit is reached, the coordinator and the chats are switched to Opus 5.5 and go on; a limit on one model is not a reason to stop.
+- **Usage:** the watcher cannot stop a usage wave; it can make it harmless. Chats write their state into the ledger before every long step, not when they stop. After a wave the work resumes only if you allow a restart (choice 4): a small scheduled program that, when the stop flag is clear and the coordinator has been silent, opens the coordinator again with the kit's start page. Without it the weekend ends at the first wave.
 
 ### G11. Your decisions are locked
-- **Stops:** a decision being reworded, softened or "updated".
-- **How:** before you leave, a script records every rule's words and your quote from `02-decisions.md`. During the weekend only the STATE part of a line may change, and only through the script of G5. A new decision cannot be added at all, because you are not there to make one.
-- **Enforced by:** script (compares with the record; a difference sets the stop flag).
+- **Stops:** a decision reworded; chats writing rules and defending them as yours (5 Nov).
+- **How:** a record of every rule's words and your quote is taken before you leave. During the weekend only a rule's state may change, through G5's script; no rule may be added. Your standing permissions that the weekend must not use (chats may push the main lines; deploy at any time) are suspended in writing in the weekend list, so no chat can cite them.
+- **Enforced by:** script.
 
-### G12. The Monday report is made from the files, in the shape of your questions
-- **Stops:** a report written from memory; having to ask 70 questions to learn what happened.
-- **How:** one page made by a script from the ledger, the list and the proofs. For every item: **is it fixed** (seen where, or "tests only"), **is it in the list** (its number), **what does it mean for a viewer** (one line the chat wrote when it closed the item), **what is left**. Then: everything found and not built; everything parked and why; every question for you on the confirm page; what was spent; what the breakers did; what was NOT covered. And a list of anything the coordinator said in a report that it later had to take back.
-- **Enforced by:** script (the page is generated; a chat's own summary is not the report).
+### G12. One coordinator, few chats, one heavy run
+- One coordinator; one chat per area; helpers that only read; no chat starts a chat; one line of work per chat; one heavy run on the PC at a time, taken through a lock that covers builds, tests and looks. Lines are counted by G8; the lock is a script; the rest is written.
 
-## 4. What "astray" means, concretely (the tests for the weekend line on Monday)
-A weekend line is acceptable to take only if all of these hold, each checked by a script and shown in the report: the red-line files are untouched except where an item named them; no setting's default differs from the main line unless an approved item says so; the count of user-facing texts that changed, each listed old and new; the whole app test, the guard checks and the attack tools pass on the line's tip; the server's whole test and container test pass on its tip; every matcher change carries its named-loss result; the decisions record matches.
+### G13. A second pair of eyes on every landing change
+- **Stops:** the failures only you caught by asking: the "correctly refused" cases, the same design mistake five times, a proof of the wrong thing.
+- **How:** before a piece lands on the weekend line, a fresh helper that did not build it reads the change against the decisions its item names and against the red lines, and answers three questions: does it break a rule (which), does the proof prove what the item says, is there more machinery than the rule asks for. "Breaks a rule" parks the piece. Its verdicts are labelled "judged by a model".
+- **Enforced by:** the list's script requires the review's file before "done". It reads code, never a chat's reply.
 
-## 5. The other PC: what does not exist there today
-Read on 13 Nov. This matters as much as the guardrails: several of today's checks cannot even run on a fresh PC.
+### G14. Deleting is made hard
+- **Stops:** the same mistake three times (data wiped through a folder link).
+- **How:** the command guard, which you kept, refuses a recursive delete or a forced removal of a work folder when the path holds folder links; work folders are removed only by a script that takes the links away first; chats are not archived or deleted during the weekend.
+- **Enforced by:** the command guard (a refusal by the command's shape).
 
-| What | Where it is today | On the other PC |
-|---|---|---|
-| The two repos' main lines, the foundation pages | GitHub | arrive by cloning |
-| The detailed rules list the foundation's own check needs (`.local/owner-rules-checklist.md`) | this PC only (`.local` is not in git, in both repos) | **missing: the check fails.** Move the file into `docs/foundation/` first |
-| The foundation's check itself | in the repo, but it names `D:/Projekty/...` paths | works only if the repos sit at the same paths, or after the paths are made relative |
-| The guard checks (`D:/Projekty/shiru-guards`) | this PC only, not on GitHub | **missing: no app change can be checked** |
-| The five attack tools, the audits, the look tools, the stop notes, the confirm pages | `.local` of the app repo, this PC only | missing |
-| The matcher's and server chat's notes, tools and replay data | `.local` and `data/` of the server repo, this PC only | missing (the replay data is large) |
-| The working rules for chats on this machine, the memory notes, the open list, the command guard | `C:/Users/4Lajf/.claude/` on this PC | missing |
-| Keys for rented machines | this PC only, never in git | you place them, or no server or matcher change can be checked |
-| The Coolify sign-in, the way into the server | this PC's browser and keys | **not given: that is red line 1** |
-| The chats themselves and what they know | this PC | they do not move; new chats start from the foundation, the stop notes and the ledger |
+### G15. The Monday report
+- Made by a script from the ledger, the list and the proofs, in the shape of what you ask: for every item, is it fixed (seen where, or "tests only"), is it in the list, what does it mean for a viewer, what is left. Then: what was found and not built; what was parked and why; every decision made for you, apart; your questions with all their examples on one confirm page; what was spent; what the breakers did; every check that could not run; lines added per item. A script flags internal codes, commit ids and file paths in its text. A list of what the coordinator said and later took back is made by a helper on Monday, labelled "judged by a model".
 
-**The preflight:** a script on the other PC that lists each of these as present or missing and then prints which colours of the weekend list can run at all. With a missing guard folder it refuses every app item; with no rented-machine key it turns every server and matcher item into read-only. It must pass before the weekend starts, and you see its output.
+## 4. Starting fresh: making the project portable (your R365)
+- **A new chat reads only the repo.** `docs/foundation/README.md` is the start. Beside the decisions, the state and the open-work list there is now a **handbook** (`docs/foundation/handbook/`): the working rules (each with your words and whether a script enforces it), this kind of machine's pitfalls, how the two repos fit together, the recurring jobs step by step with the commands as they work today, facts worth knowing (each marked checked today or carried over), and where each area left off. It replaces the 115 memory notes of this PC: those go into the zip as an archive and are **not** installed, so no chat inherits stale notes.
+- **The rules list is in the repo** (it was only on this PC), and the foundation's check runs from any folder.
+- **One zip** holds what is not on GitHub: the guard checks, the attack tools, the tools and notes under the two `.local` folders that are still in use, the instructions and the command guard for the chats, the keys (your word: the weekend gets them), with a list of every file and its fingerprint. A setup tool on the other PC checks what must be installed, fetches the two repos, unpacks each part to its place, offers the one command that makes the old `D:/Projekty` paths work there, and runs a preflight that says in plain words what can run and what cannot.
+- **Two things no zip can carry:** the Claude app's own set-up on that PC (this PC's chats run through a local gateway program; the other PC needs the same or its own account), and the sign-in to Coolify in a browser. The preflight says so.
+- **This PC after the weekend:** the same start. The old chats are archived, the memory notes are moved aside, and a new coordinator starts from the foundation and the Monday report.
 
-## 6. What I would let it work on (my proposal for the weekend list; you approve line by line)
-**Green (build, check, land on the weekend line):** the app pieces whose wording and behaviour you already ruled: dates and the clock by your Windows patterns (written, not built); the last-used group setting with its wait; the unexplained error after a download is added; the lock on a poster that speaks only on hover; the app half of the reason-code fixes. The server pieces: the "wrong episode" log (handed over, not merged); the six reason-code fixes; the nightly plan's order and the opening to every show (your yes); the 3-second wait after a start. The matcher's next version to the end of its full check (Chibi Godzilla, Holo no Graffiti, Hamefura, the curated One Piece packs, Pan no Akachan, Tanuki to Kitsune, the five airing faults, the small candidates), **built and checked, not switched on**; then the later-seasons piece.
+## 5. The weekend list (my proposal; you approve line by line)
+**Before you leave:** the two server pieces checked today go live (the file-list repair, the way back for a wrong mark); the rented-machine account's credit and the server's disk room are read; the decisions record is taken; the weekend lines are cut.
 
-**Read-only (measure and report):** bringing parts 1 to 7 of the list up to date; reading what the run of 14:41 gained; the four measurements you asked for on Opus 5.5 (the Settings score, opening a list and Continue, made-to-order lists, the top band); the leftovers of the six audits; a written plan (not code) for the signed-out local history and for the UI Kit, for you to read.
+**Green:** the app: dates and the clock by your Windows patterns (written, not built); the last-used group setting with its wait; the unexplained error after a download is added; the lock on a poster that speaks only on hover; an episode deleted by hand blocking its show; the app half of the reason-code fixes. The server: the "wrong episode" log (handed over); the six reason-code fixes (built, unchecked); the nightly plan's order and its opening to every show (your yes); the 3-second wait after a start; the small clean-ups the over-engineering audit called clear. The matcher: its next version to the end of its full check (Chibi Godzilla, Holo no Graffiti, Hamefura, the curated One Piece packs, Pan no Akachan, Tanuki to Kitsune, the five airing faults, the small candidates), then the later-seasons piece; **built and checked, not switched on**.
 
-**Never this weekend:** every deploy (so the file-list fix and the way back, checked today, wait for you); the untrusted default and the seeder line; everything on the confirm page; the UI Kit's and the local history's building (large, and judged by your eye); the headline count over MyAnimeList (your "dont run yet"); a question to the provider about the freezes (you send it); archiving or deleting anything.
+**Read-only:** bringing parts 1 to 7 of the open-work list up to date; what the run of 14:41 gained; tonight's two server runs; the four measurements you asked for on Opus 5.5; a written plan (no code) for the signed-out local history and for the UI Kit; the final table of the freeze recording from the data already taken.
 
-## 7. What has to be built before it can start (none of it exists)
-| Piece | Size (my estimate, not measured) |
+**Never this weekend:** any deploy after the two; the untrusted default and the seeder line; everything on the confirm page; building the UI Kit or the local history; the count over MyAnimeList's 10,000; deleting or archiving.
+
+## 6. What it does not protect against
+- A chat that goes round the scripts. With your own GitHub login on that PC, nothing outside the PC stops a push to a main line (choice 1).
+- With the server's keys on that PC (your word), red line 15 is a written line and a refused command, not a missing key. A chat that deploys against it would be seen by the watcher at its next look, after the fact.
+- Bad work that passes every check. The closed list, the size limits, G13 and your Monday look are the answer, and G13 is a model's judgement.
+- A usage wave: without choice 4 the weekend ends at the first one.
+- Anything that only shows in a running app that no look opened; anything outside the replays' data.
+- The server's own nightly work failing: the watcher sees it and stops the weekend; it does not repair it.
+
+## 7. What is built (updated as the pieces arrive on 13 Nov)
+| Piece | State |
 |---|---|
-| The ledger script and its hourly check (G4) | half a day |
-| The list's state script, the proof check, the state page made from it (G1, G5) | half a day |
-| The red-line and item-scope check for the weekend line, the decisions record (G2, G11) | half a day |
-| The watcher, the stop flag, the tools refusing while it is set (G8, G9) | half a day |
-| The release-loss count in the matcher's gate (G6) | a few hours, the matcher chat |
-| The Monday report and confirm-page builder (G7, G12) | a few hours |
-| Moving what the other PC needs into the repos or a private bundle, the preflight (section 5) | half a day, plus your part: the keys |
-| **A dry run on this PC:** two hours of autopilot on one small green item with you watching, and each breaker tripped once on purpose | two to three hours |
+| The build spec | written (`autopilot/SPEC.md`) |
+| The rules list in the repo; the foundation's check running from any folder | done, on the main line |
+| The ledger, the work list, the report (scripts with tests) | being built |
+| The stop flag, the decisions lock, the gate for commits, the watcher with the running-in-circles check | being built |
+| The zip maker, the setup tool, the preflight | being built |
+| The handbook (six pages) and a short instructions file for the other PC | being written |
+| The weekend list, the red-line file list, the start page for a new coordinator | not started: after your answers below |
+| The second-pair-of-eyes step (G13), the delete guard (G14), the restart after a usage wave (G10) | not started |
+| A dry run with every breaker tripped once on purpose | not started |
 
-That is about three days of building. **Before this weekend the whole design does not fit.** What fits by Friday night is a smaller, stricter form: sections G2 (red lines), G3 (the weekend line), G9 (the credit cap), the keys kept off the other PC, the preflight, and the stop notes as the starting point; with the weekend list cut to the read-only items plus the two or three smallest green ones. The ledger and the generated report would then still be chat discipline, which is exactly what failed today; I would not call that form "strong guardrails".
+## 8. Decisions you have made for it (13 Nov, about 16:00)
+When the strongest model's limit is reached, the work goes on with Opus 5.5 (R367). The other PC gets the keys and every tool (R358). Everything is packed into one zip (R359). Built today (R360). The live server: the two checked pieces before you leave, then nobody (R361). No cap on rented machines (R362). A check against running in circles (R363). Watchdogs and goals cleared (R364). Portable, a fresh start there and here (R365). Built on the whole history (R366).
 
-## 8. What this design does not protect against
-- A chat that goes round the scripts on purpose or by mistake. Without GitHub's protected main line nothing outside the PC stops a push; with it, the main line is safe and the weekend line is still only as good as its checks.
-- Bad work that passes every check (a wrong idea implemented well). The closed list, the size limits and your Monday look are the only answer.
-- Things outside the replays' data, and anything that only shows in a running app that no look opened.
-- The live server's own nightly work going wrong while nobody may touch it. The watcher sees it and stops the weekend; it does not repair it.
-- My own estimates in section 7.
-
-## 9. Your choices (my default first; nothing is built until you pick)
-1. **The form:** (a) the full design, starting the weekend after it is built and dry-run; (b) the smaller form this weekend, read-only items and the smallest green ones; (c) no autopilot this weekend, build the guardrails instead with you reachable. *My default: (a), with (c) for this weekend: the guardrails are the weekend's work, on this PC.*
-2. **GitHub's protected main line** (GitHub Pro, about $4 a month, your purchase): yes or no. *My default: yes; it is the only guard a chat cannot go round.*
-3. **Where finished work lands:** (a) the weekend line, main lines untouched; (b) the main lines move as today, the live server does not. *My default: (a).*
-4. **The live server during the weekend:** (a) untouched, no key on the other PC; (b) the two pieces checked today are deployed by you before you leave, then untouched; (c) the coordinator may deploy checked server pieces. *My default: (b).*
-5. **The rented-machine credit for the weekend:** a number. *My default: $25.*
-6. **The weekend list:** approve, strike or add lines of section 6.
-7. **The red lines of G2:** strike or add.
+## 9. Still yours to say (my default first)
+1. **GitHub's protected main line, and a separate login for the weekend PC without admin rights** (GitHub Pro, about $4 a month; a second GitHub account or a restricted token, made by you): yes or no. *Default: yes to both. Without them G3 is a script a chat can go round.*
+2. **Where finished work lands:** the weekend line, or the main lines as today. *Default: the weekend line.*
+3. **Questions:** the narrower rule of G7 (yours wait, with every example; technical ones are answered with data and listed), or your wider order of 04:45 (answer everything on your behalf and save it). *Default: the narrower.*
+4. **After a usage wave:** may a small scheduled program open the coordinator again when the stop flag is clear? *Default: yes, at most 3 times; without it the weekend ends at the first wave.*
+5. **The weekend list** (section 5) and **the red lines** (G2): approve, strike, add.
+6. **Your standing permissions suspended for the weekend** (chats may push the main lines; deploy at any time; changing system files on the server): yes or no for each. *Default: all three suspended.*
