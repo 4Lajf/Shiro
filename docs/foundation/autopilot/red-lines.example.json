@@ -1,0 +1,20 @@
+{
+ "_about": "EXAMPLE ONLY, made-up lines to show the form. The coordinator writes the real red-lines.json. Each line: id (a short name), rule (the sentence printed when a commit crosses it), paths (protected files; * inside one folder, ** any folders, a trailing / means the whole folder). A commit may touch a protected file only when its green item lists it under may_touch_red.",
+ "lines": [
+  {
+   "id": "defaults",
+   "rule": "No default changes for what is downloaded or played by itself.",
+   "paths": ["common/settings/defaults.js", "common/settings/**/default*.json"]
+  },
+  {
+   "id": "decisions",
+   "rule": "No decision of the owner is edited.",
+   "paths": ["docs/foundation/02-decisions.md"]
+  },
+  {
+   "id": "original-author",
+   "rule": "No file of the original author is changed beyond the one-line seams an item names.",
+   "paths": ["electron/src/main/", "web/src/**/*.svelte"]
+  }
+ ]
+}

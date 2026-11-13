@@ -1,0 +1,402 @@
+"""The gate: every commit on the weekend branch must belong to a green item of the list and stay inside it.
+
+Usage:
+  gate.py check --repo <path> --base <ref> --head <ref> [--repo-name app|server] [--list <file>]
+                [--red-lines <file>]
+  gate.py install-hook --repo <path> [--repo-name app|server]
+  gate.py remove-hook --repo <path>
+  gate.py pre-push --repo <path> --repo-name app|server [--remote <name>]   (called by the hook; refs on stdin)
+
+What `check` refuses, one line per problem (commit, file, the rule in plain words):
+  - a commit whose message has no "[item:<id>]" tag, or names an item that is missing, not green, or not of this
+    repo (an item's repo is app, server, both or none);
+  - a changed file outside the item's `paths`;
+  - a changed file that matches a red line (red-lines.json) and not the item's `may_touch_red`;
+  - a change to docs/foundation/02-decisions.md that is more than a STATE part (decisions_lock.py compare).
+A merge commit is checked like any other commit, on its own first-parent diff. Paths are repo-relative with
+forward slashes; in a pattern `*` is any run of characters inside one folder, `?` one such character, `**` any
+number of folders, and a pattern ending in "/" means everything under that folder.
+
+red-lines.json (the coordinator fills it; see red-lines.example.json):
+  {"lines": [{"id": "defaults", "rule": "<the rule in plain words>", "paths": ["<glob>", ...]}, ...]}
+  `id` a short name, `rule` the sentence printed when a commit crosses the line, `paths` the protected globs.
+  A missing or unreadable red-lines file is itself a failure: the red lines would go unchecked.
+
+The pre-push hook (install-hook) refuses any push to master or main while config.json says "freeze_main": true
+(the default when there is no config), and runs `check` for a push to the weekend branch
+(config "weekend_branch", default "weekend") over the range from the list's base for that repo. A hook that was
+there before is kept as pre-push.before-autopilot and runs first; remove-hook puts it back.
+
+Exit codes: 0 fine, 1 the check failed (or the push is refused), 3 bad usage, 4 the tool itself broke.
+Environment: AUTOPILOT_DIR overrides the autopilot folder.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+TOOLS = Path(__file__).resolve().parent
+REPO_ROOT = TOOLS.parents[3]
+DECISIONS = 'docs/foundation/02-decisions.md'
+TAG = re.compile(r'\[item:([A-Za-z0-9._-]+)\]')
+ZERO = '0' * 40
+MARK = '# autopilot pre-push hook, written by gate.py install-hook'
+BACKUP = 'pre-push.before-autopilot'
+
+
+def autopilot_dir():
+    return Path(os.environ.get('AUTOPILOT_DIR') or TOOLS.parent)
+
+
+def config():
+    cfg = {}
+    for name in ('config.json', 'config.local.json'):
+        p = autopilot_dir() / name
+        if p.exists():
+            try:
+                cfg.update(json.loads(p.read_text(encoding='utf-8')))
+            except ValueError:
+                pass
+    return cfg
+
+
+def git(repo, *args, check=True, text=True):
+    r = subprocess.run(['git', '-C', str(repo)] + list(args), capture_output=True)
+    if check and r.returncode != 0:
+        raise GitError(r.stderr.decode('utf-8', 'replace').strip().splitlines()[-1:] or ['git failed'])
+    return r.stdout.decode('utf-8', 'replace') if text else r.stdout
+
+
+class GitError(Exception):
+    pass
+
+
+def glob_regex(pattern):
+    p = pattern.strip().replace('\\', '/')
+    if p.startswith('./'):
+        p = p[2:]
+    if p.endswith('/'):
+        p += '**'
+    out, i = '', 0
+    while i < len(p):
+        if p.startswith('**/', i):
+            out += '(?:.*/)?'
+            i += 3
+        elif p.startswith('/**', i) and i + 3 == len(p):
+            out += '(?:/.*)?'
+            i += 3
+        elif p.startswith('**', i):
+            out += '.*'
+            i += 2
+        elif p[i] == '*':
+            out += '[^/]*'
+            i += 1
+        elif p[i] == '?':
+            out += '[^/]'
+            i += 1
+        else:
+            out += re.escape(p[i])
+            i += 1
+    return re.compile(out + r'\Z')
+
+
+def matches(path, patterns):
+    return any(glob_regex(g).match(path) for g in patterns or [])
+
+
+def same_path(a, b):
+    try:
+        return os.path.normcase(str(Path(a).resolve())) == os.path.normcase(str(Path(b).resolve()))
+    except OSError:
+        return False
+
+
+def repo_name_for(repo, given=None):
+    if given:
+        return given
+    cfg = config()
+    if cfg.get('app_repo') and same_path(repo, cfg['app_repo']):
+        return 'app'
+    if cfg.get('server_repo') and same_path(repo, cfg['server_repo']):
+        return 'server'
+    if same_path(repo, REPO_ROOT):
+        return 'app'
+    return None
+
+
+def load_json(path, what):
+    try:
+        return json.loads(Path(path).read_text(encoding='utf-8')), None
+    except FileNotFoundError:
+        return None, 'the %s file is missing (%s)' % (what, Path(path).as_posix())
+    except ValueError:
+        return None, 'the %s file cannot be read as JSON (%s)' % (what, Path(path).as_posix())
+
+
+def changed_files(repo, sha):
+    parents = git(repo, 'rev-list', '--parents', '-n', '1', sha).split()[1:]
+    if parents:
+        out = git(repo, 'diff', '--name-only', '--no-renames', parents[0], sha)
+    else:
+        out = git(repo, 'diff-tree', '--root', '--no-commit-id', '-r', '--name-only', '--no-renames', sha)
+    return [f for f in out.splitlines() if f], (parents[0] if parents else None)
+
+
+def decisions_problems(repo, sha, parent):
+    """Lines saying how this commit changed the rules' words, via decisions_lock.py compare."""
+    lock_tool = TOOLS / 'decisions_lock.py'
+    if not lock_tool.exists():
+        return ['the decisions page changed and decisions_lock.py is missing, so the change cannot be checked']
+    with tempfile.TemporaryDirectory() as d:
+        old, new = Path(d) / 'old.md', Path(d) / 'new.md'
+        old.write_bytes(git(repo, 'show', '%s:%s' % (parent, DECISIONS), check=False, text=False) if parent else b'')
+        new.write_bytes(git(repo, 'show', '%s:%s' % (sha, DECISIONS), check=False, text=False))
+        r = subprocess.run([sys.executable, str(lock_tool), 'compare', '--old', str(old), '--new', str(new)],
+                           capture_output=True)
+        lines = r.stdout.decode('utf-8', 'replace').splitlines()
+        if r.returncode == 0:
+            return []
+        if r.returncode == 1:
+            return lines or ['the decisions page changed beyond its STATE parts']
+        return ['the decisions page changed and its check broke (exit %d)' % r.returncode]
+
+
+def check_range(repo, base, head, repo_name, list_file, red_file):
+    """Returns (problems, commits_checked)."""
+    problems = []
+    wl, err = load_json(list_file, 'weekend list')
+    if err:
+        return [err], 0
+    red, err = load_json(red_file, 'red lines')
+    if err:
+        problems.append(err + '; every red line goes unchecked')
+        red = {'lines': []}
+    items = {str(i.get('id')): i for i in wl.get('items', [])}
+    red_lines = red.get('lines', [])
+    shas = git(repo, 'rev-list', '--reverse', '%s..%s' % (base, head)).split()
+    for sha in shas:
+        short = sha[:9]
+        subject = git(repo, 'log', '-1', '--format=%s', sha).strip()
+        message = git(repo, 'log', '-1', '--format=%B', sha)
+        files, parent = changed_files(repo, sha)
+        label = 'commit %s ("%s")' % (short, subject[:60])
+        tags = TAG.findall(message)
+        good = []
+        if not tags:
+            problems.append('%s names no item: every commit on the weekend branch must carry [item:<id>] of a '
+                            'green item' % label)
+        for tid in tags:
+            item = items.get(tid)
+            if item is None:
+                problems.append('%s names item %s, which is not on the weekend list' % (label, tid))
+            elif item.get('colour') != 'green':
+                problems.append('%s names item %s, which is %s, not green: only green items may change code'
+                                % (label, tid, item.get('colour') or 'without a colour'))
+            elif item.get('repo') not in (repo_name, 'both'):
+                problems.append('%s names item %s, which belongs to the %s repo, not this one (%s)'
+                                % (label, tid, item.get('repo') or 'no', repo_name))
+            else:
+                good.append(item)
+        if good:
+            paths = [g for it in good for g in it.get('paths', [])]
+            red_ok = [g for it in good for g in it.get('may_touch_red', [])]
+            names = ', '.join(str(it.get('id')) for it in good)
+            for f in files:
+                if not matches(f, paths):
+                    problems.append('%s changes %s, outside the folders item %s may touch' % (label, f, names))
+                for line in red_lines:
+                    if matches(f, line.get('paths')) and not matches(f, red_ok):
+                        problems.append('%s changes %s, behind the red line "%s": %s' % (
+                            label, f, line.get('id', '?'), line.get('rule', 'a protected file')))
+        else:
+            # No usable item: still name every red-line file, so the stop says what was crossed.
+            for f in files:
+                for line in red_lines:
+                    if matches(f, line.get('paths')):
+                        problems.append('%s changes %s, behind the red line "%s": %s' % (
+                            label, f, line.get('id', '?'), line.get('rule', 'a protected file')))
+        if DECISIONS in files:
+            for line in decisions_problems(repo, sha, parent):
+                problems.append('%s: %s' % (label, line))
+    return problems, len(shas)
+
+
+def cmd_check(a):
+    repo_name = repo_name_for(a.repo, a.repo_name)
+    if not repo_name:
+        print('cannot tell whether %s is the app or the server repo; give --repo-name' % a.repo)
+        return 3
+    list_file = a.list or autopilot_dir() / 'weekend-list.json'
+    red_file = a.red_lines or autopilot_dir() / 'red-lines.json'
+    try:
+        problems, n = check_range(a.repo, a.base, a.head, repo_name, list_file, red_file)
+    except GitError as e:
+        print('git could not read the range %s..%s: %s' % (a.base, a.head, e.args[0][0] if e.args[0] else ''))
+        return 1
+    for p in problems:
+        print(p)
+    if problems:
+        return 1
+    print('all %d commits from %s to %s keep to the list' % (n, a.base, a.head))
+    return 0
+
+
+def hooks_dir(repo):
+    d = git(repo, 'rev-parse', '--git-path', 'hooks').strip()
+    p = Path(d)
+    return p if p.is_absolute() else Path(repo) / p
+
+
+def fwd(p):
+    return str(p).replace('\\', '/')
+
+
+def hook_text(repo, repo_name):
+    return '\n'.join([
+        '#!/bin/sh',
+        MARK,
+        '# It refuses a push to master or main while the autopilot freezes them, and checks the weekend branch.',
+        '# Remove it with: python gate.py remove-hook --repo <repo>',
+        'REFS=$(cat)',
+        'HERE=$(dirname "$0")',
+        'if [ -f "$HERE/%s" ]; then' % BACKUP,
+        '  printf "%%s\\n" "$REFS" | "$HERE/%s" "$@" || exit $?' % BACKUP,
+        'fi',
+        ': "${AUTOPILOT_DIR:=%s}"' % fwd(autopilot_dir()),
+        'export AUTOPILOT_DIR',
+        'PY="%s"' % fwd(sys.executable),
+        '[ -x "$PY" ] || PY=python',
+        'printf "%%s\\n" "$REFS" | "$PY" "%s" pre-push --repo "%s" --repo-name %s --remote "$1"' % (
+            fwd(Path(__file__).resolve()), fwd(Path(repo).resolve()), repo_name),
+        '',
+    ])
+
+
+def cmd_install(a):
+    repo_name = repo_name_for(a.repo, a.repo_name)
+    if not repo_name:
+        print('cannot tell whether %s is the app or the server repo; give --repo-name' % a.repo)
+        return 3
+    d = hooks_dir(a.repo)
+    d.mkdir(parents=True, exist_ok=True)
+    hook, backup = d / 'pre-push', d / BACKUP
+    if hook.exists() and MARK not in hook.read_text(encoding='utf-8', errors='replace'):
+        if backup.exists():
+            print('both a pre-push hook and %s exist; move one away by hand first' % BACKUP)
+            return 1
+        os.replace(hook, backup)
+        print('kept the earlier pre-push hook as %s; it runs first' % BACKUP)
+    with open(hook, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(hook_text(a.repo, repo_name))
+    os.chmod(hook, 0o755)
+    print('pre-push hook installed in %s' % fwd(d))
+    return 0
+
+
+def cmd_remove(a):
+    d = hooks_dir(a.repo)
+    hook, backup = d / 'pre-push', d / BACKUP
+    if hook.exists() and MARK not in hook.read_text(encoding='utf-8', errors='replace'):
+        print('the pre-push hook there is not the autopilot\'s; left alone')
+        return 1
+    if hook.exists():
+        hook.unlink()
+    if backup.exists():
+        os.replace(backup, hook)
+        print('autopilot hook removed; the earlier pre-push hook is back')
+    else:
+        print('autopilot hook removed')
+    return 0
+
+
+def cmd_pre_push(a):
+    cfg = config()
+    freeze = cfg.get('freeze_main', True)
+    weekend = cfg.get('weekend_branch', 'weekend')
+    lines = [l.split() for l in sys.stdin.read().splitlines() if l.strip()]
+    for parts in lines:
+        if len(parts) != 4:
+            continue
+        local_ref, local_sha, remote_ref, remote_sha = parts
+        branch = remote_ref[len('refs/heads/'):] if remote_ref.startswith('refs/heads/') else remote_ref
+        if branch in ('master', 'main') and freeze:
+            print('Push refused: %s is frozen while the autopilot runs; push to the %s branch instead.'
+                  % (branch, weekend))
+            return 1
+    for local_ref, local_sha, remote_ref, remote_sha in (p for p in lines if len(p) == 4):
+        if remote_ref != 'refs/heads/' + weekend or local_sha == ZERO:
+            continue
+        wl, err = load_json(autopilot_dir() / 'weekend-list.json', 'weekend list')
+        base = ((wl or {}).get('base') or {}).get(a.repo_name)
+        if not base and remote_sha != ZERO:
+            base = remote_sha
+        if not base:
+            print('Push refused: the weekend list names no base commit for the %s repo, so the push cannot be '
+                  'checked.' % a.repo_name)
+            return 1
+        list_file = autopilot_dir() / 'weekend-list.json'
+        red_file = autopilot_dir() / 'red-lines.json'
+        try:
+            problems, _ = check_range(a.repo, base, local_sha, a.repo_name, list_file, red_file)
+        except GitError as e:
+            problems = ['git could not read the commits to push: %s' % (e.args[0][0] if e.args[0] else '')]
+        if problems:
+            print('Push refused: %d problem(s) on the %s branch.' % (len(problems), weekend))
+            for p in problems:
+                print(p)
+            return 1
+    return 0
+
+
+def utf8_output():
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding='utf-8', errors='replace')
+        except (AttributeError, ValueError):
+            pass
+
+
+def main(argv=None):
+    utf8_output()
+    ap = argparse.ArgumentParser(prog='gate.py', description='Keeps the weekend branch inside the weekend list.')
+    sub = ap.add_subparsers(dest='cmd')
+    c = sub.add_parser('check', help='check every commit in base..head')
+    c.add_argument('--repo', required=True)
+    c.add_argument('--base', required=True)
+    c.add_argument('--head', required=True)
+    c.add_argument('--repo-name', choices=['app', 'server'])
+    c.add_argument('--list', help='weekend-list.json (default: in the autopilot folder)')
+    c.add_argument('--red-lines', help='red-lines.json (default: in the autopilot folder)')
+    i = sub.add_parser('install-hook', help='write the pre-push hook')
+    i.add_argument('--repo', required=True)
+    i.add_argument('--repo-name', choices=['app', 'server'])
+    r = sub.add_parser('remove-hook', help='take the pre-push hook out and put back the earlier one')
+    r.add_argument('--repo', required=True)
+    p = sub.add_parser('pre-push', help='used by the hook; reads the pushed refs on stdin')
+    p.add_argument('--repo', required=True)
+    p.add_argument('--repo-name', required=True, choices=['app', 'server'])
+    p.add_argument('--remote', default='')
+    try:
+        a = ap.parse_args(argv)
+    except SystemExit as e:
+        return 0 if e.code == 0 else 3
+    if not a.cmd:
+        ap.print_help()
+        return 3
+    try:
+        return {'check': cmd_check, 'install-hook': cmd_install, 'remove-hook': cmd_remove,
+                'pre-push': cmd_pre_push}[a.cmd](a)
+    except GitError as e:
+        print('git failed: %s' % (e.args[0][0] if e.args and e.args[0] else 'no message'))
+        return 4
+    except Exception as e:  # noqa: BLE001
+        print('the gate broke: %s' % type(e).__name__)
+        return 4
+
+
+if __name__ == '__main__':
+    sys.exit(main())
