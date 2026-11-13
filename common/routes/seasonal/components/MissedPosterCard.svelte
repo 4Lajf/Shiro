@@ -334,8 +334,8 @@
       clearTimeout(clickTimer)
       clickTimer = null
     }
-    if (grabTargetEp != null) grabNext()
-    else openTorrentSearch()
+    // The menu's "Download episode N" (signed out: the newest aired one); with no episode to take, the downloads window.
+    if (grabNext() === false) openTorrentSearch()
   }
 
   function handlePosterMouseDown (e) {
@@ -381,7 +381,7 @@
 
   /** Double-click: the menu's Download best. */
   function grabNext () {
-    return showMenu?.downloadBest()
+    return showMenu ? showMenu.downloadBest() : false
   }
 
   function onGrabBadgeEnter () {

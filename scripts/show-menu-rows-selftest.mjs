@@ -1,7 +1,8 @@
 // node --experimental-default-type=module scripts/show-menu-rows-selftest.mjs
 // The four top rows of a show's right-click menu (common/modules/seasonal/showMenuRows.js): which are greyed and why.
-// Owner 2026-11-10: the default view must work with no AniList sign-in. Signed out, "Find downloads" and "Play" work for the
-// newest aired episode (what a plain click opens); the two rows that need the viewer's list say "Sign in first".
+// Owner 2026-11-10: the default view must work with no AniList sign-in. Signed out, "Find downloads", "Play" and "Download"
+// (owner 2026-11-13: "yes") work for the newest aired episode (what a plain click opens); "Download missing episodes" needs
+// the viewer's list and says "Sign in first".
 import assert from 'node:assert/strict'
 import { showMenuRows, NOTHING_AIRED, SIGN_IN_FIRST, NOTHING_TO_DOWNLOAD } from '../common/modules/seasonal/showMenuRows.js'
 
@@ -10,12 +11,14 @@ let r = showMenuRows({ behindEpisode: null, latestAired: 3, behind: 0, signedIn:
 assert.equal(r.openEpisode, 3, 'the episode a plain click opens')
 assert.deepEqual(r.find, { off: false, why: '' })
 assert.deepEqual(r.play, { off: false, why: '' })
-assert.deepEqual(r.download, { off: true, why: SIGN_IN_FIRST })
+assert.deepEqual(r.download, { off: false, why: '' }, 'signed out, the app picks a download for the newest aired episode')
+assert.equal(r.downloadEpisode, 3)
 assert.deepEqual(r.missing, { off: true, why: SIGN_IN_FIRST })
 
 // Signed out, nothing aired yet: all four off, each with the true reason.
 r = showMenuRows({ behindEpisode: null, latestAired: 0, behind: 0, signedIn: false })
 assert.equal(r.openEpisode, null)
+assert.equal(r.downloadEpisode, null)
 for (const row of [r.find, r.play, r.download, r.missing]) assert.deepEqual(row, { off: true, why: NOTHING_AIRED })
 
 // Signed in, nothing aired yet: the same.
@@ -25,6 +28,7 @@ for (const row of [r.find, r.play, r.download, r.missing]) assert.deepEqual(row,
 // Signed in and behind: everything works, for the episode the viewer is behind on (not the newest).
 r = showMenuRows({ behindEpisode: 4, latestAired: 6, behind: 3, signedIn: true })
 assert.equal(r.openEpisode, 4)
+assert.equal(r.downloadEpisode, 4, 'signed in, the episode the viewer is behind on, never the newest')
 for (const row of [r.find, r.play, r.download, r.missing]) assert.deepEqual(row, { off: false, why: '' })
 
 // Signed in and caught up: the window still opens for the newest episode (as a click does); the app's own download and
@@ -34,6 +38,7 @@ assert.equal(r.openEpisode, 6)
 assert.deepEqual(r.find, { off: false, why: '' })
 assert.deepEqual(r.play, { off: false, why: '' })
 assert.deepEqual(r.download, { off: true, why: NOTHING_TO_DOWNLOAD })
+assert.equal(r.downloadEpisode, null, 'signed in and caught up, nothing is taken')
 assert.deepEqual(r.missing, { off: true, why: NOTHING_TO_DOWNLOAD })
 
 // Signed in, behind on one episode's card but with no count of missed episodes: only "missing" is off, with the reason.
@@ -47,6 +52,7 @@ for (const behindEpisode of [null, 0, 2]) {
       for (const signedIn of [true, false]) {
         const m = showMenuRows({ behindEpisode, latestAired, behind, signedIn })
         for (const row of [m.find, m.play, m.download, m.missing]) assert.equal(row.off, row.why !== '', JSON.stringify({ behindEpisode, latestAired, behind, signedIn, row }))
+        assert.equal(m.download.off, m.downloadEpisode == null, 'a working "Download" always names its episode')
       }
     }
   }
@@ -56,7 +62,8 @@ for (const behindEpisode of [null, 0, 2]) {
 r = showMenuRows({ behindEpisode: 7, latestAired: 7, behind: 0, signedIn: false })
 assert.equal(r.openEpisode, 7)
 assert.deepEqual(r.find, { off: false, why: '' })
-assert.deepEqual(r.download, { off: true, why: SIGN_IN_FIRST }, 'the app\'s own pick is refused without a sign-in, whatever the card')
+assert.deepEqual(r.download, { off: false, why: '' }, 'signed out, the card\'s own episode can be downloaded')
+assert.equal(r.downloadEpisode, 7)
 assert.deepEqual(r.missing, { off: true, why: SIGN_IN_FIRST })
 r = showMenuRows({ behindEpisode: 7, latestAired: 7, behind: 0, signedIn: true })
 assert.deepEqual(r.download, { off: false, why: '' }, 'signed in, the card\'s own episode can be downloaded')

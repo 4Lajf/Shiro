@@ -961,15 +961,22 @@ async function wakeForReleaseIndexEvent ({ anilistId, episode }) {
  * for the caller to open the search modal on (`openGrabPicker`). A hand grab never falls back to
  * another group on the user's behalf — when the group it waits for is absent, the user picks.
  *
- * @param {{ anilistId: number, episode?: number }} opts
+ * Signed out (owner 2026-11-13, asked "Signed out, should 'Download the best one' work?": "yes"): there is no list to find the
+ * show on, so the caller hands in the app's stored data of the show (`media`) with the episode, and the one episode is checked
+ * from that, the way an episode asked for with "Download when available" is. The click is the consent. Without `media` or an
+ * episode a signed-out request is answered "unauthorized", as before.
+ *
+ * @param {{ anilistId: number, episode?: number, preferredGroup?: string, media?: any }} opts
  */
-export async function grabShow ({ anilistId, episode, preferredGroup = '' } = {}) {
+export async function grabShow ({ anilistId, episode, preferredGroup = '', media = null } = {}) {
   if (anilistId == null) return { ok: false, reason: 'bad_args' }
+  const signedOut = !Helper.isAuthorized()
   const res = await checkNow({
     manual: true,
     anilistId,
     episode: episode != null ? episode : undefined,
-    preferredGroup
+    preferredGroup,
+    askedMedia: signedOut && episode != null && Number(media?.id) === Number(anilistId) ? media : null
   })
   return withManualPicker(res, anilistId, episode)
 }
