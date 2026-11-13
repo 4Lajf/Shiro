@@ -102,6 +102,22 @@ Each is one question. "Running meanwhile" is what happens until you answer. Sinc
 
 These are already in the app's or the server's main line. Nobody has seen them working where you would see them. Each line says what to look at and how.
 
+### Readings of 13 Nov, 05:00 (read-only, from the live server's status page and 24 timed requests)
+
+Taken once, with no viewers on the server (0 list-ordering requests in the last 24 hours by its own counter). The saved status pages are in `.local/coordinator-audit-2026-11-13/`. None of these closes an item; each says what the reading shows and what is still owed.
+
+- **2.1, 3.8 (the restart):** the server has run without a break since 12 Nov 23:28:28; no second restart. The cause of the one restart is still not known.
+- **2.2 (the hold):** NOT confirmed. The status page shows no count of held episodes under any name; 8,934 episodes carry the current matcher version's stamp and 257,966 the previous one's. The nightly run that started at 04:04 was still running at 05:00, so its plan could not be read either.
+- **2.3, 3.7 (list speed):** the stored list of 12 episodes (old and airing shows) arrived in 0.11 to 0.31 s each. The ordered list was asked for the same 12: 2 arrived (0.14 and 0.16 s), 10 answered "no such file". This does not repeat the slow case of 12 Nov (a request that makes the server judge rows for a viewer's own settings); that case was not measured.
+- **2.6 (the daily 1.2-second freeze):** the piece-by-piece rebuild is switched on and has run 0 times; the nightly show-data run it belongs to had not happened yet.
+- **2.9 (wrong links repaired):** still 0 reports. **3.6 (empty answers asked again by the app):** still 0 asks.
+- **2.12 (airing episodes judged again when a checked download was up):** 191 found, 191 judged again, 54 now deliver.
+- **2.13 (downloads whose "0 people sharing" decided an empty answer):** 503 episodes handed over since the start, 119 now deliver, 384 still watched.
+- **2.21 (seeder counts by age):** the status page has 5 age bands (1 day, 7 days, 30 days, 1 year, older), not your 6. Confirmed as a gap; which band is missing was not looked up.
+- **2.20 (nightly):** the backup ran at 04:37 (857 MB). The nightly run started at 04:04 and was still running.
+- **3.10 (episodes without a current ready-made list):** 26,650 left by the server's count; 3,871 made since the start (5.5 hours), 171 given up as too slow; the slow lane holds 39 shows with 4,912 lists waiting. At that pace the rest takes about 38 hours of running, if the pace holds (guess from this one reading).
+- **3.11 (freezes of a second or more): worse than recorded, and partly our own code.** 10 since the start: one at the start (2.5 s) and 9 after it in 5.5 hours, 1.1 to 2.5 s each (23:40:05, 00:00:07, 00:00:21, 00:00:43, 00:16:03, 01:30:13, 02:00:27, 02:50:03, 04:00:02). 8 of the 9 fall within 45 seconds after a five-minute mark, as before. New: in 6 of them the server's memory clean-up took 0.4 to 1.2 s of the freeze, and at 00:00:07 two steps of the server's own code took 1.2 and 1.8 s (answering with a stored list, and writing its status files). The earlier line "0 freezes from our own code" does not hold for this version. Not looked into: why.
+
 ### 2a. Switched on by the server's deploy of 12 Nov 23:26, nothing of it read since
 
 - **2.1 The server's newest main line went live on 12 Nov at 23:26, and nothing in it has been read since** — It holds two rounds of work that passed their checks: the hold (item 2.2), the nightly fixes (2.4, 2.5), the fast list answers (2.3), the daily 1.2-second freeze fix (2.6) and a test that really starts the server. The decisions log, written at 23:21, still says "not deployed"; the open list's newest line, written later, records the deploy and a restart right after it (3.8). Left: the reads named in the items below. Size: small. Depends on: nothing. Sources: open list 1283, 1267; decisions log 654; parked/held-replay 1.2, 1.7-1.9; parked/load-under-1s 1, 2; parked/capacity 7.
