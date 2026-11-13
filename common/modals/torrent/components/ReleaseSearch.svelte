@@ -590,7 +590,8 @@
 
   /** Widths in rem; the name takes what is left (owner 2026-11-02: "sortable and resizable and also provide much space for title"). */
   const RAW_COLUMNS = [
-    { key: 'source', label: 'Site', width: 7.5 },
+    // Wide enough for the longest site name, "Anime Tosho", which was cut off to "Anime T…" at 7.5 (seen 2026-11-13).
+    { key: 'source', label: 'Site', width: 9.5 },
     { key: 'title', label: 'Name' },
     { key: 'size', label: 'Size', num: true, width: 8 },
     { key: 'date', label: 'Date', num: true, width: 14 },

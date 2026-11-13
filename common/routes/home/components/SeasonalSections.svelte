@@ -169,7 +169,7 @@
         </div>
       {/if}
       <section class="mb-30 day-section">
-        <div class="d-flex align-items-center justify-content-between mb-10">
+        <div class="d-flex align-items-center justify-content-between mb-10 day-header">
           <div class="d-flex align-items-center">
             <button
               type="button"
@@ -312,8 +312,18 @@
     margin-left: 0.5rem;
     margin-right: 0.5rem;
   }
+  /* In a narrow window the buttons on the right go under the day, each one whole: no word of theirs is cut off by the window's
+     edge or broken over two lines (owner 2026-11-13). */
+  .day-header {
+    flex-wrap: wrap;
+    row-gap: 0.4rem;
+  }
   .day-header-right {
     gap: 0.45rem;
+    margin-left: auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    white-space: nowrap;
   }
   .catchup-head {
     gap: 0.65rem;
