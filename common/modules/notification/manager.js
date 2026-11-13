@@ -76,6 +76,19 @@ export function queueNotification(notification) {
   debounceNotify()
 }
 
+/**
+ * Put one notification in the Inbox NOW, without the 15-second wait of the batch above (owner 2026-11-13, on the Inbox still
+ * reading "No notifications yet" 15 seconds after a download finished; the notice of a finished download is ours:
+ * seasonal/grab/notify.js). Everything queued with `queueNotification` keeps its wait and its grouping.
+ *
+ * @param {Object} notification Notification payload
+ */
+export function notifyAtOnce(notification) {
+  const { localNotifications: local, systemNotifications } = splitLocalAndSystem(dedupe([plainNotice(notification)]))
+  for (const one of local) localNotifications.update((n) => upsert(n, one))
+  systemNotifications.forEach((one, i) => setTimeout(() => COMMON.notify(one), 5 * (i + 1)).unref?.())
+}
+
 /** Clears all local and incoming notifications */
 export function resetNotifications() {
   cache.resetNotifications()
