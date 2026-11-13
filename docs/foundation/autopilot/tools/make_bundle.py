@@ -1,0 +1,536 @@
+"""Pack what a fresh PC needs beside the two GitHub repos into one zip.
+
+usage:
+  python make_bundle.py --dry-run [--with-keys] [--with-server-data]
+  python make_bundle.py --out <file.zip> [--with-keys] [--with-server-data] [--force]
+
+What goes in is read from ../bundle-include.json. The zip holds, each under a top folder that says where it goes:
+  repos-local/Shiru/...               files for the app repo's folder (its .local notes and tools)
+  repos-local/anime-release-index/... files for the server repo's folder
+  guards/                             the guard checks folder, and guards-history/guards.bundle (its git history)
+  claude-home/                        the working rules, the command guard, scripts, skills; memory-archive/ (archive only)
+  keys/                               only with --with-keys; listed by name and size, never shown
+  MANIFEST.json, README-FIRST.txt
+
+Never packed: node_modules, .git, build output, chat transcripts, links and junctions (listed as skipped, never followed),
+anything that looks like a key outside the keys group, files over the size limit unless the list raises it.
+Exit codes: 0 fine, 1 something the list needs is missing, 3 bad usage, 4 the tool itself broke.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as _dt
+import hashlib
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent            # .../docs/foundation/autopilot/tools
+AUTOPILOT = HERE.parent                            # .../docs/foundation/autopilot
+APP_ROOT = AUTOPILOT.parent.parent.parent          # the app repo this file sits in
+INCLUDE_FILE = AUTOPILOT / 'bundle-include.json'
+
+APP_NAME = 'Shiru'
+SERVER_NAME = 'anime-release-index'
+APP_URL = 'https://github.com/4Lajf/Shiru'
+
+SKIP_DIRS = {
+    'node_modules': 'installed packages (setup makes them again)',
+    '.git': 'git history (the repos come from GitHub)',
+    '__pycache__': 'Python build output',
+    'dist': 'build output', 'build': 'build output', '.svelte-kit': 'build output', '.vite': 'build output',
+    '.turbo': 'build output', '.cache': 'build output', 'venv': 'a Python environment only works on the PC that made it',
+    '.venv': 'a Python environment only works on the PC that made it',
+}
+SKIP_SUFFIXES = {'.exe': 'build output', '.msi': 'build output', '.blockmap': 'build output', '.asar': 'build output',
+                 '.pyc': 'Python build output', '.dll': 'build output', '.node': 'build output'}
+TRANSCRIPT_RE = re.compile(r'^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|agent-[0-9a-f]{6,})\.jsonl$', re.I)
+KEYLIKE = ['*.key', 'key-*', '*token', '*token.txt', '*token.json', 'relay-token', 'credentials*.json', '.credentials.json',
+           '.env', '*.pem', 'id_rsa*', 'id_ed25519*']
+TEXT_SUFFIXES = {'.md', '.py', '.mjs', '.cjs', '.js', '.sh', '.ps1', '.json', '.txt', '.html', '.tsv', '.yml', '.yaml', '.toml'}
+DEFAULT_MAX_FILE_MB = 100
+DEFAULT_STORE_OVER_MB = 50
+REPARSE = getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0x400)
+
+
+class Usage(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- shared helpers (setup_pc.py and preflight.py use them)
+
+def posix(p) -> str:
+    return str(p).replace('\\', '/')
+
+
+def load_config(config_path: str | None = None) -> dict:
+    """config.local.json wins over config.json; both optional."""
+    cfg: dict = {}
+    files = [Path(config_path)] if config_path else [AUTOPILOT / 'config.json', AUTOPILOT / 'config.local.json']
+    for f in files:
+        if f.is_file():
+            try:
+                cfg.update(json.loads(f.read_text(encoding='utf-8')))
+            except (OSError, ValueError) as e:
+                raise Usage(f'the settings file {f.name} could not be read ({e})')
+    return cfg
+
+
+def memory_slug(app_repo: Path) -> str:
+    """The folder name Claude Code gives a project's memory: the path with ':' and separators as '-' (D:/Projekty/Shiru ->
+    D--Projekty-Shiru)."""
+    return re.sub(r'[:\\/]', '-', str(Path(app_repo)))
+
+
+def resolve_paths(cfg: dict, overrides: dict | None = None) -> dict:
+    o = {k: v for k, v in (overrides or {}).items() if v}
+    app = Path(o.get('app') or cfg.get('app_repo') or APP_ROOT)
+    server = Path(o.get('server') or cfg.get('server_repo') or app.parent / SERVER_NAME)
+    guards = Path(o.get('guards') or cfg.get('guards_dir') or app.parent / 'shiru-guards')
+    home = Path(o.get('home') or cfg.get('claude_home') or Path.home() / '.claude')
+    memory = Path(o.get('memory') or home / 'projects' / memory_slug(app) / 'memory')
+    return {'app': app, 'server': server, 'guards': guards, 'home': home, 'memory': memory}
+
+
+def is_link(path: Path) -> bool:
+    """A symbolic link or any Windows reparse point (junction). Never followed."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, 'st_file_attributes', 0) & REPARSE)
+
+
+_glob_cache: dict = {}
+
+
+def glob_match(rel: str, pattern: str) -> bool:
+    """`**` crosses folders, `*` and `?` do not. Patterns are relative to the entry's folder."""
+    rx = _glob_cache.get(pattern)
+    if rx is None:
+        out, i = '', 0
+        while i < len(pattern):
+            c = pattern[i]
+            if pattern.startswith('**/', i):
+                out += '(?:.*/)?'; i += 3; continue
+            if pattern.startswith('**', i):
+                out += '.*'; i += 2; continue
+            out += '[^/]*' if c == '*' else '[^/]' if c == '?' else re.escape(c)
+            i += 1
+        rx = _glob_cache[pattern] = re.compile('^' + out + '$', re.I)
+    return bool(rx.match(rel))
+
+
+def looks_like_key(name: str) -> bool:
+    if name.lower() == '.env.example':
+        return False
+    return any(glob_match(name, p) for p in KEYLIKE) or name.lower().startswith('.env.')
+
+
+def dest_for(zip_path: str, paths: dict) -> Path | None:
+    """Where a packed file belongs on the target PC (None: it is not copied as a file)."""
+    parts = zip_path.split('/')
+    top = parts[0]
+    if top in ('repos-local', 'keys') and len(parts) > 2:
+        base = {APP_NAME: paths['app'], SERVER_NAME: paths['server']}.get(parts[1])
+        return base.joinpath(*parts[2:]) if base else None
+    if top == 'guards' and len(parts) > 1:
+        return Path(paths['guards']).joinpath(*parts[1:])
+    if top == 'claude-home' and len(parts) > 1:
+        if parts[1] == 'settings.hooks.json':
+            return None
+        if parts[1] == 'archive':
+            return Path(paths['home']).joinpath('bundle-archive', *parts[2:])
+        return Path(paths['home']).joinpath(*parts[1:])
+    return None
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def human(n: int) -> str:
+    for unit in ('bytes', 'KB', 'MB', 'GB'):
+        if n < 1024 or unit == 'GB':
+            return f'{n} {unit}' if unit == 'bytes' else f'{n:.1f} {unit}'
+        n /= 1024
+    return str(n)
+
+
+# ---------------------------------------------------------------- collecting
+
+def fill(template: str, paths: dict) -> str:
+    out = template
+    for k, v in paths.items():
+        out = out.replace('{' + k + '}', posix(v))
+    return out.replace('{memory_name}', Path(paths['memory']).parent.name)
+
+
+def collect_entry(entry: dict, paths: dict, global_max_mb: float):
+    """-> (files [(src Path, zip path, size, mtime)], skipped [(path, why)], links [path], missing: bool)"""
+    src = Path(fill(entry['from'], paths))
+    to = fill(entry['to'], paths).strip('/')
+    group = entry.get('group', 'base')
+    include, exclude = entry.get('include'), entry.get('exclude') or []
+    max_b = float(entry.get('max_file_mb', global_max_mb)) * 1024 * 1024
+    files, skipped, links = [], [], []
+    if is_link(src):
+        return files, skipped, [posix(src)], False
+    if not src.exists():
+        return files, skipped, links, True
+
+    def consider(fp: Path, rel: str):
+        name = fp.name
+        if include and not any(glob_match(rel, p) for p in include):
+            return
+        if any(glob_match(rel, p) for p in exclude):
+            skipped.append((posix(fp), 'left out by the list'))
+            return
+        if TRANSCRIPT_RE.match(name):
+            skipped.append((posix(fp), 'a chat transcript (chats do not move)'))
+            return
+        suf = fp.suffix.lower()
+        if suf in SKIP_SUFFIXES:
+            skipped.append((posix(fp), SKIP_SUFFIXES[suf]))
+            return
+        if group != 'keys' and looks_like_key(name):
+            skipped.append((posix(fp), 'looks like a key: keys go only through the keys list with --with-keys'))
+            return
+        try:
+            st = os.lstat(fp)
+        except OSError as e:
+            skipped.append((posix(fp), f'could not be read ({e.strerror})'))
+            return
+        if st.st_size > max_b:
+            skipped.append((posix(fp), f'{human(st.st_size)}, over the {max_b / 1048576:g} MB limit of this entry'))
+            return
+        files.append((fp, f'{to}/{rel}' if rel else to, st.st_size, st.st_mtime))
+
+    if src.is_file():
+        consider(src, '' if not include else src.name)
+        if include and files:   # a single file named with include: keep the given zip path
+            files = [(f[0], to, f[2], f[3]) for f in files]
+        return files, skipped, links, False
+
+    for dirpath, dirnames, filenames in os.walk(src):
+        dp = Path(dirpath)
+        rel_dir = posix(dp.relative_to(src))
+        rel_dir = '' if rel_dir == '.' else rel_dir
+        keep = []
+        for d in sorted(dirnames):
+            full = dp / d
+            rel = f'{rel_dir}/{d}' if rel_dir else d
+            if is_link(full):
+                links.append(posix(full))
+                continue
+            if d in SKIP_DIRS:
+                skipped.append((posix(full), SKIP_DIRS[d]))
+                continue
+            if any(p.endswith('/**') and glob_match(rel, p[:-3]) for p in exclude):
+                skipped.append((posix(full), 'left out by the list'))
+                continue
+            if include and not any(('/' in p or '**' in p) for p in include):
+                continue        # include patterns that name only top-level files: do not go down
+            keep.append(d)
+        dirnames[:] = keep
+        for f in sorted(filenames):
+            full = dp / f
+            rel = f'{rel_dir}/{f}' if rel_dir else f
+            if is_link(full):
+                links.append(posix(full))
+                continue
+            consider(full, rel)
+    return files, skipped, links, False
+
+
+def settings_hooks(home: Path):
+    """Only the hooks block of settings.json and two harmless environment lines; never tokens, plugins or account state."""
+    f = home / 'settings.json'
+    if not f.is_file():
+        return None
+    try:
+        st = json.loads(f.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    out = {'hooks': st.get('hooks') or {}}
+    env = {k: v for k, v in (st.get('env') or {}).items() if k in ('PYTHONUTF8', 'PYTHONIOENCODING')}
+    if env:
+        out['env'] = env
+    return (json.dumps(out, indent=2) + '\n').encode('utf-8')
+
+
+def git_out(repo: Path, *args) -> str:
+    try:
+        r = subprocess.run(['git', '-C', str(repo), *args], capture_output=True, text=True, timeout=60)
+        return r.stdout.strip() if r.returncode == 0 else ''
+    except (OSError, subprocess.SubprocessError):
+        return ''
+
+
+def plan(paths: dict, include_file: Path, with_keys: bool, with_server_data: bool, global_max_mb: float) -> dict:
+    spec = json.loads(include_file.read_text(encoding='utf-8'))
+    groups = {'base'} | ({'keys'} if with_keys else set()) | ({'server-data'} if with_server_data else set())
+    entries, all_skipped, all_links, missing, problems, off = [], [], [], [], [], []
+    seen = set()
+    for e in spec['entries']:
+        for k in ('from', 'to', 'why'):
+            if k not in e:
+                raise Usage(f'an entry in {include_file.name} has no "{k}"')
+        g = e.get('group', 'base')
+        if g not in ('base', 'keys', 'server-data'):
+            raise Usage(f'unknown group "{g}" in {include_file.name}')
+        if g not in groups:
+            off.append(e)
+            continue
+        files, skipped, links, miss = collect_entry(e, paths, global_max_mb)
+        if miss:
+            line = f'{fill(e["from"], paths)} is not on this PC'
+            (missing if e.get('optional') else problems).append(line)
+            continue
+        uniq = []
+        for f in files:
+            if f[1] in seen:
+                continue
+            seen.add(f[1])
+            uniq.append(f)
+        entries.append({'entry': e, 'to': fill(e['to'], paths), 'from': fill(e['from'], paths), 'files': uniq,
+                        'bytes': sum(f[2] for f in uniq)})
+        all_skipped += skipped
+        all_links += links
+    return {'entries': entries, 'skipped': all_skipped, 'links': all_links, 'missing_optional': missing,
+            'problems': problems, 'off': off, 'groups': sorted(groups)}
+
+
+def count_hardcoded(entries, paths: dict) -> dict:
+    """Occurrences of this PC's fixed folders in the packed text files (the old tools name them directly)."""
+    roots = {posix(Path(paths['app']).parent), posix(Path(paths['home']).parent)}
+    pats = {}
+    for r in roots:
+        pats[r] = re.compile(re.escape(r).replace('/', r'[/\\]{1,2}'), re.I)
+    counts = {r: 0 for r in roots}
+    files_with = {r: 0 for r in roots}
+    for ent in entries:
+        if ent['entry'].get('group') == 'keys':
+            continue
+        for src, _, size, _ in ent['files']:
+            if src.suffix.lower() not in TEXT_SUFFIXES or size > 2 * 1048576:
+                continue
+            try:
+                text = src.read_text(encoding='utf-8', errors='replace')
+            except OSError:
+                continue
+            for r, rx in pats.items():
+                n = len(rx.findall(text))
+                counts[r] += n
+                files_with[r] += 1 if n else 0
+    return {r: {'occurrences': counts[r], 'files': files_with[r]} for r in roots}
+
+
+README_TEXT = """READ ME FIRST
+
+This zip carries what a new PC needs beside the two repositories on GitHub: the notes and tools that were only on the
+old PC, the guard checks, the working rules for chats, and (only if it was made with --with-keys) the keys.
+
+1. Unpack the zip anywhere (for example C:/shiru-bundle). Then, on the new PC, in that folder:
+     python kit/setup_pc.py --check-only --zip <this zip> --root <folder for the repos>
+   It lists what the PC still needs (Git, Node, pnpm, Python, the GitHub tool) with the command to install each, and
+   changes nothing. The same three tools are also in the app repo at docs/foundation/autopilot/tools/.
+2. Then run the same command without --check-only. It clones or updates both repos, puts every packed file in its place
+   (never over a newer file: the packed one is then kept beside it as <name>.from-bundle), writes this PC's paths into
+   docs/foundation/autopilot/config.local.json, and runs the preflight check.
+3. The old memory notes are in claude-home/memory-archive. They are NOT installed as live memory on purpose: a new start
+   reads the foundation pages and the handbook in the app repo instead.
+4. Many older tools name the folder D:/Projekty directly. setup_pc.py explains this and prints the one command that
+   makes D:/Projekty lead to your folder; it runs it only when you add --map-drive.
+5. Keys: if this zip has a keys folder, setup_pc.py puts each key file where the tools look for it and prints only its
+   name and size. Never send this zip to anyone.
+
+MANIFEST.json lists every packed file with its size and checksum; preflight.py --manifest checks the placed files
+against it.
+"""
+
+
+def build_zip(p: dict, out: Path, paths: dict, store_over_mb: float, with_keys: bool, include_file: Path, hard: dict) -> dict:
+    store_over = store_over_mb * 1048576
+    part = out.with_name(out.name + '.part')
+    manifest_files, keys_listed = [], []
+    hooks_blob = settings_hooks(Path(paths['home']))
+    guards_bundle = None
+    if (Path(paths['guards']) / '.git').is_dir():
+        tmpdir = tempfile.mkdtemp(prefix='bundle-')
+        guards_bundle = Path(tmpdir) / 'guards.bundle'
+        r = subprocess.run(['git', '-C', str(paths['guards']), 'bundle', 'create', str(guards_bundle), '--all'],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            guards_bundle = None
+    with zipfile.ZipFile(part, 'w', allowZip64=True) as zf:
+        def put_file(src: Path, arc: str, size: int, mtime: float):
+            ct = zipfile.ZIP_STORED if size > store_over else zipfile.ZIP_DEFLATED
+            dt = _dt.datetime.fromtimestamp(max(mtime, 315532800 + 86400))
+            zi = zipfile.ZipInfo(arc, date_time=dt.timetuple()[:6])
+            zi.compress_type = ct
+            zi.file_size = size
+            h = hashlib.sha256()
+            with open(src, 'rb') as fin, zf.open(zi, 'w', force_zip64=size > 0x7fffffff // 2) as fout:
+                for chunk in iter(lambda: fin.read(1 << 20), b''):
+                    h.update(chunk)
+                    fout.write(chunk)
+            return h.hexdigest()
+
+        def put_bytes(arc: str, data: bytes):
+            zf.writestr(arc, data, compress_type=zipfile.ZIP_DEFLATED)
+            return hashlib.sha256(data).hexdigest()
+
+        for ent in p['entries']:
+            for src, arc, size, mtime in ent['files']:
+                sha = put_file(src, arc, size, mtime)
+                manifest_files.append({'path': arc, 'size': size, 'sha256': sha, 'mtime': int(mtime),
+                                       'group': ent['entry'].get('group', 'base')})
+                if arc.startswith('keys/'):
+                    keys_listed.append((arc, size))
+        for tool in ('make_bundle.py', 'setup_pc.py', 'preflight.py'):   # so setup can run straight from the unpacked zip
+            src = HERE / tool
+            if src.is_file():
+                st = src.stat()
+                manifest_files.append({'path': f'kit/{tool}', 'size': st.st_size, 'mtime': int(st.st_mtime),
+                                       'sha256': put_file(src, f'kit/{tool}', st.st_size, st.st_mtime), 'group': 'base'})
+        if hooks_blob is not None:
+            manifest_files.append({'path': 'claude-home/settings.hooks.json', 'size': len(hooks_blob),
+                                   'sha256': put_bytes('claude-home/settings.hooks.json', hooks_blob), 'mtime': 0,
+                                   'group': 'base'})
+        if guards_bundle is not None:
+            st = guards_bundle.stat()
+            manifest_files.append({'path': 'guards-history/guards.bundle', 'size': st.st_size, 'mtime': int(st.st_mtime),
+                                   'sha256': put_file(guards_bundle, 'guards-history/guards.bundle', st.st_size, st.st_mtime),
+                                   'group': 'base'})
+        manifest = {
+            'made_at': _dt.datetime.now().astimezone().isoformat(timespec='seconds'),
+            'made_by': 'make_bundle.py',
+            'with_keys': with_keys,
+            'groups': p['groups'],
+            'source': {
+                'app_repo': posix(paths['app']), 'server_repo': posix(paths['server']), 'guards_dir': posix(paths['guards']),
+                'claude_home': posix(paths['home']), 'memory_name': Path(paths['memory']).parent.name,
+                'app_head': git_out(paths['app'], 'rev-parse', 'HEAD'),
+                'server_head': git_out(paths['server'], 'rev-parse', 'HEAD'),
+                'guards_head': git_out(paths['guards'], 'rev-parse', 'HEAD'),
+                'app_remote': git_out(paths['app'], 'remote', 'get-url', 'origin') or APP_URL,
+                'server_remote': git_out(paths['server'], 'remote', 'get-url', 'origin'),
+            },
+            'entries': [{'from': e['from'], 'to': e['to'], 'why': e['entry']['why'], 'files': len(e['files']),
+                         'bytes': e['bytes']} for e in p['entries']],
+            'files': manifest_files,
+            'skipped': [{'path': a, 'why': b} for a, b in p['skipped']],
+            'links_skipped': p['links'],
+            'missing_optional': p['missing_optional'],
+            'hardcoded_paths': hard,
+        }
+        zf.writestr('MANIFEST.json', json.dumps(manifest, indent=1, ensure_ascii=False) + '\n',
+                    compress_type=zipfile.ZIP_DEFLATED)
+        zf.writestr('README-FIRST.txt', README_TEXT.replace('\n', '\r\n'), compress_type=zipfile.ZIP_DEFLATED)
+    os.replace(part, out)
+    if guards_bundle is not None:
+        try:
+            guards_bundle.unlink()
+            guards_bundle.parent.rmdir()
+        except OSError:
+            pass
+    return {'manifest': manifest, 'keys': keys_listed}
+
+
+def report(p: dict, hard: dict, with_keys: bool, out=None):
+    w = lambda s='': print(s, file=out or sys.stdout)
+    total = sum(e['bytes'] for e in p['entries'])
+    files = sum(len(e['files']) for e in p['entries'])
+    w('What would go into the zip (size, files, place in the zip, why):')
+    for e in p['entries']:
+        w(f'  {human(e["bytes"]):>10}  {len(e["files"]):6d}  {e["to"]}  ({e["entry"]["why"]})')
+    w('  plus claude-home/settings.hooks.json (only the hooks block of settings.json; tokens and account state stay)')
+    w('  plus guards-history/guards.bundle (the guard folder\'s git history, made when packing)')
+    w('  plus kit/ (make_bundle.py, setup_pc.py, preflight.py, so setup runs straight from the unpacked zip)')
+    w(f'Total: {human(total)} in {files} files.')
+    big = sorted(p['entries'], key=lambda e: -e['bytes'])[:5]
+    w('Five largest parts: ' + '; '.join(f'{e["to"]} {human(e["bytes"])}' for e in big))
+    keys = [f for e in p['entries'] if e['entry'].get('group') == 'keys' for f in e['files']]
+    if with_keys:
+        w(f'Keys ({len(keys)} files, names and sizes only):')
+        for src, arc, size, _ in keys:
+            w(f'  {arc}  {size} bytes')
+    else:
+        w('Keys: not packed (add --with-keys to pack them).')
+    if p['off']:
+        w('Parts left out because their switch was not given: ' + ', '.join(
+            f'{e["from"]} ({e.get("group")}{", measured " + str(e["measured_mb"]) + " MB" if e.get("measured_mb") else ""})'
+            for e in p['off']))
+    w(f'Skipped ({len(p["skipped"])}):')
+    for path, why in p['skipped']:
+        w(f'  skipped {path}: {why}')
+    w(f'Links and junctions, never followed ({len(p["links"])}):')
+    for path in p['links']:
+        w(f'  skipped link {path}')
+    for line in p['missing_optional']:
+        w(f'  not packed: {line} (the list marks it optional)')
+    for r, c in hard.items():
+        w(f'Packed text files that name {r}: {c["files"]} files, {c["occurrences"]} places.')
+    for line in p['problems']:
+        w(f'PROBLEM: {line}, and the list needs it')
+    return total
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description='Pack the notes, tools and rules a fresh PC needs into one zip.')
+    mode = ap.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--dry-run', action='store_true', help='print what would go in, write nothing')
+    mode.add_argument('--out', help='the zip file to write')
+    ap.add_argument('--with-keys', action='store_true', help='also pack the key files named in the keys group')
+    ap.add_argument('--with-server-data', action='store_true', help='also pack the server data copies a replay packs (large)')
+    ap.add_argument('--force', action='store_true', help='replace an existing zip at --out')
+    ap.add_argument('--include', default=str(INCLUDE_FILE), help='the include list (default: ../bundle-include.json)')
+    ap.add_argument('--config', help='a settings file instead of config.json / config.local.json')
+    for k in ('app', 'server', 'guards', 'home', 'memory'):
+        ap.add_argument(f'--{k}', help=f'the {k} folder (default: from the settings file or found next to this repo)')
+    ap.add_argument('--max-file-mb', type=float, default=DEFAULT_MAX_FILE_MB, help='files bigger than this are left out')
+    ap.add_argument('--store-over-mb', type=float, default=DEFAULT_STORE_OVER_MB, help='files bigger than this are stored without compression')
+    try:
+        a = ap.parse_args(argv)
+    except SystemExit as e:
+        return 0 if e.code == 0 else 3
+    try:
+        paths = resolve_paths(load_config(a.config), {k: getattr(a, k) for k in ('app', 'server', 'guards', 'home', 'memory')})
+        p = plan(paths, Path(a.include), a.with_keys, a.with_server_data, a.max_file_mb)
+        hard = count_hardcoded(p['entries'], paths)
+        if a.dry_run:
+            report(p, hard, a.with_keys)
+            return 1 if p['problems'] else 0
+        out = Path(a.out)
+        if out.exists() and not a.force:
+            print(f'{out} already exists: add --force to replace it')
+            return 3
+        if p['problems']:
+            report(p, hard, a.with_keys)
+            print('Nothing was written: the list needs the parts named PROBLEM above.')
+            return 1
+        report(p, hard, a.with_keys)
+        res = build_zip(p, out, paths, a.store_over_mb, a.with_keys, Path(a.include), hard)
+        print(f'Written: {out} ({human(out.stat().st_size)}), {len(res["manifest"]["files"])} files listed in MANIFEST.json.')
+        return 0
+    except Usage as e:
+        print(str(e))
+        return 3
+    except Exception as e:  # the tool itself broke
+        print(f'make_bundle broke: {type(e).__name__}: {e}')
+        return 4
+
+
+if __name__ == '__main__':
+    sys.exit(main())

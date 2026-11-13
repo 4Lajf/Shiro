@@ -1,0 +1,318 @@
+"""Say, for each thing the unattended run needs, whether this PC has it; then which kinds of work can run.
+
+usage:
+  python preflight.py [--config <file>] [--list <weekend-list.json>] [--manifest <MANIFEST.json>] [--quick]
+
+  --manifest  also check every file a bundle placed on this PC against the bundle's list of sizes and checksums
+  --quick     leave out the slow parts (the foundation's own check)
+
+Exit 0: everything the work list's green items need is here (with no work list: everything for app and server work).
+Exit 1: something they need is missing (each missing thing has its own line). 3 bad usage, 4 the tool itself broke.
+It reads no key: for a key it only looks whether the file is there and not empty.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import make_bundle as mb  # noqa: E402
+
+ATTACK_TOOLS = ['name-attack', 'store-attack', 'bringin-attack', 'bringin-types', 'round3']
+STOP_NOTES = ['app.md', 'load.md', 'matcher.md', 'server.md']
+OLD_ROOT = 'D:/Projekty'
+
+
+class Check:
+    def __init__(self, name: str, ok: bool, line: str, kinds: set, warn: bool = False):
+        self.name, self.ok, self.line, self.kinds, self.warn = name, ok, line, kinds, warn
+
+
+def run(cmd, timeout=60, cwd=None, env=None):
+    """(exit code, first line of output) or (None, why it could not start)."""
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, cwd=cwd, env=env,
+                           encoding='utf-8', errors='replace')
+    except FileNotFoundError:
+        return None, 'not installed'
+    except subprocess.TimeoutExpired:
+        return None, f'did not answer within {timeout} s'
+    except OSError as e:
+        return None, str(e)
+    text = (r.stdout or '') + (r.stderr or '')
+    first = next((l.strip() for l in text.splitlines() if l.strip()), '')
+    return r.returncode, first
+
+
+def which(name: str):
+    return shutil.which(name) or shutil.which(name + '.cmd') or shutil.which(name + '.exe')
+
+
+def version_tuple(text: str):
+    m = re.search(r'(\d+)\.(\d+)(?:\.(\d+))?', text or '')
+    return tuple(int(x or 0) for x in m.groups()) if m else None
+
+
+def tool_checks(paths: dict) -> list:
+    out = []
+    specs = [
+        ('Node', 'node', ['--version'], (22, 0), {'app', 'server'}),
+        ('pnpm', 'pnpm', ['--version'], (10, 0), {'app'}),
+        ('Python', sys.executable and 'python', ['--version'], (3, 10), {'app', 'server', 'read'}),
+        ('Git', 'git', ['--version'], (2, 30), {'app', 'server', 'read'}),
+        ('GitHub tool (gh)', 'gh', ['--version'], (2, 0), {'app', 'server', 'read'}),
+    ]
+    for label, exe, args, need, kinds in specs:
+        path = which(exe)
+        if not path:
+            out.append(Check(label, False, f'{label}: missing', kinds))
+            continue
+        code, first = run([path, *args])
+        v = version_tuple(first)
+        if code != 0 or v is None:
+            out.append(Check(label, False, f'{label}: present but did not answer ({first})', kinds))
+        elif v[:2] < need:
+            out.append(Check(label, False, f'{label}: version {".".join(map(str, v))} is too old, {need[0]}.{need[1]} or newer is needed', kinds))
+        else:
+            out.append(Check(label, True, f'{label}: present ({".".join(map(str, v))})', kinds))
+    gh = which('gh')
+    if gh:
+        code, first = run([gh, 'auth', 'status'], timeout=30)
+        ok = code == 0
+        out.append(Check('GitHub sign-in', ok, 'GitHub sign-in: present' if ok else
+                         'GitHub sign-in: missing (run "gh auth login"; both repos are private)', {'app', 'server', 'read'}))
+    return out
+
+
+def repo_checks(paths: dict, quick: bool) -> list:
+    out = []
+    for key, label, kinds in (('app', 'the app repo', {'app', 'read'}), ('server', 'the server repo', {'server', 'read'})):
+        p = Path(paths[key])
+        ok = (p / '.git').exists() and (p / 'package.json').is_file()
+        out.append(Check(label, ok, f'{label.capitalize()} at {mb.posix(p)}: ' + ('present' if ok else 'missing'), kinds))
+        if ok:
+            nm = (p / 'node_modules').is_dir()
+            cmd = 'pnpm install' if key == 'app' else 'npm ci'
+            out.append(Check(f'{label} packages', nm, f'Installed packages of {label}: ' + (
+                'present' if nm else f'missing (run "{cmd}" in {mb.posix(p)})'), {key}))
+    app = Path(paths['app'])
+    chk = app / 'docs' / 'foundation' / 'check.py'
+    if quick:
+        pass
+    elif chk.is_file():
+        code, first = run([sys.executable, '-I', str(chk)], timeout=180, cwd=str(app))
+        out.append(Check('foundation check', code == 0, 'The foundation\'s own check: ' + (
+            'passes' if code == 0 else f'fails ({first or "no output"})'), {'app', 'server', 'read'}))
+    else:
+        out.append(Check('foundation check', False, 'The foundation\'s own check: missing (docs/foundation/check.py)',
+                         {'app', 'server', 'read'}))
+    notes = app / '.local' / 'coordinator-audit-2026-11-13' / 'parked'
+    have = [n for n in STOP_NOTES if (notes / n).is_file()]
+    out.append(Check('stop notes', len(have) == len(STOP_NOTES), f'The four stop notes of 13 Nov: {len(have)} of 4 present',
+                     {'read'}))
+    return out
+
+
+def old_root_ok(paths: dict) -> bool:
+    """Whether D:/Projekty leads to the folder that holds the repos (the old tools name it directly)."""
+    try:
+        return Path(OLD_ROOT, 'Shiru').exists() and os.path.samefile(Path(OLD_ROOT, 'Shiru'), paths['app'])
+    except OSError:
+        return False
+
+
+def guards_checks(paths: dict) -> list:
+    out = []
+    g = Path(paths['guards'])
+    runner, manifest = g / 'run-guards.mjs', g / 'manifest.mjs'
+    if not runner.is_file() or not manifest.is_file():
+        out.append(Check('guards', False, f'The guard checks folder at {mb.posix(g)}: missing (no app change can be checked)', {'app'}))
+    else:
+        node = which('node')
+        if not node:
+            out.append(Check('guards', False, 'The guard checks folder: present, but Node is missing to run it', {'app'}))
+        else:
+            # Loads the guards' list without running a guard: proves the folder is whole and Node can read it.
+            code, first = run([node, '--input-type=module', '-e',
+                               'const m = await import(process.argv[1]); console.log(m.GUARDS.length)', manifest.as_uri()])
+            ok = code == 0 and first.isdigit() and int(first) > 0
+            out.append(Check('guards', ok, f'The guard checks folder: ' + (
+                f'present, {first} guards' if ok else f'present but its list did not load ({first})'), {'app'}))
+    mapped = old_root_ok(paths)
+    env_ok = bool(os.environ.get('SHIRU_GUARDS_INDEX_CHECKOUT'))
+    out.append(Check('guards server path', mapped or env_ok, 'One guard reads the server repo at D:/Projekty: ' + (
+        'it finds it' if (mapped or env_ok) else
+        'it will not find it (map D:/Projekty with setup_pc.py --map-drive, or set SHIRU_GUARDS_INDEX_CHECKOUT to the server repo)'),
+        {'app'}))
+    tools = Path(paths['app']) / '.local' / 'untrusted-security-audit-2026-11-11' / 'tools'
+    have = [t for t in ATTACK_TOOLS if (tools / f'secaudit-{t}.mjs').is_file()]
+    out.append(Check('attack tools', len(have) == len(ATTACK_TOOLS),
+                     f'The five attack tools: {len(have)} of 5 present' + ('' if len(have) == 5 else f' (looked in {mb.posix(tools)})'),
+                     {'app'}))
+    return out
+
+
+def rented_checks(paths: dict) -> list:
+    out = []
+    server = Path(paths['server'])
+    ari_home = Path(os.environ.get('ARI_HOME') or (OLD_ROOT + '/anime-release-index'))
+    secrets = Path(os.environ.get('ARI_SECRETS_DIR') or (ari_home / '.local' / 'daytona'))
+    py = server / '.local' / 'daytona' / 'venv' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+    if not py.is_file():
+        out.append(Check('rented python', False, 'The rented-machine tool\'s Python: missing (setup_pc.py makes it)', {'server'}))
+    else:
+        code, first = run([str(py), '-c', 'import daytona; print("ok")'], timeout=60)
+        out.append(Check('rented python', code == 0, 'The rented-machine tool\'s Python: ' + (
+            'present and starts' if code == 0 else f'present but does not start ({first})'), {'server'}))
+    keys = sorted(secrets.glob('key-*')) if secrets.is_dir() else []
+    usable = [k for k in keys if k.is_file() and k.stat().st_size > 0]
+    where = mb.posix(secrets)
+    if not usable:
+        out.append(Check('rented key', False, f'A rented-machine key file: missing (looked in {where}; the tool looks there '
+                         'because of D:/Projekty or ARI_HOME)', {'server'}))
+    else:
+        out.append(Check('rented key', True, f'A rented-machine key file: present ({len(usable)} files in {where})', {'server'}))
+    budget = server / 'data' / 'harness' / 'local' / 'daytona' / 'pool' / 'budget.json'
+    out.append(Check('spend caps', budget.is_file(), 'The rented machines\' spending caps (budget.json): ' + (
+        'present' if budget.is_file() else 'missing (without it no spending cap holds)'), {'server'}))
+    if not old_root_ok(paths) and not os.environ.get('ARI_HOME'):
+        out.append(Check('ARI_HOME', False, 'The rented-machine tool looks for the server repo at D:/Projekty/anime-release-index: '
+                         'not found there (map D:/Projekty with setup_pc.py --map-drive, or set ARI_HOME to the server repo)',
+                         {'server'}))
+    return out
+
+
+def home_checks(paths: dict) -> list:
+    h = Path(paths['home'])
+    out = []
+    for rel, label in (('CLAUDE.md', 'The working rules for chats (CLAUDE.md)'),
+                       ('hooks/bash_guard.py', 'The command guard'),
+                       ('scripts/open_items.py', 'The open-list script')):
+        ok = (h / rel).is_file()
+        out.append(Check(rel, ok, f'{label}: ' + ('present' if ok else f'missing in {mb.posix(h)}'), {'read'}))
+    out.append(Check('old root', old_root_ok(paths), 'D:/Projekty leads to your repos: ' + (
+        'yes' if old_root_ok(paths) else 'no (older tools and notes that name D:/Projekty will not find them)'),
+        set(), warn=True))
+    return out
+
+
+def manifest_checks(manifest_path: Path, paths: dict, record_path: Path) -> list:
+    try:
+        man = json.loads(manifest_path.read_text(encoding='utf-8'))
+    except (OSError, ValueError) as e:
+        return [Check('manifest', False, f'The bundle\'s list {manifest_path}: could not be read ({e})', {'read'})]
+    record = {}
+    if record_path.is_file():
+        try:
+            record = json.loads(record_path.read_text(encoding='utf-8')).get('installed', {})
+        except (OSError, ValueError):
+            record = {}
+    bad, good, not_placed = [], 0, 0
+    for f in man.get('files', []):
+        dest = mb.dest_for(f['path'], paths)
+        if dest is None:
+            not_placed += 1
+            continue
+        rec = record.get(f['path'], {})
+        if rec.get('dest'):
+            dest = Path(rec['dest'])
+        if not dest.is_file():
+            bad.append(f'{f["path"]}: not on this PC (expected at {mb.posix(dest)})')
+            continue
+        if f['path'].startswith('keys/'):      # a key is never opened: its size only
+            if dest.stat().st_size == f['size']:
+                good += 1
+            else:
+                bad.append(f'{f["path"]}: the key file at {mb.posix(dest)} has another size than the packed one')
+            continue
+        sha = mb.sha256_file(dest)
+        if sha == f['sha256'] or sha == rec.get('sha_after'):
+            good += 1
+        else:
+            bad.append(f'{f["path"]}: the file at {mb.posix(dest)} differs from the packed one')
+    out = [Check('manifest', not bad, f'Files placed from the bundle: {good} match, {len(bad)} do not'
+                 + (f', {not_placed} not placed as files (by design)' if not_placed else ''), {'read'})]
+    out += [Check('manifest file', False, '  ' + line, {'read'}) for line in bad]
+    return out
+
+
+def needed_kinds(list_path: Path):
+    if not list_path.is_file():
+        return {'app', 'server', 'read'}, 'no work list found: judged for app and server work'
+    try:
+        items = json.loads(list_path.read_text(encoding='utf-8')).get('items', [])
+    except (OSError, ValueError) as e:
+        return {'app', 'server', 'read'}, f'the work list could not be read ({e}): judged for app and server work'
+    kinds = {'read'}
+    for it in items:
+        if it.get('colour') != 'green' or it.get('state') in ('done', 'parked'):
+            continue
+        repo = it.get('repo')
+        if repo in ('app', 'both'):
+            kinds.add('app')
+        if repo in ('server', 'both'):
+            kinds.add('server')
+    return kinds, f'judged for the green items of {list_path.name}'
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description='Check that this PC has what the unattended run needs.')
+    ap.add_argument('--config', help='a settings file instead of config.json / config.local.json')
+    ap.add_argument('--list', default=str(mb.AUTOPILOT / 'weekend-list.json'), help='the work list (default: ../weekend-list.json)')
+    ap.add_argument('--manifest', help='a bundle\'s MANIFEST.json: check the placed files against it')
+    ap.add_argument('--quick', action='store_true', help='leave out the foundation\'s own check')
+    try:
+        a = ap.parse_args(argv)
+    except SystemExit as e:
+        return 0 if e.code == 0 else 3
+    try:
+        try:
+            paths = mb.resolve_paths(mb.load_config(a.config))
+        except mb.Usage as e:
+            print(str(e))
+            return 3
+        checks = []
+        checks += tool_checks(paths)
+        checks += repo_checks(paths, a.quick)
+        checks += guards_checks(paths)
+        checks += rented_checks(paths)
+        checks += home_checks(paths)
+        if a.manifest:
+            checks += manifest_checks(Path(a.manifest), paths, mb.AUTOPILOT / 'state' / 'setup-record.json')
+        for c in checks:
+            mark = 'ok     ' if c.ok else ('note   ' if c.warn else 'MISSING')
+            print(f'{mark} {c.line}')
+        stop = mb.AUTOPILOT / 'state' / 'STOP'
+        if stop.is_file():
+            print('note    The stop flag is set (state/STOP): nothing may start until it is cleared.')
+
+        def missing_for(kind):
+            return [c for c in checks if not c.ok and not c.warn and kind in c.kinds]
+        print()
+        app_miss = missing_for('app')
+        print('App changes: ' + ('can run' if not app_miss else 'cannot run, missing: ' + '; '.join(c.name for c in app_miss)))
+        srv_miss = missing_for('server')
+        print('Server and matcher changes: ' + ('can run' if not srv_miss else
+              'read-only (no change can be checked), missing: ' + '; '.join(c.name for c in srv_miss)))
+        read_miss = missing_for('read')
+        print('Read-only items: ' + ('can run' if not read_miss else 'cannot run, missing: ' + '; '.join(c.name for c in read_miss)))
+        print('Deploys: no tool deploys. The Coolify sign-in cannot be checked by any tool; only you hold it.')
+        need, why = needed_kinds(Path(a.list))
+        blocked = [k for k in sorted(need) if missing_for(k)]
+        print(f'Verdict ({why}): ' + ('everything needed is here' if not blocked else
+              'not ready, missing for ' + ', '.join({'app': 'app items', 'server': 'server items', 'read': 'read-only items'}[k]
+                                                   for k in blocked)))
+        return 0 if not blocked else 1
+    except Exception as e:
+        print(f'preflight broke: {type(e).__name__}: {e}')
+        return 4
+
+
+if __name__ == '__main__':
+    sys.exit(main())
