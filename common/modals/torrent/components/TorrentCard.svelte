@@ -690,8 +690,15 @@
           <span class='flex-grow-1'>Play now</span>
           {#if clickAction === 'play'}<span class='route-default'>default</span>{/if}
         </button>
-        <div class='route-menu-sep' />
       {/if}
+      <!-- A placeholder, back where it was until 10 Nov: after Play now, before the ways to download (owner 2026-11-13: "this
+           would be opening the unoficial streams from other websites but isint implemented yet hence it should be a button
+           placeholder disabled now"). Never enabled and no setting; why it cannot be pressed is said in the row itself. -->
+      <button type='button' class='route-menu-item' role='menuitem' disabled>
+        <span class='flex-grow-1'>Watch online</span>
+        <span class='route-default'>not available yet</span>
+      </button>
+      <div class='route-menu-sep' />
       {#if hasTorrent}
         <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => queue?.(result, 'torrent'))}>
           <span class='flex-grow-1'>Download (torrent)</span>
