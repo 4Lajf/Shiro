@@ -2,7 +2,7 @@
 // When a click, a tap or Enter shows a hover text (common/modules/lib/tipPress.js): plain text and icons yes, controls and
 // clickable rows no, and where there is no hover a plain one is put in the focus order.
 import assert from 'node:assert/strict'
-import { actsOnClick, keyShowsTip, needsFocusStop, CONTROLS } from '../common/modules/lib/tipPress.js'
+import { actsOnClick, keyShowsTip, needsFocusStop, ownsItsClick, CONTROLS } from '../common/modules/lib/tipPress.js'
 
 /**
  * A stand-in element: its own tag and attributes, its ancestors, the cursor it shows. `closest` and `matches` answer for the
@@ -10,7 +10,7 @@ import { actsOnClick, keyShowsTip, needsFocusStop, CONTROLS } from '../common/mo
  */
 function el ({ tag = 'div', attrs = {}, parents = [], cursor = 'auto' } = {}) {
   const one = (node, simple) => {
-    const m = /^([a-z]+)?(?:\[([a-z]+)(?:="([^"]*)")?\])?$/.exec(simple.trim())
+    const m = /^([a-z]+)?(?:\[([a-z-]+)(?:="([^"]*)")?\])?$/.exec(simple.trim())
     if (!m) throw new Error(`selector not understood by the stand-in: ${simple}`)
     const [, t, attr, value] = m
     if (t && node.tag !== t) return false
@@ -38,6 +38,13 @@ assert.equal(actsOnClick(el({ tag: 'svg', parents: [p('button')] }), cursorOf), 
 assert.equal(actsOnClick(el({ tag: 'a', attrs: { href: 'https://example.com' } }), cursorOf), true, 'a link')
 assert.equal(actsOnClick(el({ tag: 'a' }), cursorOf), false, 'an anchor with no address is not a link')
 assert.equal(actsOnClick(el({ tag: 'div', attrs: { role: 'button' } }), cursorOf), true, 'the countdown line: its own click shows the date in place')
+// A hover text that asks to answer its own click, inside a clickable row (why a finished download is not shared).
+const statusWord = el({ tag: 'span', attrs: { title: 'Not shared: the limit of 10 is reached.', 'data-tip-own-click': '' }, parents: [p('div', { role: 'button' })], cursor: 'pointer' })
+assert.equal(ownsItsClick(statusWord), true)
+assert.equal(actsOnClick(statusWord, cursorOf), false, 'its click shows its text; the row around it does not act')
+assert.equal(keyShowsTip('Enter', statusWord, cursorOf), true, 'Enter on it shows its text')
+assert.equal(ownsItsClick(el({ tag: 'span', attrs: { title: 'x' }, parents: [p('div', { role: 'button' })] })), false, 'a hover text that did not ask keeps the old rule')
+assert.equal(actsOnClick(el({ tag: 'span', attrs: { title: 'x' }, parents: [p('div', { role: 'button' })] }), cursorOf), true)
 assert.equal(actsOnClick(el({ tag: 'span', parents: [p('div', { role: 'menuitem' })] }), cursorOf), true, 'text inside a menu entry')
 assert.equal(actsOnClick(el({ tag: 'span', cursor: 'pointer' }), cursorOf), true, 'a chip inside a clickable release row (the row\'s hand cursor)')
 assert.equal(actsOnClick(el({ tag: 'div', attrs: { contenteditable: 'true' } }), cursorOf), true)

@@ -8,11 +8,20 @@
  * - something a click already acts on (a button, a link, a row that downloads): the click keeps its job. Its hover text shows on
  *   hover, on a held press, and when focus reaches it by keys.
  *
+ * - one exception, asked for by the element itself (`data-tip-own-click`): a hover text inside a clickable row that must be
+ *   readable by a click on a PC too (owner 2026-11-13, on why a finished download is not shared: "Shown on click or press
+ *   everywhere, like the countdown line"). A click or Enter on it shows its text, and the row around it does not act for it.
+ *
  * No DOM of its own: the caller hands in the element and how to read its cursor. Selftest: scripts/tip-press-selftest.mjs.
  */
 
 /** Controls: a click on one of these, or on anything inside one, is theirs. */
 export const CONTROLS = 'button, a[href], input, select, textarea, label, summary, [role="button"], [role="menuitem"], [role="tab"], [role="option"], [role="link"], [role="switch"], [role="checkbox"], [contenteditable=""], [contenteditable="true"]'
+
+/** An element that answers its own click and Enter with its hover text, whatever it sits in. */
+export const OWN_CLICK = '[data-tip-own-click]'
+/** @param {any} target the element clicked or focused */
+export const ownsItsClick = (target) => !!target && typeof target.closest === 'function' && !!target.closest(OWN_CLICK)
 
 /** Never a stop of their own: a frame takes focus itself, and a picture's title is its name. */
 const NO_STOP = 'iframe, img, svg, video'
@@ -34,6 +43,7 @@ function cursorOfElement (el) {
  */
 export function actsOnClick (target, cursorOf = cursorOfElement) {
   if (!target || typeof target.closest !== 'function') return false
+  if (ownsItsClick(target)) return false
   if (target.closest(CONTROLS)) return true
   return cursorOf(target) === 'pointer'
 }

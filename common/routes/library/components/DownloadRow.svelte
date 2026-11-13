@@ -529,8 +529,10 @@
       <span class='row-fill' class:done={progressPct >= 100 && !isPausedState} class:paused={isPausedState} style='width: {progressPct}%'></span>
     </span>
     <span class='row-stat pct'>{progressLabel}</span>
-    <!-- Focusable when it has a reason to tell, so a keyboard or a TV remote can read it (hoverTip.js shows a hover text on focus). -->
-    <span class='row-stat status' title={notShared || undefined} tabindex={notShared ? 0 : undefined}>{statusLabel}</span>
+    <!-- Focusable when it has a reason to tell, so a keyboard or a TV remote can read it (hoverTip.js shows a hover text on focus).
+         And it answers its own click and Enter with that reason, on a PC too (owner 2026-11-13: "Shown on click or press
+         everywhere, like the countdown line"): the row around it does not open or close for that click (tipPress.js). -->
+    <span class='row-stat status' class:tells={!!notShared} title={notShared || undefined} tabindex={notShared ? 0 : undefined} data-tip-own-click={notShared ? '' : undefined}>{statusLabel}</span>
     <span class='row-stat speed'>{downLabel}</span>
     <span class='row-stat eta'>{etaLabel}</span>
     <!-- Keeps a click or Enter on these buttons from also unfolding the row. -->
@@ -825,6 +827,10 @@
     width: 13rem;
     white-space: normal;
     line-height: 1.15;
+  }
+  /* The status word that has a reason to tell: the question-mark pointer says a click on it answers. */
+  .row-stat.status.tells {
+    cursor: help;
   }
   .row-stat.speed {
     width: 8rem;
