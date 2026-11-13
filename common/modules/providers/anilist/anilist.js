@@ -17,6 +17,7 @@ import { queueNotification } from '@/modules/notification/manager.js'
 import Helper from '@/modules/providers/helper.js'
 import { queryObjects, mediaTitle } from './mediaQuery.js'
 import { retryWait } from './retryWait.js'
+import { emptyCompoundAnswer } from './compoundAnswer.js'
 import Debug from 'debug'
 const debug = Debug('ui:anilist')
 const trace = Debug('net:anilist')
@@ -718,7 +719,7 @@ class AnilistClient {
      * @returns {Promise<[string, import('./al.d.ts').Media][]>}
      * */
     const res = await this.alRequest(query, requestVariables)
-    if (!res?.data || Object.values(res.data).every(({ media }) => !media.length)) return cache.cachedEntry(caches.QUERY_COMPOUND, JSON.stringify(flattenedTitles), true) // if the query failed just return the potential cache... better to have something than nothing.
+    if (!res?.data || Object.values(res.data).every(({ media }) => !media.length)) return emptyCompoundAnswer({ answered: !!res?.data, kept: cache.cachedEntry(caches.QUERY_COMPOUND, JSON.stringify(flattenedTitles), true) }) // if the query failed just return the potential cache... better to have something than nothing. (an answer that holds no show is an answer: compoundAnswer.js)
 
     /** @type {Record<string, number>} */
     const searchResults = {}
