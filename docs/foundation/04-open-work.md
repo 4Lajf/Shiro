@@ -4,9 +4,29 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 
 **What this file is.** Every piece of open work that any stopped session, any audit of 10-12 Nov, the shared open list or the coordinator's last log entries left open, merged into one list in plain words. The same item appears in several sources; here it appears once, with all its sources named. Nothing was started, changed or judged while writing it: every state below is what the sources say, not something read from the code or seen in the app.
 
-**The rule.** One item at a time. You pick; while your standing order "keep executing on the open issues ... answer them in my behalf" is switched on and you have not picked, the coordinator picks the next item on your behalf and writes the pick and its reason here.
+**The rule (your words of 13 Nov).** "work to make the app 100% in line with the @docs/foundation/02-decisions.md" and "first keep working on things that you have no unclearness about them and they dont need to be made more preciscse and wait for my input and then we will do everything that still neds my input". So: clear work is done, one item at a time in each of the two repos; what needs your word waits in the list below and is not decided for you.
 
-**In work now (one item):** 4.1, the matcher's fix version, with 4.2 in the same deploy. Picked on your behalf on 13 Nov at 05:10: it is the fault you asked about by name ("did you fix them"), and it is already built. Worked on by the matcher chat on one branch; the coordinator checks, merges, deploys and takes the live reads. Brief: `.local/coordinator-audit-2026-11-13/brief-matcher-fix-1113.md`. Nothing else in this file is being worked on.
+**In work now.**
+- Server: the matcher's fix version (items 4.1 and 4.2). It gives back the downloads the 12 Nov matcher version wrongly refuses (One Piece and five more long shows, Bofuri 2, Zom 100, Fullmetal Alchemist Brotherhood, iDOLM@STER). In the matcher chat, one branch; the server's full check runs before the version is switched (your ruling R311).
+- App: the first batch of your rulings that need no further word from you (R292 a seeding limit of 10 for everyone; R293 the disabled "Watch online" entry; R283 the "wrong episode" entry in the right-click menu), then the Settings page (R326).
+
+**Next, in this order (all clear).**
+1. Server, after the fix version is live: a deleted torrent is removed and not fetched again, with a site outage told apart (R295); the 434 empty answers removed (R315); the 77 approvals re-marked (R303); the account name a4 to a5 (R317) with the same deploy.
+2. Server, read-only: are "Stale" downloads of value to the server (R294)? The answer decides whether the tag goes.
+3. The next matcher version, piece by piece through the server's full check: the oversized curated download (R279), the Pokémon packs (R297), the fake-name protections that R306 waits for.
+4. App: one real automatic download watched to the finished file (R310); the pictures owed to you ("Loading downloads…", the second wording round).
+5. The rules of `02-decisions.md` marked UNCLEAR are read against the code, one area at a time; each ends as kept, as a fault to fix, or on the waiting list.
+6. The rules marked BROKEN, PARTLY and NOT BUILT, in the order of that page.
+
+**Waiting for your input (nothing here is being decided for you).**
+- R284, a second source of show data in the app: which source? The app had backup sources until 5 Nov; candidates are the server's own stored AniList copy, MyAnimeList read the unofficial way, or another site.
+- R280, the wait for the preferred group: you asked for "a sane default time". Proposed, not built: 24 hours after the episode's air time, then fall back. Say another number if you want one.
+- R313, the setting that keeps the server's processor cores awake: you wrote "apply it for me". A chat is not allowed to change a machine's system settings; the exact steps are handed to you to run.
+- R318, deleting the server's old direct address: yours to do. Tell the coordinator the Cloudflare address first, because every check of the live server uses the old one today.
+- R319, "use a hash": no money is involved in the key (it is a file made on your PC for free). What the updater checks today is being read; the answer comes to you with the question whether that is enough.
+- R304, the eight rules whose words were not found in your own messages: shown to you on 13 Nov; each needs your yes or no.
+- R301, your question "can we turn it on?" (untrusted downloads by default): answered to you on 13 Nov; under R306 it waits for the two protections.
+- The six questions of 11 Nov evening (1.33): you say they were answered; the messages are being read again.
 
 **Counts.** 271 items.
 
@@ -92,7 +112,7 @@ Each is one question. "Running meanwhile" is what happens until you answer. Sinc
 
 ### 1b. Answers and corrections owed to you (nobody has given you these yet)
 
-- **1.33 Six questions you asked on the evening of 11 Nov have no recorded answer** — Among them: "different from the waiting for an airing show right?", "so liek what give examples", "this happens when?", "so do i need to do somehting with it". Whether an answer was ever sent was not checked. Size: small. Depends on: nothing. Sources: open list 1047.
+- **1.33 (You wrote on 13 Nov: "this was already answered ... read the messages again becuase you are wrong"; being re-read.) Six questions you asked on the evening of 11 Nov have no recorded answer** — Among them: "different from the waiting for an airing show right?", "so liek what give examples", "this happens when?", "so do i need to do somehting with it". Whether an answer was ever sent was not checked. Size: small. Depends on: nothing. Sources: open list 1047.
 - **1.34 A correction: the change that shrank the window's style files did not make the app start faster** — It was reported to you as a start-up speed gain; the first cards took 2,223 ms against 2,240 ms. Size: small (one sentence). Depends on: nothing. Sources: open list 844.
 - **1.35 Decisions taken for you on 11 Nov that were never put to you in one list** — The trust default staying "Last resort", the not-shared reason as a hover text, the date shown on focus or press where there is no hover; also owed: the cause of a 117-second judging job and the "highlights" you asked for. Size: small. Depends on: nothing. Sources: open list 891.
 - **1.36 Two of your named examples were never read on the live server after sessions told you the refusals were right** — Fate/stay night UBW (2014) episode 1 and Gintama. (2017) episode 1 with the SeaDex release. **Read on the live server on 2026-11-13 at 04:58 (the server's stored answers, not a download):** Gintama. episode 1 is served from the SeaDex release ([Sylvar] Gintama Season 8 BD Remux, file S08E01), so that refusal is gone. Fate/stay night UBW episode 1 is served from the [HorribleSubs] 1080p batch, file "00" (AniList counts the prologue as episode 1 of 13, so that is the right file); the curated release for it, a 190 GiB remux, is not served and sits under "Possibly inaccurate" as too large and unproven, which is not the "quite high spot" your rule of 12 Nov asks for (item 4.6). Both answers were stored on 9 Nov. What is still owed: telling you this. Size: small. Depends on: nothing. Sources: open list 1223.
