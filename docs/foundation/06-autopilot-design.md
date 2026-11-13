@@ -1,6 +1,6 @@
 # 06. Autopilot for a weekend: the design for guardrails (second version)
 
-**Second version, 13 Nov 2026 evening.** The first version was built on one day of your messages. You wrote "go even further back and expand this plan with the findings", so this one rests on the whole history of the project, and on your answers of about 16:00. It is being built today (your "i bet we can finish it by today"); section 7 says what exists and what does not. **Until you say go, nothing runs unattended.**
+**Second version, 13 Nov 2026 evening.** The first version was built on one day of your messages. You wrote "go even further back and expand this plan with the findings", so this one rests on the whole history of the project, and on your answers of 15:45 to 15:56. It is being built today (your "i bet we can finish it by today"); section 7 says what exists and what does not. **Until you say go, nothing runs unattended.**
 
 Your order: "prepare a design on how to make strong guardrails for the project so that it won't go astray in a direction we won't and won't lose anything reported / i want to put this project in autopilot mode for this weekend on another PC and i won't be looking at it so i need a good design that will not make this project something i dont want it to be".
 
@@ -207,10 +207,10 @@ Each: what it stops, how it works, what enforces it, what it does not cover. All
 | The second-pair-of-eyes step (G13), the delete guard (G14), the restart after a usage wave (G10) | not started |
 | A dry run with every breaker tripped once on purpose | not started |
 
-## 8. Decisions you have made for it (13 Nov, about 16:00)
+## 8. Decisions you have made for it (13 Nov, 15:45 to 15:56)
 When the strongest model's limit is reached, the work goes on with Opus 5.5 (R367). The other PC gets the keys and every tool (R358). Everything is packed into one zip (R359). Built today (R360). The live server: the two checked pieces before you leave, then nobody (R361). No cap on rented machines (R362). A check against running in circles (R363). Watchdogs and goals cleared (R364). Portable, a fresh start there and here (R365). Built on the whole history (R366).
 
-## 9. Settled on 13 Nov, about 16:30: "they are good and stay" (R368). The six choices as you kept them
+## 9. Settled on 13 Nov, 16:09: "they are good and stay" (R368). The six choices as you kept them
 1. **GitHub's protected main line, and a separate login for the weekend PC without admin rights: YES.** Two things only you can do: buy GitHub Pro (about $4 a month) and make the second login or restricted token. Until both exist, G3 is a script a chat can go round.
 2. **Where finished work lands:** the weekend line, or the main lines as today. *Default: the weekend line.*
 3. **Questions:** the narrower rule of G7 (yours wait, with every example; technical ones are answered with data and listed), or your wider order of 04:45 (answer everything on your behalf and save it). *Default: the narrower.*

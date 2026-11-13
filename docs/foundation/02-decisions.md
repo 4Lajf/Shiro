@@ -28,7 +28,7 @@ Written 2026-11-12, late evening. This is the list of what you decided, in plain
 - Not in the checklist: **7** decisions of the evening of 2026-11-12 (N1 to N7) and **3** working rules the audit proposed (W1 to W3, PROCESS).
 - The last section lists **27** points that were unclear; you ruled on all of them on 2026-11-13.
 - Section 13 holds your **54** rulings of 2026-11-13 (R279 to R332).
-- Section 14 holds your **40** answers of 2026-11-13 (R333 to R352 at midday, R353 and R354 at about 13:45, R357 at 13:28, R355 at about 15:20, R356 at about 15:40, R358 to R366 at about 16:00 on the unattended weekend, R367 to R369 at about 16:30, R370 to R372 between 16:20 and 17:15).
+- Section 14 holds your **40** answers of 2026-11-13 (R333 to R352 at midday, R353 and R354 at about 13:45, R357 at 13:28, R355 at about 15:20, R356 at about 15:40, R358 to R366 between 15:45 and 15:56 on the unattended weekend, R367 at 16:04, R371 at 16:06, R368 and R369 at 16:09, R370 at 16:10, R372 at 16:14; these times are read from the chat's own record).
 
 ## Sources
 
@@ -676,7 +676,7 @@ From your replies in the coordinator chat. Where one differs from an older line,
 
 - **The other PC gets the keys and every tool the chats may need: the unattended run is set up to succeed, not starved.** — "actually it can get the key i want to setup the agents for sucess so we will end up in something usefull at the end of it, share every tool the agents may need" (2026-11-13) · R358 · STATE: NOT BUILT (the first design withheld every key; changed)
 - **Everything the other PC needs that is not on GitHub is packed into one zip that you extract there.** — "so pack it all to the zip and i will extract it like do whatever you need to really" (2026-11-13) · R359 · STATE: NOT BUILT (the packing and setup tools are being built on 13 Nov)
-- **The guardrails are built today, not over the weekend.** — "your timings are always wrong so i bet we can finish it by today" (2026-11-13) · R360 · STATE: PROCESS (in work since 13 Nov 16:10)
+- **The guardrails are built today, not over the weekend.** — "your timings are always wrong so i bet we can finish it by today" (2026-11-13) · R360 · STATE: PROCESS (in work since 13 Nov, about 15:55)
 - **The live server during the unattended weekend: the two pieces checked on 13 Nov are deployed before you leave; after that nobody deploys.** — "yes (to: "You deploy the two pieces checked today before you leave, then nobody touches it")" (2026-11-13) · R361 · STATE: NOT BUILT (the deploy waits for the afternoon's run to leave the server)
 - **No spending cap on rented machines for the weekend.** — "unlitikmed across both machines" (2026-11-13) · R362 · STATE: PROCESS (read as: both rented-machine accounts, no cap; what was spent is still reported per run)
 - **The unattended run has a check that stops it from running in circles.** — "also design check to stop yourself from running in circles" (2026-11-13) · R363 · STATE: NOT BUILT (specified in `autopilot/SPEC.md`: no item done and no commit for 6 hours while work is open, a third try at the same item, the same failure three times, or more than 60 new ledger entries in a day sets the stop)
