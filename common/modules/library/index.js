@@ -14,6 +14,7 @@ import { COMMON } from '@/modules/bridge.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { getLibraryRoots, scanLibraryFolders, loadDefaultDownloadFolder } from './scan.js'
 import { loadDiskMap, verifyDiskMap } from './diskMap.js'
+import { withoutWrong } from './wrongEpisode.js'
 import { startLibraryWatch } from './folderWatch.js'
 import { settings } from '@/modules/settings.js'
 import Debug from 'debug'
@@ -42,7 +43,8 @@ function currentTorrentHashes () {
  * @returns {Map<number, { episodes: number[], hashes: string[] }>}
  */
 export function torrentInfoForAllMedia () {
-  return torrentInfoByMedia(currentTorrentHashes().map(hash => ({ hash, item: getId(hash, {}, true) })))
+  // Without the episodes a download is marked as not being ("Wrong episode", wrongEpisode.js).
+  return torrentInfoByMedia(currentTorrentHashes().map(hash => ({ hash, item: withoutWrong(hash, getId(hash, {}, true)) })))
 }
 
 /**
@@ -57,7 +59,7 @@ export function torrentHashesForEpisode (mediaId, episode) {
 
   const hashSet = new Set()
   for (const hash of currentTorrentHashes()) {
-    const item = getId(hash, {}, true)
+    const item = withoutWrong(hash, getId(hash, {}, true))
     if (!item) continue
 
     if (Array.isArray(item.files) && item.files.length) {

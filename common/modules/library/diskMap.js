@@ -1,5 +1,6 @@
 import { writable } from 'simple-store-svelte'
 import { cache, caches } from '@/modules/cache.js'
+import { withoutWrongFiles } from './wrongEpisode.js'
 import { verifyMapEntries, mergeDiskEntries, groupFilesByMedia, matchByViewer, matchAutomaticallyAgain, sameFolderSameShow, viewerMatches, episodeInMap } from './diskMapVerify.js'
 
 /** @typedef {import('./diskMapVerify.js').DiskMapEntry} DiskMapEntry */
@@ -28,7 +29,8 @@ export function persistDiskMap () {
  * @param {Array<{ path: string, mediaId: number, episode: number, mtime?: number, size?: number }>} entries
  */
 export function upsertDiskEntries (entries = []) {
-  const { next, changed } = mergeDiskEntries(libraryDiskMap.value, entries)
+  // A file marked as not that episode ("Wrong episode", wrongEpisode.js) is not listed as it again.
+  const { next, changed } = mergeDiskEntries(libraryDiskMap.value, withoutWrongFiles(entries))
   if (changed) {
     libraryDiskMap.value = next
     persistDiskMap()
