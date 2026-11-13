@@ -4,10 +4,14 @@ the proofs, git log of the weekend branches, state/watch.log and state/STOP.
 
   report.py build --out <path.md>
   report.py plain-check <file>     flags commit hashes, file paths and codes such as R12
-                                   in a text meant for the owner (exit 1 with the lines)
+                                   in a text meant for the owner (exit 1 with the lines);
+                                   text in backticks is a cited source and is not flagged
 
 build never fails because a file or a branch is missing: it writes "not found"
-for that part and goes on.
+for that part and goes on. It prints how things stand in two blocks apart:
+read by the coordinator (with where and when) and reported by a chat (not
+checked). It refuses to write the report (exit 1, one line per entry) while a
+ledger entry flagged as a state (is_state) has neither mark.
 Exit codes: 0 fine, 1 the check failed, 3 bad usage, 4 the tool itself broke.
 Folder: --root <autopilot folder>, or the environment AUTOPILOT_DIR, else the
 folder above this file. The app repo is this repo (environment
@@ -157,7 +161,7 @@ def branch_stats(repo, base, branch):
         return {}, 0, 'the starting point is not written in the work list (not found)'
     code, _ = git(repo, 'cat-file', '-e', str(base) + '^{commit}')
     if code != 0:
-        return {}, 0, 'the starting point %s was not found' % base
+        return {}, 0, 'the starting point `%s` was not found' % base
     code, out = git(repo, 'log', '--format=%x1e%H%x1f%B%x1f', '--numstat', '--summary', '%s..%s' % (base, branch))
     if code != 0:
         return {}, 0, 'git could not list the branch (not found)'
@@ -191,6 +195,57 @@ def one(text, n=220):
     return t if len(t) <= n else t[:n - 3] + '...'
 
 
+# ---- read or reported (G16); the same rule as ledger.py's mark_problem ----
+
+NOT_CHECKED = 'not checked'
+
+
+def mark_how(e):
+    """'read' or 'reported' for an entry flagged as a state with a complete mark, else None."""
+    m = e.get('mark')
+    if not isinstance(m, dict):
+        return None
+    if m.get('how') == 'read' and str(m.get('where') or '').strip():
+        try:
+            dt.datetime.fromisoformat(str(m.get('when')).replace('Z', '+00:00'))
+            return 'read'
+        except (ValueError, TypeError):
+            return None
+    if m.get('how') == 'reported' and str(m.get('who') or '').strip() and m.get('checked') == NOT_CHECKED:
+        return 'reported'
+    return None
+
+
+def entry_name(e):
+    """A ledger entry named in words: "entry 12" for L0012 (a code like L0012 is not plain words)."""
+    m = re.fullmatch(r'L0*(\d+)', str(e.get('id') or ''))
+    return 'entry %s' % m.group(1) if m else 'entry %s' % e.get('id')
+
+
+def when_words(text):
+    """An ISO time as "14 Nov 10:30" in this PC's time; anything else as it is."""
+    try:
+        t = dt.datetime.fromisoformat(str(text).replace('Z', '+00:00'))
+    except (TypeError, ValueError):
+        return str(text)
+    if t.tzinfo is not None:
+        t = t.astimezone()
+    return t.strftime('%d %b %H:%M')
+
+
+def watch_run(line):
+    """One run of the watcher as written to watch.log (a JSON line), or None for any other line."""
+    try:
+        run = json.loads(line)
+    except ValueError:
+        return None
+    return run if isinstance(run, dict) else None
+
+
+def unmarked_states(entries):
+    return [e for e in entries or [] if e.get('is_state') and mark_how(e) is None]
+
+
 # ---- build ----
 
 def build(adir, out_path):
@@ -199,13 +254,20 @@ def build(adir, out_path):
     repos = {'app': os.environ.get('AUTOPILOT_APP_REPO') or str(own_repo_root()),
              'server': cfg.get('server_repo') or os.environ.get('AUTOPILOT_SERVER_REPO') or ''}
     entries, bad = read_ledger(adir)
+    unmarked = unmarked_states(entries)
+    if unmarked:
+        for e in unmarked:
+            say('refused: entry %s states how something stands but says neither where it was read nor who reported it: "%s"'
+                % (e.get('id'), one(e.get('text'), 100)))
+        say('the report was not written: mark each of these entries with ledger.py set --read-from or --reported-by')
+        return 1
     data, list_problem = read_list(adir)
     items = data['items'] if data else []
     base = (data or {}).get('base') or {}
     o = []
     o.append('# What happened while you were away')
     o.append('')
-    o.append('Made by report.py from the files at %s. Nothing here is written from memory.' % now_local().strftime('%d %b %Y %H:%M'))
+    o.append('Made from the weekend\'s own records at %s. Nothing here is written from memory.' % now_local().strftime('%d %b %Y %H:%M'))
     o.append('')
 
     # the stop flag now
@@ -216,7 +278,7 @@ def build(adir, out_path):
         try:
             with io.open(str(stop), encoding='utf-8') as f:
                 s = json.load(f)
-            o.append('Yes. Stopped at %s by %s, because: %s. %s' % (s.get('at', '?'), s.get('by', '?'), s.get('cause', '?'), one(s.get('text'))))
+            o.append('Yes. Stopped at %s by %s, because: %s. %s' % (when_words(s.get('at', '?')), s.get('by', '?'), s.get('cause', '?'), one(s.get('text'))))
         except (ValueError, OSError, AttributeError):
             o.append('Yes. The stop file exists but cannot be read.')
     else:
@@ -258,7 +320,7 @@ def build(adir, out_path):
         o.append('')
         if state == 'done':
             seen = pr.get('seen') or ''
-            fixed = 'yes, tests only: not seen working' if seen == TESTS_ONLY else ('yes, seen in %s' % seen if seen else 'marked done, but nothing says where it was seen')
+            fixed = 'yes, tests only: not seen working' if seen == TESTS_ONLY else ('yes, seen in `%s`' % seen if seen else 'marked done, but nothing says where it was seen')
         elif state == 'parked':
             fixed = 'no, parked'
         elif state == 'doing':
@@ -289,10 +351,35 @@ def build(adir, out_path):
         elif not rows:
             o.append(empty)
         for e in rows:
-            o.append('- %s (%s, from %s): %s%s' % (e.get('id'), e.get('who'), one(e.get('source'), 80), one(e.get('text')),
-                                                (' -> ' + str(e.get('ref'))) if e.get('ref') else ''))
+            o.append('- %s (%s, from `%s`): %s%s' % (entry_name(e), e.get('who'), one(e.get('source'), 80), one(e.get('text')),
+                                                  (' (`%s`)' % e.get('ref')) if e.get('ref') else ''))
         o.append('')
     ents = entries or []
+    o.append('## How things stand')
+    o.append('')
+    o.append('### Read by the coordinator (with where)')
+    o.append('')
+    read_rows = [e for e in ents if e.get('is_state') and mark_how(e) == 'read']
+    if entries is None:
+        o.append('The ledger: not found.')
+    elif not read_rows:
+        o.append('None.')
+    for e in read_rows:
+        m = e['mark']
+        o.append('- %s (%s): %s. Read in `%s` at %s.' % (entry_name(e), e.get('who'), one(e.get('text')).rstrip('.'), m.get('where'),
+                                                     str(m.get('when'))[:16].replace('T', ' ')))
+    o.append('')
+    o.append('### Reported by a chat, not checked')
+    o.append('')
+    rep_rows = [e for e in ents if e.get('is_state') and mark_how(e) == 'reported']
+    if entries is None:
+        o.append('The ledger: not found.')
+    elif not rep_rows:
+        o.append('None.')
+    for e in rep_rows:
+        o.append('- %s (written by %s): %s. Reported by %s, not checked.' % (entry_name(e), e.get('who'), one(e.get('text')).rstrip('.'),
+                                                                            e['mark'].get('who')))
+    o.append('')
     section('Found and not built (on the list for later)',
             [e for e in ents if e.get('kind') in ('finding', 'fault') and e.get('state') == 'listed'], 'Nothing.')
 
@@ -322,7 +409,18 @@ def build(adir, out_path):
         o.append('The watcher\'s log: not found.')
     else:
         pat = re.compile(r'could not|cannot|can\'t|not run|did not run|skipped|watcher-error|error', re.I)
-        hits = [l for l in watch if pat.search(l)]
+        hits = []
+        for l in watch:
+            run = watch_run(l)
+            if run is None:
+                if pat.search(l):
+                    hits.append(l)
+                continue
+            for r in run.get('results') or []:
+                if isinstance(r, dict) and (r.get('ok') is None or pat.search(str(r.get('line') or ''))):
+                    hits.append('%s: the %s check: %s' % (when_words(run.get('at')), r.get('check'), r.get('line')))
+            if run.get('error'):
+                hits.append('%s: the watcher broke (%s)' % (when_words(run.get('at')), run.get('error')))
         o.append('Every line of the watcher\'s log (%d runs written) that says a check could not run or broke:' % len(watch) if hits else
                  'None: no line of the watcher\'s log (%d lines) says a check could not run.' % len(watch))
         for l in hits[-50:]:
@@ -336,7 +434,15 @@ def build(adir, out_path):
     if watch is None:
         o.append('The watcher\'s log: not found.')
     else:
-        stops = [l for l in watch if re.search(r'\bstop', l, re.I)]
+        stops = []
+        for l in watch:
+            run = watch_run(l)
+            if run is None:
+                if re.search(r'\bstop', l, re.I):
+                    stops.append(l)
+            elif run.get('stop_set_now'):
+                why = next((r.get('line') for r in run.get('results') or [] if isinstance(r, dict) and r.get('ok') is not True), '')
+                stops.append('%s: the %s check stopped the work: %s' % (when_words(run.get('at')), run.get('stop_set_now'), why))
         if not stops:
             o.append('The watcher\'s log never mentions a stop.')
         for l in stops[-50:]:
@@ -363,6 +469,7 @@ PATHS = [
     re.compile(r'\b[\w-]+\.(?:py|js|mjs|cjs|ts|json|jsonl|md|svelte|html|css|log|yml|yaml|sh|ps1|zip|txt)\b'),
 ]
 CODE = re.compile(r'\b[A-Z]\d+\b')
+CITED = re.compile(r'`[^`\n]*`')
 
 
 def plain_check(path):
@@ -372,6 +479,7 @@ def plain_check(path):
         return 3
     probs = []
     for n, line in enumerate(lines, 1):
+        line = CITED.sub(' ', line)  # text in backticks is a cited source (where a state was read): allowed
         for m in HASH.finditer(line):
             probs.append('line %d has a commit number "%s": say what the change does instead' % (n, m.group(0)))
         spans = []
@@ -395,7 +503,7 @@ def build_parser():
     p = Parser(prog='report.py', description='The report of an unattended stretch, made from the files.')
     p.add_argument('--root', help='the autopilot folder (default: AUTOPILOT_DIR or the folder above this tool)')
     sub = p.add_subparsers(dest='cmd', parser_class=Parser)
-    s = sub.add_parser('build', help='write the report')
+    s = sub.add_parser('build', help='write the report (refused while a state in the ledger is neither read nor reported)')
     s.add_argument('--out', required=True)
     s = sub.add_parser('plain-check', help='flag commit numbers, file paths and codes in a text for the owner')
     s.add_argument('file')

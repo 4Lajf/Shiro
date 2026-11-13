@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -I \"D:/Projekty/Shiru/docs/foundation/autopilot/tools/hooks/pre_delete_guard.py\"",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  }
+}

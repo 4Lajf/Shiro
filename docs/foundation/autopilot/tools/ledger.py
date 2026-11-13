@@ -8,11 +8,30 @@ docs/foundation/autopilot/ledger.jsonl. This tool is the only writer.
   ledger.py check [--max-age-min 60]
   ledger.py list [--state <state>] [--who <name>]
   ledger.py stats
+  ledger.py states [--how read|reported]
 
 Kinds: finding fault handover promise question order decision note.
 States: open listed done yours dropped. A state other than open needs --ref:
-listed = the work-list item id, done = the proof, yours = the confirm-page
-question id, dropped = the reason (only with --by owner).
+listed = an item id of the weekend list, or an item number of the open-work
+list docs/foundation/04-open-work.md (such as 9.47 or 3.11; it must exist
+there as an item line "- **9.47 ..."), or the word to-list for new work the
+coordinator writes into the open-work list at the next hourly state commit
+(to-list counts as placed for 3 hours, then check fails on it);
+done = the proof, yours = the confirm-page question id, dropped = the reason
+(only with --by owner).
+
+Read or reported (guardrail G16): an entry that says how something stands
+("the goal is cleared", "the job is running") carries one of two marks, on add
+or on set:
+  --read-from <where> [--read-at <ISO time>]   read by the writer: a file, a
+      saved command output, a live read kept with the proofs; --read-at
+      defaults to now. A path under the repos or the state folder must exist.
+  --reported-by <who>                           told by someone else; the entry
+      then carries the words "not checked".
+Either one marks the entry as stating a state (field is_state). --is-state
+alone is refused: a state needs one of the two marks. `check` fails on an
+entry marked as a state with neither mark. Entries without is_state (all
+older ones) are not states and need no mark.
 
 The ledger is exempt from the stop flag: findings can always be written.
 Exit codes: 0 fine, 1 the check failed or the change was refused,
@@ -40,6 +59,12 @@ REF_MEANS = {
     'dropped': 'the reason it is dropped',
 }
 LOCK_STALE_S = 120
+NOT_CHECKED = 'not checked'
+TO_LIST = 'to-list'          # listed, to be written into the open-work list at the next hourly state commit
+TO_LIST_HOURS = 3
+OPEN_WORK_NUMBER = r'\d+\.\d+[a-z]?'
+OPEN_WORK_ITEM = re.compile(r'^\s*[-*]\s+\*\*(' + OPEN_WORK_NUMBER + r')\b', re.M)
+FUTURE_SLACK = dt.timedelta(minutes=5)
 
 
 # ---- the few helpers every tool of the kit repeats (kept here on purpose) ----
@@ -167,6 +192,10 @@ def read_ledger(adir):
                 problems.append('entry %s has an unreadable time "%s"' % (e['id'], e['at']))
             if e['state'] in REF_MEANS and not str(e.get('ref') or '').strip():
                 problems.append('entry %s is marked %s but does not say %s' % (e['id'], e['state'], REF_MEANS[e['state']]))
+            if e.get('is_state'):
+                why = mark_problem(e.get('mark'))
+                if why:
+                    problems.append('entry %s states how something stands but %s' % (e['id'], why))
             entries.append((n, e))
     seen = {}
     for n, e in entries:
@@ -191,6 +220,148 @@ def short(text, n=160):
     return t if len(t) <= n else t[:n - 3] + '...'
 
 
+# ---- read or reported (G16) ----
+
+def mark_problem(mark):
+    """For a stored mark: None when it is a complete READ or REPORTED mark, else what is missing."""
+    if not isinstance(mark, dict):
+        return 'says neither where it was read nor who reported it'
+    how = mark.get('how')
+    if how == 'read':
+        if not str(mark.get('where') or '').strip():
+            return 'its read mark does not say where it was read'
+        try:
+            parse_time(mark.get('when'))
+        except (ValueError, TypeError):
+            return 'its read mark does not say when it was read'
+        return None
+    if how == 'reported':
+        if not str(mark.get('who') or '').strip():
+            return 'its reported mark does not say who reported it'
+        if mark.get('checked') != NOT_CHECKED:
+            return 'its reported mark lacks the words "%s"' % NOT_CHECKED
+        return None
+    return 'says neither where it was read nor who reported it'
+
+
+def read_config(adir):
+    cfg = {}
+    for name in ('config.json', 'config.local.json'):
+        p = adir / name
+        if p.exists():
+            try:
+                with io.open(str(p), encoding='utf-8') as f:
+                    part = json.load(f)
+                if isinstance(part, dict):
+                    cfg.update({k: v for k, v in part.items() if v not in (None, '')})
+            except (ValueError, OSError):
+                pass
+    return cfg
+
+
+def guarded_roots(adir):
+    """The folders where a named source must really exist: both repos and the state folder."""
+    cfg = read_config(adir)
+    roots = [os.environ.get('AUTOPILOT_APP_REPO') or str(Path(__file__).resolve().parents[4]),
+             cfg.get('server_repo') or os.environ.get('AUTOPILOT_SERVER_REPO') or '',
+             str(adir / 'state')]
+    return [Path(r).resolve() for r in roots if r]
+
+
+def open_work_numbers(adir):
+    """The item numbers of docs/foundation/04-open-work.md (lines like "- **9.47 Title**"), or None when unreadable."""
+    p = guarded_roots(adir)[0] / 'docs' / 'foundation' / '04-open-work.md'
+    try:
+        with io.open(str(p), encoding='utf-8', errors='replace') as f:
+            return set(OPEN_WORK_ITEM.findall(f.read()))
+    except OSError:
+        return None
+
+
+def listed_at(e):
+    """When the entry was last marked listed (its history, else its own time)."""
+    for step in reversed(e.get('history') or []):
+        if isinstance(step, dict) and step.get('to') == 'listed':
+            return step.get('at')
+    return e.get('at')
+
+
+def looks_like_path(text):
+    if re.match(r'^[a-z][a-z0-9+.-]*://', text, re.I):
+        return False  # a web link
+    return bool(re.match(r'^[A-Za-z]:[\\/]', text) or text.startswith(('/', './', '../', '~', '.\\', '..\\'))
+                or '/' in text or '\\' in text)
+
+
+def as_local_path(text):
+    t = os.path.expanduser(text.strip())
+    m = re.match(r'^/([A-Za-z])(/.*)?$', t)  # Git Bash form /d/Projekty
+    if m:
+        t = m.group(1).upper() + ':' + (m.group(2) or '/')
+    return Path(t)
+
+
+def is_under(path, root):
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def make_mark(adir, a):
+    """From --read-from/--read-at/--reported-by: (mark or None, refusal or None, note or None)."""
+    read_from = (getattr(a, 'read_from', None) or '').strip()
+    read_at = (getattr(a, 'read_at', None) or '').strip()
+    reported_by = (getattr(a, 'reported_by', None) or '').strip()
+    if getattr(a, 'read_from', None) is not None and not read_from:
+        return None, '--read-from is empty: say where it was read', None
+    if getattr(a, 'reported_by', None) is not None and not reported_by:
+        return None, '--reported-by is empty: say who reported it', None
+    if read_from and reported_by:
+        return None, 'give either --read-from (read it yourself) or --reported-by (told by someone), not both', None
+    if read_at and not read_from:
+        return None, '--read-at needs --read-from', None
+    if reported_by:
+        return {'how': 'reported', 'who': reported_by, 'checked': NOT_CHECKED}, None, None
+    if not read_from:
+        return None, None, None
+    when = iso_now()
+    if read_at:
+        try:
+            t = parse_time(read_at)
+        except (ValueError, TypeError):
+            return None, '--read-at "%s" is not a time (write it like 2026-11-14T10:30:00+01:00)' % read_at, None
+        if t - now_local() > FUTURE_SLACK:
+            return None, '--read-at "%s" is in the future' % read_at, None
+        when = t.isoformat(timespec='seconds')
+    where, note = read_from, None
+    if looks_like_path(read_from):
+        p = as_local_path(read_from)
+        candidates = [p] if p.is_absolute() else [Path.cwd() / p, guarded_roots(adir)[0] / p, adir / p]
+        hit = next((c for c in candidates if c.exists()), None)
+        if hit is not None:
+            where = hit.resolve().as_posix()
+        elif not p.is_absolute():
+            return None, 'the place it was read, %s, does not exist (looked from here, the app repo and the autopilot folder)' % read_from, None
+        else:
+            full = p.resolve()
+            if any(is_under(full, r) for r in guarded_roots(adir)):
+                return None, 'the place it was read, %s, does not exist' % full.as_posix(), None
+            note = 'note: %s is outside the repos and the state folder; nobody checked that it exists' % full.as_posix()
+    return {'how': 'read', 'where': where, 'when': when}, None, note
+
+
+def mark_words(mark):
+    if not isinstance(mark, dict):
+        return 'neither read nor reported'
+    if mark.get('how') == 'read':
+        return 'read in %s at %s' % (mark.get('where'), str(mark.get('when'))[:16].replace('T', ' '))
+    if mark.get('how') == 'reported':
+        return 'reported by %s, %s' % (mark.get('who'), NOT_CHECKED)
+    return 'neither read nor reported'
+
+
 def cmd_add(adir, a):
     if a.kind not in KINDS:
         say('refused: the kind "%s" is not one of: %s' % (a.kind, ', '.join(KINDS)))
@@ -199,6 +370,13 @@ def cmd_add(adir, a):
         if not str(getattr(a, name) or '').strip():
             say('refused: --%s is empty; every entry says who, what and where it came from' % name)
             return 1
+    mark, refusal, note = make_mark(adir, a)
+    if refusal:
+        say('refused: ' + refusal)
+        return 1
+    if a.is_state and mark is None:
+        say('refused: an entry that states how something stands needs --read-from (where you read it) or --reported-by (who told you)')
+        return 1
     lock = take_lock(adir)
     if not lock:
         say('could not take the write lock for 30 seconds; nothing was written')
@@ -207,6 +385,9 @@ def cmd_add(adir, a):
         eid = next_id(adir)
         entry = {'id': eid, 'at': iso_now(), 'who': a.who.strip(), 'kind': a.kind, 'text': a.text.strip(),
                  'source': a.source.strip(), 'state': 'open', 'ref': ''}
+        if mark is not None:
+            entry['is_state'] = True
+            entry['mark'] = mark
         path = ledger_path(adir)
         prefix = ''
         if path.exists() and path.stat().st_size:
@@ -219,6 +400,8 @@ def cmd_add(adir, a):
     finally:
         drop_lock(lock)
     say(eid)
+    if note:
+        say(note)
     return 0
 
 
@@ -233,7 +416,7 @@ def cmd_set(adir, a):
     if a.state == 'dropped' and (a.by or '').strip().lower() != 'owner':
         say('refused: only the owner may drop an entry (give --by owner with his reason in --ref)')
         return 1
-    if a.state == 'listed':
+    if a.state == 'listed' and ref != TO_LIST:
         wl = adir / 'weekend-list.json'
         if wl.exists():
             try:
@@ -242,8 +425,18 @@ def cmd_set(adir, a):
             except (ValueError, AttributeError):
                 ids = None
             if ids is not None and ref not in ids:
-                say('refused: the work list has no item "%s"' % ref)
-                return 1
+                numbers = open_work_numbers(adir)
+                if not (re.fullmatch(OPEN_WORK_NUMBER, ref) and numbers is not None and ref in numbers):
+                    if re.fullmatch(OPEN_WORK_NUMBER, ref):
+                        say('refused: the open-work list has no item %s (%s)' % (ref, 'it cannot be read' if numbers is None else 'look for "- **%s " in it' % ref))
+                    else:
+                        say('refused: "%s" is neither an item of the weekend list nor a number of the open-work list; '
+                            'for new work give --ref %s and write it into the open-work list within %d hours' % (ref, TO_LIST, TO_LIST_HOURS))
+                    return 1
+    mark, refusal, note = make_mark(adir, a)
+    if refusal:
+        say('refused: ' + refusal)
+        return 1
     lock = take_lock(adir)
     if not lock:
         say('could not take the write lock for 30 seconds; nothing was changed')
@@ -269,8 +462,18 @@ def cmd_set(adir, a):
             say('refused: there is no entry %s in the ledger' % a.id)
             return 1
         i, e = hit
+        if a.is_state and mark is None and mark_problem(e.get('mark')):
+            say('refused: an entry that states how something stands needs --read-from (where you read it) or --reported-by (who told you)')
+            return 1
         hist = e.get('history') or []
-        hist.append({'at': iso_now(), 'from': e.get('state'), 'to': a.state, 'ref': ref, 'by': (a.by or '').strip()})
+        step = {'at': iso_now(), 'from': e.get('state'), 'to': a.state, 'ref': ref, 'by': (a.by or '').strip()}
+        if mark is not None:
+            step['mark_was'] = e.get('mark')
+            e['is_state'] = True
+            e['mark'] = mark
+        elif a.is_state:
+            e['is_state'] = True
+        hist.append(step)
         e['history'] = hist
         e['state'] = a.state
         e['ref'] = ref if a.state != 'open' else ''
@@ -281,7 +484,9 @@ def cmd_set(adir, a):
         write_atomic(path, text)
     finally:
         drop_lock(lock)
-    say('%s is now %s' % (a.id, a.state))
+    say('%s is now %s' % (a.id, a.state) + ('; ' + mark_words(mark) if mark is not None else ''))
+    if note:
+        say(note)
     return 0
 
 
@@ -290,6 +495,17 @@ def cmd_check(adir, a):
     limit = dt.timedelta(minutes=a.max_age_min)
     now = now_local()
     for n, e in entries:
+        if e.get('state') == 'listed' and str(e.get('ref') or '').strip() == TO_LIST:
+            try:
+                waited = now - parse_time(listed_at(e))
+            except (ValueError, TypeError):
+                waited = None
+            if waited is None or waited > dt.timedelta(hours=TO_LIST_HOURS):
+                problems.append('entry %s was to be written into the open-work list %s and is still not there: write it '
+                                'in, then mark it listed with its number: "%s"'
+                                % (e['id'], 'at an unknown time' if waited is None else '%d minutes ago' % (waited.total_seconds() // 60),
+                                   short(e['text'], 100)))
+            continue
         if e.get('state') != 'open':
             continue
         try:
@@ -342,6 +558,30 @@ def cmd_stats(adir, a):
     return 0
 
 
+def cmd_states(adir, a):
+    entries, problems = read_ledger(adir)
+    shown = 0
+    for n, e in entries:
+        if not e.get('is_state'):
+            continue
+        how = (e.get('mark') or {}).get('how') if isinstance(e.get('mark'), dict) else None
+        if a.how and how != a.how:
+            continue
+        say('%s  %s  %s  [%s]' % (e['id'], str(e['at'])[:16].replace('T', ' '), short(e['text']), mark_words(e.get('mark'))))
+        shown += 1
+    say('%d state%s shown' % (shown, '' if shown == 1 else 's'))
+    for p in problems:
+        say('note: ' + p)
+    return 0
+
+
+def add_mark_args(s):
+    s.add_argument('--read-from', help='where you read it yourself: a file, a saved command output, a live read kept with the proofs')
+    s.add_argument('--read-at', help='when you read it (ISO time; default now)')
+    s.add_argument('--reported-by', help='who told you; the entry then carries the words "not checked"')
+    s.add_argument('--is-state', action='store_true', help='the entry states how something stands (needs one of the two marks)')
+
+
 def build_parser():
     p = Parser(prog='ledger.py', description='The ledger of an unattended stretch (only writer of ledger.jsonl).')
     p.add_argument('--root', help='the autopilot folder (default: AUTOPILOT_DIR or the folder above this tool)')
@@ -351,17 +591,21 @@ def build_parser():
     s.add_argument('--kind', required=True, help='/'.join(KINDS))
     s.add_argument('--text', required=True)
     s.add_argument('--source', required=True)
+    add_mark_args(s)
     s = sub.add_parser('set', help='change the state of one entry')
     s.add_argument('id')
     s.add_argument('--state', required=True, help='/'.join(STATES))
     s.add_argument('--ref', default='')
     s.add_argument('--by', default='')
+    add_mark_args(s)
     s = sub.add_parser('check', help='fail on entries left open too long and on unreadable lines')
     s.add_argument('--max-age-min', type=int, default=60)
     s = sub.add_parser('list', help='show entries')
     s.add_argument('--state')
     s.add_argument('--who')
     sub.add_parser('stats', help='entries per day, per kind, per state')
+    s = sub.add_parser('states', help='entries that state how something stands, each with where it was read or who reported it')
+    s.add_argument('--how', choices=('read', 'reported'))
     return p
 
 
@@ -381,7 +625,8 @@ def main(argv=None):
         return 3
     adir = autopilot_dir(a.root)
     try:
-        return {'add': cmd_add, 'set': cmd_set, 'check': cmd_check, 'list': cmd_list, 'stats': cmd_stats}[a.cmd](adir, a)
+        return {'add': cmd_add, 'set': cmd_set, 'check': cmd_check, 'list': cmd_list, 'stats': cmd_stats,
+                'states': cmd_states}[a.cmd](adir, a)
     except Exception as e:  # the tool itself broke: never counts as a pass
         say('the ledger tool broke: %s: %s' % (type(e).__name__, e))
         return 4

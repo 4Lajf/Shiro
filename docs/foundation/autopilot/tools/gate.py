@@ -13,6 +13,13 @@ What `check` refuses, one line per problem (commit, file, the rule in plain word
   - a changed file outside the item's `paths`;
   - a changed file that matches a red line (red-lines.json) and not the item's `may_touch_red`;
   - a change to docs/foundation/02-decisions.md that is more than a STATE part (decisions_lock.py compare).
+Two kinds of commit that are not a green item's:
+  - a read-only item (colour "read") may land the page it writes: its tag is accepted when every path the item
+    names is under docs/ and every changed file matches them (red lines still apply); code stays refused;
+  - the hourly state commit carries "[autopilot-state]" and no item tag, in the app repo only, and may change
+    nothing but docs/foundation/autopilot/weekend-list.json, weekend-list.md, ledger.jsonl,
+    docs/foundation/04-open-work.md and docs/foundation/03-state.md. Any other file in it is refused.
+A red line applies to the repo it names ("repo": "app", "server" or "both"; both when absent).
 A merge commit is checked like any other commit, on its own first-parent diff. Paths are repo-relative with
 forward slashes; in a pattern `*` is any run of characters inside one folder, `?` one such character, `**` any
 number of folders, and a pattern ending in "/" means everything under that folder.
@@ -40,6 +47,9 @@ import tempfile
 from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parent
+sys.path.insert(0, str(TOOLS))
+import pathmatch  # noqa: E402
+
 REPO_ROOT = TOOLS.parents[3]
 DECISIONS = 'docs/foundation/02-decisions.md'
 TAG = re.compile(r'\[item:([A-Za-z0-9._-]+)\]')
@@ -76,36 +86,12 @@ class GitError(Exception):
 
 
 def glob_regex(pattern):
-    p = pattern.strip().replace('\\', '/')
-    if p.startswith('./'):
-        p = p[2:]
-    if p.endswith('/'):
-        p += '**'
-    out, i = '', 0
-    while i < len(p):
-        if p.startswith('**/', i):
-            out += '(?:.*/)?'
-            i += 3
-        elif p.startswith('/**', i) and i + 3 == len(p):
-            out += '(?:/.*)?'
-            i += 3
-        elif p.startswith('**', i):
-            out += '.*'
-            i += 2
-        elif p[i] == '*':
-            out += '[^/]*'
-            i += 1
-        elif p[i] == '?':
-            out += '[^/]'
-            i += 1
-        else:
-            out += re.escape(p[i])
-            i += 1
-    return re.compile(out + r'\Z')
+    """The compiled pattern; one meaning for the whole kit (pathmatch.py)."""
+    return pathmatch.regex(pattern)
 
 
 def matches(path, patterns):
-    return any(glob_regex(g).match(path) for g in patterns or [])
+    return pathmatch.matches(path, patterns)
 
 
 def same_path(a, b):
@@ -165,6 +151,40 @@ def decisions_problems(repo, sha, parent):
         return ['the decisions page changed and its check broke (exit %d)' % r.returncode]
 
 
+STATE_TAG = '[autopilot-state]'
+# The only files a state commit may touch (the hourly commit of the ledger, the list and the open-work page).
+STATE_FILES = (
+    'docs/foundation/autopilot/weekend-list.json',
+    'docs/foundation/autopilot/weekend-list.md',
+    'docs/foundation/autopilot/ledger.jsonl',
+    'docs/foundation/04-open-work.md',
+    'docs/foundation/03-state.md',
+)
+
+
+def state_commit_problems(label, files, tags, repo_name):
+    out = []
+    if repo_name != 'app':
+        out.append('%s is a state commit (%s) in the %s repo; state commits belong to the app repo only'
+                   % (label, STATE_TAG, repo_name))
+    if tags:
+        out.append('%s is a state commit and also names an item; a state commit names no item' % label)
+    for f in files:
+        if f not in STATE_FILES:
+            out.append('%s is a state commit but changes %s; a state commit may change only the ledger, the weekend '
+                       'list and its readable copy, the open-work list and the state page' % (label, f))
+    if not files:
+        out.append('%s is a state commit that changes nothing' % label)
+    return out
+
+
+def read_item_paths_ok(item):
+    """A read-only item may name paths only under docs/ (the page it writes)."""
+    paths = item.get('paths') or []
+    return bool(paths) and all(str(p).replace('\\', '/').lstrip('./').startswith('docs/') and '..' not in str(p)
+                               for p in paths)
+
+
 def check_range(repo, base, head, repo_name, list_file, red_file):
     """Returns (problems, commits_checked)."""
     problems = []
@@ -176,7 +196,8 @@ def check_range(repo, base, head, repo_name, list_file, red_file):
         problems.append(err + '; every red line goes unchecked')
         red = {'lines': []}
     items = {str(i.get('id')): i for i in wl.get('items', [])}
-    red_lines = red.get('lines', [])
+    # A red line names the repo it applies to (app, server or both; both when it does not say).
+    red_lines = [l for l in red.get('lines', []) if (l.get('repo') or 'both') in (repo_name, 'both')]
     shas = git(repo, 'rev-list', '--reverse', '%s..%s' % (base, head)).split()
     for sha in shas:
         short = sha[:9]
@@ -186,6 +207,9 @@ def check_range(repo, base, head, repo_name, list_file, red_file):
         label = 'commit %s ("%s")' % (short, subject[:60])
         tags = TAG.findall(message)
         good = []
+        if STATE_TAG in message:
+            problems.extend(state_commit_problems(label, files, tags, repo_name))
+            continue
         if not tags:
             problems.append('%s names no item: every commit on the weekend branch must carry [item:<id>] of a '
                             'green item' % label)
@@ -193,6 +217,15 @@ def check_range(repo, base, head, repo_name, list_file, red_file):
             item = items.get(tid)
             if item is None:
                 problems.append('%s names item %s, which is not on the weekend list' % (label, tid))
+            elif item.get('colour') == 'read' and item.get('repo') in (repo_name, 'both') \
+                    and read_item_paths_ok(item) and all(matches(f, item.get('paths')) for f in files):
+                good.append(item)  # a read item lands its page under docs/, nothing else
+            elif item.get('colour') == 'read' and not read_item_paths_ok(item):
+                problems.append('%s names item %s, which is read, not green: a read-only item may land only pages '
+                                'under docs/, and its paths name more than that' % (label, tid))
+            elif item.get('colour') == 'read':
+                problems.append('%s names item %s, which is read, not green: a read-only item may land only the '
+                                'pages its paths name under docs/, in its own repo' % (label, tid))
             elif item.get('colour') != 'green':
                 problems.append('%s names item %s, which is %s, not green: only green items may change code'
                                 % (label, tid, item.get('colour') or 'without a colour'))

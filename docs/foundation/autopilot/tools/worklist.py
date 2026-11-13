@@ -9,8 +9,23 @@ the items' states.
   worklist.py fail <id> --why "..."
   worklist.py check
   worklist.py render
+  worklist.py set-base [--app <commit>] [--server <commit>] [--force]
+      writes the commit each weekend line starts from into the list's "base" (what the gate and the watcher
+      read): by default where the weekend line left master (master's tip when there is no weekend line yet);
+      refuses to replace a different commit already written unless --force.
 
 start and done refuse while the stop flag (state/STOP) is set (exit 2).
+
+A second pair of eyes (guardrail G13): when config.json or config.local.json
+says "require_review": true (the weekend's config does; when the key is absent
+it is OFF, so the tests and the benchmark work without reviews), done also
+needs state/reviews/<item id>.md written by a helper who did not work on the
+item, with the lines
+  commit: <the commit given to done>
+  reviewer: <a name other than the item's owner and the one who started it>
+  VERDICT: PASS
+(the verdict on a line of its own; VERDICT: FAIL or no review refuses done),
+and check then fails on a done item whose review is missing or not a pass.
 Exit codes: 0 fine, 1 the check failed or the change was refused, 2 stop flag
 set, 3 bad usage, 4 the tool itself broke.
 Folder: --root <autopilot folder>, or the environment AUTOPILOT_DIR, else the
@@ -29,6 +44,9 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pathmatch  # noqa: E402
 
 COLOURS = ('green', 'read', 'never')
 ITEM_STATES = ('todo', 'doing', 'done', 'parked')
@@ -225,14 +243,9 @@ def change(adir, iid, fn):
 # ---- paths, tests, proof ----
 
 def path_matches(path, globs):
-    path = path.replace('\\', '/')
-    for g in globs or []:
-        g = str(g).replace('\\', '/')
-        if fnmatch.fnmatchcase(path, g):
-            return True
-        if '**/' in g and fnmatch.fnmatchcase(path, g.replace('**/', '')):
-            return True  # "a/**/b.js" also covers "a/b.js"
-    return False
+    """One meaning for the whole kit (pathmatch.py): * inside one folder, ** across folders, a trailing / the
+    folder and everything under it."""
+    return pathmatch.matches(path, globs)
 
 
 TEST_DIRS = {'test', 'tests', '__tests__', 'spec', 'specs', 'e2e', '__mocks__', 'fixtures'}
@@ -247,6 +260,19 @@ def is_test_file(path):
             or re.search(r'_test\.[a-z0-9]+$', name) is not None)
 
 
+# A count of zero failures is not a failure: "0 FAIL", "0 failed", "fail 0", "# fail 0", "failures=0".
+ZERO_FAILS = re.compile(r'(?i)(?<![\w.])0\s+fail(?:ed|s|ures?)?\b|\bfail(?:ed|s|ures?)?\s*[:=]?\s*0(?![\d.])')
+NONZERO_FAILS = re.compile(r'(?i)(?<![\w.])[1-9]\d*\s+fail(?:ed|s|ures?)?\b|\bfail(?:ed|s|ures?)?\s*[:=]?\s*[1-9]')
+
+
+def line_shows_failure(line):
+    """FAIL in capitals anywhere, a non-zero count of failures, or the words fail/failed, once the zero counts are
+    taken out of the line."""
+    rest = ZERO_FAILS.sub(' ', line)
+    return ('FAIL' in rest or NONZERO_FAILS.search(rest) is not None
+            or re.search(r'\b(?:fail|failed)\b', rest) is not None)
+
+
 def check_log(path, marker):
     """Returns None when the log ends in a pass, else the plain reason."""
     p = Path(path)
@@ -257,7 +283,7 @@ def check_log(path, marker):
     if not any(marker in line for line in tail):
         return 'the log does not show a pass: "%s" is not in its last %d lines' % (marker, LOG_TAIL)
     for line in tail:
-        if 'FAIL' in line:
+        if line_shows_failure(line):
             return 'the log shows a failure in its last %d lines: "%s"' % (LOG_TAIL, line.strip()[:120])
         for m in re.finditer(r'EXIT=(-?\d+)', line):
             if int(m.group(1)) != 0:
@@ -319,6 +345,61 @@ def check_commit(adir, it, sha):
     for probs in attempts:
         out.extend(probs)
     return out
+
+
+# ---- the second pair of eyes (G13) ----
+
+def review_required(adir):
+    v = read_config(adir).get('require_review', False)
+    if isinstance(v, str):
+        return v.strip().lower() in ('true', 'yes', 'on', '1')
+    return bool(v)
+
+
+def review_path(adir, iid):
+    return adir / 'state' / 'reviews' / ('%s.md' % iid)
+
+
+def review_problems(adir, it, sha):
+    """The plain reasons the item's review file does not allow "done" (empty when it does)."""
+    iid = str(it.get('id'))
+    if not re.fullmatch(r'[A-Za-z0-9._-]+', iid) or iid in ('.', '..'):
+        return ['item "%s" has an id that cannot name a review file' % iid]
+    p = review_path(adir, iid)
+    if not p.is_file():
+        return ['item %s has no review: a helper who did not build it must write %s with the lines "commit: <sha>", "reviewer: <name>" and "VERDICT: PASS"'
+                % (iid, p.as_posix())]
+    with io.open(str(p), encoding='utf-8', errors='replace') as f:
+        lines = f.read().splitlines()
+    fields, verdicts = {}, []
+    for line in lines:
+        s = line.strip()
+        if s in ('VERDICT: PASS', 'VERDICT: FAIL'):
+            verdicts.append(s.split(': ')[1])
+            continue
+        m = re.match(r'^[-*\s]*(commit|reviewer)\s*:\s*(\S.*?)\s*$', s, re.I)
+        if m and m.group(1).lower() not in fields:
+            fields[m.group(1).lower()] = m.group(2).strip('`* ')
+    probs = []
+    named = fields.get('commit', '').lower()
+    want = (sha or '').strip().lower()
+    if not named:
+        probs.append('the review of item %s does not name the commit it read (a line "commit: <sha>")' % iid)
+    elif not (named == want or (min(len(named), len(want)) >= 7 and (want.startswith(named) or named.startswith(want)))):
+        probs.append('the review of item %s read the commit %s, not the commit given as proof (%s)' % (iid, named, want))
+    reviewer = fields.get('reviewer', '').strip()
+    workers = {str(x).strip().lower() for x in (it.get('owner'), it.get('started_by')) if str(x or '').strip()}
+    if not reviewer:
+        probs.append('the review of item %s does not say who wrote it (a line "reviewer: <name>")' % iid)
+    elif reviewer.lower() in workers:
+        probs.append('the review of item %s was written by %s, who worked on the item; it needs someone else' % (iid, reviewer))
+    if not verdicts:
+        probs.append('the review of item %s has no verdict line "VERDICT: PASS" or "VERDICT: FAIL" on a line of its own' % iid)
+    elif len(set(verdicts)) > 1:
+        probs.append('the review of item %s has both a PASS and a FAIL verdict' % iid)
+    elif verdicts[0] == 'FAIL':
+        probs.append('the review of item %s says FAIL: fix what it names or park the item' % iid)
+    return probs
 
 
 def proof_problems(it):
@@ -400,6 +481,8 @@ def cmd_done(adir, a):
         probs.append('the picture or saved read %s does not exist' % Path(seen).as_posix())
     if not (a.covers_not or '').strip():
         probs.append('--covers-not is empty: say what this does not cover')
+    if review_required(adir) and sha:
+        probs.extend(review_problems(adir, it, sha))
     if probs:
         for p in probs:
             say('refused: ' + p)
@@ -457,16 +540,23 @@ def cmd_check(adir, a):
     probs = []
     now = now_local()
     doing_by = {}
+    reviews = review_required(adir)
     for it in data['items']:
         iid = it.get('id', '?')
         if it.get('state', 'todo') not in ITEM_STATES:
             probs.append('item %s has an unknown state "%s"' % (iid, it.get('state')))
         if it.get('colour') not in COLOURS:
             probs.append('item %s has an unknown colour "%s"' % (iid, it.get('colour')))
+        if it.get('colour') == 'read' and any(
+                not str(p).replace('\\', '/').startswith('docs/') or '..' in str(p) for p in it.get('paths') or []):
+            probs.append('item %s is not green but names paths outside docs/; it may only land a page under docs/' % iid)
         if it.get('state') == 'done':
             missing = proof_problems(it)
             if missing:
                 probs.append('item %s is marked done without full proof: %s' % (iid, ', '.join(missing)))
+            if reviews:
+                for r in review_problems(adir, it, (it.get('proof') or {}).get('commit') or ''):
+                    probs.append('item %s is marked done but %s' % (iid, r))
         if it.get('state') == 'doing':
             doing_by.setdefault(who_of(it), []).append(iid)
             try:
@@ -484,6 +574,79 @@ def cmd_check(adir, a):
     if probs:
         return 1
     say('work list fine: %d items' % len(data['items']))
+    return 0
+
+
+def main_line_commit(repo, weekend):
+    """The commit a weekend line starts from: where it left the main line when it exists, else the main line's tip.
+    Returns (sha, how) or (None, plain reason)."""
+    main = None
+    for name in ('master', 'main'):
+        if git(repo, 'rev-parse', '--verify', '--quiet', 'refs/heads/' + name)[0] == 0:
+            main = name
+            break
+    if main is None:
+        return None, 'has no master or main branch'
+    if git(repo, 'rev-parse', '--verify', '--quiet', 'refs/heads/' + weekend)[0] == 0:
+        code, out = git(repo, 'merge-base', main, weekend)
+        if code == 0 and out.strip():
+            return out.strip(), 'where "%s" left %s' % (weekend, main)
+    code, out = git(repo, 'rev-parse', main)
+    if code != 0 or not out.strip():
+        return None, 'cannot read its %s branch' % main
+    return out.strip(), 'the tip of %s' % main
+
+
+def cmd_set_base(adir, a):
+    repos, weekend = repo_paths(adir, 'both')
+    found, probs = {}, []
+    for name, repo in repos:
+        given = (getattr(a, name) or '').strip()
+        if not repo:
+            if given:
+                probs.append('the %s repo is not known (no server_repo in config.json and no AUTOPILOT_SERVER_REPO), so %s cannot be checked' % (name, given))
+            else:
+                say('note: the %s repo is not known (no server_repo in config.local.json or config.json, no AUTOPILOT_SERVER_REPO); its starting commit was not written' % name)
+            continue
+        if given:
+            code, out = git(repo, 'rev-parse', '--verify', '--quiet', given + '^{commit}')
+            if code != 0:
+                probs.append('the %s repo has no commit "%s"' % (name, given))
+                continue
+            found[name] = (out.strip(), 'given')
+        else:
+            sha, how = main_line_commit(repo, weekend)
+            if sha is None:
+                probs.append('the %s repo %s' % (name, how))
+                continue
+            found[name] = (sha, how)
+    if probs:
+        for p in probs:
+            say('refused: ' + p)
+        return 1
+    if not found:
+        say('refused: neither repo is known, so no starting commit was written')
+        return 1
+
+    lock = take_lock(adir)
+    if not lock:
+        say('could not take the write lock for 30 seconds; nothing was changed')
+        return 4
+    try:
+        data = load_list(adir)
+        base = data.get('base') if isinstance(data.get('base'), dict) else {}
+        for name, (sha, how) in found.items():
+            old = base.get(name)
+            if old and old != sha and not a.force:
+                raise Refused('the %s line already starts from %s; give --force to write %s instead' % (name, old, sha))
+        for name, (sha, how) in found.items():
+            base[name] = sha
+        data['base'] = base
+        save_list(adir, data)
+    finally:
+        drop_lock(lock)
+    for name, (sha, how) in sorted(found.items()):
+        say('the %s weekend line starts from %s (%s)' % (name, sha, how))
     return 0
 
 
@@ -534,13 +697,19 @@ def cmd_render(adir, a):
 
 
 def build_parser():
-    p = Parser(prog='worklist.py', description='The weekend list (only writer of the items\' states).')
+    p = Parser(prog='worklist.py', description='The weekend list (only writer of the items\' states).',
+               epilog='Review rule: when the config says "require_review": true (off when the key is absent), done also needs '
+                      'state/reviews/<item id>.md by someone other than the item\'s worker, naming the proof commit '
+                      '("commit: <sha>"), the reviewer ("reviewer: <name>") and "VERDICT: PASS" on a line of its own.')
     p.add_argument('--root', help='the autopilot folder (default: AUTOPILOT_DIR or the folder above this tool)')
     sub = p.add_subparsers(dest='cmd', parser_class=Parser)
     s = sub.add_parser('start', help='start an item')
     s.add_argument('id')
     s.add_argument('--who', required=True)
-    s = sub.add_parser('done', help='mark an item done, with its proof')
+    s = sub.add_parser('done', help='mark an item done, with its proof (and its review when require_review is on)',
+                       epilog='When the config says "require_review": true, done also needs state/reviews/<item id>.md '
+                              'with "commit: <the --commit sha>", "reviewer: <not the worker>" and "VERDICT: PASS" '
+                              'on a line of its own. Off when the key is absent.')
     s.add_argument('id')
     s.add_argument('--commit', required=True)
     s.add_argument('--log', required=True)
@@ -555,6 +724,10 @@ def build_parser():
     s.add_argument('--why', required=True)
     sub.add_parser('check', help='fail on done without proof, two items at once, items over twice their time')
     sub.add_parser('render', help='write weekend-list.md')
+    s = sub.add_parser('set-base', help='write the commit each weekend line starts from into the list (the gate reads it)')
+    s.add_argument('--app', help='a commit of the app repo (default: where the weekend line left master, else master\'s tip)')
+    s.add_argument('--server', help='a commit of the server repo (default: the same rule there)')
+    s.add_argument('--force', action='store_true', help='replace a starting commit that is already written')
     return p
 
 
@@ -573,7 +746,8 @@ def main(argv=None):
         p.print_help()
         return 3
     adir = autopilot_dir(a.root)
-    cmds = {'start': cmd_start, 'done': cmd_done, 'park': cmd_park, 'fail': cmd_fail, 'check': cmd_check, 'render': cmd_render}
+    cmds = {'start': cmd_start, 'done': cmd_done, 'park': cmd_park, 'fail': cmd_fail, 'check': cmd_check, 'render': cmd_render,
+            'set-base': cmd_set_base}
     try:
         return cmds[a.cmd](adir, a)
     except Refused as e:

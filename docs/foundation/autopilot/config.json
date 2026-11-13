@@ -1,5 +1,5 @@
 {
- "_about": "Shared defaults of the autopilot kit. The repo paths stay null here: setup_pc.py writes this PC's real paths into config.local.json (gitignored), which wins over this file; with null, every tool falls back to the repo it sits in and the folders beside it. No key, token or password is ever written here. Not read from this file by any tool, so not set here: the breaker limits (fixed in watcher.py: heartbeat 45 min, a job's log quiet 30 min, no progress 6 hours, the same failure 3 times, 60 ledger entries a day, the live status unreadable 3 times, 3 branches beside master and the weekend line; 2 tries per item in worklist.py); the name of the owner's stop branch (fixed in watcher.py: control); the rented-machine accounts, a5 first and a6 second, which each run names itself (SHIRU_POOL_ACCOUNTS, handbook 04 job b).",
+ "_about": "Shared defaults of the autopilot kit. The repo paths stay null here: setup_pc.py writes this PC's real paths into config.local.json (gitignored), which wins over this file; with null, every tool falls back to the repo it sits in and the folders beside it. No key, token or password is ever written here. require_review true: worklist.py done needs state/reviews/<item id>.md by someone other than the item's worker, naming the proof commit, with VERDICT: PASS (guardrail G13; off when the key is absent). Keys any tool reads when they are set here or in config.local.json, with the default each tool uses when absent: the breakers of watcher.py: heartbeat_max_min 45, job_quiet_max_min 30, no_progress_max_hours 6, same_failure_max 3, ledger_day_max 60, live_fails_max 3, extra_branches_max 3, chats_in_work_max 4, disk_min_gb_system 15 (the C: drive), disk_min_gb_data 40 (the drive that holds the repos), rented_accounts [\"a5\", \"a6\"] (all of them answering suspended stops the work), pool_dir (default: the server repo's data/harness/local/daytona/pool); the restart after a usage stop (restart.py): restart_command (a list of arguments; none set = it only records \"would restart\"), restart_cwd (default the app repo), restart_after_silent_min 300, restart_gap_min 60, restart_grace_min 30, restart_through_silence_stop false. Not read from this file: the try limit of 2 per item (worklist.py MAX_ATTEMPTS); the name of the owner's stop branch (fixed in watcher.py: control); the rented-machine accounts each run names itself (SHIRU_POOL_ACCOUNTS, handbook 04 job b).",
  "app_repo": null,
  "server_repo": null,
  "guards_dir": null,
@@ -8,5 +8,7 @@
  "freeze_main": true,
  "remote": "origin",
  "live_status_url": "https://anime.anithing.moe/status",
- "user_agent": "shiru-coord-check"
+ "user_agent": "shiru-coord-check",
+ "require_review": true,
+ "restart_through_silence_stop": true
 }

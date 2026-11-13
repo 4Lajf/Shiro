@@ -1,5 +1,5 @@
 {
- "_about": "Protected files of guardrail G2, both repos (a path names a file in either repo; the gate reads the same list for both). gate.py refuses a commit on a weekend line that changes one of these unless its green item lists the file under may_touch_red. Patterns: * inside one folder, ** any folders, a trailing / means the whole folder.",
+ "_about": "Protected files of guardrail G2. Each line names the repo it applies to (\"repo\": app, server or both; both when absent); gate.py checks a repo's commits only against the lines of that repo and both. gate.py refuses a commit on a weekend line that changes one of these unless its item lists the file under may_touch_red. Patterns (tools/pathmatch.py, one meaning for every tool): * inside one folder, ** any folders, a trailing / means the folder and everything under it.",
  "lines": [
   {
    "id": "defaults",
@@ -50,20 +50,34 @@
     "src/live/usenet-crawl.mjs",
     "src/live/atnew-poll.mjs",
     "src/live/egress.mjs",
-    "src/cloud/swarm.mjs",
+    "src/cloud/swarm.mjs"
+   ]
+  },
+  {
+   "id": "sources-app",
+   "repo": "app",
+   "rule": "No source added, dropped or switched on; no site asked more often (red line 13).",
+   "paths": [
     "extensions/"
    ]
   },
   {
    "id": "one-finder-one-list",
-   "repo": "both",
+   "repo": "server",
    "rule": "One finder, on the server; one complete list per episode that the app filters and sorts; nothing worked out per viewer or per setting (red lines 6 and 7).",
    "paths": [
     "src/cloud/site.mjs",
     "src/live/rank-*.mjs",
     "src/live/prefs.mjs",
     "src/live/prefs-hash.mjs",
-    "src/live/view-files.mjs",
+    "src/live/view-files.mjs"
+   ]
+  },
+  {
+   "id": "one-finder-one-list-app",
+   "repo": "app",
+   "rule": "One finder, on the server; one complete list per episode that the app filters and sorts; nothing worked out per viewer or per setting (red lines 6 and 7).",
+   "paths": [
     "common/modules/seasonal/grab/releaseIndexSearch.js",
     "common/modules/seasonal/grab/releaseIndexClient.js",
     "common/modules/seasonal/grab/rankPrefs.js"
@@ -100,13 +114,21 @@
   },
   {
    "id": "decisions",
-   "repo": "both",
+   "repo": "app",
    "rule": "No decision of the owner edited and no rule written that he did not say (red line 18).",
    "paths": [
     "docs/foundation/02-decisions.md",
     "docs/foundation/owner-rules-checklist.md",
     "docs/foundation/07-answered-for-you.md",
     "docs/foundation/05-how-we-work.md",
+    "CLAUDE.md"
+   ]
+  },
+  {
+   "id": "decisions-server",
+   "repo": "server",
+   "rule": "No decision of the owner edited and no rule written that he did not say (red line 18).",
+   "paths": [
     "docs/owner-rules.md",
     "CLAUDE.md"
    ]
@@ -130,12 +152,20 @@
   },
   {
    "id": "deploy-publish",
-   "repo": "both",
+   "repo": "server",
    "rule": "No deploy and no release; nothing changed in how the server is deployed or the app is published (red line 15).",
    "paths": [
     "deploy/",
     "docker-compose.yml",
     ".env.example",
+    ".github/workflows/"
+   ]
+  },
+  {
+   "id": "publish-app",
+   "repo": "app",
+   "rule": "No deploy and no release; nothing changed in how the server is deployed or the app is published (red line 15).",
+   "paths": [
     "electron/electron-builder.yml",
     "electron/package.json",
     ".github/workflows/"

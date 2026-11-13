@@ -1,0 +1,248 @@
+"""Tests for restart.py. Each test works in its own temporary autopilot folder
+(AUTOPILOT_DIR), with the clock set by AUTOPILOT_NOW and a harmless fake
+command (python printing one line) in place of the coordinator."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+
+TOOLS = Path(__file__).resolve().parents[1]
+TOOL = TOOLS / 'restart.py'
+T0 = datetime.fromisoformat('2026-11-14T10:00:00+01:00')
+GIT_ENV = {'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@example.invalid', 'GIT_COMMITTER_NAME': 't',
+           'GIT_COMMITTER_EMAIL': 't@example.invalid', 'GIT_CONFIG_NOSYSTEM': '1'}
+
+
+def iso(t):
+    return t.isoformat(timespec='seconds')
+
+
+class RestartTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.adir = root / 'autopilot'
+        (self.adir / 'state').mkdir(parents=True)
+        self.app = root / 'app'
+        self.app.mkdir()
+        self.env = dict(os.environ, AUTOPILOT_DIR=str(self.adir), AUTOPILOT_APP_REPO=str(self.app))
+        self.env.pop('AUTOPILOT_SERVER_REPO', None)
+        self.write_list([{'id': 'A1', 'colour': 'green', 'state': 'todo', 'attempts': 0},
+                         {'id': 'A2', 'colour': 'never', 'state': 'todo', 'attempts': 0}])
+        self.fake = [sys.executable, '-c', 'import sys; print("fake coordinator started", sys.argv[1:])', 'hello']
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write_list(self, items, base=None):
+        (self.adir / 'weekend-list.json').write_text(
+            json.dumps({'base': base or {'app': 'aaa', 'server': 'bbb'}, 'items': items}), encoding='utf-8')
+
+    def config(self, **kw):
+        (self.adir / 'config.json').write_text(json.dumps(kw), encoding='utf-8')
+
+    def beat(self, t):
+        (self.adir / 'state' / 'heartbeat.json').write_text(json.dumps({'coordinator': {'at': iso(t)}}), encoding='utf-8')
+
+    def run_tool(self, *args, at=None):
+        env = dict(self.env)
+        if at is not None:
+            env['AUTOPILOT_NOW'] = iso(at)
+        r = subprocess.run([sys.executable, str(TOOL)] + list(args), capture_output=True, text=True,
+                           encoding='utf-8', errors='replace', env=env, timeout=120)
+        return r.returncode, r.stdout + r.stderr
+
+    def history(self):
+        p = self.adir / 'state' / 'restarts.jsonl'
+        if not p.exists():
+            return []
+        return [json.loads(l) for l in p.read_text(encoding='utf-8').splitlines() if l.strip()]
+
+    def stop(self):
+        p = self.adir / 'state' / 'STOP'
+        return json.loads(p.read_text(encoding='utf-8')) if p.exists() else None
+
+    def wait_for_log(self, n=1):
+        log = self.adir / 'state' / ('restart-%d.log' % n)
+        end = time.time() + 20
+        while time.time() < end:
+            if log.exists() and 'fake coordinator started' in log.read_text(encoding='utf-8', errors='replace'):
+                return log.read_text(encoding='utf-8', errors='replace')
+            time.sleep(0.2)
+        self.fail('the fake command wrote nothing to %s' % log)
+
+    # ---- nothing to do ----
+    def test_no_heartbeat_ever_means_no_restart(self):
+        code, out = self.run_tool('run', at=T0)
+        self.assertEqual(code, 1, out)
+        self.assertIn('never written', out)
+        self.assertEqual(self.history(), [])
+
+    def test_recent_heartbeat_means_no_restart(self):
+        self.beat(T0)
+        code, out = self.run_tool('run', at=T0 + timedelta(minutes=200))
+        self.assertEqual(code, 1, out)
+        self.assertIn('beat 200 min ago', out)
+
+    def test_no_open_work_means_no_restart(self):
+        self.write_list([{'id': 'A1', 'colour': 'green', 'state': 'done'},
+                         {'id': 'A2', 'colour': 'green', 'state': 'todo', 'attempts': 2},
+                         {'id': 'A3', 'colour': 'never', 'state': 'todo'}])
+        self.beat(T0)
+        code, out = self.run_tool('run', at=T0 + timedelta(hours=6))
+        self.assertEqual(code, 1, out)
+        self.assertIn('no open work', out)
+
+    def test_stop_flag_blocks(self):
+        self.config(restart_command=self.fake)
+        self.beat(T0)
+        (self.adir / 'state' / 'STOP').write_text(json.dumps({'at': iso(T0), 'by': 'watcher', 'cause': 'ledger', 'text': 'x'}),
+                                                  encoding='utf-8')
+        code, out = self.run_tool('run', at=T0 + timedelta(hours=6))
+        self.assertEqual(code, 2, out)
+        self.assertIn('stopped', out)
+        self.assertEqual(self.history(), [])
+
+    def test_heartbeat_stop_blocks_unless_opted_in(self):
+        self.beat(T0)
+        (self.adir / 'state' / 'STOP').write_text(json.dumps({'at': iso(T0), 'by': 'watcher', 'cause': 'heartbeat',
+                                                              'text': 'silent'}), encoding='utf-8')
+        self.config(restart_command=self.fake)
+        code, out = self.run_tool('check', at=T0 + timedelta(hours=6))
+        self.assertEqual(code, 2, out)
+        self.config(restart_command=self.fake, restart_through_silence_stop=True)
+        code, out = self.run_tool('run', at=T0 + timedelta(hours=6))
+        self.assertEqual(code, 0, out)
+        self.wait_for_log()
+        self.assertEqual(self.stop()['cause'], 'heartbeat')  # left for the coordinator to lift
+
+    def test_owner_stop_on_control_branch_blocks(self):
+        def git(*a):
+            subprocess.run(['git', '-C', str(self.app)] + list(a), check=True, capture_output=True,
+                           env=dict(os.environ, **GIT_ENV), timeout=60)
+        git('init', '-q', '-b', 'master')
+        (self.app / 'STOP').write_text('stop please\n', encoding='utf-8')
+        git('add', 'STOP')
+        git('commit', '-q', '-m', 'stop')
+        sha = subprocess.run(['git', '-C', str(self.app), 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
+        git('update-ref', 'refs/remotes/origin/control', sha)
+        self.config(restart_command=self.fake)
+        self.beat(T0)
+        code, out = self.run_tool('run', at=T0 + timedelta(hours=6))
+        self.assertEqual(code, 2, out)
+        self.assertIn('owner', out)
+
+    # ---- acting ----
+    def test_without_command_records_would_restart(self):
+        self.beat(T0)
+        code, out = self.run_tool('check', at=T0 + timedelta(hours=6))
+        self.assertEqual(code, 0, out)
+        self.assertIn('would restart now', out)
+        self.assertEqual(self.history(), [])  # check changes nothing
+        code, out = self.run_tool('run', at=T0 + timedelta(hours=6))
+        self.assertEqual(code, 3, out)
+        self.assertIn('no restart_command', out)
+        h = self.history()
+        self.assertEqual([e['action'] for e in h], ['would-restart'])
+        self.assertFalse((self.adir / 'ledger.jsonl').exists())
+
+    def test_restart_runs_command_and_writes_ledger(self):
+        self.config(restart_command=self.fake)
+        self.beat(T0)
+        t1 = T0 + timedelta(hours=6)
+        code, out = self.run_tool('run', at=t1)
+        self.assertEqual(code, 0, out)
+        self.assertIn('restart 1 of 3', out)
+        log = self.wait_for_log(1)
+        self.assertIn('hello', log)
+        h = self.history()
+        self.assertEqual([e['action'] for e in h], ['restart'])
+        self.assertEqual(h[0]['n'], 1)
+        entries = [json.loads(l) for l in (self.adir / 'ledger.jsonl').read_text(encoding='utf-8').splitlines() if l.strip()]
+        self.assertEqual(len(entries), 1)
+        e = entries[0]
+        self.assertEqual((e['kind'], e['state'], e['who']), ('note', 'done', 'restart'))
+        self.assertTrue(e['is_state'])
+        self.assertEqual(e['mark']['how'], 'read')
+        self.assertIn('heartbeat.json', e['mark']['where'])
+        # right after: waiting for the heartbeat, no second start
+        code, out = self.run_tool('run', at=t1 + timedelta(minutes=5))
+        self.assertEqual(code, 1, out)
+        self.assertIn('waiting for its heartbeat', out)
+        code, out = self.run_tool('status', at=t1 + timedelta(minutes=5))
+        self.assertEqual(code, 0, out)
+        self.assertIn('restarts this weekend: 1 of 3', out)
+
+    def test_silence_after_restart_sets_stop(self):
+        self.config(restart_command=self.fake)
+        self.beat(T0)
+        t1 = T0 + timedelta(hours=6)
+        code, out = self.run_tool('run', at=t1)
+        self.assertEqual(code, 0, out)
+        self.wait_for_log(1)
+        code, out = self.run_tool('run', at=t1 + timedelta(minutes=31))
+        self.assertEqual(code, 2, out)
+        s = self.stop()
+        self.assertEqual(s['cause'], 'restart-silent')
+        self.assertIn('no heartbeat', s['text'])
+
+    def test_beat_after_restart_then_next_wave_restarts_again(self):
+        self.config(restart_command=self.fake)
+        self.beat(T0)
+        t1 = T0 + timedelta(hours=6)
+        self.assertEqual(self.run_tool('run', at=t1)[0], 0)
+        self.wait_for_log(1)
+        self.beat(t1 + timedelta(minutes=10))
+        t2 = t1 + timedelta(minutes=10) + timedelta(hours=6)
+        code, out = self.run_tool('run', at=t2)
+        self.assertEqual(code, 0, out)
+        self.assertIn('restart 2 of 3', out)
+        self.wait_for_log(2)
+
+    def test_after_third_restart_silence_stops(self):
+        self.config(restart_command=self.fake)
+        key = 'app aaa, server bbb'
+        with open(self.adir / 'state' / 'restarts.jsonl', 'w', encoding='utf-8') as f:
+            for n in (1, 2, 3):
+                f.write(json.dumps({'at': iso(T0 + timedelta(hours=n)), 'action': 'restart', 'weekend': key, 'n': n}) + '\n')
+            f.write(json.dumps({'at': iso(T0), 'action': 'restart', 'weekend': 'app old, server old', 'n': 1}) + '\n')
+        self.beat(T0 + timedelta(hours=3, minutes=10))
+        code, out = self.run_tool('run', at=T0 + timedelta(hours=9))
+        self.assertEqual(code, 2, out)
+        s = self.stop()
+        self.assertEqual(s['cause'], 'restarts-used')
+        self.assertIn('third restart', s['text'])
+        self.assertFalse((self.adir / 'state' / 'restart-4.log').exists())
+
+    def test_other_weekends_do_not_count(self):
+        self.config(restart_command=self.fake)
+        with open(self.adir / 'state' / 'restarts.jsonl', 'w', encoding='utf-8') as f:
+            for n in (1, 2, 3):
+                f.write(json.dumps({'at': iso(T0 - timedelta(days=7)), 'action': 'restart', 'weekend': 'app old, server old', 'n': n}) + '\n')
+        self.beat(T0)
+        code, out = self.run_tool('run', at=T0 + timedelta(hours=6))
+        self.assertEqual(code, 0, out)
+        self.assertIn('restart 1 of 3', out)
+        self.wait_for_log(1)
+
+    def test_command_that_cannot_start_sets_stop(self):
+        self.config(restart_command=[str(Path(self.tmp.name) / 'no-such-program.exe')])
+        self.beat(T0)
+        code, out = self.run_tool('run', at=T0 + timedelta(hours=6))
+        self.assertEqual(code, 2, out)
+        self.assertEqual(self.stop()['cause'], 'restart-failed')
+
+    def test_bad_usage(self):
+        code, out = self.run_tool()
+        self.assertEqual(code, 3, out)
+        code, out = self.run_tool('jump')
+        self.assertEqual(code, 3, out)
+
+
+if __name__ == '__main__':
+    unittest.main()

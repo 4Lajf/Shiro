@@ -37,9 +37,11 @@ import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent            # .../docs/foundation/autopilot/tools
-AUTOPILOT = HERE.parent                            # .../docs/foundation/autopilot
-APP_ROOT = AUTOPILOT.parent.parent.parent          # the app repo this file sits in
-INCLUDE_FILE = AUTOPILOT / 'bundle-include.json'
+KIT = HERE.parent                                  # .../docs/foundation/autopilot (the kit's own files)
+# The autopilot folder for config and state: AUTOPILOT_DIR when set (practice runs and tests), like the other tools.
+AUTOPILOT = Path(os.environ['AUTOPILOT_DIR']).resolve() if os.environ.get('AUTOPILOT_DIR') else KIT
+APP_ROOT = KIT.parent.parent.parent                # the app repo this file sits in
+INCLUDE_FILE = KIT / 'bundle-include.json'         # the packing list is part of the kit, never of a practice folder
 
 APP_NAME = 'Shiru'
 SERVER_NAME = 'anime-release-index'

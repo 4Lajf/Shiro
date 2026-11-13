@@ -24,6 +24,15 @@ The checks, in order (each a small function returning (ok, one plain line); ok N
                 not run, never a stop)
   10 live-status config live_status_url: the page unreadable 3 times in a row (state/live-fails.json), or
                  publish.ok false
+  11 disk       free room under disk_min_gb_system (15 GB) on the system drive or disk_min_gb_data (40 GB) on the
+                drive that holds the repos
+  12 rented     every rented-machine account the weekend uses (config rented_accounts, default a5 and a6) answered
+                "suspended" in the last 6 hours, read from the server repo's pool record
+                data/harness/local/daytona/pool/suspended.json (config pool_dir overrides); never the network
+  13 chats      more chats with an item in work at once than chats_in_work_max (4)
+The numbers above are defaults: config.json / config.local.json may set heartbeat_max_min, job_quiet_max_min,
+no_progress_max_hours, same_failure_max, ledger_day_max, live_fails_max, extra_branches_max, chats_in_work_max,
+disk_min_gb_system, disk_min_gb_data (see LIMITS).
 
 `once` writes one JSON line per run to state/watch.log, sets the stop flag (via stopflag.py) on the first failure
 with that check's cause and line, exits 1 on any failure and 0 when all pass. A check that could not run (a tool
@@ -38,6 +47,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -47,13 +57,26 @@ from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parent
 REPO_ROOT = TOOLS.parents[3]
-HEARTBEAT_MAX = timedelta(minutes=45)
-JOB_QUIET_MAX = timedelta(minutes=30)
-NO_PROGRESS_MAX = timedelta(hours=6)
-SAME_FAILURE_MAX = 3
-LEDGER_DAY_MAX = 60
-LIVE_FAILS_MAX = 3
-EXTRA_BRANCHES_MAX = 3
+# The breakers' numbers. config.json / config.local.json may set any of these keys; these are the defaults.
+LIMITS = {
+    'heartbeat_max_min': 45,        # the coordinator's heartbeat older than this stops the work
+    'job_quiet_max_min': 30,        # a registered job's log unchanged this long
+    'no_progress_max_hours': 6,     # no item done and no new commit this long while an item is being worked on
+    'same_failure_max': 3,          # the same failure text recorded this many times
+    'ledger_day_max': 60,           # more ledger entries than this in 24 hours
+    'live_fails_max': 3,            # the live status page unreadable this many times in a row
+    'extra_branches_max': 3,        # more local branches than this beside master/main and the weekend line
+    'chats_in_work_max': 4,         # more chats than this with an item in work at once
+    'disk_min_gb_system': 15,       # free room on the system drive (C:) below this
+    'disk_min_gb_data': 40,         # free room on the drive that holds the repos below this
+}
+HEARTBEAT_MAX = timedelta(minutes=LIMITS['heartbeat_max_min'])   # kept for readers of the old names
+JOB_QUIET_MAX = timedelta(minutes=LIMITS['job_quiet_max_min'])
+NO_PROGRESS_MAX = timedelta(hours=LIMITS['no_progress_max_hours'])
+SAME_FAILURE_MAX = LIMITS['same_failure_max']
+LEDGER_DAY_MAX = LIMITS['ledger_day_max']
+LIVE_FAILS_MAX = LIMITS['live_fails_max']
+EXTRA_BRANCHES_MAX = LIMITS['extra_branches_max']
 
 
 # ---- small helpers (repeated in each tool on purpose: no shared module) ----
@@ -78,6 +101,18 @@ def config():
             except ValueError:
                 pass
     return cfg
+
+
+def limit(key):
+    """A breaker's number: the config's value when it is a number, else the default in LIMITS."""
+    v = config().get(key)
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
+        return v
+    return LIMITS[key]
+
+
+def fmt(n):
+    return ('%d' % n) if float(n).is_integer() else ('%g' % n)
 
 
 def now():
@@ -297,9 +332,9 @@ def check_branches(ctx):
         if r.returncode != 0:
             return None, 'could not list the branches of the %s repo' % name
         extra = [b for b in out_text(r).split() if b not in ('master', 'main', weekend)]
-        if len(extra) > EXTRA_BRANCHES_MAX:
+        if len(extra) > limit('extra_branches_max'):
             bad.append('the %s repo has %d branches beside master and %s (at most %d): %s'
-                       % (name, len(extra), weekend, EXTRA_BRANCHES_MAX, ', '.join(extra[:8])))
+                       % (name, len(extra), weekend, limit('extra_branches_max'), ', '.join(extra[:8])))
     if bad:
         return False, '; '.join(bad)
     return True, 'few enough branches'
@@ -311,8 +346,9 @@ def check_heartbeat(ctx):
     if at is None:
         return False, 'the coordinator has never written its heartbeat'
     age = ctx['now'] - at
-    if age > HEARTBEAT_MAX:
-        return False, 'the coordinator has been silent for %s (its heartbeat is older than 45 min)' % plain_age(age)
+    if age > timedelta(minutes=limit('heartbeat_max_min')):
+        return False, 'the coordinator has been silent for %s (its heartbeat is older than %s min)' % (
+            plain_age(age), fmt(limit('heartbeat_max_min')))
     return True, 'the coordinator beat %s ago' % plain_age(age)
 
 
@@ -331,7 +367,7 @@ def check_jobs(ctx):
         except OSError:
             changed = None
         last = changed or started
-        if ctx['now'] - last > JOB_QUIET_MAX:
+        if ctx['now'] - last > timedelta(minutes=limit('job_quiet_max_min')):
             if changed is None:
                 bad.append('the job %s has written no log for %s' % (name, plain_age(ctx['now'] - started)))
             else:
@@ -381,7 +417,7 @@ def check_circles(ctx):
     last = parse_time(seen.get('changed_at')) or ctx['now']
     if newest_commit and newest_commit > last:
         last = newest_commit
-    if doing and ctx['now'] - last > NO_PROGRESS_MAX:
+    if doing and ctx['now'] - last > timedelta(hours=limit('no_progress_max_hours')):
         problems.append('running in circles: no item done and no new commit for %s while %s is being worked on'
                         % (plain_age(ctx['now'] - last), ', '.join(str(i.get('id')) for i in doing)))
 
@@ -394,7 +430,7 @@ def check_circles(ctx):
             continue
         counts.setdefault(f.get('sig'), []).append(f)
     for sig, fs in counts.items():
-        if len(fs) >= SAME_FAILURE_MAX:
+        if len(fs) >= limit('same_failure_max'):
             problems.append('running in circles: the same failure was recorded %d times (items %s): %s'
                             % (len(fs), ', '.join(sorted({str(f.get('item')) for f in fs})), fs[-1].get('text', '')[:120]))
 
@@ -411,9 +447,9 @@ def check_circles(ctx):
                 continue
             if t and t > window:
                 n += 1
-        if n > LEDGER_DAY_MAX:
-            problems.append('running in circles: %d ledger entries in the last 24 hours (more than %d)'
-                            % (n, LEDGER_DAY_MAX))
+        if n > limit('ledger_day_max'):
+            problems.append('running in circles: %d ledger entries in the last 24 hours (more than %s)'
+                            % (n, fmt(limit('ledger_day_max'))))
     if problems:
         return False, '; '.join(problems)
     return True, 'no sign of running in circles'
@@ -452,15 +488,85 @@ def check_live(ctx):
     except Exception as e:  # noqa: BLE001 - any failure to read counts
         fails = {'count': int(fails.get('count', 0)) + 1, 'last_at': iso(ctx['now']), 'last_error': type(e).__name__}
         write_json(fails_path, fails)
-        if fails['count'] >= LIVE_FAILS_MAX:
+        if fails['count'] >= limit('live_fails_max'):
             return False, 'the live status page could not be read %d times in a row' % fails['count']
-        return True, 'the live status page could not be read (%d of %d before a stop)' % (fails['count'],
-                                                                                        LIVE_FAILS_MAX)
+        return True, 'the live status page could not be read (%d of %s before a stop)' % (fails['count'],
+                                                                                        fmt(limit('live_fails_max')))
     write_json(fails_path, {'count': 0, 'last_ok': iso(ctx['now'])})
     publish = data.get('publish') if isinstance(data, dict) else None
     if isinstance(publish, dict) and publish.get('ok') is False:
         return False, 'the live server says it cannot publish'
     return True, 'the live server publishes'
+
+
+def check_disk(ctx):
+    """Free room: the system drive under disk_min_gb_system, the drive holding the repos under disk_min_gb_data."""
+    if os.name != 'nt':
+        drives = {os.path.abspath(os.sep): limit('disk_min_gb_system')}
+    else:
+        system = (os.environ.get('SystemDrive') or 'C:').rstrip('\\/') + '\\'
+        drives = {system.upper(): limit('disk_min_gb_system')}
+    for repo in ctx['repos'].values():
+        d = os.path.splitdrive(os.path.abspath(str(repo)))[0]
+        root = (d + '\\').upper() if d else os.path.abspath(os.sep)
+        drives[root] = max(drives.get(root, 0), limit('disk_min_gb_data'))
+    bad, ok = [], []
+    for root, need in sorted(drives.items()):
+        try:
+            free = shutil.disk_usage(root).free / 1e9
+        except OSError:
+            return None, 'could not read the free room on %s' % root
+        line = '%s has %.0f GB free (at least %s needed)' % (root.rstrip('\\'), free, fmt(need))
+        (bad if free < need else ok).append(line)
+    if bad:
+        return False, 'the disk is nearly full: ' + '; '.join(bad)
+    return True, '; '.join(ok)
+
+
+SUSPEND_HOLD_S = 6 * 3600   # as the server repo's pool: a "suspended" answer keeps an account out this long
+
+
+def check_rented(ctx):
+    """The rented-machine provider answered "suspended" for every account the weekend uses (read from the pool's own
+    record file, never from the network)."""
+    cfg = config()
+    pool = cfg.get('pool_dir')
+    if not pool:
+        server = ctx['repos'].get('server')
+        if not server:
+            return None, 'could not read the rented-machine record: the server repo is not known'
+        pool = Path(server) / 'data' / 'harness' / 'local' / 'daytona' / 'pool'
+    accounts = cfg.get('rented_accounts') or ['a5', 'a6']
+    record = read_json(Path(pool) / 'suspended.json', {})
+    if not isinstance(record, dict):
+        return None, 'could not read the rented-machine record (suspended.json is not a record)'
+    t_now = ctx['now'].timestamp()
+    out = []
+    for a in accounts:
+        r = record.get(a)
+        try:
+            if isinstance(r, dict) and t_now - float(r.get('t') or 0) < SUSPEND_HOLD_S:
+                out.append('%s at %s' % (a, r.get('local') or r.get('t')))
+        except (TypeError, ValueError):
+            continue
+    if accounts and len(out) == len(accounts):
+        return False, 'the rented machines cannot be used: every account the weekend uses answered "suspended" (%s)' % ', '.join(out)
+    if out:
+        return True, 'rented machines usable, though %s answered "suspended"' % ', '.join(out)
+    return True, 'no rented-machine account answered "suspended"'
+
+
+def check_chats(ctx):
+    wl = weekend_list() or {}
+    who = {}
+    for i in wl.get('items', []):
+        if i.get('state') == 'doing':
+            w = i.get('started_by') or i.get('owner') or '?'
+            who.setdefault(w, []).append(str(i.get('id')))
+    if len(who) > limit('chats_in_work_max'):
+        return False, '%d chats have an item in work at once (at most %s): %s' % (
+            len(who), fmt(limit('chats_in_work_max')), ', '.join('%s on %s' % (w, '/'.join(ids)) for w, ids in sorted(who.items())))
+    return True, '%d chat(s) with an item in work' % len(who)
 
 
 CHECKS = [
@@ -474,6 +580,9 @@ CHECKS = [
     ('circles', check_circles),
     ('owner-stop', check_owner_stop),
     ('live-status', check_live),
+    ('disk', check_disk),
+    ('rented', check_rented),
+    ('chats', check_chats),
 ]
 
 

@@ -38,7 +38,7 @@ Start at `docs/foundation/README.md` in the app repo, then `docs/foundation/hand
 
 ## Deleting
 - Before any recursive delete (`rm -rf`, `Remove-Item -Recurse`, `git worktree remove --force`), list links with `find <dir> -type l` AND PowerShell `Get-ChildItem -Recurse -Force -Attributes ReparsePoint <dir>`, remove each link on its own (`cmd //c rmdir <link>`), then the rest. One empty listing is not proof.
-- Delete only paths you created or listed, with `${var:?}` guards. Never junction irreplaceable data into a throwaway folder.
+- Delete only paths you created or listed, each written out exactly: where the project's delete guard is installed, a recursive delete whose target is a variable, a top-level wildcard, a folder link or a folder that holds links is refused. Never junction irreplaceable data into a throwaway folder.
 
 ## Long jobs and waiting
 - Never wait in the foreground: no sleep loops, no repeated "still running" turns. Start jobs over about a minute with `run_in_background: true`; to wait for a condition use the Monitor tool.

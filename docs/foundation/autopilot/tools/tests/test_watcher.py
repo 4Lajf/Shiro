@@ -357,7 +357,7 @@ class WatcherTest(unittest.TestCase):
         entry = json.loads(log[0])
         self.assertEqual([r['check'] for r in entry['results']],
                          ['ledger', 'worklist', 'gate', 'decisions', 'branches', 'heartbeat', 'jobs', 'circles',
-                          'owner-stop', 'live-status'])
+                          'owner-stop', 'live-status', 'disk', 'rented', 'chats'])
         self.assertIsNotNone(self.stop())
         code, out = self.cli('why')
         self.assertTrue(out.startswith('stopped:'))
