@@ -16,6 +16,23 @@ A new chat reads this page first and then the page its task touches. Nothing is 
 | [05-how-we-work.md](05-how-we-work.md) | The working rules every chat follows. |
 | [06-audits.md](06-audits.md) | Every audit that was made, what it found, and where its open findings went. |
 | [07-answered-for-you.md](07-answered-for-you.md) | History only: the answers proposed for the owner on 13 Nov. He ruled on all of them that morning; his rulings are section 13 of page 02. |
+| [06-autopilot-design.md](06-autopilot-design.md) | The guardrails for the unattended weekend on another PC (G1 to G16), the weekend list as proposed, and the six choices he kept (R368). Section 7 says what is built. |
+| [handbook/](handbook/) | Everything a fresh chat on any PC needs beside this folder, so nothing depends on an old chat's memory: |
+| [handbook/00-what-was-dropped.md](handbook/00-what-was-dropped.md) | What of the old PC's instructions and memory notes was not carried over, and why. |
+| [handbook/01-working-rules.md](handbook/01-working-rules.md) | The working rules for every chat, each with his words and whether a script enforces it. |
+| [handbook/02-this-machine.md](handbook/02-this-machine.md) | What trips commands on a Windows PC with Git Bash and PowerShell 5.1. |
+| [handbook/03-how-it-fits-together.md](handbook/03-how-it-fits-together.md) | What each part of the two repos does and where its files are. |
+| [handbook/04-recurring-jobs.md](handbook/04-recurring-jobs.md) | The recurring jobs step by step (merging, checking, deploying, nightly runs, matcher changes, looks), with the commands as they work. |
+| [handbook/05-facts-worth-knowing.md](handbook/05-facts-worth-knowing.md) | Facts about the sites, the catalogue, the accounts and the tools, each marked checked or carried over. |
+| [handbook/06-where-each-chat-left-off.md](handbook/06-where-each-chat-left-off.md) | Start briefs: where the app, server, matcher and freezes chats stopped on 13 Nov. |
+| `handbook/claude-home/` | The instructions file for chats on a new PC (installed by the set-up tool). |
+| [autopilot/README.md](autopilot/README.md) | The page a new coordinator of the unattended weekend starts from. |
+| [autopilot/SPEC.md](autopilot/SPEC.md) | The build spec of the guardrail kit (file formats; the tools' own help wins where they differ). |
+| `autopilot/weekend-list.json` | The closed list of weekend work: green (build and land on the weekend line), read (measure only), never (his, with every question and example). |
+| `autopilot/red-lines.json` | The protected files of both repos; a weekend commit that touches one is refused unless its item names the file. |
+| `autopilot/config.json` | The kit's shared defaults; this PC's paths go into `config.local.json` (not in git). |
+| `autopilot/tools/` | The kit: ledger, work list, report, stop flag, decisions lock, commit gate, watcher, zip maker, set-up tool, preflight; their tests in `tools/tests/`. |
+| `autopilot/bench/` | The benchmark of the kit (R370): every breaker tripped on purpose, a scripted weekend, a practice ground for a real run. |
 
 ## The rules that matter most (the full list is page 05)
 

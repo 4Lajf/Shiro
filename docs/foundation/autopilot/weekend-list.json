@@ -1,0 +1,1217 @@
+{
+  "_about": "The closed list of work for the unattended weekend, taken from section 5 of docs/foundation/06-autopilot-design.md as the owner kept it (R368: \"they are good and stay\"). worklist.py is the only writer of the items' states. Green: may be built, checked and landed on the weekend line. Read: measured or prepared only, nothing lands. Never: the owner's, parked with the question and every example. Try limit 2 for every item (worklist.py MAX_ATTEMPTS). base: the commit each weekend line was cut from, written when the lines are cut.",
+  "made_at": null,
+  "base": {
+    "app": null,
+    "server": null
+  },
+  "suspended_permissions": [
+    "Chats may push the main lines (11-05 night)",
+    "Deploy at any time (\"you can click yourself\", 9 Nov)",
+    "Changing system files on the server"
+  ],
+  "items": [
+    {
+      "state": "todo",
+      "attempts": 0,
+      "try_limit": 2,
+      "may_touch_red": [
+        "common/main.js",
+        "common/modals/torrent/components/TorrentCard.svelte",
+        "common/modules/anime/anime.js",
+        "common/modules/bridge.js",
+        "electron/src/main/dialog.js",
+        "electron/src/preload/preload.js",
+        "package.json"
+      ],
+      "must_not_touch": [
+        "The original author's five date texts (common/components/EpisodeList.svelte lines 265, 434, 450; common/modals/UpdateModal.svelte line 177; common/routes/settings/tabs/ChangelogTab.svelte line 25): they are question D1 on the confirm page",
+        "package.json beyond the test lists",
+        "In the original files only the one-line seams of commit 1e15d022c"
+      ],
+      "id": "app-dates",
+      "title": "Dates and the clock by the patterns set by hand in Windows (written, not built)",
+      "registry": [
+        "9.23",
+        "9.13",
+        "9.36"
+      ],
+      "decisions": [
+        "R338"
+      ],
+      "repo": "app",
+      "owner": "app",
+      "colour": "green",
+      "size_hours": 3,
+      "paths": [
+        "common/main.js",
+        "common/modals/torrent/components/TorrentCard.svelte",
+        "common/modules/anime/anime.js",
+        "common/modules/bridge.js",
+        "common/modules/humanDate.js",
+        "common/modules/humanDateSetup.js",
+        "common/modules/seasonal/weekSchedule.js",
+        "common/modules/windowsPatterns.js",
+        "common/routes/seasonal/WeekSchedulePage.svelte",
+        "common/routes/seasonal/components/WeekColumn.svelte",
+        "electron/src/main/datePatterns.js",
+        "electron/src/main/dialog.js",
+        "electron/src/preload/preload.js",
+        "scripts/*-selftest.mjs",
+        "common/**/*.selftest.mjs",
+        "package.json"
+      ],
+      "start_from": "commit 1e15d022c on branch claude/short-words-1113 (written, its three tests pass, never built or seen)",
+      "check": "A commit on the app repo's weekend line tagged [item:app-dates]; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a; pass marker GUARDS_EXIT=0); and a look at it in a built app (handbook 04, job f): the picture is given as --seen with both sets of patterns (walk step B31, --dates iso24 and dmy12).",
+      "proof_needed": "seen",
+      "also_for_owner": "Two choices the app chat made go to the confirm page with the piece (9.36): the year shows only when it is another year; the raw list's Date column always reads like \"2026-01-22 05:11\".",
+      "done_means": "Dates and times in the app follow the patterns set by hand in Windows, seen in a built app with two sets of patterns."
+    },
+    {
+      "state": "todo",
+      "attempts": 0,
+      "try_limit": 2,
+      "may_touch_red": [
+        "common/modules/seasonal/defaults.js",
+        "common/routes/seasonal/settings/ReleasesTab.svelte",
+        "common/modules/seasonal/grab/rankPrefs.js",
+        "package.json"
+      ],
+      "must_not_touch": [
+        "Any other setting or default",
+        "package.json beyond the test lists",
+        "The words of the new setting: none are on file. R334 says only \"describe it clearly in settings ... dont write a wall of text\". The piece may be built and checked; the exact words go to the confirm page and it does not land before the owner has them (red line 10)"
+      ],
+      "id": "app-last-group",
+      "title": "The last-used group as a setting with a wait you can set (default 1 hour)",
+      "registry": [
+        "9.13",
+        "8.19"
+      ],
+      "decisions": [
+        "R334"
+      ],
+      "repo": "app",
+      "owner": "app",
+      "colour": "green",
+      "size_hours": 6,
+      "paths": [
+        "common/modules/seasonal/grab/groupAffinity.js",
+        "common/modules/seasonal/grab/groupTip.js",
+        "common/modules/seasonal/grab/pendingDecisions.js",
+        "common/modules/seasonal/grab/decisionQueue.js",
+        "common/modules/seasonal/grab/grabPrefs.js",
+        "common/modules/seasonal/grab/rankPrefs.js",
+        "common/modules/seasonal/grab/byItself.js",
+        "common/modules/seasonal/grab/whenAvailable.js",
+        "common/modules/seasonal/grab/whenAvailableCore.js",
+        "common/modules/seasonal/defaults.js",
+        "common/routes/seasonal/settings/ReleasesTab.svelte",
+        "scripts/*-selftest.mjs",
+        "common/**/*.selftest.mjs",
+        "package.json"
+      ],
+      "check": "A commit on the app repo's weekend line tagged [item:app-last-group]; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a; pass marker GUARDS_EXIT=0); and a look at it in a built app (handbook 04, job f): the picture is given as --seen (both choices, the wait at its default of 1 hour).",
+      "proof_needed": "seen",
+      "done_means": "The setting works both ways and the wait of 1 hour holds, seen in a built app; its words wait for the owner."
+    },
+    {
+      "state": "todo",
+      "attempts": 0,
+      "try_limit": 2,
+      "may_touch_red": [
+        "package.json"
+      ],
+      "must_not_touch": [
+        "The cause is not known yet, so the folders are wide; an original author's file still needs its own named seam (the gate refuses it here)",
+        "package.json beyond the test lists"
+      ],
+      "id": "app-error-after-add",
+      "title": "The unexplained error a few seconds after a download is added",
+      "registry": [
+        "9.8",
+        "8.72"
+      ],
+      "decisions": [],
+      "repo": "app",
+      "owner": "app",
+      "colour": "green",
+      "size_hours": 3,
+      "paths": [
+        "common/modules/**",
+        "common/components/**",
+        "electron/src/main/**",
+        "scripts/*-selftest.mjs",
+        "common/**/*.selftest.mjs",
+        "package.json"
+      ],
+      "check": "A commit on the app repo's weekend line tagged [item:app-error-after-add]; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a; pass marker GUARDS_EXIT=0); and the app log of one added download with no error line, saved as --seen.",
+      "proof_needed": "seen",
+      "done_means": "Adding a download no longer logs an error, seen in the app's log."
+    },
+    {
+      "state": "todo",
+      "attempts": 0,
+      "try_limit": 2,
+      "may_touch_red": [
+        "package.json"
+      ],
+      "must_not_touch": [
+        "Any other text on the card",
+        "package.json beyond the test lists"
+      ],
+      "id": "app-poster-lock",
+      "title": "The lock on a poster says its words only on hover",
+      "registry": [
+        "9.22"
+      ],
+      "decisions": [],
+      "repo": "app",
+      "owner": "app",
+      "colour": "green",
+      "size_hours": 3,
+      "paths": [
+        "common/routes/seasonal/components/MissedPosterCard.svelte",
+        "common/modules/seasonal/grab/privateAvailability.js",
+        "scripts/*-selftest.mjs",
+        "common/**/*.selftest.mjs",
+        "package.json"
+      ],
+      "words_on_screen": "The words that today show only on hover, unchanged: \"Also on <tracker names> (private)\", or \"Also on a private tracker\" (privateAvailability.js, privatelyAvailableNote)",
+      "check": "A commit on the app repo's weekend line tagged [item:app-poster-lock]; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a; pass marker GUARDS_EXIT=0); and a look at it in a built app (handbook 04, job f): the picture is given as --seen (a poster of a show whose downloads are only on private trackers).",
+      "proof_needed": "seen",
+      "done_means": "The poster says \"Also on ... (private)\" without hovering, seen in a built app."
+    },
+    {
+      "state": "todo",
+      "attempts": 0,
+      "try_limit": 2,
+      "may_touch_red": [
+        "package.json"
+      ],
+      "must_not_touch": [
+        "What a show gets by itself (R347, R353): one episode per show per check, airing shows only",
+        "package.json beyond the test lists"
+      ],
+      "id": "app-deleted-episode",
+      "title": "An episode deleted by hand blocks its show's automatic downloads",
+      "registry": [
+        "9.34"
+      ],
+      "decisions": [
+        "R353"
+      ],
+      "repo": "app",
+      "owner": "app",
+      "colour": "green",
+      "size_hours": 3,
+      "paths": [
+        "common/modules/seasonal/grab/byItself.js",
+        "common/modules/seasonal/grab/runMissing.js",
+        "common/modules/seasonal/grab/localDisk.js",
+        "common/modules/seasonal/grab/sortCatchUp.js",
+        "common/modules/seasonal/grab/waitingEpisodes.js",
+        "scripts/*-selftest.mjs",
+        "common/**/*.selftest.mjs",
+        "package.json"
+      ],
+      "check": "A commit on the app repo's weekend line tagged [item:app-deleted-episode]; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a; pass marker GUARDS_EXIT=0); and a run in a built app where the episode after a hand-deleted one is taken, its log saved as --seen.",
+      "proof_needed": "seen",
+      "done_means": "A show whose episode was deleted by hand still gets its next episode by itself, seen in a run of a built app."
+    },
+    {
+      "state": "todo",
+      "attempts": 0,
+      "try_limit": 2,
+      "may_touch_red": [
+        "package.json"
+      ],
+      "must_not_touch": [
+        "The server's answer files (the server item server-reason-codes holds them)",
+        "package.json beyond the test lists"
+      ],
+      "id": "app-reason-words",
+      "title": "The app half of the reason-code fixes",
+      "registry": [
+        "9.12",
+        "8.22",
+        "8.24",
+        "8.26",
+        "8.27",
+        "8.28"
+      ],
+      "decisions": [],
+      "repo": "app",
+      "owner": "app",
+      "colour": "green",
+      "size_hours": 6,
+      "paths": [
+        "common/modules/seasonal/grab/reasons.js",
+        "common/modules/seasonal/grab/servedDelivery.js",
+        "common/modules/seasonal/grab/possiblyInaccurate.js",
+        "common/modules/seasonal/grab/missingCheckWords.js",
+        "common/modules/seasonal/grab/pendingDecisions.js",
+        "common/modules/seasonal/grab/rankedModal.js",
+        "scripts/*-selftest.mjs",
+        "common/**/*.selftest.mjs",
+        "package.json"
+      ],
+      "words_on_screen": "Only words that are on file: \"Nobody has uploaded it yet\" for \"released before it aired\" (8.22); \"Shiru does not have this download's full file list yet\" (8.24). Words for the twelve codes with none (8.27) and the replacement for \"Seeders unknown ... so it did not download it\" (8.26) are not on file: they go to the confirm page and do not land (red line 11).",
+      "check": "A commit on the app repo's weekend line tagged [item:app-reason-words]; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a; pass marker GUARDS_EXIT=0); and a look at it in a built app (handbook 04, job f): the picture is given as --seen (the release window or a show menu showing one fixed reason).",
+      "proof_needed": "seen",
+      "done_means": "An episode that was not downloaded says the real reason in words already agreed, seen in a built app."
+    },
+    {
+      "state": "todo",
+      "attempts": 0,
+      "try_limit": 2,
+      "may_touch_red": [
+        "docs/owner-rules.md",
+        ".env.example"
+      ],
+      "must_not_touch": [
+        "Anything a viewer gets (it only writes the reports down)",
+        "docs/owner-rules.md beyond the R346 lines of commit 7a2bb380"
+      ],
+      "id": "server-wrong-episode-log",
+      "title": "The server's log for \"wrong episode\" reports (handed over)",
+      "registry": [
+        "9.3",
+        "8.38"
+      ],
+      "decisions": [
+        "R346"
+      ],
+      "repo": "server",
+      "owner": "server",
+      "colour": "green",
+      "size_hours": 2,
+      "paths": [
+        "src/live/wrong-episode-log.mjs",
+        "scripts/vps-server.mjs",
+        "docs/api.md",
+        "docs/owner-rules.md",
+        ".env.example",
+        "test/wrong-episode-log.test.mjs",
+        "test/server-starts.test.mjs"
+      ],
+      "start_from": "commit 7a2bb380 on branch claude/server-answers-1113 (its suite and container test passed on rented machines)",
+      "check": "A commit on the server repo's weekend line tagged [item:server-wrong-episode-log]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0). Not deployed (red line 15).",
+      "proof_needed": "log",
+      "done_means": "The server writes down \"wrong episode\" reports and changes nothing for viewers; its checks pass. Not live."
+    },
+    {
+      "state": "todo",
+      "attempts": 0,
+      "try_limit": 2,
+      "may_touch_red": [
+        "docs/owner-rules.md"
+      ],
+      "must_not_touch": [
+        "Which download an episode gets: only the reason shown changes",
+        "docs/owner-rules.md beyond the lines of commit 097108b1"
+      ],
+      "id": "server-reason-codes",
+      "title": "The six reason-code fixes of the server (built, unchecked)",
+      "registry": [
+        "9.12",
+        "8.20",
+        "8.21",
+        "8.25",
+        "8.28"
+      ],
+      "decisions": [],
+      "repo": "server",
+      "owner": "server",
+      "colour": "green",
+      "size_hours": 2,
+      "paths": [
+        "src/live/answer-verdict.mjs",
+        "src/live/answer-detail.mjs",
+        "scripts/pipeline-rebuild.mjs",
+        "docs/answer-schema.json",
+        "docs/owner-rules.md",
+        "test/reason-codes-1113.test.mjs"
+      ],
+      "start_from": "commit 097108b1 on branch claude/server-answers-1113 (suite on a rented machine: 1,479 pass, 0 fail)",
+      "check": "A commit on the server repo's weekend line tagged [item:server-reason-codes]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0); plus a before-and-after read of the audit's named episodes from the replay (.local/held-replay/rc-replay-20261113-1523.json) saved as --seen. Not deployed.",
+      "proof_needed": "log",
+      "done_means": "An answer's reason is the real cause; its checks pass and the named episodes read right before and after. Not live."
+    },
+    {
+      "state": "todo",
+      "attempts": 0,
+      "try_limit": 2,
+      "may_touch_red": [],
+      "must_not_touch": [
+        "The night's cap of 40,000",
+        "deploy/coolify/rolling-rejudge.sh (a deploy path)",
+        "Popularity as an order anywhere (R330)"
+      ],
+      "id": "server-nightly-order",
+      "title": "The nightly plan's order and its opening to every show",
+      "registry": [
+        "9.11",
+        "8.33"
+      ],
+      "decisions": [
+        "R355",
+        "R330"
+      ],
+      "repo": "server",
+      "owner": "server",
+      "colour": "green",
+      "size_hours": 6,
+      "paths": [
+        "scripts/rolling-due.mjs",
+        "scripts/rolling-merge.mjs",
+        "docs/rolling-rejudge.md",
+        "test/rolling-*.test.mjs"
+      ],
+      "check": "A commit on the server repo's weekend line tagged [item:server-nightly-order]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0); plus the plan's dry count before and after (how many of the opened list a night takes, how many wait), saved as --seen. Two commits: the order, then every show. Not deployed.",
+      "proof_needed": "log",
+      "done_means": "The nightly plan goes by time since last judged and asks every show's missing episodes in the room left; checks pass. Not live."
+    },
+    {
+      "state": "todo",
+      "attempts": 0,
+      "try_limit": 2,
+      "may_touch_red": [],
+      "must_not_touch": [
+        "What the status page reports"
+      ],
+      "id": "server-start-wait",
+      "title": "The 3-second wait in the health answer after a start",
+      "registry": [
+        "9.9"
+      ],
+      "decisions": [],
+      "repo": "server",
+      "owner": "server",
+      "colour": "green",
+      "size_hours": 3,
+      "paths": [
+        "src/live/status-files.mjs",
+        "test/status-files*.test.mjs",
+        "test/server-starts.test.mjs"
+      ],
+      "check": "A commit on the server repo's weekend line tagged [item:server-start-wait]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0) (the container test times the first /status answer after a start). Not deployed.",
+      "proof_needed": "log",
+      "done_means": "The health answer comes at once after a start; checks pass. Not live."
+    },
+    {
+      "state": "todo",
+      "attempts": 0,
+      "try_limit": 2,
+      "may_touch_red": [
+        "config/pin-hold/308d89c83b57678405f218581db3bb0f701f7bcf.txt",
+        "package.json"
+      ],
+      "must_not_touch": [
+        "config/pin-hold of the version in force (638ff2cf) and of the fix version (df08a0bf)",
+        "Removing 8.8 before its list is run out (its own note: about a week from 11 Nov)",
+        "Removing 8.11 before the 768 episodes are judged again once"
+      ],
+      "id": "server-small-cleanups",
+      "title": "The small clean-ups the over-engineering audit called clear",
+      "registry": [
+        "8.3",
+        "8.8",
+        "8.11",
+        "8.14",
+        "8.17"
+      ],
+      "decisions": [
+        "R14"
+      ],
+      "repo": "both",
+      "owner": "server",
+      "colour": "green",
+      "size_hours": 6,
+      "paths": [
+        "src/live/wrong-site-deletions.mjs",
+        "src/live/one-number-check.mjs",
+        "src/live/void-answers.mjs",
+        "config/void-answers.json",
+        "src/live/rejudge.mjs",
+        "src/live/server-ops.mjs",
+        "scripts/vps-server.mjs",
+        "config/pin-hold/308d89c83b57678405f218581db3bb0f701f7bcf.txt",
+        "test/*.test.mjs",
+        "common/modules/seasonal/lateSubs.js",
+        "common/modules/seasonal/lateSubsCore.js",
+        "scripts/*-selftest.mjs",
+        "package.json"
+      ],
+      "check": "Each clean-up its own commit tagged [item:server-small-cleanups] on its repo's weekend line. The four server ones (8.3, 8.8, 8.11, 8.14): a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b). The app one (8.17): a proof log with TEST_EXIT=0 and GUARDS_EXIT=0 (handbook 04, job a). Not deployed.",
+      "proof_needed": "log",
+      "done_means": "The five one-time or unused parts are gone; checks pass. Not live."
+    },
+    {
+      "state": "todo",
+      "attempts": 0,
+      "try_limit": 2,
+      "may_touch_red": [],
+      "must_not_touch": [
+        "config/shiru-commit.json and every config/pin-* file: the version is NOT switched on (red line 16)",
+        "Any existing test of the live version",
+        "Tottoko Hamtarou's unfinished commit 370e7ee3 unless finished with a test and a replay"
+      ],
+      "id": "matcher-next-version",
+      "title": "The matcher's next version to the end of its full check, not switched on",
+      "registry": [
+        "9.4",
+        "8.77",
+        "9.10"
+      ],
+      "decisions": [
+        "R356"
+      ],
+      "repo": "server",
+      "owner": "matcher",
+      "colour": "green",
+      "size_hours": 12,
+      "cases": "Chibi Godzilla Season 4; Holo no Graffiti; Hamefura first season; the curated One Piece season packs; Pan no Akachan; Tanuki to Kitsune; the five airing faults (Odekake Kozame Season 2 29-31, PetitCure Season 4 5-7, Cang Yuan Tu 3 32-34, Dou Po Cangqiong: Nian Fan 4 48/60/61, Girls und Panzer: Motto Love Love Sakusen desu! 6); the small candidates (a raw single file stating another number, TIGER & BUNNY Pilot 1, Saki Biyori 1, Chibi Maruko-chan (1990) 087)",
+      "paths": [
+        "src/shiru/**",
+        "test/*.test.mjs",
+        "test/lib/**",
+        "test/fixtures/**"
+      ],
+      "start_from": "branch claude/matcher-after-1113 (tested head ab5887ce; 370e7ee3 is work in progress)",
+      "check": "Commits on the server repo's weekend line tagged [item:matcher-next-version]; a proof log with FULLCHECK_EXIT=0 from the server's full check (handbook 04, job e step 5: verdict PASS, 0 new real and 0 new unclear wrong rows, recall PASS); and as --seen the comparison read by name (job e step 4): every episode that loses its download, named by show, obscure shows apart, wrong picks 0, both sides on the same data. Lost must be 0 or each named with a reason the owner accepted (\"deleted from its site\", \"nobody sharing\").",
+      "proof_needed": "seen",
+      "done_means": "The next matcher version passes its full check and loses no episode and no delivered release; not switched on."
+    },
+    {
+      "state": "todo",
+      "attempts": 0,
+      "try_limit": 2,
+      "may_touch_red": [],
+      "must_not_touch": [
+        "config/shiru-commit.json and every config/pin-* file (red line 16)",
+        "Season numbers at first (8.76)"
+      ],
+      "id": "matcher-later-seasons",
+      "title": "Then the later-seasons piece (later seasons that AniDB keeps as one show)",
+      "registry": [
+        "9.5",
+        "8.76",
+        "8.55"
+      ],
+      "decisions": [],
+      "repo": "server",
+      "owner": "matcher",
+      "colour": "green",
+      "size_hours": 12,
+      "paths": [
+        "src/shiru/**",
+        "src/catalog/later-entries.mjs",
+        "src/catalog/numbering.mjs",
+        "test/*.test.mjs",
+        "test/lib/**",
+        "test/fixtures/**"
+      ],
+      "check": "As matcher-next-version, after it; the 52 shows (16 deliver 384 episodes today) read by name in the comparison.",
+      "proof_needed": "seen",
+      "done_means": "Later seasons get their episode list; full check passed, the 52 shows read by name; not switched on."
+    },
+    {
+      "state": "todo",
+      "attempts": 0,
+      "try_limit": 2,
+      "may_touch_red": [],
+      "must_not_touch": [],
+      "id": "read-open-work",
+      "title": "Bring parts 1 to 7 of the open-work list up to date",
+      "registry": [
+        "8.1",
+        "9.15"
+      ],
+      "decisions": [],
+      "repo": "none",
+      "owner": "coordinator",
+      "colour": "read",
+      "size_hours": 6,
+      "paths": [],
+      "check": "A saved read of every item of parts 1 to 7 against the decisions page, the commits and the live server (done / in work / open, each with where it was read), given as --log and --seen; commit \"none\".",
+      "proof_needed": "measure",
+      "done_means": "Every item of parts 1 to 7 marked done, in work or open, each with where it was read."
+    },
+    {
+      "state": "todo",
+      "attempts": 0,
+      "try_limit": 2,
+      "may_touch_red": [],
+      "must_not_touch": [],
+      "id": "read-run-1441",
+      "title": "What the hand-started run of 14:41 gained",
+      "registry": [
+        "9.38"
+      ],
+      "decisions": [],
+      "repo": "none",
+      "owner": "server",
+      "colour": "read",
+      "size_hours": 2,
+      "paths": [],
+      "check": "Its job.log end read (bill, merged counts, exit) and the shows that gained an episode, by name, saved; commit \"none\".",
+      "proof_needed": "measure",
+      "done_means": "What the 14:41 run cost and which shows gained an episode, by name."
+    },
+    {
+      "state": "todo",
+      "attempts": 0,
+      "try_limit": 2,
+      "may_touch_red": [],
+      "must_not_touch": [],
+      "id": "read-tonight-runs",
+      "title": "Tonight's two server runs (the first \"not found\" pass at about 22:47, the nightly run at 04:04)",
+      "registry": [
+        "9.38",
+        "9a"
+      ],
+      "decisions": [],
+      "repo": "none",
+      "owner": "server",
+      "colour": "read",
+      "size_hours": 3,
+      "paths": [],
+      "check": "The pass's counts and the 34 episodes whose only download is marked deleted; the night's plan counts, episodes left out past a show's own count, later seasons asked again, lost downloads by show; saved; commit \"none\".",
+      "proof_needed": "measure",
+      "done_means": "The counts of tonight's two runs, and the episodes they left with nothing, by name."
+    },
+    {
+      "state": "todo",
+      "attempts": 0,
+      "try_limit": 2,
+      "may_touch_red": [],
+      "must_not_touch": [],
+      "id": "read-opus-measurements",
+      "title": "The four measurements asked for again on Opus 5.5",
+      "registry": [
+        "9.16",
+        "9.17",
+        "9.18",
+        "9.19"
+      ],
+      "decisions": [],
+      "repo": "none",
+      "owner": "coordinator",
+      "colour": "read",
+      "size_hours": 8,
+      "paths": [],
+      "check": "Each of the four with its result file saved: the Settings page scored by three fresh reviewers (model-judged); the app's speed opening a list and \"Continue\"; how long made-to-order lists take; the scoreboard's top band with every episode that is not good named. Commit \"none\".",
+      "proof_needed": "measure",
+      "done_means": "The four measurements done again on Opus 5.5, each with its result."
+    },
+    {
+      "state": "todo",
+      "attempts": 0,
+      "try_limit": 2,
+      "may_touch_red": [],
+      "must_not_touch": [],
+      "id": "read-plans",
+      "title": "A written plan, no code, for the signed-out local history and for the UI Kit",
+      "registry": [
+        "9.13"
+      ],
+      "decisions": [
+        "R344",
+        "R339"
+      ],
+      "repo": "none",
+      "owner": "app",
+      "colour": "read",
+      "size_hours": 4,
+      "paths": [],
+      "check": "Two plans saved as files (no code), each naming every screen and state it covers; commit \"none\".",
+      "proof_needed": "measure",
+      "done_means": "Two written plans, no code."
+    },
+    {
+      "state": "todo",
+      "attempts": 0,
+      "try_limit": 2,
+      "may_touch_red": [],
+      "must_not_touch": [],
+      "id": "read-freeze-table",
+      "title": "The final table of the freeze recording, from the data already taken",
+      "registry": [
+        "9.14",
+        "3.11"
+      ],
+      "decisions": [
+        "R340"
+      ],
+      "repo": "none",
+      "owner": "load",
+      "colour": "read",
+      "size_hours": 3,
+      "paths": [],
+      "check": "The table saved from the recorded data; nothing new recorded on the server; commit \"none\".",
+      "proof_needed": "measure",
+      "done_means": "The final table of the freezes from the data already taken."
+    },
+    {
+      "state": "parked",
+      "attempts": 0,
+      "try_limit": 2,
+      "may_touch_red": [],
+      "must_not_touch": [],
+      "id": "never-deploy",
+      "title": "Any deploy after the two pieces of 13 Nov",
+      "registry": [
+        "9.1",
+        "9.2"
+      ],
+      "decisions": [
+        "R361"
+      ],
+      "repo": "none",
+      "owner": "owner",
+      "colour": "never",
+      "size_hours": 0,
+      "paths": [],
+      "parked_why": "Yours (your yes of 13 Nov): the two checked pieces (the file-list repair and the way back for a wrong mark) go live before you leave; after that nobody deploys.",
+      "question": "On Monday: which of the weekend line's server pieces go live, and when.",
+      "examples": [
+        "server-wrong-episode-log",
+        "server-reason-codes",
+        "server-nightly-order",
+        "server-start-wait",
+        "server-small-cleanups",
+        "matcher-next-version (also needs its version switched on, red line 16)",
+        "matcher-later-seasons"
+      ],
+      "done_means": "Not worked on.",
+      "proof_needed": "log"
+    },
+    {
+      "state": "parked",
+      "attempts": 0,
+      "try_limit": 2,
+      "may_touch_red": [],
+      "must_not_touch": [],
+      "id": "never-untrusted-seeder",
+      "title": "The untrusted default and the seeder line",
+      "registry": [
+        "9.30",
+        "1a"
+      ],
+      "decisions": [
+        "R335",
+        "R350"
+      ],
+      "repo": "none",
+      "owner": "owner",
+      "colour": "never",
+      "size_hours": 0,
+      "paths": [],
+      "parked_why": "Yours: three questions on your confirm page (the seeder line; Dirty Pair: Flight 005; what \"untrusted allowed by default\" should mean), each below with every example.",
+      "confirm_page": ".local/foundation-choices/choices-2.html",
+      "questions": [
+        {
+          "id": "A2",
+          "question": "The line for \"an untrusted download with more seeders goes before a trusted one with 1 or 2\"",
+          "examples": [
+            "PROVEN RIGHT. BLUE DRAGON: Tenkai no Shichi Ryuu 1-9: trusted \"Blue Dragon - Tenkai no Shichi Ryuu\", 1 seeder, against untrusted \"Blue Dragon Trials of the 7 Shadows (Official English Subtitles S2 1-51 Complete...)\", 9 seeders. Switches at 3 and at 5; stays at 10.",
+            "The same two downloads on Nyaa today (read 13:27): the trusted one has 0 seeders, the untrusted one 5. A download with 0 seeders is never delivered, so judged today the untrusted one is taken already, with no new line. The 9-against-1 picture is of 9 Nov.",
+            "NOT CHECKED, looks like the real show. Kero Kero Chime 1-30: trusted \"Kero Kero Chime TV [Anime-Coalition] (Complete)\" 2 seeders, untrusted \"[1997] Kero Kero Chime ... TV.U2 (enHard)\" 9. Switches at 3 and at 5.",
+            "NOT CHECKED, looks like the real show. Viewtiful Joe, 21 episodes: trusted \"Viewtiful Joe TV 01-42\" 2 seeders, untrusted \"[Crunchyroll] Viewtiful Joe [480p]\" 3. Switches at 3 only.",
+            "NOT CHECKED, looks like the real show. ONE PIECE FILM: Z: trusted \"[CBM] One Piece Film Z (Dual Audio) [BDRip-720p-8bit]\" 1 seeder, untrusted \"[yibis]_One_Piece_Film_Z_[1080p]\" 5. Switches at 3 and at 5.",
+            "NOT CHECKED, looks like the real show. Teekyuu 9 episode 11: trusted \"[HorribleSubs] Teekyu S9 - 107 [1080p]\" 1 seeder, untrusted \"[BlueLobster] Teekyuu (01-108) [720p] (Batch)\" 4. Switches at 3 only.",
+            "NOT CHECKED, by its name NOT the episode. Teekyuu 8, episodes 2, 3, 5, 6, 7, 8, 11: trusted HorribleSubs singles with 1 seeder each, untrusted \"[Onii-ChanSub] Teekyuu 8 - OVA (BDRip ...)\" 7. A line at 3 or 5 would try it; the file check should refuse it.",
+            "NOT CHECKED, by its name NOT video. Meitantei Conan 178 and 224: trusted singles with 1 seeder, untrusted \"Detective Conan Remastered 0001-0520 (Only subs) [Netflix SEA]\" 4. Tried at 3 only.",
+            "NOT CHECKED, by their names other episodes. Meitantei Conan 453, 701, 702: trusted singles with 1 or 2 seeders, untrusted Chinese-subbed packs with 24 and 13 seeders. Tried at every line.",
+            "TRIED AND NOT PROVEN, the trusted one stays under every line. Meitantei Conan 426 (a 1-1006 pack with 39 seeders whose files could not be proven); ONE PIECE THE MOVIE: Episode of Chopper Plus (a row with 394 seeders that is another episode).",
+            "In numbers: a line at 3 touches all 76 episodes, at 5 it touches 52, at 10 it touches 5. Known right: 9 episodes switch at 3 and at 5, none at 10.",
+            "A wider scan (a comparison run of 9,291 known rows) adds 160 more such episodes: none proven, 133 never tried, 27 tried and not proven. Over everything the matcher chat holds: 236 episodes; 9 proven right (BLUE DRAGON), 29 known not to deliver, 198 unknown until their files are checked.",
+            "Limit: stored answers cannot say how many episodes really change under a line. One replay per line (3, 5, 10) is being run as a measurement that never ships; its result is added here."
+          ]
+        },
+        {
+          "id": "A3",
+          "question": "Dirty Pair: Flight 005 Conspiracy: trusted with 4 seeders against untrusted with 16",
+          "examples": [
+            "On Nyaa today (read 13:27): trusted \"[OnDeed] R2 DVDrip\" 4 seeders, untrusted Blu-ray rip 15 seeders.",
+            "Before: untrusted Blu-ray rip, 16 seeders. With the next matcher version: trusted \"[OnDeed] R2 DVDrip\", 4 seeders (it used to be refused because \"005\" was read as an episode number). The live server already serves an [OnDeed] copy today."
+          ]
+        },
+        {
+          "id": "A4",
+          "question": "What \"untrusted downloads allowed by default\" should mean",
+          "examples": [
+            "ONE PIECE, 596 episodes: for example episode 208, trusted \"[Erai-raws] One Piece - 201~300 [1080p]\" with 17 seeders gives way to untrusted \"[Anime Time] One Piece (0001-1071+Movies+Specials) [BD+CR] [Dual Audio]\" with 796 (one download of the whole series).",
+            "Katekyou Hitman REBORN!, 91 episodes, the other way: untrusted \"Kateikyoushi Hitman Reborn\" with 7 seeders gives way to trusted \"[HorribleSubs] Kateikyoushi Hitman Reborn! (01-124) [480p] (Batch)\" with 2. Worse by seeders.",
+            "Meitantei Conan, 48 episodes: for example 174, a trusted single with 3 seeders gives way to untrusted \"Detective Conan (1996-2018) (1-926 Batch)\" with 17.",
+            "Touch, 27 episodes: trusted \"Touch (BD) Season 1(001-027) - Central Anime\" with 17 seeders gives way to untrusted \"Touch (BD 720p) (NakamaSub)\" with 4.",
+            "Chocotto Sister 1-24: trusted with 6 seeders gives way to untrusted with 1.",
+            "Koukaku no Pandora, 11 episodes (trusted 3, untrusted 8). Shinryaku!? Ika Musume, 11 (5, 16). Viewtiful Joe, 9 (2, 3). BLUE DRAGON, 9 (1, 9).",
+            "Two airing shows, episodes 1-5 each, every one towards fewer seeders: Sasaki to Pii-chan Season 2 and Tantei wa mou, Shindeiru. Season 2: trusted SubsPlease with 163 to 457 seeders gives way to untrusted ASW with 55 to 171.",
+            "One episode each: Captain Tsubasa (trusted 6, untrusted 4); Fate/stay night UBW 2nd Season (33, 25); Golden Kamuy 3rd Season (3, 6); Hayate no Gotoku!! (5, 35); Kingdom 3rd Season (14, 11); Kyoukai no Rinne 3 (3, 19); ONE PIECE FILM: Z (1, 5); Re:CREATORS (15, 143).",
+            "To know about today's default: \"trusted first\" is already not absolute at 1 or 2 seeders. A trusted download with 2 seeders is held back for a healthier trusted one; when that one cannot be had, the untrusted one with 7 is taken (the Hitman Reborn episodes, 91 of them).",
+            "So \"allowed by default with trusted kept first\" is today's default plus the seeder line of the question above; the plain switch is a different thing."
+          ]
+        }
+      ],
+      "done_means": "Not worked on.",
+      "proof_needed": "log"
+    },
+    {
+      "state": "parked",
+      "attempts": 0,
+      "try_limit": 2,
+      "may_touch_red": [],
+      "must_not_touch": [],
+      "id": "never-confirm-page",
+      "title": "Everything on the confirm page",
+      "registry": [
+        "9.21",
+        "9.42"
+      ],
+      "decisions": [
+        "R368"
+      ],
+      "repo": "none",
+      "owner": "owner",
+      "colour": "never",
+      "size_hours": 0,
+      "paths": [],
+      "parked_why": "Yours: all 37 questions on your confirm page, each below with every example it covers.",
+      "confirm_page": ".local/foundation-choices/choices-2.html",
+      "questions": [
+        {
+          "id": "A1",
+          "question": "Automatic downloads: \"only airing shows that are not yet watched\"",
+          "examples": [
+            "A show on Watching that is airing, you are 6 episodes behind: all 6 come by themselves, as today: two in the first 20 seconds after the app starts, then one per show at each 5-minute check.",
+            "A finished show on Watching, you watched 3 of 24: nothing comes by itself any more. \"Download missing episodes\" in its menu still gets them when you ask.",
+            "An airing show that is not on Watching or Rewatching: nothing, as today."
+          ]
+        },
+        {
+          "id": "A2",
+          "question": "The line for \"an untrusted download with more seeders goes before a trusted one with 1 or 2\"",
+          "examples": [
+            "PROVEN RIGHT. BLUE DRAGON: Tenkai no Shichi Ryuu 1-9: trusted \"Blue Dragon - Tenkai no Shichi Ryuu\", 1 seeder, against untrusted \"Blue Dragon Trials of the 7 Shadows (Official English Subtitles S2 1-51 Complete...)\", 9 seeders. Switches at 3 and at 5; stays at 10.",
+            "The same two downloads on Nyaa today (read 13:27): the trusted one has 0 seeders, the untrusted one 5. A download with 0 seeders is never delivered, so judged today the untrusted one is taken already, with no new line. The 9-against-1 picture is of 9 Nov.",
+            "NOT CHECKED, looks like the real show. Kero Kero Chime 1-30: trusted \"Kero Kero Chime TV [Anime-Coalition] (Complete)\" 2 seeders, untrusted \"[1997] Kero Kero Chime ... TV.U2 (enHard)\" 9. Switches at 3 and at 5.",
+            "NOT CHECKED, looks like the real show. Viewtiful Joe, 21 episodes: trusted \"Viewtiful Joe TV 01-42\" 2 seeders, untrusted \"[Crunchyroll] Viewtiful Joe [480p]\" 3. Switches at 3 only.",
+            "NOT CHECKED, looks like the real show. ONE PIECE FILM: Z: trusted \"[CBM] One Piece Film Z (Dual Audio) [BDRip-720p-8bit]\" 1 seeder, untrusted \"[yibis]_One_Piece_Film_Z_[1080p]\" 5. Switches at 3 and at 5.",
+            "NOT CHECKED, looks like the real show. Teekyuu 9 episode 11: trusted \"[HorribleSubs] Teekyu S9 - 107 [1080p]\" 1 seeder, untrusted \"[BlueLobster] Teekyuu (01-108) [720p] (Batch)\" 4. Switches at 3 only.",
+            "NOT CHECKED, by its name NOT the episode. Teekyuu 8, episodes 2, 3, 5, 6, 7, 8, 11: trusted HorribleSubs singles with 1 seeder each, untrusted \"[Onii-ChanSub] Teekyuu 8 - OVA (BDRip ...)\" 7. A line at 3 or 5 would try it; the file check should refuse it.",
+            "NOT CHECKED, by its name NOT video. Meitantei Conan 178 and 224: trusted singles with 1 seeder, untrusted \"Detective Conan Remastered 0001-0520 (Only subs) [Netflix SEA]\" 4. Tried at 3 only.",
+            "NOT CHECKED, by their names other episodes. Meitantei Conan 453, 701, 702: trusted singles with 1 or 2 seeders, untrusted Chinese-subbed packs with 24 and 13 seeders. Tried at every line.",
+            "TRIED AND NOT PROVEN, the trusted one stays under every line. Meitantei Conan 426 (a 1-1006 pack with 39 seeders whose files could not be proven); ONE PIECE THE MOVIE: Episode of Chopper Plus (a row with 394 seeders that is another episode).",
+            "In numbers: a line at 3 touches all 76 episodes, at 5 it touches 52, at 10 it touches 5. Known right: 9 episodes switch at 3 and at 5, none at 10.",
+            "A wider scan (a comparison run of 9,291 known rows) adds 160 more such episodes: none proven, 133 never tried, 27 tried and not proven. Over everything the matcher chat holds: 236 episodes; 9 proven right (BLUE DRAGON), 29 known not to deliver, 198 unknown until their files are checked.",
+            "Limit: stored answers cannot say how many episodes really change under a line. One replay per line (3, 5, 10) is being run as a measurement that never ships; its result is added here."
+          ]
+        },
+        {
+          "id": "A3",
+          "question": "Dirty Pair: Flight 005 Conspiracy: trusted with 4 seeders against untrusted with 16",
+          "examples": [
+            "On Nyaa today (read 13:27): trusted \"[OnDeed] R2 DVDrip\" 4 seeders, untrusted Blu-ray rip 15 seeders.",
+            "Before: untrusted Blu-ray rip, 16 seeders. With the next matcher version: trusted \"[OnDeed] R2 DVDrip\", 4 seeders (it used to be refused because \"005\" was read as an episode number). The live server already serves an [OnDeed] copy today."
+          ]
+        },
+        {
+          "id": "A4",
+          "question": "What \"untrusted downloads allowed by default\" should mean",
+          "examples": [
+            "ONE PIECE, 596 episodes: for example episode 208, trusted \"[Erai-raws] One Piece - 201~300 [1080p]\" with 17 seeders gives way to untrusted \"[Anime Time] One Piece (0001-1071+Movies+Specials) [BD+CR] [Dual Audio]\" with 796 (one download of the whole series).",
+            "Katekyou Hitman REBORN!, 91 episodes, the other way: untrusted \"Kateikyoushi Hitman Reborn\" with 7 seeders gives way to trusted \"[HorribleSubs] Kateikyoushi Hitman Reborn! (01-124) [480p] (Batch)\" with 2. Worse by seeders.",
+            "Meitantei Conan, 48 episodes: for example 174, a trusted single with 3 seeders gives way to untrusted \"Detective Conan (1996-2018) (1-926 Batch)\" with 17.",
+            "Touch, 27 episodes: trusted \"Touch (BD) Season 1(001-027) - Central Anime\" with 17 seeders gives way to untrusted \"Touch (BD 720p) (NakamaSub)\" with 4.",
+            "Chocotto Sister 1-24: trusted with 6 seeders gives way to untrusted with 1.",
+            "Koukaku no Pandora, 11 episodes (trusted 3, untrusted 8). Shinryaku!? Ika Musume, 11 (5, 16). Viewtiful Joe, 9 (2, 3). BLUE DRAGON, 9 (1, 9).",
+            "Two airing shows, episodes 1-5 each, every one towards fewer seeders: Sasaki to Pii-chan Season 2 and Tantei wa mou, Shindeiru. Season 2: trusted SubsPlease with 163 to 457 seeders gives way to untrusted ASW with 55 to 171.",
+            "One episode each: Captain Tsubasa (trusted 6, untrusted 4); Fate/stay night UBW 2nd Season (33, 25); Golden Kamuy 3rd Season (3, 6); Hayate no Gotoku!! (5, 35); Kingdom 3rd Season (14, 11); Kyoukai no Rinne 3 (3, 19); ONE PIECE FILM: Z (1, 5); Re:CREATORS (15, 143).",
+            "To know about today's default: \"trusted first\" is already not absolute at 1 or 2 seeders. A trusted download with 2 seeders is held back for a healthier trusted one; when that one cannot be had, the untrusted one with 7 is taken (the Hitman Reborn episodes, 91 of them).",
+            "So \"allowed by default with trusted kept first\" is today's default plus the seeder line of the question above; the plain switch is a different thing."
+          ]
+        },
+        {
+          "id": "D1",
+          "question": "The original author's five date texts: follow your Windows patterns too?",
+          "examples": [
+            "A show's page, the note on an episode that has not aired yet and has an air time: \"will be released on November 14th\".",
+            "The same note when only the start month is known: \"will be released in November 2026\".",
+            "A show's page, the episode rows of a show that has not started, where the air date would stand: \"November 2026\".",
+            "The update window, under the new version's number: \"November 14, 2026\".",
+            "Settings, Changelog, beside each version: \"Nov 14, 2026\"."
+          ]
+        },
+        {
+          "id": "S2",
+          "question": "Checking an update: the hash alone, or the hash signed with a free key",
+          "examples": [
+            "Hash alone: catches a damaged or half-finished download. Does not catch a swapped installer if the GitHub account is taken over.",
+            "Hash signed with a key: the note is signed on your PC; the app refuses any note not signed by you, so a taken-over GitHub account cannot push an installer to viewers. Costs no money: one command makes the key file, and each release is signed with one more command. The key file must then never be lost or leaked."
+          ]
+        },
+        {
+          "id": "S4",
+          "question": "Two files on your server that do nothing today",
+          "examples": []
+        },
+        {
+          "id": "C1",
+          "question": "Which groups stand at the head of the download list",
+          "examples": [
+            "Today: after your last-used group, the curated ones, up to 3 fansubs and 2 Blu-ray downloads come up to 4 rows picked by what they offer: the one with the most languages, a small one, the weekly one, one found nowhere else. Erai-raws, SubsPlease and ASW usually fill those rows; no name is fixed.",
+            "With fixed names: Erai-raws and SubsPlease rows always when they exist, plus ASW, or EMBER if there is no ASW. For a show none of them released, those rows are simply empty and the rest moves up."
+          ]
+        },
+        {
+          "id": "C2",
+          "question": "Settings, Download choice, \"Group Order: One after another\" (re-read)",
+          "examples": [
+            "Today the card reads: \"Group Order. All equal: any of your groups is fine. One after another: Shiru waits for the first group, then also accepts the second, and so on.\" with a second field \"Wait Per Group\".",
+            "Under \"All equal\" (the default) a group you did not list is only ranked lower.",
+            "Under \"One after another\" a group you did not list is never taken by automatic downloads."
+          ]
+        },
+        {
+          "id": "C3",
+          "question": "Choosing what a click on a show does",
+          "examples": [
+            "Today: one click opens the downloads window; double click downloads the next unwatched episode; middle click plays the best download. None of the three can be changed.",
+            "The settings for them were removed on 10 Nov with the other superficial settings, on your order to cut those."
+          ]
+        },
+        {
+          "id": "C4",
+          "question": "A dub's delay on a poster",
+          "examples": [
+            "With \"Prefer Dubs\" off (the default): nothing about dubs shows anywhere on Seasonal Home.",
+            "With \"Prefer Dubs\" switched on by the viewer: the poster's delay line is about the dubbed episode instead of the subtitled one."
+          ]
+        },
+        {
+          "id": "C5",
+          "question": "Cards fading in when they load",
+          "examples": [
+            "Today every card on Home, Seasonal and Search fades in when its picture has loaded. That fade is ours, not the original author's.",
+            "The original author's pulsing outlines stay under your ruling of this morning; this is only about our fade."
+          ]
+        },
+        {
+          "id": "C6",
+          "question": "The headline number",
+          "examples": [
+            "Today the nightly scoreboard counts the share of aired episodes that have a working download, in bands by AniList popularity, and leaves music videos out. On 13 Nov it read 50.77% of 267,870 aired episodes of 19,131 shows.",
+            "Your way: the 10,000 MyAnimeList entries with the most members, every kind (films, OVAs, specials, music videos too), one number."
+          ]
+        },
+        {
+          "id": "C7",
+          "question": "Two sources that are not used the way the rules say",
+          "examples": [
+            "Anime Tosho's mirror of Nyaa: nothing asks it any more. Anime Tosho's new feed is read every 10 minutes and Nyaa's own newest pages every 15.",
+            "The Japanese TV listing site (for broadcast breaks): each viewer's app reads it directly from their PC; the server does not read it and no proxy is used. That site blocked this PC for about 15 hours after about 200 requests on 7 Nov."
+          ]
+        },
+        {
+          "id": "U1",
+          "question": "The most popular shows are taken to 100% good, every miss followed to its cause",
+          "examples": [
+            "Proposed check: the nightly scoreboard's top band (the most popular shows), plus a table of every episode in it that is not good, by name, with its cause.",
+            "Where it stands: 437 not-good episodes were worked through on 12 Nov and handed to the matcher; the table has not been made again since."
+          ]
+        },
+        {
+          "id": "U2",
+          "question": "The app itself is made as fast as it can be (start, opening a list, Continue)",
+          "examples": [
+            "Proposed check: three timings in a built app, each against its 10 Nov figure: from start to the first screen, opening a show's download list, pressing Continue until the picture moves.",
+            "Where it stands: timed on 10 and 11 Nov; not timed since the app moved to its newer shell on 12 Nov."
+          ]
+        },
+        {
+          "id": "U3",
+          "question": "Refuse less: question every refusal, because good groups a person would pick are being turned away",
+          "examples": [
+            "Proposed check: for every matcher version, a hand-read sample of refused downloads (for example 200, across old, new, popular and obscure shows), counting those a person would have taken, with each one named.",
+            "Where it stands: done case by case when a show is reported; never as a fixed sample per version."
+          ]
+        },
+        {
+          "id": "U4",
+          "question": "Day-to-day running without spikes and a well-tuned server come before building the server's image elsewhere",
+          "examples": [
+            "Proposed check: freezes of a second or more, counted over two hours for every server version, from the server's own freeze list.",
+            "Where it stands today: 9 freezes in 5.5 hours on the version before this morning's; the cause is being looked for on the machine now."
+          ]
+        },
+        {
+          "id": "U5",
+          "question": "This one server carries as much traffic as it can; system settings may be changed for it; no move to a higher hosting tier",
+          "examples": [
+            "Proposed check: the viewer-limit test after each change that touches capacity (last result, 11 Nov: 13,000 viewers hold, 14,000 start to churn, 16,000 fail).",
+            "To know: neither repo records any system setting of the machine, and chats do not change them; a setting is yours to run (today's cores setting turned out not to exist on this machine)."
+          ]
+        },
+        {
+          "id": "U6",
+          "question": "The original project: catch up to its main line, keep some of its improvements and most of ours; prepare the app for that; when: later",
+          "examples": [
+            "Proposed check: two numbers: how many of the original author's changes the app is behind (217 by the copy on this PC), and in how many files a trial merge conflicts.",
+            "Where it stands: our code is kept in our own files where possible; no trial merge has been run."
+          ]
+        },
+        {
+          "id": "U7",
+          "question": "Android and TV matter, but their checks are for later",
+          "examples": [
+            "Proposed check, when their time comes: a pass over every new screen with the arrow keys only, and at a phone's width.",
+            "Where it stands: nothing was run on a device."
+          ]
+        },
+        {
+          "id": "U8",
+          "question": "Labels never repeat each other; every click that changes something still gives feedback",
+          "examples": [
+            "Seen on 13 Nov on a brand-new install: none of about 390 Home cards carried the same words twice.",
+            "Not looked at: the rows of a release window, Library, Inbox and Settings for repeated words; and pressing every button that changes something to see a visible answer."
+          ]
+        },
+        {
+          "id": "U9",
+          "question": "Every warning and error that shows when the app is opened fresh is investigated and fixed",
+          "examples": [
+            "Seen on 13 Nov on a brand-new install, signed out: in the first 75 seconds no message, window, warning or error appeared.",
+            "Not looked at: the same first minute signed in, and the app's own log of that minute (warnings a viewer does not see)."
+          ]
+        },
+        {
+          "id": "X1",
+          "question": "The second source of show data: how much should the server hold?",
+          "examples": [
+            "Held today for all 22,666 AniList entries, renewed daily: the three titles and other names, kind (TV, film, ...), episode count and length, status, start and end date, season year, genres, adult flag, related shows, popularity; and the airing schedule.",
+            "NOT held: pictures (poster and banner), description, scores, studios, tags, characters, staff, trailers, streaming links.",
+            "So with today's data, during an AniList outage the app could list and identify shows, keep Continue and automatic downloads going, but a show's page would have no picture or description unless MyAnimeList supplies them.",
+            "Your scope line of 4 Nov: the app needs the server only for the download search. Serving show data at all widens it; holding pictures and descriptions widens it further and makes the server's daily questions to AniList bigger."
+          ]
+        },
+        {
+          "id": "X2",
+          "question": "The release window: three rows of controls where you allowed two",
+          "examples": [
+            "Today, at full window width (picture 26 of the 13 Nov pictures): row 1 the filter box; row 2 Autoplay, the episode and the quality menu; row 3 the six tabs (Recommended, Usenet, ...)."
+          ]
+        },
+        {
+          "id": "X3",
+          "question": "The same release once as a torrent and once under Usenet",
+          "examples": [
+            "Sword Art Online: Alicization episode 1: the [MTBB] and [Judas] releases stand in \"Recommended\" as torrents and again in the \"Usenet\" tab.",
+            "Frieren episode 1: the [Shrimple] release, the same way.",
+            "They are two ways to get one release: the torrent and the Usenet post."
+          ]
+        },
+        {
+          "id": "X4",
+          "question": "A show's right-click menu: which row comes first",
+          "examples": [
+            "Today's order: Find downloads; Download the best one; Download missing episodes; Play the best one; Watch online (greyed).",
+            "By the rule: Play the best one; Watch online; Find downloads; Download the best one; Download missing episodes."
+          ]
+        },
+        {
+          "id": "X5",
+          "question": "Your aim of 26 October: \"a better search engine than Anime Tosho\"",
+          "examples": [
+            "It was measured only on the server's first engine and not met: 61.6% right first picks against Anime Tosho's 88.3%; by names on the hidden test set, ours found 85.5% against 88.4%.",
+            "A chat's note of 2 Nov called the aim \"superseded\" and its tools were deleted on 3 Nov. No message of yours dropped it.",
+            "Today nothing compares the server with Anime Tosho.",
+            "Cheapest comparison, no request to anyone: for episode 1 of the 9,291 shows every matcher version is checked on, count what the server delivers right against what Anime Tosho's own records place under the same show."
+          ]
+        },
+        {
+          "id": "X6",
+          "question": "Do \"10-bit\" and \"Dual audio\" add points to a download?",
+          "examples": [
+            "Read on the live server today: a 10-bit download gets +12 points, a Dual audio one +8.",
+            "For comparison in the same lists: AV1 35, HEVC 25, AVC 11; Blu-ray 126 to 132 against web 5 to 20; EAC3 10 against AAC 8."
+          ]
+        },
+        {
+          "id": "X8",
+          "question": "The sentence in Settings about automatic downloads",
+          "examples": [
+            "\"For shows you are watching that are still airing: downloads the episodes you have not watched, one after another, and each new one when it comes out. Shows that have finished airing are left alone: use \"Download missing episodes\" in the show's menu for those.\""
+          ]
+        },
+        {
+          "id": "Y1",
+          "question": "The load chat's older record files on your server",
+          "examples": [
+            "Copy them to this PC and delete them on the server: they stay readable; it is one small copy.",
+            "Just delete them: their results are already in the notes."
+          ]
+        },
+        {
+          "id": "Y2",
+          "question": "The freezes: a night recording, and a question to the provider",
+          "examples": [
+            "A night recording across midnight and several tops of the hour: read-only, about 1.5% of the machine, removed afterwards.",
+            "A short question to the provider with the exact seconds: only they can see their host's load for those seconds. You would send it; I would draft it."
+          ]
+        },
+        {
+          "id": "Y3",
+          "question": "Two open chats that are not part of the stopped work",
+          "examples": [
+            "\"Single server API traffic optimization\": stopped on 12 Nov; everything it left is in the open-work list (29 items cite its note).",
+            "\"Hayase vs Shiru app differences\": not started by the coordinator; it was working when everything else was stopped, and I did not touch it."
+          ]
+        },
+        {
+          "id": "Y4",
+          "question": "A finished show on Watching, with automatic downloads off",
+          "examples": [
+            "Airing show, automatic downloads off: the Inbox still says an episode can be downloaded.",
+            "Finished show on Watching, automatic downloads off: no notice any more; \"Download missing episodes\" in its menu still works."
+          ]
+        },
+        {
+          "id": "T1",
+          "question": "Tab names",
+          "examples": [
+            "\"Client\" (the original author's): holds the download folder, speed limits, seeding and connection settings. Named by all three.",
+            "\"Seasonal\" (ours): holds the Home sections and their order, delays and countdowns, automatic downloads. Named by all three.",
+            "\"Extensions\" (the original author's): holds the sources downloads are searched in. Named by two.",
+            "The other tabs were not named: Player, Interface, Download choice, App, Changelog."
+          ]
+        },
+        {
+          "id": "T2",
+          "question": "One way to write titles on the Settings page",
+          "examples": [
+            "Only the first word with a capital: \"Download choice\", \"Fix the search\".",
+            "Every word with a capital: \"Preferred Resolution\", \"Group Order\", \"Wait Per Group\".",
+            "Every word, small words too: \"Sections And Order\"."
+          ]
+        },
+        {
+          "id": "T3",
+          "question": "How \"three 9 votes from 3 independent reviewers\" is counted",
+          "examples": [
+            "\"9\" means 9 out of 10.",
+            "Three separate AI reviewers, each fresh and seeing neither the others nor earlier rounds, count as the independent reviewers; their scores are reported as judged by a model.",
+            "They read the code, pictures of every tab at four window sizes and a read-out of every control; they do not click through the app.",
+            "Where it stands: scored once, before any fix, 6.5 / 6 / 6.5. After the first round one reviewer gave our two tabs 7.5. After the second round nobody scored it. So: not reached."
+          ]
+        }
+      ],
+      "done_means": "Not worked on.",
+      "proof_needed": "log"
+    },
+    {
+      "state": "parked",
+      "attempts": 0,
+      "try_limit": 2,
+      "may_touch_red": [],
+      "must_not_touch": [],
+      "id": "never-uikit-history",
+      "title": "Building the UI Kit or the local history",
+      "registry": [
+        "9.13"
+      ],
+      "decisions": [
+        "R339",
+        "R344"
+      ],
+      "repo": "none",
+      "owner": "owner",
+      "colour": "never",
+      "size_hours": 0,
+      "paths": [],
+      "parked_why": "Yours: not built this weekend; only their written plans (read-plans).",
+      "question": "After reading the two plans: build them, and in which order.",
+      "examples": [
+        "The UI Kit (R339): every state of the app driven by the same code; today one kit in a development build (common/routes/showcase/, eight scenes)",
+        "Signed out, a local history and lists (R344)"
+      ],
+      "done_means": "Not worked on.",
+      "proof_needed": "log"
+    },
+    {
+      "state": "parked",
+      "attempts": 0,
+      "try_limit": 2,
+      "may_touch_red": [],
+      "must_not_touch": [],
+      "id": "never-mal-count",
+      "title": "The count over MyAnimeList's 10,000 most popular entries",
+      "registry": [
+        "9.20"
+      ],
+      "decisions": [
+        "R274"
+      ],
+      "repo": "none",
+      "owner": "owner",
+      "colour": "never",
+      "size_hours": 0,
+      "paths": [],
+      "parked_why": "Yours: \"add this to the registry but dont run yet\" (13 Nov); the headline-number question on your confirm page.",
+      "confirm_page": ".local/foundation-choices/choices-2.html",
+      "questions": [
+        {
+          "id": "C6",
+          "question": "The headline number",
+          "examples": [
+            "Today the nightly scoreboard counts the share of aired episodes that have a working download, in bands by AniList popularity, and leaves music videos out. On 13 Nov it read 50.77% of 267,870 aired episodes of 19,131 shows.",
+            "Your way: the 10,000 MyAnimeList entries with the most members, every kind (films, OVAs, specials, music videos too), one number."
+          ]
+        }
+      ],
+      "done_means": "Not worked on.",
+      "proof_needed": "log"
+    },
+    {
+      "state": "parked",
+      "attempts": 0,
+      "try_limit": 2,
+      "may_touch_red": [],
+      "must_not_touch": [],
+      "id": "never-delete-archive",
+      "title": "Deleting or archiving",
+      "registry": [
+        "9.24",
+        "9.33"
+      ],
+      "decisions": [],
+      "repo": "none",
+      "owner": "owner",
+      "colour": "never",
+      "size_hours": 0,
+      "paths": [],
+      "parked_why": "Yours (red line 19): nothing is deleted outside a chat's own scratch folder; no chat is archived or deleted.",
+      "questions": [
+        {
+          "id": "Y1",
+          "question": "The load chat's older record files on your server",
+          "examples": [
+            "Copy them to this PC and delete them on the server: they stay readable; it is one small copy.",
+            "Just delete them: their results are already in the notes."
+          ]
+        },
+        {
+          "id": "Y3",
+          "question": "Two open chats that are not part of the stopped work",
+          "examples": [
+            "\"Single server API traffic optimization\": stopped on 12 Nov; everything it left is in the open-work list (29 items cite its note).",
+            "\"Hayase vs Shiru app differences\": not started by the coordinator; it was working when everything else was stopped, and I did not touch it."
+          ]
+        }
+      ],
+      "done_means": "Not worked on.",
+      "proof_needed": "log"
+    }
+  ]
+}

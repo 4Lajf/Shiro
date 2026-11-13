@@ -194,18 +194,36 @@ Each: what it stops, how it works, what enforces it, what it does not cover. All
 - Anything that only shows in a running app that no look opened; anything outside the replays' data.
 - The server's own nightly work failing: the watcher sees it and stops the weekend; it does not repair it.
 
-## 7. What is built (updated as the pieces arrive on 13 Nov)
+## 7. What is built (read from the files on disk, 13 Nov, 16:41)
+The kit's tests, run then: "Ran 142 tests in 154.663s", "OK". "Tested" below means by those tests and by one practice walk through every command of the start page in a throwaway copy (not the real state folder); **nothing has had a real unattended run.**
+
 | Piece | State |
 |---|---|
-| The build spec | written (`autopilot/SPEC.md`) |
+| The build spec | written (`autopilot/SPEC.md`); where a tool's own help differs, the tool wins |
 | The rules list in the repo; the foundation's check running from any folder | done, on the main line |
-| The ledger, the work list, the report (scripts with tests) | being built |
-| The stop flag, the decisions lock, the gate for commits, the watcher with the running-in-circles check | being built |
-| The zip maker, the setup tool, the preflight | being built |
-| The handbook (six pages) and a short instructions file for the other PC | being written |
-| The weekend list, the red-line file list, the start page for a new coordinator | not started: after your answers below |
-| The second-pair-of-eyes step (G13), the delete guard (G14), the restart after a usage wave (G10) | not started |
-| A dry run with every breaker tripped once on purpose | not started |
+| The weekend list (`autopilot/weekend-list.json`): 25 items from section 5 as you kept it (13 green, 6 read-only, 6 yours with all 37 confirm-page questions and their examples) | written; passes the list tool's own check |
+| The red-line file list (`autopilot/red-lines.json`): 11 lines, 405 of the original author's files among them | written; the gate refused a practice commit that crossed it and passed the handed-over pieces |
+| The kit's shared settings (`autopilot/config.json`) and the start page for a new coordinator (`autopilot/README.md`) | written |
+| The handbook (six pages) and a short instructions file for the other PC | written |
+| G1 the closed list | built and tested, not tested in a real run |
+| G2 red lines | built and tested, not tested in a real run (the lines that live in no file: written only) |
+| G3 the weekend line | the push guard built and tested; GitHub's protected main line and the second login: not done (yours) |
+| G4 the ledger | built and tested, not tested in a real run; the hourly push of the ledger and the list: not built (the gate would refuse such a commit: no item carries it) |
+| G5 proof for "done" | built and tested, not tested in a real run |
+| G6 no show loses an episode | not built: no script reads a replay's result; written only |
+| G7 what is yours waits | written only (the red-line files are its built part) |
+| G8 breakers | built and tested, not tested in a real run; not built: a nearly full disk, the rented-machine provider saying "suspended", one stop interrupting every chat |
+| G9 running in circles | built and tested, not tested in a real run; not built: more chats active than the list allows |
+| G10 money and usage | written only; the restart after a usage stop: in work on 13 Nov |
+| G11 your decisions locked | built and tested, not tested in a real run; your three suspended permissions are written in the weekend list |
+| G12 one coordinator, few chats | written only (the watcher counts branches) |
+| G13 a second pair of eyes | in work on 13 Nov |
+| G14 deleting made hard | in work on 13 Nov |
+| G15 the Monday report | built and tested, not tested in a real run |
+| G16 read or reported | in work on 13 Nov (the ledger already takes the two marks) |
+| The zip maker, the setup tool, the preflight | built and tested; the preflight run on this PC (13 Nov, before 16:41) passed all but one line: this PC's global rules file is the older one, not the handbook's |
+| The benchmark of the kit (`autopilot/bench/`, R370) | in work on 13 Nov |
+| A dry run with every breaker tripped once on purpose | in work on 13 Nov (the benchmark's first level) |
 
 ## 8. Decisions you have made for it (13 Nov, 15:45 to 15:56)
 When the strongest model's limit is reached, the work goes on with Opus 5.5 (R367). The other PC gets the keys and every tool (R358). Everything is packed into one zip (R359). Built today (R360). The live server: the two checked pieces before you leave, then nobody (R361). No cap on rented machines (R362). A check against running in circles (R363). Watchdogs and goals cleared (R364). Portable, a fresh start there and here (R365). Built on the whole history (R366).

@@ -1,0 +1,171 @@
+# The unattended weekend: start here
+
+For a new coordinator chat on any PC, with no memory of earlier chats. Read this page, then the pages it names when it names them.
+
+## 1. What this weekend is
+
+The owner is away and is not looking. His words (13 Nov): "i want to put this project in autopilot mode for this weekend on another PC and i won't be looking at it so i need a good design that will not make this project something i dont want it to be". The design is `../06-autopilot-design.md`; he kept all of it: "they are good and stay" (R368).
+
+So: a short, closed list of work is done carefully, nothing else is started, nothing reported is lost, and on Monday he finds one report and two weekend lines of work he can take or drop. An empty or stopped list is a finished weekend. Nothing sends you back to work.
+
+## 2. What you may do
+
+- **Only green items of `weekend-list.json`**, one at a time per chat. Each item names its owner (`app`, `server`, `matcher`, `coordinator`, `load`); a chat starts only items of its own name. Read items (`read`) are measured or written up, nothing of them lands. Items marked `never` are his: parked, with the question and every example; never worked on.
+- **Findings go into the ledger, not into code.** Anything you notice that is not your item is one ledger entry. It is not built.
+- **His questions wait.** Before parking a question, search his words (`../02-decisions.md`); if he answered it, use the answer and say where it is. A choice that is his (defaults, anything a viewer sees in a new place, which download is taken, removing anything, architecture, anything against a line of the decisions page) waits with every case it is about.
+- **Suspended for the weekend** (his three standing permissions): chats may push the main lines; deploy at any time; change system files on the server. None of them may be used.
+- One coordinator; at most one chat per area; no chat starts a chat; one heavy run on the PC at a time.
+
+## 3. The red lines, on one screen
+
+The files behind lines 5, 10 to 13, 15, 16 and 18 are listed in `red-lines.json`; the gate refuses a weekend commit that touches one unless its item names that file under `may_touch_red`. The rest are written rules.
+
+1. No show loses an episode and no delivered release drops out; a gain elsewhere does not excuse it.
+2. Nothing that favours popular shows; obscure shows are shown apart.
+3. No wrong episode downloaded by itself, in any replay: zero.
+4. Size never refuses a download.
+5. Trust and the file safety checks stay as they are; no default changes for what downloads or plays by itself.
+6. No searching or judging code in the app; no second finder.
+7. Nothing worked out on the server when a viewer asks; no list per setting or per viewer.
+8. The app keeps working with the release finder switched off.
+9. No rule for one show, unless the item names it as the last resort.
+10. No feature removed, no setting added, removed or renamed, no new screen, unless the item says so with the exact words.
+11. No new text on screen unless its exact words are in the item.
+12. No file of the original author changed beyond the one-line seams the item names.
+13. No source added, dropped or switched on; no site asked more often.
+14. Nothing new runs on his PC as a service; nothing loads the server's other services.
+15. **No deploy.** No Coolify value written.
+16. No matcher or search version switched on; it may be built, replayed and fully checked.
+17. Nothing on his confirm page built on a guess.
+18. No decision of his edited; no rule written that he did not say.
+19. Nothing deleted outside a chat's own scratch folder; no chat archived or deleted.
+20. His real sign-ins and his own app profile are never used by a test.
+
+**Never on the main line** (`master`): every finished piece lands on the line `weekend` of its repo.
+
+## 4. The first ten minutes
+
+All commands run from the app repo's root. The tools find their folder by themselves (`AUTOPILOT_DIR` overrides it, for practice runs only).
+
+```bash
+# 1. What this PC can run. Exit 0 = everything the green items need is here; each missing thing has its own line.
+python docs/foundation/autopilot/tools/preflight.py --quick
+
+# 2. The stop flag must be clear (exit 0 "not stopped"; exit 2 = stopped: read section 6 first).
+python docs/foundation/autopilot/tools/stopflag.py status
+
+# 3. Record the words of every rule of the decisions page (only once; it refuses to overwrite), then check it.
+python docs/foundation/autopilot/tools/decisions_lock.py snapshot
+python docs/foundation/autopilot/tools/decisions_lock.py check
+
+# 4. Your heartbeat. Write it again at every step: older than 45 minutes stops the work.
+python docs/foundation/autopilot/tools/watcher.py beat --who coordinator
+
+# 5. One round of every check, then the watcher in the background (every 15 minutes, never in the foreground).
+python docs/foundation/autopilot/tools/watcher.py once
+python docs/foundation/autopilot/tools/watcher.py loop --every 900
+#    (add --max-runs 1 for a single round when practising)
+
+# 6. The list: check it and write the readable copy (weekend-list.md).
+python docs/foundation/autopilot/tools/worklist.py check
+python docs/foundation/autopilot/tools/worklist.py render
+```
+
+`watcher.py once` prints one line per check (`ok`, `FAIL`, or `n/a` = could not run). "no weekend branch yet" means the weekend lines were not cut: cut them before any work (`git checkout -b weekend master` in each repo, then `git push origin weekend`), and write the commit each was cut from into the list's `base` (no tool writes it):
+
+```bash
+python -c "import json,sys; p=sys.argv[1]; d=json.load(open(p,encoding='utf-8')); d['base']['server']=sys.argv[2]; json.dump(d,open(p,'w',encoding='utf-8',newline='\n'),ensure_ascii=False,indent=2)" docs/foundation/autopilot/weekend-list.json <full sha>
+```
+
+(and the same with `'app'`). The base must be exactly the commit the line was cut from: any commit between it and the line's head without an item tag makes the gate refuse the whole line. Then the push guard in both repos (the set-up tool does this; again by hand):
+
+```bash
+python docs/foundation/autopilot/tools/gate.py install-hook --repo <app repo> --repo-name app
+python docs/foundation/autopilot/tools/gate.py install-hook --repo <server repo> --repo-name server
+```
+
+A push to `master` is then refused with "Push refused: master is frozen while the autopilot runs".
+
+The owner's stop from his phone: a file named `STOP` on the branch `control` of the app repo on GitHub. The watcher reads it every round and stops everything.
+
+## 5. From picked to done
+
+1. **Start** (refused while stopped, for an item that is not green or read, after two failed tries, or when that chat already has an item open):
+   `python docs/foundation/autopilot/tools/worklist.py start server-wrong-episode-log --who server`
+2. **Write what you find** as you go, never in a reply only:
+   `python docs/foundation/autopilot/tools/ledger.py add --who server --kind finding --text "..." --source "<where it came from>"`
+   A line that says how something stands needs `--read-from <file or saved output>` (you read it) or `--reported-by <who>` (you were told; it is printed "not checked").
+   Every entry must leave `open` within an hour, or the watcher stops the work:
+   - on a weekend item: `python docs/foundation/autopilot/tools/ledger.py set L0001 --state listed --ref <item id>`
+   - done, with its proof file: `python docs/foundation/autopilot/tools/ledger.py set L0001 --state done --ref <proof file>`
+   - new work or a question for him: `python docs/foundation/autopilot/tools/ledger.py set L0003 --state yours --ref new-work` (the ledger accepts `listed` only for items of this weekend's list, so new work waits for his pick on Monday).
+   - only he may drop an entry.
+3. **Work on its own branch, then land it on `weekend`.** Every commit on a weekend line carries the item's tag in its message, `[item:<id>]`, touches only the item's `paths` and no red-line file outside its `may_touch_red`. A piece built before the weekend (its item names the commit under `start_from`) is brought over and re-tagged:
+   `git cherry-pick -x <sha>` then `git commit --amend -m "<what it does> [item:<id>]"`
+   (a plain merge brings the old untagged commits and the gate refuses them). On 13 Nov the server's two handed-over pieces no longer apply cleanly: both change the server's rules page, which its main line rewrote that afternoon (it no longer lists his decisions); the chat resolves that one file against the new page and writes into the ledger how. Check before pushing:
+   `python docs/foundation/autopilot/tools/gate.py check --repo <repo> --base <the list's base> --head weekend --repo-name server`
+   then `git push origin weekend` (the push guard runs the same check).
+4. **The item's check** (`check` field of the item; the commands are in `../handbook/04-recurring-jobs.md`: app job a, server job b, matcher job e). Register a long one so the watcher sees a dead log:
+   `python docs/foundation/autopilot/tools/watcher.py job add --name <name> --log <its log> --expect-min 60` and afterwards `python docs/foundation/autopilot/tools/watcher.py job done --name <name>`.
+5. **The proof log.** The list tool reads the last 30 lines of one log: it needs the pass marker you name and refuses any line holding `FAIL` or `EXIT=<not 0>`. Raw logs often hold a harmless "0 FAIL", so write each check's exit into a small proof log of its own, one line per check:
+   `<the check> > gate.log 2>&1; echo "GATE_EXIT=$?" > proof.log`
+   (for the app: `TEST_EXIT=` from `pnpm test`, then `GUARDS_EXIT=` from the guard checks, appended with `>>`).
+6. **A second pair of eyes.** Before it counts as done, a fresh helper that did not build it reads the change against the decisions its item names and the red lines, and answers: does it break a rule, does the proof prove what the item says, is there more machinery than the rule asks for. Keep its answer beside the proof, labelled "judged by a model". "Breaks a rule" parks the piece. (The list tool does not ask for this file yet: in work on 13 Nov.)
+7. **Done:**
+   `python docs/foundation/autopilot/tools/worklist.py done server-wrong-episode-log --commit <sha on weekend> --log proof.log --seen "tests only" --covers-not "<what this does not cover>" --pass-marker GATE_EXIT=0`
+   `--seen` is a picture or a saved read; "tests only" is refused for items whose proof is a look and is printed "not seen working".
+8. **When it fails:** record the failure text (the watcher counts repeats), then the try:
+   `python docs/foundation/autopilot/tools/watcher.py failure --item <id> --text "<what failed>"`
+   `python docs/foundation/autopilot/tools/worklist.py fail <id> --why "<what failed>"`
+   Two failed tries park the item by themselves. To park it yourself: `python docs/foundation/autopilot/tools/worklist.py park <id> --why "<why, and what was tried>"`. Then take the next green item.
+
+**Never:** a push to `master`, a deploy, a Coolify value, a matcher version switched on, a deleted folder outside your scratch folder.
+
+## 6. When a breaker stops everything
+
+The watcher sets the stop flag on the first failed check; every tool that starts or finishes work then refuses (exit 2).
+
+```bash
+python docs/foundation/autopilot/tools/watcher.py why
+python docs/foundation/autopilot/tools/stopflag.py why
+```
+
+1. Interrupt every chat at once; a stop is a full stop.
+2. Write what tripped and what was tried into the ledger.
+3. If the cause is a wrong line of one item: park that item. If it is running in circles: park the item, do not push on. If it is the owner's `STOP` file: do not lift it; the weekend ends there.
+4. Lift it only when the cause is dealt with, saying why:
+   `python docs/foundation/autopilot/tools/stopflag.py clear --by coordinator --why "<what was wrong and what was done>"`
+5. If no green item is left, the weekend is finished: build the report (section 8).
+
+To stop by hand: `python docs/foundation/autopilot/tools/stopflag.py set --cause coordinator --text "<why>" --by coordinator`.
+
+## 7. When usage runs out
+
+His words (13 Nov, about 16:40): **"if fable limit is reached continue on opus 5.5"** (R367). A limit on one model is not a reason to stop: switch the coordinator and the chats to Opus 5.5 and go on. A stop for the whole account lasts hours; write your state into the ledger before every long step, not when you stop. A small scheduled program that opens the coordinator again after such a stop, at most 3 times, is his yes (R368) but is not built yet (in work on 13 Nov); until it is, the weekend ends at the first full usage stop. After a restart: `watcher.py why`, `stopflag.py status`, `worklist.py check`, then carry on from the list, never from memory.
+
+## 8. The Monday report
+
+```bash
+python docs/foundation/autopilot/tools/report.py build --out <file>.md
+python docs/foundation/autopilot/tools/report.py plain-check <file>.md
+```
+
+It is made from the ledger, the list, the proofs and the weekend lines: every item (fixed and seen where, or "tests only"; what is left; lines added), what was found and not built, what was parked and why, his questions, every check that could not run, what the stop flag did. `plain-check` lists file paths, commit numbers and codes in it; rewrite those lines in plain words (its own heading line names the tool: known). Publish nothing; he reads it when he is back.
+
+## 9. Where the rest is, and when to read it
+
+| Page | Read it |
+|---|---|
+| `../README.md` | First, once: what the foundation folder is. |
+| `../02-decisions.md` | Before any change: the decisions it touches. |
+| `../04-open-work.md` | The registry the weekend items come from (their `registry` numbers); PART 9 is where everything stopped. |
+| `../handbook/01-working-rules.md` | Before your first step: the working rules. |
+| `../handbook/02-this-machine.md` | Before your first shell command on a Windows PC. |
+| `../handbook/03-how-it-fits-together.md` | Before touching code: where each part lives. |
+| `../handbook/04-recurring-jobs.md` | For an item's check: the exact commands (app job a, server job b, matcher job e, a look job f). |
+| `../handbook/05-facts-worth-knowing.md` | Before asking a site or the rented machines anything. |
+| `../handbook/06-where-each-chat-left-off.md` | When you take an item: where its chat stopped. |
+| `../handbook/00-what-was-dropped.md` | Only if something you expected is missing. |
+| `SPEC.md` | The file formats. Where it and a tool's `--help` differ, the tool wins. |
+
+Rented machines: account a5 first, a6 second; each run names its account itself (handbook 04, job b). Keys are never printed.

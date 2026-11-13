@@ -1,0 +1,12 @@
+{
+ "_about": "Shared defaults of the autopilot kit. The repo paths stay null here: setup_pc.py writes this PC's real paths into config.local.json (gitignored), which wins over this file; with null, every tool falls back to the repo it sits in and the folders beside it. No key, token or password is ever written here. Not read from this file by any tool, so not set here: the breaker limits (fixed in watcher.py: heartbeat 45 min, a job's log quiet 30 min, no progress 6 hours, the same failure 3 times, 60 ledger entries a day, the live status unreadable 3 times, 3 branches beside master and the weekend line; 2 tries per item in worklist.py); the name of the owner's stop branch (fixed in watcher.py: control); the rented-machine accounts, a5 first and a6 second, which each run names itself (SHIRU_POOL_ACCOUNTS, handbook 04 job b).",
+ "app_repo": null,
+ "server_repo": null,
+ "guards_dir": null,
+ "claude_home": null,
+ "weekend_branch": "weekend",
+ "freeze_main": true,
+ "remote": "origin",
+ "live_status_url": "https://anime.anithing.moe/status",
+ "user_agent": "shiru-coord-check"
+}
