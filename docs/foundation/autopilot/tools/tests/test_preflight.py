@@ -164,10 +164,12 @@ class WiringChecks(unittest.TestCase):
             self.skipTest('Windows only')
         seen = []
         checks = pf.task_checks(runner=lambda cmd: (seen.append(cmd) or (0 if 'restart' in cmd[3] else 1)))
-        self.assertEqual([c[:3] for c in seen], [['schtasks', '/Query', '/TN']] * 2)
+        self.assertEqual([c[:3] for c in seen], [['schtasks', '/Query', '/TN']] * len(pf.TASK_NAMES))
         self.assertTrue(all(c.warn for c in checks))
         self.assertIn('there', checks[0].line)
         self.assertIn('not there', checks[1].line)
+        self.assertIn('Shiru autopilot orders', checks[2].line)
+        self.assertIn('never writes into a chat', checks[2].line)
 
     def test_kit_checks(self):
         ap = self.paths['app'].joinpath(*pf.AUTOPILOT_REL)

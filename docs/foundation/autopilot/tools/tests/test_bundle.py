@@ -192,7 +192,9 @@ class IncludeListTests(unittest.TestCase):
                    or 'behavior-bench' in src or 'rec-ledger' in src or src == '{app}/.local'
                    or 'audit' in src.split('/')[-1] and '/tools' not in src and src != '{app}/.local/coordinator-audit-2026-11-13'
                    or 'foundation-choices' in src)
-            if old:
+            audit_cited = (e.get('group') == 'registry-data' and src.startswith('{app}/.local/')
+                           and any(r['page'] == 'app:docs/foundation/04-open-work.md' for r in e['needed_for']))
+            if old and not audit_cited:     # an audit open work cites as a source travels in place with the registry data
                 self.assertEqual(e.get('group'), 'history', src)
                 self.assertTrue(e['to'].startswith('old-pc-archive/'), src)
             if e.get('group') == 'history':
@@ -549,11 +551,13 @@ class WiringTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             ok = sp.schedule(specs, runner=lambda cmd: (calls.append(cmd) or (0, '')))
         self.assertTrue(ok)
-        self.assertEqual([c[3] for c in calls], [sp.TASK_RESTART, sp.TASK_WATCHER])
+        self.assertEqual([c[3] for c in calls], [sp.TASK_RESTART, sp.TASK_WATCHER, sp.TASK_ORDERS])
         for c in calls:
             self.assertEqual(c[:2], ['schtasks', '/Create'])
-            self.assertEqual(c[c.index('/MO') + 1], '15')
+            self.assertEqual(c[c.index('/MO') + 1], '5' if c[3] == sp.TASK_ORDERS else '15')
             self.assertNotIn('/RU', c)                       # the current user, no admin rights
+        orders_text = Path(specs[2]['wrapper']).read_text(encoding='utf-8')
+        self.assertLess(orders_text.index('orders.py" scan >>'), orders_text.index('orders.py" page >>'))
         restart = specs[0]
         text = Path(restart['wrapper']).read_text(encoding='utf-8')
         self.assertIn('restart.py" run >>', text)
@@ -563,8 +567,8 @@ class WiringTests(unittest.TestCase):
 
     def test_default_schedules_the_restart_and_the_watcher(self):
         # the watching is done by a program the scheduler runs, not by a chat (a usage stop ends every chat at once)
-        self.assertEqual([s['name'] for s in sp.task_specs(self.paths)], [sp.TASK_RESTART, sp.TASK_WATCHER])
-        self.assertEqual([s['name'] for s in sp.task_specs(self.paths, with_watcher=False)], [sp.TASK_RESTART])
+        self.assertEqual([s['name'] for s in sp.task_specs(self.paths)], [sp.TASK_RESTART, sp.TASK_WATCHER, sp.TASK_ORDERS])
+        self.assertEqual([s['name'] for s in sp.task_specs(self.paths, with_watcher=False)], [sp.TASK_RESTART, sp.TASK_ORDERS])
 
     def test_print_only_runs_nothing(self):
         buf = io.StringIO()
@@ -573,6 +577,8 @@ class WiringTests(unittest.TestCase):
         out = buf.getvalue()
         self.assertIn(f'schtasks /Create /TN "{sp.TASK_RESTART}" /SC MINUTE /MO 15 /TR', out)
         self.assertIn(sp.TASK_WATCHER, out)
+        self.assertIn(f'schtasks /Create /TN "{sp.TASK_ORDERS}" /SC MINUTE /MO 5 /TR', out)
+        self.assertIn(f'schtasks /Delete /TN "{sp.TASK_ORDERS}" /F', out)
         self.assertFalse(self.app.joinpath(*sp.AUTOPILOT_REL, 'state').exists())
 
     def test_unschedule_removes_exactly_the_two_names(self):
@@ -585,7 +591,7 @@ class WiringTests(unittest.TestCase):
             self.assertTrue(sp.unschedule(runner=runner))
         deletes = [c for c in calls if c[1] == '/Delete']
         self.assertEqual(deletes, [['schtasks', '/Delete', '/TN', sp.TASK_RESTART, '/F']])
-        self.assertEqual({c[3] for c in calls}, {sp.TASK_RESTART, sp.TASK_WATCHER})
+        self.assertEqual({c[3] for c in calls}, {sp.TASK_RESTART, sp.TASK_WATCHER, sp.TASK_ORDERS})
 
     def test_restart_command_only_when_claude_is_found(self):
         paths = {'app': self.app, 'server': self.base / 's', 'guards': self.base / 'g', 'home': self.home}

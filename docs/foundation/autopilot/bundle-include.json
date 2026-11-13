@@ -1,5 +1,5 @@
 {
-  "about": "What make_bundle.py packs. Each entry: from (a folder or file on this PC; {app} {server} {guards} {home} {memory} are filled in from config), to (where it lands inside the zip), why (plain words), needed_for (the pages or scripts that use it: page is app:<path> or server:<path> in that repo, find is text that page holds; tests/test_bundle.py checks both), optional (a missing source is skipped with a line instead of failing), group (base: always; keys: only with --with-keys; history: only with --with-history, unpacked under old-pc-archive/ beside the repos and never where a chat loads it; server-data: only with --with-server-data), include / exclude (patterns relative to from; ** crosses folders, * does not), max_file_mb (bigger files are left out and listed), measured_mb (the size measured on 13 Nov 2026 for anything over 200 MB). Never packed whatever an entry says: node_modules, .git, .claude and .cursor folders, build output, chat transcripts, links and junctions, files named CLAUDE.md or AGENTS.md (except the handbook's global file), the old PC's account state (settings, plugins, scheduled tasks, retired hooks), and anything that looks like a key outside the keys group.",
+  "about": "What make_bundle.py packs. Each entry: from (a folder or file on this PC; {app} {server} {guards} {home} {memory} are filled in from config), to (where it lands inside the zip), why (plain words), needed_for (the pages or scripts that use it: page is app:<path> or server:<path> in that repo, find is text that page holds; tests/test_bundle.py checks both), optional (a missing source is skipped with a line instead of failing), group (base: always; keys: only with --with-keys; history: only with --with-history, unpacked under old-pc-archive/ beside the repos and never where a chat loads it; server-data: only with --with-server-data; registry-data: only with --with-registry-data, which also switches on server-data: the recorded data the waiting fixes of the registry read, the smallest part each reads as the 13 Nov audits of old data state it, to the same place under repos-local), include / exclude (patterns relative to from; ** crosses folders, * does not), max_file_mb (bigger files are left out and listed), measured_mb (the size measured on 13 Nov 2026 for anything over 200 MB). Never packed whatever an entry says: node_modules, .git, .claude and .cursor folders, build output, chat transcripts, links and junctions, files named CLAUDE.md or AGENTS.md (except the handbook's global file), the old PC's account state (settings, plugins, scheduled tasks, retired hooks), anything that looks like a key outside the keys group (also *.env, *-key and Cookies files), the hidden test sets (a folder named holdout or holdout-...), and video files (real episodes never travel). branch_bundles: branches that exist only on this PC; each is made into a git bundle when packing (never into the repos) and placed in the app's .local/parked-work/ with a line in its README; a branch already on GitHub is not bundled.",
   "measured_on": "2026-11-13",
   "to_be_cut_by_helper_file_audit": [],
   "left_behind": [
@@ -21,7 +21,7 @@
     {
       "what": "{app}/.local: every other entry (about 500, among them determinism-2026-10-19, scratch-archive, at-data, downloads, code-reduction, torrent-store), less the few small parts packed above",
       "measured_mb": 40549,
-      "why": "finished runs and their outputs"
+      "why": "finished runs and their outputs (the parts the registry-data group names travel with --with-registry-data; the rest stays)"
     },
     {
       "what": "{app}/.local/scripts: every script the handbook does not name (old archives, probes, one-off reads)",
@@ -65,27 +65,27 @@
     {
       "what": "{server}/data/harness/local",
       "measured_mb": 83028,
-      "why": "the replay library; replays that need it can only run on this PC"
+      "why": "the replay library; replays that need it can only run on this PC (the parts the registry-data group names travel with --with-registry-data; the rest stays)"
     },
     {
       "what": "{server}/data/harness/tmp",
       "measured_mb": 30968,
-      "why": "scratch output"
+      "why": "scratch output (the parts the registry-data group names travel with --with-registry-data; the rest stays)"
     },
     {
       "what": "{server}/data/live",
       "measured_mb": 61467,
-      "why": "copies of the live server's files"
+      "why": "copies of the live server's files (the parts the registry-data group names travel with --with-registry-data; the rest stays)"
     },
     {
       "what": "{server}/data/rebuild",
       "measured_mb": 61780,
-      "why": "rebuild runs and their results"
+      "why": "rebuild runs and their results (the parts the registry-data group names travel with --with-registry-data; the rest stays)"
     },
     {
       "what": "{server}/data/parity*, walkfix-ab, trustall-ab, proof-47b, rankpar-1107 and other run folders",
       "measured_mb": 48360,
-      "why": "finished comparison runs"
+      "why": "finished comparison runs (the parts the registry-data group names travel with --with-registry-data; the rest stays)"
     },
     {
       "what": "{home}/CLAUDE.md as live rules",
@@ -112,6 +112,11 @@
       "what": "{home}/skills/synced, plugins, sessions, file-history, desktop-code-sessions*, settings.json, .credentials.json",
       "measured_mb": 1288,
       "why": "account and app state of this PC, with a gateway token; the new PC makes its own"
+    },
+    {
+      "what": "{app}/.local/shiru-ui/owed-pictures-2026-11-13",
+      "measured_mb": 21.3,
+      "why": "the 44 pictures owed to the owner: he ruled on 13 Nov that they are skipped, so no open work reads them"
     }
   ],
   "entries": [
@@ -505,12 +510,19 @@
     {
       "from": "{server}/data/cloud",
       "to": "repos-local/anime-release-index/data/cloud",
-      "why": "the release store copy a rebuild packs",
+      "why": "the release store copy a rebuild packs; its key files (coolify.env, coolify-amenzb.env, ledger-token, pixeldrain-key) are left out by name and travel only by hand",
       "optional": true,
       "group": "server-data",
       "max_file_mb": 2000,
       "exclude": [
-        "**/*.bak-*"
+        "**/*.bak-*",
+        "coolify.env",
+        "coolify-amenzb.env",
+        "ledger-token",
+        "pixeldrain-key",
+        "**/*.env",
+        "**/*-key",
+        "**/*-token"
       ],
       "measured_mb": 662,
       "needed_for": [
@@ -877,7 +889,1007 @@
           "find": "history-failure-modes/owner.jsonl"
         }
       ]
+    },
+    {
+      "from": "{server}/data/live/serve/builds/pipeline-20261109-275bddf2",
+      "to": "repos-local/anime-release-index/data/live/serve/builds/pipeline-20261109-275bddf2",
+      "why": "the answers of the build the server ran until 13 Nov 14:06 (only its index/anilist part, 9.96 GB, which the matcher's tools for item 5.1 read: allowed_curated_triage.py, allowed_curated_after.py); the same build can also be pulled from the server instead",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "index/anilist/**"
+      ],
+      "max_file_mb": 2000,
+      "measured_mb": 9914.2,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**5.1 "
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/harness/local",
+      "to": "repos-local/anime-release-index/data/harness/local",
+      "why": "the inputs of the server's full check of a matcher version (the gate), exactly the files tools/daytona/gate_set.py lists on 13 Nov less the hidden test set; seed-gate copies them to the server volume when that copy must be made again; read by item 4.4 and every later matcher version",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "at-data/anizip/**",
+        "at-data/index/nyaasi_torrents.jsonl",
+        "at-data/index/toto_toto.jsonl",
+        "audit-2026-10-10/README.md",
+        "audit-2026-10-10/build-dataset.mjs",
+        "audit-2026-10-10/build-test-set.mjs",
+        "audit-2026-10-10/check-target.mjs",
+        "audit-2026-10-10/decide.mjs",
+        "audit-2026-10-10/inspect-case.mjs",
+        "audit-2026-10-10/report.mjs",
+        "audit-2026-10-10/run-cases.mjs",
+        "audit-2026-10-10/spotcheck.mjs",
+        "audit-2026-10-10/test-aggregates.mjs",
+        "audit-2026-10-10/trust-coverage.mjs",
+        "audit-2026-10-10/worker.mjs",
+        "audit-2026-10-10/acceptgate/cases-r11.jsonl",
+        "audit-2026-10-10/acceptgate/cases-r11p.jsonl",
+        "audit-2026-10-10/acceptgate/cases-r12.jsonl",
+        "audit-2026-10-10/acceptgate/cases-r13.jsonl",
+        "audit-2026-10-10/acceptgate/cases-r14.jsonl",
+        "audit-2026-10-10/acceptgate/cases-r15.jsonl",
+        "audit-2026-10-10/acceptgate/cases-r16.jsonl",
+        "audit-2026-10-10/dataset/cases-test.jsonl",
+        "audit-2026-10-10/dataset/releases.jsonl",
+        "audit-2026-10-10/lib/**",
+        "audit-2026-10-10/listing/group-listing.v2.json.gz",
+        "audit-2026-10-10/review10-r3/probe.mjs",
+        "audit-2026-10-10/round30/fixF/sf.txt",
+        "audit-2026-10-10/rules/**",
+        "audit-2026-10-10/v2/acceptgate/**",
+        "audit-2026-10-10/v2/dataset/cases-canon-v2.jsonl",
+        "audit-2026-10-10/v2/dataset/cases-fullpos-v2.jsonl",
+        "audit-2026-10-10/v2/dataset/cases-gate-v2.jsonl",
+        "audit-2026-10-10/v2/dataset/cases-m1-v2.jsonl",
+        "audit-2026-10-10/v2/gatedata/cases-hunt8-v2f.jsonl",
+        "audit-2026-10-10/v2/gatedata/cases-hunt9-v2f.jsonl",
+        "audit-2026-10-10/v2/gatedata/cases-hunt9b-v2f.jsonl",
+        "audit-2026-10-10/v2/gatedata/cases-pkpos-v2.jsonl",
+        "audit-2026-10-10/v2/gatedata/cases-r11-v2f.jsonl",
+        "audit-2026-10-10/v2/gatedata/cases-r11p-v2f.jsonl",
+        "audit-2026-10-10/v2/gatedata/cases-r12-v2f.jsonl",
+        "audit-2026-10-10/v2/gatedata/cases-r13-v2f.jsonl",
+        "audit-2026-10-10/v2/gatedata/cases-r14d-v2f.jsonl",
+        "audit-2026-10-10/v2/gatedata/cases-r15-v2f.jsonl",
+        "audit-2026-10-10/v2/gatedata/cases-r16-v2f.jsonl",
+        "audit-2026-10-10/v2/gatedata/export-headonly.mjs",
+        "audit-2026-10-10/v2/gatedata/releases-merged.jsonl",
+        "audit-2026-10-10/v2/gatedata/master-286044f6-r23gl/**",
+        "audit-2026-10-10/v2/gatedata/nzb/**",
+        "audit-2026-10-10/v2/gatedata/side-i275bddf2/**",
+        "audit-2026-10-10/v2/lib/**",
+        "audit-2026-10-10/v2/packs/cases-pkneg-v2.jsonl",
+        "audit-2026-10-10/v2/zero/**",
+        "daytona/cache/audit-data-2f26b28d92bae96c-06e4d040869d79e1.tgz",
+        "daytona/cache/audit-data-2f26b28d92bae96c-a9430e29b6311a8f.tgz",
+        "daytona/cache/audit-data-cbeabb4d934223be-c55a697a51834584.tgz",
+        "daytona/cache/audit-data-cbeabb4d934223be-c55a697a51834584.tgz.on-volume-10df09b0",
+        "daytona/cache/audit-data-cbeabb4d934223be-c55a697a51834584.tgz.on-volume-a1a2e464",
+        "daytona/cache/cases-fullpos.jsonl",
+        "daytona/cache/content-sha-memo.json",
+        "daytona/cache/gate-costs.json",
+        "daytona/cache/library-all-6bf041733d45.json.gz",
+        "daytona/cache/fpclass-master-v2/**",
+        "daytona/cache/post-small/**",
+        "git-objects/**"
+      ],
+      "max_file_mb": 4000,
+      "measured_mb": 13313.4,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**4.4 "
+        },
+        {
+          "page": "server:tools/daytona/gate_set.py",
+          "find": "'master side'"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/harness/seeder-proof/mal-top-seeder-proof-v4",
+      "to": "repos-local/anime-release-index/data/harness/seeder-proof/mal-top-seeder-proof-v4",
+      "why": "the seeder-proof corpus: three parts are gate inputs, and the whole folder is the corpus the gate and the live shards read (shiru_bench/common.py CORPUS_DIR); item 4.4",
+      "group": "registry-data",
+      "optional": false,
+      "max_file_mb": 2000,
+      "measured_mb": 1610.1,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**4.4 "
+        },
+        {
+          "page": "server:tools/daytona/shiru_bench/common.py",
+          "find": "mal-top-seeder-proof-v4"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/parity17",
+      "to": "repos-local/anime-release-index/data/parity17",
+      "why": "the two parity class files the gate reads (gate_set.py, parity classes)",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "ujp2-classified.json",
+        "run-d/classes.json"
+      ],
+      "measured_mb": 0.5,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**4.4 "
+        },
+        {
+          "page": "server:tools/daytona/gate_set.py",
+          "find": "'master side'"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data",
+      "to": "repos-local/anime-release-index/data",
+      "why": "the seven shiru-v98 case folders of the parity classes the gate reads (gate_set.py)",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "shiru-v98-n703/**",
+        "shiru-v98-rest0/**",
+        "shiru-v98-rest1/**",
+        "shiru-v98-rest2/**",
+        "shiru-v98-rest3/**",
+        "shiru-v98-rest4/**",
+        "shiru-v98-rest5/**",
+        "shiru-v98-rest6/**"
+      ],
+      "measured_mb": 43.4,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**4.4 "
+        },
+        {
+          "page": "server:tools/daytona/gate_set.py",
+          "find": "'master side'"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/rebuild/rebuild-1109",
+      "to": "repos-local/anime-release-index/data/rebuild/rebuild-1109",
+      "why": "the frozen inputs (frozen/) every matcher replay starts from (.local/matcher/tools/ab.sh) and the served base build's answers (run-full/) that 60 matcher tools compare against; matcher items 4.4, 4.5 and later, and the 4.13 trial",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "frozen/**",
+        "run-full/**"
+      ],
+      "max_file_mb": 4000,
+      "measured_mb": 3225.1,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**4.4 "
+        },
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**4.5 "
+        },
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**4.13 "
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/rebuild/dmhy-jp",
+      "to": "repos-local/anime-release-index/data/rebuild/dmhy-jp",
+      "why": "frozen pack and runs of the Japanese-site replay (Chinese-subbed copies for Japanese shows), item 4.9",
+      "group": "registry-data",
+      "optional": false,
+      "max_file_mb": 4000,
+      "measured_mb": 1535.1,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**4.9 "
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/rebuild/dmhy-replay",
+      "to": "repos-local/anime-release-index/data/rebuild/dmhy-replay",
+      "why": "frozen pack and runs of the dmhy replay, item 4.9",
+      "group": "registry-data",
+      "optional": false,
+      "max_file_mb": 4000,
+      "measured_mb": 1459.7,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**4.9 "
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/rebuild/rec-replay",
+      "to": "repos-local/anime-release-index/data/rebuild/rec-replay",
+      "why": "frozen pack and runs of the recorded-releases replay that kept replays start from, items 4.9, 5.6, 5.9",
+      "group": "registry-data",
+      "optional": false,
+      "max_file_mb": 4000,
+      "measured_mb": 1480.6,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**4.9 "
+        },
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**5.6 "
+        },
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**5.9 "
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/rebuild/usenet-dead",
+      "to": "repos-local/anime-release-index/data/rebuild/usenet-dead",
+      "why": "frozen pack and runs of the dead-torrents-with-Usenet-posts replay, item 5.9",
+      "group": "registry-data",
+      "optional": false,
+      "max_file_mb": 4000,
+      "measured_mb": 1428.4,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**5.9 "
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/rebuild/kiratto",
+      "to": "repos-local/anime-release-index/data/rebuild/kiratto",
+      "why": "frozen pack and pairs of the Kiratto sequel replay (held-replay tools/after_hold_check.mjs), item 5.6",
+      "group": "registry-data",
+      "optional": false,
+      "max_file_mb": 4000,
+      "measured_mb": 1417.9,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**5.6 "
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/rebuild/r22",
+      "to": "repos-local/anime-release-index/data/rebuild/r22",
+      "why": "torrent packs and pair lists the matcher tools feed to replays (c1-chain.sh: torrents-r26.tgz, pairs-c1-848.txt, and about 25 other pair lists), item 4.4",
+      "group": "registry-data",
+      "optional": false,
+      "max_file_mb": 2000,
+      "measured_mb": 312.1,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**4.4 "
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/rebuild/ab",
+      "to": "repos-local/anime-release-index/data/rebuild/ab",
+      "why": "the 13 Nov replay arms whose results are unread (season search, line, One Piece after): .local/matcher/tools/affected_next.py; item 4.4",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "seasonsearch1113-*/**",
+        "line1113-*/**",
+        "after1113-onepiece-*/**"
+      ],
+      "max_file_mb": 2000,
+      "measured_mb": 1515.6,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**4.4 "
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/rebuild/sxpack",
+      "to": "repos-local/anime-release-index/data/rebuild/sxpack",
+      "why": "the pair lists the matcher replays name (pairs*.txt; the rest of the folder is not read), item 4.4",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "pairs*.txt"
+      ],
+      "measured_mb": 1.1,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**4.4 "
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/parity27",
+      "to": "repos-local/anime-release-index/data/parity27",
+      "why": "the 48 parity pack shards every comparison run reads (run_pipeline_parity.py --pack) and the two 13 Nov comparison runs parity_rows_by_name.py compares (the other 14.6 GB of old runs stay); items 4.4, 5.71",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "pack-*.jsonl.gz",
+        "run-np27-next1113-638ff2c/**",
+        "run-np27-after1113-164f098/**"
+      ],
+      "max_file_mb": 2000,
+      "measured_mb": 3986.1,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**4.4 "
+        },
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**5.71 "
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/pack-frozen/inputs-r9",
+      "to": "repos-local/anime-release-index/data/pack-frozen/inputs-r9",
+      "why": "the frozen inputs of the parity runs (fix1113-parity.sh --frozen; server_job.sh seed-parity), item 4.4",
+      "group": "registry-data",
+      "optional": false,
+      "max_file_mb": 2000,
+      "measured_mb": 563.0,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**4.4 "
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/harness/local/abtest-2026-10-10/rest-1f1fca45",
+      "to": "repos-local/anime-release-index/data/harness/local/abtest-2026-10-10/rest-1f1fca45",
+      "why": "library-all.json, packed into every comparison run (run_pipeline_parity.py); item 4.4",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "library-all.json"
+      ],
+      "measured_mb": 47.2,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**4.4 "
+        },
+        {
+          "page": "server:tools/daytona/run_pipeline_parity.py",
+          "find": "library-all.json"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/harness/local/daytona",
+      "to": "repos-local/anime-release-index/data/harness/local/daytona",
+      "why": "the rented-machine tool folder beside the pool (tools/; the pool itself is in the base part)",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "tools/**"
+      ],
+      "measured_mb": 1.0,
+      "needed_for": [
+        {
+          "page": "server:tools/daytona/shiru_bench/pool.py",
+          "find": "budget.json"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/parity-collect",
+      "to": "repos-local/anime-release-index/data/parity-collect",
+      "why": "the staged crawl data a rebuild lays over the store (run_pipeline_rebuild.py STAGED); R274 and item 4.13",
+      "group": "registry-data",
+      "optional": false,
+      "max_file_mb": 2000,
+      "measured_mb": 701.0,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**4.13 "
+        },
+        {
+          "page": "server:tools/daytona/run_pipeline_rebuild.py",
+          "find": "parity-collect"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/live/serve/live",
+      "to": "repos-local/anime-release-index/data/live/serve/live",
+      "why": "the live server's release files a fresh rebuild packs (run_pipeline_rebuild.py) and the held-replay tools read; R274 and item 4.13",
+      "group": "registry-data",
+      "optional": false,
+      "max_file_mb": 2000,
+      "measured_mb": 328.9,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**4.13 "
+        },
+        {
+          "page": "server:tools/daytona/run_pipeline_rebuild.py",
+          "find": "live/serve/live"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/live/serve",
+      "to": "repos-local/anime-release-index/data/live/serve",
+      "why": "the small state files beside live/ (current.json, the cloud, events and scheduler files) a rebuild reads; R274",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "current.json",
+        "cloud/**",
+        "events/**",
+        "scheduler/**"
+      ],
+      "measured_mb": 10.7,
+      "needed_for": [
+        {
+          "page": "server:tools/daytona/run_pipeline_rebuild.py",
+          "find": "live/serve/live"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data",
+      "to": "repos-local/anime-release-index/data",
+      "why": "the store's release and parse files a rebuild and the known-groups inputs read (releases.jsonl, parsed.jsonl, at-evidence-serve.jsonl); R274",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "releases.jsonl",
+        "parsed.jsonl",
+        "at-evidence-serve.jsonl"
+      ],
+      "max_file_mb": 2000,
+      "measured_mb": 933.4,
+      "needed_for": [
+        {
+          "page": "server:tools/daytona/run_pipeline_rebuild.py",
+          "find": "\"releases.jsonl\""
+        },
+        {
+          "page": "server:scripts/known-groups-inputs.mjs",
+          "find": "parsed.jsonl"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/harness/tmp/load",
+      "to": "repos-local/anime-release-index/data/harness/tmp/load",
+      "why": "the server copy the load tests run on rented machines (tools/load/box-script.sh, run_load.py --data); items 5.55, 5.56, 6.20",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "copy.tar.zst"
+      ],
+      "max_file_mb": 2000,
+      "measured_mb": 520.0,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**5.55 "
+        },
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**5.56 "
+        },
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**6.20 "
+        },
+        {
+          "page": "server:tools/load/box-script.sh",
+          "find": "copy.tar.zst"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/harness/tmp/load/pass",
+      "to": "repos-local/anime-release-index/data/harness/tmp/load/pass",
+      "why": "item 5.1's samples: the 1,203-list sample (trust20k, read by trust544_read.py and allowed_curated_triage.py), the \"Allowed\" curated sample and the answers pack listcheck.sh adds",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "trust20k-95d9a73c-20261111T175421/**",
+        "allowed1206-960bb407-20261112T170455/**",
+        "answers-20261109-root.tgz"
+      ],
+      "max_file_mb": 2000,
+      "measured_mb": 116.3,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**5.1 "
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/harness/tmp/trust-pc-20261112/in/anizip",
+      "to": "repos-local/anime-release-index/data/harness/tmp/trust-pc-20261112/in/anizip",
+      "why": "the one show file the Pokémon title judge reads (pokemon_title_judge.py: 527.json); items 5.2, 5.3",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "527.json"
+      ],
+      "measured_mb": 0.3,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**5.2 "
+        },
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**5.3 "
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/harness/tv-remediation-corpus",
+      "to": "repos-local/anime-release-index/data/harness/tv-remediation-corpus",
+      "why": "the TV corpus uploaded to the self-test machines of every server check (run_selftests.py, shiru_bench/tv_corpus.py)",
+      "group": "registry-data",
+      "optional": false,
+      "max_file_mb": 2000,
+      "measured_mb": 122.5,
+      "needed_for": [
+        {
+          "page": "server:tools/daytona/shiru_bench/tv_corpus.py",
+          "find": "tv-remediation-corpus"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/_pd-gate-copy",
+      "to": "repos-local/anime-release-index/data/_pd-gate-copy",
+      "why": "the record of which gate sets are archived on pixeldrain (65 sets, checked), to fetch one back if item 6.4 needs it",
+      "group": "registry-data",
+      "optional": false,
+      "measured_mb": 0.6,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**6.4 "
+        }
+      ]
+    },
+    {
+      "from": "{server}/.local/matcher",
+      "to": "repos-local/anime-release-index/.local/matcher",
+      "why": "the matcher chat's whole folder: tools, notes, replay lists and results the matcher items read (job e; the base part carries only its tools, notes and 13 Nov files under 5 MB)",
+      "group": "registry-data",
+      "optional": false,
+      "max_file_mb": 2000,
+      "measured_mb": 396.6,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**4.4 "
+        },
+        {
+          "page": "app:docs/foundation/handbook/06-where-each-chat-left-off.md",
+          "find": "<server>/.local/matcher/state.md"
+        }
+      ]
+    },
+    {
+      "from": "{server}/.claude/worktrees/matcher-batch5-64cb80/.local-recover",
+      "to": "repos-local/anime-release-index/.local/parked-work/matcher-after-1113-untracked/.local-recover",
+      "why": "the stopped matcher chat's files that are in no commit (probe and patch scripts), beside its branch bundle",
+      "group": "registry-data",
+      "optional": true,
+      "measured_mb": 0.1,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/06-where-each-chat-left-off.md",
+          "find": "claude/matcher-after-1113"
+        }
+      ]
+    },
+    {
+      "from": "{server}/.claude/worktrees/matcher-batch5-64cb80/src/shiru/.local/experiments",
+      "to": "repos-local/anime-release-index/.local/parked-work/matcher-after-1113-untracked/src/shiru/.local/experiments",
+      "why": "the stopped matcher chat's experiments that are in no commit, beside its branch bundle",
+      "group": "registry-data",
+      "optional": true,
+      "measured_mb": 0.2,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/06-where-each-chat-left-off.md",
+          "find": "claude/matcher-after-1113"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/coordinator-audit-2026-11-13",
+      "to": "repos-local/Shiru/.local/coordinator-audit-2026-11-13",
+      "why": "the 13 Nov coordinator folder in place: the four stop notes the start briefs are made from, the waiting and reading scripts the handbook names, the status reads and the audits (the base part carries only two scripts and the owner's messages; the history part puts a copy under old-pc-archive)",
+      "group": "registry-data",
+      "optional": false,
+      "max_file_mb": 100,
+      "measured_mb": 52.7,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/06-where-each-chat-left-off.md",
+          "find": "coordinator-audit-2026-11-13/parked/app.md"
+        },
+        {
+          "page": "app:docs/foundation/handbook/04-recurring-jobs.md",
+          "find": "coord-live-reads.py"
+        },
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**9.47 "
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/code-reduction",
+      "to": "repos-local/Shiru/.local/code-reduction",
+      "why": "the installer and look scripts and notes at the top of the code-reduction folder and the e45 look's own scripts (its pictures and the episode file stay; the episode is carried by hand) (the installer steps of the app's start brief)",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "*",
+        "e45-look/*"
+      ],
+      "max_file_mb": 5,
+      "measured_mb": 1.0,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/04-recurring-jobs.md",
+          "find": "e45-installer-and-look.sh"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/shiru-ui",
+      "to": "repos-local/Shiru/.local/shiru-ui",
+      "why": "the look notes, the parked looks, the small-piece pictures the start brief names and the first real download's pictures (the base part carries the look scripts and the Settings rubric; the owner-message read-outs stay, the base part carries his messages; the owed pictures stay: the owner skipped them on 13 Nov); item 9.36",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "*.md",
+        "*.txt",
+        "parked/**",
+        "runs/small-piece-1113-145547/**",
+        "runs/real-download-1113-055700/**"
+      ],
+      "max_file_mb": 20,
+      "measured_mb": 21.0,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**9.36 "
+        },
+        {
+          "page": "app:docs/foundation/handbook/06-where-each-chat-left-off.md",
+          "find": "small-piece-1113-145547"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/final-decisions-audit-2026-11-11",
+      "to": "repos-local/Shiru/.local/final-decisions-audit-2026-11-11",
+      "why": "the nothing-final audit (closing table and server cases) and its measure/ folder two held-replay tools read (rolling_held_check.py, zero_seeded_triage.py), without its old index copy, its live-list copies and the two lists over 20 MB",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "*.md",
+        "*.txt",
+        "*.py",
+        "measure/**"
+      ],
+      "exclude": [
+        "index-cf7c8c94/**"
+      ],
+      "max_file_mb": 20,
+      "measured_mb": 4.4,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "`nothing-final audit Sn`"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/held-replay",
+      "to": "repos-local/Shiru/.local/held-replay",
+      "why": "the four 13 Nov results open work names and the pixeldrain archive list (the base part carries the tools and the decisions record)",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "r294-stale-20261113-0630.json",
+        "r295-dryrun-20261113-0808.json",
+        "continuing-entries-20261113-0930.read.txt",
+        "stale-table-20261113.txt",
+        "pixeldrain-archives-20261112.md"
+      ],
+      "measured_mb": 0.4,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "held-replay/r294-stale-20261113-0630.json"
+        },
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "held-replay/stale-table-20261113.txt"
+        },
+        {
+          "page": "app:docs/foundation/handbook/05-facts-worth-knowing.md",
+          "find": "pixeldrain-archives-20261112.md"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/owner-proxy-decisions-2026-11-07.md",
+      "to": "repos-local/Shiru/.local/owner-proxy-decisions-2026-11-07.md",
+      "why": "the decisions log open work cites as \"decisions log 65n\" (entries 651-654), which open items such as 1.38, 2.1 and 4.6 cite",
+      "group": "registry-data",
+      "optional": false,
+      "measured_mb": 0.6,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "decisions log 65n"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/untrusted-security-audit-2026-11-11",
+      "to": "repos-local/Shiru/.local/untrusted-security-audit-2026-11-11",
+      "why": "the security audit's write-up and the server fix requests open work cites (the base part carries its five attack tools); items 1.9, 6.23",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "*.md"
+      ],
+      "measured_mb": 0.1,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "`security audit`, `server-fix-requests`"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/owner-rules-audit-2026-11-12",
+      "to": "repos-local/Shiru/.local/owner-rules-audit-2026-11-12",
+      "why": "the rules audit open work cites as \"rules audit Rnnn\" (ora-audit.md) with its notes and tables",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "*.md",
+        "*.txt",
+        "*.json"
+      ],
+      "measured_mb": 0.6,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "owner-rules-audit-2026-11-12/ora-audit.md"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/foundation-choices",
+      "to": "repos-local/Shiru/.local/foundation-choices",
+      "why": "the confirm pages open work points to (choices-2.html); item 9.21",
+      "group": "registry-data",
+      "optional": false,
+      "measured_mb": 0.2,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**9.21 "
+        },
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": ".local/foundation-choices"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/coordinator-audit-2026-11-12",
+      "to": "repos-local/Shiru/.local/coordinator-audit-2026-11-12",
+      "why": "the parking notes and archive decisions open work cites as \"parked/<name> N\"",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "**/*.md"
+      ],
+      "measured_mb": 0.1,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": ".local/coordinator-audit-2026-11-12/parked/"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/owner-was-right-audit-2026-11-12",
+      "to": "repos-local/Shiru/.local/owner-was-right-audit-2026-11-12",
+      "why": "the owner-was-right audit open work cites (owr-cases.md and its parts)",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "*.md"
+      ],
+      "measured_mb": 0.1,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "owr-cases.md"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/app-audit-2026-11-10",
+      "to": "repos-local/Shiru/.local/app-audit-2026-11-10",
+      "why": "the app audit of 10 Nov open work cites as \"app audit 10 Nov (...)\" (its findings and notes) and the walk list new-worktree.ps1 appends to",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "*.md",
+        "*.txt",
+        "*.json",
+        "walk/junctions-to-unlink.txt"
+      ],
+      "measured_mb": 0.3,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "`app audit 10 Nov (...)`"
+        },
+        {
+          "page": "app:docs/foundation/handbook/04-recurring-jobs.md",
+          "find": "junctions-to-unlink.txt"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/app-tests-audit-2026-11-11",
+      "to": "repos-local/Shiru/.local/app-tests-audit-2026-11-11",
+      "why": "the app-tests audit item 9.41 reads",
+      "group": "registry-data",
+      "optional": false,
+      "measured_mb": 0.2,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "**9.41 "
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/half-built-audit-2026-11-12",
+      "to": "repos-local/Shiru/.local/half-built-audit-2026-11-12",
+      "why": "the half-built audit open work cites as HBnn (hb-findings.md, its logs and its script), without its copies of the code and the owner-message read-out",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "*.md",
+        "*.py",
+        "hb-log-*.txt"
+      ],
+      "measured_mb": 0.1,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "half-built-audit-2026-11-12/hb-findings.md"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/scripts",
+      "to": "repos-local/Shiru/.local/scripts",
+      "why": "the owner-message reader the handbook names and the record reader of the pixeldrain gate archive (the base part carries the other handbook scripts)",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "extract-owner-messages-full.py",
+        "delete_archived_gate_sets.py"
+      ],
+      "measured_mb": 0.1,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/04-recurring-jobs.md",
+          "find": "extract-owner-messages-full.py"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/jobs",
+      "to": "repos-local/Shiru/.local/jobs",
+      "why": "the coordinator's other coord-* scripts and the deploy wait log the start brief names (the base part carries the five the handbook names; no other log)",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "coord-*.sh",
+        "coord-*.py",
+        "coord-*.mjs",
+        "coord-deploy5-1113/wait-run-end2.log"
+      ],
+      "measured_mb": 0.1,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/06-where-each-chat-left-off.md",
+          "find": "coord-deploy5-1113"
+        }
+      ]
     }
   ],
-  "helper_file_audit": "done 13 Nov 2026 16:30: 1,516 spent helper files of the coordinator were removed from the old PC (kept in one archive there, which does not travel); the three entries once flagged here carry only what the handbook names"
+  "helper_file_audit": "done 13 Nov 2026 16:30: 1,516 spent helper files of the coordinator were removed from the old PC (kept in one archive there, which does not travel); the three entries once flagged here carry only what the handbook names",
+  "branch_bundles": [
+    {
+      "repo": "app",
+      "branch": "claude/short-words-1113",
+      "tip": "1e15d022c",
+      "file": "weekend-app-short-words-1113.bundle",
+      "why": "R338: dates and the clock follow the patterns set by hand in Windows; one commit, never built (start brief: the app, step 1)",
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/06-where-each-chat-left-off.md",
+          "find": "claude/short-words-1113"
+        }
+      ]
+    },
+    {
+      "repo": "server",
+      "branch": "claude/server-answers-1113",
+      "tip": "097108b1",
+      "file": "weekend-server-answers-1113.bundle",
+      "why": "the server chat's two commits on the reason an answer carries (start brief: the server)",
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/06-where-each-chat-left-off.md",
+          "find": "claude/server-answers-1113"
+        }
+      ]
+    },
+    {
+      "repo": "server",
+      "branch": "claude/matcher-after-1113",
+      "tip": "370e7ee3",
+      "file": "weekend-server-matcher-after-1113.bundle",
+      "why": "the matcher chat's next pieces, head is work in progress (start brief: the matcher; its files in no commit are in matcher-after-1113-untracked/ beside it in the server repo's .local/parked-work)",
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/handbook/06-where-each-chat-left-off.md",
+          "find": "claude/matcher-after-1113"
+        }
+      ]
+    }
+  ]
 }

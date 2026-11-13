@@ -93,6 +93,11 @@ A push to `master` is then refused with "Push refused: master is frozen while th
 
 The owner's stop from his phone: a file named `STOP` on the branch `control` of the app repo on GitHub. The watcher reads it every round and stops everything.
 
+**His orders, kept outside the chats (R380).** `orders.py` reads what he typed from the chats' record files and keeps one entry per order (one per reply block), so none gets lost in a long chat; the page `state/orders-open.md` lists the ones still open (the PC's scheduler rewrites it every 5 minutes).
+At the start of work, and before you ever say "everything is answered": `python docs/foundation/autopilot/tools/orders.py scan && python docs/foundation/autopilot/tools/orders.py open` (exit 1 = some are open longer than 15 minutes).
+An order is closed only by `orders.py done <id> --how "<what was done, where it can be seen>"` (a file, a commit, a rule number or the time of your reply), by `orders.py placed <id> --ref <R-number, open-work item, weekend-list item or ledger entry>`, or by itself when a later line of the decisions page or the open-work list quotes 8 of his words in a row.
+It only reads the records: it never writes into a chat and never reads what a chat replied.
+
 ## 5. From picked to done
 
 1. **Start** (refused while stopped, for an item that is not green or read, after two failed tries, or when that chat already has an item open):
@@ -129,6 +134,12 @@ The owner's stop from his phone: a file named `STOP` on the branch `control` of 
    Two failed tries park the item by themselves. To park it yourself: `python docs/foundation/autopilot/tools/worklist.py park <id> --why "<why, and what was tried>"`. Then take the next green item.
 
 **Never:** a push to `master`, a deploy, a Coolify value, a matcher version switched on, a deleted folder outside your scratch folder. Where the set-up tool installed the delete guard, a recursive delete of a folder that holds a folder link, of a repo root or home, or of a path written with a variable or a wildcard is refused before it runs ("write the exact path"); check one by hand with `python docs/foundation/autopilot/tools/delete_guard.py --shell bash "<command>"`.
+
+**Four exact checks on files and commands** (his "yes" of 13 Nov, R380; none reads your replies):
+- **Times:** a commit (and `check.py`) is refused when a line you add to a foundation page states a past moment later than the clock plus 2 minutes ("since 13 Nov 16:10" at 16:01). Run `date` and write the time it shows. Check by hand: `python docs/foundation/autopilot/tools/timecheck.py`.
+- **State lines:** a bullet you add to `03-state.md` or to a parked note is refused when it names no source in backticks, no time you read it ("read 17:39"), and is not marked "reported by <who>, not checked". Add one. Check by hand: `python docs/foundation/autopilot/tools/statecheck.py`.
+- **Looking outside:** a web search, page fetch or browser visit is refused once when the project's own pages mention its words; the refusal names up to five files and lines. Read them; the same call again within 30 minutes goes through.
+- **Helpers:** starting a helper with a prompt of 600 characters or more is refused unless the prompt names an existing file with "brief" in its name. Write the brief to `.local/briefs/<name>-brief.md` and name it, so a restart can start the helper again.
 
 ## 6. When a breaker stops everything
 

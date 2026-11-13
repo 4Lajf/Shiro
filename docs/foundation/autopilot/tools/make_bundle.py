@@ -1,8 +1,17 @@
-"""Pack what a fresh PC needs beside the two GitHub repos into one zip.
+"""Pack what a fresh PC needs beside the two GitHub repos into one zip (or two: the heavy data in a second one).
 
 usage:
-  python make_bundle.py --dry-run [--with-keys] [--with-history] [--with-server-data]
-  python make_bundle.py --out <file.zip> [--with-keys] [--with-history] [--with-server-data] [--force]
+  python make_bundle.py --dry-run [--with-keys] [--with-history] [--with-server-data] [--with-registry-data]
+  python make_bundle.py --out <file.zip> [--out-data <data.zip>] [--with-keys] [--with-history] [--with-server-data]
+                        [--with-registry-data] [--force]
+
+--with-registry-data  also packs the recorded data the waiting fixes of the registry read (tens of GB; the owner's word
+                      of 13 Nov: "all of the registry is weekend work"). It switches on the server data copies too.
+--out-data            puts the two data groups (server-data, registry-data) into this second zip; the first zip then
+                      holds only the notes, tools, rules and keys and stays small. setup_pc.py takes it as --zip-data.
+Work that exists only on this PC as a git branch (listed under branch_bundles in the list) is packed as a git bundle
+made at pack time into repos-local/Shiru/.local/parked-work/, with a line for each in that folder's README.md; a branch
+that is on GitHub already is not bundled.
 
 What goes in is read from ../bundle-include.json. The zip holds, each under a top folder that says where it goes:
   repos-local/Shiru/...               files for the app repo's folder (its .local notes and tools)
@@ -18,7 +27,9 @@ What goes in is read from ../bundle-include.json. The zip holds, each under a to
 Never packed: node_modules, .git, .claude and .cursor folders, build output, chat transcripts, links and junctions (listed
 as skipped, never followed), files named CLAUDE.md or AGENTS.md (a chat would load them as live rules; only entries marked
 rules_file may carry one), the old PC's account state (settings, plugins, scheduled tasks, retired hooks), anything that
-looks like a key outside the keys group, files over the size limit unless the list raises it.
+looks like a key outside the keys group (also *.env, *-key and Cookies files), the hidden test sets (any folder named
+holdout or holdout-...: never walked into), video files (real episodes never travel), files over the size limit unless the
+list raises it.
 Exit codes: 0 fine, 1 something the list needs is missing, 3 bad usage, 4 the tool itself broke.
 """
 from __future__ import annotations
@@ -67,12 +78,21 @@ HOME_NEVER_DIRS = {'retired', 'scheduled-tasks', 'plugins', 'sessions', 'session
                    'statsig', 'todos', 'ide', 'desktop-code-sessions', 'desktop-code-sessions-backups', 'backups', 'cache'}
 HOME_NEVER_FILES = {'settings.json', 'settings.local.json', '.credentials.json', '.claude.json', 'policy-limits.json',
                     'remote-settings.json', 'mcp-needs-auth-cache.json'}
-GROUPS = ('base', 'keys', 'history', 'server-data')
+GROUPS = ('base', 'keys', 'history', 'server-data', 'registry-data')
+DATA_GROUPS = ('server-data', 'registry-data')     # the heavy groups: into the second zip when --out-data is given
 SKIP_SUFFIXES = {'.exe': 'build output', '.msi': 'build output', '.blockmap': 'build output', '.asar': 'build output',
                  '.pyc': 'Python build output', '.dll': 'build output', '.node': 'build output'}
+VIDEO_SUFFIXES = {'.mkv', '.mp4', '.avi', '.m2ts', '.wmv', '.flv', '.mov'}
+# A hidden test set: a folder named holdout or holdout-<anything>. Never walked into, never opened, never packed.
+HIDDEN_TEST_RE = re.compile(r'^holdout($|[-_.])', re.I)
+# Already compressed: stored as they are whatever their size (deflating them again costs time and gains nothing).
+COMPRESSED_SUFFIXES = {'.gz', '.tgz', '.zst', '.xz', '.bz2', '.7z', '.zip', '.br', '.png', '.jpg', '.jpeg', '.webp',
+                       '.webm', '.bundle'}
 TRANSCRIPT_RE = re.compile(r'^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|agent-[0-9a-f]{6,})\.jsonl$', re.I)
 KEYLIKE = ['*.key', 'key-*', '*token', '*token.txt', '*token.json', 'relay-token', 'credentials*.json', '.credentials.json',
-           '.env', '*.pem', 'id_rsa*', 'id_ed25519*']
+           '.env', '*.env', '*-key', '*.pem', 'id_rsa*', 'id_ed25519*', 'cookies', 'cookies-journal', 'cookies.sqlite*']
+PARKED_README = 'repos-local/Shiru/.local/parked-work/README.md'
+PARKED_DIR = 'repos-local/Shiru/.local/parked-work'
 TEXT_SUFFIXES = {'.md', '.py', '.mjs', '.cjs', '.js', '.sh', '.ps1', '.json', '.txt', '.html', '.tsv', '.yml', '.yaml', '.toml'}
 DEFAULT_MAX_FILE_MB = 100
 DEFAULT_STORE_OVER_MB = 50
@@ -146,6 +166,25 @@ def glob_match(rel: str, pattern: str) -> bool:
             i += 1
         rx = _glob_cache[pattern] = re.compile('^' + out + '$', re.I)
     return bool(rx.match(rel))
+
+
+def could_hold(dir_rel: str, pattern: str) -> bool:
+    """Can a file under the folder dir_rel match pattern? Lets the walk skip folders no include pattern reaches."""
+    d, p = dir_rel.split('/'), pattern.split('/')
+    for i, seg in enumerate(d):
+        if i >= len(p):
+            return False
+        if '**' in p[i]:
+            return True
+        if i == len(p) - 1:          # the pattern's last part names files at this depth, not folders
+            return False
+        if not glob_match(seg, p[i]):
+            return False
+    return True
+
+
+def is_hidden_test(parts) -> bool:
+    return any(HIDDEN_TEST_RE.match(x) for x in parts)
 
 
 def looks_like_key(name: str) -> bool:
@@ -222,6 +261,8 @@ def collect_entry(entry: dict, paths: dict, global_max_mb: float):
         return None
     if is_link(src):
         return files, skipped, [posix(src)], False
+    if is_hidden_test(src.parts[:-1] if src.is_file() else src.parts):
+        return files, [(posix(src), 'a hidden test set: never packed, never opened (the owner carries it by hand)')], links, False
     if not src.exists():
         return files, skipped, links, True
 
@@ -245,6 +286,9 @@ def collect_entry(entry: dict, paths: dict, global_max_mb: float):
         suf = fp.suffix.lower()
         if suf in SKIP_SUFFIXES:
             skipped.append((posix(fp), SKIP_SUFFIXES[suf]))
+            return
+        if suf in VIDEO_SUFFIXES:
+            skipped.append((posix(fp), 'a video file: real episode files never travel'))
             return
         if group != 'keys' and looks_like_key(name):
             skipped.append((posix(fp), 'looks like a key: keys go only through the keys list with --with-keys'))
@@ -279,6 +323,11 @@ def collect_entry(entry: dict, paths: dict, global_max_mb: float):
             if d in SKIP_DIRS:
                 skipped.append((posix(full), SKIP_DIRS[d]))
                 continue
+            if include and not any(could_hold(rel, p) for p in include):
+                continue        # no include pattern reaches into this folder: do not go down
+            if HIDDEN_TEST_RE.match(d):
+                skipped.append((posix(full), 'a hidden test set: never packed, never opened (the owner carries it by hand)'))
+                continue
             why = home_never(full / 'x')
             if why:
                 skipped.append((posix(full), why))
@@ -286,8 +335,6 @@ def collect_entry(entry: dict, paths: dict, global_max_mb: float):
             if any(p.endswith('/**') and glob_match(rel, p[:-3]) for p in exclude):
                 skipped.append((posix(full), 'left out by the list'))
                 continue
-            if include and not any(('/' in p or '**' in p) for p in include):
-                continue        # include patterns that name only top-level files: do not go down
             keep.append(d)
         dirnames[:] = keep
         for f in sorted(filenames):
@@ -324,11 +371,69 @@ def git_out(repo: Path, *args) -> str:
         return ''
 
 
+def git_run(repo: Path, *args, timeout=600):
+    try:
+        r = subprocess.run(['git', '-C', str(repo), *args], capture_output=True, text=True, timeout=timeout,
+                           encoding='utf-8', errors='replace')
+        return r.returncode, (r.stdout or '').strip(), (r.stderr or '').strip()
+    except (OSError, subprocess.SubprocessError) as e:
+        return None, '', str(e)
+
+
+def branch_status(b: dict, paths: dict) -> dict:
+    """What packing would do with one branch of branch_bundles: bundle it, or why not. Reads git only; writes nothing."""
+    repo = Path(paths['app'] if b['repo'] == 'app' else paths['server'])
+    out = {'spec': b, 'repo': repo, 'to': f'{PARKED_DIR}/{b["file"]}', 'bundle': False}
+    code, tip, _ = git_run(repo, 'rev-parse', '--verify', '-q', f'refs/heads/{b["branch"]}^{{commit}}')
+    if code != 0 or not tip:
+        out['why'] = 'the branch is not in the repo on this PC (merged and deleted, or never here): nothing to bundle'
+        return out
+    out['tip'] = tip
+    code, remotes, _ = git_run(repo, 'branch', '-r', '--contains', tip)
+    if remotes:
+        out['why'] = f'already on GitHub ({remotes.splitlines()[0].strip()}, as of this PC\'s last fetch): no bundle needed'
+        return out
+    base = 'refs/remotes/origin/master' if git_run(repo, 'rev-parse', '--verify', '-q', 'refs/remotes/origin/master')[0] == 0 \
+        else 'refs/heads/master'
+    _, ahead, _ = git_run(repo, 'rev-list', '--count', f'{base}..{tip}')
+    out.update(bundle=True, base=base, ahead=ahead,
+               why=f'on no remote: {ahead} commit(s) over {base.split("/", 2)[-1]}'
+                   + ('' if tip.startswith(b.get('tip', '')) else f'; its tip moved from {b.get("tip")} to {tip[:10]}'))
+    return out
+
+
+def make_branch_bundles(statuses: list, tmpdir: Path) -> list:
+    """-> [(status, bundle Path or None, error)]: git bundles made at pack time into tmpdir."""
+    made = []
+    for s in statuses:
+        if not s['bundle']:
+            continue
+        f = tmpdir / s['spec']['file']
+        code, _, err = git_run(s['repo'], 'bundle', 'create', str(f), f'refs/heads/{s["spec"]["branch"]}', f'^{s["base"]}')
+        made.append((s, f if code == 0 and f.is_file() else None, '' if code == 0 else err[-300:]))
+    return made
+
+
+def parked_readme_lines(made: list) -> str:
+    lines = ['', '## Work that was only on the old PC (bundled when this zip was made)', '',
+             '| File | Repo | Branch and tip | What it is |', '|---|---|---|---|']
+    for s, f, err in made:
+        if f is None:
+            continue
+        b = s['spec']
+        lines.append(f'| {b["file"]} | {"app" if b["repo"] == "app" else "server"} | refs/heads/{b["branch"]} at '
+                     f'{s["tip"][:10]} | {b["why"]} |')
+    lines += ['', 'To pick one up in its repo: `git fetch <this folder>/<file> refs/heads/<branch>:refs/heads/<branch>` '
+              '(its base is on GitHub\'s master, so a fresh clone has it).', '']
+    return '\n'.join(lines)
+
+
 def plan(paths: dict, include_file: Path, with_keys: bool, with_server_data: bool, global_max_mb: float,
-         with_history: bool = False) -> dict:
+         with_history: bool = False, with_registry_data: bool = False) -> dict:
     spec = json.loads(include_file.read_text(encoding='utf-8'))
+    with_server_data = with_server_data or with_registry_data     # the registry's data includes the server data copies
     groups = {'base'} | ({'keys'} if with_keys else set()) | ({'server-data'} if with_server_data else set()) \
-        | ({'history'} if with_history else set())
+        | ({'history'} if with_history else set()) | ({'registry-data'} if with_registry_data else set())
     entries, all_skipped, all_links, missing, problems, off = [], [], [], [], [], []
     seen = set()
     for e in spec['entries']:
@@ -356,8 +461,14 @@ def plan(paths: dict, include_file: Path, with_keys: bool, with_server_data: boo
                         'bytes': sum(f[2] for f in uniq)})
         all_skipped += skipped
         all_links += links
+    branches = []
+    for b in spec.get('branch_bundles', []):
+        for k in ('repo', 'branch', 'file', 'why', 'needed_for'):
+            if k not in b:
+                raise Usage(f'a branch_bundles line in {include_file.name} has no "{k}"')
+        branches.append(branch_status(b, paths))
     return {'entries': entries, 'skipped': all_skipped, 'links': all_links, 'missing_optional': missing,
-            'problems': problems, 'off': off, 'groups': sorted(groups)}
+            'problems': problems, 'off': off, 'groups': sorted(groups), 'branches': branches}
 
 
 def count_hardcoded(entries, paths: dict) -> dict:
@@ -369,8 +480,8 @@ def count_hardcoded(entries, paths: dict) -> dict:
     counts = {r: 0 for r in roots}
     files_with = {r: 0 for r in roots}
     for ent in entries:
-        if ent['entry'].get('group') == 'keys':
-            continue
+        if ent['entry'].get('group') == 'keys' or ent['entry'].get('group') in DATA_GROUPS:
+            continue        # keys are never opened; recorded data is not a tool or a note that looks for a folder
         for src, _, size, _ in ent['files']:
             if src.suffix.lower() not in TEXT_SUFFIXES or size > 2 * 1048576:
                 continue
@@ -406,112 +517,224 @@ old PC, the guard checks, the working rules for chats, and (only if it was made 
 5. Keys: if this zip has a keys folder, setup_pc.py puts each key file where the tools look for it and prints only its
    name and size. Never send this zip to anyone.
 
+6. The recorded data (only if the zip was made with --with-server-data or --with-registry-data) may be in a second zip
+   made with --out-data. Give it to setup as --zip-data <that zip> next to --zip; MANIFEST.json says whether one was made.
+   Unpacked, the data needs about as much free disk as the zip's size again.
+
 MANIFEST.json lists every packed file with its size and checksum; preflight.py --manifest checks the placed files
 against it.
 """
 
+DATA_README_TEXT = """READ ME FIRST (the data zip)
 
-def build_zip(p: dict, out: Path, paths: dict, store_over_mb: float, with_keys: bool, include_file: Path, hard: dict) -> dict:
+This second zip holds only recorded data for the server repo's folder (the site listing copies and the data the waiting
+fixes of the registry read). It is placed by setup_pc.py together with the first zip:
+     python kit/setup_pc.py --zip <the first zip> --zip-data <this zip> --root <folder for the repos>
+(kit/ is in the first zip). MANIFEST.json here lists every file with its size and checksum. It holds no key: the key
+files of data/cloud are left out by name and travel by hand.
+"""
+
+
+class _ZipWriter:
+    """One zip being written: files streamed in with their checksum, stored without compressing when large or already
+    compressed."""
+
+    def __init__(self, out: Path, store_over: float):
+        self.out = out
+        self.part = out.with_name(out.name + '.part')
+        self.store_over = store_over
+        self.zf = zipfile.ZipFile(self.part, 'w', allowZip64=True)
+        self.files = []
+
+    def put_file(self, src: Path, arc: str, size: int, mtime: float, group: str):
+        ct = zipfile.ZIP_STORED if (size > self.store_over or src.suffix.lower() in COMPRESSED_SUFFIXES) \
+            else zipfile.ZIP_DEFLATED
+        dt = _dt.datetime.fromtimestamp(max(mtime, 315532800 + 86400))
+        zi = zipfile.ZipInfo(arc, date_time=dt.timetuple()[:6])
+        zi.compress_type = ct
+        zi.file_size = size
+        h = hashlib.sha256()
+        with open(src, 'rb') as fin, self.zf.open(zi, 'w', force_zip64=size > 0x7fffffff // 2) as fout:
+            for chunk in iter(lambda: fin.read(1 << 20), b''):
+                h.update(chunk)
+                fout.write(chunk)
+        self.files.append({'path': arc, 'size': size, 'sha256': h.hexdigest(), 'mtime': int(mtime), 'group': group})
+
+    def put_bytes(self, arc: str, data: bytes, group: str, mtime: int = 0):
+        self.zf.writestr(arc, data, compress_type=zipfile.ZIP_DEFLATED)
+        self.files.append({'path': arc, 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest(), 'mtime': mtime,
+                           'group': group})
+
+    def finish(self, manifest: dict, readme: str):
+        self.zf.writestr('MANIFEST.json', json.dumps(manifest, indent=1, ensure_ascii=False) + '\n',
+                         compress_type=zipfile.ZIP_DEFLATED)
+        self.zf.writestr('README-FIRST.txt', readme.replace('\n', '\r\n'), compress_type=zipfile.ZIP_DEFLATED)
+        self.zf.close()
+        os.replace(self.part, self.out)
+
+
+def build_zip(p: dict, out: Path, paths: dict, store_over_mb: float, with_keys: bool, include_file: Path, hard: dict,
+              out_data: Path | None = None) -> dict:
     store_over = store_over_mb * 1048576
-    part = out.with_name(out.name + '.part')
-    manifest_files, keys_listed = [], []
+    keys_listed = []
     hooks_blob = settings_hooks(Path(paths['home']))
+    tmpdir = Path(tempfile.mkdtemp(prefix='bundle-'))
     guards_bundle = None
     if (Path(paths['guards']) / '.git').is_dir():
-        tmpdir = tempfile.mkdtemp(prefix='bundle-')
-        guards_bundle = Path(tmpdir) / 'guards.bundle'
+        guards_bundle = tmpdir / 'guards.bundle'
         r = subprocess.run(['git', '-C', str(paths['guards']), 'bundle', 'create', str(guards_bundle), '--all'],
                            capture_output=True, text=True)
         if r.returncode != 0:
             guards_bundle = None
-    with zipfile.ZipFile(part, 'w', allowZip64=True) as zf:
-        def put_file(src: Path, arc: str, size: int, mtime: float):
-            ct = zipfile.ZIP_STORED if size > store_over else zipfile.ZIP_DEFLATED
-            dt = _dt.datetime.fromtimestamp(max(mtime, 315532800 + 86400))
-            zi = zipfile.ZipInfo(arc, date_time=dt.timetuple()[:6])
-            zi.compress_type = ct
-            zi.file_size = size
-            h = hashlib.sha256()
-            with open(src, 'rb') as fin, zf.open(zi, 'w', force_zip64=size > 0x7fffffff // 2) as fout:
-                for chunk in iter(lambda: fin.read(1 << 20), b''):
-                    h.update(chunk)
-                    fout.write(chunk)
-            return h.hexdigest()
-
-        def put_bytes(arc: str, data: bytes):
-            zf.writestr(arc, data, compress_type=zipfile.ZIP_DEFLATED)
-            return hashlib.sha256(data).hexdigest()
-
+    made = make_branch_bundles(p.get('branches', []), tmpdir)
+    made_ok = [m for m in made if m[1] is not None]
+    main = _ZipWriter(out, store_over)
+    data = _ZipWriter(out_data, store_over) if out_data else None
+    try:
+        parked_readme = None
         for ent in p['entries']:
+            group = ent['entry'].get('group', 'base')
+            w = data if (data is not None and group in DATA_GROUPS) else main
             for src, arc, size, mtime in ent['files']:
-                sha = put_file(src, arc, size, mtime)
-                manifest_files.append({'path': arc, 'size': size, 'sha256': sha, 'mtime': int(mtime),
-                                       'group': ent['entry'].get('group', 'base')})
+                if arc == PARKED_README and made_ok:
+                    parked_readme = src      # written below with the lines for the bundles made now
+                    continue
+                w.put_file(src, arc, size, mtime, group)
                 if arc.startswith('keys/'):
                     keys_listed.append((arc, size))
+        for s, f, err in made_ok:
+            st = f.stat()
+            main.put_file(f, s['to'], st.st_size, st.st_mtime, 'base')
+        if made_ok:
+            text = parked_readme.read_text(encoding='utf-8') if parked_readme else '# Parked work\n'
+            main.put_bytes(PARKED_README, (text.rstrip('\n') + '\n' + parked_readme_lines(made_ok)).encode('utf-8'), 'base',
+                           int(clock.now().timestamp()))
         for tool in ('make_bundle.py', 'setup_pc.py', 'preflight.py', 'clock.py'):   # so setup can run straight from the unpacked zip
             src = HERE / tool
             if src.is_file():
                 st = src.stat()
-                manifest_files.append({'path': f'kit/{tool}', 'size': st.st_size, 'mtime': int(st.st_mtime),
-                                       'sha256': put_file(src, f'kit/{tool}', st.st_size, st.st_mtime), 'group': 'base'})
+                main.put_file(src, f'kit/{tool}', st.st_size, st.st_mtime, 'base')
         if hooks_blob is not None:
-            manifest_files.append({'path': 'claude-home/settings.hooks.json', 'size': len(hooks_blob),
-                                   'sha256': put_bytes('claude-home/settings.hooks.json', hooks_blob), 'mtime': 0,
-                                   'group': 'base'})
+            main.put_bytes('claude-home/settings.hooks.json', hooks_blob, 'base')
         if guards_bundle is not None:
             st = guards_bundle.stat()
-            manifest_files.append({'path': 'guards-history/guards.bundle', 'size': st.st_size, 'mtime': int(st.st_mtime),
-                                   'sha256': put_file(guards_bundle, 'guards-history/guards.bundle', st.st_size, st.st_mtime),
-                                   'group': 'base'})
+            main.put_file(guards_bundle, 'guards-history/guards.bundle', st.st_size, st.st_mtime, 'base')
+        source = {
+            'app_repo': posix(paths['app']), 'server_repo': posix(paths['server']), 'guards_dir': posix(paths['guards']),
+            'claude_home': posix(paths['home']), 'memory_name': Path(paths['memory']).parent.name,
+            'app_head': git_out(paths['app'], 'rev-parse', 'HEAD'),
+            'server_head': git_out(paths['server'], 'rev-parse', 'HEAD'),
+            'guards_head': git_out(paths['guards'], 'rev-parse', 'HEAD'),
+            'app_remote': git_out(paths['app'], 'remote', 'get-url', 'origin') or APP_URL,
+            'server_remote': git_out(paths['server'], 'remote', 'get-url', 'origin'),
+        }
+        made_at = clock.iso_now()
+        branch_lines = [{'branch': s['spec']['branch'], 'repo': s['spec']['repo'], 'tip': s.get('tip', ''),
+                         'packed_as': s['to'] if any(m[0] is s for m in made_ok) else None,
+                         'why_not': next((m[2] for m in made if m[0] is s and m[1] is None), None) or
+                         (None if s['bundle'] else s['why'])} for s in p.get('branches', [])]
+        entries_of = lambda groups: [{'from': e['from'], 'to': e['to'], 'why': e['entry']['why'], 'files': len(e['files']),
+                                      'bytes': e['bytes'], 'group': e['entry'].get('group', 'base')}
+                                     for e in p['entries'] if e['entry'].get('group', 'base') in groups]
+        data_groups = set(DATA_GROUPS) if data is not None else set()
+        data_manifest = None
+        if data is not None:
+            data_manifest = {'made_at': made_at, 'made_by': 'make_bundle.py', 'part': 'data', 'main_zip': out.name,
+                             'with_keys': False, 'groups': [g for g in p['groups'] if g in data_groups], 'source': source,
+                             'entries': entries_of(data_groups), 'files': data.files, 'skipped': [], 'links_skipped': [],
+                             'missing_optional': [], 'hardcoded_paths': {}}
+            data.finish(data_manifest, DATA_README_TEXT)
         manifest = {
-            'made_at': clock.iso_now(),
+            'made_at': made_at,
             'made_by': 'make_bundle.py',
+            'part': 'main',
             'with_keys': with_keys,
             'groups': p['groups'],
-            'source': {
-                'app_repo': posix(paths['app']), 'server_repo': posix(paths['server']), 'guards_dir': posix(paths['guards']),
-                'claude_home': posix(paths['home']), 'memory_name': Path(paths['memory']).parent.name,
-                'app_head': git_out(paths['app'], 'rev-parse', 'HEAD'),
-                'server_head': git_out(paths['server'], 'rev-parse', 'HEAD'),
-                'guards_head': git_out(paths['guards'], 'rev-parse', 'HEAD'),
-                'app_remote': git_out(paths['app'], 'remote', 'get-url', 'origin') or APP_URL,
-                'server_remote': git_out(paths['server'], 'remote', 'get-url', 'origin'),
-            },
-            'entries': [{'from': e['from'], 'to': e['to'], 'why': e['entry']['why'], 'files': len(e['files']),
-                         'bytes': e['bytes']} for e in p['entries']],
-            'files': manifest_files,
+            'data_zip': ({'name': out_data.name, 'files': len(data.files), 'bytes': sum(f['size'] for f in data.files)}
+                         if data is not None else None),
+            'source': source,
+            'entries': entries_of(set(GROUPS) - data_groups),
+            'files': main.files,
+            'branch_bundles': branch_lines,
             'skipped': [{'path': a, 'why': b} for a, b in p['skipped']],
             'links_skipped': p['links'],
             'missing_optional': p['missing_optional'],
             'hardcoded_paths': hard,
         }
-        zf.writestr('MANIFEST.json', json.dumps(manifest, indent=1, ensure_ascii=False) + '\n',
-                    compress_type=zipfile.ZIP_DEFLATED)
-        zf.writestr('README-FIRST.txt', README_TEXT.replace('\n', '\r\n'), compress_type=zipfile.ZIP_DEFLATED)
-    os.replace(part, out)
-    if guards_bundle is not None:
+        main.finish(manifest, README_TEXT)
+    except BaseException:
+        for w in (main, data):
+            if w is not None:
+                try:
+                    w.zf.close()
+                except Exception:
+                    pass
+        raise
+    finally:
+        for f in tmpdir.glob('*'):
+            try:
+                f.unlink()
+            except OSError:
+                pass
         try:
-            guards_bundle.unlink()
-            guards_bundle.parent.rmdir()
+            tmpdir.rmdir()
         except OSError:
             pass
-    return {'manifest': manifest, 'keys': keys_listed}
+    return {'manifest': manifest, 'data_manifest': data_manifest, 'keys': keys_listed, 'bundles': made}
 
 
-def report(p: dict, hard: dict, with_keys: bool, out=None):
+def part_label(e: dict) -> str:
+    inc = e['entry'].get('include') or []
+    if not inc:
+        return e['to']
+    return f'{e["to"]} [{", ".join(inc[:3])}{", ..." if len(inc) > 3 else ""}]'
+
+
+def size_classes(p: dict, store_over_mb: float = DEFAULT_STORE_OVER_MB, groups=None) -> dict:
+    """Bytes the packer would store as they are (already compressed, or over the size) and bytes it would deflate."""
+    out = {'stored_compressed': 0, 'stored_large': 0, 'deflated': 0, 'files': 0}
+    for e in p['entries']:
+        if groups is not None and e['entry'].get('group', 'base') not in groups:
+            continue
+        for src, _, size, _ in e['files']:
+            out['files'] += 1
+            if src.suffix.lower() in COMPRESSED_SUFFIXES:
+                out['stored_compressed'] += size
+            elif size > store_over_mb * 1048576:
+                out['stored_large'] += size
+            else:
+                out['deflated'] += size
+    return out
+
+
+def report(p: dict, hard: dict, with_keys: bool, out=None, out_data: bool = False):
     w = lambda s='': print(s, file=out or sys.stdout)
     total = sum(e['bytes'] for e in p['entries'])
     files = sum(len(e['files']) for e in p['entries'])
     w('What would go into the zip (size, files, place in the zip, why):')
     for e in p['entries']:
-        w(f'  {human(e["bytes"]):>10}  {len(e["files"]):6d}  {e["to"]}  ({e["entry"]["why"]})')
+        w(f'  {human(e["bytes"]):>10}  {len(e["files"]):6d}  {part_label(e)}  ({e["entry"]["why"]})')
     w('  plus claude-home/settings.hooks.json (only the hooks block of settings.json; tokens and account state stay)')
     w('  plus guards-history/guards.bundle (the guard folder\'s git history, made when packing)')
     w('  plus kit/ (make_bundle.py, setup_pc.py, preflight.py and the clock they share, so setup runs straight from the unpacked zip)')
+    for s in p.get('branches', []):
+        b = s['spec']
+        w(f'  plus {s["to"]} (git bundle of {b["branch"]}, made when packing): {s["why"]}' if s['bundle'] else
+          f'  no bundle for {b["branch"]}: {s["why"]}')
     w(f'Total: {human(total)} in {files} files.')
-    big = sorted(p['entries'], key=lambda e: -e['bytes'])[:5]
-    w('Five largest parts: ' + '; '.join(f'{e["to"]} {human(e["bytes"])}' for e in big))
+    by_group = {}
+    for e in p['entries']:
+        g = e['entry'].get('group', 'base')
+        by_group[g] = by_group.get(g, 0) + e['bytes']
+    w('By group: ' + '; '.join(f'{g} {human(b)}' for g, b in sorted(by_group.items(), key=lambda x: -x[1])))
+    if out_data:
+        data_b = sum(b for g, b in by_group.items() if g in DATA_GROUPS)
+        w(f'Into the data zip (--out-data): {human(data_b)}; into the first zip: {human(total - data_b)}.')
+    sc = size_classes(p)
+    w(f'Stored as they are: {human(sc["stored_compressed"])} already compressed, {human(sc["stored_large"])} over the size '
+      f'limit; deflated: {human(sc["deflated"])}.')
+    big = sorted(p['entries'], key=lambda e: -e['bytes'])[:10]
+    w('Ten largest parts: ' + '; '.join(f'{part_label(e)} {human(e["bytes"])}' for e in big))
     keys = [f for e in p['entries'] if e['entry'].get('group') == 'keys' for f in e['files']]
     if with_keys:
         w(f'Keys ({len(keys)} files, names and sizes only):')
@@ -545,6 +768,9 @@ def main(argv=None) -> int:
     mode.add_argument('--out', help='the zip file to write')
     ap.add_argument('--with-keys', action='store_true', help='also pack the key files named in the keys group')
     ap.add_argument('--with-server-data', action='store_true', help='also pack the server data copies a replay packs (large)')
+    ap.add_argument('--with-registry-data', action='store_true',
+                    help='also pack the recorded data the waiting fixes of the registry read (tens of GB; includes --with-server-data)')
+    ap.add_argument('--out-data', help='write the server-data and registry-data groups into this second zip')
     ap.add_argument('--with-history', action='store_true',
                     help="also pack the old PC's rules, memory, notes and stop notes as history under old-pc-archive/")
     ap.add_argument('--force', action='store_true', help='replace an existing zip at --out')
@@ -560,22 +786,37 @@ def main(argv=None) -> int:
         return 0 if e.code == 0 else 3
     try:
         paths = resolve_paths(load_config(a.config), {k: getattr(a, k) for k in ('app', 'server', 'guards', 'home', 'memory')})
-        p = plan(paths, Path(a.include), a.with_keys, a.with_server_data, a.max_file_mb, a.with_history)
+        if a.out_data and not (a.with_server_data or a.with_registry_data):
+            print('--out-data needs --with-server-data or --with-registry-data: without them there is no data to put in it')
+            return 3
+        p = plan(paths, Path(a.include), a.with_keys, a.with_server_data, a.max_file_mb, a.with_history,
+                 a.with_registry_data)
         hard = count_hardcoded(p['entries'], paths)
         if a.dry_run:
-            report(p, hard, a.with_keys)
+            report(p, hard, a.with_keys, out_data=bool(a.out_data))
             return 1 if p['problems'] else 0
         out = Path(a.out)
-        if out.exists() and not a.force:
-            print(f'{out} already exists: add --force to replace it')
+        out_data = Path(a.out_data) if a.out_data else None
+        for z in (out, out_data):
+            if z is not None and z.exists() and not a.force:
+                print(f'{z} already exists: add --force to replace it')
+                return 3
+        if out_data is not None and out_data.resolve() == out.resolve():
+            print('--out and --out-data must be two different files')
             return 3
         if p['problems']:
-            report(p, hard, a.with_keys)
+            report(p, hard, a.with_keys, out_data=bool(out_data))
             print('Nothing was written: the list needs the parts named PROBLEM above.')
             return 1
-        report(p, hard, a.with_keys)
-        res = build_zip(p, out, paths, a.store_over_mb, a.with_keys, Path(a.include), hard)
+        report(p, hard, a.with_keys, out_data=bool(out_data))
+        res = build_zip(p, out, paths, a.store_over_mb, a.with_keys, Path(a.include), hard, out_data)
         print(f'Written: {out} ({human(out.stat().st_size)}), {len(res["manifest"]["files"])} files listed in MANIFEST.json.')
+        if out_data is not None:
+            print(f'Written: {out_data} ({human(out_data.stat().st_size)}), {len(res["data_manifest"]["files"])} files listed '
+                  'in its MANIFEST.json.')
+        for s, f, err in res['bundles']:
+            if f is None:
+                print(f'NOTE: the branch {s["spec"]["branch"]} could not be bundled ({err or "no answer"}); it is not in the zip.')
         return 0
     except Usage as e:
         print(str(e))

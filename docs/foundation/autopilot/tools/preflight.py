@@ -210,7 +210,7 @@ def home_checks(paths: dict) -> list:
 
 AUTOPILOT_REL = ('docs', 'foundation', 'autopilot')
 GUARD_SCRIPT_REL = AUTOPILOT_REL + ('tools', 'hooks', 'pre_delete_guard.py')
-TASK_NAMES = ('Shiru autopilot restart', 'Shiru autopilot watcher')
+TASK_NAMES = ('Shiru autopilot restart', 'Shiru autopilot watcher', 'Shiru autopilot orders')
 
 
 def wired_delete_guard(home: Path):
@@ -296,6 +296,58 @@ def delete_guard_checks(paths: dict) -> list:
     return out
 
 
+# The exact checks of 13 Nov (the owner's "yes", R380): two hooks in Claude's settings, one git hook in the app repo.
+EXACT_HOOKS = (
+    ('pre_lookup_guard.py', 'WebFetch', 'The lookup guard (looks in the project\'s pages before a web lookup)'),
+    ('pre_agent_guard.py', 'Agent', 'The helper-brief guard (a long helper prompt names a brief file)'),
+)
+
+
+def wired_hook(home: Path, script_name: str, tool: str):
+    """(the script path as Claude's settings.json runs it, '') or (None, why not)."""
+    f = home / 'settings.json'
+    if not f.is_file():
+        return None, f'no settings.json in {mb.posix(home)}'
+    try:
+        st = json.loads(f.read_text(encoding='utf-8'))
+    except (OSError, ValueError) as e:
+        return None, f'settings.json could not be read ({type(e).__name__})'
+    for g in ((st.get('hooks') or {}).get('PreToolUse') or []):
+        for h in g.get('hooks', []):
+            cmd = h.get('command') or ''
+            if script_name in cmd:
+                if tool not in (g.get('matcher') or '').split('|'):
+                    return None, f'its settings entry does not cover the {tool} tool'
+                m = re.search(r'"([^"]*%s)"' % re.escape(script_name), cmd) or re.search(r'(\S*%s)' % re.escape(script_name), cmd)
+                return Path(m.group(1)), ''
+    return None, 'not in the PreToolUse hooks of settings.json'
+
+
+def exact_check_lines(paths: dict) -> list:
+    """A line each: the lookup guard and the helper-brief guard wired in Claude's settings, the pre-commit check of the
+    foundation pages installed in the app repo. Notes only: none of them stops other work."""
+    out = []
+    for script_name, tool, label in EXACT_HOOKS:
+        script, why = wired_hook(Path(paths['home']), script_name, tool)
+        if script is None:
+            line = f'{label}: not wired ({why}; setup_pc.py wires it)'
+        elif not script.is_file():
+            line = f'{label}: wired to {mb.posix(script)}, which is not there'
+            script = None
+        else:
+            line = f'{label}: wired ({mb.posix(script)})'
+        out.append(Check(script_name, script is not None, line, set(), warn=True))
+    pc = Path(paths['app']).joinpath(*AUTOPILOT_REL, 'tools', 'hooks', 'git_pre_commit.py')
+    ok = False
+    if pc.is_file():
+        code, text = run([sys.executable, '-I', str(pc), 'installed', '--repo', str(paths['app'])], timeout=30)
+        ok = code == 0
+    out.append(Check('pre-commit check', ok, 'The pre-commit check of the foundation pages (times and state lines): ' + (
+        'installed' if ok else 'not installed (setup_pc.py installs it: git_pre_commit.py install --repo <app repo>)'),
+        set(), warn=True))
+    return out
+
+
 def task_checks(runner=None) -> list:
     """Whether the kit's scheduled tasks exist: a line each, never a failure (the owner may start them by hand)."""
     out = []
@@ -310,7 +362,9 @@ def task_checks(runner=None) -> list:
             return None
     runner = runner or default
     what = {'Shiru autopilot restart': 'opens the coordinator again after a usage stop',
-            'Shiru autopilot watcher': 'runs every check every 15 minutes, whether or not a chat is alive'}
+            'Shiru autopilot watcher': 'runs every check every 15 minutes, whether or not a chat is alive',
+            'Shiru autopilot orders': 'every 5 minutes reads what the owner typed and writes the page of his open '
+                                      'orders, state/orders-open.md; never writes into a chat'}
     for name in TASK_NAMES:
         code = runner(['schtasks', '/Query', '/TN', name])
         if code == 0:
@@ -425,7 +479,9 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description='Check that this PC has what the unattended run needs.')
     ap.add_argument('--config', help='a settings file instead of config.json / config.local.json')
     ap.add_argument('--list', default=str(mb.AUTOPILOT / 'weekend-list.json'), help='the work list (default: ../weekend-list.json)')
-    ap.add_argument('--manifest', help='a bundle\'s MANIFEST.json: check the placed files against it')
+    ap.add_argument('--manifest', action='append',
+                    help='a bundle\'s MANIFEST.json: check the placed files against it (may be given twice: the first zip '
+                         'and the data zip)')
     ap.add_argument('--quick', action='store_true', help='leave out the foundation\'s own check')
     try:
         a = ap.parse_args(argv)
@@ -445,10 +501,11 @@ def main(argv=None) -> int:
         checks += rented_checks(paths)
         checks += home_checks(paths)
         checks += delete_guard_checks(paths)
+        checks += exact_check_lines(paths)
         checks += kit_checks(paths, cfg)
         checks += task_checks()
-        if a.manifest:
-            checks += manifest_checks(Path(a.manifest), paths, mb.AUTOPILOT / 'state' / 'setup-record.json')
+        for m in a.manifest or []:
+            checks += manifest_checks(Path(m), paths, mb.AUTOPILOT / 'state' / 'setup-record.json')
         for c in checks:
             mark = 'ok     ' if c.ok else ('note   ' if c.warn else 'MISSING')
             print(f'{mark} {c.line}')

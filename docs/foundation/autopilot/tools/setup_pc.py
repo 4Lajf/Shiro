@@ -2,8 +2,11 @@
 
 usage:
   python setup_pc.py --check-only [--zip <bundle.zip>] [--root <folder for the repos>]
-  python setup_pc.py --zip <bundle.zip> --root <folder for the repos> [--map-drive] [--claude-home <folder>]
-                     [--no-clone] [--no-install] [--no-venv] [--no-preflight]
+  python setup_pc.py --zip <bundle.zip> [--zip-data <data.zip>] --root <folder for the repos> [--map-drive]
+                     [--claude-home <folder>] [--no-clone] [--no-install] [--no-venv] [--no-preflight]
+
+--zip-data    the second zip with the recorded data (make_bundle.py --out-data); its files are placed after the first
+              zip's, streamed with their checksum checked, under the same rules. preflight checks both lists.
 
 --check-only  lists the programs present and missing, with the command that installs each missing one, and what a real
               run would do. It changes nothing.
@@ -12,17 +15,20 @@ clones the two repos into --root, or brings them up to date when that is a plain
 its place (a newer file already there is kept, and the packed one goes beside it as <name>.from-bundle); installs the
 command guard's hook lines into Claude's settings only where there are none; makes the rented-machine tool's Python;
 installs the repos' packages; writes this PC's paths into docs/foundation/autopilot/config.local.json; installs the
-pre-push checks when gate.py exists; runs preflight.py.
+app repo's pre-commit check of the foundation pages (tools/hooks/git_pre_commit.py) and the pre-push checks when
+gate.py exists; runs preflight.py.
 The global rules installed in Claude's folder are always the app repo's docs/foundation/handbook/claude-home/CLAUDE.md
 (from the cloned repo, else the zip's copy), byte for byte; an older different file is kept beside it as
 CLAUDE.md.before-bundle, which no chat loads. The old PC's rules, memory and notes (only in a zip made with --with-history)
 go to old-pc-archive/ beside the repos, never into Claude's folder or a repo.
 D:/Projekty: printed with the exact command; run only with --map-drive.
-Hooks: the command guard and the delete guard are merged into Claude's settings.json (hooks already there are kept; a
-second run adds nothing twice; the delete guard's path is rewritten to this PC's app repo).
-The PC's scheduler: --schedule makes two tasks, each every 15 minutes: one runs restart.py run (the restart after a
+Hooks: the command guard, the delete guard, the lookup guard and the helper-brief guard are merged into Claude's
+settings.json (hooks already there are kept; a second run adds nothing twice; the guards' paths are rewritten to this
+PC's app repo).
+The PC's scheduler: --schedule makes three tasks: every 15 minutes one runs restart.py run (the restart after a
 usage stop) and one runs watcher.py once (the watching is done by a program, not by a chat that a usage stop can
-end). --with-watcher-task is kept for old command lines and changes nothing. Without
+end); every 5 minutes one runs orders.py scan and then orders.py page (the owner's open orders, read from the chats'
+records; nothing is written into a chat). --with-watcher-task is kept for old command lines and changes nothing. Without
 --schedule the exact schtasks command lines are printed. --unschedule removes exactly those tasks by name.
 Both work alone too: `setup_pc.py --schedule` (paths from config.local.json).
 Restart: when the Claude Code program is found, config.local.json gets a restart_command (its shape is a proposal no one
@@ -63,9 +69,14 @@ HANDBOOK_RULES = ('docs', 'foundation', 'handbook', 'claude-home', 'CLAUDE.md')
 AUTOPILOT_REL = ('docs', 'foundation', 'autopilot')
 DELETE_GUARD_SETTINGS = AUTOPILOT_REL + ('claude-home', 'settings.hooks.delete-guard.json')
 DELETE_GUARD_SCRIPT = AUTOPILOT_REL + ('tools', 'hooks', 'pre_delete_guard.py')
+LOOKUP_AGENT_SETTINGS = AUTOPILOT_REL + ('claude-home', 'settings.hooks.lookup-and-agent.json')
+HOOKS_REL = AUTOPILOT_REL + ('tools', 'hooks')
+PRE_COMMIT_SCRIPT = HOOKS_REL + ('git_pre_commit.py',)
 TASK_RESTART = 'Shiru autopilot restart'
 TASK_WATCHER = 'Shiru autopilot watcher'
+TASK_ORDERS = 'Shiru autopilot orders'      # orders.py scan, then orders.py page: the owner's open orders (R380)
 TASK_EVERY_MIN = 15
+TASK_ORDERS_EVERY_MIN = 5
 RESTART_PROMPT = 'Read docs/foundation/autopilot/README.md and continue the weekend from where it stopped.'
 
 
@@ -112,6 +123,19 @@ def delete_guard_blob(app: Path):
     return json.loads(text)
 
 
+def lookup_agent_blob(app: Path):
+    """The lookup guard's and the helper-brief guard's settings entries from the app repo, each script path rewritten
+    to this PC's app repo (tools/hooks/<script>.py)."""
+    f = Path(app).joinpath(*LOOKUP_AGENT_SETTINGS)
+    if not f.is_file():
+        return None
+    text = f.read_text(encoding='utf-8')
+    hooks_dir = Path(app).joinpath(*HOOKS_REL)
+    text = re.sub(r'(\\?")[^"\\]*?([\w-]+\.py)(\\?")',
+                  lambda m: m.group(1) + mb.posix(hooks_dir / m.group(2)) + m.group(3), text)
+    return json.loads(text)
+
+
 def find_claude():
     exe = which('claude')
     if exe:
@@ -129,10 +153,14 @@ def task_specs(paths: dict, with_watcher: bool = True, python: str = None) -> li
     if with_watcher:
         specs.append({'name': TASK_WATCHER, 'tool': 'watcher.py', 'args': 'once', 'wrapper': state / 'task-watcher.cmd',
                       'log': state / 'watcher-task.log'})
+    specs.append({'name': TASK_ORDERS, 'tool': 'orders.py', 'args': ['scan', 'page'], 'every': TASK_ORDERS_EVERY_MIN,
+                  'wrapper': state / 'task-orders.cmd', 'log': state / 'orders-task.log'})
     for s in specs:
-        s['lines'] = ['@echo off', f'cd /d "{Path(paths["app"])}"',
-                      f'"{python}" "{tools / s["tool"]}" {s["args"]} >> "{s["log"]}" 2>&1']
-        s['create'] = ['schtasks', '/Create', '/TN', s['name'], '/SC', 'MINUTE', '/MO', str(TASK_EVERY_MIN),
+        runs = s['args'] if isinstance(s['args'], list) else [s['args']]
+        s['every'] = s.get('every', TASK_EVERY_MIN)
+        s['lines'] = ['@echo off', f'cd /d "{Path(paths["app"])}"'] + [
+            f'"{python}" "{tools / s["tool"]}" {arg} >> "{s["log"]}" 2>&1' for arg in runs]
+        s['create'] = ['schtasks', '/Create', '/TN', s['name'], '/SC', 'MINUTE', '/MO', str(s['every']),
                        '/TR', str(s['wrapper']), '/F']
     return specs
 
@@ -160,7 +188,7 @@ def schedule(specs: list, runner=default_runner) -> bool:
     ok = True
     for s in specs:
         code, out = runner(s['create'])
-        print(f'Scheduled task "{s["name"]}" (every {TASK_EVERY_MIN} minutes, output to {mb.posix(s["log"])}): '
+        print(f'Scheduled task "{s["name"]}" (every {s.get("every", TASK_EVERY_MIN)} minutes, output to {mb.posix(s["log"])}): '
               + ('made' if code == 0 else f'NOT made ({(out or "no answer")[:200]})'))
         ok = ok and code == 0
     return ok
@@ -168,7 +196,7 @@ def schedule(specs: list, runner=default_runner) -> bool:
 
 def unschedule(runner=default_runner) -> bool:
     ok = True
-    for name in (TASK_RESTART, TASK_WATCHER):
+    for name in (TASK_RESTART, TASK_WATCHER, TASK_ORDERS):
         code, _ = runner(['schtasks', '/Query', '/TN', name])
         if code != 0:
             print(f'Scheduled task "{name}": not there')
@@ -183,8 +211,9 @@ def print_schedule(specs: list):
     print('The PC\'s scheduler (not changed; add --schedule to make these, after the wrapper files are written):')
     for s in specs:
         print(f'  {shown(s["create"])}')
-        print(f'    runs {mb.posix(s["wrapper"])}: {s["lines"][-1]}')
-    print(f'  To remove them: schtasks /Delete /TN "{TASK_RESTART}" /F   and   schtasks /Delete /TN "{TASK_WATCHER}" /F')
+        for line in s['lines'][2:]:
+            print(f'    runs {mb.posix(s["wrapper"])}: {line}')
+    print('  To remove them: ' + '   and   '.join(f'schtasks /Delete /TN "{s["name"]}" /F' for s in specs))
 
 
 def global_rules_bytes(zf: zipfile.ZipFile, paths: dict) -> bytes:
@@ -356,6 +385,42 @@ def place(data: bytes, dest: Path, packed_mtime: int, rec: dict, arc: str, secre
     return 'written'
 
 
+def place_stream(zf: zipfile.ZipFile, arc: str, expect_sha: str, dest: Path, packed_mtime: int, rec: dict):
+    """place() for a file of any size: streamed from the zip next to its place with its checksum checked on the way, so a
+    file of gigabytes never sits in memory. Same rules: never over a newer file. None: damaged in the zip, not placed."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.name + '.bundle-part')
+    h = hashlib.sha256()
+    try:
+        with zf.open(arc) as fin, open(tmp, 'wb') as fout:
+            for chunk in iter(lambda: fin.read(1 << 20), b''):
+                h.update(chunk)
+                fout.write(chunk)
+    except (zipfile.BadZipFile, OSError, EOFError):
+        tmp.unlink(missing_ok=True)
+        return None
+    sha = h.hexdigest()
+    if sha != expect_sha:
+        tmp.unlink(missing_ok=True)
+        return None
+    if dest.is_file():
+        if mb.sha256_file(dest) == sha:
+            tmp.unlink()
+            rec[arc] = {'dest': mb.posix(dest), 'sha_after': sha}
+            return 'same'
+        if dest.stat().st_mtime > packed_mtime:
+            side = dest.with_name(dest.name + '.from-bundle')
+            os.replace(tmp, side)
+            rec[arc] = {'dest': mb.posix(side), 'sha_after': sha}
+            return 'kept-newer'
+        shutil.copy2(dest, dest.with_name(dest.name + '.before-bundle'))
+    os.replace(tmp, dest)
+    if packed_mtime:
+        os.utime(dest, (packed_mtime, packed_mtime))
+    rec[arc] = {'dest': mb.posix(dest), 'sha_after': sha}
+    return 'written'
+
+
 def unpack(zf: zipfile.ZipFile, man: dict, paths: dict) -> tuple[dict, list]:
     rec, problems = {}, []
     counts = {'written': 0, 'same': 0, 'kept-newer': 0}
@@ -366,24 +431,29 @@ def unpack(zf: zipfile.ZipFile, man: dict, paths: dict) -> tuple[dict, list]:
         dest = mb.dest_for(arc, paths)
         if dest is None:
             continue
-        data = zf.read(arc)
-        if hashlib.sha256(data).hexdigest() != f['sha256']:
-            problems.append(f'{arc}: damaged in the zip (checksum differs); not placed')
-            continue
-        if arc == GLOBAL_RULES:
-            counts[install_global_rules(global_rules_bytes(zf, paths), Path(paths['home']), rec)] += 1
-            continue
-        if dest.name.lower() in mb.RULES_NAMES:
+        if dest.name.lower() in mb.RULES_NAMES and arc != GLOBAL_RULES:
             problems.append(f'{arc}: a rules file a chat would load; not placed')
             continue
         is_claude = arc.startswith('claude-home/')
-        if is_claude and old_home and old_home != new_home and dest.suffix.lower() in INSTALL_REWRITE:
-            text = data.decode('utf-8', errors='surrogateescape')
-            n = text.count(old_home)
-            if n:
-                data = text.replace(old_home, new_home).encode('utf-8', errors='surrogateescape')
         secret = arc.startswith('keys/')
-        how = place(data, dest, int(f.get('mtime') or 0), rec, arc, secret)
+        if arc == GLOBAL_RULES or (is_claude and dest.suffix.lower() in INSTALL_REWRITE):
+            data = zf.read(arc)          # small text files that may be rewritten: read whole
+            if hashlib.sha256(data).hexdigest() != f['sha256']:
+                problems.append(f'{arc}: damaged in the zip (checksum differs); not placed')
+                continue
+            if arc == GLOBAL_RULES:
+                counts[install_global_rules(global_rules_bytes(zf, paths), Path(paths['home']), rec)] += 1
+                continue
+            if old_home and old_home != new_home:
+                text = data.decode('utf-8', errors='surrogateescape')
+                if text.count(old_home):
+                    data = text.replace(old_home, new_home).encode('utf-8', errors='surrogateescape')
+            how = place(data, dest, int(f.get('mtime') or 0), rec, arc, secret)
+        else:
+            how = place_stream(zf, arc, f['sha256'], dest, int(f.get('mtime') or 0), rec)
+            if how is None:
+                problems.append(f'{arc}: damaged in the zip (checksum differs); not placed')
+                continue
         counts[how] += 1
         if secret:
             print(f'key file placed: {dest.name} ({f["size"]} bytes)' + (' (a newer one was there; the packed one is beside it)'
@@ -395,8 +465,9 @@ def unpack(zf: zipfile.ZipFile, man: dict, paths: dict) -> tuple[dict, list]:
 
 
 def install_settings_hooks(zf, man: dict, home: Path, app: Path = None):
-    """Merge the command guard's hook (from the zip) and the delete guard's hook (from the app repo) into Claude's
-    settings.json. Hooks already there are kept; one already there is pointed at this PC instead of added twice."""
+    """Merge the command guard's hook (from the zip), the delete guard's hook, and the lookup guard's and the
+    helper-brief guard's hooks (both from the app repo) into Claude's settings.json. Hooks already there are kept; one
+    already there is pointed at this PC instead of added twice."""
     blobs = []
     if zf is not None and 'claude-home/settings.hooks.json' in set(zf.namelist()):
         blob = json.loads(zf.read('claude-home/settings.hooks.json').decode('utf-8'))
@@ -411,6 +482,11 @@ def install_settings_hooks(zf, man: dict, home: Path, app: Path = None):
             print('The delete guard was not wired: its settings entry is not in the app repo.')
         else:
             blobs.append(dg)
+        la = lookup_agent_blob(app)
+        if la is None:
+            print('The lookup guard and the helper-brief guard were not wired: their settings entry is not in the app repo.')
+        else:
+            blobs.append(la)
     if not blobs:
         return []
     target = home / 'settings.json'
@@ -433,7 +509,7 @@ def install_settings_hooks(zf, man: dict, home: Path, app: Path = None):
                 env[k] = v
                 changes.append(f'env {k} added')
     if not changes:
-        print('Claude settings already hold the command guard and the delete guard: nothing changed.')
+        print('Claude settings already hold every guard\'s hook: nothing changed.')
         return []
     backup = target.with_name('settings.json.before-bundle')
     if target.is_file() and not backup.exists():
@@ -520,7 +596,20 @@ def write_config(paths: dict, app: Path, claude: str = None):
         print('Note: config.local.json is not in the app repo\'s ignore list yet; do not commit it.')
 
 
+def install_pre_commit(paths: dict, runner=None) -> bool:
+    """The app repo's pre-commit check of the foundation pages (time and state checks), installed the way the pre-push
+    check is: an earlier pre-commit hook there is kept and runs first."""
+    script = Path(paths['app']).joinpath(*PRE_COMMIT_SCRIPT)
+    if not script.is_file():
+        print('The pre-commit check was not installed: git_pre_commit.py is not in the app repo yet.')
+        return False
+    code, out = (runner or run)([sys.executable, str(script), 'install', '--repo', str(paths['app'])])
+    print(f'Pre-commit check in {Path(paths["app"]).name}: ' + ('installed' if code == 0 else f'not installed ({out[:200]})'))
+    return code == 0
+
+
 def install_hooks(paths: dict):
+    install_pre_commit(paths)
     gate = Path(paths['app']) / 'docs' / 'foundation' / 'autopilot' / 'tools' / 'gate.py'
     if not gate.is_file():
         print('The pre-push checks were not installed: gate.py is not in the app repo yet.')
@@ -533,6 +622,7 @@ def install_hooks(paths: dict):
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description='Set up this PC for the unattended run from a bundle zip.')
     ap.add_argument('--zip', help='the bundle made by make_bundle.py')
+    ap.add_argument('--zip-data', help='the second zip with the recorded data (make_bundle.py --out-data), placed after --zip')
     ap.add_argument('--root', help='the folder that holds (or will hold) Shiru, anime-release-index and shiru-guards')
     ap.add_argument('--claude-home', help='Claude\'s folder (default: .claude in your user folder)')
     ap.add_argument('--check-only', action='store_true', help='list what is present and missing; change nothing')
@@ -542,10 +632,11 @@ def main(argv=None) -> int:
     ap.add_argument('--no-venv', action='store_true', help='do not make the rented-machine tool\'s Python')
     ap.add_argument('--no-preflight', action='store_true', help='do not run preflight.py at the end')
     ap.add_argument('--schedule', action='store_true',
-                    help='make the two scheduled tasks: restart.py run and watcher.py once, each every 15 minutes')
+                    help='make the three scheduled tasks: restart.py run and watcher.py once, each every 15 minutes, '
+                         'and orders.py scan + page every 5 minutes')
     ap.add_argument('--with-watcher-task', action='store_true',
                     help='kept for old command lines; changes nothing (--schedule makes the watcher task by itself)')
-    ap.add_argument('--unschedule', action='store_true', help='remove the two scheduled tasks of the kit')
+    ap.add_argument('--unschedule', action='store_true', help='remove the three scheduled tasks of the kit')
     try:
         a = ap.parse_args(argv)
     except SystemExit as e:
@@ -561,12 +652,33 @@ def main(argv=None) -> int:
         print_prereqs(rows, gh_ok)
         missing = [r for r in rows if not r[2]]
         man, zf = None, None
+        man_data, zf_data = None, None
         if a.zip:
             if not Path(a.zip).is_file():
                 print(f'The zip {a.zip} is not there.')
                 return 3
             zf = zipfile.ZipFile(a.zip)
             man = json.loads(zf.read('MANIFEST.json').decode('utf-8'))
+        if a.zip_data:
+            if not a.zip:
+                print('--zip-data goes with --zip (the first zip holds the tools and the notes).')
+                return 3
+            if not Path(a.zip_data).is_file():
+                print(f'The data zip {a.zip_data} is not there.')
+                return 3
+            zf_data = zipfile.ZipFile(a.zip_data)
+            man_data = json.loads(zf_data.read('MANIFEST.json').decode('utf-8'))
+            if man_data.get('part') != 'data':
+                print(f'{a.zip_data} is not a data zip of make_bundle.py (its MANIFEST.json has no part "data").')
+                return 3
+            if man_data.get('made_at') != man.get('made_at'):
+                print(f'Note: the data zip was made at {man_data.get("made_at")}, the first zip at {man.get("made_at")}: '
+                      'they are from two different packing runs.')
+        if man and man.get('data_zip') and not a.zip_data:
+            dz = man['data_zip']
+            print(f'Note: this zip was made together with a data zip ({dz["name"]}, {dz["files"]} files, '
+                  f'{mb.human(dz["bytes"])}) that was not given: the work that reads recorded data cannot run until it is '
+                  'placed (run again with --zip-data <that zip>).')
         root = Path(a.root).resolve() if a.root else None
         if a.check_only:
             if root:
@@ -581,6 +693,10 @@ def main(argv=None) -> int:
                     n = len(man['files'])
                     keys = [f for f in man['files'] if f['path'].startswith('keys/')]
                     print(f'  place {n} packed files ({len(keys)} of them key files), never over a newer file')
+                if man_data:
+                    nb = sum(f['size'] for f in man_data['files'])
+                    print(f'  place {len(man_data["files"])} files of recorded data from the data zip ({mb.human(nb)}; '
+                          'about as much free disk is needed again beside the zip)')
                 print(f'  write {mb.posix(paths["app"] / "docs/foundation/autopilot/config.local.json")}')
                 explain_drive(root, (man or {}).get('hardcoded_paths'))
                 print()
@@ -610,6 +726,12 @@ def main(argv=None) -> int:
                 ok = False
         restore_guards(zf, paths['guards'])
         rec, problems = unpack(zf, man, paths)
+        if zf_data is not None:
+            print('Placing the recorded data from the data zip ...')
+            sys.stdout.flush()
+            rec_data, problems_data = unpack(zf_data, man_data, paths)
+            rec.update(rec_data)
+            problems += problems_data
         for p in problems:
             print(p)
         ok &= not problems
@@ -617,7 +739,13 @@ def main(argv=None) -> int:
         state = paths['app'] / 'docs' / 'foundation' / 'autopilot' / 'state'
         state.mkdir(parents=True, exist_ok=True)
         (state / 'bundle-MANIFEST.json').write_bytes(zf.read('MANIFEST.json'))
-        (state / 'setup-record.json').write_text(json.dumps({'zip': mb.posix(Path(a.zip).resolve()), 'installed': rec},
+        manifests = [state / 'bundle-MANIFEST.json']
+        if zf_data is not None:
+            (state / 'bundle-data-MANIFEST.json').write_bytes(zf_data.read('MANIFEST.json'))
+            manifests.append(state / 'bundle-data-MANIFEST.json')
+        (state / 'setup-record.json').write_text(json.dumps({'zip': mb.posix(Path(a.zip).resolve()),
+                                                             'zip_data': mb.posix(Path(a.zip_data).resolve()) if a.zip_data else None,
+                                                             'installed': rec},
                                                             indent=1) + '\n', encoding='utf-8', newline='\n')
         if not a.no_venv:
             ok &= make_venv(paths['server'])
@@ -642,8 +770,8 @@ def main(argv=None) -> int:
             print()
             print('Preflight:')
             sys.stdout.flush()
-            code = subprocess.call([sys.executable, str(Path(__file__).with_name('preflight.py')),
-                                    '--manifest', str(state / 'bundle-MANIFEST.json')])
+            code = subprocess.call([sys.executable, str(Path(__file__).with_name('preflight.py'))]
+                                   + [x for m in manifests for x in ('--manifest', str(m))])
             ok &= code == 0
         return 0 if ok else 1
     except Exception as e:

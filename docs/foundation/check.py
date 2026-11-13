@@ -1,7 +1,8 @@
 # Checks that the foundation's decisions page and the owner-rules checklist name the same rules.
 # usage: python -I docs/foundation/check.py        (from the app repo's root)
 # exit 0: every rule id of the checklist is in 02-decisions.md exactly once, and the page holds no R-id the checklist lacks.
-# exit 1: a rule is missing, doubled or unknown (each is printed). exit 2: a file could not be read.
+# exit 1: a rule is missing, doubled or unknown (each is printed), or the time check or the state check (below) fails.
+# exit 2: a file could not be read.
 # The checklist (docs/foundation/owner-rules-checklist.md, in the repo since 13 Nov 2026 so the check runs on any PC) is the detailed list with each rule's check;
 # 02-decisions.md is its plain-words form. A new decision is written into both in the same hour; this script is how drift is seen.
 import io, re, sys
@@ -35,4 +36,20 @@ print('states on the page:', ', '.join(f'{k} {v}' for k, v in states.most_common
 for name, rows in (('MISSING from the page', missing), ('DOUBLED on the page', doubled), ('ON THE PAGE ONLY (no checklist row)', unknown)):
     if rows:
         print(name + ':', ' '.join(rows))
-sys.exit(1 if (missing or doubled or unknown) else 0)
+
+# The exact checks on the lines a change adds (the owner's "yes" of 13 Nov 2026, R380): no past time later than the
+# clock in a foundation page (autopilot/tools/timecheck.py), and every added state on 03-state.md or in a parked note
+# names where it was read (autopilot/tools/statecheck.py). Each prints one line per problem; exit 1 when one fails.
+exact_failed = False
+sys.path.insert(0, os.path.join(HERE, 'autopilot', 'tools'))
+for tool in ('timecheck', 'statecheck'):
+    if not os.path.isfile(os.path.join(HERE, 'autopilot', 'tools', tool + '.py')):
+        print(f'{tool}: not run (autopilot/tools/{tool}.py is not in this copy)')
+        continue
+    try:
+        code = __import__(tool).main([])
+    except Exception as e:  # noqa: BLE001 - a broken check is said, and counts as failed
+        print(f'{tool} broke: {type(e).__name__}: {e}')
+        code = 2
+    exact_failed = exact_failed or code != 0
+sys.exit(1 if (missing or doubled or unknown or exact_failed) else 0)
