@@ -14,6 +14,7 @@ The working rules for every chat that touches the app or the server. Each comes 
 - **When he doubts something, check before answering.** Three rules from the audit of 42 times he was right and was told otherwise (2026-11-12): look inside before saying "correctly refused"; on his doubt, search his earlier words and run the cheap check first; every "built" or "fixed" says where it can be seen.
 - **Answer from his earlier messages before asking** (his order of 2026-11-11; the words here are a summary, not a quote). A question is asked only when his words do not settle it, once, with the default that runs meanwhile.
 - **A new decision is written into `02-decisions.md` at once**, with his words and the date, and everything it governs is checked.
+- **A question about something specific shows him every example it is about.** "show me exactly what they are / and save this as a permament rule so you will always show me all examples when you asking about something specirfic becuaei can't decide based on such partial info you give me" (2026-11-13). Each place, case or row is named with what it reads or does today; a long list goes on a page he can open. Never "four places" or "some cases".
 
 ## Saying what is true
 
@@ -25,7 +26,7 @@ The working rules for every chat that touches the app or the server. Each comes 
 ## The code and the tree
 
 - **Branches never pile up.** "do not ever let a situation like that happen again when we have like 100 unmerged branches and work goes god knows where" (2026-11-12). One working branch per chat; it is deleted, with its worktree, in the turn its work is on the main line. Whether work is on the main line is checked by content, not by git's ancestry. With more than 10 branches not on the main line in a repo, nothing new starts.
-- **Everything finished is merged.** "merge everything to master and delete obsolete branches" (2026-11-12). Finished and tested work goes to the main line the same day; unfinished work that is set aside goes into a bundle file with a line in `04-open-work.md`.
+- **Everything finished is merged.** "merge everything to master and delete obsolete branches" (2026-11-12). Since 2026-11-13 at once, not the same day: "immedeitaly merge branches into the app save it as a permament rule so we won't end with 100 branches again". A chat hands its work over the moment it passes its own checks; the coordinator starts the merge and its checks in the turn the hand-over arrives; the branch is deleted in the turn the work is on the main line. Unfinished work that is set aside goes into a bundle file with a line in `04-open-work.md`.
 - **The server is not production yet: merge and deploy fast, check after, report the result.** "oh shut up itsn ot a risk becuase the server is notiin production i tolf you that already" (2026-11-12). This ends when he says the server is in production.
 - **A whole test before the app's main line moves; a server update passes its check on rented machines before it is deployed.** A check that could not run is said so.
 - **Removing a worktree folder by hand: links first.** List links with `find <dir> -type l` and with `dir /AL`, delete only the links, then the rest (2026-11-12: a removal went through package links and emptied packages of the main checkout).
