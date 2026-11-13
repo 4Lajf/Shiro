@@ -8,7 +8,7 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 
 **In work now.**
 - Server: the matcher's fix version (items 4.1 and 4.2). It gives back the downloads the 12 Nov matcher version wrongly refuses (One Piece and five more long shows, Bofuri 2, Zom 100, Fullmetal Alchemist Brotherhood, iDOLM@STER). In the matcher chat, one branch; the server's full check runs before the version is switched (your ruling R311).
-- App: the first batch of your rulings that need no further word from you (R292 a seeding limit of 10 for everyone; R293 the disabled "Watch online" entry; R283 the "wrong episode" entry in the right-click menu), then the Settings page (R326).
+- App: the first batch of your rulings is on the main line since 13 Nov 06:40 (whole test, guards and attack tools passed): the seeding limit of 10 (R292), the disabled "Watch online" rows (R293), "Wrong episode: get another download" (R283, the app's half), the not-shared reason on a click (R323), our two date lines (R302). None of it is in an installer yet. In work now: the second batch (the app lines of point 7 below), then two looks in a built app, then the Settings page (R326).
 - Server, second branch, being built since 13 Nov 06:20 by the chat that owns the nightly job; it lands after the fix version: a deleted torrent is removed and not fetched again, with a site outage told apart (R295); the 434 empty answers removed (R315); and, read-only, whether "Stale" downloads are of value to the server (R294).
 - Read-only, since 06:15: the 64 rules still marked UNCLEAR are being read against the code by two helpers; each ends as kept, as a fault to fix, or on the waiting list.
 
