@@ -1,5 +1,7 @@
 # Where things stand
 
+**EVERYTHING IS STOPPED since 13 Nov 15:23, on the owner's order** ("stop all of the work for now"). What was left to end by itself, what is built and not deployed, and what to pick from when work resumes: PART 9 of `04-open-work.md`. The notes of the four chats: `.local/coordinator-audit-2026-11-13/parked/`.
+
 First written 2026-11-12 at 23:28; the server part rewritten 2026-11-13 at 08:40 and 09:00 and added to at 12:50 and 13:10, the app part at 10:05, the tree at 12:50, each from what was read at that moment (the commit history of both repos, the live server's status page, the files on disk). It is rewritten whenever the main line or the live server changes; a line that is older than the last change is wrong and gets fixed, not trusted.
 
 ## The app
@@ -49,7 +51,7 @@ Also seen on 13 Nov at 05:57, in a build, not the installer: one real automatic 
 ## Both repos
 
 Read 13 Nov 12:50 with `git branch -a` and `git worktree list` in both.
-- **App:** `master` on this PC and on GitHub (GitHub holds nothing else; its code is `46e9b5022` since 14:50, after the whole test, the guard checks and the five attack tools: shorter words instead of wrapping (R343), autoplay off on a new install (R349), "Download episode N" working signed out (R348), one part deciding what a show gets by itself (R353), automatic downloads only for airing shows (R347)), plus one working branch on this PC only, `claude/short-words-1113` (the app chat's next small piece). **No installer has been built from this code; the installer of 09:38 is older than all of it.** Two folders: the main checkout and the installer's build folder `D:/Projekty/shiru-e45` (no branch; it stands on the commit the installer was built from).
+- **App:** `master` on this PC and on GitHub (GitHub holds nothing else; its code is `257f22a1d` since 15:27, after the whole test, the guard checks and the five attack tools (0 holes) on each of three merges of 13 Nov afternoon: a finished download's notice in the Inbox at once and a file with a name no show has remembered instead of asked about for ever (15:27); shorter words instead of wrapping (R343), autoplay off on a new install (R349), "Download episode N" working signed out (R348), one part deciding what a show gets by itself (R353), automatic downloads only for airing shows (R347)), plus one working branch on this PC only, `claude/short-words-1113` (the app chat's next small piece). **No installer has been built from this code; the installer of 09:38 is older than all of it.** Two folders: the main checkout and the installer's build folder `D:/Projekty/shiru-e45` (no branch; it stands on the commit the installer was built from).
 - **Server:** `master` on this PC and on GitHub (GitHub holds nothing else), plus two working branches on this PC only: `claude/matcher-next-1113` (the matcher's next version, 9 commits ahead of the main line, being handed over) and `claude/server-answers-1113` (the server chat's new one, no commit of its own yet; its morning branch was deleted at 12:55 after its work was on the main line). Three folders: the main checkout and the two chats' own.
 - Three working branches in all, one per chat that is building; none is finished work waiting.
 - On 12 Nov, before the clean-up, the two repos had 170 and 208 branches.
