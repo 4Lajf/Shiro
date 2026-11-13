@@ -249,7 +249,7 @@
     <!-- Owner 2026-11-01: "What is a news provider? it does not explain that and for what it is needed". The built-in downloader reads
          these (`usenet.provider`, usenetReady.js); nothing could set them before. -->
     <SettingCard title="Usenet Provider" description="The paid account your Usenet downloads come from. With one, Shiru downloads them itself; without one, they go to SABnzbd or NZBGet." stacked={true}>
-      <div class="field-block field-rows">
+      <div class="field-block provider-grid">
         <div class="field-row provider">
           <label class="field mb-0 span-2">
             <span class="field-label">Server</span>
@@ -445,8 +445,15 @@
   }
   /* One set of columns per card, so the fields of its rows stand under each other: Server over Username and Password, Port
      over Connections (which also takes the room of the "Secure" switch above it); App over Category, Address over the key. */
-  .field-row.provider {
+  .provider-grid {
+    display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 10rem auto;
+    gap: 1rem;
+    align-items: end;
+  }
+  /* Its two rows share that one grid (each row a grid of its own would size the last column by its own content). */
+  .field-row.provider {
+    display: contents;
   }
   .field-row.app {
     grid-template-columns: 15rem minmax(0, 1fr);
