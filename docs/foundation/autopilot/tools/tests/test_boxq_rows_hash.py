@@ -38,7 +38,7 @@ class Replay(Base):
         jid = self.submit('replay', ctl='11382a6a', pairs='p.txt', frozen='fz', again=again)
         self.tick()
         out = Path(self.last()['env']['AB_OUT'])
-        name = 'bq-' + jid[:10]
+        name = boxq.job_tag(jid)
         for side, rows, src in (('ctl', ctl, 'after1113-later-ctl'), ('arm', arm, 'after1113-later-arm')):
             d = out / ('%s-%s' % (name, side))
             d.mkdir(parents=True, exist_ok=True)

@@ -186,6 +186,15 @@ class ContentReader(unittest.TestCase):
         self.assertEqual(boxq.read_content(0, t)['class'], 'failed')
 
 
+def write_res(folder, lines, n=0):
+    """One result file (res-<n>.jsonl.gz) in the tools' line shape."""
+    import gzip
+    Path(folder).mkdir(parents=True, exist_ok=True)
+    with gzip.open(str(Path(folder) / ('res-%d.jsonl.gz' % n)), 'wt', encoding='utf-8') as f:
+        for j in lines:
+            f.write(json.dumps(j) + '\n')
+
+
 class ReplayReader(unittest.TestCase):
     def arms(self, ctl, arm):
         d = Path(tempfile.mkdtemp())
@@ -196,8 +205,29 @@ class ReplayReader(unittest.TestCase):
         return d
 
     def test_ready(self):
-        o = boxq.read_replay(FIX / 'replay-ready', 'after1113-later', 0, 'main')
+        d = self.arms('replay-ready/after1113-later-ctl', 'replay-ready/after1113-later-arm')
+        for arm in ('x-ctl', 'x-arm'):
+            write_res(d / arm, [{'anilistId': 1, 'episode': 1, 'rows': [{'btih': 'a', 'file': 'f'}]}])
+        o = boxq.read_replay(d, 'x', 0, 'main')
         self.assertEqual(o['class'], 'ready', o['detail'])
+        self.assertEqual(o['data']['changed_rows'], 0)
+
+    def test_ready_with_no_result_file_is_infra(self):
+        # the saved real run.json files alone: every shard "0" but nothing to read
+        o = boxq.read_replay(FIX / 'replay-ready', 'after1113-later', 0, 'main')
+        self.assertEqual(o['class'], 'infra')
+        self.assertIn('no result file', o['detail'])
+
+    def test_no_machine_listed_is_infra(self):
+        d = self.arms('replay-ready/after1113-later-ctl', 'replay-ready/after1113-later-arm')
+        run = json.loads((d / 'x-arm' / 'run.json').read_text(encoding='utf-8'))
+        run['boxes'] = []
+        (d / 'x-arm' / 'run.json').write_text(json.dumps(run), encoding='utf-8')
+        for arm in ('x-ctl', 'x-arm'):
+            write_res(d / arm, [{'anilistId': 1, 'episode': 1, 'rows': []}])
+        o = boxq.read_replay(d, 'x', 0, 'main')
+        self.assertEqual(o['class'], 'infra')
+        self.assertIn('lists no machine', o['detail'])
 
     def test_worker_gone_is_infra(self):
         d = self.arms('replay-ready/after1113-later-ctl', 'replay-run/airing1113-h2')
@@ -232,7 +262,26 @@ class ReplayReader(unittest.TestCase):
 
 class ParityReader(unittest.TestCase):
     def test_ready(self):
-        self.assertEqual(boxq.read_parity(FIX / 'parity' / 'run-np27-next1113-638ff2c', 0, 'main')['class'], 'ready')
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, str(d), True)
+        shutil.copyfile(FIX / 'parity' / 'run-np27-next1113-638ff2c' / 'run.json', d / 'run.json')
+        write_res(d, [{'id': '1:1', 'cause': 'same', 'ours': 'h'}])
+        o = boxq.read_parity(d, 0, 'main')
+        self.assertEqual((o['class'], o['data']['changed_rows']), ('ready', 0))
+
+    def test_ready_with_no_result_file_or_no_machine_is_infra(self):
+        o = boxq.read_parity(FIX / 'parity' / 'run-np27-next1113-638ff2c', 0, 'main')
+        self.assertEqual(o['class'], 'infra')
+        self.assertIn('no result file', o['detail'])
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, str(d), True)
+        run = json.loads((FIX / 'parity' / 'run-np27-next1113-638ff2c' / 'run.json').read_text(encoding='utf-8'))
+        run['boxes'] = []
+        (d / 'run.json').write_text(json.dumps(run), encoding='utf-8')
+        write_res(d, [{'id': '1:1', 'cause': 'same', 'ours': 'h'}])
+        o = boxq.read_parity(d, 0, 'main')
+        self.assertEqual(o['class'], 'infra')
+        self.assertIn('lists no machine', o['detail'])
 
     def test_crash_reruns_its_pack_shards_then_fails(self):
         o = boxq.read_parity(FIX / 'parity' / 'run-dbg6918-b8ce7ce', 1, 'main')
