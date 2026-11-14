@@ -112,7 +112,7 @@ Where these rules and `05-how-we-work.md` differ, his later words win. On 13 Nov
 
 ## 3. Saying what is true
 
-**3.1 Every number and every "done" comes from something measured or run in the same turn, and says where.** Otherwise write "not measured" and measure it. An estimate never becomes a figure. A projection stays out of the headline; if needed it says "guess, range X to Y, method Z" beside the measured number. An ETA comes only from a measured rate.
+**3.1 Every number and every "done" comes from something measured or run in the same turn, and says where.** Otherwise write "not measured" and measure it. An estimate never becomes a figure. A projection stays out of the headline; if needed it says "guess, range X to Y, method Z" beside the measured number. An ETA comes only from a measured rate. A number copied from a plan, a note or an earlier message was not measured in this turn: count it again from where it lives now (tasks: `weekend-list.json`; time: the clock) before it is said; his words of 14 Nov, after "22 tasks" was taken from the morning's plan while the list held 25: "again you did not checked whike giving your answer where are your guidelines".
 - His words: "you were just making shit up" (2026-10-31, from `02-decisions.md`); "you should have measured them i told you to do so multiple times" (2026-11-03, from `02-decisions.md`) · R4, R30
 - Why: the fix ceilings of late October were wrong; "made up or overclaimed" stayed at 3 to 6 of his messages a week after two written rules.
 - WRITTEN ONLY.
