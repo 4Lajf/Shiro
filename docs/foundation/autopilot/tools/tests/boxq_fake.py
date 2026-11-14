@@ -149,6 +149,8 @@ class Base(unittest.TestCase):
         os.environ['AUTOPILOT_NOW'] = when
 
     def submit(self, kind='suite', commit=SHA, tree=TREE, item='p1', **args):
+        if kind == 'fullcheck':
+            args.setdefault('prev_side', 's7757bc1b')   # server-gate.sh refuses a check without --prev-side
         jid, line = self.q.submit(kind, 'server', commit, args, item=item, tree=tree, full_commit=commit)
         self.assertIsNotNone(jid, line)
         return jid

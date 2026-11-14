@@ -2,7 +2,15 @@
 
 Usage:
   boxq.py submit --kind K --repo server|app --commit SHA [--item ID] [--chat NAME] [--arg key=value ...]
-                                          queue a job; prints its id (the same job asked again prints the same id)
+                 [--control <commit>] [--prev <commit>]
+                                          queue a job; its id is the last word printed (the same job asked again
+                                          prints the same id). The train's form gives no --arg: --control is a
+                                          replay's control arm; --prev the last landed matcher place, whose passed
+                                          full check's side is a full check's previous side (none landed yet: the
+                                          setting boxq_first_prev_side); the rest from the weekend's settings in
+                                          config.local.json: boxq_tools_commit (the full check's pinned tools),
+                                          boxq_replay_pairs, boxq_replay_frozen, boxq_parity_pack, boxq_parity_frozen,
+                                          boxq_fullcheck_allowlist_upto (optional). An --arg given wins.
   boxq.py wait <id> [--timeout-min N] [--chat NAME]
                                           block until the job has a result; writes the chat's heartbeat every minute
   boxq.py cancel <id> [--why TEXT]        a queued job ends at once; a running one at the next round (not a server
@@ -930,10 +938,67 @@ class Queue:
         return ('usage' if causes == {'heartbeat'} else 'full'), flag.get('at')
 
     # -- submit
-    def submit(self, kind, repo, commit, args=None, item=None, chat=None, tree=None, full_commit=None):
+    def train_args(self, kind, args, control=None, prev=None):
+        """The train's form (`--control <commit>`, `--prev <commit>`, no --arg): what each kind needs, filled from those
+        two commits and the weekend's settings (config.json / config.local.json). An --arg given wins."""
+        args = dict(args or {})
+        cfg = read_config()
+
+        def need(key, cfg_key):
+            if not str(args.get(key) or '').strip():
+                v = cfg.get(cfg_key)
+                if v in (None, ''):
+                    raise Usage('the kind %s needs --arg %s=... or the setting %s in config.local.json (set at the '
+                                'weekend\'s set-up)' % (kind, key, cfg_key))
+                args[key] = str(v)
+
+        if kind == 'replay':
+            if control and not args.get('ctl'):
+                args['ctl'] = control
+            need('ctl', 'boxq_replay_ctl')
+            need('pairs', 'boxq_replay_pairs')
+            need('frozen', 'boxq_replay_frozen')
+            if cfg.get('boxq_tools_commit') and not args.get('tools_commit'):
+                args['tools_commit'] = str(cfg['boxq_tools_commit'])
+        elif kind == 'parity':
+            need('pack', 'boxq_parity_pack')
+            need('frozen', 'boxq_parity_frozen')
+            if cfg.get('boxq_tools_commit') and not args.get('tools_commit'):
+                args['tools_commit'] = str(cfg['boxq_tools_commit'])
+        elif kind == 'fullcheck':
+            need('tools_commit', 'boxq_tools_commit')
+            if not args.get('prev_side'):
+                if prev:
+                    side = self.side_of(prev)
+                    if not side:
+                        raise Usage('the previous matcher place %s has no passed full check in the queue\'s results, so '
+                                    'its side is not known: give --arg prev_side=<its side>' % str(prev)[:12])
+                    args['prev_side'] = side
+                else:
+                    need('prev_side', 'boxq_first_prev_side')
+            if cfg.get('boxq_fullcheck_allowlist_upto') not in (None, '') and not args.get('allowlist_upto'):
+                args['allowlist_upto'] = str(cfg['boxq_fullcheck_allowlist_upto'])
+        return args
+
+    def side_of(self, commit):
+        """The side of the newest passed full check of `commit` (full sha or a prefix of at least 7)."""
+        c = str(commit).lower()
+        if len(c) < 7:
+            return None
+        best = None
+        for j in self.jobs('done'):
+            if j.get('kind') != 'fullcheck' or not str(j.get('commit', '')).lower().startswith(c):
+                continue
+            r = read_json(self.p('done', j['id'], 'result.json'), {}) or {}
+            if r.get('class') == 'passed' and r.get('side') and (best is None or str(r.get('ended')) > str(best.get('ended'))):
+                best = r
+        return best.get('side') if best else None
+
+    def submit(self, kind, repo, commit, args=None, item=None, chat=None, tree=None, full_commit=None, control=None,
+               prev=None):
         if kind not in KINDS:
             raise Usage('the kind %r is not one of: %s' % (kind, ', '.join(KINDS)))
-        args = dict(args or {})
+        args = self.train_args(kind, args, control, prev)
         allowed = KIND_ARGS[kind] | COMMON_ARGS
         for k in args:
             if k not in allowed:
@@ -962,14 +1027,15 @@ class Queue:
             tree = out.strip().splitlines()[-1]
         jid = job_id(kind, repo, tree, args)
         where, old = self.find(jid)
+        # Every line ends with the job id: the train takes the last word printed.
         if old:
             if where == 'done':
                 res = read_json(self.p('done', jid, 'result.json'), {}) or {}
-                return jid, '%s (already done: %s; --arg again=N for a new run)' % (jid, res.get('class'))
-            return jid, '%s (already %s)' % (jid, 'queued' if where == 'in' else 'running')
+                return jid, '(already done: %s; --arg again=N for a new run) %s' % (res.get('class'), jid)
+            return jid, '(already %s) %s' % ('queued' if where == 'in' else 'running', jid)
         job = {'id': jid, 'kind': kind, 'repo': repo, 'commit': full_commit, 'tree': tree, 'args': args, 'item': item,
                'chat': chat, 'submitted': iso(), 'state': 'queued', 'phase': 'main', 'infra': 0, 'lost': 0, 'n': 0,
-               'history': [], 'avoid': []}
+               'history': [], 'avoid': [], 'control_commit': control, 'prev_commit': prev}
         tmp = self.p('in', jid + '.json.tmp')
         tmp.write_text(json.dumps(job, indent=1, ensure_ascii=False) + '\n', encoding='utf-8', newline='\n')
         os.replace(str(tmp), str(self.p('in', jid + '.json')))
@@ -2030,6 +2096,8 @@ def main(argv=None):
     s.add_argument('--item')
     s.add_argument('--chat')
     s.add_argument('--arg', action='append', default=[])
+    s.add_argument('--control', help='the train\'s form: the commit the job compares with (replay: its control arm)')
+    s.add_argument('--prev', help='the train\'s form: the last landed matcher place (fullcheck: its side is the previous side)')
     w = sub.add_parser('wait')
     w.add_argument('id')
     w.add_argument('--timeout-min', type=float)
@@ -2066,7 +2134,8 @@ def main(argv=None):
             if name and a.cmd != 'wait':
                 hb.print_inbox(name)
         if a.cmd == 'submit':
-            jid, line = q.submit(a.kind, a.repo, a.commit, parse_kv(a.arg), item=a.item, chat=a.chat)
+            jid, line = q.submit(a.kind, a.repo, a.commit, parse_kv(a.arg), item=a.item, chat=a.chat, control=a.control,
+                                 prev=a.prev)
             print(line)
             return 2 if jid is None else 0
         if a.cmd == 'wait':
