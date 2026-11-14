@@ -36,6 +36,8 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
    - [DONE, on the main line since 13 Nov 09:34, seen on the packaged app; "Episode" is now changed again by R343: short where it does not fit.] App, second batch: a pack's row says that only the episode is downloaded (R264); "Episode" instead of "Ep" on poster marks, delay banners and the week schedule (R255); a highlight on Library shows that have downloads (R254); a Settings row that shows the dangerous-file check as always on (R250); the release window's quality menu gets its missing 2160p entry (found 13 Nov: with the setting on 2160p the button reads "Any"). Added 13 Nov: the Library does not count or keep listing a file in the "Folder for Automatic Downloads" when that folder is set to another one than the Download Location (seen as "Library: 0 B" beside a finished 391 MB file).
    - Needs a running app, a look of its own: no two labels saying the same thing and every button answering visibly (R7); every pop-up, warning and error of the first minute on a fresh profile (R174).
 
+**[ANSWERED 14 Nov 18:21: you answered all 104 choices of the page (export `.local/foundation-choices/answers-2026-11-14-1821.json`). Your answers are section 15 of `02-decisions.md` (R419 to R499) and lines marked "Confirmed 2026-11-14 18:21" on older decisions. Every task they answered left section B: to build (A), to read or measure (C), the coordinator's steps (D), or `08-completed.md`. The waiting list below is kept as it stood.]**
+
 **Waiting for your input (nothing here is being decided for you).** Rewritten 13 Nov 12:52. All of it is on one page with every example and a JSON export: `.local/foundation-choices/choices-2.html`.
 - The original author's date lines (you asked to see them; R337). There are five, in four files' lines, and they always read in one English order, whatever Windows says: (1) a show's page, the note on an episode that has not aired and has an air time: "will be released on November 14th" (`EpisodeList.svelte` 265); (2) the same note when only the start month is known: "will be released in November 2026" (same line); (3) a show's page, episode rows of a show that has not started, where the air date would stand: "November 2026" (`EpisodeList.svelte` 434 and 450); (4) the update window, the date of the new version: "November 14, 2026" (`UpdateModal.svelte` 177); (5) Settings, Changelog, the date beside each version: "Nov 14, 2026" (`ChangelogTab.svelte` 25). Follow your Windows patterns like our own lines, or leave his lines?
 - R319, the update check: a hash alone catches a damaged download; it does not catch a swapped one, because the file and its hash come from the same GitHub release page, so whoever can replace the file there (someone who got into the GitHub account, or a leaked access token) replaces the hash with it. The free key closes that: the note is signed on your PC and the app refuses a note that is not. Hash alone, or the free key (one command from you)?
@@ -62,28 +64,28 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 
 | Section | Tasks | Registry items |
 |---|---|---|
-| A. To build | 91 | 126 |
-| B. To build after your answer | 75 | 86 |
-| C. To read or measure | 148 | 177 |
-| D. Set-up before the weekend, not weekend work | - | 17 |
+| A. To build | 122 | 156 |
+| B. To build after your answer | 0 | 0 |
+| C. To read or measure | 161 | 197 |
+| D. Set-up before the weekend, not weekend work | - | 31 |
 | E. Found during the weekend, waiting for your pick | - | 0 |
-| All | 314 (91 + 75 + 148) | 406 (126 + 86 + 177 + 17) |
+| All | 283 (122 + 0 + 161) | 384 (156 + 0 + 197 + 31) |
 
 **From the old parts to the sections** (registry items; each old part's count = A + B + C + D):
 
 | Old part | Items | A | B | C | D |
 |---|---|---|---|---|---|
-| 1 (questions waiting for you) | 6 | 2 | 2 | 2 | 0 |
-| 2 (on the main line, not seen working) | 49 | 0 | 7 | 42 | 0 |
-| 3 (broken today) | 34 | 16 | 7 | 11 | 0 |
-| 4 (built, not on the main line) | 20 | 11 | 5 | 4 | 0 |
-| 5 (planned, not built) | 81 | 27 | 35 | 19 | 0 |
-| 6 (measurement never made) | 27 | 0 | 3 | 24 | 0 |
-| 7 (state not known) | 24 | 0 | 1 | 23 | 0 |
-| 8 (from the audits of 13 Nov) | 72 | 36 | 12 | 24 | 0 |
-| 9 (where work stopped on 13 Nov) | 57 | 20 | 14 | 15 | 8 |
-| 10 (named on 14 Nov) | 36 | 13 | 1 | 13 | 9 |
-| All | 406 | 125 | 87 | 177 | 17 |
+| 1 (questions waiting for you) | 6 | 3 | 0 | 3 | 0 |
+| 2 (on the main line, not seen working) | 47 | 0 | 0 | 47 | 0 |
+| 3 (broken today) | 33 | 20 | 0 | 11 | 2 |
+| 4 (built, not on the main line) | 20 | 12 | 0 | 6 | 2 |
+| 5 (planned, not built) | 76 | 46 | 0 | 26 | 4 |
+| 6 (measurement never made) | 26 | 0 | 0 | 26 | 0 |
+| 7 (state not known) | 23 | 0 | 0 | 23 | 0 |
+| 8 (from the audits of 13 Nov) | 67 | 40 | 0 | 26 | 1 |
+| 9 (where work stopped on 13 Nov) | 52 | 22 | 0 | 17 | 13 |
+| 10 (named on 14 Nov) | 34 | 13 | 0 | 12 | 9 |
+| All | 384 | 156 | 0 | 197 | 31 |
 
 **One late change to know before reading.** The coordinator's log, written at 23:21, says the server's newest main line was not yet switched on. The open list's newest line, written after it, says it was switched on at 23:26 and that the server then restarted once by itself (items 2.1 and 3.8). This file follows the later source. Nothing that went live at 23:26 has been read since.
 
@@ -117,11 +119,13 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 
 ---
 
-## A. To build: 91 tasks, 126 registry items
+## A. To build: 122 tasks, 156 registry items
 
 Clear work: built, checked and landed on the weekend line, one task at a time. Under each task: the registry items it covers.
 
 ### app-dates · Dates and the clock by the patterns set by hand in Windows (written, not built)
+
+**Answered 14 Nov 18:21:** D1 (R422): the original author's five date texts follow your Windows patterns too (short date in rows, long date in sentences). Z7 (R448): the year as the pattern says, and the raw list's Date column too.
 
 - **9.23 The app chat's third piece is written, not built** — Dates and the clock by the patterns you set by hand in Windows (R338): code on its branch, never built or looked at, not handed over. [was part 9c: where work stopped on 13 Nov]
 
@@ -130,6 +134,8 @@ Clear work: built, checked and landed on the weekend line, one task at a time. U
 - **9.36 Two choices the app chat made in its unbuilt dates piece** — The year is shown only when it is another year than this one; the raw list's Date column always reads like "2026-01-22 05:11". Both go to your confirm page when that piece is handed over (item 9.23). [was part 9h: where work stopped on 13 Nov]
 
 ### app-last-group · The last-used group as a setting with a wait you can set (default 1 hour)
+
+**Answered 14 Nov 18:21:** X9 (R495): the words of the second proposal. C2 (R426): "One after another" folded into this setting. T2 (R441): the title in sentence case.
 
 - (9.13: full text under app-dates above; here only the part for this task: The last-used group as a setting with a wait you can set (default 1 hour))
 
@@ -398,6 +404,8 @@ Clear work: built, checked and landed on the weekend line, one task at a time. U
 
 ### p5-5-30-engine-away-notice · A download asked for while the download engine was away is no longer dropped silently after 10 minutes
 
+**Answered 14 Nov 18:21:** X10 (R496): one line "<name> did not start. Try the download again."
+
 - **5.30 A download you asked for while the download engine was away is dropped after 10 minutes and nothing is said** — To build: one plain line "<name> was not started: the downloader did not come back. Try again." Size: small (my estimate). Depends on: nothing. Sources: open list 1203. [was part 5b: planned, not built]
 
 ### p5-5-31-clear-folder-asks · Clearing the download folder in Settings makes the app ask again where downloads go
@@ -405,6 +413,8 @@ Clear work: built, checked and landed on the weekend line, one task at a time. U
 - **5.31 Clearing the download folder in Settings does not make the app ask again** — The Library and Settings still say "temporary folder". To build, if wanted. Size: small (my estimate). Depends on: nothing. Sources: open list 1204. [was part 5b: planned, not built]
 
 ### p5-5-35-home-row-error · A failed Home row shows one plain line with "Show Error Details"; an episode the server says to ask again later says Shiru is still looking
+
+**Answered 14 Nov 18:21:** X11 (R497): the release window's sentence as it is.
 
 - **5.35 A failed Home row shows one plain line with "Show Error Details"** — Was built on a branch for an earlier batch that never reached the main line; with the branches removed it counts as not built. The same for "Shiru is still looking for downloads of this episode" when the server says come back in N seconds. Size: small (my estimate). Depends on: nothing. Sources: parked/shiru-ui 3.6; open list 1052. [was part 5d: planned, not built]
 
@@ -508,6 +518,8 @@ Clear work: built, checked and landed on the weekend line, one task at a time. U
 
 ### p9-9-13-settings-icon-words · Settings buttons that are only a picture show their name without hovering
 
+**Answered 14 Nov 18:21:** T1 (R440): rename the three tabs; propose names to him before changing (in this item's report, nothing renamed).
+
 - (9.13: full text under app-dates above; here only the part for this task: Settings buttons that are only a picture show their name without hovering)
 
 ### p10-10-1-inputs-on-volume · The replay's and the comparison's recorded inputs are put once per account on the rented machines' shared volume, only if the weekend PC's upload is slow
@@ -570,207 +582,134 @@ Clear work: built, checked and landed on the weekend line, one task at a time. U
 
 - **10.35 The app test autograb-poll-selftest races the status bridge it starts** — A background start of the download status bridge (statusBridge.js) imports navigation.js after the test's stand-in window is gone ('window.addEventListener is not a function'): it failed on 3 of 4 rented-machine runs and on none of 9 PC runs (14 Nov 15:53-15:57), so it is judged on the PC only (`docs/foundation/autopilot/apptest-windows-only.json`). Fixing the test lets the rented machines judge it (your R406). Size: small (my estimate). Depends on: nothing. Sources: boxq apptest jobs a51dac02ad9a8db7, 802dfc622f22e7a5 and 813a988e204d0682 (Part E of the parallel build, 14 Nov). [part 10: named on 14 Nov]
 
-## B. To build after your answer: 75 tasks, 86 registry items
+### never-untrusted-seeder · Untrusted downloads follow the trust mode: weighed like trusted ones when allowed, a last resort, or never
 
-Each task waits for a choice of yours and stays parked until you answer; its question is on `autopilot/weekend-list.md` and on the choices page.
-
-### never-deploy · Any deploy after the two pieces of 13 Nov
-
-- **9.1 The file-list repair (your "so fix it")** — On the server's main line on GitHub (`85016383`), the coordinator's check passed (whole suite 1,459 of 1,478, 0 failed; container test 138 passed). NOT deployed: it waited for the hand-started run to leave the server. After its deploy two things were ordered and are NOT done: handing that run's waiting file lists to the fetch queue once (about 3,409 torrent files, about 34 minutes at the server's own limit towards Nyaa, an estimate), and one small named run for Fate/stay night UBW 1, Kobo-chan 58 and 59, Tokyo Pig 1, 60, 61 and Beyblade 1. One Piece 1163-1180 (11 episodes), Tunshi Xingkong 4 (77), Meitantei Conan (35) and Zhe Tian (15) wait for this. **[DEPLOYED 13 Nov 17:38:44 with the sixth deploy (main line `f4bed580`); the live server's version mark equals the checked build's, healthy at 17:39:41. Not checked: what it does on the live server; it shows when a run next merges answers.]** [was part 9b: where work stopped on 13 Nov]
-
-- **9.2 A mark that was wrong clears when the site's own listing shows the torrent again** — On the server's main line on GitHub since 13 Nov 15:30 (`158be03a`); the coordinator's check passed (whole suite 1,464 of 1,483, 0 failed; container test 138 passed). NOT deployed. It goes out together with 9.1 in one deploy. **[DEPLOYED 13 Nov 17:38:44 with the sixth deploy (main line `f4bed580`); the live server's version mark equals the checked build's, healthy at 17:39:41. Not checked: what it does on the live server; it shows when a run next merges answers.]** [was part 9b: where work stopped on 13 Nov]
-
-### never-untrusted-seeder · The untrusted default and the seeder line
-
-- **9.30 The seeder line: no measurement of it has worked yet** — Your "yes" to 9 seeders untrusted before 1 seeder trusted (R350). Two measurement runs on 13 Nov measured something else ($2.07 and about $0.15 spent); a third was running when work stopped and is not read. Nothing from them is on your confirm page. Left: read the third; if it is again not your line, say what the rule has to look like before spending on a fourth. Matcher. [was part 9g: where work stopped on 13 Nov]
+**Answered 14 Nov 18:21:** A2, A3, A4 (R419-R421): no seeder line; the trust mode decides. Allowed (today's mode): untrusted weighed the same as trusted. Last resort: untrusted only when no trusted download exists. Only trusted: never an untrusted one. The measurement of a seeder line (9.30) is dropped with the line.
 
 - (1a: no text of its own here: the lines on untrusted downloads (R335) and the seeder line (R350) in the waiting list at the top of this page; they stay there)
 
 - **1.9 May downloads from uploaders the tracker does not mark as trusted become allowed by default once two things are done: the three fake-name cases stopped on the live server, and the newer app shell with its safety layer in the app?** — The security audit names a third weak point: playing such a file at all. Running meanwhile: "Last resort" (such a download is taken only when nothing else exists). Size: an answer; the two conditions are items 6.23 and 2.41. Depends on: 6.23. Sources: open list 1002. [was part 1a: questions waiting for you]
 
-### never-confirm-page · Everything on the confirm page
+### never-confirm-page · The show's menu in your order, two rows in the release window, the last episode of a show that just finished, and the clicks on a show
 
-- **9.21 The confirm page** — `.local/foundation-choices/choices-2.html`, 104 choices (counted 14 Nov) with every example and a JSON export. Nothing on it is built on my default while it waits, except two that are already on the main line as written there: the reading of "only airing shows" (A1) and the Settings sentence for it (X8). [was part 9f: where work stopped on 13 Nov]
-
-- **9.42 Questions for you that are on no page yet** — Added to your confirm page on 13 Nov after the check: the load chat's older record files on the server (copy off and delete, or delete); whether a night recording across midnight and the tops of the hour should be made, where the freezes of a second were seen; whether the provider should be asked at all; whether the chat "Hayase vs Shiru app differences" (not started by the coordinator, still open) should be left alone; whether "Single server API traffic optimization" may be archived. [was part 9h: where work stopped on 13 Nov]
-
-- **1.1 Shall the key that signs app updates be made now?** — The app can check every update against your own key; the check is built and switched off because no key exists. Only you can make the key (a session must not). Running meanwhile: updates install as before, unchecked. After your yes: you make the key, then one test update. Size: small for you (the steps are written down); the test update not known. Depends on: nothing. Sources: parked/code-reduction 5 and question 1; open list 980, 1033; rules audit R146; security audit (update check, 0 holes in 26 cases). [was part 1a: questions waiting for you]
-
-- **8.18 Japanese TV listings read from every viewer's PC** — Your rule says the server serves the list. On your confirm page (the two sources question). [was part 8b: from the audits of 13 Nov]
+**Answered 14 Nov 18:21:** X4 (R433): the menu order Play the best one, Download the best one, Download missing episodes, Watch online (greyed); "Find downloads", not in your list, stays below them until you say otherwise. X2 (R8): two rows, the tabs move up into the Autoplay row. Y4 (R439): finished shows get no notices, and the last episode of a show that turns finished is still downloaded. C3 (R427): the clicks. The rest of the page: 9.21 and 9.42 are answered (closed); 8.64 is fine as it is (X3, closed); 1.1, 8.18, 8.59, 8.61 moved to the tasks that do their work.
 
 - **8.35 The order of a show's right-click menu** — [VERIFIED 13 Nov 14:20 against the code and the live server: confirmed. Today's order: Find downloads; Download episode N; Download missing episodes; Play episode N; Watch online (greyed). A download row's own menu already follows your rule (Play now, Watch online, then downloads). On your confirm page.] Your rule R49 starts with Play, then Watch online, then the download rows; the menu starts with Find downloads. Raised by the app chat on 13 Nov 05:40, never put to you; on your confirm page since 13:50. [was part 8e: from the audits of 13 Nov]
 
-- **8.59 Your aim of 26 Oct: "a better search engine than Anime Tosho"** — Measured only on the server's first engine and not met (61.6% right first picks against 88.3%); called "superseded" by a chat's note on 2 Nov without your word; nothing compares today's server with Anime Tosho. On your confirm page. Cheapest measurement: offline, episode 1 of the 9,291 comparison shows. [was part 8f: from the audits of 13 Nov]
-
-- **8.61 "Refuse less" (R216): its agreed check has not run since 9 Nov** — A hand-read sample of each matcher version's refusals, counting those a person would take. Cheapest next: 50 refused rows drawn at random from the current version's full check. On your confirm page as a proposed check. [was part 8f: from the audits of 13 Nov]
-
 - **8.63 Three rows of controls in the release window** — Against R8 if the filter box counts; on your confirm page. [was part 8g: from the audits of 13 Nov]
-
-- **8.64 The same release as a torrent and again under Usenet** — R261; on your confirm page. [was part 8g: from the audits of 13 Nov]
 
 - **9.35 With automatic downloads off, a finished show on Watching no longer gets its "can be downloaded now" notice** — A side effect of "only airing shows" (R347), read in the code, not seen. It goes against your decision R291 (a Watching show then gets a notice), which the decisions page marks kept. Yours to say whether R291 still holds for finished shows; small to build either way. App. [was part 9h: where work stopped on 13 Nov]
 
-### never-uikit-history · Building the UI Kit or the local history
+- (choice-C3: choice C3 of 14 Nov: one click opens the download search, a double click plays the first-choice download in the player, a middle click plays it online (greyed while that is not available); the clicks stay fixed, no setting)
+
+### never-uikit-history · Build the UI Kit (every state of the app) and the signed-out local history
+
+**Answered 14 Nov 18:21:** Z8 (R449): "build everything in the registry": both are built, after their written plans (read-plans). U8 (R7): the walk for repeated labels and silent clicks is done in the UI Kit.
 
 - (9.13: full text under app-dates above; here only the part for this task: Building the UI Kit or the local history)
 
-### never-mal-count · The count over MyAnimeList's 10,000 most popular entries
+### never-mal-count · The nightly scoreboard adds your count over MyAnimeList's 10,000 most popular entries beside today's
+
+**Answered 14 Nov 18:21:** C6 (R430): keep today's count and add yours beside it.
 
 - **9.20 The headline number your way: the 10,000 most popular MyAnimeList entries of every kind** — Your words of 13 Nov: "add this to the registry but dont run yet". A count your way exists for episode 1 only, on the server data of 10 Nov: 78.2% of all, 85.0% without adult entries, 95.6% for the 3,994 most popular, 99.3% for the top 1,000 (`coverage-top-shows-gap-2026-11-10.md`). Left when you say run: the count over every aired episode, with every entry that has nothing named. Whether it replaces today's scoreboard or stands beside it is on your confirm page. [was part 9e: where work stopped on 13 Nov]
 
-### never-delete-archive · Deleting or archiving
+### p3-3-5-glitter-force · A re-edited English version counts as the episode only when nothing else exists
 
-- **9.24 Older record files of the load chat still sit in the server's memory disk** — From its recordings of 10 to 12 Nov. Today's recorders were stopped at 15:22:50, their 33 files (5.9 MB) copied off and their folder removed; checked at 15:23:21 that nothing of that chat runs on the server. The older files are untouched: copy them off and delete them, or just delete them, on your word. From 15:22 on nothing counts freezes from outside. [was part 9c: where work stopped on 13 Nov]
-
-- **9.33 The chat "Single server API traffic optimization"** — Stopped on 12 Nov with open work that is all in this list (items 4.12, 4.13, 5.49 and 26 more cite its note). Offered to you on 13 Nov for archiving; no answer yet. Not archived. [was part 9g: where work stopped on 13 Nov]
-
-### p2-2-14-old-crawl-copies · Old partial crawl copies on the server (232 MB)
-
-- **2.14 Two Chinese sites as sources for shows with no English copy: the crawl and its removal check** — Running; crawl progress and the first removal-check counts were not read, and the test on the 3 shows found only there was not run again. Old partial crawl copies (232 MB) still sit on the server. Size: small. Depends on: nothing. Sources: parked/held-replay 1.13, 3.17; open list 692, 874, 1007, 776. [was part 2b: on the main line, not seen working]
-
-### p2-2-41-linux-mac · The graphics safety layer on Linux with a graphics card and on a Mac
-
-- **2.41 The graphics part of the app runs inside its safety layer** — Seen on Windows. Linux: on a rented machine the app starts and its page process is fenced in; the graphics layer could not be seen (no graphics card). macOS: not run. Also left from the move to the new app shell: one listener uses a form the new shell says will be removed. Size: not known. Depends on: no other task of the weekend list. Outside the list: a Linux PC with a graphics card; a Mac. 1.14 is done (see 08-completed.md). Sources: parked/code-reduction 9; open list 1068, 1156; security audit (graphics sandbox). [was part 2c: on the main line, not seen working]
-
-### p2-2-25-installer · The installer for you
-
-- **2.25 The installer for you** — Built from the main line of 22:09 and its unpacked app looked at (start, releases, playback with subtitles, a download, restart keeps "downloaded", posters one size). The installer itself was never run, is not signed, and is one batch behind today's main line (it lacks the "About this version" card and the items marked "batch 29" below). Left: you install it, or a new one is built first. At your first start on such a build two things are to be checked on your own install: the one-time move to "keep files" with a sharing limit of 10, and the adult-tracker rows. Size: small for you; a rebuild not known. Depends on: you. Sources: parked/code-reduction 11; open list 892, 1268; decisions log 653, 654. [was part 2c: on the main line, not seen working]
-
-### p2-2-31-test-account · Watch progress kept while offline: needs a test account
-
-- **2.31 Watch progress made while offline is not lost when AniList or MyAnimeList refuses it** — Kept 7 days, tried again, and you are told when one is dropped. Tested with made-up answers only. To see it: a real sign-in on a test account (never yours). Size: small. Depends on: a test account. Sources: parked/final-audit 5. [was part 2c: on the main line, not seen working]
-
-### p2-2-40-usenet-real · Automatic downloads over Usenet against a real provider
-
-- **2.40 Automatic downloads over Usenet, start to "ready"** — The built-in downloader is tried first; an episode the Usenet program finished becomes "ready"; every check asks about every open job; NZBGet can be given a user name; the sign-in hint and the daily limit are said in plain words. All tests with a made-up Usenet program; never run against a real provider or a real SABnzbd/NZBGet. Size: medium. Depends on: a Usenet account or program in a test profile (you said "in the future"). Sources: parked/code-reduction 7; parked/shiru-ui 1.5; HB03, HB04, HB08, HB24; open list 537, 1251, 1086. [was part 2c: on the main line, not seen working]
-
-### p2-2-49-android-tv · The app on Android and on a TV with a remote
-
-- **2.49 Android: the same download hand-over as the desktop, every listener registered, automatic downloads not started or offered there (batch 29)** — Tested with the real Android bridge file on the PC; never run on a phone or an Android build. Size: not known. Depends on: Android being taken up. Sources: parked/code-reduction 10, 12; HB09; open list 1184, 1273. [was part 2c: on the main line, not seen working]
-
-- **2.50 The app on Android and on a TV with a remote** — Never checked on a device (this PC has no Android tools; a build of 283 MB was made on a rented machine and never run). Known: Watch Together on Android shows a row of tabs with a single tab. Size: not known. Depends on: a device or an emulator. Sources: parked/shiru-ui 1.12; open list 722, 860; rules audit R107. [was part 2c: on the main line, not seen working]
-
-### p3-3-5-glitter-force · Smile Precure 1-5 served as the re-edited English version "Glitter Force"
+**Answered 14 Nov 18:21:** W4 (R453): it counts only when nothing else exists.
 
 - **3.5 Smile Precure 1-5 is served the re-edited English version "Glitter Force"** — AniList lists that name as the show's English title, so it matches. Read on the live server on 10 Nov; not re-read since; no rule against re-edits exists. Deadline named: before about 9 Dec, when the 30-day re-judge reaches that show. Size: not known. Depends on: a matcher rule. Sources: open list 675, 648. [was part 3a: broken today]
 
-### p3-3-6-ask-again-on-open · An episode with a temporary "nothing found" asked again when you open it
+### p3-3-20-check-seeders · Clicking a download's seeder count checks it again and sends it to the server
 
-- **3.6 An episode with a temporary "nothing found" is not looked at again when you open it** — The server would judge it again once a day when asked (5,216 such episodes in 998 shows; its counter stood at 0 asks). The app never asks: it reads the episode's stored page and asks only when there is none. Left: the app asks once when the empty answer is temporary and over a day old. Size: small (my estimate; planned together with 4.14). Depends on: 4.14. Sources: parked/final-audit 11; parked/held-replay 1.3; nothing-final audit S7; open list 1224. [was part 3a: broken today]
-
-### p3-3-17-technical-words · Technical words still on screens: the words to put instead
-
-- (3.17: full text under p3-3-17-full-card-menu above; here only the part for this task: Technical words still on screens: the words to put instead)
-
-### p3-3-20-check-seeders · "Check seeders": counts mostly not sent, and what the server keeps read by nobody
+**Answered 14 Nov 18:21:** W8 (R457): the taking stays as it is; your note adds the button: clicking a seeder count checks it again and sends it to the server.
 
 - **3.20 Seeder counts from "Check seeders" are mostly not sent to the server, and what the server keeps is read by nobody in the app** — The app posts only for downloads of an episode page read since the app was started; the server refuses list rows. You asked for the button to "save the new seeders". Size: not known. Depends on: nothing. Sources: HB15; open list 1190; rules audit R163. [was part 3c: broken today]
 
-### p3-3-21-small-pieces · Smaller half-working pieces between app and server that need your word
+### p3-3-21-small-pieces · Your place in the queue shown, and a failed "website links" says why
+
+**Answered 14 Nov 18:21:** W9 (R458): a chat proposes the words for the queue and the link failure and uses them (listed in the report for you to correct, R445); the 10-minute pause stays; the misses file is task p3-3-21-misses-file.
 
 - **3.21 Smaller half-working pieces between app and server** — The server sends your place in the queue and the wait, the app throws it away; a "busy, come back in N seconds" answer to the release window is only logged and the window does not ask again by itself; every failure of "website links" shows the same empty dialog; on the server one failed request through one proxy exit pauses a whole site for 10 minutes; search misses are written to a file nothing reads. Size: small each (my estimate). Depends on: nothing. Sources: HB21; half-built audit 2.10; open list 1196; rules audit R224. [was part 3c: broken today]
 
-### p3-3-27-cloudflare-ranges · The server believes a caller's address only from a fixed list of Cloudflare's ranges
+### p3-3-27-cloudflare-ranges · The server's Cloudflare address list removed as a whole
+
+**Answered 14 Nov 18:21:** W10 (R459): your pick was "fetch it once a day"; your note wins: "remove all this feature it only adds complexity".
 
 - **3.27 The server believes a caller's address only from a hard-coded list of Cloudflare's ranges** — What you doubted on 9 Nov ("what is CF changes this"). Size: not known. Depends on: nothing. Sources: rules audit R177. [was part 3d: broken today]
 
-### p3-3-32-nothing-on-pc · "Nothing kept on my PC": the data copy and the answers pack on this PC
+### p4-4-4-sentences · Two sentences the parked matcher version needs, in words a chat proposes and accepts
 
-- **3.32 "Nothing kept on my PC" is not met** — Runs on rented machines still start from this PC and the PC holds a data copy of about 31 GB; a 291 MB answers pack kept on the PC waits to be uploaded, checked and removed. Size: medium (my estimate). Depends on: a slot for the upload. Sources: open list 412, 977; parked/held-replay 3.4; rules audit R2. [was part 3d: broken today]
-
-### p4-4-4-sentences · Two sentences the parked matcher version needs on screen
+**Answered 14 Nov 18:21:** W7 (R456): a chat proposes the words and accepts them on its own, without waiting for you.
 
 - (4.4: full text under p4-4-4-parked-version-pieces above; here only the part for this task: Two sentences the parked matcher version needs on screen)
 
-### p4-4-6-words · The sentence for a curated download that was not taken because of its size
+### p4-4-6-words · The sentence for a curated download skipped for its size, in words a chat proposes and accepts
+
+**Answered 14 Nov 18:21:** W7 (R456): a chat proposes the words and accepts them on its own, without waiting for you.
 
 - (4.6: full text under p4-4-6-oversized-curated above; here only the part for this task: The sentence for a curated download that was not taken because of its size)
 
-### p4-4-9-chinese-subbed · Chinese-subbed downloads for Japanese shows with no English one: asking the two Chinese sites for every show, and their own section in the release window
+### p4-4-18-android-build-files · Android: the original author's two build files changed so the download engine's native part builds again
 
-- **4.9 Chinese-subbed copies for Japanese shows with no English copy (server side)** — Your decision of 11 Nov ("yes in the right section of the modal"). The two Chinese sites are asked for every show; their copies are marked by language and are never the automatic pick where an English copy exists. Built, switched OFF, tests only. Today the running server asks those sites for Chinese works only. Left: a replay on three Japanese shows with no delivery today plus a control list; then the app's section (5.33). Size: medium (my estimate). Depends on: 4.4. Sources: parked/matcher 3.5; HB22; open list 1198, 837; rules audit R133; decisions log 652. [was part 4b: built, not on the main line]
-
-- **5.33 A section for Chinese-subbed copies** — Your "yes in the right section of the modal". The app has no such section. Size: not known. Depends on: 4.9. Sources: parked/shiru-ui 3.6; HB22; open list 883. [was part 5c: planned, not built]
-
-### p4-4-13-conversion · The one-time run that makes the list file for all 268,325 episodes, and its import on the live server
-
-- **4.13 The one-time conversion: making that file for all 268,325 episodes** — One run on rented machines, then an import on the server. Without it the app has no file to read for almost every episode. Measured on 1,000 random episodes: about 5.3 hours on 24 machines, about $43 (range $39-47; cap $50), about 16.8 GB on the server (35.7 GB were free at 19:43 on 12 Nov; read again before the import). The import was tried on this PC over those 1,000: 1,000 placed, 0 bad. NOT launched. Size: large (5.3 h of machines plus the import). Depends on: 4.12 points (a)-(c); 4.1 running. Sources: parked/capacity 2; open list 1259, 1247, 1248; decisions log 651. [was part 4c: built, not on the main line]
-
-- **3.10 About 23,300 episodes have no current ready-made list** — A viewer who opens one waits while it is made. The background job that fills them made 49 in an hour and gave up 42 as too slow; at that pace it takes weeks. Old shows' first episodes had no list file at all when read on 12 Nov. A slow lane holds 7 shows whose lists take over 2 seconds (3,347 lists waiting). Nothing more to build here; the one-time conversion fills them (4.13). Size: see 4.13. Depends on: 4.13. Sources: parked/capacity 6, C; open list 824, 714, 1044; rules audit R24. [was part 3b: broken today]
-
-### p4-4-15-old-tracker-count · An old seeder count from a tracker no longer asked stops deciding which download wins
-
-- **4.15 A retired tracker's old seeder count stops deciding which download wins** — A count from a tracker no longer asked, or over a week older than the last ask, no longer counts. Built. First half measured on 762 episodes: none lost its download; 5 episodes switched from a 2-seeder pack to a 1-or-2-seeder single (read afterwards as equal in quality, not healthier; undecided). Left: the "over a week old" half (needs today's data from the server), and a ruling whether a 2-seeder pack should lose to a 1-seeder single. Kept in server-retired-tracker-count.bundle and as a patch file that still applied to the server's main line at 23:25. Size: small to medium (my estimate). Depends on: a server read. Sources: parked/held-replay 2.1; parked/final-audit 12; bundle server-retired-tracker-count.bundle; archive-decisions keep 6; nothing-final audit S19; open list 1254, 1008. [was part 4d: built, not on the main line]
-
-### p4-4-18-android-build-files · Android: the original author's build files and libraries, and seek previews on Android
+**Answered 14 Nov 18:21:** W12 (R461): change the build files; seek previews later (5.83 closed). W13 (R462): the Android libraries go with the merge (5.63 moved to p5-5-65-original-app-merge).
 
 - **4.18 Android: the download engine's native part builds again** — 20 lines of build script that still apply to the main line. Only matters if Android is released. Kept in app-android-native.bundle. Size: small. Depends on: Android being taken up. Sources: bundle app-android-native.bundle; archive-decisions keep 3; open list 731. [was part 4d: built, not on the main line]
 
-- **5.63 Android libraries to their current version** — Not started (no Android tools on this PC). The half-built audit notes the version in use has a published critical flaw. Size: not known. Depends on: Android being taken up; proposed together with 5.65. Sources: parked/code-reduction 19; open list 945, 1069; half-built audit bucket 3. [was part 5j: planned, not built]
+### p5-5-7-play-parts · An episode that comes only in parts is listed as "download manually, not supported"
 
-- **5.83 Seek previews on Android** — The desktop makes them while the file loads; on Android they are switched off in the code (`PlayerPage.svelte` 1388, "TODO: Generate and show thumbnails on android when seeking"). Size: not known. Depends on: your pick. [was part 5n: planned, not built]
-
-### p4-4-20-old-trials · Two old trial bundles and a dropped patch: delete them
-
-- **4.20 Two old trial bundles with nothing to pick up** — Trial merges of earlier candidates of tonight's matcher version, marked "not for merge", kept only so nothing was thrown away (server-matcher-nextpin-on-master-try.bundle, server-matcher-nextpin-on-r10-try.bundle). Also kept as a patch file only: a test-runner option that was dropped. Left: delete them when you say so. Size: small. Depends on: nothing. Sources: parked/matcher 6; parked/held-replay 2.2; parked-work README. [was part 4d: built, not on the main line]
-
-### p5-5-7-play-parts · How the app plays an episode that comes in several parts
+**Answered 14 Nov 18:21:** W15 (R464): as R129's last step.
 
 - **5.7 One episode split over several files is never served as one part** — Manga Sekai Mukashibanashi (126 episodes as halves), Alfred J. Kwak. Your rule: a whole copy first, else all parts together, else "download manually". A design note exists; the counts for 34 part-only episodes and 455 part-marked deliveries are owed before any build; the app side (play the parts in order as one episode) is not traced. Size: large (my estimate). Depends on: a matcher rule. Sources: open list 728, 900; rules audit R129. [was part 5a: planned, not built]
 
-### p5-5-9-post-order · Which Usenet post is tried first: one proven by its listing or one proven by its own files
+### p5-5-12-doraemon · Doraemon's raws' other count mapped by the server
 
-- (5.9: full text under p5-5-9-usenet-for-dead-torrents above; here only the part for this task: Which Usenet post is tried first: one proven by its listing or one proven by its own files)
-
-### p5-5-12-doraemon · Doraemon's raws numbered by another count
+**Answered 14 Nov 18:21:** W17 (R466): the server maps that count; a chat proposes the rule, shown to you in the report.
 
 - **5.12 Airing shows with over 600 episodes: 11 shows hold 11,412 undelivered episodes** — The cause table per episode was never made. Known pieces: Doraemon's raws numbered by another count (653 undelivered; needs a rule decision first), Detective Conan's big batch named by another numbering (424 undelivered), a bare "HD" after the episode number leaving the right file unproven (a one-line fix was kept; where it ended up is not stated). Size: large (my estimate). Depends on: matcher rules. Sources: open list 899, 1101, 1108, 1137. [was part 5a: planned, not built]
 
-### p5-5-13-ask-list · Who keeps the list of episodes past a show's regular list
+### p5-5-13-ask-list · The server keeps the list of episodes past a show's regular list
+
+**Answered 14 Nov 18:21:** W18 (R467): the server keeps it; built after the measurement of the 14 shows' feed rows (p5-5-13-past-list-feed).
 
 - **5.13 An episode past a show's regular list is asked for when a listing names it by the show's own count** — Design only; who owns the ask list was never ruled; 8 weeks of feed rows for 14 shows are to be measured before any build. Size: not known. Depends on: a ruling. Sources: open list 786. [was part 5a: planned, not built]
 
-### p5-5-20-sections-read-file-check · A list's sections and crowns read each download's own file check
+### p5-5-21-program-files · A row says when a release holds program files, in words a chat proposes and accepts
 
-- **5.20 A list's sections and crowns read each copy's own file check** — Counted on 300 stored lists: 26.7 percent of rows would move. Parked as a question about the matcher's rules, and for you. Beside it: 8 of 107 viewers whose pick lies outside the list's searched rows have that row built on request (cause not named); a stored answer says "this is the right show" only for the copies its pick ranked. Size: not known. Depends on: 4.12. Sources: open list 1199, 769, 1036. [was part 5a: planned, not built]
-
-### p5-5-21-program-files · A row says when a release holds program files
+**Answered 14 Nov 18:21:** W7 (R456): a chat proposes the words and accepts them on its own, without waiting for you.
 
 - **5.21 A row says when a release holds program files** — 37 releases and 2 Usenet posts hold .exe/.bat/.dll files; one is a served row (2 .bat files in a 59-file pack). The app never downloads them; no row says so. Size: small (my estimate). Depends on: your priority. Sources: parked/held-replay 3.14; open list 1098. [was part 5a: planned, not built]
 
-### p5-5-22-source-outage-note · Where an answer made during a source's outage says so
+### p5-5-22-source-outage-note · A source's outage shows on the status page
+
+**Answered 14 Nov 18:21:** W20 (R469): the status page only.
 
 - **5.22 Should an answer or the status page say that a source was down when the answer was made?** — Your words of 1 Nov: "dont wait on any source just note the outage". The not-waiting half holds; the noting half is undecided. Size: not known. Depends on: a ruling. Sources: open list 732. [was part 5a: planned, not built]
 
-### p5-5-25-576p · 576p as a wanted resolution
+### p5-5-32-not-this-post · "Not this Usenet post" in the right-click menu, local, logged on the server
 
-- **5.25 576p as a wanted resolution** — A remembered 576p copy is accepted by the server; the wanted resolution still has no 576, and the app leaves a remembered 576 out. Size: small (one line in the app, says the source, plus the server's list). Depends on: nothing. Sources: open list 1145. [was part 5a: planned, not built]
-
-### p5-5-32-not-this-post · "Not this Usenet post": telling the server to skip a bad post
+**Answered 14 Nov 18:21:** W22 (R471): the same as the torrent report (R346, R283).
 
 - **5.32 "Not this Usenet post": telling the server to skip a bad post** — Never built on either side; its line was closed for the answer, not for a build. Size: not known. Depends on: nothing. Sources: half-built audit bucket 3. [was part 5b: planned, not built]
 
-### p5-5-34-server-row-words · Words on release rows that only the server can change
+### p5-5-36-home-file-airing · The server's Home file holds every airing show
 
-- **5.34 Words on rows that only the server can change** — "Recent", "Pinned", "Curated Alt", "raw disc", and the three safety notices worded in the shared safety file. Not started. Size: small (my estimate). Depends on: a server version. Sources: parked/shiru-ui 3.6; open list 1040. [was part 5c: planned, not built]
-
-### p5-5-36-home-file-airing · The Home row's file leaves out 27 of 65 airing shows
+**Answered 14 Nov 18:21:** W23 (R472): rework the server's file to hold them.
 
 - **5.36 The Home row's file leaves out 27 of 65 airing shows** — They have no dated episode in the server's catalogue, so the app keeps its own reads for them. A rework was proposed; the ruling (rework, or leave it to the app) was not given. Size: not known. Depends on: a ruling. Sources: parked/capacity C; open list 1049. [was part 5d: planned, not built]
 
-### p5-5-37-syoboi-on-server · Japanese TV listings asked once on the server instead of by every app
+### p5-5-37-syoboi-on-server · The Japanese TV listing read once by the server and served to every app
+
+**Answered 14 Nov 18:21:** C7 (R431): the mirror stays unused, the TV listing is read by the server once and served to every app (8.18 moved here from the confirm page).
 
 - **5.37 Japanese TV listings (Syoboi) asked once on the server instead of by every app** — Promised, never built; every app asks that site itself, and it blocked this PC for about 15 hours after about 200 requests. Size: medium (my estimate). Depends on: nothing. Sources: HB20; open list 1195. [was part 5d: planned, not built]
 
-### p5-5-40-lobby-choices · Watch Together: look-alike names and a brake on a host naming downloads
+- **8.18 Japanese TV listings read from every viewer's PC** — Your rule says the server serves the list. On your confirm page (the two sources question). [was part 8b: from the audits of 13 Nov]
+  **[14 Nov 18:21: moved here from task never-confirm-page, which moved on his answers X4, X2, Y4, C3.]**
 
-- (5.40: full text under p5-5-40-lobby-blocking-member above; here only the part for this task: Watch Together: look-alike names and a brake on a host naming downloads)
+### p5-5-65-original-app-merge · The original app's improvements taken in, with the Android libraries, the approval lines and the subtitle renderer
 
-### p5-5-41-trust-line · Watch Together on a phone: the trust question as a line at the top of the messages instead of a pop-up
-
-- **5.41 Watch Together on a narrow window (a phone): a pop-up lies over the member list** — Proposal: the trust question as a line at the top of the messages, no pop-up. Needs a look at 375 px wide. Beside it, low: on a debug build one window never got the clip in two runs, cause unknown. Size: small (my estimate). Depends on: nothing. Sources: parked/shiru-ui 3.6; open list 1109, 719; half-built audit 1.5. [was part 5e: planned, not built]
-
-### p5-5-65-original-app-merge · Taking in the original app's newer work, its extension-approval lines, and the subtitle renderer
+**Answered 14 Nov 18:21:** U6 (R182): measured by its two numbers, and your note: "we dont want to make it merge cleanly to master but we want to have the improvmenets of upstream". W13 (R462): all three go with it (5.63 moved here). Z8 (R449): built now.
 
 - **5.65 Taking in the original app's newer work** — Your answer of 10 Nov: "later". Measured then: 208-215 changes on its side, 114 files changed on both sides, 88 conflicts in a trial merge. Your rule of 10 Nov: our code in our own files, smallest seams in theirs. Size: large. Depends on: your word. Sources: app audit 10 Nov (alignment; coordinator notes; repo-health 2). [was part 5k: planned, not built]
 
@@ -778,39 +717,12 @@ Each task waits for a choice of yours and stays parked until you answer; its que
 
 - **5.42 The subtitle renderer to its current version** — The app's version carries older text-drawing parts, one of them last named in a known flaw. It touches the subtitle file and six places of the player; screenshot with subtitles, picture-in-picture, delay and Android each need a look. Read only; best after the original app's player changes are merged. Size: large (my estimate). Depends on: 5.65. Sources: parked/code-reduction 18; open list 1066; decisions log 653. [was part 5e: planned, not built]
 
-### p5-5-44-update-signing · Update checks: who signs a release, a floor under updates, and macOS and Flatpak
+- **5.63 Android libraries to their current version** — Not started (no Android tools on this PC). The half-built audit notes the version in use has a published critical flaw. Size: not known. Depends on: Android being taken up; proposed together with 5.65. Sources: parked/code-reduction 19; open list 945, 1069; half-built audit bucket 3. [was part 5j: planned, not built]
+  **[14 Nov 18:21: moved here from task p4-4-18-android-build-files, which moved on his answers W12, W13.]**
 
-- **5.44 The signing step for every release, and a floor under updates** — Once the key exists every release needs a signing step (who does it is not settled). Found by the security audit: an older version you really signed can be offered to someone on a still older one, because a signed note carries no date; on macOS and Flatpak the app only opens the release page and checks nothing. Size: not known. Depends on: 1.1. Sources: open list 980, 1033; security audit (update check). [was part 5f: planned, not built]
+### p5-5-58-ask-again · What failed once is asked again: file checks, the sweep's page stretches, show id look-ups
 
-### p5-5-45-trust-and-address · A download that keeps "trusted" after its tracker removes the flag, and the server's old direct address
-
-- (5.45: full text under p5-5-45-safety-caps above; here only the part for this task: A download that keeps "trusted" after its tracker removes the flag, and the server's old direct address)
-
-### p5-5-46-fake-name-gaps · What the fake-name rules do not cover
-
-- **5.46 What the fake-name rules do not cover** — A look-alike name (a capital I for an l); a known group whose own uploads are not marked trusted (most groups); a Usenet post under a trusted name; a group the viewer added to their own trusted list; a fake still up after 14 days; under "Allowed", a run of untrusted single episodes ahead of a lone trusted one, and a trusted copy with 0 seeders. The file checks in the app still apply: what the viewer gets is a wrong video, never a program. Size: not known. Depends on: 1.10. Sources: security audit; open list 1053. [was part 5g: planned, not built]
-
-### p5-5-48-connectivity · Local peer discovery and automatic router port opening
-
-- (5.48: full text under p5-5-48-safety-leftovers above; here only the part for this task: Local peer discovery and automatic router port opening)
-
-### p5-5-51-folder-caps · Limits for the server's folders that only grow
-
-- **5.51 Limits for the server's folders that only grow** — A total size cap on kept torrent files, an age cap on kept records and Usenet index files, an age limit for stored search pages. The nightly run folders are already bounded (keeps 3). The rules audit warns that caps which delete held files touch your rule that each copy is proved once. Size: not known. Depends on: nothing. Sources: parked/held-replay 3.5; parked/capacity C; open list 910, 915; rules audit R141 and section 3.8. [was part 5h: planned, not built]
-
-### p5-5-52-old-server-data · Old data on the server: archive, check, delete
-
-- **5.52 Old data on the server: archive, check, then delete** — Your rule. About 12 GB of old job folders (your "delete" of 12 Nov), the 80.5 MB of thin lists kept to 19 Nov, and a list of other kept copies; one big archive is done and checked. Each needs upload, read back, compare, delete by exact path; two folders need the matcher's keep list. One listing of the check's folder is also owed. Size: medium (my estimate). Depends on: a server window. Sources: parked/held-replay 3.3; open list 976, 803, 1244. [was part 5h: planned, not built]
-
-### p5-5-54-split-server · Splitting the server into an answering process and a working process
-
-- **5.54 Splitting the server into an answering process and a working process** — A proposal only; whether it is still wanted was to be decided from the viewer-limit test. With it: removing older limits and lanes once lists are measured fast for a day. Size: large (my estimate). Depends on: 5.55. Sources: parked/capacity C; open list 508, 147. [was part 5h: planned, not built]
-
-### p5-5-55-viewer-limit · How many viewers the server holds: the next measurement
-
-- **5.55 How many viewers the server holds at once (your order: as high as possible)** — [13 Nov, from the audits: OUT OF DATE: the kernel comparison did run, on 12 Nov 17:00 to 17:54, with no gain; "at least 20,000" was withdrawn; the climb stopped after two rounds without gain; the reference is "at least 18,000 after a lower step". Next measurement: the same test once 4.12 is live.] Reference so far: at least 18,000 direct viewers; lists made to a viewer's own settings fail at about 0.2 a second. The climb is not finished: one reference run, the kernel comparison that did not run, and a rerun after ordering moves into the app. Separate limits for viewers from different addresses are proven by reading only, never from two networks. Size: large (my estimate). Depends on: 4.14; you at the keyboard for the kernel step. Sources: parked/capacity C; open list 1074, 1003, 893. [was part 5h: planned, not built]
-
-### p5-5-58-ask-again · Asking again what failed: file checks, the monthly sweep's pages, show id look-ups
+**Answered 14 Nov 18:21:** W31 (R480): all three as proposed.
 
 - **5.58 A list row says "no plan" because a file check could not be made, and keeps that for the list's whole life** — 545 of 577 sampled lists held no row facts at all. Left: count such rows; look at only those again after 1, 7 and 30 days, keeping every real proof. Size: not known. Depends on: nothing. Sources: parked/final-audit 14; nothing-final audit S24; open list 1158, 1248. [was part 5i: planned, not built]
 
@@ -818,113 +730,71 @@ Each task waits for a choice of yours and stays parked until you answer; its que
 
 - **5.62 A show whose other ids could not be looked up stays unmapped** — The failure is kept like an answer. Left: carry failed lookups to the next night; never keep a map built from an unreadable list. Size: small (my estimate). Depends on: nothing. Sources: parked/final-audit 18; nothing-final audit S35. [was part 5i: planned, not built]
 
-### p5-5-69-stores-agree-pack · The "both release stores agree" check: where its small data pack lives
+### p5-5-69-stores-agree-pack · The "both release stores agree" check with its small data pack in the server repo
+
+**Answered 14 Nov 18:21:** W32 (R481): in the server repo.
 
 - **5.69 The cheap "both release stores agree" check in every server check** — Ruled on 12 Nov; nothing built before the answer on where its small data pack lives. Size: not known. Depends on: that answer. Sources: open list 1157. [was part 5l: planned, not built]
 
-### p5-5-71-who-approves · Who may write an approval marked as yours
+### p5-5-80-local-list-export · A list kept on this device that can be sent to AniList or MyAnimeList
 
-- **5.71 Approvals stamped as yours that you did not give** — 63 and later 77 doubtful comparison rows pass on an approval marked "by: owner" that rests on your delegation of 6 Nov. Left: relabel them as approved on your behalf, re-read the rows by hand, and say who may write an owner approval. Size: medium (my estimate). Depends on: nothing. Sources: open list 843, 1211; rules audit R1. [was part 5l: planned, not built]
-
-### p5-5-74-leftover-folders · Folders left on disk after the clean-up
-
-- **5.74 Folders left on disk after the clean-up** — Three old working folders in the app repo, one empty server folder held open by a process, one folder of old data; your stop of that command left them. Also the server repo's three working folders (the main one and two chats' own). Size: small. Depends on: your word. Sources: decisions log 654; open list 753, 1058, 1236. [was part 5l: planned, not built]
-
-### p5-5-79-behaviour-bench · The behaviour benchmark for chats and the clean-up of the rule files
-
-- **5.79 The behaviour benchmark for sessions, and the clean-up of the rule files** — Two runs you asked for on 11 Nov did not run (an account limit); the rule files grew instead of shrinking and were to be cut only after the benchmark shows which rules change behaviour. That session has been idle since 11 Nov. Size: not known. Depends on: nothing. Sources: open list 747, 904. [was part 5m: planned, not built]
-
-### p5-5-80-local-list-export · A list kept on this device that can be sent to AniList or MyAnimeList later
+**Answered 14 Nov 18:21:** Z8 (R449): built, with the local history (never-uikit-history).
 
 - **5.80 A list kept on this device, with no account, that can be sent to AniList or MyAnimeList later** — Your words of 13 Nov: "we ar eplanning on adding local lists to shiru actually with ability to import them to anilkist or mal later". Hayase keeps such a list in the browser's own storage (its `src/lib/modules/auth/local.ts`); no way to send it to AniList or MyAnimeList was found in that file. Size: not known. Depends on: your pick. [was part 5n: planned, not built]
 
-### p5-5-81-volume-curve · Finer volume steps at low volume
-
-- **5.81 Finer volume steps at low volume** — Hayase's features page says "Exponential volume [better control at lower volumes]"; its volume control file (`src/lib/components/ui/player/volume.svelte`) was read and the curve was not found there, so how it does it is not known. Ours goes up in even steps, with a boost above 100%. Size: small (my estimate). Depends on: your pick. [was part 5n: planned, not built]
-
 ### p5-5-82-auto-pip · Picture-in-picture by itself when the window loses focus
+
+**Answered 14 Nov 18:21:** W34 (R483): "add new way for the pip to work". Its default (Hayase's is off) and its words were not given: answered for you and listed in the report (R445).
 
 - **5.82 Picture-in-picture by itself when the window loses focus** — Hayase has it as a setting (`playerAutoPiP`, off by default). Ours only pauses. Size: small (my estimate). Depends on: your pick. [was part 5n: planned, not built]
 
-### p6-6-18-outside-load · How the server behaves for viewers from outside under load
+### p8-8-23-file-list-words · Words for an episode whose downloads were found but whose file lists were never read, proposed and accepted by a chat
 
-- **6.18 How the server behaves for viewers from outside under load** — Never measured from outside: rented machines have no internet and this PC's line gives out at 314 requests a second. You asked to look up providers; left: providers with hourly prices, then one outside run or your "no". Size: medium (my estimate). Depends on: your yes to the cost. Sources: open list 1227. [was part 6b: measurement never made]
-
-### p7-7-22-watch-together-judgement · Watch Together "was replaced, not improved"
-
-- **7.22 Watch Together "was replaced, not improved"** — The audit's judgement of 10 Nov, a decision for you; the lobby was reworked heavily on 11-12 Nov. Size: an answer. Depends on: nothing. Sources: app audit 10 Nov (settings-shell 7; coordinator notes). [was part 7c: state not known]
-
-### p8-8-23-file-list-words · Words for an episode whose downloads were found but whose file lists were never read
+**Answered 14 Nov 18:21:** W7 (R456): a chat proposes the words and accepts them on its own, without waiting for you.
 
 - (8.23: full text under p8-8-23-no-try-without-list above; here only the part for this task: Words for an episode whose downloads were found but whose file lists were never read)
 
-### p8-8-34-watch-online · "Watch online" doing its real job
+### p8-8-66-older-versions-words · An older version of a group's release is hidden while its newer one is alive
 
-- **8.34 "Watch online" doing its real job** — [VERIFIED 13 Nov 14:20 against the code and the live server: confirmed not built (greyed rows only).] Opening unofficial streams of the episode from other sites; today a greyed row. Your words of 13 Nov: "isint implemented yet hence it should be a button placeholder". Size not known; depends on choosing the sites. [was part 8e: from the audits of 13 Nov]
-
-### p8-8-39-web-search-look · The website's own search page gets its own look
-
-- **8.39 The website's own search page gets its own look** — [VERIFIED 13 Nov 14:20 against the code and the live server: confirmed not built.] Later (your decision R209). [was part 8e: from the audits of 13 Nov]
-
-### p8-8-40-auto-mismatch-inbox · An Inbox notice when an automatic download's link named another file
-
-- (8.40: full text under p8-8-40-auto-link-mismatch above; here only the part for this task: An Inbox notice when an automatic download's link named another file)
-
-### p8-8-43-old-install-move · The one-time move of very old installs, which moves on after a failed step
-
-- **8.43 The one-time move of older installs marks itself done although a step failed** — [VERIFIED 13 Nov 14:20 against the code and the live server: the description was wrong. It is the old storage-layout move for very old installs, not the seeding-limit move; the coordinator kept it "final on purpose" on 12 Nov (no install is on the old layout), one step was made safe; the version number still moves on after a failed step. Needs your yes to leave it, or a fix.] Fault A51. Small. App. [was part 8e: from the audits of 13 Nov]
-
-### p8-8-50-amenzb-health · ameNZB's "health" mark
-
-- **8.50 ameNZB's "health" mark is never read** — [VERIFIED 13 Nov 14:20 against the code and the live server: confirmed: nothing reads the mark.] Decide: read it for Usenet posts, or drop the idea. [was part 8e: from the audits of 13 Nov]
-
-### p8-8-66-older-versions-words · Older versions of a group's release: listed lower, or hidden as the decisions page says
+**Answered 14 Nov 18:21:** W40 (R235): hidden, as the page says; the server is changed. The 10-bit and Dual audio points (X6, R435) are the read task choice-x6-flag-points.
 
 - **8.66 "An earlier version is hidden" is not what happens; and 10-bit and Dual audio add points** — R235: older versions are listed, lowered by 120 points (correct the decisions page's words or hide them); R234: +12 and +8 points, on your confirm page. [was part 8g: from the audits of 13 Nov]
 
-### p9-9-1-live-actions · One-time actions on the live server after the deploy of 13 Nov
+### p9-9-26-original-cutoffs · Texts cut off at 320 pixels in the original author's files, changed with the smallest seam
 
-- (9.1: full text under never-deploy above; here only the part for this task: One-time actions on the live server after the deploy of 13 Nov)
-
-- **9.37 The waiting file lists of two earlier runs of 13 Nov (03:04 and 08:00) were never handed to the fetch queue** — Hand them over once, like the 14:41 run's (item 9.1). Small. Server. [was part 9h: where work stopped on 13 Nov]
-
-- **8.47 Matcher cases Kobo-chan 59 and Tokyo Pig 61** — [VERIFIED 13 Nov 14:20 against the code and the live server: the description was wrong. Kobo-chan's "& 4" misreading is fixed since 10 Nov, but the live answers are still those of 9 Nov: Kobo-chan 58 and 59 say "nobody sharing"; Tokyo Pig 1, 60 and 61 all say the kind of work is wrong, so the whole show fails. Both need judging again under the live version, then a read.] Kobo-chan: "1-63 & 4 specials", the "& 4" read as a season; Tokyo Pig: a pack with no stored file list. Sent to the matcher chat 13 Nov. [was part 8e: from the audits of 13 Nov]
-
-- (9.29: full text under p9-9-29-wait-pass-build above; here only the part for this task: One-time actions on the live server after the deploy of 13 Nov)
-
-### p9-9-26-original-cutoffs · Texts cut off at 320 pixels in the original author's files
+**Answered 14 Nov 18:21:** W41 (R488): change them, with the smallest seam.
 
 - (9.26: full text under p9-9-26-narrow-window-ours above; here only the part for this task: Texts cut off at 320 pixels in the original author's files)
 
-### p9-9-44-github-and-other-pc · What only you set up on the weekend PC
+### choice-c1-head-groups · Erai-raws, SubsPlease and ASW (or EMBER) in predictable places at the head of every list that has them
 
-- **9.44 For the unattended weekend, two things only you can do** — Buy GitHub Pro and switch on the protected main line for both repos; make a second GitHub login (or a restricted token) without admin rights for the other PC. Your "they are good and stay" (R368). Until both exist, the weekend PC can push to a main line if a chat goes round the kit's own refusal. Also yours: the Claude app's set-up on the other PC and the sign-in to Coolify there. [was part 9h: where work stopped on 13 Nov]
+**Answered 14 Nov 18:21:** C1 (R425): by what they offer, and your note: those groups in predictable spots on every show that has them.
 
-### p9-9-47-workspace · What the workspace audit found that is yours to decide
+- (choice-C1: choice C1 of 14 Nov: the head of the list by what each download offers, with Erai-raws, SubsPlease and ASW (or EMBER) in predictable places on every show that has them)
 
-- **9.47 The workspace audit for what could mislead a fresh start (your R371)** — Finished 13 Nov about 16:20, read-only, nothing changed by it; its full text is `.local/coordinator-audit-2026-11-13/audits/workspace-poisoning/RESULT.md`. What it found, each line reported by the audit and not re-checked by the coordinator unless said: (1) the global rules file on this PC (`C:/Users/4Lajf/.claude/CLAUDE.md`, about 100 lines) has 6 lines against your later decisions (lines 30 and 32 "do it now. Do not ask" and "pick the safe default and keep working while the question waits", against R332; lines 33, 34, 76, 80 the old shared open list and its re-ask machinery, against "one list"; line 58 "the coordinator sets a merge policy that day"; line 61 "never end a turn while plan items remain startable", against R364; line 86 archive-then-delete as a safe step, wider than red line 19). (2) The packing plan would have installed that old file as the other PC's live rules: being fixed on 13 Nov so the other PC gets the short handbook file instead. (3) The server repo's own rules page and its `docs/owner-rules.md` tell a chat to answer for you, to keep going by itself, and to rent on account 3: being corrected on 13 Nov on a branch, to be checked and landed. (4) 245 memory notes load by themselves on this PC (148 for the app, 97 for the server): 48 app notes and 32 server notes are stale or against a later decision (10 and 7 of them would make a chat act against you; the audit names each). They do not travel to the other PC. On this PC they still load: moving both folders aside is yours to say (it is also the design's plan for after the weekend). (5) The old shared open list (`open-items.md`: 368 open lines, 122 questions to you) is a second list beside this one; the global file still tells chats to write to it. (6) Old copies of rules pages sit in three leftover audit folders and two work folders; three leftover work folders under `.claude/worktrees/` are not registered with git. (7) Rules attributed to you with none of your words found: "only gated masters go to GitHub" (a coordinator's text), "I explicitly told you to address all of them" (0 hits; Cursor chats not searched), "ship, run the check after, and tell him only the result" (a chat's reading, against R311). (8) On this page family: R42 lacked its "replaced" mark (corrected 13 Nov); R290 (Usenet off by default) and R41 (the Usenet search sites on by default) read as a contradiction and are probably two different things (the app's Usenet downloads; the server's searches): the decisions page should say so, not yet done. [was part 9h: where work stopped on 13 Nov]
+### p5-5-37-app-reads-server · The app reads the Japanese TV listing from the server, not from the site
 
-### p9-9-48-cloudflare-archive · The archive of removed helper files
+**Answered 14 Nov 18:21:** C7 (R431).
 
-- **9.48 Helper files of the coordinator: audit, then removal (your R372)** — Done on 13 Nov at 16:30 for 1,516 files (231 MB): scan scripts, hit lists, raw reads, one-off patch scripts, before-edit copies of pages, old check logs, a scratch copy of the app's source. They are in one archive, `.local/removed-helper-files-2026-11-13.zip` (67 MB, every packed file checked against its original before the original was deleted); the archive does not travel; say the word and it is deleted too. The audit's list is inside the archive. Left on this PC on purpose (129 files): the audits' result pages, the four chats' stop notes, your choice pages and exports, the tools the handbook names, the only full copy of your typed words from both Claude Code and Cursor (`audits/history-owner-words/all.jsonl`, 25 MB). Still to do: (1) the packing list drops what was removed and carries only the result pages of the audits (in work); (2) 26 files held back go when their users finish: 17 scratch files of running helpers, 5 of the waiting deploy, 4 in another chat's scratch folder (not the coordinator's to delete); (3) two notes the audit could not place are kept: `.local/coordinator-audit-2026-11-12/provider-ticket.md` (the unsent text for the server provider about the 1 to 2 second stops, part 2 item 3.11) and `.local/coordinator-audit-2026-11-12/cloudflare-rule-for-owner.md` (a change in your Cloudflare account, yours to make: add `/airing-arrivals.json` and `/scoreboard.json` to the rule that lets Cloudflare answer from its own copy; item 1.37 records the first as seen working on 13 Nov 05:35; whether the second was added is not checked). [was part 9h: where work stopped on 13 Nov]
+- (5.37: full text under p5-5-37-syoboi-on-server; here only the part for this task: the app's part: the app reads the Japanese TV listing from the server, not from the site)
 
-### p9-9-50-deciding-for-you · Two of your orders on deciding for you, outside the weekend
+### p3-3-21-misses-file · The search-misses file nothing reads is no longer written
 
-- **9.50 Two of your orders on deciding for you do not fit together** — On 13 Nov: "answer them on my behalf ... but save them", then about 40 minutes later "wait for my input"; your midday answer (R351) kept the first. For the weekend the design says: questions that are yours wait (R368). Outside the weekend it is unsettled; yours to say. [was part 9h: where work stopped on 13 Nov]
+**Answered 14 Nov 18:21:** W9 (R458): the misses file is no longer written.
 
-### p6-6-19-upload-memory · Does the upload tool hold a whole file in memory?
+- (3.21: full text under p3-3-21-small-pieces; here only the part for this task: the server's part: the search-misses file is no longer written)
 
-- **6.19 Does the upload tool hold a whole file in memory?** — Suspected: a 4.46 GB archive was killed at a 2 GB limit. Left: measure memory during one upload, else send the file in pieces. Size: small. Depends on: nothing. Sources: open list 1239. [was part 6b: measurement never made] [READ 14 Nov in the coordinator's notes of 13 Nov 21:20 (`.local/coordinator-audit-2026-11-13/coordinator-state-1605.md`, line 239): on 13 Nov the one-file upload of the data zip with the project's tool held the file in memory, 6.45 GB after 36 minutes; the zip then went up as one file with curl (`.local/jobs/coord-pixeldrain-1113/pd_zip_one.sh`). Not measured again since.]
+### choice-t2-settings-titles · Every title on the Settings page with only the first word capitalised
 
-### p6-6-23-security-tools-again · The security audit's tools run again on today's app and the running server
+**Answered 14 Nov 18:21:** T2 (R441).
 
-- **6.23 The security audit's tools run again on today's app and on the running server** — Owed: the two write-place cases; the download forgotten by its name; the Usenet hand-over with no proven files; the lobby; the fake-name, airing-window and "Allowed" tools against tonight's matcher version on the server (the three fake-name cases failed before the repair); on the live server the 60 seeder posts for the post limit and the case where a checked trusted download is picked instead of "none". Size: medium (my estimate). Depends on: nothing. Sources: open list 1034, 1028, 1089, 1086, 1054, 982, 870; security audit (state of every finding; live server checks). [was part 6c: measurement never made]
+- (choice-T2: choice T2 of 14 Nov: every title on the Settings page with only the first word capitalised)
 
-### p10-10-13-app-tool-switches · The tool servers switched on in the Claude app that the weekend does not use
+## B. To build after your answer: 0 tasks, 0 registry items
 
-- **10.13 Tool servers on in the Claude app that the weekend does not use** — Named on 13 Nov as "his switches in the app": artifacts, Chrome, visualisation, scheduled tasks. Only you can switch them. Size: small. Depends on: nothing. Sources: the coordinator's notes of 13 Nov (line 159). [was part 10: named on 14 Nov]
+Each task waits for a choice of yours and stays parked until you answer; its question is on `autopilot/weekend-list.md` and on the choices page. Empty since 14 Nov 18:21: you answered every choice on the page; each task it held moved to section A or C, to section D (the coordinator's steps), or to `08-completed.md` (dropped or answered with nothing left).
 
-## C. To read or measure: 148 tasks, 177 registry items
+## C. To read or measure: 161 tasks, 197 registry items
 
 Read, measured or prepared only; nothing lands in the code.
 
@@ -1030,7 +900,8 @@ Read, measured or prepared only; nothing lands in the code.
 
 ### p2-2-14-chinese-sites-crawl · The two Chinese sites: crawl progress, the first removal-check counts, the test on the three shows
 
-- (2.14: full text under p2-2-14-old-crawl-copies above; here only the part for this task: The two Chinese sites: crawl progress, the first removal-check counts, the test on the three shows)
+- **2.14 Two Chinese sites as sources for shows with no English copy: the crawl and its removal check** — Running; crawl progress and the first removal-check counts were not read, and the test on the 3 shows found only there was not run again. Old partial crawl copies (232 MB) still sit on the server. Size: small. Depends on: nothing. Sources: parked/held-replay 1.13, 3.17; open list 692, 874, 1007, 776. [was part 2b: on the main line, not seen working]
+  **[14 Nov 18:21: moved here from task p2-2-14-old-crawl-copies, which became the coordinator's step on his answers W14; W14 (R463): the old partial crawl copies (232 MB) on the server are deleted after the weekend (the coordinator's step)..]**
 
 ### p2-2-15-adult-tracker · Adult-tracker downloads: one recount and one automatic download of an adult show in the app
 
@@ -1106,7 +977,8 @@ Read, measured or prepared only; nothing lands in the code.
 
 ### p2-2-41-old-listener · Which listener uses the form the new app shell will remove
 
-- (2.41: full text under p2-2-41-linux-mac above; here only the part for this task: Which listener uses the form the new app shell will remove)
+- **2.41 The graphics part of the app runs inside its safety layer** — Seen on Windows. Linux: on a rented machine the app starts and its page process is fenced in; the graphics layer could not be seen (no graphics card). macOS: not run. Also left from the move to the new app shell: one listener uses a form the new shell says will be removed. Size: not known. Depends on: no other task of the weekend list. Outside the list: a Linux PC with a graphics card; a Mac. 1.14 is done (see 08-completed.md). Sources: parked/code-reduction 9; open list 1068, 1156; security audit (graphics sandbox). [was part 2c: on the main line, not seen working]
+  **[14 Nov 18:21: moved here from task p2-2-41-linux-mac, which closed on his answers.]**
 
 ### p2-airing-three-read · The airing episodes read on 13 Nov morning: read again after the new matcher version and the air-date file
 
@@ -1189,7 +1061,8 @@ Read, measured or prepared only; nothing lands in the code.
 
 ### p4-4-15-old-tracker-count-measure · The "over a week old" half of the old-tracker-count change, measured on today's data
 
-- (4.15: full text under p4-4-15-old-tracker-count above; here only the part for this task: The "over a week old" half of the old-tracker-count change, measured on today's data)
+- **4.15 A retired tracker's old seeder count stops deciding which download wins** — A count from a tracker no longer asked, or over a week older than the last ask, no longer counts. Built. First half measured on 762 episodes: none lost its download; 5 episodes switched from a 2-seeder pack to a 1-or-2-seeder single (read afterwards as equal in quality, not healthier; undecided). Left: the "over a week old" half (needs today's data from the server), and a ruling whether a 2-seeder pack should lose to a 1-seeder single. Kept in server-retired-tracker-count.bundle and as a patch file that still applied to the server's main line at 23:25. Size: small to medium (my estimate). Depends on: a server read. Sources: parked/held-replay 2.1; parked/final-audit 12; bundle server-retired-tracker-count.bundle; archive-decisions keep 6; nothing-final audit S19; open list 1254, 1008. [was part 4d: built, not on the main line]
+  **[14 Nov 18:21: moved here from task p4-4-15-old-tracker-count, which closed on his answers W11.]**
 
 ### p4-4-19-guard-checks · Where the three written guard checks and the two more to register are, and what registering them takes
 
@@ -1249,7 +1122,8 @@ Read, measured or prepared only; nothing lands in the code.
 
 ### p5-5-41-narrow-window-look · Watch Together on a narrow window: a look at 375 pixels
 
-- (5.41: full text under p5-5-41-trust-line above; here only the part for this task: Watch Together on a narrow window: a look at 375 pixels)
+- **5.41 Watch Together on a narrow window (a phone): a pop-up lies over the member list** — Proposal: the trust question as a line at the top of the messages, no pop-up. Needs a look at 375 px wide. Beside it, low: on a debug build one window never got the clip in two runs, cause unknown. Size: small (my estimate). Depends on: nothing. Sources: parked/shiru-ui 3.6; open list 1109, 719; half-built audit 1.5. [was part 5e: planned, not built]
+  **[14 Nov 18:21: moved here from task p5-5-41-trust-line, which closed on his answers W25.]**
 
 ### p5-5-47-shared-files-diff · The files both sides share: every difference between the app and the server, named
 
@@ -1281,7 +1155,8 @@ Read, measured or prepared only; nothing lands in the code.
 
 ### p5-5-71-approvals-state · Approvals stamped as yours: which are re-marked today
 
-- (5.71: full text under p5-5-71-who-approves above; here only the part for this task: Approvals stamped as yours: which are re-marked today)
+- **5.71 Approvals stamped as yours that you did not give** — 63 and later 77 doubtful comparison rows pass on an approval marked "by: owner" that rests on your delegation of 6 Nov. Left: relabel them as approved on your behalf, re-read the rows by hand, and say who may write an owner approval. Size: medium (my estimate). Depends on: nothing. Sources: open list 843, 1211; rules audit R1. [was part 5l: planned, not built]
+  **[14 Nov 18:21: moved here from task p5-5-71-who-approves, which closed on his answers.]**
 
 ### p5-5-72-checklist-repairs · The rules checklist's wrong file name and wrong "not built" row: the corrections written down
 
@@ -1485,9 +1360,11 @@ Read, measured or prepared only; nothing lands in the code.
 
 ### p9-9-1-live-read · What the two pieces deployed on 13 Nov at 17:38 do on the live server, after tonight's runs
 
-- (9.1: full text under never-deploy above; here only the part for this task: What the two pieces deployed on 13 Nov at 17:38 do on the live server, after tonight's runs)
+- **9.1 The file-list repair (your "so fix it")** — On the server's main line on GitHub (`85016383`), the coordinator's check passed (whole suite 1,459 of 1,478, 0 failed; container test 138 passed). NOT deployed: it waited for the hand-started run to leave the server. After its deploy two things were ordered and are NOT done: handing that run's waiting file lists to the fetch queue once (about 3,409 torrent files, about 34 minutes at the server's own limit towards Nyaa, an estimate), and one small named run for Fate/stay night UBW 1, Kobo-chan 58 and 59, Tokyo Pig 1, 60, 61 and Beyblade 1. One Piece 1163-1180 (11 episodes), Tunshi Xingkong 4 (77), Meitantei Conan (35) and Zhe Tian (15) wait for this. **[DEPLOYED 13 Nov 17:38:44 with the sixth deploy (main line `f4bed580`); the live server's version mark equals the checked build's, healthy at 17:39:41. Not checked: what it does on the live server; it shows when a run next merges answers.]** [was part 9b: where work stopped on 13 Nov]
+  **[14 Nov 18:21: moved here from task never-deploy, which became the coordinator's step on his answers W1; W1: after the weekend each piece goes to the live server one at a time, in the proposed order, each only after its own check passed (the coordinator's step)..]**
 
-- (9.2: full text under never-deploy above; here only the part for this task: What the two pieces deployed on 13 Nov at 17:38 do on the live server, after tonight's runs)
+- **9.2 A mark that was wrong clears when the site's own listing shows the torrent again** — On the server's main line on GitHub since 13 Nov 15:30 (`158be03a`); the coordinator's check passed (whole suite 1,464 of 1,483, 0 failed; container test 138 passed). NOT deployed. It goes out together with 9.1 in one deploy. **[DEPLOYED 13 Nov 17:38:44 with the sixth deploy (main line `f4bed580`); the live server's version mark equals the checked build's, healthy at 17:39:41. Not checked: what it does on the live server; it shows when a run next merges answers.]** [was part 9b: where work stopped on 13 Nov]
+  **[14 Nov 18:21: moved here from task never-deploy, which became the coordinator's step on his answers W1; W1: after the weekend each piece goes to the live server one at a time, in the proposed order, each only after its own check passed (the coordinator's step)..]**
 
 - **8.6 The fetch queue tied to one build's list** — ORDERED 13 Nov as the server chat's first build ("so fix it"). [was part 8b: from the audits of 13 Nov]
 
@@ -1579,10 +1456,6 @@ Read, measured or prepared only; nothing lands in the code.
 
 - **9.27 The app asks AniList for a FOLDER's name as a show** — For a file in a folder inside the Library, so a folder named like a show can give a file a match its own name does not have. Read in the app's log by the app chat on 13 Nov, not looked into. Small. App. [was part 9g: where work stopped on 13 Nov]
 
-### p9-9-30-third-seeder-run · The third measurement of the seeder line (R350): what it measured
-
-- (9.30: full text under never-untrusted-seeder above; here only the part for this task: The third measurement of the seeder line (R350): what it measured)
-
 ### p9-9-31-first-account-start · Why the first rented-machine account could not start a built server image on 13 Nov from about 13:10
 
 - **9.31 Rented machines of the first account could not start a built server image on 13 Nov** — Three container tests on that account (two of the matcher's version, one control on the version that was live) all stopped at the first start of the built image, from about 13:10; the same test on the second account passed, and later runs on the first account passed again (the server chat's, about 15:10). Cause not looked for. The coordinator ran its checks on the second account for the rest of the day. Small read. Tools. [was part 9g: where work stopped on 13 Nov]
@@ -1621,10 +1494,6 @@ Read, measured or prepared only; nothing lands in the code.
 
 - **10.17 About 5 GB of old app audit files with no twin left** — When the app's `audit-2026-10-10` twins were deleted on 13 Nov (14.85 GB), 24.1 GB stayed: the 19.1 GB "only here" part (10.15) and about 5 GB whose server twin the first pass had deleted as rebuildable. Those 5 GB are named folder by folder, then uploaded or kept. Only on this PC. Size: small (my estimate). Depends on: nothing. Sources: the coordinator's notes of 13 Nov 19:32 (line 175). [was part 10: named on 14 Nov]
 
-### p10-10-18-choices-page-cleanup · The page of open choices loses the choices his later replies settled, gets the examples it lacks, and is opened once in a real browser
-
-- **10.18 The page of open choices holds settled ones** — `.local/foundation-choices/choices-2.html`: choices settled by your later replies are still on it, choice S4 has no list of examples, and the page was never opened in a real browser. Size: small (my estimate). Depends on: nothing. Sources: the coordinator's notes of 13 Nov (lines 126, 151, 272). [was part 10: named on 14 Nov]
-
 ### p10-10-19-facts-52-56 · Five decisions of his found only in old notes (handbook 05, facts 52 to 56) checked against his own messages and written on the decisions page
 
 - **10.19 Five decisions of his known only from old notes** — Handbook 05, facts 52 to 56: AutoGrab best overall and most consistent with what the show already got (2026-11-01); the waste audit of 6 Nov approved as a batch ("Yes, fix them"); old-index releases from before the matcher moved never shown as stale ("Keep them hidden", 2026-11-06); the hidden test set: all 2,105 shows, two scores every time ("yeah", 2026-11-11); a bump in hardware when measurements show it is needed (2026-11-07). Each is checked against his raw messages and put on the decisions page. Size: small (my estimate). Depends on: nothing. Sources: handbook 05 lines 288-303; the coordinator's notes of 13 Nov (lines 170, 404). [was part 10: named on 14 Nov]
@@ -1657,9 +1526,108 @@ Read, measured or prepared only; nothing lands in the code.
 
 - **10.36 The web-search-drift guard fails falsely in a worktree with linked package folders** — On the PC, in a worktree whose package folders link to the main checkout, the page build reaches the shared files through the main checkout's path, so the guard reports them as copies (FAIL hash and name); on the main checkout the same code held. A false failure of a check the PC runs for the weekend's app places. The fix is in `shiru-guards`. Size: small (my estimate). Depends on: nothing. Sources: `.local/parallel/partE/pc-guards-0ca25a24.log` and `pc-guards-main-websearch.json` (Part E, 14 Nov). [part 10: named on 14 Nov]
 
-## D. Set-up before the weekend, not weekend work: 17 registry items
+### p2-2-25-installer · A new installer built from the main line for you
 
-The coordinator's own work on this PC before the weekend; `autopilot/weekend-list.skipped.json` holds each number with that reason. No weekend task covers them.
+**Answered 14 Nov 18:21:** W2 (R451): a new one is built from today's main line first.
+
+- **2.25 The installer for you** — Built from the main line of 22:09 and its unpacked app looked at (start, releases, playback with subtitles, a download, restart keeps "downloaded", posters one size). The installer itself was never run, is not signed, and is one batch behind today's main line (it lacks the "About this version" card and the items marked "batch 29" below). Left: you install it, or a new one is built first. At your first start on such a build two things are to be checked on your own install: the one-time move to "keep files" with a sharing limit of 10, and the adult-tracker rows. Size: small for you; a rebuild not known. Depends on: you. Sources: parked/code-reduction 11; open list 892, 1268; decisions log 653, 654. [was part 2c: on the main line, not seen working]
+
+### p2-2-49-android-tv · Android and TV: every new screen with the arrow keys only and at a phone's width
+
+**Answered 14 Nov 18:21:** U7 (R107): judged by that check when their time comes; Android is in the first release (R321).
+
+- **2.49 Android: the same download hand-over as the desktop, every listener registered, automatic downloads not started or offered there (batch 29)** — Tested with the real Android bridge file on the PC; never run on a phone or an Android build. Size: not known. Depends on: Android being taken up. Sources: parked/code-reduction 10, 12; HB09; open list 1184, 1273. [was part 2c: on the main line, not seen working]
+
+- **2.50 The app on Android and on a TV with a remote** — Never checked on a device (this PC has no Android tools; a build of 283 MB was made on a rented machine and never run). Known: Watch Together on Android shows a row of tabs with a single tab. Size: not known. Depends on: a device or an emulator. Sources: parked/shiru-ui 1.12; open list 722, 860; rules audit R107. [was part 2c: on the main line, not seen working]
+
+### p4-4-9-chinese-subbed · Chinese-subbed downloads: asking the two Chinese sites for every show, decided by data
+
+**Answered 14 Nov 18:21:** W45 (R491): your pick "Chinese works only, as today" with your note "decide based on data": decide by measured data, report the data with the decision.
+
+- **4.9 Chinese-subbed copies for Japanese shows with no English copy (server side)** — Your decision of 11 Nov ("yes in the right section of the modal"). The two Chinese sites are asked for every show; their copies are marked by language and are never the automatic pick where an English copy exists. Built, switched OFF, tests only. Today the running server asks those sites for Chinese works only. Left: a replay on three Japanese shows with no delivery today plus a control list; then the app's section (5.33). Size: medium (my estimate). Depends on: 4.4. Sources: parked/matcher 3.5; HB22; open list 1198, 837; rules audit R133; decisions log 652. [was part 4b: built, not on the main line]
+
+- **5.33 A section for Chinese-subbed copies** — Your "yes in the right section of the modal". The app has no such section. Size: not known. Depends on: 4.9. Sources: parked/shiru-ui 3.6; HB22; open list 883. [was part 5c: planned, not built]
+
+### p5-5-20-sections-read-file-check · A list's sections and crowns and each download's own file check: decided by data
+
+**Answered 14 Nov 18:21:** W19 (R468): your pick "Leave it as today" with your note "i dont know measure and decide on the best option - challange this rule": decide by measured data, report the data with the decision.
+
+- **5.20 A list's sections and crowns read each copy's own file check** — Counted on 300 stored lists: 26.7 percent of rows would move. Parked as a question about the matcher's rules, and for you. Beside it: 8 of 107 viewers whose pick lies outside the list's searched rows have that row built on request (cause not named); a stored answer says "this is the right show" only for the copies its pick ranked. Size: not known. Depends on: 4.12. Sources: open list 1199, 769, 1036. [was part 5a: planned, not built]
+
+### p5-5-44-update-signing · The steps for you: make the free key once, then sign each release
+
+**Answered 14 Nov 18:21:** S2 (R423): the free key. W44 (R490): you sign each release; no floor under updates; macOS and Flatpak as they are. 1.1 moved here from the confirm page: you make the key, then one test update.
+
+- **5.44 The signing step for every release, and a floor under updates** — Once the key exists every release needs a signing step (who does it is not settled). Found by the security audit: an older version you really signed can be offered to someone on a still older one, because a signed note carries no date; on macOS and Flatpak the app only opens the release page and checks nothing. Size: not known. Depends on: 1.1. Sources: open list 980, 1033; security audit (update check). [was part 5f: planned, not built]
+
+- **1.1 Shall the key that signs app updates be made now?** — The app can check every update against your own key; the check is built and switched off because no key exists. Only you can make the key (a session must not). Running meanwhile: updates install as before, unchecked. After your yes: you make the key, then one test update. Size: small for you (the steps are written down); the test update not known. Depends on: nothing. Sources: parked/code-reduction 5 and question 1; open list 980, 1033; rules audit R146; security audit (update check, 0 holes in 26 cases). [was part 1a: questions waiting for you]
+  **[14 Nov 18:21: moved here from task never-confirm-page, which moved on his answers X4, X2, Y4, C3.]**
+
+### p5-5-45-trust-and-address · A download whose tracker removes its trusted flag: judged again, decided by data
+
+**Answered 14 Nov 18:21:** W27 (R476): judge it again as untrusted, with your note "where this would happen on what edge case ... make a data backed decision on that": decide by measured data, report the data with the decision. Your question is answered in the report of 14 Nov from the code.
+
+- (5.45: full text under p5-5-45-safety-caps above; here only the part for this task: A download that keeps "trusted" after its tracker removes the flag, and the server's old direct address)
+
+### p5-5-46-fake-name-gaps · What the fake-name rules do not cover, read again under the trust mode
+
+**Answered 14 Nov 18:21:** A4 (R421) answered what this waited on.
+
+- **5.46 What the fake-name rules do not cover** — A look-alike name (a capital I for an l); a known group whose own uploads are not marked trusted (most groups); a Usenet post under a trusted name; a group the viewer added to their own trusted list; a fake still up after 14 days; under "Allowed", a run of untrusted single episodes ahead of a lone trusted one, and a trusted copy with 0 seeders. The file checks in the app still apply: what the viewer gets is a wrong video, never a program. Size: not known. Depends on: 1.10. Sources: security audit; open list 1053. [was part 5g: planned, not built]
+
+### p5-5-79-behaviour-bench · The behaviour benchmark for chats, both runs, then the rule files cut by what they show
+
+**Answered 14 Nov 18:21:** W33 (R482): run both this weekend, then cut the rule files by what they show.
+
+- **5.79 The behaviour benchmark for sessions, and the clean-up of the rule files** — Two runs you asked for on 11 Nov did not run (an account limit); the rule files grew instead of shrinking and were to be cut only after the benchmark shows which rules change behaviour. That session has been idle since 11 Nov. Size: not known. Depends on: nothing. Sources: open list 747, 904. [was part 5m: planned, not built]
+
+### p8-8-40-auto-mismatch-inbox · Why an automatic download's link names another file, and whether it can be stopped at the source: decided by data
+
+**Answered 14 Nov 18:21:** W37 (R485): only the row line and the report to the server, no Inbox notice; your note "this shouldnt happen in the first place like what is this weird edge case": decide by measured data, report the data with the decision. Your question is answered in the report of 14 Nov from the code.
+
+- (8.40: full text under p8-8-40-auto-link-mismatch above; here only the part for this task: An Inbox notice when an automatic download's link named another file)
+
+### p6-6-19-upload-memory · Does the upload tool hold a whole file in memory? Read in its code
+
+**Answered 14 Nov 18:21:** P1 (R498): no upload; only the tool's code is read.
+
+- **6.19 Does the upload tool hold a whole file in memory?** — Suspected: a 4.46 GB archive was killed at a 2 GB limit. Left: measure memory during one upload, else send the file in pieces. Size: small. Depends on: nothing. Sources: open list 1239. [was part 6b: measurement never made] [READ 14 Nov in the coordinator's notes of 13 Nov 21:20 (`.local/coordinator-audit-2026-11-13/coordinator-state-1605.md`, line 239): on 13 Nov the one-file upload of the data zip with the project's tool held the file in memory, 6.45 GB after 36 minutes; the zip then went up as one file with curl (`.local/jobs/coord-pixeldrain-1113/pd_zip_one.sh`). Not measured again since.]
+
+### p6-6-23-security-tools-again · The security audit's tools run again, the 60 seeder posts to the live server included
+
+**Answered 14 Nov 18:21:** P2 (R499): all of it, the 60 posts to the live server included.
+
+- **6.23 The security audit's tools run again on today's app and on the running server** — Owed: the two write-place cases; the download forgotten by its name; the Usenet hand-over with no proven files; the lobby; the fake-name, airing-window and "Allowed" tools against tonight's matcher version on the server (the three fake-name cases failed before the repair); on the live server the 60 seeder posts for the post limit and the case where a checked trusted download is picked instead of "none". Size: medium (my estimate). Depends on: nothing. Sources: open list 1034, 1028, 1089, 1086, 1054, 982, 870; security audit (state of every finding; live server checks). [was part 6c: measurement never made]
+
+### p8-8-59-tosho-compare · The server against Anime Tosho: the offline count, every show where Anime Tosho is ahead
+
+**Answered 14 Nov 18:21:** X5 (R434): still your aim; the comparison is run and shown to you.
+
+- **8.59 Your aim of 26 Oct: "a better search engine than Anime Tosho"** — Measured only on the server's first engine and not met (61.6% right first picks against 88.3%); called "superseded" by a chat's note on 2 Nov without your word; nothing compares today's server with Anime Tosho. On your confirm page. Cheapest measurement: offline, episode 1 of the 9,291 comparison shows. [was part 8f: from the audits of 13 Nov]
+  **[14 Nov 18:21: moved here from task never-confirm-page, which moved on his answers X4, X2, Y4, C3.]**
+
+### p8-8-61-refusal-sample · Refuse less: a hand-read sample of the live matcher version's refusals
+
+**Answered 14 Nov 18:21:** U3 (R216): judged by that check.
+
+- **8.61 "Refuse less" (R216): its agreed check has not run since 9 Nov** — A hand-read sample of each matcher version's refusals, counting those a person would take. Cheapest next: 50 refused rows drawn at random from the current version's full check. On your confirm page as a proposed check. [was part 8f: from the audits of 13 Nov]
+  **[14 Nov 18:21: moved here from task never-confirm-page, which moved on his answers X4, X2, Y4, C3.]**
+
+### choice-x6-flag-points · Points for a download's format: AV1, HEVC above AVC, and no points for 10-bit or Dual audio: decided by data
+
+**Answered 14 Nov 18:21:** X6 (R435): your note, with "correct me if im wrong and you think it would be better otherwise and do it": decide by measured data, report the data with the decision.
+
+- (8.66: full text under p8-8-66-older-versions-words; here only the part for this task: the points half (X6): AV1, HEVC above AVC, and whether 10-bit, Dual audio and the kinds with their own places get points)
+
+### y2-night-recording · The freezes: one night recording on the machine over SSH
+
+**Answered 14 Nov 18:21:** Y2 (R437): only the night recording; your note "use ssh to investigaste that".
+
+- (3.11: full text under read-freeze-table; here only the part for this task: the night recording (Y2): across midnight and several tops of the hour, on the machine over SSH, read-only, removed afterwards)
+
+## D. Set-up before the weekend, not weekend work: 31 registry items
+
+The coordinator's own work on this PC before the weekend, and since his answers of 14 Nov 18:21 also its steps after the weekend (the live server one step at a time, W1) and the deletes and uploads he answered (W14, Z5, Z6, OD1, OD2, P3, Y1); `autopilot/weekend-list.skipped.json` holds each number with that reason. No weekend task covers them.
 
 - **9.43 Guardrails for an unattended weekend ("autopilot")** — Your order of 13 Nov: "prepare a design on how to make strong guardrails for the project so that it won't go astray ... and won't lose anything reported / i want to put this project in autopilot mode for this weekend on another PC". The design is written as a PROPOSAL: `docs/foundation/06-autopilot-design.md` (twelve guardrails, what the other PC lacks today, what would have to be built: about three days, none of it exists). Nothing of it is built or in force. It ends in seven choices for you. **[14 Nov, read 15:48: the kit is built since (`docs/foundation/autopilot/`: its tools, their tests, the benchmark and the set-up tool `tools/setup_pc.py`); on the other PC `setup_pc.py` puts it in force (hooks, settings, scheduled tasks); whether it has run there: not checked.]** [was part 9h: where work stopped on 13 Nov]
 
@@ -1695,6 +1663,48 @@ The coordinator's own work on this PC before the weekend; `autopilot/weekend-lis
 - **10.32 What the paid runs of 14 Nov left behind** — On the live server: the side s27bb8b02 left unpacked (free disk 42.5 to 39.1 GB; "the next PASS packs it") and the job folder gate-28842cf1-1; on the account a5: the phantom ledger entry cfc72310 to close (`close_ledger_entry.py --account a5 --id cfc72310-... --seconds-from-job --write`). Sources: the coordinator's notes of 14 Nov (lines 347, 365, 377, 385). [was part 10: named on 14 Nov]
 
 - **10.33 The build plan's "Why a cut" corrected** — Done 14 Nov 16:44: the section now says the usage reason no longer holds and that Part E is built (read after the edit). Before: `.local/parallel/PLAN-final.md` still explained the minimum cut by a usage reading that no longer binds (you have other accounts); its "Left for the weekend" now names registry tasks by id. Sources: the coordinator's notes of 14 Nov (line 413). [was part 10: named on 14 Nov]
+
+- **9.24 Older record files of the load chat still sit in the server's memory disk** — From its recordings of 10 to 12 Nov. Today's recorders were stopped at 15:22:50, their 33 files (5.9 MB) copied off and their folder removed; checked at 15:23:21 that nothing of that chat runs on the server. The older files are untouched: copy them off and delete them, or just delete them, on your word. From 15:22 on nothing counts freezes from outside. [was part 9c: where work stopped on 13 Nov]
+  **[14 Nov 18:21, his answer: Y1 (R436): the load chat's older record files are copied off, then deleted on the server (the coordinator's step). Y3 (R438): both chats are left (9.33 closed). Not weekend work; was under task never-delete-archive.]**
+
+- **3.32 "Nothing kept on my PC" is not met** — Runs on rented machines still start from this PC and the PC holds a data copy of about 31 GB; a 291 MB answers pack kept on the PC waits to be uploaded, checked and removed. Size: medium (my estimate). Depends on: a slot for the upload. Sources: open list 412, 977; parked/held-replay 3.4; rules audit R2. [was part 3d: broken today]
+  **[14 Nov 18:21, his answer: P3 (R2 and R381): everything goes off this PC to your pixeldrain storage, each copy read back equal, then the original is deleted (the coordinator's step). Not weekend work; was under task p3-3-32-nothing-on-pc.]**
+
+- **4.13 The one-time conversion: making that file for all 268,325 episodes** — One run on rented machines, then an import on the server. Without it the app has no file to read for almost every episode. Measured on 1,000 random episodes: about 5.3 hours on 24 machines, about $43 (range $39-47; cap $50), about 16.8 GB on the server (35.7 GB were free at 19:43 on 12 Nov; read again before the import). The import was tried on this PC over those 1,000: 1,000 placed, 0 bad. NOT launched. Size: large (5.3 h of machines plus the import). Depends on: 4.12 points (a)-(c); 4.1 running. Sources: parked/capacity 2; open list 1259, 1247, 1248; decisions log 651. [was part 4c: built, not on the main line]
+  **[14 Nov 18:21, his answer: W1 (R450): after the weekend, in its place in the order, after its own check: the one-time run on rented machines and its import on the live server (the coordinator's step). Not weekend work; was under task p4-4-13-conversion.]**
+
+- **3.10 About 23,300 episodes have no current ready-made list** — A viewer who opens one waits while it is made. The background job that fills them made 49 in an hour and gave up 42 as too slow; at that pace it takes weeks. Old shows' first episodes had no list file at all when read on 12 Nov. A slow lane holds 7 shows whose lists take over 2 seconds (3,347 lists waiting). Nothing more to build here; the one-time conversion fills them (4.13). Size: see 4.13. Depends on: 4.13. Sources: parked/capacity 6, C; open list 824, 714, 1044; rules audit R24. [was part 3b: broken today]
+  **[14 Nov 18:21, his answer: W1 (R450): after the weekend, in its place in the order, after its own check: the one-time run on rented machines and its import on the live server (the coordinator's step). Not weekend work; was under task p4-4-13-conversion.]**
+
+- **4.20 Two old trial bundles with nothing to pick up** — Trial merges of earlier candidates of tonight's matcher version, marked "not for merge", kept only so nothing was thrown away (server-matcher-nextpin-on-master-try.bundle, server-matcher-nextpin-on-r10-try.bundle). Also kept as a patch file only: a test-runner option that was dropped. Left: delete them when you say so. Size: small. Depends on: nothing. Sources: parked/matcher 6; parked/held-replay 2.2; parked-work README. [was part 4d: built, not on the main line]
+  **[14 Nov 18:21, his answer: W14 (R463): deleted after the weekend (the coordinator's step). Not weekend work; was under task p4-4-20-old-trials.]**
+
+- **5.52 Old data on the server: archive, check, then delete** — Your rule. About 12 GB of old job folders (your "delete" of 12 Nov), the 80.5 MB of thin lists kept to 19 Nov, and a list of other kept copies; one big archive is done and checked. Each needs upload, read back, compare, delete by exact path; two folders need the matcher's keep list. One listing of the check's folder is also owed. Size: medium (my estimate). Depends on: a server window. Sources: parked/held-replay 3.3; open list 976, 803, 1244. [was part 5h: planned, not built]
+  **[14 Nov 18:21, his answer: R192 and OD1 (R381): archived, checked and deleted by exact path after the weekend (the coordinator's step). Not weekend work; was under task p5-5-52-old-server-data.]**
+
+- **5.54 Splitting the server into an answering process and a working process** — A proposal only; whether it is still wanted was to be decided from the viewer-limit test. With it: removing older limits and lanes once lists are measured fast for a day. Size: large (my estimate). Depends on: 5.55. Sources: parked/capacity C; open list 508, 147. [was part 5h: planned, not built]
+  **[14 Nov 18:21, his answer: W30 (R479): decided after the next viewer-limit test (the coordinator's step after the weekend). Not weekend work; was under task p5-5-54-split-server.]**
+
+- **5.55 How many viewers the server holds at once (your order: as high as possible)** — [13 Nov, from the audits: OUT OF DATE: the kernel comparison did run, on 12 Nov 17:00 to 17:54, with no gain; "at least 20,000" was withdrawn; the climb stopped after two rounds without gain; the reference is "at least 18,000 after a lower step". Next measurement: the same test once 4.12 is live.] Reference so far: at least 18,000 direct viewers; lists made to a viewer's own settings fail at about 0.2 a second. The climb is not finished: one reference run, the kernel comparison that did not run, and a rerun after ordering moves into the app. Separate limits for viewers from different addresses are proven by reading only, never from two networks. Size: large (my estimate). Depends on: 4.14; you at the keyboard for the kernel step. Sources: parked/capacity C; open list 1074, 1003, 893. [was part 5h: planned, not built]
+  **[14 Nov 18:21, his answer: W1 (R450): last in the order after the weekend, once the list file is live (the coordinator's step). Not weekend work; was under task p5-5-55-viewer-limit.]**
+
+- **5.74 Folders left on disk after the clean-up** — Three old working folders in the app repo, one empty server folder held open by a process, one folder of old data; your stop of that command left them. Also the server repo's three working folders (the main one and two chats' own). Size: small. Depends on: your word. Sources: decisions log 654; open list 753, 1058, 1236. [was part 5l: planned, not built]
+  **[14 Nov 18:21, his answer: W14 (R463) and Z5 (R446): deleted by exact name; the app's three work folders now, before the weekend (Z5), the rest after it (the coordinator's step). Not weekend work; was under task p5-5-74-leftover-folders.]**
+
+- **9.37 The waiting file lists of two earlier runs of 13 Nov (03:04 and 08:00) were never handed to the fetch queue** — Hand them over once, like the 14:41 run's (item 9.1). Small. Server. [was part 9h: where work stopped on 13 Nov]
+  **[14 Nov 18:21, his answer: W1 (R450): each after the weekend, one at a time, in the order, after its own check (the coordinator's step). Not weekend work; was under task p9-9-1-live-actions.]**
+
+- **8.47 Matcher cases Kobo-chan 59 and Tokyo Pig 61** — [VERIFIED 13 Nov 14:20 against the code and the live server: the description was wrong. Kobo-chan's "& 4" misreading is fixed since 10 Nov, but the live answers are still those of 9 Nov: Kobo-chan 58 and 59 say "nobody sharing"; Tokyo Pig 1, 60 and 61 all say the kind of work is wrong, so the whole show fails. Both need judging again under the live version, then a read.] Kobo-chan: "1-63 & 4 specials", the "& 4" read as a season; Tokyo Pig: a pack with no stored file list. Sent to the matcher chat 13 Nov. [was part 8e: from the audits of 13 Nov]
+  **[14 Nov 18:21, his answer: W1 (R450): each after the weekend, one at a time, in the order, after its own check (the coordinator's step). Not weekend work; was under task p9-9-1-live-actions.]**
+
+- **9.44 For the unattended weekend, two things only you can do** — Buy GitHub Pro and switch on the protected main line for both repos; make a second GitHub login (or a restricted token) without admin rights for the other PC. Your "they are good and stay" (R368). Until both exist, the weekend PC can push to a main line if a chat goes round the kit's own refusal. Also yours: the Claude app's set-up on the other PC and the sign-in to Coolify there. [was part 9h: where work stopped on 13 Nov]
+  **[14 Nov 18:21, his answer: His to-dos before the weekend (R368, R376), not a choice; moved to set-up when every answered task left the parked section on 14 Nov 18:21. Not weekend work; was under task p9-9-44-github-and-other-pc.]**
+
+- **9.47 The workspace audit for what could mislead a fresh start (your R371)** — Finished 13 Nov about 16:20, read-only, nothing changed by it; its full text is `.local/coordinator-audit-2026-11-13/audits/workspace-poisoning/RESULT.md`. What it found, each line reported by the audit and not re-checked by the coordinator unless said: (1) the global rules file on this PC (`C:/Users/4Lajf/.claude/CLAUDE.md`, about 100 lines) has 6 lines against your later decisions (lines 30 and 32 "do it now. Do not ask" and "pick the safe default and keep working while the question waits", against R332; lines 33, 34, 76, 80 the old shared open list and its re-ask machinery, against "one list"; line 58 "the coordinator sets a merge policy that day"; line 61 "never end a turn while plan items remain startable", against R364; line 86 archive-then-delete as a safe step, wider than red line 19). (2) The packing plan would have installed that old file as the other PC's live rules: being fixed on 13 Nov so the other PC gets the short handbook file instead. (3) The server repo's own rules page and its `docs/owner-rules.md` tell a chat to answer for you, to keep going by itself, and to rent on account 3: being corrected on 13 Nov on a branch, to be checked and landed. (4) 245 memory notes load by themselves on this PC (148 for the app, 97 for the server): 48 app notes and 32 server notes are stale or against a later decision (10 and 7 of them would make a chat act against you; the audit names each). They do not travel to the other PC. On this PC they still load: moving both folders aside is yours to say (it is also the design's plan for after the weekend). (5) The old shared open list (`open-items.md`: 368 open lines, 122 questions to you) is a second list beside this one; the global file still tells chats to write to it. (6) Old copies of rules pages sit in three leftover audit folders and two work folders; three leftover work folders under `.claude/worktrees/` are not registered with git. (7) Rules attributed to you with none of your words found: "only gated masters go to GitHub" (a coordinator's text), "I explicitly told you to address all of them" (0 hits; Cursor chats not searched), "ship, run the check after, and tell him only the result" (a chat's reading, against R311). (8) On this page family: R42 lacked its "replaced" mark (corrected 13 Nov); R290 (Usenet off by default) and R41 (the Usenet search sites on by default) read as a contradiction and are probably two different things (the app's Usenet downloads; the server's searches): the decisions page should say so, not yet done. [was part 9h: where work stopped on 13 Nov]
+  **[14 Nov 18:21, his answer: Z5 (R446): cleared now, before the weekend. W42 (R489): the three rules are dropped wherever they still stand. W43 (R290, R41): written on the decisions page on 14 Nov (two different things). The coordinator's step. Not weekend work; was under task p9-9-47-workspace.]**
+
+- **9.48 Helper files of the coordinator: audit, then removal (your R372)** — Done on 13 Nov at 16:30 for 1,516 files (231 MB): scan scripts, hit lists, raw reads, one-off patch scripts, before-edit copies of pages, old check logs, a scratch copy of the app's source. They are in one archive, `.local/removed-helper-files-2026-11-13.zip` (67 MB, every packed file checked against its original before the original was deleted); the archive does not travel; say the word and it is deleted too. The audit's list is inside the archive. Left on this PC on purpose (129 files): the audits' result pages, the four chats' stop notes, your choice pages and exports, the tools the handbook names, the only full copy of your typed words from both Claude Code and Cursor (`audits/history-owner-words/all.jsonl`, 25 MB). Still to do: (1) the packing list drops what was removed and carries only the result pages of the audits (in work); (2) 26 files held back go when their users finish: 17 scratch files of running helpers, 5 of the waiting deploy, 4 in another chat's scratch folder (not the coordinator's to delete); (3) two notes the audit could not place are kept: `.local/coordinator-audit-2026-11-12/provider-ticket.md` (the unsent text for the server provider about the 1 to 2 second stops, part 2 item 3.11) and `.local/coordinator-audit-2026-11-12/cloudflare-rule-for-owner.md` (a change in your Cloudflare account, yours to make: add `/airing-arrivals.json` and `/scoreboard.json` to the rule that lets Cloudflare answer from its own copy; item 1.37 records the first as seen working on 13 Nov 05:35; whether the second was added is not checked). [was part 9h: where work stopped on 13 Nov]
+  **[14 Nov 18:21, his answer: Z6 (R447): uploaded to your pixeldrain storage, read back equal, then deleted here (the coordinator's step). Not weekend work; was under task p9-9-48-cloudflare-archive.]**
 
 ## E. Found during the weekend, waiting for your pick: 0 registry items
 

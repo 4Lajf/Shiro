@@ -4,12 +4,12 @@ Made by worklist.py render from weekend-list.json. Do not edit by hand. The regi
 
 Started from: app not given, server not given.
 
-**314 tasks in three sections:**
-- To build: 91. Clear work: built, checked and landed on the weekend line, one item at a time.
-- To build after your answer: 75. Each waits for a choice of yours and stays parked until you answer; the question is under the item.
-- To read or measure: 148. Read, measured or prepared only; nothing lands in the code.
+**283 tasks in three sections:**
+- To build: 122. Clear work: built, checked and landed on the weekend line, one item at a time.
+- To build after your answer: 0. Each waits for a choice of yours and stays parked until you answer; the question is under the item.
+- To read or measure: 161. Read, measured or prepared only; nothing lands in the code.
 
-## To build (91)
+## To build (122)
 
 ### app-dates · Dates and the clock by the patterns set by hand in Windows (written, not built)
 
@@ -19,7 +19,7 @@ Done means: Dates and times in the app follow the patterns set by hand in Window
 ### app-last-group · The last-used group as a setting with a wait you can set (default 1 hour)
 
 Repo: app. Area: app. Registry: 9.13, 8.19.
-Done means: The setting works both ways and the wait of 1 hour holds, seen in a built app with the stand-in words "WORDS PENDING X9"; its words wait for the owner (choice X9).
+Done means: The setting works both ways with its words (X9) and the wait of 1 hour holds; "One after another" is folded into it (C2); seen in a built app.
 
 ### app-error-after-add · The unexplained error a few seconds after a download is added
 
@@ -259,7 +259,7 @@ Done means: A Usenet download of a file that holds several episodes keeps a note
 ### p5-5-30-engine-away-notice · A download asked for while the download engine was away is no longer dropped silently after 10 minutes
 
 Repo: app. Area: app. Registry: 5.30.
-Done means: After 10 minutes without the engine, one notice names the download that was not started, seen in a built app with the stand-in words "WORDS PENDING X10"; its words wait for you (choice X10).
+Done means: After 10 minutes without the engine, one notice reads "<name> did not start. Try the download again.", seen in a built app.
 
 ### p5-5-31-clear-folder-asks · Clearing the download folder in Settings makes the app ask again where downloads go
 
@@ -269,7 +269,7 @@ Done means: After the folder is cleared, the app asks again as on a first start;
 ### p5-5-35-home-row-error · A failed Home row shows one plain line with "Show Error Details"; an episode the server says to ask again later says Shiru is still looking
 
 Repo: app. Area: app. Registry: 5.35.
-Done means: A Home row that fails shows one plain line and "Show Error Details"; an episode answered "come back in N seconds" shows the stand-in "WORDS PENDING X11", seen in a built app; its words wait for you (choice X11).
+Done means: A Home row that fails shows one plain line and "Show Error Details"; an episode answered "come back in N seconds" shows the stand-in the words of X11, seen in a built app; its words wait for you (choice X11).
 
 ### p5-5-39-library-scan · The Library shows a new file as on the device as soon as it is matched, and one failed look-up no longer ends the scan
 
@@ -466,517 +466,166 @@ Done means: The app's video list is the server's: a file ending in .mpd or .swf 
 Repo: app. Area: app. Registry: 10.35.
 Done means: autograb-poll-selftest passes on rented machines and is judged there, no longer owed on the PC.
 
-## To build after your answer (75)
-
-### never-deploy · Any deploy after the two pieces of 13 Nov
-
-Repo: none. Area: yours. Registry: 9.1, 9.2.
-Waits for:
-- On Monday: which of the weekend line's server pieces go live, and when.
-
-### never-untrusted-seeder · The untrusted default and the seeder line
-
-Repo: none. Area: yours. Registry: 9.30, 1a, 1.9.
-Waits for:
-- Choice A2 on the choices page: The line for "an untrusted download with more seeders goes before a trusted one with 1 or 2"
-- Choice A3 on the choices page: Dirty Pair: Flight 005 Conspiracy: trusted with 4 seeders against untrusted with 16
-- Choice A4 on the choices page: What "untrusted downloads allowed by default" should mean
-
-### never-confirm-page · Everything on the confirm page
-
-Repo: none. Area: yours. Registry: 9.21, 9.42, 1.1, 8.18, 8.35, 8.59, 8.61, 8.63, 8.64, 9.35.
-Waits for:
-- Choice A1 on the choices page: Automatic downloads: "only airing shows that are not yet watched"
-- Choice A2 on the choices page: The line for "an untrusted download with more seeders goes before a trusted one with 1 or 2"
-- Choice A3 on the choices page: Dirty Pair: Flight 005 Conspiracy: trusted with 4 seeders against untrusted with 16
-- Choice A4 on the choices page: What "untrusted downloads allowed by default" should mean
-- Choice D1 on the choices page: The original author's five date texts: follow your Windows patterns too?
-- Choice S2 on the choices page: Checking an update: the hash alone, or the hash signed with a free key
-- Choice S4 on the choices page: Two files on your server that do nothing today
-- Choice C1 on the choices page: Which groups stand at the head of the download list
-- Choice C2 on the choices page: Settings, Download choice, "Group Order: One after another" (re-read)
-- Choice C3 on the choices page: Choosing what a click on a show does
-- Choice C4 on the choices page: A dub's delay on a poster
-- Choice C5 on the choices page: Cards fading in when they load
-- Choice C6 on the choices page: The headline number
-- Choice C7 on the choices page: Two sources that are not used the way the rules say
-- Choice U1 on the choices page: The most popular shows are taken to 100% good, every miss followed to its cause
-- Choice U2 on the choices page: The app itself is made as fast as it can be (start, opening a list, Continue)
-- Choice U3 on the choices page: Refuse less: question every refusal, because good groups a person would pick are being turned away
-- Choice U4 on the choices page: Day-to-day running without spikes and a well-tuned server come before building the server's image elsewhere
-- Choice U5 on the choices page: This one server carries as much traffic as it can; system settings may be changed for it; no move to a higher hosting tier
-- Choice U6 on the choices page: The original project: catch up to its main line, keep some of its improvements and most of ours; prepare the app for that; when: later
-- Choice U7 on the choices page: Android and TV matter, but their checks are for later
-- Choice U8 on the choices page: Labels never repeat each other; every click that changes something still gives feedback
-- Choice U9 on the choices page: Every warning and error that shows when the app is opened fresh is investigated and fixed
-- Choice X1 on the choices page: The second source of show data: how much should the server hold?
-- Choice X2 on the choices page: The release window: three rows of controls where you allowed two
-- Choice X3 on the choices page: The same release once as a torrent and once under Usenet
-- Choice X4 on the choices page: A show's right-click menu: which row comes first
-- Choice X5 on the choices page: Your aim of 26 October: "a better search engine than Anime Tosho"
-- Choice X6 on the choices page: Do "10-bit" and "Dual audio" add points to a download?
-- Choice X8 on the choices page: The sentence in Settings about automatic downloads
-- Choice Y1 on the choices page: The load chat's older record files on your server
-- Choice Y2 on the choices page: The freezes: a night recording, and a question to the provider
-- Choice Y3 on the choices page: Two open chats that are not part of the stopped work
-- Choice Y4 on the choices page: A finished show on Watching, with automatic downloads off
-- Choice T1 on the choices page: Tab names
-- Choice T2 on the choices page: One way to write titles on the Settings page
-- Choice T3 on the choices page: How "three 9 votes from 3 independent reviewers" is counted
+### never-untrusted-seeder · Untrusted downloads follow the trust mode: weighed like trusted ones when allowed, a last resort, or never
 
-### never-uikit-history · Building the UI Kit or the local history
+Repo: server. Area: matcher. Registry: 1a, 1.9.
+Done means: Under "allowed" untrusted downloads are weighed like trusted ones (no trusted-first); under "last resort" one is taken only when no trusted one exists; under "only trusted" never; checked by the replay and the full check. Not live.
 
-Repo: none. Area: yours. Registry: 9.13.
-Waits for:
-- After reading the two plans: build them, and in which order.
+### never-confirm-page · The show's menu in your order, two rows in the release window, the last episode of a show that just finished, and the clicks on a show
 
-### never-mal-count · The count over MyAnimeList's 10,000 most popular entries
+Repo: app. Area: app. Registry: 8.35, 8.63, 9.35, choice-C3.
+Done means: The show menu reads Play the best one, Download the best one, Download missing episodes, Watch online (greyed); the release window has two rows of controls; a show that turns finished gets its last episode by itself; one click opens the download search, double click plays the first-choice download, middle click plays online (greyed); seen in a built app.
 
-Repo: none. Area: yours. Registry: 9.20.
-Waits for:
-- Choice C6 on the choices page: The headline number
+### never-uikit-history · Build the UI Kit (every state of the app) and the signed-out local history
 
-### never-delete-archive · Deleting or archiving
+Repo: app. Area: app. Registry: 9.13.
+Done means: The UI Kit shows every state of the app from the app's own code (R339) and the signed-out local history works as R344 says; seen in a built app.
 
-Repo: none. Area: yours. Registry: 9.24, 9.33.
-Waits for:
-- Choice Y1 on the choices page: The load chat's older record files on your server
-- Choice Y3 on the choices page: Two open chats that are not part of the stopped work
+### never-mal-count · The nightly scoreboard adds your count over MyAnimeList's 10,000 most popular entries beside today's
 
-### p2-2-14-old-crawl-copies · Old partial crawl copies on the server (232 MB)
+Repo: server. Area: server. Registry: 9.20.
+Done means: The scoreboard shows both numbers; its checks pass. Not live.
 
-Repo: none. Area: yours. Registry: 2.14.
-Waits for:
-- The old partial crawl copies of the two Chinese sites on the server: delete them, or keep them?
+### p3-3-5-glitter-force · A re-edited English version counts as the episode only when nothing else exists
 
-### p2-2-41-linux-mac · The graphics safety layer on Linux with a graphics card and on a Mac
+Repo: server. Area: matcher. Registry: 3.5.
+Done means: Smile Precure 1-5 delivers the original where one exists; a re-edit is taken only when nothing else exists; the full check passes. Not live.
 
-Repo: none. Area: yours. Registry: 2.41.
-Waits for:
-- The graphics part inside its safety layer can only be seen on a Linux PC with a graphics card and on a Mac. Will either be had, or does it stay ...
+### p3-3-20-check-seeders · Clicking a download's seeder count checks it again and sends it to the server
 
-### p2-2-25-installer · The installer for you
+Repo: app. Area: app. Registry: 3.20.
+Done means: A click on a seeder count checks it again, shows the new count and sends it to the server; seen in a built app. What the server takes stays as today.
 
-Repo: none. Area: yours. Registry: 2.25.
-Waits for:
-- Install the installer built from the main line of 12 Nov 22:09, or have a new one built first?
+### p3-3-21-small-pieces · Your place in the queue shown, and a failed "website links" says why
 
-### p2-2-31-test-account · Watch progress kept while offline: needs a test account
+Repo: app. Area: app. Registry: 3.21.
+Done means: The release window shows the place in the queue and the wait the server sends; a failed "website links" says why; words proposed by the chat and listed in the report for you to correct; seen in a built app.
 
-Repo: none. Area: yours. Registry: 2.31.
-Waits for:
-- For the look at watch progress made offline (kept 7 days, tried again, told when dropped): will you make a test account on AniList or MyAnimeList, or ...
+### p3-3-27-cloudflare-ranges · The server's Cloudflare address list removed as a whole
 
-### p2-2-40-usenet-real · Automatic downloads over Usenet against a real provider
+Repo: server. Area: server. Registry: 3.27.
+Done means: The Cloudflare range list and what reads it are gone; the server's checks pass. Not live.
 
-Repo: none. Area: yours. Registry: 2.40.
-Waits for:
-- Automatic downloads over Usenet were only tested with a made-up Usenet program. Will a Usenet account or a real SABnzbd/NZBGet be set up for a test ...
+### p4-4-4-sentences · Two sentences the parked matcher version needs, in words a chat proposes and accepts
 
-### p2-2-49-android-tv · The app on Android and on a TV with a remote
+Repo: server. Area: matcher. Registry: 4.4.
+Done means: The row sentence of a single file of a pack (with "download" and its episode range) and the 14-day hold's sentence are in the served answers; the full check passes; the words are listed in the report for you to correct. Not live.
 
-Repo: none. Area: yours. Registry: 2.49, 2.50.
-Waits for:
-- Choice U7 on the choices page: Android and TV matter, but their checks are for later: when, and on which device?
+### p4-4-6-words · The sentence for a curated download skipped for its size, in words a chat proposes and accepts
 
-### p3-3-5-glitter-force · Smile Precure 1-5 served as the re-edited English version "Glitter Force"
+Repo: server. Area: matcher. Registry: 4.6.
+Done means: A curated download skipped for its size says so in words the chat proposed; the full check passes; the words are listed in the report for you to correct. Not live.
 
-Repo: none. Area: yours. Registry: 3.5.
-Waits for:
-- Should a re-edited English version count as the show's episode?
+### p4-4-18-android-build-files · Android: the original author's two build files changed so the download engine's native part builds again
 
-### p3-3-6-ask-again-on-open · An episode with a temporary "nothing found" asked again when you open it
+Repo: app. Area: app. Registry: 4.18.
+Done means: The native part of the download engine builds under pnpm 10 for Android; tests and guards pass.
 
-Repo: none. Area: yours. Registry: 3.6.
-Waits for:
-- Should the app ask the server once to judge again an episode whose empty answer is temporary and over a day old, when you open it?
+### p5-5-7-play-parts · An episode that comes only in parts is listed as "download manually, not supported"
 
-### p3-3-17-technical-words · Technical words still on screens: the words to put instead
+Repo: server. Area: matcher. Registry: 5.7.
+Done means: A part-only episode is never served as the episode; it is listed as "download manually, not supported"; the full check passes. Not live.
 
-Repo: none. Area: yours. Registry: 3.17.
-Waits for:
-- What should each of these say instead?
+### p5-5-12-doraemon · Doraemon's raws' other count mapped by the server
 
-### p3-3-20-check-seeders · "Check seeders": counts mostly not sent, and what the server keeps read by nobody
+Repo: server. Area: matcher. Registry: 5.12.
+Done means: The server maps Doraemon's raw count by the rule the chat proposed (written in the report for you); the 653 undelivered episodes counted again; the full check passes. Not live.
 
-Repo: none. Area: yours. Registry: 3.20.
-Waits for:
-- You asked the button to "save the new seeders". Should the server take a posted count for every listed row, and should the app show what the server ...
+### p5-5-13-ask-list · The server keeps the list of episodes past a show's regular list
 
-### p3-3-21-small-pieces · Smaller half-working pieces between app and server that need your word
+Repo: server. Area: server. Registry: 5.13.
+Done means: The server keeps that list and asks for those episodes; its checks pass. Not live.
 
-Repo: none. Area: yours. Registry: 3.21.
-Waits for:
-- For each: what should it do?
+### p5-5-21-program-files · A row says when a release holds program files, in words a chat proposes and accepts
 
-### p3-3-27-cloudflare-ranges · The server believes a caller's address only from a fixed list of Cloudflare's ranges
+Repo: app. Area: app. Registry: 5.21.
+Done means: A release with .exe, .bat or .dll files says so on its row; the words are listed in the report for you to correct; seen in a built app.
 
-Repo: none. Area: yours. Registry: 3.27.
-Waits for:
-- You asked on 9 Nov "what is CF changes this". Keep the fixed list, or have the server fetch Cloudflare's published list (for example once a day)?
+### p5-5-22-source-outage-note · A source's outage shows on the status page
 
-### p3-3-32-nothing-on-pc · "Nothing kept on my PC": the data copy and the answers pack on this PC
+Repo: server. Area: server. Registry: 5.22.
+Done means: While a source is down the status page says so; its checks pass. Not live.
 
-Repo: none. Area: yours. Registry: 3.32.
-Waits for:
-- What goes off this PC, and how?
+### p5-5-32-not-this-post · "Not this Usenet post" in the right-click menu, local, logged on the server
 
-### p4-4-4-sentences · Two sentences the parked matcher version needs on screen
+Repo: app. Area: app. Registry: 5.32.
+Done means: A Usenet row's right-click menu marks the post as bad on your install and reports it to the server's log, like the torrent report; seen in a built app.
 
-Repo: none. Area: yours. Registry: 4.4.
-Waits for:
-- The row sentence for a download where one file of a pack was taken: today the server writes "a single-episode copy was picked". The rules audit says ...
-- The 14-day rule for new uploads has no sentence on screen; such an episode ends as "no seeders". What should it say, if anything?
+### p5-5-36-home-file-airing · The server's Home file holds every airing show
 
-### p4-4-6-words · The sentence for a curated download that was not taken because of its size
+Repo: server. Area: server. Registry: 5.36.
+Done means: The Home file holds the 27 airing shows it left out; its checks pass. Not live.
 
-Repo: none. Area: yours. Registry: 4.6.
-Waits for:
-- What should a viewer read when the automatic download skipped a curated download because it is far over the size preference and took another?
+### p5-5-37-syoboi-on-server · The Japanese TV listing read once by the server and served to every app
 
-### p4-4-9-chinese-subbed · Chinese-subbed downloads for Japanese shows with no English one: asking the two Chinese sites for every show, and their own section in the release window
+Repo: server. Area: server. Registry: 5.37, 8.18.
+Done means: The server reads the listing once, through its proxies, and serves it; its checks pass. Not live.
 
-Repo: none. Area: yours. Registry: 4.9, 5.33.
-Waits for:
-- May the server ask dmhy and Mikan for every show (built, switched off: RI_CHINESE_SUBBED=1 turns it on), so Japanese shows with no English download ...
-- The section in the release window: where, under what name, and does acg.rip come back as its source (R282)?
+### p5-5-65-original-app-merge · The original app's improvements taken in, with the Android libraries, the approval lines and the subtitle renderer
 
-### p4-4-13-conversion · The one-time run that makes the list file for all 268,325 episodes, and its import on the live server
+Repo: app. Area: app. Registry: 5.65, 5.66, 5.42, 5.63.
+Done means: The original's improvements are in the app (not a clean merge into its main line, your note), with the Android libraries, our five approval lines on its extension manager and the current subtitle renderer; tests, guards and the look pass.
 
-Repo: none. Area: yours. Registry: 4.13, 3.10.
-Waits for:
-- Run the conversion and import its files on the server, once the list file (p4-4-12-list-file) is live?
+### p5-5-58-ask-again · What failed once is asked again: file checks, the sweep's page stretches, show id look-ups
 
-### p4-4-15-old-tracker-count · An old seeder count from a tracker no longer asked stops deciding which download wins
+Repo: server. Area: server. Registry: 5.58, 5.61, 5.62.
+Done means: Failed file checks are looked at again after 1, 7 and 30 days; failed sweep stretches again at the sweep's end, twice at most; failed look-ups the next night; its checks pass. Not live.
 
-Repo: none. Area: yours. Registry: 4.15.
-Waits for:
-- Should a seeder count from a tracker that is no longer asked, or one over a week older than the last ask, stop counting when downloads are ordered?
-- In the low-seeder range, should a 2-seeder pack lose to a 1-seeder single episode?
+### p5-5-69-stores-agree-pack · The "both release stores agree" check with its small data pack in the server repo
 
-### p4-4-18-android-build-files · Android: the original author's build files and libraries, and seek previews on Android
+Repo: server. Area: server. Registry: 5.69.
+Done means: The check runs in every server check from a pack in the repo; its checks pass.
 
-Repo: none. Area: yours. Registry: 4.18, 5.63, 5.83.
-Waits for:
-- May the original author's two Android build files be changed so the download engine's native part builds again?
-- Android libraries to their current version (5.63): now, or with the merge of the original app's newer work (5.65)?
-- Seek previews on Android (5.83): switch them on?
+### p5-5-80-local-list-export · A list kept on this device that can be sent to AniList or MyAnimeList
 
-### p4-4-20-old-trials · Two old trial bundles and a dropped patch: delete them
-
-Repo: none. Area: yours. Registry: 4.20.
-Waits for:
-- Delete the two old trial bundles and the dropped patch file?
-
-### p5-5-7-play-parts · How the app plays an episode that comes in several parts
-
-Repo: none. Area: yours. Registry: 5.7.
-Waits for:
-- When an episode is delivered as several parts, should the app play them one after another as one episode, and what does the row say?
-
-### p5-5-9-post-order · Which Usenet post is tried first: one proven by its listing or one proven by its own files
-
-Repo: none. Area: yours. Registry: 5.9.
-Waits for:
-- Should a Usenet post proven by its own files be tried before one proven only by its listing?
-
-### p5-5-12-doraemon · Doraemon's raws numbered by another count
-
-Repo: none. Area: yours. Registry: 5.12.
-Waits for:
-- Doraemon's raw releases count their episodes another way than AniList: may the server map that count, and by which rule?
-
-### p5-5-13-ask-list · Who keeps the list of episodes past a show's regular list
-
-Repo: none. Area: yours. Registry: 5.13.
-Waits for:
-- Should the server or the app keep the list of episodes a listing names past the show's regular list?
-
-### p5-5-20-sections-read-file-check · A list's sections and crowns read each download's own file check
-
-Repo: none. Area: yours. Registry: 5.20.
-Waits for:
-- Should a list's sections and crowns follow each download's own file check?
-
-### p5-5-21-program-files · A row says when a release holds program files
-
-Repo: none. Area: yours. Registry: 5.21.
-Waits for:
-- Should a row say that a release holds program files, and in which words?
-
-### p5-5-22-source-outage-note · Where an answer made during a source's outage says so
-
-Repo: none. Area: yours. Registry: 5.22.
-Waits for:
-- Where should an outage be noted?
-
-### p5-5-25-576p · 576p as a wanted resolution
-
-Repo: none. Area: yours. Registry: 5.25.
-Waits for:
-- Add 576p to the wanted-resolution choices?
-
-### p5-5-32-not-this-post · "Not this Usenet post": telling the server to skip a bad post
-
-Repo: none. Area: yours. Registry: 5.32.
-Waits for:
-- Should a viewer be able to mark a Usenet post as bad so the server skips it, and where is the control?
-
-### p5-5-34-server-row-words · Words on release rows that only the server can change
-
-Repo: none. Area: yours. Registry: 5.34.
-Waits for:
-- What should these row words say instead (or stay)?
-
-### p5-5-36-home-file-airing · The Home row's file leaves out 27 of 65 airing shows
-
-Repo: none. Area: yours. Registry: 5.36.
-Waits for:
-- The 27 airing shows with no dated episode in the server's catalogue: should the server's Home file be reworked to hold them, or does the app keep its ...
-
-### p5-5-37-syoboi-on-server · Japanese TV listings asked once on the server instead of by every app
-
-Repo: none. Area: yours. Registry: 5.37.
-Waits for:
-- Should the server ask the Japanese TV listing site once and serve it, as your rule says, or stay as today?
-
-### p5-5-40-lobby-choices · Watch Together: look-alike names and a brake on a host naming downloads
-
-Repo: none. Area: yours. Registry: 5.40.
-Waits for:
-- Look-alike letters in names (a capital I for an l) show as the same name: do anything about it?
-- A trusted host can name downloads without end: add a brake?
-
-### p5-5-41-trust-line · Watch Together on a phone: the trust question as a line at the top of the messages instead of a pop-up
-
-Repo: none. Area: yours. Registry: 5.41.
-Waits for:
-- Replace the pop-up that lies over the member list on a narrow window with a line at the top of the messages?
-
-### p5-5-65-original-app-merge · Taking in the original app's newer work, its extension-approval lines, and the subtitle renderer
-
-Repo: none. Area: yours. Registry: 5.65, 5.66, 5.42.
-Waits for:
-- When should the original app's newer work be taken in?
-- At that merge, our five extension-approval lines go back onto its new extension manager (5.66)?
-- The subtitle renderer to its current version (5.42): with that merge, or before?
-
-### p5-5-44-update-signing · Update checks: who signs a release, a floor under updates, and macOS and Flatpak
-
-Repo: none. Area: yours. Registry: 5.44.
-Waits for:
-- Hash alone, or the free key made on your PC (one command from you)?
-- If a key: who runs the signing step for every release?
-- A floor under updates?
-- macOS and Flatpak?
-
-### p5-5-45-trust-and-address · A download that keeps "trusted" after its tracker removes the flag, and the server's old direct address
-
-Repo: none. Area: yours. Registry: 5.45.
-Waits for:
-- When a tracker removes a download's trusted flag, should the server judge it again as untrusted?
-- Close the old direct address to everyone but Cloudflare (the same as registry 1.23)?
-
-### p5-5-46-fake-name-gaps · What the fake-name rules do not cover
-
-Repo: none. Area: yours. Registry: 5.46.
-Waits for:
-- Which of these should be closed, and how?
-
-### p5-5-48-connectivity · Local peer discovery and automatic router port opening
-
-Repo: none. Area: yours. Registry: 5.48.
-Waits for:
-- Keep local peer discovery and automatic router port opening on?
-
-### p5-5-51-folder-caps · Limits for the server's folders that only grow
-
-Repo: none. Area: yours. Registry: 5.51.
-Waits for:
-- Which of these get a cap, and how big?
-
-### p5-5-52-old-server-data · Old data on the server: archive, check, delete
-
-Repo: none. Area: yours. Registry: 5.52.
-Waits for:
-- After the weekend: go ahead with each, by exact path (upload to your pixeldrain storage, read back, compare, delete)?
-
-### p5-5-54-split-server · Splitting the server into an answering process and a working process
-
-Repo: none. Area: yours. Registry: 5.54.
-Waits for:
-- Split the server into two processes (and then remove older limits and lanes once lists are fast for a day)?
-
-### p5-5-55-viewer-limit · How many viewers the server holds: the next measurement
-
-Repo: none. Area: yours. Registry: 5.55.
-Waits for:
-- When the list file is live, run the viewer-limit test on the live server again?
-
-### p5-5-58-ask-again · Asking again what failed: file checks, the monthly sweep's pages, show id look-ups
-
-Repo: none. Area: yours. Registry: 5.58, 5.61, 5.62.
-Waits for:
-- Should the server ask again what failed once?
-
-### p5-5-69-stores-agree-pack · The "both release stores agree" check: where its small data pack lives
-
-Repo: none. Area: yours. Registry: 5.69.
-Waits for:
-- Where should the small data pack of the "both release stores agree" check live?
-
-### p5-5-71-who-approves · Who may write an approval marked as yours
-
-Repo: none. Area: yours. Registry: 5.71.
-Waits for:
-- Who may write an approval that says "by: owner"?
-
-### p5-5-74-leftover-folders · Folders left on disk after the clean-up
-
-Repo: none. Area: yours. Registry: 5.74.
-Waits for:
-- Delete these (all on the old PC)?
-
-### p5-5-79-behaviour-bench · The behaviour benchmark for chats and the clean-up of the rule files
-
-Repo: none. Area: yours. Registry: 5.79.
-Waits for:
-- Run the two benchmark runs you asked for on 11 Nov this weekend, then cut the rule files by what they show?
-
-### p5-5-80-local-list-export · A list kept on this device that can be sent to AniList or MyAnimeList later
-
-Repo: none. Area: yours. Registry: 5.80.
-Waits for:
-- Build the local list with its export after the weekend, with the local history (R344)?
-
-### p5-5-81-volume-curve · Finer volume steps at low volume
-
-Repo: none. Area: yours. Registry: 5.81.
-Waits for:
-- Change the volume control to finer steps at low volume?
+Repo: app. Area: app. Registry: 5.80.
+Done means: Signed out, lists are kept on the device and can be sent to AniList or MyAnimeList (R344); seen in a built app.
 
 ### p5-5-82-auto-pip · Picture-in-picture by itself when the window loses focus
 
-Repo: none. Area: yours. Registry: 5.82.
-Waits for:
-- Add a setting that opens picture-in-picture when the window loses focus?
+Repo: app. Area: app. Registry: 5.82.
+Done means: With the setting on, playback goes into picture-in-picture when the window loses focus; its default and words are the chat's, listed in the report for you to correct (R445); seen in a built app.
 
-### p6-6-18-outside-load · How the server behaves for viewers from outside under load
+### p8-8-23-file-list-words · Words for an episode whose downloads were found but whose file lists were never read, proposed and accepted by a chat
 
-Repo: none. Area: yours. Registry: 6.18.
-Waits for:
-- Pay for one outside load run, or "no"?
+Repo: server. Area: matcher. Registry: 8.23.
+Done means: Such an episode says so in words the chat proposed; the full check passes; the words are listed in the report for you to correct. Not live.
 
-### p7-7-22-watch-together-judgement · Watch Together "was replaced, not improved"
+### p8-8-66-older-versions-words · An older version of a group's release is hidden while its newer one is alive
 
-Repo: none. Area: yours. Registry: 7.22.
-Waits for:
-- The 10 Nov audit judged that Watch Together was replaced, not improved. Keep the lobby as reworked on 11-12 Nov, or look at it again?
+Repo: server. Area: matcher. Registry: 8.66.
+Done means: An older version is hidden while its group's newer one is alive (R235 as written); the full check passes. Not live.
 
-### p8-8-23-file-list-words · Words for an episode whose downloads were found but whose file lists were never read
+### p9-9-26-original-cutoffs · Texts cut off at 320 pixels in the original author's files, changed with the smallest seam
 
-Repo: none. Area: yours. Registry: 8.23.
-Waits for:
-- What should an episode say when downloads were found but none of their file lists has been read yet?
+Repo: app. Area: app. Registry: 9.26.
+Done means: None of these texts is cut off at 320 pixels; shorter words, no wrapping (R343); seen in a built app.
 
-### p8-8-34-watch-online · "Watch online" doing its real job
+### choice-c1-head-groups · Erai-raws, SubsPlease and ASW (or EMBER) in predictable places at the head of every list that has them
 
-Repo: none. Area: yours. Registry: 8.34.
-Waits for:
-- Which sites may "Watch online" open the episode on?
+Repo: server. Area: matcher. Registry: choice-C1.
+Done means: On every show that has them those groups stand in the same places at the head; on a show without them other varied downloads stand there; the full check passes. Not live.
 
-### p8-8-39-web-search-look · The website's own search page gets its own look
+### p5-5-37-app-reads-server · The app reads the Japanese TV listing from the server, not from the site
 
-Repo: none. Area: yours. Registry: 8.39.
-Waits for:
-- The website's search page: build its own look now, or later as you said?
+Repo: app. Area: app. Registry: 5.37.
+Done means: No app asks the listing site; the breaks shown come from the server; seen in a built app.
 
-### p8-8-40-auto-mismatch-inbox · An Inbox notice when an automatic download's link named another file
+### p3-3-21-misses-file · The search-misses file nothing reads is no longer written
 
-Repo: none. Area: yours. Registry: 8.40.
-Waits for:
-- Should an automatic download whose link answered with another file also say so in the Inbox?
+Repo: server. Area: server. Registry: 3.21.
+Done means: The server no longer writes the misses file; its checks pass. Not live.
 
-### p8-8-43-old-install-move · The one-time move of very old installs, which moves on after a failed step
+### choice-t2-settings-titles · Every title on the Settings page with only the first word capitalised
 
-Repo: none. Area: yours. Registry: 8.43.
-Waits for:
-- The old storage-layout move for very old installs: leave it, or fix it?
+Repo: app. Area: app. Registry: choice-T2.
+Done means: Every card title reads with only the first word capitalised ("Preferred resolution", "Sections and order"); seen in a built app.
 
-### p8-8-50-amenzb-health · ameNZB's "health" mark
+## To build after your answer (0)
 
-Repo: none. Area: yours. Registry: 8.50.
-Waits for:
-- Should the server read ameNZB's "health" mark for Usenet posts, or drop the idea?
+Nothing.
 
-### p8-8-66-older-versions-words · Older versions of a group's release: listed lower, or hidden as the decisions page says
-
-Repo: none. Area: yours. Registry: 8.66.
-Waits for:
-- R235: hide an older version while its group's newer one is alive, or correct the page's words to "listed, lower"?
-
-### p9-9-1-live-actions · One-time actions on the live server after the deploy of 13 Nov
-
-Repo: none. Area: yours. Registry: 9.1, 9.37, 8.47, 9.29.
-Waits for:
-- Hand the waiting file lists of 13 Nov's earlier runs to the fetch queue once, on the live server?
-- One small named judging run on the live server?
-- Once built (p9-9-29-wait-pass-build): run the one-time pass over the 9 Nov answers that deliver and wait for a better file list on the live server?
-
-### p9-9-26-original-cutoffs · Texts cut off at 320 pixels in the original author's files
-
-Repo: none. Area: yours. Registry: 9.26.
-Waits for:
-- May the original author's files be changed so these texts are not cut off in a 320-pixel window?
-
-### p9-9-44-github-and-other-pc · What only you set up on the weekend PC
-
-Repo: none. Area: yours. Registry: 9.44.
-Waits for:
-- Set up on the other PC before the weekend starts?
-
-### p9-9-47-workspace · What the workspace audit found that is yours to decide
-
-Repo: none. Area: yours. Registry: 9.47.
-Waits for:
-- The global rules file on this PC (C:/Users/4Lajf/.claude/CLAUDE.md): change the lines that go against your later decisions?
-- Move the memory notes on this PC aside?
-- The old shared open list (open-items.md): retire it?
-- Three rules attributed to you with none of your words found: drop them?
-- R290 (Usenet off by default) and R41 (the Usenet search sites on by default): may the decisions page say they are two different things?
-- Delete the leftovers?
-
-### p9-9-48-cloudflare-archive · The archive of removed helper files
-
-Repo: none. Area: yours. Registry: 9.48.
-Waits for:
-- Delete the archive of removed helper files and the files held back?
-
-### p9-9-50-deciding-for-you · Two of your orders on deciding for you, outside the weekend
-
-Repo: none. Area: yours. Registry: 9.50.
-Waits for:
-- Outside the weekend: should chats answer questions for you and save the answers, or wait for your input?
-
-### p6-6-19-upload-memory · Does the upload tool hold a whole file in memory?
-
-Repo: none. Area: yours. Registry: 6.19.
-Waits for:
-- May the weekend upload one file of a few GB to your pixeldrain storage, to measure whether the upload tool holds the whole file in memory, and then ...
-
-### p6-6-23-security-tools-again · The security audit's tools run again on today's app and the running server
-
-Repo: none. Area: yours. Registry: 6.23.
-Waits for:
-- May the weekend send the 60 seeder posts to the live server (they write to it), or does the whole re-run of the security tools wait until you are ...
-
-### p10-10-13-app-tool-switches · The tool servers switched on in the Claude app that the weekend does not use
-
-Repo: none. Area: yours. Registry: 10.13.
-Waits for:
-- Switch these off in the Claude app before the weekend, or leave them on?
-
-## To read or measure (148)
+## To read or measure (161)
 
 ### read-open-work · Bring parts 1 to 7 of the open-work list up to date
 
@@ -1494,10 +1143,6 @@ Repo: none. Area: matcher. Registry: 9.25.
 
 Repo: none. Area: app. Registry: 9.27.
 
-### p9-9-30-third-seeder-run · The third measurement of the seeder line (R350): what it measured
-
-Repo: none. Area: matcher. Registry: 9.30.
-
 ### p9-9-31-first-account-start · Why the first rented-machine account could not start a built server image on 13 Nov from about 13:10
 
 Repo: none. Area: coordinator. Registry: 9.31.
@@ -1534,10 +1179,6 @@ Repo: none. Area: coordinator. Registry: 10.16.
 
 Repo: none. Area: coordinator. Registry: 10.17.
 
-### p10-10-18-choices-page-cleanup · The page of open choices loses the choices his later replies settled, gets the examples it lacks, and is opened once in a real browser
-
-Repo: none. Area: coordinator. Registry: 10.18.
-
 ### p10-10-19-facts-52-56 · Five decisions of his found only in old notes (handbook 05, facts 52 to 56) checked against his own messages and written on the decisions page
 
 Repo: app. Area: coordinator. Registry: 10.19.
@@ -1570,9 +1211,69 @@ Repo: none. Area: coordinator. Registry: 10.34.
 
 Repo: none. Area: coordinator. Registry: 10.36.
 
+### p2-2-25-installer · A new installer built from the main line for you
+
+Repo: none. Area: app. Registry: 2.25.
+
+### p2-2-49-android-tv · Android and TV: every new screen with the arrow keys only and at a phone's width
+
+Repo: none. Area: app. Registry: 2.49, 2.50.
+
+### p4-4-9-chinese-subbed · Chinese-subbed downloads: asking the two Chinese sites for every show, decided by data
+
+Repo: none. Area: matcher. Registry: 4.9, 5.33.
+
+### p5-5-20-sections-read-file-check · A list's sections and crowns and each download's own file check: decided by data
+
+Repo: none. Area: matcher. Registry: 5.20.
+
+### p5-5-44-update-signing · The steps for you: make the free key once, then sign each release
+
+Repo: none. Area: coordinator. Registry: 5.44, 1.1.
+
+### p5-5-45-trust-and-address · A download whose tracker removes its trusted flag: judged again, decided by data
+
+Repo: none. Area: matcher. Registry: 5.45.
+
+### p5-5-46-fake-name-gaps · What the fake-name rules do not cover, read again under the trust mode
+
+Repo: none. Area: matcher. Registry: 5.46.
+
+### p5-5-79-behaviour-bench · The behaviour benchmark for chats, both runs, then the rule files cut by what they show
+
+Repo: none. Area: coordinator. Registry: 5.79.
+
+### p8-8-40-auto-mismatch-inbox · Why an automatic download's link names another file, and whether it can be stopped at the source: decided by data
+
+Repo: none. Area: app. Registry: 8.40.
+
+### p6-6-19-upload-memory · Does the upload tool hold a whole file in memory? Read in its code
+
+Repo: none. Area: coordinator. Registry: 6.19.
+
+### p6-6-23-security-tools-again · The security audit's tools run again, the 60 seeder posts to the live server included
+
+Repo: none. Area: coordinator. Registry: 6.23.
+
+### p8-8-59-tosho-compare · The server against Anime Tosho: the offline count, every show where Anime Tosho is ahead
+
+Repo: none. Area: server. Registry: 8.59.
+
+### p8-8-61-refusal-sample · Refuse less: a hand-read sample of the live matcher version's refusals
+
+Repo: none. Area: matcher. Registry: 8.61.
+
+### choice-x6-flag-points · Points for a download's format: AV1, HEVC above AVC, and no points for 10-bit or Dual audio: decided by data
+
+Repo: none. Area: matcher. Registry: 8.66.
+
+### y2-night-recording · The freezes: one night recording on the machine over SSH
+
+Repo: none. Area: load. Registry: 3.11.
+
 ## Progress
 
-239 to do, 0 being worked on, 0 done, 75 parked (the 75 to build after your answer are parked until you answer).
+283 to do, 0 being worked on, 0 done, 0 parked (the 0 to build after your answer are parked until you answer).
 
 ## Being worked on (0)
 
