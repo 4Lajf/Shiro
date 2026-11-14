@@ -24,16 +24,19 @@ weekend (PLAN-v10 sections 0 and C, within the minimum cut of PLAN-final.md).
       places behind are rebuilt by script; a job that ended infra (cancelled), stuck or hold is run again with
       --arg again=<n> (the queue keeps a finished job under its id; at most 2 such new runs per check of a commit, a
       held full check once the pause is lifted), else the coordinator is told once with the command to use, and a
-      head stalled that way leaves after 2 hours (stop time not counted, not a try; config
-      train_stalled_head_max_min) so the places behind go on; readings are checked (or carried over
-      when the new run's changed-rows hash equals the one read); a head whose own checks are all in and which owes
-      its FIRST reading is asked for it (inbox) and waited for; one that owes a reading after a rebuild, or a new
-      review, is ejected at once (not a try), and so is a head that waited more than 2 hours for its reading (stop time
-      not counted; config train_head_wait_max_min), a passed full check owing a reading of its lost rows included;
-      every ejection is told to the coordinator; missing checks are submitted to the job queue
-      (`boxq.py submit`; an app place's app test and guard checks run there too, R406), the PC checks are asked of
-      the coordinator (inbox): a look, and the windows-only check (the commands and guards of
-      apptest-windows-only.json that the machines' results name as owed on the PC, run under the PC lock in a fresh
+      head stalled that way leaves after 2 hours from its first stall (stop time not counted, not a try; config
+      train_stalled_head_max_min; the coordinator's own new runs do not restart that clock) so the places behind go
+      on; readings are checked (a verdict per job: accept lands, reject leaves as a try, none is still owed) or
+      carried over when the new run's changed-rows hash equals the one accepted; a reading that says reject leaves
+      (its try) like a failed check; a head whose own checks are all in and which owes its FIRST reading, or a PC
+      check, is asked for it (inbox) and waited for (a PC check asked of the coordinator again every 30 minutes,
+      config train_pc_reask_min, since a restarted coordinator does not see lines already printed); one that owes a
+      reading after a rebuild, or a new review, is ejected at once (not a try), and so is a head that waited more than
+      2 hours for its reading or its PC check (stop time not counted; config train_head_wait_max_min), a passed full
+      check owing a reading of its lost rows included; every ejection is told to the coordinator; missing checks are
+      submitted to the job queue (`boxq.py submit`; an app place's app test and guard checks run there too, R406),
+      the PC checks are asked of the coordinator (inbox): a look, and the windows-only check (the commands and guards
+      of apptest-windows-only.json that the machines' results name as owed on the PC, run under the PC lock in a fresh
       checkout of exactly the place's commit that the train makes, state/train/pc/<item>-<commit12>; asked once
       both passed, and passed at once when they named nothing); a matcher place's full check starts
       only at the head; the head lands when every check passed on its exact commit, its reading matches, its review's
@@ -48,7 +51,9 @@ weekend (PLAN-v10 sections 0 and C, within the minimum cut of PLAN-final.md).
   train.py leave <item> --why "..."      the coordinator takes a place out, back to its chat (not a try).
   train.py resubmit <item> <kind>
       the coordinator asks a new run (--arg again=<n>) of a place's check whose job ended infra, stuck, hold or
-      refused; the place's job is the new one (not counted among the train's own 2 new runs).
+      refused; the place's job is the new one (not counted among the train's own 2 new runs). At most 2 such runs
+      per check of a commit (config train_coordinator_again_max); a third is refused (the head leaves by itself
+      after its stall time, counted from its first stall).
   train.py wait <item> [--max-min 240]
       blocks for a chat until its item landed (exit 0), left the train (5), an inbox line waits (6), it was parked
       (7), the stop flag is set (2) or the time ran out (8); writes the chat's heartbeat every minute.
@@ -80,9 +85,16 @@ The job queue: the train calls `boxq.py submit --kind <k> --repo <app|server> --
 [--control <commit>] [--prev <commit>]` and reads the job id from the last word it prints; it reads the result from
 state/boxq/done/<id>/result.json (class passed|failed|infra|hold|stuck|ready). AUTOPILOT_BOXQ names another program
 (the tests' fake). A result "ready", and a passed full check whose result says reading_owed (its lost rows must be
-read by name), owe the chat a reading: state/proofs/<item>.md with the lines "commit: <the
-place's commit>" and "<kind>: <job id>" for each such job. After a rebuild, a reading carries over when the new
-result's rows_hash (in result.json, or its "detail") equals the one read; it is logged in that file.
+read by name), owe the chat a reading: state/proofs/<item>.md with the line "commit: <the place's commit>" and, for
+each such job, its line "<kind>: <job id>" with the job's verdict below it ("verdict: accept" or "verdict: reject";
+a verdict belongs to the nearest job line above it). A full check owing its lost rows also names each lost row below
+its job line with its approval class: "lost owner: <row>" (the owner's own words), "lost on-behalf: <row>" (approved
+by the coordinator on his behalf) or "lost none: <row>" (not approved), at least as many as the result counts. No
+verdict, or fewer rows than lost: still owed. Reject, or a lost row marked none: the place leaves, a try. After a
+rebuild, an accepted reading carries over when the new result's rows_hash (in result.json, or its "detail") equals
+the one read; it is logged in that file. A task that must be seen working (proof_needed "seen") is done with its
+look's picture, else with this reading file when the place has an accepted reading on its commit; a "done" refused
+is told to the coordinator once per reason.
 A rebuild cancels the old commit's jobs that have no result yet (`boxq.py cancel <id> --why ...`: a queued one ends at
 once, a running one at boxq's next round, its machines deleted by boxq by their exact job labels; a full check once
 started on the server always finishes), and the new commit's checks are submitted in the same tick.
@@ -120,6 +132,10 @@ PENDING_GRACE_MIN = 20          # a landing line younger than this may still be 
 HEAD_WAIT_MAX_MIN = 120         # a head waits this long for its first reading (stop time not counted), then leaves
 STALLED_HEAD_MAX_MIN = 120      # a head whose job is stalled waits this long (stop time not counted), then leaves
 AGAIN_AUTO_MAX = 2              # new runs (--arg again=N) the train asks by itself per check of a place's commit
+AGAIN_COORD_MAX = 2             # new runs the coordinator may ask (train.py resubmit) per check of a place's commit
+PC_REASK_MIN = 30               # a PC check owed by a waiting head is asked of the coordinator again this often
+VERDICTS = ('accept', 'reject')
+APPROVAL_CLASSES = ('owner', 'on-behalf', 'none')   # a lost row: his own words, on his behalf (R303), not approved
 MARKERS = {'content': 'GATE_EXIT', 'suite': 'GATE_EXIT', 'compose': 'GATE_EXIT', 'fullcheck': 'FULLCHECK_EXIT',
            'apptest': 'TEST_EXIT', 'guards': 'GUARDS_EXIT', 'windows-only': 'WINDOWS_ONLY_EXIT'}
 EXIT_LANDED, EXIT_LEFT, EXIT_INBOX, EXIT_PARKED, EXIT_TIME = 0, 5, 6, 7, 8
@@ -895,6 +911,67 @@ def reading_matches(adir, place, kinds):
     return True
 
 
+def reading_blocks(adir, iid):
+    """state/proofs/<item>.md as blocks: each job line "<kind>: <job id>" starts one; the "verdict: accept|reject"
+    and "lost <class>: <row>" lines below it (before the next job line) are that job's. Returns [{kind, job,
+    verdict, lost: [(class, row)]}] in order."""
+    p = proofs_dir(adir) / ('%s.md' % iid)
+    blocks, cur = [], None
+    if not p.exists():
+        return blocks
+    for raw in p.read_text(encoding='utf-8', errors='replace').splitlines():
+        line = raw.strip().lstrip('-* \t')
+        m = re.match(r'^lost\s+(%s)\s*:\s*(.+?)\s*$' % '|'.join(re.escape(c) for c in APPROVAL_CLASSES), line, re.I)
+        if m:
+            if cur is not None:
+                cur['lost'].append((m.group(1).lower(), m.group(2).strip('` ')))
+            continue
+        m = re.match(r'^([a-z]+)\s*:\s*`?([A-Za-z0-9._:-]+)`?\s*$', line)
+        if not m:
+            continue
+        key, val = m.group(1).lower(), m.group(2)
+        if key in BOXQ_KINDS:
+            cur = {'kind': key, 'job': val, 'verdict': None, 'lost': []}
+            blocks.append(cur)
+        elif key == 'verdict' and cur is not None and val.lower() in VERDICTS:
+            cur['verdict'] = val.lower()
+    return blocks
+
+
+def lost_count(res):
+    """The rows a passed full check lost by its result's owed lines ("recallPrev.fullpos lost 3 rows"), summed; a
+    key with no lost count adds nothing (the train cannot know it)."""
+    texts = [str(x) for x in (res or {}).get('owed') or []]
+    return sum(int(n) for t in texts for n in re.findall(r'\blost (\d+) rows?\b', t))
+
+
+def reading_verdict(adir, place, kind, res):
+    """('accept' | 'reject' | None, plain reason) for the reading of the place's job of `kind`: the file must name the
+    place's commit and the job, with a verdict below the job's line; a full check owing a reading of its lost rows must
+    name at least as many lost rows as it lost, each with its approval class, and one not approved rejects it."""
+    if not reading_matches(adir, place, [kind]):
+        return None, 'the reading does not name commit %s and the %s job %s' % (
+            place['commit'][:12], kind, place['jobs'].get(kind))
+    block = [b for b in reading_blocks(adir, place['item']) if b['kind'] == kind and b['job'] == place['jobs'].get(kind)]
+    block = block[-1] if block else None
+    if block is None or block['verdict'] is None:
+        return None, 'no "verdict: accept" or "verdict: reject" below the line "%s: %s"' % (kind, place['jobs'].get(kind))
+    if block['verdict'] == 'reject':
+        return 'reject', 'the reading says reject'
+    if kind == 'fullcheck' and (res or {}).get('reading_owed'):
+        rows = {}
+        for cls, row in block['lost']:
+            rows[row] = cls
+        unapproved = sorted(r for r, c in rows.items() if c == 'none')
+        if unapproved:
+            return 'reject', 'lost row%s not approved: %s' % ('' if len(unapproved) == 1 else 's', '; '.join(unapproved)[:200])
+        need = lost_count(res)
+        if len(rows) < need:
+            return None, '%d lost row%s named with an approval class, %d lost' % (len(rows), '' if len(rows) == 1 else 's',
+                                                                               need)
+    return 'accept', 'accepted'
+
+
 # ---- boxq ----
 
 def boxq_program():
@@ -1065,8 +1142,9 @@ def place_state(adir, place):
             out[k] = 'passed'
         elif cls == 'ready' or cls == 'passed':
             # "ready", or a passed full check that owes a reading of its lost rows by name (boxq's reading_owed: a
-            # recallPrev record missing or not 0): it counts only once the reading names this job
-            out[k] = 'passed' if reading_ok(adir, place, k, res) else 'reading'
+            # recallPrev record missing or not 0): it counts only once the reading names this job with "verdict:
+            # accept" (and, for lost rows, each row with its approval class); "reject" makes the place leave (a try)
+            out[k] = reading_state(adir, place, k, res)
         elif cls == 'failed':
             out[k] = 'failed'
         elif cls in ('infra', 'stuck', 'hold'):
@@ -1098,15 +1176,21 @@ def accepted_reading(place):
     return acc
 
 
-def reading_ok(adir, place, kind, res):
+def reading_state(adir, place, kind, res):
+    """'passed' (accepted, now or before on this commit and job, or carried over by its changed-rows hash),
+    'rejected' (the reading says reject, or names a lost row not approved) or 'reading' (still owed)."""
     acc = place.get('reading') if isinstance(place.get('reading'), dict) else {}
     if acc.get('commit') == place['commit'] and acc.get('jobs', {}).get(kind) == place['jobs'].get(kind):
-        return True
-    if reading_matches(adir, place, [kind]):
+        return 'passed'
+    verdict, why = reading_verdict(adir, place, kind, res)
+    if verdict == 'accept':
         acc = accepted_reading(place)
         acc['jobs'][kind] = place['jobs'][kind]
         acc['hashes'][kind] = rows_hash(res)
-        return True
+        return 'passed'
+    if verdict == 'reject':
+        place.setdefault('rejected', {})[kind] = {'commit': place['commit'], 'job': place['jobs'].get(kind), 'why': why}
+        return 'rejected'
     h = rows_hash(res)
     old = (place.get('read_before') or {}).get(kind)
     if h and old and h == old:
@@ -1114,10 +1198,21 @@ def reading_ok(adir, place, kind, res):
         acc['jobs'][kind] = place['jobs'][kind]
         acc['hashes'][kind] = h
         with open(proofs_dir(adir) / ('%s.md' % place['item']), 'a', encoding='utf-8', newline='\n') as f:
-            f.write('\ncarried over at %s: commit: %s\n%s: %s\n(the changed-rows hash %s equals the one read before)\n'
-                    % (now().strftime('%d %b %H:%M'), place['commit'], kind, place['jobs'][kind], h[:16]))
-        return True
-    return False
+            f.write('\ncarried over at %s for commit %s:\n%s: %s\nverdict: accept\n(the changed-rows hash %s equals the '
+                    'one accepted before)\n' % (now().strftime('%d %b %H:%M'), place['commit'], kind,
+                                                place['jobs'][kind], h[:16]))
+        return 'passed'
+    return 'reading'
+
+
+def rejected_why(place, kinds):
+    """The plain reason a place's readings of `kinds` said reject."""
+    parts = []
+    for k in kinds:
+        r = (place.get('rejected') or {}).get(k) or {}
+        parts.append('its reading of the %s job says reject (job %s%s)' % (
+            k, place['jobs'].get(k), '' if r.get('why') in (None, 'the reading says reject') else '; %s' % r.get('why')))
+    return '; '.join(parts)
 
 
 def ask_once(state, key):
@@ -1271,7 +1366,8 @@ def rebuild(adir, repo_name, state, start_index, items):
             p['read_before'] = dict(p['reading'].get('hashes') or {})
         for k in ('waiting_since', 'stalled_since'):
             p.pop(k, None)
-        p.update(parent=onto, commit=tip, jobs={}, pc={}, reading=None, again_auto={},
+        p.update(parent=onto, commit=tip, jobs={}, pc={}, reading=None, again_auto={}, again_coord={}, rejected={},
+                 pc_asked={},
                  patch=worklist.patch_id(repo_path(adir, repo_name), onto, tip), rebuilt_at=iso())
         if p['patch'] != p.get('review_patch'):
             inbox(adir, coordinator_name(adir), 'item %s was rebuilt and its patch id changed: start its re-review '
@@ -1291,18 +1387,25 @@ STALLED_NEXT = {
     'refused': 'the tool refused its own arguments; once the call or the tool is fixed, `train.py resubmit %(item)s '
                '%(kind)s` starts a new run',
 }
+STALLED_CAP = (' (`train.py resubmit` runs it again at most %d times per check of a commit; the head\'s stall time counts '
+               'from its first stall)')
 
 
 def stalled_ask(adir, place, kind, res):
     cls = res.get('class')
     limit = float(config(adir).get('train_stalled_head_max_min') or STALLED_HEAD_MAX_MIN)
-    return ('item %s: its %s job %s on commit %s ended %s (%s); the place waits. Next: %s. Or take it out: '
+    return ('item %s: its %s job %s on commit %s ended %s (%s); the place waits. Next: %s%s. Or take it out: '
             '`train.py leave %s --why "<why>"`. As the head it leaves by itself (not a try) after %d min stalled, stops '
             'not counted, so the places behind it go on.'
             % (place['item'], kind, place['jobs'].get(kind), place['commit'][:12], cls, str(res.get('detail') or '')[:200],
                STALLED_NEXT.get(cls, 'read the job (`boxq.py status`)') % {'item': place['item'], 'kind': kind,
                                                                            'auto': AGAIN_AUTO_MAX},
-               place['item'], limit))
+               STALLED_CAP % coord_again_max(adir), place['item'], limit))
+
+
+def coord_again_max(adir):
+    v = config(adir).get('train_coordinator_again_max')
+    return int(v) if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else AGAIN_COORD_MAX
 
 
 def head_ready(states):
@@ -1366,6 +1469,20 @@ def set_breaker(adir, cause, text):
             write_json(p, {'at': iso(), 'by': 'train', 'cause': cause, 'text': text})
 
 
+def where_seen(adir, place):
+    """--seen for "done": the look's picture; else, when the place has an accepted reading on its commit (a matcher
+    task's replay, comparison or lost rows read by name), the reading file state/proofs/<item>.md; else "tests only"
+    (which "done" refuses for a task that must be seen working)."""
+    look = ((place.get('pc') or {}).get('look') or {}).get('seen')
+    if look:
+        return look
+    acc = place.get('reading') if isinstance(place.get('reading'), dict) else {}
+    md = proofs_dir(adir) / ('%s.md' % place['item'])
+    if acc.get('commit') == place.get('commit') and acc.get('jobs') and md.is_file():
+        return str(md)
+    return 'tests only'
+
+
 def finish_landing(adir, repo_name, state, line, place):
     """After the push: the local ref, done with the item's range, the done line, the train ref. Returns True when
     done went through."""
@@ -1383,7 +1500,7 @@ def finish_landing(adir, repo_name, state, line, place):
         return False
     log = proof_log(adir, place)
     it = item_of(adir, place['item'])[0]
-    seen = ((place.get('pc') or {}).get('look') or {}).get('seen') or 'tests only'
+    seen = where_seen(adir, place)
     args = ['done', place['item'], '--commit', line['new'], '--range', '%s..%s' % (line['old'], line['new']),
             '--log', str(log), '--seen', seen, '--covers-not', place.get('covers_not') or 'not said']
     if worklist.proof_marker_of(it) is None:
@@ -1392,8 +1509,12 @@ def finish_landing(adir, repo_name, state, line, place):
     state['done_owed'] = [p for p in state['done_owed'] if p.get('item') != place['item']]
     if code != 0:
         state['done_owed'].append(dict(place, landed=line['new'], why=out[-300:]))
-        inbox(adir, coordinator_name(adir), 'item %s landed at %s but "done" was refused: %s'
-              % (place['item'], line['new'][:12], out.splitlines()[-1:][0][:200] if out else 'no reason'))
+        reason = out.splitlines()[-1:][0][:200] if out else 'no reason'
+        # told once per landing and reason: the tick tries "done" again every round
+        if ask_once(state, 'done refused %s %s %s' % (place['item'], line['new'],
+                                                      hashlib.sha256(reason.encode('utf-8')).hexdigest()[:12])):
+            inbox(adir, coordinator_name(adir), 'item %s landed at %s but "done" was refused: %s (told once; the train '
+                  'tries "done" again every round)' % (place['item'], line['new'][:12], reason))
         return False
     append_line(log_path(adir, repo_name), {'kind': 'done', 'id': line['id'], 'at': iso()})
     delete_train_ref(repo, place['item'])
@@ -1558,9 +1679,13 @@ def pc_ask(adir, repo_name, p, k):
              if d else 'a fresh worktree of exactly %s that you make (`git -C %s worktree add --detach <dir> %s`; the '
              'train could not: %s)' % (p['commit'], Path(repo_path(adir, repo_name)).as_posix(), p['commit'], err))
     co = d.as_posix() if d else '<that dir>'
+    limit = float(config(adir).get('train_head_wait_max_min') or HEAD_WAIT_MAX_MIN)
+    tail = (' As the head it waits for this at most %d min (stops not counted), asked again every %d min, then leaves '
+            '(not a try).' % (limit, float(config(adir).get('train_pc_reask_min') or PC_REASK_MIN)))
     if k == 'look':
         return ('item %s: run the look on commit %s in %s, then `train.py record %s --kind look --commit %s --checkout '
-                '%s --log <its log> --seen <picture>`' % (p['item'], p['commit'][:12], where, p['item'], p['commit'], co))
+                '%s --log <its log> --seen <picture>`.%s' % (p['item'], p['commit'][:12], where, p['item'], p['commit'],
+                                                             co, tail))
     _, cmds, guards = windows_only_owed(adir, p)
     runs = ['`%s` (%s)' % (text or 'its command in %s' % WINDOWS_ONLY, sid) for sid, text in cmds]
     if guards:
@@ -1568,8 +1693,44 @@ def pc_ask(adir, repo_name, p, k):
     return ('item %s: the rented machines passed its app test and guard checks on commit %s; owed on the PC (Windows-only, '
             '%s): in %s, under the PC lock (`looks.py run --who <you> --why "windows-only %s" -- <command>`) run %s; then '
             '`train.py record %s --kind windows-only --commit %s --checkout %s --log <one log of all of them> --exit <0 '
-            'only if every one passed>`'
-            % (p['item'], p['commit'][:12], WINDOWS_ONLY, where, p['item'], '; '.join(runs), p['item'], p['commit'], co))
+            'only if every one passed>`.%s'
+            % (p['item'], p['commit'][:12], WINDOWS_ONLY, where, p['item'], '; '.join(runs), p['item'], p['commit'], co,
+               tail))
+
+
+def pc_ask_due(adir, state, idx, p, k):
+    """Whether the coordinator is asked for the place's PC check now: the first time for this commit, and again every
+    train_pc_reask_min (30) minutes while the place is the head waiting for it (inbox lines are marked read once
+    printed, so a coordinator restarted after the first ask never sees it)."""
+    first = ask_once(state, 'pc %s %s %s' % (p['item'], k, p['commit']))
+    if first:
+        return True
+    if idx != 0 or not p.get('waiting_since'):
+        return False
+    rec = (p.get('pc_asked') or {}).get(k) or {}
+    last = parse_time(rec.get('at')) if rec.get('commit') == p['commit'] else None
+    every = float(config(adir).get('train_pc_reask_min') or PC_REASK_MIN)
+    return last is None or now() - last >= timedelta(minutes=every)
+
+
+def reading_ask(adir, p, k):
+    """The chat's inbox line for a reading owed: the file, the lines it needs, the verdict and what each verdict does."""
+    res = result_of(adir, p['jobs'][k]) or {}
+    owed = res.get('owed') or []
+    limit = float(config(adir).get('train_head_wait_max_min') or HEAD_WAIT_MAX_MIN)
+    text = ('item %s: read the %s job %s on commit %s%s and write state/proofs/%s.md with "commit: %s", the line '
+            '"%s: %s", the rows read by name, and below them "verdict: accept" or "verdict: reject" for this job. '
+            % (p['item'], k, p['jobs'][k], p['commit'][:12], ' (%s)' % '; '.join(owed) if owed else '', p['item'],
+               p['commit'], k, p['jobs'][k]))
+    if k == 'fullcheck' and res.get('reading_owed'):
+        n = lost_count(res)
+        text += ('Below the job line, name every lost row (%s) on its own line with its approval class: '
+                 '"lost owner|on-behalf|none: <row>" (owner: his own words; on-behalf: approved by the coordinator on '
+                 'his behalf; none: not approved). ' % ('%d rows' % n if n else 'the result does not count them'))
+    text += ('Accept lands it; reject, or a lost row marked none, makes it leave the train (a try); no verdict%s is still '
+             'owed, and as the head it waits for it at most %d min (stops not counted), then leaves (not a try).'
+             % (', or fewer lost rows named than lost,' if k == 'fullcheck' and res.get('reading_owed') else '', limit))
+    return text
 
 
 def tick_repo(adir, repo_name):
@@ -1597,17 +1758,21 @@ def tick_repo(adir, repo_name):
                            and l['state'] == 'pushed'), None)
                 if ln:
                     finish_landing(adir, repo_name, state, ln, owed)
-        # results: a failed place leaves (its try) with its dependents (not a try); the rest is rebuilt
+        # results: a failed place, or one whose reading says reject, leaves (its try) with its dependents (not a try);
+        # the rest is rebuilt
         changed = True
         while changed:
             changed = False
             for idx, p in enumerate(list(state['places'])):
                 st = place_state(adir, p)
                 bad = [k for k, v in st.items() if v == 'failed']
-                if bad and stopped is None:
-                    leave_with_dependents(adir, repo_name, state, p, 'its %s check failed on %s'
-                                          % ('/'.join(bad), p['commit'][:12]), items, try_counts=True)
-                    out.append('item %s left the train: its %s check failed' % (p['item'], '/'.join(bad)))
+                rejected = [k for k, v in st.items() if v == 'rejected']
+                if (bad or rejected) and stopped is None:
+                    parts = (['its %s check failed' % '/'.join(bad)] if bad else []) + (
+                        [rejected_why(p, rejected)] if rejected else [])
+                    leave_with_dependents(adir, repo_name, state, p, '%s on %s' % ('; '.join(parts), p['commit'][:12]),
+                                          items, try_counts=True)
+                    out.append('item %s left the train: %s' % (p['item'], '; '.join(parts)))
                     out += rebuild(adir, repo_name, state, idx, items)
                     changed = True
                     break
@@ -1623,31 +1788,40 @@ def tick_repo(adir, repo_name):
             st = place_state(adir, head)
             own = {k: v for k, v in st.items() if k != 'fullcheck' or v == 'reading'}
             review_bad = head.get('patch') != head.get('review_patch')
-            in_and_owed = all(v in ('passed', 'reading') for v in own.values()) and ('reading' in own.values() or review_bad)
+            reading_owed = 'reading' in own.values()
+            # a PC check (a look, the windows-only run) owed once every other check is in: the head waits for the
+            # coordinator, on the same clock as a reading (seat 1 #4: it counted neither as waiting nor as stalled)
+            pc_owed = sorted(k for k, v in own.items() if v == 'owed' and k in PC_KINDS)
+            in_and_owed = all(v in ('passed', 'reading', 'owed') for v in own.values()) and (
+                reading_owed or pc_owed or review_bad)
             why = None
             if in_and_owed:
                 head.setdefault('waiting_since', iso())
                 waited = worklist.worked_seconds(Path(adir), parse_time(head['waiting_since']), now()) / 60.0
-                first = 'reading' in own.values() and not review_bad and not head.get('read_before')
+                first = reading_owed and not review_bad and not head.get('read_before')
+                what = ' and '.join((['its reading'] if reading_owed else []) + (['its %s' % k for k in pc_owed]))
                 if review_bad:
                     why = 'it reached the head with a new review owed'
-                elif not first:
+                elif reading_owed and not first:
                     why = 'it reached the head with a reading owed after a rebuild'
                 elif waited > float(config(adir).get('train_head_wait_max_min') or HEAD_WAIT_MAX_MIN):
-                    why = 'it waited %d min at the head for its reading (stops not counted)' % waited
-                elif ask_once(state, 'waiting head %s %s' % (head['item'], head['commit'])):
+                    why = 'it waited %d min at the head for %s (stops not counted)' % (waited, what)
+                elif reading_owed and ask_once(state, 'waiting head %s %s' % (head['item'], head['commit'])):
                     out.append('item %s waits at the head for its first reading (asked of %s)' % (head['item'], head['chat']))
+                elif pc_owed and ask_once(state, 'waiting head pc %s %s' % (head['item'], head['commit'])):
+                    out.append('item %s waits at the head for %s (asked of %s)' % (head['item'], what,
+                                                                                  coordinator_name(adir)))
             else:
                 head.pop('waiting_since', None)
             stalled = sorted(k for k, v in st.items() if v == 'stalled')
             if stalled and not why:
+                # the clock runs from the first stall of this commit: a new run the coordinator asks does not restart
+                # it (seat 1 #6); a rebuild (a new commit) does
                 head.setdefault('stalled_since', iso())
                 waited = worklist.worked_seconds(Path(adir), parse_time(head['stalled_since']), now()) / 60.0
                 if waited > float(config(adir).get('train_stalled_head_max_min') or STALLED_HEAD_MAX_MIN):
                     why = 'its %s job%s stalled at the head for %d min (stops not counted)' % (
                         '/'.join(stalled), '' if len(stalled) == 1 else 's', waited)
-            elif not stalled:
-                head.pop('stalled_since', None)
             if why:
                 deps = leave_with_dependents(adir, repo_name, state, head, why, items)
                 inbox(adir, coordinator_name(adir), 'item %s left the head of the %s train (not a try): %s%s' % (
@@ -1659,11 +1833,7 @@ def tick_repo(adir, repo_name):
             st = place_state(adir, p)
             for k, v in st.items():
                 if v == 'reading' and ask_once(state, 'read %s %s %s' % (p['item'], p['commit'], p['jobs'].get(k))):
-                    owed = (result_of(adir, p['jobs'][k]) or {}).get('owed') or []
-                    inbox(adir, p['chat'], 'item %s: read the %s job %s on commit %s%s and write state/proofs/%s.md with '
-                          '"commit: %s" and "%s: %s"' % (p['item'], k, p['jobs'][k], p['commit'][:12],
-                                                         ' (%s)' % '; '.join(owed) if owed else '', p['item'],
-                                                         p['commit'], k, p['jobs'][k]))
+                    inbox(adir, p['chat'], reading_ask(adir, p, k))
             if p.get('patch') != p.get('review_patch') and ask_once(state, 'review %s %s' % (p['item'], p.get('patch'))):
                 inbox(adir, coordinator_name(adir), 'item %s: its place\'s patch id %s is not the reviewed one; start its '
                       're-review (chats.py review %s)' % (p['item'], str(p.get('patch'))[:12], p['item']))
@@ -1672,8 +1842,13 @@ def tick_repo(adir, repo_name):
             for k, v in st.items():
                 if v in ('missing', 'again') and k != 'fullcheck':
                     out.append(submit_line(adir, repo_name, state, idx, p, k, again=v == 'again'))
-                elif v == 'owed' and ask_once(state, 'pc %s %s %s' % (p['item'], k, p['commit'])):
-                    inbox(adir, coordinator_name(adir), pc_ask(adir, repo_name, p, k))
+                elif v == 'owed' and k in PC_KINDS and pc_ask_due(adir, state, idx, p, k):
+                    again = bool((p.get('pc_asked') or {}).get(k))
+                    inbox(adir, coordinator_name(adir), ('again (the head waits for it): ' if again else '')
+                          + pc_ask(adir, repo_name, p, k))
+                    p.setdefault('pc_asked', {})[k] = {'commit': p['commit'], 'at': iso()}
+                    if again:
+                        out.append('item %s: its %s is asked of the coordinator again' % (p['item'], k))
                 elif v == 'stalled' and ask_once(state, 'stalled %s %s %s' % (p['item'], k, p['jobs'].get(k))):
                     res = result_of(adir, p['jobs'][k]) or {}
                     inbox(adir, coordinator_name(adir), stalled_ask(adir, p, k, res))
@@ -1990,16 +2165,26 @@ def cmd_resubmit(adir, a):
         if a.kind == 'fullcheck' and final_hold(adir):
             raise Refused('the matcher\'s full checks are paused (%s): `boxq.py clear-hold --by coordinator --why "..."` '
                           'first' % final_hold(adir).get('why'))
+        used = int((p.get('again_coord') or {}).get(a.kind) or 0)
+        cap = coord_again_max(adir)
+        if old and used >= cap:
+            stalled = float(config(adir).get('train_stalled_head_max_min') or STALLED_HEAD_MAX_MIN)
+            raise Refused('the coordinator\'s %d new runs of the %s check of item %s on %s are used; take it out '
+                          '(`train.py leave %s --why "..."`, not a try), or as the head it leaves by itself after %d min '
+                          'stalled, counted from its first stall' % (cap, a.kind, a.item, p['commit'][:12], a.item, stalled))
         job, err, n = submit_check(adir, repo_name, state, idx, p, a.kind, again=bool(old))
         if not job:
             raise Refused('the %s check could not be submitted: %s' % (a.kind, err))
         p['jobs'][a.kind] = job
-        p.pop('stalled_since', None)
+        if old:
+            p.setdefault('again_coord', {})[a.kind] = used + 1
+        # the head's stall clock is kept: it runs from the first stall of this commit (council r2 seat 1 #6)
         save_state(adir, repo_name, state)
     finally:
         lock.release()
-    say('item %s: its %s check is submitted again as %s%s (it was %s)' % (
-        a.item, a.kind, job, ' (--arg again=%d)' % n if n else '', old or 'not submitted'))
+    say('item %s: its %s check is submitted again as %s%s (it was %s)%s' % (
+        a.item, a.kind, job, ' (--arg again=%d)' % n if n else '', old or 'not submitted',
+        '; the coordinator\'s new run %d of %d on this commit' % (used + 1, cap) if old else ''))
     return 0
 
 
