@@ -522,7 +522,7 @@ class RealListTests(unittest.TestCase):
     def test_no_entry_names_a_hidden_test_set_or_a_key(self):
         for e in self.spec['entries']:
             text = json.dumps([e['from'], e.get('include') or []]).lower()
-            # The page check of rule 13.1 (handbook 01) is a tool that only counts, never a hidden set: its name is not one.
+            # The page check of handbook 04 job (e) (once rule 13.1 of handbook 01) is a tool that only counts, never a hidden set: its name is not one.
             text = text.replace('"holdout-page-check.py"', '"page-check-tool"')
             if e.get('group') == 'keys':
                 if e.get('generate'):                               # a file cut out at pack time (the login's host block

@@ -49,8 +49,9 @@ heavy running on the PC.
    - Last line of the script: `BATCH_BAD=0`.
 4. If the piece changes a screen: a look at it in a built app (job f) before publishing. "Done" means seen there.
 5. Publish only after reading `BATCH_BAD=0` in the logs: `git push origin master` (**not run by me**).
-6. Delete the branch and its worktree (links first: list them with `find <dir> -type l` and `dir /AL`, remove only the links with
-   `rmdir`, then the folder). Correct any line of `docs/foundation/` the piece made wrong, in the same commit.
+6. Delete the branch and its worktree (links first: list them with `find <dir> -type l` and PowerShell
+   `Get-ChildItem -Recurse -Force -Attributes ReparsePoint <dir>` (`dir /AL` has missed links), remove only the links with `rmdir`,
+   then the folder; `02-this-machine.md`, "Links, junctions and deleting"). Correct any line of `docs/foundation/` the piece made wrong, in the same commit.
 
 **Verified:** `node D:/Projekty/shiru-guards/run-guards.mjs` with no argument prints its usage and exits 2 (**ran**);
 `node .local/jobs/coord-run-all-tests.mjs` with no argument exits 2 with its usage (**ran**).
@@ -69,6 +70,9 @@ chats' builds). The guards take about 95 s, 91 s of it the web page build.
 - A wrapper printed exit 0 for a failed run (10 Nov). Always read the `*_EXIT=` lines and `BATCH_BAD=`, never `cmd; echo $?`.
 - Trap seen in today's pass: `attack-round3.log` prints `could not run: remoteLoads not found in this tree` and still exits 0. That
   part of the attack check is not running.
+- Two Watch Together faults reached `master` with green tests (12 Nov) because a stand-in for a library did not copy its shape (was
+  rule 12.5): where the code depends on object identity, number of calls or order, read the library's source and copy that shape;
+  when what a viewer types or pastes changes shape, test it through the page's own input field.
 
 ---
 
@@ -121,6 +125,19 @@ container tests on the first account hung (below).
   PC first. A move-only commit once broke the secret scan's commit count (11 Nov); the launcher now excludes such commits.
 - `delete …: DaytonaConflictError: … Sandbox state change in progress` at the end of a suite log is a late delete, not a failure;
   list the job's machines afterwards (job h).
+- 12 Nov, every start crashed: a line of the start script read `env` 34 lines above `const env = process.env`; only the container
+  test caught it (was rule 13.10). A change to `scripts/vps-server.mjs`, `deploy/coolify/entrypoint.sh` or anything they run at load
+  is handed over only after the whole suite on a rented machine (it holds `test/server-starts.test.mjs`, which runs the real script
+  to its last line) and the container test, both named in the hand-over. `node --check` says nothing about a top-level script.
+- 12 Nov, a test passed every PC run and turned a gate red: its child process loaded the real network code and, on a machine with no
+  internet, printed nothing for 240 s (was rule 13.11). A test that starts a child loading the matcher passes `cwd` set to the repo
+  and `SHIRU_BENCHMARK_NETWORKING_STUB: '1'` (copy the start from `test/usenet-untrusted.test.mjs`), and the child sets an offline
+  `fetch`. Changed test files run once on a rented machine before the hand-over. Tests count, never time: no assertion on milliseconds.
+- 12 Nov, three live faults in one day passed the tests: a header read back as nothing; a fill that waited on its own queue and
+  stopped every lane for 17 minutes; every answer empty from 05:57 to 09:40 while the counters said "it judges" (was rule 13.9).
+  Before a hand-over, run every server entry point that reaches the changed code once for real, with a time limit that reports
+  "never returned" (`test/answer-path.test.mjs` is the pattern); check anything that queues for being called from inside its own
+  queue; a counter fed by hand in a test does not test its wiring. After the deploy: job (c) step 6.
 
 ---
 
@@ -150,10 +167,11 @@ server that can run `docker` (the login is in `HOST` of `<app>/.local/scripts/pr
    exit 3 = the pipeline rebuilt itself). Then confirm `code.commit` equals the pushed commit and `publish.ok` is true, and rewrite the
    server part of `03-state.md` from what was read.
 6. Read what was DELIVERED, by hour, right after the start and again about an hour later (after the first metadata job has ended;
-   `01-working-rules.md` rule 13.9): on the server host, `python3 pool0_count.py <answers file> <start time in UTC, ISO>` over
+   what was rule 13.9, now job (b) "How it has failed before"): on the server host, `python3 pool0_count.py <answers file> <start time in UTC, ISO>` over
    `live/episode-answers.jsonl` on the data volume (the tool is `<app>/.local/held-replay/tools/pool0_count.py`, copied to the host;
    read-only, counts only: answers, delivered, "no result" with an empty pool, and episodes that delivered before and now stand empty).
-   **Not run by me**; the tool and the file name were read on 13 Nov. "0 delivered in an hour while answers are made" is an alarm.
+   **Not run by me**; the tool and the file name were read on 13 Nov. "0 delivered in an hour while answers are made" is an alarm
+   whatever other counters say. A speed-up read on live is reported only after the output was shown to be the same size and right.
    Within five minutes of the start, the lanes' `asked` counters (`/status` `ops.lanes`) must move: all at zero means stuck.
 
 **How long** (13 Nov, from `coord-deploy3/4/5-1113/wait.log` and the press times in the load chat's note): pressed 13:00 / 14:02:58 /
@@ -281,6 +299,41 @@ prints its usage, exit 2 (**ran**). Everything else in this job: **not run by me
 - `tools/gen-arm.sh` still points at `D:/Projekty/ari-runner` (gone) and account `a4` (out of credit); use `ab.sh` or set `RUNNER` and
   the account.
 
+**Lessons of past matcher work** (were rules 13.1 to 13.8; the server repo's `CLAUDE.md` and the coordinator's notes of 10-12 Nov)
+- **The hidden test set stays hidden in every printout** (13.1). Every per-show line a tool prints, a file lists, a page shows or a
+  message names goes through the hidden-set filter first, in the tool that makes the printout; only the count of dropped lines is
+  shown. Lists used only as job input may hold those shows but are never printed. Before publishing a page:
+  `python <app>/.local/scripts/holdout-page-check.py <files>` (counts only; its `anidb` and `named` counts must be 0). The tools:
+  `05-facts-worth-knowing.md`, "The hidden test set and the matcher's tools". On 11 Nov the first filter tested AniList ids against a
+  file of AniDB ids, and one chat's unfiltered samples had named 362 hidden shows. `holdout_ids.py` stops if the set's sizes change.
+- **A cause is "found" only from a run of the pipeline itself, with the count it explains** (13.2). A reading of code, stored rows or
+  a standalone probe is sent as "suspected", with the run that would settle it. A fix to the per-file check is probed through the
+  delivery plan (`manifestInspection` in `src/shiru/common/modules/seasonal/grab/candidateInspection.js`, as
+  `test/lib/native-scene-year-run.mjs` does), because the plan picks files before the check sees them (12 Nov: "worth up to 80
+  episodes" in a probe, 0 in the pipeline).
+- **"Candidates exist" is not a number** (13.3). Count distinct downloads, not episodes; read whether the matcher tried each and why
+  not; hand-read about 40 sampled rows by name; until then "not measured" (12 Nov: 98 % of a "300 to 1,200 episodes" lever was never
+  tried for other reasons).
+- **Before changing what a field means, read who writes and who reads it** (13.4). Grep every reader of a returned field; when
+  anything decides on it, add a new field for display. Before reporting what a result field means, quote the two things its code
+  compares. Before adding a field to a stored record, look for hashes over the whole record. (10 Nov: a wording fix to `reason`
+  switched off the Usenet step, `NZB_FALLBACK_ENDINGS` in `verifiedSelection.js`, display field now `shownReason`; one field added to
+  the AniList query would have marked all ~22,666 entries changed, `entryHash` in `src/live/metadata-overlay.mjs`.)
+- **A fix round starts from a read sample of real failures** (13.5): about 60 answers of the failure bucket, spread over popularity
+  and over single episodes and packs, bucketed with counts and one example each before building (`tools/unproven_triage.py`,
+  `refused_sample.py`). On 10 Nov half of an apparent loss of 22,000 episodes was not real.
+- **Before a before-and-after replay, the whole suite on every branch the change lands on** (13.6): `node --test test/*.test.mjs` in a
+  worktree pinned at the commit, plus the tests importing every touched module. A check decided by the new rule itself is
+  self-certified.
+- **Reading a replay** (13.7, beside rule 1.8): count "another download" rows per show and read by name the shows where a whole family
+  of downloads stopped being tried; a change that can only refuse is measured on every stored answer delivered by the route it
+  narrows; a change to how an entry's season is read gets a probe on that entry's season-named packs before it is merged (12 Nov: 0
+  One Piece losses in a replay while every season-named One Piece pack was refused).
+- **A speed change keeps the same answers, proven** (13.8): profile first and count calls (PC wall times vary by about 30 %); key
+  anything kept between calls by content, never by array identity; hand out frozen results, not copies; then the file-check tests,
+  self-tests and suite on a rented machine, and a replay with 0 changed rows. The speed change is its own commit
+  (`test/file-check-reuse.test.mjs` guards the 12 Nov case).
+
 ---
 
 ## (f) A look at the app in a build
@@ -298,7 +351,10 @@ elsewhere opens no window: Electron's main process finds one package only by wal
    `node .local/shiru-ui/shiru-ui-settings-look.mjs --build <build dir> --shots <dir>`. The app check `pnpm smoke` builds and opens the
    main screens: exit 0 PASS, 3 NOT JUDGED (AniList answered "too many requests" twice), else FAIL.
 4. **Test profiles:** every look starts a new temp profile. Never the owner's profile or his sign-in; a signed-in look uses the app
-   check's made-up account (`<app>/scripts/smoke-fixture.json`) with AniList stood in for.
+   check's made-up account (`<app>/scripts/smoke-fixture.json`) with AniList stood in for. A copy of his app data (was rule 7.3):
+   before its first start its AniList sign-in is made invalid and queued list changes are dropped, and the run refuses to start while
+   the sign-in is still valid (the old PC's `.local/shiru-ui/shiru-ui-defuse-profile.mjs`; carried over, not re-checked). Never a real
+   token, password or key in a test profile, fixture or brief. On 10 Nov speed runs started all day with his real, valid sign-in.
 5. **Its own download folder:** start the app with its working folder in its own temp folder on C:, e.g.
    `launch(BUILD, { cwd: OWN_TMP, env: { TMP: OWN_TMP, TEMP: OWN_TMP } })`. Otherwise the download folder is `D:\tmp\webtorrent`, which
    holds real video files on this PC, and every test profile's Library lists them. Check with `window.common.defaultDownloadFolder()`.
@@ -315,6 +371,9 @@ scripts cap themselves at 13-14 min). **Cost:** none.
 - A real file in `D:\tmp\webtorrent` counted as a second file of the look's episode (12 Nov, three failed runs).
 - An AniList stand-in in a look must read long request bodies another way (the browser tool leaves them out), answer the browser's
   `OPTIONS` itself, and never pass requests on to the real AniList (by day it refuses this PC; a 429 makes the app hold everything).
+- 11 Nov, the logo drew at half the screen on `master` after markup moved into its own Svelte component; a text check passed it (was
+  rule 12.4). Svelte scopes a parent's styles, so moved markup loses them: list every class it uses, copy what matches, and compare
+  a picture before and after.
 
 ---
 
@@ -330,13 +389,22 @@ scripts cap themselves at 13-14 min). **Cost:** none.
 - **Read-only tools** (all **not run by me**): `.local/coordinator-audit-2026-11-13/coord-live-reads.py <out.json>` (named shows and
   ranges: delivered or not, by which version), `coord-why-tries.py <id>/<ep> …` (what was tried for an episode), `coord-status-find.py
   <saved status.json> <word> …` (find a field in a saved copy), `.local/jobs/coord-delivered-check.py`.
-- **On the machine itself** (SSH): only short read-only looks; anything that reads gigabytes or runs for minutes goes through the
-  heavy-job lock (`/root/ri-heavy/ri-heavy run|take …`, `status`). Never a heap walk on the live process (11 Nov: one froze the server
-  for about 5 min). Changing a system setting of the server is the owner's own click, even after his yes.
+- **On the machine itself** (SSH): only light probes (the status page, logs, process readings from the host); anything that reads
+  gigabytes or runs for minutes goes through the heavy-job lock (`/root/ri-heavy/ri-heavy run|take …`, `status`). Never a heap walk
+  or snapshot on the live process; they run on a copy (8 and 11 Nov: a "read-only" object count froze the server for about 5 min;
+  was rule 9.3). Changing a system setting of the server is the owner's own click, even after his yes.
 - **A big read-only analysis** (a core or about a gigabyte: the swarm state, the build's show files, the release database) runs in a
   throwaway container with the volume mounted read-only, never as `docker exec` inside the live `index` container:
-  `docker run --rm -v <volume>:/data:ro node:22 …` at low priority, under the heavy-job lock (`01-working-rules.md` rule 13.16;
-  carried over from the coordinator's rule of 10 Nov, **not run by me**). Never record command lines on the host (rule 13.13).
+  `docker run --rm -v <volume>:/data:ro node:22 …` at low priority, under the heavy-job lock (was rule 13.16; carried over from the
+  coordinator's rule of 10 Nov, **not run by me**). A script that computes on the server checks the lock itself and exits unless it is
+  free. One scan of the answers writes one line per row with every field, so follow-up questions are answered on the PC. A script run
+  against the live image is checked against the live image's code, not the branch's. After stopping a local job that ran over SSH,
+  list and stop its remote processes too (an SSH command without a terminal keeps running; 12 Nov).
+- **Never record or print command lines on the host** (was rule 13.13). Container events only for start and die; no capture of every
+  program's arguments; before printing a raw line of a host-wide record, print counts first and cut to the leading fields. On 12 Nov
+  a recorder stored the command lines of Coolify's deploy helper, which carry a GitHub token for an hour, and one grep printed a
+  still-valid token into a chat. A secret found in a file of yours: rewrite the file without it at once and tell the owner what it
+  was and how long it stays valid; only he can revoke it.
 
 ---
 
@@ -364,7 +432,11 @@ scripts cap themselves at 13-14 min). **Cost:** none.
   credit; no chat enters payment details. When credit is back, remove that account's entry from `pool/suspended.json`.
 - **Limits:** no outside internet on these accounts (inputs are uploaded from the PC or baked into the image); 4 cores per machine,
   100 per account; images are per account (`tools/daytona/py -m shiru_bench.image [--post --lean]` with `SHIRU_POOL_ACCOUNTS=a<n>`).
-- **List and delete only your own machines, by exact label:**
+- **Before a fan-out or a long run** (was rule 8.2): estimate its cost from the last comparable one, shrink it (fewer machines or
+  agents, a cheaper model for mechanical work) if it does not fit, and read the account's credit before each launch. On 4 Nov one
+  night spent $160.81 against a $90 alert line.
+- **List and delete only your own machines, by exact label** (was rule 8.4; on 4 Nov a prefix match deleted 7 machines of three
+  other chats):
   `SHIRU_POOL_ACCOUNTS=a5 tools/daytona/py D:/Projekty/Shiru/.local/coordinator-audit-2026-11-13/coord-list-box-by-label.py <job label>`
   (read-only), then `… coord-delete-my-boxes.py <job label> <id prefix of 8+ characters> …` (deletes only machines carrying that job
   label and this project's owner label), or `python D:/Projekty/Shiru/.local/scripts/daytona_delete_box.py <id> <job label>` (refuses
@@ -379,9 +451,9 @@ scripts cap themselves at 13-14 min). **Cost:** none.
 
 - `python -I docs/foundation/check.py` (from `<app>`). **Ran** on 13 Nov 16:00: `checklist rules 368 | page entries 368 | missing 0 |
   doubled 0 | on the page only 0`, exit 0. Exit 1 = a rule missing, doubled or only on one side (each printed); 2 = a file unreadable.
-- A new decision of the owner: a line in `docs/foundation/02-decisions.md` carrying `· R<id> · STATE: …` with his words and the date,
-  and a row `| R<id> | …` with how it is checked in `docs/foundation/owner-rules-checklist.md` (moved into the repo on 13 Nov; the old
-  `<app>/.local/owner-rules-checklist.md` is only a pointer now). Then run the check.
+- A new decision of the owner: one line in `docs/foundation/02-decisions.md` carrying `· R<id> · STATE: …` with his words and the
+  date, numbered above the highest so far. Since R417 (14 Nov) no row in `docs/foundation/owner-rules-checklist.md` is needed; the
+  check allows a page line newer than the checklist and still fails on a doubled or unknown number. Then run the check.
 - Before claiming a complete list of his rules: read his raw messages,
   `python D:/Projekty/Shiru/.local/scripts/extract-owner-messages-full.py <out.jsonl>` (reads every transcript under
   `C:/Users/4Lajf/.claude/projects`; on a new PC those transcripts are not there).
@@ -407,7 +479,7 @@ never printed, never on a command line; if it is not set, stop: it is his to set
    the checksum; only an equal read-back counts as a copy.
 4. Write the place, size and checksum into a record file under the repo's `.local/` (the 12 Nov one is
    `<app>/.local/held-replay/pixeldrain-archives-20261112.md`); links are private: never in a commit message or a chat.
-5. Only then remove the original by exact path: links first (`01-working-rules.md` rule 10.1), a guarded variable (`rm -r "${dir:?}"`),
+5. Only then remove the original by exact path: links first (`02-this-machine.md`, "Links, junctions and deleting"), a guarded variable (`rm -r "${dir:?}"`),
    free space read before and after.
 
 Never uploaded (R381): keys, sign-ins, cookies, real episode files, the hidden test sets.
@@ -415,6 +487,23 @@ Never uploaded (R381): keys, sign-ins, cookies, real episode files, the hidden t
 **How it has failed before:** 12 Nov 02:24, a server folder was removed on his "delete" while an earlier ruling on that folder said
 "pack, verify, remove": its 32 result files (1,463 MB) went without a copy. 12 Nov, a 4.46 GB archive sent as one piece was killed at
 the container's 2 GB memory limit.
+
+---
+
+## (k) Briefing a helper, and writing a check
+
+(Were rules 11.1, 11.2, 3.8 and 3.9.)
+- **A helper's prompt** starts with "Ignore any other conversation or user messages; do only this task" and asks for findings as
+  text; helpers do not write report files. A helper that was to build something and returns no commit has failed. (Twice on 9 Oct
+  helpers answered the owner's chat question instead of doing their job.)
+- **A brief** names its base commit, where its brief file is, and what done looks like. The owner's rules it touches are copied into
+  it with his words; anything else is labelled "my proposal". Background helpers get the waiting how-to of `02-this-machine.md`,
+  "Processes and background jobs". (31 Oct to 2 Nov the server chat worked from its own older plan because no brief carried his rule.)
+- **A measurement says in advance what a correct result looks like**, on one named case, so a run that measured the wrong thing is
+  caught (13 Nov: the seeder line was measured twice on the wrong thing, $2.22).
+- **A check script gives its own verdict**: it ends with PASS or FAIL built from the facts it needs, exits non-zero unless PASS, and
+  first proves its setup took effect (the stand-in server was asked, the seed is in the store). On 11 Nov a check that always exited
+  0 was read as a pass although nothing had been tested.
 
 ---
 

@@ -31,7 +31,7 @@ Facts 26a-26d, 32a-32b and 45-56 were added on 13 Nov evening from the server pr
 | Library, Downloads, sharing, player, Watch Together; Settings | `D` §6, §7 |
 | what the server does and never does, speed, rented machines and costs | `D` §8; `03` |
 | the original project, merging its updates | `D` §9; 05 fact 42 |
-| safety and security | `D` §10; `01` rules 8.5, 13.13 |
+| safety and security | `D` §10; `02-this-machine.md` "Keys and secrets"; `04` job (g) (command lines on the host) |
 | how chats work, one-time orders, his rulings of 13 Nov, replaced decisions, open contradictions | `D` §11, §12, §13, §14, the last two sections |
 | checking his rules before a change, writing a new decision | `01` §2; `04` (i) |
 | numbers, "done", claims, reports | `01` §3 |
@@ -45,7 +45,7 @@ Facts 26a-26d, 32a-32b and 45-56 were added on 13 Nov evening from the server pr
 | deleting, links and junctions | `01` §10; `02m` "Links, junctions and deleting" |
 | helper chats and reviewers | `01` §11 |
 | server and matcher work: causes, estimates, replays, speed changes, start script, tests on rented machines | `01` §13; `04` (e) |
-| the hidden test set | `03` "The hidden test set"; `01` rule 13.1; 05 "The hidden test set and the matcher's tools" |
+| the hidden test set | `03` "The hidden test set"; `04` job (e) "Lessons of past matcher work"; 05 "The hidden test set and the matcher's tools" |
 | merging an app piece / a server piece | `04` (a) / (b) |
 | a nightly run started by hand | `04` (d); `03` "The nightly run" |
 | a matcher change, start to finish | `04` (e); `06` §3 |
@@ -169,7 +169,7 @@ Facts 26a-26d, 32a-32b and 45-56 were added on 13 Nov evening from the server pr
     Cloudflare's own address ranges. CHECKED TODAY: `<server>/deploy/coolify/Caddyfile` lines 40-47. Never let Cloudflare cache a
     "not judged yet" answer: a cached 404 is shared by everyone (2026-11-09, note "prod-domain-behind-cloudflare"). CARRIED OVER.
 26c. **Coolify's deploy helper runs a git command whose line carries a GitHub token valid for an hour**, so any recorder of command
-    lines on the server stores live tokens (2026-11-12, note "no-command-line-recording-on-server"; rule 13.13 of `01`). CARRIED OVER.
+    lines on the server stores live tokens (2026-11-12, note "no-command-line-recording-on-server"; `04` job (g), was rule 13.13). CARRIED OVER.
 26d. **On this server a thread's processor time keeps counting while the host is not running its core**, so a freeze can look like
     seconds of "our own work"; only the sampling profile's samples tell (2026-11-12, note "thread-cpu-time-includes-machine-stops";
     rule 13.14 of `01`). The provider's host reports no stolen time. CARRIED OVER.
@@ -255,17 +255,17 @@ Added 13 Nov 2026 (evening) from the server project's notes; where each note wen
     `devAids` (5,185); the hidden shows as AniList ids are `holdoutAids` mapped through `<server>/data/catalog.json`, 2,105 ids. Never
     walk the file for numbers and never test AniList ids against it directly (on 11 Nov that made every hidden-set count of the day
     wrong). CHECKED TODAY: the filter tool asserts these three sizes (`holdout_ids.py` lines 28-29); the file itself was not opened.
-46. **The filter tools** (rule 13.1 of `01`): `<server>/.local/matcher/tools/holdout_ids.py` (`holdout_ids()`) and `holdout_ids.mjs`
+46. **The filter tools** (`04` job (e), was rule 13.1): `<server>/.local/matcher/tools/holdout_ids.py` (`holdout_ids()`) and `holdout_ids.mjs`
     (`holdoutIds()`), `showprint.py` (prints a show line or "hidden"); `<app>/.local/held-replay/tools/holdout_pipe.py` (put at the end
     of the same command: drops lines naming a hidden show, prints how many); `<app>/.local/scripts/holdout-page-check.py <files>` (for
     pages: counts only). CHECKED TODAY that all exist (not in git; on another PC only if the bundle brought `.local`).
 47. **The matcher chat's reading tools** are in `<server>/.local/matcher/tools/`: `ab_diff.py` and `changed_detail.py` (changed rows of a
-    replay, hidden shows filtered, counts only), `unproven_triage.py` and `refused_sample.py` (rule 13.5), `server_side_diff.sh <A> <B>`
+    replay, hidden shows filtered, counts only), `unproven_triage.py` and `refused_sample.py` (`04` job (e), was rule 13.5), `server_side_diff.sh <A> <B>`
     (compares two sides of the server's full check when its own compare step exits 10 without a difference; note
     "matcher-state-file-and-resume"). CHECKED TODAY that they exist; their behaviour: CARRIED OVER.
 48. **The Usenet step opens only on certain endings of the walk**: `NZB_FALLBACK_ENDINGS` in
     `<server>/src/shiru/common/modules/seasonal/grab/verifiedSelection.js` line 1865; the reason a viewer sees is the separate
-    `shownReason` (`src/live/answer-detail.mjs` line 296). CHECKED TODAY. Changing `reason` itself switches the Usenet step (rule 13.4).
+    `shownReason` (`src/live/answer-detail.mjs` line 296). CHECKED TODAY. Changing `reason` itself switches the Usenet step (`04` job (e), was rule 13.4).
 49. **Files are chosen before they are proven**: the delivery plan (`deliveryPlan.js`, `seasonalManifestIntentFileSelection`, its
     `inTargetSeason` at line 1217) drops files before the per-file check sees them; a probe goes through `manifestInspection`
     (`candidateInspection.js` line 36), as `test/lib/native-scene-year-run.mjs` does. CHECKED TODAY (both in `<server>/src/shiru/…/grab/`).

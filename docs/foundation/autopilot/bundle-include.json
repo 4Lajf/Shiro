@@ -143,7 +143,7 @@
       ],
       "needed_for": [
         {
-          "page": "app:docs/foundation/handbook/01-working-rules.md",
+          "page": "app:docs/foundation/handbook/02-this-machine.md",
           "find": "hooks/bash_guard.py"
         }
       ]
@@ -261,7 +261,7 @@
     {
       "from": "{app}/.local/scripts",
       "to": "repos-local/Shiru/.local/scripts",
-      "why": "the scripts the handbook names: the check before a deploy and the reads around it, the new-worktree script, the browser driver for looks, the rented-machine box list and delete, the worktree clean-up; the hidden-set check every page goes through before it is published (rule 13.1)",
+      "why": "the scripts the handbook names: the check before a deploy and the reads around it, the new-worktree script, the browser driver for looks, the rented-machine box list and delete, the worktree clean-up; the hidden-set check every page goes through before it is published (handbook 04, job (e))",
       "group": "base",
       "include": [
         "predeploy_check.py",
@@ -301,7 +301,7 @@
           "find": "worktree_cleanup.py"
         },
         {
-          "page": "app:docs/foundation/handbook/01-working-rules.md",
+          "page": "app:docs/foundation/handbook/04-recurring-jobs.md",
           "find": "holdout-page-check.py"
         }
       ]
