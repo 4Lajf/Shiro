@@ -83,6 +83,27 @@ class Fullcheck(Base):
         self.assertFalse(any('keep-prev' in a for a in self.fake.spawned[0]['spec']['argv']),
                          'a PASS keeps only the new side (the server\'s default)')
 
+    def test_the_result_carries_its_attempt_and_counts_it(self):
+        # paid run 3 (14 Nov): the job file held attempt_id 20261114T122443Z-44455-17548, the result said attempts: 0
+        jid, _ = self.start()
+        self.fake.status = status('pass')
+        self.fake.server_replies = [('verdict/gate-all-s638ff2cf_1.json', 0, verdict('verdict-pass-prev0.json'))]
+        self.at(when('pass', 70))
+        self.tick()
+        r = self.result(jid)
+        self.assertEqual(r['class'], 'passed', r['detail'])
+        self.assertEqual(r['attempts'], 1)
+        self.assertEqual(r['attempt_id'], marker('pass')[0])
+
+    def test_a_failed_check_also_carries_its_attempt(self):
+        jid, _ = self.start('fail', allowlist_upto='43')
+        self.fake.status = status('fail')
+        self.at(when('fail', 70))
+        self.tick()
+        r = self.result(jid)
+        self.assertEqual((r['class'], r['attempts']), ('failed', 1))
+        self.assertEqual(r['attempt_id'], marker('fail')[0])
+
     def test_pass_with_lost_rows_owes_a_reading(self):
         jid, _ = self.start()
         self.fake.status = status('pass')
