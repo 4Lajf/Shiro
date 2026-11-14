@@ -27,14 +27,17 @@ Kinds (the plan's section B): content (the server's three content tests on the P
 (run_selftests.py, suite with --index-tests; the throwaway pin overlaid when the commit's matcher code differs from its
 pin; self-test count changes excused only by exact entries of the exceptions file), compose (coolify_compose_test.py,
 same overlay), replay (tools/daytona/weekend/ab.sh), parity (run_pipeline_parity.py), fullcheck (the server's full
-check through tools/daytona/server_job.sh gate/status), local (a large readout on the PC, one at a time).
+check through tools/daytona/server_job.sh gate/status), local (a large readout on the PC, one at a time), load
+(tools/load/run_load.py, --arg data=<copy.tar.zst>; ready: the numbers are read).
 
 Files (under the autopilot folder's state/boxq/): in/<id>.json, running/<id>.json, done/<id>.json and
 done/<id>/result.json = {id, kind, class, detail, log, account, started, ended, spend_usd, ...}; class is passed,
 failed, infra, hold, stuck or ready. A replay's and a comparison's result also has rows_hash at its top level (the
 sha256 of the sorted changed-rows list the chat reads; the train carries a reading over when it is equal) and
 changed_rows (how many). Machines get BOXQ_JOB=<id> (pool.py refuses to create one without a running job)
-and the job tag bq<id10> in their labels, so a job's machines are found and deleted by their exact labels.
+and the job tag bq<id10> in their labels, so a job's machines are found and deleted by their exact labels; the tools
+that take --job-label (coolify_compose_test.py, run_load.py) get exactly <kind>-bq<id10>-<attempt>, and only a machine
+with that job label (and owner=release-index) is swept for them.
 
 Exit codes: 0 fine (wait: passed or ready), 1 failed (wait: the job failed), 2 refused because the work is stopped,
 3 bad usage, 4 the tool itself broke; wait also: 5 hold, 6 stuck, 7 infra (cancelled), 8 no result within --timeout-min.
@@ -61,12 +64,12 @@ import clock  # noqa: E402
 import hb  # noqa: E402
 import stopflag  # noqa: E402
 
-KINDS = ('content', 'selftests', 'suite', 'compose', 'replay', 'parity', 'fullcheck', 'local')
+KINDS = ('content', 'selftests', 'suite', 'compose', 'replay', 'parity', 'fullcheck', 'local', 'load')
 CLASSES = ('passed', 'failed', 'infra', 'hold', 'stuck', 'ready')
-MACHINE_KINDS = ('selftests', 'suite', 'compose', 'replay', 'parity')
+MACHINE_KINDS = ('selftests', 'suite', 'compose', 'replay', 'parity', 'load')
 UPLOAD_HEAVY = ('replay', 'parity')
 # Per-account limits on jobs of one kind at once (each limit's peak sum stays at or under 96 vCPU).
-KIND_LIMIT = {'replay': 2, 'parity': 2, 'suite': 4, 'selftests': 4, 'compose': 2}
+KIND_LIMIT = {'replay': 2, 'parity': 2, 'suite': 4, 'selftests': 4, 'compose': 2, 'load': 2}
 # Arguments each kind takes (anything else is refused, so a typo never makes a different job).
 KIND_ARGS = {
     'content': set(),
@@ -77,9 +80,10 @@ KIND_ARGS = {
     'parity': {'pack', 'frozen', 'boxes', 'deadline_min', 'max_spend', 'tools_commit'},
     'fullcheck': {'prev_side', 'tools_commit', 'allowlist_upto', 'n'},
     'local': {'cmd', 'cwd', 'limit_min'},
+    'load': {'data', 'levels', 'max_spend'},
 }
 KIND_NEEDS = {'replay': ('ctl', 'pairs', 'frozen'), 'parity': ('pack', 'frozen'), 'fullcheck': ('tools_commit',),
-              'local': ('cmd',)}
+              'local': ('cmd',), 'load': ('data',)}
 COMMON_ARGS = {'again'}   # --arg again=N: a new run of a job that already has a result
 TIME_LIMIT_MIN = {'content': 15, 'selftests': 20, 'suite': 40, 'compose': 60, 'local': 60, 'fullcheck': 30}
 DEFAULT_DEADLINE = {'replay': 140, 'parity': 90}
@@ -183,6 +187,12 @@ def job_id(kind, repo, tree, args):
 def job_tag(jid):
     """The tag the tools put into their machines' job labels (ARI_JOB_TAG): unique per job."""
     return 'bq' + jid[:10]
+
+
+def job_label(kind, jid, n):
+    """The exact job label boxq gives the tools that take --job-label (coolify_compose_test.py, run_load.py): the
+    kind, the job tag and the attempt, e.g. compose-bq0123456789-1 (a-z 0-9 . _ -, at most 63, as they check)."""
+    return '%s-%s-%d' % (kind, job_tag(jid), int(n))
 
 
 # ---------------------------------------------------------------- where things are
@@ -804,6 +814,29 @@ def read_parity(out, rc, phase):
         ' (%d rows not the same)' % n if n is not None else ''), **data)
 
 
+def load_minutes(levels):
+    """How long run_load.py's load runs: the levels' seconds (default 1:60,10:120,50:120,200:120), plus 30 min for its
+    box, the copy and the warm-up."""
+    secs = 0
+    for part in str(levels or '1:60,10:120,50:120,200:120').split(','):
+        try:
+            secs += float(part.split(':')[1])
+        except (IndexError, ValueError):
+            secs += 120
+    return int(math.ceil(secs / 60.0)) + 30
+
+
+def read_load(out, rc):
+    """run_load.py: exit 0 with its run.json and no error = ready (the numbers are read); otherwise the run broke."""
+    run = read_json(Path(out) / 'run.json')
+    if run is None:
+        return outcome('infra', 'the load run left no run.json (exit %s)' % rc)
+    if run.get('error') or rc != 0:
+        return outcome('infra', 'the load run failed: %s' % str(run.get('error') or 'exit %s' % rc)[:200])
+    return outcome('ready', 'the load ran on %s (label %s); the numbers are read' % (
+        ', '.join(c[:12] for c in run.get('commits') or []), (run.get('labels') or {}).get('job')), out=str(out))
+
+
 # The full check (server-driven).
 
 def parse_status(text):
@@ -1274,8 +1307,15 @@ class Queue:
             return 0
         ms = self.live(acct) or []
         tag = job_tag(job['id'])
-        mine = [m for m in ms if (m.get('labels') or {}).get('owner') in OWNERS
-                and (tag in str((m.get('labels') or {}).get('job', '')) or (m.get('labels') or {}).get('boxq') == job['id'])]
+        exact = a.get('job_label')
+
+        def ours(lab):
+            if lab.get('owner') not in OWNERS:
+                return False
+            if exact:   # a tool given --job-label: only that exact label
+                return lab.get('job') == exact
+            return tag in str(lab.get('job', '')) or lab.get('boxq') == job['id']
+        mine = [m for m in ms if ours(m.get('labels') or {})]
         if mine:
             _, keys = accounts()
             self.out.delete_machines(acct, keys.get(acct), [m['id'] for m in mine])
@@ -1302,6 +1342,8 @@ class Queue:
             o = read_replay(a['out'], a['ab_name'], rc, phase)
         elif kind == 'parity':
             o = read_parity(a['out'], rc, phase)
+        elif kind == 'load':
+            o = read_load(a['out'], rc)
         else:
             o = outcome('passed' if rc == 0 else 'failed', 'exit %s' % rc)
         return self.settle(job, o)
@@ -1553,7 +1595,7 @@ class Queue:
         out = out_root() / job['id'] / str(n)
         argv, cwd, wt = None, None, None
         args = job.get('args') or {}
-        if kind in ('content', 'selftests', 'suite', 'compose', 'parity', 'replay'):
+        if kind in ('content', 'selftests', 'suite', 'compose', 'parity', 'replay', 'load'):
             at = args.get('tools_commit') if kind in ('replay', 'parity') and args.get('tools_commit') else job['commit']
             wt = self.worktree(job, repo, at)
             cwd = wt
@@ -1587,8 +1629,10 @@ class Queue:
         elif kind == 'compose':
             ov = self.overlay(job, repo)
             attempt['overlay'] = {'dest': ov['dest'], 'sha256': ov['sha256']} if ov else None
+            attempt['job_label'] = job_label(kind, job['id'], n)
             argv = ['bash', 'tools/daytona/py', 'tools/daytona/coolify_compose_test.py', '--commit', job['commit'],
-                    '--out', str(out), '--max-spend', '2', '--max-minutes', '45', '--wait-min', '5']
+                    '--out', str(out), '--max-spend', '2', '--max-minutes', '45', '--wait-min', '5',
+                    '--job-label', attempt['job_label']]
             if ov:
                 argv += ['--overlay', '%s=%s' % (ov['src'], ov['dest'])]
             env['SHIRU_APP_REPO'] = str(app_repo())
@@ -1616,6 +1660,13 @@ class Queue:
             if job.get('phase') == 'rerun' and (job.get('rerun') or {}).get('rerun_shards'):
                 argv += ['--only-shards', ','.join(map(str, job['rerun']['rerun_shards']))]
             limit = deadline + 15
+        elif kind == 'load':
+            attempt['job_label'] = job_label(kind, job['id'], n)
+            argv = ['bash', 'tools/daytona/py', 'tools/load/run_load.py', '--data', args['data'], '--commits', job['commit'],
+                    '--out', str(out), '--max-spend', str(args.get('max_spend') or 1), '--job-label', attempt['job_label']]
+            if args.get('levels'):
+                argv += ['--levels', args['levels']]
+            limit = load_minutes(args.get('levels')) + 15
         elif kind == 'local':
             argv = json.loads(args['cmd'])
             cwd = Path(args.get('cwd') or app_repo())
@@ -1932,6 +1983,8 @@ def peak(job):
         return 4 * int(args.get('boxes') or 2)
     if k == 'compose':
         return 2
+    if k == 'load':
+        return 4
     if k == 'replay':
         return 2 * 4 * int(args.get('machines') or 4)
     if k == 'parity':
