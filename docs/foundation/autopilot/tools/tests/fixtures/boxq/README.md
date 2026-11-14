@@ -71,3 +71,12 @@ Only `run.json` (and one shard log) is copied: the result files hold rows of sho
 - **Constructed**: `verdict-pass-prev0.json` and `verdict-pass-prev-lost.json` are in the shape `gate_all.py` writes its
   `recallPrev` record (`tools/daytona/gate/gate_all.py`, the `recp[k]` block), with the 638ff2cf check's counts. Replace
   them with real copies after the first paid full check through boxq.
+
+## The app's jobs on rented machines (`run_app_tests.py`, server branch `claude/parallel-e-1114`), paid runs of 14 Nov through a scratch boxq
+| Folder | From boxq job | What it is |
+|---|---|---|
+| `apptest-fail-d426aff8/` | `a51dac02ad9a8db7`, attempt 1 (15:48-15:53) | the app's whole test on 7 machines on a throwaway commit with one planted failing check (`scripts/nzb-client-report-selftest.mjs`); `run.json` and `steps.json` as written, each command's `tail` cut to its last 6 lines |
+| `guards-pass-0ca25a24/` | `d20c5edd2525cd51` (15:51) | every guard on app 0ca25a241: 21 held, `web-search-drift` failed (it fails on Linux only; see `apptest-windows-only.json`) |
+| `guards-fail-3639a43c/` | `a68496d5348c1316` (15:52) | a throwaway commit with a planted breach (`common/modules/seasonal/grab/pick.js` exists again): `finder-moved` fails |
+
+Each guards folder holds `run.json` and the machine's `box-0.log`. Searched before committing: no `dtn_`, private key or bearer value.

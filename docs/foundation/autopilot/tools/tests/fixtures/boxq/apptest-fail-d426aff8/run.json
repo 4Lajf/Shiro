@@ -1,0 +1,88 @@
+{
+ "job": "ri-apptest-bqa51dac02ad-d426aff8-1114-1548",
+ "kind": "tests",
+ "commit": "d426aff8e3e4c27734c29e0531144f571fd4b215",
+ "snapshot": "ari-app-node22-d0b3f18327",
+ "appArchiveSha256": "7cb26b3ec5ddcb7681d3744799c983dc383c5cf49c12c448491ec679763c822a",
+ "excluded": [
+  ".github"
+ ],
+ "sandboxIds": [
+  "70a13453-7e90-4e0b-be5d-0a039a5024df",
+  "0e248901-6525-4ec4-93ca-7e46863b15ab",
+  "fb3b51b3-cd7d-4de8-a223-3df6ccb1b46a",
+  "9bc77c3c-ecf6-45d8-a9fa-7bd9deb5e595",
+  "6636ca79-4907-4b14-b418-bb18e4b3f9cd",
+  "a68ea559-9fb3-4521-a7fb-8fd0483de5fd",
+  "6cca0693-06c6-4617-883e-34fac355e435"
+ ],
+ "sweptAtEnd": 0,
+ "wall_s": 285,
+ "billed_s": 645.5,
+ "spend_usd": 0.059,
+ "boxes": {
+  "0": {
+   "box": 0,
+   "group": "test:seasonal",
+   "setup_s": 8.2,
+   "rc": "0",
+   "billed_s": 23.9
+  },
+  "1": {
+   "box": 1,
+   "group": "test:catalog-reference",
+   "setup_s": 6.7,
+   "rc": "0",
+   "billed_s": 22.3
+  },
+  "2": {
+   "box": 2,
+   "group": "test:verified-selection",
+   "setup_s": 5.3,
+   "rc": "1",
+   "billed_s": 20.9
+  },
+  "5": {
+   "box": 5,
+   "group": "test:modules",
+   "setup_s": 5.0,
+   "rc": "0",
+   "billed_s": 20.6
+  },
+  "6": {
+   "box": 6,
+   "group": "test:modules-2",
+   "setup_s": 4.1,
+   "rc": "1",
+   "billed_s": 109.8
+  },
+  "4": {
+   "box": 4,
+   "group": "test:providers",
+   "setup_s": 5.0,
+   "rc": "1",
+   "billed_s": 171.3
+  },
+  "3": {
+   "box": 3,
+   "group": "test:autograb-delivery",
+   "setup_s": 4.9,
+   "rc": "1",
+   "billed_s": 276.7
+  }
+ },
+ "summary": {
+  "run": 151,
+  "passed": 147,
+  "failed": [
+   "test:verified-selection#1",
+   "test:autograb-delivery#3",
+   "test:providers#5",
+   "test:modules-2#36"
+  ],
+  "noChecks": [],
+  "timedOut": [],
+  "checks": 12819
+ },
+ "complete": true
+}

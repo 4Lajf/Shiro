@@ -33,7 +33,12 @@ pin, unless --arg overlay=off; self-test count changes excused only by exact ent
 check through tools/daytona/server_job.sh gate/status: its attempt id from the start's "attempt <id>" line, its result
 from exit.json or an early "EXIT=<code> ATTEMPT=<id>" line of that attempt, the verdict from <job>/verdict/gate-all-<side>.json;
 never --keep-prev, so after a PASS only the new side stays unpacked and the next check unpacks the previous one), local (a large readout on the PC, one at a time), load
-(tools/load/run_load.py, --arg data=<copy.tar.zst>; ready: the numbers are read).
+(tools/load/run_load.py, --arg data=<copy.tar.zst>; ready: the numbers are read), apptest and guards (--repo app: the app's whole
+test, or its guard checks, on rented machines through the server repo's tools/daytona/run_app_tests.py, run from the pinned tools
+commit and given the app commit; apptest = every command of the app's `pnpm test` with its own exit code and check count, one machine
+per test group; a command that checked nothing fails; a red reruns only the failing commands once; guards = run-guards.mjs of the
+guards folder (config guards_dir) with its verdict per guard. Commands and guards named in apptest-windows-only.json beside this kit
+are not judged on machines: the result names them as owed on the PC, where the coordinator runs them).
 
 Files (under the autopilot folder's state/boxq/): in/<id>.json, running/<id>.json, done/<id>.json and
 done/<id>/result.json = {id, kind, class, detail, log, account, started, ended, spend_usd, ...}; class is passed,
@@ -72,12 +77,15 @@ import clock  # noqa: E402
 import hb  # noqa: E402
 import stopflag  # noqa: E402
 
-KINDS = ('content', 'selftests', 'suite', 'compose', 'replay', 'parity', 'fullcheck', 'local', 'load')
+KINDS = ('content', 'selftests', 'suite', 'compose', 'replay', 'parity', 'fullcheck', 'local', 'load', 'apptest', 'guards')
 CLASSES = ('passed', 'failed', 'infra', 'hold', 'stuck', 'ready', 'refused')
-MACHINE_KINDS = ('selftests', 'suite', 'compose', 'replay', 'parity', 'load')
+MACHINE_KINDS = ('selftests', 'suite', 'compose', 'replay', 'parity', 'load', 'apptest', 'guards')
+APP_KINDS = ('apptest', 'guards')      # --repo app; the tool is the server repo's, at the pinned tools commit
 UPLOAD_HEAVY = ('replay', 'parity')
 # Per-account limits on jobs of one kind at once (each limit's peak sum stays at or under 96 vCPU).
-KIND_LIMIT = {'replay': 2, 'parity': 2, 'suite': 4, 'selftests': 4, 'compose': 2, 'load': 2}
+KIND_LIMIT = {'replay': 2, 'parity': 2, 'suite': 4, 'selftests': 4, 'compose': 2, 'load': 2, 'apptest': 2, 'guards': 2}
+APPTEST_MACHINES = 7                  # one per test group of the app's `pnpm test` (7 on 14 Nov)
+WINDOWS_ONLY = 'apptest-windows-only.json'   # beside this kit: commands and guards judged on the PC only
 # Arguments each kind takes (anything else is refused, so a typo never makes a different job).
 KIND_ARGS = {
     'content': set(),
@@ -89,16 +97,20 @@ KIND_ARGS = {
     'fullcheck': {'prev_side', 'tools_commit', 'allowlist_upto', 'n'},
     'local': {'cmd', 'cwd', 'limit_min'},
     'load': {'data', 'levels', 'max_spend', 'tools_commit'},
+    'apptest': {'tools_commit'},
+    'guards': {'tools_commit'},
 }
 # Kinds whose tool runs from a worktree of the pinned tools commit (boxq_tools_commit) and is given the commit under
 # test as --commit: an older commit's own copy of the tool may lack today's options (28842cf1 has no --overlay).
-TOOLS_KINDS = ('selftests', 'suite', 'compose', 'replay', 'parity', 'load')
+TOOLS_KINDS = ('selftests', 'suite', 'compose', 'replay', 'parity', 'load', 'apptest', 'guards')
 KIND_NEEDS = {'replay': ('ctl', 'pairs', 'frozen'), 'parity': ('pack', 'frozen'), 'fullcheck': ('tools_commit',),
               'local': ('cmd',), 'load': ('data',)}
 COMMON_ARGS = {'again'}   # --arg again=N: a new run of a job that already has a result
-TIME_LIMIT_MIN = {'content': 15, 'selftests': 20, 'suite': 40, 'compose': 60, 'local': 60, 'fullcheck': 30}
+TIME_LIMIT_MIN = {'content': 15, 'selftests': 20, 'suite': 40, 'compose': 60, 'local': 60, 'fullcheck': 30, 'apptest': 30,
+                  'guards': 15}
 DEFAULT_DEADLINE = {'replay': 140, 'parity': 90}
-TOOL_DEADLINE = {'selftests': 15, 'suite': 35}   # passed to run_selftests.py, under the kit's 20 / 40
+# passed to run_selftests.py / run_app_tests.py, under the kit's limits
+TOOL_DEADLINE = {'selftests': 15, 'suite': 35, 'apptest': 25, 'guards': 12}
 QUOTA_VCPU = 100
 GATE_OTHERS_MAX = 40          # a5's other work beside a full check
 GATE_JOB_PREFIXES = ('ga-', 'ns-', 'rpost-', 'cmpsides-')   # the full check's own machines (pool.py:72-90)
@@ -249,6 +261,15 @@ def server_repo():
     if cfg:
         return Path(cfg)
     return app_repo().parent / 'anime-release-index'
+
+
+def guards_dir():
+    """The guard checks' folder: AUTOPILOT_GUARDS_DIR, else config guards_dir, else shiru-guards beside the app checkout."""
+    env = os.environ.get('AUTOPILOT_GUARDS_DIR')
+    if env:
+        return Path(env)
+    cfg = read_config().get('guards_dir')
+    return Path(cfg) if cfg else app_repo().parent / 'shiru-guards'
 
 
 def repo_path(repo):
@@ -872,6 +893,105 @@ def read_load(out, rc):
         ', '.join(c[:12] for c in run.get('commits') or []), (run.get('labels') or {}).get('job')), out=str(out))
 
 
+# The app's jobs on rented machines (run_app_tests.py).
+
+def windows_only(adir=None):
+    """(commands, guards) judged on the PC only: apptest-windows-only.json beside the kit, {"commands": [{"cmd", "why"}],
+    "guards": [{"name", "why"}]}. A command is named by its text (its place in a group moves when one is added)."""
+    data = read_json(Path(adir or autopilot_dir()) / WINDOWS_ONLY, {}) or {}
+    cmds = [str(e.get('cmd')).strip() for e in data.get('commands') or [] if isinstance(e, dict) and e.get('cmd')]
+    guards = [str(e.get('name')).strip() for e in data.get('guards') or [] if isinstance(e, dict) and e.get('name')]
+    return cmds, guards
+
+
+def _app_run(out, rc, log_text, what):
+    """run.json of run_app_tests.py, or the outcome when it is missing or a machine failed."""
+    run = read_json(Path(out) / 'run.json')
+    if run is None:
+        if rc == 3 or 'no Daytona headroom' in (log_text or ''):
+            return None, outcome(None, 'no room on the account within the tool\'s wait (no run.json)', 'wait')
+        return None, outcome('infra', '%s: no run.json (exit %s)' % (what, rc))
+    spend = run.get('spend_usd')
+    boxes = run.get('boxes') or {}
+    bad = ['machine %s (%s): %s' % (k, b.get('group') or what, str(b.get('error'))[:120]) for k, b in boxes.items()
+           if isinstance(b, dict) and b.get('error')]
+    bad += ['machine %s (%s): deadline' % (k, b.get('group') or what) for k, b in boxes.items() if isinstance(b, dict) and b.get('deadline')]
+    if bad:
+        return None, outcome('infra', '; '.join(bad)[:400], spend=spend)
+    if not run.get('complete'):
+        return None, outcome('infra', '%s did not finish on every machine' % what, spend=spend)
+    return run, None
+
+
+def read_apptest(out, rc, log_text, ctx):
+    """apptest: every command's record (steps.json). Not judged: the Windows-only commands (owed on the PC). A red goes to
+    the control rerun of only the failing commands; red again = failed; green on the rerun = infra + a finding."""
+    run, early = _app_run(out, rc, log_text, 'the app test')
+    if early:
+        return early
+    spend = run.get('spend_usd')
+    steps = (read_json(Path(out) / 'steps.json', {}) or {}).get('steps')
+    if not steps:
+        return outcome('infra', 'the app test left no command records (steps.json)', spend=spend)
+    win = set(ctx.get('windows_only') or [])
+    owed = [s['id'] for s in steps if str(s.get('cmd', '')).strip() in win]
+    judged = [s for s in steps if str(s.get('cmd', '')).strip() not in win]
+    control = ctx.get('control')
+    if control is not None:
+        rerun = set(control.get('steps') or [])
+        judged = [s for s in judged if s.get('id') in rerun]
+    bad = [s for s in judged if s.get('status') != 'pass']
+    checks = sum(int(s.get('calls') or 0) for s in judged)
+    data = dict(spend=spend, failing_steps=[s['id'] for s in bad], failing_cmds=[str(s.get('cmd', '')).strip() for s in bad],
+                windows_only=owed, summary='%d/%d commands passed (%d checks)' % (len(judged) - len(bad), len(judged), checks))
+    owed_note = ('; owed on the PC (Windows-only): ' + ', '.join(owed)) if owed else ''
+    if not bad:
+        if control is not None:
+            return outcome('infra', 'the control rerun is green: the failure did not repeat (intermittent)', **data)
+        return outcome('passed', data['summary'] + owed_note, **data)
+    what = 'commands not passing: ' + '; '.join('%s %s (rc %s, %s checks)' % (s['id'], s.get('status'), s.get('rc'), s.get('calls'))
+                                                 for s in bad)[:400]
+    if control is not None:
+        return outcome('failed', 'red again on the control rerun (fresh machines, same commit): ' + what, **data)
+    seen = set(ctx.get('intermittent') or [])
+    again = [c for c in data['failing_cmds'] if c in seen]
+    if again:
+        return outcome('failed', 'red again after an earlier intermittent red this weekend (counts as the item\'s try): '
+                       + ', '.join(again)[:300], **data)
+    return outcome(None, what, 'control', **data)
+
+
+def read_guards(out, rc, log_text, ctx):
+    """guards: each guard's verdict (run-guards.mjs's own record). A guard that failed = failed; one that could not run
+    on the machine = infra; Windows-only guards are not judged here."""
+    run, early = _app_run(out, rc, log_text, 'the guard checks')
+    if early:
+        return early
+    spend = run.get('spend_usd')
+    g = run.get('guards') or {}
+    results = g.get('results')
+    if not isinstance(results, list) or not results:
+        return outcome('infra', 'the guard checks left no per-guard record (guards.json)', spend=spend)
+    win = set(ctx.get('windows_only_guards') or [])
+    owed = [r['name'] for r in results if r.get('name') in win]
+    judged = [r for r in results if r.get('name') not in win]
+    failed = [r['name'] for r in judged if r.get('code') == 1]
+    broke = [r['name'] for r in judged if r.get('code') not in (0, 1)]
+    data = dict(spend=spend, failing_guards=failed, broken_guards=broke, windows_only=owed, guards_commit=run.get('guardsCommit'))
+    notes = []
+    if owed:
+        notes.append('owed on the PC (Windows-only): ' + ', '.join(owed))
+    if run.get('guardsUncommitted'):
+        notes.append('the guards folder has uncommitted changes (%s); the machine ran its commit %s' % (
+            ', '.join(run['guardsUncommitted'][:4]), str(run.get('guardsCommit'))[:12]))
+    if failed:
+        return outcome('failed', 'guards failed: %s' % ', '.join(failed) + ''.join('; ' + n for n in notes), **data)
+    if broke:
+        return outcome('infra', 'guards could not run on the machine: %s' % ', '.join(broke), **data)
+    return outcome('passed', '%d guards held (guards %s)' % (len(judged), str(run.get('guardsCommit'))[:12])
+                   + ''.join('; ' + n for n in notes), **data)
+
+
 # The full check (server-driven).
 
 def parse_status(text):
@@ -1079,7 +1199,7 @@ class Queue:
                                 'weekend\'s set-up)' % (kind, key, cfg_key))
                 args[key] = str(v)
 
-        if kind in ('selftests', 'suite', 'compose', 'load'):
+        if kind in ('selftests', 'suite', 'compose', 'load', 'apptest', 'guards'):
             need('tools_commit', 'boxq_tools_commit')
             if kind != 'load' and str(args.get('overlay', 'on')).lower() not in ('on', 'off'):
                 raise Usage('--arg overlay= is on (the default) or off, not %r' % args.get('overlay'))
@@ -1143,7 +1263,9 @@ class Queue:
                 assert isinstance(cmd, list) and cmd and all(isinstance(x, str) for x in cmd)
             except (ValueError, AssertionError):
                 raise Usage('local: --arg cmd= is a JSON list of strings, e.g. ["python","x.py"]')
-        if kind != 'local' and repo != 'server':
+        if kind in APP_KINDS and repo != 'app':
+            raise Usage('the kind %s tests an app commit (--repo app)' % kind)
+        if kind not in APP_KINDS and kind != 'local' and repo != 'server':
             raise Usage('the kind %s runs on the server repo (--repo server)' % kind)
         state, _ = self.stop_state()
         if state != 'none':
@@ -1374,7 +1496,8 @@ class Queue:
         log_text = read_text(a.get('log'), limit=200000)
         kind, phase = job['kind'], job.get('phase', 'main')
         ctx = {'overlay': a.get('overlay'), 'exceptions': a.get('exceptions') or [], 'control': a.get('control'),
-               'intermittent': list((read_json(self.p('intermittent.json'), {}) or {}).keys())}
+               'intermittent': list((read_json(self.p('intermittent.json'), {}) or {}).keys()),
+               'windows_only': a.get('windows_only') or [], 'windows_only_guards': a.get('windows_only_guards') or []}
         if kind == 'fullcheck':
             return self.fullcheck_started(job, rc, log_text)
         why = self.tool_refused(job, rc, log_text)
@@ -1392,6 +1515,10 @@ class Queue:
             o = read_parity(a['out'], rc, phase)
         elif kind == 'load':
             o = read_load(a['out'], rc)
+        elif kind == 'apptest':
+            o = read_apptest(a['out'], rc, log_text, ctx)
+        elif kind == 'guards':
+            o = read_guards(a['out'], rc, log_text, ctx)
         else:
             o = outcome('passed' if rc == 0 else 'failed', 'exit %s' % rc)
         return self.settle(job, o)
@@ -1463,6 +1590,8 @@ class Queue:
             job['phase'] = 'control'
             job['control'] = {'selftests': data.get('failing_selftests') or [], 'index': data.get('failing_index') or [],
                               'first': o['detail']}
+            if job['kind'] == 'apptest':   # the app's failing commands: ids to rerun, texts to remember
+                job['control'].update(steps=data.get('failing_steps') or [], cmds=data.get('failing_cmds') or [])
             return self.requeue(job, 'red: only the failing tests rerun once on fresh machines (%s)' % o['detail'][:200],
                                 interrupted=True)
         if nxt == 'rerun':
@@ -1480,7 +1609,7 @@ class Queue:
 
     def intermittent(self, job):
         c = job['control']
-        tests = list(c.get('selftests') or []) + list(c.get('index') or [])
+        tests = list(c.get('selftests') or []) + list(c.get('index') or []) + list(c.get('cmds') or [])
         rec = read_json(self.p('intermittent.json'), {}) or {}
         for t in tests:
             rec.setdefault(t, []).append({'job': job['id'], 'item': job.get('item'), 'commit': job['commit'], 'at': iso()})
@@ -1536,7 +1665,8 @@ class Queue:
             result['overlay'] = 'off'   # run without the throwaway pin on purpose
         if data:
             for k in ('owed', 'reading_owed', 'report', 'excused', 'refused', 'failing_selftests', 'failing_index',
-                      'server_job', 'side', 'free_disk_gb', 'out', 'rows_hash', 'changed_rows'):
+                      'server_job', 'side', 'free_disk_gb', 'out', 'rows_hash', 'changed_rows', 'failing_steps', 'windows_only',
+                      'failing_guards', 'broken_guards', 'guards_commit'):
                 if k in data:
                     result[k] = data[k]
         job['state'] = 'done'
@@ -1656,7 +1786,8 @@ class Queue:
         a = job.get('attempt') or {}
         wt = a.get('worktree')
         if wt and job['kind'] != 'fullcheck':
-            self.remove_tree(repo_path(job['repo']), wt)
+            # An app job's worktree is of the server repo (its tool), at the tools commit.
+            self.remove_tree(server_repo() if job['kind'] in APP_KINDS else repo_path(job['repo']), wt)
             a['worktree'] = None
         if wt and job['kind'] == 'fullcheck' and job.get('state') in ('done', 'queued'):
             self.remove_tree(repo_path(job['repo']), wt)
@@ -1700,9 +1831,9 @@ class Queue:
         out = out_root() / job['id'] / str(n)
         argv, cwd, wt = None, None, None
         args = job.get('args') or {}
-        if kind in ('content', 'selftests', 'suite', 'compose', 'parity', 'replay', 'load'):
+        if kind in ('content', 'selftests', 'suite', 'compose', 'parity', 'replay', 'load') + APP_KINDS:
             at = args.get('tools_commit') if kind in TOOLS_KINDS and args.get('tools_commit') else job['commit']
-            wt = self.worktree(job, repo, at)
+            wt = self.worktree(job, server_repo() if kind in APP_KINDS else repo, at)
             cwd = wt
         if kind == 'content':
             argv = ['node', '--test'] + list(CONTENT_TESTS)
@@ -1772,6 +1903,20 @@ class Queue:
             if args.get('levels'):
                 argv += ['--levels', args['levels']]
             limit = load_minutes(args.get('levels')) + 15
+        elif kind in APP_KINDS:
+            argv = ['bash', 'tools/daytona/py', 'tools/daytona/run_app_tests.py', '--kind', 'tests' if kind == 'apptest' else 'guards',
+                    '--commit', job['commit'], '--app-repo', str(app_repo()), '--out', str(out), '--max-spend', '1.5',
+                    '--deadline-min', str(TOOL_DEADLINE[kind]), '--wait-min', '5']
+            if kind == 'guards':
+                argv += ['--guards', str(guards_dir())]
+            control = job.get('control') if job.get('phase') == 'control' else None
+            if control is not None:
+                for sid in control.get('steps') or []:
+                    argv += ['--only', sid]
+                attempt['control'] = control
+            win_cmds, win_guards = windows_only(self.adir)
+            attempt['windows_only'], attempt['windows_only_guards'] = win_cmds, win_guards
+            limit = TIME_LIMIT_MIN[kind]
         elif kind == 'local':
             argv = json.loads(args['cmd'])
             cwd = Path(args.get('cwd') or app_repo())
@@ -2115,6 +2260,12 @@ def peak(job):
         return 2 * 4 * int(args.get('machines') or 4)
     if k == 'parity':
         return 4 * int(args.get('boxes') or 6)
+    if k == 'apptest':
+        steps = (job.get('control') or {}).get('steps') if job.get('phase') == 'control' else None
+        groups = {s.split('#')[0] for s in steps} if steps else None
+        return 4 * (min(len(groups), APPTEST_MACHINES) if groups else APPTEST_MACHINES)
+    if k == 'guards':
+        return 4
     return 0
 
 
@@ -2168,6 +2319,13 @@ def proof_lines(q, item, ids):
                 0 if r['class'] == 'passed' else 1, r.get('server_job'), r.get('side'), r['id']))
             if r.get('reading_owed'):
                 lines.append('READING_OWED=1 (%s)' % '; '.join(r.get('owed') or []))
+        for kind, marker, what in (('apptest', 'TEST_EXIT', 'the app\'s whole test on rented machines'),
+                                   ('guards', 'GUARDS_EXIT', 'the guard checks on a rented machine')):
+            r = kinds.get(kind)
+            if r:
+                lines.append('%s=%d (%s on %s; job %s)' % (marker, 0 if r['class'] == 'passed' else 1, what, commit[:12], r['id']))
+                if r.get('windows_only'):
+                    lines.append('WINDOWS_ONLY_OWED=%d (%s on the PC: %s)' % (len(r['windows_only']), kind, ', '.join(r['windows_only'])))
     return lines
 
 

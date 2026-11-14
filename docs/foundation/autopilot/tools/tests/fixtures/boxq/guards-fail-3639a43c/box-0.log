@@ -1,0 +1,34 @@
+FAIL  finder-moved  (162 ms, exit 1)
+      protects: R12/R20: "The entire thing should be moved to the API and removed from Shiru entirely" (owner 2026-11-03); R14 no backwards compatibility
+      | fault checks: 5 planted findings reported, a comment and a string not
+      | FAIL file: common/modules/seasonal/grab/pick.js exists again
+      | finder-moved: FAIL
+ok    harness-moved  (35 ms)
+ok    no-find-on-nyaa  (52 ms)
+ok    no-leech-text  (59 ms)
+ok    no-local-ranking  (31 ms)
+ok    original-files-unused  (58 ms)
+ok    plain-highlights  (649 ms)
+ok    shared-with-server  (41 ms)
+ok    fix-search-panel-fit  (33 ms)
+ok    poster-box  (48 ms)
+ok    card-kind  (154 ms)
+ok    usenet-setup-reachable  (35 ms)
+FAIL  web-search-drift  (59153 ms, exit 1)
+      protects: Owner 2026-11-02: "no drift - used from the same codebase": the web search page holds no ranking, identity or view logic of its own
+      | FAIL fault check: the hash check missed a planted case
+      | FAIL fault check: the name check missed a planted case
+      | bundled files 490: 58 from common/modules/seasonal/grab, 5 from web/src (main.js, websettings.js, app.svelte, pipeline.js, releasecard.svelte)
+      | web-search drift: FAIL
+ok    wiring-tabs-and-player  (35 ms)
+ok    wiring-episode-titles  (54 ms)
+ok    wiring-downloads  (42 ms)
+ok    wiring-delay-notices  (33 ms)
+ok    wiring-release-window  (40 ms)
+ok    wiring-autograb-and-source  (65 ms)
+ok    build-electron-pinned  (35 ms)
+ok    wiring-dates-and-errors  (78 ms)
+ok    wiring-lists-settings-rss  (67 ms)
+22 guards run against /work/app in 61.0 s: 20 held, 2 failed, 0 could not run
+failed: finder-moved, web-search-drift
+VERDICT FAIL

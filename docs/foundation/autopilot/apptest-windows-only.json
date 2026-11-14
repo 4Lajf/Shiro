@@ -1,0 +1,22 @@
+{
+ "_about": "The app's test commands and guard checks judged on the PC only (plan v10 part E): those whose verdict on a rented machine differed from the PC's on the same commit. boxq's apptest and guards kinds do not judge them; their results name them as owed on the PC, where the coordinator runs them under the PC lock. A command is named by its exact text (cmd), a guard by its name; each with why and the proof it came from.",
+ "commands": [
+  {
+   "cmd": "node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/stream-names-selftest.mjs",
+   "why": "its expectations follow the platform it runs on (WINDOWS = process.platform === 'win32'): on Linux the store keeps a Windows-style name 'D:\\Downloads/...named.txt:x' as a relative path and the check of it differs (725 checks pass on the PC; on a machine check 'named.txt:x' fails, 664 checks).",
+   "proof": "boxq apptest job 813a988e204d0682 on 0ca25a241, 14 Nov 15:53 (test:autograb-delivery#3); PC D:/Projekty/Shiru/.local/parallel/partE/pc-steps-0ca25a24.json"
+  },
+  {
+   "cmd": "node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/autograb-poll-selftest.mjs",
+   "why": "a race inside the test: a background start of the download status bridge (statusBridge.js) imports navigation.js after the test's stand-in window is gone ('window.addEventListener is not a function'); it failed on 3 of 4 machine runs and on none of 9 PC runs (the PC's whole test and 8 runs on their own, 14 Nov 15:55).",
+   "proof": "boxq apptest jobs a51dac02ad9a8db7 (both attempts) and 802dfc622f22e7a5 on 0ca25a241 / d426aff8, 14 Nov 15:53-15:57 (test:providers#5); passed in 813a988e204d0682"
+  }
+ ],
+ "guards": [
+  {
+   "name": "web-search-drift",
+   "why": "it lower-cases every bundled file's path before reading it (a Windows assumption): on Linux, a case-sensitive disk, those reads fail and are skipped, so its own planted-case self-check fails (the hash and name checks see nothing) and a real copy would go unseen. On the PC: held on the main checkout at 8d72a14dc (the same app code as 0ca25a241: only docs changed); on a machine: failed, 'fault check: the hash check missed a planted case'.",
+   "proof": "boxq guards job e1ee6412bc0f6752 on 0ca25a241, 14 Nov 15:49; PC D:/Projekty/Shiru/.local/parallel/partE/pc-guards-main-websearch.json"
+  }
+ ]
+}

@@ -1,0 +1,30 @@
+ok    finder-moved  (156 ms)
+ok    harness-moved  (32 ms)
+ok    no-find-on-nyaa  (69 ms)
+ok    no-leech-text  (59 ms)
+ok    no-local-ranking  (31 ms)
+ok    original-files-unused  (66 ms)
+ok    plain-highlights  (599 ms)
+ok    shared-with-server  (36 ms)
+ok    fix-search-panel-fit  (31 ms)
+ok    poster-box  (43 ms)
+ok    card-kind  (145 ms)
+ok    usenet-setup-reachable  (31 ms)
+FAIL  web-search-drift  (57939 ms, exit 1)
+      protects: Owner 2026-11-02: "no drift - used from the same codebase": the web search page holds no ranking, identity or view logic of its own
+      | FAIL fault check: the hash check missed a planted case
+      | FAIL fault check: the name check missed a planted case
+      | bundled files 490: 58 from common/modules/seasonal/grab, 5 from web/src (main.js, websettings.js, app.svelte, pipeline.js, releasecard.svelte)
+      | web-search drift: FAIL
+ok    wiring-tabs-and-player  (35 ms)
+ok    wiring-episode-titles  (57 ms)
+ok    wiring-downloads  (31 ms)
+ok    wiring-delay-notices  (45 ms)
+ok    wiring-release-window  (32 ms)
+ok    wiring-autograb-and-source  (53 ms)
+ok    build-electron-pinned  (33 ms)
+ok    wiring-dates-and-errors  (68 ms)
+ok    wiring-lists-settings-rss  (48 ms)
+22 guards run against /work/app in 59.6 s: 21 held, 1 failed, 0 could not run
+failed: web-search-drift
+VERDICT FAIL
