@@ -3347,6 +3347,350 @@
    ]
   },
   {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "Anything at all while the weekend PC's measured upload is 40 MB/s or more: then the item is closed as not needed, with that measurement in its proof log",
+    "The recorded inputs themselves: they are read, never changed",
+    "The live server"
+   ],
+   "id": "p10-10-1-inputs-on-volume",
+   "title": "The replay's and the comparison's recorded inputs are put once per account on the rented machines' shared volume, only if the weekend PC's upload is slow",
+   "registry": [
+    "10.1"
+   ],
+   "decisions": [
+    "R400",
+    "R407"
+   ],
+   "repo": "server",
+   "owner": "server",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 6,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "tools/daytona/run_pipeline_rebuild.py",
+    "tools/daytona/run_pipeline_parity.py",
+    "tools/daytona/test_*.py",
+    "tools/daytona/weekend/**"
+   ],
+   "check": "First the weekend PC's upload is measured (a timed upload of one input folder through boxq); at 40 MB/s or more the item stops there, not needed. Under it: a commit on the server repo's weekend line tagged [item:p10-10-1-inputs-on-volume] that gives tools/daytona/run_pipeline_rebuild.py and run_pipeline_parity.py an --inputs-from-volume switch (the inputs staged once per account on its volume, then read from there); a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b); and one paid replay and one comparison through boxq with the switch whose run.json input hashes equal those of the same runs without it. Not deployed.",
+   "proof_needed": "log",
+   "proof_marker": [
+    "GATE_EXIT=0"
+   ],
+   "done_means": "Either the measured upload is 40 MB/s or more (not needed), or the replay and the comparison read their inputs from the volume with the same input hashes in run.json as an upload gives; checks pass."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "What the tools compute: they are moved as they are, with only their paths made to work from a fresh clone",
+    "The live server"
+   ],
+   "id": "p10-10-2-weekend-tools-tracked",
+   "title": "The three tools that read a comparison's rows by name, sort them into approval classes and wait for the server's full check are kept in git beside the weekend's other tools",
+   "registry": [
+    "10.2"
+   ],
+   "decisions": [
+    "R400"
+   ],
+   "repo": "server",
+   "owner": "server",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 2,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "tools/daytona/weekend/**",
+    "scripts/owner-approval-classes.py",
+    "tools/daytona/test_*.py"
+   ],
+   "check": "A commit on the server repo's weekend line tagged [item:p10-10-2-weekend-tools-tracked] that puts parity_rows_by_name.py and gate-wait-1113.sh (today only in the server's .local/matcher/tools/) and the owner-approval classes script (today scripts/owner-approval-classes.py) under tools/daytona/weekend/, each run once from a fresh clone with no .local read; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b). Not deployed.",
+   "proof_needed": "log",
+   "proof_marker": [
+    "GATE_EXIT=0"
+   ],
+   "done_means": "The three tools are in git under tools/daytona/weekend/ and run from a fresh clone; checks pass."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "What the step does: only the paths it names"
+   ],
+   "id": "p10-10-2b-handbook-weekend-tools",
+   "title": "Handbook 04's comparison step names the three reading tools where they are kept in git",
+   "registry": [
+    "10.2"
+   ],
+   "decisions": [],
+   "repo": "app",
+   "owner": "coordinator",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 0.5,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "docs/foundation/handbook/04-recurring-jobs.md"
+   ],
+   "after": [
+    "p10-10-2-weekend-tools-tracked"
+   ],
+   "after_why": "The step can only point at the tools once they are in the server repo's git.",
+   "check": "A commit on the app repo's weekend line tagged [item:p10-10-2b-handbook-weekend-tools] that points handbook 04, job e step 4 and its table of tool paths at tools/daytona/weekend/; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a).",
+   "proof_needed": "log",
+   "proof_marker": [
+    "TEST_EXIT=0",
+    "GUARDS_EXIT=0"
+   ],
+   "done_means": "Handbook 04's step 4 and its tool table name tools/daytona/weekend/ and no .local/matcher/tools path for these three."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [
+    "docs/foundation/autopilot/bench/",
+    "docs/foundation/autopilot/tools/"
+   ],
+   "may_touch_red_why": "The practice ground is made by the benchmark (bench/level3_sandbox/make_sandbox.py) and lands through the kit's own train (tools/train.py).",
+   "must_not_touch": [
+    "config.json's only_train_lands on the real weekend: it stays true",
+    "Running level 3 itself: not run (R401); its practice ground is only made and checked by its own tests"
+   ],
+   "id": "p10-10-3-practice-ground-train",
+   "title": "The benchmark's practice weekend lands its work through the train like the real one, instead of pushing with the train-only rule switched off",
+   "registry": [
+    "10.3"
+   ],
+   "decisions": [
+    "R400",
+    "R401"
+   ],
+   "repo": "app",
+   "owner": "coordinator",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 4,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "docs/foundation/autopilot/bench/**",
+    "docs/foundation/autopilot/tools/train.py",
+    "docs/foundation/autopilot/tools/tests/**"
+   ],
+   "check": "A commit on the app repo's weekend line tagged [item:p10-10-3-practice-ground-train]: make_sandbox.py no longer sets only_train_lands to false, and the practice ground's helpers land through train.py join; the kit suite (python -m unittest discover -s docs/foundation/autopilot/tools/tests) and the benchmark's own tests pass, with a test that fails when the practice ground switches the rule off; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a).",
+   "proof_needed": "log",
+   "proof_marker": [
+    "TEST_EXIT=0",
+    "GUARDS_EXIT=0"
+   ],
+   "done_means": "The practice ground keeps the train-only rule on and lands through the train; the kit's and the benchmark's tests pass."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "What the pipeline answers for any episode: the refusal is for a caller outside the queue only",
+    "answerNow's own list, the one place allowed to pass held: true"
+   ],
+   "id": "p10-10-4-two-text-tests-real",
+   "title": "Two tests that only read the source text check the behaviour instead: the announce scrape after an inspection, and held: true refused from outside the pipeline's queue",
+   "registry": [
+    "10.4"
+   ],
+   "decisions": [],
+   "repo": "server",
+   "owner": "server",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 4,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "test/announce-scrape-inspect.test.mjs",
+    "test/held-one-caller.test.mjs",
+    "test/lib/**",
+    "src/live/pipeline.mjs"
+   ],
+   "check": "A commit on the server repo's weekend line tagged [item:p10-10-4-two-text-tests-real]: test/announce-scrape-inspect.test.mjs runs inspect() on a recorded case and checks the scrape's answer; src/live/pipeline.mjs refuses held: true from a caller outside its queue and test/held-one-caller.test.mjs calls it so and sees the refusal (each test fails without its change); a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b). Not deployed.",
+   "proof_needed": "log",
+   "proof_marker": [
+    "GATE_EXIT=0"
+   ],
+   "done_means": "Both tests check what the code does, not its text; the pipeline refuses held: true from outside its queue; checks pass. Not live."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "What any rule decides: only how its test checks it",
+    "A test's behaviour checks that already exist: they stay"
+   ],
+   "id": "p10-10-5-text-tests-to-behaviour",
+   "title": "The 25 server tests that are at least half reading the code's text check the behaviour instead",
+   "registry": [
+    "10.5"
+   ],
+   "decisions": [],
+   "repo": "server",
+   "owner": "server",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 16,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "test/adult-blocked-list.test.mjs",
+    "test/anilist-genres.test.mjs",
+    "test/api-schema.test.mjs",
+    "test/ask-range.test.mjs",
+    "test/catalog-titles.test.mjs",
+    "test/counted-first.test.mjs",
+    "test/error-texts.test.mjs",
+    "test/existence-any-listed.test.mjs",
+    "test/floor-curated.test.mjs",
+    "test/job-lanes.test.mjs",
+    "test/lines.test.mjs",
+    "test/list-make-no-proving.test.mjs",
+    "test/live-delivered-pairs.test.mjs",
+    "test/n3-fail-open.test.mjs",
+    "test/name-without-standing.test.mjs",
+    "test/nzb-files-first.test.mjs",
+    "test/nzb-unusable.test.mjs",
+    "test/seadex-rung.test.mjs",
+    "test/seeded-blocker.test.mjs",
+    "test/serving-no-screen-modules.test.mjs",
+    "test/size-own-files.test.mjs",
+    "test/stop-verified.test.mjs",
+    "test/trusted-by.test.mjs",
+    "test/trusted-name-window.test.mjs",
+    "test/uncounted-holds-no-usenet.test.mjs",
+    "test/lib/**",
+    "test/fixtures/**"
+   ],
+   "check": "Commits on the server repo's weekend line tagged [item:p10-10-5-text-tests-to-behaviour], one per test or small group: each named test's text-reading parts replaced by calls of the code on recorded or built cases (each new check fails when the rule it checks is undone); a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on the last commit (handbook 04, job b). Not deployed.",
+   "proof_needed": "log",
+   "proof_marker": [
+    "GATE_EXIT=0"
+   ],
+   "done_means": "None of the 25 tests reads the code's text for a rule it can check by running it; checks pass."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "Anything else in src/live/pipeline.mjs"
+   ],
+   "id": "p10-10-6-unused-request-work-now",
+   "title": "An unused export of the server's pipeline (requestWorkNow) is removed",
+   "registry": [
+    "10.6"
+   ],
+   "decisions": [],
+   "repo": "server",
+   "owner": "server",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 0.5,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "src/live/pipeline.mjs"
+   ],
+   "check": "A commit on the server repo's weekend line tagged [item:p10-10-6-unused-request-work-now] that removes `export const requestWorkNow` (src/live/pipeline.mjs, line 2316 on master cb3b9330) after a search of src/, scripts/, test/ and tools/ finds no reader; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b). Not deployed.",
+   "proof_needed": "log",
+   "proof_marker": [
+    "GATE_EXIT=0"
+   ],
+   "done_means": "requestWorkNow is gone and nothing read it; checks pass."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [
+    "docs/foundation/owner-rules-checklist.md"
+   ],
+   "may_touch_red_why": "The row to correct is in the checklist itself; only its check column changes, not the rule or his words.",
+   "must_not_touch": [
+    "R12's rule and his words: only where its check runs"
+   ],
+   "id": "p10-10-7-r12-row",
+   "title": "The checklist's row for R12 says where its two checks run now (the guard checks), not the app's package.json",
+   "registry": [
+    "10.7"
+   ],
+   "decisions": [
+    "R12"
+   ],
+   "repo": "app",
+   "owner": "coordinator",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 0.5,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "docs/foundation/owner-rules-checklist.md"
+   ],
+   "check": "A commit on the app repo's weekend line tagged [item:p10-10-7-r12-row] whose only change is R12's check column naming where finder-moved-selftest and harness-moved-selftest run now (read in the guard checks folder D:/Projekty/shiru-guards first); python -I docs/foundation/check.py exits 0; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a).",
+   "proof_needed": "log",
+   "proof_marker": [
+    "TEST_EXIT=0",
+    "GUARDS_EXIT=0"
+   ],
+   "done_means": "R12's row names the place its two checks really run; check.py exits 0."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [
+    "docs/foundation/autopilot/tools/"
+   ],
+   "may_touch_red_why": "The wait is decided in the train itself (tools/train.py).",
+   "must_not_touch": [
+    "A first reading's own 2-hour limit (train_head_wait_max_min): unchanged",
+    "Leaving after the limit is not a try"
+   ],
+   "id": "p10-10-8-reading-wait-limit",
+   "title": "A passed full check that owes a reading of its lost rows waits at most 2 hours for it, as every other reading does (not a try)",
+   "registry": [
+    "10.8"
+   ],
+   "decisions": [
+    "R400"
+   ],
+   "repo": "app",
+   "owner": "coordinator",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 2,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "docs/foundation/autopilot/tools/train.py",
+    "docs/foundation/autopilot/tools/tests/**"
+   ],
+   "check": "A commit on the app repo's weekend line tagged [item:p10-10-8-reading-wait-limit]: in train.py a head whose passed full check says reading_owed leaves after train_head_wait_max_min (default 120 minutes, stop time not counted), not as a try, with a test that fails without it; the kit suite (python -m unittest discover -s docs/foundation/autopilot/tools/tests) passes; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a).",
+   "proof_needed": "log",
+   "proof_marker": [
+    "TEST_EXIT=0",
+    "GUARDS_EXIT=0"
+   ],
+   "done_means": "A head owing the reading of its lost rows waits at most the reading limit, then leaves (not a try); the kit's tests pass."
+  },
+  {
    "state": "parked",
    "attempts": 0,
    "try_limit": 2,

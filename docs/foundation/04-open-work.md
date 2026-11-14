@@ -62,12 +62,12 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 
 | Section | Tasks | Registry items |
 |---|---|---|
-| A. To build | 76 | 112 |
+| A. To build | 85 | 120 |
 | B. To build after your answer | 75 | 86 |
 | C. To read or measure | 135 | 164 |
 | D. Set-up before the weekend, not weekend work | - | 8 |
 | E. Found during the weekend, waiting for your pick | - | 0 |
-| All | 286 (76 + 75 + 135) | 370 (112 + 86 + 164 + 8) |
+| All | 295 (85 + 75 + 135) | 378 (120 + 86 + 164 + 8) |
 
 **From the old parts to the sections** (registry items; each old part's count = A + B + C + D):
 
@@ -82,7 +82,8 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 | 7 (state not known) | 24 | 0 | 1 | 23 | 0 |
 | 8 (from the audits of 13 Nov) | 72 | 36 | 12 | 24 | 0 |
 | 9 (where work stopped on 13 Nov) | 57 | 20 | 14 | 15 | 8 |
-| All | 370 | 112 | 86 | 164 | 8 |
+| 10 (named on 14 Nov) | 8 | 8 | 0 | 0 | 0 |
+| All | 378 | 120 | 86 | 164 | 8 |
 
 **One late change to know before reading.** The coordinator's log, written at 23:21, says the server's newest main line was not yet switched on. The open list's newest line, written after it, says it was switched on at 23:26 and that the server then restarted once by itself (items 2.1 and 3.8). This file follows the later source. Nothing that went live at 23:26 has been read since.
 
@@ -116,7 +117,7 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 
 ---
 
-## A. To build: 76 tasks, 112 registry items
+## A. To build: 85 tasks, 120 registry items
 
 Clear work: built, checked and landed on the weekend line, one task at a time. Under each task: the registry items it covers.
 
@@ -508,6 +509,42 @@ Clear work: built, checked and landed on the weekend line, one task at a time. U
 ### p9-9-13-settings-icon-words · Settings buttons that are only a picture show their name without hovering
 
 - (9.13: full text under app-dates above; here only the part for this task: Settings buttons that are only a picture show their name without hovering)
+
+### p10-10-1-inputs-on-volume · The replay's and the comparison's recorded inputs are put once per account on the rented machines' shared volume, only if the weekend PC's upload is slow
+
+- **10.1 The recorded inputs on the rented machines' volume, if the upload is slow** — The replay and the comparison upload about 17 GB of recorded inputs for every matcher item (PLAN-v10, section 1). Staged once per account on the volume (`--inputs-from-volume` for `tools/daytona/run_pipeline_rebuild.py` and `run_pipeline_parity.py`), they are uploaded once instead. Only if the weekend PC's measured upload is under 40 MB/s; proven by equal input hashes in `run.json`. Not built: the plan's builders left it out of the minimum cut ("only if the upload is slow"). Size: medium (my estimate). Depends on: nothing. Sources: `.local/parallel/PLAN-final.md` "Left for the weekend"; the coordinator's notes of 14 Nov 09:18 ("Not built: ... inputs-from-volume"). [was part 10: named on 14 Nov]
+
+### p10-10-2-weekend-tools-tracked · The three tools that read a comparison's rows by name, sort them into approval classes and wait for the server's full check are kept in git beside the weekend's other tools
+
+- **10.2 The comparison's reading tools are kept in git** — Handbook 04, job e step 4, reads a comparison row by row with `tools/parity_rows_by_name.py`, sorts the rows with `scripts/owner-approval-classes.py` and waits for the full check with `gate-wait-1113.sh`; the first and the last live only in the server's `.local/matcher/tools/`, which does not travel with a clone. Kept under `tools/daytona/weekend/` beside `ab.sh` and its readers, and the handbook's step pointed at them. Size: small (my estimate). Depends on: nothing. Sources: handbook 04 lines 247-248 and 440; the coordinator's notes of 14 Nov 09:18 ("Not built: ... other weekend/ tools"). [was part 10: named on 14 Nov]
+
+### p10-10-2b-handbook-weekend-tools · Handbook 04's comparison step names the three reading tools where they are kept in git
+
+- (10.2: full text under p10-10-2-weekend-tools-tracked above; here only the part for this task: handbook 04's step 4 and its table of tool paths point at the tools in git)
+
+### p10-10-3-practice-ground-train · The benchmark's practice weekend lands its work through the train like the real one, instead of pushing with the train-only rule switched off
+
+- **10.3 The practice weekend lands through the train** — Benchmark level 3's practice ground (`bench/level3_sandbox/make_sandbox.py:217`) sets `only_train_lands` to false, so its helpers push to the practice line themselves (`bench/README.md:79`); the real weekend lets only the train land. The practice ground should test the same path. Level 3 itself is not run (R401). Size: medium (my estimate). Depends on: nothing. Sources: the coordinator's message of 14 Nov about 15:40. [was part 10: named on 14 Nov]
+
+### p10-10-4-two-text-tests-real · Two tests that only read the source text check the behaviour instead: the announce scrape after an inspection, and held: true refused from outside the pipeline's queue
+
+- **10.4 Two tests read the code's text instead of checking what it does** — `test/announce-scrape-inspect.test.mjs` reads `src/live/pipeline.mjs` and a harness script as text; `test/held-one-caller.test.mjs` fails when the words `held: true` stand anywhere but one place. A real check of the second needs the pipeline itself to refuse `held: true` from a caller outside its queue. Size: medium (my estimate). Depends on: nothing. Sources: the coordinator's notes of 14 Nov 00:36 ("held-one-caller could become a real check"). [was part 10: named on 14 Nov]
+
+### p10-10-5-text-tests-to-behaviour · The 25 server tests that are at least half reading the code's text check the behaviour instead
+
+- **10.5 Twenty-five server tests are at least half text reading** — They check a rule by finding its words in the source instead of running it: adult-blocked-list, anilist-genres, api-schema, ask-range, catalog-titles, counted-first, error-texts, existence-any-listed, floor-curated, job-lanes, lines, list-make-no-proving, live-delivered-pairs, n3-fail-open, name-without-standing, nzb-files-first, nzb-unusable, seadex-rung, seeded-blocker, serving-no-screen-modules, size-own-files, stop-verified, trusted-by, trusted-name-window, uncounted-holds-no-usenet (each `test/<name>.test.mjs`). Their text parts are replaced by behaviour checks. Size: large (my estimate). Depends on: nothing. Sources: the coordinator's message of 14 Nov about 15:40. [was part 10: named on 14 Nov]
+
+### p10-10-6-unused-request-work-now · An unused export of the server's pipeline (requestWorkNow) is removed
+
+- **10.6 An unused export in the server's pipeline** — `requestWorkNow` in `src/live/pipeline.mjs` is exported and read nowhere (searched on 14 Nov: src/, scripts/ and test/ name it only where it is defined). Removed. Size: small. Depends on: nothing. Sources: the coordinator's notes of 14 Nov 00:36 ("Found on the way: requestWorkNow in src/live/pipeline.mjs unused export"). [was part 10: named on 14 Nov]
+
+### p10-10-7-r12-row · The checklist's row for R12 says where its two checks run now (the guard checks), not the app's package.json
+
+- **10.7 The checklist's row R12 names a place its checks no longer run** — It says the app's `package.json` runs `finder-moved-selftest` and `harness-moved-selftest`; they now live in the guard checks (`D:/Projekty/shiru-guards`). The row is corrected to say so. Size: small. Depends on: nothing. Sources: the coordinator's notes of 14 Nov 00:34 ("Found on the way (to add to 04-open-work.md)"). [was part 10: named on 14 Nov]
+
+### p10-10-8-reading-wait-limit · A passed full check that owes a reading of its lost rows waits at most 2 hours for it, as every other reading does (not a try)
+
+- **10.8 A full check's reading of its lost rows waits without a time limit** — A head whose passed full check owes a reading of its lost rows by name (`reading_owed`) waits for it with no limit, while every other reading waits at most 2 hours (`HEAD_WAIT_MAX_MIN`, `train.py`). It gets the same limit, and leaving after it is not a try. Size: small (my estimate). Depends on: nothing. Sources: the coordinator's notes of 14 Nov 12:09 ("Open for judges: full-check lost-rows reading wait has no time limit"). [was part 10: named on 14 Nov]
 
 ## B. To build after your answer: 75 tasks, 86 registry items
 
@@ -1742,11 +1779,11 @@ Your words: "can you write all of that to the registry, answer my questions and 
 ## RECONCILIATION
 
 **The sections and the old parts (13 Nov 2026 evening).** The 370 open registry items were in nine parts by state; they now stand in four sections:
-- A. To build: 112 registry items in 76 tasks = part 1: 2 + part 3: 16 + part 4: 11 + part 5: 27 + part 8: 36 + part 9: 20.
+- A. To build: 120 registry items in 85 tasks = part 1: 2 + part 3: 16 + part 4: 11 + part 5: 27 + part 8: 36 + part 9: 20 + part 10: 8.
 - B. To build after your answer: 86 registry items in 75 tasks = part 1: 2 + part 2: 7 + part 3: 7 + part 4: 5 + part 5: 35 + part 6: 3 + part 7: 1 + part 8: 12 + part 9: 14.
 - C. To read or measure: 164 registry items in 135 tasks = part 1: 2 + part 2: 42 + part 3: 11 + part 4: 4 + part 5: 19 + part 6: 24 + part 7: 23 + part 8: 24 + part 9: 15.
 - D. Set-up before the weekend: 8 registry items = part 9: 8.
-- In all: 370 = 112 + 86 + 164 + 8. Tasks: 286 = 76 + 75 + 135 (the weekend list; 13 Nov evening the two wrong-episode tasks became one, and 6.19 and 6.23 moved from C to B because each needs your word).
+- In all: 378 = 120 + 86 + 164 + 8. Tasks: 295 = 85 + 75 + 135 (the weekend list; 13 Nov evening the two wrong-episode tasks became one, and 6.19 and 6.23 moved from C to B because each needs your word).
 - The right-hand column of the table below counts items by their sources; moving items between sections changes none of it.
 
 How each source was carried into this file. "Open items" is what the source itself holds as open; "entries here" is how many distinct items of this file name that source. One item usually has several sources, so the right-hand column does not add up to 271. On 13 Nov 2026 evening 40 items of parts 1 to 7 moved to `08-completed.md`; each figure of the right-hand column is lowered by the moved items whose Sources name that source (counted by script over the moved lines), and the arithmetic stands in the cell.

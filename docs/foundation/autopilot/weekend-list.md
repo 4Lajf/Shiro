@@ -4,12 +4,12 @@ Made by worklist.py render from weekend-list.json. Do not edit by hand. The regi
 
 Started from: app not given, server not given.
 
-**286 tasks in three sections:**
-- To build: 76. Clear work: built, checked and landed on the weekend line, one item at a time.
+**295 tasks in three sections:**
+- To build: 85. Clear work: built, checked and landed on the weekend line, one item at a time.
 - To build after your answer: 75. Each waits for a choice of yours and stays parked until you answer; the question is under the item.
 - To read or measure: 135. Read, measured or prepared only; nothing lands in the code.
 
-## To build (76)
+## To build (85)
 
 ### app-dates · Dates and the clock by the patterns set by hand in Windows (written, not built)
 
@@ -390,6 +390,51 @@ Done means: The five places of ours show whole at 320 pixels, seen in a built ap
 
 Repo: app. Area: app. Registry: 9.13.
 Done means: The five picture-only buttons say their existing words without hovering, seen in a built app.
+
+### p10-10-1-inputs-on-volume · The replay's and the comparison's recorded inputs are put once per account on the rented machines' shared volume, only if the weekend PC's upload is slow
+
+Repo: server. Area: server. Registry: 10.1.
+Done means: Either the measured upload is 40 MB/s or more (not needed), or the replay and the comparison read their inputs from the volume with the same input hashes in run.json as an upload gives; checks pass.
+
+### p10-10-2-weekend-tools-tracked · The three tools that read a comparison's rows by name, sort them into approval classes and wait for the server's full check are kept in git beside the weekend's other tools
+
+Repo: server. Area: server. Registry: 10.2.
+Done means: The three tools are in git under tools/daytona/weekend/ and run from a fresh clone; checks pass.
+
+### p10-10-2b-handbook-weekend-tools · Handbook 04's comparison step names the three reading tools where they are kept in git
+
+Repo: app. Area: coordinator. Registry: 10.2.
+Done means: Handbook 04's step 4 and its tool table name tools/daytona/weekend/ and no .local/matcher/tools path for these three.
+
+### p10-10-3-practice-ground-train · The benchmark's practice weekend lands its work through the train like the real one, instead of pushing with the train-only rule switched off
+
+Repo: app. Area: coordinator. Registry: 10.3.
+Done means: The practice ground keeps the train-only rule on and lands through the train; the kit's and the benchmark's tests pass.
+
+### p10-10-4-two-text-tests-real · Two tests that only read the source text check the behaviour instead: the announce scrape after an inspection, and held: true refused from outside the pipeline's queue
+
+Repo: server. Area: server. Registry: 10.4.
+Done means: Both tests check what the code does, not its text; the pipeline refuses held: true from outside its queue; checks pass. Not live.
+
+### p10-10-5-text-tests-to-behaviour · The 25 server tests that are at least half reading the code's text check the behaviour instead
+
+Repo: server. Area: server. Registry: 10.5.
+Done means: None of the 25 tests reads the code's text for a rule it can check by running it; checks pass.
+
+### p10-10-6-unused-request-work-now · An unused export of the server's pipeline (requestWorkNow) is removed
+
+Repo: server. Area: server. Registry: 10.6.
+Done means: requestWorkNow is gone and nothing read it; checks pass.
+
+### p10-10-7-r12-row · The checklist's row for R12 says where its two checks run now (the guard checks), not the app's package.json
+
+Repo: app. Area: coordinator. Registry: 10.7.
+Done means: R12's row names the place its two checks really run; check.py exits 0.
+
+### p10-10-8-reading-wait-limit · A passed full check that owes a reading of its lost rows waits at most 2 hours for it, as every other reading does (not a try)
+
+Repo: app. Area: coordinator. Registry: 10.8.
+Done means: A head owing the reading of its lost rows waits at most the reading limit, then leaves (not a try); the kit's tests pass.
 
 ## To build after your answer (75)
 
@@ -1445,7 +1490,7 @@ Repo: none. Area: coordinator. Registry: 9.52.
 
 ## Progress
 
-211 to do, 0 being worked on, 0 done, 75 parked (the 75 to build after your answer are parked until you answer).
+220 to do, 0 being worked on, 0 done, 75 parked (the 75 to build after your answer are parked until you answer).
 
 ## Being worked on (0)
 
