@@ -21,7 +21,7 @@ Written 2026-11-12, late evening. This is the list of what you decided, in plain
 
 ## Counts
 
-- Rules in the checklist: **414** (R1 to R412, plus R-ONCE and R128b). Since 13 Nov the checklist is in the repo: `docs/foundation/owner-rules-checklist.md`. All are in this file, each once (checked by a script: missing 0, duplicated 0).
+- Rules in the checklist: **415** (R1 to R413, plus R-ONCE and R128b). Since 13 Nov the checklist is in the repo: `docs/foundation/owner-rules-checklist.md`. All are in this file, each once (checked by a script: missing 0, duplicated 0).
 - By state, counted by the foundation's check on 2026-11-13 at 12:45 over all 364 lines of this file (the 354 checklist rules, N1 to N7 and W1 to W3): **KEPT 156**, **PROCESS 79**, **PARTLY 69**, **NOT BUILT 28**, **BROKEN 13**, **UNCLEAR 10**, **REPLACED 9** (N5 settled at 13:35 the same day). On 2026-11-12 it was KEPT 115, PARTLY 39, BROKEN 7, NOT BUILT 4, PROCESS 54, UNCLEAR 56, REPLACED 5 of 280.
 - What each count means today: KEPT is "in the code", not "seen working" (the line says where it was also seen). PARTLY names its missing part on the line. BROKEN: the 13 are six about which download is tried first (R118, R119, R239, R269, R287, R290: the next matcher version and the ranking work), two about a hand-picked resolution (R233, R286), two about one ready-made list per episode that the app only re-orders (R-ONCE, R99), and R2, R4 and R203 (server data on the PC, made-up numbers, answers under a second). NOT BUILT: 28, of which 13 are your answers of 13 Nov midday and 7 your rulings of that morning.
 - The 10 UNCLEAR: seven aims with no single check (R157, R181, R216, R154, R178, R182, R107), two that need a look at a running app (R7, R174) and one not re-read (R319, what the updater checks). All ten are on your second confirm page (`.local/foundation-choices/choices-2.html`) since 13 Nov 13:35, each with a proposed check.
@@ -753,6 +753,8 @@ From your replies in the coordinator chat. Where one differs from an older line,
 - **The matcher's full check keeps its driver on the live server; the rented-machine driver of R405 is not built.** — "ok it can stay" (to: "Moving the driver onto a rented machine failed on the 10 GB disk limit, measured this morning") (2026-11-14) · R411 · STATE: KEPT (14 Nov 15:22:50: the full check is driven by the live server as before; nothing of R405 was built)
 
 - **Side chats are started without asking him first.** — "start side chats yourself without asaking me" (to: "If you say yes to merging it, I'll have its side chat redo it on top of today's main line first.") (2026-11-14) · R412 · STATE: KEPT (14 Nov 16:24: in the global rules file and its weekend-kit copy, beside R410)
+
+- **A finished branch of a side chat or helper is merged into the main line on this PC without asking him, once its checks pass; a push to GitHub still waits for the whole test and the guard checks.** — "do i have to keep asking afor you to merge the changes or will you be doing that yourself?" (to: "The registry check ... fixed it on its branch. The fix isn't on the main line yet.") (2026-11-14) · R413 · STATE: KEPT (14 Nov 16:25: in the global rules file and its weekend-kit copy, beside R410)
 
 ## Replaced decisions (history)
 
