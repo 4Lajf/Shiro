@@ -97,7 +97,7 @@ or `key-6` today); node for the three content tests.
    `suite: selftests 155/158 passed, check rc 0; suite 1464/1483 pass, 0 fail, 0 cancelled; compose 0`; `compose/report.txt` ends
    `DONE 138 PASS, 0 FAIL` with `PASS GET /status code: the image's codeDigest is this commit's`. "155/158" and "19 skipped" are the
    known state; any `fail` above 0 or a compose code other than 0 is not a pass.
-4. Publish: `git push origin master` (**not run by me**). A push does not deploy (the Coolify resource is on manual deploys).
+4. Publish exactly the checked commit: `git push origin <the checked full sha>:master`, never `git push origin master`: another chat may commit on `master` while the check runs (14 Nov 16:57: a rules-file commit landed on top of the checked `74f4045e` and went out with a plain push; only `CLAUDE.md` differed, its three content tests passed afterwards). A push does not deploy (the Coolify resource is on manual deploys).
 5. Delete the branch and worktree. Deploy is job (c), usually together with other pieces.
 
 **Verified:** `bash tools/daytona/gate-commit.sh notasha` refuses with exit 3 (**ran**). `tools/daytona/py tools/daytona/run_selftests.py --help`
