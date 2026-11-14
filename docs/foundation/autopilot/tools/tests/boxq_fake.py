@@ -151,6 +151,8 @@ class Base(unittest.TestCase):
     def submit(self, kind='suite', commit=SHA, tree=TREE, item='p1', **args):
         if kind == 'fullcheck':
             args.setdefault('prev_side', 's7757bc1b')   # server-gate.sh refuses a check without --prev-side
+        if kind in ('selftests', 'suite', 'compose', 'load'):
+            args.setdefault('tools_commit', TOOLS_SHA)   # their tools run from the pinned tools commit
         jid, line = self.q.submit(kind, 'server', commit, args, item=item, tree=tree, full_commit=commit)
         self.assertIsNotNone(jid, line)
         return jid

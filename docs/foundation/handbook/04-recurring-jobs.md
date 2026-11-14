@@ -225,11 +225,12 @@ inputs on the PC (`<server>/data/rebuild/rebuild-1109/frozen`, `<server>/data/pa
 On the weekend PC steps 2-5 go only through the job queue (`pool.py` there refuses a machine unless `BOXQ_JOB` names a
    running queue job), as below; on a weekend place the train submits them itself (`train.py tick`). `<kit>` is
    `<app>/docs/foundation/autopilot/tools`. Each `submit` prints the job id as its last word; `python <kit>/boxq.py wait <id>`
-   blocks until its result `<kit>/../state/boxq/done/<id>/result.json` (class passed, failed, infra, hold, stuck or ready;
+   blocks until its result `<kit>/../state/boxq/done/<id>/result.json` (class passed, failed, infra, hold, stuck, ready or refused (a tool refusing its own arguments: no retry);
    machine failures are rerun by the queue, never a try). The accounts come from `pool.env` (a5 and a6).
 2. **Self-tests and suite on a rented machine:** `python <kit>/boxq.py submit --kind suite --repo server --commit <sha> --item <item>`
-   (`run_selftests.py --index-tests` on the commit's exact tree; when its matcher code differs from its pin, a throwaway pin is laid
-   over the machines' archive, never committed; `--kind selftests` for the self-tests alone; `--kind content` for the three content
+   (`run_selftests.py --index-tests` on the commit's exact tree, the tool itself from the pinned tools commit
+   `boxq_tools_commit`; when its matcher code differs from its pin, a throwaway pin is laid
+   over the machines' archive, never committed (`--arg overlay=off` runs without it); `--kind selftests` for the self-tests alone; `--kind content` for the three content
    tests on the PC and `--kind compose` for the container test). Pass: class passed. A changed assert count is excused only by an
    exact entry of `state/train/server-frozen-exceptions.json` (test, pass state, assert count, piece); otherwise it is named and
    re-frozen with the version (step 6). A red is rerun once on fresh machines (only the failing tests) before it counts. About

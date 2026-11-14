@@ -23,10 +23,13 @@ Usage:
                                           lift the pause of the matcher's full checks after a hold
   boxq.py set-upload-rate <MB/s>          the PC's measured upload rate (sets how many upload-heavy jobs run at once)
 
+Every kind but content and fullcheck runs its tool from a worktree of the pinned tools commit (--arg tools_commit, else
+the setting boxq_tools_commit) and gives it the commit under test as --commit: an older commit's own copy of a tool may
+lack today's options. content runs in the commit's own worktree (its own tests); fullcheck as below.
 Kinds (the plan's section B): content (the server's three content tests on the PC), selftests and suite
 (run_selftests.py, suite with --index-tests; the throwaway pin overlaid when the commit's matcher code differs from its
-pin; self-test count changes excused only by exact entries of the exceptions file), compose (coolify_compose_test.py,
-same overlay), replay (tools/daytona/weekend/ab.sh), parity (run_pipeline_parity.py), fullcheck (the server's full
+pin, unless --arg overlay=off; self-test count changes excused only by exact entries of the exceptions file), compose
+(coolify_compose_test.py, same overlay), replay (tools/daytona/weekend/ab.sh), parity (run_pipeline_parity.py), fullcheck (the server's full
 check through tools/daytona/server_job.sh gate/status: its attempt id from the start's "attempt <id>" line, its result
 from exit.json or an early "EXIT=<code> ATTEMPT=<id>" line of that attempt, the verdict from <job>/verdict/gate-all-<side>.json;
 never --keep-prev, so after a PASS only the new side stays unpacked and the next check unpacks the previous one), local (a large readout on the PC, one at a time), load
@@ -42,7 +45,8 @@ that take --job-label (coolify_compose_test.py, run_load.py) get exactly <kind>-
 with that job label (and owner=release-index) is swept for them.
 
 Exit codes: 0 fine (wait: passed or ready), 1 failed (wait: the job failed), 2 refused because the work is stopped,
-3 bad usage, 4 the tool itself broke; wait also: 5 hold, 6 stuck, 7 infra (cancelled), 8 no result within --timeout-min.
+3 bad usage, 4 the tool itself broke; wait also: 5 hold, 6 stuck, 7 infra (cancelled), 8 no result within --timeout-min,
+9 refused (the tool refused its own arguments: exit 2 before any machine or run record; no retry, the item waits).
 Environment: AUTOPILOT_DIR (the kit folder), AUTOPILOT_NOW (the clock, tests), AUTOPILOT_SERVER_REPO, SHIRU_POOL_ENV,
 SHIRU_POOL_ACCOUNTS / SHIRU_POOL_KEYFILES (win over pool.env), BOXQ_WT_ROOT, BOXQ_OUT_ROOT, BOXQ_QUOTA_VCPU,
 BOXQ_UPLOAD_MB_S, RI_SERVER_SSH, RI_SERVER_CONTAINER.
@@ -67,7 +71,7 @@ import hb  # noqa: E402
 import stopflag  # noqa: E402
 
 KINDS = ('content', 'selftests', 'suite', 'compose', 'replay', 'parity', 'fullcheck', 'local', 'load')
-CLASSES = ('passed', 'failed', 'infra', 'hold', 'stuck', 'ready')
+CLASSES = ('passed', 'failed', 'infra', 'hold', 'stuck', 'ready', 'refused')
 MACHINE_KINDS = ('selftests', 'suite', 'compose', 'replay', 'parity', 'load')
 UPLOAD_HEAVY = ('replay', 'parity')
 # Per-account limits on jobs of one kind at once (each limit's peak sum stays at or under 96 vCPU).
@@ -75,15 +79,18 @@ KIND_LIMIT = {'replay': 2, 'parity': 2, 'suite': 4, 'selftests': 4, 'compose': 2
 # Arguments each kind takes (anything else is refused, so a typo never makes a different job).
 KIND_ARGS = {
     'content': set(),
-    'selftests': {'boxes', 'exceptions'},
-    'suite': {'boxes', 'exceptions'},
-    'compose': set(),
+    'selftests': {'boxes', 'exceptions', 'tools_commit', 'overlay'},
+    'suite': {'boxes', 'exceptions', 'tools_commit', 'overlay'},
+    'compose': {'tools_commit', 'overlay'},
     'replay': {'ctl', 'pairs', 'frozen', 'machines', 'deadline_min', 'tools_commit', 'max_spend'},
     'parity': {'pack', 'frozen', 'boxes', 'deadline_min', 'max_spend', 'tools_commit'},
     'fullcheck': {'prev_side', 'tools_commit', 'allowlist_upto', 'n'},
     'local': {'cmd', 'cwd', 'limit_min'},
-    'load': {'data', 'levels', 'max_spend'},
+    'load': {'data', 'levels', 'max_spend', 'tools_commit'},
 }
+# Kinds whose tool runs from a worktree of the pinned tools commit (boxq_tools_commit) and is given the commit under
+# test as --commit: an older commit's own copy of the tool may lack today's options (28842cf1 has no --overlay).
+TOOLS_KINDS = ('selftests', 'suite', 'compose', 'replay', 'parity', 'load')
 KIND_NEEDS = {'replay': ('ctl', 'pairs', 'frozen'), 'parity': ('pack', 'frozen'), 'fullcheck': ('tools_commit',),
               'local': ('cmd',), 'load': ('data',)}
 COMMON_ARGS = {'again'}   # --arg again=N: a new run of a job that already has a result
@@ -1053,6 +1060,10 @@ class Queue:
                                 'weekend\'s set-up)' % (kind, key, cfg_key))
                 args[key] = str(v)
 
+        if kind in ('selftests', 'suite', 'compose', 'load'):
+            need('tools_commit', 'boxq_tools_commit')
+            if kind != 'load' and str(args.get('overlay', 'on')).lower() not in ('on', 'off'):
+                raise Usage('--arg overlay= is on (the default) or off, not %r' % args.get('overlay'))
         if kind == 'replay':
             if control and not args.get('ctl'):
                 args['ctl'] = control
@@ -1347,6 +1358,9 @@ class Queue:
                'intermittent': list((read_json(self.p('intermittent.json'), {}) or {}).keys())}
         if kind == 'fullcheck':
             return self.fullcheck_started(job, rc, log_text)
+        why = self.tool_refused(job, rc, log_text)
+        if why:
+            return self.refused(job, why)
         if kind in ('selftests', 'suite'):
             o = read_selftests(a['out'], rc, log_text, kind, ctx)
         elif kind == 'compose':
@@ -1362,6 +1376,48 @@ class Queue:
         else:
             o = outcome('passed' if rc == 0 else 'failed', 'exit %s' % rc)
         return self.settle(job, o)
+
+    def tool_refused(self, job, rc, log_text):
+        """The tool's own refusal, or None: exit 2 with an argument error (argparse's "usage:" and "error:", or its
+        own "refused:" line), no run record written and no machine of the job's on its account. Not a machine failure."""
+        if rc != 2 or job['kind'] not in MACHINE_KINDS:
+            return None
+        a = job.get('attempt') or {}
+        out = Path(a.get('out') or '.')
+        records = [out / 'run.json']
+        if job['kind'] == 'replay':
+            records = [out / ('%s-%s' % (a.get('ab_name'), arm)) / 'run.json' for arm in ('ctl', 'arm')]
+        if any(r.exists() for r in records):
+            return None
+        lines = [l.strip() for l in (log_text or '').splitlines() if l.strip()]
+        own = re.compile(r'^(\d\d:\d\d:\d\d )?refused: ')      # the tools' own refusal line (their log() adds the time)
+        said = [l for l in lines if re.search(r'^\S+: error: |^error: ', l) or own.search(l)]
+        if not said or not (any(l.startswith('usage: ') for l in lines) or any(own.search(l) for l in said)):
+            return None
+        acct = a.get('account')
+        if acct and job['kind'] in MACHINE_KINDS:
+            tag, exact = job_tag(job['id']), a.get('job_label')
+            for m in self.live(acct) or []:
+                lab = m.get('labels') or {}
+                if lab.get('owner') in OWNERS and ((exact and lab.get('job') == exact) or tag in str(lab.get('job', ''))):
+                    return None   # a machine was made: not a refusal before any work
+        return said[-1][:300]
+
+    def refused(self, job, why):
+        """A tool refused its own arguments: no retry, not counted against the account, one ledger finding; the job
+        ends "refused" and its item waits (the coordinator fixes the call or the tool, then asks again)."""
+        a = job.get('attempt') or {}
+        rec = {'n': job.get('n'), 'phase': job.get('phase'), 'account': a.get('account'), 'started': a.get('started'),
+               'ended': iso(), 'class': 'refused', 'next': None, 'detail': why, 'log': a.get('log'), 'out': a.get('out'),
+               'spend': None}
+        job.setdefault('history', []).append(rec)
+        self.event(job['id'], 'attempt', n=rec['n'], phase=rec['phase'], cls='refused', next=None, detail=why)
+        self.finding('The %s tool refused its own arguments for job %s (item %s, %s): %s; not a machine failure, not '
+                     'retried; the item waits until the call or the tool is fixed (then --arg again=N)' % (
+                         job['kind'], job['id'], job.get('item'), job['commit'][:12], why[:200]),
+                     'boxq job %s' % job['id'], key='refused-%s' % job['id'])
+        return self.finish(job, 'running', 'refused', 'the tool refused its own arguments (exit 2, no machine, no run '
+                           'record): %s' % why)
 
     def settle(self, job, o):
         """What follows one attempt's reading."""
@@ -1447,6 +1503,8 @@ class Queue:
             'attempts': len(hist), 'infra_retries': job.get('infra', 0)}
         if cancelled:
             result['cancelled'] = True
+        if str((job.get('args') or {}).get('overlay', 'on')).lower() == 'off':
+            result['overlay'] = 'off'   # run without the throwaway pin on purpose
         if data:
             for k in ('owed', 'reading_owed', 'report', 'excused', 'refused', 'failing_selftests', 'failing_index',
                       'server_job', 'side', 'free_disk_gb', 'out', 'rows_hash', 'changed_rows'):
@@ -1576,7 +1634,10 @@ class Queue:
             a['worktree'] = None
 
     def overlay(self, job, repo):
-        """The throwaway pin when the commit's matcher code differs from its pin, else None (nothing is committed)."""
+        """The throwaway pin when the commit's matcher code differs from its pin, else None (nothing is committed).
+        --arg overlay=off: never (for the proof that without it exactly the version test and the copy check fail)."""
+        if str((job.get('args') or {}).get('overlay', 'on')).lower() == 'off':
+            return None
         rc1, pin_text = self.out.git(repo, 'show', '%s:%s' % (job['commit'], PIN_PATH))
         rc2, man_text = self.out.git(repo, 'show', '%s:%s' % (job['commit'], MANIFEST_PATH))
         if rc1 != 0 or rc2 != 0:
@@ -1611,7 +1672,7 @@ class Queue:
         argv, cwd, wt = None, None, None
         args = job.get('args') or {}
         if kind in ('content', 'selftests', 'suite', 'compose', 'parity', 'replay', 'load'):
-            at = args.get('tools_commit') if kind in ('replay', 'parity') and args.get('tools_commit') else job['commit']
+            at = args.get('tools_commit') if kind in TOOLS_KINDS and args.get('tools_commit') else job['commit']
             wt = self.worktree(job, repo, at)
             cwd = wt
         if kind == 'content':
@@ -2182,7 +2243,7 @@ def parse_kv(items):
     return out
 
 
-EXIT_BY_CLASS = {'passed': 0, 'ready': 0, 'failed': 1, 'hold': 5, 'stuck': 6, 'infra': 7}
+EXIT_BY_CLASS = {'passed': 0, 'ready': 0, 'failed': 1, 'hold': 5, 'stuck': 6, 'infra': 7, 'refused': 9}
 
 
 def cmd_wait(q, a):
