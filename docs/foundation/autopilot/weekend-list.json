@@ -1266,11 +1266,12 @@
    "proof_marker": [
     "FULLCHECK_EXIT=0"
    ],
-   "start_from": "commits a9c38bbb (Pokemon season folders) and 7459f968 (past the try limit) in .local/parked-work/server-matcher-next-version.bundle, ref refs/heads/claude/matcher-next-pin-r28 (head a98923bd); fetch it with git fetch <bundle> refs/heads/claude/matcher-next-pin-r28:refs/heads/<name>",
+   "start_from": "commit d0c4af2b, two commits on p4-4-8's rebuilt start bcb83a47 (14 Nov): 7459f968 with its .env.example hunk left out and exactSinglesPastLimit set in src/live/pipeline.mjs with no environment read, and its test appended beside the fix version's test at the same place; then a9c38bbb, which needs 82edf44e's code (p4-4-8). Ref refs/archive/parked-rebuilt/p4-4-4-parked-version-pieces, bundle .local/parked-work/server-rebuilt-p4-4-4-parked-version-pieces.bundle (in the server repo; or git fetch <bundle> refs/archive/parked-rebuilt/p4-4-4-parked-version-pieces:refs/heads/<name>). Its content tests and its own tests pass on it (14 Nov, PC). The old start: commits a9c38bbb and 7459f968 in .local/parked-work/server-matcher-next-version.bundle",
    "after": [
-    "matcher-later-seasons"
+    "matcher-later-seasons",
+    "p4-4-8-joined-short-episodes"
    ],
-   "after_why": "A matcher version is built on top of the one before it; matcher-next-version and matcher-later-seasons come first.",
+   "after_why": "A matcher version is built on top of the one before it; matcher-next-version and matcher-later-seasons come first. p4-4-8 too, a code link found on 14 Nov: the start commit a9c38bbb uses 82edf44e's per-file lengths (measuredPerFile, needsPerFileLengths) and does not apply without it.",
    "done_means": "Pokemon's first series and Monogatari Series Second Season 6 deliver in a replay of the version built on today's; full check passed; not switched on.",
    "paths_note": "src/live/pipeline.mjs added for the parallel weekend (PLAN-v10 section 0): the start commit 7459f968 changes it. .env.example stays forbidden (red line 15).",
    "start_from_note": "When the start commit 7459f968 is rebuilt onto the weekend base (PLAN-final.md point 5): its .env.example hunks are dropped (red line 15; this item's own \"if a piece needs a new switch, it has none; the switch is left out\"), and its RI_EXACT_SINGLES read in src/live/pipeline.mjs is made unconditional: the option (exactSinglesPastLimit: true) is always passed, with no process.env read. The three content tests (no-shiru-paths, no-committed-secrets, env-example) run on the rebuilt start commit; a file outside this item's paths or behind a red line parks it."
@@ -1321,7 +1322,7 @@
     "\"yeah currated download should not win if its oversized\" (12 Nov, commit 414de354)",
     "\"Taken automatically when nothing else exists.\" (R279, 13 Nov, his pick on the confirm page)"
    ],
-   "start_from": "commit 414de354 in .local/parked-work/server-matcher-next-version.bundle (ref refs/heads/claude/matcher-next-pin-r28); its replay of 6,429 episodes: 827 change download, 0 lose it",
+   "start_from": "commit 3928da51 (414de354 rebuilt on server master cb3b9330, 14 Nov: its .env.example hunk left out, curatedYieldsToSize set in src/live/pipeline.mjs with no environment read; the rest applied, MANIFEST.json merged by the train's resolver). Ref refs/archive/parked-rebuilt/p4-4-6-oversized-curated, bundle .local/parked-work/server-rebuilt-p4-4-6-oversized-curated.bundle (in the server repo; or git fetch <bundle> refs/archive/parked-rebuilt/p4-4-6-oversized-curated:refs/heads/<name>). Its content tests and its own tests pass on it (14 Nov, PC). The old start: commit 414de354 in .local/parked-work/server-matcher-next-version.bundle; its replay of 6,429 episodes: 827 change download, 0 lose it",
    "after": null,
    "after_why": null,
    "done_means": "Built on today's version with both halves of your rule held by tests; the release window's order and reasons unchanged; the ten examples written; full check passed; not switched on.",
@@ -1369,7 +1370,7 @@
    "proof_marker": [
     "FULLCHECK_EXIT=0"
    ],
-   "start_from": "commit 82edf44e in .local/parked-work/server-matcher-next-version.bundle (ref refs/heads/claude/matcher-next-pin-r28)",
+   "start_from": "commit bcb83a47 (82edf44e rebuilt on server master cb3b9330, 14 Nov: applied with only the copy's record MANIFEST.json merged by the train's resolver); ref refs/archive/parked-rebuilt/p4-4-8-joined-short-episodes, bundle .local/parked-work/server-rebuilt-p4-4-8-joined-short-episodes.bundle (in the server repo; or git fetch <bundle> refs/archive/parked-rebuilt/p4-4-8-joined-short-episodes:refs/heads/<name>). Its content tests and its own tests pass on it (14 Nov, PC). The old start: commit 82edf44e in .local/parked-work/server-matcher-next-version.bundle",
    "after": null,
    "after_why": null,
    "done_means": "The file records read off the server, the 316-episode replay read by name, full check passed; not switched on.",
@@ -1416,7 +1417,7 @@
    "proof_marker": [
     "GATE_EXIT=0"
    ],
-   "start_from": "commit e7c1e59f in .local/parked-work/server-matcher-next-version.bundle (ref refs/heads/claude/matcher-next-pin-r28)",
+   "start_from": "commit 2cff3955 (e7c1e59f rebuilt on server master cb3b9330, 14 Nov: applied, MANIFEST.json merged by the train's resolver). Ref refs/archive/parked-rebuilt/p4-4-11-list-maker-given, bundle .local/parked-work/server-rebuilt-p4-4-11-list-maker-given.bundle (in the server repo; or git fetch <bundle> refs/archive/parked-rebuilt/p4-4-11-list-maker-given:refs/heads/<name>). Its content tests pass; its own test test/order-given.test.mjs FAILS on today's clock and passes with the clock set to 12 Nov 20:00: part 1 of test/lib/order-given-run.mjs reads the stores with the real clock and its seeder check is dated 12 Nov 19:00, older than a day now. Fix the test's dates first (the item's own work). The old start: commit e7c1e59f in .local/parked-work/server-matcher-next-version.bundle",
    "done_means": "The list maker takes what it reads as an argument; every list the same as before; checks pass. Not live.",
    "files_in_copy": "In the copy (added after the confirming audit of 13 Nov): the 300 recorded episodes of the before-and-after comparison: the server repo's `data/harness/tmp/load/pass/pairs-orders300.txt`; the 291 MB answers pack: the server repo's `data/kept/answers-pipeline-20261109-275bddf2/`."
   },
@@ -1642,7 +1643,7 @@
    "his_words": [
     "\"yeah remove\" (2026-11-11, R189)"
    ],
-   "start_from": "the 6 commits of .local/parked-work/server-screens-out.bundle, ref refs/archive/parked/claude/screens-out-on-r10-1112 (head 6f4251c9), built on an older server state: the copy's list and counts are made again on today's",
+   "start_from": "commit 3eac6bfc, six commits on p4-4-8's rebuilt start bcb83a47 (its after; 14 Nov): five applied with only MANIFEST.json merged by the train's resolver; the frozen self-test counts (b76426b6) did not apply and were laid over today's frozen file by script (the five changed rows had the same counts as the bundle's base, so the bundle's measured counts were written: 157 tests, 154 pass, 84,521 asserts) — NOT measured on this tree: a self-test run must confirm or re-freeze. Ref refs/archive/parked-rebuilt/p4-4-17-screens-out, bundle .local/parked-work/server-rebuilt-p4-4-17-screens-out.bundle (in the server repo; or git fetch <bundle> refs/archive/parked-rebuilt/p4-4-17-screens-out:refs/heads/<name>). Its content tests and its own tests pass on it (14 Nov, PC). The old start: the 6 commits of .local/parked-work/server-screens-out.bundle (head 6f4251c9)",
    "after": [
     "p4-4-8-joined-short-episodes"
    ],
@@ -3344,6 +3345,506 @@
     "TEST_EXIT=0",
     "GUARDS_EXIT=0"
    ]
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "Anything at all while the weekend PC's measured upload is 40 MB/s or more: then the item is closed as not needed, with that measurement in its proof log",
+    "The recorded inputs themselves: they are read, never changed",
+    "The live server"
+   ],
+   "id": "p10-10-1-inputs-on-volume",
+   "title": "The replay's and the comparison's recorded inputs are put once per account on the rented machines' shared volume, only if the weekend PC's upload is slow",
+   "registry": [
+    "10.1"
+   ],
+   "decisions": [
+    "R400",
+    "R407"
+   ],
+   "repo": "server",
+   "owner": "server",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 6,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "tools/daytona/run_pipeline_rebuild.py",
+    "tools/daytona/run_pipeline_parity.py",
+    "tools/daytona/test_*.py",
+    "tools/daytona/weekend/**"
+   ],
+   "check": "First the weekend PC's upload is measured (a timed upload of one input folder through boxq); at 40 MB/s or more the item stops there, not needed. Under it: a commit on the server repo's weekend line tagged [item:p10-10-1-inputs-on-volume] that gives tools/daytona/run_pipeline_rebuild.py and run_pipeline_parity.py an --inputs-from-volume switch (the inputs staged once per account on its volume, then read from there); a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b); and one paid replay and one comparison through boxq with the switch whose run.json input hashes equal those of the same runs without it. Not deployed.",
+   "proof_needed": "log",
+   "proof_marker": [
+    "GATE_EXIT=0"
+   ],
+   "done_means": "Either the measured upload is 40 MB/s or more (not needed), or the replay and the comparison read their inputs from the volume with the same input hashes in run.json as an upload gives; checks pass."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "What the tools compute: they are moved as they are, with only their paths made to work from a fresh clone",
+    "The live server"
+   ],
+   "id": "p10-10-2-weekend-tools-tracked",
+   "title": "The three tools that read a comparison's rows by name, sort them into approval classes and wait for the server's full check are kept in git beside the weekend's other tools",
+   "registry": [
+    "10.2"
+   ],
+   "decisions": [
+    "R400"
+   ],
+   "repo": "server",
+   "owner": "server",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 2,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "tools/daytona/weekend/**",
+    "scripts/owner-approval-classes.py",
+    "tools/daytona/test_*.py"
+   ],
+   "check": "A commit on the server repo's weekend line tagged [item:p10-10-2-weekend-tools-tracked] that puts parity_rows_by_name.py and gate-wait-1113.sh (today only in the server's .local/matcher/tools/) and the owner-approval classes script (today scripts/owner-approval-classes.py) under tools/daytona/weekend/, each run once from a fresh clone with no .local read; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b). Not deployed.",
+   "proof_needed": "log",
+   "proof_marker": [
+    "GATE_EXIT=0"
+   ],
+   "done_means": "The three tools are in git under tools/daytona/weekend/ and run from a fresh clone; checks pass."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "What the step does: only the paths it names"
+   ],
+   "id": "p10-10-2b-handbook-weekend-tools",
+   "title": "Handbook 04's comparison step names the three reading tools where they are kept in git",
+   "registry": [
+    "10.2"
+   ],
+   "decisions": [],
+   "repo": "app",
+   "owner": "coordinator",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 0.5,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "docs/foundation/handbook/04-recurring-jobs.md"
+   ],
+   "after": [
+    "p10-10-2-weekend-tools-tracked"
+   ],
+   "after_why": "The step can only point at the tools once they are in the server repo's git.",
+   "check": "A commit on the app repo's weekend line tagged [item:p10-10-2b-handbook-weekend-tools] that points handbook 04, job e step 4 and its table of tool paths at tools/daytona/weekend/; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a).",
+   "proof_needed": "log",
+   "proof_marker": [
+    "TEST_EXIT=0",
+    "GUARDS_EXIT=0"
+   ],
+   "done_means": "Handbook 04's step 4 and its tool table name tools/daytona/weekend/ and no .local/matcher/tools path for these three."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [
+    "docs/foundation/autopilot/bench/",
+    "docs/foundation/autopilot/tools/"
+   ],
+   "may_touch_red_why": "The practice ground is made by the benchmark (bench/level3_sandbox/make_sandbox.py) and lands through the kit's own train (tools/train.py).",
+   "must_not_touch": [
+    "config.json's only_train_lands on the real weekend: it stays true",
+    "Running level 3 itself: not run (R401); its practice ground is only made and checked by its own tests"
+   ],
+   "id": "p10-10-3-practice-ground-train",
+   "title": "The benchmark's practice weekend lands its work through the train like the real one, instead of pushing with the train-only rule switched off",
+   "registry": [
+    "10.3"
+   ],
+   "decisions": [
+    "R400",
+    "R401"
+   ],
+   "repo": "app",
+   "owner": "coordinator",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 4,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "docs/foundation/autopilot/bench/**",
+    "docs/foundation/autopilot/tools/train.py",
+    "docs/foundation/autopilot/tools/tests/**"
+   ],
+   "check": "A commit on the app repo's weekend line tagged [item:p10-10-3-practice-ground-train]: make_sandbox.py no longer sets only_train_lands to false, and the practice ground's helpers land through train.py join; the kit suite (python -m unittest discover -s docs/foundation/autopilot/tools/tests) and the benchmark's own tests pass, with a test that fails when the practice ground switches the rule off; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a).",
+   "proof_needed": "log",
+   "proof_marker": [
+    "TEST_EXIT=0",
+    "GUARDS_EXIT=0"
+   ],
+   "done_means": "The practice ground keeps the train-only rule on and lands through the train; the kit's and the benchmark's tests pass."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "What the pipeline answers for any episode: the refusal is for a caller outside the queue only",
+    "answerNow's own list, the one place allowed to pass held: true"
+   ],
+   "id": "p10-10-4-two-text-tests-real",
+   "title": "Two tests that only read the source text check the behaviour instead: the announce scrape after an inspection, and held: true refused from outside the pipeline's queue",
+   "registry": [
+    "10.4"
+   ],
+   "decisions": [],
+   "repo": "server",
+   "owner": "server",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 4,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "test/announce-scrape-inspect.test.mjs",
+    "test/held-one-caller.test.mjs",
+    "test/lib/**",
+    "src/live/pipeline.mjs"
+   ],
+   "check": "A commit on the server repo's weekend line tagged [item:p10-10-4-two-text-tests-real]: test/announce-scrape-inspect.test.mjs runs inspect() on a recorded case and checks the scrape's answer; src/live/pipeline.mjs refuses held: true from a caller outside its queue and test/held-one-caller.test.mjs calls it so and sees the refusal (each test fails without its change); a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b). Not deployed.",
+   "proof_needed": "log",
+   "proof_marker": [
+    "GATE_EXIT=0"
+   ],
+   "done_means": "Both tests check what the code does, not its text; the pipeline refuses held: true from outside its queue; checks pass. Not live."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "What any rule decides: only how its test checks it",
+    "A test's behaviour checks that already exist: they stay"
+   ],
+   "id": "p10-10-5-text-tests-to-behaviour",
+   "title": "The 25 server tests that are at least half reading the code's text check the behaviour instead",
+   "registry": [
+    "10.5"
+   ],
+   "decisions": [],
+   "repo": "server",
+   "owner": "server",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 16,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "test/adult-blocked-list.test.mjs",
+    "test/anilist-genres.test.mjs",
+    "test/api-schema.test.mjs",
+    "test/ask-range.test.mjs",
+    "test/catalog-titles.test.mjs",
+    "test/counted-first.test.mjs",
+    "test/error-texts.test.mjs",
+    "test/existence-any-listed.test.mjs",
+    "test/floor-curated.test.mjs",
+    "test/job-lanes.test.mjs",
+    "test/lines.test.mjs",
+    "test/list-make-no-proving.test.mjs",
+    "test/live-delivered-pairs.test.mjs",
+    "test/n3-fail-open.test.mjs",
+    "test/name-without-standing.test.mjs",
+    "test/nzb-files-first.test.mjs",
+    "test/nzb-unusable.test.mjs",
+    "test/seadex-rung.test.mjs",
+    "test/seeded-blocker.test.mjs",
+    "test/serving-no-screen-modules.test.mjs",
+    "test/size-own-files.test.mjs",
+    "test/stop-verified.test.mjs",
+    "test/trusted-by.test.mjs",
+    "test/trusted-name-window.test.mjs",
+    "test/uncounted-holds-no-usenet.test.mjs",
+    "test/lib/**",
+    "test/fixtures/**"
+   ],
+   "check": "Commits on the server repo's weekend line tagged [item:p10-10-5-text-tests-to-behaviour], one per test or small group: each named test's text-reading parts replaced by calls of the code on recorded or built cases (each new check fails when the rule it checks is undone); a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on the last commit (handbook 04, job b). Not deployed.",
+   "proof_needed": "log",
+   "proof_marker": [
+    "GATE_EXIT=0"
+   ],
+   "done_means": "None of the 25 tests reads the code's text for a rule it can check by running it; checks pass."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "Anything else in src/live/pipeline.mjs"
+   ],
+   "id": "p10-10-6-unused-request-work-now",
+   "title": "An unused export of the server's pipeline (requestWorkNow) is removed",
+   "registry": [
+    "10.6"
+   ],
+   "decisions": [],
+   "repo": "server",
+   "owner": "server",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 0.5,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "src/live/pipeline.mjs"
+   ],
+   "check": "A commit on the server repo's weekend line tagged [item:p10-10-6-unused-request-work-now] that removes `export const requestWorkNow` (src/live/pipeline.mjs, line 2316 on master cb3b9330) after a search of src/, scripts/, test/ and tools/ finds no reader; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b). Not deployed.",
+   "proof_needed": "log",
+   "proof_marker": [
+    "GATE_EXIT=0"
+   ],
+   "done_means": "requestWorkNow is gone and nothing read it; checks pass."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [
+    "docs/foundation/owner-rules-checklist.md"
+   ],
+   "may_touch_red_why": "The row to correct is in the checklist itself; only its check column changes, not the rule or his words.",
+   "must_not_touch": [
+    "R12's rule and his words: only where its check runs"
+   ],
+   "id": "p10-10-7-r12-row",
+   "title": "The checklist's row for R12 says where its two checks run now (the guard checks), not the app's package.json",
+   "registry": [
+    "10.7"
+   ],
+   "decisions": [
+    "R12"
+   ],
+   "repo": "app",
+   "owner": "coordinator",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 0.5,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "docs/foundation/owner-rules-checklist.md"
+   ],
+   "check": "A commit on the app repo's weekend line tagged [item:p10-10-7-r12-row] whose only change is R12's check column naming where finder-moved-selftest and harness-moved-selftest run now (read in the guard checks folder D:/Projekty/shiru-guards first); python -I docs/foundation/check.py exits 0; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a).",
+   "proof_needed": "log",
+   "proof_marker": [
+    "TEST_EXIT=0",
+    "GUARDS_EXIT=0"
+   ],
+   "done_means": "R12's row names the place its two checks really run; check.py exits 0."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [
+    "docs/foundation/autopilot/tools/"
+   ],
+   "may_touch_red_why": "The wait is decided in the train itself (tools/train.py).",
+   "must_not_touch": [
+    "A first reading's own 2-hour limit (train_head_wait_max_min): unchanged",
+    "Leaving after the limit is not a try"
+   ],
+   "id": "p10-10-8-reading-wait-limit",
+   "title": "A passed full check that owes a reading of its lost rows waits at most 2 hours for it, as every other reading does (not a try)",
+   "registry": [
+    "10.8"
+   ],
+   "decisions": [
+    "R400"
+   ],
+   "repo": "app",
+   "owner": "coordinator",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 2,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "docs/foundation/autopilot/tools/train.py",
+    "docs/foundation/autopilot/tools/tests/**"
+   ],
+   "check": "A commit on the app repo's weekend line tagged [item:p10-10-8-reading-wait-limit]: in train.py a head whose passed full check says reading_owed leaves after train_head_wait_max_min (default 120 minutes, stop time not counted), not as a try, with a test that fails without it; the kit suite (python -m unittest discover -s docs/foundation/autopilot/tools/tests) passes; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a).",
+   "proof_needed": "log",
+   "proof_marker": [
+    "TEST_EXIT=0",
+    "GUARDS_EXIT=0"
+   ],
+   "done_means": "A head owing the reading of its lost rows waits at most the reading limit, then leaves (not a try); the kit's tests pass."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [
+    "docs/foundation/check.py",
+    "docs/foundation/autopilot/tools/"
+   ],
+   "may_touch_red_why": "The fault is in check.py's call of the list check (autopilot/tools/registry_sync.py).",
+   "must_not_touch": [
+    "What the list check compares: only which folder check.py points it at"
+   ],
+   "id": "p10-10-9-check-py-kit-folder",
+   "title": "The foundation's own check checks the repo's own pages even when a run has pointed the kit at another folder",
+   "registry": [
+    "10.9"
+   ],
+   "decisions": [
+    "R378",
+    "R388"
+   ],
+   "repo": "app",
+   "owner": "coordinator",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 1,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "docs/foundation/check.py",
+    "docs/foundation/autopilot/tools/registry_sync.py",
+    "docs/foundation/autopilot/tools/tests/**"
+   ],
+   "check": "A commit on the app repo's weekend line tagged [item:p10-10-9-check-py-kit-folder]: python -I docs/foundation/check.py exits 0 with AUTOPILOT_DIR set to an empty folder (it exits 1 on master 8d72a14dc: \"the work list <folder>/weekend-list.json does not exist\", read 14 Nov), and still exits 1 when the repo's own list and registry differ, with a test of both; the kit suite passes; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a).",
+   "proof_needed": "log",
+   "proof_marker": [
+    "TEST_EXIT=0",
+    "GUARDS_EXIT=0"
+   ],
+   "done_means": "check.py checks the repo's own list and registry wherever AUTOPILOT_DIR points; its tests pass."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [
+    "docs/foundation/autopilot/tools/"
+   ],
+   "may_touch_red_why": "The order of the places is decided in the train itself (tools/train.py).",
+   "must_not_touch": [
+    "Matcher places: never moved (their full check costs about 68 minutes)",
+    "A moved place is rebuilt by script; moving it is not a try"
+   ],
+   "id": "p10-10-10-not-ready-head-moved",
+   "title": "A head of the train that is not ready no longer blocks the places behind it: it moves behind ready places whose checks take under 30 minutes",
+   "registry": [
+    "10.10"
+   ],
+   "decisions": [
+    "R400",
+    "R403"
+   ],
+   "repo": "app",
+   "owner": "coordinator",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 6,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "docs/foundation/autopilot/tools/train.py",
+    "docs/foundation/autopilot/tools/tests/**",
+    "docs/foundation/autopilot/bench/**"
+   ],
+   "check": "A commit on the app repo's weekend line tagged [item:p10-10-10-not-ready-head-moved]: train.py tick moves a not-ready head (a reading or look owed after a rebuild) behind ready app and server places that do not depend on it, rebuilding them by script (readings carried over by hash), never a matcher place; a head waiting more than 2 hours leaves (not a try); tests that fail without it, and benchmark level 1's \"a not-ready head moved behind ready places\" fault; the kit suite passes; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a).",
+   "proof_needed": "log",
+   "proof_marker": [
+    "TEST_EXIT=0",
+    "GUARDS_EXIT=0"
+   ],
+   "done_means": "A not-ready head waits behind ready short places instead of in front of them; the kit's tests and the benchmark's fault pass."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [
+    "docs/foundation/autopilot/tools/"
+   ],
+   "may_touch_red_why": "The chats are started by the kit's own chat tool (tools/chats.py).",
+   "must_not_touch": [
+    "The usage rule for adding a chat (PLAN-v10 section A): unchanged",
+    "What a read helper may land: only its page, through the app's train"
+   ],
+   "id": "p10-10-11-more-read-helpers",
+   "title": "More than one read helper runs at once, as many as the usage rule allows",
+   "registry": [
+    "10.11"
+   ],
+   "decisions": [
+    "R400",
+    "R402"
+   ],
+   "repo": "app",
+   "owner": "coordinator",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 3,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "docs/foundation/autopilot/tools/chats.py",
+    "docs/foundation/autopilot/tools/worklist.py",
+    "docs/foundation/autopilot/tools/tests/**"
+   ],
+   "check": "A commit on the app repo's weekend line tagged [item:p10-10-11-more-read-helpers]: chats.py starts read helpers by the same sizing rule as the other chats (PLAN-v10 section A), each picking its own read item (worklist.py next), with a test that a second read helper starts and takes another item; the kit suite passes; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a).",
+   "proof_needed": "log",
+   "proof_marker": [
+    "TEST_EXIT=0",
+    "GUARDS_EXIT=0"
+   ],
+   "done_means": "Several read helpers can run at once, each on its own read item; the kit's tests pass."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [
+    "docs/foundation/autopilot/README.md"
+   ],
+   "may_touch_red_why": "The how-to belongs on the kit's start page.",
+   "must_not_touch": [
+    "Which files are red: only how an item is given one"
+   ],
+   "id": "p10-10-12-may-touch-red-howto",
+   "title": "The kit's start page says how the coordinator lets an item change a protected file (its may_touch_red list)",
+   "registry": [
+    "10.12"
+   ],
+   "decisions": [
+    "R383"
+   ],
+   "repo": "app",
+   "owner": "coordinator",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 0.5,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "docs/foundation/autopilot/README.md"
+   ],
+   "check": "A commit on the app repo's weekend line tagged [item:p10-10-12-may-touch-red-howto] adding to the start page's R383 paragraph the steps for adding a file to an item's may_touch_red and may_touch_red_why (who may, where it is written, that gate.py check reads it, a ledger line); a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a).",
+   "proof_needed": "log",
+   "proof_marker": [
+    "TEST_EXIT=0",
+    "GUARDS_EXIT=0"
+   ],
+   "done_means": "The start page tells a coordinator how to let an item touch a protected file."
   },
   {
    "state": "parked",
@@ -6441,6 +6942,40 @@
     }
    ],
    "his_words_searched": "02-decisions.md searched 13 Nov evening for seeder posts, post limit and security audit: no words of yours for posts to the live server during the weekend."
+  },
+  {
+   "state": "parked",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [],
+   "id": "p10-10-13-app-tool-switches",
+   "title": "The tool servers switched on in the Claude app that the weekend does not use",
+   "registry": [
+    "10.13"
+   ],
+   "decisions": [],
+   "repo": "none",
+   "owner": "owner",
+   "colour": "never",
+   "section": "after-answer",
+   "size_hours": 0,
+   "paths": [],
+   "parked_why": "Yours: switches in the Claude app that only you can change.",
+   "questions": [
+    {
+     "id": "p10-10-13-app-tool-switches-a",
+     "question": "Switch these off in the Claude app before the weekend, or leave them on?",
+     "examples": [
+      "The artifacts tool server",
+      "The Chrome browser tool server",
+      "The visualisation tool server",
+      "The scheduled-tasks tool server"
+     ]
+    }
+   ],
+   "proof_needed": "log",
+   "done_means": "Not worked on."
   },
   {
    "state": "todo",
@@ -9721,6 +10256,331 @@
    "check": "Read: (3) where the matcher's gen-arm.sh and the held replay's box_run_tests.sh are (they are not files of the server repo's git) and which missing folders they point at; (5) why the attack tool secaudit-round3.mjs (under the app's .local, outside git) prints \"could not run: remoteLoads not found in this tree\" and still ends as passed (its line 131) and the change it needs; (6) the hand-started run of 14:41: 12,557 or 12,568, from its job.log. Written to the ledger; nothing in .local is changed by this item. Commit \"none\".",
    "proof_needed": "measure",
    "done_means": "The three answered with where each was read."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "Any file a page still names: it stays until that page points at its uploaded copy"
+   ],
+   "id": "p10-10-14-held-back-app-originals",
+   "title": "The 13 old app-side files and folders kept on this PC after their upload, because a page still names them",
+   "registry": [
+    "10.14"
+   ],
+   "decisions": [
+    "R373"
+   ],
+   "repo": "none",
+   "owner": "coordinator",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 2,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "For each of the 13 named in .local/jobs/coord-delete-1113/plan-app-3.log (\"held back: 13\"): which page, packing-list entry or list item names it (read), whether its uploaded copy reads back equal (the upload tool's record), and then either the naming line pointed at the uploaded copy and the original removed, or the reason it stays here. Also the one file of .local/code-reduction that could not be deleted on 13 Nov. Written to the ledger by name. Commit \"none\".",
+   "proof_needed": "measure",
+   "done_means": "Each of the 13 is removed after its naming line points at its uploaded copy, or stays with its reason, by name.",
+   "not_for_the_other_pc": "Every file named is on this PC only (the old PC); none is in the copy.",
+   "examples": [
+    "owner-rules-checklist.md",
+    "episode-title-sources-2026-11-04.md",
+    "ui-label-audit-2026-11-02.md",
+    "deleted-builds-2026-11-07.md",
+    "brief-preamble.md",
+    "owner-approval-classes-2026-11-06.md",
+    "owner-decisions-log-2026-11-07.md",
+    "port-audit-10-2026-11-06.md",
+    "registry-audit-2026-11-12",
+    "worktree-cleanup-2026-11-12",
+    "removed-helper-files-2026-11-13.zip",
+    "server-limit-test-2026-11-11",
+    "fetch-run3-evidence"
+   ]
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "Keys, sign-ins and the hidden test set: never uploaded"
+   ],
+   "id": "p10-10-15-app-lines-by-hand",
+   "title": "The 8 app-side lines of old data to move off this PC that name a group of folders, not one path, uploaded by hand",
+   "registry": [
+    "10.15"
+   ],
+   "decisions": [
+    "R373"
+   ],
+   "repo": "none",
+   "owner": "coordinator",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 4,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "Each of the 8 lines of .local/coordinator-audit-2026-11-13/audits/old-data/manifest-app.tsv marked MOVE OFF THE PC whose path describes a group uploaded with the project's own pixeldrain tool, which reads each file back and compares it; its upload record named; the original removed only after that. Written to the ledger by name, with the signed-in link to the folder. Commit \"none\".",
+   "proof_needed": "measure",
+   "done_means": "The 8 groups are on the owner's file storage, read back equal, and gone from this PC, by name.",
+   "not_for_the_other_pc": "All 8 are on this PC only (the old PC); none is in the copy.",
+   "examples": [
+    "D:/Projekty/Shiru/.local/audit-2026-10-10 (files only here: 100 folders, 19.1 GB; plus round40/roots, two old commits that existed only here)",
+    "D:/Projekty/Shiru/.local/worktree-archives/Shiru-benchmark-* (nine folders, 3.6 GB)",
+    "D:/Projekty/Shiru/.local/shiru-ui (the rest, 2.7 GB)",
+    "D:/Projekty/Shiru/.local/worktree-archives/(the 59 other folders, 1.4 GB)",
+    "D:/Projekty/Shiru/.local/jobs (the rest, 0.25 GB)",
+    "D:/Projekty/Shiru/.local/matcher-map (all but code-pin, 50 MB)",
+    "D:/Projekty/Shiru/.local/scripts (the rest, 4.9 MB)",
+    "D:/Projekty/Shiru/.local/untrusted-security-audit-2026-11-11 (the rest, 2 MB)"
+   ]
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "Keys, sign-ins and the hidden test set: never uploaded"
+   ],
+   "id": "p10-10-16-server-lines-by-hand",
+   "title": "The 5 server-side lines of small grouped old data (about 1 GB) uploaded by hand",
+   "registry": [
+    "10.16"
+   ],
+   "decisions": [
+    "R373"
+   ],
+   "repo": "none",
+   "owner": "coordinator",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 2,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "Each of the 5 grouped lines of .local/coordinator-audit-2026-11-13/audits/old-data/manifest-server.tsv (the server repo's data) uploaded with the project's own pixeldrain tool (read back and compared), then removed here. Written to the ledger by name. Commit \"none\".",
+   "proof_needed": "measure",
+   "done_means": "The 5 groups are on the owner's file storage, read back equal, and gone from this PC, by name.",
+   "not_for_the_other_pc": "All 5 are on this PC only (the old PC); none is in the copy.",
+   "examples": [
+    "data/rebuild/ab/(599 small entries), 1.0 GB",
+    "data/harness/(5 small entries), 17 MB",
+    "data/harness/local/at-data/(6 small entries), 12 MB",
+    "data/harness/seeder-proof/(2 small entries), 6 MB",
+    ".local/worktree-archives/(69 small entries), 1.6 MB"
+   ]
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "Keys, sign-ins and the hidden test set: never uploaded"
+   ],
+   "id": "p10-10-17-audit-files-no-twin",
+   "title": "About 5 GB of the old app audit files whose server copy was removed as rebuildable: uploaded or kept, by name",
+   "registry": [
+    "10.17"
+   ],
+   "decisions": [
+    "R373"
+   ],
+   "repo": "none",
+   "owner": "coordinator",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 2,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "The files of D:/Projekty/Shiru/.local/audit-2026-10-10 that are not in its \"files only here\" part and whose server twin the first pass deleted as rebuildable (about 5 GB, the coordinator's notes of 13 Nov 19:32): listed by folder, then uploaded with the project's own pixeldrain tool (read back and compared) and removed, or kept with the reason. Written to the ledger by name. Commit \"none\".",
+   "proof_needed": "measure",
+   "done_means": "Every one of those folders is uploaded and removed, or kept with its reason, by name.",
+   "not_for_the_other_pc": "They are on this PC only (the old PC); none is in the copy."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "A choice he has not answered: it stays, with every example"
+   ],
+   "id": "p10-10-18-choices-page-cleanup",
+   "title": "The page of open choices loses the choices his later replies settled, gets the examples it lacks, and is opened once in a real browser",
+   "registry": [
+    "10.18"
+   ],
+   "decisions": [],
+   "repo": "none",
+   "owner": "coordinator",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 2,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "In .local/foundation-choices/choices-2.html: every choice whose answer is on 02-decisions.md (named with its R-number) is taken off, each named in the ledger; choice S4 gets its list of examples; the page is opened once in a real browser and its JSON export read; the ids of the list items each remaining choice un-parks still match weekend-list.json. Commit \"none\" (the page is not in git).",
+   "proof_needed": "measure",
+   "done_means": "The page holds only open choices, each with every example; seen once in a browser."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [
+    "docs/foundation/02-decisions.md",
+    "docs/foundation/owner-rules-checklist.md"
+   ],
+   "may_touch_red_why": "What is verified goes onto the decisions page with a checklist row, as every decision of his.",
+   "must_not_touch": [
+    "A fact whose words are not found in his own messages: it stays a fact, marked not found"
+   ],
+   "id": "p10-10-19-facts-52-56",
+   "title": "Five decisions of his found only in old notes (handbook 05, facts 52 to 56) checked against his own messages and written on the decisions page",
+   "registry": [
+    "10.19"
+   ],
+   "decisions": [],
+   "repo": "app",
+   "owner": "coordinator",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 2,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "docs/foundation/02-decisions.md",
+    "docs/foundation/owner-rules-checklist.md",
+    "docs/foundation/handbook/05-facts-worth-knowing.md"
+   ],
+   "check": "Each of facts 52 to 56 of handbook 05 searched in his own raw messages (the session transcripts): found (the place named) or not found (what was searched); each found one written on 02-decisions.md with his words and date and a row in owner-rules-checklist.md; python -I docs/foundation/check.py exits 0. Written to the ledger by name.",
+   "proof_needed": "measure",
+   "done_means": "Each of the five is on the decisions page with his words, or marked not found, by name."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [],
+   "id": "p10-10-20-lookup-guard-first-fetch",
+   "title": "Why the lookup guard blocks a helper's first fetch of each address, and what fix keeps its purpose",
+   "registry": [
+    "10.20"
+   ],
+   "decisions": [],
+   "repo": "none",
+   "owner": "coordinator",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 2,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "The lookup guard's script (docs/foundation/autopilot/tools/hooks/, installed by setup_pc.py) read and run on a made-up first fetch: what it refuses, what its refusal tells the helper, and a proposed fix (a new task of section E if it is code). Written to the ledger. Commit \"none\".",
+   "proof_needed": "measure",
+   "done_means": "The cause and a proposed fix, or the reads that found none."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [],
+   "id": "p10-10-21-showcase-fixtures",
+   "title": "Whether the app file common/routes/showcase/fixtures.js is used, which the app's clean-up left as unsure",
+   "registry": [
+    "10.21"
+   ],
+   "decisions": [],
+   "repo": "none",
+   "owner": "app",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 1,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "Every reader of common/routes/showcase/fixtures.js searched in the app repo (imports, tests, build entries) and named; used or unused, with the reads. Written to the ledger. Commit \"none\".",
+   "proof_needed": "measure",
+   "done_means": "The file is named used (by whom) or unused (what was searched)."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "Starting any full check or upload"
+   ],
+   "id": "p10-10-22-full-check-inputs-and-lock",
+   "title": "Whether the server volume holds the full check's inputs, and how long the weekend's full checks hold the server's heavy-job lock",
+   "registry": [
+    "10.22"
+   ],
+   "decisions": [
+    "R411"
+   ],
+   "repo": "none",
+   "owner": "coordinator",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 1,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "Read on the live server, read-only: whether the full check's inputs (the gatedata folders out-i275bddf2 and side-ie9dbae65, which were never on this PC) are on its volume (server_job.sh seed-gate's place); and the lock time the weekend's full checks need: the number of matcher items with a full check times its measured 65-68 minutes (13 Nov), against the server's other heavy jobs. Written to the ledger with the reads. Commit \"none\".",
+   "proof_needed": "measure",
+   "done_means": "The inputs named present or missing on the server, and the lock time stated from the count and the measured minutes."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "His words and the rules: only their STATE parts"
+   ],
+   "id": "p10-10-23-states-r358-r372",
+   "title": "A last pass over the states written for his decisions R358 to R372",
+   "registry": [
+    "10.23"
+   ],
+   "decisions": [],
+   "repo": "none",
+   "owner": "coordinator",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 1,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "Each of R358 to R372 on 02-decisions.md: its STATE read against what is on master and in the list (read where), a corrected state proposed where it is wrong. Written to the ledger by R-number. Commit \"none\".",
+   "proof_needed": "measure",
+   "done_means": "Each of the fifteen named right or with a corrected state."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [],
+   "id": "p10-10-24-list-reread",
+   "title": "The weekend list re-read item by item: wide paths, green items that touch the original author's files, the matcher chain's length",
+   "registry": [
+    "10.24"
+   ],
+   "decisions": [
+    "R383"
+   ],
+   "repo": "none",
+   "owner": "coordinator",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 4,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "Every green item of weekend-list.json read: paths wider than its change needs (named), green items whose paths reach the original author's files (torrent.js, notification/manager.js, HomeSection.svelte, ErrorCard.svelte and the rest of red line \"original-author\") without his words for that change (named), and the matcher chain's length (items times about 70 minutes each). A list of proposed corrections in the ledger. Commit \"none\".",
+   "proof_needed": "measure",
+   "done_means": "A proposed correction, or \"fine\", for every green item, by id."
   }
  ]
 }

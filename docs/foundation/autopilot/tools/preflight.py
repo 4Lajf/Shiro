@@ -17,6 +17,9 @@ or the D:/Projekty mapping; the line says which.
 The old folder name: a hard line that D:/Projekty/Shiru, D:/Projekty/anime-release-index and D:/Projekty/shiru-guards are
 the repos the set-up placed (same folder by real path), and a second that the five scheduled tasks' wrapper files would
 see them too; missing is "not ready", with the command that fixes it (setup_pc.py --old-name-only).
+The job queue's settings in config.local.json (setup_pc.py writes them): a line each, present or missing:
+boxq_tools_commit (held by the server repo; needed for server work), boxq_replay_pairs, boxq_replay_frozen,
+boxq_parity_pack, boxq_parity_frozen (on this PC) and boxq_first_prev_side (set) (needed for matcher work).
 The server login (--user-home, else SHIRU_USER_HOME, else this user's folder): the key's size and the host block in
 .ssh/config, no network; server and matcher work need it.
 
@@ -587,6 +590,42 @@ def kit_checks(paths: dict, cfg: dict) -> list:
     return out
 
 
+BOXQ_PATHS = {'boxq_replay_pairs': ('file', 'the replay\'s pairs file'),
+              'boxq_replay_frozen': ('dir', 'the replay\'s recorded inputs'),
+              'boxq_parity_pack': ('dir', 'the comparison\'s pack'),
+              'boxq_parity_frozen': ('dir', 'the comparison\'s recorded inputs')}
+
+
+def boxq_checks(paths: dict, cfg: dict, runner=None) -> list:
+    """The job queue's settings in config.local.json (setup_pc.py writes them): the tools commit is in the server repo,
+    each input path is there, the first previous side is set. A missing one is a line; boxq refuses the kinds that need it.
+    The tools commit counts for server work (suite, container test), the rest for matcher work."""
+    out = []
+    sha = str(cfg.get('boxq_tools_commit') or '').strip()
+    if not sha:
+        out.append(Check('boxq_tools_commit', False, 'The job queue\'s tools commit (boxq_tools_commit): missing in '
+                         'config.local.json (setup_pc.py writes the server repo\'s master)', {'server'}))
+    else:
+        code, _ = (runner or run)(['git', '-C', str(paths['server']), 'cat-file', '-e', sha + '^{commit}'])
+        out.append(Check('boxq_tools_commit', code == 0, 'The job queue\'s tools commit (boxq_tools_commit) %s: ' % sha[:12] + (
+            'present in the server repo' if code == 0 else 'missing: the server repo does not hold it'), {'server'}))
+    for key, (kind, what) in BOXQ_PATHS.items():
+        v = str(cfg.get(key) or '').strip()
+        if not v:
+            out.append(Check(key, False, f'{what[0].upper() + what[1:]} ({key}): missing in config.local.json', {'matcher'}))
+            continue
+        p = Path(v)
+        ok = p.is_file() if kind == 'file' else (p.is_dir() and any(p.iterdir()))
+        out.append(Check(key, ok, f'{what[0].upper() + what[1:]} ({key}) {mb.posix(p)}: ' + (
+            'present' if ok else 'missing (not on this PC' + (', or the folder is empty' if kind == 'dir' else '') + ')'),
+            {'matcher'}))
+    side = str(cfg.get('boxq_first_prev_side') or '').strip()
+    out.append(Check('boxq_first_prev_side', bool(side), 'The first matcher place\'s previous full-check side '
+                     '(boxq_first_prev_side): ' + (f'present ({side})' if side else 'missing in config.local.json'),
+                     {'matcher'}))
+    return out
+
+
 def carried_checks(paths: dict, include_file: Path = None) -> list:
     """A line for each entry of the bundle list's keys group (key files, the hidden test sets, the look's episode): present
     or missing at its place on this PC, by size only. Nothing is opened; a hidden test set is named by its folder, file
@@ -753,6 +792,7 @@ def main(argv=None) -> int:
         checks += delete_guard_checks(paths)
         checks += exact_check_lines(paths)
         checks += kit_checks(paths, cfg)
+        checks += boxq_checks(paths, cfg)
         checks += task_checks()
         checks += carried_checks(paths, include)
         for m in a.manifest or []:

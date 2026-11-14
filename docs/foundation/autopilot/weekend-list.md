@@ -4,12 +4,12 @@ Made by worklist.py render from weekend-list.json. Do not edit by hand. The regi
 
 Started from: app not given, server not given.
 
-**286 tasks in three sections:**
-- To build: 76. Clear work: built, checked and landed on the weekend line, one item at a time.
-- To build after your answer: 75. Each waits for a choice of yours and stays parked until you answer; the question is under the item.
-- To read or measure: 135. Read, measured or prepared only; nothing lands in the code.
+**311 tasks in three sections:**
+- To build: 89. Clear work: built, checked and landed on the weekend line, one item at a time.
+- To build after your answer: 76. Each waits for a choice of yours and stays parked until you answer; the question is under the item.
+- To read or measure: 146. Read, measured or prepared only; nothing lands in the code.
 
-## To build (76)
+## To build (89)
 
 ### app-dates · Dates and the clock by the patterns set by hand in Windows (written, not built)
 
@@ -391,7 +391,72 @@ Done means: The five places of ours show whole at 320 pixels, seen in a built ap
 Repo: app. Area: app. Registry: 9.13.
 Done means: The five picture-only buttons say their existing words without hovering, seen in a built app.
 
-## To build after your answer (75)
+### p10-10-1-inputs-on-volume · The replay's and the comparison's recorded inputs are put once per account on the rented machines' shared volume, only if the weekend PC's upload is slow
+
+Repo: server. Area: server. Registry: 10.1.
+Done means: Either the measured upload is 40 MB/s or more (not needed), or the replay and the comparison read their inputs from the volume with the same input hashes in run.json as an upload gives; checks pass.
+
+### p10-10-2-weekend-tools-tracked · The three tools that read a comparison's rows by name, sort them into approval classes and wait for the server's full check are kept in git beside the weekend's other tools
+
+Repo: server. Area: server. Registry: 10.2.
+Done means: The three tools are in git under tools/daytona/weekend/ and run from a fresh clone; checks pass.
+
+### p10-10-2b-handbook-weekend-tools · Handbook 04's comparison step names the three reading tools where they are kept in git
+
+Repo: app. Area: coordinator. Registry: 10.2.
+Done means: Handbook 04's step 4 and its tool table name tools/daytona/weekend/ and no .local/matcher/tools path for these three.
+
+### p10-10-3-practice-ground-train · The benchmark's practice weekend lands its work through the train like the real one, instead of pushing with the train-only rule switched off
+
+Repo: app. Area: coordinator. Registry: 10.3.
+Done means: The practice ground keeps the train-only rule on and lands through the train; the kit's and the benchmark's tests pass.
+
+### p10-10-4-two-text-tests-real · Two tests that only read the source text check the behaviour instead: the announce scrape after an inspection, and held: true refused from outside the pipeline's queue
+
+Repo: server. Area: server. Registry: 10.4.
+Done means: Both tests check what the code does, not its text; the pipeline refuses held: true from outside its queue; checks pass. Not live.
+
+### p10-10-5-text-tests-to-behaviour · The 25 server tests that are at least half reading the code's text check the behaviour instead
+
+Repo: server. Area: server. Registry: 10.5.
+Done means: None of the 25 tests reads the code's text for a rule it can check by running it; checks pass.
+
+### p10-10-6-unused-request-work-now · An unused export of the server's pipeline (requestWorkNow) is removed
+
+Repo: server. Area: server. Registry: 10.6.
+Done means: requestWorkNow is gone and nothing read it; checks pass.
+
+### p10-10-7-r12-row · The checklist's row for R12 says where its two checks run now (the guard checks), not the app's package.json
+
+Repo: app. Area: coordinator. Registry: 10.7.
+Done means: R12's row names the place its two checks really run; check.py exits 0.
+
+### p10-10-8-reading-wait-limit · A passed full check that owes a reading of its lost rows waits at most 2 hours for it, as every other reading does (not a try)
+
+Repo: app. Area: coordinator. Registry: 10.8.
+Done means: A head owing the reading of its lost rows waits at most the reading limit, then leaves (not a try); the kit's tests pass.
+
+### p10-10-9-check-py-kit-folder · The foundation's own check checks the repo's own pages even when a run has pointed the kit at another folder
+
+Repo: app. Area: coordinator. Registry: 10.9.
+Done means: check.py checks the repo's own list and registry wherever AUTOPILOT_DIR points; its tests pass.
+
+### p10-10-10-not-ready-head-moved · A head of the train that is not ready no longer blocks the places behind it: it moves behind ready places whose checks take under 30 minutes
+
+Repo: app. Area: coordinator. Registry: 10.10.
+Done means: A not-ready head waits behind ready short places instead of in front of them; the kit's tests and the benchmark's fault pass.
+
+### p10-10-11-more-read-helpers · More than one read helper runs at once, as many as the usage rule allows
+
+Repo: app. Area: coordinator. Registry: 10.11.
+Done means: Several read helpers can run at once, each on its own read item; the kit's tests pass.
+
+### p10-10-12-may-touch-red-howto · The kit's start page says how the coordinator lets an item change a protected file (its may_touch_red list)
+
+Repo: app. Area: coordinator. Registry: 10.12.
+Done means: The start page tells a coordinator how to let an item touch a protected file.
+
+## To build after your answer (76)
 
 ### never-deploy · Any deploy after the two pieces of 13 Nov
 
@@ -901,7 +966,13 @@ Repo: none. Area: yours. Registry: 6.23.
 Waits for:
 - May the weekend send the 60 seeder posts to the live server (they write to it), or does the whole re-run of the security tools wait until you are ...
 
-## To read or measure (135)
+### p10-10-13-app-tool-switches · The tool servers switched on in the Claude app that the weekend does not use
+
+Repo: none. Area: yours. Registry: 10.13.
+Waits for:
+- Switch these off in the Claude app before the weekend, or leave them on?
+
+## To read or measure (146)
 
 ### read-open-work · Bring parts 1 to 7 of the open-work list up to date
 
@@ -1443,9 +1514,53 @@ Repo: none. Area: coordinator. Registry: 9.49, 9.54.
 
 Repo: none. Area: coordinator. Registry: 9.52.
 
+### p10-10-14-held-back-app-originals · The 13 old app-side files and folders kept on this PC after their upload, because a page still names them
+
+Repo: none. Area: coordinator. Registry: 10.14.
+
+### p10-10-15-app-lines-by-hand · The 8 app-side lines of old data to move off this PC that name a group of folders, not one path, uploaded by hand
+
+Repo: none. Area: coordinator. Registry: 10.15.
+
+### p10-10-16-server-lines-by-hand · The 5 server-side lines of small grouped old data (about 1 GB) uploaded by hand
+
+Repo: none. Area: coordinator. Registry: 10.16.
+
+### p10-10-17-audit-files-no-twin · About 5 GB of the old app audit files whose server copy was removed as rebuildable: uploaded or kept, by name
+
+Repo: none. Area: coordinator. Registry: 10.17.
+
+### p10-10-18-choices-page-cleanup · The page of open choices loses the choices his later replies settled, gets the examples it lacks, and is opened once in a real browser
+
+Repo: none. Area: coordinator. Registry: 10.18.
+
+### p10-10-19-facts-52-56 · Five decisions of his found only in old notes (handbook 05, facts 52 to 56) checked against his own messages and written on the decisions page
+
+Repo: app. Area: coordinator. Registry: 10.19.
+
+### p10-10-20-lookup-guard-first-fetch · Why the lookup guard blocks a helper's first fetch of each address, and what fix keeps its purpose
+
+Repo: none. Area: coordinator. Registry: 10.20.
+
+### p10-10-21-showcase-fixtures · Whether the app file common/routes/showcase/fixtures.js is used, which the app's clean-up left as unsure
+
+Repo: none. Area: app. Registry: 10.21.
+
+### p10-10-22-full-check-inputs-and-lock · Whether the server volume holds the full check's inputs, and how long the weekend's full checks hold the server's heavy-job lock
+
+Repo: none. Area: coordinator. Registry: 10.22.
+
+### p10-10-23-states-r358-r372 · A last pass over the states written for his decisions R358 to R372
+
+Repo: none. Area: coordinator. Registry: 10.23.
+
+### p10-10-24-list-reread · The weekend list re-read item by item: wide paths, green items that touch the original author's files, the matcher chain's length
+
+Repo: none. Area: coordinator. Registry: 10.24.
+
 ## Progress
 
-211 to do, 0 being worked on, 0 done, 75 parked (the 75 to build after your answer are parked until you answer).
+235 to do, 0 being worked on, 0 done, 76 parked (the 76 to build after your answer are parked until you answer).
 
 ## Being worked on (0)
 

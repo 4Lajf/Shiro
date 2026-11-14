@@ -357,10 +357,14 @@ class Outside:
     """Every call that leaves this process: git, the tools, ssh, the provider, the disk, the ledger."""
 
     def run(self, argv, cwd=None, env=None, timeout=600, stdin_text=None):
+        # stdin goes as bytes: text mode on Windows turns every \n into \r\n, and the server's sh then reads a stray
+        # \r at the end of each line (paid run 4: `head: invalid trailing option -- \r`).
+        data = None if stdin_text is None else stdin_text.replace('\r\n', '\n').encode('utf-8')
         try:
-            r = subprocess.run(argv, cwd=str(cwd) if cwd else None, env=env, input=stdin_text, capture_output=True,
-                               text=True, encoding='utf-8', errors='replace', timeout=timeout)
-            return r.returncode, (r.stdout or '') + (r.stderr or '')
+            r = subprocess.run(argv, cwd=str(cwd) if cwd else None, env=env, input=data, capture_output=True,
+                               timeout=timeout)
+            dec = lambda b: (b or b'').decode('utf-8', 'replace').replace('\r\n', '\n')
+            return r.returncode, dec(r.stdout) + dec(r.stderr)
         except subprocess.TimeoutExpired:
             return 124, 'timed out after %s s' % timeout
         except OSError as e:

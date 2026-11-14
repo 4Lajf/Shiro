@@ -29,13 +29,22 @@ def git(repo, *args, check=True):
     return r.stdout.strip()
 
 
-def commit(repo, files, msg):
+def commit(repo, files, msg, when=None):
     for name, text in files.items():
         p = Path(repo) / name
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text, encoding='utf-8')
         git(repo, 'add', name)
-    git(repo, 'commit', '-q', '-m', msg)
+    if when:
+        # a fixed date: the stall counter reads the weekend head's commit time, and a real "now" would land inside the
+        # test's own clock window (the counter test failed on 14 Nov after 14:35, passed before)
+        os.environ['GIT_COMMITTER_DATE'] = os.environ['GIT_AUTHOR_DATE'] = when
+    try:
+        git(repo, 'commit', '-q', '-m', msg)
+    finally:
+        if when:
+            os.environ.pop('GIT_COMMITTER_DATE', None)
+            os.environ.pop('GIT_AUTHOR_DATE', None)
     return git(repo, 'rev-parse', 'HEAD')
 
 
@@ -53,7 +62,7 @@ class Ground(unittest.TestCase):
         self.app.mkdir()
         git(self.app, 'init', '-q', '-b', 'master')
         git(self.app, 'config', 'core.autocrlf', 'false')
-        self.base = commit(self.app, {'README': 'x\n', 'src/a.js': 'a\n'}, 'start')
+        self.base = commit(self.app, {'README': 'x\n', 'src/a.js': 'a\n'}, 'start', when='2026-11-13T09:00:00+01:00')
         git(self.app, 'remote', 'add', 'origin', str(self.bare))
         git(self.app, 'push', '-q', 'origin', 'master')
         git(self.app, 'checkout', '-q', '-b', 'weekend')
