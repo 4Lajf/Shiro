@@ -742,7 +742,7 @@ def stop_workers_if_needed():
 
 def run_once(args, checks=None):
     ctx = {'now': now(), 'repos': repos(args)}
-    results, first_fail = [], None
+    results, first_fail, fails = [], None, []
     for cause, fn in (checks or CHECKS):
         try:
             ok, line = fn(ctx)
@@ -751,11 +751,20 @@ def run_once(args, checks=None):
             ok, line, check_cause = False, 'the %s check broke: %s' % (cause, type(e).__name__), 'watcher-error'
         failed = ok is False or (ok is None and args.strict)
         results.append({'check': cause, 'ok': ok, 'line': line})
+        if failed:
+            fails.append((check_cause, line))
         if failed and first_fail is None:
             first_fail = (check_cause, line)
     was_set = stop_flag() is not None
     if first_fail:
         set_stop(first_fail[0], first_fail[1])
+        # A silence (heartbeat) found first must not hide another cause in the same round, e.g. the owner's STOP
+        # during a usage stop: that cause is recorded too, so the stop is no longer "usage only" (the job queue then
+        # cancels its running jobs and the workers are stopped below).
+        if first_fail[0] == 'heartbeat':
+            for c, l in fails:
+                if c != 'heartbeat':
+                    set_stop(c, l)
     try:
         workers = stop_workers_if_needed()
     except Exception as e:  # noqa: BLE001 - stopping the chats never breaks the round

@@ -151,6 +151,16 @@ class WatcherParallel(unittest.TestCase):
         reg = json.loads((self.ap / 'state' / 'chats' / 'registry.json').read_text(encoding='utf-8'))
         self.assertEqual(reg['matcher-1']['state'], 'stopped')
 
+    def test_the_owners_stop_in_the_same_round_as_a_silence_is_recorded_too(self):
+        # the real order of the checks: heartbeat comes before owner-stop; a usage stop must not hide the owner's STOP
+        self.chats(matcher_1='worker')
+        both = [('heartbeat', lambda c: (False, 'silent for 46 min')), ('owner-stop', lambda c: (False, 'the owner asked to stop'))]
+        self.assertEqual(watcher.run_once(self.args, both), 1)
+        hist = [json.loads(l) for l in (self.ap / 'state' / 'stop-history.jsonl').read_text(encoding='utf-8').splitlines()]
+        self.assertEqual([(e['action'], e['cause']) for e in hist], [('set', 'heartbeat'), ('set-while-set', 'owner-stop')])
+        reg = json.loads((self.ap / 'state' / 'chats' / 'registry.json').read_text(encoding='utf-8'))
+        self.assertEqual(reg['matcher-1']['state'], 'stopped', 'not a usage-only stop: the workers are stopped')
+
 
 if __name__ == '__main__':
     unittest.main()
