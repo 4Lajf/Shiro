@@ -11,7 +11,7 @@ the timestamps of the logs under `<app>/.local/jobs/` and the chats' own logs, r
 ## Rules that hold for every job
 - Before stating a count or what runs where (weekend tasks, open items, queued jobs, rented machines, branches not on
   `master`, a chat's age), run `python -I docs/foundation/autopilot/tools/status.py` (read-only, about 6 s on 14 Nov) and
-  quote its lines: each names its source and the time it was read. Its first lines say when a chat in use should be
+  quote its lines: each names its source and the time it was read. Its first lines say when a chat in use (a record in the last 10 min) should be
   replaced by a fresh one (over 24 h old, or compacted twice). A practice run's queue is read only when its kit folder is
   given with `--queue <folder>`. Exit 1 names each source it could not read.
 - One heavy run on the PC at a time (whole test, build, look, guard run). Before one, list running node processes

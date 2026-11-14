@@ -113,7 +113,11 @@ class StatusTest(unittest.TestCase):
                     'Coordinator')
         chat_record(self.app_chats / 'bbbbbbbb-new.jsonl', now - timedelta(hours=1), now - timedelta(minutes=5), 0,
                     'Fresh side chat')
-        chat_record(self.server_chats / 'cccccccc-day.jsonl', now - timedelta(hours=30), now - timedelta(minutes=9), 1,
+        # a record 3 hours old is not in use, however old or often compacted the chat is (the case of 14 Nov 17:34:
+        # chats whose last record was 13:57 were marked "in use")
+        chat_record(self.app_chats / 'eeeeeeee-waiting.jsonl', now - timedelta(hours=26), now - timedelta(hours=3), 3,
+                    'Waiting side chat')
+        chat_record(self.server_chats / 'cccccccc-day.jsonl', now - timedelta(hours=30), now - timedelta(minutes=7), 1,
                     'Server main')
         chat_record(self.server_chats / 'dddddddd-idle.jsonl', now - timedelta(hours=40), now - timedelta(hours=20), 5,
                     'Idle since yesterday')
@@ -150,6 +154,12 @@ class StatusTest(unittest.TestCase):
         self.assertNotIn('start a fresh chat for "Idle since yesterday"', out)
         self.assertNotIn('start a fresh chat for "Fresh side chat"', out)
         self.assertIn('compacted 5 times', out)   # the idle one is listed, not flagged
+        self.assertNotIn('start a fresh chat for "Waiting side chat"', out)
+        in_use = sorted(l.split('"')[1] for l in lines if l.startswith('  "') and '(in use)' in l)
+        self.assertEqual(in_use, ['Coordinator', 'Fresh side chat', 'Server main'], out)
+        waiting = [l for l in lines if l.startswith('  "Waiting side chat"')]
+        self.assertEqual(len(waiting), 1, out)
+        self.assertIn('compacted 3 times', waiting[0])
         # each fact line names where and when it was read
         facts = lines[1:lines.index('Sources:')]
         heads = ('', 'What runs where', 'Branches', 'Chats')
@@ -171,7 +181,7 @@ class StatusTest(unittest.TestCase):
         self.assertIn('Branches of the app repo not on master: 1', out)
         self.assertIn('not on master: open-work (', out)
         self.assertIn('on master by content, the branch still exists: landed (', out)
-        self.assertIn('Chats of the app repo with a record in the last 48 h: 2', out)
+        self.assertIn('Chats of the app repo with a record in the last 48 h: 3', out)
         self.assertIn('Chats of the server repo with a record in the last 48 h: 2', out)
         self.assertEqual(listing(self.tmp.name), before, 'the command wrote or changed a file')
 
