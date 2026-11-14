@@ -935,6 +935,8 @@ Your export of the choices page (`.local/foundation-choices/answers-2026-11-14-1
 
 - **When the app refuses to start a side chat (a turn begun by an automatic event), the work goes at once to a running side chat or a background helper, never to a card that waits for him.** — "so can you add to your rules to start chats immedieetaly or something" (to: "When a turn starts from an automatic event rather than a message from you, the app still won't let me start a chat. In that case I put up a card and start it the moment you next write, whatever you write.") (2026-11-14, 19:33) · R500 · STATE: KEPT (14 Nov 19:33: in the global rules file and its weekend-kit copy, beside R412)
 
+- **The package's scope is frozen until it is finished: only the round-1 fixes, the decisions page, the pre-flight check, review round 2 against the unchanged 9/10 line, then the app test and push, the package, its upload and the clean-unpack test. A finding that does not block the 9/10 line, and anything noticed on the way, becomes one line on the weekend list, not new work now; after a round 3 that still fails, the coordinator brings him the data instead of looping.** — "can you correct the course and keep it corrected" (to: "From now on, scope is frozen: ...") (2026-11-14, 19:41) · R501 · STATE: KEPT (14 Nov: in this page, PLAN-final.md "Finish line", the coordinator notes, and sent to every running chat)
+
 ## Replaced decisions (history)
 
 Decisions a later decision of yours changed. They are kept for the record; the areas above hold what stands today.
