@@ -262,12 +262,12 @@ On the weekend PC steps 2-5 go only through the job queue (`pool.py` there refus
    `python <kit>/boxq.py submit --kind replay --repo server --commit <arm sha> --item <item> --control <control sha>` (the pairs
    file and the frozen inputs from the weekend settings `boxq_replay_pairs` and `boxq_replay_frozen`, or `--arg pairs=<file>
    --arg frozen=<dir>`; `--arg machines=N` per arm). The queue runs the tracked `tools/daytona/weekend/ab.sh`; results
-   `<server>/data/rebuild/ab/bq-<id10>-ctl`, `-arm`, `bq-<id10>.report.txt` (gains, losses, changed picks). Class ready: read every
+   `<server>/data/rebuild/ab/bq<id10>-ctl`, `-arm`, `bq<id10>.report.txt` (gains, losses, changed picks). Class ready: read every
    changed row by name (`tools/daytona/weekend/ab_diff.py`, `changed_detail.py`, `changed_lean.py`); the result's `rows_hash` names
    the changed rows read. A replay cannot fetch file lists that were not recorded. Costs seen: $0.04-0.96 per replay.
 4. **The comparison of the 9,291 known rows:** `python <kit>/boxq.py submit --kind parity --repo server --commit <sha> --item <item>`
    (the pack and the frozen inputs from `boxq_parity_pack` and `boxq_parity_frozen`, or `--arg pack=<dir> --arg frozen=<dir>`;
-   6 machines, deadline 90 min). Class ready: read row by row: `python tools/parity_rows_by_name.py <base run> <new run>`; classes
+   6 machines, deadline 90 min). After a crashed machine its shards rerun once, and the result's `out` is a joined folder (the first run's whole result files and the rerun's, listed in its `merged.json`, no run.json). Class ready: read row by row: `python tools/parity_rows_by_name.py <base run> <new run>`; classes
    `python <server>/scripts/owner-approval-classes.py`. Every differing row must be approved, by class or by row, into the version's
    parity record (`tools/pin_parity_approve.py`). Costs seen: $0.82-0.93.
 5. **The server's full check** (started on the server by the queue; holds the server's heavy-job lock):

@@ -1,5 +1,6 @@
 """boxq's queue: submit, placement and the room ledger, time limits, adoption, retries, account health, stops by cause,
 the control rerun, the PC lock, proof lines and status. Every outside call is the fake of boxq_fake.py."""
+import gzip
 import json
 import os
 import subprocess
@@ -161,12 +162,12 @@ class Flow(Base):
         self.tick()
         rec = self.last()
         env, argv = rec['env'], rec['spec']['argv']
-        self.assertEqual(argv[:3], ['bash', 'tools/daytona/weekend/ab.sh', 'bq-' + jid[:10]])
+        self.assertEqual(argv[:3], ['bash', 'tools/daytona/weekend/ab.sh', boxq.job_tag(jid)])
         self.assertEqual(env['AB_WAIT_MIN'], '5')
         self.assertEqual(env['AB_DEADLINE_MIN'], '60')
         self.assertEqual(self.running(jid)['attempt']['limit_min'], 75)
         out = Path(env['AB_OUT'])
-        name = 'bq-' + jid[:10]
+        name = boxq.job_tag(jid)
         for arm, src in (('ctl', 'replay-ready/after1113-later-ctl'), ('arm', 'replay-run/listtgt-onafix-failed-0548')):
             (out / ('%s-%s' % (name, arm))).mkdir(parents=True, exist_ok=True)
             (out / ('%s-%s' % (name, arm)) / 'run.json').write_bytes((FIX / src / 'run.json').read_bytes())
@@ -189,8 +190,14 @@ class Flow(Base):
         self.assertEqual(argv[argv.index('--wait-min') + 1], '5')
         self.assertEqual(argv[argv.index('--deadline-min') + 1], '90')
         self.finish_last(0, 'parity/run-np27-next1113-638ff2c')
+        out = Path(self.running(jid)['attempt']['out'])
+        for slot in range(6):                     # the rerun's own result files (the real run.json lists 6 machines)
+            with gzip.open(str(out / ('res-%d.jsonl.gz' % slot)), 'wt', encoding='utf-8') as f:
+                f.write(json.dumps({'id': '%d:1' % slot, 'cause': 'same'}) + '\n')
         self.tick()
-        self.assertEqual(self.result(jid)['class'], 'ready')
+        r = self.result(jid)
+        self.assertEqual(r['class'], 'ready', r)
+        self.assertEqual(r['changed_rows'], 0)
 
 
 class Room(Base):
