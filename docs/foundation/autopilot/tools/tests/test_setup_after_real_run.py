@@ -27,7 +27,7 @@ import preflight as pf  # noqa: E402
 import setup_pc as sp  # noqa: E402
 from test_bundle import Tree, call, write  # noqa: E402
 
-KIT_FILES = ('make_bundle.py', 'setup_pc.py', 'preflight.py', 'clock.py')
+KIT_FILES = ('make_bundle.py', 'setup_pc.py', 'preflight.py', 'clock.py', 'readiness.py', 'credit_probe.py')
 
 
 def clean_env():
@@ -71,7 +71,7 @@ class KitCopyOutsideRepo(unittest.TestCase):
     def test_preflight_kit_copy_with_root_looks_there(self):
         root = self.base / 'fresh'
         (root / 'Shiru').mkdir(parents=True)
-        code, out = self.run_kit('preflight.py', '--quick', '--root', str(root), '--claude-home', str(self.base / 'home'),
+        code, out = self.run_kit('preflight.py', '--quick', '--offline', '--root', str(root), '--claude-home', str(self.base / 'home'),
                                  '--list', str(self.base / 'none.json'))
         self.assertEqual(code, 1, out)
         self.assertIn(f'The app repo at {mb.posix(root / "Shiru")}: missing', out)
@@ -282,7 +282,8 @@ class PreflightAfterSetup(unittest.TestCase):
                    ('tool_checks', 'repo_checks', 'guards_checks', 'rented_checks', 'home_checks', 'delete_guard_checks',
                     'exact_check_lines', 'carried_checks', 'old_root_checks', 'login_checks', 'boxq_checks')]
         patches += [mock.patch.object(pf, 'kit_checks', return_value=base + list(extra_checks)),
-                    mock.patch.object(pf, 'task_checks', return_value=[])]
+                    mock.patch.object(pf, 'task_checks', return_value=[]),
+                    mock.patch.object(pf.readiness, 'preflight_lines', return_value=[])]
         buf = io.StringIO()
         with contextlib.ExitStack() as st:
             for p in patches:

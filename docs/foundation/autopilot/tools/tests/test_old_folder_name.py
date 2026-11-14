@@ -469,6 +469,7 @@ class ServerLogin(unittest.TestCase):
         patches = [mock.patch.object(pf, n, return_value=[]) for n in
                    ('tool_checks', 'repo_checks', 'guards_checks', 'rented_checks', 'home_checks', 'delete_guard_checks',
                     'exact_check_lines', 'carried_checks', 'old_root_checks', 'kit_checks', 'task_checks')]
+        patches.append(mock.patch.object(pf.readiness, 'preflight_lines', return_value=[]))
         buf = io.StringIO()
         with contextlib.ExitStack() as st:
             for p in patches:

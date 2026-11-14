@@ -799,7 +799,7 @@ def build_zip(p: dict, out: Path, paths: dict, store_over_mb: float, with_keys: 
             text = parked_readme.read_text(encoding='utf-8') if parked_readme else '# Parked work\n'
             main.put_bytes(PARKED_README, (text.rstrip('\n') + '\n' + parked_readme_lines(made_ok)).encode('utf-8'), 'base',
                            int(clock.now().timestamp()))
-        for tool in ('make_bundle.py', 'setup_pc.py', 'preflight.py', 'clock.py'):   # so setup can run straight from the unpacked zip
+        for tool in ('make_bundle.py', 'setup_pc.py', 'preflight.py', 'clock.py', 'readiness.py', 'credit_probe.py'):   # so setup can run straight from the unpacked zip
             src = HERE / tool
             if src.is_file():
                 st = src.stat()
