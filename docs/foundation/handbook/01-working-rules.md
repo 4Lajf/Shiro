@@ -403,7 +403,7 @@ Where these rules and `05-how-we-work.md` differ, his later words win. On 13 Nov
 - Why: on 31 Oct to 2 Nov the server chat worked from its own older plan, because no brief carried his rule.
 - WRITTEN ONLY.
 
-**11.3 Reviewers.** At most 2 model reviewers at a time; give them the code, not your conclusion; their verdicts are "model-judged". Before handing a review set over, check every row carries what was delivered and a non-empty file list, and look at 2 rows yourself. Heavy audits may run on Opus 5.5.
+**11.3 Reviewers.** Give them the code, not your conclusion; their verdicts are "model-judged". Before handing a review set over, check every row carries what was delivered and a non-empty file list, and look at 2 rows yourself. Heavy audits may run on Opus 5.5.
 - His words: "you can run the audits and other heavy work on opus 5.5" (2026-11-13, checked) · R357
 - Why: review sets went out with empty rows; reviewers anchored on the reviewer's own guess.
 - WRITTEN ONLY.

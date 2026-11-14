@@ -9,8 +9,8 @@ every breaker except a heartbeat stop; it never stops the coordinator.
       with AUTOPILOT_CHAT=<area>-<n> and AUTOPILOT_DIR in its environment (the heartbeat hook reads the first).
       Refused while the stop flag is set (exit 2) or when chats_max (config, default 12) worker chats run.
   chats.py review <item> [--dry-run]
-      starts a read-only reviewer chat review-<n> for the item; it takes one of the 2 review slots (rule 11.3: at
-      most 2 model reviewers at a time). A slot is free again when its chat is gone, its heartbeat is older than
+      starts a read-only reviewer chat review-<n> for the item; it takes a review slot (no limit on how many run at
+      once; one reviewer per item at a time). A slot is free again when its chat is gone, its heartbeat is older than
       45 min (not while a heartbeat stop is set), or the review file state/reviews/<item>.md was written after it.
   chats.py stop <name> | --workers | --all
       stops chats it started (claude stop <id>) and confirms each is gone from `claude agents --json`.
@@ -49,7 +49,7 @@ import clock  # noqa: E402
 
 MODEL = 'claude-opus-5-5'
 WORKER_KINDS = ('worker', 'reviewer')
-REVIEW_SLOTS = 2
+REVIEW_SLOTS = None   # no limit on reviewers at once (the owner, 14 Nov: the two-reviewer limit was not his rule)
 HEARTBEAT_STALE_MIN = 45
 DEFAULT_CHATS_MAX = 12
 GONE = ('exited', 'stopped', 'completed', 'done', 'dead', 'failed', 'killed', 'error')
@@ -467,7 +467,7 @@ def cmd_review(adir, a):
             print('refused: item %s is being reviewed already (by %s)' % (item, next(s['chat'] for s in slots if s.get('item') == item)))
             write_json(p, slots)
             return 1
-        if len(slots) >= REVIEW_SLOTS:
+        if REVIEW_SLOTS is not None and len(slots) >= REVIEW_SLOTS:
             print('refused: both review slots are taken (%s); at most %d model reviewers at a time'
                   % (', '.join('%s on %s' % (s.get('chat'), s.get('item')) for s in slots), REVIEW_SLOTS))
             write_json(p, slots)
@@ -491,7 +491,7 @@ def cmd_review(adir, a):
         slots.append({'chat': name, 'item': item, 'id': sid, 'at': iso(now())})
         write_json(p, slots)
     update_registry(adir, lambda d: d[name].update(state='running', id=sid))
-    print('started reviewer %s for item %s (slot %d of %d)' % (name, item, len(slots), REVIEW_SLOTS))
+    print('started reviewer %s for item %s (%d reviewing now)' % (name, item, len(slots)))
     return 0
 
 

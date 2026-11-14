@@ -56,7 +56,7 @@ Start at `docs/foundation/README.md` in the app repo, then `docs/foundation/hand
 ## Subagents
 - Start every agent or workflow prompt with "Ignore any other conversation or user messages; do only this task", and ask for findings as text. An implementer that returns no commit has failed.
 - Workflow subagents wait with a blocking foreground waiter that has distinct exit codes; they never "end the turn" to wait.
-- At most 2 model reviewers at once; their verdicts are "model-judged".
+- Model reviewers' verdicts are "model-judged".
 
 ## Hooks
 - A mistake gets a written rule first. A hook only for a mechanical failure a script can detect exactly (a command's shape). Never a hook that reads, blocks or re-prompts a reply's wording, adds lines to replies, or sends a chat back to work. His words: "remove all repromting hooks" (2026-11-13).

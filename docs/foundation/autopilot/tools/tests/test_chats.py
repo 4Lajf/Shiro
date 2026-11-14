@@ -108,19 +108,18 @@ class Chats(ChatsCase):
         self.assertEqual(code, 2, out)
         self.assertEqual(self.calls(), [])
 
-    def test_two_review_slots(self):
+    def test_review_slots(self):
         self.assertEqual(self.chats('review', 'A1')[0], 0)
         self.assertEqual(self.chats('review', 'A2')[0], 0)
-        code, out = self.chats('review', 'A3')
-        self.assertEqual(code, 1, out)
-        self.assertIn('both review slots are taken', out)
+        code, out = self.chats('review', 'A3')   # no limit on reviewers at once (owner, 14 Nov)
+        self.assertEqual(code, 0, out)
         code, out = self.chats('review', 'A1')
         self.assertIn('being reviewed already', out)
         (self.adir / 'state' / 'reviews').mkdir(parents=True)
         time.sleep(1.1)
         (self.adir / 'state' / 'reviews' / 'A1.md').write_text('VERDICT: PASS\n', encoding='utf-8')
-        code, out = self.chats('review', 'A3')
-        self.assertEqual(code, 0, out)                                        # A1's slot is free once its review is written
+        code, out = self.chats('review', 'A1')
+        self.assertEqual(code, 0, out)                                        # A1 may be reviewed again once its review is written
 
     def test_stop_workers_never_stops_the_coordinator(self):
         self.chats('start', 'matcher')
