@@ -252,6 +252,39 @@ class FailuresAndReadings(TrainCase):
         self.assertIn('not a try', inbox)
         self.assertIn('refs/train/S2', inbox)
 
+    def test_a_rebuild_cancels_the_old_commits_jobs_and_checks_the_new_one(self):
+        # paid run 6 (14 Nov): place 2 was rebuilt onto a new base and its first checks kept running on the old commit
+        self.plan(suite='pending')
+        self.ready_item(self.server, 'S1', {'src/b.js': 'b\n'}, 'server-1')
+        self.tick()
+        self.ready_item(self.server, 'S3', {'src/d.js': 'd\n'}, 'server-3', base=self.server_base)
+        self.tick()                                                 # S3 joins behind S1; its suite is submitted
+        old = self.state()['places'][1]
+        old_job = old['jobs']['suite']
+        self.finish_job(self.state()['places'][0]['jobs']['suite'], 'failed')
+        out = self.tick()                                             # S1 leaves; S3 is rebuilt onto the landed tip
+        new = self.state()['places'][0]
+        self.assertEqual(new['item'], 'S3')
+        self.assertNotEqual(new['commit'], old['commit'])
+        cancels = [json.loads(l) for l in (self.adir / 'fake-boxq-cancels.jsonl').read_text(encoding='utf-8').splitlines()]
+        self.assertEqual([c['job'] for c in cancels], [old_job], 'exactly the old commit\'s unfinished job')
+        self.assertIn(old['commit'][:12], cancels[0]['why'])
+        self.assertIn('job %s on the old commit %s is cancelled' % (old_job, old['commit'][:12]), out)
+        subs = [json.loads(l) for l in (self.adir / 'fake-boxq-submits.jsonl').read_text().splitlines()]
+        self.assertEqual([s['--commit'] for s in subs if s['--item'] == 'S3' and s['--kind'] == 'suite'],
+                         [old['commit'], new['commit']])
+        self.assertNotEqual(new['jobs']['suite'], old_job)
+
+    def test_a_rebuild_leaves_finished_jobs_alone(self):
+        self.plan(**{'S1:suite': 'pending', 'S3:suite': 'passed'})
+        self.ready_item(self.server, 'S1', {'src/b.js': 'b\n'}, 'server-1')
+        self.tick()
+        self.ready_item(self.server, 'S3', {'src/d.js': 'd\n'}, 'server-3', base=self.server_base)
+        self.tick()
+        self.finish_job(self.state()['places'][0]['jobs']['suite'], 'failed')
+        self.tick()
+        self.assertFalse((self.adir / 'fake-boxq-cancels.jsonl').exists(), 'a job with a result is not cancelled')
+
     def test_a_head_owing_its_first_reading_is_asked_and_waited_for(self):
         self.plan(replay='ready')
         self.ready_item(self.server, 'R1', {'src/r.js': 'r\n'}, 'server-1')
