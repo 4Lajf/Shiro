@@ -30,7 +30,12 @@ Then it writes a ledger entry (a note, marked as read from the heartbeat file,
 placed as done with this restart as its proof), records the restart in
 state/restarts.jsonl, and starts the config's restart_command (a list of
 arguments, run in restart_cwd, default the app repo) detached, with its output
-in state/restart-<n>.log. It never talks to a chat and never reads a chat's
+in state/restart-<n>.log. The coordinator it starts is named: AUTOPILOT_CHAT=
+<coordinator_name> (with AUTOPILOT_DIR and SHIRU_POOL_ENV) in the command's
+environment and, for a `claude` command, in its settings file
+state/chats/<name>.settings.json (added as --settings unless the command names
+one), so every kit command the coordinator runs prints its inbox first
+(coordinator_command). It never talks to a chat and never reads a chat's
 reply.
 It sets the stop flag, with the cause in plain words, when the coordinator is
 silent again after the third restart, or when the command cannot be started.
@@ -346,10 +351,27 @@ def ledger_close(eid):
     return r.returncode == 0, (r.stdout + r.stderr).strip()
 
 
-def start_detached(cmd, cwd, log_path):
+def coordinator_command(cmd, cfg):
+    """The restart command as it is started, and the environment it gets: the coordinator is named (AUTOPILOT_CHAT,
+    with AUTOPILOT_DIR and SHIRU_POOL_ENV), so every kit command it runs prints its inbox first. A `claude` command is
+    given the coordinator's settings file (state/chats/<name>.settings.json, written now by chats.py) unless it names
+    one: a background chat is started by Claude Code's background service and gets its environment from that file,
+    not from this process. The variables of a host program (the desktop app) are left out, as chats.py does."""
+    import chats
+    name = cfg.get('coordinator_name') or 'coordinator'
+    adir = autopilot_dir()
+    settings = chats.chat_settings(adir, name)
+    cmd = list(cmd)
+    if Path(cmd[0]).stem.lower() == 'claude' and '--settings' not in cmd:
+        cmd = [cmd[0], '--settings', str(settings)] + cmd[1:]
+    return cmd, chats.launch_env(adir, name)
+
+
+def start_detached(cmd, cwd, log_path, env=None):
     log = open(log_path, 'ab')
     try:
-        kw = {'cwd': cwd, 'stdin': subprocess.DEVNULL, 'stdout': log, 'stderr': subprocess.STDOUT, 'close_fds': True}
+        kw = {'cwd': cwd, 'stdin': subprocess.DEVNULL, 'stdout': log, 'stderr': subprocess.STDOUT, 'close_fds': True,
+              'env': env}
         if os.name == 'nt':
             kw['creationflags'] = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
         else:
@@ -427,7 +449,8 @@ def cmd_run(a):
     cwd = cfg.get('restart_cwd') or app_repo(cfg)
     log_path = state_dir() / ('restart-%d.log' % d['n'])
     try:
-        pid = start_detached(cmd, cwd, log_path)
+        cmd, env = coordinator_command(cmd, cfg)
+        pid = start_detached(cmd, cwd, log_path, env)
     except (OSError, ValueError) as e:
         record({'at': iso(t), 'action': 'restart-failed', 'weekend': d['key'], 'n': d['n'], 'error': type(e).__name__})
         text = 'the restart command could not be started (%s: %s)' % (type(e).__name__, e)

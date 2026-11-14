@@ -19,7 +19,8 @@ the repos the set-up placed (same folder by real path), and a second that the fi
 see them too; missing is "not ready", with the command that fixes it (setup_pc.py --old-name-only).
 The job queue's settings in config.local.json (setup_pc.py writes them): a line each, present or missing:
 boxq_tools_commit (held by the server repo; needed for server work), boxq_replay_pairs, boxq_replay_frozen,
-boxq_parity_pack, boxq_parity_frozen (on this PC) and boxq_first_prev_side (set) (needed for matcher work).
+boxq_parity_pack, boxq_parity_frozen (on this PC) and boxq_first_prev_side (set) (needed for matcher work); and the free room on the
+drive of the queue's results (60 GB at least, or the queue starts no job: needed for app and server work).
 The server login (--user-home, else SHIRU_USER_HOME, else this user's folder): the key's size and the host block in
 .ssh/config, no network; server and matcher work need it.
 
@@ -626,6 +627,32 @@ def boxq_checks(paths: dict, cfg: dict, runner=None) -> list:
     return out
 
 
+BOXQ_DISK_FLOOR_GB = 60   # boxq.py DISK_FLOOR_GB: under this much free room on its data drive no job starts at all
+
+
+def disk_checks(paths: dict, cfg: dict, free_gb=None) -> list:
+    """Free room where the job queue writes its results (BOXQ_OUT_ROOT, else the server repo's data/boxq): under 60 GB
+    the queue starts no job of any kind, so every item that lands through the train waits. The watcher's own floors
+    (disk_min_gb_system, disk_min_gb_data) stop the work later; this line says it before the start."""
+    def measure(p):
+        p = Path(p)
+        while not p.exists() and p.parent != p:
+            p = p.parent
+        return shutil.disk_usage(str(p)).free / 1e9
+    free_gb = free_gb or measure
+    where = Path(os.environ.get('BOXQ_OUT_ROOT') or (Path(paths['server']) / 'data' / 'boxq'))
+    try:
+        free = free_gb(where)
+    except OSError as e:
+        return [Check('boxq disk', False, f"Free room for the job queue's results ({mb.posix(where)}): could not be read "
+                      f'({type(e).__name__})', {'app', 'server'})]
+    ok = free >= BOXQ_DISK_FLOOR_GB
+    return [Check('boxq disk', ok, f"Free room for the job queue's results ({mb.posix(where)}): {free:.0f} GB " + (
+        f'(at least {BOXQ_DISK_FLOOR_GB} GB)' if ok else
+        f'is under {BOXQ_DISK_FLOOR_GB} GB: the job queue starts no job, so nothing lands; free room on that drive first'),
+        {'app', 'server'})]
+
+
 def carried_checks(paths: dict, include_file: Path = None) -> list:
     """A line for each entry of the bundle list's keys group (key files, the hidden test sets, the look's episode): present
     or missing at its place on this PC, by size only. Nothing is opened; a hidden test set is named by its folder, file
@@ -793,6 +820,7 @@ def main(argv=None) -> int:
         checks += exact_check_lines(paths)
         checks += kit_checks(paths, cfg)
         checks += boxq_checks(paths, cfg)
+        checks += disk_checks(paths, cfg)
         checks += task_checks()
         checks += carried_checks(paths, include)
         for m in a.manifest or []:

@@ -51,6 +51,19 @@ His words (13 Nov, 19:49): **"touch anything if that pushes the porject forward"
 
 All commands run from the app repo's root. Every chat and tool uses the kit folder of the app repo's main checkout (one list, one ledger, one `state/`): a worker chat works in its own worktree but runs the main checkout's tools, and `chats.py start` sets `AUTOPILOT_DIR` to that folder for it. The main checkout stands on the line `weekend-state` (never `weekend`): the hourly state commits go there, and on Monday the coordinator merges `weekend-state` into `weekend`.
 
+The owner's two rules for judging the work this weekend, in every start text the kit gives a chat:
+- **R502:** weird and unpopular edge cases are fine: not fixed, not listed, unless they stop the weekend, land unchecked work, lose work or spend without limit.
+- **R503:** plan for the normal run: the weekend PC is online and awake the whole time; working beats perfect, so a part that works is shipped rather than perfected.
+
+**Starting the coordinator.** It is the chat named `coordinator`: its environment holds `AUTOPILOT_CHAT=coordinator`, so every kit command it runs prints its inbox first (review requests, re-reviews, looks, the Windows-only PC runs, stalled jobs, "done" refused). Start it from a terminal in the app repo with the settings file that names it (the restart after a usage stop, `restart.py run`, starts it the same way):
+
+```bash
+python docs/foundation/autopilot/tools/chats.py settings coordinator
+claude -n coordinator --permission-mode auto --model claude-opus-5-5 --settings docs/foundation/autopilot/state/chats/coordinator.settings.json "Read docs/foundation/autopilot/README.md and start the weekend. The owner's rules for this weekend: R502 and R503 (section 4)."
+```
+
+A coordinator opened any other way (the desktop app) has no `AUTOPILOT_CHAT`; it reads its inbox with `chats.py inbox coordinator` at every step (step 4 below), which any coordinator does anyway.
+
 ```bash
 # 1. What this PC can run. Exit 0 = everything the green items need is here; each missing thing has its own line.
 python docs/foundation/autopilot/tools/preflight.py --quick
@@ -62,8 +75,13 @@ python docs/foundation/autopilot/tools/stopflag.py status
 python docs/foundation/autopilot/tools/decisions_lock.py snapshot
 python docs/foundation/autopilot/tools/decisions_lock.py check
 
-# 4. Your heartbeat. Write it again at every step: older than 45 minutes stops the work.
+# 4. Your heartbeat, your inbox and the silent workers. Run all three again at every step: a heartbeat older than
+#    45 minutes stops the work; the inbox holds what the train, the job queue and the workers ask of you (do it);
+#    `silent --act` stops a worker or reviewer chat silent over 45 minutes (outside a stop; refused under one) and gives
+#    back every item held by a worker chat that is gone (in work: back to "to do", not a try; kept for it: free).
 python docs/foundation/autopilot/tools/watcher.py beat --who coordinator
+python docs/foundation/autopilot/tools/chats.py inbox coordinator
+python docs/foundation/autopilot/tools/chats.py silent --act
 
 # 5. One round of every check, then make sure the watcher runs by itself. The PC's scheduler runs it every 15 minutes
 #    (task "Shiru autopilot watcher", made by setup_pc.py --schedule), so a usage stop that ends every chat does not end
@@ -211,7 +229,7 @@ To stop by hand: `python docs/foundation/autopilot/tools/stopflag.py set --cause
 
 ## 7. When usage runs out
 
-His words (13 Nov, about 20:00): **"Opus 5.5 runs the weekend"** (R387). The coordinator and every chat and helper it starts run on Opus 5.5 (`claude-opus-5-5`) from the first minute; a chat found on another model is switched to it before it works on (the command that reopens the coordinator, `restart_command`, names it with `--model claude-opus-5-5`). That already meets his earlier rule (13 Nov, 16:04) **"if fable limit is reached continue on opus 5.5"** (R367). A stop for the whole account lasts hours; write your state into the ledger before every long step, not when you stop. A small scheduled program that opens the coordinator again after such a stop, at most 3 times, is his yes (R368): `python docs/foundation/autopilot/tools/restart.py check` says what it would do and changes nothing, `restart.py run` acts (run it from the PC's scheduler every 15 minutes), `restart.py status` shows the restarts of this weekend. It acts only when the stop flag is clear, the owner's STOP is not on the control branch, your heartbeat has been silent for more than 300 minutes, no restart happened in the last 60, fewer than 3 were made and open work remains; it writes a ledger entry and starts `restart_command` from the config. Until `restart_command` is set in `config.local.json` it only records "would restart", so the weekend ends at the first full usage stop. The watcher stops the work after 45 silent minutes (cause `heartbeat`); that stop is the usage stop itself, so `config.json` sets `"restart_through_silence_stop": true` and the restart goes through that one cause only. Any other cause, and the owner's STOP, still block it. The stop flag stays set: the coordinator that starts reads why it was set, and lifts it only if the cause is `heartbeat` and nothing else is wrong, saying so in the ledger. After a restart: `watcher.py why`, `stopflag.py status`, `worklist.py check`, then carry on from the list, never from memory.
+His words (13 Nov, about 20:00): **"Opus 5.5 runs the weekend"** (R387). The coordinator and every chat and helper it starts run on Opus 5.5 (`claude-opus-5-5`) from the first minute; a chat found on another model is switched to it before it works on (the command that reopens the coordinator, `restart_command`, names it with `--model claude-opus-5-5`). That already meets his earlier rule (13 Nov, 16:04) **"if fable limit is reached continue on opus 5.5"** (R367). A stop for the whole account lasts hours; write your state into the ledger before every long step, not when you stop. A small scheduled program that opens the coordinator again after such a stop, at most 3 times, is his yes (R368): `python docs/foundation/autopilot/tools/restart.py check` says what it would do and changes nothing, `restart.py run` acts (run it from the PC's scheduler every 15 minutes), `restart.py status` shows the restarts of this weekend. It acts only when the stop flag is clear, the owner's STOP is not on the control branch, your heartbeat has been silent for more than 300 minutes, no restart happened in the last 60, fewer than 3 were made and open work remains; it writes a ledger entry and starts `restart_command` from the config, naming the coordinator (`AUTOPILOT_CHAT=coordinator` in its environment and, for a `claude` command, in its settings file `state/chats/coordinator.settings.json`, added as `--settings`), so the coordinator that starts prints its inbox at every kit command. Until `restart_command` is set in `config.local.json` it only records "would restart", so the weekend ends at the first full usage stop. The watcher stops the work after 45 silent minutes (cause `heartbeat`); that stop is the usage stop itself, so `config.json` sets `"restart_through_silence_stop": true` and the restart goes through that one cause only. Any other cause, and the owner's STOP, still block it. The stop flag stays set: the coordinator that starts reads why it was set, and lifts it only if the cause is `heartbeat` and nothing else is wrong, saying so in the ledger. After a restart: `watcher.py why`, `stopflag.py status`, `worklist.py check`, then carry on from the list, never from memory.
 
 ## 8. The Monday report
 
@@ -220,7 +238,7 @@ python docs/foundation/autopilot/tools/report.py build --out <file>.md
 python docs/foundation/autopilot/tools/report.py plain-check <file>.md
 ```
 
-It is made from the ledger, the list, the proofs and the weekend lines: every item (fixed and seen where, or "tests only"; what is left; lines added), what was found and not built, what was parked and why, his questions, every check that could not run, what the stop flag did. `plain-check` lists file paths, commit numbers and codes in it; rewrite those lines in plain words. Text in backticks is a cited source (where a state was read) and is not flagged; the report names ledger entries as "entry 12". Publish nothing; he reads it when he is back.
+It is made from the ledger, the list, the proofs and the weekend lines: every item (fixed and seen where, or "tests only"; what is left; lines added), what was found and not built, what was parked and why, his questions, every landing line of each train (given-up lines included), the train's leftovers (`train.py leftovers`), every self-test count change excused by the exceptions file and which check used it, what the rented machines cost per job and per kind (from the job results), every hold of the matcher's full checks, every check that could not run, what the stop flag did. `plain-check` lists file paths, commit numbers and codes in it; rewrite those lines in plain words. Text in backticks is a cited source (where a state was read) and is not flagged; the report names ledger entries as "entry 12". Publish nothing; he reads it when he is back.
 
 ## 9. Where the rest is, and when to read it
 
@@ -242,7 +260,7 @@ Rented machines: account a5 first, a6 second; each run names its account itself 
 
 ## 10. Worker chats (the parallel weekend)
 
-You are a worker chat if your start message names you `<area>-<n>` (its environment holds `AUTOPILOT_CHAT`). The coordinator started you with `chats.py start`; only it starts or stops chats. Every kit command you run prints your inbox lines first: do what they ask before anything else (a reading owed, an item handed back to you).
+You are a worker chat if your start message names you `<area>-<n>` (its environment holds `AUTOPILOT_CHAT`, `AUTOPILOT_DIR` and `SHIRU_POOL_ENV`, given by your settings file `state/chats/<your name>.settings.json`). The coordinator started you with `chats.py start`; only it starts or stops chats. A worker chat silent for 45 minutes outside a stop is stopped by the coordinator and its item goes to the next chat of its area. Every kit command you run prints your inbox lines first: do what they ask before anything else (a reading owed, an item handed back to you).
 
 1. Take an item: `python docs/foundation/autopilot/tools/worklist.py next --area <area> --who <your name>`, then `worklist.py start <id> --who <your name>` (section 5 step 1). One item in work at a time; items in the train do not count.
 2. Make a worktree for it under the item's repo, `<repo>/.claude/worktrees/<your name>-<id>`, on a branch named after the item, from `python docs/foundation/autopilot/tools/train.py base <id>`. Run the kit from the app repo's main checkout, never from your worktree.

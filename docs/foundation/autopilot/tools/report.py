@@ -1,6 +1,12 @@
 #!/usr/bin/env python
 """The Monday report, made only from the files: the ledger, the weekend list,
-the proofs, git log of the weekend branches, state/watch.log and state/STOP.
+the proofs, git log of the weekend branches, state/watch.log and state/STOP;
+the train's landing logs (state/train/<repo>.landings.jsonl, given-up lines
+included) and `train.py leftovers`; the job queue's results
+(state/boxq/done/<id>/result.json: the cost per job and per kind, the holds,
+the excused self-test count changes) with the exceptions file
+(state/train/server-frozen-exceptions.json) and the full checks' pause
+(state/boxq/fullcheck-hold.json).
 
   report.py build --out <path.md>
   report.py plain-check <file>     flags commit hashes, file paths and codes such as R12
@@ -249,6 +255,175 @@ def unmarked_states(entries):
     return [e for e in entries or [] if e.get('is_state') and mark_how(e) is None]
 
 
+# ---- the train and the job queue (the parts of the report the owner's rules bind: R362 spend, R403 the train) ----
+
+def read_jsonl(path):
+    out = []
+    for line in read_lines(path) or []:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            out.append({'kind': 'unreadable'})
+            continue
+        if isinstance(e, dict):
+            out.append(e)
+    return out
+
+
+def landing_lines(entries):
+    """The train's landing lines with their end (pending, pushed, done, abandoned), in order (train.py landings)."""
+    by_id, order = {}, []
+    for e in entries:
+        if e.get('kind') == 'landing':
+            by_id[e.get('id')] = dict(e, state='pending')
+            order.append(e.get('id'))
+        elif e.get('kind') in ('pushed', 'done', 'abandoned') and e.get('id') in by_id:
+            cur = by_id[e['id']]
+            if e['kind'] == 'abandoned' or cur['state'] != 'done':
+                cur['state'] = e['kind']
+                if e.get('why') or e.get('reason'):
+                    cur['why'] = e.get('why') or e.get('reason')
+    return [by_id[i] for i in order]
+
+
+def job_results(adir):
+    """Every finished job's result (state/boxq/done/<id>/result.json), oldest first."""
+    d = adir / 'state' / 'boxq' / 'done'
+    out = []
+    if d.is_dir():
+        for f in sorted(d.glob('*/result.json')):
+            try:
+                with io.open(str(f), encoding='utf-8') as fh:
+                    r = json.load(fh)
+                if isinstance(r, dict):
+                    out.append(r)
+            except (OSError, ValueError):
+                out.append({'id': f.parent.name, 'unreadable': True})
+    return sorted(out, key=lambda r: str(r.get('ended') or r.get('started') or ''))
+
+
+def train_part(adir, repos):
+    o = ['## What the train landed', '']
+    names = {'pending': 'logged, push not confirmed', 'pushed': 'pushed, "done" not yet recorded', 'done': 'landed',
+             'abandoned': 'given up (nothing landed)'}
+    for name in ('app', 'server'):
+        p = adir / 'state' / 'train' / ('%s.landings.jsonl' % name)
+        lines = landing_lines(read_jsonl(p)) if p.exists() else None
+        who = 'The app' if name == 'app' else 'The server'
+        if lines is None:
+            o.append('- %s: no landing log (nothing went through its train).' % who)
+            continue
+        o.append('- %s: %d landing line(s), %d given up.' % (who, len(lines), sum(1 for l in lines if l['state'] == 'abandoned')))
+        for l in lines:
+            o.append('  - %s, item %s by %s: %s%s.' % (when_words(l.get('at')), l.get('item'), l.get('chat') or '?',
+                                                       names.get(l['state'], l['state']),
+                                                       ' (%s)' % one(l['why'], 120) if l.get('why') else ''))
+    o.append('')
+    o.append('## Left over from the train')
+    o.append('')
+    env = dict(os.environ, AUTOPILOT_DIR=str(adir))
+    env.pop('AUTOPILOT_CHAT', None)
+    if repos.get('app'):
+        env['AUTOPILOT_APP_REPO'] = str(repos['app'])
+    if repos.get('server'):
+        env['AUTOPILOT_SERVER_REPO'] = str(repos['server'])
+    try:
+        r = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / 'train.py'), 'leftovers'],
+                           capture_output=True, text=True, encoding='utf-8', errors='replace', env=env, timeout=300)
+        got = [l.strip() for l in (r.stdout or '').splitlines() if l.strip() and not l.startswith('inbox:')]
+        if r.returncode != 0:
+            o.append('The train\'s list of leftovers could not be read (exit %d): %s' % (r.returncode, one(' '.join(got[-2:]))))
+        else:
+            o.append('From `train.py leftovers` (the train\'s own copies of items that landed or were parked; nothing deleted):')
+            o.extend('- `%s`' % l for l in got)
+    except (OSError, subprocess.SubprocessError) as e:
+        o.append('The train\'s list of leftovers could not be read (%s).' % type(e).__name__)
+    o.append('')
+    return o
+
+
+def queue_part(adir):
+    results = job_results(adir)
+    o = ['## Self-test count changes that were excused', '']
+    exc_path = adir / 'state' / 'train' / 'server-frozen-exceptions.json'
+    exc = None
+    if exc_path.exists():
+        try:
+            with io.open(str(exc_path), encoding='utf-8') as f:
+                exc = json.load(f)
+        except (OSError, ValueError):
+            exc = 'unreadable'
+    if exc == 'unreadable':
+        o.append('The exceptions file cannot be read.')
+    entries = (exc.get('entries') if isinstance(exc, dict) else exc) if exc not in (None, 'unreadable') else []
+    if exc is None:
+        o.append('No exceptions file: no self-test count change was excused.')
+    elif isinstance(entries, list):
+        o.append('The exceptions file holds %d entr%s (each lets one self-test change its count):'
+                 % (len(entries), 'y' if len(entries) == 1 else 'ies'))
+        for e in entries:
+            if isinstance(e, dict):
+                o.append('- `%s`: %s, %s asserts, for item %s.' % (e.get('test'), 'passes' if e.get('pass') else 'fails',
+                                                                  e.get('asserts'), e.get('piece')))
+    used = [(r, x) for r in results for x in (r.get('excused') or []) if isinstance(x, (list, tuple)) and len(x) >= 2]
+    if used:
+        o.append('Used by these checks:')
+        for r, x in used:
+            o.append('- the %s check `%s` of item %s: `%s` (%s), excused for %s.' % (
+                r.get('kind'), r.get('id'), r.get('item'), x[0], x[1], x[2] if len(x) > 2 else '?'))
+    elif exc is not None:
+        o.append('No check used them.')
+    o.append('')
+
+    o.append('## What the rented machines cost')
+    o.append('')
+    if not results:
+        o.append('No job of the job queue finished.')
+    else:
+        total, by_kind, unknown = 0.0, {}, 0
+        for r in results:
+            sp = r.get('spend_usd')
+            if isinstance(sp, (int, float)) and not isinstance(sp, bool):
+                total += sp
+                by_kind[r.get('kind')] = by_kind.get(r.get('kind'), 0.0) + sp
+            else:
+                unknown += 1
+        o.append('Total %.2f dollars over %d finished job(s)%s.' % (total, len(results),
+                 '; %d job(s) recorded no cost' % unknown if unknown else ''))
+        o.append('By kind: ' + (', '.join('%s %.2f' % (k, v) for k, v in sorted(by_kind.items(), key=lambda kv: str(kv[0])))
+                                or 'none recorded') + '.')
+        o.append('Each job (from its result in the job queue):')
+        for r in results:
+            sp = r.get('spend_usd')
+            o.append('- `%s`: %s check of item %s, %s, %s.' % (
+                r.get('id'), r.get('kind') or '?', r.get('item') or '?',
+                'unreadable' if r.get('unreadable') else r.get('class') or '?',
+                '%.2f dollars' % sp if isinstance(sp, (int, float)) and not isinstance(sp, bool) else 'no cost recorded'))
+    o.append('')
+
+    o.append('## Holds of the matcher\'s full checks')
+    o.append('')
+    holds = [r for r in results if r.get('class') == 'hold']
+    for r in holds:
+        o.append('- `%s` (item %s) ended on hold at %s: %s' % (r.get('id'), r.get('item'), when_words(r.get('ended')),
+                                                               one(r.get('detail'), 200)))
+    hold_path = adir / 'state' / 'boxq' / 'fullcheck-hold.json'
+    hold = None
+    if hold_path.exists():
+        try:
+            with io.open(str(hold_path), encoding='utf-8') as f:
+                hold = json.load(f)
+        except (OSError, ValueError):
+            hold = {'why': 'the hold file cannot be read'}
+    if isinstance(hold, dict):
+        o.append('- Paused now, since %s%s: %s' % (when_words(hold.get('at')), ' (lifted only by hand)' if hold.get('final') else '',
+                                                   one(hold.get('why'), 200)))
+    if not holds and not isinstance(hold, dict):
+        o.append('None: no full check was held.')
+    o.append('')
+    return o
+
+
 # ---- build ----
 
 def build(adir, out_path):
@@ -403,6 +578,9 @@ def build(adir, out_path):
     if bad:
         o.append('%d line(s) of the ledger could not be read.' % bad)
         o.append('')
+
+    o.extend(train_part(adir, repos))
+    o.extend(queue_part(adir))
 
     # watch log
     watch = read_lines(adir / 'state' / 'watch.log')

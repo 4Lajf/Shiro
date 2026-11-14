@@ -5,9 +5,13 @@ every breaker except a heartbeat stop; it never stops the coordinator.
 
   chats.py start <area> [--prompt "..."] [--dry-run]
       starts a background chat named <area>-<n> (the next free number):
-        claude --bg -n <area>-<n> --permission-mode auto --model claude-opus-5-5 --settings <heartbeat hook> "<start>"
-      with AUTOPILOT_CHAT=<area>-<n> and AUTOPILOT_DIR in its environment (the heartbeat hook reads the first).
-      Refused while the stop flag is set (exit 2) or when chats_max (config, default 12) worker chats run.
+        claude --bg -n <area>-<n> --permission-mode auto --model claude-opus-5-5 --settings <its settings> "<start>"
+      Its settings file state/chats/<name>.settings.json gives it AUTOPILOT_CHAT=<name>, AUTOPILOT_DIR and
+      SHIRU_POOL_ENV (the kit's pool.env) under "env", and the heartbeat hook with the chat's name and folder in its
+      command: a background chat is started by Claude Code's background service, so this process's environment does
+      not reach it. `claude` itself runs without the variables a host program (the desktop app) gives its children
+      (HOST_VARS), so the chat signs in with the PC's own login. Refused while the stop flag is set (exit 2) or when
+      chats_max (config, default 12) worker chats run.
   chats.py review <item> [--dry-run]
       starts a read-only reviewer chat review-<n> for the item; it takes a review slot (no limit on how many run at
       once; one reviewer per item at a time). A slot is free again when its chat is gone, its heartbeat is older than
@@ -21,12 +25,22 @@ every breaker except a heartbeat stop; it never stops the coordinator.
       records a chat it did not start (the coordinator), so restart.py can tell a crash from a usage stop.
   chats.py inbox <name> [--add "text" --from <who>]
       prints a chat's waiting lines (and marks them read), or adds one.
+  chats.py silent [--act]
+      the worker and reviewer chats silent over 45 minutes (from the latest of their heartbeat, their start and the
+      last lift of a stop), each said with whether `claude agents` still lists it; with --act each is stopped (and
+      confirmed gone) and every item held by a worker chat that is gone goes back: an item in work to "todo" (not a
+      try, its started_by cleared), an item kept for it (reserved_for) free for the area. Refused under any stop
+      (exit 2): nobody is handed on during a stop. Only the coordinator runs it (README section 4, every step).
+  chats.py settings <name>
+      writes state/chats/<name>.settings.json and prints its path (for a chat opened by hand with --settings: the
+      coordinator, README section 4).
 
 Files (all under state/chats/): registry.json (one entry per chat: id, kind, area, item, started_at, state),
 <name>.heartbeat (a timestamp, written by tools/hooks/post_heartbeat.py after every tool call of that chat),
 <name>.inbox (one line per message, "<time> <from>: <text>") and <name>.inbox.read (how much of it was printed).
 Every kit command a chat runs (train.py, worklist.py, boxq.py, hb.py) prints the chat's unread inbox lines first
-(print_inbox below); nothing is ever typed into a chat.
+(print_inbox below, by AUTOPILOT_CHAT); nothing is ever typed into a chat. A coordinator opened without its settings
+file (the desktop app) has no AUTOPILOT_CHAT and reads its inbox with `chats.py inbox coordinator` (README section 4).
 
 The claude program: AUTOPILOT_CLAUDE (a JSON list of arguments, or one program path), else `claude` on the PATH.
 Exit codes: 0 fine, 1 the action failed or was refused, 2 refused because the stop flag is set, 3 bad usage,
@@ -329,7 +343,9 @@ def session_running(listing, entry_name, entry_id):
         sid = str(e.get('sessionId') or e.get('id') or '')
         nm = str(e.get('name') or '')
         if (entry_name and nm == entry_name) or (entry_id and sid and (sid == entry_id or sid.startswith(entry_id))):
-            if str(e.get('status') or '').lower() not in GONE:
+            # `claude agents --json` gives a live session a "status" (busy, idle) and a finished one a "state"
+            # (stopped), read on 14 Nov from `claude agents --all --json`; either word may say it is gone.
+            if not {str(e.get('status') or '').lower(), str(e.get('state') or '').lower()} & set(GONE):
                 return True
     return False
 
@@ -346,15 +362,68 @@ def started_id(out):
     return ''
 
 
-def hook_settings(adir):
-    """The settings file that gives a chat the heartbeat hook (written for this PC's paths at every start)."""
-    p = chats_dir(adir) / 'heartbeat-settings.json'
+def pool_env_file(adir):
+    """The kit's pool.env (the job queue's only-the-queue-starts-machines switch), or None when this kit has none."""
+    p = Path(adir) / 'pool.env'
+    return p if p.is_file() else None
+
+
+def chat_env(adir, name):
+    """What a chat must have in its environment: its name, the kit folder, and the pool's settings file."""
+    env = {'AUTOPILOT_CHAT': name, 'AUTOPILOT_DIR': str(Path(adir))}
+    pool = pool_env_file(adir)
+    if pool:
+        env['SHIRU_POOL_ENV'] = str(pool)
+    return env
+
+
+def settings_path(adir, name):
+    return chats_dir(adir) / ('%s.settings.json' % safe_name(name))
+
+
+def chat_settings(adir, name):
+    """The chat's own settings file (written for this PC's paths at every start): its environment under "env" (a
+    background chat is started by Claude Code's background service, so the environment of this process does not reach
+    it; the settings file does) and the heartbeat hook, whose command names the chat and the folder itself."""
+    p = settings_path(adir, name)
     hook = (TOOLS / 'hooks' / 'post_heartbeat.py').as_posix()
     py = Path(sys.executable).as_posix()
-    data = {'hooks': {'PostToolUse': [{'matcher': '*', 'hooks': [
-        {'type': 'command', 'command': '"%s" -I "%s"' % (py, hook), 'timeout': 20}]}]}}
+    cmd = '"%s" -I "%s" --chat %s --dir "%s"' % (py, hook, safe_name(name), Path(adir).as_posix())
+    data = {'env': chat_env(adir, name),
+            'hooks': {'PostToolUse': [{'matcher': '*', 'hooks': [{'type': 'command', 'command': cmd, 'timeout': 20}]}]}}
     write_json(p, data)
     return p
+
+
+# Variables a chat of the Claude desktop app (or any host program) hands its child processes. A `claude --bg` started
+# with them believes its sign-in comes from that host: the paid run of 14 Nov started two background chats from a
+# desktop chat, the background service said "auth: no token found", and neither chat ever got an answer (no tool ran,
+# so no heartbeat was written). They are left out of the environment of every chat this tool starts, so the chat signs
+# in with the PC's own stored login. Everything else (PATH, the user's own settings) is kept.
+HOST_VARS = ('CLAUDECODE', 'CLAUDE_PID', 'CLAUDE_EFFORT', 'USE_LOCAL_OAUTH', 'USE_STAGING_OAUTH')
+HOST_PREFIXES = ('CLAUDE_CODE_', 'CLAUDE_AGENT_SDK_', 'CLAUDE_PREVIEW_')
+KEEP_VARS = ('CLAUDE_CODE_GIT_BASH_PATH', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX',
+             'CLAUDE_CODE_MAX_OUTPUT_TOKENS')
+
+
+def launch_env(adir, name, base=None):
+    env = {k: v for k, v in dict(os.environ if base is None else base).items()
+           if k in KEEP_VARS or not (k in HOST_VARS or k.startswith(HOST_PREFIXES))}
+    env.update(chat_env(adir, name))
+    return env
+
+
+# The owner's two rules for how the weekend's work is judged (14 Nov), in every start text the kit gives a chat, so a
+# chat that searches the decisions page only for its own area still has them.
+RULE_LINES = (
+    'R502: weird and unpopular edge cases are fine: not fixed, not listed, unless they stop the weekend, land unchecked '
+    'work, lose work or spend without limit.',
+    'R503: plan for the normal run: the weekend PC is online and awake the whole time; working beats perfect, so a part '
+    'that works is shipped rather than perfected.')
+
+
+def rules_text():
+    return ' The owner\'s rules for this weekend: ' + ' '.join(RULE_LINES)
 
 
 def worker_prompt(name, area):
@@ -362,7 +431,7 @@ def worker_prompt(name, area):
             '(area %s). Start with docs/foundation/autopilot/README.md, section 10 (worker chats), and follow it: take '
             'items with `worklist.py next --area %s --who %s`, build each on its own branch from `train.py base`, and '
             'join the train with `train.py join`. Every kit command prints your inbox first; do what it asks.'
-            % (name, area, area, name))
+            % (name, area, area, name)) + rules_text()
 
 
 def reviewer_prompt(name, item):
@@ -371,7 +440,7 @@ def reviewer_prompt(name, item):
             'item in weekend-list.json, its decisions and the red lines; `python docs/foundation/autopilot/tools/train.py '
             'review-info %s` names the change and its patch id. Change no file except state/reviews/%s.md, which you '
             'write with "patch: <the patch id>", "reviewer: %s" and "VERDICT: PASS" or "VERDICT: FAIL" on a line of its own.'
-            % (name, item, item, item, name))
+            % (name, item, item, item, name)) + rules_text()
 
 
 def next_name(reg, prefix):
@@ -384,12 +453,11 @@ def next_name(reg, prefix):
 
 def launch(adir, name, prompt, dry_run=False):
     """Starts one background chat. Returns (ok, id or reason, the command)."""
-    settings = hook_settings(adir)
+    settings = chat_settings(adir, name)
     args = ['--bg', '-n', name, '--permission-mode', 'auto', '--model', MODEL, '--settings', str(settings), prompt]
     if dry_run:
         return True, '', claude_cmd() + args
-    env = dict(os.environ, AUTOPILOT_CHAT=name, AUTOPILOT_DIR=str(adir))
-    code, out, err = run_claude(args, env=env, timeout=180)
+    code, out, err = run_claude(args, env=launch_env(adir, name), timeout=180)
     if code != 0:
         return False, (err or out).strip().splitlines()[-1:] or ['exit %d' % code], claude_cmd() + args
     return True, started_id(out), claude_cmd() + args
@@ -580,6 +648,131 @@ def cmd_inbox(adir, a):
     return 0
 
 
+def last_lift(adir):
+    """When the stop flag was last lifted (stop-history.jsonl), or None."""
+    p = Path(adir) / 'state' / 'stop-history.jsonl'
+    last = None
+    if p.exists():
+        for line in p.read_text(encoding='utf-8', errors='replace').splitlines():
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(e, dict) and e.get('action') == 'clear':
+                last = parse_time(e.get('at')) or last
+    return last
+
+
+def silent_for(adir, name, entry, t):
+    """How long the chat has been silent: from the latest of its heartbeat, its start and the last lift of a stop
+    (time under a stop does not count)."""
+    marks = [x for x in (heartbeat_at(adir, name), parse_time(entry.get('started_at')), last_lift(adir)) if x]
+    return t - max(marks) if marks else None
+
+
+def hand_back(adir, names, why):
+    """Gives back the items of the named chats: an item in work goes back to "todo" (not a try), an item kept for one
+    of them (reserved_for) is free for any chat of its area. Returns one plain line per item."""
+    import worklist
+    names = set(names)
+    out = []
+    lock = worklist.take_lock(Path(adir))
+    if not lock:
+        return ['could not take the list\'s write lock for 30 seconds; no item was handed back']
+    try:
+        try:
+            data = worklist.load_list(Path(adir))
+        except worklist.Refused as e:
+            return ['no item was handed back: %s' % e]
+        for it in data['items']:
+            iid = str(it.get('id'))
+            if it.get('state') == 'doing' and worklist.who_of(it) in names:
+                chat = worklist.who_of(it)
+                it['state'] = 'todo'
+                for k in ('started_by', 'started_at'):
+                    it.pop(k, None)
+                it.setdefault('handed_back', []).append({'at': iso(now()), 'from': chat, 'why': why})
+                out.append('item %s was in work by %s: back to "to do" (not a try), for the next chat of its area' % (iid, chat))
+            held = str(it.get('reserved_for') or '').strip()
+            if held in names:
+                it.pop('reserved_for', None)
+                it.setdefault('handed_back', []).append({'at': iso(now()), 'from': held, 'why': why})
+                out.append('item %s was kept for %s: free for any chat of its area' % (iid, held))
+        if out:
+            worklist.save_list(Path(adir), data)
+            worklist.refresh_page(Path(adir), data)
+    finally:
+        worklist.drop_lock(lock)
+    return out
+
+
+def cmd_silent(adir, a):
+    """Worker chats silent over 45 minutes (outside any stop): listed; with --act stopped and their items handed back.
+    Items still held by a worker chat that is no longer running (stopped by a breaker, failed to start) are handed back
+    too. Only the coordinator runs this (PLAN-final: only the coordinator stops silent workers, so a usage stop never
+    triggers it)."""
+    flag = stop_flag(adir)
+    if flag:
+        print('refused: the work is stopped (%s: %s); nobody is handed on during a stop' % (flag.get('cause'), flag.get('text')))
+        return 2
+    t = now()
+    reg = registry(adir)
+    silent = []
+    for n, e in sorted(reg.items()):
+        if e.get('kind') not in WORKER_KINDS or e.get('state') not in ('running', 'starting'):
+            continue
+        quiet = silent_for(adir, n, e, t)
+        if quiet is not None and quiet > timedelta(minutes=HEARTBEAT_STALE_MIN):
+            silent.append((n, e, int(quiet.total_seconds() // 60)))
+    listing = sessions() if silent else []
+    if silent and listing is None:
+        print('could not read `claude agents --json`: no silent chat is stopped or handed on now')
+        for n, e, m in silent:
+            print('%s: silent for %d min' % (n, m))
+        return 1
+    for n, e, m in silent:
+        print('%s: silent for %d min (no heartbeat), %s' % (
+            n, m, 'still listed by claude agents' if session_running(listing, n, e.get('id')) else 'gone from claude agents'))
+    stopped, left = [], []
+    if a.act and silent:
+        stopped, left = stop_chats(adir, [n for n, _, _ in silent])
+        if stopped:
+            update_registry(adir, lambda d: [d[n].update(why='silent over %d min' % HEARTBEAT_STALE_MIN)
+                                             for n in stopped if n in d])
+        for n in stopped:
+            print('stopped %s (gone from claude agents)' % n)
+        for n in left:
+            print('could not confirm that %s stopped: its items stay with it until it is gone' % n)
+    gone = [n for n, e in registry(adir).items() if e.get('kind') == 'worker' and e.get('state') in ('stopped', 'failed')]
+    lines = hand_back(adir, gone, 'its chat is gone (silent over %d min, or stopped)' % HEARTBEAT_STALE_MIN) if a.act else []
+    for line in lines:
+        print(line)
+    if not a.act:
+        held = []
+        try:
+            import worklist
+            for it in worklist.load_list(Path(adir))['items']:
+                w = worklist.who_of(it) if it.get('state') == 'doing' else str(it.get('reserved_for') or '')
+                if w in gone:
+                    held.append('item %s is held by %s, which is not running' % (it.get('id'), w))
+        except Exception:  # noqa: BLE001 - the listing of held items is a help, not the check
+            pass
+        for line in held:
+            print(line)
+        if silent or held:
+            print('run `chats.py silent --act` to stop them and hand their items back')
+    if not silent and not lines:
+        print('no worker chat is silent and no item is held by a chat that is gone')
+    return 1 if left else 0
+
+
+def cmd_settings(adir, a):
+    """Writes the settings file that names a chat (for a chat opened by hand with --settings, the coordinator's first)."""
+    p = chat_settings(adir, safe_name(a.name))
+    print(p.as_posix())
+    return 0
+
+
 def main(argv=None):
     for s in (sys.stdout, sys.stderr):
         try:
@@ -609,6 +802,10 @@ def main(argv=None):
     s.add_argument('name')
     s.add_argument('--add')
     s.add_argument('--from', dest='sender')
+    s = sub.add_parser('silent', help='worker chats silent over 45 min; --act stops them and hands their items back')
+    s.add_argument('--act', action='store_true')
+    s = sub.add_parser('settings', help='write the settings file that names a chat (its environment and heartbeat)')
+    s.add_argument('name')
     try:
         a = ap.parse_args(argv)
     except SystemExit as e:
@@ -620,7 +817,7 @@ def main(argv=None):
     print_inbox(adir)
     try:
         return {'start': cmd_start, 'review': cmd_review, 'stop': cmd_stop, 'list': cmd_list, 'register': cmd_register,
-                'inbox': cmd_inbox}[a.cmd](adir, a)
+                'inbox': cmd_inbox, 'silent': cmd_silent, 'settings': cmd_settings}[a.cmd](adir, a)
     except ValueError as e:
         print('bad usage: %s' % e)
         return 3
