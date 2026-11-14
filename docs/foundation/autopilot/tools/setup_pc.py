@@ -114,7 +114,11 @@ TASKS_ALL = ('Shiru autopilot restart', 'Shiru autopilot watcher', TASK_ORDERS, 
 TASK_EVERY_MIN = 15
 TASK_ORDERS_EVERY_MIN = 5
 WEEKEND_MODEL = 'claude-opus-5-5'           # owner 13 Nov 2026: "Opus 5.5 runs the weekend" (R387); claude --model takes a full name
-RESTART_PROMPT = 'Read docs/foundation/autopilot/README.md and continue the weekend from where it stopped.'
+RESTART_PROMPT = ('Read docs/foundation/autopilot/README.md and continue the weekend from where it stopped. '
+                  'The owner\'s rules for this weekend: R502: weird and unpopular edge cases are fine: not fixed, not '
+                  'listed, unless they stop the weekend, land unchecked work, lose work or spend without limit. R503: '
+                  'plan for the normal run: the weekend PC is online and awake the whole time; working beats perfect, '
+                  'so a part that works is shipped rather than perfected.')   # the same lines as chats.py RULE_LINES
 
 
 def hook_scripts(command: str) -> set:

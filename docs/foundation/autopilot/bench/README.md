@@ -103,6 +103,17 @@ on two made-up tiny repos (a good practice run passes, a bad one fails with its 
 - **Level 2's helpers are scripts, not chats.** They do what the script says, so level 2 tests the tools and the
   design's procedures over time, not a chat's judgement. Its counts are self-consistent by construction; what it can
   show is a tool or a procedure that breaks the run (a false stop, a refused correct step, a lost entry).
+- **Level 2 is not the planned volume, and its coordinator does not read its inbox** (written 14 Nov, 20:00, after the
+  build's council, round 1; run at the planned volume was dropped under the owner's R503, "working beats perfect").
+  The approved plan (PLAN-v10) has up to 12 worker chats over five areas, reviewer chats, matcher items with their
+  replay, comparison and full check, the Windows-only PC run of every app place, and looks. Level 2 has two scripted
+  helpers (one app, one server), no matcher item, no reviewer chat (the other helper writes the review), no look, a
+  practice job queue that answers "passed" at once (never stuck, held, refused or cancelled; so no resubmit, no
+  stalled head, no cost), and no silent worker (so `chats.py silent` is not run). Its scripted coordinator records the
+  PC checks by reading the train's state (`Sandbox.train_pc_checks`), not by reading `chats.py inbox coordinator`:
+  a request the train sends only to the inbox is not exercised by level 2. Those parts are covered only by the unit
+  tests under `tools/tests/` (the coordinator's inbox, the hand-back of a dead worker's item, the start texts, the
+  report's cost and holds: `test_coordinator_side_r1.py`).
 - **The clock is simulated in levels 1 and 2.** Lock ages and file times on disk are real; the bench sets the file
   times that a check reads. A slow PC, a full disk or a locked file are not simulated.
 - **Level 3 has not been run.** Its tests ran on tiny made-up repos. One practice run is one sample.
