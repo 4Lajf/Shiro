@@ -54,7 +54,8 @@ Landing (only the train lands on `weekend`; gate.py's pre-push hook refuses ever
 The job queue: the train calls `boxq.py submit --kind <k> --repo <app|server> --commit <sha> --item <id>
 [--control <commit>] [--prev <commit>]` and reads the job id from the last word it prints; it reads the result from
 state/boxq/done/<id>/result.json (class passed|failed|infra|hold|stuck|ready). AUTOPILOT_BOXQ names another program
-(the tests' fake). A result "ready" owes the chat a reading: state/proofs/<item>.md with the lines "commit: <the
+(the tests' fake). A result "ready", and a passed full check whose result says reading_owed (its lost rows must be
+read by name), owe the chat a reading: state/proofs/<item>.md with the lines "commit: <the
 place's commit>" and "<kind>: <job id>" for each such job. After a rebuild, a reading carries over when the new
 result's rows_hash (in result.json, or its "detail") equals the one read; it is logged in that file.
 Exit codes: 0 fine, 1 refused or failed, 2 stopped, 3 bad usage, 4 the tool itself broke (wait: see above).
@@ -903,9 +904,11 @@ def place_state(adir, place):
         cls = (res or {}).get('class')
         if res is None:
             out[k] = 'running'
-        elif cls == 'passed':
+        elif cls == 'passed' and not res.get('reading_owed'):
             out[k] = 'passed'
-        elif cls == 'ready':
+        elif cls == 'ready' or cls == 'passed':
+            # "ready", or a passed full check that owes a reading of its lost rows by name (boxq's reading_owed: a
+            # recallPrev record missing or not 0): it counts only once the reading names this job
             out[k] = 'passed' if reading_ok(adir, place, k, res) else 'reading'
         elif cls == 'failed':
             out[k] = 'failed'
@@ -1280,8 +1283,10 @@ def tick_repo(adir, repo_name):
             st = place_state(adir, p)
             for k, v in st.items():
                 if v == 'reading' and ask_once(state, 'read %s %s %s' % (p['item'], p['commit'], p['jobs'].get(k))):
-                    inbox(adir, p['chat'], 'item %s: read the %s job %s on commit %s and write state/proofs/%s.md with '
-                          '"commit: %s" and "%s: %s"' % (p['item'], k, p['jobs'][k], p['commit'][:12], p['item'],
+                    owed = (result_of(adir, p['jobs'][k]) or {}).get('owed') or []
+                    inbox(adir, p['chat'], 'item %s: read the %s job %s on commit %s%s and write state/proofs/%s.md with '
+                          '"commit: %s" and "%s: %s"' % (p['item'], k, p['jobs'][k], p['commit'][:12],
+                                                         ' (%s)' % '; '.join(owed) if owed else '', p['item'],
                                                          p['commit'], k, p['jobs'][k]))
             if p.get('patch') != p.get('review_patch') and ask_once(state, 'review %s %s' % (p['item'], p.get('patch'))):
                 inbox(adir, coordinator_name(adir), 'item %s: its place\'s patch id %s is not the reviewed one; start its '

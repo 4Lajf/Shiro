@@ -154,6 +154,33 @@ class RealQueue(TrainCase):
         self.assertEqual(self.remote_weekend(self.server_bare), place['commit'])
         self.assertIn('FULLCHECK_EXIT=0', (self.adir / 'state' / 'proofs' / 'M1.log').read_text(encoding='utf-8'))
 
+    def test_a_passed_full_check_with_lost_rows_is_not_landed_before_its_reading(self):
+        self.write_list([self.item('M1', owner='matcher', train_checks=['fullcheck'])])
+        self.ready_item(self.server, 'M1', {'src/m.js': 'm\n'}, 'matcher-1')
+        place = self.state()['places'][0]
+        fc = re.search(r'full check submitted as (\S+)', self.tick()).group(1)
+        self.round()
+        self.fake.finish(self.spawned(fc), 0, log=(FIX / 'fullcheck' / 'start-pass.out').read_text(encoding='utf-8'))
+        self.round()
+        self.fake.status = (0, (FIX / 'fullcheck' / 'status-pass.txt').read_text(encoding='utf-8'))
+        self.fake.server_replies = [('verdict/gate-all-s%s-1.json' % place['commit'][:8], 0,
+                                     (FIX / 'fullcheck' / 'verdict-pass-prev-lost.json').read_text(encoding='utf-8'))]
+        self.round()
+        r = self.result(fc)
+        self.assertEqual((r['class'], r['reading_owed']), ('passed', True))
+        for _ in range(2):
+            out = self.tick()
+            self.assertNotIn('landed', out)
+        self.assertEqual(self.remote_weekend(self.server_bare), self.server_base, 'not landed with lost rows unread')
+        inbox = (self.adir / 'state' / 'chats' / 'matcher-1.inbox').read_text(encoding='utf-8')
+        self.assertIn(fc, inbox)
+        self.assertIn('lostRows', inbox)
+        self.assertEqual(len(self.state()['places']), 1, 'its own checks are in: the head waits for the reading, not ejected')
+        (self.adir / 'state' / 'proofs' / 'M1.md').write_text('commit: %s\nfullcheck: %s\nthe 3 lost rows read by name\n'
+                                                              % (place['commit'], fc), encoding='utf-8')
+        self.assertIn('landed', self.tick())
+        self.assertEqual(self.remote_weekend(self.server_bare), place['commit'])
+
     def test_the_previous_side_comes_from_the_last_landed_places_passed_check(self):
         sub = lambda *a: subprocess.run([sys.executable, str(TOOLS / 'boxq.py'), 'submit', '--kind', 'fullcheck',
                                          '--repo', 'server', '--commit', self.server_base, '--item', 'M2'] + list(a),
