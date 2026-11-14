@@ -2,7 +2,7 @@
 
 This folder is the one place that says what the Shiru app is meant to be, what the owner has decided, where things stand, and what is open. It was made on 2026-11-12 after the work had spread over a dozen chats and two repos with about 380 branches, on the owner's order: "before doing any further moves i want to have a rock solid foundation that is as i say ... so i can start a new chat and not worry about decsions being skipped".
 
-A new chat reads this page (short), then searches `02-decisions.md` for the area its work touches; other pages only when the task needs them. His direct order in a chat is that chat's task; without an order, a chat takes the next clear item at the top of `04-open-work.md`, one item at a time in each repo ("keep working on things that you have no unclearness about ... and wait for my input", 2026-11-13); what needs his word goes on the waiting list there and is not decided for him (R417, 14 Nov).
+A new chat reads this page (short), then searches `02-decisions.md` for the area its work touches; other pages only when the task needs them. His direct order in a chat is that chat's task; without an order, a chat takes the next clear item at the top of `04-open-work.md`, one item at a time in each repo ("keep working on things that you have no unclearness about ... and wait for my input", 2026-11-13); outside the weekend, a question that is his is answered for him and saved: the chat picks the sensible answer, writes it down as answered for him with the question and its examples, builds it, and he corrects it later (R445, 14 Nov 18:21: "Answer them for me and save them; I correct later." and "if you will keep to the project rules it will be fine"); during the weekend his questions wait (R368).
 
 ## The pages
 

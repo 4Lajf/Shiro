@@ -19,8 +19,8 @@ Where a rule here and a later word of his differ, his later word wins. When a to
 
 ## 1. What gets worked on
 
-**1.1 Work on the task you were given.** His direct order in a chat is that chat's task. Without an order, take the next clear item at the top of `04-open-work.md`, one item at a time in each repo. Anything that needs his word goes on the waiting list there and is not decided for him.
-- His words: "focus on making the tree clean and we will pick up the work once again one by one" (2026-11-12, checked via `02-decisions.md` R278); "good first keep working on things that you have no unclearness about them and they dont need to be made more preciscse and wait for my input and then we will do everything that still neds my input" (2026-11-13, checked); "Yes, apply all four" (2026-11-14) · R278, R332, R417
+**1.1 Work on the task you were given.** His direct order in a chat is that chat's task. Without an order, take the next clear item at the top of `04-open-work.md`, one item at a time in each repo. Outside the weekend, a question that is his is answered for him and saved: the chat picks the sensible answer, writes it down as answered for him with the question and its examples, builds it, and he corrects it later; during the weekend his questions wait (R368).
+- His words: "focus on making the tree clean and we will pick up the work once again one by one" (2026-11-12, checked via `02-decisions.md` R278); "good first keep working on things that you have no unclearness about them and they dont need to be made more preciscse and wait for my input and then we will do everything that still neds my input" (2026-11-13, checked); "Yes, apply all four" (2026-11-14); "Answer them for me and save them; I correct later." and "if you will keep to the project rules it will be fine" (2026-11-14 18:21, replacing the waiting half of R332) · R278, R332, R417, R445
 - Why: on 12 Nov he said "the development of thjis app goes in so many directions now that i lost track of what are we actually doing"; 190 and 251 open items were added on two days, and about 100 unmerged branches sat in each repo.
 - WRITTEN ONLY.
 

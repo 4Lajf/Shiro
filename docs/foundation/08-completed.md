@@ -77,12 +77,24 @@ One section per part of the open list; in each, the newest move first. Numbers a
 
 ## Part 2. On the main line but not seen working
 
+### Moved on 14 Nov 2026 (his answers of 18:21)
+
+- **2.31 Watch progress made while offline is not lost when AniList or MyAnimeList refuses it** — Kept 7 days, tried again, and you are told when one is dropped. Tested with made-up answers only. To see it: a real sign-in on a test account (never yours). Size: small. Depends on: a test account. Sources: parked/final-audit 5. [was part 2c: on the main line, not seen working]
+  - moved here on 14 Nov 2026: dropped by his answer W3 (R452) of 14 Nov 18:21: "Neither now; both stay tested with made-up answers."
+- **2.40 Automatic downloads over Usenet, start to "ready"** — The built-in downloader is tried first; an episode the Usenet program finished becomes "ready"; every check asks about every open job; NZBGet can be given a user name; the sign-in hint and the daily limit are said in plain words. All tests with a made-up Usenet program; never run against a real provider or a real SABnzbd/NZBGet. Size: medium. Depends on: a Usenet account or program in a test profile (you said "in the future"). Sources: parked/code-reduction 7; parked/shiru-ui 1.5; HB03, HB04, HB08, HB24; open list 537, 1251, 1086. [was part 2c: on the main line, not seen working]
+  - moved here on 14 Nov 2026: dropped by his answer W3 (R452) of 14 Nov 18:21: "Neither now; both stay tested with made-up answers."
+
 ### Moved on 13 Nov 2026 (evening)
 
 - **2.7 A nightly run started by hand can be given extra episodes or episodes to leave out, and says so when it stops on cost** — Used for real on 12 Nov from a temporary copy; the clearer message is tested only. Nothing to look at unless a hand-started run is needed again. Size: small. Depends on: nothing. Sources: parked/held-replay 1.9.
   - moved here on 13 Nov 2026: nothing left by its own text ("Nothing to look at unless a hand-started run is needed again"); hand-started runs were used for real on 13 Nov (09:00 and 14:41).
 
 ## Part 3. Broken or half working today
+
+### Moved on 14 Nov 2026 (his answers of 18:21)
+
+- **3.6 An episode with a temporary "nothing found" is not looked at again when you open it** — The server would judge it again once a day when asked (5,216 such episodes in 998 shows; its counter stood at 0 asks). The app never asks: it reads the episode's stored page and asks only when there is none. Left: the app asks once when the empty answer is temporary and over a day old. Size: small (my estimate; planned together with 4.14). Depends on: 4.14. Sources: parked/final-audit 11; parked/held-replay 1.3; nothing-final audit S7; open list 1224. [was part 3a: broken today]
+  - moved here on 14 Nov 2026: dropped by his answer W5 (R454) of 14 Nov 18:21: "No; the nightly work catches them up."
 
 ### Moved on 13 Nov 2026 (evening)
 
@@ -99,6 +111,19 @@ Nothing moved yet.
 
 ## Part 5. Planned, not built
 
+### Moved on 14 Nov 2026 (his answers of 18:21)
+
+- **5.83 Seek previews on Android** — The desktop makes them while the file loads; on Android they are switched off in the code (`PlayerPage.svelte` 1388, "TODO: Generate and show thumbnails on android when seeking"). Size: not known. Depends on: your pick. [was part 5n: planned, not built]
+  - moved here on 14 Nov 2026: later, by his answer W12 of 14 Nov 18:21: "Change the build files; seek previews later."
+- **5.25 576p as a wanted resolution** — A remembered 576p copy is accepted by the server; the wanted resolution still has no 576, and the app leaves a remembered 576 out. Size: small (one line in the app, says the source, plus the server's list). Depends on: nothing. Sources: open list 1145. [was part 5a: planned, not built]
+  - moved here on 14 Nov 2026: dropped by his answer W21 (R470) of 14 Nov 18:21: "Leave it out."
+- **5.34 Words on rows that only the server can change** — "Recent", "Pinned", "Curated Alt", "raw disc", and the three safety notices worded in the shared safety file. Not started. Size: small (my estimate). Depends on: a server version. Sources: parked/shiru-ui 3.6; open list 1040. [was part 5c: planned, not built]
+  - moved here on 14 Nov 2026: dropped by his answer W6 (R455) of 14 Nov 18:21: "Leave them as they are."
+- **5.51 Limits for the server's folders that only grow** — A total size cap on kept torrent files, an age cap on kept records and Usenet index files, an age limit for stored search pages. The nightly run folders are already bounded (keeps 3). The rules audit warns that caps which delete held files touch your rule that each copy is proved once. Size: not known. Depends on: nothing. Sources: parked/held-replay 3.5; parked/capacity C; open list 910, 915; rules audit R141 and section 3.8. [was part 5h: planned, not built]
+  - moved here on 14 Nov 2026: dropped by his answer W29 (R478) of 14 Nov 18:21: "No caps; disk is watched instead."
+- **5.81 Finer volume steps at low volume** — Hayase's features page says "Exponential volume [better control at lower volumes]"; its volume control file (`src/lib/components/ui/player/volume.svelte`) was read and the curve was not found there, so how it does it is not known. Ours goes up in even steps, with a boost above 100%. Size: small (my estimate). Depends on: your pick. [was part 5n: planned, not built]
+  - moved here on 14 Nov 2026: dropped by his answer W34 (R483) of 14 Nov 18:21: one feature, "add new way for the pip to work"; the volume steps are not taken
+
 ### Moved on 13 Nov 2026 (evening)
 
 - **5.26 Known limits left as they are, by decision** — Files named by a sequel's longer native title pass under the show's folder (a stricter rule would cost up to 235 right answers and catch 0 known wrong ones); a tracker number that now shows another torrent can still read "present" for a release never marked (58 numbers, no served copy affected). Size: nothing to do unless a served copy is affected. Depends on: nothing. Sources: open list 1112, 1006; parked/held-replay 3.15.
@@ -108,9 +133,19 @@ Nothing moved yet.
 
 ## Part 6. Measurements and checks never made
 
+### Moved on 14 Nov 2026 (his answers of 18:21)
+
+- **6.18 How the server behaves for viewers from outside under load** — Never measured from outside: rented machines have no internet and this PC's line gives out at 314 requests a second. You asked to look up providers; left: providers with hourly prices, then one outside run or your "no". Size: medium (my estimate). Depends on: your yes to the cost. Sources: open list 1227. [was part 6b: measurement never made]
+  - moved here on 14 Nov 2026: dropped by his answer W35 (R484) of 14 Nov 18:21: "No."
+
 Nothing moved yet.
 
 ## Part 7. State not known
+
+### Moved on 14 Nov 2026 (his answers of 18:21)
+
+- **7.22 Watch Together "was replaced, not improved"** — The audit's judgement of 10 Nov, a decision for you; the lobby was reworked heavily on 11-12 Nov. Size: an answer. Depends on: nothing. Sources: app audit 10 Nov (settings-shell 7; coordinator notes). [was part 7c: state not known]
+  - moved here on 14 Nov 2026: dropped by his answer W26 (R475) of 14 Nov 18:21: "Keep it as reworked."
 
 ### Moved on 13 Nov 2026 (evening)
 
@@ -118,6 +153,19 @@ Nothing moved yet.
   - moved here on 13 Nov 2026: nothing to do by its own text ("Watch only. Size: nothing to do unless they return").
 
 ## Part 8. From the six audits of 13 November
+
+### Moved on 14 Nov 2026 (his answers of 18:21)
+
+- **8.64 The same release as a torrent and again under Usenet** — R261; on your confirm page. [was part 8g: from the audits of 13 Nov]
+  - moved here on 14 Nov 2026: answered on 14 Nov 18:21: X3, "Fine: a tab per way of getting it; that is not a repeat." (confirmed on R261); nothing to change
+- **8.34 "Watch online" doing its real job** — [VERIFIED 13 Nov 14:20 against the code and the live server: confirmed not built (greyed rows only).] Opening unofficial streams of the episode from other sites; today a greyed row. Your words of 13 Nov: "isint implemented yet hence it should be a button placeholder". Size not known; depends on choosing the sites. [was part 8e: from the audits of 13 Nov]
+  - moved here on 14 Nov 2026: answered: W36 of 14 Nov 18:21 (R293): "Stays a placeholder; I name sites later."
+- **8.39 The website's own search page gets its own look** — [VERIFIED 13 Nov 14:20 against the code and the live server: confirmed not built.] Later (your decision R209). [was part 8e: from the audits of 13 Nov]
+  - moved here on 14 Nov 2026: answered: R209 "comes later"; taken off on 14 Nov 18:21 when every answered task left the parked section
+- **8.43 The one-time move of older installs marks itself done although a step failed** — [VERIFIED 13 Nov 14:20 against the code and the live server: the description was wrong. It is the old storage-layout move for very old installs, not the seeding-limit move; the coordinator kept it "final on purpose" on 12 Nov (no install is on the old layout), one step was made safe; the version number still moves on after a failed step. Needs your yes to leave it, or a fix.] Fault A51. Small. App. [was part 8e: from the audits of 13 Nov]
+  - moved here on 14 Nov 2026: dropped by his answer W38 (R486) of 14 Nov 18:21: "Leave it."
+- **8.50 ameNZB's "health" mark is never read** — [VERIFIED 13 Nov 14:20 against the code and the live server: confirmed: nothing reads the mark.] Decide: read it for Usenet posts, or drop the idea. [was part 8e: from the audits of 13 Nov]
+  - moved here on 14 Nov 2026: dropped by his answer W39 (R487) of 14 Nov 18:21: "Drop the idea."
 
 ### Moved on 13 Nov 2026 (evening)
 
@@ -136,7 +184,29 @@ Nothing moved yet.
 
 ## Part 9. Where everything stopped on 13 November (your order of about 15:22)
 
+### Moved on 14 Nov 2026 (his answers of 18:21)
+
+- **9.30 The seeder line: no measurement of it has worked yet** — Your "yes" to 9 seeders untrusted before 1 seeder trusted (R350). Two measurement runs on 13 Nov measured something else ($2.07 and about $0.15 spent); a third was running when work stopped and is not read. Nothing from them is on your confirm page. Left: read the third; if it is again not your line, say what the rule has to look like before spending on a fourth. Matcher. [was part 9g: where work stopped on 13 Nov]
+  - moved here on 14 Nov 2026: dropped by his answer A2 of 14 Nov 18:21: no seeder line; untrusted downloads follow the trust mode (R421)
+- **9.21 The confirm page** — `.local/foundation-choices/choices-2.html`, 104 choices (counted 14 Nov) with every example and a JSON export. Nothing on it is built on my default while it waits, except two that are already on the main line as written there: the reading of "only airing shows" (A1) and the Settings sentence for it (X8). [was part 9f: where work stopped on 13 Nov]
+  - moved here on 14 Nov 2026: answered: he answered every choice of the page on 14 Nov 18:21 (export answers-2026-11-14-1821.json); his answers are section 15 of 02-decisions.md
+- **9.42 Questions for you that are on no page yet** — Added to your confirm page on 13 Nov after the check: the load chat's older record files on the server (copy off and delete, or delete); whether a night recording across midnight and the tops of the hour should be made, where the freezes of a second were seen; whether the provider should be asked at all; whether the chat "Hayase vs Shiru app differences" (not started by the coordinator, still open) should be left alone; whether "Single server API traffic optimization" may be archived. [was part 9h: where work stopped on 13 Nov]
+  - moved here on 14 Nov 2026: answered on 14 Nov 18:21: Y1 (copy off, then delete: registry 9.24, the coordinator's step), Y2 (only the night recording, over SSH: task y2-night-recording), Y3 (leave both chats)
+- **9.33 The chat "Single server API traffic optimization"** — Stopped on 12 Nov with open work that is all in this list (items 4.12, 4.13, 5.49 and 26 more cite its note). Offered to you on 13 Nov for archiving; no answer yet. Not archived. [was part 9g: where work stopped on 13 Nov]
+  - moved here on 14 Nov 2026: dropped by his answer Y3 of 14 Nov 18:21: "Leave both." (the chat is not archived)
+- **9.50 Two of your orders on deciding for you do not fit together** — On 13 Nov: "answer them on my behalf ... but save them", then about 40 minutes later "wait for my input"; your midday answer (R351) kept the first. For the weekend the design says: questions that are yours wait (R368). Outside the weekend it is unsettled; yours to say. [was part 9h: where work stopped on 13 Nov]
+  - moved here on 14 Nov 2026: answered: Z4 (R445) of 14 Nov 18:21: "Answer them for me and save them; I correct later." and "if you will keep to the project rules it will be fine"; written into README, handbook rule 1.1 and CLAUDE.md the same evening
+
 ### Moved on 13 Nov 2026 (evening)
 
 - **9.32 The status page listed a task that no longer exists (item 8.78)** — Fixed inside the "way back" piece (9.2): on the server's main line, not deployed.
   - moved here on 13 Nov 2026: done: the server's commit 158be03a ("the status page lists only tasks that exist") is on its main line and live since the sixth deploy of 13 Nov, 17:38:44 (main line f4bed580, 03-state.md).
+
+## Part 10. Named on 14 November
+
+### Moved on 14 Nov 2026 (his answers of 18:21)
+
+- **10.13 Tool servers on in the Claude app that the weekend does not use** — Named on 13 Nov as "his switches in the app": artifacts, Chrome, visualisation, scheduled tasks. Only you can switch them. Size: small. Depends on: nothing. Sources: the coordinator's notes of 13 Nov (line 159). [was part 10: named on 14 Nov]
+  - moved here on 14 Nov 2026: dropped by his answer V3 (R492) of 14 Nov 18:21: "Keep them all."
+- **10.18 The page of open choices holds settled ones** — `.local/foundation-choices/choices-2.html`: choices settled by your later replies are still on it, choice S4 has no list of examples, and the page was never opened in a real browser. Size: small (my estimate). Depends on: nothing. Sources: the coordinator's notes of 13 Nov (lines 126, 151, 272). [was part 10: named on 14 Nov]
+  - moved here on 14 Nov 2026: answered: the owner answered every choice of the page on 14 Nov 18:21 (export answers-2026-11-14-1821.json); no open choice is left on it
