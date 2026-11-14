@@ -446,9 +446,9 @@ scripts cap themselves at 13-14 min). **Cost:** none.
 
 - `python -I docs/foundation/check.py` (from `<app>`). **Ran** on 13 Nov 16:00: `checklist rules 368 | page entries 368 | missing 0 |
   doubled 0 | on the page only 0`, exit 0. Exit 1 = a rule missing, doubled or only on one side (each printed); 2 = a file unreadable.
-- A new decision of the owner: a line in `docs/foundation/02-decisions.md` carrying `· R<id> · STATE: …` with his words and the date,
-  and a row `| R<id> | …` with how it is checked in `docs/foundation/owner-rules-checklist.md` (moved into the repo on 13 Nov; the old
-  `<app>/.local/owner-rules-checklist.md` is only a pointer now). Then run the check.
+- A new decision of the owner: one line in `docs/foundation/02-decisions.md` carrying `· R<id> · STATE: …` with his words and the
+  date, numbered above the highest so far. Since R417 (14 Nov) no row in `docs/foundation/owner-rules-checklist.md` is needed; the
+  check allows a page line newer than the checklist and still fails on a doubled or unknown number. Then run the check.
 - Before claiming a complete list of his rules: read his raw messages,
   `python D:/Projekty/Shiru/.local/scripts/extract-owner-messages-full.py <out.jsonl>` (reads every transcript under
   `C:/Users/4Lajf/.claude/projects`; on a new PC those transcripts are not there).

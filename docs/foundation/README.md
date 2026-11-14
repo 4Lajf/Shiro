@@ -2,7 +2,7 @@
 
 This folder is the one place that says what the Shiru app is meant to be, what the owner has decided, where things stand, and what is open. It was made on 2026-11-12 after the work had spread over a dozen chats and two repos with about 380 branches, on the owner's order: "before doing any further moves i want to have a rock solid foundation that is as i say ... so i can start a new chat and not worry about decsions being skipped".
 
-A new chat reads this page first and then the page its task touches. Nothing is built that is not the one picked item of `04-open-work.md`. Since his words of 2026-11-13 ("keep working on things that you have no unclearness about ... and wait for my input"): clear work is done in the order written at the top of `04-open-work.md`, one item at a time in each repo, handed out by the coordinator chat; what needs his word goes on the waiting list there and is not decided for him. No other chat starts anything by itself.
+A new chat reads this page (short), then searches `02-decisions.md` for the area its work touches; other pages only when the task needs them. His direct order in a chat is that chat's task; without an order, a chat takes the next clear item at the top of `04-open-work.md`, one item at a time in each repo ("keep working on things that you have no unclearness about ... and wait for my input", 2026-11-13); what needs his word goes on the waiting list there and is not decided for him (R417, 14 Nov).
 
 ## The pages
 
@@ -10,7 +10,7 @@ A new chat reads this page first and then the page its task touches. Nothing is 
 |---|---|
 | [01-what-the-app-is.md](01-what-the-app-is.md) | What the app promises and how it is built. A draft the owner has not yet confirmed. |
 | [02-decisions.md](02-decisions.md) | Every decision and rule the owner stated, in plain words, with his own words beside each, and whether the app keeps it today. |
-| `check.py` | A script: fails when page 02 and the detailed rules list (`docs/foundation/owner-rules-checklist.md`, which also holds how each rule is checked) no longer name the same rules. Run it after writing a new decision into both. |
+| `check.py` | A script: fails when page 02 and the detailed rules list (`docs/foundation/owner-rules-checklist.md`, which holds how each older rule is checked) disagree: a rule doubled, unknown or missing from page 02. Since R417 a new decision is only a line on page 02. Run it after writing one. |
 | [03-state.md](03-state.md) | What is published and what runs on the server right now, and what has not been seen working. |
 | [04-open-work.md](04-open-work.md) | Everything that is open: questions for the owner, faults, unfinished work, plans. The only list work is picked from. |
 | [05-how-we-work.md](05-how-we-work.md) | A pointer: the working rules are `handbook/01-working-rules.md`. |
@@ -37,9 +37,9 @@ A new chat reads this page first and then the page its task touches. Nothing is 
 
 ## The rules that matter most (the full list is `handbook/01-working-rules.md`)
 
-1. **One item at a time, picked by the owner.** A finding made on the way is written into `04-open-work.md`, not built.
-2. **His decisions win.** Before anything is changed, the decisions it touches are looked up in `02-decisions.md`; a change that breaks one does not ship. A new decision is written there in the same hour, with his words.
-3. **Nothing is "done" until it was seen working** where he would see it: the running app or the live server. Tests passing is "not checked live", and the report says so.
+1. **Work on the task you were given.** His direct order in a chat is that chat's task; without one, the next clear item at the top of `04-open-work.md`. A finding made on the way is one line there, not built.
+2. **His decisions win.** Before anything is changed, the decisions it touches are looked up in `02-decisions.md`; a change that breaks one does not ship. Only a real decision of his about the app is written there, in the same hour, as one line with his words and the date; a passing remark is not a rule, and no chat adds a rule after its own slip (R416, R417).
+3. **Nothing is "done" until it was seen working** where he would see it: the running app or the live server. Tests passing is "not checked live", said once, on that claim.
 4. **The tree stays clean.** One working branch per chat, deleted when its work is on the main line. Both repos hold only `master` when nothing is being worked on.
 5. **This folder is kept true.** A change to the app or the server that makes a line here wrong changes that line in the same commit.
 

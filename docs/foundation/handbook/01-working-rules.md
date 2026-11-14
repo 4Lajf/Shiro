@@ -2,7 +2,7 @@
 
 Written 13 Nov 2026 (about 16:00) from: the old machine's global instructions file (`C:/Users/4Lajf/.claude/CLAUDE.md`, 103 lines), the 86 memory notes of the kinds "feedback" and "user" in the old PC's memory folder, both repos' `CLAUDE.md`, `05-how-we-work.md`, section 11 and sections 13 and 14 of `02-decisions.md`, the autopilot design (`06-autopilot-design.md`, `autopilot/SPEC.md`) and the two history audits of 13 Nov (`.local/coordinator-audit-2026-11-13/audits/history-failure-modes/RESULT.md` and `history-owner-words/RESULT.md`, on the old PC only).
 
-A new chat needs this page, `02-this-machine.md`, and the foundation (`../README.md`, `../02-decisions.md`, `../04-open-work.md`). Nothing else. What was left out, and why, is `00-what-was-dropped.md`.
+A new chat reads `../README.md` (short), then searches `../02-decisions.md` for the area its work touches; this page, `02-this-machine.md` and the other pages only when the task needs them (R417). What was left out, and why, is `00-what-was-dropped.md`.
 
 ## How to read a rule
 
@@ -19,8 +19,8 @@ Where a rule here and a later word of his differ, his later word wins. When a to
 
 ## 1. What gets worked on
 
-**1.1 One item at a time, and only the item that is picked.** Clear work is done in the order written at the top of `04-open-work.md`, one item at a time in each repo, handed out by the one coordinator chat. Anything that needs his word goes on the waiting list there and is not decided for him. No chat starts anything by itself.
-- His words: "focus on making the tree clean and we will pick up the work once again one by one" (2026-11-12, checked via `02-decisions.md` R278); "good first keep working on things that you have no unclearness about them and they dont need to be made more preciscse and wait for my input and then we will do everything that still neds my input" (2026-11-13, checked) · R278, R332
+**1.1 Work on the task you were given.** His direct order in a chat is that chat's task. Without an order, take the next clear item at the top of `04-open-work.md`, one item at a time in each repo. Anything that needs his word goes on the waiting list there and is not decided for him.
+- His words: "focus on making the tree clean and we will pick up the work once again one by one" (2026-11-12, checked via `02-decisions.md` R278); "good first keep working on things that you have no unclearness about them and they dont need to be made more preciscse and wait for my input and then we will do everything that still neds my input" (2026-11-13, checked); "Yes, apply all four" (2026-11-14) · R278, R332, R417
 - Why: on 12 Nov he said "the development of thjis app goes in so many directions now that i lost track of what are we actually doing"; 190 and 251 open items were added on two days, and about 100 unmerged branches sat in each repo.
 - WRITTEN ONLY.
 
@@ -71,10 +71,10 @@ Where a rule here and a later word of his differ, his later word wins. When a to
 - Why: per-setting lists were designed again on 9 Nov, twice on 11 Nov and twice on 12 Nov after the rule was written.
 - WRITTEN ONLY.
 
-**2.3 A new decision of his is written down in the same hour.** With his words and the date, into `docs/foundation/02-decisions.md` and `docs/foundation/owner-rules-checklist.md`; then every code path, page and screen label it governs is checked. A decision that changes an older one says which.
+**2.3 A new decision of his is written down in the same hour.** Only a real decision of his about the app (what it does, how it looks, what it may spend, how the work is done), as one line with his words and the date in `docs/foundation/02-decisions.md`; a passing remark is not a rule, and no checklist row is needed any more (R417). Then every code path, page and screen label it governs is checked. A decision that changes an older one says which.
 - His words: the order to keep one place of decisions, "i want to have a rock solid foundation that is as i say" (2026-11-12, from `README.md`)
 - Why: his decision of 31 Oct that the server IS the app's finder sat in a memory note; the server kept its own engine for 74 commits until 2 Nov.
-- ENFORCED BY `python -I docs/foundation/check.py` (exit 0 only when the page and the checklist name the same rules; ran clean on 13 Nov 16:01 with 368 rules). It does not check that a new decision was written at all, nor that its words are his.
+- ENFORCED BY `python -I docs/foundation/check.py` (fails on a doubled or unknown rule number, on a checklist rule missing from the page, and on its time and state checks; a page line newer than the checklist needs no row since R417). It does not check that a new decision was written at all, nor that its words are his.
 
 **2.4 Nothing is filed as his that he did not say.** A chat's own rule is labelled as a chat's rule. Each of his answers is matched to the question it answers (in a long message, his answer may sit above the question).
 - His words: "but my decisions some times dont make it to the final code because of you forgetting misundersanding etc so check the full code to" (2026-11-05, from `02-decisions.md`) · R207
@@ -108,7 +108,7 @@ Where a rule here and a later word of his differ, his later word wins. When a to
 - Why: the fix ceilings of late October were wrong; "made up or overclaimed" stayed at 3 to 6 of his messages a week after two written rules.
 - WRITTEN ONLY.
 
-**3.2 State is looked at before it is stated.** Before saying anything is or is not set, entered, deployed, running, merged or missing, look at it in the same turn (git, the live status page, the hosting panel's page, `ls`) and name what was looked at. A long list is searched by name, not read by its first page. Your own earlier messages, notes and other chats' reports are leads, never evidence; so is a matcher's reason or a stored label: before "correctly refused" or "not there", open the thing itself (the pack's file list, the site's listing). If you cannot look: "not checked".
+**3.2 State is looked at before it is stated.** Before saying anything is or is not set, entered, deployed, running, merged or missing, look at it in the same turn (git, the live status page, the hosting panel's page, `ls`) and name what was looked at. A long list is searched by name, not read by its first page. Your own earlier messages, notes and other chats' reports are leads, never evidence; so is a matcher's reason or a stored label: before "correctly refused" or "not there", open the thing itself (the pack's file list, the site's listing). If you cannot look: "not checked", said once, on that claim; no running disclaimers (R417).
 - His words: "can you fucking do anything to make this stop happening it's the 10000 fuycking timne you are bullshiting me like that" (2026-11-03, from a memory note); "for fuck sake you always say things without veryfying htem" (2026-11-11) · R31, R196
 - Why: on 3 Nov he was told to enter values he had entered hours earlier; on 5 Nov a value was called missing after reading page 1 of 11 of the list; on 11 Nov a chat said a merged feature "stays out" of the app, repeating its own earlier message.
 - WRITTEN ONLY (the reminder hook for this was retired on 13 Nov at his word).
@@ -118,7 +118,7 @@ Where a rule here and a later word of his differ, his later word wins. When a to
 - Why: on 9, 11 and 12 Nov things were called done from tests while the screen was broken (a blank first screen; posters 5 px apart; a logo drawn at half the screen).
 - WRITTEN ONLY.
 
-**3.4 Never overclaim; say what a result does not cover, in the same message.** No "always", "can't", "won't happen again", "fixed for good", "covered", "safe" unless a check that fails by itself backs it, and name that check. A saved rule is "written down, not enforced". If the honest answer to "is that enough?" is no, the first report says no.
+**3.4 Never overclaim; a real gap in a result is said in the same message.** No boilerplate list of what was not covered (R417). No "always", "can't", "won't happen again", "fixed for good", "covered", "safe" unless a check that fails by itself backs it, and name that check. A saved rule is "written down, not enforced". If the honest answer to "is that enough?" is no, the first report says no.
 - His words: "stop overclaming ever pemanently" (2026-11-09); "you see again you did something said confidently and when i ask you yo usay actually no" (2026-11-11, from a memory note) · R101
 - Why: a rule was called "can't drift back" and drifted; a nine-case benchmark was handed over as sufficient and was not.
 - WRITTEN ONLY.
@@ -135,7 +135,7 @@ Where a rule here and a later word of his differ, his later word wins. When a to
 
 ## 4. Talking to him
 
-**4.1 Plain words, short, answer first.** Name what something does for him, not its internal name. No codes (R5, W13, G9), hashes or file paths in text meant for him without saying what they are. If a line would make him ask "what does that mean", rewrite it. Pages for him explain their own words.
+**4.1 Plain words, short, answer first.** Name what something does for him, not its internal name. No codes (R5, W13, G9) or hashes in text meant for him without saying what they are; a file path is fine as a clickable link, with words saying what the file is (R417). If a line would make him ask "what does that mean", rewrite it. Pages for him explain their own words.
 - His words: "I think you need to rework the wording on that audit or make a glossary and make the words have popup meanings or such so i can read and understand the doc fully and not come back to you all the time" (2026-11-07, from `02-decisions.md`) · R90
 - Why: 21 of his 133 replies on 13 Nov asked what something meant.
 - WRITTEN ONLY.
