@@ -377,19 +377,24 @@ class Outside:
         return rc, out
 
     def spawn(self, argv, env, log):
-        flags = 0
-        if os.name == 'nt':
-            flags = 0x00000008 | 0x00000200 | 0x01000000   # detached, own group, out of the scheduler's job
-        with open(str(log), 'ab') as lf:
-            kw = dict(stdin=subprocess.DEVNULL, stdout=lf, stderr=subprocess.STDOUT, env=env, close_fds=True)
-            if os.name == 'nt':
-                try:
-                    p = subprocess.Popen(argv, creationflags=flags, **kw)
-                except OSError:
-                    p = subprocess.Popen(argv, creationflags=flags & ~0x01000000, **kw)
-            else:
-                p = subprocess.Popen(argv, start_new_session=True, **kw)
-        return {'pid': p.pid, 'start': proc_start(p.pid)}
+        """Starts a runner that outlives this process and its tree. On Windows `taskkill /T` follows parent process
+        numbers, and the scheduler stops a task through its job object: the runner is started by a short-lived
+        launcher (boxq.py _launch) whose own exit leaves it with no living parent, detached, in its own process group
+        and, where allowed, broken away from the job object. A queue crash or stop then leaves it running for the next
+        round to adopt. Elsewhere: its own session."""
+        if os.name != 'nt':
+            with open(str(log), 'ab') as lf:
+                p = subprocess.Popen(argv, start_new_session=True, stdin=subprocess.DEVNULL, stdout=lf,
+                                     stderr=subprocess.STDOUT, env=env, close_fds=True)
+            return {'pid': p.pid, 'start': proc_start(p.pid)}
+        r = subprocess.run([sys.executable, str(TOOLS / 'boxq.py'), '_launch', str(log)] + list(argv), env=env,
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120,
+                           creationflags=0x08000000)   # no console window for the launcher
+        m = re.search(r'^RUNNER (\d+)$', r.stdout or '', re.M)
+        if r.returncode != 0 or not m:
+            raise RuntimeError('the runner could not be started: %s' % ((r.stdout or '') + (r.stderr or '')).strip()[-200:])
+        pid = int(m.group(1))
+        return {'pid': pid, 'start': proc_start(pid)}
 
     def alive(self, pid, start):
         s = proc_start(pid)
@@ -2164,6 +2169,22 @@ def proof_lines(q, item, ids):
 
 # ---------------------------------------------------------------- the runner (a detached process per attempt)
 
+DETACHED = 0x00000008 | 0x00000200 | 0x01000000   # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB
+
+
+def launch_detached(log, argv):
+    """boxq.py _launch <log> <argv...> (Windows): starts argv detached from every process tree and job it can leave,
+    prints "RUNNER <pid>" and exits at once, so the runner has no living parent."""
+    with open(str(log), 'ab') as lf:
+        kw = dict(stdin=subprocess.DEVNULL, stdout=lf, stderr=subprocess.STDOUT, close_fds=True)
+        try:
+            p = subprocess.Popen(argv, creationflags=DETACHED, **kw)
+        except OSError:   # the job object does not allow breaking away: still detached, in its own group
+            p = subprocess.Popen(argv, creationflags=DETACHED & ~0x01000000, **kw)
+    print('RUNNER %d' % p.pid, flush=True)
+    return 0
+
+
 def run_attempt(spec_path):
     spec = read_json(spec_path)
     t0 = time.time()
@@ -2312,6 +2333,8 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ['_run']:
         return run_attempt(argv[1])
+    if argv[:1] == ['_launch']:
+        return launch_detached(argv[1], argv[2:])
     ap = argparse.ArgumentParser(prog='boxq.py', description='The weekend job queue (rented machines and the full check).')
     sub = ap.add_subparsers(dest='cmd')
     s = sub.add_parser('submit')
