@@ -53,6 +53,9 @@ All commands run from the app repo's root. Every chat and tool uses the kit fold
 
 ```bash
 # 1. What this PC can run. Exit 0 = everything the green items need is here; each missing thing has its own line.
+#    It also proves, live (tools/readiness.py, a few minutes): one real "claude -p" answer, credit on a5 and a6 (one
+#    throwaway machine started and deleted on each), free room against the watcher's floors, and one real background
+#    chat writing its heartbeat (started and stopped by chats.py). Without any of these the verdict is "not ready".
 python docs/foundation/autopilot/tools/preflight.py --quick
 
 # 2. The stop flag must be clear (exit 0 "not stopped"; exit 2 = stopped: read section 6 first).
