@@ -148,7 +148,7 @@ python docs/foundation/autopilot/tools/chats.py list
 
 **The old folder name `D:/Projekty` is kept on every PC on purpose.** Hundreds of older tools and notes name `D:/Projekty/...` directly; with that name leading to the three repos they all work unchanged (the set-up puts the repos there, or makes the name lead to them). When the preflight says "The old folder name D:/Projekty leads to the three repos: NO", run the command printed on that line (`setup_pc.py --old-name-only --root <folder that holds the repos>`) before any other work.
 
-`watcher.py once` prints one line per check (`ok`, `FAIL`, or `n/a` = could not run). "no weekend branch yet" means the weekend lines were not cut: cut them before any work (`git checkout -b weekend master` in each repo, then `git push origin weekend`), and write the commit each was cut from into the list's `base` (the gate and the watcher read it):
+`watcher.py once` prints one line per check (`ok`, `FAIL`, or `n/a` = could not run). "no weekend branch yet" means the weekend lines were not cut: cut them before any work (`git checkout -b weekend master` in each repo), write the commit each was cut from into the list's `base` (the gate and the watcher read it), and only then `git push origin weekend` in each repo (the push guard accepts the first push of the line only at that starting commit, while the train has logged no landing):
 
 ```bash
 python docs/foundation/autopilot/tools/worklist.py set-base

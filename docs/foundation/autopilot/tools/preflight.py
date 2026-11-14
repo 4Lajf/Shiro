@@ -32,7 +32,8 @@ missing hidden test set gives "Matcher versions ...: cannot run: the hidden test
 change the exit code.
 The live lines (readiness.py; --offline leaves them out and makes each a MISSING line): one real "claude -p" answer,
 credit on each rented account (one throwaway machine started and deleted), free room against the watcher's floors, one
-real background chat writing its heartbeat.
+real background chat writing its heartbeat, each repo's weekend line on GitHub at the list's starting commit (or at a
+landing the train logged; after the set-up a next step, pushed after set-base).
 """
 from __future__ import annotations
 
@@ -54,7 +55,8 @@ import readiness  # noqa: E402  (the live lines: Claude sign-in, rented credit, 
 ATTACK_TOOLS = ['name-attack', 'store-attack', 'bringin-attack', 'bringin-types', 'round3']
 MANIFEST_LINES_SHOWN = 20          # more files that do not match go to a file under state/, not onto the screen
 # What the steps after the set-up set by design: after setup_pc.py these are "next step" lines, not gaps (--after-setup).
-NEXT_STEP_CHECKS = {'base commits': 'set when the weekend lines are cut (worklist.py set-base)'}
+NEXT_STEP_CHECKS = {'base commits': 'set when the weekend lines are cut (worklist.py set-base)',
+                    'weekend line app': 'pushed after set-base', 'weekend line server': 'pushed after set-base'}
 HANDBOOK_RULES = ('docs', 'foundation', 'handbook', 'claude-home', 'CLAUDE.md')
 OLD_ROOT = 'D:/Projekty'
 

@@ -66,10 +66,10 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 |---|---|---|
 | A. To build | 122 | 156 |
 | B. To build after your answer | 0 | 0 |
-| C. To read or measure | 162 | 198 |
+| C. To read or measure | 178 | 214 |
 | D. Set-up before the weekend, not weekend work | - | 31 |
 | E. Found during the weekend, waiting for your pick | - | 0 |
-| All | 284 (122 + 0 + 162) | 385 (156 + 0 + 198 + 31) |
+| All | 300 (122 + 0 + 178) | 401 (156 + 0 + 214 + 31) |
 
 **From the old parts to the sections** (registry items; each old part's count = A + B + C + D):
 
@@ -84,8 +84,8 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 | 7 (state not known) | 23 | 0 | 0 | 23 | 0 |
 | 8 (from the audits of 13 Nov) | 67 | 40 | 0 | 26 | 1 |
 | 9 (where work stopped on 13 Nov) | 52 | 22 | 0 | 17 | 13 |
-| 10 (named on 14 Nov) | 35 | 13 | 0 | 13 | 9 |
-| All | 385 | 156 | 0 | 198 | 31 |
+| 10 (named on 14 Nov) | 51 | 13 | 0 | 29 | 9 |
+| All | 401 | 156 | 0 | 214 | 31 |
 
 **One late change to know before reading.** The coordinator's log, written at 23:21, says the server's newest main line was not yet switched on. The open list's newest line, written after it, says it was switched on at 23:26 and that the server then restarted once by itself (items 2.1 and 3.8). This file follows the later source. Nothing that went live at 23:26 has been read since.
 
@@ -794,7 +794,7 @@ Clear work: built, checked and landed on the weekend line, one task at a time. U
 
 Each task waits for a choice of yours and stays parked until you answer; its question is on `autopilot/weekend-list.md` and on the choices page. Empty since 14 Nov 18:21: you answered every choice on the page; each task it held moved to section A or C, to section D (the coordinator's steps), or to `08-completed.md` (dropped or answered with nothing left).
 
-## C. To read or measure: 162 tasks, 198 registry items
+## C. To read or measure: 178 tasks, 214 registry items
 
 Read, measured or prepared only; nothing lands in the code.
 
@@ -1630,6 +1630,70 @@ Read, measured or prepared only; nothing lands in the code.
 **Answered for you (R445), 14 Nov, on R432 (X1):** the server stops serving show data to the app, as you chose, and keeps the AniList data its matcher needs; whether its daily refresh can be lighter is read here.
 
 - **10.37 The server's own daily AniList refresh, measured** — Your words on X1: "I dont think we should hammer the anilist daily refreshing all the data". The server keeps its own AniList copy (22,666 entries, renewed daily) because its matcher reads it. Left: measure on the live server, read-only, how many AniList requests one daily refresh makes and how long it takes, and how many of those entries changed from one day to the next; then a lighter way (for example only airing and changed entries) is proposed with the measured numbers, and nothing is changed before that. Size: small (my estimate). Depends on: nothing. Sources: R432; the coordinator's answer for you of 14 Nov. [was part 10: named on 14 Nov]
+
+### p10-10-38-packing-wait-uses-a-try · A packing re-run that ends "wait" uses up one of the packing tries, and two such pauses hold every full check until cleared
+
+- **10.38 A packing re-run that ends "wait" uses a packing try** — A packing re-run whose result is "wait" counts as one of its tries, and two of those pauses hold all full checks until someone clears them. Read after the weekend, not weekend work (R501, R502). Where: boxq.py about lines 2247 and 2293-2304. Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 2, seat 1 (14 Nov), `.local/briefs/council-build-r2-seat1.md`. [part 10: named on 14 Nov]
+
+### p10-10-39-replay-control-crash-counts · A replay whose control side (the earlier version) crashes twice is counted against the task, not against the machine
+
+- **10.39 A replay whose control side crashes twice counts against the task** — When the control arm of a replay crashes twice, the failure is charged to the item being checked. Read after the weekend, not weekend work (R501, R502). Where: boxq.py about lines 841-849. Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 2, seat 1 (14 Nov), `.local/briefs/council-build-r2-seat1.md`. [part 10: named on 14 Nov]
+
+### p10-10-40-wait-endings-not-swept · Jobs that end "wait" are neither cleaned away nor limited in number
+
+- **10.40 Jobs that end "wait" are neither swept nor capped** — A job ending "wait" is left as it is: no sweep removes it and no cap limits how many there are. Read after the weekend, not weekend work (R501, R502). Where: boxq.py about line 1667. Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 2, seat 1 (14 Nov), `.local/briefs/council-build-r2-seat1.md`. [part 10: named on 14 Nov]
+
+### p10-10-41-look-checkout-optional · Recording a look does not require the checkout it was made in (train.py record --kind look)
+
+- **10.41 A look's --checkout is optional** — For a look, `train.py record` takes `--checkout` but does not require it, so a look can be recorded without saying which checkout was looked at. Read after the weekend, not weekend work (R501, R502). Where: train.py about line 1911. Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 2, seat 1 (14 Nov), `.local/briefs/council-build-r2-seat1.md`. [part 10: named on 14 Nov]
+
+### p10-10-42-watcher-stop-coordinator-env · The watcher stops the worker chats with the coordinator's name in the environment, which can mark the coordinator's inbox as read
+
+- **10.42 The watcher stops the workers with the coordinator's name in their environment** — When the watcher runs `chats.py stop --workers`, the environment can carry the coordinator's chat name, so that stop may mark lines of the coordinator's inbox as read before the coordinator saw them. Read after the weekend, not weekend work (R501, R502). Where: watcher.py about line 738 (stop_workers_if_needed) and chats.py inbox reading. Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 2, seat 1 (14 Nov), `.local/briefs/council-build-r2-seat1.md`. [part 10: named on 14 Nov]
+
+### p10-10-43-restart-first-cause-only · The restart after a usage stop reads only the first cause of the stop, while the kit README says any cause
+
+- **10.43 The restart reads only the stop's first cause** — restart.py lets a restart through a "heartbeat" stop by the flag's first cause only; the kit README (about line 239) says it looks at every cause. Read after the weekend, not weekend work (R501, R502). Where: restart.py about line 271 and the kit README about line 239. Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 2, seat 1 (14 Nov), `.local/briefs/council-build-r2-seat1.md`. [part 10: named on 14 Nov]
+
+### p10-10-44-weekly-report-before-flag · At the weekly limit the report is written before the stop flag is set
+
+- **10.44 The weekly-limit report is written before the stop flag** — When the weekly limit is reached, restart.py writes the weekly-stop report first and sets the stop flag after it, so the report does not show the stop. Read after the weekend, not weekend work (R501, R502). Where: restart.py about lines 393 and 401. Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 2, seat 1 (14 Nov), `.local/briefs/council-build-r2-seat1.md`. [part 10: named on 14 Nov]
+
+### p10-10-45-monday-report-allow-list · The proposals for the allow-list are not in the Monday report
+
+- **10.45 The allow-list proposals are missing from the Monday report** — Proposals to add commands to the allow-list made during the weekend do not appear in the Monday report. Read after the weekend, not weekend work (R501, R502). Where: report.py and where the proposals are written. Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 2, seat 1 (14 Nov), `.local/briefs/council-build-r2-seat1.md`. [part 10: named on 14 Nov]
+
+### p10-10-46-missing-machine-image · No step says what to do when the rented machines' app image is missing
+
+- **10.46 No step for building a missing app machine image** — Nothing in the kit says how to build the app's image for the rented machines when it is not there. Read after the weekend, not weekend work (R501, R502). Where: the kit README and boxq.py's app job set-up. Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 2, seat 1 (14 Nov), `.local/briefs/council-build-r2-seat1.md`. [part 10: named on 14 Nov]
+
+### p10-10-47-pc-checkouts-never-removed · The fresh checkouts made for the Windows-only checks (state/train/pc/) are never removed during the weekend
+
+- **10.47 The Windows-only checkouts are never removed during the weekend** — Each Windows-only check gets a fresh checkout under state/train/pc/, and none is removed while the weekend runs; at worst the disk fills and the watcher stops the work (nothing is lost; their size was not measured). The fix named by the reviewer: remove one once its place lands or leaves. Read after the weekend, not weekend work (R501, R502). Where: train.py where state/train/pc/<id>-<commit12> is made, and the disk used by that folder after the weekend. Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 2, seat 2 (14 Nov), `.local/briefs/council-build-r2-seat2.md`. [part 10: named on 14 Nov]
+
+### p10-10-48-lasting-hold-rebuilds · A head whose full check ended on a lasting hold leaves after 2 hours, and the places behind it are rebuilt and checked again once
+
+- **10.48 A head held on a lasting hold leaves after 2 hours and the places behind are checked again** — When the first place in the train waits on a full check that ended on a lasting hold, it leaves after 2 hours; the places behind it are rebuilt and checked once more (bounded and rare, by the reviewer's reading). Read after the weekend, not weekend work (R501, R502). Where: train.py, the head's wait limit and the rebuild of the places behind. Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 2, seat 2 (14 Nov), `.local/briefs/council-build-r2-seat2.md`. [part 10: named on 14 Nov]
+
+### p10-10-49-hooks-pycache-ignore · The folder tools/hooks/__pycache__/ is not in the ignore list
+
+- **10.49 tools/hooks/__pycache__/ is not in .gitignore** — Python leaves a __pycache__ folder under the kit's tools/hooks/, and .gitignore does not name it (the packing already leaves it out; cosmetic). Read after the weekend, not weekend work (R501, R502). Where: .gitignore and docs/foundation/autopilot/tools/hooks/. Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 2, seat 2 (14 Nov), `.local/briefs/council-build-r2-seat2.md`. [part 10: named on 14 Nov]
+
+### p10-10-50-replay-comparison-never-live · The replay and the comparison have never run for real through the job queue and the train
+
+- **10.50 The replay and the comparison have never run live through the queue and the train** — The first matcher place of the weekend is their first real run; a wrong call there stalls the place and lands nothing. Read after the weekend, not weekend work (R501, R502). Where: the weekend's job queue log for the first matcher place. Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 2, seat 3 (14 Nov), `.local/briefs/council-build-r2-seat3.md`. [part 10: named on 14 Nov]
+
+### p10-10-51-handback-no-commits-named · An item handed back from a worker that died does not say that its commits are kept in refs/train/<item>
+
+- **10.51 A handed-back item does not name its kept commits** — When a dead worker's item is handed back, the line says nothing about the commits the train keeps in refs/train/<item>, so the next worker may start over. Read after the weekend, not weekend work (R501, R502). Where: train.py and chats.py where a dead worker's item is handed back. Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 2, seat 3 (14 Nov), `.local/briefs/council-build-r2-seat3.md`. [part 10: named on 14 Nov]
+
+### p10-10-52-exceptions-entry-not-tied · An entry in the self-test exceptions is not tied to the item that wrote it
+
+- **10.52 An exceptions entry is not tied to its item** — A forged entry in the exceptions is not checked against its item; it can only excuse a test that passes, so no failing work lands by it. Read after the weekend, not weekend work (R501, R502). Where: boxq.py read_selftests and where the exceptions are written. Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 2, seat 3 (14 Nov), `.local/briefs/council-build-r2-seat3.md`. [part 10: named on 14 Nov]
+
+### p10-10-53-bench2-no-inbox · Benchmark level 2 does not read the coordinator's inbox
+
+- **10.53 Benchmark level 2 does not read the coordinator's inbox** — The simulated weekend (bench level 2) runs a coordinator that never reads its inbox; the bench README says so. Read after the weekend, not weekend work (R501, R502). Where: bench/level2_simulated.py and bench/README.md. Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 2, seat 3 (14 Nov), `.local/briefs/council-build-r2-seat3.md`. [part 10: named on 14 Nov]
 
 ## D. Set-up before the weekend, not weekend work: 31 registry items
 

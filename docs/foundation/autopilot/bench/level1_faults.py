@@ -722,6 +722,27 @@ def p_usage_stop_item_time(sb):
         cause, 'no stop' if cause2 is None else 'stopped (%s: %s)' % (cause2, first_fail_line(out2)[:80]))
 
 
+@case('control', 'a 7-hour usage stop with an item and a job in work, the watcher running every 30 minutes: it stays a usage stop')
+def p_usage_stop_watcher_rounds(sb):
+    # council round 2, seat 1 #2: while stopped, the six-hour counter and the quiet job are not read, so no "circles" or
+    # "jobs" stop is added on top of the usage stop (which would stop the workers and count as a full stop)
+    start(sb, 'A1')
+    log = sb.write_log('job.log', 'working\n', when=T0)
+    sb.tool('watcher.py', 'job', 'add', '--name', 'replay', '--log', log, '--expect-min', '6000', now=T0)
+    sb.watch(T0)
+    sb.write_log('job.log', 'working\nstill working\n', when=T0 + 40 * M)   # the job wrote until 40 min, then went quiet
+    causes = []
+    for n in range(2, 16):                                                  # 1 h to 7.5 h after the last beat
+        causes.append(sb.watch(T0 + n * 30 * M, beat=False)[2])
+    hist = sorted({e.get('cause') for e in (json.loads(l) for l in (sb.ap / 'state' / 'stop-history.jsonl').read_text(
+        encoding='utf-8').splitlines()) if e.get('action') in ('set', 'set-while-set')})
+    code, out = kit_py(sb, 'import chats\nprint(chats.heartbeat_stop_only(%r))' % str(sb.ap))
+    usage_only = out.strip().splitlines()[-1:] == ['True']
+    ok = set(causes) == {'heartbeat'} and hist == ['heartbeat'] and usage_only
+    return ok, '%d watcher rounds; stops recorded: %s; still a usage stop: %s' % (len(causes), ', '.join(hist) or 'none',
+                                                                             usage_only)
+
+
 @case('claimed', 'a matcher place whose full check passed with lost rows: a reading is owed, it does not land')
 def p_lost_rows(sb):
     sb.edit_item('S1', owner='matcher', train_checks=['fullcheck'])

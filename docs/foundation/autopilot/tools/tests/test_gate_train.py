@@ -63,6 +63,41 @@ class HookOnlyTrain(TrainCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(self.remote_weekend(self.server_bare), sha)
 
+    def remote_line(self):
+        r = subprocess.run(['git', '-C', str(self.server_bare), 'rev-parse', '--verify', '--quiet', 'refs/heads/weekend'],
+                           capture_output=True, text=True, env=self.env)
+        return r.stdout.strip()
+
+    def test_the_first_push_creates_the_weekend_line_at_the_base_only(self):
+        # council round 2, seat 1 #3: the set-up installs this hook and then asks the owner to cut and push `weekend`
+        # (after set-base). The remote has no weekend line yet and the landing log is empty: only that exact push goes.
+        self.git(self.server, 'push', '-q', '--no-verify', 'origin', ':refs/heads/weekend')   # a remote with no line
+        self.assertEqual(self.remote_line(), '')
+        sha = self.build_item(self.server, 'S1', {'src/b.js': 'b\n'})
+        code, out = self.push_from(self.server, sha)                       # not the base: refused
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('only the train lands', out)
+        self.git(self.server, 'branch', '-f', 'weekend', self.server_base)
+        r = subprocess.run(['git', '-C', str(self.server), 'push', 'origin', 'weekend'], capture_output=True, text=True,
+                           env=self.env, timeout=120)                      # the set-up's printed command
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.remote_line(), self.server_base)
+        # once the line exists, the same commit pushed again is the train's business (an update, not a creation)
+        code, out = self.push_from(self.server, sha)
+        self.assertNotEqual(code, 0, out)
+
+    def test_no_creation_once_the_train_has_logged_a_landing(self):
+        self.git(self.server, 'push', '-q', '--no-verify', 'origin', ':refs/heads/weekend')
+        p = self.adir / 'state' / 'train' / 'server.landings.jsonl'
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({'kind': 'landing', 'id': 'x', 'item': 'S1', 'new': 'b' * 40, 'old': self.server_base,
+                                 'pid': 999999, 'pid_start': 'x'}) + '\n'
+                     + json.dumps({'kind': 'abandoned', 'id': 'x'}) + '\n', encoding='utf-8')
+        code, out = self.push_from(self.server, self.server_base)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('only the train lands', out)
+        self.assertEqual(self.remote_line(), '')
+
     def test_the_state_pages_never_go_on_the_weekend_line(self):
         self.git(self.app, 'checkout', '-q', 'weekend')
         self.commit(self.app, 'open work [item:D1]', {'docs/foundation/04-open-work.md': 'x\n'})

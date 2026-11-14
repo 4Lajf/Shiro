@@ -42,7 +42,8 @@ The checks, in order (each a small function returning (ok, one plain line); ok N
   main-line     a repo's master (or main), on this PC or as last seen on its remote (no fetch), is no longer the commit
                 recorded at the start (the list's main_at_start from worklist.py set-base; its base when missing)
 The six-hour "nothing finished" counter runs from the latest of: the last item done or commit on a weekend line, the
-start of an item in work, and the moment the last stop was lifted (time spent stopped does not count).
+start of an item in work, and the moment the last stop was lifted (time spent stopped does not count). While the stop
+flag is set, the six-hour counter and the quiet-job check (7) are not read at all: a usage stop stays a usage stop.
 The numbers above are defaults: config.json / config.local.json may set heartbeat_max_min, job_quiet_max_min,
 no_progress_max_hours, same_failure_max, ledger_day_max, live_fails_max, extra_branches_max, chats_in_work_max,
 disk_min_gb_system, disk_min_gb_data (see LIMITS).
@@ -431,8 +432,19 @@ def check_heartbeat(ctx):
     return True, 'the coordinator beat %s ago' % plain_age(age)
 
 
+def stopped(ctx):
+    """True when the stop flag was set as this round began (run_once reads it once into ctx). While stopped, the clocks
+    that measure work moving (a job's quiet log, six hours with nothing finished) are not read: a usage stop of four
+    hours must not turn into a "circles" or "jobs" stop and so stop being a usage stop (council round 2, seat 1 #2)."""
+    if 'stopped' not in ctx:
+        ctx['stopped'] = stop_flag() is not None
+    return ctx['stopped']
+
+
 def check_jobs(ctx):
     jobs = read_json(state_dir() / 'jobs.json', [])
+    if stopped(ctx):
+        return True, 'not checked while the work is stopped (%d job(s) registered)' % len(jobs)
     bad = []
     for job in jobs:
         name, log = job.get('name', '?'), job.get('log', '')
@@ -505,7 +517,7 @@ def check_circles(ctx):
     lifted = last_clear_time()
     if lifted and lifted > last:
         last = lifted
-    if doing and ctx['now'] - last > timedelta(hours=limit('no_progress_max_hours')):
+    if doing and not stopped(ctx) and ctx['now'] - last > timedelta(hours=limit('no_progress_max_hours')):
         problems.append('running in circles: no item done and no new commit for %s while %s is being worked on'
                         % (plain_age(ctx['now'] - last), ', '.join(str(i.get('id')) for i in doing)))
 
@@ -743,7 +755,7 @@ def stop_workers_if_needed():
 
 
 def run_once(args, checks=None):
-    ctx = {'now': now(), 'repos': repos(args)}
+    ctx = {'now': now(), 'repos': repos(args), 'stopped': stop_flag() is not None}
     results, first_fail, fails = [], None, []
     for cause, fn in (checks or CHECKS):
         try:

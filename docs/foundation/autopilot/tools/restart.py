@@ -208,19 +208,31 @@ def weekly_path():
 
 def boot_time():
     """When this PC booted, or None. AUTOPILOT_BOOT_AT overrides; under a set AUTOPILOT_NOW (a practice clock) the real
-    boot is never compared."""
+    boot is never compared. GetTickCount64 is read as an unsigned 64-bit number: ctypes' default (a signed 32-bit int)
+    turns 24.9 to 49.7 days of uptime into a negative count, a boot in the future, a restart every hour (council round
+    2, seat 1 #5). A boot later than now, or an uptime below zero, is unknown (None)."""
     if os.environ.get('AUTOPILOT_BOOT_AT'):
         return parse_time(os.environ['AUTOPILOT_BOOT_AT'])
     if os.environ.get('AUTOPILOT_NOW'):
         return None
     try:
+        now = datetime.now().astimezone()
         if os.name == 'nt':
             import ctypes
-            ms = ctypes.windll.kernel32.GetTickCount64()
+            tick = ctypes.windll.kernel32.GetTickCount64
+            tick.restype = ctypes.c_ulonglong
+            tick.argtypes = []
+            ms = tick()
             ms = ms if isinstance(ms, int) else int(ms)
-            return datetime.now().astimezone() - timedelta(milliseconds=ms)
-        up = float(Path('/proc/uptime').read_text().split()[0])
-        return datetime.now().astimezone() - timedelta(seconds=up)
+            if ms < 0:
+                return None
+            boot = now - timedelta(milliseconds=ms)
+        else:
+            up = float(Path('/proc/uptime').read_text().split()[0])
+            if up < 0:
+                return None
+            boot = now - timedelta(seconds=up)
+        return None if boot > now else boot
     except Exception:  # noqa: BLE001
         return None
 

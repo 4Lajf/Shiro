@@ -288,6 +288,87 @@ class WiringChecks(unittest.TestCase):
         self.assertTrue(c['boxq_replay_frozen'].ok)
 
 
+class WeekendLineOnRemoteTests(unittest.TestCase):
+    """The readiness line that each repo's weekend line on its remote stands at the list's starting commit (council
+    round 2, seat 1 #3). Real git repos with a throwaway bare remote; no network."""
+    def setUp(self):
+        import os
+        import subprocess
+        self.sp = subprocess
+        self.tmp = tempfile.TemporaryDirectory()
+        b = Path(self.tmp.name)
+        gc = write(b / 'gitconfig', '[user]\n\tname = T\n\temail = t@example.invalid\n[init]\n\tdefaultBranch = master\n'
+                                    '[safe]\n\tdirectory = *\n[core]\n\tautocrlf = false\n')
+        self.env = mock.patch.dict(os.environ, {'GIT_CONFIG_GLOBAL': str(gc), 'GIT_CONFIG_NOSYSTEM': '1'})
+        self.env.start()
+        self.paths = {}
+        self.base = {}
+        for key in ('app', 'server'):
+            repo, bare = b / key, b / (key + '.git')
+            self.git(b, 'init', '-q', str(repo))
+            self.git(b, 'init', '-q', '--bare', str(bare))
+            write(repo / 'a.txt', key)
+            self.git(repo, 'add', '-A')
+            self.git(repo, 'commit', '-q', '-m', 'start')
+            self.git(repo, 'remote', 'add', 'origin', str(bare))
+            self.git(repo, 'push', '-q', 'origin', 'master')
+            self.base[key] = self.git(repo, 'rev-parse', 'HEAD')
+            self.paths[key] = repo
+        self.ap = self.paths['app'].joinpath(*pf.AUTOPILOT_REL)
+        write(self.ap / 'weekend-list.json', json.dumps({'base': self.base, 'items': []}))
+
+    def tearDown(self):
+        self.env.stop()
+        self.tmp.cleanup()
+
+    def git(self, repo, *args):
+        r = self.sp.run(['git', '-C', str(repo)] + list(args), capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def lines(self):
+        import readiness
+        return {c.name: c for c in readiness.weekend_line_checks(pf.Check, self.paths, {}, self.ap)}
+
+    def test_not_pushed_then_at_the_base_then_moved_round_the_train(self):
+        c = self.lines()
+        self.assertFalse(c['weekend line app'].ok)
+        self.assertIn('not there', c['weekend line app'].line)
+        self.assertIn('push origin weekend', c['weekend line app'].line)
+        self.assertEqual(c['weekend line server'].kinds, {'server'})
+        for key in ('app', 'server'):
+            self.git(self.paths[key], 'push', '-q', 'origin', 'master:refs/heads/weekend')
+        c = self.lines()
+        self.assertTrue(c['weekend line app'].ok, c['weekend line app'].line)
+        self.assertTrue(c['weekend line server'].ok, c['weekend line server'].line)
+        self.assertIn("at the list's starting commit", c['weekend line server'].line)
+        # a commit on the remote line that the train did not log
+        repo = self.paths['server']
+        write(repo / 'b.txt', 'b')
+        self.git(repo, 'add', '-A')
+        self.git(repo, 'commit', '-q', '-m', 'more')
+        sha = self.git(repo, 'rev-parse', 'HEAD')
+        self.git(repo, 'push', '-q', 'origin', 'HEAD:refs/heads/weekend')
+        c = self.lines()
+        self.assertFalse(c['weekend line server'].ok)
+        self.assertIn('neither', c['weekend line server'].line)
+        # the same commit, once the train's landing log names it
+        write(self.ap / 'state' / 'train' / 'server.landings.jsonl',
+              json.dumps({'kind': 'landing', 'id': 'x', 'new': sha, 'old': self.base['server']}) + '\n')
+        c = self.lines()
+        self.assertTrue(c['weekend line server'].ok, c['weekend line server'].line)
+
+    def test_no_starting_commit_and_an_unreachable_remote(self):
+        write(self.ap / 'weekend-list.json', json.dumps({'base': {'app': self.base['app']}, 'items': []}))
+        self.git(self.paths['app'], 'remote', 'set-url', 'origin', str(Path(self.tmp.name) / 'no-such.git'))
+        c = self.lines()
+        self.assertFalse(c['weekend line server'].ok)
+        self.assertIn('no starting commit', c['weekend line server'].line)
+        self.assertTrue(c['weekend line app'].warn)
+        self.assertIn('could not be read', c['weekend line app'].line)
+        self.assertIn('weekend line app', pf.NEXT_STEP_CHECKS)
+
+
 class SetupBoxqSettingsTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

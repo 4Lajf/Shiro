@@ -11,6 +11,9 @@
 4. One real background chat writes its heartbeat: `chats.py start preflight --prompt ...` starts it (its settings file
    carries the heartbeat hook), this waits up to 5 minutes for state/chats/<name>.heartbeat to be written after the start,
    then `chats.py stop <name>`. Without a heartbeat the watcher takes every worker chat for silent and stops it.
+5. Each repo's weekend line on GitHub (git ls-remote, read-only) stands at the list's starting commit, or at a landing
+   the train logged: not there or elsewhere is MISSING (after the set-up a next step: pushed after set-base);
+   unreachable is a note.
 Keys are never read here: credit_probe.py reads them inside the rented-machine Python and prints none.
 """
 from __future__ import annotations
@@ -198,6 +201,60 @@ def heartbeat_check(Check, paths, ap_dir, runner=None, wait_s=HEARTBEAT_WAIT_S, 
                  f'{stopped or "; stopped"})', set(ALL_KINDS))
 
 
+def weekend_line_checks(Check, paths, cfg, ap_dir, runner=None) -> list:
+    """For each repo: the weekend line on GitHub (git ls-remote, read-only) stands at the list's starting commit, or at a
+    commit the train's landing log names (once work has landed). Not there, or elsewhere, is MISSING: the train's first
+    landing finds no remote tip and stops the work (council round 2, seat 1 #3). Unreachable is a note."""
+    run = runner or run_full
+    out = []
+    remote = cfg.get('remote') or 'origin'
+    weekend = cfg.get('weekend_branch') or 'weekend'
+    try:
+        base = json.loads((Path(ap_dir) / 'weekend-list.json').read_text(encoding='utf-8')).get('base') or {}
+    except (OSError, ValueError, AttributeError):
+        base = {}
+    for key, kinds in (('app', {'app', 'read'}), ('server', {'server'})):
+        name = f'weekend line {key}'
+        label = f'The {key} repo\'s {weekend} line on GitHub'
+        start = str(base.get(key) or '').strip()
+        if not start or not paths.get(key):
+            out.append(Check(name, False, f'{label}: not checked (the list names no starting commit for it yet)', kinds))
+            continue
+        repo = str(paths[key])
+        code, full = run(['git', '-C', repo, 'rev-parse', '--verify', '--quiet', start + '^{commit}'])
+        full = first_line(full) if code == 0 and first_line(full) else start
+        code, said = run(['git', '-C', repo, 'ls-remote', '--exit-code', remote, 'refs/heads/' + weekend], timeout=60)
+        first = first_line(said)
+        if code == 2:
+            out.append(Check(name, False, f'{label}: not there (push it after set-base: git -C "{Path(repo).as_posix()}" '
+                             f'push {remote} {weekend}; the push guard takes this first push only at the starting commit)',
+                             kinds))
+            continue
+        if code != 0 or not first:
+            out.append(Check(name, False, f'{label}: could not be read ({first[:120] or "no answer"}); not checked', kinds,
+                             warn=True))
+            continue
+        tip = first.split()[0]
+        landed = set()
+        log = Path(ap_dir) / 'state' / 'train' / f'{key}.landings.jsonl'
+        if log.is_file():
+            for line in log.read_text(encoding='utf-8', errors='replace').splitlines():
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(e, dict) and e.get('kind') == 'landing' and e.get('new'):
+                    landed.add(str(e['new']))
+        if tip == full:
+            out.append(Check(name, True, f'{label}: at the list\'s starting commit {tip[:12]}', kinds))
+        elif tip in landed:
+            out.append(Check(name, True, f'{label}: at {tip[:12]}, a landing the train logged', kinds))
+        else:
+            out.append(Check(name, False, f'{label}: at {tip[:12]}, which is neither the list\'s starting commit '
+                             f'{full[:12]} nor a landing the train logged', kinds))
+    return out
+
+
 def rented_places(pf, paths):
     """(the rented-machine Python, the key folder) exactly as preflight.rented_checks finds them."""
     senv = pf.settings_env(paths['home'])
@@ -218,11 +275,14 @@ def live_checks(Check, paths, cfg, ap_dir, py, secrets, offline=False) -> list:
         return [Check(n, False, f'{label}: not checked (--offline)', kinds) for n, label, kinds in (
             ('claude sign-in', 'Claude\'s sign-in (one real "claude -p" answer)', set(ALL_KINDS)),
             ('rented credit', 'Rented-machine credit', {'server'}),
-            ('chat heartbeat', 'A real background chat writes its heartbeat', set(ALL_KINDS)))] \
+            ('chat heartbeat', 'A real background chat writes its heartbeat', set(ALL_KINDS)),
+            ('weekend line app', 'The app repo\'s weekend line on GitHub', {'app', 'read'}),
+            ('weekend line server', 'The server repo\'s weekend line on GitHub', {'server'}))] \
             + disk_checks(Check, paths, cfg)
     out = [signin_check(Check)]
     out += credit_checks(Check, paths, cfg, ap_dir, py, secrets)
     out += disk_checks(Check, paths, cfg)
+    out += weekend_line_checks(Check, paths, cfg, ap_dir)
     if out[0].ok:
         out.append(heartbeat_check(Check, paths, ap_dir))
     else:
