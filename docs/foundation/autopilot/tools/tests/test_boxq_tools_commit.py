@@ -98,6 +98,32 @@ class ToolsCommit(Base):
         self.assertEqual(rc, 0, log)
         self.assertIn('NEW TOOL ran on %s overlay config/shiru-commit.json' % self.old, log)
 
+    def test_overlay_off_runs_without_the_throwaway_pin(self):
+        on, _ = self.q.submit('suite', 'server', self.old, {'tools_commit': self.tools}, item='m1')
+        off, _ = self.q.submit('suite', 'server', self.old, {'tools_commit': self.tools, 'overlay': 'off'}, item='m1')
+        self.assertNotEqual(on, off, 'a run without the overlay is another job')
+        self.q.tick()
+        by = {Path(r['spec']['rc_file']).name.split('-')[0]: r for r in self.fake.spawned}
+        self.assertIn('--overlay', by[on]['spec']['argv'])
+        self.assertNotIn('--overlay', by[off]['spec']['argv'])
+        self.assertIn('NEW TOOL ran on %s overlay None' % self.old, Path(by[off]['spec']['log']).read_text(encoding='utf-8'))
+        self.assertFalse((self.q.p('overlay', off)).exists(), 'no throwaway pin is even made')
+        for kind in ('compose', 'suite'):
+            with self.assertRaises(boxq.Usage):
+                self.q.submit(kind, 'server', self.old, {'tools_commit': self.tools, 'overlay': 'no'}, item='m1')
+        job = boxq.read_json(self.q.p('running', off + '.json'))
+        self.assertIsNone(job['attempt']['overlay'], 'the reader expects no overlay record for it')
+        r = self.q.finish(job, 'running', 'failed', 'the version test fails without the pin')
+        self.assertEqual(r['overlay'], 'off', 'its result says it ran without the throwaway pin')
+
+    def test_compose_without_the_overlay(self):
+        jid, _ = self.q.submit('compose', 'server', self.old, {'tools_commit': self.tools, 'overlay': 'off'}, item='m1')
+        self.q.tick()
+        argv = self.fake.spawned[-1]['spec']['argv']
+        self.assertIn('tools/daytona/coolify_compose_test.py', argv)
+        self.assertNotIn('--overlay', argv)
+        self.assertEqual(argv[argv.index('--commit') + 1], self.old)
+
     def test_a_missing_tools_commit_is_named(self):
         with self.assertRaises(boxq.Usage) as e:
             self.q.submit('compose', 'server', self.old, {}, item='m1')

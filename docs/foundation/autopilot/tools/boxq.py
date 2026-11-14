@@ -28,8 +28,8 @@ the setting boxq_tools_commit) and gives it the commit under test as --commit: a
 lack today's options. content runs in the commit's own worktree (its own tests); fullcheck as below.
 Kinds (the plan's section B): content (the server's three content tests on the PC), selftests and suite
 (run_selftests.py, suite with --index-tests; the throwaway pin overlaid when the commit's matcher code differs from its
-pin; self-test count changes excused only by exact entries of the exceptions file), compose (coolify_compose_test.py,
-same overlay), replay (tools/daytona/weekend/ab.sh), parity (run_pipeline_parity.py), fullcheck (the server's full
+pin, unless --arg overlay=off; self-test count changes excused only by exact entries of the exceptions file), compose
+(coolify_compose_test.py, same overlay), replay (tools/daytona/weekend/ab.sh), parity (run_pipeline_parity.py), fullcheck (the server's full
 check through tools/daytona/server_job.sh gate/status: its attempt id from the start's "attempt <id>" line, its result
 from exit.json or an early "EXIT=<code> ATTEMPT=<id>" line of that attempt, the verdict from <job>/verdict/gate-all-<side>.json;
 never --keep-prev, so after a PASS only the new side stays unpacked and the next check unpacks the previous one), local (a large readout on the PC, one at a time), load
@@ -78,9 +78,9 @@ KIND_LIMIT = {'replay': 2, 'parity': 2, 'suite': 4, 'selftests': 4, 'compose': 2
 # Arguments each kind takes (anything else is refused, so a typo never makes a different job).
 KIND_ARGS = {
     'content': set(),
-    'selftests': {'boxes', 'exceptions', 'tools_commit'},
-    'suite': {'boxes', 'exceptions', 'tools_commit'},
-    'compose': {'tools_commit'},
+    'selftests': {'boxes', 'exceptions', 'tools_commit', 'overlay'},
+    'suite': {'boxes', 'exceptions', 'tools_commit', 'overlay'},
+    'compose': {'tools_commit', 'overlay'},
     'replay': {'ctl', 'pairs', 'frozen', 'machines', 'deadline_min', 'tools_commit', 'max_spend'},
     'parity': {'pack', 'frozen', 'boxes', 'deadline_min', 'max_spend', 'tools_commit'},
     'fullcheck': {'prev_side', 'tools_commit', 'allowlist_upto', 'n'},
@@ -1061,6 +1061,8 @@ class Queue:
 
         if kind in ('selftests', 'suite', 'compose', 'load'):
             need('tools_commit', 'boxq_tools_commit')
+            if kind != 'load' and str(args.get('overlay', 'on')).lower() not in ('on', 'off'):
+                raise Usage('--arg overlay= is on (the default) or off, not %r' % args.get('overlay'))
         if kind == 'replay':
             if control and not args.get('ctl'):
                 args['ctl'] = control
@@ -1455,6 +1457,8 @@ class Queue:
             'attempts': len(hist), 'infra_retries': job.get('infra', 0)}
         if cancelled:
             result['cancelled'] = True
+        if str((job.get('args') or {}).get('overlay', 'on')).lower() == 'off':
+            result['overlay'] = 'off'   # run without the throwaway pin on purpose
         if data:
             for k in ('owed', 'reading_owed', 'report', 'excused', 'refused', 'failing_selftests', 'failing_index',
                       'server_job', 'side', 'free_disk_gb', 'out', 'rows_hash', 'changed_rows'):
@@ -1584,7 +1588,10 @@ class Queue:
             a['worktree'] = None
 
     def overlay(self, job, repo):
-        """The throwaway pin when the commit's matcher code differs from its pin, else None (nothing is committed)."""
+        """The throwaway pin when the commit's matcher code differs from its pin, else None (nothing is committed).
+        --arg overlay=off: never (for the proof that without it exactly the version test and the copy check fail)."""
+        if str((job.get('args') or {}).get('overlay', 'on')).lower() == 'off':
+            return None
         rc1, pin_text = self.out.git(repo, 'show', '%s:%s' % (job['commit'], PIN_PATH))
         rc2, man_text = self.out.git(repo, 'show', '%s:%s' % (job['commit'], MANIFEST_PATH))
         if rc1 != 0 or rc2 != 0:
