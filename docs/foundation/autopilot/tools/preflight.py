@@ -21,6 +21,8 @@ The job queue's settings in config.local.json (setup_pc.py writes them): a line 
 boxq_tools_commit (held by the server repo; needed for server work), boxq_replay_pairs, boxq_replay_frozen,
 boxq_parity_pack, boxq_parity_frozen (on this PC) and boxq_first_prev_side (set) (needed for matcher work); and the free room on the
 drive of the queue's results (60 GB at least, or the queue starts no job: needed for app and server work).
+Each repo's weekend line on GitHub (git ls-remote, read-only): a line that it stands at the list's starting commit (or
+at a landing the train logged); not there or elsewhere is missing, unreachable a note; after the set-up it is a next step.
 The server login (--user-home, else SHIRU_USER_HOME, else this user's folder): the key's size and the host block in
 .ssh/config, no network; server and matcher work need it.
 
@@ -54,7 +56,8 @@ import readiness  # noqa: E402  (the live lines: Claude sign-in, rented credit, 
 ATTACK_TOOLS = ['name-attack', 'store-attack', 'bringin-attack', 'bringin-types', 'round3']
 MANIFEST_LINES_SHOWN = 20          # more files that do not match go to a file under state/, not onto the screen
 # What the steps after the set-up set by design: after setup_pc.py these are "next step" lines, not gaps (--after-setup).
-NEXT_STEP_CHECKS = {'base commits': 'set when the weekend lines are cut (worklist.py set-base)'}
+NEXT_STEP_CHECKS = {'base commits': 'set when the weekend lines are cut (worklist.py set-base)',
+                    'weekend line app': 'pushed after set-base', 'weekend line server': 'pushed after set-base'}
 HANDBOOK_RULES = ('docs', 'foundation', 'handbook', 'claude-home', 'CLAUDE.md')
 OLD_ROOT = 'D:/Projekty'
 
@@ -595,6 +598,57 @@ def kit_checks(paths: dict, cfg: dict) -> list:
     return out
 
 
+def weekend_line_checks(paths: dict, ap: Path, cfg: dict) -> list:
+    """For each repo: the weekend line on GitHub (git ls-remote, read-only) stands at the list's starting commit, or at a
+    commit the train's landing log names (once work has landed). Missing there, or elsewhere, is a line: the train's
+    first landing finds no remote tip and stops the work (council round 2, seat 1 #3). Unreachable is a note."""
+    out = []
+    remote = cfg.get('remote') or 'origin'
+    weekend = cfg.get('weekend_branch') or 'weekend'
+    try:
+        base = (json.loads((ap / 'weekend-list.json').read_text(encoding='utf-8')).get('base') or {})
+    except (OSError, ValueError, AttributeError):
+        base = {}
+    for key, kinds in (('app', {'app', 'read'}), ('server', {'server'})):
+        name = f'weekend line {key}'
+        label = f'The {key} repo\'s {weekend} line on GitHub'
+        start = str(base.get(key) or '').strip()
+        if not start:
+            out.append(Check(name, False, f'{label}: not checked (the list names no starting commit for it yet)', kinds))
+            continue
+        repo = str(paths[key])
+        code, full = run(['git', '-C', repo, 'rev-parse', '--verify', '--quiet', start + '^{commit}'])
+        full = full if code == 0 else start
+        code, first = run(['git', '-C', repo, 'ls-remote', '--exit-code', remote, 'refs/heads/' + weekend], timeout=60)
+        if code == 2:
+            out.append(Check(name, False, f'{label}: not there (push it: git -C "{mb.posix(repo)}" push {remote} {weekend}; '
+                             'the push guard takes this first push only at the starting commit)', kinds))
+            continue
+        if code != 0 or not first:
+            out.append(Check(name, False, f'{label}: could not be read ({first or "no answer"}); not checked', kinds,
+                             warn=True))
+            continue
+        tip = first.split()[0]
+        landed = set()
+        log = ap / 'state' / 'train' / f'{key}.landings.jsonl'
+        if log.is_file():
+            for line in log.read_text(encoding='utf-8', errors='replace').splitlines():
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(e, dict) and e.get('kind') == 'landing' and e.get('new'):
+                    landed.add(str(e['new']))
+        if tip == full:
+            out.append(Check(name, True, f'{label}: at the list\'s starting commit {tip[:12]}', kinds))
+        elif tip in landed:
+            out.append(Check(name, True, f'{label}: at {tip[:12]}, a landing the train logged', kinds))
+        else:
+            out.append(Check(name, False, f'{label}: at {tip[:12]}, which is neither the list\'s starting commit '
+                             f'{full[:12]} nor a landing the train logged', kinds))
+    return out
+
+
 BOXQ_PATHS = {'boxq_replay_pairs': ('file', 'the replay\'s pairs file'),
               'boxq_replay_frozen': ('dir', 'the replay\'s recorded inputs'),
               'boxq_parity_pack': ('dir', 'the comparison\'s pack'),
@@ -827,6 +881,7 @@ def main(argv=None) -> int:
         checks += delete_guard_checks(paths)
         checks += exact_check_lines(paths)
         checks += kit_checks(paths, cfg)
+        checks += weekend_line_checks(paths, Path(paths['app']).joinpath(*AUTOPILOT_REL), cfg)
         checks += boxq_checks(paths, cfg)
         checks += disk_checks(paths, cfg)
         checks += task_checks()

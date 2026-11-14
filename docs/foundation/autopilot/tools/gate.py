@@ -36,7 +36,10 @@ docs/foundation/03-state.md or docs/foundation/04-open-work.md is refused: those
 Only the train lands on the weekend line (PLAN-v10 section 0): the hook accepts a push to the weekend branch only
 when the newest line of the train's landing log (state/train/<repo>.landings.jsonl) names exactly this new commit
 and the remote's old value, was written by a live train.py holding the train lock, and the push comes from the
-train's worktree (state/train/wt-<repo>); any other push to it (a worker's own) is refused. config
+train's worktree (state/train/wt-<repo>); any other push to it (a worker's own) is refused. One push the train
+does not make is accepted: creating the weekend branch on a remote that has none, at exactly the list's starting
+commit for that repo, while the train's landing log for the repo is empty (the owner's first push after set-base,
+the set-up's next step). config
 "only_train_lands": false switches this off, and the watcher's landing check with it (practice runs only: bench
 level 3, built before the train). A hook skipped with --no-verify is caught by the
 watcher (a weekend tip outside the landing log is a breaker).
@@ -370,6 +373,25 @@ def cmd_remove(a):
     return 0
 
 
+def creating_weekend(repo, repo_name, base, local_sha, remote_sha):
+    """True for the one push the train does not make: the weekend line created on a remote that has none, at exactly
+    the list's starting commit, while the train's landing log for this repo has no line at all (council round 2,
+    seat 1 #3: the set-up installs this hook, then asks the owner to push the line)."""
+    if remote_sha != ZERO or not base:
+        return False
+    try:
+        start = git(repo, 'rev-parse', '--verify', '--quiet', '%s^{commit}' % base).strip()
+    except GitError:
+        return False
+    if not start or start != local_sha:
+        return False
+    log = autopilot_dir() / 'state' / 'train' / ('%s.landings.jsonl' % repo_name)
+    try:
+        return not log.exists() or not log.read_text(encoding='utf-8', errors='replace').strip()
+    except OSError:
+        return False
+
+
 def cmd_pre_push(a):
     cfg = config()
     freeze = cfg.get('freeze_main', True)
@@ -410,6 +432,9 @@ def cmd_pre_push(a):
             problems, _ = check_range(a.repo, base, local_sha, a.repo_name, list_file, red_file, on_weekend=True)
         except GitError as e:
             problems = ['git could not read the commits to push: %s' % (e.args[0][0] if e.args[0] else '')]
+        if cfg.get('only_train_lands', True) is not False and creating_weekend(a.repo, a.repo_name, base, local_sha,
+                                                                                 remote_sha):
+            continue    # the owner's first push of the line, cut at the list's base (the set-up's next step)
         if cfg.get('only_train_lands', True) is not False:
             try:
                 import train

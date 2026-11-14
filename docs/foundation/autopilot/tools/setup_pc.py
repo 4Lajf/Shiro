@@ -1188,11 +1188,14 @@ def closing_lines(paths: dict, a, done: list, ok: bool, pf_code, hard: dict | No
         out.append(f'       {py} "{mb.posix(tools / "setup_pc.py")}" --schedule')
     if not weekend_base_set(app):
         n += 1
-        out.append(f'  {n}. Cut the weekend lines and write where they start: in each repo')
-        out.append(f'       git -C "{mb.posix(app)}" checkout -b weekend master && git -C "{mb.posix(app)}" push origin weekend')
-        out.append(f'       git -C "{mb.posix(paths["server"])}" checkout -b weekend master && git -C '
-                   f'"{mb.posix(paths["server"])}" push origin weekend')
+        # The order matters: the push guard installed above accepts the first push of `weekend` only when it is the
+        # list's starting commit, so the line is cut, its start written, and only then pushed (council round 2, seat 1 #3).
+        out.append(f'  {n}. Cut the weekend lines, write where they start, then push them: in each repo')
+        out.append(f'       git -C "{mb.posix(app)}" checkout -b weekend master')
+        out.append(f'       git -C "{mb.posix(paths["server"])}" checkout -b weekend master')
         out.append(f'     then: {py} "{mb.posix(tools / "worklist.py")}" set-base')
+        out.append(f'     then: git -C "{mb.posix(app)}" push origin weekend')
+        out.append(f'       git -C "{mb.posix(paths["server"])}" push origin weekend')
     if not app.joinpath(*AUTOPILOT_REL, 'decisions.lock.json').is_file():
         n += 1
         out.append(f'  {n}. Record the words of every rule on the decisions page (once):')
