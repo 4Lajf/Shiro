@@ -3850,6 +3850,68 @@
    "state": "todo",
    "attempts": 0,
    "try_limit": 2,
+   "may_touch_red": [
+    "common/modules/anime/videoFiles.js",
+    "scripts/shared-with-server.json"
+   ],
+   "may_touch_red_why": "Both are files the app shares with the server (red line shared-with-server). Your R122, \"shared is good\": shared files are edited on the server's side and copied to the app, so the server's newer copy is the right one (answered on the choices pass of 13 Nov; R383: a protected file does not hold work back when it is named here).",
+   "must_not_touch": [
+    "The other shared files that differ from the server's (episodeFromName.js, titleOwnedTokens.js, nzbManifest.js, read 14 Nov): their differences are named by the read task p5-5-47-shared-files-diff, not taken here",
+    "Anything on the server's side"
+   ],
+   "id": "p5-5-47-safety-file",
+   "title": "The app takes the server's newer video list: .mpd and .swf are no longer video files",
+   "registry": [
+    "5.47"
+   ],
+   "decisions": [
+    "R122"
+   ],
+   "his_words": [
+    "\"shared is good\" (2026-11-11, R122)"
+   ],
+   "repo": "app",
+   "owner": "app",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 1,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "common/modules/anime/videoFiles.js",
+    "scripts/shared-with-server.json",
+    "scripts/*-selftest.mjs",
+    "common/**/*.selftest.mjs",
+    "package.json"
+   ],
+   "start_from": "The server's main line holds the new list (its commit d703d50a, \".mpd and .swf are not video files (security audit 2026-11-12)\"; src/shiru/common/modules/anime/videoFiles.js, read 14 Nov: the app's copy still lists mpd and swf). Copy that one file byte for byte and write its new fingerprint into scripts/shared-with-server.json; scripts/shared-from-server.mjs copies every shared file at once, so either take only this file's change from its output or copy the file by hand and record the fingerprint the same way.",
+   "check": "A commit on the app repo's weekend line tagged [item:p5-5-47-safety-file] in which common/modules/anime/videoFiles.js is byte for byte the server's main-line copy and scripts/shared-with-server.json records its fingerprint; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a).",
+   "proof_needed": "log",
+   "proof_marker": [
+    "TEST_EXIT=0",
+    "GUARDS_EXIT=0"
+   ],
+   "done_means": "The app's video list is the server's: a file ending in .mpd or .swf is not taken as a video; tests and guards pass. Tests only, not seen in a built app.",
+   "answered_note": "Answered: R122, files both sides share are edited on the server's side, so the server's newer file is the right one. Taking it into the app is clear work but touches a red line (files shared with the server): a coordinator who makes it work must name the exact file under may_touch_red with these words of his.",
+   "was_parked": {
+    "parked_why": "Yours: the file safety checks stay as they are (red line 5), and taking either side's file changes them. Shares registry 5.47 with p5-5-47-shared-files-diff.",
+    "questions": [
+     {
+      "id": "p5-5-47-safety-file-a",
+      "question": "Take the server's newer safety file into the app (two file types leave the video list), or is the app's copy the right one?",
+      "examples": [
+       "Read 12 Nov: the safety file differed by 62 lines.",
+       "One source: the server's newer file waits to go into the app with the matcher's next version; an earlier source: the app's copy was ahead.",
+       "Your rule: shared files stay shared (the server owns them)."
+      ]
+     }
+    ],
+    "moved": "14 Nov: moved from parked to clear work on his R122 (the coordinator's word, from the registry coverage check)"
+   }
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
    "may_touch_red": [],
    "must_not_touch": [
     "What the test checks: only when it ends (it waits for what it started), not its expectations",
@@ -5857,40 +5919,6 @@
    "proof_needed": "log",
    "done_means": "Not worked on.",
    "answered_note": "Answered: R354 (accepted), R308, R289. Nothing here blocks other work; it stays a list, not a question."
-  },
-  {
-   "state": "parked",
-   "attempts": 0,
-   "try_limit": 2,
-   "may_touch_red": [],
-   "must_not_touch": [],
-   "id": "p5-5-47-safety-file",
-   "title": "Which side's safety file is right",
-   "registry": [
-    "5.47"
-   ],
-   "decisions": [],
-   "repo": "none",
-   "owner": "owner",
-   "colour": "never",
-   "section": "after-answer",
-   "size_hours": 0,
-   "paths": [],
-   "parked_why": "Yours: the file safety checks stay as they are (red line 5), and taking either side's file changes them. Shares registry 5.47 with p5-5-47-shared-files-diff.",
-   "questions": [
-    {
-     "id": "p5-5-47-safety-file-a",
-     "question": "Take the server's newer safety file into the app (two file types leave the video list), or is the app's copy the right one?",
-     "examples": [
-      "Read 12 Nov: the safety file differed by 62 lines.",
-      "One source: the server's newer file waits to go into the app with the matcher's next version; an earlier source: the app's copy was ahead.",
-      "Your rule: shared files stay shared (the server owns them)."
-     ]
-    }
-   ],
-   "proof_needed": "log",
-   "done_means": "Not worked on.",
-   "answered_note": "Answered: R122, files both sides share are edited on the server's side, so the server's newer file is the right one. Taking it into the app is clear work but touches a red line (files shared with the server): a coordinator who makes it work must name the exact file under may_touch_red with these words of his."
   },
   {
    "state": "parked",
@@ -8943,16 +8971,21 @@
    "registry": [
     "6.17"
    ],
-   "decisions": [],
+   "decisions": [
+    "R414"
+   ],
    "repo": "none",
    "owner": "load",
    "colour": "read",
    "section": "read",
    "size_hours": 3,
    "paths": [],
-   "check": "12 quiet minutes on the server with the prepared detailed recorder, through the heavy-job lock, removed afterwards: its processor and memory cost. If no quiet slot exists, written as \"not run\". Written into the ledger with --read-from the saved output; commit \"none\".",
+   "check": "On the server at any time, with no quiet slot waited for (R414): the prepared detailed recorder, through the heavy-job lock, switched on and off in turns over about 12 minutes and removed afterwards; its processor and memory cost read against the load of the same moments, the minutes with it beside the minutes without it. Written into the ledger with --read-from the saved output; commit \"none\".",
    "proof_needed": "measure",
-   "done_means": "The cost measured, or \"not run\"."
+   "done_means": "The cost measured against the load of the moment, with the minutes it ran and the load beside it.",
+   "his_words": [
+    "\"we dont know when the quiet lsot will be so it might as well be never tbh\" (2026-11-14, R414)"
+   ]
   },
   {
    "state": "todo",
@@ -9186,24 +9219,30 @@
    "try_limit": 2,
    "may_touch_red": [],
    "must_not_touch": [
-    "Nothing is changed on the live server or its machine: reads only, through the heavy-job lock for anything that reads gigabytes or runs for minutes (handbook 04, job g); no heap walk"
+    "Nothing is changed on the live server or its machine: reads only, through the heavy-job lock for anything that reads gigabytes or runs for minutes (handbook 04, job g); no heap walk",
+    "Any other setting of the live server: only RI_RANGE_BATCH_ROWS is read, by name; no value but its own is printed or saved, nothing is written (R415)"
    ],
    "id": "p7-7-3-range-batches",
    "title": "Batches named by a number range (\"One Piece - 201~300\") in the pool",
    "registry": [
     "7.3"
    ],
-   "decisions": [],
+   "decisions": [
+    "R415"
+   ],
    "repo": "none",
    "owner": "server",
    "colour": "read",
    "section": "read",
    "size_hours": 3,
    "paths": [],
-   "check": "The code on the main line shows them merged in round 11 (commit 2990b866, on by default, RI_RANGE_BATCH_ROWS=0 turns them off); read on the live server whether they are on there (its environment value and One Piece 207-481 delivering). The state is written into the ledger with --read-from (file and line, or the saved read), and the registry line is brought up to date in the hourly state commit; commit \"none\".",
+   "check": "The code on the main line shows them merged in round 11 (commit 2990b866, on by default, RI_RANGE_BATCH_ROWS=0 turns them off); read on the live server whether they are on there: its one on/off setting, RI_RANGE_BATCH_ROWS, read by name by this weekend chat (R415: it writes nothing and prints no other value), and One Piece 207-481 delivering. The state is written into the ledger with --read-from (file and line, or the saved read), and the registry line is brought up to date in the hourly state commit; commit \"none\".",
    "proof_needed": "measure",
    "found_in_code": "Merged on the server's main line as 2990b866 (\"Round 11: merge the range-batch rows\"), on unless RI_RANGE_BATCH_ROWS=0; the registry says \"silently off on the running server\".",
-   "done_means": "On or off on the live server, read."
+   "done_means": "On or off on the live server, read.",
+   "his_words": [
+    "\"A chat may read it\" (2026-11-14, R415)"
+   ]
   },
   {
    "state": "todo",

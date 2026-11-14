@@ -107,8 +107,17 @@ python docs/foundation/autopilot/tools/train.py status
 # 9. Record your own session (from `claude agents --json`), so a crash is told from a usage stop, then start the worker
 #    chats: matcher first, sized by the measured usage (without a reading: 5 at the start, one more per 3 hours without a
 #    stop, at most 12). Each start makes one background chat <area>-<n> with its heartbeat hook (section 10).
+#    Every area that has an item to start gets at least one chat, or its items are never picked (the owner, 14 Nov:
+#    "make sure all of the work registry will be worked on"): the five owners of the list are matcher, app, server,
+#    load and coordinator. The area coordinator gets a worker chat too (coordinator-1: the tools match you, the
+#    coordinator, by your exact name only). Every hour, for each of the five, `worklist.py next --area <area>` exit 0
+#    with no chat of that area running means: start one.
 python docs/foundation/autopilot/tools/chats.py register --name coordinator --id <your session id>
 python docs/foundation/autopilot/tools/chats.py start matcher
+python docs/foundation/autopilot/tools/chats.py start app
+python docs/foundation/autopilot/tools/chats.py start server
+python docs/foundation/autopilot/tools/chats.py start load
+python docs/foundation/autopilot/tools/chats.py start coordinator
 python docs/foundation/autopilot/tools/chats.py list
 ```
 
