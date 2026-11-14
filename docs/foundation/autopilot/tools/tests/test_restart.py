@@ -7,9 +7,11 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 TOOLS = Path(__file__).resolve().parents[1]
 TOOL = TOOLS / 'restart.py'
@@ -354,6 +356,53 @@ class RestartTest(unittest.TestCase):
         self.assertEqual(code, 3, out)
         code, out = self.run_tool('jump')
         self.assertEqual(code, 3, out)
+
+
+class FakeTick:
+    """Stands in for kernel32.GetTickCount64 the way ctypes calls it: the count is returned through the restype set
+    on the function (ctypes' default: a signed 32-bit int, which wraps a count past 24.9 days)."""
+    def __init__(self, ms, raw=False):
+        import ctypes
+        self.ms, self.raw, self.restype, self.argtypes = ms, raw, ctypes.c_int, None
+
+    def __call__(self):
+        return self.ms if self.raw else self.restype(self.ms).value
+
+
+class BootTimeTest(unittest.TestCase):
+    """The boot read from this PC's uptime (council round 2, seat 1 #5)."""
+    def setUp(self):
+        sys.path.insert(0, str(TOOLS))
+        import restart
+        self.restart = restart
+        self.env = mock.patch.dict(os.environ)
+        self.env.start()
+        os.environ.pop('AUTOPILOT_NOW', None)
+        os.environ.pop('AUTOPILOT_BOOT_AT', None)
+
+    def tearDown(self):
+        self.env.stop()
+
+    def boot_with(self, tick):
+        import ctypes
+        fake = types.SimpleNamespace(kernel32=types.SimpleNamespace(GetTickCount64=tick))
+        with mock.patch.object(self.restart.os, 'name', 'nt'), mock.patch.object(ctypes, 'windll', fake, create=True):
+            return self.restart.boot_time()
+
+    def test_thirty_days_of_uptime_is_a_boot_thirty_days_ago(self):
+        days30 = 30 * 24 * 3600 * 1000
+        before = datetime.now().astimezone()
+        boot = self.boot_with(FakeTick(days30))
+        self.assertIsNotNone(boot)
+        self.assertLess(boot, before)
+        self.assertLess(abs((before - boot) - timedelta(days=30)), timedelta(minutes=1))
+
+    def test_a_boot_later_than_now_is_unknown(self):
+        self.assertIsNone(self.boot_with(FakeTick(-5 * 60 * 1000, raw=True)))
+
+    def test_a_short_uptime_still_reads(self):
+        boot = self.boot_with(FakeTick(2 * 3600 * 1000))
+        self.assertLess(abs((datetime.now().astimezone() - boot) - timedelta(hours=2)), timedelta(minutes=1))
 
 
 if __name__ == '__main__':
