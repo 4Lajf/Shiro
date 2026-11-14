@@ -1,0 +1,13 @@
+{
+ "image": "docker:29.9.2-dind",
+ "labels": {
+  "owner": "release-index",
+  "job": "coolify-compose-test"
+ },
+ "commit": "3c1a80d3eb4599290bd5f16b9929f9f5b3644b4d",
+ "history_commits": 1959,
+ "web_ui_commit": "c35a00a042aee6543d5a4fcec5b1c39a92169313",
+ "error": "DaytonaBadGatewayError: Failed to execute command: ",
+ "seconds": 2504,
+ "est_cost_usd": 0.1141
+}

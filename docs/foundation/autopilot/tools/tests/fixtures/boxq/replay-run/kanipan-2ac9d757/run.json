@@ -1,0 +1,80 @@
+{
+ "job": "ri-rebuild-matcher-kanipan-2ac9d757-2ac9d757-1112-0910",
+ "sandboxIds": [],
+ "sweptAtEnd": 0,
+ "ariCommit": "2ac9d75787afb6fba834a39ebb31587309772a2f",
+ "localCommit": "2ac9d75787afb6fba834a39ebb31587309772a2f",
+ "shiruCommit": "27bb8b02698f046814b4c0ccb9b560371f227061",
+ "inputsSha256": "1677dd3c51ef4fab86bc8d2a2ecc358699f15200eec0d2f43147880eacc72420",
+ "frozenFrom": "D:\\Projekty\\anime-release-index\\data\\rebuild\\rebuild-1109\\frozen",
+ "swarm": {
+  "from": "D:\\Projekty\\anime-release-index\\data\\harness\\tmp\\server-inputs-20261109\\cloud",
+  "provenance": null,
+  "stateEntries": 1422489,
+  "journalLines": 21781,
+  "journalBad": 1,
+  "swarmHashes": 1428890,
+  "swarmAnswered": 1428890,
+  "swarmWithCount": 1340367,
+  "listing": "D:\\Projekty\\anime-release-index\\data\\harness\\tmp\\server-inputs-20261109\\nyaa\\listing.jsonl",
+  "listingHashes": 1391120,
+  "listingAnswered": 1391120,
+  "listingWithCount": 1320997,
+  "listingAnsweredShare": 1.0,
+  "newestScrapeAt": "2026-11-09T01:25:53.844Z",
+  "newestAppAt": null,
+  "files": {
+   "state.json": {
+    "bytes": 193451694,
+    "mtime": "2026-11-09T01:26:50Z"
+   },
+   "journal.jsonl": {
+    "bytes": 3607356,
+    "mtime": "2026-11-09T01:26:42Z"
+   },
+   "scrape.json": {
+    "bytes": 15678598,
+    "mtime": "2026-11-09T01:26:55Z"
+   }
+  },
+  "scrapeJsonEntries": 148838,
+  "scrapeJsonNewestAt": "2026-11-02T19:11:35.133Z",
+  "measuredIn_s": 13.6,
+  "maxAgeH": 24.0,
+  "minCover": 0.8,
+  "checkedAt": "2026-11-09T01:32:51Z",
+  "problems": [],
+  "overridden": false
+ },
+ "pairsSha256": "fa021db961ce9e08c98706e372371bc7161393aa54bb120fce61de0cbca36ffb",
+ "ariTarSha256": "407e66c934f61d501c59639d4d844b2ee1273915a19df61c6619206fafaa78c3",
+ "dataTgz": {
+  "path": "D:\\Projekty\\anime-release-index\\data\\rebuild\\r22\\torrents-r26.tgz",
+  "sha256": "79eea55f4bf37779a97a1f58b5bd9a55f0316f210da7a1c925dc9879dd111ef1"
+ },
+ "complete": false,
+ "missing": [
+  "res-0.jsonl.gz"
+ ],
+ "cutShort": [],
+ "env": {},
+ "dataOverlay": null,
+ "listing": null,
+ "pairs": 31,
+ "shards": 1,
+ "resumedShards": [],
+ "wall_s": 17,
+ "billed_s": 0.0,
+ "spend_usd": 0.0,
+ "boxes": [
+  {
+   "slot": 0,
+   "shards": [
+    0
+   ],
+   "error": "DaytonaForbiddenError: Failed to create sandbox: Organization is suspended: Depleted credits",
+   "billed_s": 0.0,
+   "waited_s": 16.2
+  }
+ ]
+}

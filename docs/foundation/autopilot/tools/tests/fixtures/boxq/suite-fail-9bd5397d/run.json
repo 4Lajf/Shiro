@@ -1,0 +1,42 @@
+{
+ "job": "ri-selftests-round10-1112-9bd5397d-1112-1613",
+ "sandboxIds": [
+  "2915eb40-75e0-4767-a26a-118d0c063fb9",
+  "bc125d1a-ff92-4e02-a9a9-279aab19bfb2"
+ ],
+ "sweptAtEnd": 1,
+ "commit": "9bd5397deabc3980f4de247b08d3d9e309919d69",
+ "wall_s": 356,
+ "billed_s": 468.0,
+ "spend_usd": 0.043,
+ "boxes": {
+  "1": {
+   "box": 1,
+   "tests": 79,
+   "setup_s": 6.3,
+   "rc": "0",
+   "billed_s": 113.4
+  },
+  "0": {
+   "box": 0,
+   "tests": 78,
+   "setup_s": 7.4,
+   "rc": "0",
+   "indexRc": "1",
+   "billed_s": 354.6
+  }
+ },
+ "summary": {
+  "commit": "9bd5397deabc3980f4de247b08d3d9e309919d69",
+  "shiruSource": "201cc3e0977df22d22b65c4826680acf9562b11d",
+  "tests": 157,
+  "finished": 157,
+  "complete": true,
+  "passed": 154,
+  "assertsTotal": 84053,
+  "infra": []
+ },
+ "check": {
+  "rc": 1
+ }
+}

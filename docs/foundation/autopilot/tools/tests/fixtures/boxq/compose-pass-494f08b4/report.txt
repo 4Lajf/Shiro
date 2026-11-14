@@ -1,0 +1,164 @@
+== docker
+PASS docker daemon 29.9.2
+Docker Compose version v5.6.1
+PASS docker compose config (the file Coolify reads)
+PASS docker compose config with the test override
+== build
+PASS build index + web in 95 s (log: logs/build.log)
+ritest-index:latest 1.04GB
+ritest-data:latest 1.04GB
+ritest-web:latest 112MB
+== production-only modules load
+PASS every package the entrypoint's modules import is installed: check-image-imports: 5 entry files, 301 modules traced, 0 missing packages
+PASS the index's preloads start with Decodo on (fake settings): "egresses":10
+== fixture copied into the volume like seed-data.sh
+PASS compose create (volume ritest_ri-data)
+PASS fixture: {"fixture":"fixture-1","target":900050,"data":"/data","ids":[900001,900002,902049],"shiru":"638ff2cfe6f7"}
+PASS seed copy into the volume: 60K	/data
+== start and health
+PASS compose up
+PASS web healthy (healthy) after 7 s
+PASS no separate crawl container (the crawl runs in the index process)
+PASS index healthy (healthy) after 22 s
+PASS index heap is the compose default 8192 MB: settings: heap 8192 MB (RI_HEAP_MB)
+== routes through the web service
+PASS GET /web-healthz 200
+PASS GET /latest.json 200 from static
+PASS GET /health.json 200 from static
+PASS GET /anime/anilist/900001/1.json 200 from static
+PASS static episode file carries access-control-allow-origin: *
+PASS served rows carry nyaaTrusted per source (eps 1-5: true false true true null)
+PASS episode file compressed on request (Content-Encoding: gzip)
+PASS episode file decoded equals the plain file (Content-Encoding: zstd)
+PASS episode file may be used 5 minutes stale while it is refetched
+PASS an episode's complete list is served from its one compressed copy, no plain file on the disk (200; Content-Encoding: gzip Content-Type: application/json; charset=utf-8 )
+PASS a client that asks for no encoding still gets the gzip copy, named as gzip (200; 88 bytes against 2054 plain)
+PASS an episode with no complete list file is not answered by that route (404)
+PASS the feed is not kept stale
+PASS keep-to-https is sent under the production name on /latest.json
+PASS keep-to-https is not sent under another name on /latest.json
+PASS keep-to-https is sent under the production name on /anime/anilist/900001/1.json
+PASS keep-to-https is not sent under another name on /anime/anilist/900001/1.json
+PASS keep-to-https is sent under the production name on /status
+PASS keep-to-https is not sent under another name on /status
+PASS keep-to-https is sent under the production name on /
+PASS keep-to-https is not sent under another name on /
+PASS the index reads Caddy's counts on the internal port
+PASS the counts are not on the public site (404)
+PASS the web container carries the proxy's spare-connection labels for both addresses (4096, 4096)
+PASS POST /rank for an episode never judged: 503, still being looked up ({"lookingUp":true,"retryAfterSeconds":20,"error":"this episode is still being looked up"})
+PASS POST /rank for a judged episode with no snapshot yet is answered as before, not looked up (404: {"error":"no grab target for anilist 900001 episode 1"})
+PASS POST /rank for an episode with a snapshot is made from it (200 200, X-Rank-From: snapshot; {"anilistId":900001,"episode":2,"sections":{"recommended":[],"usenet":[],"private":[],"foreign":[],"possible":[],"unseed)
+PASS lists from a snapshot did no search, walk or call out (work 0, from snapshot 4; {"lastHour":3,"p50Ms":6,"p95Ms":20,"madeP50Ms":6,"madeP95Ms":20,"byHow":{"snapshot":3},"withoutSnapshot":0})
+PASS list requests are counted by how their preferences stand to the list file's profile (POST /rank 200; {"file":0,"lastUsed":1,"lastSelected":0,"both":0,"other":4})
+PASS each list answer is noted with how its list was made, and no finished list is kept on the server (answers 5, from a stored list 3; {"none":2,"snapshot":3})
+PASS a never-judged episode with a grab target is answered by a real judge run (POST /requests 202; its page with a release after 0 s)
+PASS its ready-made list file is written (after 0 s)
+PASS the airing lane answered the episode that aired an hour ago and its page is written (after 1 s more)
+PASS the judge made that list with its rows' facts (lists 2, failed 0; judging now 0; {"lists":2,"rows":10,"facts":30,"ms":70,"msMax":38,"failed":0,"lastError":null}{"airing":1,"rejudge":0,"backfill":0})
+PASS the airing lane counts its answer (asked 1)
+PASS two people behind one Cloudflare address are two callers (1 -> 3)
+PASS a direct caller cannot pose as many by sending the header (3 -> 4)
+PASS GET /anime/anilist/900001.json 404 from index with an old show file on the volume: no show files, the episode path named
+PASS GET /anime/anilist/123.json (not served) 404 from index
+PASS GET /anime/anilist/900001/1.json 200 from static: one episode, no work block (728 bytes)
+PASS GET /anime/anilist/123/1.json (not served) 404 from index
+PASS GET /anime/anilist/900001/1.json with the show's episode files gone: 200 from index, the show's episodes written again
+PASS GET /anime/bucket/{n}.json: no bucket layout (404 from index)
+PASS POST /requests 200 from the index: {"queued":false,"doneAt":"2026-11-13T23:44:54.581Z","retryAfterSeconds":0,"file":"/anime/anilist/900002/4.json","episode":{"rowShape":2,"build":"fixture-1","anilistId":900002,"episode":"4","deletedOnN
+PASS a new episode's POST /requests answers at once with its queue ()
+PASS POST /requests 202 polls the episode's own file ()
+PASS POST /requests from a foreign web origin: 403, no access-control-allow-origin
+PASS preflight for a POST from a foreign web origin: 204, no permission
+PASS POST /requests from the desktop app's page (file://): 200
+PASS GET from a foreign web origin stays open: 200
+PASS GET /anime/mal/800001/1.json 200 from index: X-Anilist-Episode: 1  X-Anilist-Id: 900001  
+PASS GET /anime/anidb/900001/2.json 200: X-Anilist-Episode: 2  X-Anilist-Id: 900001  
+PASS GET /anime/mal/800009/1.json (MAL-only) 404: {"error":"MAL 800009 has no AniList entry (Fribb's anime-lists): the index answers by AniList id only","reason":"no-anilist-entry","query":{"mal":800009,"episod
+PASS POST /requests { malId } 200, answered as AniList 900002: {"queued":false,"doneAt":"2026-11-13T23:44:56.948Z","retryAfterSeconds":0,"file":"/anime/anilist/900002/4.json","episode":{"rowShape":2,"build":"fixture-1","anilistId":900002,"episode":"4","deletedOnNyaa":0,"key":"4","eid":null,"airdate":nu
+PASS POST /releases/{btih}/seeders 200: {"ok":true}
+PASS GET /releases/{btih}/seeders 200: {"btih":"4dbf457e5fd231ba4ac1452f8f55b87a1ab77742","seeders":7,"leechers":1,"downloads":null,"checkedAt":"2026-11-13T23:
+PASS GET /releases/{btih}/existence 200: {"btih":"4dbf457e5fd231ba4ac1452f8f55b87a1ab77742","nyaa":1,"status":null,"checkedAt":null,"rechecked":false,"stale":true,"unanswered":true}
+PASS GET /healthz through the web service 200: {"ok":true,"restartHelps":false,"problems":[],"status":"ok","loop":{"ok":true,"status":"ok","lastLoopAt":"2026-11-13T23:44:52.549Z","ageSeconds":42,"pid":31,"pu
+PASS GET /status 200
+PASS GET /status shows what the pipeline singleton holds: "pipelineMemory":{"built":true,"builtAt":"2026-11-13T23:43:42.934Z","parts":{"nyaa":7,"sukebei":null,"at":1,"manifests":0,"existence":0,"trackerAnswers":0,"unavailable":0
+PASS GET /status shows heap spaces, the poller's sizes and the event loop's stalls
+PASS GET /status shows the ameNZB day (no key set): "amenzb":{"key":false,"keys":0,"worker":false,"day":"2026-11-13","spent":{"api":0,"nzb":0
+PASS GET /usenet/ledger 503 without RI_LEDGER_TOKEN: {"error":"the ledger route is not configured (RI_LEDGER_TOKEN)"}
+PASS GET /nzb-site-arm/res.jsonl 503 without RI_LEDGER_TOKEN: our own measurement's rows are not open
+== the web search page on the same origin
+PASS GET / 200: the page (Content-Type: text/html; charset=utf-8; <title>Shiru release search</title>)
+PASS GET /search.f79bf7b5.css (the page's script) 200 from the image
+INFO index.html mentions same-origin: no (the setting is compiled into the script)
+PASS 20 API routes all answered by the API, none by the page
+PASS GET /no-such-page 404 from the index (no page fallback off /)
+PASS no access log in the web service (18 log lines)
+== continuous operations (src/live/server-ops.mjs, docs/server-ops.md)
+PASS the index marked the volume server-written (seed-data.sh refuses a full seed from now on)
+PASS GET /status shows the lanes, the queue, the rate limit, and src/shiru matching the pin ("shiruCopy":{"ok":true,"commit":"201cc3e0977df22d22b65c4826680acf9562b11d","reasons":[]})
+PASS a guard-passing build for the deployed pin is on the server (build-import --ready-for): {"readyFor":"638ff2cfe6f7b605609bf151da18b58582f84935","ok":true,"builds":[{"id":"fixture-1","builtAt":"2026-11-13T22:43:38.860Z","ok":true,"reasons":[]}]}
+PASS build import into the running index: served fixture-1-imported (was fixture-1), existence record unchanged ( = )
+PASS the same build imported again: a no-op
+== restart policy: the index process killed
+PASS index restarted after SIGKILL (restarts 0 -> 1)
+PASS episode file still served by the web service while the index restarts (200)
+PASS index healthy again (healthy)
+== re-sync (seed-data.sh --only: the merge in a throwaway container, the index stopped)
+PASS re-sync merge ran: {"lock":"taken","settleMs":2000} {"rel":"seadex/snapshot.json","kind":"snapshot","bytes":13} {"rel":"live/serve/live/existence.json","kind":"existence","pc":1,"taken":1,"total":1} 
+PASS the server's existence checks kept and the PC's added (0 -> 1 1 present), a PC-only file replaced
+PASS the merge held the write lock and released it
+== data refresh (scripts/shiru-data-refresh.mjs, offline): a shrunk rebuild refused, a gated one accepted, the index restarting onto it
+PASS data healthy (healthy)
+PASS round 1: the shrunk sharedNames refused (refused shrank: sharedNames works 3730 -> 0 (more than 10% fewer))
+PASS round 2 (any shrink allowed): [2026-11-13T23:46:51.636Z] round-accepted {"files":["sharedNames"],"version":"830898c436a2cb11","sample":18,"gains":0}
+PASS sharedNames accepted through the identity sample (accepted 18 18 AniList snapshot (data/meta/anilist) + live overlay 830898c436a2cb11)
+PASS the index restarted onto the new data (restarts 0 -> 1; [2026-11-13T23:47:05.208Z] shiru-data-restart {"loaded":null})
+PASS index healthy on the accepted data (healthy)
+PASS the index loads the accepted sharedNames: [shiru-data] loading sharedNames from /data/shiru-data/accepted (version 830898c436a2cb11)
+== a pipeline rebuilt inside a running process still finds its copies
+PASS after a rebuild in the same process the episode is delivered and listed again ({"first":{"rows":1,"first":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","pass":true,"reason":"verified_delivery","pool":4},"afterRebuild":{"rows":1,"first":"aaaaa; stderr: erformance overhead. To eliminate this warning, add "type": "module" to /app/src/shiru/client/package.json. [cascade] sources down this search, counted as no rows: nyaa (statement has been finalized) )
+== stack down and up: the volume keeps the data
+PASS compose down (volume kept)
+PASS compose up again
+PASS episode file served after down/up (200)
+PASS index healthy after down/up (healthy)
+PASS GET /status shows the in-process crawl and the egress pool (null without Decodo): "crawl":{"known":false,"reason":"no crawl state yet"
+PASS GET /status: the Sukebei crawl and the Anime Tosho NEW poll off without Decodo
+PASS GET /status code: the image's codeDigest is this commit's ("codeDigest":"504cfed6fe679506")
+PASS GET /status code.commit is the SOURCE_COMMIT the container got at run time (.env)
+PASS GET /status announce: off without the Decodo pool, and says why
+PASS announce scrape in the image: the self-probe ran and Shiru's fetchAnnounceScrape returned a validated v4 receipt
+PASS rolling job tools in the image: git version 2.39.5 flock from util-linux 2.38.1 
+PASS rolling job without RI_DAYTONA_KEY refuses (exit 3)
+PASS rolling job started as root runs as the server's user (exit 3; owners node node )
+PASS rolling job dry run on the seeded volume: pairs, code commit and frozen pack (exit 0; 2026-11-13T23:47:57Z due: {"served":19,"due":10,"waiting":0,"max":40000,"taken":{"recall":0,"affectedTier1":0,"affectedTier2":0,"affectedTier3":0,"popular":0,"unjudged":10,"laterEntry":0,"fileArrived":0,"markLifted":0,"seedersAppeared":0,"betterSeeded":0,"replaceWait":0,"aged":0},"unjudged":10,"file)
+PASS rolling job's pack carries the server's .torrents
+PASS server rebuild without RI_DAYTONA_KEY refuses (exit 3)
+PASS server rebuild dry run: episodes and frozen pack from the volume (exit 0; 2026-11-13T23:47:59Z pairs: 28 now, 29 served or due, 29 in all 2026-11-13T23:48:00Z frozen: 3c86c2581f19ccc66465b6fd81be25c970e700edf9e22c03b01c6882d610c037 2218 )
+PASS server rebuild refuses a streamed tree that is not the named commit (exit 7)
+PASS server rebuild from a streamed commit: the files hash to its tree, and it packs (exit 0; 2026-11-13T23:48:04Z dry run: stopped before launching boxes)
+PASS server rebuild goes on after the boxes: the build beside the store, worklist, airing check (exit 0; 2026-11-13T23:48:04Z 29 episodes; airing 0 kept, 1 lost of 1)
+PASS the build's input time is its freeze's
+PASS GET /status names the server job (200)
+PASS server rebuild --import moves the build in and the guard keeps it unpublished without its parity report (exit 1)
+PASS server parity without its inputs refuses (exit 2)
+PASS server parity dry run: inputs and code in place, no box (exit 0; 2026-11-13T23:48:07Z dry run: inputs and code are here (1 shards); no box launched)
+PASS server gate without its inputs refuses (exit 2; 2026-11-13T23:48:07Z no /data/harness/local/audit-2026-10-10/round30/fixF/sf.txt: tools/daytona/server_job.sh seed-gate)
+PASS server rebuild --clean removes the jobs and nothing their links point at
+INFO announce probe from the test box: {"probe":{"udp":["udp://open.demonii.com:1337/announce timeout","udp://open.stealth.si:80/announce timeout","udp://tracker.opentrackr.org:1337/announce timeout","udp://tracker.torrent.eu.org:451/announce timeout"],"http":["http://nyaa.tracker.wf:7777/announce timeout","http://sukebei.tracker.wf:8888/announce timeout"]},"receipt":{"version":"seeder-scrape-v4","trackers":["http://nyaa.tracker.wf:7777/announce unavailable fetch_failed","http://tracker.anirena.com:80/announce unavailable fetch_failed","udp://open.stealth.si:80/announce unavailable udp_failed","udp://tracker.opentrackr.org:1337/announce unavailable udp_failed","udp://tracker.torrent.eu.org:451/announce unavailable udp_failed"]},"summary":{"note":"no UDP tracker is reachable from the server: swarms are measured by the HTTP trackers only","udpUnreachable":4}} (node:111) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///app/src/shiru/client/lib/announceScrape.js is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type"
+PASS GET /anime/mappings/900001.json: no metadata route (404)
+INFO crawl (Nyaa refuses Daytona): 
+== empty volume (a first deploy before the data is copied)
+PASS compose up on an empty volume
+PASS fresh volume folders owned by the service user (uids: 1000 1000 1000 )
+PASS index waits for the data on an empty volume (restarts/state: 0 running; index-1  | no data yet (/data/live/serve/current.json): copy it in with deploy/coolify/seed-data.sh; checking again in 6)
+PASS web up on an empty volume (200); GET /latest.json 502
+== the page's files equal a build of web-ui/SOURCE.json's Shiru commit (clean container)
+PASS web-ui-sync --check (1 rebuilds) in 85 s: EQUIVALENT 48 files: a build of c35a00a042aee6543d5a4fcec5b1c39a92169313 up to webpack's chunk numbering (2 names or references differ; renamed 890cbb5f->1ae7c6bd 457b625e->c8b4c097)
+== secret scan (gitleaks, full history)
+PASS gitleaks finds a planted fake token in a throwaway repo (exit 1, leaks found: 1)
+PASS gitleaks over the full history: exit 0, 11:53PM INF 1967 commits scanned. 11:53PM INF no leaks found 
+PASS gitleaks scanned 1967 commits (the launcher packed 1967 non-merge commits)
+DONE 138 PASS, 0 FAIL

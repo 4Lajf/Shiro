@@ -1,0 +1,13 @@
+{
+ "image": "docker:29.9.2-dind",
+ "labels": {
+  "owner": "release-index",
+  "job": "coolify-compose-test"
+ },
+ "commit": "494f08b46ffa400a667f6e2a9aa95fe24cb2f084",
+ "history_commits": 1967,
+ "web_ui_commit": "c35a00a042aee6543d5a4fcec5b1c39a92169313",
+ "exit": 0,
+ "seconds": 705,
+ "est_cost_usd": 0.0321
+}

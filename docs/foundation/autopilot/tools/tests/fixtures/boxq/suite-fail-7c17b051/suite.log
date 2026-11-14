@@ -1,0 +1,8 @@
+21:47:25 index 7c17b051 (src/shiru from Shiru 201cc3e0), 158 tests on 2 boxes, snapshot ari-bench-node22-a94ca04ae5-4c8g, worst case ~$0.44, tv corpus 13,501,641 bytes gz
+21:47:37 headroom for selftests 7c17b051: 46 vCPU free after 12s of waiting
+21:49:33 box 1: rc 0 in 114s
+21:53:49 box 0: rc 0 in 372s
+21:53:50 delete ae062861: DaytonaConflictError: Failed to remove sandbox: Sandbox state change in progress
+21:53:50 154/158 passed (158 finished); wall 374s billed 486s ~$0.044
+DIFF scripts/replay-pacing-selftest.mjs - passed when frozen, fails (1) now |  file://<ROOT>/scripts/replay-pacing-selftest.mjs:54:10 { |   generatedMessage: false, |   code: 'ERR_ASSERTION', |   actual: false, |   expected: true, |   operator: '==', |   diff: 'simple' | } |  | Node.js v22.23.1 | 
+1 differences from the frozen counts

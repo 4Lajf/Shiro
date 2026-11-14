@@ -1,0 +1,28 @@
+gate s638ff2cf  verdict PASS  (allowlist upto 44.0)
+acceptance PASS: count PASS, identity PASS; HEAD-only real 0, unclear 0
+recall fullpos: n 214912, master verified 126581, HEAD verified 210589, gained 84033
+  PASS vs master 286044f6: entry PASS (max lost per entry 3, limit 20); total PASS (lost 23 = 0.0182%, limit 1.0%)
+recall pk: n 34304, master verified 8568, HEAD verified 29626, gained 21071
+  PASS vs master 286044f6: entry PASS (max lost per entry 2, limit 20); total PASS (lost 13 = 0.1517%, limit 1.0%)
+recall fullpos vs previous round s3f5917c5: prev verified 210589, HEAD verified 210589, lost 0 in 0 entries, gained 0
+  PASS (reported only) vs prev s3f5917c5: entry PASS (max lost per entry 0, limit 20); total PASS (lost 0 = 0%, limit 1.0%)
+recall pk vs previous round s3f5917c5: prev verified 29626, HEAD verified 29626, lost 0 in 0 entries, gained 0
+  PASS (reported only) vs prev s3f5917c5: entry PASS (max lost per entry 0, limit 20); total PASS (lost 0 = 0%, limit 1.0%)
+airing schedule: HEAD on sha256:17278bccf11162d80d02b467a182b810fc3d4bb19354b6da520b67ec78c96f23; master on sha256:17278bccf11162d80d02b467a182b810fc3d4bb19354b6da520b67ec78c96f23; prev on sha256:17278bccf11162d80d02b467a182b810fc3d4bb19354b6da520b67ec78c96f23; HEAD vs prev same
+group listing: HEAD all sha256:06d95bf965621797d5107093bdebedc5e2c39f9b78549d8a5d2b196c25752c38; master all sha256:06d95bf965621797d5107093bdebedc5e2c39f9b78549d8a5d2b196c25752c38; prev all sha256:06d95bf965621797d5107093bdebedc5e2c39f9b78549d8a5d2b196c25752c38; HEAD vs prev same
+NZB stage PASS: count PASS, identity PASS; HEAD-only 29 (allowlisted 29, flagged 0: real release 0, constructed 0); negatives delivered master 228537 / HEAD 6628; any-size-only 65 (1 real, reported only)
+  nzb recall pos: pos 19847, NZB HEAD 18523 / master 17457; torrent HEAD 19411 / master 11541
+  nzb recall r12: pos 2407, NZB HEAD 0 / master 1567; torrent HEAD 1721 / master 592
+  nzb recall r13: pos 8227, NZB HEAD 1147 / master 4293; torrent HEAD 3273 / master 1079
+  nzb recall r14: pos 39695, NZB HEAD 8613 / master 24272; torrent HEAD 24006 / master 9825
+  nzb recall r15: pos 36293, NZB HEAD 5640 / master 27291; torrent HEAD 28325 / master 6206
+  nzb recall r16: pos 41794, NZB HEAD 16442 / master 31806; torrent HEAD 31921 / master 21472
+  report /data/harness/local/audit-2026-10-10/v2/gatedata/out-s638ff2cf/nzb-report-s638ff2cf.txt
+NZB stage, Anime Tosho file proof PASS: count PASS, identity PASS; HEAD-only 30 (allowlisted 30, flagged 0: real release 0, constructed 0); negatives delivered master 228537 / HEAD 12256; any-size-only 109 (6 real, reported only)
+  nzb (file proof) recall pos: pos 19847, NZB HEAD 19182 / master 17457; torrent HEAD 19411 / master 11541
+  nzb (file proof) recall r12: pos 2407, NZB HEAD 1554 / master 1567; torrent HEAD 1721 / master 592
+  nzb (file proof) recall r13: pos 8227, NZB HEAD 2689 / master 4293; torrent HEAD 3273 / master 1079
+  nzb (file proof) recall r14: pos 39695, NZB HEAD 21851 / master 24272; torrent HEAD 24006 / master 9825
+  nzb (file proof) recall r15: pos 36293, NZB HEAD 25924 / master 27291; torrent HEAD 28325 / master 6206
+  nzb (file proof) recall r16: pos 41794, NZB HEAD 29633 / master 31806; torrent HEAD 31921 / master 21472
+  report /data/harness/local/audit-2026-10-10/v2/gatedata/out-s638ff2cf/nzbf-report-s638ff2cf.txt

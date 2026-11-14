@@ -1,0 +1,41 @@
+TAP version 13
+# Subtest: .env.example: every RI_* name the code reads, and none it does not
+ok 1 - .env.example: every RI_* name the code reads, and none it does not
+  ---
+  duration_ms: 64.5022
+  type: 'test'
+  ...
+# Subtest: no tracked file is a secret file by name
+ok 2 - no tracked file is a secret file by name
+  ---
+  duration_ms: 3.4475
+  type: 'test'
+  ...
+# Subtest: no tracked file holds a value of a local secret file
+ok 3 - no tracked file holds a value of a local secret file
+  ---
+  duration_ms: 357.9471
+  type: 'test'
+  ...
+# 9 secret values from 9 local files (values never printed)
+# Subtest: the patterns catch a secret file and a pasted value (self-check, no real value used)
+ok 4 - the patterns catch a secret file and a pasted value (self-check, no real value used)
+  ---
+  duration_ms: 0.3218
+  type: 'test'
+  ...
+# Subtest: outside src/shiru only documented files name a D:/Projekty/Shiru path
+ok 5 - outside src/shiru only documented files name a D:/Projekty/Shiru path
+  ---
+  duration_ms: 115.3271
+  type: 'test'
+  ...
+1..5
+# tests 5
+# suites 0
+# pass 5
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 576.8904

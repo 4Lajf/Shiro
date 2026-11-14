@@ -1,0 +1,83 @@
+{
+ "job": "ri-rebuild-matcher-after1113-later--765b613b-1113-1358",
+ "sandboxIds": [
+  "825cea3a-ea43-4bdb-ab62-9f264e9c3ce6"
+ ],
+ "sweptAtEnd": 1,
+ "ariCommit": "765b613bdf8a1ef88746aee58fe3ea13d364a2f8",
+ "localCommit": "765b613bdf8a1ef88746aee58fe3ea13d364a2f8",
+ "shiruCommit": "638ff2cfe6f7b605609bf151da18b58582f84935",
+ "inputsSha256": "1677dd3c51ef4fab86bc8d2a2ecc358699f15200eec0d2f43147880eacc72420",
+ "frozenFrom": "D:\\Projekty\\anime-release-index\\data\\rebuild\\rebuild-1109\\frozen",
+ "swarm": {
+  "from": "D:\\Projekty\\anime-release-index\\data\\harness\\tmp\\server-inputs-20261109\\cloud",
+  "provenance": null,
+  "stateEntries": 1422489,
+  "journalLines": 21781,
+  "journalBad": 1,
+  "swarmHashes": 1428890,
+  "swarmAnswered": 1428890,
+  "swarmWithCount": 1340367,
+  "listing": "D:\\Projekty\\anime-release-index\\data\\harness\\tmp\\server-inputs-20261109\\nyaa\\listing.jsonl",
+  "listingHashes": 1391120,
+  "listingAnswered": 1391120,
+  "listingWithCount": 1320997,
+  "listingAnsweredShare": 1.0,
+  "newestScrapeAt": "2026-11-09T01:25:53.844Z",
+  "newestAppAt": null,
+  "files": {
+   "state.json": {
+    "bytes": 193451694,
+    "mtime": "2026-11-09T01:26:50Z"
+   },
+   "journal.jsonl": {
+    "bytes": 3607356,
+    "mtime": "2026-11-09T01:26:42Z"
+   },
+   "scrape.json": {
+    "bytes": 15678598,
+    "mtime": "2026-11-09T01:26:55Z"
+   }
+  },
+  "scrapeJsonEntries": 148838,
+  "scrapeJsonNewestAt": "2026-11-02T19:11:35.133Z",
+  "measuredIn_s": 13.6,
+  "maxAgeH": 24.0,
+  "minCover": 0.8,
+  "checkedAt": "2026-11-09T01:32:51Z",
+  "problems": [],
+  "overridden": false
+ },
+ "pairsSha256": "ae847f76a8bab0e5ae704095b96244ce4c6c91167ae5f284700467de25432d8b",
+ "ariTarSha256": "60b2a97dfcf38704a683f1e734b8968153b079c922dce70179e69a47b098a1ab",
+ "complete": true,
+ "missing": [],
+ "cutShort": [],
+ "env": {
+  "RI_RELEASE_DB": "1"
+ },
+ "dataOverlay": null,
+ "listing": null,
+ "pairs": 324,
+ "shards": 1,
+ "resumedShards": [],
+ "wall_s": 344,
+ "billed_s": 315.2,
+ "spend_usd": 0.029,
+ "boxes": [
+  {
+   "slot": 0,
+   "shards": [
+    0
+   ],
+   "setup_s": 72.6,
+   "cpus": [
+    "4"
+   ],
+   "rc": {
+    "0": "0"
+   },
+   "billed_s": 315.2
+  }
+ ]
+}

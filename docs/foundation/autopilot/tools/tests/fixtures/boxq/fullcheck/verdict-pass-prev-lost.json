@@ -1,0 +1,2 @@
+{"verdict": "PASS", "ok": true, "acceptance": "PASS",
+ "recallPrev": {"fullpos": {"prevSide": "s7757bc1b", "lost": 3, "gained": 7, "pass": true, "lostRows": "out-x/recall-lost-prev.jsonl"}}}

@@ -1,0 +1,64 @@
+TAP version 13
+# Subtest: .env.example: every RI_* name the code reads, and none it does not
+ok 1 - .env.example: every RI_* name the code reads, and none it does not
+  ---
+  duration_ms: 64.8637
+  type: 'test'
+  ...
+# Subtest: no tracked file is a secret file by name
+ok 2 - no tracked file is a secret file by name
+  ---
+  duration_ms: 3.5949
+  type: 'test'
+  ...
+# Subtest: no tracked file holds a value of a local secret file
+ok 3 - no tracked file holds a value of a local secret file
+  ---
+  duration_ms: 353.9535
+  type: 'test'
+  ...
+# 9 secret values from 9 local files (values never printed)
+# Subtest: the patterns catch a secret file and a pasted value (self-check, no real value used)
+ok 4 - the patterns catch a secret file and a pasted value (self-check, no real value used)
+  ---
+  duration_ms: 0.3348
+  type: 'test'
+  ...
+# Subtest: outside src/shiru only documented files name a D:/Projekty/Shiru path
+not ok 5 - outside src/shiru only documented files name a D:/Projekty/Shiru path
+  ---
+  duration_ms: 115.5724
+  type: 'test'
+  location: 'C:\\Users\\4Lajf\\AppData\\Local\\Temp\\claude\\797be76c2a8b0942\\36b4e0a3-2bf1-40f9-997c-daa23ba65ec4\\scratchpad\\ari-content\\test\\no-shiru-paths.test.mjs:38:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly deep-equal:
+    + actual - expected
+    
+    + [
+    +   'docs/planted-breach.md'
+    + ]
+    - []
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  actual:
+    0: 'docs/planted-breach.md'
+  operator: 'deepStrictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///C:/Users/4Lajf/AppData/Local/Temp/claude/797be76c2a8b0942/36b4e0a3-2bf1-40f9-997c-daa23ba65ec4/scratchpad/ari-content/test/no-shiru-paths.test.mjs:46:10)
+    Test.runInAsyncScope (node:async_hooks:214:14)
+    Test.run (node:internal/test_runner/test:1047:25)
+    Test.start (node:internal/test_runner/test:944:17)
+    startSubtestAfterBootstrap (node:internal/test_runner/harness:296:17)
+  ...
+1..5
+# tests 5
+# suites 0
+# pass 4
+# fail 1
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 556.2411

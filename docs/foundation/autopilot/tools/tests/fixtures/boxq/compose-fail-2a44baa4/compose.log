@@ -1,0 +1,11 @@
+20:33:58 box 2 vCPU 4 GiB 10 GiB disk, docker:29.9.2-dind; $0.164/h; stops after 60 min (spend cap $2.0)
+20:34:07 box cd96e75b up
+20:34:07 box user ['root', '/root']
+20:34:28 history for the secret scan: 1901 commits
+20:35:37 unpacked 2a44baa4ff5f: CLAUDE.md README.md config deploy docker-compose.yml docs package-lock.json package.json scripts src test tools web-ui
+20:35:57 ... == build
+20:36:58 ... PASS no separate crawl container (the crawl runs in the index process)
+20:52:02 ... == routes through the web service
+20:52:22 ... FAIL POST /rank for an episode with a snapshot is made from it (502 502, ; )
+20:52:43 box cd96e75b deleted
+20:52:43 done: {"image": "docker:29.9.2-dind", "labels": {"owner": "release-index", "job": "coolify-compose-test"}, "commit": "2a44baa4ff5f618d23ac6e884490dd9e77e551a7", "history_commits": 1901, "web_ui_commit": "c35a00a042aee6543d5a4fcec5b1c39a92169313", "exit": 2, "seconds": 1116, "est_cost_usd": 0.0508}

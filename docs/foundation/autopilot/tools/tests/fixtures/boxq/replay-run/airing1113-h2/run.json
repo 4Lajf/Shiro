@@ -1,0 +1,97 @@
+{
+ "job": "ri-rebuild-matcher-airing1113-h2-638ff2cf-1113-1144",
+ "sandboxIds": [
+  "deb77615-4c3f-49df-93be-8df4731b8858"
+ ],
+ "sweptAtEnd": 1,
+ "ariCommit": "638ff2cfe6f7b605609bf151da18b58582f84935",
+ "localCommit": "638ff2cfe6f7b605609bf151da18b58582f84935",
+ "shiruCommit": "df08a0bf250967692bbe340e63dc59c184078958",
+ "inputsSha256": "1677dd3c51ef4fab86bc8d2a2ecc358699f15200eec0d2f43147880eacc72420",
+ "frozenFrom": "D:\\Projekty\\anime-release-index\\data\\rebuild\\rebuild-1109\\frozen",
+ "swarm": {
+  "from": "D:\\Projekty\\anime-release-index\\data\\harness\\tmp\\server-inputs-20261109\\cloud",
+  "provenance": null,
+  "stateEntries": 1422489,
+  "journalLines": 21781,
+  "journalBad": 1,
+  "swarmHashes": 1428890,
+  "swarmAnswered": 1428890,
+  "swarmWithCount": 1340367,
+  "listing": "D:\\Projekty\\anime-release-index\\data\\harness\\tmp\\server-inputs-20261109\\nyaa\\listing.jsonl",
+  "listingHashes": 1391120,
+  "listingAnswered": 1391120,
+  "listingWithCount": 1320997,
+  "listingAnsweredShare": 1.0,
+  "newestScrapeAt": "2026-11-09T01:25:53.844Z",
+  "newestAppAt": null,
+  "files": {
+   "state.json": {
+    "bytes": 193451694,
+    "mtime": "2026-11-09T01:26:50Z"
+   },
+   "journal.jsonl": {
+    "bytes": 3607356,
+    "mtime": "2026-11-09T01:26:42Z"
+   },
+   "scrape.json": {
+    "bytes": 15678598,
+    "mtime": "2026-11-09T01:26:55Z"
+   }
+  },
+  "scrapeJsonEntries": 148838,
+  "scrapeJsonNewestAt": "2026-11-02T19:11:35.133Z",
+  "measuredIn_s": 13.6,
+  "maxAgeH": 24.0,
+  "minCover": 0.8,
+  "checkedAt": "2026-11-09T01:32:51Z",
+  "problems": [],
+  "overridden": false
+ },
+ "pairsSha256": "e94a0cefb923816538e4dfa9b83edf511c5514be365c1d2c6ae96c2e9e048bf6",
+ "ariTarSha256": "2c9a5640e2d54c981be91fe4803819448c9cfa0f07a41744513356b477bedc43",
+ "dataTgz": {
+  "path": "D:\\Projekty\\anime-release-index\\.local\\matcher\\schedule-dates-pack2-1113.tgz",
+  "sha256": "f757ccab9f583827c24bd0a89003215a6f602038d1a77411062fb25b5d114c1d"
+ },
+ "complete": false,
+ "missing": [
+  "res-0.jsonl.gz"
+ ],
+ "cutShort": [
+  "res-0.jsonl.gz"
+ ],
+ "env": {
+  "RI_RELEASE_DB": "1"
+ },
+ "dataOverlay": null,
+ "listing": null,
+ "pairs": 1096,
+ "shards": 1,
+ "resumedShards": [],
+ "wall_s": 822,
+ "billed_s": 813.4,
+ "spend_usd": 0.074,
+ "boxes": [
+  {
+   "slot": 0,
+   "shards": [
+    0
+   ],
+   "setup_s": 389.8,
+   "cpus": [
+    "4"
+   ],
+   "failed": {
+    "0": {
+     "why": "worker gone without an exit code (killed, or the disk filled)",
+     "logTail": "ode_anchored,or_episode_anchored,or_bare,or_pack\n[cascade] animetosho 13ms \u2192 0 items (answer-driven)\n[cascade] dmhy 0ms \u2192 0 items (answer-driven)\n[cascade] nyaa hybrid fallback \u2192 hybrid_bare_stem,hybrid_preferred_episode,hybrid_alt_title\n[cascade] mikan 2ms \u2192 0 items (answer-driven)\n[cascade] nyaa language fallback \u2192 1 non-English row(s), 1 English\n[cascade] nyaa raw category raw_parent_stem \u2192 2 row(s)\n[cascade] nyaa 24ms \u2192 4 items (answer-driven)\n[2026-11-13T10:58:00.889Z] DONE {\"pairs\":1096,\"answered\":327,\"errors\":0,\"loadSeconds\":147,\"seconds\":275,\"perPairMs\":251,\"rssMB\":2098}\n\noverlay          10G  6.0G  4.1G  60% /"
+    }
+   },
+   "rc": {
+    "0": "none"
+   },
+   "billed_s": 813.4
+  }
+ ]
+}

@@ -1,0 +1,42 @@
+{
+ "job": "ri-selftests-ari-next12-1111-7c17b051-1111-2147",
+ "sandboxIds": [
+  "ae062861-cd8b-4866-8fdb-323ccb98f0de",
+  "a4ae09c0-f016-4dcf-bd6a-87508ac5718d"
+ ],
+ "sweptAtEnd": 1,
+ "commit": "7c17b05198bcf3e173747b894e46e2714c27bc4e",
+ "wall_s": 374,
+ "billed_s": 486.5,
+ "spend_usd": 0.044,
+ "boxes": {
+  "1": {
+   "box": 1,
+   "tests": 80,
+   "setup_s": 8.1,
+   "rc": "0",
+   "billed_s": 114.1
+  },
+  "0": {
+   "box": 0,
+   "tests": 78,
+   "setup_s": 9.8,
+   "rc": "0",
+   "indexRc": "0",
+   "billed_s": 372.4
+  }
+ },
+ "summary": {
+  "commit": "7c17b05198bcf3e173747b894e46e2714c27bc4e",
+  "shiruSource": "201cc3e0977df22d22b65c4826680acf9562b11d",
+  "tests": 158,
+  "finished": 158,
+  "complete": true,
+  "passed": 154,
+  "assertsTotal": 83730,
+  "infra": []
+ },
+ "check": {
+  "rc": 1
+ }
+}
