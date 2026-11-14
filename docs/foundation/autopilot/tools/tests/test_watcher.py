@@ -169,6 +169,55 @@ class WatcherTest(unittest.TestCase):
         self.assertEqual(self.once('circles'), 1)
         self.assertIn('no item done and no new commit', self.stop()['text'])
 
+    def test_a_usage_stop_stays_a_usage_stop_through_the_watcher_rounds(self):
+        # council round 2, seat 1 #2: the coordinator goes silent (a usage stop), an item and a job are in work; the
+        # watcher keeps running every 15 minutes for 8 hours. Only "heartbeat" may be recorded: the six-hour counter
+        # and the quiet job are not read while the flag is set, so the restart still sees a usage stop.
+        sys.path.insert(0, str(TOOLS))
+        import chats
+        self.git('checkout', '-q', '-b', 'weekend')
+        self.work_list([{'id': 'A', 'state': 'doing', 'attempts': 0, 'colour': 'green'}])
+        log = self.ap / 'job.log'
+        log.write_text('working\n', encoding='utf-8')
+        t0 = datetime.now().astimezone()
+        self.at(t0)
+        self.assertEqual(self.cli('beat', '--who', 'coordinator')[0], 0)
+        self.assertEqual(self.cli('job', 'add', '--name', 'replay', '--log', str(log), '--expect-min', '6000')[0], 0)
+        self.assertEqual(self.once('heartbeat', 'jobs', 'circles'), 0)
+        last_write = (t0 + timedelta(minutes=50)).timestamp()   # the job wrote until 50 min, then went quiet
+        os.utime(log, (last_write, last_write))
+        for n in range(4, 33):      # 1 h to 8 h after the last beat, every 15 minutes
+            self.at(t0 + timedelta(minutes=15 * n))
+            self.once('heartbeat', 'jobs', 'circles')
+        self.assertEqual(self.stop()['cause'], 'heartbeat')
+        hist = [json.loads(l) for l in (self.ap / 'state' / 'stop-history.jsonl').read_text(encoding='utf-8').splitlines()]
+        self.assertEqual({e.get('cause') for e in hist if e.get('action') in ('set', 'set-while-set')}, {'heartbeat'})
+        self.assertTrue(chats.heartbeat_stop_only(self.ap))
+        last = json.loads((self.ap / 'state' / 'watch.log').read_text(encoding='utf-8').splitlines()[-1])
+        lines = {r['check']: r for r in last['results']}
+        self.assertTrue(lines['jobs']['ok'])
+        self.assertIn('not checked while the work is stopped', lines['jobs']['line'])
+        self.assertTrue(lines['circles']['ok'])
+
+    def test_no_progress_counts_again_once_the_stop_is_lifted(self):
+        self.git('checkout', '-q', '-b', 'weekend')
+        self.work_list([{'id': 'A', 'state': 'doing', 'attempts': 0, 'colour': 'green'}])
+        t0 = datetime.now().astimezone()
+        self.at(t0)
+        self.assertTrue(watcher.check_circles(self.ctx())[0])
+        subprocess.run([sys.executable, str(TOOLS / 'stopflag.py'), 'set', '--cause', 'heartbeat', '--text', 'silent'],
+                       capture_output=True)
+        self.at(t0 + timedelta(hours=7))
+        self.assertTrue(watcher.check_circles(self.ctx())[0])
+        subprocess.run([sys.executable, str(TOOLS / 'stopflag.py'), 'clear', '--by', 'owner', '--why', 'seen'],
+                       capture_output=True)
+        self.at(t0 + timedelta(hours=7, minutes=15))
+        self.assertTrue(watcher.check_circles(self.ctx())[0])
+        self.at(t0 + timedelta(hours=13, minutes=30))
+        ok, line = watcher.check_circles(self.ctx())
+        self.assertFalse(ok)
+        self.assertIn('no item done and no new commit', line)
+
     def test_no_progress_is_fine_when_nothing_is_doing(self):
         self.work_list([{'id': 'A', 'state': 'todo', 'attempts': 0}])
         t0 = datetime.now().astimezone()
