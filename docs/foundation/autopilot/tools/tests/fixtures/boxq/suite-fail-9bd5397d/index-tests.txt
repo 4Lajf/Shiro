@@ -1,0 +1,11 @@
+not ok 25 - the on-demand list has a limit: a full list notes nothing more and keeps a hold, a repeated note writes nothing, and room comes back as episodes are asked
+not ok 26 - an ask that failed, or whose searches ameNZB did not answer, leaves no asked mark: the episode is noted again by its next answer; an answered one keeps the mark
+not ok 934 - src/shiru check: the pinned commit, every file, unchanged contents (line endings aside)
+# tests 1234
+# suites 0
+# pass 1213
+# fail 3
+# cancelled 0
+# skipped 18
+# todo 0
+# duration_ms 122210.680146

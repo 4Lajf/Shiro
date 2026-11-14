@@ -222,26 +222,40 @@ inputs on the PC (`<server>/data/rebuild/rebuild-1109/frozen`, `<server>/data/pa
 **Steps**
 1. **Own tests.** One test file per rule under `<server>/test/` (e.g. `test/season-label-counted-on.test.mjs`); run it and its
    neighbours on the PC: `node --test test/<file>.test.mjs`. Never change an existing test of the live version.
-2. **Self-tests and suite on a rented machine:** `bash tools/fix1113-selftests.sh <sha> <out name>` (account `a6` set inside; runs
-   `run_selftests.py --no-check --index-tests` then `node scripts/shiru-selftests-frozen.mjs --check <results.json>`). Pass: self-tests
-   `155/158` as frozen; a changed assert count is named and re-frozen with the version (step 6); the suite's only failure before the
-   version switch is the version check itself. About $0.032-0.034.
+On the weekend PC steps 2-5 go only through the job queue (`pool.py` there refuses a machine unless `BOXQ_JOB` names a
+   running queue job), as below; on a weekend place the train submits them itself (`train.py tick`). `<kit>` is
+   `<app>/docs/foundation/autopilot/tools`. Each `submit` prints the job id as its last word; `python <kit>/boxq.py wait <id>`
+   blocks until its result `<kit>/../state/boxq/done/<id>/result.json` (class passed, failed, infra, hold, stuck or ready;
+   machine failures are rerun by the queue, never a try). The accounts come from `pool.env` (a5 and a6).
+2. **Self-tests and suite on a rented machine:** `python <kit>/boxq.py submit --kind suite --repo server --commit <sha> --item <item>`
+   (`run_selftests.py --index-tests` on the commit's exact tree; when its matcher code differs from its pin, a throwaway pin is laid
+   over the machines' archive, never committed; `--kind selftests` for the self-tests alone; `--kind content` for the three content
+   tests on the PC and `--kind compose` for the container test). Pass: class passed. A changed assert count is excused only by an
+   exact entry of `state/train/server-frozen-exceptions.json` (test, pass state, assert count, piece); otherwise it is named and
+   re-frozen with the version (step 6). A red is rerun once on fresh machines (only the failing tests) before it counts. About
+   $0.032-0.034.
 3. **A replay** of the episodes the change is about, before and after, on the same recorded inputs:
-   `bash tools/ab.sh <name> <control sha> <arm sha> <pairs file> <frozen dir> [machines per arm]` (account `a5` by default; refuses with
-   exit 3 when a server check needs the room). Results `<server>/data/rebuild/ab/<name>-ctl`, `-arm`, `<name>.report.txt` (gains,
-   losses, changed picks). Read every changed row by name (`tools/ab_diff.py`, `tools/changed_detail.py`). A replay cannot fetch file
-   lists that were not recorded. Costs seen: $0.04-0.96 per replay.
-4. **The comparison of the 9,291 known rows:** `bash tools/fix1113-parity.sh <sha> <out name>` (6 machines, account `a6`, deadline 60
-   min, cap $2; refuses unless the sha is the runner checkout's `HEAD`). Read row by row: `python tools/parity_rows_by_name.py <base run>
-   <new run>`; classes `python <server>/scripts/owner-approval-classes.py`. Every differing row must be approved, by class or by row,
-   into the version's parity record (`tools/pin_parity_approve.py`). Costs seen: $0.82-0.93.
-5. **The server's full check** (the gate started on the server; holds the server's heavy-job lock):
+   `python <kit>/boxq.py submit --kind replay --repo server --commit <arm sha> --item <item> --control <control sha>` (the pairs
+   file and the frozen inputs from the weekend settings `boxq_replay_pairs` and `boxq_replay_frozen`, or `--arg pairs=<file>
+   --arg frozen=<dir>`; `--arg machines=N` per arm). The queue runs the tracked `tools/daytona/weekend/ab.sh`; results
+   `<server>/data/rebuild/ab/bq-<id10>-ctl`, `-arm`, `bq-<id10>.report.txt` (gains, losses, changed picks). Class ready: read every
+   changed row by name (`tools/daytona/weekend/ab_diff.py`, `changed_detail.py`, `changed_lean.py`); the result's `rows_hash` names
+   the changed rows read. A replay cannot fetch file lists that were not recorded. Costs seen: $0.04-0.96 per replay.
+4. **The comparison of the 9,291 known rows:** `python <kit>/boxq.py submit --kind parity --repo server --commit <sha> --item <item>`
+   (the pack and the frozen inputs from `boxq_parity_pack` and `boxq_parity_frozen`, or `--arg pack=<dir> --arg frozen=<dir>`;
+   6 machines, deadline 90 min). Class ready: read row by row: `python tools/parity_rows_by_name.py <base run> <new run>`; classes
+   `python <server>/scripts/owner-approval-classes.py`. Every differing row must be approved, by class or by row, into the version's
+   parity record (`tools/pin_parity_approve.py`). Costs seen: $0.82-0.93.
+5. **The server's full check** (started on the server by the queue; holds the server's heavy-job lock):
    ```bash
-   RI_HEAVY_MAX_MIN=170 bash tools/daytona/server_job.sh gate <sha> --job gate-s<sha8> --side s<sha8> --prev-side <last check's side> --dry-run
+   python <kit>/boxq.py submit --kind fullcheck --repo server --commit <sha> --item <item> --prev <last landed matcher commit>
    ```
-   then without `--dry-run`; wait with `bash <server>/.local/matcher/tools/gate-wait-1113.sh <job> 150` (0 job exit 0, 9 non-zero).
-   Pass = verdict PASS, 0 new real and 0 new unclear wrong rows, recall PASS on single episodes and packs, NZB and file-proof stages
-   PASS. Took 65 and 68 min on 13 Nov (10:33-11:38, 11:45-12:53). Needs the gate inputs on the server volume (`server_job.sh seed-gate`).
+   (the previous side is that commit's passed check's side, or `--arg prev_side=<side>`; with none landed yet, the setting
+   `boxq_first_prev_side`; the tools from `boxq_tools_commit`). The queue starts `RI_HEAVY_MAX_MIN=250 server_job.sh gate` as job
+   `gate-<sha8>-<n>`, side `s<sha8>-<n>`, and reads `server_job.sh status <job>` (exit.json, the steps, job.out); wait with
+   `boxq.py wait <id>`. Pass = class passed (verdict PASS, 0 new real and 0 new unclear wrong rows, recall PASS on single episodes
+   and packs, NZB and file-proof stages PASS); a passed check whose result says `reading_owed` waits for a reading of its lost rows
+   by name. Took 65 and 68 min on 13 Nov (10:33-11:38, 11:45-12:53). Needs the gate inputs on the server volume (`server_job.sh seed-gate`).
 6. **The version files**, in one commit: `config/pin-hold/<sha>.txt` (episodes that deliver today and that this version would judge
    worse: kept from being judged again; `#` lines say why), `config/pin-affected/<sha>.jsonl` (the episodes to judge again first:
    `tools/affected_next.py`), `config/pin-parity/<sha>.json` (the approved comparison), the re-frozen self-test counts

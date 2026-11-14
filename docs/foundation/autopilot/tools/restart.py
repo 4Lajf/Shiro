@@ -13,7 +13,14 @@ It starts the coordinator again only when ALL of these hold:
     fetches);
   - the coordinator's heartbeat (state/heartbeat.json) is older than
     restart_after_silent_min (default 300: a usage stop lasts 3.5 to 4.5 hours,
-    and a restart into a stop that is still on fails);
+    and a restart into a stop that is still on fails) -- or, AT ONCE, the PC
+    booted after the coordinator's last heartbeat, or the coordinator's
+    session is gone from `claude agents --json` and its log (`claude logs`)
+    shows no limit message (a crash, not a usage stop; PLAN-v10 section A).
+    The session is known from `chats.py register --name coordinator --id <id>`
+    or from the id the restart command printed into state/restart-<n>.log;
+    without one only the boot is seen. The boot is read from this PC's clock
+    (AUTOPILOT_BOOT_AT overrides; never compared with a set AUTOPILOT_NOW);
   - no restart in the last restart_gap_min (default 60);
   - fewer than 3 restarts are recorded for this weekend (the weekend is the
     list's starting commits);
@@ -26,9 +33,15 @@ arguments, run in restart_cwd, default the app repo) detached, with its output
 in state/restart-<n>.log. It never talks to a chat and never reads a chat's
 reply.
 It sets the stop flag, with the cause in plain words, when the coordinator is
-silent again after the third restart, when a restart was followed by silence
-(no heartbeat within restart_grace_min, default 30, after it), or when the
-command cannot be started.
+silent again after the third restart, or when the command cannot be started.
+The weekly limit (weekly_stop): when two restarts in a row each got no
+heartbeat within restart_weekly_check_min (default 15), or the restarted
+session's log shows the limit message (config limit_messages, default "usage
+limit", "limit reached", "hit your limit", "weekly limit"), it records
+weekly_stop (state/weekly_stop.json), runs `report.py build --out
+state/report-weekly-stop.md`, sets the stop flag with cause weekly-limit, and
+never restarts again this weekend. One silent restart alone is recorded
+("silent") and the next restart may follow after restart_gap_min.
 With no restart_command in the config, run only records "would restart" and
 exits 3.
 
@@ -62,7 +75,9 @@ sys.path.insert(0, str(TOOLS))
 import stopflag  # noqa: E402
 
 MAX_RESTARTS = 3
-DEFAULTS = {'restart_after_silent_min': 300, 'restart_gap_min': 60, 'restart_grace_min': 30}
+DEFAULTS = {'restart_after_silent_min': 300, 'restart_gap_min': 60, 'restart_grace_min': 30,
+            'restart_weekly_check_min': 15}
+LIMIT_MESSAGES = ('usage limit', 'limit reached', 'hit your limit', 'weekly limit')
 
 
 # ---- small helpers (repeated in each tool on purpose: no shared module) ----
@@ -144,7 +159,7 @@ def weekend_key(wl):
 def open_items(wl):
     out = []
     for it in (wl or {}).get('items', []):
-        if (it.get('state') or 'todo') in ('todo', 'doing') and it.get('colour') in ('green', 'read') \
+        if (it.get('state') or 'todo') in ('todo', 'doing', 'in_train') and it.get('colour') in ('green', 'read') \
                 and int(it.get('attempts') or 0) < 2:
             out.append(str(it.get('id')))
     return out
@@ -182,9 +197,70 @@ def owner_stop(cfg):
         return False
 
 
-def decide(t):
-    """{'do': 'restart'|'none'|'blocked'|'stop', 'why': plain line, ...}"""
+def weekly_path():
+    return state_dir() / 'weekly_stop.json'
+
+
+def boot_time():
+    """When this PC booted, or None. AUTOPILOT_BOOT_AT overrides; under a set AUTOPILOT_NOW (a practice clock) the real
+    boot is never compared."""
+    if os.environ.get('AUTOPILOT_BOOT_AT'):
+        return parse_time(os.environ['AUTOPILOT_BOOT_AT'])
+    if os.environ.get('AUTOPILOT_NOW'):
+        return None
+    try:
+        if os.name == 'nt':
+            import ctypes
+            ms = ctypes.windll.kernel32.GetTickCount64()
+            ms = ms if isinstance(ms, int) else int(ms)
+            return datetime.now().astimezone() - timedelta(milliseconds=ms)
+        up = float(Path('/proc/uptime').read_text().split()[0])
+        return datetime.now().astimezone() - timedelta(seconds=up)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def coordinator_session(cfg, done):
+    """(name, id) of the coordinator's session when known: chats.py's record, or the id the last restart printed."""
+    name = cfg.get('coordinator_name') or 'coordinator'
+    try:
+        import chats
+        e = chats.registry(autopilot_dir()).get(name) or {}
+        sid = e.get('id') or ''
+        if done:
+            log = Path(done[-1].get('log') or '')
+            if log.is_file():
+                sid = chats.started_id(log.read_text(encoding='utf-8', errors='replace')) or sid
+        return name, sid
+    except Exception:  # noqa: BLE001
+        return name, ''
+
+
+def session_facts(cfg, done):
+    """{'known': bool, 'gone': bool|None, 'limit': bool}: whether the coordinator's session still runs and whether its
+    log shows the limit message. Nothing is asked of claude when no session is known."""
+    name, sid = coordinator_session(cfg, done)
+    if not sid:
+        return {'known': False, 'gone': None, 'limit': False}
+    try:
+        import chats
+        listing = chats.sessions()
+        gone = None if listing is None else not chats.session_running(listing, name, sid)
+        code, out, err = chats.run_claude(['logs', sid or name], timeout=60)
+        text = (out + err).lower() if code == 0 else ''
+        pats = cfg.get('limit_messages') if isinstance(cfg.get('limit_messages'), list) else LIMIT_MESSAGES
+        return {'known': True, 'gone': gone, 'limit': any(str(x).lower() in text for x in pats)}
+    except Exception:  # noqa: BLE001
+        return {'known': False, 'gone': None, 'limit': False}
+
+
+def decide(t, act=False):
+    """{'do': 'restart'|'none'|'blocked'|'stop'|'weekly', 'why': plain line, ...}"""
     cfg = config()
+    weekly = read_json(weekly_path(), None)
+    if weekly:
+        return {'do': 'blocked', 'why': 'no restart: the weekly limit was reached at %s; no restart this weekend'
+                % weekly.get('at', '?')}
     flag = stopflag.read_flag()
     through = cfg.get('restart_through_silence_stop') is True
     if flag is not None and not (through and flag.get('cause') == 'heartbeat'):
@@ -195,26 +271,44 @@ def decide(t):
     if beat is None:
         return {'do': 'none', 'why': 'no restart: the coordinator has never written its heartbeat, so nothing was running'}
     silent = t - beat
-    if silent <= timedelta(minutes=minutes(cfg, 'restart_after_silent_min')):
+    wl = read_json(autopilot_dir() / 'weekend-list.json', None)
+    key = weekend_key(wl)
+    hist = [e for e in history() if e.get('weekend') == key]
+    done = [e for e in hist if e.get('action') == 'restart']
+    last = parse_time(done[-1].get('at')) if done else None
+    silent_ns = {e.get('n') for e in hist if e.get('action') == 'silent'}
+    if last is not None and beat <= last:
+        # no heartbeat since the last restart: is it the weekly limit?
+        since = t - last
+        facts = session_facts(cfg, done)
+        if facts['limit']:
+            return {'do': 'weekly', 'why': 'the restarted coordinator\'s log shows the usage limit message: the weekly '
+                    'limit is reached', 'key': key}
+        if since < timedelta(minutes=minutes(cfg, 'restart_weekly_check_min')):
+            return {'do': 'none', 'why': 'no restart: the coordinator was opened again %d min ago; waiting for its heartbeat'
+                    % mins(since)}
+        n = done[-1].get('n')
+        if (n - 1) in silent_ns or (len(done) >= 2 and done[-2].get('n') in silent_ns):
+            return {'do': 'weekly', 'why': 'two restarts in a row got no heartbeat within %d min each: the weekly limit '
+                    'is reached' % minutes(cfg, 'restart_weekly_check_min'), 'key': key}
+        if n not in silent_ns and act:
+            record({'at': iso(t), 'action': 'silent', 'weekend': key, 'n': n})
+    # a boot or a crash: restart at once (the 300-minute wait is only for a real usage stop)
+    fast = None
+    boot = boot_time()
+    if boot is not None and boot > beat:
+        fast = 'the PC booted at %s, after the coordinator\'s last heartbeat' % hhmm(boot)
+    elif silent > timedelta(minutes=minutes(cfg, 'restart_weekly_check_min')) and (last is None or beat > last):
+        facts = session_facts(cfg, done)
+        if facts['known'] and facts['gone'] and not facts['limit']:
+            fast = 'the coordinator\'s session is gone and its log shows no limit message (a crash)'
+    if not fast and silent <= timedelta(minutes=minutes(cfg, 'restart_after_silent_min')):
         return {'do': 'none', 'why': 'no restart: the coordinator beat %d min ago (a restart comes after %d min of silence)'
                 % (mins(silent), minutes(cfg, 'restart_after_silent_min'))}
-    wl = read_json(autopilot_dir() / 'weekend-list.json', None)
     left = open_items(wl)
     if not left:
         return {'do': 'none', 'why': 'no restart: no open work is left on the list, so the weekend is finished'}
-    key = weekend_key(wl)
-    done = [e for e in history() if e.get('action') == 'restart' and e.get('weekend') == key]
-    last = parse_time(done[-1].get('at')) if done else None
-    base = {'silent_min': mins(silent), 'beat': beat, 'key': key, 'n': len(done) + 1, 'left': left}
-    if last is not None and beat <= last:
-        since = t - last
-        if since >= timedelta(minutes=minutes(cfg, 'restart_grace_min')):
-            return dict(base, do='stop', cause='restart-silent',
-                        why='the coordinator was opened again at %s and has written no heartbeat in the %d min since; '
-                            'the usage stop may still be on, or the start failed (see state/restart-%d.log)'
-                            % (hhmm(last), mins(since), len(done)))
-        return dict(base, do='none', why='no restart: the coordinator was opened again %d min ago; waiting for its heartbeat'
-                    % mins(since))
+    base = {'silent_min': mins(silent), 'beat': beat, 'key': key, 'n': len(done) + 1, 'left': left, 'fast': fast}
     if last is not None and t - last < timedelta(minutes=minutes(cfg, 'restart_gap_min')):
         return dict(base, do='none', why='no restart: the last one was %d min ago (at least %d min apart)'
                     % (mins(t - last), minutes(cfg, 'restart_gap_min')))
@@ -222,8 +316,8 @@ def decide(t):
         return dict(base, do='stop', cause='restarts-used',
                     why='the coordinator went silent again after the third restart (at %s); the owner allowed 3, so the '
                         'work stops here' % hhmm(last))
-    return dict(base, do='restart', why='restart %d of %d: the coordinator has been silent for %d min and %d item(s) are open'
-                % (len(done) + 1, MAX_RESTARTS, mins(silent), len(left)))
+    return dict(base, do='restart', why='restart %d of %d: %s and %d item(s) are open'
+                % (len(done) + 1, MAX_RESTARTS, fast or 'the coordinator has been silent for %d min' % mins(silent), len(left)))
 
 
 # ---- acting ----
@@ -266,6 +360,26 @@ def start_detached(cmd, cwd, log_path):
         log.close()
 
 
+def weekly_stop(d):
+    """The weekly limit: weekly_stop recorded, the report built, the stop flag set; no restart again."""
+    t = now()
+    with open(weekly_path(), 'w', encoding='utf-8', newline='\n') as f:
+        json.dump({'at': iso(t), 'why': d['why']}, f, ensure_ascii=False)
+        f.write('\n')
+    out = state_dir() / 'report-weekly-stop.md'
+    try:
+        r = subprocess.run([sys.executable, str(TOOLS / 'report.py'), 'build', '--out', str(out)], capture_output=True,
+                           text=True, encoding='utf-8', errors='replace',
+                           env=dict(os.environ, AUTOPILOT_DIR=str(autopilot_dir())), timeout=600)
+        report = 'the report is in %s' % out.as_posix() if r.returncode == 0 else 'report.py failed (exit %d): %s' % (
+            r.returncode, ((r.stdout + r.stderr).strip().splitlines() or [''])[-1][:160])
+    except (OSError, subprocess.TimeoutExpired) as e:
+        report = 'report.py could not run (%s)' % type(e).__name__
+    record({'at': iso(t), 'action': 'weekly-stop', 'weekend': d.get('key'), 'why': d['why'], 'report': report})
+    stopflag.set_flag('weekly-limit', '%s; %s' % (d['why'], report), by='restart')
+    return report
+
+
 def stop_now(cause, text):
     stopflag.set_flag(cause, text, by='restart')
     record({'at': iso(now()), 'action': 'stop', 'cause': cause, 'text': text})
@@ -276,7 +390,7 @@ def cmd_check(a):
     if d['do'] == 'restart':
         print('would restart now: ' + d['why'])
         return 0
-    if d['do'] == 'stop':
+    if d['do'] in ('stop', 'weekly'):
         print('would stop the work: ' + d['why'])
         return 2
     print(d['why'])
@@ -285,7 +399,7 @@ def cmd_check(a):
 
 def cmd_run(a):
     t = now()
-    d = decide(t)
+    d = decide(t, act=True)
     if d['do'] == 'blocked':
         print(d['why'])
         return 2
@@ -295,6 +409,10 @@ def cmd_run(a):
     if d['do'] == 'stop':
         stop_now(d['cause'], d['why'])
         print('stopped the work: ' + d['why'])
+        return 2
+    if d['do'] == 'weekly':
+        report = weekly_stop(d)
+        print('stopped the work for the weekly limit: %s; %s' % (d['why'], report))
         return 2
     cfg = config()
     cmd = cfg.get('restart_command')

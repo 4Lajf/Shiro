@@ -29,6 +29,18 @@ red-lines.json (the coordinator fills it; see red-lines.example.json):
   `id` a short name, `rule` the sentence printed when a commit crosses the line, `paths` the protected globs.
   A missing or unreadable red-lines file is itself a failure: the red lines would go unchecked.
 
+On the weekend line itself (--head is the weekend branch, and every push to it) a change to
+docs/foundation/03-state.md or docs/foundation/04-open-work.md is refused: those two pages go on the line
+`weekend-state` (the main checkout's line, PLAN-v10 section 0, kit README line 126), never on `weekend`.
+
+Only the train lands on the weekend line (PLAN-v10 section 0): the hook accepts a push to the weekend branch only
+when the newest line of the train's landing log (state/train/<repo>.landings.jsonl) names exactly this new commit
+and the remote's old value, was written by a live train.py holding the train lock, and the push comes from the
+train's worktree (state/train/wt-<repo>); any other push to it (a worker's own) is refused. config
+"only_train_lands": false switches this off, and the watcher's landing check with it (practice runs only: bench
+level 3, built before the train). A hook skipped with --no-verify is caught by the
+watcher (a weekend tip outside the landing log is a breaker).
+
 The pre-push hook refuses every push while the stop flag (state/STOP) is set.
 The pre-push hook (install-hook) refuses any push to master or main while config.json says "freeze_main": true
 (the default when there is no config), and runs `check` for a push to the weekend branch
@@ -186,8 +198,12 @@ def read_item_paths_ok(item):
                                for p in paths)
 
 
-def check_range(repo, base, head, repo_name, list_file, red_file):
-    """Returns (problems, commits_checked)."""
+WEEKEND_STATE_ONLY = ('docs/foundation/03-state.md', 'docs/foundation/04-open-work.md')
+
+
+def check_range(repo, base, head, repo_name, list_file, red_file, on_weekend=False):
+    """Returns (problems, commits_checked). on_weekend: the range is the weekend line itself, where the state page
+    and the open-work list never go (they go on weekend-state)."""
     problems = []
     wl, err = load_json(list_file, 'weekend list')
     if err:
@@ -208,6 +224,11 @@ def check_range(repo, base, head, repo_name, list_file, red_file):
         label = 'commit %s ("%s")' % (short, subject[:60])
         tags = TAG.findall(message)
         good = []
+        if on_weekend and repo_name == 'app':
+            for f in files:
+                if f in WEEKEND_STATE_ONLY:
+                    problems.append('%s changes %s on the weekend line; that page goes on the line weekend-state'
+                                    % (label, f))
         if STATE_TAG in message:
             problems.extend(state_commit_problems(label, files, tags, repo_name))
             continue
@@ -266,8 +287,10 @@ def cmd_check(a):
         return 3
     list_file = a.list or autopilot_dir() / 'weekend-list.json'
     red_file = a.red_lines or autopilot_dir() / 'red-lines.json'
+    weekend = config().get('weekend_branch', 'weekend')
+    on_weekend = a.head in (weekend, 'refs/heads/' + weekend)
     try:
-        problems, n = check_range(a.repo, a.base, a.head, repo_name, list_file, red_file)
+        problems, n = check_range(a.repo, a.base, a.head, repo_name, list_file, red_file, on_weekend=on_weekend)
     except GitError as e:
         print('git could not read the range %s..%s: %s' % (a.base, a.head, e.args[0][0] if e.args[0] else ''))
         return 1
@@ -384,9 +407,18 @@ def cmd_pre_push(a):
         list_file = autopilot_dir() / 'weekend-list.json'
         red_file = autopilot_dir() / 'red-lines.json'
         try:
-            problems, _ = check_range(a.repo, base, local_sha, a.repo_name, list_file, red_file)
+            problems, _ = check_range(a.repo, base, local_sha, a.repo_name, list_file, red_file, on_weekend=True)
         except GitError as e:
             problems = ['git could not read the commits to push: %s' % (e.args[0][0] if e.args[0] else '')]
+        if cfg.get('only_train_lands', True) is not False:
+            try:
+                import train
+                ok, why = train.landing_allows_push(autopilot_dir(), a.repo_name, local_sha, remote_sha, os.getcwd())
+            except Exception as e:  # noqa: BLE001 - a check that cannot run never lets a push through
+                ok, why = False, "the train's landing log could not be checked (%s)" % type(e).__name__
+            if not ok:
+                print('Push refused: only the train lands on the %s branch (%s).' % (weekend, why))
+                return 1
         if problems:
             print('Push refused: %d problem(s) on the %s branch.' % (len(problems), weekend))
             for p in problems:

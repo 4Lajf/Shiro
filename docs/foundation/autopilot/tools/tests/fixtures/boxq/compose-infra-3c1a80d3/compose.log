@@ -1,0 +1,10 @@
+13:10:48 box 2 vCPU 4 GiB 10 GiB disk, docker:29.9.2-dind; $0.164/h; stops after 60 min (spend cap $2.0)
+13:10:54 box c9448fa2 up
+13:10:55 box user ['root', '/root']
+13:11:11 history for the secret scan: 1959 commits
+13:11:19 unpacked 3c1a80d3eb45: CLAUDE.md README.md config deploy docker-compose.yml docs package-lock.json package.json scripts src test tools web-ui
+13:11:39 ... == build
+13:12:39 ... == production-only modules load
+13:52:35 run failed: DaytonaBadGatewayError: Failed to execute command: 
+13:52:38 delete c9448fa2: DaytonaConflictError: Failed to remove sandbox: Sandbox state change in progress
+13:52:38 done: {"image": "docker:29.9.2-dind", "labels": {"owner": "release-index", "job": "coolify-compose-test"}, "commit": "3c1a80d3eb4599290bd5f16b9929f9f5b3644b4d", "history_commits": 1959, "web_ui_commit": "c35a00a042aee6543d5a4fcec5b1c39a92169313", "error": "DaytonaBadGatewayError: Failed to execute command: ", "seconds": 2504, "est_cost_usd": 0.1141}

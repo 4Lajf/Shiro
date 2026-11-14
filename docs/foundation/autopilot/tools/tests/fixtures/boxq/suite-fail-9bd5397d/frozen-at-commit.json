@@ -1,0 +1,1288 @@
+{
+ "note": "Frozen selftest results of src/shiru (R11). Written by scripts/shiru-selftests-frozen.mjs --freeze; checked by --check and test/shiru-selftests-frozen.test.mjs.",
+ "run": "selftests-37f5afda-1112",
+ "indexCommit": "37f5afda80f24dc9d86f0c6bc043fe79df70cc7d",
+ "shiruSource": "201cc3e0977df22d22b65c4826680acf9562b11d",
+ "summary": {
+  "tests": 157,
+  "passed": 154,
+  "failed": 3,
+  "asserts": 84059
+ },
+ "tests": [
+  {
+   "key": "scripts/single-word-title-selftest.mjs",
+   "file": "scripts/single-word-title-selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 54,
+   "seconds": 0.5
+  },
+  {
+   "key": "common/modules/seasonal/grab/selftest.mjs",
+   "file": "common/modules/seasonal/grab/selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 5542,
+   "seconds": 4.7
+  },
+  {
+   "key": "common/modules/seasonal/grab/benchmarkVerifier.selftest.mjs",
+   "file": "common/modules/seasonal/grab/benchmarkVerifier.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 755,
+   "seconds": 2.3
+  },
+  {
+   "key": "common/modules/seasonal/grab/torrentPayload.selftest.mjs",
+   "file": "common/modules/seasonal/grab/torrentPayload.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 93,
+   "seconds": 0.1
+  },
+  {
+   "key": "common/modules/seasonal/grab/replayCache.selftest.mjs",
+   "file": "common/modules/seasonal/grab/replayCache.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 65,
+   "seconds": 0.1
+  },
+  {
+   "key": "scripts/modal-search-metadata-selftest.mjs",
+   "file": "scripts/modal-search-metadata-selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 68,
+   "seconds": 0.5
+  },
+  {
+   "key": "scripts/modal-autograb-one-pool-selftest.mjs",
+   "file": "scripts/modal-autograb-one-pool-selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 6,
+   "seconds": 0.4
+  },
+  {
+   "key": "scripts/standalone-extra-selftest.mjs",
+   "file": "scripts/standalone-extra-selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 48,
+   "seconds": 0.4
+  },
+  {
+   "key": "scripts/derivative-pack-selftest.mjs",
+   "file": "scripts/derivative-pack-selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 30,
+   "seconds": 0.3
+  },
+  {
+   "key": "common/modules/seasonal/grab/aliasOwnership.selftest.mjs",
+   "file": "common/modules/seasonal/grab/aliasOwnership.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 639,
+   "seconds": 0.7
+  },
+  {
+   "key": "common/modules/seasonal/grab/continuousPack.selftest.mjs",
+   "file": "common/modules/seasonal/grab/continuousPack.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 192,
+   "seconds": 1
+  },
+  {
+   "key": "common/modules/seasonal/grab/fileNameProof.selftest.mjs",
+   "file": "common/modules/seasonal/grab/fileNameProof.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 105,
+   "seconds": 1.2
+  },
+  {
+   "key": "common/modules/seasonal/grab/loneNamedFile.selftest.mjs",
+   "file": "common/modules/seasonal/grab/loneNamedFile.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 33,
+   "seconds": 2.9
+  },
+  {
+   "key": "common/modules/seasonal/grab/packFileSelection.selftest.mjs",
+   "file": "common/modules/seasonal/grab/packFileSelection.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 32,
+   "seconds": 1
+  },
+  {
+   "key": "common/modules/seasonal/grab/seadexProof.selftest.mjs",
+   "file": "common/modules/seasonal/grab/seadexProof.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 100,
+   "seconds": 0.5
+  },
+  {
+   "key": "common/modules/seasonal/grab/wrongAcceptGuards.selftest.mjs",
+   "file": "common/modules/seasonal/grab/wrongAcceptGuards.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 17,
+   "seconds": 0.4
+  },
+  {
+   "key": "common/modules/seasonal/grab/identityAudit.selftest.mjs",
+   "file": "common/modules/seasonal/grab/identityAudit.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 1400,
+   "seconds": 3.9
+  },
+  {
+   "key": "common/modules/seasonal/grab/modalView.selftest.mjs",
+   "file": "common/modules/seasonal/grab/modalView.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 190,
+   "seconds": 0.2
+  },
+  {
+   "key": "common/modules/seasonal/grab/unmeasuredSeeders.selftest.mjs",
+   "file": "common/modules/seasonal/grab/unmeasuredSeeders.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 23,
+   "seconds": 0.4
+  },
+  {
+   "key": "common/modules/seasonal/grab/modalSectionsHold.selftest.mjs",
+   "file": "common/modules/seasonal/grab/modalSectionsHold.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 14,
+   "seconds": 0.1
+  },
+  {
+   "key": "common/modules/seasonal/grab/fansubTier.selftest.mjs",
+   "file": "common/modules/seasonal/grab/fansubTier.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 5193,
+   "seconds": 0.1
+  },
+  {
+   "key": "common/modules/seasonal/grab/fansubFollowUp.selftest.mjs",
+   "file": "common/modules/seasonal/grab/fansubFollowUp.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 24,
+   "seconds": 0.2
+  },
+  {
+   "key": "scripts/scrape-fansubdb.selftest.mjs",
+   "file": "scripts/scrape-fansubdb.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 45,
+   "seconds": 0.1
+  },
+  {
+   "key": "common/modules/seasonal/grab/episodeZeroAndPlace.selftest.mjs",
+   "file": "common/modules/seasonal/grab/episodeZeroAndPlace.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 43,
+   "seconds": 0.9
+  },
+  {
+   "key": "common/modules/seasonal/grab/reviewerPacks.selftest.mjs",
+   "file": "common/modules/seasonal/grab/reviewerPacks.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 2,
+   "seconds": 35.4
+  },
+  {
+   "key": "common/modules/seasonal/grab/kindNumberedFile.selftest.mjs",
+   "file": "common/modules/seasonal/grab/kindNumberedFile.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 20,
+   "seconds": 0.5
+  },
+  {
+   "key": "common/modules/seasonal/grab/listedOwnTitle.selftest.mjs",
+   "file": "common/modules/seasonal/grab/listedOwnTitle.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 27,
+   "seconds": 0.6
+  },
+  {
+   "key": "common/modules/seasonal/grab/sharedFileGuards.selftest.mjs",
+   "file": "common/modules/seasonal/grab/sharedFileGuards.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 28,
+   "seconds": 0.8
+  },
+  {
+   "key": "common/modules/seasonal/grab/identity.selftest.mjs",
+   "file": "common/modules/seasonal/grab/identity.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 94,
+   "seconds": 0.8
+  },
+  {
+   "key": "common/modules/seasonal/grab/catalogAliases.selftest.mjs",
+   "file": "common/modules/seasonal/grab/catalogAliases.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 46544,
+   "seconds": 1.5
+  },
+  {
+   "key": "common/modules/seasonal/grab/parentSpecialSlot.selftest.mjs",
+   "file": "common/modules/seasonal/grab/parentSpecialSlot.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 36,
+   "seconds": 0.7
+  },
+  {
+   "key": "common/modules/seasonal/grab/seadexFailure.selftest.mjs",
+   "file": "common/modules/seasonal/grab/seadexFailure.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 60,
+   "seconds": 2.5
+  },
+  {
+   "key": "common/modules/seasonal/grab/namesakeGuards.selftest.mjs",
+   "file": "common/modules/seasonal/grab/namesakeGuards.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 5,
+   "seconds": 0.3
+  },
+  {
+   "key": "common/modules/seasonal/grab/releaseLine.selftest.mjs",
+   "file": "common/modules/seasonal/grab/releaseLine.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 19,
+   "seconds": 0.1
+  },
+  {
+   "key": "common/modules/seasonal/grab/durationVeto.selftest.mjs",
+   "file": "common/modules/seasonal/grab/durationVeto.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 134,
+   "seconds": 0.4
+  },
+  {
+   "key": "common/modules/seasonal/grab/parentHeadKindFile.selftest.mjs",
+   "file": "common/modules/seasonal/grab/parentHeadKindFile.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 17,
+   "seconds": 0.8
+  },
+  {
+   "key": "common/modules/seasonal/grab/episodeTitledFile.selftest.mjs",
+   "file": "common/modules/seasonal/grab/episodeTitledFile.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 26,
+   "seconds": 2
+  },
+  {
+   "key": "common/modules/seasonal/grab/episodeTitleSources.selftest.mjs",
+   "file": "common/modules/seasonal/grab/episodeTitleSources.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 55,
+   "seconds": 2.2
+  },
+  {
+   "key": "common/modules/seasonal/grab/lineCoverage.selftest.mjs",
+   "file": "common/modules/seasonal/grab/lineCoverage.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 87,
+   "seconds": 0.2
+  },
+  {
+   "key": "common/modules/seasonal/grab/knownGroupEvidence.selftest.mjs",
+   "file": "common/modules/seasonal/grab/knownGroupEvidence.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 5785,
+   "seconds": 0.3
+  },
+  {
+   "key": "common/modules/seasonal/grab/viewingFactors.selftest.mjs",
+   "file": "common/modules/seasonal/grab/viewingFactors.selftest.mjs",
+   "group": "test:seasonal",
+   "pass": true,
+   "asserts": 76,
+   "seconds": 0.1
+  },
+  {
+   "key": "scripts/folder-identity-selftest.mjs",
+   "file": "scripts/folder-identity-selftest.mjs",
+   "group": "test:folder-identity",
+   "pass": true,
+   "asserts": 107,
+   "seconds": 0.4
+  },
+  {
+   "key": "scripts/identity-offline-selftest.mjs",
+   "file": "scripts/identity-offline-selftest.mjs",
+   "group": "test:identity-offline",
+   "pass": true,
+   "asserts": 20,
+   "seconds": 0.7
+  },
+  {
+   "key": "common/modules/seasonal/grab/catalogReference.selftest.mjs",
+   "file": "common/modules/seasonal/grab/catalogReference.selftest.mjs",
+   "group": "test:catalog-reference",
+   "pass": true,
+   "asserts": 257,
+   "seconds": 0.6
+  },
+  {
+   "key": "common/modules/seasonal/grab/catalogReferenceAbbreviation.selftest.mjs",
+   "file": "common/modules/seasonal/grab/catalogReferenceAbbreviation.selftest.mjs",
+   "group": "test:catalog-reference",
+   "pass": true,
+   "asserts": 19,
+   "seconds": 0.7
+  },
+  {
+   "key": "client/lib/catalogReferenceFetch.selftest.mjs",
+   "file": "client/lib/catalogReferenceFetch.selftest.mjs",
+   "group": "test:catalog-reference",
+   "pass": true,
+   "asserts": 21,
+   "seconds": 0
+  },
+  {
+   "key": "client/lib/seasonalInspectionCache.selftest.mjs",
+   "file": "client/lib/seasonalInspectionCache.selftest.mjs",
+   "group": "test:catalog-reference",
+   "pass": true,
+   "asserts": 45,
+   "seconds": 0.2
+  },
+  {
+   "key": "scripts/delivery-numbering-selftest.mjs",
+   "file": "scripts/delivery-numbering-selftest.mjs",
+   "group": "test:catalog-reference",
+   "pass": true,
+   "asserts": 42,
+   "seconds": 1
+  },
+  {
+   "key": "scripts/own-numbering-selftest.mjs",
+   "file": "scripts/own-numbering-selftest.mjs",
+   "group": "test:catalog-reference",
+   "pass": true,
+   "asserts": 148,
+   "seconds": 3.6
+  },
+  {
+   "key": "common/modules/seasonal/grab/releaseIndexProof.selftest.mjs",
+   "file": "common/modules/seasonal/grab/releaseIndexProof.selftest.mjs",
+   "group": "test:catalog-reference",
+   "pass": true,
+   "asserts": 46,
+   "seconds": 0.4
+  },
+  {
+   "key": "scripts/release-index-search-selftest.mjs",
+   "file": "scripts/release-index-search-selftest.mjs",
+   "group": "test:catalog-reference",
+   "pass": true,
+   "asserts": 62,
+   "seconds": 3.2
+  },
+  {
+   "key": "scripts/release-index-events-selftest.mjs",
+   "file": "scripts/release-index-events-selftest.mjs",
+   "group": "test:catalog-reference",
+   "pass": true,
+   "asserts": 39,
+   "seconds": 0.2
+  },
+  {
+   "key": "scripts/release-index-client-selftest.mjs",
+   "file": "scripts/release-index-client-selftest.mjs",
+   "group": "test:catalog-reference",
+   "pass": true,
+   "asserts": 65,
+   "seconds": 0.2
+  },
+  {
+   "key": "scripts/seeder-scrape-selftest.mjs",
+   "file": "scripts/seeder-scrape-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 144,
+   "seconds": 0.6
+  },
+  {
+   "key": "scripts/seeder-liveness-selftest.mjs",
+   "file": "scripts/seeder-liveness-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 179,
+   "seconds": 0.6
+  },
+  {
+   "key": "scripts/tracker-deadline-selftest.mjs",
+   "file": "scripts/tracker-deadline-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 71,
+   "seconds": 0.1
+  },
+  {
+   "key": "scripts/uncounted-stands-selftest.mjs",
+   "file": "scripts/uncounted-stands-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 34,
+   "seconds": 0.3
+  },
+  {
+   "key": "scripts/private-tracker-availability-selftest.mjs",
+   "file": "scripts/private-tracker-availability-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 73,
+   "seconds": 0.3
+  },
+  {
+   "key": "scripts/possibly-inaccurate-selftest.mjs",
+   "file": "scripts/possibly-inaccurate-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 19,
+   "seconds": 0.3
+  },
+  {
+   "key": "scripts/recorded-picker-losses-selftest.mjs",
+   "file": "scripts/recorded-picker-losses-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 63,
+   "seconds": 0.4
+  },
+  {
+   "key": "scripts/selected-files-size-selftest.mjs",
+   "file": "scripts/selected-files-size-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 177,
+   "seconds": 0.7
+  },
+  {
+   "key": "scripts/oversized-walk-selftest.mjs",
+   "file": "scripts/oversized-walk-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 106,
+   "seconds": 1
+  },
+  {
+   "key": "scripts/proven-oversize-return-selftest.mjs",
+   "file": "scripts/proven-oversize-return-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 113,
+   "seconds": 0.2
+  },
+  {
+   "key": "scripts/size-orders-only-selftest.mjs",
+   "file": "scripts/size-orders-only-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 92,
+   "seconds": 0.4
+  },
+  {
+   "key": "scripts/health-over-size-selftest.mjs",
+   "file": "scripts/health-over-size-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 58,
+   "seconds": 0.2
+  },
+  {
+   "key": "scripts/held-return-selftest.mjs",
+   "file": "scripts/held-return-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 60,
+   "seconds": 0.2
+  },
+  {
+   "key": "scripts/e3-held-return-selftest.mjs",
+   "file": "scripts/e3-held-return-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 14,
+   "seconds": 0.2
+  },
+  {
+   "key": "scripts/inspection-era-selftest.mjs",
+   "file": "scripts/inspection-era-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 22,
+   "seconds": 3.4
+  },
+  {
+   "key": "scripts/past-count-last-selftest.mjs",
+   "file": "scripts/past-count-last-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 35,
+   "seconds": 0.3
+  },
+  {
+   "key": "scripts/size-keeps-reason-selftest.mjs",
+   "file": "scripts/size-keeps-reason-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 44,
+   "seconds": 0.3
+  },
+  {
+   "key": "scripts/verified-selection-selftest.mjs",
+   "file": "scripts/verified-selection-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 470,
+   "seconds": 0.6
+  },
+  {
+   "key": "scripts/untrusted-last-selftest.mjs",
+   "file": "scripts/untrusted-last-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 61,
+   "seconds": 2.2
+  },
+  {
+   "key": "scripts/strict-usenet-fallback-selftest.mjs",
+   "file": "scripts/strict-usenet-fallback-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 66,
+   "seconds": 0.9
+  },
+  {
+   "key": "scripts/dead-hash-nzb-selftest.mjs",
+   "file": "scripts/dead-hash-nzb-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 56,
+   "seconds": 0.8
+  },
+  {
+   "key": "scripts/candidate-inspection-selftest.mjs",
+   "file": "scripts/candidate-inspection-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 92,
+   "seconds": 1.6
+  },
+  {
+   "key": "scripts/seasonal-inspection-selftest.mjs",
+   "file": "scripts/seasonal-inspection-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 49,
+   "seconds": 19.3
+  },
+  {
+   "key": "scripts/usenet-file-proof-selftest.mjs",
+   "file": "scripts/usenet-file-proof-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 79,
+   "seconds": 0.7
+  },
+  {
+   "key": "scripts/usenet-indexers-selftest.mjs",
+   "file": "scripts/usenet-indexers-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 301,
+   "seconds": 0.4
+  },
+  {
+   "key": "scripts/nzb-client-report-selftest.mjs",
+   "file": "scripts/nzb-client-report-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 47,
+   "seconds": 0.1
+  },
+  {
+   "key": "scripts/usenet-nzb-replay-selftest.mjs",
+   "file": "scripts/usenet-nzb-replay-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 32,
+   "seconds": 0.4
+  },
+  {
+   "key": "scripts/unknown-swarm-usenet-selftest.mjs",
+   "file": "scripts/unknown-swarm-usenet-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 44,
+   "seconds": 0.4
+  },
+  {
+   "key": "scripts/usenet-indexer-fallback-selftest.mjs",
+   "file": "scripts/usenet-indexer-fallback-selftest.mjs",
+   "group": "test:verified-selection",
+   "pass": true,
+   "asserts": 71,
+   "seconds": 0.5
+  },
+  {
+   "key": "scripts/autograb-delivery-integration.mjs",
+   "file": "scripts/autograb-delivery-integration.mjs",
+   "group": "test:autograb-delivery",
+   "pass": true,
+   "asserts": 12,
+   "seconds": 1
+  },
+  {
+   "key": "scripts/unsafe-file-deselect-selftest.mjs",
+   "file": "scripts/unsafe-file-deselect-selftest.mjs",
+   "group": "test:autograb-delivery",
+   "pass": true,
+   "asserts": 174,
+   "seconds": 9.5
+  },
+  {
+   "key": "scripts/runtime-extra-ownership-selftest.mjs",
+   "file": "scripts/runtime-extra-ownership-selftest.mjs",
+   "group": "test:autograb-delivery",
+   "pass": true,
+   "asserts": 56,
+   "seconds": 0.5
+  },
+  {
+   "key": "scripts/runtime-ownership-acquisition-selftest.mjs",
+   "file": "scripts/runtime-ownership-acquisition-selftest.mjs",
+   "group": "test:autograb-delivery",
+   "pass": true,
+   "asserts": 44,
+   "seconds": 0.1
+  },
+  {
+   "key": "scripts/runtime-mapping-catalog-selftest.mjs",
+   "file": "scripts/runtime-mapping-catalog-selftest.mjs",
+   "group": "test:autograb-delivery",
+   "pass": true,
+   "asserts": 16,
+   "seconds": 0.2
+  },
+  {
+   "key": "common/modules/anime/anitomyParse.selftest.mjs",
+   "file": "common/modules/anime/anitomyParse.selftest.mjs",
+   "group": "test:modules",
+   "pass": true,
+   "asserts": 10,
+   "seconds": 0
+  },
+  {
+   "key": "common/modules/anime/releaseTitleClean.selftest.mjs",
+   "file": "common/modules/anime/releaseTitleClean.selftest.mjs",
+   "group": "test:modules",
+   "pass": true,
+   "asserts": 6,
+   "seconds": 0
+  },
+  {
+   "key": "common/modules/torrentSafety.selftest.mjs",
+   "file": "common/modules/torrentSafety.selftest.mjs",
+   "group": "test:modules",
+   "pass": true,
+   "asserts": 347,
+   "seconds": 0
+  },
+  {
+   "key": "common/modules/torrentEpisodes.selftest.mjs",
+   "file": "common/modules/torrentEpisodes.selftest.mjs",
+   "group": "test:modules",
+   "pass": true,
+   "asserts": 123,
+   "seconds": 0.1
+  },
+  {
+   "key": "common/modules/torrentDelivery.selftest.mjs",
+   "file": "common/modules/torrentDelivery.selftest.mjs",
+   "group": "test:modules",
+   "pass": true,
+   "asserts": 23,
+   "seconds": 0.2
+  },
+  {
+   "key": "common/modules/extensions/resultDedupe.selftest.mjs",
+   "file": "common/modules/extensions/resultDedupe.selftest.mjs",
+   "group": "test:modules",
+   "pass": true,
+   "asserts": 22,
+   "seconds": 0
+  },
+  {
+   "key": "electron/src/main/seasonal/ipc.selftest.mjs",
+   "file": "electron/src/main/seasonal/ipc.selftest.mjs",
+   "group": "test:providers",
+   "pass": true,
+   "asserts": 43,
+   "seconds": 0.1
+  },
+  {
+   "key": "electron/src/main/seasonal/usenetFetch.selftest.mjs",
+   "file": "electron/src/main/seasonal/usenetFetch.selftest.mjs",
+   "group": "test:providers",
+   "pass": true,
+   "asserts": 25,
+   "seconds": 0.1
+  },
+  {
+   "key": "scripts/atsearch-selftest.mjs",
+   "file": "scripts/atsearch-selftest.mjs",
+   "group": "test:providers",
+   "pass": true,
+   "asserts": 675,
+   "seconds": 5.3
+  },
+  {
+   "key": "scripts/nyaa-hash-existence-selftest.mjs",
+   "file": "scripts/nyaa-hash-existence-selftest.mjs",
+   "group": "test:providers",
+   "pass": true,
+   "asserts": 103,
+   "seconds": 0.1
+  },
+  {
+   "key": "scripts/autograb-poll-selftest.mjs",
+   "file": "scripts/autograb-poll-selftest.mjs",
+   "group": "test:providers",
+   "pass": true,
+   "asserts": 65,
+   "seconds": 65.5
+  },
+  {
+   "key": "scripts/parent-series-route-selftest.mjs",
+   "file": "scripts/parent-series-route-selftest.mjs",
+   "group": "test:providers",
+   "pass": true,
+   "asserts": 29,
+   "seconds": 0.7
+  },
+  {
+   "key": "scripts/benchmark-stages-selftest.mjs",
+   "file": "scripts/benchmark-stages-selftest.mjs",
+   "group": "test:benchmark-stages",
+   "pass": true,
+   "asserts": 46,
+   "seconds": 0.1
+  },
+  {
+   "key": "scripts/benchmark-seeder-trace-selftest.mjs",
+   "file": "scripts/benchmark-seeder-trace-selftest.mjs",
+   "group": "test:benchmark-report",
+   "pass": true,
+   "asserts": 85,
+   "seconds": 0.1
+  },
+  {
+   "key": "scripts/strict-transport-v11-selftest.mjs",
+   "file": "scripts/strict-transport-v11-selftest.mjs",
+   "group": "test:benchmark-report",
+   "pass": true,
+   "asserts": 327,
+   "seconds": 18.2
+  },
+  {
+   "key": "scripts/strict-response-store-selftest.mjs",
+   "file": "scripts/strict-response-store-selftest.mjs",
+   "group": "test:benchmark-report",
+   "pass": true,
+   "asserts": 227,
+   "seconds": 4.5
+  },
+  {
+   "key": "scripts/strict-replay-selftest.mjs",
+   "file": "scripts/strict-replay-selftest.mjs",
+   "group": "test:benchmark-report",
+   "pass": true,
+   "asserts": 137,
+   "seconds": 54.3
+  },
+  {
+   "key": "scripts/strict-show-context-selftest.mjs",
+   "file": "scripts/strict-show-context-selftest.mjs",
+   "group": "test:benchmark-report",
+   "pass": true,
+   "asserts": 42,
+   "seconds": 0.3
+  },
+  {
+   "key": "scripts/strict-decision-canonical-selftest.mjs",
+   "file": "scripts/strict-decision-canonical-selftest.mjs",
+   "group": "test:benchmark-report",
+   "pass": true,
+   "asserts": 68,
+   "seconds": 0
+  },
+  {
+   "key": "scripts/egress-pool-selftest.mjs",
+   "file": "scripts/egress-pool-selftest.mjs",
+   "group": "test:benchmark-report",
+   "pass": true,
+   "asserts": 994,
+   "seconds": 0.2
+  },
+  {
+   "key": "scripts/torrent-store-selftest.mjs",
+   "file": "scripts/torrent-store-selftest.mjs",
+   "group": "test:benchmark-report",
+   "pass": true,
+   "asserts": 49,
+   "seconds": 0.1
+  },
+  {
+   "key": "scripts/strict-egress-selftest.mjs",
+   "file": "scripts/strict-egress-selftest.mjs",
+   "group": "test:benchmark-report",
+   "pass": true,
+   "asserts": 385,
+   "seconds": 98.8
+  },
+  {
+   "key": "scripts/benchmark-networking-stub-selftest.mjs",
+   "file": "scripts/benchmark-networking-stub-selftest.mjs",
+   "group": "test:benchmark-report",
+   "pass": true,
+   "asserts": 11,
+   "seconds": 12.5
+  },
+  {
+   "key": "scripts/primary-host-concurrency-selftest.mjs",
+   "file": "scripts/primary-host-concurrency-selftest.mjs",
+   "group": "test:benchmark-report",
+   "pass": true,
+   "asserts": 31,
+   "seconds": 1.9
+  },
+  {
+   "key": "scripts/cascade-deadline-selftest.mjs",
+   "file": "scripts/cascade-deadline-selftest.mjs",
+   "group": "test:benchmark-report",
+   "pass": true,
+   "asserts": 8,
+   "seconds": 0.3
+  },
+  {
+   "key": "scripts/replay-pacing-selftest.mjs",
+   "file": "scripts/replay-pacing-selftest.mjs",
+   "group": "test:benchmark-report",
+   "pass": true,
+   "asserts": 30,
+   "seconds": 1.5
+  },
+  {
+   "key": "scripts/animetosho-http-deadline-selftest.mjs",
+   "file": "scripts/animetosho-http-deadline-selftest.mjs",
+   "group": "test:benchmark-report",
+   "pass": true,
+   "asserts": 46,
+   "seconds": 1.1
+  },
+  {
+   "key": "scripts/benchmark-retry-selftest.mjs",
+   "file": "scripts/benchmark-retry-selftest.mjs",
+   "group": "test:benchmark-report",
+   "pass": true,
+   "asserts": 30,
+   "seconds": 0.1
+  },
+  {
+   "key": "scripts/benchmark-lanes-selftest.mjs",
+   "file": "scripts/benchmark-lanes-selftest.mjs",
+   "group": "test:benchmark-report",
+   "pass": true,
+   "asserts": 143,
+   "seconds": 6.9
+  },
+  {
+   "key": "scripts/benchmark-processes-selftest.mjs",
+   "file": "scripts/benchmark-processes-selftest.mjs",
+   "group": "test:benchmark-report",
+   "pass": true,
+   "asserts": 62,
+   "seconds": 14.4
+  },
+  {
+   "key": "scripts/benchmark-report-selftest.mjs",
+   "file": "scripts/benchmark-report-selftest.mjs",
+   "group": "test:benchmark-report",
+   "pass": true,
+   "asserts": 0,
+   "seconds": 162.1
+  },
+  {
+   "key": "scripts/prequel-graph-evidence-selftest.mjs",
+   "file": "scripts/prequel-graph-evidence-selftest.mjs",
+   "group": "test:benchmark-report",
+   "pass": true,
+   "asserts": 10,
+   "seconds": 0
+  },
+  {
+   "key": "scripts/benchmark-verdict-selftest.mjs",
+   "file": "scripts/benchmark-verdict-selftest.mjs",
+   "group": "test:benchmark-report",
+   "pass": true,
+   "asserts": 279,
+   "seconds": 0.3
+  },
+  {
+   "key": "scripts/benchmark-release-index-selftest.mjs",
+   "file": "scripts/benchmark-release-index-selftest.mjs",
+   "group": "test:benchmark-report",
+   "pass": true,
+   "asserts": 20,
+   "seconds": 0.1
+  },
+  {
+   "key": "scripts/benchmark-ledger-headline-selftest.mjs",
+   "file": "scripts/benchmark-ledger-headline-selftest.mjs",
+   "group": "test:benchmark-report",
+   "pass": true,
+   "asserts": 22,
+   "seconds": 0
+  },
+  {
+   "key": "scripts/strict-transient-retry-selftest.mjs",
+   "file": "scripts/strict-transient-retry-selftest.mjs",
+   "group": "test:benchmark-report",
+   "pass": true,
+   "asserts": 53,
+   "seconds": 0.2
+  },
+  {
+   "key": "scripts/title-cache-selftest.mjs",
+   "file": "scripts/title-cache-selftest.mjs",
+   "group": "test:replay-performance",
+   "pass": true,
+   "asserts": 1386,
+   "seconds": 0.2
+  },
+  {
+   "key": "scripts/benchmark-prelink-selftest.mjs",
+   "file": "scripts/benchmark-prelink-selftest.mjs",
+   "group": "test:replay-performance",
+   "pass": true,
+   "asserts": 593,
+   "seconds": 0.6
+  },
+  {
+   "key": "scripts/benchmark-streaming-io-selftest.mjs",
+   "file": "scripts/benchmark-streaming-io-selftest.mjs",
+   "group": "test:replay-performance",
+   "pass": true,
+   "asserts": 10,
+   "seconds": 0.1
+  },
+  {
+   "key": "scripts/zero-padded-size-range-selftest.mjs",
+   "file": "scripts/zero-padded-size-range-selftest.mjs",
+   "group": "test:replay-performance",
+   "pass": true,
+   "asserts": 54,
+   "seconds": 0.1
+  },
+  {
+   "key": "scripts/tv-remediation-ledger.mjs --selftest",
+   "file": "scripts/tv-remediation-ledger.mjs",
+   "args": [
+    "--selftest"
+   ],
+   "group": "test:tv-remediation",
+   "pass": true,
+   "asserts": 50,
+   "seconds": 0
+  },
+  {
+   "key": "scripts/benchmark-scope-selftest.mjs",
+   "file": "scripts/benchmark-scope-selftest.mjs",
+   "group": "test:tv-remediation",
+   "pass": true,
+   "asserts": 11,
+   "seconds": 0.1
+  },
+  {
+   "key": "scripts/benchmark-source-files-selftest.mjs",
+   "file": "scripts/benchmark-source-files-selftest.mjs",
+   "group": "test:tv-remediation",
+   "pass": true,
+   "asserts": 0,
+   "seconds": 0
+  },
+  {
+   "key": "scripts/tv-identity-selftest.mjs",
+   "file": "scripts/tv-identity-selftest.mjs",
+   "group": "test:tv-remediation",
+   "pass": true,
+   "asserts": 137,
+   "seconds": 0.7
+  },
+  {
+   "key": "scripts/tv-selection-policy-selftest.mjs",
+   "file": "scripts/tv-selection-policy-selftest.mjs",
+   "group": "test:tv-remediation",
+   "pass": true,
+   "asserts": 67,
+   "seconds": 0.3
+  },
+  {
+   "key": "scripts/tv-retained-metadata-selftest.mjs",
+   "file": "scripts/tv-retained-metadata-selftest.mjs",
+   "group": "test:tv-remediation",
+   "pass": true,
+   "asserts": 11,
+   "seconds": 0.1
+  },
+  {
+   "key": "scripts/tv-title-owned-marker-selftest.mjs",
+   "file": "scripts/tv-title-owned-marker-selftest.mjs",
+   "group": "test:tv-remediation",
+   "pass": true,
+   "asserts": 30,
+   "seconds": 0.4
+  },
+  {
+   "key": "scripts/provider-health-selftest.mjs",
+   "file": "scripts/provider-health-selftest.mjs",
+   "group": "test:tv-remediation",
+   "pass": true,
+   "asserts": 46,
+   "seconds": 0.1
+  },
+  {
+   "key": "scripts/benchmark-watchdog-state-selftest.mjs",
+   "file": "scripts/benchmark-watchdog-state-selftest.mjs",
+   "group": "test:tv-remediation",
+   "pass": true,
+   "asserts": 19,
+   "seconds": 0.1
+  },
+  {
+   "key": "scripts/watch-mal-benchmark-selftest.mjs",
+   "file": "scripts/watch-mal-benchmark-selftest.mjs",
+   "group": "test:tv-remediation",
+   "pass": true,
+   "asserts": 4,
+   "seconds": 0
+  },
+  {
+   "key": ".local/scripts/library-search-audit.mjs --certified-library-selftest",
+   "file": ".local/scripts/library-search-audit.mjs",
+   "args": [
+    "--certified-library-selftest"
+   ],
+   "group": "test:tv-remediation",
+   "pass": true,
+   "asserts": 191,
+   "seconds": 0.4
+  },
+  {
+   "key": ".local/scripts/library-search-audit.mjs --verified-selection-selftest",
+   "file": ".local/scripts/library-search-audit.mjs",
+   "args": [
+    "--verified-selection-selftest"
+   ],
+   "group": "test:tv-remediation",
+   "pass": true,
+   "asserts": 86,
+   "seconds": 0.7
+  },
+  {
+   "key": ".local/scripts/strict-autograb-transport.mjs --strict-autograb-transport-selftest",
+   "file": ".local/scripts/strict-autograb-transport.mjs",
+   "args": [
+    "--strict-autograb-transport-selftest"
+   ],
+   "group": "test:tv-remediation",
+   "pass": true,
+   "asserts": 224,
+   "seconds": 1.8
+  },
+  {
+   "key": "scripts/windows-fs-retry-selftest.mjs",
+   "file": "scripts/windows-fs-retry-selftest.mjs",
+   "group": "test:ledger-tools",
+   "pass": true,
+   "asserts": 6,
+   "seconds": 0
+  },
+  {
+   "key": "scripts/benchmark-targeted-scope-selftest.mjs",
+   "file": "scripts/benchmark-targeted-scope-selftest.mjs",
+   "group": "test:ledger-tools",
+   "pass": true,
+   "asserts": 33,
+   "seconds": 0
+  },
+  {
+   "key": "scripts/benchmark-targeted-ledger-reconcile-selftest.mjs",
+   "file": "scripts/benchmark-targeted-ledger-reconcile-selftest.mjs",
+   "group": "test:ledger-tools",
+   "pass": true,
+   "asserts": 12,
+   "seconds": 0.1
+  },
+  {
+   "key": "scripts/benchmark-full-run-reconcile-selftest.mjs",
+   "file": "scripts/benchmark-full-run-reconcile-selftest.mjs",
+   "group": "test:ledger-tools",
+   "pass": true,
+   "asserts": 155,
+   "seconds": 2.7
+  },
+  {
+   "key": "scripts/benchmark-certified-targets-selftest.mjs",
+   "file": "scripts/benchmark-certified-targets-selftest.mjs",
+   "group": "test:ledger-tools",
+   "pass": true,
+   "asserts": 72,
+   "seconds": 0.3
+  },
+  {
+   "key": "scripts/run-certified-targets-selftest.mjs",
+   "file": "scripts/run-certified-targets-selftest.mjs",
+   "group": "test:ledger-tools",
+   "pass": true,
+   "asserts": 1,
+   "seconds": 0.1
+  },
+  {
+   "key": "scripts/benchmark-negative-mapping-refresh-selftest.mjs",
+   "file": "scripts/benchmark-negative-mapping-refresh-selftest.mjs",
+   "group": "test:ledger-tools",
+   "pass": true,
+   "asserts": 23,
+   "seconds": 0.1
+  },
+  {
+   "key": "scripts/tv-remediation-ledger-finalize-selftest.mjs",
+   "file": "scripts/tv-remediation-ledger-finalize-selftest.mjs",
+   "group": "test:ledger-tools",
+   "pass": true,
+   "asserts": 54,
+   "seconds": 0
+  },
+  {
+   "key": "scripts/tv-selection-replay-post-cap.selftest.mjs",
+   "file": "scripts/tv-selection-replay-post-cap.selftest.mjs",
+   "group": "test:ledger-tools",
+   "pass": true,
+   "asserts": 3,
+   "seconds": 0
+  },
+  {
+   "key": "scripts/benchmark-unresolved-run-selftest.mjs",
+   "file": "scripts/benchmark-unresolved-run-selftest.mjs",
+   "group": "test:ledger-tools",
+   "pass": true,
+   "asserts": 60,
+   "seconds": 69.7
+  },
+  {
+   "key": "scripts/benchmark-unresolved-supervisor-selftest.mjs",
+   "file": "scripts/benchmark-unresolved-supervisor-selftest.mjs",
+   "group": "test:ledger-tools",
+   "pass": true,
+   "asserts": 16,
+   "seconds": 2.2
+  },
+  {
+   "key": "scripts/benchmark-full-ledger-selftest.mjs",
+   "file": "scripts/benchmark-full-ledger-selftest.mjs",
+   "group": "test:corpus",
+   "pass": true,
+   "asserts": 4407,
+   "seconds": 0.9
+  },
+  {
+   "key": "scripts/tv-independent-labels-selftest.mjs",
+   "file": "scripts/tv-independent-labels-selftest.mjs",
+   "group": "test:corpus",
+   "pass": false,
+   "code": 1,
+   "reason": "Fails at Shiru 201cc3e0's code on Shiru's 2026-09-09 labels: label 1281 gets the expected indexes and verdict, but inspectCandidateManifest makes 1 catalog request where the label says none (line 54, 'Self-contained labels must not need a catalog request', 1 !== 0; Daytona a3, data/harness/logs/selftests-corpus-smoke-1104). Its data is the test:corpus copy (tools/daytona/shiru_bench/tv_corpus.py, every sha256 checked in the test too). Group test:corpus, which Shiru's own `pnpm test` does not run.",
+   "asserts": 6,
+   "seconds": 0.4
+  },
+  {
+   "key": "scripts/tv-independent-remake-selftest.mjs",
+   "file": "scripts/tv-independent-remake-selftest.mjs",
+   "group": "test:corpus",
+   "pass": false,
+   "code": 1,
+   "reason": "Fails at Shiru 201cc3e0's code on Shiru's 2026-09-09 receipt: with the AniDB catalog reference, the 1999 target (probe 136) is 'ambiguous', the test expects 'contradicted' (line 42; Daytona a3, data/harness/logs/selftests-corpus-smoke-1104). Its data is the test:corpus copy (tools/daytona/shiru_bench/tv_corpus.py, every sha256 checked in the test too). Group test:corpus, which Shiru's own `pnpm test` does not run.",
+   "asserts": 13,
+   "seconds": 0.5
+  },
+  {
+   "key": "scripts/tv-residual-independent-selftest.mjs",
+   "file": "scripts/tv-residual-independent-selftest.mjs",
+   "group": "test:corpus",
+   "pass": true,
+   "asserts": 38,
+   "seconds": 0.9
+  },
+  {
+   "key": "common/modules/seasonal/grab/episodeMapping.parentSpecial.selftest.mjs",
+   "file": "common/modules/seasonal/grab/episodeMapping.parentSpecial.selftest.mjs",
+   "group": "extra",
+   "pass": true,
+   "asserts": 21,
+   "seconds": 0.1
+  },
+  {
+   "key": "scripts/tv-title-owned-tokens-selftest.mjs",
+   "file": "scripts/tv-title-owned-tokens-selftest.mjs",
+   "group": "extra",
+   "pass": false,
+   "code": 1,
+   "reason": "No Shiru script runs it (port audit 5's 'unrun' pair). At 201cc3e0 it fails 1 of its 73 cases: 'native padded filename: [Group] Example Chronicle 01 (DVD 576p).mkv (unbound)' expected false, got true. Shiru's own baseline, not a copy defect (T4b, checked 2026-11-04): the selftest and all 38 files of its import closure are byte-identical to Shiru 201cc3e0 (git hash-object vs rev-parse, 0 differ; none of src/shiru's local changes is among them), and the selftest is unchanged in Shiru since 0075cce1 (2026-10-08) while the matcher moved on: a stale case. Fixing the expectation is a matcher-test change for the index (owner rule: matcher changes are made here), not a copy fix.",
+   "asserts": 73,
+   "seconds": 0.5
+  }
+ ]
+}

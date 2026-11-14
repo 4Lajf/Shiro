@@ -1,0 +1,18 @@
+exit.json: {"attempt":"20261114T085058Z-33778-12396","code":0,"verdict":"PASS","at":"2026-11-14T08:51:06Z"}
+steps: archive post sides
+job.out tail:
+== attempt 20261114T085058Z-33778-12396 start 2026-11-14T08:50:58Z
+2026-11-14T08:50:59Z job gate-638ff2cf-1 attempt 20261114T085058Z-33778-12396 commit ae3fa86657f5326eb47150d0e7e697ff9a04e0e2 side s638ff2cf-1 prev s7757bc1b pin 638ff2cfe6f7b605609bf151da18b58582f84935; free 100 GB; need 25 GB
+2026-11-14T08:50:59Z sides
+2026-11-14T08:50:59Z sides done
+2026-11-14T08:50:59Z post
+2026-11-14T08:51:00Z post step code 0
+2026-11-14T08:51:00Z post done
+2026-11-14T08:51:00Z verdict files copied to /data/jobs/gate-638ff2cf-1/verdict/: 1
+2026-11-14T08:51:00Z verdict PASS
+2026-11-14T08:51:00Z archive
+2026-11-14T08:51:05Z sides and outs but s638ff2cf-1 packed: code 0
+2026-11-14T08:51:06Z archive done
+2026-11-14T08:51:06Z finished: verdict PASS
+2026-11-14T08:51:06Z EXIT=0 ATTEMPT=20261114T085058Z-33778-12396 VERDICT=PASS (verdict PASS)
+docker top: none

@@ -1,0 +1,7 @@
+18:19:39 index ac10af08 (src/shiru from Shiru 201cc3e0), 158 tests on 2 boxes, snapshot ari-bench-node22-a94ca04ae5-4c8g, worst case ~$0.44, tv corpus 13,501,641 bytes gz
+18:19:46 headroom for selftests ac10af08: 68 vCPU free after 8s of waiting
+18:21:44 box 1: rc 0 in 116s
+18:25:40 box 0: rc 0 in 354s
+18:25:42 delete 6e79c0a9: DaytonaConflictError: Failed to remove sandbox: Sandbox state change in progress
+18:25:42 155/158 passed (158 finished); wall 356s billed 470s ~$0.043
+same tests, same pass/fail, same assert calls as frozen

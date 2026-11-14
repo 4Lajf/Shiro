@@ -10,11 +10,11 @@ So: a short, closed list of work is done carefully, nothing else is started, not
 
 ## 2. What you may do
 
-- **Only green items of `weekend-list.json`**, one at a time per chat. Each item names its owner (`app`, `server`, `matcher`, `coordinator`, `load`); a chat starts only items of its own name. Read items (`read`) are measured or written up; no code of them lands, only the page under `docs/` that the item names (section 5, step 3). Items marked `never` are his: parked, with the question and every example; never worked on.
+- **Only green items of `weekend-list.json`**, one item in work per chat (any number of its items may wait in the train, each fully checked as if alone: R403). Each item names its owner (`app`, `server`, `matcher`, `coordinator`, `load`); a chat starts only items of its own name. Read items (`read`) are measured or written up; no code of them lands, only the page under `docs/` that the item names (section 5, step 3). Items marked `never` are his: parked, with the question and every example; never worked on.
 - **Findings go into the ledger, not into code.** Anything you notice that is not your item is one ledger entry. It is not built.
 - **His questions wait.** Before parking a question, search his words (`../02-decisions.md`); if he answered it, use the answer and say where it is. A choice that is his (defaults, anything a viewer sees in a new place, which download is taken, removing anything, architecture, anything against a line of the decisions page) waits with every case it is about.
 - **Suspended for the weekend** (his three standing permissions): chats may push the main lines; deploy at any time; change system files on the server. None of them may be used.
-- One coordinator; at most one chat per area; no chat starts a chat; one heavy run on the PC at a time.
+- One coordinator; as many worker chats as usage allows, several per area (R402); only the coordinator starts and stops worker and reviewer chats, with `tools/chats.py` (the watcher stops the workers itself on a breaker, never the coordinator); a look or a Windows-only run takes the PC lock (`tools/looks.py`); rented machines only through the job queue (`tools/boxq.py`).
 
 ## 3. The red lines, on one screen
 
@@ -49,7 +49,7 @@ His words (13 Nov, 19:49): **"touch anything if that pushes the porject forward"
 
 ## 4. The first ten minutes
 
-All commands run from the app repo's root. The tools find their folder by themselves (`AUTOPILOT_DIR` overrides it, for practice runs only).
+All commands run from the app repo's root. Every chat and tool uses the kit folder of the app repo's main checkout (one list, one ledger, one `state/`): a worker chat works in its own worktree but runs the main checkout's tools, and `chats.py start` sets `AUTOPILOT_DIR` to that folder for it. The main checkout stands on the line `weekend-state` (never `weekend`): the hourly state commits go there, and on Monday the coordinator merges `weekend-state` into `weekend`.
 
 ```bash
 # 1. What this PC can run. Exit 0 = everything the green items need is here; each missing thing has its own line.
@@ -78,6 +78,25 @@ python docs/foundation/autopilot/tools/watcher.py last --max-min 20
 # 6. The list: check it and write the readable copy (weekend-list.md).
 python docs/foundation/autopilot/tools/worklist.py check
 python docs/foundation/autopilot/tools/worklist.py render
+
+# 7. This PC must not sleep all weekend: the job queue, the trains and the watcher run here. Before the start, sleep on
+#    mains power is set to never (the owner's step, or the set-up's: powercfg /change standby-timeout-ac 0); no tool
+#    checks it, so say in the ledger that it was done.
+
+# 8. The job queue and the trains run by themselves, each a scheduled task every 5 minutes (like the watcher's), made
+#    by `setup_pc.py --schedule` with the other three and reported by preflight.py; made by hand they would be:
+#    schtasks /Create /SC MINUTE /MO 5 /TN "Shiru autopilot boxq" /TR "python <app repo>/docs/foundation/autopilot/tools/boxq.py tick"
+#    schtasks /Create /SC MINUTE /MO 5 /TN "Shiru autopilot train" /TR "python <app repo>/docs/foundation/autopilot/tools/train.py tick"
+#    Then each prints where it stands (exit 0):
+python docs/foundation/autopilot/tools/boxq.py status
+python docs/foundation/autopilot/tools/train.py status
+
+# 9. Record your own session (from `claude agents --json`), so a crash is told from a usage stop, then start the worker
+#    chats: matcher first, sized by the measured usage (without a reading: 5 at the start, one more per 3 hours without a
+#    stop, at most 12). Each start makes one background chat <area>-<n> with its heartbeat hook (section 10).
+python docs/foundation/autopilot/tools/chats.py register --name coordinator --id <your session id>
+python docs/foundation/autopilot/tools/chats.py start matcher
+python docs/foundation/autopilot/tools/chats.py list
 ```
 
 **The old folder name `D:/Projekty` is kept on every PC on purpose.** Hundreds of older tools and notes name `D:/Projekty/...` directly; with that name leading to the three repos they all work unchanged (the set-up puts the repos there, or makes the name lead to them). When the preflight says "The old folder name D:/Projekty leads to the three repos: NO", run the command printed on that line (`setup_pc.py --old-name-only --root <folder that holds the repos>`) before any other work.
@@ -106,8 +125,9 @@ It only reads the records: it never writes into a chat and never reads what a ch
 
 ## 5. From picked to done
 
-1. **Start** (refused while stopped, for an item that is not green or read, after two failed tries, or when that chat already has an item open):
-   `python docs/foundation/autopilot/tools/worklist.py start server-wrong-episode-log --who server`
+1. **Start** (refused while stopped, for an item that is not green or read, after two failed tries, or when that chat already has an item in work). `--who` is the chat's own name; its area is the name without the number, and must be the item's owner:
+   `python docs/foundation/autopilot/tools/worklist.py next --area server --who server-2` (the first item the area may start: its `after` items done or in the train)
+   `python docs/foundation/autopilot/tools/worklist.py start server-wrong-episode-log --who server-2`
 2. **Write what you find** as you go, never in a reply only:
    `python docs/foundation/autopilot/tools/ledger.py add --who server --kind finding --text "..." --source "<where it came from>"`
    A line that says how something stands needs `--read-from <file or saved output>` (you read it) or `--reported-by <who>` (you were told; it is printed "not checked"). Every `note`, `handover` and `decision` is such a line: the ledger refuses one without either.
@@ -121,18 +141,18 @@ It only reads the records: it never writes into a chat and never reads what a ch
    - only he may drop an entry.
    The hourly state commit (the ledger, the list and its readable copy, the open-work list, the state page; nothing else, app repo only) carries `[autopilot-state]` instead of an item tag; the gate refuses any other file in it:
    `git commit -m "Hourly state [autopilot-state]" -- docs/foundation/autopilot/ledger.jsonl docs/foundation/autopilot/weekend-list.json docs/foundation/autopilot/weekend-list.md docs/foundation/04-open-work.md docs/foundation/03-state.md`
-3. **Work on its own branch, then land it on `weekend`.** Every commit on a weekend line carries the item's tag in its message, `[item:<id>]`, touches only the item's `paths` and no red-line file outside its `may_touch_red`. A piece built before the weekend (its item names the commit under `start_from`) is brought over and re-tagged:
+3. **Work on its own branch, then join the train; only the train lands it on `weekend`.** Start the branch from `python docs/foundation/autopilot/tools/train.py base <id>` (the weekend line's tip, or the place of the item's `after` item while that waits in the train). Every commit on a weekend line carries the item's tag in its message, `[item:<id>]`, touches only the item's `paths` and no red-line file outside its `may_touch_red`. A piece built before the weekend (its item names the commit under `start_from`) is brought over and re-tagged:
    `git cherry-pick -x <sha>` then `git commit --amend -m "<what it does> [item:<id>]"`
-   (a plain merge brings the old untagged commits and the gate refuses them). A read item that ends in a page (the open-work list brought up to date, a written plan) may land that page: give the item `repo` and `paths` naming only files under `docs/`, and tag its commit with the item's id; any other file under a read item is refused. On 13 Nov the server's two handed-over pieces no longer apply cleanly: both change the server's rules page, which its main line rewrote that afternoon (it no longer lists his decisions); the chat resolves that one file against the new page and writes into the ledger how. Check before pushing:
-   `python docs/foundation/autopilot/tools/gate.py check --repo <repo> --base <the list's base> --head weekend --repo-name server`
-   then `git push origin weekend` (the push guard runs the same check).
+   (a plain merge brings the old untagged commits and the gate refuses them). A read item that ends in a page (a written plan, a page under `docs/`) may land that page on `weekend` through the app's train (its checks: `gate.py check` and a review only): give the item `repo` and `paths` naming only files under `docs/`, and tag its commit with the item's id; any other file under a read item is refused. `docs/foundation/03-state.md` and `docs/foundation/04-open-work.md` never go on `weekend` (the gate refuses them there): they go on `weekend-state`, in the hourly state commit. On 13 Nov the server's two handed-over pieces no longer apply cleanly: both change the server's rules page, which its main line rewrote that afternoon (it no longer lists his decisions); the chat resolves that one file against the new page and writes into the ledger how. Check before joining:
+   `python docs/foundation/autopilot/tools/gate.py check --repo <repo> --base <the commit you started from> --head <your branch> --repo-name server`
+   then, once its review passed (step 6, before the join), `python docs/foundation/autopilot/tools/train.py join <id> --who <your chat name> --covers-not "<what this does not cover>"`. Nobody pushes `weekend`: the push guard refuses every push to it but the train's own logged landing, and the watcher stops the work when the line holds a commit the train did not log (a push with `--no-verify` included). The join replays your commits onto the last place; a conflict in the server's `src/shiru/MANIFEST.json` or in the app's `package.json` test lines is resolved by script, any other comes back to you (not a try; 3 with no landing in between park the item). While the item rides the train, start your next one; `train.py wait <id>` blocks until it lands, leaves the train or your inbox has a line.
 4. **The item's check** (`check` field of the item; the commands are in `../handbook/04-recurring-jobs.md`: app job a, server job b, matcher job e). Register a long one so the watcher sees a dead log:
    `python docs/foundation/autopilot/tools/watcher.py job add --name <name> --log <its log> --expect-min 60` and afterwards `python docs/foundation/autopilot/tools/watcher.py job done --name <name>`.
 5. **The proof log.** The list tool reads the last 30 lines of one log. The pass line comes from the item, never from you: each green item names its `proof_marker` in `weekend-list.json` (the app's items `TEST_EXIT=0` and `GUARDS_EXIT=0`, both; the server's `GATE_EXIT=0`; the matcher's `FULLCHECK_EXIT=0`), and every one must be in the log. A log that shows a run in which nothing ran (`Ran 0 tests`, `# tests 0`, `0 passed`, `collected 0 items`) is refused. It refuses a line holding `FAIL`, the words `fail`/`failed`, a non-zero count of failures (`# fail 1`, `2 failed`) or `EXIT=<not 0>`. A count of zero is not a failure (`0 FAIL`, `0 failed`, `# fail 0`, `failures=0`), and `TEST_EXIT=0` passes. An empty log or one without the pass marker is refused. Writing each check's exit into a small proof log of its own, one line per check, stays the clearest proof:
    `<the check> > gate.log 2>&1; echo "GATE_EXIT=$?" > proof.log`
    (for the app: `TEST_EXIT=` from `pnpm test`, then `GUARDS_EXIT=` from the guard checks, appended with `>>`).
-6. **A second pair of eyes.** Before it counts as done, a fresh helper that did not build it reads the change against the decisions its item names and the red lines, and answers: does it break a rule, does the proof prove what the item says, is there more machinery than the rule asks for. Its answer goes into `state/reviews/<item id>.md` (in this folder), labelled "judged by a model", with these lines: `commit: <the sha you give to done>`, `reviewer: <its name, not the item's owner and not the chat that started it>`, and on a line of its own `VERDICT: PASS` or `VERDICT: FAIL`. `config.json` says `"require_review": true`, so `worklist.py done` refuses without that file, on a FAIL, or when the commit or the reviewer is wrong. "Breaks a rule" is a FAIL and parks the piece.
-7. **Done:**
+6. **A second pair of eyes, before the join.** The coordinator starts the reviewer: `python docs/foundation/autopilot/tools/chats.py review <id>` (at most 2 at a time; `train.py review-info <id>` names the change and its patch id). Its file names the change by `patch: <patch id>` instead of a commit: the patch id stays the same when the train rebuilds the place onto a newer line, so a rebuild needs no new review; a change of the patch id asks the coordinator for a re-review. Before it counts as done, a fresh helper that did not build it reads the change against the decisions its item names and the red lines, and answers: does it break a rule, does the proof prove what the item says, is there more machinery than the rule asks for. Its answer goes into `state/reviews/<item id>.md` (in this folder), labelled "judged by a model", with these lines: `commit: <the sha you give to done>`, `reviewer: <its name, not the item's owner and not the chat that started it>`, and on a line of its own `VERDICT: PASS` or `VERDICT: FAIL`. `config.json` says `"require_review": true`, so `worklist.py done` refuses without that file, on a FAIL, or when the commit or the reviewer is wrong. "Breaks a rule" is a FAIL and parks the piece.
+7. **Done:** for an item in the train, the train runs it itself when it lands the item (over the item's whole range, with the proof log it writes from the job results, `state/proofs/<id>.log`). By hand, for the rest:
    `python docs/foundation/autopilot/tools/worklist.py done server-wrong-episode-log --commit <sha on weekend> --log proof.log --seen "tests only" --covers-not "<what this does not cover>"`
    `--seen` is a picture or a saved read; "tests only" is refused for items whose proof is a look and is printed "not seen working". The commit must be one made on the weekend line after its start (the list's `base`); the starting commit itself or anything older is refused. A commit that changes only tests is refused unless every path the item names is a test path (an item whose whole job is a test). `--pass-marker` is used only for read items, which name no `proof_marker`.
 8. **When it fails:** record the failure text (the watcher counts repeats), then the try:
@@ -157,7 +177,7 @@ python docs/foundation/autopilot/tools/watcher.py why
 python docs/foundation/autopilot/tools/stopflag.py why
 ```
 
-1. Interrupt every chat at once; a stop is a full stop.
+1. Interrupt every chat at once; a stop is a full stop. On the owner's STOP and on every breaker but a heartbeat stop the watcher has already run `chats.py stop --workers` (worker and reviewer chats, never you); nothing lands under any stop.
 2. Write what tripped and what was tried into the ledger.
 3. If the cause is a wrong line of one item: park that item. If it is running in circles: park the item, do not push on. If it is the owner's `STOP` file: do not lift it; the weekend ends there.
 4. Lift it only when the cause is dealt with, saying why:
@@ -196,3 +216,14 @@ It is made from the ledger, the list, the proofs and the weekend lines: every it
 | `SPEC.md` | The file formats. Where it and a tool's `--help` differ, the tool wins. |
 
 Rented machines: account a5 first, a6 second; each run names its account itself (handbook 04, job b). Keys are never printed.
+
+## 10. Worker chats (the parallel weekend)
+
+You are a worker chat if your start message names you `<area>-<n>` (its environment holds `AUTOPILOT_CHAT`). The coordinator started you with `chats.py start`; only it starts or stops chats. Every kit command you run prints your inbox lines first: do what they ask before anything else (a reading owed, an item handed back to you).
+
+1. Take an item: `python docs/foundation/autopilot/tools/worklist.py next --area <area> --who <your name>`, then `worklist.py start <id> --who <your name>` (section 5 step 1). One item in work at a time; items in the train do not count.
+2. Make a worktree for it under the item's repo, `<repo>/.claude/worktrees/<your name>-<id>`, on a branch named after the item, from `python docs/foundation/autopilot/tools/train.py base <id>`. Run the kit from the app repo's main checkout, never from your worktree.
+3. Build it with its own tests. Whole server suites and rented machines run only through the job queue (the train submits them); your own runs are single test files (`node --test <file>`). A look or a Windows-only run is the coordinator's, under the PC lock (`looks.py ask <id> <commit>`).
+4. Ask for the review (an inbox line to the coordinator: `chats.py inbox coordinator --add "review <id>" --from <your name>`), then detach your worktree (`git switch --detach` in it, so the join can delete the branch) and join: `train.py join <id> --who <your name> --covers-not "..." --branch <your branch>` (section 5 step 3); once it joined, remove the worktree (links first, under the delete rules: its commits are kept as `refs/train/<id>`). The train runs every check on the exact commit that lands and lands it by itself.
+5. A replay or comparison result owes a reading: write `state/proofs/<id>.md` with `commit: <the place's commit>` and `<kind>: <job id>` from the inbox line, and the rows read by name. A head that still owes its reading when its checks are in leaves the train (not a try) and comes back to you.
+6. Write your heartbeat by working: the hook writes it after every tool call; `train.py wait <id>` writes it while it blocks.

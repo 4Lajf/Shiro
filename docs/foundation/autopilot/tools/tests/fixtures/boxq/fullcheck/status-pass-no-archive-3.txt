@@ -1,0 +1,24 @@
+exit.json: {"attempt":"20261114T085134Z-34663-29041","code":0,"verdict":"PASS","at":"2026-11-14T08:51:36Z"}
+steps: post sides
+job.out tail:
+2026-11-14T08:51:24Z archive
+2026-11-14T08:51:24Z sides and outs but s638ff2cf-1 packed: code 3
+2026-11-14T08:51:24Z finished: verdict PASS; packing the other sides failed (code 3)
+2026-11-14T08:51:24Z EXIT=0 ATTEMPT=20261114T085121Z-34430-12369 VERDICT=PASS (verdict PASS; packing the other sides failed (code 3))
+== attempt 20261114T085128Z-34560-8365 start 2026-11-14T08:51:28Z
+2026-11-14T08:51:29Z job gate-638ff2cf-1 attempt 20261114T085128Z-34560-8365 commit d003420b1c350ef60c83458143f3d2eca5e9e2af side s638ff2cf-1 prev s7757bc1b pin 638ff2cfe6f7b605609bf151da18b58582f84935; free 100 GB; need 25 GB
+2026-11-14T08:51:29Z verdict files copied to /data/jobs/gate-638ff2cf-1/verdict/: 1
+2026-11-14T08:51:30Z verdict PASS
+2026-11-14T08:51:30Z archive
+2026-11-14T08:51:30Z sides and outs but s638ff2cf-1 packed: code 3
+2026-11-14T08:51:30Z finished: verdict PASS; packing the other sides failed (code 3)
+2026-11-14T08:51:30Z EXIT=0 ATTEMPT=20261114T085128Z-34560-8365 VERDICT=PASS (verdict PASS; packing the other sides failed (code 3))
+== attempt 20261114T085134Z-34663-29041 start 2026-11-14T08:51:35Z
+2026-11-14T08:51:35Z job gate-638ff2cf-1 attempt 20261114T085134Z-34663-29041 commit d003420b1c350ef60c83458143f3d2eca5e9e2af side s638ff2cf-1 prev s7757bc1b pin 638ff2cfe6f7b605609bf151da18b58582f84935; free 100 GB; need 25 GB
+2026-11-14T08:51:36Z verdict files copied to /data/jobs/gate-638ff2cf-1/verdict/: 1
+2026-11-14T08:51:36Z verdict PASS
+2026-11-14T08:51:36Z archive
+2026-11-14T08:51:36Z sides and outs but s638ff2cf-1 packed: code 3
+2026-11-14T08:51:36Z finished: verdict PASS; packing the other sides failed (code 3)
+2026-11-14T08:51:36Z EXIT=0 ATTEMPT=20261114T085134Z-34663-29041 VERDICT=PASS (verdict PASS; packing the other sides failed (code 3))
+docker top: none

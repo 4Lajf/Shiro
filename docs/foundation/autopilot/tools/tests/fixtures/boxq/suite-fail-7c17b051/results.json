@@ -1,0 +1,1610 @@
+{
+ "summary": {
+  "commit": "7c17b05198bcf3e173747b894e46e2714c27bc4e",
+  "shiruSource": "201cc3e0977df22d22b65c4826680acf9562b11d",
+  "tests": 158,
+  "finished": 158,
+  "complete": true,
+  "passed": 154,
+  "assertsTotal": 83730,
+  "infra": []
+ },
+ "results": [
+  {
+   "file": "scripts/benchmark-report-selftest.mjs",
+   "group": "test:benchmark-report",
+   "code": 0,
+   "asserts": 0,
+   "assertsFailed": 0,
+   "stdoutSha": "4b56cd445e2e62d8",
+   "stdoutLines": 390,
+   "seconds": 267.3
+  },
+  {
+   "file": "common/modules/seasonal/grab/reviewerPacks.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 2,
+   "assertsFailed": 0,
+   "stdoutSha": "d0fb1f2b50b63a8b",
+   "stdoutLines": 4,
+   "seconds": 52.1
+  },
+  {
+   "file": "common/modules/anime/anitomyParse.selftest.mjs",
+   "group": "test:modules",
+   "code": 0,
+   "asserts": 10,
+   "assertsFailed": 0,
+   "stdoutSha": "94dbd3e73de7067d",
+   "stdoutLines": 10,
+   "seconds": 0
+  },
+  {
+   "file": "common/modules/torrentSafety.selftest.mjs",
+   "group": "test:modules",
+   "code": 0,
+   "asserts": 35,
+   "assertsFailed": 0,
+   "stdoutSha": "cff37a0c43db3164",
+   "stdoutLines": 2,
+   "seconds": 0
+  },
+  {
+   "file": "scripts/benchmark-retry-selftest.mjs",
+   "group": "test:benchmark-report",
+   "code": 0,
+   "asserts": 30,
+   "assertsFailed": 0,
+   "stdoutSha": "3d4725072c3c682a",
+   "stdoutLines": 2,
+   "seconds": 0.1
+  },
+  {
+   "file": "scripts/benchmark-source-files-selftest.mjs",
+   "group": "test:tv-remediation",
+   "code": 0,
+   "asserts": 0,
+   "assertsFailed": 0,
+   "stdoutSha": "278761e1b43300e8",
+   "stdoutLines": 2,
+   "seconds": 0
+  },
+  {
+   "file": "scripts/windows-fs-retry-selftest.mjs",
+   "group": "test:ledger-tools",
+   "code": 0,
+   "asserts": 6,
+   "assertsFailed": 0,
+   "stdoutSha": "e4b5b7e05266297d",
+   "stdoutLines": 2,
+   "seconds": 0
+  },
+  {
+   "file": "scripts/tv-selection-replay-post-cap.selftest.mjs",
+   "group": "test:ledger-tools",
+   "code": 0,
+   "asserts": 3,
+   "assertsFailed": 0,
+   "stdoutSha": "6001d29b7cda5496",
+   "stdoutLines": 2,
+   "seconds": 0
+  },
+  {
+   "file": "scripts/benchmark-processes-selftest.mjs",
+   "group": "test:benchmark-report",
+   "code": 0,
+   "asserts": 62,
+   "assertsFailed": 0,
+   "stdoutSha": "b73dd32f58b428ec",
+   "stdoutLines": 9,
+   "seconds": 14.6
+  },
+  {
+   "file": "scripts/unsafe-file-deselect-selftest.mjs",
+   "group": "test:autograb-delivery",
+   "code": 0,
+   "asserts": 174,
+   "assertsFailed": 0,
+   "stdoutSha": "c03ee200b3e0ad5d",
+   "stdoutLines": 6,
+   "seconds": 10.2
+  },
+  {
+   "file": "scripts/benchmark-lanes-selftest.mjs",
+   "group": "test:benchmark-report",
+   "code": 0,
+   "asserts": 143,
+   "assertsFailed": 0,
+   "stdoutSha": "a7b12003da4f772f",
+   "stdoutLines": 2,
+   "seconds": 7.1
+  },
+  {
+   "file": "scripts/atsearch-selftest.mjs",
+   "group": "test:providers",
+   "code": 0,
+   "asserts": 676,
+   "assertsFailed": 0,
+   "stdoutSha": "f1f78141dd4c7f81",
+   "stdoutLines": 163,
+   "seconds": 5.5
+  },
+  {
+   "file": "scripts/strict-response-store-selftest.mjs",
+   "group": "test:benchmark-report",
+   "code": 0,
+   "asserts": 227,
+   "assertsFailed": 0,
+   "stdoutSha": "c8891bf408eccf79",
+   "stdoutLines": 63,
+   "seconds": 4.8
+  },
+  {
+   "file": "scripts/release-index-search-selftest.mjs",
+   "group": "test:catalog-reference",
+   "code": 0,
+   "asserts": 62,
+   "assertsFailed": 0,
+   "stdoutSha": "963c73e673d57554",
+   "stdoutLines": 2,
+   "seconds": 4.4
+  },
+  {
+   "file": "common/modules/seasonal/grab/benchmarkVerifier.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 753,
+   "assertsFailed": 0,
+   "stdoutSha": "7c5a1268ed2cc12f",
+   "stdoutLines": 31,
+   "seconds": 4.5
+  },
+  {
+   "file": "scripts/candidate-inspection-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 92,
+   "assertsFailed": 0,
+   "stdoutSha": "29ad896d07832a7d",
+   "stdoutLines": 10,
+   "seconds": 3.6
+  },
+  {
+   "file": "scripts/untrusted-last-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 61,
+   "assertsFailed": 0,
+   "stdoutSha": "9e7d853d51b6dc7b",
+   "stdoutLines": 2,
+   "seconds": 3.7
+  },
+  {
+   "file": "common/modules/seasonal/grab/episodeTitleSources.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 55,
+   "assertsFailed": 0,
+   "stdoutSha": "8b0d771b4e2d55ee",
+   "stdoutLines": 2,
+   "seconds": 2.3
+  },
+  {
+   "file": "common/modules/seasonal/grab/catalogAliases.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 46544,
+   "assertsFailed": 0,
+   "stdoutSha": "e49ed17c2fd28863",
+   "stdoutLines": 2,
+   "seconds": 2.4
+  },
+  {
+   "file": "common/modules/seasonal/grab/fileNameProof.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 105,
+   "assertsFailed": 0,
+   "stdoutSha": "cf2c7ea95b0f9fc7",
+   "stdoutLines": 2,
+   "seconds": 2.7
+  },
+  {
+   "file": "scripts/oversized-walk-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 103,
+   "assertsFailed": 0,
+   "stdoutSha": "f1999e1d429d8517",
+   "stdoutLines": 60,
+   "seconds": 1.6
+  },
+  {
+   "file": "scripts/replay-pacing-selftest.mjs",
+   "group": "test:benchmark-report",
+   "code": 1,
+   "asserts": 8,
+   "assertsFailed": 1,
+   "stdoutSha": "66155027fd774896",
+   "stdoutLines": 2,
+   "tail": "n(\n    ^\n\nAssertionError [ERR_ASSERTION]: live: every start waits the real gap (60,60,67,53)\n    at Function.wrapped [as ok] (file:///work/ari/scripts/shiru-assert-count.mjs:18:22)\n    at file://<ROOT>/scripts/replay-pacing-selftest.mjs:54:10 {\n  generatedMessage: false,\n  code: 'ERR_ASSERTION',\n  actual: false,\n  expected: true,\n  operator: '==',\n  diff: 'simple'\n}\n\nNode.js v22.23.1\n",
+   "seconds": 0.6
+  },
+  {
+   "file": "scripts/tv-residual-independent-selftest.mjs",
+   "group": "test:corpus",
+   "code": 0,
+   "asserts": 38,
+   "assertsFailed": 0,
+   "stdoutSha": "0746bdb68b8aea3e",
+   "stdoutLines": 5,
+   "seconds": 1.7
+  },
+  {
+   "file": "scripts/delivery-numbering-selftest.mjs",
+   "group": "test:catalog-reference",
+   "code": 0,
+   "asserts": 42,
+   "assertsFailed": 0,
+   "stdoutSha": "2ac39e9237608236",
+   "stdoutLines": 5,
+   "seconds": 1.8
+  },
+  {
+   "file": "common/modules/seasonal/grab/identity.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 94,
+   "assertsFailed": 0,
+   "stdoutSha": "09de0892a435d317",
+   "stdoutLines": 4,
+   "seconds": 1.2
+  },
+  {
+   "file": "scripts/modal-search-metadata-selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 68,
+   "assertsFailed": 0,
+   "stdoutSha": "165b7256264ce726",
+   "stdoutLines": 503,
+   "seconds": 1.1
+  },
+  {
+   "file": "common/modules/seasonal/grab/episodeZeroAndPlace.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 43,
+   "assertsFailed": 0,
+   "stdoutSha": "ac10a39dd8df31ce",
+   "stdoutLines": 3,
+   "seconds": 1.5
+  },
+  {
+   "file": "scripts/verified-selection-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 470,
+   "assertsFailed": 0,
+   "stdoutSha": "ca44757df8aa8190",
+   "stdoutLines": 17,
+   "seconds": 1.3
+  },
+  {
+   "file": "common/modules/seasonal/grab/parentHeadKindFile.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 17,
+   "assertsFailed": 0,
+   "stdoutSha": "8e6bdc47ef3e16d0",
+   "stdoutLines": 2,
+   "seconds": 1.2
+  },
+  {
+   "file": "scripts/seeder-scrape-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 144,
+   "assertsFailed": 0,
+   "stdoutSha": "85d9f9d14970aa07",
+   "stdoutLines": 2,
+   "seconds": 1.1
+  },
+  {
+   "file": "scripts/autograb-delivery-integration.mjs",
+   "group": "test:autograb-delivery",
+   "code": 0,
+   "asserts": 12,
+   "assertsFailed": 0,
+   "stdoutSha": "1ce8851c15beddc0",
+   "stdoutLines": 2,
+   "seconds": 1.3
+  },
+  {
+   "file": "scripts/tv-title-owned-tokens-selftest.mjs",
+   "group": "extra",
+   "code": 1,
+   "asserts": 73,
+   "assertsFailed": 1,
+   "stdoutSha": "d40c6654bf7dccf2",
+   "stdoutLines": 14,
+   "tail": "{\n  \"workspace\": \"<ROOT>\",\n  \"total\": 73,\n  \"passed\": 72,\n  \"failures\": [\n    {\n      \"name\": \"native padded filename: [Group] Example Chronicle 01 (DVD 576p).mkv (unbound)\",\n      \"pass\": false,\n      \"expected\": false,\n      \"actual\": true\n    }\n  ]\n}\n",
+   "seconds": 1.1
+  },
+  {
+   "file": "scripts/selected-files-size-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 183,
+   "assertsFailed": 0,
+   "stdoutSha": "4c0ba51fd7196574",
+   "stdoutLines": 2,
+   "seconds": 1.1
+  },
+  {
+   "file": "scripts/usenet-file-proof-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 79,
+   "assertsFailed": 0,
+   "stdoutSha": "fcb76e90054abd9f",
+   "stdoutLines": 13,
+   "seconds": 1.2
+  },
+  {
+   "file": ".local/scripts/library-search-audit.mjs",
+   "args": [
+    "--verified-selection-selftest"
+   ],
+   "group": "test:tv-remediation",
+   "code": 0,
+   "asserts": 86,
+   "assertsFailed": 0,
+   "stdoutSha": "c2abacc0cc7fbe8c",
+   "stdoutLines": 3,
+   "seconds": 1.2
+  },
+  {
+   "file": "common/modules/seasonal/grab/wrongAcceptGuards.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 17,
+   "assertsFailed": 0,
+   "stdoutSha": "bc42a498200c3413",
+   "stdoutLines": 2,
+   "seconds": 0.8
+  },
+  {
+   "file": "common/modules/seasonal/grab/sharedFileGuards.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 28,
+   "assertsFailed": 0,
+   "stdoutSha": "d7429831cdd2a201",
+   "stdoutLines": 2,
+   "seconds": 1.1
+  },
+  {
+   "file": "scripts/recorded-picker-losses-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 63,
+   "assertsFailed": 0,
+   "stdoutSha": "1e0cdb40aa3477b6",
+   "stdoutLines": 2,
+   "seconds": 1
+  },
+  {
+   "file": "scripts/usenet-nzb-replay-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 32,
+   "assertsFailed": 0,
+   "stdoutSha": "77dd2806dbb011d4",
+   "stdoutLines": 6,
+   "seconds": 0.8
+  },
+  {
+   "file": "scripts/standalone-extra-selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 48,
+   "assertsFailed": 0,
+   "stdoutSha": "f7a3abe3212f5fc3",
+   "stdoutLines": 2,
+   "seconds": 0.8
+  },
+  {
+   "file": "common/modules/seasonal/grab/kindNumberedFile.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 20,
+   "assertsFailed": 0,
+   "stdoutSha": "d4346344678f938a",
+   "stdoutLines": 2,
+   "seconds": 0.7
+  },
+  {
+   "file": "scripts/size-orders-only-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 92,
+   "assertsFailed": 0,
+   "stdoutSha": "efea901cec30f6b0",
+   "stdoutLines": 9,
+   "seconds": 0.8
+  },
+  {
+   "file": "scripts/usenet-indexer-fallback-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 71,
+   "assertsFailed": 0,
+   "stdoutSha": "503bb79aa7a9657a",
+   "stdoutLines": 11,
+   "seconds": 0.8
+  },
+  {
+   "file": "scripts/tv-selection-policy-selftest.mjs",
+   "group": "test:tv-remediation",
+   "code": 0,
+   "asserts": 67,
+   "assertsFailed": 0,
+   "stdoutSha": "5c314559a96b775f",
+   "stdoutLines": 2,
+   "seconds": 0.7
+  },
+  {
+   "file": "scripts/single-word-title-selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 54,
+   "assertsFailed": 0,
+   "stdoutSha": "715d358d3adc7c4b",
+   "stdoutLines": 4,
+   "seconds": 0.7
+  },
+  {
+   "file": "common/modules/seasonal/grab/releaseIndexProof.selftest.mjs",
+   "group": "test:catalog-reference",
+   "code": 0,
+   "asserts": 46,
+   "assertsFailed": 0,
+   "stdoutSha": "586f4a831e78d075",
+   "stdoutLines": 4,
+   "seconds": 0.7
+  },
+  {
+   "file": "scripts/cascade-deadline-selftest.mjs",
+   "group": "test:benchmark-report",
+   "code": 0,
+   "asserts": 8,
+   "assertsFailed": 0,
+   "stdoutSha": "2dd83cb33a061af9",
+   "stdoutLines": 15,
+   "seconds": 0.5
+  },
+  {
+   "file": ".local/scripts/library-search-audit.mjs",
+   "args": [
+    "--certified-library-selftest"
+   ],
+   "group": "test:tv-remediation",
+   "code": 0,
+   "asserts": 191,
+   "assertsFailed": 0,
+   "stdoutSha": "00debc240596e368",
+   "stdoutLines": 2,
+   "seconds": 0.7
+  },
+  {
+   "file": "common/modules/seasonal/grab/namesakeGuards.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 5,
+   "assertsFailed": 0,
+   "stdoutSha": "bd479b21f67576d1",
+   "stdoutLines": 2,
+   "seconds": 0.4
+  },
+  {
+   "file": "common/modules/seasonal/grab/lineCoverage.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 87,
+   "assertsFailed": 0,
+   "stdoutSha": "e3f428768cf626bc",
+   "stdoutLines": 24,
+   "seconds": 0.4
+  },
+  {
+   "file": "scripts/private-tracker-availability-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 73,
+   "assertsFailed": 0,
+   "stdoutSha": "0170016001f18920",
+   "stdoutLines": 2,
+   "seconds": 0.4
+  },
+  {
+   "file": "scripts/held-return-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 60,
+   "assertsFailed": 0,
+   "stdoutSha": "df3e0c8dac544b9f",
+   "stdoutLines": 2,
+   "seconds": 0.4
+  },
+  {
+   "file": "scripts/size-keeps-reason-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 44,
+   "assertsFailed": 0,
+   "stdoutSha": "f6c15cb23dbdc307",
+   "stdoutLines": 2,
+   "seconds": 0.4
+  },
+  {
+   "file": "common/modules/seasonal/grab/modalView.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 190,
+   "assertsFailed": 0,
+   "stdoutSha": "cd1fb26bd388d0ba",
+   "stdoutLines": 40,
+   "seconds": 0.3
+  },
+  {
+   "file": "common/modules/seasonal/grab/knownGroupEvidence.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 5785,
+   "assertsFailed": 0,
+   "stdoutSha": "6a79628f7f3f9d0c",
+   "stdoutLines": 11,
+   "seconds": 0.6
+  },
+  {
+   "file": "scripts/uncounted-stands-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 34,
+   "assertsFailed": 0,
+   "stdoutSha": "2a64315c17d637f7",
+   "stdoutLines": 2,
+   "seconds": 0.4
+  },
+  {
+   "file": "scripts/proven-oversize-return-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 113,
+   "assertsFailed": 0,
+   "stdoutSha": "5f8f6c5adda64bff",
+   "stdoutLines": 2,
+   "seconds": 0.4
+  },
+  {
+   "file": "scripts/runtime-mapping-catalog-selftest.mjs",
+   "group": "test:autograb-delivery",
+   "code": 0,
+   "asserts": 16,
+   "assertsFailed": 0,
+   "stdoutSha": "6979cbc15719974f",
+   "stdoutLines": 2,
+   "seconds": 0.4
+  },
+  {
+   "file": "scripts/strict-show-context-selftest.mjs",
+   "group": "test:benchmark-report",
+   "code": 0,
+   "asserts": 42,
+   "assertsFailed": 0,
+   "stdoutSha": "4eccb075698f1cc3",
+   "stdoutLines": 7,
+   "seconds": 0.4
+  },
+  {
+   "file": "scripts/tv-independent-labels-selftest.mjs",
+   "group": "test:corpus",
+   "code": 1,
+   "asserts": 6,
+   "assertsFailed": 1,
+   "stdoutSha": "e3b0c44298fc1c14",
+   "stdoutLines": 1,
+   "tail": "ERR_ASSERTION]: Self-contained labels must not need a catalog request\n\n1 !== 0\n\n    at Function.wrapped [as equal] (file:///work/ari/scripts/shiru-assert-count.mjs:18:22)\n    at file://<ROOT>/scripts/tv-independent-labels-selftest.mjs:54:12 {\n  generatedMessage: false,\n  code: 'ERR_ASSERTION',\n  actual: 1,\n  expected: 0,\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v22.23.1\n",
+   "seconds": 0.4
+  },
+  {
+   "file": "common/modules/seasonal/grab/fansubFollowUp.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 24,
+   "assertsFailed": 0,
+   "stdoutSha": "288b42bd9747cf49",
+   "stdoutLines": 18,
+   "seconds": 0.4
+  },
+  {
+   "file": "scripts/release-index-events-selftest.mjs",
+   "group": "test:catalog-reference",
+   "code": 0,
+   "asserts": 39,
+   "assertsFailed": 0,
+   "stdoutSha": "f87f9209eb8adc49",
+   "stdoutLines": 2,
+   "seconds": 0.2
+  },
+  {
+   "file": "electron/src/main/seasonal/ipc.selftest.mjs",
+   "group": "test:providers",
+   "code": 0,
+   "asserts": 43,
+   "assertsFailed": 0,
+   "stdoutSha": "091eb598492d35d1",
+   "stdoutLines": 2,
+   "seconds": 0.3
+  },
+  {
+   "file": "scripts/egress-pool-app-isolation-selftest.mjs",
+   "group": "test:benchmark-report",
+   "code": 0,
+   "asserts": 14,
+   "assertsFailed": 0,
+   "stdoutSha": "c59ffe616c99127b",
+   "stdoutLines": 3,
+   "seconds": 0.3
+  },
+  {
+   "file": "scripts/zero-padded-size-range-selftest.mjs",
+   "group": "test:replay-performance",
+   "code": 0,
+   "asserts": 54,
+   "assertsFailed": 0,
+   "stdoutSha": "487592492c178a2f",
+   "stdoutLines": 2,
+   "seconds": 0.2
+  },
+  {
+   "file": "common/modules/seasonal/grab/torrentPayload.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 93,
+   "assertsFailed": 0,
+   "stdoutSha": "105921c1e7c590f3",
+   "stdoutLines": 2,
+   "seconds": 0.1
+  },
+  {
+   "file": "common/modules/seasonal/grab/fansubTier.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 5195,
+   "assertsFailed": 0,
+   "stdoutSha": "e43ced2ea4bfb5ef",
+   "stdoutLines": 2,
+   "seconds": 0.2
+  },
+  {
+   "file": "common/modules/seasonal/grab/releaseLine.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 19,
+   "assertsFailed": 0,
+   "stdoutSha": "5c54ca735462b70e",
+   "stdoutLines": 2,
+   "seconds": 0.2
+  },
+  {
+   "file": "scripts/tracker-deadline-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 71,
+   "assertsFailed": 0,
+   "stdoutSha": "6aa4965a51316981",
+   "stdoutLines": 2,
+   "seconds": 0.2
+  },
+  {
+   "file": "common/modules/torrentEpisodes.selftest.mjs",
+   "group": "test:modules",
+   "code": 0,
+   "asserts": 123,
+   "assertsFailed": 0,
+   "stdoutSha": "dcc0cd3672c7be50",
+   "stdoutLines": 2,
+   "seconds": 0.1
+  },
+  {
+   "file": "scripts/benchmark-stages-selftest.mjs",
+   "group": "test:benchmark-stages",
+   "code": 0,
+   "asserts": 46,
+   "assertsFailed": 0,
+   "stdoutSha": "e9aa4740225b81df",
+   "stdoutLines": 2,
+   "seconds": 0.1
+  },
+  {
+   "file": "scripts/strict-decision-canonical-selftest.mjs",
+   "group": "test:benchmark-report",
+   "code": 0,
+   "asserts": 68,
+   "assertsFailed": 0,
+   "stdoutSha": "76eee50e8f57c7b0",
+   "stdoutLines": 2,
+   "seconds": 0.1
+  },
+  {
+   "file": "scripts/prequel-graph-evidence-selftest.mjs",
+   "group": "test:benchmark-report",
+   "code": 0,
+   "asserts": 10,
+   "assertsFailed": 0,
+   "stdoutSha": "de885ba584081b81",
+   "stdoutLines": 2,
+   "seconds": 0.1
+  },
+  {
+   "file": "scripts/benchmark-ledger-headline-selftest.mjs",
+   "group": "test:benchmark-report",
+   "code": 0,
+   "asserts": 22,
+   "assertsFailed": 0,
+   "stdoutSha": "22c8838e4ff4a793",
+   "stdoutLines": 2,
+   "seconds": 0.1
+  },
+  {
+   "file": "scripts/benchmark-scope-selftest.mjs",
+   "group": "test:tv-remediation",
+   "code": 0,
+   "asserts": 11,
+   "assertsFailed": 0,
+   "stdoutSha": "c26d0d3c95afdd8d",
+   "stdoutLines": 2,
+   "seconds": 0.1
+  },
+  {
+   "file": "scripts/benchmark-watchdog-state-selftest.mjs",
+   "group": "test:tv-remediation",
+   "code": 0,
+   "asserts": 19,
+   "assertsFailed": 0,
+   "stdoutSha": "bc6d3bac736ba47b",
+   "stdoutLines": 2,
+   "seconds": 0.1
+  },
+  {
+   "file": "scripts/run-certified-targets-selftest.mjs",
+   "group": "test:ledger-tools",
+   "code": 0,
+   "asserts": 1,
+   "assertsFailed": 0,
+   "stdoutSha": "8acac3e94a97bf22",
+   "stdoutLines": 4,
+   "seconds": 0.1
+  },
+  {
+   "file": "scripts/tv-remediation-ledger-finalize-selftest.mjs",
+   "group": "test:ledger-tools",
+   "code": 0,
+   "asserts": 54,
+   "assertsFailed": 0,
+   "stdoutSha": "02cbcd0737213de9",
+   "stdoutLines": 2,
+   "seconds": 0.1
+  },
+  {
+   "file": "scripts/strict-egress-selftest.mjs",
+   "group": "test:benchmark-report",
+   "code": 0,
+   "asserts": 385,
+   "assertsFailed": 0,
+   "stdoutSha": "8376c1ea1327497e",
+   "stdoutLines": 33,
+   "seconds": 98.3
+  },
+  {
+   "file": "scripts/benchmark-unresolved-run-selftest.mjs",
+   "group": "test:ledger-tools",
+   "code": 0,
+   "asserts": 60,
+   "assertsFailed": 0,
+   "stdoutSha": "30458315e3f1dfb3",
+   "stdoutLines": 2,
+   "seconds": 69.4
+  },
+  {
+   "file": "scripts/autograb-poll-selftest.mjs",
+   "group": "test:providers",
+   "code": 0,
+   "asserts": 65,
+   "assertsFailed": 0,
+   "stdoutSha": "64165ca26b0db668",
+   "stdoutLines": 176,
+   "seconds": 65.3
+  },
+  {
+   "file": "scripts/strict-replay-selftest.mjs",
+   "group": "test:benchmark-report",
+   "code": 0,
+   "asserts": 137,
+   "assertsFailed": 0,
+   "stdoutSha": "d143acb5faca2322",
+   "stdoutLines": 71,
+   "seconds": 52.7
+  },
+  {
+   "file": "common/modules/anime/releaseTitleClean.selftest.mjs",
+   "group": "test:modules",
+   "code": 0,
+   "asserts": 6,
+   "assertsFailed": 0,
+   "stdoutSha": "2d7999b7b48bf36e",
+   "stdoutLines": 2,
+   "seconds": 0
+  },
+  {
+   "file": "common/modules/extensions/resultDedupe.selftest.mjs",
+   "group": "test:modules",
+   "code": 0,
+   "asserts": 12,
+   "assertsFailed": 0,
+   "stdoutSha": "e4bfa214338aeda1",
+   "stdoutLines": 2,
+   "seconds": 0
+  },
+  {
+   "file": "scripts/tv-remediation-ledger.mjs",
+   "args": [
+    "--selftest"
+   ],
+   "group": "test:tv-remediation",
+   "code": 0,
+   "asserts": 50,
+   "assertsFailed": 0,
+   "stdoutSha": "5fd10f2ee8925a9e",
+   "stdoutLines": 2,
+   "seconds": 0
+  },
+  {
+   "file": "scripts/watch-mal-benchmark-selftest.mjs",
+   "group": "test:tv-remediation",
+   "code": 0,
+   "asserts": 4,
+   "assertsFailed": 0,
+   "stdoutSha": "e58bbcb453ab87c5",
+   "stdoutLines": 5,
+   "seconds": 0
+  },
+  {
+   "file": "scripts/benchmark-targeted-scope-selftest.mjs",
+   "group": "test:ledger-tools",
+   "code": 0,
+   "asserts": 33,
+   "assertsFailed": 0,
+   "stdoutSha": "66c75127a84078e6",
+   "stdoutLines": 26,
+   "seconds": 0
+  },
+  {
+   "file": "scripts/seasonal-inspection-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 49,
+   "assertsFailed": 0,
+   "stdoutSha": "67779895a2e1700d",
+   "stdoutLines": 2,
+   "seconds": 18.7
+  },
+  {
+   "file": "scripts/strict-transport-v11-selftest.mjs",
+   "group": "test:benchmark-report",
+   "code": 0,
+   "asserts": 327,
+   "assertsFailed": 0,
+   "stdoutSha": "e5876f022fad4d46",
+   "stdoutLines": 63,
+   "seconds": 18.2
+  },
+  {
+   "file": "scripts/benchmark-networking-stub-selftest.mjs",
+   "group": "test:benchmark-report",
+   "code": 0,
+   "asserts": 11,
+   "assertsFailed": 0,
+   "stdoutSha": "715e0e73edbc6bb2",
+   "stdoutLines": 2,
+   "seconds": 12.5
+  },
+  {
+   "file": "common/modules/seasonal/grab/selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 5537,
+   "assertsFailed": 0,
+   "stdoutSha": "441afa2d900532fd",
+   "stdoutLines": 1526,
+   "seconds": 4.6
+  },
+  {
+   "file": "scripts/inspection-era-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 22,
+   "assertsFailed": 0,
+   "stdoutSha": "c495cf9d5087e4a1",
+   "stdoutLines": 2,
+   "seconds": 3.3
+  },
+  {
+   "file": "scripts/own-numbering-selftest.mjs",
+   "group": "test:catalog-reference",
+   "code": 0,
+   "asserts": 148,
+   "assertsFailed": 0,
+   "stdoutSha": "196983e64bdcaa59",
+   "stdoutLines": 14,
+   "seconds": 3.1
+  },
+  {
+   "file": "common/modules/seasonal/grab/identityAudit.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 1400,
+   "assertsFailed": 0,
+   "stdoutSha": "eaab1b2ea2fe2df5",
+   "stdoutLines": 20,
+   "seconds": 2.5
+  },
+  {
+   "file": "scripts/benchmark-full-run-reconcile-selftest.mjs",
+   "group": "test:ledger-tools",
+   "code": 0,
+   "asserts": 155,
+   "assertsFailed": 0,
+   "stdoutSha": "f2813876a376489d",
+   "stdoutLines": 27,
+   "seconds": 2.1
+  },
+  {
+   "file": "common/modules/seasonal/grab/loneNamedFile.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 33,
+   "assertsFailed": 0,
+   "stdoutSha": "310bc6610209f60a",
+   "stdoutLines": 2,
+   "seconds": 1.8
+  },
+  {
+   "file": "common/modules/seasonal/grab/seadexFailure.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 60,
+   "assertsFailed": 0,
+   "stdoutSha": "c43f1616707c8611",
+   "stdoutLines": 26,
+   "seconds": 2.3
+  },
+  {
+   "file": "common/modules/seasonal/grab/episodeTitledFile.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 26,
+   "assertsFailed": 0,
+   "stdoutSha": "d3d840e884f09323",
+   "stdoutLines": 2,
+   "seconds": 1.4
+  },
+  {
+   "file": "scripts/benchmark-unresolved-supervisor-selftest.mjs",
+   "group": "test:ledger-tools",
+   "code": 0,
+   "asserts": 16,
+   "assertsFailed": 0,
+   "stdoutSha": "9ffcc2b4d543a800",
+   "stdoutLines": 2,
+   "seconds": 2.2
+  },
+  {
+   "file": "scripts/primary-host-concurrency-selftest.mjs",
+   "group": "test:benchmark-report",
+   "code": 0,
+   "asserts": 31,
+   "assertsFailed": 0,
+   "stdoutSha": "4e9e3abf3a628260",
+   "stdoutLines": 12,
+   "seconds": 1.8
+  },
+  {
+   "file": ".local/scripts/strict-autograb-transport.mjs",
+   "args": [
+    "--strict-autograb-transport-selftest"
+   ],
+   "group": "test:tv-remediation",
+   "code": 0,
+   "asserts": 224,
+   "assertsFailed": 0,
+   "stdoutSha": "b70243adac6abb21",
+   "stdoutLines": 2,
+   "seconds": 1.8
+  },
+  {
+   "file": "common/modules/seasonal/grab/packFileSelection.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 32,
+   "assertsFailed": 0,
+   "stdoutSha": "49676d2f9254333e",
+   "stdoutLines": 2,
+   "seconds": 1
+  },
+  {
+   "file": "common/modules/seasonal/grab/continuousPack.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 192,
+   "assertsFailed": 0,
+   "stdoutSha": "79634f8e60f11f7a",
+   "stdoutLines": 2,
+   "seconds": 0.8
+  },
+  {
+   "file": "scripts/benchmark-full-ledger-selftest.mjs",
+   "group": "test:corpus",
+   "code": 0,
+   "asserts": 4407,
+   "assertsFailed": 0,
+   "stdoutSha": "aefe7ba725d91684",
+   "stdoutLines": 30,
+   "seconds": 0.7
+  },
+  {
+   "file": "scripts/animetosho-http-deadline-selftest.mjs",
+   "group": "test:benchmark-report",
+   "code": 0,
+   "asserts": 46,
+   "assertsFailed": 0,
+   "stdoutSha": "77bd21ce9a0ea218",
+   "stdoutLines": 3,
+   "seconds": 1.1
+  },
+  {
+   "file": "common/modules/seasonal/grab/aliasOwnership.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 639,
+   "assertsFailed": 0,
+   "stdoutSha": "f52ab138554e2132",
+   "stdoutLines": 2,
+   "seconds": 0.7
+  },
+  {
+   "file": "common/modules/seasonal/grab/parentSpecialSlot.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 36,
+   "assertsFailed": 0,
+   "stdoutSha": "b7f5ce28a8a8c190",
+   "stdoutLines": 2,
+   "seconds": 0.7
+  },
+  {
+   "file": "scripts/benchmark-prelink-selftest.mjs",
+   "group": "test:replay-performance",
+   "code": 0,
+   "asserts": 593,
+   "assertsFailed": 0,
+   "stdoutSha": "4567ee3755172b1c",
+   "stdoutLines": 2,
+   "seconds": 0.6
+  },
+  {
+   "file": "scripts/identity-offline-selftest.mjs",
+   "group": "test:identity-offline",
+   "code": 0,
+   "asserts": 20,
+   "assertsFailed": 0,
+   "stdoutSha": "08842e40178d7cbb",
+   "stdoutLines": 2,
+   "seconds": 0.5
+  },
+  {
+   "file": "scripts/strict-usenet-fallback-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 66,
+   "assertsFailed": 0,
+   "stdoutSha": "bd2bc4b422c675b5",
+   "stdoutLines": 10,
+   "seconds": 0.6
+  },
+  {
+   "file": "scripts/tv-identity-selftest.mjs",
+   "group": "test:tv-remediation",
+   "code": 0,
+   "asserts": 137,
+   "assertsFailed": 0,
+   "stdoutSha": "dc70a98c8db6dff7",
+   "stdoutLines": 6,
+   "seconds": 0.5
+  },
+  {
+   "file": "common/modules/seasonal/grab/catalogReference.selftest.mjs",
+   "group": "test:catalog-reference",
+   "code": 0,
+   "asserts": 257,
+   "assertsFailed": 0,
+   "stdoutSha": "c217180a540b1d9c",
+   "stdoutLines": 2,
+   "seconds": 0.6
+  },
+  {
+   "file": "common/modules/seasonal/grab/catalogReferenceAbbreviation.selftest.mjs",
+   "group": "test:catalog-reference",
+   "code": 0,
+   "asserts": 19,
+   "assertsFailed": 0,
+   "stdoutSha": "91c013e5e4188487",
+   "stdoutLines": 2,
+   "seconds": 0.6
+  },
+  {
+   "file": "scripts/dead-hash-nzb-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 56,
+   "assertsFailed": 0,
+   "stdoutSha": "9540a1523cabea62",
+   "stdoutLines": 12,
+   "seconds": 0.6
+  },
+  {
+   "file": "scripts/parent-series-route-selftest.mjs",
+   "group": "test:providers",
+   "code": 0,
+   "asserts": 29,
+   "assertsFailed": 0,
+   "stdoutSha": "40c1d48617c19c40",
+   "stdoutLines": 2,
+   "seconds": 0.5
+  },
+  {
+   "file": "common/modules/seasonal/grab/seadexProof.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 100,
+   "assertsFailed": 0,
+   "stdoutSha": "c1eee4c0b88ea23b",
+   "stdoutLines": 266,
+   "seconds": 0.5
+  },
+  {
+   "file": "common/modules/seasonal/grab/listedOwnTitle.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 27,
+   "assertsFailed": 0,
+   "stdoutSha": "7ac91b214a973ee9",
+   "stdoutLines": 2,
+   "seconds": 0.5
+  },
+  {
+   "file": "scripts/folder-identity-selftest.mjs",
+   "group": "test:folder-identity",
+   "code": 0,
+   "asserts": 107,
+   "assertsFailed": 0,
+   "stdoutSha": "9716e1b8a7087c35",
+   "stdoutLines": 4,
+   "seconds": 0.4
+  },
+  {
+   "file": "scripts/usenet-indexers-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 301,
+   "assertsFailed": 0,
+   "stdoutSha": "17d283acb969165f",
+   "stdoutLines": 23,
+   "seconds": 0.5
+  },
+  {
+   "file": "scripts/tv-independent-remake-selftest.mjs",
+   "group": "test:corpus",
+   "code": 1,
+   "asserts": 13,
+   "assertsFailed": 1,
+   "stdoutSha": "e3b0c44298fc1c14",
+   "stdoutLines": 1,
+   "tail": "qual:\n+ actual - expected\n\n+ 'ambiguous'\n- 'contradicted'\n\n    at Function.wrapped [as equal] (file:///work/ari/scripts/shiru-assert-count.mjs:18:22)\n    at file://<ROOT>/scripts/tv-independent-remake-selftest.mjs:42:8 {\n  generatedMessage: true,\n  code: 'ERR_ASSERTION',\n  actual: 'ambiguous',\n  expected: 'contradicted',\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v22.23.1\n",
+   "seconds": 0.5
+  },
+  {
+   "file": "scripts/seeder-liveness-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 179,
+   "assertsFailed": 0,
+   "stdoutSha": "fa86303edcd1f460",
+   "stdoutLines": 2,
+   "seconds": 0.4
+  },
+  {
+   "file": "scripts/unknown-swarm-usenet-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 44,
+   "assertsFailed": 0,
+   "stdoutSha": "932952f4bc40f40f",
+   "stdoutLines": 9,
+   "seconds": 0.4
+  },
+  {
+   "file": "scripts/benchmark-verdict-selftest.mjs",
+   "group": "test:benchmark-report",
+   "code": 0,
+   "asserts": 279,
+   "assertsFailed": 0,
+   "stdoutSha": "89f78f9f3ed52cb9",
+   "stdoutLines": 71,
+   "seconds": 0.4
+  },
+  {
+   "file": "scripts/benchmark-certified-targets-selftest.mjs",
+   "group": "test:ledger-tools",
+   "code": 0,
+   "asserts": 72,
+   "assertsFailed": 0,
+   "stdoutSha": "c3d9e9b0b15f2b3a",
+   "stdoutLines": 14,
+   "seconds": 0.3
+  },
+  {
+   "file": "scripts/modal-autograb-one-pool-selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 6,
+   "assertsFailed": 0,
+   "stdoutSha": "b21f0799a7a007ed",
+   "stdoutLines": 19,
+   "seconds": 0.4
+  },
+  {
+   "file": "scripts/runtime-extra-ownership-selftest.mjs",
+   "group": "test:autograb-delivery",
+   "code": 0,
+   "asserts": 56,
+   "assertsFailed": 0,
+   "stdoutSha": "76d0596af4a91602",
+   "stdoutLines": 2,
+   "seconds": 0.4
+  },
+  {
+   "file": "scripts/tv-title-owned-marker-selftest.mjs",
+   "group": "test:tv-remediation",
+   "code": 0,
+   "asserts": 30,
+   "assertsFailed": 0,
+   "stdoutSha": "9c5050af17d3e5f6",
+   "stdoutLines": 2,
+   "seconds": 0.3
+  },
+  {
+   "file": "scripts/derivative-pack-selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 30,
+   "assertsFailed": 0,
+   "stdoutSha": "2f05130cab1ead79",
+   "stdoutLines": 2,
+   "seconds": 0.3
+  },
+  {
+   "file": "common/modules/seasonal/grab/unmeasuredSeeders.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 23,
+   "assertsFailed": 0,
+   "stdoutSha": "ca509b626c255c54",
+   "stdoutLines": 60,
+   "seconds": 0.3
+  },
+  {
+   "file": "common/modules/seasonal/grab/durationVeto.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 134,
+   "assertsFailed": 0,
+   "stdoutSha": "5f37cc0212920b0d",
+   "stdoutLines": 2,
+   "seconds": 0.3
+  },
+  {
+   "file": "scripts/release-index-client-selftest.mjs",
+   "group": "test:catalog-reference",
+   "code": 0,
+   "asserts": 67,
+   "assertsFailed": 0,
+   "stdoutSha": "79f0b753c8437b0c",
+   "stdoutLines": 2,
+   "seconds": 0.2
+  },
+  {
+   "file": "scripts/health-over-size-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 58,
+   "assertsFailed": 0,
+   "stdoutSha": "5eec2f4e4ace84d3",
+   "stdoutLines": 2,
+   "seconds": 0.2
+  },
+  {
+   "file": "scripts/past-count-last-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 35,
+   "assertsFailed": 0,
+   "stdoutSha": "c70ad8ab8af5e8ef",
+   "stdoutLines": 2,
+   "seconds": 0.3
+  },
+  {
+   "file": "scripts/egress-pool-selftest.mjs",
+   "group": "test:benchmark-report",
+   "code": 0,
+   "asserts": 994,
+   "assertsFailed": 0,
+   "stdoutSha": "0cff0a0e36ee120e",
+   "stdoutLines": 2,
+   "seconds": 0.2
+  },
+  {
+   "file": "client/lib/seasonalInspectionCache.selftest.mjs",
+   "group": "test:catalog-reference",
+   "code": 0,
+   "asserts": 45,
+   "assertsFailed": 0,
+   "stdoutSha": "367c542c8661b5d1",
+   "stdoutLines": 2,
+   "seconds": 0.2
+  },
+  {
+   "file": "scripts/possibly-inaccurate-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 19,
+   "assertsFailed": 0,
+   "stdoutSha": "f959459b1ed440b0",
+   "stdoutLines": 2,
+   "seconds": 0.2
+  },
+  {
+   "file": "scripts/e3-held-return-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 14,
+   "assertsFailed": 0,
+   "stdoutSha": "332c56240d560316",
+   "stdoutLines": 2,
+   "seconds": 0.2
+  },
+  {
+   "file": "common/modules/torrentDelivery.selftest.mjs",
+   "group": "test:modules",
+   "code": 0,
+   "asserts": 23,
+   "assertsFailed": 0,
+   "stdoutSha": "9abaed453b6c66eb",
+   "stdoutLines": 2,
+   "seconds": 0.2
+  },
+  {
+   "file": "scripts/strict-transient-retry-selftest.mjs",
+   "group": "test:benchmark-report",
+   "code": 0,
+   "asserts": 53,
+   "assertsFailed": 0,
+   "stdoutSha": "2c13f8d9813e012c",
+   "stdoutLines": 9,
+   "seconds": 0.2
+  },
+  {
+   "file": "common/modules/seasonal/grab/modalSectionsHold.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 14,
+   "assertsFailed": 0,
+   "stdoutSha": "7bfb725bb3f00b7a",
+   "stdoutLines": 2,
+   "seconds": 0.1
+  },
+  {
+   "file": "common/modules/seasonal/grab/viewingFactors.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 76,
+   "assertsFailed": 0,
+   "stdoutSha": "5dc162eb3524f8e2",
+   "stdoutLines": 13,
+   "seconds": 0.1
+  },
+  {
+   "file": "scripts/nzb-client-report-selftest.mjs",
+   "group": "test:verified-selection",
+   "code": 0,
+   "asserts": 47,
+   "assertsFailed": 0,
+   "stdoutSha": "67fc17d82574fa13",
+   "stdoutLines": 7,
+   "seconds": 0.1
+  },
+  {
+   "file": "electron/src/main/seasonal/usenetFetch.selftest.mjs",
+   "group": "test:providers",
+   "code": 0,
+   "asserts": 25,
+   "assertsFailed": 0,
+   "stdoutSha": "521253eee227fe02",
+   "stdoutLines": 2,
+   "seconds": 0.1
+  },
+  {
+   "file": "scripts/title-cache-selftest.mjs",
+   "group": "test:replay-performance",
+   "code": 0,
+   "asserts": 1386,
+   "assertsFailed": 0,
+   "stdoutSha": "e19568c23d3cfd94",
+   "stdoutLines": 2,
+   "seconds": 0.1
+  },
+  {
+   "file": "scripts/provider-health-selftest.mjs",
+   "group": "test:tv-remediation",
+   "code": 0,
+   "asserts": 46,
+   "assertsFailed": 0,
+   "stdoutSha": "27fa4445c19d687d",
+   "stdoutLines": 2,
+   "seconds": 0.1
+  },
+  {
+   "file": "common/modules/seasonal/grab/replayCache.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 65,
+   "assertsFailed": 0,
+   "stdoutSha": "4c3530b69b4be8f6",
+   "stdoutLines": 2,
+   "seconds": 0.1
+  },
+  {
+   "file": "scripts/scrape-fansubdb.selftest.mjs",
+   "group": "test:seasonal",
+   "code": 0,
+   "asserts": 45,
+   "assertsFailed": 0,
+   "stdoutSha": "058d544f6302919d",
+   "stdoutLines": 2,
+   "seconds": 0.1
+  },
+  {
+   "file": "client/lib/catalogReferenceFetch.selftest.mjs",
+   "group": "test:catalog-reference",
+   "code": 0,
+   "asserts": 21,
+   "assertsFailed": 0,
+   "stdoutSha": "d52b953b3e1fcd6d",
+   "stdoutLines": 2,
+   "seconds": 0
+  },
+  {
+   "file": "scripts/runtime-ownership-acquisition-selftest.mjs",
+   "group": "test:autograb-delivery",
+   "code": 0,
+   "asserts": 44,
+   "assertsFailed": 0,
+   "stdoutSha": "8cc3699128028b21",
+   "stdoutLines": 2,
+   "seconds": 0.1
+  },
+  {
+   "file": "scripts/nyaa-hash-existence-selftest.mjs",
+   "group": "test:providers",
+   "code": 0,
+   "asserts": 103,
+   "assertsFailed": 0,
+   "stdoutSha": "565b54c95ac2da49",
+   "stdoutLines": 2,
+   "seconds": 0.1
+  },
+  {
+   "file": "scripts/benchmark-seeder-trace-selftest.mjs",
+   "group": "test:benchmark-report",
+   "code": 0,
+   "asserts": 85,
+   "assertsFailed": 0,
+   "stdoutSha": "64cf62894d0f5b7e",
+   "stdoutLines": 2,
+   "seconds": 0.1
+  },
+  {
+   "file": "scripts/torrent-store-selftest.mjs",
+   "group": "test:benchmark-report",
+   "code": 0,
+   "asserts": 49,
+   "assertsFailed": 0,
+   "stdoutSha": "387c12c7f6a88777",
+   "stdoutLines": 2,
+   "seconds": 0.1
+  },
+  {
+   "file": "scripts/benchmark-release-index-selftest.mjs",
+   "group": "test:benchmark-report",
+   "code": 0,
+   "asserts": 20,
+   "assertsFailed": 0,
+   "stdoutSha": "30f94067b3de45aa",
+   "stdoutLines": 2,
+   "seconds": 0.1
+  },
+  {
+   "file": "scripts/benchmark-streaming-io-selftest.mjs",
+   "group": "test:replay-performance",
+   "code": 0,
+   "asserts": 10,
+   "assertsFailed": 0,
+   "stdoutSha": "dd3993c5462c9ece",
+   "stdoutLines": 2,
+   "seconds": 0.1
+  },
+  {
+   "file": "scripts/tv-retained-metadata-selftest.mjs",
+   "group": "test:tv-remediation",
+   "code": 0,
+   "asserts": 11,
+   "assertsFailed": 0,
+   "stdoutSha": "59dec57cccc117df",
+   "stdoutLines": 2,
+   "seconds": 0.1
+  },
+  {
+   "file": "scripts/benchmark-targeted-ledger-reconcile-selftest.mjs",
+   "group": "test:ledger-tools",
+   "code": 0,
+   "asserts": 12,
+   "assertsFailed": 0,
+   "stdoutSha": "5645a4979787343c",
+   "stdoutLines": 3,
+   "seconds": 0.1
+  },
+  {
+   "file": "scripts/benchmark-negative-mapping-refresh-selftest.mjs",
+   "group": "test:ledger-tools",
+   "code": 0,
+   "asserts": 23,
+   "assertsFailed": 0,
+   "stdoutSha": "b179b2fa97d5cb9d",
+   "stdoutLines": 35,
+   "seconds": 0
+  },
+  {
+   "file": "common/modules/seasonal/grab/episodeMapping.parentSpecial.selftest.mjs",
+   "group": "extra",
+   "code": 0,
+   "asserts": 21,
+   "assertsFailed": 0,
+   "stdoutSha": "2962a8fe13e9eb39",
+   "stdoutLines": 2,
+   "seconds": 0.1
+  }
+ ]
+}

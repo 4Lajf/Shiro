@@ -1,0 +1,42 @@
+{
+ "job": "ri-selftests-pristine-server-1114-494f08b4-1114-0035",
+ "sandboxIds": [
+  "2256ce3c-5ff1-4636-90a9-20865422c11a",
+  "e7383949-e6a7-4935-a28c-3d7fd336ab64"
+ ],
+ "sweptAtEnd": 1,
+ "commit": "494f08b46ffa400a667f6e2a9aa95fe24cb2f084",
+ "wall_s": 341,
+ "billed_s": 454.6,
+ "spend_usd": 0.041,
+ "boxes": {
+  "1": {
+   "box": 1,
+   "tests": 80,
+   "setup_s": 9.2,
+   "rc": "0",
+   "billed_s": 115.1
+  },
+  "0": {
+   "box": 0,
+   "tests": 78,
+   "setup_s": 7.4,
+   "rc": "0",
+   "indexRc": "0",
+   "billed_s": 339.5
+  }
+ },
+ "summary": {
+  "commit": "494f08b46ffa400a667f6e2a9aa95fe24cb2f084",
+  "shiruSource": "201cc3e0977df22d22b65c4826680acf9562b11d",
+  "tests": 158,
+  "finished": 158,
+  "complete": true,
+  "passed": 155,
+  "assertsTotal": 84546,
+  "infra": []
+ },
+ "check": {
+  "rc": 0
+ }
+}

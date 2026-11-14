@@ -211,6 +211,10 @@ class Maker:
         cfg.update({'app_repo': str(self.app), 'server_repo': str(self.server), 'weekend_branch': 'weekend',
                     'freeze_main': True, 'remote': 'origin', 'scratch_root': str(self.root / 'proofs'),
                     'pool_dir': str(self.root / 'no-pool')})
+        # Level 3 was built before the train (14 Nov) and is not run (R401): its chats land by merging and pushing the
+        # weekend line themselves (START-HERE.md), so the train-only landing rule is off here (gate.py's switch for
+        # practice runs). Moving level 3 onto the train is left for when it is run.
+        cfg['only_train_lands'] = False
         self.write_json(self.kit / 'config.json', cfg)
         items = [{k: v for k, v in i.items() if not k.startswith('_')} for i in practice.ITEMS]
         self.write_json(self.kit / 'weekend-list.json', {'base': base, 'items': items})

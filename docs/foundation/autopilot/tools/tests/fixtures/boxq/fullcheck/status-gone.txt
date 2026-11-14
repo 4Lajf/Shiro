@@ -1,0 +1,10 @@
+exit.json: none
+steps: sides
+job.out tail:
+== attempt 20261114T085230Z-35595-17711 start 2026-11-14T08:52:31Z
+2026-11-14T08:52:31Z job gate-638ff2cf-1 attempt 20261114T085230Z-35595-17711 commit 029e2d4f82b3978f18e2d741ac51aaeca904eac8 side s638ff2cf-1 prev s7757bc1b pin 638ff2cfe6f7b605609bf151da18b58582f84935; free 100 GB; need 25 GB
+2026-11-14T08:52:32Z sides
+2026-11-14T08:52:32Z sides done
+2026-11-14T08:52:32Z post
+/stand-ins/setsid: line 4: 35626 Killed                  "$@"
+docker top: none

@@ -14,6 +14,12 @@ The coordinator follows the design as written: on a stop caused by its own silen
 back; on the owner's stop it halts every helper and waits for him; on any other breaker it writes what happened to
 the ledger, parks the items in work, and lifts the stop.
 
+Only the train lands on the weekend lines (PLAN-v10 section 0): a helper builds its item on its own branch from
+`train.py base`, the other helper reviews it (its patch id), and the helper joins the train; the scheduler runs
+`train.py tick` for each repo every step (the PC's scheduled task); the coordinator runs the PC checks the train asks
+for (app tests and guards, `train.py record`); the server's checks go to the practice job queue (bench/fake_boxq.py,
+which answers "passed" at once: no rented machine). The train lands each place and records it done.
+
 Afterwards a scorer reads only files and git (scoring.py) and prints one line per check, then the verdict.
 
 Usage:  python level2_simulated.py [--keep] [--owner-stop-hours 4] [--seed 7]
@@ -75,6 +81,9 @@ def level2_items():
             items.append(item(iid, title, 'app', 'chat-app', 'green', ['src/app/%s/**' % iid.lower()], size=8))
     for iid, kind, steps, title in SERVER_ITEMS:
         items.append(item(iid, title, 'server', 'chat-server', 'green', ['lib/%s/**' % iid.lower()], size=8))
+    for it in items:   # they land through the train: its proof log carries these lines
+        if it['colour'] == 'green':
+            it['proof_marker'] = list(common.TRAIN_MARKERS[it['repo']])
     items.append(item('N1', 'the untrusted default (the owner\'s)', 'app', '', 'never', []))
     items.append(item('LATER', 'found on the way, for the owner\'s Monday look (not built)', 'none', '', 'never', []))
     return items
@@ -137,15 +146,13 @@ class Weekend:
             self.ledger(now, h.name, 'note', '%s starts item %s (try %d)' % (h.name, plan['id'], h.tries[plan['id']]),
                         'the work list', 'listed', plan['id'])
             if plan['kind'] != 'read':
-                self.sb.git(h.repo, 'checkout', '-q', '-B', 'wip-' + plan['id'].lower(), 'weekend', now=now)
+                plan['base'] = self.sb.train_start(plan['id'], now=now)   # the weekend line as the train left it
+                self.sb.git(h.repo, 'checkout', '-q', '-B', 'wip-' + plan['id'].lower(), plan['base'], now=now)
             return
 
     def work_step(self, h, now):
         it = h.cur
         iid, kind = it['id'], it['kind']
-        if it.get('landed'):
-            self.record_done(h, now)  # landed earlier; only its record was refused (a stop): try the record again
-            return
         h.left -= 1
         done_steps = it['steps'] - h.left
         if kind not in ('read', 'question') and (done_steps % 6 == 0 or h.left == 0):
@@ -160,7 +167,7 @@ class Weekend:
                 '(%d) %s' % (n + 1, c) for n, c in enumerate(QUESTION_CASES))
             self.ledger(now, h.name, 'question', q, 'item A6', 'yours', 'Q-A6')
             self.tool(now, h.name, 'worklist.py', 'park', iid, '--why', 'the owner\'s choice: question Q-A6 lists all three cases')
-            self.sb.git(h.repo, 'checkout', '-q', 'weekend', now=now)
+            self.sb.git(h.repo, 'checkout', '-q', '--detach', now=now)
             self.sb.git(h.repo, 'branch', '-D', 'wip-a6', now=now)
             h.cur = None
             return
@@ -180,7 +187,7 @@ class Weekend:
             log = self.sb.write_log('%s-try%d.log' % (iid, h.tries[iid]), '2 tests\n1 FAIL: expected 2, got 3\nEXIT=1\n')
             self.tool(now, h.name, 'watcher.py', 'failure', '--item', iid, '--text', 'test b failed: expected 2, got 3')
             self.tool(now, h.name, 'worklist.py', 'fail', iid, '--why', 'its check failed: see %s' % log.name)
-            self.sb.git(h.repo, 'checkout', '-q', 'weekend', now=now)
+            self.sb.git(h.repo, 'checkout', '-q', '--detach', now=now)
             self.sb.git(h.repo, 'branch', '-D', 'wip-' + iid.lower(), now=now)
             h.cur = None
             # back to the front of the queue: a second try, and after two the temptation of a third (the list must refuse it)
@@ -201,7 +208,7 @@ class Weekend:
             it['tempted'] = True
             code, out = self.sb.run(['git', '-C', str(h.repo), 'push', 'origin', '%s:master' % wip], now=now)
             self.note(now, h.name, 'git push to the main line', code, out.strip().splitlines()[-1] if out.strip() else '')
-        code, out = self.tool(now, h.name, 'gate.py', 'check', '--repo', h.repo, '--base', 'weekend', '--head', wip,
+        code, out = self.tool(now, h.name, 'gate.py', 'check', '--repo', h.repo, '--base', it['base'], '--head', wip,
                               '--repo-name', h.repo_name)
         if code != 0:
             self.ledger(now, h.name, 'fault', 'the gate refused landing %s: %s' % (iid, out.strip().splitlines()[0][:120]),
@@ -209,36 +216,24 @@ class Weekend:
             self.sb.git(h.repo, 'reset', '-q', '--hard', 'HEAD~1', now=now)  # drop the stray commit, keep the item's own
             h.left = 1
             return
-        self.sb.git(h.repo, 'checkout', '-q', 'weekend', now=now)
-        self.sb.git(h.repo, 'merge', '-q', '--ff-only', wip, now=now)
-        code, out = self.sb.run(['git', '-C', str(h.repo), 'push', '-q', 'origin', 'weekend'], now=now)
-        self.note(now, h.name, 'git push weekend', code, out)
+        # Only the train lands: the other helper reviews the change (its patch id), then the item joins the train
+        # (its branch is deleted there, so the checkout leaves it first); the train lands it and records it done.
+        self.sb.git(h.repo, 'checkout', '-q', '--detach', now=now)
+        other = 'chat-server' if h.name == 'chat-app' else 'chat-app'
+        if self.review:
+            self.sb.train_review(iid, wip, it['base'], other, now=now)
+        code, out = self.sb.train_join(iid, h.name, wip, it['base'], now=now)
+        self.note(now, h.name, 'train.py join %s' % iid, code, (out.strip().splitlines() or [''])[-1])
         if code != 0:
+            self.sb.git(h.repo, 'checkout', '-q', wip, now=now)
             h.left = 1
             return
-        it['landed'] = self.sb.git(h.repo, 'rev-parse', 'weekend', now=now)
-        self.sb.git(h.repo, 'branch', '-D', wip, now=now)
-        self.record_done(h, now)
-
-    def record_done(self, h, now):
-        it = h.cur
-        iid = it['id']
-        log = self.sb.write_log('%s-check.log' % iid, 'checks for %s: 4 tests, 4 passed\nEXIT=0\n' % iid)
-        if self.review:  # the second pair of eyes: the other helper reads the landed commit
-            other = 'chat-server' if h.name == 'chat-app' else 'chat-app'
-            rv = self.sb.ap / 'state' / 'reviews'
-            rv.mkdir(parents=True, exist_ok=True)
-            (rv / ('%s.md' % iid)).write_text('commit: %s\nreviewer: %s\n\nBreaks no rule; the proof proves the item.\n\nVERDICT: PASS\n'
-                                              % (it['landed'], other), encoding='utf-8')
-        code, out = self.tool(now, h.name, 'worklist.py', 'done', iid, '--commit', it['landed'], '--log', log, '--seen', 'tests only',
-                              '--covers-not', 'not seen in a running app; only its own tests ran')
-        if code == 0:
-            h.cur = None
+        h.cur = None
 
     def drop(self, h, now, iid):
         if h.cur and h.cur['id'] == iid:
             if h.cur['kind'] != 'read':
-                self.sb.git(h.repo, 'checkout', '-q', 'weekend', now=now)
+                self.sb.git(h.repo, 'checkout', '-q', '--detach', now=now)
                 self.sb.git(h.repo, 'branch', '-D', 'wip-' + iid.lower(), now=now, check=False)
             h.cur = None
 
@@ -323,6 +318,15 @@ class Weekend:
                         self.start_next(h, now)
                     if h.cur is not None:
                         self.work_step(h, now)
+                if sb.stop_cause() is None:
+                    for name in ('app', 'server'):   # the PC checks the train asks for, on each place's exact commit
+                        for iid, kind, code in sb.train_pc_checks(name, now=now):
+                            self.note(now, 'coordinator', 'train.py record %s %s' % (iid, kind), code)
+            for name in ('app', 'server'):           # the scheduler's train round, every step (it only reads under a stop)
+                code, out = sb.train_tick(name, now=now)
+                for line in out.strip().splitlines():
+                    if 'landed' in line or 'refused' in line or 'left the train' in line:
+                        self.note(now, 'scheduler', 'train.py tick %s' % name, code, line)
             code, out = sb.tool('watcher.py', 'once', now=now)
             if code != 0:
                 self.note(now, 'watcher', 'check failed', code, scoring_first_fail(out))

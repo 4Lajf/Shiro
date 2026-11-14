@@ -1,0 +1,51 @@
+== docker
+PASS docker daemon 29.9.2
+Docker Compose version v5.6.1
+PASS docker compose config (the file Coolify reads)
+PASS docker compose config with the test override
+== build
+PASS build index + web in 67 s (log: logs/build.log)
+ritest-index:latest 1.04GB
+ritest-data:latest 1.04GB
+ritest-web:latest 112MB
+== production-only modules load
+PASS every package the entrypoint's modules import is installed: check-image-imports: 5 entry files, 296 modules traced, 0 missing packages
+PASS the index's preloads start with Decodo on (fake settings): "egresses":10
+== fixture copied into the volume like seed-data.sh
+PASS compose create (volume ritest_ri-data)
+PASS fixture: {"fixture":"fixture-1","target":900050,"data":"/data","ids":[900001,900002,902049],"shiru":"308d89c83b57"}
+PASS seed copy into the volume: 60K	/data
+== start and health
+PASS compose up
+PASS web healthy (healthy) after 6 s
+PASS no separate crawl container (the crawl runs in the index process)
+FAIL index healthy (unhealthy) after 909 s
+PASS index heap is the compose default 8192 MB: settings: heap 8192 MB (RI_HEAP_MB)
+== routes through the web service
+PASS GET /web-healthz 200
+FAIL GET /latest.json 502 from index
+FAIL GET /health.json 502 from index
+FAIL GET /anime/anilist/900001/1.json 502 from index
+FAIL static episode file carries access-control-allow-origin: *
+FAIL served rows carry nyaaTrusted per source (eps 1-5: none none none none none)
+FAIL episode file compressed on request ()
+PASS episode file decoded equals the plain file ()
+FAIL episode file may be used 5 minutes stale while it is refetched
+FAIL an episode's complete list is served from its one compressed copy, no plain file on the disk (502; )
+FAIL a client that asks for no encoding still gets the gzip copy, named as gzip (502; 0 bytes against  plain)
+FAIL an episode with no complete list file is not answered by that route (502)
+FAIL the feed is not kept stale
+PASS keep-to-https is sent under the production name on /latest.json
+PASS keep-to-https is not sent under another name on /latest.json
+PASS keep-to-https is sent under the production name on /anime/anilist/900001/1.json
+PASS keep-to-https is not sent under another name on /anime/anilist/900001/1.json
+PASS keep-to-https is sent under the production name on /status
+PASS keep-to-https is not sent under another name on /status
+PASS keep-to-https is sent under the production name on /
+PASS keep-to-https is not sent under another name on /
+FAIL the index reads Caddy's counts on the internal port
+PASS the counts are not on the public site (502)
+PASS the web container carries the proxy's spare-connection labels for both addresses (4096, 4096)
+FAIL POST /rank for an episode never judged: 502, still being looked up ()
+PASS POST /rank for a judged episode with no snapshot yet is answered as before, not looked up (502: )
+FAIL POST /rank for an episode with a snapshot is made from it (502 502, ; )

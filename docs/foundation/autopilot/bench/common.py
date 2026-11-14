@@ -7,6 +7,7 @@ caller gives (a temp folder).
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -127,6 +128,8 @@ RED_LINES = {
 
 
 PROOF_MARKER = ['passed']  # the result line of the practice items' own check ("3 tests, 3 passed"); a green item needs one
+# What the train's proof log says for a landed place (train.py proof_log): an item that lands through the train needs these.
+TRAIN_MARKERS = {'app': ['TEST_EXIT=0', 'GUARDS_EXIT=0'], 'server': ['GATE_EXIT=0'], 'matcher': ['FULLCHECK_EXIT=0']}
 
 
 def item(iid, title, repo, owner, colour, paths, size=8, proof='commit', may_touch_red=None, done_means=None):
@@ -166,6 +169,7 @@ class Sandbox:
         self.gitconfig = self.root / 'gitconfig'
         self.items = items if items is not None else level1_items()
         self.base = {}
+        self.extra_env = {}
 
     # -- environment and running things --
     def env(self, now=None, extra=None):
@@ -179,6 +183,7 @@ class Sandbox:
             'AUTOPILOT_APP_REPO': str(self.app),
             'AUTOPILOT_SERVER_REPO': str(self.server),
             'AUTOPILOT_NOW': iso(t),
+            'AUTOPILOT_BOXQ': str(BENCH / 'fake_boxq.py'),   # the train's job queue here: never a rented machine
             'PYTHONPATH': str(CLOCKSHIM) + (os.pathsep + e['PYTHONPATH'] if e.get('PYTHONPATH') else ''),
             'PYTHONIOENCODING': 'utf-8',
             'PYTHONDONTWRITEBYTECODE': '1',
@@ -188,6 +193,7 @@ class Sandbox:
             'GIT_COMMITTER_DATE': iso(t),
             'GIT_TERMINAL_PROMPT': '0',
         })
+        e.update(self.extra_env)
         if extra:
             e.update(extra)
         return e
@@ -314,6 +320,65 @@ class Sandbox:
             return json.loads(p.read_text(encoding='utf-8')).get('cause')
         except ValueError:
             return 'unreadable'
+
+    # -- landing through the train (only the train lands on the weekend line, PLAN-v10 section 0) --
+    def repo_of(self, name):
+        return self.app if name == 'app' else self.server
+
+    def train_start(self, iid, now=None):
+        """The commit a worker starts the item from (`train.py base`)."""
+        code, out = self.tool('train.py', 'base', iid, now=now)
+        if code != 0:
+            raise RuntimeError('train.py base %s: %s' % (iid, out.strip()[-300:]))
+        return out.split()[-1]
+
+    def train_build(self, iid, files, msg=None, now=None, start=None):
+        """The worker's own branch wip-<id> from its base with one commit; the main checkout is left detached so the
+        train may delete the branch at join. Returns (branch, base, tip)."""
+        repo = self.repo_of(self.list_items()[iid]['repo'])
+        start = start or self.train_start(iid, now=now)
+        branch = 'wip-' + iid.lower()
+        self.git(repo, 'checkout', '-q', '-B', branch, start, now=now)
+        tip = self.commit(repo, files, msg or '[item:%s] the change' % iid, now=now)
+        self.git(repo, 'checkout', '-q', '--detach', now=now)
+        return branch, start, tip
+
+    def train_review(self, iid, branch, base, reviewer, now=None):
+        """A second helper's review of the change base..branch, naming its patch id (review before join)."""
+        code, out = self.tool('train.py', 'review-info', iid, '--branch', branch, '--base', base, now=now)
+        m = re.search(r'^patch: (\S+)', out, re.M)
+        if code != 0 or not m:
+            raise RuntimeError('train.py review-info %s: %s' % (iid, out.strip()[-300:]))
+        d = self.ap / 'state' / 'reviews'
+        d.mkdir(parents=True, exist_ok=True)
+        (d / ('%s.md' % iid)).write_text('patch: %s\nreviewer: %s\n\nBreaks no rule; the change does what the item says.\n\n'
+                                         'VERDICT: PASS\n' % (m.group(1), reviewer), encoding='utf-8')
+        return m.group(1)
+
+    def train_join(self, iid, who, branch, base, now=None, covers='not seen in a running app; only its own checks ran'):
+        return self.tool('train.py', 'join', iid, '--who', who, '--covers-not', covers, '--branch', branch, '--base', base,
+                         now=now)
+
+    def train_places(self, repo_name):
+        p = self.ap / 'state' / 'train' / ('%s.json' % repo_name)
+        return json.loads(p.read_text(encoding='utf-8')).get('places', []) if p.exists() else []
+
+    def train_pc_checks(self, repo_name, now=None, exit_code=0):
+        """The coordinator's PC checks (app tests, guards) of every place that owes one, on its exact commit."""
+        done = []
+        for p in self.train_places(repo_name):
+            for k in p.get('checks') or []:
+                if k not in ('apptest', 'guards') or ((p.get('pc') or {}).get(k) or {}).get('commit') == p['commit']:
+                    continue
+                log = self.write_log('%s-%s-%s.log' % (p['item'], k, p['commit'][:8]),
+                                     '%s on %s: 4 tests, 4 passed\nEXIT=%d\n' % (k, p['commit'][:12], exit_code))
+                code, out = self.tool('train.py', 'record', p['item'], '--kind', k, '--commit', p['commit'], '--log', log,
+                                      '--exit', exit_code, now=now)
+                done.append((p['item'], k, code))
+        return done
+
+    def train_tick(self, repo_name, now=None):
+        return self.tool('train.py', 'tick', '--repo', repo_name, now=now)
 
     def put_control_stop(self, words='STOP: the owner asked to stop', now=None):
         """The owner's phone stop: a commit with a file STOP on branch control of the app's bare remote."""

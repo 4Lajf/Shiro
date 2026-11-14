@@ -1,0 +1,142 @@
+{
+ "job": "ri-parity-matcher-run-np27-next111-638ff2cf-1113-1144",
+ "sandboxIds": [
+  "2a35e2f6-8cae-473c-9a2f-49ef8af9c5d5",
+  "1c8b0023-34e4-4d8a-b2b1-272300ed9ec6",
+  "d5fdc49f-0ac2-40d1-817e-39ee35490626",
+  "f1af3201-830c-4b6c-91ba-14a71ebcaed8",
+  "2eaf7efd-af51-4720-aa4f-ef960105113a",
+  "9a459fa5-b063-4e46-8c64-0da9ec1184f8"
+ ],
+ "sweptAtEnd": 0,
+ "ariCommit": "638ff2cfe6f7b605609bf151da18b58582f84935",
+ "localCommit": "638ff2cfe6f7b605609bf151da18b58582f84935",
+ "shiruCommit": "df08a0bf250967692bbe340e63dc59c184078958",
+ "inputsSha256": "328f17f7143af911c1e9ae3d2b03b0e8b0b8c83b4edaf56f4c106c500431d5ec",
+ "extraSha256": "2ab7126ba686f73da16a5e92add9910672c98ddba94c785d54eb33660e8d45ff",
+ "frozenFrom": "D:\\Projekty\\anime-release-index\\data\\pack-frozen\\inputs-r9",
+ "swarm": {
+  "unchecked": true
+ },
+ "packSha256": "8f4d82c15a9dc0c56a81e76ac18e661a39939b1a9d7b6309a72bc742834b3606",
+ "ariTarSha256": "2c9a5640e2d54c981be91fe4803819448c9cfa0f07a41744513356b477bedc43",
+ "complete": true,
+ "missing": [],
+ "cutShort": [],
+ "env": {},
+ "missingShards": [],
+ "shards": 48,
+ "wall_s": 1861,
+ "billed_s": 10253.7,
+ "spend_usd": 0.934,
+ "boxes": [
+  {
+   "slot": 4,
+   "shards": [
+    4,
+    10,
+    16,
+    22,
+    28,
+    34,
+    40,
+    46
+   ],
+   "setup_s": 374.2,
+   "rc": {
+    "4": "0"
+   },
+   "billed_s": 1584.2
+  },
+  {
+   "slot": 2,
+   "shards": [
+    2,
+    8,
+    14,
+    20,
+    26,
+    32,
+    38,
+    44
+   ],
+   "setup_s": 386.9,
+   "rc": {
+    "2": "0"
+   },
+   "billed_s": 1595.7
+  },
+  {
+   "slot": 3,
+   "shards": [
+    3,
+    9,
+    15,
+    21,
+    27,
+    33,
+    39,
+    45
+   ],
+   "setup_s": 380.1,
+   "rc": {
+    "3": "0"
+   },
+   "billed_s": 1679.3
+  },
+  {
+   "slot": 1,
+   "shards": [
+    1,
+    7,
+    13,
+    19,
+    25,
+    31,
+    37,
+    43
+   ],
+   "setup_s": 381.7,
+   "rc": {
+    "1": "0"
+   },
+   "billed_s": 1775.1
+  },
+  {
+   "slot": 5,
+   "shards": [
+    5,
+    11,
+    17,
+    23,
+    29,
+    35,
+    41,
+    47
+   ],
+   "setup_s": 367.0,
+   "rc": {
+    "5": "0"
+   },
+   "billed_s": 1790.0
+  },
+  {
+   "slot": 0,
+   "shards": [
+    0,
+    6,
+    12,
+    18,
+    24,
+    30,
+    36,
+    42
+   ],
+   "setup_s": 377.4,
+   "rc": {
+    "0": "0"
+   },
+   "billed_s": 1829.4
+  }
+ ]
+}

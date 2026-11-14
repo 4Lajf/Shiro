@@ -33,10 +33,10 @@ Where these rules and `05-how-we-work.md` differ, his later words win. On 13 Nov
 - Why: promised follow-ups were parked as "needs your OK" instead of done.
 - WRITTEN ONLY.
 
-**1.4 Few chats, and "stop" stops all of them at once.** One coordinator; at most one chat per area (app, server, matcher); a second chat only for a piece of the picked item, ended when that piece is on `master`. No chat starts another chat. When he says stop, every chat is interrupted at once, not sent a message to read later.
-- His words: "stop all of the work for now?" and then "i see some chats still going" (2026-11-13, checked)
+**1.4 Chats are started by the coordinator only, and "stop" stops all of them at once.** One coordinator. Outside the weekend: at most one chat per area (app, server, matcher); a second chat only for a piece of the picked item, ended when that piece is on `master`. On the parallel weekend (R402): several chats per area, as many as usage allows; only the coordinator starts and stops worker and reviewer chats (`autopilot/tools/chats.py`), no other chat starts a chat. When he says stop, every chat is interrupted at once, not sent a message to read later.
+- His words: "stop all of the work for now?" and then "i see some chats still going" (2026-11-13, checked); "use how mych chats you want" (2026-11-14, from `02-decisions.md`) · R402
 - Why: on 2 Nov 48 chats ran in one day and on 3 Nov 38; on 13 Nov two chats kept working after his stop until he saw them.
-- WRITTEN ONLY.
+- On the weekend, ENFORCED BY the watcher: on his STOP and on every breaker but a usage stop it runs `chats.py stop --workers` itself (every worker and reviewer chat, never the coordinator), tested by the kit's tests and bench level 1 (14 Nov), not in a real run. That only the coordinator starts chats: WRITTEN ONLY.
 
 **1.5 Read every point of his message and answer all of it.** Start what you mention. Continue a run instead of starting it over.
 - His words: "read my messages in detail and respond to them in full" (2026-11-02, checked); "i dont want fresh FULL run i want ot continue where you ended" (2026-11-02, from a memory note) · R195
@@ -308,7 +308,7 @@ Where these rules and `05-how-we-work.md` differ, his later words win. On 13 Nov
 **7.1 One heavy run on the PC at a time.** A whole test run, an app build or a look in a built app gets the PC to itself. Before starting one, list running node processes and the processor load (see `02-this-machine.md`). A run that fails under load and passes alone is first a load suspect: rerun it alone before blaming the code.
 - His words: "No; with one item at a time it no longer matters (the rule "one heavy run at a time" is written down)." (2026-11-13, his pick on the confirm page, from `02-decisions.md`) · R328
 - Why: on 10 and 12 Nov whole tests failed from load alone (20 minutes instead of 8, or a crash).
-- WRITTEN ONLY (he chose not to build a shared lock).
+- WRITTEN ONLY (he chose not to build a shared lock). On the parallel weekend this rule is weakened and R328 changed (PLAN-v10 section 0, noted under R407): looks in a built app and Windows-only runs stay on the PC, run by the coordinator alone (R406's note), under the PC lock (`autopilot/tools/looks.py`, `state/pc.lock`), which first waits up to 20 minutes for the job queue's running upload-heavy and `local` jobs; while it is held or waited for, the job queue (`boxq.py`) starts none of those; its light drivers and the workers' single-file `node --test` runs may still run beside it. ENFORCED BY `looks.py` and `boxq.py` for the kit's own jobs (tested by their tests, 14 Nov, not in a real run); a command started outside them is not held back.
 
 **7.2 Nothing of the server's on the PC; heavy computing goes to rented machines.** Replays, server suites, rebuilds and evaluations run on the rented machines, sharded.
 - His words: "i dont want to keep anything on my PC" (2026-11-02, checked); "so move all the possible work you can to daytona and then resume all normal operations" (2026-10-31, from `02-decisions.md`) · R2, R5

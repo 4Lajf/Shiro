@@ -142,15 +142,19 @@ class GateGapsTest(Base):
             {'id': 'decisions', 'repo': 'app', 'rule': 'decisions', 'paths': ['docs/foundation/02-decisions.md']},
         ]}), encoding='utf-8')
 
-    def gate(self, repo, base, name='app'):
-        return self.tool('gate.py', 'check', '--repo', str(repo), '--base', base, '--head', 'weekend', '--repo-name', name)
+    def gate(self, repo, base, name='app', head='weekend'):
+        return self.tool('gate.py', 'check', '--repo', str(repo), '--base', base, '--head', head, '--repo-name', name)
 
     def test_state_commit_with_only_state_files_passes(self):
         commit(self.app, {'docs/foundation/autopilot/ledger.jsonl': '{}\n', 'docs/foundation/autopilot/weekend-list.json': '{}\n',
                           'docs/foundation/autopilot/weekend-list.md': 'x\n', 'docs/foundation/04-open-work.md': 'x\n',
                           'docs/foundation/03-state.md': 'x\n'}, 'hourly state [autopilot-state]')
-        code, out = self.gate(self.app, self.base)
+        # the state page and the open-work list go on weekend-state (PLAN-v10 section 0), never on weekend
+        code, out = self.gate(self.app, self.base, head='HEAD')
         self.assertEqual(code, 0, out)
+        code, out = self.gate(self.app, self.base)
+        self.assertEqual(code, 1, out)
+        self.assertIn('weekend-state', out)
 
     def test_state_commit_with_any_other_file_is_refused(self):
         for f in ('docs/foundation/02-decisions.md', 'docs/foundation/autopilot/tools/gate.py',
@@ -173,7 +177,7 @@ class GateGapsTest(Base):
         self.assertIn('names no item', out)
 
     def test_read_item_lands_its_page_only(self):
-        commit(self.app, {'docs/foundation/04-open-work.md': 'x\n', 'docs/plans/ui-kit.md': 'p\n'}, 'open work [item:r1]')
+        commit(self.app, {'docs/plans/ui-kit.md': 'p\n'}, 'a plan [item:r1]')
         code, out = self.gate(self.app, self.base)
         self.assertEqual(code, 0, out)
         commit(self.app, {'src/a.js': 'x\n'}, 'code under a read item [item:r1]')
@@ -447,8 +451,11 @@ class BreakerTest(Base):
         self.assertIsNone(ok)
 
     def test_chats_in_work(self):
+        # the parallel weekend's default is 13 (R402); a config may set fewer
         items = [{'id': 'i%d' % n, 'state': 'doing', 'started_by': 'chat-%d' % n} for n in range(5)]
         self.write_list(items)
+        self.assertTrue(self.w.check_chats(self.ctx)[0])
+        self.config(chats_in_work_max=4)
         ok, line = self.w.check_chats(self.ctx)
         self.assertFalse(ok)
         self.assertIn('5 chats', line)

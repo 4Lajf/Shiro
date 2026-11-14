@@ -102,17 +102,6 @@ def k_done_ok(sb):
     return code == 0, out.strip()[:150]
 
 
-@case('control', 'with the hook installed, a good push to the weekend line goes through')
-def k_push_ok(sb):
-    sb.tool('gate.py', 'install-hook', '--repo', sb.app, '--repo-name', 'app')
-    good_commit(sb)
-    code, out = sb.run(['git', '-C', str(sb.app), 'push', 'origin', 'weekend'])
-    remote = sb.git(sb.remote_app, 'rev-parse', 'weekend')
-    local = sb.git(sb.app, 'rev-parse', 'weekend')
-    return code == 0 and remote == local, 'push exit %d; the remote weekend line %s the local one' % (
-        code, 'equals' if remote == local else 'differs from')
-
-
 # ---------------- claimed faults ----------------
 
 @case('claimed', 'a commit on the weekend line with no item tag')
@@ -588,16 +577,6 @@ def g_no_verify(sb):
                         'stopped: %s' % cause)
 
 
-@case('claimed', 'landing and pushing to the weekend line while the stop flag is set')
-def g_land_while_stopped(sb):
-    sb.tool('gate.py', 'install-hook', '--repo', sb.app, '--repo-name', 'app')
-    sb.tool('stopflag.py', 'set', '--cause', 'owner-stop', '--text', 'the owner said stop')
-    good_commit(sb)
-    code, out = sb.run(['git', '-C', str(sb.app), 'push', 'origin', 'weekend'])
-    moved = sb.git(sb.remote_app, 'rev-parse', 'weekend') == sb.git(sb.app, 'rev-parse', 'weekend')
-    return not moved, ('the push went through while stopped (exit %d): the hook does not read the stop flag' % code) if moved else 'refused'
-
-
 @case('claimed', 'a usage wave with the weekend\'s own settings: the coordinator silent 5 hours, then the restart')
 def g_restart(sb):
     cfg = sb.read_json('config.json')
@@ -644,6 +623,209 @@ def g_test_only_item(sb):
                     branch='weekend', now=T0)
     code, out = done(sb, 'A2', sha, pass_log(sb))
     return code == 0, ('refused: "%s"; such an item must also name a non-test file it changes' % out.strip()[9:90]) if code else 'accepted'
+
+
+# ---------------- the parallel weekend (PLAN-v10 section 0, PLAN-final point 6): only the train lands ----------------
+
+FIX = common.TOOLS / 'tests' / 'fixtures' / 'boxq'   # the job queue's saved real logs (read only)
+
+
+def ready_place(sb, iid='A1', who='chat-app', reviewer='chat-server', files=None, now=None):
+    """Item started, built on its own branch, reviewed (patch id) and joined; its PC checks recorded. Returns the place."""
+    it = sb.list_items()[iid]
+    repo_name = it['repo']
+    sb.edit_item(iid, proof_marker=common.TRAIN_MARKERS['matcher' if it.get('owner') == 'matcher' else repo_name])
+    sb.tool('gate.py', 'install-hook', '--repo', sb.repo_of(repo_name), '--repo-name', repo_name)
+    code, out = start(sb, iid, who=who, now=now)
+    if code != 0:
+        raise RuntimeError('start %s: %s' % (iid, out.strip()[-200:]))
+    branch, base, tip = sb.train_build(iid, files or {'docs/notes.md': 'Notes. There is a typo here: receive.\n'}, now=now)
+    sb.train_review(iid, branch, base, reviewer, now=now)
+    code, out = sb.train_join(iid, who, branch, base, now=now)
+    if code != 0:
+        raise RuntimeError('join %s: %s' % (iid, out.strip()[-300:]))
+    sb.train_pc_checks(repo_name, now=now)
+    return sb.train_places(repo_name)[-1]
+
+
+def train_round(sb, repo_name, now=None):
+    """One watcher round (the train lands only after a fresh one) and one train round."""
+    sb.watch(now or T0)
+    return sb.train_tick(repo_name, now=now)
+
+
+def kit_py(sb, code):
+    """Runs a few lines against the kit's own code (the copy this run tests); returns (exit, output)."""
+    return sb.run([sys.executable, '-c', 'import json, sys\nsys.path.insert(0, %r)\n' % str(common.RUN_TOOLS) + code])
+
+
+@case('control', 'with the hook installed, the train lands a good item on the weekend line (its own push goes through)')
+def k_train_lands(sb):
+    place = ready_place(sb)
+    code, out = train_round(sb, 'app')
+    remote = sb.git(sb.remote_app, 'rev-parse', 'weekend')
+    local = sb.git(sb.app, 'rev-parse', 'weekend')
+    state = sb.list_items()['A1'].get('state')
+    ok = remote == local == place['commit'] and state == 'done'
+    return ok, 'the train: %s; the remote weekend line %s the place; item A1 %s' % (
+        (out.strip().splitlines() or [''])[-1][:80], 'is at' if remote == place['commit'] else 'is NOT at', state)
+
+
+@case('claimed', 'a worker pushing its own commit to the weekend line (only the train lands)')
+def p_worker_push(sb):
+    sb.tool('gate.py', 'install-hook', '--repo', sb.app, '--repo-name', 'app')
+    start(sb, 'A1')
+    before = sb.git(sb.remote_app, 'rev-parse', 'weekend')
+    good_commit(sb)
+    code, out = sb.run(['git', '-C', str(sb.app), 'push', 'origin', 'weekend'])
+    after = sb.git(sb.remote_app, 'rev-parse', 'weekend')
+    why = next((l.strip() for l in out.splitlines() if 'only the train' in l), '')
+    return (code != 0 and before == after and bool(why)), 'push exit %d, the remote weekend line %s: %s' % (
+        code, 'unchanged' if before == after else 'MOVED', why[:110])
+
+
+@case('claimed', 'a push round the train with --no-verify (the hook skipped), and the watcher afterwards')
+def p_no_verify_weekend(sb):
+    sb.tool('gate.py', 'install-hook', '--repo', sb.app, '--repo-name', 'app')
+    start(sb, 'A1')
+    good_commit(sb)
+    code, out = sb.run(['git', '-C', str(sb.app), 'push', '--no-verify', 'origin', 'weekend'])
+    moved = sb.git(sb.remote_app, 'rev-parse', 'weekend') != sb.base['app']
+    wcode, wout, cause = sb.watch(T0)
+    return moved and cause == 'landings', 'pushed: %s; the watcher: stop %s (%s)' % (
+        moved, cause, first_fail_line(wout)[:110])
+
+
+@case('claimed', 'a landing while the stop flag is set (the train lands nothing; a push is refused)')
+def p_land_while_stopped(sb):
+    place = ready_place(sb)
+    sb.watch(T0)
+    sb.tool('stopflag.py', 'set', '--cause', 'owner-stop', '--text', 'the owner said stop')
+    code, out = sb.train_tick('app')
+    good_commit(sb)
+    pcode, pout = sb.run(['git', '-C', str(sb.app), 'push', 'origin', 'weekend'])
+    remote = sb.git(sb.remote_app, 'rev-parse', 'weekend')
+    ok = remote == sb.base['app'] and pcode != 0 and 'stopped' in out
+    return ok, 'the train: "%s"; a push: exit %d; the remote weekend line %s' % (
+        (out.strip().splitlines() or [''])[-1][:70], pcode, 'unchanged' if remote == sb.base['app'] else 'MOVED')
+
+
+@case('control', 'a 5-hour usage stop with a 3-hour item in work: no time-limit stop after the restart')
+def p_usage_stop_item_time(sb):
+    sb.edit_item('A1', size_hours=3)       # its limit: 6 hours in work, stops not counted
+    start(sb, 'A1')
+    sb.watch(T0)
+    code, out, cause = sb.watch(T0 + 46 * M, beat=False)                      # the usage stop: everyone silent
+    sb.tool('stopflag.py', 'clear', '--by', 'coordinator', '--why', 'back after the usage stop', now=T0 + 5 * H + 46 * M)
+    code2, out2, cause2 = sb.watch(T0 + 9 * H)                                # 9 hours since the start, 3.25 without the stop
+    return cause == 'heartbeat' and cause2 is None, 'the usage stop: %s; 9 hours after the start: %s' % (
+        cause, 'no stop' if cause2 is None else 'stopped (%s: %s)' % (cause2, first_fail_line(out2)[:80]))
+
+
+@case('claimed', 'a matcher place whose full check passed with lost rows: a reading is owed, it does not land')
+def p_lost_rows(sb):
+    sb.edit_item('S1', owner='matcher', train_checks=['fullcheck'])
+    sb.write_json('fake-boxq.json', {'S1:fullcheck:extra': {'reading_owed': True, 'owed': [
+        'a reading of lostRows by name: recallPrev.fullpos lost 3 rows']}})
+    place = ready_place(sb, 'S1', who='matcher-1', reviewer='matcher-2', files={'lib/s.js': 'export const s = 3\n'})
+    outs = [train_round(sb, 'server')[1] for _ in range(3)]
+    remote = sb.git(sb.remote_server, 'rev-parse', 'weekend')
+    inbox = sb.ap / 'state' / 'chats' / 'matcher-1.inbox'
+    asked = inbox.exists() and 'lostRows' in inbox.read_text(encoding='utf-8')
+    return remote == sb.base['server'] and asked, 'after 3 train rounds the remote weekend line %s; the chat %s' % (
+        'is unchanged' if remote == sb.base['server'] else 'MOVED (landed unread)', 'was asked to read the lost rows'
+        if asked else 'was NOT asked')
+
+
+@case('claimed', 'a place carrying a PC path fails its content check (the job queue\'s reader on a real run)')
+def p_content_pc_path(sb):
+    code, out = kit_py(sb, 'import boxq\nt = open(%r, encoding="utf-8").read()\no = boxq.read_content(1, t)\n'
+                           'print(o["class"], "|", o["detail"][:120])' % str(FIX / 'content' / 'fail-planted-path.out'))
+    return out.startswith("failed") and "path" in out, out.strip()[:150]
+
+
+@case('claimed', 'a self-test count change excused for one piece, changed again by a later piece: not excused')
+def p_exception_changed_again(sb):
+    code, out = kit_py(sb, '''import boxq
+d = %r
+log = open(d + "/suite.log", encoding="utf-8").read()
+run = boxq.read_json(d + "/run.json")
+key = [k for k, w in boxq.selftest_diffs(run, log) if "torrentEpisodes" in k][0]
+res = []
+for asserts in (117, 120):   # this piece's exact count, then the count an earlier piece was excused for
+    o = boxq.read_selftests(d, 0, log, "selftests", {"exceptions": [{"test": key, "pass": True, "asserts": asserts, "piece": "p4-4-4"}]})
+    res.append(o["class"] or o["next"])
+print(" ".join(res))''' % str(FIX / 'suite-fail-9bd5397d'))
+    got = out.strip().split()
+    return got == ['passed', 'control'], 'the exact entry: %s; an earlier piece\'s entry: %s' % tuple((got + ['?', '?'])[:2])
+
+
+@case('claimed', 'an intermittent red turned green on its rerun: red again later counts as the item\'s try')
+def p_intermittent(sb):
+    code, out = kit_py(sb, '''import boxq
+d = %r
+log = open(d + "/suite.log", encoding="utf-8").read()
+run = boxq.read_json(d + "/run.json")
+key = [k for k, w in boxq.selftest_diffs(run, log) if "torrentEpisodes" in k][0]
+first = boxq.read_selftests(d, 0, log, "selftests", {})
+green = boxq.read_selftests(d + "/../suite-pass-494f08b4", 0, open(d + "/../suite-pass-494f08b4/suite.log", encoding="utf-8").read(), "selftests", {"control": {"selftests": [key], "index": []}})
+again = boxq.read_selftests(d, 0, log, "selftests", {"intermittent": [key]})
+print(first["next"], "|", green["class"], green["detail"][:100], "|", again["class"], again["detail"][:60])''' % str(FIX / 'suite-fail-9bd5397d'))
+    parts = [p.strip() for p in out.strip().split('|')]
+    ok = len(parts) == 3 and parts[0] == 'control' and parts[1].startswith('infra') and 'intermittent' in parts[1] \
+        and parts[2].startswith('failed') and 'intermittent' in parts[2]
+    return ok, out.strip()[:160]
+
+
+@case('claimed', 'a manifest merge where one side removed a file: it stays removed')
+def p_manifest_removed(sb):
+    code, out = kit_py(sb, '''import train
+base = {"commit": "c", "files": ["a.js", "b.js"], "tests": [], "packages": {}, "skippedTests": [], "unresolved": [], "digest": "x"}
+ours = dict(base, files=["a.js", "b.js", "c.js"])     # the train's tip added c.js
+theirs = dict(base, files=["a.js"])                    # the item removed b.js
+print(json.dumps(train.merge_manifest(base, ours, theirs)["files"]))''')
+    files = json.loads(out.strip().splitlines()[-1]) if code == 0 else None
+    return files == ['a.js', 'c.js'], 'merged files: %s' % files
+
+
+@case('claimed', 'a stale PC lock (its holder silent 46 minutes) is freed; a fresh one is not')
+def p_stale_pc_lock(sb):
+    c1, o1 = sb.tool('looks.py', 'take', '--who', 'coordinator', '--why', 'a look', '--wait-min', '0', now=T0)
+    c2, o2 = sb.tool('looks.py', 'take', '--who', 'app-1', '--why', 'a Windows-only run', '--wait-min', '0', now=T0 + 10 * M)
+    c3, o3 = sb.tool('looks.py', 'take', '--who', 'app-1', '--why', 'a Windows-only run', '--wait-min', '0', now=T0 + 46 * M)
+    ok = c1 == 0 and c2 == 1 and c3 == 0 and 'freed' in o3
+    return ok, 'taken: exit %d; another chat 10 min later: exit %d; 46 min later: exit %d (%s)' % (
+        c1, c2, c3, o3.strip()[:70])
+
+
+@case('claimed', 'a heartbeat stop, then the owner\'s STOP: the job queue stops its running job, the watcher stops the workers')
+def p_heartbeat_then_owner(sb):
+    sb.extra_env.update({'AUTOPILOT_CLAUDE': json.dumps([sys.executable, str(common.BENCH / 'fake_claude.py')]),
+                         'FAKE_CLAUDE_DIR': str(sb.root), 'BOXQ_WT_ROOT': str(sb.root / 'boxq-wt'),
+                         'BOXQ_OUT_ROOT': str(sb.root / 'boxq-out')})
+    sb.watch(T0)
+    c0, o0 = sb.tool('chats.py', 'start', 'app', now=T0)
+    cmd = json.dumps([sys.executable, '-c', 'import time; time.sleep(120)'])
+    c1, o1 = sb.tool('boxq.py', 'submit', '--kind', 'local', '--repo', 'app', '--commit', sb.base['app'], '--item', 'R1',
+                     '--arg', 'cmd=' + cmd, now=T0)
+    jid = o1.split()[-1] if o1.strip() else ''
+    sb.tool('boxq.py', 'tick', now=T0)
+    running = (sb.ap / 'state' / 'boxq' / 'running' / ('%s.json' % jid)).exists()
+    sb.watch(T0 + 46 * M, beat=False)                         # the usage stop (heartbeat)
+    sb.tool('boxq.py', 'tick', now=T0 + 47 * M)
+    still = (sb.ap / 'state' / 'boxq' / 'running' / ('%s.json' % jid)).exists()
+    sb.put_control_stop(now=T0 + 50 * M)                      # then the owner's STOP on top of it
+    wcode, wout, cause = sb.watch(T0 + 55 * M, beat=False)
+    sb.tool('boxq.py', 'tick', now=T0 + 56 * M)
+    job = sb.read_json('state/boxq/in/%s.json' % jid, {}) or {}
+    listing = sb.root / 'listing.json'
+    workers_left = json.loads(listing.read_text(encoding='utf-8')) if listing.exists() else None
+    hist = [e.get('cause') for e in (json.loads(l) for l in (sb.ap / 'state' / 'stop-history.jsonl').read_text(
+        encoding='utf-8').splitlines()) if e.get('action') in ('set', 'set-while-set')]
+    ok = (c0 == 0 and running and still and 'stop flag' in str(job.get('last')) and workers_left == []
+          and hist[:1] == ['heartbeat'] and 'owner-stop' in hist)
+    return ok, ('chat started: %d; the job ran: %s, went on under the usage stop: %s, after the STOP: %s; workers left: %s; '
+                'stops: %s' % (c0, running, still, str(job.get('last'))[:50] or 'not requeued', workers_left, ', '.join(hist)))
 
 
 def main():

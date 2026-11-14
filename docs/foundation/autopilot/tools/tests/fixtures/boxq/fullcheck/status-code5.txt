@@ -1,0 +1,8 @@
+exit.json: {"attempt":"20261114T085203Z-35123-22549","code":5,"verdict":null,"at":"2026-11-14T08:52:05Z"}
+steps: 
+job.out tail:
+== attempt 20261114T085203Z-35123-22549 start 2026-11-14T08:52:04Z
+2026-11-14T08:52:05Z job gate-638ff2cf-1 attempt 20261114T085203Z-35123-22549 commit c0c3e4845e1f3aff3b7e4552dd1e7d4cac73dee3 side s638ff2cf-1 prev s7757bc1b pin 638ff2cfe6f7b605609bf151da18b58582f84935; free 22 GB; need 25 GB
+2026-11-14T08:52:05Z refused: not enough disk
+2026-11-14T08:52:05Z EXIT=5 ATTEMPT=20261114T085203Z-35123-22549 VERDICT=none
+docker top: none

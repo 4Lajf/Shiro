@@ -1,0 +1,6 @@
+exit.json: none
+steps: 
+job.out tail:
+== attempt 20261114T085208Z-35204-8905 start 2026-11-14T08:52:09Z
+EXIT=6 ATTEMPT=20261114T085208Z-35204-8905 at 2026-11-14T08:52:09Z gate-start: process 35235 is not the leader of its process group (35204): started without setsid? no check started
+docker top: none

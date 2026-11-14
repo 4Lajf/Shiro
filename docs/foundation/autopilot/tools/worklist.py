@@ -4,9 +4,21 @@ docs/foundation/autopilot/weekend-list.json. This tool is the only writer of
 the items' states.
 
   worklist.py start <id> --who <name>
-  worklist.py done <id> --commit <sha> --log <path> --seen <path|"tests only"> --covers-not "..." [--pass-marker EXIT=0]
+      <name> is the chat's own name (matcher-2) or its area (matcher); the area is the name without a trailing
+      "-<number>" and must be the item's owner; the full name is written to started_by, so one item "doing" is
+      counted per chat, not per area (the parallel weekend, R402/R403).
+  worklist.py next --area <area> [--who <chat>]
+      prints the first item in list order the area may start: green or read, to do, fewer than 2 tries, not held
+      for another chat, and every item it names under "after" done or in the train. An item handed back to <chat>
+      by the train comes first.
+  worklist.py to-train <id> --who <chat>        (train.py runs it) doing -> in_train: the item rides the train
+  worklist.py from-train <id> --why "..."       (train.py runs it) in_train -> back to its chat, not a try:
+      "doing" again when that chat has no other item doing, else "todo" held for that chat (it takes it next)
+  worklist.py done <id> --commit <sha> [--range <base>..<sha>] --log <path> --seen <path|"tests only"> --covers-not "..." [--pass-marker EXIT=0]
   worklist.py park <id> --why "..."
   worklist.py fail <id> --why "..."
+  worklist.py patch-id --repo <path> --base <commit> --head <commit>
+      prints the change's patch id (what a review names, see below)
   worklist.py check
   worklist.py render
       writes weekend-list.md, the page a person reads: the three sections (to build; to build after your answer; to
@@ -33,11 +45,23 @@ says "require_review": true (the weekend's config does; when the key is absent
 it is OFF, so the tests and the benchmark work without reviews), done also
 needs state/reviews/<item id>.md written by a helper who did not work on the
 item, with the lines
-  commit: <the commit given to done>
+  commit: <the commit given to done>      or      patch: <the change's patch id>
   reviewer: <a name other than the item's owner and the one who started it>
   VERDICT: PASS
 (the verdict on a line of its own; VERDICT: FAIL or no review refuses done),
 and check then fails on a done item whose review is missing or not a pass.
+A review that names "patch:" is compared with the patch id of the change given
+to done (--range base..commit, else the commit against its first parent):
+`git patch-id --stable` over `git diff -U0`, with src/shiru/MANIFEST.json
+written in its sync tool's form and only its digest value left out. Line
+numbers do not count, so a place the train rebuilt onto a newer line keeps its
+patch id and needs no new review; a change to the manifest's file or test lists
+does count.
+"done" over a range (--range) reads the files of the whole range, not of one
+commit; done accepts an item that is "doing" or "in_train".
+check counts an item's "doing" time without the time the work was stopped
+(state/stop-history.jsonl): a stop of five hours does not push a three-hour
+item over its limit.
 Exit codes: 0 fine, 1 the check failed or the change was refused, 2 stop flag
 set, 3 bad usage, 4 the tool itself broke.
 Folder: --root <autopilot folder>, or the environment AUTOPILOT_DIR, else the
@@ -64,7 +88,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pathmatch  # noqa: E402
 
 COLOURS = ('green', 'read', 'never')
-ITEM_STATES = ('todo', 'doing', 'done', 'parked')
+ITEM_STATES = ('todo', 'doing', 'in_train', 'done', 'parked')
+MANIFEST = 'src/shiru/MANIFEST.json'   # the server's copy record: its digest value is left out of a patch id
 REPOS = ('app', 'server', 'both', 'none')
 MAX_ATTEMPTS = 2
 LOG_TAIL = 30
@@ -248,6 +273,48 @@ def who_of(it):
     return it.get('started_by') or it.get('owner') or ''
 
 
+def area_of(who):
+    """A chat's area: its name without a trailing "-<number>" (matcher-2 -> matcher; coordinator -> coordinator)."""
+    return re.sub(r'-\d+$', '', str(who or '').strip())
+
+
+def stop_periods(adir, until):
+    """The stretches of time the work was stopped, from state/stop-history.jsonl: [(start, end)], a stop still set
+    running to `until`. A second "set" while set keeps the first start."""
+    p = adir / 'state' / 'stop-history.jsonl'
+    out, start = [], None
+    if not p.exists():
+        return out
+    try:
+        lines = p.read_text(encoding='utf-8', errors='replace').splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        try:
+            e = json.loads(line)
+            t = parse_time(e.get('at'))
+        except (ValueError, TypeError, AttributeError):
+            continue
+        if e.get('action') == 'set' and start is None:
+            start = t
+        elif e.get('action') == 'clear' and start is not None:
+            out.append((start, t))
+            start = None
+    if start is not None or (adir / 'state' / 'STOP').exists():
+        out.append((start or until, until))
+    return out
+
+
+def worked_seconds(adir, start, end):
+    """Seconds from start to end, without the time the work was stopped."""
+    total = (end - start).total_seconds()
+    for a, b in stop_periods(adir, end):
+        lo, hi = max(a, start), min(b, end)
+        if hi > lo:
+            total -= (hi - lo).total_seconds()
+    return max(0.0, total)
+
+
 def change(adir, iid, fn):
     """Reads the list under the lock, lets fn change one item, writes it back."""
     lock = take_lock(adir)
@@ -354,9 +421,10 @@ def repo_paths(adir, which):
     return out, cfg.get('weekend_branch') or 'weekend'
 
 
-def check_commit(adir, it, sha, bases=None):
+def check_commit(adir, it, sha, bases=None, range_base=None):
     """Returns a list of plain problems (empty when the commit is acceptable). `bases`: the list's starting commit per
-    repo; the commit must come after it (a commit from before the weekend is not this weekend's work)."""
+    repo; the commit must come after it (a commit from before the weekend is not this weekend's work). `range_base`:
+    the item's change is range_base..sha (a train place of several commits); its files are read over the whole range."""
     which = it.get('repo', 'app')
     if which == 'none':
         return []
@@ -389,8 +457,15 @@ def check_commit(adir, it, sha, bases=None):
             if full == base_full or git(repo, 'merge-base', '--is-ancestor', base, sha)[0] != 0:
                 probs.append('the commit %s is not one made on the weekend line after its start (%s): a commit from before '
                              'the weekend is not this weekend\'s proof' % (sha, base[:12]))
+        if range_base and git(repo, 'cat-file', '-e', range_base + '^{commit}')[0] != 0:
+            probs.append('the start of the range %s does not exist in the %s repo' % (range_base, name))
+        elif range_base and git(repo, 'merge-base', '--is-ancestor', range_base, sha)[0] != 0:
+            probs.append('the range %s..%s is not a line of work: %s is not below %s' % (range_base, sha, range_base, sha))
         if it.get('colour') != 'read':
-            code, out = git(repo, 'show', '--name-only', '--format=', '-m', '--first-parent', sha)
+            if range_base:
+                code, out = git(repo, 'diff', '--name-only', '--no-renames', range_base, sha)
+            else:
+                code, out = git(repo, 'show', '--name-only', '--format=', '-m', '--first-parent', sha)
             files = [l.strip() for l in out.splitlines() if l.strip()]
             inside = [f for f in files if path_matches(f, it.get('paths'))]
             real = [f for f in inside if not is_test_file(f)]
@@ -423,15 +498,107 @@ def review_path(adir, iid):
     return adir / 'state' / 'reviews' / ('%s.md' % iid)
 
 
-def review_problems(adir, it, sha):
-    """The plain reasons the item's review file does not allow "done" (empty when it does)."""
-    iid = str(it.get('id'))
-    if not re.fullmatch(r'[A-Za-z0-9._-]+', iid) or iid in ('.', '..'):
-        return ['item "%s" has an id that cannot name a review file' % iid]
+NORMALISED = (MANIFEST, 'package.json')   # compared entry by entry in a patch id (see normal_form)
+
+
+def normal_form(path, text):
+    """A JSON record file in a form where every entry of a list is a line of its own, with no commas or brackets
+    around it, so an entry added beside entries another item added gives the same lines (and the same patch id):
+    src/shiru/MANIFEST.json with only its digest value left out, and the app's package.json with each test script
+    ("test", "test:<group>") split into its commands at " && ". Text that is not such a JSON object is returned as
+    it is."""
+    try:
+        m = json.loads(text)
+    except (ValueError, TypeError):
+        return text
+    if not isinstance(m, dict):
+        return text
+    out = []
+
+    def flat(v, at):
+        if isinstance(v, dict):
+            for k, x in v.items():
+                flat(x, '%s.%s' % (at, k) if at else str(k))
+        elif isinstance(v, list):
+            for x in v:
+                out.append('%s[]: %s' % (at, json.dumps(x, ensure_ascii=False, sort_keys=True)))
+        else:
+            out.append('%s= %s' % (at, json.dumps(v, ensure_ascii=False)))
+    for k, v in m.items():
+        if path == MANIFEST and k == 'digest':
+            out.append('digest=')
+        elif path == 'package.json' and k == 'scripts' and isinstance(v, dict):
+            for name, cmd in v.items():
+                if re.match(r'^test(?::.*)?$', str(name)) and isinstance(cmd, str):
+                    for part in [x.strip() for x in cmd.split('&&') if x.strip()]:
+                        out.append('scripts.%s[]: %s' % (name, part))
+                else:
+                    flat(cmd, 'scripts.%s' % name)
+        else:
+            flat(v, str(k))
+    return '\n'.join(out) + '\n'
+
+
+def manifest_form(text):
+    """src/shiru/MANIFEST.json in the patch id's form (normal_form)."""
+    return normal_form(MANIFEST, text)
+
+
+def git_bytes(repo, *args, stdin=None):
+    try:
+        r = subprocess.run(['git', '-C', str(repo)] + list(args), capture_output=True, input=stdin, timeout=120)
+        return r.returncode, r.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return 99, b''
+
+
+def patch_id(repo, base, head):
+    """The change base..head's patch id: `git patch-id --stable` over `git diff -U0` (no context lines, and line
+    numbers never count, so a change rebuilt onto a newer line keeps it), with src/shiru/MANIFEST.json and package.json
+    compared entry by entry (normal_form; the manifest's digest value left out). None when the change is empty or git
+    cannot read it."""
+    code, names = git_bytes(repo, 'diff', '--name-only', '--no-renames', base, head)
+    if code != 0:
+        return None
+    files = [l.strip() for l in names.decode('utf-8', 'replace').splitlines() if l.strip()]
+    code, rest = git_bytes(repo, 'diff', '-U0', '--no-color', '--no-ext-diff', '--no-renames', '--full-index', base,
+                           head, '--', '.', *[':(exclude)' + n for n in NORMALISED])
+    if code != 0:
+        return None
+    text = rest
+    import tempfile
+    for name in NORMALISED:
+        if name not in files:
+            continue
+        old = git_bytes(repo, 'show', '%s:%s' % (base, name))
+        new = git_bytes(repo, 'show', '%s:%s' % (head, name))
+        with tempfile.TemporaryDirectory() as d:
+            a, b = Path(d) / 'a.txt', Path(d) / 'b.txt'
+            a.write_text(normal_form(name, old[1].decode('utf-8', 'replace')) if old[0] == 0 else '', encoding='utf-8', newline='\n')
+            b.write_text(normal_form(name, new[1].decode('utf-8', 'replace')) if new[0] == 0 else '', encoding='utf-8', newline='\n')
+            r = subprocess.run(['git', 'diff', '--no-index', '-U0', '--no-color', '--no-ext-diff', str(a), str(b)],
+                               capture_output=True, timeout=120)
+        lines = ['diff --git a/%s b/%s' % (name, name), '--- a/%s' % name, '+++ b/%s' % name]
+        seen_hunk = False
+        for line in r.stdout.decode('utf-8', 'replace').splitlines():
+            if line.startswith('@@'):
+                seen_hunk = True
+            if seen_hunk:
+                lines.append(line)
+        if seen_hunk:
+            text = text + ('\n'.join(lines) + '\n').encode('utf-8')
+    if not text.strip():
+        return None
+    code, out = git_bytes(repo, 'patch-id', '--stable', stdin=text)
+    parts = out.decode('utf-8', 'replace').split()
+    return parts[0] if code == 0 and parts else None
+
+
+def review_fields(adir, iid):
+    """(fields, verdicts) of state/reviews/<iid>.md, or None when there is none."""
     p = review_path(adir, iid)
     if not p.is_file():
-        return ['item %s has no review: a helper who did not build it must write %s with the lines "commit: <sha>", "reviewer: <name>" and "VERDICT: PASS"'
-                % (iid, p.as_posix())]
+        return None
     with io.open(str(p), encoding='utf-8', errors='replace') as f:
         lines = f.read().splitlines()
     fields, verdicts = {}, []
@@ -440,13 +607,43 @@ def review_problems(adir, it, sha):
         if s in ('VERDICT: PASS', 'VERDICT: FAIL'):
             verdicts.append(s.split(': ')[1])
             continue
-        m = re.match(r'^[-*\s]*(commit|reviewer)\s*:\s*(\S.*?)\s*$', s, re.I)
+        m = re.match(r'^[-*\s]*(commit|reviewer|patch)\s*:\s*(\S.*?)\s*$', s, re.I)
         if m and m.group(1).lower() not in fields:
             fields[m.group(1).lower()] = m.group(2).strip('`* ')
+    return fields, verdicts
+
+
+def item_repo_path(adir, it):
+    repos, _ = repo_paths(adir, it.get('repo', 'app') if it.get('repo') in ('app', 'server') else 'app')
+    return repos[0][1] if repos else ''
+
+
+def review_problems(adir, it, sha, range_base=None):
+    """The plain reasons the item's review file does not allow "done" (empty when it does)."""
+    iid = str(it.get('id'))
+    if not re.fullmatch(r'[A-Za-z0-9._-]+', iid) or iid in ('.', '..'):
+        return ['item "%s" has an id that cannot name a review file' % iid]
+    p = review_path(adir, iid)
+    got = review_fields(adir, iid)
+    if got is None:
+        return ['item %s has no review: a helper who did not build it must write %s with the lines "commit: <sha>" (or "patch: <patch id>"), "reviewer: <name>" and "VERDICT: PASS"'
+                % (iid, p.as_posix())]
+    fields, verdicts = got
     probs = []
     named = fields.get('commit', '').lower()
     want = (sha or '').strip().lower()
-    if not named:
+    patch = fields.get('patch', '').lower()
+    if patch:
+        repo = item_repo_path(adir, it)
+        base = range_base or (sha + '^')
+        have = patch_id(repo, base, sha) if repo else None
+        if have is None:
+            probs.append('the review of item %s names a patch id, but the change %s..%s gives none (empty, or git cannot read it)'
+                         % (iid, base[:12], sha[:12]))
+        elif have.lower() != patch:
+            probs.append('the review of item %s read the change with patch id %s, not this change (%s): it needs a new review'
+                         % (iid, patch[:12], have[:12]))
+    elif not named:
         probs.append('the review of item %s does not name the commit it read (a line "commit: <sha>")' % iid)
     elif not (named == want or (min(len(named), len(want)) >= 7 and (want.startswith(named) or named.startswith(want)))):
         probs.append('the review of item %s read the commit %s, not the commit given as proof (%s)' % (iid, named, want))
@@ -511,16 +708,103 @@ def cmd_start(adir, a):
             raise Refused('item %s is already being worked on by %s' % (it['id'], who_of(it)))
         if int(it.get('attempts') or 0) >= MAX_ATTEMPTS:
             raise Refused('item %s has failed %d times already; nobody takes a third try unattended' % (it['id'], int(it.get('attempts') or 0)))
-        if it.get('owner') and it['owner'] != who:
+        if it.get('owner') and it['owner'] != who and it['owner'] != area_of(who):
             raise Refused('item %s belongs to %s, not to %s' % (it['id'], it['owner'], who))
+        held = str(it.get('reserved_for') or '').strip()
+        if held and held != who:
+            raise Refused('item %s came back from the train to %s, who takes it next; not to %s' % (it['id'], held, who))
         other = [o for o in data['items'] if o is not it and o.get('state') == 'doing' and who_of(o) == who]
         if other:
             raise Refused('%s is already working on item %s; finish, park or fail it first' % (who, other[0]['id']))
         it['state'] = 'doing'
         it['started_at'] = iso_now()
         it['started_by'] = who
+        it.pop('reserved_for', None)
         return 'item %s started by %s' % (it['id'], who)
     return change(adir, a.id, fn)
+
+
+def after_of(it):
+    a = it.get('after')
+    if isinstance(a, str) and a.strip():
+        return [a.strip()]
+    return [str(x) for x in a or [] if str(x).strip()] if isinstance(a, list) else []
+
+
+def cmd_next(adir, a):
+    """The first item in list order the area may start (see the module's help)."""
+    data = load_list(adir)
+    by_id = {str(i.get('id')): i for i in data['items']}
+    who = (a.who or '').strip()
+    area = a.area.strip()
+
+    def ready(it):
+        if it.get('colour') not in ('green', 'read') or (it.get('state') or 'todo') != 'todo':
+            return False
+        if it.get('owner') and it['owner'] != area:
+            return False
+        if int(it.get('attempts') or 0) >= MAX_ATTEMPTS:
+            return False
+        held = str(it.get('reserved_for') or '').strip()
+        if held and held != who:
+            return False
+        for dep in after_of(it):
+            d = by_id.get(dep)
+            if d is None or d.get('state') not in ('done', 'in_train'):
+                return False
+        return True
+    mine = [it for it in data['items'] if who and str(it.get('reserved_for') or '') == who and ready(it)]
+    pick = mine[0] if mine else next((it for it in data['items'] if ready(it)), None)
+    if pick is None:
+        say('nothing the %s area may start now' % area)
+        return 1
+    say(str(pick.get('id')))
+    return 0
+
+
+def cmd_to_train(adir, a):
+    who = a.who.strip()
+
+    def fn(data, it):
+        if it.get('state') != 'doing':
+            raise Refused('item %s is %s, not being worked on; only an item in work joins the train' % (it['id'], it.get('state') or 'todo'))
+        if who_of(it) != who:
+            raise Refused('item %s was started by %s, not by %s' % (it['id'], who_of(it), who))
+        it['state'] = 'in_train'
+        it['in_train_at'] = iso_now()
+        return 'item %s is in the train; %s may start its next item' % (it['id'], who)
+    return change(adir, a.id, fn)
+
+
+def cmd_from_train(adir, a):
+    if not (a.why or '').strip():
+        say('refused: --why is empty: say why the item left the train')
+        return 1
+
+    def fn(data, it):
+        if it.get('state') != 'in_train':
+            raise Refused('item %s is %s, not in the train' % (it['id'], it.get('state') or 'todo'))
+        chat = who_of(it)
+        it.setdefault('left_train', []).append({'at': iso_now(), 'why': a.why.strip()})
+        busy = [o for o in data['items'] if o is not it and o.get('state') == 'doing' and who_of(o) == chat]
+        it.pop('in_train_at', None)
+        if busy:
+            it['state'] = 'todo'
+            it['reserved_for'] = chat
+            return 'item %s left the train (not a try); %s takes it after item %s' % (it['id'], chat, busy[0]['id'])
+        it['state'] = 'doing'
+        it['started_at'] = iso_now()
+        return 'item %s left the train (not a try) and is back with %s' % (it['id'], chat)
+    return change(adir, a.id, fn)
+
+
+def cmd_patch_id(adir, a):
+    pid = patch_id(a.repo, a.base, a.head)
+    if pid is None:
+        say('no patch id: the change %s..%s is empty or git cannot read it' % (a.base, a.head))
+        return 1
+    say(pid)
+    return 0
 
 
 def cmd_done(adir, a):
@@ -533,13 +817,22 @@ def cmd_done(adir, a):
     data = load_list(adir)
     it = find_item(data, a.id)
     probs = []
-    if it.get('state') != 'doing':
+    if it.get('state') not in ('doing', 'in_train'):
         probs.append('item %s is %s, not being worked on: start it first' % (it['id'], it.get('state') or 'todo'))
     sha = (a.commit or '').strip()
+    range_base = None
+    if a.range:
+        left, sep, right = a.range.strip().partition('..')
+        if not sep or not left.strip() or not right.strip():
+            probs.append('--range must read <base>..<commit>')
+        elif right.strip() != sha:
+            probs.append('--range ends at %s, not at the commit given (%s)' % (right.strip(), sha))
+        else:
+            range_base = left.strip()
     if not sha:
         probs.append('no commit given')
     elif not (it.get('repo') == 'none' and sha == 'none'):
-        probs.extend(check_commit(adir, it, sha, data.get('base')))
+        probs.extend(check_commit(adir, it, sha, data.get('base'), range_base=range_base))
     marker = proof_marker_of(it)
     if marker is None and it.get('colour') == 'green':
         probs.append('item %s names no proof_marker (the result line of its own check that the proof log must hold); '
@@ -564,17 +857,19 @@ def cmd_done(adir, a):
     if not (a.covers_not or '').strip():
         probs.append('--covers-not is empty: say what this does not cover')
     if review_required(adir) and sha and lands_a_change(it, sha):
-        probs.extend(review_problems(adir, it, sha))
+        probs.extend(review_problems(adir, it, sha, range_base=range_base))
     if probs:
         for p in probs:
             say('refused: ' + p)
         return 1
+    state_before = it.get('state')
 
     def fn(data, it):
-        if it.get('state') != 'doing':
+        if it.get('state') != state_before:
             raise Refused('item %s changed while it was being checked; run done again' % it['id'])
         it['state'] = 'done'
-        it['proof'] = {'commit': sha, 'log': Path(a.log).resolve().as_posix(),
+        it.pop('in_train_at', None)
+        it['proof'] = {'commit': sha, 'range_base': range_base, 'log': Path(a.log).resolve().as_posix(),
                        'seen': seen if seen == TESTS_ONLY else Path(seen).resolve().as_posix(),
                        'covers_not': a.covers_not.strip(),
                        'pass_marker': marker[-1] if marker else a.pass_marker,
@@ -644,15 +939,17 @@ def cmd_check(adir, a):
             if missing:
                 probs.append('item %s is marked done without full proof: %s' % (iid, ', '.join(missing)))
             if reviews and lands_a_change(it, (it.get('proof') or {}).get('commit')):
-                for r in review_problems(adir, it, (it.get('proof') or {}).get('commit') or ''):
+                pr = it.get('proof') or {}
+                for r in review_problems(adir, it, pr.get('commit') or '', range_base=pr.get('range_base')):
                     probs.append('item %s is marked done but %s' % (iid, r))
         if it.get('state') == 'doing':
             doing_by.setdefault(who_of(it), []).append(iid)
             try:
-                hours = (now - parse_time(it.get('started_at'))).total_seconds() / 3600
+                # the time the work was stopped does not count (a usage stop of hours is nobody's slowness)
+                hours = worked_seconds(adir, parse_time(it.get('started_at')), now) / 3600
                 limit = 2 * float(it.get('size_hours') or 0)
                 if limit and hours > limit:
-                    probs.append('item %s has been worked on for %.1f hours, more than twice its limit of %s hours' % (iid, hours, it.get('size_hours')))
+                    probs.append('item %s has been worked on for %.1f hours (stops not counted), more than twice its limit of %s hours' % (iid, hours, it.get('size_hours')))
             except (ValueError, TypeError):
                 probs.append('item %s is being worked on but its start time is missing or unreadable' % iid)
     for who, ids in sorted(doing_by.items()):
@@ -814,6 +1111,8 @@ def state_words(it):
         return 'done, ' + ('not seen working (tests only)' if seen == TESTS_ONLY else ('seen in ' + seen if seen else 'where seen not said'))
     if state == 'doing':
         return 'being worked on by %s' % (who_of(it) or 'nobody named')
+    if state == 'in_train':
+        return 'built by %s, in the train (its checks run on the commit that lands)' % (who_of(it) or 'nobody named')
     if state == 'parked' and it.get('colour') != 'never':
         return 'parked: %s' % short(it.get('parked_why') or 'no reason given', 120)
     return None
@@ -908,6 +1207,15 @@ def cmd_render(adir, a):
     return 0
 
 
+def print_inbox(adir):
+    """The calling chat's waiting inbox lines (AUTOPILOT_CHAT), printed before anything else (chats.py keeps them)."""
+    try:
+        import chats
+        chats.print_inbox(adir)
+    except Exception:  # noqa: BLE001 - an unreadable inbox never stops the list tool
+        pass
+
+
 def build_parser():
     p = Parser(prog='worklist.py', description='The weekend list (only writer of the items\' states).',
                epilog='Review rule: when the config says "require_review": true (off when the key is absent), done also needs '
@@ -924,6 +1232,7 @@ def build_parser():
                               'on a line of its own. Off when the key is absent.')
     s.add_argument('id')
     s.add_argument('--commit', required=True)
+    s.add_argument('--range', help='<base>..<commit>: the item\'s whole change (a train place); its files are read over the range')
     s.add_argument('--log', required=True)
     s.add_argument('--seen', required=True, help='a picture or saved read, or the words "tests only"')
     s.add_argument('--covers-not', required=True)
@@ -936,6 +1245,19 @@ def build_parser():
     s = sub.add_parser('fail', help='record a failed attempt (two park the item)')
     s.add_argument('id')
     s.add_argument('--why', required=True)
+    s = sub.add_parser('next', help='the first item an area may start now (its "after" items done or in the train)')
+    s.add_argument('--area', required=True)
+    s.add_argument('--who', help='the chat asking: an item the train handed back to it comes first')
+    s = sub.add_parser('to-train', help='(train.py) the item joins the train: doing -> in_train')
+    s.add_argument('id')
+    s.add_argument('--who', required=True)
+    s = sub.add_parser('from-train', help='(train.py) the item leaves the train back to its chat, not a try')
+    s.add_argument('id')
+    s.add_argument('--why', required=True)
+    s = sub.add_parser('patch-id', help='the patch id a review names for a change')
+    s.add_argument('--repo', required=True)
+    s.add_argument('--base', required=True)
+    s.add_argument('--head', required=True)
     sub.add_parser('check', help='fail on done without proof, two items at once, items over twice their time')
     sub.add_parser('render', help='write weekend-list.md (the three sections, then the progress)')
     s = sub.add_parser('set-base', help='write the commit each weekend line starts from into the list (the gate reads it)')
@@ -961,7 +1283,9 @@ def main(argv=None):
         return 3
     adir = autopilot_dir(a.root)
     cmds = {'start': cmd_start, 'done': cmd_done, 'park': cmd_park, 'fail': cmd_fail, 'check': cmd_check, 'render': cmd_render,
-            'set-base': cmd_set_base}
+            'set-base': cmd_set_base, 'next': cmd_next, 'to-train': cmd_to_train, 'from-train': cmd_from_train,
+            'patch-id': cmd_patch_id}
+    print_inbox(adir)
     try:
         return cmds[a.cmd](adir, a)
     except Refused as e:

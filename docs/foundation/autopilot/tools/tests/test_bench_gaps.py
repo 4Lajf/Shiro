@@ -317,7 +317,8 @@ class WatcherLastRunTest(Ground):
     def test_set_up_schedules_the_watcher_by_default(self):
         import setup_pc
         names = [s['name'] for s in setup_pc.task_specs({'app': str(self.app)})]
-        self.assertEqual(names, [setup_pc.TASK_RESTART, setup_pc.TASK_WATCHER, setup_pc.TASK_ORDERS])
+        self.assertEqual(names, [setup_pc.TASK_RESTART, setup_pc.TASK_WATCHER, setup_pc.TASK_ORDERS, setup_pc.TASK_BOXQ,
+                                 setup_pc.TASK_TRAIN])
 
 
 if __name__ == '__main__':

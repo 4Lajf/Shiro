@@ -1,0 +1,3 @@
+history sent: 15776 bytes
+attempt 20261114T085121Z-34430-12369
+started gate gate-638ff2cf-1 of d003420b1c350ef60c83458143f3d2eca5e9e2af, tools d003420b1c350ef60c83458143f3d2eca5e9e2af, in index-test-1 at 2026-11-14T08:51:24Z; read it with: bash tools/daytona/server_job.sh status gate-638ff2cf-1

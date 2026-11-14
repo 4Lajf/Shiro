@@ -1,0 +1,24 @@
+00:41:34 Shiru checkout for the web page's source: D:/Projekty/Shiru (found by the folder Shiru beside this repo)
+00:41:35 box 2 vCPU 4 GiB 10 GiB disk, docker:29.9.2-dind; $0.164/h; stops after 60 min (spend cap $2.0)
+00:41:39 box a37002a1 up
+00:41:39 box user ['root', '/root']
+00:41:51 history for the secret scan: 1967 commits
+00:41:59 unpacked 494f08b46ffa: CLAUDE.md README.md config deploy docker-compose.yml docs package-lock.json package.json scripts src test tools web-ui
+00:42:19 ... == build
+00:43:40 ... PASS fixture: {"fixture":"fixture-1","target":900050,"data":"/data","ids":[900001,900002,902049],"shiru":"638ff2cfe6f7"}
+00:44:00 ... PASS no separate crawl container (the crawl runs in the index process)
+00:44:20 ... PASS POST /rank for an episode with a snapshot is made from it (200 200, X-Rank-From: snapshot; {"anilistId":900001,"episode":2,"sections":{"recommended":[],"us
+00:44:40 ... PASS the airing lane answered the episode that aired an hour ago and its page is written (after 1 s more)
+00:45:00 ... PASS GET /releases/{btih}/seeders 200: {"btih":"4dbf457e5fd231ba4ac1452f8f55b87a1ab77742","seeders":7,"leechers":1,"downloads":null,"checkedAt":"2026-11-13T23:
+00:45:40 ... INFO index.html mentions same-origin: no (the setting is compiled into the script)
+00:46:20 ... == restart policy: the index process killed
+00:46:40 ... PASS episode file still served by the web service while the index restarts (200)
+00:47:00 ... PASS sharedNames accepted through the identity sample (accepted 18 18 AniList snapshot (data/meta/anilist) + live overlay 830898c436a2cb11)
+00:47:20 ... PASS the index restarted onto the new data (restarts 0 -> 1; [2026-11-13T23:47:05.208Z] shiru-data-restart {"loaded":null})
+00:47:41 ... PASS episode file served after down/up (200)
+00:48:01 ... PASS server rebuild dry run: episodes and frozen pack from the volume (exit 0; 2026-11-13T23:47:59Z pairs: 28 now, 29 served or due, 29 in all 2026-11-13T23:48:
+00:48:21 ... PASS compose up on an empty volume
+00:49:21 ... == the page's files equal a build of web-ui/SOURCE.json's Shiru commit (clean container)
+00:50:41 ... PASS gitleaks finds a planted fake token in a throwaway repo (exit 1, leaks found: 1)
+00:53:24 box a37002a1 deleted
+00:53:24 done: {"image": "docker:29.9.2-dind", "labels": {"owner": "release-index", "job": "coolify-compose-test"}, "commit": "494f08b46ffa400a667f6e2a9aa95fe24cb2f084", "history_commits": 1967, "web_ui_commit": "c35a00a042aee6543d5a4fcec5b1c39a92169313", "exit": 0, "seconds": 705, "est_cost_usd": 0.0321}

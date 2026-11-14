@@ -1,0 +1,3 @@
+{"verdict": "PASS", "ok": true, "acceptance": "PASS",
+ "recallPrev": {"fullpos": {"prevSide": "s7757bc1b", "n": 214912, "prevVerified": 210589, "headVerified": 210589, "lost": 0, "gained": 0, "pass": true, "lostRows": "out-s638ff2cf-1/recall-lost-prev-s7757bc1b-s638ff2cf-1.jsonl"},
+                "pk": {"prevSide": "s7757bc1b", "n": 34304, "prevVerified": 29626, "headVerified": 29626, "lost": 0, "gained": 0, "pass": true, "lostRows": "out-s638ff2cf-1/recall-lost-pk-prev-s7757bc1b-s638ff2cf-1.jsonl"}}}
