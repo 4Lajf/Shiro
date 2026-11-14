@@ -139,6 +139,20 @@ class RealQueue(TrainCase):
         self.assertEqual(job['args'], {'tools_commit': TOOLS_COMMIT, 'prev_side': 's7757bc1b'},
                          'no matcher place landed yet: the first previous side from the settings')
         self.assertEqual(job['commit'], place['commit'])
+        # the full check runs through boxq on the server repo's real start and status outputs, passes, and M1 lands
+        fc = full.group(1)
+        self.round()
+        self.fake.finish(self.spawned(fc), 0, log=(FIX / 'fullcheck' / 'start-pass.out').read_text(encoding='utf-8'))
+        self.round()
+        self.fake.status = (0, (FIX / 'fullcheck' / 'status-pass.txt').read_text(encoding='utf-8'))
+        self.fake.server_replies = [('verdict/gate-all-s%s-1.json' % place['commit'][:8], 0,
+                                     (FIX / 'fullcheck' / 'verdict-pass-prev0.json').read_text(encoding='utf-8'))]
+        self.round()
+        self.assertEqual(self.result(fc)['class'], 'passed', self.result(fc))
+        out = self.tick()
+        self.assertIn('landed', out)
+        self.assertEqual(self.remote_weekend(self.server_bare), place['commit'])
+        self.assertIn('FULLCHECK_EXIT=0', (self.adir / 'state' / 'proofs' / 'M1.log').read_text(encoding='utf-8'))
 
     def test_the_previous_side_comes_from_the_last_landed_places_passed_check(self):
         sub = lambda *a: subprocess.run([sys.executable, str(TOOLS / 'boxq.py'), 'submit', '--kind', 'fullcheck',

@@ -1,5 +1,6 @@
 """boxq's readers on saved real logs (fixtures/boxq/README.md names each one's source)."""
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -241,37 +242,67 @@ class ParityReader(unittest.TestCase):
 
 
 class FullcheckReader(unittest.TestCase):
+    """The server repo's real `server_job.sh status` outputs (fixtures/boxq/fullcheck/make-status.mjs)."""
+
     def st(self, name):
-        return boxq.parse_status(text('fullcheck/' + name))
+        return boxq.parse_status(text('fullcheck/status-%s.txt' % name))
+
+    def newest(self, name):
+        """(attempt id, its start time) of the newest attempt line in the output."""
+        found = re.findall(r'^== attempt (\S+) start (\S+)$', text('fullcheck/status-%s.txt' % name), re.M)
+        return found[-1]
 
     def test_status_parsed_in_its_order(self):
-        st = self.st('status-pass.txt')
+        st = self.st('pass')
         self.assertTrue(st['ok'])
         self.assertEqual(st['exit']['code'], 0)
-        self.assertIn('archive', st['steps'])
+        self.assertEqual(st['steps'], ['archive', 'post', 'sides'])
         self.assertIsNone(st['top'])
-        self.assertTrue(self.st('status-running.txt')['top'].startswith('node 4711'))
+        self.assertIn('server-gate.sh --job gate-638ff2cf-1 ', self.st('running')['top'])
+        none = self.st('early4')
+        self.assertTrue(none['ok'])
+        self.assertIsNone(none['exit'])
+        self.assertEqual(none['steps'], [])
 
     def test_mapping(self):
-        cases = {'status-pass.txt': ('passed', None), 'status-fail.txt': ('failed', None), 'status-code5.txt': ('hold', None),
-                 'status-code2-prev.txt': ('hold', None), 'status-code1-step.txt': ('infra', 'rerun')}
+        cases = {'pass': ('passed', None), 'fail': ('failed', None), 'code5': ('hold', None),
+                 'code2-prev': ('hold', None), 'code1-step': ('infra', 'rerun'), 'early4': (None, 'wait'),
+                 'early6': ('infra', 'rerun'), 'running-then-fail': ('failed', None), 'pass-no-archive': ('passed', None)}
         for name, (cls, nxt) in cases.items():
             st = self.st(name)
-            e = boxq.current_exit(st, '20261114T090000Z-4711', '2026-11-14T09:00:00+00:00')
+            att, at = self.newest(name)
+            e = boxq.current_exit(st, att, at)
+            self.assertIsNotNone(e, name)
+            self.assertEqual(e['attempt'], att, name)
             got = boxq.map_fullcheck_exit(e, st)
             self.assertEqual((got[0], got[2]), (cls, nxt), name)
+        self.assertIn('process group', boxq.map_fullcheck_exit(boxq.current_exit(self.st('early6'), *self.newest('early6')),
+                                                               self.st('early6'))[1])
+
+    def test_no_exit_record_while_running_or_gone(self):
+        for name in ('running', 'gone'):
+            att, at = self.newest(name)
+            self.assertIsNone(boxq.current_exit(self.st(name), att, at), name)
+        self.assertIsNone(self.st('gone')['top'])
 
     def test_early_exit_4_in_job_out_waits(self):
-        st = self.st('status-early4.txt')
-        e = boxq.current_exit(st, None, '2026-11-14T09:00:00+00:00')
-        self.assertEqual(e['code'], 4)
+        st = self.st('early4')
+        att, at = self.newest('early4')
+        e = boxq.current_exit(st, None, at)
+        self.assertEqual((e['code'], e['attempt']), (4, att))
         self.assertEqual(boxq.map_fullcheck_exit(e, st)[2], 'wait')
 
     def test_an_old_attempts_exit_record_is_not_this_ones(self):
-        st = self.st('status-old-exit.txt')
-        mark = boxq.attempt_marker(st, '2026-11-14T09:00:00+00:00')
-        self.assertEqual(mark, '20261114T090000Z-4711')
-        self.assertIsNone(boxq.current_exit(st, mark, '2026-11-14T09:00:00+00:00'))
+        st = self.st('old-exit')
+        att, at = self.newest('old-exit')
+        self.assertEqual(boxq.attempt_marker(st, at), att)
+        self.assertNotEqual(st['exit']['attempt'], att, 'exit.json is the earlier attempt\'s')
+        e = boxq.current_exit(st, att, at)
+        self.assertEqual((e['code'], e['attempt']), (4, att), 'this attempt\'s early exit, not the old code 1')
+
+    def test_the_start_names_its_attempt(self):
+        out = text('fullcheck/start-pass.out')
+        self.assertEqual(boxq.START_ATTEMPT_RE.findall(out), [self.newest('pass')[0]])
 
     def test_recall_prev(self):
         self.assertEqual(boxq.recall_prev(json.loads(text('fullcheck/verdict-pass-prev0.json'))), [])

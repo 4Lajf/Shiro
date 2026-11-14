@@ -1,10 +1,17 @@
-exit.json: {"attempt": "20261114T090000Z-4711", "code": 9, "verdict": "FAIL", "at": "2026-11-14T10:05:12Z"}
-steps: python sides post
+exit.json: {"attempt":"20261114T085109Z-34106-8910","code":9,"verdict":"FAIL","at":"2026-11-14T08:51:17Z"}
+steps: archive post sides
 job.out tail:
-== attempt 20261114T090000Z-4711 start 2026-11-14T09:00:00Z
-2026-11-14T09:00:03Z job gate-28842cf1-1 commit 28842cf1 side s28842cf1-1 prev s27bb8b02 pin 638ff2cfe6f7b605609bf151da18b58582f84935; free 40 GB; need 25 GB
-2026-11-14T10:02:55Z post done
-2026-11-14T10:02:56Z verdict FAIL
-2026-11-14T10:05:12Z kept s27bb8b02, packed the rest: code 0
-EXIT=9 ATTEMPT=20261114T090000Z-4711
+== attempt 20261114T085109Z-34106-8910 start 2026-11-14T08:51:10Z
+2026-11-14T08:51:11Z job gate-28842cf1-1 attempt 20261114T085109Z-34106-8910 commit 673019609492ecbd0cff040fb01f39f4d45fee08 side s28842cf1-1 prev s27bb8b02 pin 638ff2cfe6f7b605609bf151da18b58582f84935 allow-list upto 43; free 100 GB; need 25 GB
+2026-11-14T08:51:11Z sides
+2026-11-14T08:51:11Z sides done
+2026-11-14T08:51:11Z post
+2026-11-14T08:51:11Z post step code 1
+2026-11-14T08:51:11Z post done
+2026-11-14T08:51:12Z verdict files copied to /data/jobs/gate-28842cf1-1/verdict/: 1
+2026-11-14T08:51:12Z verdict FAIL
+2026-11-14T08:51:12Z archive
+2026-11-14T08:51:17Z sides and outs but s27bb8b02 packed: code 0
+2026-11-14T08:51:17Z archive done
+2026-11-14T08:51:17Z EXIT=9 ATTEMPT=20261114T085109Z-34106-8910 VERDICT=FAIL (verdict FAIL)
 docker top: none

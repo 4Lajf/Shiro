@@ -1,8 +1,11 @@
-exit.json: {"attempt": "20261113T200000Z-1234", "code": 1, "verdict": null, "at": "2026-11-13T20:40:00Z"}
-steps: python sides
+exit.json: {"attempt":"20261114T085144Z-34827-11440","code":1,"verdict":null,"at":"2026-11-14T08:51:46Z"}
+steps: 
 job.out tail:
-== attempt 20261113T200000Z-1234 start 2026-11-13T20:00:00Z
-EXIT=1 ATTEMPT=20261113T200000Z-1234
-== attempt 20261114T090000Z-4711 start 2026-11-14T09:00:00Z
-2026-11-14T09:14:10Z post
-docker top: node 4711 4700 0 09:00 ? 00:00:01 bash /data/jobs/gate-638ff2cf-1/tree/deploy/coolify/server-gate.sh --job gate-638ff2cf-1 --commit 638ff2cfe6f7b605609bf151da18b58582f84935 --side s638ff2cf-1 --prev-side s7757bc1b
+== attempt 20261114T085144Z-34827-11440 start 2026-11-14T08:51:44Z
+2026-11-14T08:51:45Z job gate-638ff2cf-1 attempt 20261114T085144Z-34827-11440 commit 6e805ee4d961311687912edebadac25913181c67 side s638ff2cf-1 prev s7757bc1b pin 638ff2cfe6f7b605609bf151da18b58582f84935; free 100 GB; need 25 GB
+2026-11-14T08:51:46Z sides
+2026-11-14T08:51:46Z EXIT=1 ATTEMPT=20261114T085144Z-34827-11440 VERDICT=none
+== attempt 20261114T085149Z-34901-14726 start 2026-11-14T08:51:50Z
+another server job holds /data/jobs/lock
+EXIT=4 ATTEMPT=20261114T085149Z-34901-14726 at 2026-11-14T08:51:50Z (before the lock: no exit.json)
+docker top: none

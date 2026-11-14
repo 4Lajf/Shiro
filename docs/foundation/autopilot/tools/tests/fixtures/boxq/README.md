@@ -55,9 +55,19 @@ Only `run.json` (and one shard log) is copied: the result files hold rows of sho
 ## The server's full check
 - `fullcheck/gate-verdict-s638ff2cf.txt`: real, from the server repo's `.local/matcher/gate-s638ff2cf/` (the check that
   certified `638ff2cf`).
-- **Constructed** (the formats are new in the server repo's step 0 and no real copy exists yet): `status-*.txt` are
-  `server_job.sh status <job>` outputs in the order the interface fixes (`exit.json:`, `steps:`, `job.out tail:`,
-  `docker top:`), with attempt markers and `EXIT=<code> ATTEMPT=<id>` lines as the interface describes; the job.out
-  lines are written like `server-gate.sh`'s own log lines. `verdict-pass-prev0.json` and `verdict-pass-prev-lost.json` are
-  in the shape `gate_all.py` writes its `recallPrev` record (`tools/daytona/gate/gate_all.py`, the `recp[k]` block), with
-  the 638ff2cf check's counts. Replace them with real copies after the first paid full check through boxq.
+- `status-*.txt` and `start-*.out`: made 14 Nov by `fullcheck/make-status.mjs` (run it with the server repo's checkout:
+  `node make-status.mjs <server checkout>`) from the server repo's step-0 commit `d5a09eec` (branch
+  `claude/parallel-server-1114`): the real `tools/daytona/server_job.sh gate` and `status`, `deploy/coolify/gate-start.sh`,
+  `server-gate.sh`, `gate-archive.sh` and `daytona-job.sh`, run the way that repo's own test does
+  (`test/server-gate-result.test.mjs`) against its stand-ins (a fake `gate.sh` with no box, fake `flock`, `df`, `ssh`,
+  `docker`, `setsid`). Every line is those scripts' output, except: the made-up data folder's path on the PC is written
+  `/data` and the stand-ins' folder `/stand-ins`; the `docker top` line of a running check is the stand-in docker's. The
+  cases: `pass`, `fail` (exit 9), `pass-no-archive` and its two re-runs `-2`, `-3` (packing fails each time), `early4`
+  (the lock held), `old-exit` (an earlier attempt's exit.json, then this attempt's early 4), `code1-step` (a failed step),
+  `code2-prev` (the previous side missing), `code5` (not enough disk), `early6` (gate-start.sh: not a group leader),
+  `running` and `running-then-fail` (the same attempt), `gone` (killed: no exit.json, no process). With the stand-ins the
+  start runs the check to its end before it returns, so a start whose check exits early stops before its `attempt <id>`
+  line (on the server it returns at once with that line).
+- **Constructed**: `verdict-pass-prev0.json` and `verdict-pass-prev-lost.json` are in the shape `gate_all.py` writes its
+  `recallPrev` record (`tools/daytona/gate/gate_all.py`, the `recp[k]` block), with the 638ff2cf check's counts. Replace
+  them with real copies after the first paid full check through boxq.

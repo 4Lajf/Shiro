@@ -1,15 +1,17 @@
-exit.json: {"attempt": "20261114T090000Z-4711", "code": 0, "verdict": "PASS", "at": "2026-11-14T10:08:41Z"}
-steps: python sides post
+exit.json: {"attempt":"20261114T085121Z-34430-12369","code":0,"verdict":"PASS","at":"2026-11-14T08:51:24Z"}
+steps: post sides
 job.out tail:
-== attempt 20261114T090000Z-4711 start 2026-11-14T09:00:00Z
-2026-11-14T09:00:03Z job gate-638ff2cf-1 commit 638ff2cfe6f7b605609bf151da18b58582f84935 side s638ff2cf-1 prev s7757bc1b pin 638ff2cfe6f7b605609bf151da18b58582f84935; free 41 GB; need 25 GB
-2026-11-14T09:00:03Z sides
-2026-11-14T09:14:10Z sides done
-2026-11-14T09:14:10Z post
-2026-11-14T10:02:55Z post step code 0
-2026-11-14T10:02:55Z post done
-2026-11-14T10:02:56Z verdict PASS
-2026-11-14T10:02:56Z archive
-2026-11-14T10:08:40Z older sides packed: code 1
-2026-11-14T10:08:41Z finished: verdict PASS
+== attempt 20261114T085121Z-34430-12369 start 2026-11-14T08:51:21Z
+2026-11-14T08:51:22Z job gate-638ff2cf-1 attempt 20261114T085121Z-34430-12369 commit d003420b1c350ef60c83458143f3d2eca5e9e2af side s638ff2cf-1 prev s7757bc1b pin 638ff2cfe6f7b605609bf151da18b58582f84935; free 100 GB; need 25 GB
+2026-11-14T08:51:23Z sides
+2026-11-14T08:51:23Z sides done
+2026-11-14T08:51:23Z post
+2026-11-14T08:51:23Z post step code 0
+2026-11-14T08:51:23Z post done
+2026-11-14T08:51:23Z verdict files copied to /data/jobs/gate-638ff2cf-1/verdict/: 1
+2026-11-14T08:51:23Z verdict PASS
+2026-11-14T08:51:24Z archive
+2026-11-14T08:51:24Z sides and outs but s638ff2cf-1 packed: code 3
+2026-11-14T08:51:24Z finished: verdict PASS; packing the other sides failed (code 3)
+2026-11-14T08:51:24Z EXIT=0 ATTEMPT=20261114T085121Z-34430-12369 VERDICT=PASS (verdict PASS; packing the other sides failed (code 3))
 docker top: none

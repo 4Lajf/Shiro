@@ -27,7 +27,9 @@ Kinds (the plan's section B): content (the server's three content tests on the P
 (run_selftests.py, suite with --index-tests; the throwaway pin overlaid when the commit's matcher code differs from its
 pin; self-test count changes excused only by exact entries of the exceptions file), compose (coolify_compose_test.py,
 same overlay), replay (tools/daytona/weekend/ab.sh), parity (run_pipeline_parity.py), fullcheck (the server's full
-check through tools/daytona/server_job.sh gate/status), local (a large readout on the PC, one at a time), load
+check through tools/daytona/server_job.sh gate/status: its attempt id from the start's "attempt <id>" line, its result
+from exit.json or an early "EXIT=<code> ATTEMPT=<id>" line of that attempt, the verdict from <job>/verdict/gate-all-<side>.json;
+never --keep-prev, so after a PASS only the new side stays unpacked and the next check unpacks the previous one), local (a large readout on the PC, one at a time), load
 (tools/load/run_load.py, --arg data=<copy.tar.zst>; ready: the numbers are read).
 
 Files (under the autopilot folder's state/boxq/): in/<id>.json, running/<id>.json, done/<id>.json and
@@ -875,6 +877,7 @@ def parse_status(text):
 
 
 ATTEMPT_RE = re.compile(r'^== attempt (\S+) start (\S+)')
+START_ATTEMPT_RE = re.compile(r'^attempt (\S+)\s*$', re.M)   # server_job.sh gate prints the attempt id it gave
 EARLY_RE = re.compile(r'EXIT=(\d+) ATTEMPT=(\S+)')
 
 
@@ -930,6 +933,9 @@ def map_fullcheck_exit(e, st):
         return 'failed', 'verdict FAIL (the item\'s result; the verdict files are in the job\'s verdict/ folder)', None
     if code == 4:
         return None, 'another server job held the lock (exit 4)', 'wait'
+    if code == 6:
+        return 'infra', ('the check would not lead its own process group (gate-start.sh exit 6: started without setsid?), '
+                         'so no check started and no process group was recorded to stop'), 'rerun'
     if code in (5, 3):
         return 'hold', {5: 'the server has not enough disk (exit 5)', 3: 'the server has no rented-machine key (exit 3)'}[code], None
     if code == 2 and re.search(r'\bno (rows of the previous side|.*seed-gate|side \S+ to compare)|the history copy has no commit', tail):
@@ -1775,6 +1781,9 @@ class Queue:
         """The start command's exit: 0 started; 4 wait; 2 hold; 8 or 255 pause; other infra."""
         a = job['attempt']
         if rc == 0:
+            m = START_ATTEMPT_RE.findall(log_text or '')
+            if m:
+                a['attempt_id'] = m[-1]
             job['state'] = 'server'
             a['server_started'] = iso()
             self.save('running', job)
@@ -1854,8 +1863,9 @@ class Queue:
             return self.archive_result(job, cls, detail, st, data)
         if cls == 'passed':
             owed = []
-            rc, vtext = self.out.server('for f in /data/jobs/%s/verdict/gate-all-*.json; do cat "$f"; break; done\n'
-                                        % a['server_job'], timeout=120)
+            # server-gate.sh copies out-<side>'s top-level files to <job>/verdict/: the verdict is gate-all-<side>.json
+            rc, vtext = self.out.server('cat /data/jobs/%s/verdict/gate-all-%s.json 2>/dev/null\n'
+                                        % (a['server_job'], a['side']), timeout=120)
             try:
                 verdict = json.loads(vtext) if rc == 0 and vtext.strip() else None
             except ValueError:
