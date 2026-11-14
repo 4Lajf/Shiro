@@ -4,12 +4,12 @@ Made by worklist.py render from weekend-list.json. Do not edit by hand. The regi
 
 Started from: app not given, server not given.
 
-**311 tasks in three sections:**
-- To build: 89. Clear work: built, checked and landed on the weekend line, one item at a time.
+**314 tasks in three sections:**
+- To build: 90. Clear work: built, checked and landed on the weekend line, one item at a time.
 - To build after your answer: 76. Each waits for a choice of yours and stays parked until you answer; the question is under the item.
-- To read or measure: 146. Read, measured or prepared only; nothing lands in the code.
+- To read or measure: 148. Read, measured or prepared only; nothing lands in the code.
 
-## To build (89)
+## To build (90)
 
 ### app-dates · Dates and the clock by the patterns set by hand in Windows (written, not built)
 
@@ -455,6 +455,11 @@ Done means: Several read helpers can run at once, each on its own read item; the
 
 Repo: app. Area: coordinator. Registry: 10.12.
 Done means: The start page tells a coordinator how to let an item touch a protected file.
+
+### p10-10-35-autograb-poll-race · The app test autograb-poll-selftest waits for the download status bridge it starts, so it is judged on rented machines again
+
+Repo: app. Area: app. Registry: 10.35.
+Done means: autograb-poll-selftest passes on rented machines and is judged there, no longer owed on the PC.
 
 ## To build after your answer (76)
 
@@ -972,7 +977,7 @@ Repo: none. Area: yours. Registry: 10.13.
 Waits for:
 - Switch these off in the Claude app before the weekend, or leave them on?
 
-## To read or measure (146)
+## To read or measure (148)
 
 ### read-open-work · Bring parts 1 to 7 of the open-work list up to date
 
@@ -1558,9 +1563,17 @@ Repo: none. Area: coordinator. Registry: 10.23.
 
 Repo: none. Area: coordinator. Registry: 10.24.
 
+### p10-10-34-drift-guard-lowercase · The web-search-drift guard lower-cases every bundled file's path before reading it, so on the rented machines' case-sensitive disk its reads fail without a word: the fix named
+
+Repo: none. Area: coordinator. Registry: 10.34.
+
+### p10-10-36-drift-guard-linked-packages · The web-search-drift guard fails falsely in a worktree whose package folders are links to another checkout: the cause read and the fix named
+
+Repo: none. Area: coordinator. Registry: 10.36.
+
 ## Progress
 
-235 to do, 0 being worked on, 0 done, 76 parked (the 76 to build after your answer are parked until you answer).
+238 to do, 0 being worked on, 0 done, 76 parked (the 76 to build after your answer are parked until you answer).
 
 ## Being worked on (0)
 

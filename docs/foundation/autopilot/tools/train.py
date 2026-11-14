@@ -24,12 +24,16 @@ weekend (PLAN-v10 sections 0 and C, within the minimum cut of PLAN-final.md).
       its FIRST reading is asked for it (inbox) and waited for; one that owes a reading after a rebuild, or a new
       review, is ejected at once (not a try), and so is a head that waited more than 2 hours for its reading (stop time
       not counted; config train_head_wait_max_min); missing checks are submitted to the job queue
-      (`boxq.py submit`), the PC checks are asked of the coordinator (inbox); a matcher place's full check starts
+      (`boxq.py submit`; an app place's app test and guard checks run there too, R406), the PC checks are asked of
+      the coordinator (inbox): a look, and the windows-only check (the commands and guards of
+      apptest-windows-only.json that the machines' results name as owed on the PC, run under the PC lock; asked once
+      both passed, and passed at once when they named nothing); a matcher place's full check starts
       only at the head; the head lands when every check passed on its exact commit, its reading matches, its review's
       patch id matches, no stop is set and the newest watcher round is at most 20 minutes old.
       Under any stop it only reads results and says where things stand: nothing is submitted, rebuilt or landed.
-  train.py record <item> --kind apptest|guards|look --commit <sha> --log <file> [--exit <n>] [--seen <picture>]
-      the coordinator's result of a PC check, tied to the place's exact commit.
+  train.py record <item> --kind windows-only|look --commit <sha> --log <file> [--exit <n>] [--seen <picture>]
+      the coordinator's result of a PC check, tied to the place's exact commit (windows-only: refused until the
+      machines' app test and guard checks both passed on it).
   train.py leave <item> --why "..."      the coordinator takes a place out, back to its chat (not a try).
   train.py wait <item> [--max-min 240]
       blocks for a chat until its item landed (exit 0), left the train (5), an inbox line waits (6), it was parked
@@ -83,15 +87,17 @@ import worklist  # noqa: E402
 ZERO = '0' * 40
 MANIFEST = 'src/shiru/MANIFEST.json'
 PACKAGE = 'package.json'
-BOXQ_KINDS = ('content', 'selftests', 'suite', 'compose', 'replay', 'parity', 'fullcheck', 'local')
-PC_KINDS = ('apptest', 'guards', 'look')
+BOXQ_KINDS = ('content', 'selftests', 'suite', 'compose', 'replay', 'parity', 'fullcheck', 'local', 'apptest', 'guards')
+PC_KINDS = ('windows-only', 'look')
+APP_MACHINE_KINDS = ('apptest', 'guards')   # on rented machines; what they leave to the PC is the windows-only check
+WINDOWS_ONLY = 'apptest-windows-only.json'  # beside the kit (boxq.py reads the same file)
 MATCHER_PLACES_MAX = 3          # one in its full check, at most 2 waiting behind it
 CONFLICTS_PARK = 3
 WATCHER_MAX_AGE_MIN = 20
 PENDING_GRACE_MIN = 20          # a landing line younger than this may still be pushing (the watcher's window)
 HEAD_WAIT_MAX_MIN = 120         # a head waits this long for its first reading (stop time not counted), then leaves
 MARKERS = {'content': 'GATE_EXIT', 'suite': 'GATE_EXIT', 'compose': 'GATE_EXIT', 'fullcheck': 'FULLCHECK_EXIT',
-           'apptest': 'TEST_EXIT', 'guards': 'GUARDS_EXIT'}
+           'apptest': 'TEST_EXIT', 'guards': 'GUARDS_EXIT', 'windows-only': 'WINDOWS_ONLY_EXIT'}
 EXIT_LANDED, EXIT_LEFT, EXIT_INBOX, EXIT_PARKED, EXIT_TIME = 0, 5, 6, 7, 8
 
 
@@ -367,17 +373,22 @@ def is_matcher(it):
 
 
 def default_checks(it):
+    """The place's checks. An app test or guard check on rented machines always brings the windows-only check: what
+    apptest-windows-only.json keeps off the machines is judged on the PC (R406, plan v10 part E)."""
     if isinstance(it.get('train_checks'), list):
-        return [str(k) for k in it['train_checks']]
-    if it.get('colour') == 'read':
+        checks = [str(k) for k in it['train_checks']]
+    elif it.get('colour') == 'read':
         return []
-    if is_matcher(it):
+    elif is_matcher(it):
         return ['content', 'suite', 'compose', 'replay', 'parity', 'fullcheck']
-    if it.get('repo') == 'server':
+    elif it.get('repo') == 'server':
         return ['content', 'suite', 'compose']
-    checks = ['apptest', 'guards']
-    if it.get('proof_needed') == 'seen':
-        checks.append('look')
+    else:
+        checks = ['apptest', 'guards']
+        if it.get('proof_needed') == 'seen':
+            checks.append('look')
+    if any(k in checks for k in APP_MACHINE_KINDS) and 'windows-only' not in checks:
+        checks.append('windows-only')
     return checks
 
 
@@ -886,10 +897,47 @@ def boxq_submit(adir, kind, repo_name, commit, item, control=None, prev=None):
 
 # ---- places ----
 
+def windows_only_owed(adir, place):
+    """What the place's app test and guard checks on rented machines left to the PC (apptest-windows-only.json, the
+    results' windows_only): (in, commands, guards). `in` is False while one of them has no passed result yet;
+    commands are (step id, text) pairs, guards their names."""
+    cmds, guards = [], []
+    for k in APP_MACHINE_KINDS:
+        if k not in place['checks']:
+            continue
+        job = place['jobs'].get(k)
+        res = result_of(adir, job) if job else None
+        if not res or res.get('class') != 'passed':
+            return False, [], []
+        ids = [str(x) for x in res.get('windows_only') or []]
+        if k == 'apptest':
+            texts = [str(x) for x in res.get('windows_only_cmds') or []]
+            if len(texts) != len(ids):   # a result without the texts: the coordinator reads them in the file
+                texts = [''] * len(ids)
+            cmds.extend(zip(ids, texts))
+        else:
+            guards.extend(ids)
+    return True, cmds, guards
+
+
 def place_state(adir, place):
     """Per kind: passed | running | reading | failed | waiting | owed | missing, and the details."""
     out = {}
     for k in place['checks']:
+        if k == 'windows-only':
+            # waiting until the machines' app test and guard checks passed; passed when they left nothing to the PC;
+            # else the coordinator's PC run on this exact commit (train.py record --kind windows-only)
+            ready, cmds, guards = windows_only_owed(adir, place)
+            pc = (place.get('pc') or {}).get(k)
+            if not ready:
+                out[k] = 'waiting'
+            elif not cmds and not guards:
+                out[k] = 'passed'
+            elif not pc or pc.get('commit') != place['commit']:
+                out[k] = 'owed'
+            else:
+                out[k] = 'passed' if int(pc.get('exit', 1)) == 0 else 'failed'
+            continue
         if k in PC_KINDS:
             pc = (place.get('pc') or {}).get(k)
             if not pc or pc.get('commit') != place['commit']:
@@ -1054,7 +1102,17 @@ def proof_log(adir, place):
     lines = ['TRAIN_PLACE=%s item %s' % (place['commit'], place['item'])]
     marks = {}
     for k in place['checks']:
-        if k in PC_KINDS:
+        if k == 'windows-only':
+            _, cmds, guards = windows_only_owed(adir, place)
+            pc = (place.get('pc') or {}).get(k)
+            if cmds or guards:
+                lines.append('WINDOWS_ONLY_OWED=%d (on the PC: %s)' % (len(cmds) + len(guards),
+                                                                      ', '.join([c[0] for c in cmds] + guards)))
+                lines.append('PC %s on %s: exit %s, log %s' % (k, pc['commit'][:12], pc.get('exit', 0), pc.get('log')))
+            else:
+                lines.append('PC %s: nothing owed (the app test and guard checks on rented machines left nothing to '
+                             'the PC on %s)' % (k, place['commit'][:12]))
+        elif k in PC_KINDS:
             pc = place['pc'][k]
             lines.append('PC %s on %s: exit %s, log %s' % (k, pc['commit'][:12], pc.get('exit', 0), pc.get('log')))
         else:
@@ -1224,6 +1282,34 @@ def recover(adir, repo_name, state):
     return 'the landing of item %s was logged but never pushed; given up (its checks no longer all match)' % line['item']
 
 
+def guards_folder(adir):
+    """The guard checks' folder as boxq.py names it: AUTOPILOT_GUARDS_DIR, config guards_dir, else beside the app repo."""
+    g = os.environ.get('AUTOPILOT_GUARDS_DIR') or config(adir).get('guards_dir')
+    if g:
+        return Path(g).as_posix()
+    app = repo_path(adir, 'app')
+    return (Path(app).parent / 'shiru-guards').as_posix() if app else 'shiru-guards'
+
+
+def pc_ask(adir, repo_name, p, k):
+    """The coordinator's inbox line for a PC check of a place: a look, or the windows-only commands and guards the
+    rented machines left to the PC (run under the PC lock, looks.py run), each on the place's exact commit."""
+    wt = (train_dir(adir) / ('wt-%s' % repo_name)).as_posix()
+    if k == 'look':
+        return ('item %s: run the look on commit %s (train worktree %s), then `train.py record %s --kind look --commit %s '
+                '--log <its log> --seen <picture>`' % (p['item'], p['commit'][:12], wt, p['item'], p['commit']))
+    _, cmds, guards = windows_only_owed(adir, p)
+    runs = ['`%s` (%s)' % (text or 'its command in %s' % WINDOWS_ONLY, sid) for sid, text in cmds]
+    if guards:
+        runs.append('`node %s/run-guards.mjs <the checkout> --only %s`' % (guards_folder(adir), ','.join(guards)))
+    return ('item %s: the rented machines passed its app test and guard checks on commit %s; owed on the PC (Windows-only, '
+            '%s): in a checkout of exactly %s (the train worktree %s, or a worktree of that commit), under the PC lock '
+            '(`looks.py run --who <you> --why "windows-only %s" -- <command>`) run %s; then `train.py record %s --kind '
+            'windows-only --commit %s --log <one log of all of them> --exit <0 only if every one passed>`'
+            % (p['item'], p['commit'][:12], WINDOWS_ONLY, p['commit'], wt, p['item'], '; '.join(runs), p['item'],
+               p['commit']))
+
+
 def tick_repo(adir, repo_name):
     out = []
     repo = repo_path(adir, repo_name)
@@ -1325,11 +1411,7 @@ def tick_repo(adir, repo_name):
                     else:
                         out.append('item %s: the %s check could not be submitted (%s)' % (p['item'], k, err))
                 elif v == 'owed' and ask_once(state, 'pc %s %s %s' % (p['item'], k, p['commit'])):
-                    inbox(adir, coordinator_name(adir), 'item %s: run the %s on commit %s (train worktree %s), then '
-                          '`train.py record %s --kind %s --commit %s --log <its log>%s`'
-                          % (p['item'], 'look' if k == 'look' else ('app test' if k == 'apptest' else 'guard checks'),
-                             p['commit'][:12], (train_dir(adir) / ('wt-%s' % repo_name)).as_posix(), p['item'], k,
-                             p['commit'], ' --seen <picture>' if k == 'look' else ' --exit <its exit code>'))
+                    inbox(adir, coordinator_name(adir), pc_ask(adir, repo_name, p, k))
         if stopped is None and state['places']:
             head = state['places'][0]
             st = place_state(adir, head)
@@ -1549,6 +1631,9 @@ def cmd_record(adir, a):
             raise Refused('the place of item %s is now at %s, not %s: run it again on %s' % (a.item, p['commit'][:12], a.commit[:12], p['commit']))
         if a.kind not in p['checks']:
             raise Refused('item %s does not need a %s' % (a.item, a.kind))
+        if a.kind == 'windows-only' and not windows_only_owed(adir, p)[0]:
+            raise Refused('the app test and guard checks of item %s on rented machines have not both passed on %s yet, so '
+                          'what is owed on the PC is not known; wait for the inbox line' % (a.item, p['commit'][:12]))
         if not Path(a.log).is_file():
             raise Refused('the log %s does not exist' % a.log)
         if a.kind == 'look':

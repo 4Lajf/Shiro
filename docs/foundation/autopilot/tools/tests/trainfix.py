@@ -44,6 +44,7 @@ if cls != 'pending':
     h = plan.get('%s:%s:hash' % (item, kind))
     if h:
         res['rows_hash'] = h
+    res.update(plan.get('%s:%s:extra' % (item, kind)) or {})   # more result fields (e.g. an apptest's windows_only)
     (d / 'result.json').write_text(json.dumps(res), encoding='utf-8')
 print('submitted job', job)
 '''

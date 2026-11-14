@@ -62,12 +62,12 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 
 | Section | Tasks | Registry items |
 |---|---|---|
-| A. To build | 89 | 124 |
+| A. To build | 90 | 125 |
 | B. To build after your answer | 76 | 87 |
-| C. To read or measure | 146 | 175 |
+| C. To read or measure | 148 | 177 |
 | D. Set-up before the weekend, not weekend work | - | 17 |
 | E. Found during the weekend, waiting for your pick | - | 0 |
-| All | 311 (89 + 76 + 146) | 403 (124 + 87 + 175 + 17) |
+| All | 314 (90 + 76 + 148) | 406 (125 + 87 + 177 + 17) |
 
 **From the old parts to the sections** (registry items; each old part's count = A + B + C + D):
 
@@ -82,8 +82,8 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 | 7 (state not known) | 24 | 0 | 1 | 23 | 0 |
 | 8 (from the audits of 13 Nov) | 72 | 36 | 12 | 24 | 0 |
 | 9 (where work stopped on 13 Nov) | 57 | 20 | 14 | 15 | 8 |
-| 10 (named on 14 Nov) | 33 | 12 | 1 | 11 | 9 |
-| All | 403 | 124 | 87 | 175 | 17 |
+| 10 (named on 14 Nov) | 36 | 13 | 1 | 13 | 9 |
+| All | 406 | 125 | 87 | 177 | 17 |
 
 **One late change to know before reading.** The coordinator's log, written at 23:21, says the server's newest main line was not yet switched on. The open list's newest line, written after it, says it was switched on at 23:26 and that the server then restarted once by itself (items 2.1 and 3.8). This file follows the later source. Nothing that went live at 23:26 has been read since.
 
@@ -117,7 +117,7 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 
 ---
 
-## A. To build: 89 tasks, 124 registry items
+## A. To build: 90 tasks, 125 registry items
 
 Clear work: built, checked and landed on the weekend line, one task at a time. Under each task: the registry items it covers.
 
@@ -562,6 +562,10 @@ Clear work: built, checked and landed on the weekend line, one task at a time. U
 
 - **10.12 How a coordinator lets an item touch a protected file is written nowhere** — Your R383 says protected files do not hold work back; the start page has the rule but not the steps (the item's `may_touch_red` and `may_touch_red_why`, read by `gate.py check`). Size: small. Depends on: nothing. Sources: the coordinator's notes of 13 Nov ("Explain how a coordinator adds a file to an item's may-touch-red list"). [was part 10: named on 14 Nov]
 
+### p10-10-35-autograb-poll-race · The app test autograb-poll-selftest waits for the download status bridge it starts, so it is judged on rented machines again
+
+- **10.35 The app test autograb-poll-selftest races the status bridge it starts** — A background start of the download status bridge (statusBridge.js) imports navigation.js after the test's stand-in window is gone ('window.addEventListener is not a function'): it failed on 3 of 4 rented-machine runs and on none of 9 PC runs (14 Nov 15:53-15:57), so it is judged on the PC only (`docs/foundation/autopilot/apptest-windows-only.json`). Fixing the test lets the rented machines judge it (your R406). Size: small (my estimate). Depends on: nothing. Sources: boxq apptest jobs a51dac02ad9a8db7, 802dfc622f22e7a5 and 813a988e204d0682 (Part E of the parallel build, 14 Nov). [part 10: named on 14 Nov]
+
 ## B. To build after your answer: 76 tasks, 87 registry items
 
 Each task waits for a choice of yours and stays parked until you answer; its question is on `autopilot/weekend-list.md` and on the choices page.
@@ -920,7 +924,7 @@ Each task waits for a choice of yours and stays parked until you answer; its que
 
 - **10.13 Tool servers on in the Claude app that the weekend does not use** — Named on 13 Nov as "his switches in the app": artifacts, Chrome, visualisation, scheduled tasks. Only you can switch them. Size: small. Depends on: nothing. Sources: the coordinator's notes of 13 Nov (line 159). [was part 10: named on 14 Nov]
 
-## C. To read or measure: 146 tasks, 175 registry items
+## C. To read or measure: 148 tasks, 177 registry items
 
 Read, measured or prepared only; nothing lands in the code.
 
@@ -1645,6 +1649,14 @@ Read, measured or prepared only; nothing lands in the code.
 
 - **10.24 The weekend list was never re-read item by item** — The list's own note says it was made by three builders and checked by script, "not re-read item by item". Open points named on 13 Nov: wide paths on about 10 items; green items that may touch the original author's files without his words; the matcher chain of 13 versions at about 70 minutes each. Size: medium (my estimate). Depends on: nothing. Sources: the coordinator's notes of 13 Nov (line 137); `weekend-list.json` `_about`. [was part 10: named on 14 Nov]
 
+### p10-10-34-drift-guard-lowercase · The web-search-drift guard lower-cases every bundled file's path before reading it, so on the rented machines' case-sensitive disk its reads fail without a word: the fix named
+
+- **10.34 The web-search-drift guard misses files on Linux without a word** — It lower-cases every bundled file's path (a Windows assumption) and then reads the file by that path, skipping it when the read fails: on the rented machines' case-sensitive disk its hash and name checks see nothing, its own planted-case check fails, and a real copy would go unseen. So it is judged on the PC only (`apptest-windows-only.json`). The fix is in the guard checks folder (`shiru-guards`), a third repo the weekend cannot land in. Size: small (my estimate). Depends on: nothing. Sources: boxq guards job e1ee6412bc0f6752 on 0ca25a241 (14 Nov 15:49); `shiru-guards/guards/web-search-drift.mjs`. [part 10: named on 14 Nov]
+
+### p10-10-36-drift-guard-linked-packages · The web-search-drift guard fails falsely in a worktree whose package folders are links to another checkout: the cause read and the fix named
+
+- **10.36 The web-search-drift guard fails falsely in a worktree with linked package folders** — On the PC, in a worktree whose package folders link to the main checkout, the page build reaches the shared files through the main checkout's path, so the guard reports them as copies (FAIL hash and name); on the main checkout the same code held. A false failure of a check the PC runs for the weekend's app places. The fix is in `shiru-guards`. Size: small (my estimate). Depends on: nothing. Sources: `.local/parallel/partE/pc-guards-0ca25a24.log` and `pc-guards-main-websearch.json` (Part E, 14 Nov). [part 10: named on 14 Nov]
+
 ## D. Set-up before the weekend, not weekend work: 17 registry items
 
 The coordinator's own work on this PC before the weekend; `autopilot/weekend-list.skipped.json` holds each number with that reason. No weekend task covers them.
@@ -1862,11 +1874,11 @@ Your words: "can you write all of that to the registry, answer my questions and 
 ## RECONCILIATION
 
 **The sections and the old parts (13 Nov 2026 evening).** The 370 open registry items were in nine parts by state; they now stand in four sections:
-- A. To build: 124 registry items in 89 tasks = part 1: 2 + part 3: 16 + part 4: 11 + part 5: 27 + part 8: 36 + part 9: 20 + part 10: 12.
+- A. To build: 125 registry items in 90 tasks = part 1: 2 + part 3: 16 + part 4: 11 + part 5: 27 + part 8: 36 + part 9: 20 + part 10: 13.
 - B. To build after your answer: 87 registry items in 76 tasks = part 1: 2 + part 2: 7 + part 3: 7 + part 4: 5 + part 5: 35 + part 6: 3 + part 7: 1 + part 8: 12 + part 9: 14 + part 10: 1.
-- C. To read or measure: 175 registry items in 146 tasks = part 1: 2 + part 2: 42 + part 3: 11 + part 4: 4 + part 5: 19 + part 6: 24 + part 7: 23 + part 8: 24 + part 9: 15 + part 10: 11.
+- C. To read or measure: 177 registry items in 148 tasks = part 1: 2 + part 2: 42 + part 3: 11 + part 4: 4 + part 5: 19 + part 6: 24 + part 7: 23 + part 8: 24 + part 9: 15 + part 10: 13.
 - D. Set-up before the weekend: 17 registry items = part 9: 8 + part 10: 9.
-- In all: 403 = 124 + 87 + 175 + 17. Tasks: 311 = 89 + 76 + 146 (the weekend list; 13 Nov evening the two wrong-episode tasks became one, and 6.19 and 6.23 moved from C to B because each needs your word).
+- In all: 406 = 125 + 87 + 177 + 17. Tasks: 314 = 90 + 76 + 148 (the weekend list; 14 Nov 16:40 three tasks of Part E's findings added (10.34 to 10.36); 13 Nov evening the two wrong-episode tasks became one, and 6.19 and 6.23 moved from C to B because each needs your word).
 - The right-hand column of the table below counts items by their sources; moving items between sections changes none of it.
 
 How each source was carried into this file. "Open items" is what the source itself holds as open; "entries here" is how many distinct items of this file name that source. One item usually has several sources, so the right-hand column does not add up to 271. On 13 Nov 2026 evening 40 items of parts 1 to 7 moved to `08-completed.md`; each figure of the right-hand column is lowered by the moved items whose Sources name that source (counted by script over the moved lines), and the arithmetic stands in the cell.

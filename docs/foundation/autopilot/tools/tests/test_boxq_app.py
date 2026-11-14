@@ -156,6 +156,7 @@ class AppJobs(Base):
         r = self.result(jid)
         self.assertEqual(r['class'], 'passed', r)
         self.assertEqual(r['windows_only'], ['test:a#2'])
+        self.assertEqual(r['windows_only_cmds'], [CMD_WIN])   # the text the train's ask of the coordinator names
         self.assertIn('owed on the PC (Windows-only): test:a#2', r['detail'])
         lines = boxq.proof_lines(self.q, 'app-item', [jid])
         self.assertIn('WINDOWS_ONLY_OWED=1 (apptest on the PC: test:a#2)', lines)
