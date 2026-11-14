@@ -937,6 +937,8 @@ Your export of the choices page (`.local/foundation-choices/answers-2026-11-14-1
 
 - **The package's scope is frozen until it is finished: only the round-1 fixes, the decisions page, the pre-flight check, review round 2 against the unchanged 9/10 line, then the app test and push, the package, its upload and the clean-unpack test. A finding that does not block the 9/10 line, and anything noticed on the way, becomes one line on the weekend list, not new work now; after a round 3 that still fails, the coordinator brings him the data instead of looping.** — "can you correct the course and keep it corrected" (to: "From now on, scope is frozen: ...") (2026-11-14, 19:41) · R501 · STATE: KEPT (14 Nov: in this page, PLAN-final.md "Finish line", the coordinator notes, and sent to every running chat)
 
+- **Weird and unpopular edge cases are treated as fine: not fixed, not listed, unless they stop the weekend, land unchecked work, lose work or spend without limit.** — "dont stress over weird and unpoular edge casese / just rreat them as fine" (to: the scope freeze R501) (2026-11-14, 19:42) · R502 · STATE: KEPT (14 Nov 19:42: sent to every running chat; the round-2 brief names it)
+
 ## Replaced decisions (history)
 
 Decisions a later decision of yours changed. They are kept for the record; the areas above hold what stands today.
