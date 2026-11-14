@@ -56,7 +56,11 @@ class Fullcheck(Base):
         argv = rec['spec']['argv']
         self.assertEqual(argv[:4], ['bash', 'tools/daytona/server_job.sh', 'gate', SHA])
         self.assertEqual(argv[argv.index('--job') + 1], 'gate-638ff2cf-1')
-        self.assertEqual(argv[argv.index('--side') + 1], 's638ff2cf-1')
+        self.assertEqual(argv[argv.index('--side') + 1], 's638ff2cf_1')
+        # the gate's own rules (server cb3b9330): gate_all.py's --side [A-Za-z0-9_.]+ (a hyphen is refused, exit 1),
+        # server_job.sh's job name [A-Za-z0-9._-]
+        self.assertRegex(argv[argv.index('--side') + 1], r'^[A-Za-z0-9_.]+$')
+        self.assertRegex(argv[argv.index('--job') + 1], r'^[A-Za-z0-9._-]+$')
         self.assertEqual(argv[argv.index('--prev-side') + 1], 's7757bc1b')
         self.assertEqual(argv[argv.index('--allowlist-upto') + 1], '43')
         self.assertEqual(rec['env']['RI_HEAVY_MAX_MIN'], '250')
@@ -68,7 +72,7 @@ class Fullcheck(Base):
         jid, _ = self.start()
         self.assertEqual(self.running(jid)['attempt']['attempt_id'], marker('pass')[0], 'the id the start printed')
         self.fake.status = status('pass')
-        self.fake.server_replies = [('verdict/gate-all-s638ff2cf-1.json', 0, verdict('verdict-pass-prev0.json'))]
+        self.fake.server_replies = [('verdict/gate-all-s638ff2cf_1.json', 0, verdict('verdict-pass-prev0.json'))]
         self.at(when('pass', 70))
         self.tick()
         r = self.result(jid)
@@ -82,7 +86,7 @@ class Fullcheck(Base):
     def test_pass_with_lost_rows_owes_a_reading(self):
         jid, _ = self.start()
         self.fake.status = status('pass')
-        self.fake.server_replies = [('verdict/gate-all-s638ff2cf-1.json', 0, verdict('verdict-pass-prev-lost.json'))]
+        self.fake.server_replies = [('verdict/gate-all-s638ff2cf_1.json', 0, verdict('verdict-pass-prev-lost.json'))]
         self.at(when('pass', 70))
         self.tick()
         r = self.result(jid)
@@ -196,9 +200,9 @@ class Fullcheck(Base):
         self.assertEqual(self.running(jid)['state'], 'hold', 'the lock is still held: hold, nothing swept')
         self.assertTrue(any('lock is still held' in t for t in self.fake.ledger))
         self.assertEqual(self.fake.deleted, [])
-        self.fake.machines_by['a5'] = [{'id': 'b1', 'cpu': 4, 'state': 'started', 'labels': {'owner': 'ari-bench', 'job': 'ga-s638ff2cf-1-x'}},
+        self.fake.machines_by['a5'] = [{'id': 'b1', 'cpu': 4, 'state': 'started', 'labels': {'owner': 'ari-bench', 'job': 'ga-s638ff2cf_1-x'}},
                                        {'id': 'b2', 'cpu': 4, 'state': 'started', 'labels': {'owner': 'ari-bench', 'job': 'ri-rolling-1'}}]
-        self.fake.server_replies = [('flock -n', 0, 'LOCK-FREE'), ('box-labels', 0, 'ga-s638ff2cf-1-x\n')]
+        self.fake.server_replies = [('flock -n', 0, 'LOCK-FREE'), ('box-labels', 0, 'ga-s638ff2cf_1-x\n')]
         self.tick()
         self.assertEqual(self.fake.deleted, [('a5', ['b1'])])
         j = self.running(jid) or self.queued(jid)
@@ -223,7 +227,7 @@ class Fullcheck(Base):
     def test_missing_packing_reruns_the_same_job_twice_then_holds(self):
         jid, _ = self.start('pass-no-archive')
         self.fake.status = status('pass-no-archive')
-        self.fake.server_replies = [('verdict/gate-all-s638ff2cf-1.json', 0, verdict('verdict-pass-prev0.json'))]
+        self.fake.server_replies = [('verdict/gate-all-s638ff2cf_1.json', 0, verdict('verdict-pass-prev0.json'))]
         self.at(when('pass-no-archive', 70))
         self.tick()
         r = self.result(jid)

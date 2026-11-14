@@ -253,7 +253,7 @@ On the weekend PC steps 2-5 go only through the job queue (`pool.py` there refus
    ```
    (the previous side is that commit's passed check's side, or `--arg prev_side=<side>`; with none landed yet, the setting
    `boxq_first_prev_side`; the tools from `boxq_tools_commit`). The queue starts `RI_HEAVY_MAX_MIN=250 server_job.sh gate` as job
-   `gate-<sha8>-<n>`, side `s<sha8>-<n>`, and reads `server_job.sh status <job>` (exit.json, the steps, job.out); wait with
+   `gate-<sha8>-<n>`, side `s<sha8>_<n>` (the gate takes letters, digits, `_` and `.` in a side), and reads `server_job.sh status <job>` (exit.json, the steps, job.out); wait with
    `boxq.py wait <id>`. Pass = class passed (verdict PASS, 0 new real and 0 new unclear wrong rows, recall PASS on single episodes
    and packs, NZB and file-proof stages PASS); a passed check whose result says `reading_owed` waits for a reading of its lost rows
    by name. Took 65 and 68 min on 13 Nov (10:33-11:38, 11:45-12:53). Needs the gate inputs on the server volume (`server_job.sh seed-gate`).

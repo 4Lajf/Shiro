@@ -1777,8 +1777,10 @@ class Queue:
 
     # -- the full check
     def fullcheck_names(self, job):
+        """(server job name, side). The side has no hyphen: the gate's gate_all.py takes only letters, digits, _ and .
+        in --side (a hyphen is refused, exit 1); server_job.sh's job names may hold . _ -."""
         n = str((job.get('args') or {}).get('n') or 1)
-        return 'gate-%s-%s' % (job['commit'][:8], n), 's%s-%s' % (job['commit'][:8], n)
+        return 'gate-%s-%s' % (job['commit'][:8], n), 's%s_%s' % (job['commit'][:8], n)
 
     def hold_state(self):
         return read_json(self.p('fullcheck-hold.json'))

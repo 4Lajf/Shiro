@@ -108,39 +108,39 @@ const topLine = (job, t, side, prev) => `node 4711 4700 0 09:00 ? 00:00:01 bash 
 
 async function main () {
   // A PASS: exit.json PASS, every step done.
-  { const { t, sj } = stand(); saveStart('pass', sj({}, ...gateArgs(t, 'gate-638ff2cf-1', 's638ff2cf-1', 's7757bc1b'))); saveStatus('pass', sj({}, 'status', 'gate-638ff2cf-1')) }
+  { const { t, sj } = stand(); saveStart('pass', sj({}, ...gateArgs(t, 'gate-638ff2cf-1', 's638ff2cf_1', 's7757bc1b'))); saveStatus('pass', sj({}, 'status', 'gate-638ff2cf-1')) }
   // A FAIL (exit 9), the failed side packed, the last landed side kept.
-  { const { t, sj } = stand(); saveStart('fail', sj({ FAKE_VERDICT: 'FAIL' }, ...gateArgs(t, 'gate-28842cf1-1', 's28842cf1-1', 's27bb8b02', ['--allowlist-upto', '43']))); saveStatus('fail', sj({}, 'status', 'gate-28842cf1-1')) }
+  { const { t, sj } = stand(); saveStart('fail', sj({ FAKE_VERDICT: 'FAIL' }, ...gateArgs(t, 'gate-28842cf1-1', 's28842cf1_1', 's27bb8b02', ['--allowlist-upto', '43']))); saveStatus('fail', sj({}, 'status', 'gate-28842cf1-1')) }
   // A PASS whose packing failed: exit 0, no archive step.
   // ... then the same job name run twice more for its packing, which fails again each time.
   { const { t, sj } = stand()
     for (const [n, name] of [[1, 'pass-no-archive'], [2, 'pass-no-archive-2'], [3, 'pass-no-archive-3']]) {
       if (n > 1) await sleep(1100)
-      saveStart(name, sj({ FAKE_KEEP_RC: '3' }, ...gateArgs(t, 'gate-638ff2cf-1', 's638ff2cf-1', 's7757bc1b'))); saveStatus(name, sj({}, 'status', 'gate-638ff2cf-1'))
+      saveStart(name, sj({ FAKE_KEEP_RC: '3' }, ...gateArgs(t, 'gate-638ff2cf-1', 's638ff2cf_1', 's7757bc1b'))); saveStatus(name, sj({}, 'status', 'gate-638ff2cf-1'))
     } }
   // Another job holds the lock: the early exit 4 (no exit.json).
-  { const { t, sj } = stand(); saveStart('early4', sj({ FAKE_FLOCK_RC: '1' }, ...gateArgs(t, 'gate-638ff2cf-1', 's638ff2cf-1', 's7757bc1b'))); saveStatus('early4', sj({}, 'status', 'gate-638ff2cf-1')) }
+  { const { t, sj } = stand(); saveStart('early4', sj({ FAKE_FLOCK_RC: '1' }, ...gateArgs(t, 'gate-638ff2cf-1', 's638ff2cf_1', 's7757bc1b'))); saveStatus('early4', sj({}, 'status', 'gate-638ff2cf-1')) }
   // An earlier attempt's exit.json (a failed step) and then this attempt's early exit 4: the reader must take this attempt's.
-  { const { t, sj } = stand(); sj({ FAKE_SIDES_RC: '1' }, ...gateArgs(t, 'gate-638ff2cf-1', 's638ff2cf-1', 's7757bc1b')); await sleep(1100)
-    saveStart('old-exit', sj({ FAKE_FLOCK_RC: '1' }, ...gateArgs(t, 'gate-638ff2cf-1', 's638ff2cf-1', 's7757bc1b'))); saveStatus('old-exit', sj({}, 'status', 'gate-638ff2cf-1')) }
+  { const { t, sj } = stand(); sj({ FAKE_SIDES_RC: '1' }, ...gateArgs(t, 'gate-638ff2cf-1', 's638ff2cf_1', 's7757bc1b')); await sleep(1100)
+    saveStart('old-exit', sj({ FAKE_FLOCK_RC: '1' }, ...gateArgs(t, 'gate-638ff2cf-1', 's638ff2cf_1', 's7757bc1b'))); saveStatus('old-exit', sj({}, 'status', 'gate-638ff2cf-1')) }
   // A failed step (the sides step exits 1): exit.json code 1, no verdict.
-  { const { t, sj } = stand(); saveStart('code1-step', sj({ FAKE_SIDES_RC: '1' }, ...gateArgs(t, 'gate-638ff2cf-1', 's638ff2cf-1', 's7757bc1b'))); saveStatus('code1-step', sj({}, 'status', 'gate-638ff2cf-1')) }
+  { const { t, sj } = stand(); saveStart('code1-step', sj({ FAKE_SIDES_RC: '1' }, ...gateArgs(t, 'gate-638ff2cf-1', 's638ff2cf_1', 's7757bc1b'))); saveStatus('code1-step', sj({}, 'status', 'gate-638ff2cf-1')) }
   // The previous side is missing: exit 2 naming it.
-  { const { t, sj } = stand(); saveStart('code2-prev', sj({}, ...gateArgs(t, 'gate-638ff2cf-1', 's638ff2cf-1', 's0000dead'))); saveStatus('code2-prev', sj({}, 'status', 'gate-638ff2cf-1')) }
+  { const { t, sj } = stand(); saveStart('code2-prev', sj({}, ...gateArgs(t, 'gate-638ff2cf-1', 's638ff2cf_1', 's0000dead'))); saveStatus('code2-prev', sj({}, 'status', 'gate-638ff2cf-1')) }
   // Not enough disk: exit 5.
-  { const { t, sj } = stand(); saveStart('code5', sj({ FAKE_DF_KB: String(22 * 1024 * 1024) }, ...gateArgs(t, 'gate-638ff2cf-1', 's638ff2cf-1', 's7757bc1b'))); saveStatus('code5', sj({}, 'status', 'gate-638ff2cf-1')) }
+  { const { t, sj } = stand(); saveStart('code5', sj({ FAKE_DF_KB: String(22 * 1024 * 1024) }, ...gateArgs(t, 'gate-638ff2cf-1', 's638ff2cf_1', 's7757bc1b'))); saveStatus('code5', sj({}, 'status', 'gate-638ff2cf-1')) }
   // The check would not lead its own process group: gate-start.sh's exit 6, no check started.
-  { const { t, sj } = stand(BIN_NOLEADER); saveStart('early6', sj({}, ...gateArgs(t, 'gate-638ff2cf-1', 's638ff2cf-1', 's7757bc1b'))); saveStatus('early6', sj({}, 'status', 'gate-638ff2cf-1')) }
+  { const { t, sj } = stand(BIN_NOLEADER); saveStart('early6', sj({}, ...gateArgs(t, 'gate-638ff2cf-1', 's638ff2cf_1', 's7757bc1b'))); saveStatus('early6', sj({}, 'status', 'gate-638ff2cf-1')) }
   // Running: the post step sleeps; status read meanwhile (docker top lists the check); then it ends with a FAIL: the same attempt's exit.
   {
     const { t, d, env, sj } = stand()
     const job = 'gate-638ff2cf-1'
-    const p = spawn('bash', [posix(path.join(SERVER, 'tools/daytona/server_job.sh')), ...gateArgs(t, job, 's638ff2cf-1', 's7757bc1b')], { cwd: t.T, env: { ...env, FAKE_POST_SLEEP: '6', FAKE_VERDICT: 'FAIL' } })
+    const p = spawn('bash', [posix(path.join(SERVER, 'tools/daytona/server_job.sh')), ...gateArgs(t, job, 's638ff2cf_1', 's7757bc1b')], { cwd: t.T, env: { ...env, FAKE_POST_SLEEP: '6', FAKE_VERDICT: 'FAIL' } })
     let startOut = ''; p.stdout.on('data', (b) => { startOut += b })
     const J = path.join(d.jobs, job)
     for (let i = 0; i < 100 && !fs.existsSync(path.join(J, 'steps/sides.done')); i++) await sleep(200)
     await sleep(1000)
-    saveStatus('running', sj({ FAKE_TOP: topLine(job, t, 's638ff2cf-1', 's7757bc1b') }, 'status', job))
+    saveStatus('running', sj({ FAKE_TOP: topLine(job, t, 's638ff2cf_1', 's7757bc1b') }, 'status', job))
     await new Promise((r) => p.on('close', r))
     write(path.join(OUT, 'start-running.out'), clean(startOut))
     saveStatus('running-then-fail', sj({}, 'status', job))
@@ -149,7 +149,7 @@ async function main () {
   {
     const { t, d, env, sj } = stand()
     const job = 'gate-638ff2cf-1'
-    const p = spawn('bash', [posix(path.join(SERVER, 'tools/daytona/server_job.sh')), ...gateArgs(t, job, 's638ff2cf-1', 's7757bc1b')], { cwd: t.T, env: { ...env, FAKE_POST_SLEEP: '30' } })
+    const p = spawn('bash', [posix(path.join(SERVER, 'tools/daytona/server_job.sh')), ...gateArgs(t, job, 's638ff2cf_1', 's7757bc1b')], { cwd: t.T, env: { ...env, FAKE_POST_SLEEP: '30' } })
     let startOut = ''; p.stdout.on('data', (b) => { startOut += b })
     const J = path.join(d.jobs, job)
     for (let i = 0; i < 100 && !(fs.existsSync(path.join(J, 'steps/sides.done')) && fs.existsSync(path.join(J, 'pgid'))); i++) await sleep(200)

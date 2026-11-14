@@ -423,10 +423,10 @@ class ProofAndStatus(Base):
     def test_fullcheck_proof_and_reading_owed(self):
         jid = self.submit('fullcheck', tools_commit='t')
         job = self.queued(jid)
-        self.q.finish(job, 'in', 'passed', 'verdict PASS', data={'server_job': 'gate-638ff2cf-1', 'side': 's638ff2cf-1',
+        self.q.finish(job, 'in', 'passed', 'verdict PASS', data={'server_job': 'gate-638ff2cf-1', 'side': 's638ff2cf_1',
                                                                  'reading_owed': True, 'owed': ['lostRows']})
         lines = boxq.proof_lines(self.q, 'm1', [jid])
-        self.assertIn('FULLCHECK_EXIT=0 (server job gate-638ff2cf-1, side s638ff2cf-1; job %s)' % jid, lines)
+        self.assertIn('FULLCHECK_EXIT=0 (server job gate-638ff2cf-1, side s638ff2cf_1; job %s)' % jid, lines)
         self.assertTrue(any(l.startswith('READING_OWED=1') for l in lines))
 
     def test_status_spend_lines(self):
