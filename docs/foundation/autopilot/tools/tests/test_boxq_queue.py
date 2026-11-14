@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from boxq_fake import FIX, MANIFEST_NEW, SHA, SHA2, TREE, Base, boxq  # noqa: E402
+from boxq_fake import FIX, MANIFEST_NEW, SHA, SHA2, TOOLS_SHA, TREE, Base, boxq  # noqa: E402
 
 import stopflag  # noqa: E402
 
@@ -25,7 +25,7 @@ class Submit(Base):
         jid = self.submit()
         self.assertTrue(self.q.p('in', jid + '.json').exists())
         self.assertEqual(list(self.q.p('in').glob('*.tmp')), [])
-        self.assertEqual(jid, boxq.job_id('suite', 'server', TREE, {}))
+        self.assertEqual(jid, boxq.job_id('suite', 'server', TREE, {'tools_commit': TOOLS_SHA}))
         self.assertEqual(self.submit(commit=SHA2), jid, 'same tree, same arguments: the same job')
         self.assertNotEqual(self.submit(boxes='3'), jid)
         self.assertNotEqual(self.submit(again='1'), jid)
@@ -40,7 +40,7 @@ class Submit(Base):
 
     def test_refused_while_stopped(self):
         stopflag.set_flag('heartbeat', 'silent', 'watcher')
-        jid, line = self.q.submit('suite', 'server', SHA, {}, tree=TREE, full_commit=SHA)
+        jid, line = self.q.submit('suite', 'server', SHA, {'tools_commit': TOOLS_SHA}, tree=TREE, full_commit=SHA)
         self.assertIsNone(jid)
         self.assertIn('stopped', line)
 
@@ -369,7 +369,7 @@ class Stops(Base):
         self.tick()
         self.assertIsNotNone(self.running(queued), 'a check queued before the usage stop still starts')
         self.assertIsNotNone(self.running(running), 'and a running one goes on')
-        jid, _ = self.q.submit('suite', 'server', SHA, {'again': '9'}, tree=TREE, full_commit=SHA)
+        jid, _ = self.q.submit('suite', 'server', SHA, {'again': '9', 'tools_commit': TOOLS_SHA}, tree=TREE, full_commit=SHA)
         self.assertIsNone(jid, 'nothing new under a usage stop')
         stopflag.set_flag('owner', 'STOP on the control branch', 'watcher')     # set-while-set: the cause is no longer pure usage
         self.tick()

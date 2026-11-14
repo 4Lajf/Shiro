@@ -23,6 +23,9 @@ Usage:
                                           lift the pause of the matcher's full checks after a hold
   boxq.py set-upload-rate <MB/s>          the PC's measured upload rate (sets how many upload-heavy jobs run at once)
 
+Every kind but content and fullcheck runs its tool from a worktree of the pinned tools commit (--arg tools_commit, else
+the setting boxq_tools_commit) and gives it the commit under test as --commit: an older commit's own copy of a tool may
+lack today's options. content runs in the commit's own worktree (its own tests); fullcheck as below.
 Kinds (the plan's section B): content (the server's three content tests on the PC), selftests and suite
 (run_selftests.py, suite with --index-tests; the throwaway pin overlaid when the commit's matcher code differs from its
 pin; self-test count changes excused only by exact entries of the exceptions file), compose (coolify_compose_test.py,
@@ -75,15 +78,18 @@ KIND_LIMIT = {'replay': 2, 'parity': 2, 'suite': 4, 'selftests': 4, 'compose': 2
 # Arguments each kind takes (anything else is refused, so a typo never makes a different job).
 KIND_ARGS = {
     'content': set(),
-    'selftests': {'boxes', 'exceptions'},
-    'suite': {'boxes', 'exceptions'},
-    'compose': set(),
+    'selftests': {'boxes', 'exceptions', 'tools_commit'},
+    'suite': {'boxes', 'exceptions', 'tools_commit'},
+    'compose': {'tools_commit'},
     'replay': {'ctl', 'pairs', 'frozen', 'machines', 'deadline_min', 'tools_commit', 'max_spend'},
     'parity': {'pack', 'frozen', 'boxes', 'deadline_min', 'max_spend', 'tools_commit'},
     'fullcheck': {'prev_side', 'tools_commit', 'allowlist_upto', 'n'},
     'local': {'cmd', 'cwd', 'limit_min'},
-    'load': {'data', 'levels', 'max_spend'},
+    'load': {'data', 'levels', 'max_spend', 'tools_commit'},
 }
+# Kinds whose tool runs from a worktree of the pinned tools commit (boxq_tools_commit) and is given the commit under
+# test as --commit: an older commit's own copy of the tool may lack today's options (28842cf1 has no --overlay).
+TOOLS_KINDS = ('selftests', 'suite', 'compose', 'replay', 'parity', 'load')
 KIND_NEEDS = {'replay': ('ctl', 'pairs', 'frozen'), 'parity': ('pack', 'frozen'), 'fullcheck': ('tools_commit',),
               'local': ('cmd',), 'load': ('data',)}
 COMMON_ARGS = {'again'}   # --arg again=N: a new run of a job that already has a result
@@ -1053,6 +1059,8 @@ class Queue:
                                 'weekend\'s set-up)' % (kind, key, cfg_key))
                 args[key] = str(v)
 
+        if kind in ('selftests', 'suite', 'compose', 'load'):
+            need('tools_commit', 'boxq_tools_commit')
         if kind == 'replay':
             if control and not args.get('ctl'):
                 args['ctl'] = control
@@ -1611,7 +1619,7 @@ class Queue:
         argv, cwd, wt = None, None, None
         args = job.get('args') or {}
         if kind in ('content', 'selftests', 'suite', 'compose', 'parity', 'replay', 'load'):
-            at = args.get('tools_commit') if kind in ('replay', 'parity') and args.get('tools_commit') else job['commit']
+            at = args.get('tools_commit') if kind in TOOLS_KINDS and args.get('tools_commit') else job['commit']
             wt = self.worktree(job, repo, at)
             cwd = wt
         if kind == 'content':
