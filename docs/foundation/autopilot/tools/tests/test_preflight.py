@@ -327,7 +327,8 @@ class WeekendLineOnRemoteTests(unittest.TestCase):
         return r.stdout.strip()
 
     def lines(self):
-        return {c.name: c for c in pf.weekend_line_checks(self.paths, self.ap, {})}
+        import readiness
+        return {c.name: c for c in readiness.weekend_line_checks(pf.Check, self.paths, {}, self.ap)}
 
     def test_not_pushed_then_at_the_base_then_moved_round_the_train(self):
         c = self.lines()

@@ -283,8 +283,7 @@ class PreflightAfterSetup(unittest.TestCase):
                 C('task x', False, 'Scheduled task "x": not there', set(), warn=True)]
         patches = [mock.patch.object(pf, n, return_value=[]) for n in
                    ('tool_checks', 'repo_checks', 'guards_checks', 'rented_checks', 'home_checks', 'delete_guard_checks',
-                    'exact_check_lines', 'carried_checks', 'old_root_checks', 'login_checks', 'boxq_checks',
-                    'weekend_line_checks')]
+                    'exact_check_lines', 'carried_checks', 'old_root_checks', 'login_checks', 'boxq_checks')]
         patches += [mock.patch.object(pf, 'kit_checks', return_value=base + list(extra_checks)),
                     mock.patch.object(pf, 'task_checks', return_value=[]),
                     mock.patch.object(pf.readiness, 'preflight_lines', return_value=[])]
