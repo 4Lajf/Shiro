@@ -3909,6 +3909,42 @@
    }
   },
   {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "What the test checks: only when it ends (it waits for what it started), not its expectations",
+    "The live server"
+   ],
+   "id": "p10-10-35-autograb-poll-race",
+   "title": "The app test autograb-poll-selftest waits for the download status bridge it starts, so it is judged on rented machines again",
+   "registry": [
+    "10.35"
+   ],
+   "decisions": [
+    "R406",
+    "R407"
+   ],
+   "repo": "app",
+   "owner": "app",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 2,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "scripts/autograb-poll-selftest.mjs",
+    "docs/foundation/autopilot/apptest-windows-only.json"
+   ],
+   "check": "A commit on the app repo's weekend line tagged [item:p10-10-35-autograb-poll-race]: scripts/autograb-poll-selftest.mjs no longer ends while the status bridge's background start (statusBridge.js importing navigation.js) still runs, so the error 'window.addEventListener is not a function' of boxq apptest jobs a51dac02ad9a8db7 and 802dfc622f22e7a5 (14 Nov) cannot come; its entry is removed from docs/foundation/autopilot/apptest-windows-only.json, so the train's app test on rented machines judges it on the item's commit and passes (TEST_EXIT=0 and GUARDS_EXIT=0 in the proof log the train writes). If the fix needs the app code the test runs, the item comes back (not a try).",
+   "proof_needed": "log",
+   "proof_marker": [
+    "TEST_EXIT=0",
+    "GUARDS_EXIT=0"
+   ],
+   "done_means": "autograb-poll-selftest passes on rented machines and is judged there, no longer owed on the PC."
+  },
+  {
    "state": "parked",
    "attempts": 0,
    "try_limit": 2,
@@ -10620,6 +10656,60 @@
    "check": "Every green item of weekend-list.json read: paths wider than its change needs (named), green items whose paths reach the original author's files (torrent.js, notification/manager.js, HomeSection.svelte, ErrorCard.svelte and the rest of red line \"original-author\") without his words for that change (named), and the matcher chain's length (items times about 70 minutes each). A list of proposed corrections in the ledger. Commit \"none\".",
    "proof_needed": "measure",
    "done_means": "A proposed correction, or \"fine\", for every green item, by id."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "The guard checks folder beside the app repo (`shiru-guards`) is not changed: a third repo the weekend's gate cannot check"
+   ],
+   "id": "p10-10-34-drift-guard-lowercase",
+   "title": "The web-search-drift guard lower-cases every bundled file's path before reading it, so on the rented machines' case-sensitive disk its reads fail without a word: the fix named",
+   "registry": [
+    "10.34"
+   ],
+   "decisions": [
+    "R406"
+   ],
+   "repo": "none",
+   "owner": "coordinator",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 1,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "The lines of shiru-guards/guards/web-search-drift.mjs that read a file by its lower-cased path named (read 14 Nov: `norm` lower-cases, bundledFiles keeps norm(file), the hash and name checks then read it with `try { readFileSync } catch { continue }`), what each check misses on Linux (its own planted case fails: 'fault check: the hash check missed a planted case', boxq guards job e1ee6412bc0f6752), and the change that keeps the real path for reading and lower-cases only to compare. Written to the ledger with --read-from; commit \"none\". Building it is a change in shiru-guards, not this weekend.",
+   "proof_needed": "measure",
+   "done_means": "The cause and the fix are named by their lines; the guard stays on the PC (apptest-windows-only.json) until the fix is built."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "The guard checks folder beside the app repo (`shiru-guards`) is not changed: a third repo the weekend's gate cannot check"
+   ],
+   "id": "p10-10-36-drift-guard-linked-packages",
+   "title": "The web-search-drift guard fails falsely in a worktree whose package folders are links to another checkout: the cause read and the fix named",
+   "registry": [
+    "10.36"
+   ],
+   "decisions": [
+    "R406"
+   ],
+   "repo": "none",
+   "owner": "coordinator",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 1,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "Its PC run in such a worktree (.claude/worktrees/parallel-e-pc-0ca25a24 on 0ca25a241, 14 Nov: `.local/parallel/partE/pc-guards-0ca25a24.log`, FAIL hash and name on d:/projekty/shiru/common/..., the shared files reached through the main checkout's path) and its run on the main checkout (held: `pc-guards-main-websearch.json`) compared; the lines where the page build reaches common through the linked package folders, and the change that fixes the guard, named. Written to the ledger with --read-from; commit \"none\". Building it is a change in shiru-guards, not this weekend.",
+   "proof_needed": "measure",
+   "done_means": "Why it fails in a linked worktree is named with the fix; until then the windows-only run on the PC uses a checkout with its own packages (kit README section 5, step 3)."
   }
  ]
 }
