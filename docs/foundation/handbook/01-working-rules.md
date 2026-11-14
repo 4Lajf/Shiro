@@ -122,8 +122,8 @@ Where these rules and `05-how-we-work.md` differ, his later words win. On 13 Nov
 - Why: on 3 Nov he was told to enter values he had entered hours earlier; on 5 Nov a value was called missing after reading page 1 of 11 of the list; on 11 Nov a chat said a merged feature "stays out" of the app, repeating its own earlier message.
 - WRITTEN ONLY (the reminder hook for this was retired on 13 Nov at his word).
 
-**3.3 "Fixed" means seen working where he will see it.** In the running app or on the live server, with the exact thing he reported gone. Tests, lint and type checks alone are "not checked live". Every "built", "fixed", "merged", "is in", "stays out" carries one of five states read in the same turn: not built / on a branch (name) / on `master` (commit) / live, not seen / live, seen (where).
-- His words: the order behind it is rule 3.2's 11-11 quote; the five states are a session's rule (W3, from the 12 Nov audit)
+**3.3 "Fixed" means seen working where he will see it.** In the running app or on the live server, with the exact thing he reported gone. Tests, lint and type checks alone are "not checked live". Every "built", "fixed", "merged", "is in", "stays out" carries one of five states read in the same turn: not built / on a branch (name) / on `master` (commit) / live, not seen / live, seen (where). A plan or a design is never told in the present tense: "the plan says the app's tests will run on 7 rented machines (not built)", never "the app's tests run on 7 rented machines"; a description of a plan names each piece's state too.
+- His words: the order behind it is rule 3.2's 11-11 quote; the five states are a session's rule (W3, from the 12 Nov audit); the plan line: "see, that's what the guardrails are for to stop you from saying misleading things nad you still are doing it" (14 Nov)
 - Why: on 9, 11 and 12 Nov things were called done from tests while the screen was broken (a blank first screen; posters 5 px apart; a logo drawn at half the screen).
 - WRITTEN ONLY.
 
