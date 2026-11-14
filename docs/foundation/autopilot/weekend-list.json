@@ -1266,11 +1266,12 @@
    "proof_marker": [
     "FULLCHECK_EXIT=0"
    ],
-   "start_from": "commits a9c38bbb (Pokemon season folders) and 7459f968 (past the try limit) in .local/parked-work/server-matcher-next-version.bundle, ref refs/heads/claude/matcher-next-pin-r28 (head a98923bd); fetch it with git fetch <bundle> refs/heads/claude/matcher-next-pin-r28:refs/heads/<name>",
+   "start_from": "commit d0c4af2b, two commits on p4-4-8's rebuilt start bcb83a47 (14 Nov): 7459f968 with its .env.example hunk left out and exactSinglesPastLimit set in src/live/pipeline.mjs with no environment read, and its test appended beside the fix version's test at the same place; then a9c38bbb, which needs 82edf44e's code (p4-4-8). Ref refs/archive/parked-rebuilt/p4-4-4-parked-version-pieces, bundle .local/parked-work/server-rebuilt-p4-4-4-parked-version-pieces.bundle (in the server repo; or git fetch <bundle> refs/archive/parked-rebuilt/p4-4-4-parked-version-pieces:refs/heads/<name>). Its content tests and its own tests pass on it (14 Nov, PC). The old start: commits a9c38bbb and 7459f968 in .local/parked-work/server-matcher-next-version.bundle",
    "after": [
-    "matcher-later-seasons"
+    "matcher-later-seasons",
+    "p4-4-8-joined-short-episodes"
    ],
-   "after_why": "A matcher version is built on top of the one before it; matcher-next-version and matcher-later-seasons come first.",
+   "after_why": "A matcher version is built on top of the one before it; matcher-next-version and matcher-later-seasons come first. p4-4-8 too, a code link found on 14 Nov: the start commit a9c38bbb uses 82edf44e's per-file lengths (measuredPerFile, needsPerFileLengths) and does not apply without it.",
    "done_means": "Pokemon's first series and Monogatari Series Second Season 6 deliver in a replay of the version built on today's; full check passed; not switched on.",
    "paths_note": "src/live/pipeline.mjs added for the parallel weekend (PLAN-v10 section 0): the start commit 7459f968 changes it. .env.example stays forbidden (red line 15).",
    "start_from_note": "When the start commit 7459f968 is rebuilt onto the weekend base (PLAN-final.md point 5): its .env.example hunks are dropped (red line 15; this item's own \"if a piece needs a new switch, it has none; the switch is left out\"), and its RI_EXACT_SINGLES read in src/live/pipeline.mjs is made unconditional: the option (exactSinglesPastLimit: true) is always passed, with no process.env read. The three content tests (no-shiru-paths, no-committed-secrets, env-example) run on the rebuilt start commit; a file outside this item's paths or behind a red line parks it."
@@ -1321,7 +1322,7 @@
     "\"yeah currated download should not win if its oversized\" (12 Nov, commit 414de354)",
     "\"Taken automatically when nothing else exists.\" (R279, 13 Nov, his pick on the confirm page)"
    ],
-   "start_from": "commit 414de354 in .local/parked-work/server-matcher-next-version.bundle (ref refs/heads/claude/matcher-next-pin-r28); its replay of 6,429 episodes: 827 change download, 0 lose it",
+   "start_from": "commit 3928da51 (414de354 rebuilt on server master cb3b9330, 14 Nov: its .env.example hunk left out, curatedYieldsToSize set in src/live/pipeline.mjs with no environment read; the rest applied, MANIFEST.json merged by the train's resolver). Ref refs/archive/parked-rebuilt/p4-4-6-oversized-curated, bundle .local/parked-work/server-rebuilt-p4-4-6-oversized-curated.bundle (in the server repo; or git fetch <bundle> refs/archive/parked-rebuilt/p4-4-6-oversized-curated:refs/heads/<name>). Its content tests and its own tests pass on it (14 Nov, PC). The old start: commit 414de354 in .local/parked-work/server-matcher-next-version.bundle; its replay of 6,429 episodes: 827 change download, 0 lose it",
    "after": null,
    "after_why": null,
    "done_means": "Built on today's version with both halves of your rule held by tests; the release window's order and reasons unchanged; the ten examples written; full check passed; not switched on.",
@@ -1369,7 +1370,7 @@
    "proof_marker": [
     "FULLCHECK_EXIT=0"
    ],
-   "start_from": "commit 82edf44e in .local/parked-work/server-matcher-next-version.bundle (ref refs/heads/claude/matcher-next-pin-r28)",
+   "start_from": "commit bcb83a47 (82edf44e rebuilt on server master cb3b9330, 14 Nov: applied with only the copy's record MANIFEST.json merged by the train's resolver); ref refs/archive/parked-rebuilt/p4-4-8-joined-short-episodes, bundle .local/parked-work/server-rebuilt-p4-4-8-joined-short-episodes.bundle (in the server repo; or git fetch <bundle> refs/archive/parked-rebuilt/p4-4-8-joined-short-episodes:refs/heads/<name>). Its content tests and its own tests pass on it (14 Nov, PC). The old start: commit 82edf44e in .local/parked-work/server-matcher-next-version.bundle",
    "after": null,
    "after_why": null,
    "done_means": "The file records read off the server, the 316-episode replay read by name, full check passed; not switched on.",
@@ -1416,7 +1417,7 @@
    "proof_marker": [
     "GATE_EXIT=0"
    ],
-   "start_from": "commit e7c1e59f in .local/parked-work/server-matcher-next-version.bundle (ref refs/heads/claude/matcher-next-pin-r28)",
+   "start_from": "commit 2cff3955 (e7c1e59f rebuilt on server master cb3b9330, 14 Nov: applied, MANIFEST.json merged by the train's resolver). Ref refs/archive/parked-rebuilt/p4-4-11-list-maker-given, bundle .local/parked-work/server-rebuilt-p4-4-11-list-maker-given.bundle (in the server repo; or git fetch <bundle> refs/archive/parked-rebuilt/p4-4-11-list-maker-given:refs/heads/<name>). Its content tests pass; its own test test/order-given.test.mjs FAILS on today's clock and passes with the clock set to 12 Nov 20:00: part 1 of test/lib/order-given-run.mjs reads the stores with the real clock and its seeder check is dated 12 Nov 19:00, older than a day now. Fix the test's dates first (the item's own work). The old start: commit e7c1e59f in .local/parked-work/server-matcher-next-version.bundle",
    "done_means": "The list maker takes what it reads as an argument; every list the same as before; checks pass. Not live.",
    "files_in_copy": "In the copy (added after the confirming audit of 13 Nov): the 300 recorded episodes of the before-and-after comparison: the server repo's `data/harness/tmp/load/pass/pairs-orders300.txt`; the 291 MB answers pack: the server repo's `data/kept/answers-pipeline-20261109-275bddf2/`."
   },
@@ -1642,7 +1643,7 @@
    "his_words": [
     "\"yeah remove\" (2026-11-11, R189)"
    ],
-   "start_from": "the 6 commits of .local/parked-work/server-screens-out.bundle, ref refs/archive/parked/claude/screens-out-on-r10-1112 (head 6f4251c9), built on an older server state: the copy's list and counts are made again on today's",
+   "start_from": "commit 3eac6bfc, six commits on p4-4-8's rebuilt start bcb83a47 (its after; 14 Nov): five applied with only MANIFEST.json merged by the train's resolver; the frozen self-test counts (b76426b6) did not apply and were laid over today's frozen file by script (the five changed rows had the same counts as the bundle's base, so the bundle's measured counts were written: 157 tests, 154 pass, 84,521 asserts) — NOT measured on this tree: a self-test run must confirm or re-freeze. Ref refs/archive/parked-rebuilt/p4-4-17-screens-out, bundle .local/parked-work/server-rebuilt-p4-4-17-screens-out.bundle (in the server repo; or git fetch <bundle> refs/archive/parked-rebuilt/p4-4-17-screens-out:refs/heads/<name>). Its content tests and its own tests pass on it (14 Nov, PC). The old start: the 6 commits of .local/parked-work/server-screens-out.bundle (head 6f4251c9)",
    "after": [
     "p4-4-8-joined-short-episodes"
    ],
