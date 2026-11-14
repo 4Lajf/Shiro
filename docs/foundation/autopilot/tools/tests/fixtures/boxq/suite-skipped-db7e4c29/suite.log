@@ -1,0 +1,7 @@
+18:10:59 index db7e4c29 (src/shiru from Shiru 201cc3e0), 158 tests on 2 boxes, snapshot ari-bench-node22-a94ca04ae5-4c8g, worst case ~$0.44, tv corpus 13,501,641 bytes gz
+18:11:13 headroom for selftests db7e4c29: 44 vCPU free after 13s of waiting
+18:13:22 box 1: rc 0 in 127s
+18:16:57 box 0: rc 0 in 344s
+18:16:57 delete ce86969e: DaytonaConflictError: Failed to remove sandbox: Sandbox state change in progress
+18:16:58 155/158 passed (158 finished); wall 345s billed 471s ~$0.043
+18:16:58 no frozen counts at db7e4c29: check skipped (compare two runs with scripts/shiru-selftests-compare.mjs)

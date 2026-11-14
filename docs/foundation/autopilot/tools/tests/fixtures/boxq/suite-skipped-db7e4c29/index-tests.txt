@@ -1,0 +1,9 @@
+not ok 871 - the server runs it from its minute timer and shows it on /status
+# tests 950
+# suites 0
+# pass 929
+# fail 1
+# cancelled 0
+# skipped 20
+# todo 0
+# duration_ms 81866.279508

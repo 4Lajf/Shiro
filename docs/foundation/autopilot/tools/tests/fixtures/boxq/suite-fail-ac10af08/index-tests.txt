@@ -1,0 +1,11 @@
+not ok 316 - server: the episode route takes every id kind, translates before judging and names the AniList entry
+not ok 381 - the sweep rests after every list for SWEEP_REST_FACTOR times what it took, and pauses ten minutes after five lists given up in a row
+not ok 694 - pipelineMemory before the singleton is built
+# tests 1260
+# suites 0
+# pass 1239
+# fail 3
+# cancelled 0
+# skipped 18
+# todo 0
+# duration_ms 131523.682378

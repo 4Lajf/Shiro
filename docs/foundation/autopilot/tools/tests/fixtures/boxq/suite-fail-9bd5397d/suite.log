@@ -1,0 +1,8 @@
+16:13:44 index 9bd5397d (src/shiru from Shiru 201cc3e0), 157 tests on 2 boxes, snapshot ari-bench-node22-a94ca04ae5-4c8g, worst case ~$0.44, tv corpus 13,501,641 bytes gz
+16:13:58 headroom for selftests 9bd5397d: 100 vCPU free after 14s of waiting
+16:15:52 box 1: rc 0 in 112s
+16:19:52 box 0: rc 0 in 354s
+16:19:53 delete 2915eb40: DaytonaConflictError: Failed to remove sandbox: Sandbox state change in progress
+16:19:53 154/157 passed (157 finished); wall 356s billed 468s ~$0.043
+DIFF common/modules/torrentEpisodes.selftest.mjs - assert calls 123 frozen, 117 now 
+1 differences from the frozen counts

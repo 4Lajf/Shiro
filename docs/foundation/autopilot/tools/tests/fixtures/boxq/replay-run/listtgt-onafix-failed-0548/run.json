@@ -1,0 +1,259 @@
+{
+ "job": "ri-rebuild-ari-runner-93ff0980-1111-0548",
+ "sandboxIds": [
+  "3fd36997-93f0-46c4-a279-7701d8895d79",
+  "e4c37bb3-67cd-44ce-8e40-46a730bd40cc",
+  "c07400ea-9385-484c-b742-3e21ee2d0bff",
+  "bf3985ae-db46-46bd-90d3-41375769120e",
+  "561e18ee-4168-432f-a108-440205f37fc8",
+  "4dcc1af4-2558-4417-b190-4f7f3a792b6c",
+  "84fd2a46-0e23-4234-a51b-92fefe1ff8ce",
+  "547a2062-5883-4ad9-bb57-21b659d524e3",
+  "241007d0-87dc-4855-adba-eaa429a5d8ad",
+  "b7f7ceb5-a86c-4912-8f25-52cdcf459492",
+  "f2af02a3-fcaf-41d5-920a-ddb946348937",
+  "2854ea05-2076-4f2f-95c1-5e6db1e48918"
+ ],
+ "sweptAtEnd": 1,
+ "ariCommit": "93ff0980a7fcd011f45143326ac6f2af4d6740f6",
+ "localCommit": "93ff0980a7fcd011f45143326ac6f2af4d6740f6",
+ "shiruCommit": "27bb8b02698f046814b4c0ccb9b560371f227061",
+ "inputsSha256": "1677dd3c51ef4fab86bc8d2a2ecc358699f15200eec0d2f43147880eacc72420",
+ "frozenFrom": "D:\\Projekty\\anime-release-index\\data\\rebuild\\rebuild-1109\\frozen",
+ "swarm": {
+  "from": "D:\\Projekty\\anime-release-index\\data\\harness\\tmp\\server-inputs-20261109\\cloud",
+  "provenance": null,
+  "stateEntries": 1422489,
+  "journalLines": 21781,
+  "journalBad": 1,
+  "swarmHashes": 1428890,
+  "swarmAnswered": 1428890,
+  "swarmWithCount": 1340367,
+  "listing": "D:\\Projekty\\anime-release-index\\data\\harness\\tmp\\server-inputs-20261109\\nyaa\\listing.jsonl",
+  "listingHashes": 1391120,
+  "listingAnswered": 1391120,
+  "listingWithCount": 1320997,
+  "listingAnsweredShare": 1.0,
+  "newestScrapeAt": "2026-11-09T01:25:53.844Z",
+  "newestAppAt": null,
+  "files": {
+   "state.json": {
+    "bytes": 193451694,
+    "mtime": "2026-11-09T01:26:50Z"
+   },
+   "journal.jsonl": {
+    "bytes": 3607356,
+    "mtime": "2026-11-09T01:26:42Z"
+   },
+   "scrape.json": {
+    "bytes": 15678598,
+    "mtime": "2026-11-09T01:26:55Z"
+   }
+  },
+  "scrapeJsonEntries": 148838,
+  "scrapeJsonNewestAt": "2026-11-02T19:11:35.133Z",
+  "measuredIn_s": 13.6,
+  "maxAgeH": 24.0,
+  "minCover": 0.8,
+  "checkedAt": "2026-11-09T01:32:51Z",
+  "problems": [],
+  "overridden": false
+ },
+ "pairsSha256": "8eeacd6a8ea827d81179c65937f32cf9e2ea8b34a1e9e61e40d21375a047ba64",
+ "ariTarSha256": "9f9ce47d733ad2f03c353dc78bb20030b07f666b0c4dae2a9f8189b0ee8a58e1",
+ "complete": false,
+ "missing": [
+  "res-0.jsonl.gz",
+  "res-1.jsonl.gz",
+  "res-2.jsonl.gz",
+  "res-3.jsonl.gz",
+  "res-4.jsonl.gz",
+  "res-5.jsonl.gz",
+  "res-6.jsonl.gz",
+  "res-7.jsonl.gz",
+  "res-8.jsonl.gz",
+  "res-9.jsonl.gz",
+  "res-10.jsonl.gz",
+  "res-11.jsonl.gz"
+ ],
+ "cutShort": [],
+ "env": {},
+ "dataOverlay": null,
+ "listing": null,
+ "pairs": 200,
+ "shards": 12,
+ "resumedShards": [],
+ "wall_s": 691,
+ "billed_s": 7797.5,
+ "spend_usd": 0.71,
+ "boxes": [
+  {
+   "slot": 0,
+   "shards": [
+    0
+   ],
+   "setup_s": 580.8,
+   "cpus": [
+    "4"
+   ],
+   "rc": {
+    "0": "2"
+   },
+   "billed_s": 611.5
+  },
+  {
+   "slot": 10,
+   "shards": [
+    10
+   ],
+   "setup_s": 583.2,
+   "cpus": [
+    "4"
+   ],
+   "rc": {
+    "10": "2"
+   },
+   "billed_s": 614.0
+  },
+  {
+   "slot": 8,
+   "shards": [
+    8
+   ],
+   "setup_s": 600.7,
+   "cpus": [
+    "4"
+   ],
+   "rc": {
+    "8": "2"
+   },
+   "billed_s": 631.2
+  },
+  {
+   "slot": 2,
+   "shards": [
+    2
+   ],
+   "setup_s": 623.3,
+   "cpus": [
+    "4"
+   ],
+   "rc": {
+    "2": "2"
+   },
+   "billed_s": 654.1
+  },
+  {
+   "slot": 7,
+   "shards": [
+    7
+   ],
+   "setup_s": 619.6,
+   "cpus": [
+    "4"
+   ],
+   "rc": {
+    "7": "2"
+   },
+   "billed_s": 650.0
+  },
+  {
+   "slot": 5,
+   "shards": [
+    5
+   ],
+   "setup_s": 625.4,
+   "cpus": [
+    "4"
+   ],
+   "rc": {
+    "5": "2"
+   },
+   "billed_s": 655.9
+  },
+  {
+   "slot": 6,
+   "shards": [
+    6
+   ],
+   "setup_s": 626.6,
+   "cpus": [
+    "4"
+   ],
+   "rc": {
+    "6": "2"
+   },
+   "billed_s": 657.3
+  },
+  {
+   "slot": 4,
+   "shards": [
+    4
+   ],
+   "setup_s": 633.7,
+   "cpus": [
+    "4"
+   ],
+   "rc": {
+    "4": "2"
+   },
+   "billed_s": 664.2
+  },
+  {
+   "slot": 1,
+   "shards": [
+    1
+   ],
+   "setup_s": 636.5,
+   "cpus": [
+    "4"
+   ],
+   "rc": {
+    "1": "2"
+   },
+   "billed_s": 667.1
+  },
+  {
+   "slot": 3,
+   "shards": [
+    3
+   ],
+   "setup_s": 636.6,
+   "cpus": [
+    "4"
+   ],
+   "rc": {
+    "3": "2"
+   },
+   "billed_s": 667.0
+  },
+  {
+   "slot": 9,
+   "shards": [
+    9
+   ],
+   "setup_s": 631.6,
+   "cpus": [
+    "4"
+   ],
+   "rc": {
+    "9": "2"
+   },
+   "billed_s": 662.4
+  },
+  {
+   "slot": 11,
+   "shards": [
+    11
+   ],
+   "setup_s": 632.1,
+   "cpus": [
+    "4"
+   ],
+   "rc": {
+    "11": "2"
+   },
+   "billed_s": 662.8
+  }
+ ]
+}

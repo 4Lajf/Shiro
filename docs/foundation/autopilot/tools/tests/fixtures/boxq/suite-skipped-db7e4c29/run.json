@@ -1,0 +1,42 @@
+{
+ "job": "ri-selftests-ari-next5-1111-db7e4c29-1111-1810",
+ "sandboxIds": [
+  "ce86969e-679a-4a71-83b0-504ca5f07094",
+  "fcb3727f-3ae3-4540-aeca-f6a61f5b0e14"
+ ],
+ "sweptAtEnd": 1,
+ "commit": "db7e4c29e7da8bca8d69984f130e85440b0e78c9",
+ "wall_s": 345,
+ "billed_s": 471.09999999999997,
+ "spend_usd": 0.043,
+ "boxes": {
+  "1": {
+   "box": 1,
+   "tests": 80,
+   "setup_s": 21.4,
+   "rc": "0",
+   "billed_s": 127.2
+  },
+  "0": {
+   "box": 0,
+   "tests": 78,
+   "setup_s": 26.8,
+   "rc": "0",
+   "indexRc": "1",
+   "billed_s": 343.9
+  }
+ },
+ "summary": {
+  "commit": "db7e4c29e7da8bca8d69984f130e85440b0e78c9",
+  "shiruSource": "201cc3e0977df22d22b65c4826680acf9562b11d",
+  "tests": 158,
+  "finished": 158,
+  "complete": true,
+  "passed": 155,
+  "assertsTotal": 83752,
+  "infra": []
+ },
+ "check": {
+  "skipped": "no frozen counts at the commit"
+ }
+}

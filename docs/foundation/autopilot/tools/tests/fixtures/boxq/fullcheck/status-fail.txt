@@ -1,0 +1,10 @@
+exit.json: {"attempt": "20261114T090000Z-4711", "code": 9, "verdict": "FAIL", "at": "2026-11-14T10:05:12Z"}
+steps: python sides post
+job.out tail:
+== attempt 20261114T090000Z-4711 start 2026-11-14T09:00:00Z
+2026-11-14T09:00:03Z job gate-28842cf1-1 commit 28842cf1 side s28842cf1-1 prev s27bb8b02 pin 638ff2cfe6f7b605609bf151da18b58582f84935; free 40 GB; need 25 GB
+2026-11-14T10:02:55Z post done
+2026-11-14T10:02:56Z verdict FAIL
+2026-11-14T10:05:12Z kept s27bb8b02, packed the rest: code 0
+EXIT=9 ATTEMPT=20261114T090000Z-4711
+docker top: none

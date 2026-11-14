@@ -1,0 +1,4 @@
+03:42:30 index 1873ce8d (src/shiru from Shiru 201cc3e0), 158 tests on 2 boxes, snapshot ari-bench-node22-a94ca04ae5-4c8g, worst case ~$0.44, tv corpus 13,501,641 bytes gz
+03:42:55 waiting for headroom for selftests 1873ce8d: -8 vCPU free < 8 needed (108 in use by 27 sandboxes, cap 100); next check in 30s, gives up at 30 min
+03:43:26 waiting for headroom for selftests 1873ce8d: -8 vCPU free < 8 needed (108 in use by 27 sandboxes, cap 100); next check in 30s, gives up at 30 min
+04:12:31 no Daytona headroom for selftests 1873ce8d after 30 min: 108 vCPU in use by 27 sandboxes (cap 100, slack 0, need 8)
