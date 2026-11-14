@@ -1,7 +1,7 @@
-exit.json: {"attempt":"20261114T085159Z-35049-215","code":2,"verdict":null,"at":"2026-11-14T08:52:00Z"}
+exit.json: {"attempt":"20261114T120534Z-43260-22862","code":2,"verdict":null,"at":"2026-11-14T12:05:35Z"}
 steps: 
 job.out tail:
-== attempt 20261114T085159Z-35049-215 start 2026-11-14T08:51:59Z
-2026-11-14T08:52:00Z no rows of the previous side s0000dead under /data/harness/local/audit-2026-10-10/v2/gatedata (a packed side comes back with: gate-archive.sh unpack /data/harness/local/audit-2026-10-10/v2/gatedata side-s0000dead)
-2026-11-14T08:52:00Z EXIT=2 ATTEMPT=20261114T085159Z-35049-215 VERDICT=none
+== attempt 20261114T120534Z-43260-22862 start 2026-11-14T12:05:34Z
+2026-11-14T12:05:35Z no rows of the previous side s0000dead under /data/harness/local/audit-2026-10-10/v2/gatedata (a packed side comes back with: gate-archive.sh unpack /data/harness/local/audit-2026-10-10/v2/gatedata side-s0000dead)
+2026-11-14T12:05:35Z EXIT=2 ATTEMPT=20261114T120534Z-43260-22862 VERDICT=none
 docker top: none

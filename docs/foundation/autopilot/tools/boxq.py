@@ -46,7 +46,9 @@ with that job label (and owner=release-index) is swept for them.
 
 Exit codes: 0 fine (wait: passed or ready), 1 failed (wait: the job failed), 2 refused because the work is stopped,
 3 bad usage, 4 the tool itself broke; wait also: 5 hold, 6 stuck, 7 infra (cancelled), 8 no result within --timeout-min,
-9 refused (the tool refused its own arguments: exit 2 before any machine or run record; no retry, the item waits).
+9 refused (the tool refused its own arguments: exit 2 before any machine or run record, or a full check's own step
+refused them; no retry, the item waits). Every job runs its tool at most 4 times (a pause never resets that); a full
+check's failures never count toward account health, and the same full check is never started again within 10 min.
 Environment: AUTOPILOT_DIR (the kit folder), AUTOPILOT_NOW (the clock, tests), AUTOPILOT_SERVER_REPO, SHIRU_POOL_ENV,
 SHIRU_POOL_ACCOUNTS / SHIRU_POOL_KEYFILES (win over pool.env), BOXQ_WT_ROOT, BOXQ_OUT_ROOT, BOXQ_QUOTA_VCPU,
 BOXQ_UPLOAD_MB_S, RI_SERVER_SSH, RI_SERVER_CONTAINER.
@@ -101,6 +103,14 @@ QUOTA_VCPU = 100
 GATE_OTHERS_MAX = 40          # a5's other work beside a full check
 GATE_JOB_PREFIXES = ('ga-', 'ns-', 'rpost-', 'cmpsides-')   # the full check's own machines (pool.py:72-90)
 INFRA_RETRIES = 2
+# Every job's hard cap on the attempts its tool really ran (a wait for a lock or for room is not one): the main run,
+# 2 retries after machine failures and one rerun (a red's control or a crashed shard). An account pause gives
+# machine-failure retries back but never resets this count (the paid run of 14 Nov 12:53: 4 full checks in 5 min).
+ATTEMPTS_MAX = 4
+FULLCHECK_RESTART_GAP_MIN = 10      # the same full check is never started again within this
+# A full check that refused its own arguments (its job log or job.out): e.g. gate_all.py's "--side must be a plain
+# prefix", argparse's "usage:" / ": error:".
+FULLCHECK_REFUSAL_RE = re.compile(r'(^usage: |^\S+: error: (argument|unrecognized|the following arguments)|unrecognized arguments: |(^|\s)--[a-z][\w-]* (must|needs) )', re.M)
 HEALTH_COUNT, HEALTH_WINDOW_MIN, HEALTH_PAUSE_MIN = 3, 30, 30
 DISK_FLOOR_GB = 60
 SERVER_DISK_HOLD_GB = 30
@@ -367,19 +377,24 @@ class Outside:
         return rc, out
 
     def spawn(self, argv, env, log):
-        flags = 0
-        if os.name == 'nt':
-            flags = 0x00000008 | 0x00000200 | 0x01000000   # detached, own group, out of the scheduler's job
-        with open(str(log), 'ab') as lf:
-            kw = dict(stdin=subprocess.DEVNULL, stdout=lf, stderr=subprocess.STDOUT, env=env, close_fds=True)
-            if os.name == 'nt':
-                try:
-                    p = subprocess.Popen(argv, creationflags=flags, **kw)
-                except OSError:
-                    p = subprocess.Popen(argv, creationflags=flags & ~0x01000000, **kw)
-            else:
-                p = subprocess.Popen(argv, start_new_session=True, **kw)
-        return {'pid': p.pid, 'start': proc_start(p.pid)}
+        """Starts a runner that outlives this process and its tree. On Windows `taskkill /T` follows parent process
+        numbers, and the scheduler stops a task through its job object: the runner is started by a short-lived
+        launcher (boxq.py _launch) whose own exit leaves it with no living parent, detached, in its own process group
+        and, where allowed, broken away from the job object. A queue crash or stop then leaves it running for the next
+        round to adopt. Elsewhere: its own session."""
+        if os.name != 'nt':
+            with open(str(log), 'ab') as lf:
+                p = subprocess.Popen(argv, start_new_session=True, stdin=subprocess.DEVNULL, stdout=lf,
+                                     stderr=subprocess.STDOUT, env=env, close_fds=True)
+            return {'pid': p.pid, 'start': proc_start(p.pid)}
+        r = subprocess.run([sys.executable, str(TOOLS / 'boxq.py'), '_launch', str(log)] + list(argv), env=env,
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120,
+                           creationflags=0x08000000)   # no console window for the launcher
+        m = re.search(r'^RUNNER (\d+)$', r.stdout or '', re.M)
+        if r.returncode != 0 or not m:
+            raise RuntimeError('the runner could not be started: %s' % ((r.stdout or '') + (r.stderr or '')).strip()[-200:])
+        pid = int(m.group(1))
+        return {'pid': pid, 'start': proc_start(pid)}
 
     def alive(self, pid, start):
         s = proc_start(pid)
@@ -1431,6 +1446,14 @@ class Queue:
         nxt = o['next']
         if nxt == 'wait':
             return self.requeue(job, o['detail'], interrupted=True, backoff=True)
+        job['tries'] = job.get('tries', 0) + 1
+        again = nxt in ('control', 'rerun') or o['class'] == 'infra'
+        if again and job['tries'] >= ATTEMPTS_MAX:
+            self.finding('Job %s (%s of item %s on %s) ran %d times, its cap: stuck (last: %s)' % (
+                job['id'], job['kind'], job.get('item'), job['commit'][:12], job['tries'], o['detail'][:200]),
+                'boxq job %s' % job['id'], key='cap-%s' % job['id'])
+            return self.finish(job, 'running', 'stuck', 'stuck: %d attempts ran, the most a job gets; last: %s' % (
+                job['tries'], o['detail']))
         if nxt == 'control':
             data = o['data']
             job['phase'] = 'control'
@@ -1465,7 +1488,9 @@ class Queue:
 
     def infra(self, job, detail):
         acct = (job.get('attempt') or {}).get('account')
-        refunded = self.note_infra(acct, job['id'], detail)
+        # A full check runs on the server, not on rented machines of its own: its failures say nothing about the
+        # account's health (and an account pause must never give its retries back).
+        refunded = False if job['kind'] == 'fullcheck' else self.note_infra(acct, job['id'], detail)
         if not refunded:
             job['infra'] = job.get('infra', 0) + 1
         if job['infra'] > INFRA_RETRIES:
@@ -1777,8 +1802,10 @@ class Queue:
 
     # -- the full check
     def fullcheck_names(self, job):
+        """(server job name, side). The side has no hyphen: the gate's gate_all.py takes only letters, digits, _ and .
+        in --side (a hyphen is refused, exit 1); server_job.sh's job names may hold . _ -."""
         n = str((job.get('args') or {}).get('n') or 1)
-        return 'gate-%s-%s' % (job['commit'][:8], n), 's%s-%s' % (job['commit'][:8], n)
+        return 'gate-%s-%s' % (job['commit'][:8], n), 's%s_%s' % (job['commit'][:8], n)
 
     def hold_state(self):
         return read_json(self.p('fullcheck-hold.json'))
@@ -1795,6 +1822,9 @@ class Queue:
         if hold and hold.get('final'):
             return self.say('full check %s waits: the matcher\'s full checks are paused (%s); boxq.py clear-hold lifts it'
                             % (job['id'], hold.get('why')))
+        if job.get('last_start') and minutes_since(job['last_start']) < FULLCHECK_RESTART_GAP_MIN:
+            return self.say('full check %s waits: it was started %.0f min ago (never again within %d min)' % (
+                job['id'], minutes_since(job['last_start']), FULLCHECK_RESTART_GAP_MIN))
         if job.get('phase') != 'archive' and any(j.get('phase') == 'archive' for j in self.jobs('in')
                                                  if j['id'] != job['id']):
             return self.say('full check %s waits for the packing of the check before it' % job['id'])
@@ -1830,6 +1860,7 @@ class Queue:
         jobname, side = self.fullcheck_names(job)
         args = job.get('args') or {}
         job['n'] = job.get('n', 0) + 1
+        job['last_start'] = iso()
         wt = self.worktree(job, repo, args['tools_commit'])
         argv = ['bash', 'tools/daytona/server_job.sh', 'gate', job['commit'], '--job', jobname, '--side', side]
         if args.get('prev_side'):
@@ -1928,6 +1959,10 @@ class Queue:
     def fullcheck_result(self, job, e, st):
         a = job['attempt']
         cls, detail, nxt = map_fullcheck_exit(e, st)
+        if cls == 'infra':
+            why = self.fullcheck_refusal(a['server_job'], st)
+            if why:
+                return self.refused(job, 'the check refused its own arguments (exit %s): %s' % (e.get('code'), why))
         data = {'server_job': a['server_job'], 'side': a['side'], 'free_disk_gb': a.get('free_disk_gb')}
         if job.get('phase') == 'archive':
             return self.archive_result(job, cls, detail, st, data)
@@ -1960,6 +1995,13 @@ class Queue:
         if nxt == 'rerun':
             return self.settle_fullcheck(job, outcome('infra', detail, 'rerun'))
         return self.finish(job, 'running', cls, detail, data=data)
+
+    def fullcheck_refusal(self, server_job, st):
+        """The line of the check's own step that refused its arguments, from its job.out tail or its job log, or None."""
+        rc, text = self.out.server('tail -n 60 /data/jobs/%s/job.log 2>/dev/null\n' % server_job, timeout=120)
+        lines = list(st.get('tail') or []) + ((text or '').splitlines() if rc == 0 else [])
+        hits = [l.strip() for l in lines if FULLCHECK_REFUSAL_RE.search(l.strip())]
+        return hits[-1][:300] if hits else None
 
     def queue_archive(self, job):
         arch = dict(job)
@@ -2127,6 +2169,22 @@ def proof_lines(q, item, ids):
 
 # ---------------------------------------------------------------- the runner (a detached process per attempt)
 
+DETACHED = 0x00000008 | 0x00000200 | 0x01000000   # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB
+
+
+def launch_detached(log, argv):
+    """boxq.py _launch <log> <argv...> (Windows): starts argv detached from every process tree and job it can leave,
+    prints "RUNNER <pid>" and exits at once, so the runner has no living parent."""
+    with open(str(log), 'ab') as lf:
+        kw = dict(stdin=subprocess.DEVNULL, stdout=lf, stderr=subprocess.STDOUT, close_fds=True)
+        try:
+            p = subprocess.Popen(argv, creationflags=DETACHED, **kw)
+        except OSError:   # the job object does not allow breaking away: still detached, in its own group
+            p = subprocess.Popen(argv, creationflags=DETACHED & ~0x01000000, **kw)
+    print('RUNNER %d' % p.pid, flush=True)
+    return 0
+
+
 def run_attempt(spec_path):
     spec = read_json(spec_path)
     t0 = time.time()
@@ -2275,6 +2333,8 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ['_run']:
         return run_attempt(argv[1])
+    if argv[:1] == ['_launch']:
+        return launch_detached(argv[1], argv[2:])
     ap = argparse.ArgumentParser(prog='boxq.py', description='The weekend job queue (rented machines and the full check).')
     sub = ap.add_subparsers(dest='cmd')
     s = sub.add_parser('submit')

@@ -1,7 +1,7 @@
 exit.json: none
 steps: 
 job.out tail:
-== attempt 20261114T085140Z-34766-16178 start 2026-11-14T08:51:40Z
+== attempt 20261114T120516Z-42977-16095 start 2026-11-14T12:05:16Z
 another server job holds /data/jobs/lock
-EXIT=4 ATTEMPT=20261114T085140Z-34766-16178 at 2026-11-14T08:51:41Z (before the lock: no exit.json)
+EXIT=4 ATTEMPT=20261114T120516Z-42977-16095 at 2026-11-14T12:05:16Z (before the lock: no exit.json)
 docker top: none

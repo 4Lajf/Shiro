@@ -56,7 +56,11 @@ class Fullcheck(Base):
         argv = rec['spec']['argv']
         self.assertEqual(argv[:4], ['bash', 'tools/daytona/server_job.sh', 'gate', SHA])
         self.assertEqual(argv[argv.index('--job') + 1], 'gate-638ff2cf-1')
-        self.assertEqual(argv[argv.index('--side') + 1], 's638ff2cf-1')
+        self.assertEqual(argv[argv.index('--side') + 1], 's638ff2cf_1')
+        # the gate's own rules (server cb3b9330): gate_all.py's --side [A-Za-z0-9_.]+ (a hyphen is refused, exit 1),
+        # server_job.sh's job name [A-Za-z0-9._-]
+        self.assertRegex(argv[argv.index('--side') + 1], r'^[A-Za-z0-9_.]+$')
+        self.assertRegex(argv[argv.index('--job') + 1], r'^[A-Za-z0-9._-]+$')
         self.assertEqual(argv[argv.index('--prev-side') + 1], 's7757bc1b')
         self.assertEqual(argv[argv.index('--allowlist-upto') + 1], '43')
         self.assertEqual(rec['env']['RI_HEAVY_MAX_MIN'], '250')
@@ -68,7 +72,7 @@ class Fullcheck(Base):
         jid, _ = self.start()
         self.assertEqual(self.running(jid)['attempt']['attempt_id'], marker('pass')[0], 'the id the start printed')
         self.fake.status = status('pass')
-        self.fake.server_replies = [('verdict/gate-all-s638ff2cf-1.json', 0, verdict('verdict-pass-prev0.json'))]
+        self.fake.server_replies = [('verdict/gate-all-s638ff2cf_1.json', 0, verdict('verdict-pass-prev0.json'))]
         self.at(when('pass', 70))
         self.tick()
         r = self.result(jid)
@@ -82,7 +86,7 @@ class Fullcheck(Base):
     def test_pass_with_lost_rows_owes_a_reading(self):
         jid, _ = self.start()
         self.fake.status = status('pass')
-        self.fake.server_replies = [('verdict/gate-all-s638ff2cf-1.json', 0, verdict('verdict-pass-prev-lost.json'))]
+        self.fake.server_replies = [('verdict/gate-all-s638ff2cf_1.json', 0, verdict('verdict-pass-prev-lost.json'))]
         self.at(when('pass', 70))
         self.tick()
         r = self.result(jid)
@@ -142,6 +146,42 @@ class Fullcheck(Base):
         self.assertEqual(j['infra'], 1)
         self.assertEqual(self.last()['spec']['argv'][self.last()['spec']['argv'].index('--job') + 1], 'gate-638ff2cf-1')
 
+    def test_a_check_that_refused_its_own_side_is_refused_and_started_once(self):
+        # the paid run of 14 Nov 12:53: exit 1 at the sides step; the job log names gate_all.py's own refusal
+        jid, _ = self.start('code1-step')
+        self.fake.status = status('code1-step')
+        self.fake.server_replies = [('job.log', 0, 'gate sides s28842cf1-1\n--side must be a plain prefix (letters/digits/_/.)\n')]
+        for m in (3, 15, 30, 60):
+            self.at(when('code1-step', m))
+            self.tick()
+        r = self.result(jid)
+        self.assertEqual(r['class'], 'refused', r)
+        self.assertIn('--side must be a plain prefix', r['detail'])
+        self.assertEqual(len(self.fake.spawned), 1, 'started on the live server once')
+        self.assertEqual(boxq.read_json(self.q.p('accounts.json'), {}) or {}, {}, 'no account-health count')
+        self.assertEqual(sum(1 for t in self.fake.ledger if 'refused its own arguments' in t), 1)
+
+    def test_failing_steps_never_count_on_the_account_and_never_restart_within_10_minutes(self):
+        jid, _ = self.start('code1-step')
+        self.fake.status = status('code1-step')
+        starts = []
+        for m in range(3, 120, 1):
+            self.at(when('code1-step', m))
+            n = len(self.fake.spawned)
+            self.tick()
+            if len(self.fake.spawned) > n:
+                starts.append(m)
+                self.finish_last(0, log=start_out('code1-step'))
+                self.tick()
+            if self.result(jid):
+                break
+        self.assertEqual(self.result(jid)['class'], 'stuck')
+        self.assertEqual(len(starts), 2, 'resumed under the same job name at most twice')
+        self.assertTrue(all(b - a >= 10 for a, b in zip([-1] + starts, starts)), starts)
+        h = boxq.read_json(self.q.p('accounts.json'), {}) or {}
+        self.assertFalse((h.get('a5') or {}).get('infra'), 'a full check never counts toward account health')
+        self.assertFalse((h.get('a5') or {}).get('paused_until'))
+
     def test_hold_codes(self):
         for i, name in enumerate(('code5', 'code2-prev')):
             if i:
@@ -164,7 +204,12 @@ class Fullcheck(Base):
         self.tick()
         self.assertEqual(self.queued(jid)['infra'], 0)
         self.at('2026-11-14T09:06:00+00:00')
+        n = len(self.fake.spawned)
         self.tick()
+        self.assertEqual(len(self.fake.spawned), n, 'never started again within 10 minutes')
+        self.at('2026-11-14T09:11:00+00:00')
+        self.tick()
+        self.assertEqual(len(self.fake.spawned), n + 1)
         self.finish_last(2, log='job gate-638ff2cf-1 was started at other tools than 2978a0b7: use another --job')
         self.tick()
         self.assertEqual(self.result(jid)['class'], 'hold')
@@ -196,9 +241,9 @@ class Fullcheck(Base):
         self.assertEqual(self.running(jid)['state'], 'hold', 'the lock is still held: hold, nothing swept')
         self.assertTrue(any('lock is still held' in t for t in self.fake.ledger))
         self.assertEqual(self.fake.deleted, [])
-        self.fake.machines_by['a5'] = [{'id': 'b1', 'cpu': 4, 'state': 'started', 'labels': {'owner': 'ari-bench', 'job': 'ga-s638ff2cf-1-x'}},
+        self.fake.machines_by['a5'] = [{'id': 'b1', 'cpu': 4, 'state': 'started', 'labels': {'owner': 'ari-bench', 'job': 'ga-s638ff2cf_1-x'}},
                                        {'id': 'b2', 'cpu': 4, 'state': 'started', 'labels': {'owner': 'ari-bench', 'job': 'ri-rolling-1'}}]
-        self.fake.server_replies = [('flock -n', 0, 'LOCK-FREE'), ('box-labels', 0, 'ga-s638ff2cf-1-x\n')]
+        self.fake.server_replies = [('flock -n', 0, 'LOCK-FREE'), ('box-labels', 0, 'ga-s638ff2cf_1-x\n')]
         self.tick()
         self.assertEqual(self.fake.deleted, [('a5', ['b1'])])
         j = self.running(jid) or self.queued(jid)
@@ -223,7 +268,7 @@ class Fullcheck(Base):
     def test_missing_packing_reruns_the_same_job_twice_then_holds(self):
         jid, _ = self.start('pass-no-archive')
         self.fake.status = status('pass-no-archive')
-        self.fake.server_replies = [('verdict/gate-all-s638ff2cf-1.json', 0, verdict('verdict-pass-prev0.json'))]
+        self.fake.server_replies = [('verdict/gate-all-s638ff2cf_1.json', 0, verdict('verdict-pass-prev0.json'))]
         self.at(when('pass-no-archive', 70))
         self.tick()
         r = self.result(jid)

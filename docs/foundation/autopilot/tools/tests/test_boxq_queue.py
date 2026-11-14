@@ -353,6 +353,27 @@ class Limits(Base):
         self.assertTrue(any('paused' in t for t in self.fake.ledger))
         self.assertTrue(all(r['env']['SHIRU_POOL_ACCOUNTS'] == 'a6' for r in self.fake.spawned[3:]))
 
+    def test_a_pause_never_resets_the_hard_cap_on_attempts(self):
+        # every machine failure is "given back" by an account pause (the loop of the paid run of 14 Nov 12:53):
+        # the job still runs at most ATTEMPTS_MAX times, then is stuck
+        self.q.note_infra = lambda acct, jid, detail: True
+        jid = self.submit()
+        for i in range(12):
+            self.at('2026-11-14T%02d:%02d:00+00:00' % (9 + i // 6, (i % 6) * 10))
+            self.tick()
+            for j in self.q.jobs('running'):
+                rec = next(r for r in self.fake.spawned if r['spec']['rc_file'] == j['attempt']['rc_file'])
+                if not Path(rec['spec']['rc_file']).exists():
+                    self.fake.finish(rec, 1)
+            self.tick()
+            if self.result(jid):
+                break
+        r = self.result(jid)
+        self.assertEqual(r['class'], 'stuck', r)
+        self.assertEqual(len(self.fake.spawned), boxq.ATTEMPTS_MAX)
+        self.assertEqual(r['infra_retries'], 0, 'every retry was given back, and the cap still held')
+        self.assertTrue(any('its cap' in t for t in self.fake.ledger))
+
 
 class Stops(Base):
     def test_usage_stop_lets_queued_and_running_finish_and_another_cause_cancels(self):
@@ -423,10 +444,10 @@ class ProofAndStatus(Base):
     def test_fullcheck_proof_and_reading_owed(self):
         jid = self.submit('fullcheck', tools_commit='t')
         job = self.queued(jid)
-        self.q.finish(job, 'in', 'passed', 'verdict PASS', data={'server_job': 'gate-638ff2cf-1', 'side': 's638ff2cf-1',
+        self.q.finish(job, 'in', 'passed', 'verdict PASS', data={'server_job': 'gate-638ff2cf-1', 'side': 's638ff2cf_1',
                                                                  'reading_owed': True, 'owed': ['lostRows']})
         lines = boxq.proof_lines(self.q, 'm1', [jid])
-        self.assertIn('FULLCHECK_EXIT=0 (server job gate-638ff2cf-1, side s638ff2cf-1; job %s)' % jid, lines)
+        self.assertIn('FULLCHECK_EXIT=0 (server job gate-638ff2cf-1, side s638ff2cf_1; job %s)' % jid, lines)
         self.assertTrue(any(l.startswith('READING_OWED=1') for l in lines))
 
     def test_status_spend_lines(self):

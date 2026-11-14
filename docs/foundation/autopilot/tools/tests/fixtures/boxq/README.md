@@ -56,8 +56,8 @@ Only `run.json` (and one shard log) is copied: the result files hold rows of sho
 - `fullcheck/gate-verdict-s638ff2cf.txt`: real, from the server repo's `.local/matcher/gate-s638ff2cf/` (the check that
   certified `638ff2cf`).
 - `status-*.txt` and `start-*.out`: made 14 Nov by `fullcheck/make-status.mjs` (run it with the server repo's checkout:
-  `node make-status.mjs <server checkout>`) from the server repo's step-0 commit `d5a09eec` (branch
-  `claude/parallel-server-1114`): the real `tools/daytona/server_job.sh gate` and `status`, `deploy/coolify/gate-start.sh`,
+  `node make-status.mjs <server checkout>`) from the server repo's master `cb3b9330` (step 0 merged; made again
+  14 Nov after the side name lost its hyphen, `s<sha8>_<n>`, which the gate requires): the real `tools/daytona/server_job.sh gate` and `status`, `deploy/coolify/gate-start.sh`,
   `server-gate.sh`, `gate-archive.sh` and `daytona-job.sh`, run the way that repo's own test does
   (`test/server-gate-result.test.mjs`) against its stand-ins (a fake `gate.sh` with no box, fake `flock`, `df`, `ssh`,
   `docker`, `setsid`). Every line is those scripts' output, except: the made-up data folder's path on the PC is written

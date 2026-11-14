@@ -137,7 +137,7 @@ class RealQueue(TrainCase):
         self.fake.finish(self.spawned(fc), 0, log=(FIX / 'fullcheck' / 'start-pass.out').read_text(encoding='utf-8'))
         self.round()
         self.fake.status = (0, (FIX / 'fullcheck' / 'status-pass.txt').read_text(encoding='utf-8'))
-        self.fake.server_replies = [('verdict/gate-all-s%s-1.json' % place['commit'][:8], 0,
+        self.fake.server_replies = [('verdict/gate-all-s%s_1.json' % place['commit'][:8], 0,
                                      (FIX / 'fullcheck' / 'verdict-pass-prev0.json').read_text(encoding='utf-8'))]
         self.round()
         self.assertEqual(self.result(fc)['class'], 'passed', self.result(fc))
@@ -155,7 +155,7 @@ class RealQueue(TrainCase):
         self.fake.finish(self.spawned(fc), 0, log=(FIX / 'fullcheck' / 'start-pass.out').read_text(encoding='utf-8'))
         self.round()
         self.fake.status = (0, (FIX / 'fullcheck' / 'status-pass.txt').read_text(encoding='utf-8'))
-        self.fake.server_replies = [('verdict/gate-all-s%s-1.json' % place['commit'][:8], 0,
+        self.fake.server_replies = [('verdict/gate-all-s%s_1.json' % place['commit'][:8], 0,
                                      (FIX / 'fullcheck' / 'verdict-pass-prev-lost.json').read_text(encoding='utf-8'))]
         self.round()
         r = self.result(fc)
@@ -185,12 +185,12 @@ class RealQueue(TrainCase):
         (done / 'f1').mkdir(parents=True)
         (done / 'f1.json').write_text(json.dumps({'id': 'f1', 'kind': 'fullcheck', 'commit': prev}), encoding='utf-8')
         (done / 'f1' / 'result.json').write_text(json.dumps({'id': 'f1', 'kind': 'fullcheck', 'class': 'passed',
-                                                             'side': 's%s-2' % prev[:8], 'ended': '2026-11-15T10:00:00+00:00'}),
+                                                             'side': 's%s_2' % prev[:8], 'ended': '2026-11-15T10:00:00+00:00'}),
                                                  encoding='utf-8')
         r = sub('--control', self.server_base, '--prev', prev)
         self.assertEqual(r.returncode, 0, r.stdout)
         jid = r.stdout.split()[-1]
-        self.assertEqual(self.queued(jid)['args']['prev_side'], 's%s-2' % prev[:8])
+        self.assertEqual(self.queued(jid)['args']['prev_side'], 's%s_2' % prev[:8])
         r2 = sub('--control', self.server_base, '--prev', prev)
         self.assertEqual(r2.stdout.split()[-1], jid, 'asked again: the last word is the same id')
         self.assertIn('already queued', r2.stdout)
