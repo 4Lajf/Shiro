@@ -1225,14 +1225,16 @@ class Queue:
 
     # -- the PC
     def pc_lock(self):
-        """The PC lock (state/pc.lock, owned by looks.py): held while its holder lives."""
-        lock = read_json(self.adir / 'state' / 'pc.lock')
-        if lock is None:
-            return (self.adir / 'state' / 'pc.lock').exists()
-        pid = lock.get('pid')
-        if not pid:
+        """The PC lock (state/pc.lock, owned by looks.py), read by looks.py's own rule: a `run` lock while its process
+        runs, a `take` lock while its chat's heartbeat (or the taking) is under 45 min old, any lock during a heartbeat
+        stop. An unreadable lock file counts as held."""
+        if not (self.adir / 'state' / 'pc.lock').exists():
+            return False
+        import looks
+        h = looks.holder(self.adir)
+        if h is None:
             return True
-        return self.out.alive(pid, lock.get('start', lock.get('started')))
+        return looks.holder_alive(self.adir, h)
 
     def pc_lock_wanted(self):
         p = self.adir / 'state' / 'pc.lock.want'

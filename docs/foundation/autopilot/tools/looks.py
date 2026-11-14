@@ -80,18 +80,26 @@ def take(adir, who, why, wait_min, mode, pid=None):
     """Takes the lock. Returns (ok, plain line)."""
     who = chats.safe_name(who)
     end = time.time() + max(0.0, wait_min) * 60
-    while heavy_running(adir) and time.time() < end:
-        time.sleep(min(15, max(0.5, end - time.time())))
-    still = heavy_running(adir)
-    p = lock_path(adir)
-    with chats.Lock(p):
-        h = holder(adir)
-        if h is not None and h.get('chat') != who and holder_alive(adir, h):
-            return False, 'the PC lock is held by %s since %s (%s)' % (h.get('chat'), h.get('at'), h.get('why'))
-        pid = pid or os.getpid()
-        train.write_json(p, {'chat': who, 'pid': pid, 'pid_start': train.proc_start(pid), 'at': train.iso(),
-                             'why': ' '.join(str(why).split()), 'mode': mode,
-                             'freed_from': h.get('chat') if h and h.get('chat') != who else None})
+    want = lock_path(adir).with_name('pc.lock.want')   # while it waits the job queue starts no new heavy job
+    try:
+        while heavy_running(adir) and time.time() < end:
+            want.write_text(train.iso() + ' ' + who + '\n', encoding='utf-8')
+            time.sleep(min(15, max(0.5, end - time.time())))
+        still = heavy_running(adir)
+        p = lock_path(adir)
+        with chats.Lock(p):
+            h = holder(adir)
+            if h is not None and h.get('chat') != who and holder_alive(adir, h):
+                return False, 'the PC lock is held by %s since %s (%s)' % (h.get('chat'), h.get('at'), h.get('why'))
+            pid = pid or os.getpid()
+            train.write_json(p, {'chat': who, 'pid': pid, 'pid_start': train.proc_start(pid), 'at': train.iso(),
+                                 'why': ' '.join(str(why).split()), 'mode': mode,
+                                 'freed_from': h.get('chat') if h and h.get('chat') != who else None})
+    finally:
+        try:
+            want.unlink()   # only once the lock is written (or refused)
+        except OSError:
+            pass
     note = ''
     if h is not None and h.get('chat') != who:
         note = '; the stale lock of %s was freed' % h.get('chat')

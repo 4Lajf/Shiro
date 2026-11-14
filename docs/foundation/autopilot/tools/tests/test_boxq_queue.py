@@ -236,18 +236,43 @@ class Room(Base):
     def test_upload_heavy_cap_and_pc_lock(self):
         self.submit('replay', ctl='c', pairs='p', frozen='f', machines='1')
         self.submit('replay', ctl='c', pairs='p', frozen='f', machines='1', again='1')
-        (self.adir / 'state' / 'pc.lock').write_text(json.dumps({'pid': 77, 'start': 1.0, 'chat': 'coordinator'}))
-        self.fake.alive_pids.add(77)
+        import looks
+        ok, line = looks.take(self.adir, 'coordinator', 'a look', 0, 'take')   # the real lock, as looks.py takes it
+        self.assertTrue(ok, line)
         self.submit(item='light')
         self.tick()
         self.assertEqual([r['spec']['argv'][1] for r in self.fake.spawned], ['tools/daytona/py'],
-                         'under the PC lock only the light job starts')
-        self.fake.alive_pids.discard(77)
+                         'under the PC lock only the light job starts (the taking process is gone: the lock still holds)')
+        self.at('2026-11-14T09:50:00+00:00')          # the holder's heartbeat is 50 min old: the lock is stale
         self.tick()
         self.assertEqual(sum(1 for r in self.fake.spawned if 'ab.sh' in ' '.join(r['spec']['argv'])), 1, 'one upload at a time')
         self.q.p('upload-rate.json').write_text(json.dumps({'mb_s': 45}))
         self.tick()
         self.assertEqual(sum(1 for r in self.fake.spawned if 'ab.sh' in ' '.join(r['spec']['argv'])), 2)
+
+    def test_a_look_waiting_for_the_lock_holds_new_heavy_jobs(self):
+        import looks
+        self.submit('local', cmd='["python","-c","1"]')
+        self.tick()
+        self.assertEqual(len(self.fake.spawned), 1)
+        seen = []
+        real_sleep = looks.time.sleep
+
+        def sleep(s):
+            seen.append(self.q.pc_lock_wanted())
+            self.finish_last(0)
+            self.tick()                                # boxq's round while the look waits: the job ends, nothing new
+            real_sleep(0)
+        self.submit('replay', ctl='c', pairs='p', frozen='f', machines='1')
+        looks.time.sleep = sleep
+        try:
+            ok, line = looks.take(self.adir, 'coordinator', 'a look', 1, 'take')
+        finally:
+            looks.time.sleep = real_sleep
+        self.assertTrue(ok, line)
+        self.assertEqual(seen[:1], [True], 'the wait is announced to the queue (state/pc.lock.want)')
+        self.assertFalse(self.q.pc_lock_wanted(), 'gone once the lock is taken')
+        self.assertFalse(any('ab.sh' in ' '.join(r['spec']['argv']) for r in self.fake.spawned))
 
     def test_one_local_job_at_a_time(self):
         a = self.submit('local', cmd='["python","-c","1"]')
