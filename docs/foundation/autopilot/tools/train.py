@@ -1205,6 +1205,11 @@ def reading_state(adir, place, kind, res):
     return 'reading'
 
 
+def reading_ok(adir, place, kind, res):
+    """Whether the reading of the place's job of `kind` counts as passed (accepted, or carried over)."""
+    return reading_state(adir, place, kind, res) == 'passed'
+
+
 def rejected_why(place, kinds):
     """The plain reason a place's readings of `kinds` said reject."""
     parts = []
