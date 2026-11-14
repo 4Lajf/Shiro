@@ -98,19 +98,16 @@ class RealQueue(TrainCase):
         self.assertIn('GATE_EXIT=0', proof)
 
     def test_a_matcher_place_gets_its_replay_control_and_full_check_from_the_train_form(self):
-        # S0 rides ahead (its check still running), so M1 is asked for its reading behind it, then reaches the head
-        self.write_list([self.item('S0', train_checks=['content']),
-                         self.item('M1', owner='matcher', train_checks=['replay', 'fullcheck'])])
-        self.ready_item(self.server, 'S0', {'src/s.js': 's\n'}, 'server-1')
-        self.ready_item(self.server, 'M1', {'src/m.js': 'm\n'}, 'matcher-1', base=self.server_base)
-        s0, place = self.state()['places']
+        self.write_list([self.item('M1', owner='matcher', train_checks=['replay', 'fullcheck'])])
+        self.ready_item(self.server, 'M1', {'src/m.js': 'm\n'}, 'matcher-1')
+        place = self.state()['places'][0]
         out = self.tick()
-        content, replay = self.submitted(out, 'content'), self.submitted(out, 'replay')
+        replay = self.submitted(out, 'replay')
         args = self.queued(replay)['args']
-        self.assertEqual(args, {'ctl': s0['commit'], 'pairs': 'pairs.txt', 'frozen': 'frozen-r9',
-                                'tools_commit': TOOLS_COMMIT}, 'control = the place before it; the rest from the settings')
-        self.assertNotIn('fullcheck', self.state()['places'][1]['jobs'], 'the full check starts only at the head')
-        # the replay runs (both arms complete, every shard 0): "ready", a reading is owed
+        self.assertEqual(args, {'ctl': self.server_base, 'pairs': 'pairs.txt', 'frozen': 'frozen-r9',
+                                'tools_commit': TOOLS_COMMIT}, 'control = the landed tip before it; the rest from the settings')
+        self.assertNotIn('fullcheck', self.state()['places'][0]['jobs'], 'the full check waits for the cheap checks')
+        # the replay runs (both arms complete, every shard 0): "ready", its first reading is owed
         self.round()
         name = 'bq-' + replay[:10]
         ab = Path(self.qenv['BOXQ_AB_OUT'])
@@ -121,17 +118,12 @@ class RealQueue(TrainCase):
         self.fake.finish(self.spawned(replay), 0)
         self.round()
         self.assertEqual(self.result(replay)['class'], 'ready')
-        self.tick()
+        out = self.tick()
+        self.assertIn('waits at the head for its first reading', out, 'the head is asked and waited for, not ejected')
         inbox = (self.adir / 'state' / 'chats' / 'matcher-1.inbox').read_text(encoding='utf-8')
         self.assertIn(replay, inbox)
         (self.adir / 'state' / 'proofs' / 'M1.md').write_text('commit: %s\nreplay: %s\n' % (place['commit'], replay),
                                                               encoding='utf-8')
-        self.tick()
-        self.fake.finish(self.spawned(content), 0, log=(FIX / 'content' / 'pass-2978a0b7.out').read_text(encoding='utf-8'))
-        self.round()
-        out = self.tick()                                              # S0 lands; M1 is the head with its reading
-        self.assertIn('landed', out)
-        self.assertEqual(self.state()['places'][0]['commit'], place['commit'])
         out = self.tick()
         full = re.search(r'full check submitted as (\S+)', out)
         self.assertTrue(full, out)

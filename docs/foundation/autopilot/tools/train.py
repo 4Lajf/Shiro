@@ -20,8 +20,10 @@ weekend (PLAN-v10 sections 0 and C, within the minimum cut of PLAN-final.md).
       one round (run by the scheduler every 5 minutes, or by the coordinator): recovers a landing whose push or
       "done" is missing; reads the job results; a failed place leaves (its try) and every place that names it under
       "after" leaves too (not a try); the places behind are rebuilt by script; readings are checked (or carried over
-      when the new run's changed-rows hash equals the one read); a head whose own checks are all in but which owes a
-      reading or a review is ejected at once (not a try); missing checks are submitted to the job queue
+      when the new run's changed-rows hash equals the one read); a head whose own checks are all in and which owes
+      its FIRST reading is asked for it (inbox) and waited for; one that owes a reading after a rebuild, or a new
+      review, is ejected at once (not a try), and so is a head that waited more than 2 hours for its reading (stop time
+      not counted; config train_head_wait_max_min); missing checks are submitted to the job queue
       (`boxq.py submit`), the PC checks are asked of the coordinator (inbox); a matcher place's full check starts
       only at the head; the head lands when every check passed on its exact commit, its reading matches, its review's
       patch id matches, no stop is set and the newest watcher round is at most 20 minutes old.
@@ -87,6 +89,7 @@ MATCHER_PLACES_MAX = 3          # one in its full check, at most 2 waiting behin
 CONFLICTS_PARK = 3
 WATCHER_MAX_AGE_MIN = 20
 PENDING_GRACE_MIN = 20          # a landing line younger than this may still be pushing (the watcher's window)
+HEAD_WAIT_MAX_MIN = 120         # a head waits this long for its first reading (stop time not counted), then leaves
 MARKERS = {'content': 'GATE_EXIT', 'suite': 'GATE_EXIT', 'compose': 'GATE_EXIT', 'fullcheck': 'FULLCHECK_EXIT',
            'apptest': 'TEST_EXIT', 'guards': 'GUARDS_EXIT'}
 EXIT_LANDED, EXIT_LEFT, EXIT_INBOX, EXIT_PARKED, EXIT_TIME = 0, 5, 6, 7, 8
@@ -1033,6 +1036,7 @@ def rebuild(adir, repo_name, state, start_index, items):
             continue
         if p.get('reading'):
             p['read_before'] = dict(p['reading'].get('hashes') or {})
+        p.pop('waiting_since', None)
         p.update(parent=onto, commit=tip, jobs={}, pc={}, reading=None,
                  patch=worklist.patch_id(repo_path(adir, repo_name), onto, tip), rebuilt_at=iso())
         if p['patch'] != p.get('review_patch'):
@@ -1264,14 +1268,32 @@ def tick_repo(adir, repo_name):
                     changed = True
                     break
         if stopped is None and state['places']:
-            # the head: ejected at once when its own checks are in but a reading or review is owed (judge 2)
+            # The head whose own checks are in but which owes a reading or a review (PLAN-v10 section C, PLAN-final):
+            # a FIRST reading (no reading of this item yet) is asked of its chat and waited for; a reading owed after a
+            # rebuild (the one read before no longer carries over) or a new review is ejected at once (not a try);
+            # any head waiting for its reading more than 2 hours (stop time not counted) is ejected too.
             head = state['places'][0]
             st = place_state(adir, head)
             own = {k: v for k, v in st.items() if k != 'fullcheck'}
             review_bad = head.get('patch') != head.get('review_patch')
-            if all(v in ('passed', 'reading') for v in own.values()) and ('reading' in own.values() or review_bad):
+            in_and_owed = all(v in ('passed', 'reading') for v in own.values()) and ('reading' in own.values() or review_bad)
+            why = None
+            if in_and_owed:
+                head.setdefault('waiting_since', iso())
+                waited = worklist.worked_seconds(Path(adir), parse_time(head['waiting_since']), now()) / 60.0
+                first = 'reading' in own.values() and not review_bad and not head.get('read_before')
+                if review_bad:
+                    why = 'it reached the head with a new review owed'
+                elif not first:
+                    why = 'it reached the head with a reading owed after a rebuild'
+                elif waited > float(config(adir).get('train_head_wait_max_min') or HEAD_WAIT_MAX_MIN):
+                    why = 'it waited %d min at the head for its reading (stops not counted)' % waited
+                elif ask_once(state, 'waiting head %s %s' % (head['item'], head['commit'])):
+                    out.append('item %s waits at the head for its first reading (asked of %s)' % (head['item'], head['chat']))
+            else:
+                head.pop('waiting_since', None)
+            if why:
                 deps = dependents(state['places'][1:], head['item'], items)
-                why = 'it reached the head with %s owed' % ('a reading' if 'reading' in own.values() else 'a new review')
                 leave(adir, repo_name, state, head, why)
                 for d in deps:
                     dp = next(x for x in state['places'] if x['item'] == d)

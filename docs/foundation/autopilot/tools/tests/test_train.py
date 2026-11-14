@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -251,14 +252,45 @@ class FailuresAndReadings(TrainCase):
         self.assertIn('not a try', inbox)
         self.assertIn('refs/train/S2', inbox)
 
-    def test_a_head_owing_a_reading_is_ejected_at_once_not_a_try(self):
+    def test_a_head_owing_its_first_reading_is_asked_and_waited_for(self):
         self.plan(replay='ready')
         self.ready_item(self.server, 'R1', {'src/r.js': 'r\n'}, 'server-1')
         self.tick()                                                   # submits; the replay is "ready": reading owed
         out = self.tick()
+        self.assertNotIn('ejected', out)
+        self.assertIn('waits at the head for its first reading', out)
+        p = self.state()['places'][0]
+        inbox = (self.adir / 'state' / 'chats' / 'server-1.inbox').read_text(encoding='utf-8')
+        self.assertIn(p['jobs']['replay'], inbox)
+        (self.adir / 'state' / 'proofs').mkdir(parents=True, exist_ok=True)
+        (self.adir / 'state' / 'proofs' / 'R1.md').write_text('commit: %s\nreplay: %s\n' % (p['commit'], p['jobs']['replay']),
+                                                              encoding='utf-8')
+        self.assertIn('landed', self.tick())
+        self.assertEqual(self.list_items()['R1']['state'], 'done')
+
+    def test_a_head_waiting_over_two_hours_for_its_reading_leaves_stop_time_not_counted(self):
+        from datetime import timedelta
+        self.plan(replay='ready')
+        self.ready_item(self.server, 'R1', {'src/r.js': 'r\n'}, 'server-1')
+        t0 = datetime.now().astimezone()
+        at = lambda m: dict(self.env, AUTOPILOT_NOW=(t0 + timedelta(minutes=m)).isoformat(timespec='seconds'))
+
+        def tick(m):
+            code, out = self.train('tick', '--repo', 'server', env=at(m))
+            self.assertEqual(code, 0, out)
+            return out
+        tick(0)
+        self.assertIn('waits at the head', tick(1))                   # the wait starts here
+        stop = TOOLS / 'stopflag.py'
+        self.assertEqual(self.tool(stop, 'set', '--cause', 'ledger', '--text', 'a test stop', env=at(10))[0], 0)
+        self.assertEqual(self.tool(stop, 'clear', '--by', 'coordinator', '--why', 'test', env=at(70))[0], 0)
+        self.assertNotIn('ejected', tick(100))                        # 99 min, 60 of them stopped: 39 min waited
+        self.assertNotIn('ejected', tick(150))                        # 89 min waited
+        out = tick(185)                                               # 124 min waited
         self.assertIn('ejected', out)
+        self.assertIn('waited 124 min', out)
         it = self.list_items()['R1']
-        self.assertEqual((it['state'], it['attempts']), ('doing', 0))
+        self.assertEqual((it['state'], it['attempts']), ('doing', 0), 'not a try')
         self.assertEqual(self.state()['places'], [])
 
     def test_a_reading_names_the_commit_and_the_job_and_carries_over_by_hash(self):
@@ -297,6 +329,7 @@ class FailuresAndReadings(TrainCase):
         self.tick()
         out = self.tick()
         self.assertIn('ejected', out)
+        self.assertIn('owed after a rebuild', out)              # its reading was read before and no longer carries over
         self.assertEqual(self.list_items()['R1']['attempts'], 0)
 
 
