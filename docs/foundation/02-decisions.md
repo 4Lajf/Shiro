@@ -933,6 +933,8 @@ Your export of the choices page (`.local/foundation-choices/answers-2026-11-14-1
 
 - **The security audit's tools run again this weekend, all of them, the 60 seeder posts to the live server included.** — on the choices page you picked "All of it, the 60 posts to the live server included." (to: "The security audit's tools run again: may the weekend send the 60 seeder posts to the live server (they write to it), or does the whole re-run wait until you are back?") (2026-11-14, 18:21) · R499 · STATE: NOT BUILT (task p6-6-23-security-tools-again)
 
+- **When the app refuses to start a side chat (a turn begun by an automatic event), the work goes at once to a running side chat or a background helper, never to a card that waits for him.** — "so can you add to your rules to start chats immedieetaly or something" (to: "When a turn starts from an automatic event rather than a message from you, the app still won't let me start a chat. In that case I put up a card and start it the moment you next write, whatever you write.") (2026-11-14, 19:33) · R500 · STATE: KEPT (14 Nov 19:33: in the global rules file and its weekend-kit copy, beside R412)
+
 ## Replaced decisions (history)
 
 Decisions a later decision of yours changed. They are kept for the record; the areas above hold what stands today.
