@@ -22,10 +22,21 @@ FAKE_BOXQ = r'''
 import json, os, sys
 from pathlib import Path
 a = sys.argv[1:]
-if not a or a[0] != 'submit':
-    print('fake boxq: only submit'); sys.exit(3)
-args = dict(zip(a[1::2], a[2::2]))
 adir = Path(os.environ['AUTOPILOT_DIR'])
+if a and a[0] == 'cancel':
+    job, why = a[1], dict(zip(a[2::2], a[3::2])).get('--why', '')
+    with open(adir / 'fake-boxq-cancels.jsonl', 'a', encoding='utf-8') as f:
+        f.write(json.dumps({'job': job, 'why': why}) + '\n')
+    d = adir / 'state' / 'boxq' / 'done' / job
+    if (d / 'result.json').exists():
+        print('job %s already has a result' % job); sys.exit(0)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / 'result.json').write_text(json.dumps({'id': job, 'class': 'infra', 'detail': 'cancelled: ' + why,
+                                               'cancelled': True}), encoding='utf-8')
+    print('job %s cancelled before it started' % job); sys.exit(0)
+if not a or a[0] != 'submit':
+    print('fake boxq: only submit and cancel'); sys.exit(3)
+args = dict(zip(a[1::2], a[2::2]))
 plan_p = adir / 'fake-boxq.json'
 plan = json.loads(plan_p.read_text(encoding='utf-8')) if plan_p.exists() else {}
 kind, item, commit = args['--kind'], args['--item'], args['--commit']
