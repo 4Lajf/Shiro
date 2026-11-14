@@ -5,11 +5,11 @@ Made by worklist.py render from weekend-list.json. Do not edit by hand. The regi
 Started from: app not given, server not given.
 
 **311 tasks in three sections:**
-- To build: 89. Clear work: built, checked and landed on the weekend line, one item at a time.
-- To build after your answer: 76. Each waits for a choice of yours and stays parked until you answer; the question is under the item.
+- To build: 90. Clear work: built, checked and landed on the weekend line, one item at a time.
+- To build after your answer: 75. Each waits for a choice of yours and stays parked until you answer; the question is under the item.
 - To read or measure: 146. Read, measured or prepared only; nothing lands in the code.
 
-## To build (89)
+## To build (90)
 
 ### app-dates · Dates and the clock by the patterns set by hand in Windows (written, not built)
 
@@ -456,7 +456,12 @@ Done means: Several read helpers can run at once, each on its own read item; the
 Repo: app. Area: coordinator. Registry: 10.12.
 Done means: The start page tells a coordinator how to let an item touch a protected file.
 
-## To build after your answer (76)
+### p5-5-47-safety-file · The app takes the server's newer video list: .mpd and .swf are no longer video files
+
+Repo: app. Area: app. Registry: 5.47.
+Done means: The app's video list is the server's: a file ending in .mpd or .swf is not taken as a video; tests and guards pass. Tests only, not seen in a built app.
+
+## To build after your answer (75)
 
 ### never-deploy · Any deploy after the two pieces of 13 Nov
 
@@ -772,12 +777,6 @@ Waits for:
 Repo: none. Area: yours. Registry: 5.46.
 Waits for:
 - Which of these should be closed, and how?
-
-### p5-5-47-safety-file · Which side's safety file is right
-
-Repo: none. Area: yours. Registry: 5.47.
-Waits for:
-- Take the server's newer safety file into the app (two file types leave the video list), or is the app's copy the right one?
 
 ### p5-5-48-connectivity · Local peer discovery and automatic router port opening
 
@@ -1560,7 +1559,7 @@ Repo: none. Area: coordinator. Registry: 10.24.
 
 ## Progress
 
-235 to do, 0 being worked on, 0 done, 76 parked (the 76 to build after your answer are parked until you answer).
+236 to do, 0 being worked on, 0 done, 75 parked (the 75 to build after your answer are parked until you answer).
 
 ## Being worked on (0)
 

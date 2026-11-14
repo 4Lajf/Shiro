@@ -3847,6 +3847,68 @@
    "done_means": "The start page tells a coordinator how to let an item touch a protected file."
   },
   {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [
+    "common/modules/anime/videoFiles.js",
+    "scripts/shared-with-server.json"
+   ],
+   "may_touch_red_why": "Both are files the app shares with the server (red line shared-with-server). Your R122, \"shared is good\": shared files are edited on the server's side and copied to the app, so the server's newer copy is the right one (answered on the choices pass of 13 Nov; R383: a protected file does not hold work back when it is named here).",
+   "must_not_touch": [
+    "The other shared files that differ from the server's (episodeFromName.js, titleOwnedTokens.js, nzbManifest.js, read 14 Nov): their differences are named by the read task p5-5-47-shared-files-diff, not taken here",
+    "Anything on the server's side"
+   ],
+   "id": "p5-5-47-safety-file",
+   "title": "The app takes the server's newer video list: .mpd and .swf are no longer video files",
+   "registry": [
+    "5.47"
+   ],
+   "decisions": [
+    "R122"
+   ],
+   "his_words": [
+    "\"shared is good\" (2026-11-11, R122)"
+   ],
+   "repo": "app",
+   "owner": "app",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 1,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "common/modules/anime/videoFiles.js",
+    "scripts/shared-with-server.json",
+    "scripts/*-selftest.mjs",
+    "common/**/*.selftest.mjs",
+    "package.json"
+   ],
+   "start_from": "The server's main line holds the new list (its commit d703d50a, \".mpd and .swf are not video files (security audit 2026-11-12)\"; src/shiru/common/modules/anime/videoFiles.js, read 14 Nov: the app's copy still lists mpd and swf). Copy that one file byte for byte and write its new fingerprint into scripts/shared-with-server.json; scripts/shared-from-server.mjs copies every shared file at once, so either take only this file's change from its output or copy the file by hand and record the fingerprint the same way.",
+   "check": "A commit on the app repo's weekend line tagged [item:p5-5-47-safety-file] in which common/modules/anime/videoFiles.js is byte for byte the server's main-line copy and scripts/shared-with-server.json records its fingerprint; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a).",
+   "proof_needed": "log",
+   "proof_marker": [
+    "TEST_EXIT=0",
+    "GUARDS_EXIT=0"
+   ],
+   "done_means": "The app's video list is the server's: a file ending in .mpd or .swf is not taken as a video; tests and guards pass. Tests only, not seen in a built app.",
+   "answered_note": "Answered: R122, files both sides share are edited on the server's side, so the server's newer file is the right one. Taking it into the app is clear work but touches a red line (files shared with the server): a coordinator who makes it work must name the exact file under may_touch_red with these words of his.",
+   "was_parked": {
+    "parked_why": "Yours: the file safety checks stay as they are (red line 5), and taking either side's file changes them. Shares registry 5.47 with p5-5-47-shared-files-diff.",
+    "questions": [
+     {
+      "id": "p5-5-47-safety-file-a",
+      "question": "Take the server's newer safety file into the app (two file types leave the video list), or is the app's copy the right one?",
+      "examples": [
+       "Read 12 Nov: the safety file differed by 62 lines.",
+       "One source: the server's newer file waits to go into the app with the matcher's next version; an earlier source: the app's copy was ahead.",
+       "Your rule: shared files stay shared (the server owns them)."
+      ]
+     }
+    ],
+    "moved": "14 Nov: moved from parked to clear work on his R122 (the coordinator's word, from the registry coverage check)"
+   }
+  },
+  {
    "state": "parked",
    "attempts": 0,
    "try_limit": 2,
@@ -5821,40 +5883,6 @@
    "proof_needed": "log",
    "done_means": "Not worked on.",
    "answered_note": "Answered: R354 (accepted), R308, R289. Nothing here blocks other work; it stays a list, not a question."
-  },
-  {
-   "state": "parked",
-   "attempts": 0,
-   "try_limit": 2,
-   "may_touch_red": [],
-   "must_not_touch": [],
-   "id": "p5-5-47-safety-file",
-   "title": "Which side's safety file is right",
-   "registry": [
-    "5.47"
-   ],
-   "decisions": [],
-   "repo": "none",
-   "owner": "owner",
-   "colour": "never",
-   "section": "after-answer",
-   "size_hours": 0,
-   "paths": [],
-   "parked_why": "Yours: the file safety checks stay as they are (red line 5), and taking either side's file changes them. Shares registry 5.47 with p5-5-47-shared-files-diff.",
-   "questions": [
-    {
-     "id": "p5-5-47-safety-file-a",
-     "question": "Take the server's newer safety file into the app (two file types leave the video list), or is the app's copy the right one?",
-     "examples": [
-      "Read 12 Nov: the safety file differed by 62 lines.",
-      "One source: the server's newer file waits to go into the app with the matcher's next version; an earlier source: the app's copy was ahead.",
-      "Your rule: shared files stay shared (the server owns them)."
-     ]
-    }
-   ],
-   "proof_needed": "log",
-   "done_means": "Not worked on.",
-   "answered_note": "Answered: R122, files both sides share are edited on the server's side, so the server's newer file is the right one. Taking it into the app is clear work but touches a red line (files shared with the server): a coordinator who makes it work must name the exact file under may_touch_red with these words of his."
   },
   {
    "state": "parked",
