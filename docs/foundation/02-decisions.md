@@ -943,6 +943,8 @@ Your export of the choices page (`.local/foundation-choices/answers-2026-11-14-1
 
 - **The coordinator answers every question a side chat asks; the side chats do not wait for him; the package is finished without his help.** — "okay so withjout my assitance do everything to cut the scope creep / answer questions what side chats may have always" (2026-11-14, 19:48) · R504 · STATE: KEPT (14 Nov 19:48: in the global rules file and its weekend-kit copy, beside R412)
 
+- **Everything the two repos need to work goes into the zips; whatever is outside them is deleted from this PC. This is the answer to every delete and move question of the decisions page (choices-3): no separate uploads or keeps. The deleting happens only after the package is uploaded, read back equal, and the clean-unpack test passed; the exact list is shown to him once right before, because it cannot be undone.** — "Everything that should be used for the two repos to work should be in the zip / if anything is outside zip it would be deleted / So this is the fianl answer to all the dletion questions from file:///D:/Projekty/Shiru/.local/foundation-choices/choices-3.html" (2026-11-15, 00:03) · R505 · STATE: NOT BUILT (15 Nov 00:03: the zip-completeness check and the delete step are on the finish line in PLAN-final.md)
+
 ## Replaced decisions (history)
 
 Decisions a later decision of yours changed. They are kept for the record; the areas above hold what stands today.
