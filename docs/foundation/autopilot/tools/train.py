@@ -911,17 +911,23 @@ def boxq_cancel(adir, job, why):
     return r.returncode == 0, line
 
 
-def cancel_old_jobs(adir, place, onto):
-    """Before a place's commit is replaced: its jobs that have no result yet are cancelled through boxq."""
+def cancel_unfinished_jobs(adir, place, why, on='on'):
+    """A place's jobs that have no result yet are cancelled through boxq (a full check already running on the server is
+    refused by boxq and finishes). Returns one line per job."""
     out = []
     for k, job in sorted((place.get('jobs') or {}).items()):
         if not job or result_of(adir, job) is not None:
             continue
-        ok, line = boxq_cancel(adir, job, 'item %s was rebuilt onto %s: its old commit %s is no longer checked'
-                               % (place['item'], onto[:12], place['commit'][:12]))
-        out.append('item %s: its %s job %s on the old commit %s %s (%s)' % (
-            place['item'], k, job, place['commit'][:12], 'is cancelled' if ok else 'could not be cancelled', line))
+        ok, line = boxq_cancel(adir, job, why)
+        out.append('item %s: its %s job %s %s %s %s (%s)' % (
+            place['item'], k, job, on, place['commit'][:12], 'is cancelled' if ok else 'could not be cancelled', line))
     return out
+
+
+def cancel_old_jobs(adir, place, onto):
+    """Before a place's commit is replaced: its jobs that have no result yet are cancelled through boxq."""
+    return cancel_unfinished_jobs(adir, place, 'item %s was rebuilt onto %s: its old commit %s is no longer checked'
+                                  % (place['item'], onto[:12], place['commit'][:12]), on='on the old commit')
 
 
 # ---- places ----
@@ -992,6 +998,13 @@ def place_state(adir, place):
             out[k] = 'passed' if reading_ok(adir, place, k, res) else 'reading'
         elif cls == 'failed':
             out[k] = 'failed'
+        elif cls == 'infra':
+            # boxq retries machine failures itself and ends those as "stuck"; a job that ENDS as infra was cancelled
+            # (not by this train: its own cancels come with a new commit or a leave). It is submitted again.
+            out[k] = 'missing'
+        elif cls in ('stuck', 'hold', 'refused'):
+            # Nothing of the item's own: the place cannot go on by itself. The coordinator is told once (tick_repo).
+            out[k] = 'stalled'
         else:
             out[k] = 'waiting'
     return out
@@ -1076,9 +1089,13 @@ def delete_train_ref(repo, iid):
 
 
 def leave(adir, repo_name, state, place, why, try_counts=False, park=False):
-    """A place leaves the train: back to its chat (not a try), its try (fail), or parked."""
+    """A place leaves the train: back to its chat (not a try), its try (fail), or parked. Its jobs with no result yet
+    are cancelled through boxq first, so no rented machine keeps checking a commit that will not land."""
     iid = place['item']
     repo = repo_path(adir, repo_name)
+    cancelled = cancel_unfinished_jobs(adir, place, 'item %s left the train: %s' % (iid, why))
+    if cancelled:
+        inbox(adir, coordinator_name(adir), '; '.join(cancelled))
     state['places'] = [p for p in state['places'] if p['item'] != iid]
     if park:
         run_kit(adir, 'worklist.py', 'from-train', iid, '--why', why)
@@ -1124,6 +1141,21 @@ def rebuild(adir, repo_name, state, start_index, items):
                   '(chats.py review %s)' % (p['item'], p['item']))
         i += 1
     return out
+
+
+STALLED_NEXT = {
+    'stuck': 'the job queue gave up on machine failures or ran out of attempts; once the cause is fixed, submit it again '
+             'with `boxq.py submit` and set the place\'s job (or let the item leave: `train.py leave %(item)s`)',
+    'hold': 'the matcher\'s full checks are paused; lift it with `boxq.py clear-hold` once the cause is fixed',
+    'refused': 'the tool refused its own arguments; the item waits for that fix (a kit or server change)',
+}
+
+
+def stalled_ask(place, kind, res):
+    cls = res.get('class')
+    return ('item %s: its %s job %s on commit %s ended %s (%s); the place waits. Next: %s'
+            % (place['item'], kind, place['jobs'].get(kind), place['commit'][:12], cls, str(res.get('detail') or '')[:200],
+               STALLED_NEXT.get(cls, 'read the job') % {'item': place['item']}))
 
 
 def head_ready(states):
@@ -1445,6 +1477,11 @@ def tick_repo(adir, repo_name):
                         out.append('item %s: the %s check could not be submitted (%s)' % (p['item'], k, err))
                 elif v == 'owed' and ask_once(state, 'pc %s %s %s' % (p['item'], k, p['commit'])):
                     inbox(adir, coordinator_name(adir), pc_ask(adir, repo_name, p, k))
+                elif v == 'stalled' and ask_once(state, 'stalled %s %s %s' % (p['item'], k, p['jobs'].get(k))):
+                    res = result_of(adir, p['jobs'][k]) or {}
+                    inbox(adir, coordinator_name(adir), stalled_ask(p, k, res))
+                    out.append('item %s: its %s job %s ended %s; the coordinator is told' % (
+                        p['item'], k, p['jobs'][k], res.get('class')))
         if stopped is None and state['places']:
             head = state['places'][0]
             st = place_state(adir, head)

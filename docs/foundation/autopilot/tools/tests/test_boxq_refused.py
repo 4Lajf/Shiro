@@ -78,7 +78,8 @@ class Refused(Base):
         (self.q.p('done', 'r1')).mkdir(parents=True)
         (self.q.p('done', 'r1', 'result.json')).write_text(json.dumps({'id': 'r1', 'class': 'refused'}), encoding='utf-8')
         st = train.place_state(self.adir, {'item': 'x', 'commit': 'c' * 40, 'checks': ['suite'], 'jobs': {'suite': 'r1'}})
-        self.assertEqual(st, {'suite': 'waiting'}, 'not failed, not a try: the item waits')
+        # "stalled": not failed, not a try; the place waits and the coordinator is told once (train.py tick_repo)
+        self.assertEqual(st, {'suite': 'stalled'}, 'not failed, not a try: the item waits')
 
 
 if __name__ == '__main__':

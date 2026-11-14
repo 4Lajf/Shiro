@@ -285,6 +285,50 @@ class FailuresAndReadings(TrainCase):
         self.tick()
         self.assertFalse((self.adir / 'fake-boxq-cancels.jsonl').exists(), 'a job with a result is not cancelled')
 
+    def test_a_place_that_leaves_cancels_its_unfinished_jobs(self):
+        # 14 Nov: a rebuild cancelled the old commit's jobs, a place leaving the train did not
+        self.plan(**{'S1:suite': 'failed', 'S1:compose': 'pending'})
+        self.ready_item(self.server, 'S1', {'src/b.js': 'b\n'}, 'server-1')
+        self.tick()                                                   # submits; the suite fails, compose runs on
+        p = self.state()['places'][0]
+        compose = p['jobs']['compose']
+        self.tick()                                                   # S1 leaves (its try)
+        self.assertEqual(self.state()['places'], [])
+        cancels = [json.loads(l) for l in (self.adir / 'fake-boxq-cancels.jsonl').read_text(encoding='utf-8').splitlines()]
+        self.assertEqual([c['job'] for c in cancels], [compose], 'only the job with no result')
+        self.assertIn('left the train', cancels[0]['why'])
+        inbox = (self.adir / 'state' / 'chats' / 'coordinator.inbox').read_text(encoding='utf-8')
+        self.assertIn('compose job %s on %s is cancelled' % (compose, p['commit'][:12]), inbox)
+
+    def test_a_stuck_job_tells_the_coordinator_once_and_the_place_waits(self):
+        # 14 Nov: a job ended stuck, held or refused left its place waiting with nothing asked of anyone
+        self.plan(suite='pending')
+        self.ready_item(self.server, 'S1', {'src/b.js': 'b\n'}, 'server-1')
+        self.tick()
+        job = self.state()['places'][0]['jobs']['suite']
+        self.finish_job(job, 'stuck')
+        out = self.tick()
+        self.assertIn('its suite job %s ended stuck; the coordinator is told' % job, out)
+        self.tick()
+        inbox = (self.adir / 'state' / 'chats' / 'coordinator.inbox').read_text(encoding='utf-8')
+        self.assertEqual(inbox.count('suite job %s' % job), 1, 'told once, not every round')
+        self.assertIn('boxq.py submit', inbox)
+        self.assertEqual([p['item'] for p in self.state()['places']], ['S1'], 'the place waits; nothing is its try')
+        self.assertEqual(self.log(), [])
+        self.assertFalse((self.adir / 'fake-boxq-cancels.jsonl').exists())
+
+    def test_a_job_that_ended_cancelled_is_submitted_again(self):
+        self.plan(suite='pending')
+        self.ready_item(self.server, 'S1', {'src/b.js': 'b\n'}, 'server-1')
+        self.tick()
+        p = self.state()['places'][0]
+        self.finish_job(p['jobs']['suite'], 'infra')
+        self.tick()
+        q = self.state()['places'][0]
+        self.assertNotEqual(q['jobs']['suite'], p['jobs']['suite'])
+        subs = [json.loads(l) for l in (self.adir / 'fake-boxq-submits.jsonl').read_text().splitlines()]
+        self.assertEqual([s['--commit'] for s in subs if s['--kind'] == 'suite'], [p['commit'], p['commit']])
+
     def test_a_head_owing_its_first_reading_is_asked_and_waited_for(self):
         self.plan(replay='ready')
         self.ready_item(self.server, 'R1', {'src/r.js': 'r\n'}, 'server-1')
