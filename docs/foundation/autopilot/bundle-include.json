@@ -494,21 +494,6 @@
       ]
     },
     {
-      "from": "{app}/.local/held-replay/parked",
-      "to": "repos-local/Shiru/.local/held-replay/parked",
-      "why": "the two parked patch files of the server chat (the dropped index-tests trial and the tracker-count change)",
-      "group": "base",
-      "include": [
-        "*.patch"
-      ],
-      "needed_for": [
-        {
-          "page": "app:docs/foundation/autopilot/weekend-list.json",
-          "find": "index-tests-glob-83ccb0f9-dropped.patch"
-        }
-      ]
-    },
-    {
       "from": "{app}/.local/coordinator-audit-2026-11-12/branch-cleanup",
       "to": "repos-local/Shiru/.local/coordinator-audit-2026-11-12/branch-cleanup",
       "why": "the branch clean-up lists of 12 Nov (names and ids of every deleted and kept branch; 38 taken back out of the 13 Nov archive), read by the task on the deleted branches; with bundles/ holding the deleted branches' commits that only the old PC had (13 Nov)",
@@ -2084,7 +2069,7 @@
       "measured_mb": 0.2,
       "needed_for": [
         {
-          "page": "app:docs/foundation/04-open-work.md",
+          "page": "app:docs/foundation/08-completed.md",
           "find": "**9.21 "
         },
         {
