@@ -45,7 +45,8 @@ that take --job-label (coolify_compose_test.py, run_load.py) get exactly <kind>-
 with that job label (and owner=release-index) is swept for them.
 
 Exit codes: 0 fine (wait: passed or ready), 1 failed (wait: the job failed), 2 refused because the work is stopped,
-3 bad usage, 4 the tool itself broke; wait also: 5 hold, 6 stuck, 7 infra (cancelled), 8 no result within --timeout-min.
+3 bad usage, 4 the tool itself broke; wait also: 5 hold, 6 stuck, 7 infra (cancelled), 8 no result within --timeout-min,
+9 refused (the tool refused its own arguments: exit 2 before any machine or run record; no retry, the item waits).
 Environment: AUTOPILOT_DIR (the kit folder), AUTOPILOT_NOW (the clock, tests), AUTOPILOT_SERVER_REPO, SHIRU_POOL_ENV,
 SHIRU_POOL_ACCOUNTS / SHIRU_POOL_KEYFILES (win over pool.env), BOXQ_WT_ROOT, BOXQ_OUT_ROOT, BOXQ_QUOTA_VCPU,
 BOXQ_UPLOAD_MB_S, RI_SERVER_SSH, RI_SERVER_CONTAINER.
@@ -70,7 +71,7 @@ import hb  # noqa: E402
 import stopflag  # noqa: E402
 
 KINDS = ('content', 'selftests', 'suite', 'compose', 'replay', 'parity', 'fullcheck', 'local', 'load')
-CLASSES = ('passed', 'failed', 'infra', 'hold', 'stuck', 'ready')
+CLASSES = ('passed', 'failed', 'infra', 'hold', 'stuck', 'ready', 'refused')
 MACHINE_KINDS = ('selftests', 'suite', 'compose', 'replay', 'parity', 'load')
 UPLOAD_HEAVY = ('replay', 'parity')
 # Per-account limits on jobs of one kind at once (each limit's peak sum stays at or under 96 vCPU).
@@ -1357,6 +1358,9 @@ class Queue:
                'intermittent': list((read_json(self.p('intermittent.json'), {}) or {}).keys())}
         if kind == 'fullcheck':
             return self.fullcheck_started(job, rc, log_text)
+        why = self.tool_refused(job, rc, log_text)
+        if why:
+            return self.refused(job, why)
         if kind in ('selftests', 'suite'):
             o = read_selftests(a['out'], rc, log_text, kind, ctx)
         elif kind == 'compose':
@@ -1372,6 +1376,48 @@ class Queue:
         else:
             o = outcome('passed' if rc == 0 else 'failed', 'exit %s' % rc)
         return self.settle(job, o)
+
+    def tool_refused(self, job, rc, log_text):
+        """The tool's own refusal, or None: exit 2 with an argument error (argparse's "usage:" and "error:", or its
+        own "refused:" line), no run record written and no machine of the job's on its account. Not a machine failure."""
+        if rc != 2 or job['kind'] not in MACHINE_KINDS:
+            return None
+        a = job.get('attempt') or {}
+        out = Path(a.get('out') or '.')
+        records = [out / 'run.json']
+        if job['kind'] == 'replay':
+            records = [out / ('%s-%s' % (a.get('ab_name'), arm)) / 'run.json' for arm in ('ctl', 'arm')]
+        if any(r.exists() for r in records):
+            return None
+        lines = [l.strip() for l in (log_text or '').splitlines() if l.strip()]
+        own = re.compile(r'^(\d\d:\d\d:\d\d )?refused: ')      # the tools' own refusal line (their log() adds the time)
+        said = [l for l in lines if re.search(r'^\S+: error: |^error: ', l) or own.search(l)]
+        if not said or not (any(l.startswith('usage: ') for l in lines) or any(own.search(l) for l in said)):
+            return None
+        acct = a.get('account')
+        if acct and job['kind'] in MACHINE_KINDS:
+            tag, exact = job_tag(job['id']), a.get('job_label')
+            for m in self.live(acct) or []:
+                lab = m.get('labels') or {}
+                if lab.get('owner') in OWNERS and ((exact and lab.get('job') == exact) or tag in str(lab.get('job', ''))):
+                    return None   # a machine was made: not a refusal before any work
+        return said[-1][:300]
+
+    def refused(self, job, why):
+        """A tool refused its own arguments: no retry, not counted against the account, one ledger finding; the job
+        ends "refused" and its item waits (the coordinator fixes the call or the tool, then asks again)."""
+        a = job.get('attempt') or {}
+        rec = {'n': job.get('n'), 'phase': job.get('phase'), 'account': a.get('account'), 'started': a.get('started'),
+               'ended': iso(), 'class': 'refused', 'next': None, 'detail': why, 'log': a.get('log'), 'out': a.get('out'),
+               'spend': None}
+        job.setdefault('history', []).append(rec)
+        self.event(job['id'], 'attempt', n=rec['n'], phase=rec['phase'], cls='refused', next=None, detail=why)
+        self.finding('The %s tool refused its own arguments for job %s (item %s, %s): %s; not a machine failure, not '
+                     'retried; the item waits until the call or the tool is fixed (then --arg again=N)' % (
+                         job['kind'], job['id'], job.get('item'), job['commit'][:12], why[:200]),
+                     'boxq job %s' % job['id'], key='refused-%s' % job['id'])
+        return self.finish(job, 'running', 'refused', 'the tool refused its own arguments (exit 2, no machine, no run '
+                           'record): %s' % why)
 
     def settle(self, job, o):
         """What follows one attempt's reading."""
@@ -2197,7 +2243,7 @@ def parse_kv(items):
     return out
 
 
-EXIT_BY_CLASS = {'passed': 0, 'ready': 0, 'failed': 1, 'hold': 5, 'stuck': 6, 'infra': 7}
+EXIT_BY_CLASS = {'passed': 0, 'ready': 0, 'failed': 1, 'hold': 5, 'stuck': 6, 'infra': 7, 'refused': 9}
 
 
 def cmd_wait(q, a):

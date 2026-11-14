@@ -90,6 +90,17 @@ python docs/foundation/autopilot/tools/worklist.py render
 #    Then each prints where it stands (exit 0):
 python docs/foundation/autopilot/tools/boxq.py status
 python docs/foundation/autopilot/tools/train.py status
+#    A job's class (state/boxq/done/<id>/result.json) and the exit code of `boxq.py wait <id>`:
+#    | class   | wait exit | what follows                                                                          |
+#    | passed  | 0         | the check passed on the job's exact commit                                            |
+#    | ready   | 0         | the run is complete; the chat's reading decides (replay, comparison, load)            |
+#    | failed  | 1         | the item's own result (its try)                                                       |
+#    | hold    | 5         | the matcher's full checks pause (`boxq.py clear-hold` lifts it)                       |
+#    | stuck   | 6         | machine failures after 2 retries; one ledger finding                                  |
+#    | infra   | 7         | a machine failure or a cancel (never a try)                                           |
+#    | refused | 9         | the tool refused its own arguments (exit 2, no machine, no run record): no retry, not |
+#    |         |           | counted against the account, one ledger finding; the item waits for the fix           |
+#    (wait also: 8 no result within --timeout-min, 3 no such job.)
 
 # 9. Record your own session (from `claude agents --json`), so a crash is told from a usage stop, then start the worker
 #    chats: matcher first, sized by the measured usage (without a reading: 5 at the start, one more per 3 hours without a
