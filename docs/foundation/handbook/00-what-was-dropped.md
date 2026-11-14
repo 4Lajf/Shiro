@@ -268,3 +268,56 @@ Added 13 Nov 2026 evening (the owner, 19:07: "you should port all the important 
 | triage-sample-before-a-round | carried: 01 rule 13.5; 05 fact 47 |
 | upscaled-1080p-not-real | doubled: `02` R117, R118, R119, R135 |
 | worktree-junction-unlink-first | doubled: 01 rule 10.1; its "check inside `.pnpm`, not the top-level count" added there |
+
+## 8. The chat-made working rules, cut on 14 Nov 2026 (R416)
+
+On 14 Nov the owner decided that no working rule stands without his words ("arent you adding to many rules and than fail to follow any of them"; "But for other things you can go na fix them"). The 44 rules of `01-working-rules.md` that a chat had written with no words of his were merged into a rule that has his words, moved as plain facts to `02-this-machine.md` (`02m`) or `04-recurring-jobs.md` (`04`), or removed. Earlier lines of this page that say "01 rule N" for a number below now mean the place given here. The moved lines carry "was rule N".
+
+| Old rule | What happened |
+|---|---|
+| 2.6 When he doubts or proposes something, check before answering (W2) | merged into 01 rule 2.5 (one clause) |
+| 2.7 Look inside before calling a refusal right (W1) | merged into 01 rule 3.2 (one clause) |
+| 3.3 (its half with no words of his) The five states of "built" or "fixed" (W3) | shortened inside 01 rule 3.3 to one clause |
+| 3.7 Counts are checked row by row | merged into 01 rule 3.1 (one clause) |
+| 3.8 A measurement says in advance what a correct result looks like | moved to `04` job (k) |
+| 3.9 A check script gives its own verdict | moved to `04` job (k) |
+| 5.3 Only the coordinator merges into `master` | merged into 01 rule 5.2 ("one landing at a time"; who merges is his R413) |
+| 5.5 A push is its own command, sent only after reading the test result | moved to `02m` "Git" |
+| 5.8 Measuring two versions: pinned worktrees, one frozen input | moved to `02m` "Git" |
+| 5.9 After merging parallel branches: undefined names, Svelte files, ES modules | moved to `02m` "This project's tools on Windows" |
+| 5.10 Commit with explicit paths | moved to `02m` "Git" |
+| 5.11 (its "reuse" half, no words of his found) Reuse before writing | shortened inside 01 rule 5.11 (which keeps his R258) to one clause |
+| 6.1 Never wait in the foreground | moved to `02m` "Processes and background jobs" |
+| 6.2 Read a background job's real exit | moved to `02m` "Processes and background jobs" (it was already there; the incident added) |
+| 6.3 A waiter must be able to fail | moved to `02m` "Processes and background jobs" |
+| 6.4 Status from the log's age | moved to `02m` "Processes and background jobs" |
+| 6.5 Stop only your own processes | moved to `02m` "Processes and background jobs" |
+| 6.6 Long runs are resumable and pinned | moved to `02m` "Processes and background jobs" |
+| 6.7 Notes and tools a chat still needs live in `.local/<chat>/` | moved to `02m` "This project's tools on Windows" |
+| 6.8 Keep the PC awake before an unwatched stretch | moved to `02m` "Processes and background jobs" |
+| 7.3 A test copy of his app data never holds his real sign-in | moved to `04` job (f) step 4 |
+| 8.2 Estimate a fan-out or a long run before starting it | moved to `04` job (h) |
+| 8.4 Delete only your own rented machines, by exact name | moved to `04` job (h) |
+| 8.5 Keys and secrets | moved to `02m` "This project's tools on Windows" |
+| 9.3 No heavy inspection on the live server | moved to `04` job (g) |
+| 10.1 Before any recursive delete, find and remove the links first | moved to `02m` "Links, junctions and deleting" (the `.pnpm` inside-check added) |
+| 10.2 Deleting data is his, except your own scratch | moved to `02m` "Links, junctions and deleting" |
+| 11.1 A helper's prompt starts with "Ignore any other conversation…" | moved to `04` job (k) |
+| 11.2 A brief names its base commit, its brief file and what done looks like | moved to `04` job (k) |
+| 12.4 Moving markup into its own Svelte component | moved to `04` job (f), "How it has failed before" |
+| 12.5 A stand-in for a library copies the real one's shape | moved to `04` job (a), "How it has failed before" |
+| 13.1 The hidden test set stays hidden in every printout | moved to `04` job (e), "Lessons of past matcher work" |
+| 13.2 A cause is "found" only from a run of the pipeline itself | moved to `04` job (e), "Lessons of past matcher work" |
+| 13.3 An estimate built on "candidates exist" is not a number yet | moved to `04` job (e), "Lessons of past matcher work" |
+| 13.4 Before changing what a field means, read who writes and reads it | moved to `04` job (e), "Lessons of past matcher work" |
+| 13.5 A fix round starts from a read sample of real failures | moved to `04` job (e), "Lessons of past matcher work" |
+| 13.6 Before a before-and-after replay: the whole suite on every branch | moved to `04` job (e), "Lessons of past matcher work" |
+| 13.7 Reading a replay: every changed row by name, in both runs | merged into 01 rule 1.8 (one clause); its matcher detail moved to `04` job (e) |
+| 13.8 A speed change keeps the same answers, proven | moved to `04` job (e), "Lessons of past matcher work" |
+| 13.9 Prove the wire with a real call; after a deploy read what was delivered | moved to `04` job (b) "How it has failed before" and job (c) step 6 |
+| 13.10 A change to the server's start script only after a real start | moved to `04` job (b), "How it has failed before" |
+| 13.11 Tests for the server run on its rented machines too | moved to `04` job (b), "How it has failed before" |
+| 13.13 Never record or print command lines on the server | moved to `04` job (g) |
+| 13.16 Big reads on the server run beside it, never in it | moved to `04` job (g) |
+
+Removed outright: none; every lesson about deleting data, the live server, money or rented machines was moved. Details dropped in the merges: 2.6's "not checked yet, running X" fallback; 3.7's "self-certified" label and "define every target the first time"; 5.3's "the side chat hands over branch and commit" (R413 covers merging now).

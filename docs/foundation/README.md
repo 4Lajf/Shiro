@@ -13,14 +13,14 @@ A new chat reads this page first and then the page its task touches. Nothing is 
 | `check.py` | A script: fails when page 02 and the detailed rules list (`docs/foundation/owner-rules-checklist.md`, which also holds how each rule is checked) no longer name the same rules. Run it after writing a new decision into both. |
 | [03-state.md](03-state.md) | What is published and what runs on the server right now, and what has not been seen working. |
 | [04-open-work.md](04-open-work.md) | Everything that is open: questions for the owner, faults, unfinished work, plans. The only list work is picked from. |
-| [05-how-we-work.md](05-how-we-work.md) | The working rules every chat follows. |
+| [05-how-we-work.md](05-how-we-work.md) | A pointer: the working rules are `handbook/01-working-rules.md`. |
 | [06-audits.md](06-audits.md) | Every audit that was made, what it found, and where its open findings went. |
 | [07-answered-for-you.md](07-answered-for-you.md) | History only: the answers proposed for the owner on 13 Nov. He ruled on all of them that morning; his rulings are section 13 of page 02. |
 | [08-completed.md](08-completed.md) | Completed work: items moved out of `04-open-work.md` because they are done, answered with nothing left, or ruled out by the owner, each with its text unchanged and why it moved. |
 | [06-autopilot-design.md](06-autopilot-design.md) | The guardrails for the unattended weekend on another PC (G1 to G16), the weekend list as proposed, and the six choices he kept (R368). Section 7 says what is built. |
 | [handbook/](handbook/) | Everything a fresh chat on any PC needs beside this folder, so nothing depends on an old chat's memory: |
 | [handbook/00-what-was-dropped.md](handbook/00-what-was-dropped.md) | What of the old PC's instructions and memory notes was not carried over, and why. |
-| [handbook/01-working-rules.md](handbook/01-working-rules.md) | The working rules for every chat, each with his words and whether a script enforces it. |
+| [handbook/01-working-rules.md](handbook/01-working-rules.md) | The working rules for every chat, each with his words and whether a script enforces it. Only rules he said (R416). |
 | [handbook/02-this-machine.md](handbook/02-this-machine.md) | What trips commands on a Windows PC with Git Bash and PowerShell 5.1. |
 | [handbook/03-how-it-fits-together.md](handbook/03-how-it-fits-together.md) | What each part of the two repos does and where its files are. |
 | [handbook/04-recurring-jobs.md](handbook/04-recurring-jobs.md) | The recurring jobs step by step (merging, checking, deploying, nightly runs, matcher changes, looks), with the commands as they work. |
@@ -35,7 +35,7 @@ A new chat reads this page first and then the page its task touches. Nothing is 
 | `autopilot/tools/` | The kit: ledger, work list, report, stop flag, decisions lock, commit gate, watcher, zip maker, set-up tool, preflight; their tests in `tools/tests/`. |
 | `autopilot/bench/` | The benchmark of the kit (R370): every breaker tripped on purpose, a scripted weekend, a practice ground for a real run. |
 
-## The rules that matter most (the full list is page 05)
+## The rules that matter most (the full list is `handbook/01-working-rules.md`)
 
 1. **One item at a time, picked by the owner.** A finding made on the way is written into `04-open-work.md`, not built.
 2. **His decisions win.** Before anything is changed, the decisions it touches are looked up in `02-decisions.md`; a change that breaks one does not ship. A new decision is written there in the same hour, with his words.

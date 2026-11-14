@@ -60,4 +60,4 @@ Start at `docs/foundation/README.md` in the app repo, then `docs/foundation/hand
 - Model reviewers' verdicts are "model-judged".
 
 ## Hooks
-- A mistake gets a written rule first. A hook only for a mechanical failure a script can detect exactly (a command's shape). Never a hook that reads, blocks or re-prompts a reply's wording, adds lines to replies, or sends a chat back to work. His words: "remove all repromting hooks" (2026-11-13).
+- A mistake gets a fix, not a new rule: a working rule is added only when he says its words. His words: "arent you adding to many rules and than fail to follow any of them" (2026-11-14). A hook only for a mechanical failure a script can detect exactly (a command's shape). Never a hook that reads, blocks or re-prompts a reply's wording, adds lines to replies, or sends a chat back to work. His words: "remove all repromting hooks" (2026-11-13).
