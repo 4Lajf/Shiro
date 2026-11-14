@@ -15,7 +15,7 @@ The server repo's place for the guard that compares the app with the server (SHI
 rented-machine tool (ARI_HOME) is met by the variable in Claude's settings, the variable in this program's environment,
 or the D:/Projekty mapping; the line says which.
 The old folder name: a hard line that D:/Projekty/Shiru, D:/Projekty/anime-release-index and D:/Projekty/shiru-guards are
-the repos the set-up placed (same folder by real path), and a second that the three scheduled tasks' wrapper files would
+the repos the set-up placed (same folder by real path), and a second that the five scheduled tasks' wrapper files would
 see them too; missing is "not ready", with the command that fixes it (setup_pc.py --old-name-only).
 The server login (--user-home, else SHIRU_USER_HOME, else this user's folder): the key's size and the host block in
 .ssh/config, no network; server and matcher work need it.
@@ -309,7 +309,7 @@ def old_name_fix(paths: dict) -> str:
 
 
 def old_root_checks(paths: dict, cfg: dict = None) -> list:
-    """Two hard lines: D:/Projekty/<repo> is each repo the set-up placed (same folder by real path), and the three
+    """Two hard lines: D:/Projekty/<repo> is each repo the set-up placed (same folder by real path), and the five
     scheduled tasks' wrapper files would see it too (they set the four folders; with a drive letter made by subst they
     give it back to themselves first)."""
     cfg = cfg or {}
@@ -376,7 +376,8 @@ def login_checks(home) -> list:
 
 AUTOPILOT_REL = ('docs', 'foundation', 'autopilot')
 GUARD_SCRIPT_REL = AUTOPILOT_REL + ('tools', 'hooks', 'pre_delete_guard.py')
-TASK_NAMES = ('Shiru autopilot restart', 'Shiru autopilot watcher', 'Shiru autopilot orders')
+TASK_NAMES = ('Shiru autopilot restart', 'Shiru autopilot watcher', 'Shiru autopilot orders', 'Shiru autopilot boxq',
+              'Shiru autopilot train')
 
 
 def wired_delete_guard(home: Path):
@@ -530,7 +531,11 @@ def task_checks(runner=None) -> list:
     what = {'Shiru autopilot restart': 'opens the coordinator again after a usage stop',
             'Shiru autopilot watcher': 'runs every check every 15 minutes, whether or not a chat is alive',
             'Shiru autopilot orders': 'every 5 minutes reads what the owner typed and writes the page of his open '
-                                      'orders, state/orders-open.md; never writes into a chat'}
+                                      'orders, state/orders-open.md; never writes into a chat',
+            'Shiru autopilot boxq': 'every 5 minutes one round of the job queue (rented machines and the server\'s full '
+                                    'check), whether or not a chat is alive',
+            'Shiru autopilot train': 'every 5 minutes one round of each repo\'s train (the only way work lands on the '
+                                     'weekend line)'}
     for name in TASK_NAMES:
         code = runner(['schtasks', '/Query', '/TN', name])
         if code == 0:

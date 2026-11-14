@@ -47,10 +47,12 @@ when no block lycoris-new is there (a backup first), the known-hosts lines that 
 Hooks: the command guard, the delete guard, the lookup guard and the helper-brief guard are merged into Claude's
 settings.json (hooks already there are kept; a second run adds nothing twice; the guards' paths are rewritten to this
 PC's app repo).
-The PC's scheduler: --schedule makes three tasks: every 15 minutes one runs restart.py run (the restart after a
+The PC's scheduler: --schedule makes five tasks: every 15 minutes one runs restart.py run (the restart after a
 usage stop) and one runs watcher.py once (the watching is done by a program, not by a chat that a usage stop can
 end); every 5 minutes one runs orders.py scan and then orders.py page (the owner's open orders, read from the chats'
-records; nothing is written into a chat). --with-watcher-task is kept for old command lines and changes nothing. Without
+records; nothing is written into a chat), one runs boxq.py tick (a round of the job queue: rented machines and the
+server's full check) and one runs train.py tick (a round of each repo's train: the only way work lands on the weekend
+line), so the queue and the trains outlive every chat (PLAN-v10 section 0). --with-watcher-task is kept for old command lines and changes nothing. Without
 --schedule the exact schtasks command lines are printed. --unschedule removes exactly those tasks by name.
 Both work alone too: `setup_pc.py --schedule` (paths from config.local.json).
 Restart: when the Claude Code program is found, config.local.json gets a restart_command (its shape is a proposal no one
@@ -103,6 +105,9 @@ PRE_COMMIT_SCRIPT = HOOKS_REL + ('git_pre_commit.py',)
 TASK_RESTART = 'Shiru autopilot restart'
 TASK_WATCHER = 'Shiru autopilot watcher'
 TASK_ORDERS = 'Shiru autopilot orders'      # orders.py scan, then orders.py page: the owner's open orders (R380)
+TASK_BOXQ = 'Shiru autopilot boxq'          # boxq.py tick: one round of the job queue (PLAN-v10 section B)
+TASK_TRAIN = 'Shiru autopilot train'        # train.py tick: one round of each repo's train (PLAN-v10 section C)
+TASKS_ALL = ('Shiru autopilot restart', 'Shiru autopilot watcher', TASK_ORDERS, TASK_BOXQ, TASK_TRAIN)
 TASK_EVERY_MIN = 15
 TASK_ORDERS_EVERY_MIN = 5
 WEEKEND_MODEL = 'claude-opus-5-5'           # owner 13 Nov 2026: "Opus 5.5 runs the weekend" (R387); claude --model takes a full name
@@ -199,6 +204,10 @@ def task_specs(paths: dict, with_watcher: bool = True, python: str = None, drive
                       'log': state / 'watcher-task.log'})
     specs.append({'name': TASK_ORDERS, 'tool': 'orders.py', 'args': ['scan', 'page'], 'every': TASK_ORDERS_EVERY_MIN,
                   'wrapper': state / 'task-orders.cmd', 'log': state / 'orders-task.log'})
+    specs.append({'name': TASK_BOXQ, 'tool': 'boxq.py', 'args': 'tick', 'every': TASK_ORDERS_EVERY_MIN,
+                  'wrapper': state / 'task-boxq.cmd', 'log': state / 'boxq-task.log'})
+    specs.append({'name': TASK_TRAIN, 'tool': 'train.py', 'args': 'tick', 'every': TASK_ORDERS_EVERY_MIN,
+                  'wrapper': state / 'task-train.cmd', 'log': state / 'train-task.log'})
     for s in specs:
         runs = s['args'] if isinstance(s['args'], list) else [s['args']]
         s['every'] = s.get('every', TASK_EVERY_MIN)
@@ -241,7 +250,7 @@ def schedule(specs: list, runner=default_runner) -> bool:
 
 def unschedule(runner=default_runner) -> bool:
     ok = True
-    for name in (TASK_RESTART, TASK_WATCHER, TASK_ORDERS):
+    for name in (TASK_RESTART, TASK_WATCHER, TASK_ORDERS, TASK_BOXQ, TASK_TRAIN):
         code, _ = runner(['schtasks', '/Query', '/TN', name])
         if code != 0:
             print(f'Scheduled task "{name}": not there')
@@ -452,7 +461,7 @@ def plan_old_root(root: Path, old: str = OLD_ROOT, facts=None) -> dict:
     plan.update(mode='drive', steps=steps, drive_base=base,
                 why=f'This PC has no drive {drive}: the set-up gives the folder {mb.posix(base)} the drive letter {drive} '
                     f'(subst), so {old} is your folder. A drive letter made that way ends at sign-out, so a small file in '
-                    'your Startup folder gives it back at every sign-in, and the three scheduled tasks give it back to '
+                    'your Startup folder gives it back at every sign-in, and the five scheduled tasks give it back to '
                     'themselves before they run. No admin rights are needed. Programs started "as administrator" do not see it.')
     return plan
 
@@ -1125,7 +1134,7 @@ def closing_lines(paths: dict, a, done: list, ok: bool, pf_code, hard: dict | No
     n = 0
     if not a.schedule:
         n += 1
-        out.append(f'  {n}. Make the three scheduled tasks (restart after a usage stop, the watcher, his orders page):')
+        out.append(f'  {n}. Make the five scheduled tasks (restart after a usage stop, the watcher, his orders page, the job queue, the trains):')
         out.append(f'       {py} "{mb.posix(tools / "setup_pc.py")}" --schedule')
     if not weekend_base_set(app):
         n += 1
@@ -1210,11 +1219,11 @@ def main(argv=None) -> int:
     ap.add_argument('--no-venv', action='store_true', help='do not make the rented-machine tool\'s Python')
     ap.add_argument('--no-preflight', action='store_true', help='do not run preflight.py at the end')
     ap.add_argument('--schedule', action='store_true',
-                    help='make the three scheduled tasks: restart.py run and watcher.py once, each every 15 minutes, '
-                         'and orders.py scan + page every 5 minutes')
+                    help='make the five scheduled tasks: restart.py run and watcher.py once, each every 15 minutes, '
+                         'and orders.py scan + page, boxq.py tick and train.py tick, each every 5 minutes')
     ap.add_argument('--with-watcher-task', action='store_true',
                     help='kept for old command lines; changes nothing (--schedule makes the watcher task by itself)')
-    ap.add_argument('--unschedule', action='store_true', help='remove the three scheduled tasks of the kit')
+    ap.add_argument('--unschedule', action='store_true', help='remove the five scheduled tasks of the kit')
     try:
         a = ap.parse_args(argv)
     except SystemExit as e:
@@ -1423,7 +1432,7 @@ def main(argv=None) -> int:
         specs = task_specs(paths, drive_base=plan.get('drive_base'))
         if a.schedule:
             ok &= schedule(specs)
-            done.append('the three scheduled tasks')
+            done.append('the five scheduled tasks')
         else:
             write_wrappers(specs)
             print_schedule(specs)

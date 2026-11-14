@@ -559,10 +559,11 @@ class WiringTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             ok = sp.schedule(specs, runner=lambda cmd: (calls.append(cmd) or (0, '')))
         self.assertTrue(ok)
-        self.assertEqual([c[3] for c in calls], [sp.TASK_RESTART, sp.TASK_WATCHER, sp.TASK_ORDERS])
+        self.assertEqual([c[3] for c in calls], [sp.TASK_RESTART, sp.TASK_WATCHER, sp.TASK_ORDERS, sp.TASK_BOXQ,
+                                                 sp.TASK_TRAIN])
         for c in calls:
             self.assertEqual(c[:2], ['schtasks', '/Create'])
-            self.assertEqual(c[c.index('/MO') + 1], '5' if c[3] == sp.TASK_ORDERS else '15')
+            self.assertEqual(c[c.index('/MO') + 1], '5' if c[3] in (sp.TASK_ORDERS, sp.TASK_BOXQ, sp.TASK_TRAIN) else '15')
             self.assertNotIn('/RU', c)                       # the current user, no admin rights
         orders_text = Path(specs[2]['wrapper']).read_text(encoding='utf-8')
         self.assertLess(orders_text.index('orders.py" scan >>'), orders_text.index('orders.py" page >>'))
@@ -572,11 +573,17 @@ class WiringTests(unittest.TestCase):
         self.assertIn('C:/py/python.exe', text)
         self.assertIn(str(self.app.joinpath(*sp.AUTOPILOT_REL, 'state')), text)
         self.assertIn('watcher.py" once >>', Path(specs[1]['wrapper']).read_text(encoding='utf-8'))
+        # the job queue's and the trains' rounds, every 5 minutes, outliving every chat (PLAN-v10 section 0)
+        self.assertIn('boxq.py" tick >>', Path(specs[3]['wrapper']).read_text(encoding='utf-8'))
+        self.assertIn('train.py" tick >>', Path(specs[4]['wrapper']).read_text(encoding='utf-8'))
+        self.assertIn('SHIRU_APP_REPO=', Path(specs[4]['wrapper']).read_text(encoding='utf-8'))
 
     def test_default_schedules_the_restart_and_the_watcher(self):
         # the watching is done by a program the scheduler runs, not by a chat (a usage stop ends every chat at once)
-        self.assertEqual([s['name'] for s in sp.task_specs(self.paths)], [sp.TASK_RESTART, sp.TASK_WATCHER, sp.TASK_ORDERS])
-        self.assertEqual([s['name'] for s in sp.task_specs(self.paths, with_watcher=False)], [sp.TASK_RESTART, sp.TASK_ORDERS])
+        self.assertEqual([s['name'] for s in sp.task_specs(self.paths)],
+                         [sp.TASK_RESTART, sp.TASK_WATCHER, sp.TASK_ORDERS, sp.TASK_BOXQ, sp.TASK_TRAIN])
+        self.assertEqual([s['name'] for s in sp.task_specs(self.paths, with_watcher=False)],
+                         [sp.TASK_RESTART, sp.TASK_ORDERS, sp.TASK_BOXQ, sp.TASK_TRAIN])
 
     def test_print_only_runs_nothing(self):
         buf = io.StringIO()
@@ -587,6 +594,8 @@ class WiringTests(unittest.TestCase):
         self.assertIn(sp.TASK_WATCHER, out)
         self.assertIn(f'schtasks /Create /TN "{sp.TASK_ORDERS}" /SC MINUTE /MO 5 /TR', out)
         self.assertIn(f'schtasks /Delete /TN "{sp.TASK_ORDERS}" /F', out)
+        self.assertIn(f'schtasks /Create /TN "{sp.TASK_BOXQ}" /SC MINUTE /MO 5 /TR', out)
+        self.assertIn(f'schtasks /Create /TN "{sp.TASK_TRAIN}" /SC MINUTE /MO 5 /TR', out)
         self.assertFalse(self.app.joinpath(*sp.AUTOPILOT_REL, 'state').exists())
 
     def test_unschedule_removes_exactly_the_two_names(self):
@@ -599,7 +608,7 @@ class WiringTests(unittest.TestCase):
             self.assertTrue(sp.unschedule(runner=runner))
         deletes = [c for c in calls if c[1] == '/Delete']
         self.assertEqual(deletes, [['schtasks', '/Delete', '/TN', sp.TASK_RESTART, '/F']])
-        self.assertEqual({c[3] for c in calls}, {sp.TASK_RESTART, sp.TASK_WATCHER, sp.TASK_ORDERS})
+        self.assertEqual({c[3] for c in calls}, {sp.TASK_RESTART, sp.TASK_WATCHER, sp.TASK_ORDERS, sp.TASK_BOXQ, sp.TASK_TRAIN})
 
     def test_restart_command_only_when_claude_is_found(self):
         paths = {'app': self.app, 'server': self.base / 's', 'guards': self.base / 'g', 'home': self.home}

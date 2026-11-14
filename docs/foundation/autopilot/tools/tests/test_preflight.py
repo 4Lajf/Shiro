@@ -222,6 +222,12 @@ class WiringChecks(unittest.TestCase):
         self.assertIn('not there', checks[1].line)
         self.assertIn('Shiru autopilot orders', checks[2].line)
         self.assertIn('never writes into a chat', checks[2].line)
+        # the job queue's and the trains' tasks are reported too (setup_pc.py --schedule makes them)
+        self.assertEqual([c[3] for c in seen][3:], ['Shiru autopilot boxq', 'Shiru autopilot train'])
+        self.assertIn('job queue', checks[3].line)
+        self.assertIn('not there (setup_pc.py --schedule makes it)', checks[4].line)
+        import setup_pc
+        self.assertEqual(set(pf.TASK_NAMES), set(setup_pc.TASKS_ALL), 'the readiness check knows every task the set-up makes')
 
     def test_kit_checks(self):
         ap = self.paths['app'].joinpath(*pf.AUTOPILOT_REL)

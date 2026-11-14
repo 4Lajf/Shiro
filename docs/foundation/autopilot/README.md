@@ -83,7 +83,8 @@ python docs/foundation/autopilot/tools/worklist.py render
 #    mains power is set to never (the owner's step, or the set-up's: powercfg /change standby-timeout-ac 0); no tool
 #    checks it, so say in the ledger that it was done.
 
-# 8. The job queue and the trains run by themselves, each a scheduled task every 5 minutes (like the watcher's):
+# 8. The job queue and the trains run by themselves, each a scheduled task every 5 minutes (like the watcher's), made
+#    by `setup_pc.py --schedule` with the other three and reported by preflight.py; made by hand they would be:
 #    schtasks /Create /SC MINUTE /MO 5 /TN "Shiru autopilot boxq" /TR "python <app repo>/docs/foundation/autopilot/tools/boxq.py tick"
 #    schtasks /Create /SC MINUTE /MO 5 /TN "Shiru autopilot train" /TR "python <app repo>/docs/foundation/autopilot/tools/train.py tick"
 #    Then each prints where it stands (exit 0):
