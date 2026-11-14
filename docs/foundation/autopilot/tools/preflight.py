@@ -30,6 +30,9 @@ It reads no key: for a key it only looks whether the file is there and not empty
 (the key files, the server's two hidden test sets, the look's episode) gets a line, present or missing, by size only; a
 missing hidden test set gives "Matcher versions ...: cannot run: the hidden test set is missing". That line does not
 change the exit code.
+The live lines (readiness.py; --offline leaves them out and makes each a MISSING line): one real "claude -p" answer,
+credit on each rented account (one throwaway machine started and deleted), free room against the watcher's floors, one
+real background chat writing its heartbeat.
 """
 from __future__ import annotations
 
@@ -46,6 +49,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import make_bundle as mb  # noqa: E402
+import readiness  # noqa: E402  (the live lines: Claude sign-in, rented credit, free room, a chat's heartbeat)
 
 ATTACK_TOOLS = ['name-attack', 'store-attack', 'bringin-attack', 'bringin-types', 'round3']
 MANIFEST_LINES_SHOWN = 20          # more files that do not match go to a file under state/, not onto the screen
@@ -773,6 +777,9 @@ def main(argv=None) -> int:
                     help='a bundle\'s MANIFEST.json: check the placed files against it (may be given twice: the first zip '
                          'and the data zip)')
     ap.add_argument('--quick', action='store_true', help='leave out the foundation\'s own check')
+    ap.add_argument('--offline', action='store_true',
+                    help='leave out the live lines (readiness.py: Claude sign-in, rented-machine credit, a background '
+                         'chat\'s heartbeat); each is then a MISSING line, so the verdict is never "ready"')
     ap.add_argument('--root', help='the folder that holds Shiru, anime-release-index and shiru-guards (needed when this '
                                    'copy is not inside the app repo, as the kit/ copy of the zip is)')
     ap.add_argument('--claude-home', help='Claude\'s folder (default: claude_home of config.local.json, else .claude in '
@@ -816,6 +823,7 @@ def main(argv=None) -> int:
         checks += home_checks(paths)
         checks += old_root_checks(paths, cfg)
         checks += login_checks(user_home(a.user_home))
+        checks += readiness.preflight_lines(sys.modules[__name__], paths, cfg, ap_dir, a.offline)
         checks += delete_guard_checks(paths)
         checks += exact_check_lines(paths)
         checks += kit_checks(paths, cfg)

@@ -19,15 +19,17 @@ WORKLIST = TOOLS / 'worklist.py'
 GATE = TOOLS / 'gate.py'
 
 FAKE_BOXQ = r'''
-import json, os, sys
+import hashlib, json, os, subprocess, sys
 from pathlib import Path
 a = sys.argv[1:]
 adir = Path(os.environ['AUTOPILOT_DIR'])
+done_root = adir / 'state' / 'boxq' / 'done'
+pending_p = adir / 'fake-boxq-pending.json'
 if a and a[0] == 'cancel':
     job, why = a[1], dict(zip(a[2::2], a[3::2])).get('--why', '')
     with open(adir / 'fake-boxq-cancels.jsonl', 'a', encoding='utf-8') as f:
         f.write(json.dumps({'job': job, 'why': why}) + '\n')
-    d = adir / 'state' / 'boxq' / 'done' / job
+    d = done_root / job
     if (d / 'result.json').exists():
         print('job %s already has a result' % job); sys.exit(0)
     d.mkdir(parents=True, exist_ok=True)
@@ -36,18 +38,44 @@ if a and a[0] == 'cancel':
     print('job %s cancelled before it started' % job); sys.exit(0)
 if not a or a[0] != 'submit':
     print('fake boxq: only submit and cancel'); sys.exit(3)
-args = dict(zip(a[1::2], a[2::2]))
+args, extra, i = {}, {}, 1
+while i + 1 < len(a):
+    if a[i] == '--arg':
+        k, _, v = a[i + 1].partition('=')
+        extra[k] = v
+    else:
+        args[a[i]] = a[i + 1]
+    i += 2
 plan_p = adir / 'fake-boxq.json'
 plan = json.loads(plan_p.read_text(encoding='utf-8')) if plan_p.exists() else {}
 kind, item, commit = args['--kind'], args['--item'], args['--commit']
-cnt_p = adir / 'fake-boxq.count'
-n = int(cnt_p.read_text()) + 1 if cnt_p.exists() else 1
-cnt_p.write_text(str(n))
-job = '%s-%s-%s-%d' % (kind, item, commit[:8], n)
-cls = plan.get('%s:%s' % (item, kind), plan.get(kind, 'passed'))
+# Like the real queue (boxq.py job_id): the id is a hash of the kind, the repo, the commit's tree and the job's settings
+# (--arg, a replay's control, a full check's previous place); the same job asked again prints the same id and runs
+# nothing new. Only --arg again=N makes a new job of the same content.
+repo = os.environ.get('AUTOPILOT_APP_REPO' if args.get('--repo') == 'app' else 'AUTOPILOT_SERVER_REPO') or '.'
+r = subprocess.run(['git', '-C', repo, 'rev-parse', commit + '^{tree}'], capture_output=True, text=True)
+tree = r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else commit
+settings = dict(extra)
+if kind == 'replay' and args.get('--control'):
+    settings.setdefault('ctl', args['--control'])
+if kind == 'fullcheck' and args.get('--prev'):
+    settings.setdefault('prev', args['--prev'])
+blob = json.dumps([kind, args.get('--repo', 'server'), tree, sorted(settings.items())])
+job = '%s-%s' % (kind, hashlib.sha256(blob.encode('utf-8')).hexdigest()[:12])
+pending = json.loads(pending_p.read_text(encoding='utf-8')) if pending_p.exists() else []
+old = done_root / job / 'result.json'
+reused = old.exists() or job in pending
 with open(adir / 'fake-boxq-submits.jsonl', 'a', encoding='utf-8') as f:
-    f.write(json.dumps(dict(args, job=job)) + '\n')
-if cls != 'pending':
+    f.write(json.dumps(dict(args, job=job, args=extra, reused=reused)) + '\n')
+if old.exists():
+    print('(already done: %s; --arg again=N for a new run) %s' % (json.loads(old.read_text(encoding='utf-8')).get('class'), job))
+    sys.exit(0)
+if job in pending:
+    print('(already queued) %s' % job); sys.exit(0)
+cls = plan.get('%s:%s' % (item, kind), plan.get(kind, 'passed'))
+if cls == 'pending':
+    pending_p.write_text(json.dumps(pending + [job]), encoding='utf-8')
+else:
     d = adir / 'state' / 'boxq' / 'done' / job
     d.mkdir(parents=True, exist_ok=True)
     res = {'id': job, 'kind': kind, 'class': cls, 'detail': {}, 'log': '', 'account': 'a6',

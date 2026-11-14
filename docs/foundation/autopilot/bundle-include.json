@@ -2399,6 +2399,48 @@
           "find": "projects/D--Projekty-Shiru/memory/"
         }
       ]
+    },
+    {
+      "from": "{app}/.local/parallel",
+      "to": "repos-local/Shiru/.local/parallel",
+      "why": "the approved plan of the parallel weekend and its facts, and the two guard runs of 14 Nov that weekend items read (added 14 Nov after a check of the items against the zips: neither in git nor in a zip)",
+      "group": "base",
+      "include": [
+        "PLAN-final.md",
+        "PLAN-v10.md",
+        "FACTS.md",
+        "partE/pc-guards-0ca25a24.log",
+        "partE/pc-guards-main-websearch.json"
+      ],
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/weekend-list.json",
+          "find": "PLAN-final.md"
+        },
+        {
+          "page": "app:docs/foundation/autopilot/weekend-list.json",
+          "find": "pc-guards-0ca25a24.log"
+        },
+        {
+          "page": "app:docs/foundation/autopilot/weekend-list.json",
+          "find": "pc-guards-main-websearch.json"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/jobs/coord-pixeldrain-1113",
+      "to": "repos-local/Shiru/.local/jobs/coord-pixeldrain-1113",
+      "why": "the upload script that item p6-6-19-upload-memory reads (it names the key file's place; it holds no key)",
+      "group": "base",
+      "include": [
+        "pd_zip_one.sh"
+      ],
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "pd_zip_one.sh"
+        }
+      ]
     }
   ],
   "helper_file_audit": "done 13 Nov 2026 16:30: 1,516 spent helper files of the coordinator were removed from the old PC (kept in one archive there, which does not travel); the three entries once flagged here carry only what the handbook names",

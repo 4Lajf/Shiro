@@ -10147,6 +10147,34 @@
    "proof_needed": "measure",
    "done_means": "The night's freeze table, the recorder removed.",
    "answered_note": "Answered 14 Nov 18:21 (choices page export answers-2026-11-14-1821.json): Y2 (R437): only the night recording; your note \"use ssh to investigaste that\"."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "The server's AniList refresh itself: nothing on the live server is changed by this task"
+   ],
+   "id": "p10-10-37-anilist-refresh-lighter",
+   "title": "Can the server's own daily AniList refresh be made lighter? Decided by measured data",
+   "registry": [
+    "10.37"
+   ],
+   "decisions": [
+    "R432"
+   ],
+   "repo": "none",
+   "owner": "server",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 2,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "Read-only on the live server (logs and the refresh's own records, over SSH): how many AniList requests one daily refresh makes, how long it takes, and how many of the 22,666 entries changed from one day to the next; a lighter way (for example only airing and changed entries) proposed with those numbers. Written to the ledger; commit \"none\".",
+   "proof_needed": "measure",
+   "done_means": "The three measured numbers and a proposal with them; nothing changed on the server.",
+   "answered_note": "Answered for you (R445), 14 Nov, on R432 (X1): the server stops serving show data to the app and keeps the AniList data its matcher needs; whether its daily refresh can be lighter is decided by this measurement."
   }
  ]
 }
