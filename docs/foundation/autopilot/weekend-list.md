@@ -4,10 +4,10 @@ Made by worklist.py render from weekend-list.json. Do not edit by hand. The regi
 
 Started from: app not given, server not given.
 
-**283 tasks in three sections:**
+**284 tasks in three sections:**
 - To build: 122. Clear work: built, checked and landed on the weekend line, one item at a time.
 - To build after your answer: 0. Each waits for a choice of yours and stays parked until you answer; the question is under the item.
-- To read or measure: 161. Read, measured or prepared only; nothing lands in the code.
+- To read or measure: 162. Read, measured or prepared only; nothing lands in the code.
 
 ## To build (122)
 
@@ -625,7 +625,7 @@ Done means: Every card title reads with only the first word capitalised ("Prefer
 
 Nothing.
 
-## To read or measure (161)
+## To read or measure (162)
 
 ### read-open-work · Bring parts 1 to 7 of the open-work list up to date
 
@@ -1271,9 +1271,13 @@ Repo: none. Area: matcher. Registry: 8.66.
 
 Repo: none. Area: load. Registry: 3.11.
 
+### p10-10-37-anilist-refresh-lighter · Can the server's own daily AniList refresh be made lighter? Decided by measured data
+
+Repo: none. Area: server. Registry: 10.37.
+
 ## Progress
 
-283 to do, 0 being worked on, 0 done, 0 parked (the 0 to build after your answer are parked until you answer).
+284 to do, 0 being worked on, 0 done, 0 parked (the 0 to build after your answer are parked until you answer).
 
 ## Being worked on (0)
 
