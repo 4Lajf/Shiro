@@ -235,7 +235,9 @@ class GateTest(unittest.TestCase):
         self.assertEqual(self.git('rev-parse', 'master', repo=bare).stdout.decode().strip(), master_before)
         self.assertTrue(mark.exists())
 
-        # A push of a good commit to the weekend branch passes.
+        # A push of a good commit to the weekend branch passes (the train-only rule off here: test_gate_train.py).
+        (self.ap / 'config.json').write_text(json.dumps({'freeze_main': True, 'weekend_branch': 'weekend',
+                                                         'only_train_lands': False}), encoding='utf-8')
         self.git('checkout', '-q', 'weekend')
         self.commit('[item:A] good work', {'src/a.js': 'x\n'})
         code, out = self.push('weekend')

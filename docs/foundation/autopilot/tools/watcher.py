@@ -15,12 +15,15 @@ The checks, in order (each a small function returning (ok, one plain line); ok N
   2 worklist    worklist.py check
   3 gate        gate.py check on each repo's weekend branch from the list's base
   4 decisions   decisions_lock.py check
-  5 branches    more than 3 local branches in a repo beside master/main and the weekend branch
+  5 branches    more local branches in a repo beside master/main, the weekend branch and weekend-state than
+                3 + 2 x the worker chats running (chats.py's record; 27 with 12 workers); refs/train/<item> (the
+                train's copies of joined items) are not branches and do not count
   6 heartbeat   the coordinator's heartbeat (state/heartbeat.json) older than 45 minutes, or none
   7 jobs        a registered job (state/jobs.json) whose log is unchanged for 30 minutes, or past its expected end
   8 circles     running in circles: 6 hours with no item done and no new commit on a weekend branch while an item
                 is doing; an item doing with 2 attempts; the same failure text recorded 3 times since the last
-                lifted stop; more than 60 ledger entries in 24 hours (counted since the last lifted stop)
+                lifted stop; more than 60 ledger entries in 24 hours per 4 chats (60 with up to 4 chats, 195 with
+                13: the running worker and reviewer chats plus the coordinator; counted since the last lifted stop)
   9 owner-stop  a file STOP on the branch `control` of the app repo's remote (after git fetch; offline = could
                 not run, never a stop)
   10 live-status config live_status_url: the page unreadable 3 times in a row (state/live-fails.json), or
@@ -30,7 +33,12 @@ The checks, in order (each a small function returning (ok, one plain line); ok N
   12 rented     every rented-machine account the weekend uses (config rented_accounts, default a5 and a6) answered
                 "suspended" in the last 6 hours, read from the server repo's pool record
                 data/harness/local/daytona/pool/suspended.json (config pool_dir overrides); never the network
-  13 chats      more chats with an item in work at once than chats_in_work_max (4)
+  13 chats      more chats with an item in work at once than chats_in_work_max (13; counted per chat name,
+                started_by)
+  14 landings   the train's landing log (judge 1, round 10): each repo's weekend tip, on this PC and on its remote
+                (fetched), equals the newest logged landing or the starting commit, and each landing line's old
+                value equals the line before's new value (train.py landing_problems); anything else is a push that
+                went round the train (a --no-verify push included)
   main-line     a repo's master (or main), on this PC or as last seen on its remote (no fetch), is no longer the commit
                 recorded at the start (the list's main_at_start from worklist.py set-base; its base when missing)
 The six-hour "nothing finished" counter runs from the latest of: the last item done or commit on a weekend line, the
@@ -44,6 +52,10 @@ with that check's cause and line, exits 1 on any failure and 0 when all pass. A 
 missing, GitHub unreachable) is logged and counts as a failure only with --strict. A check that raises fails with
 cause watcher-error. `loop` repeats `once`, never dies on an exception, keeps logging while the flag is set, and
 never clears the flag.
+
+When the stop flag is set for any cause but a pure heartbeat stop (every stop line since it went up says
+heartbeat), `once` also runs `chats.py stop --workers`: every worker and reviewer chat is stopped, never the
+coordinator (it obeys the flag itself). Silent workers are the coordinator's to stop, never the watcher's.
 
 Exit codes: 0 fine, 1 a check failed, 2 refused because the stop flag is set (job add), 3 bad usage, 4 broke.
 Environment: AUTOPILOT_DIR overrides the autopilot folder; AUTOPILOT_NOW (ISO time) overrides the clock.
@@ -71,10 +83,10 @@ LIMITS = {
     'job_quiet_max_min': 30,        # a registered job's log unchanged this long
     'no_progress_max_hours': 6,     # no item done and no new commit this long while an item is being worked on
     'same_failure_max': 3,          # the same failure text recorded this many times
-    'ledger_day_max': 60,           # more ledger entries than this in 24 hours
+    'ledger_day_max': 60,           # more ledger entries than this in 24 hours per 4 chats
     'live_fails_max': 3,            # the live status page unreadable this many times in a row
-    'extra_branches_max': 3,        # more local branches than this beside master/main and the weekend line
-    'chats_in_work_max': 4,         # more chats than this with an item in work at once
+    'extra_branches_max': 3,        # more local branches than this + 2 x the running worker chats
+    'chats_in_work_max': 13,        # more chats than this with an item in work at once (R402: up to 12 workers + 1)
     'disk_min_gb_system': 15,       # free room on the system drive (C:) below this
     'disk_min_gb_data': 40,         # free room on the drive that holds the repos below this
 }
@@ -303,20 +315,27 @@ def check_gate(ctx):
         return None, 'could not run the gate: the weekend list is missing'
     weekend = config().get('weekend_branch', 'weekend')
     bad, notes = [], []
+    lines_to_check = []
     for name, repo in ctx['repos'].items():
         if git(repo, 'rev-parse', '--verify', '--quiet', 'refs/heads/' + weekend).returncode != 0:
             notes.append('no %s branch yet in the %s repo' % (weekend, name))
             continue
+        lines_to_check.append((name, repo, weekend))
+        if name == 'app' and git(repo, 'rev-parse', '--verify', '--quiet',
+                                 'refs/heads/%s-state' % weekend).returncode == 0:
+            lines_to_check.append((name, repo, weekend + '-state'))
+    for name, repo, head in lines_to_check:
         base = (wl.get('base') or {}).get(name)
         if not base:
             return None, 'could not run the gate: the weekend list names no base for the %s repo' % name
         r = subprocess.run([sys.executable, str(tool), 'check', '--repo', str(repo), '--base', base,
-                            '--head', weekend, '--repo-name', name],
+                            '--head', head, '--repo-name', name],
                            capture_output=True, env=dict(os.environ, AUTOPILOT_DIR=str(autopilot_dir())),
                            timeout=600)
         lines = [l for l in out_text(r).splitlines() if l.strip()]
         if r.returncode != 0:
-            bad.append('the %s repo: %s%s' % (name, lines[0] if lines else 'the gate failed (exit %d)'
+            bad.append('the %s repo%s: %s%s' % (name, '' if head == weekend else ' (line %s)' % head,
+                                              lines[0] if lines else 'the gate failed (exit %d)'
                                               % r.returncode,
                                               ' (and %d more)' % (len(lines) - 1) if len(lines) > 1 else ''))
     if bad:
@@ -324,21 +343,75 @@ def check_gate(ctx):
     return True, 'the weekend branches keep to the list' + ('; ' + '; '.join(notes) if notes else '')
 
 
+def check_landings(ctx):
+    """The train's landing log against the weekend tips here and on the remote (train.py landing_problems)."""
+    try:
+        sys.path.insert(0, str(TOOLS))
+        import train
+    except Exception as e:  # noqa: BLE001
+        return None, 'could not read the landing logs: train.py cannot be loaded (%s)' % type(e).__name__
+    wl = weekend_list() or {}
+    weekend = config().get('weekend_branch', 'weekend')
+    remote = config().get('remote', 'origin')
+    bad, notes = [], []
+    for name, repo in ctx['repos'].items():
+        local = git(repo, 'rev-parse', '--verify', '--quiet', 'refs/heads/' + weekend)
+        if local.returncode != 0:
+            notes.append('no %s branch in the %s repo' % (weekend, name))
+            continue
+        if not (wl.get('base') or {}).get(name):
+            return None, 'could not check the landings: the weekend list names no base for the %s repo' % name
+        try:
+            f = git(repo, 'fetch', '--quiet', remote, '+refs/heads/%s:refs/remotes/%s/%s' % (weekend, remote, weekend),
+                    timeout=90)
+            fetched = f.returncode == 0
+        except subprocess.TimeoutExpired:
+            fetched = False
+        r = git(repo, 'rev-parse', '--verify', '--quiet', 'refs/remotes/%s/%s' % (remote, weekend))
+        remote_tip = out_text(r).strip() if r.returncode == 0 else None
+        if not fetched:
+            notes.append('the %s remote could not be read now (its last known tip is checked)' % name)
+        os.environ['AUTOPILOT_DIR'] = str(autopilot_dir())
+        os.environ['AUTOPILOT_APP_REPO' if name == 'app' else 'AUTOPILOT_SERVER_REPO'] = str(repo)
+        bad.extend(train.landing_problems(autopilot_dir(), name, out_text(local).strip(), remote_tip))
+    if bad:
+        return False, '; '.join(bad)
+    return True, 'the weekend lines are where the train landed them' + ('; ' + '; '.join(notes) if notes else '')
+
+
 def check_decisions(ctx):
     return run_tool('decisions_lock.py', 'check', '--repo', str(ctx['repos']['app']))
+
+
+def chat_record():
+    try:
+        sys.path.insert(0, str(TOOLS))
+        import chats
+        return chats.registry(autopilot_dir())
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def running_chats(kinds):
+    return sorted(n for n, e in chat_record().items() if e.get('kind') in kinds and e.get('state') == 'running')
+
+
+def branch_cap():
+    return limit('extra_branches_max') + 2 * len(running_chats(('worker',)))
 
 
 def check_branches(ctx):
     weekend = config().get('weekend_branch', 'weekend')
     bad = []
+    cap = branch_cap()
     for name, repo in ctx['repos'].items():
         r = git(repo, 'for-each-ref', '--format=%(refname:short)', 'refs/heads')
         if r.returncode != 0:
             return None, 'could not list the branches of the %s repo' % name
-        extra = [b for b in out_text(r).split() if b not in ('master', 'main', weekend)]
-        if len(extra) > limit('extra_branches_max'):
-            bad.append('the %s repo has %d branches beside master and %s (at most %d): %s'
-                       % (name, len(extra), weekend, limit('extra_branches_max'), ', '.join(extra[:8])))
+        extra = [b for b in out_text(r).split() if b not in ('master', 'main', weekend, weekend + '-state')]
+        if len(extra) > cap:
+            bad.append('the %s repo has %d branches beside master and %s (at most %s: 3 + 2 x the running worker chats): %s'
+                       % (name, len(extra), weekend, fmt(cap), ', '.join(extra[:8])))
     if bad:
         return False, '; '.join(bad)
     return True, 'few enough branches'
@@ -460,9 +533,11 @@ def check_circles(ctx):
                 continue
             if t and t > window:
                 n += 1
-        if n > limit('ledger_day_max'):
-            problems.append('running in circles: %d ledger entries in the last 24 hours (more than %s)'
-                            % (n, fmt(limit('ledger_day_max'))))
+        chats_now = len(running_chats(('worker', 'reviewer'))) + 1   # and the coordinator
+        cap = limit('ledger_day_max') * max(4, chats_now) / 4.0
+        if n > cap:
+            problems.append('running in circles: %d ledger entries in the last 24 hours (more than %s for %d chats)'
+                            % (n, fmt(cap), chats_now))
     if problems:
         return False, '; '.join(problems)
     return True, 'no sign of running in circles'
@@ -639,7 +714,30 @@ CHECKS = [
     ('disk', check_disk),
     ('rented', check_rented),
     ('chats', check_chats),
+    ('landings', check_landings),
 ]
+
+
+def stop_workers_if_needed():
+    """On the owner's STOP and every breaker but a pure heartbeat stop: chats.py stop --workers (never the
+    coordinator). Returns a plain line, or None when nothing was to be done."""
+    flag = stop_flag()
+    if flag is None:
+        return None
+    try:
+        sys.path.insert(0, str(TOOLS))
+        import chats
+        if chats.heartbeat_stop_only(autopilot_dir()):
+            return None
+        if not chats.live_workers(autopilot_dir()):
+            return None
+    except Exception as e:  # noqa: BLE001
+        return 'could not read the chats record (%s)' % type(e).__name__
+    r = subprocess.run([sys.executable, str(TOOLS / 'chats.py'), 'stop', '--workers'], capture_output=True,
+                       env=dict(os.environ, AUTOPILOT_DIR=str(autopilot_dir())), timeout=900)
+    lines = [l.strip() for l in out_text(r).splitlines() if l.strip()]
+    return 'stopped the worker chats (%s): %s' % ('all confirmed' if r.returncode == 0 else 'not all confirmed',
+                                                  '; '.join(lines[:6]))
 
 
 def run_once(args, checks=None):
@@ -658,8 +756,15 @@ def run_once(args, checks=None):
     was_set = stop_flag() is not None
     if first_fail:
         set_stop(first_fail[0], first_fail[1])
+    try:
+        workers = stop_workers_if_needed()
+    except Exception as e:  # noqa: BLE001 - stopping the chats never breaks the round
+        workers = 'stopping the worker chats broke: %s' % type(e).__name__
     entry = {'at': iso(ctx['now']), 'results': results, 'stop_was_set': was_set,
              'stop_set_now': first_fail[0] if first_fail and not was_set else None}
+    if workers:
+        entry['workers'] = workers
+        print('stop %s' % workers)
     append_line(state_dir() / 'watch.log', entry)
     for r in results:
         mark = 'ok  ' if r['ok'] else ('FAIL' if r['ok'] is False else 'n/a ')
