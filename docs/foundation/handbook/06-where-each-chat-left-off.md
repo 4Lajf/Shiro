@@ -42,7 +42,7 @@ kit and every state no kit shows); signed out, a local history and lists (R344, 
 page toward three 9s (R326, R345). Two wait on a server piece (R333, R346).
 
 **Reads owed**
-- The Settings scoring round again, on the model the owner names: three fresh reviewers, at most two at a time, with the fixed rubric
+- The Settings scoring round again, on the model the owner names: three fresh reviewers, all at once (R408), with the fixed rubric
   and prompt (`.local/shiru-ui/settings-r326/shiru-ui-settings-rubric.md`, `shiru-ui-settings-reviewer-prompt.md`). The 58 pictures and
   read-out of `.local/shiru-ui/runs/small-piece-1113-145547/settings/` still match the main line's Settings page, if it has not changed
   since. The two answers of the stopped round (both 7) are model-judged and must not be used.
