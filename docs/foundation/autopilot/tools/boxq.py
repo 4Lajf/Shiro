@@ -1444,6 +1444,8 @@ class Queue:
         rec = {'n': job.get('n'), 'phase': job.get('phase'), 'account': a.get('account'), 'started': a.get('started'),
                'ended': iso(), 'class': o['class'], 'next': o['next'], 'detail': o['detail'], 'log': a.get('log'),
                'out': a.get('out'), 'spend': (o.get('data') or {}).get('spend')}
+        if a.get('attempt_id'):
+            rec['attempt_id'] = a['attempt_id']   # a full check's attempt id on the server
         job.setdefault('history', []).append(rec)
         self.event(job['id'], 'attempt', **{k: rec[k] for k in ('n', 'phase', 'class', 'next', 'detail')})
         self.remove_worktree(job)
@@ -1521,15 +1523,27 @@ class Queue:
         self.say('job %s requeued: %s' % (job['id'], detail[:200]))
 
     def finish(self, job, where, cls, detail, data=None, cancelled=False):
-        hist = job.get('history') or []
-        spends = [h.get('spend') for h in hist if isinstance(h.get('spend'), (int, float))]
         a = job.get('attempt') or {}
+        hist = job.setdefault('history', [])
+        if a and not (hist and hist[-1].get('n') == a.get('n') and hist[-1].get('started') == a.get('started')):
+            # An attempt that ends the job without settle() (a full check's verdict, a cancel) still counts as one ran.
+            rec = {'n': a.get('n'), 'phase': job.get('phase'), 'account': a.get('account'), 'started': a.get('started'),
+                   'ended': iso(), 'class': cls, 'next': None, 'detail': detail, 'log': a.get('log'), 'out': a.get('out'),
+                   'spend': None}
+            if a.get('attempt_id'):
+                rec['attempt_id'] = a['attempt_id']
+            hist.append(rec)
+            self.event(job['id'], 'attempt', **{k: rec[k] for k in ('n', 'phase', 'class', 'next', 'detail')})
+        spends = [h.get('spend') for h in hist if isinstance(h.get('spend'), (int, float))]
         first = next((h.get('started') for h in hist if h.get('started')), a.get('started'))
         result = {'id': job['id'], 'kind': job['kind'], 'class': cls, 'detail': detail, 'log': a.get('log') or (
             hist[-1].get('log') if hist else None), 'account': a.get('account') or (hist[-1].get('account') if hist else None),
             'started': first, 'ended': iso(), 'spend_usd': round(sum(spends), 3) if spends else None,
             'commit': job['commit'], 'tree': job['tree'], 'repo': job['repo'], 'item': job.get('item'),
             'attempts': len(hist), 'infra_retries': job.get('infra', 0)}
+        attempt_id = a.get('attempt_id') or next((h['attempt_id'] for h in reversed(hist) if h.get('attempt_id')), None)
+        if attempt_id:
+            result['attempt_id'] = attempt_id   # the server's id of the full check's last attempt (its exit.json's)
         if cancelled:
             result['cancelled'] = True
         if str((job.get('args') or {}).get('overlay', 'on')).lower() == 'off':
