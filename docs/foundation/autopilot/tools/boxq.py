@@ -935,6 +935,7 @@ def read_apptest(out, rc, log_text, ctx):
         return outcome('infra', 'the app test left no command records (steps.json)', spend=spend)
     win = set(ctx.get('windows_only') or [])
     owed = [s['id'] for s in steps if str(s.get('cmd', '')).strip() in win]
+    owed_cmds = [str(s.get('cmd', '')).strip() for s in steps if str(s.get('cmd', '')).strip() in win]
     judged = [s for s in steps if str(s.get('cmd', '')).strip() not in win]
     control = ctx.get('control')
     if control is not None:
@@ -943,7 +944,7 @@ def read_apptest(out, rc, log_text, ctx):
     bad = [s for s in judged if s.get('status') != 'pass']
     checks = sum(int(s.get('calls') or 0) for s in judged)
     data = dict(spend=spend, failing_steps=[s['id'] for s in bad], failing_cmds=[str(s.get('cmd', '')).strip() for s in bad],
-                windows_only=owed, summary='%d/%d commands passed (%d checks)' % (len(judged) - len(bad), len(judged), checks))
+                windows_only=owed, windows_only_cmds=owed_cmds, summary='%d/%d commands passed (%d checks)' % (len(judged) - len(bad), len(judged), checks))
     owed_note = ('; owed on the PC (Windows-only): ' + ', '.join(owed)) if owed else ''
     if not bad:
         if control is not None:
@@ -1680,7 +1681,7 @@ class Queue:
         if data:
             for k in ('owed', 'reading_owed', 'report', 'excused', 'refused', 'failing_selftests', 'failing_index',
                       'server_job', 'side', 'free_disk_gb', 'out', 'rows_hash', 'changed_rows', 'failing_steps', 'windows_only',
-                      'failing_guards', 'broken_guards', 'guards_commit'):
+                      'windows_only_cmds', 'failing_guards', 'broken_guards', 'guards_commit'):
                 if k in data:
                     result[k] = data[k]
         job['state'] = 'done'
