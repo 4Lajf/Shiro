@@ -2,12 +2,13 @@
 """status: the facts chats keep stating from memory, read now, each line with where it was read and when.
 
 usage:
-  python -I docs/foundation/autopilot/tools/status.py [--queue <kit folder> ...] [--hours N] [--active-hours N]
+  python -I docs/foundation/autopilot/tools/status.py [--queue <kit folder> ...] [--hours N] [--active-minutes N]
 
 Quote its lines instead of a number or a state remembered from earlier in a chat. Each line ends in
 [<source>, read HH:MM] (this PC's local time); the sources' full paths are listed at the end. It prints:
   - first, one line "start a fresh chat for <title>" for every chat still in use (its last record within
-    --active-hours, default 6) that is older than 24 hours since its first record or was compacted 2 or more times;
+    --active-minutes, default 10: a chat waiting longer than that is not marked; the chat that runs this command
+    has just written its record) that is older than 24 hours since its first record or was compacted 2 or more times;
   - the weekend tasks by kind and state, from autopilot/weekend-list.json (worklist.py's reader);
   - the open items of 04-open-work.md by section: tasks and registry items, counted in the page (registry_sync.py's
     reader), not taken from the counts written in its headings (a difference is shown);
@@ -402,7 +403,7 @@ def compactions(f):
             return n
 
 
-def chats(rep, root, repos, today, hours, active_hours):
+def chats(rep, root, repos, today, hours, active_minutes):
     cut = today - timedelta(hours=hours)
     for name, repo in repos:
         folder = chat_folder(root, repo)
@@ -439,7 +440,7 @@ def chats(rep, root, repos, today, hours, active_hours):
         rep.add('Chats of the %s repo with a record in the last %g h: %d' % (name, hours, len(rows)), src, at)
         for last, first, title, sid, nc, size, fsrc in rows:
             age = today - first
-            active = today - last <= timedelta(hours=active_hours)
+            active = today - last <= timedelta(minutes=active_minutes)
             rep.add('  "%s": started %s, %s old, last record %s%s, compacted %d %s, %d MB' % (
                 title, when(first, today), span(age), when(last, today), ' (in use)' if active else '',
                 nc, 'time' if nc == 1 else 'times', size // (1 << 20)), fsrc, at)
@@ -459,8 +460,8 @@ def build_parser():
     ap.add_argument('--queue', action='append', default=[], metavar='KIT_FOLDER',
                     help='also read the job queue of this kit folder (the folder that holds state/boxq)')
     ap.add_argument('--hours', type=float, default=48, help='chats whose last record is this recent (48)')
-    ap.add_argument('--active-hours', type=float, default=6,
-                    help='a chat counts as still in use when its last record is this recent (6)')
+    ap.add_argument('--active-minutes', type=float, default=10,
+                    help='a chat counts as in use when its last record is this recent, in minutes (10)')
     return ap
 
 
@@ -490,7 +491,7 @@ def run(argv=None):
     branches(rep, server, 'server', t0)
     rep.head('Chats')
     root = Path(os.environ.get('STATUS_CHATS_ROOT') or Path.home() / '.claude' / 'projects')
-    chats(rep, root, [('app', app_main), ('server', server)], t0, a.hours, a.active_hours)
+    chats(rep, root, [('app', app_main), ('server', server)], t0, a.hours, a.active_minutes)
 
     print('Status read %s (this PC\'s time). Each line ends with where it was read and when.' % hhmm(t0))
     for line in rep.flags:
