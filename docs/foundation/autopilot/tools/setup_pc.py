@@ -15,7 +15,10 @@ A real run, in this order: checks the programs (stops if Git, Python, Node or th
 clones the two repos into --root, or brings them up to date when that is a plain fast-forward; puts every packed file in
 its place (a newer file already there is kept, and the packed one goes beside it as <name>.from-bundle); installs the
 command guard's hook lines into Claude's settings only where there are none; makes the rented-machine tool's Python;
-installs the repos' packages; writes this PC's paths into docs/foundation/autopilot/config.local.json; installs the
+installs the repos' packages; writes this PC's paths into docs/foundation/autopilot/config.local.json, with the job
+queue's settings (boxq_tools_commit = the server repo's master now; the replay's and the comparison's recorded inputs
+under the server repo, boxq_replay_pairs, boxq_replay_frozen, boxq_parity_pack, boxq_parity_frozen; boxq_first_prev_side
+s638ff2cf; a value set by hand is kept, except the tools commit); installs the
 app repo's pre-commit check of the foundation pages (tools/hooks/git_pre_commit.py) and the pre-push checks when
 gate.py exists; runs the cloned app repo's own preflight.py (<root>/Shiru/docs/foundation/autopilot/tools/preflight.py,
 with --root, --claude-home and --after-setup; never the kit/ copy beside this file, which cannot know where the repos are);
@@ -1045,7 +1048,45 @@ def write_old_root_config(app: Path, plan: dict):
     cfg_path.write_text(json.dumps(cur, indent=2) + '\n', encoding='utf-8', newline='\n')
 
 
-def write_config(paths: dict, app: Path, claude: str = None):
+# The job queue's settings (boxq.py train_args): the replay's and the comparison's recorded inputs under the server repo
+# (handbook 04, job e) and the first matcher place's previous full-check side (the live matcher version 638ff2cf).
+BOXQ_DATA = {'boxq_replay_pairs': 'data/rebuild/rebuild-1109/pairs.txt',
+             'boxq_replay_frozen': 'data/rebuild/rebuild-1109/frozen',
+             'boxq_parity_pack': 'data/parity27',
+             'boxq_parity_frozen': 'data/pack-frozen/inputs-r9'}
+BOXQ_FIRST_PREV_SIDE = 's638ff2cf'
+
+
+def boxq_settings(server: Path, cur: dict = None, runner=None) -> tuple[dict, list]:
+    """The job queue's settings for config.local.json, and one plain line for each. boxq_tools_commit is the server
+    repo's master at set-up time (written again at every set-up); the inputs' paths and the first previous side are
+    written only where config.local.json has no value yet (a value set by hand is kept)."""
+    cur = cur or {}
+    out, lines = {}, []
+    code, sha = (runner or run)(['git', '-C', str(server), 'rev-parse', '--verify', 'refs/heads/master^{commit}'])
+    sha = (sha or '').strip().splitlines()[-1:] or ['']
+    sha = sha[0].strip()
+    if code == 0 and re.fullmatch(r'[0-9a-f]{40}', sha):
+        out['boxq_tools_commit'] = sha
+        lines.append(f'boxq_tools_commit: {sha[:12]} (the server repo\'s master now)')
+    else:
+        lines.append('boxq_tools_commit: NOT written (the server repo\'s master could not be read); suite, container '
+                     'test, replay, comparison and full check jobs are refused until it is set')
+    for key, rel in BOXQ_DATA.items():
+        if cur.get(key):
+            lines.append(f'{key}: kept as set ({cur[key]})')
+            continue
+        out[key] = mb.posix(Path(server) / rel)
+        lines.append(f'{key}: {out[key]}')
+    if cur.get('boxq_first_prev_side'):
+        lines.append(f'boxq_first_prev_side: kept as set ({cur["boxq_first_prev_side"]})')
+    else:
+        out['boxq_first_prev_side'] = BOXQ_FIRST_PREV_SIDE
+        lines.append(f'boxq_first_prev_side: {BOXQ_FIRST_PREV_SIDE}')
+    return out, lines
+
+
+def write_config(paths: dict, app: Path, claude: str = None, runner=None):
     cfg_path = app / 'docs' / 'foundation' / 'autopilot' / 'config.local.json'
     cur = {}
     if cfg_path.is_file():
@@ -1056,6 +1097,11 @@ def write_config(paths: dict, app: Path, claude: str = None):
     cur.update({'app_repo': mb.posix(paths['app']), 'server_repo': mb.posix(paths['server']),
                 'guards_dir': mb.posix(paths['guards']), 'claude_home': mb.posix(paths['home']),
                 'scratch_root': mb.posix(Path(tempfile.gettempdir()) / 'shiru-autopilot')})
+    boxq, boxq_lines = boxq_settings(Path(paths['server']), cur, runner)
+    cur.update(boxq)
+    print('The job queue\'s settings (preflight.py says whether each is on this PC):')
+    for line in boxq_lines:
+        print('  ' + line)
     if claude:
         cur['restart_command'] = [claude, '--bg', '-n', 'coordinator', '--permission-mode', 'auto', '--model', WEEKEND_MODEL,
                                   RESTART_PROMPT]

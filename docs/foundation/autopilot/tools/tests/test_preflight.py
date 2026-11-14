@@ -57,6 +57,9 @@ class PreflightTests(unittest.TestCase):
         self.assertIn('App changes: cannot run', out)
         self.assertIn('Coolify sign-in cannot be checked', out)
         self.assertIn('Verdict', out)
+        # the job queue's settings are lines of the whole run too
+        self.assertIn('MISSING The job queue\'s tools commit (boxq_tools_commit): missing in config.local.json', out)
+        self.assertIn('(boxq_first_prev_side): missing', out)
 
     def test_key_presence_never_reads_the_key(self):
         secrets = Path(self.tmp.name) / 'secrets'
@@ -247,6 +250,90 @@ class WiringChecks(unittest.TestCase):
         self.assertTrue(c['worklist check'].ok, c['worklist check'].line)
         self.assertTrue(c['base commits'].ok)
         self.assertTrue(c['require_review'].ok)
+
+    def test_boxq_settings_present_or_missing(self):
+        # none set: a missing line for each of the six, the tools commit counted for server work, the rest for matcher work
+        c = self.by_name(pf.boxq_checks(self.paths, {}, runner=lambda cmd: (0, '')))
+        names = ['boxq_tools_commit', 'boxq_replay_pairs', 'boxq_replay_frozen', 'boxq_parity_pack', 'boxq_parity_frozen',
+                 'boxq_first_prev_side']
+        self.assertEqual(sorted(c), sorted(names))
+        for n in names:
+            self.assertFalse(c[n].ok, n)
+            self.assertIn(n, c[n].line)
+            self.assertIn('missing', c[n].line)
+        self.assertEqual(c['boxq_tools_commit'].kinds, {'server'})
+        self.assertEqual(c['boxq_parity_pack'].kinds, {'matcher'})
+        # all set and on this PC (the commit held by the server repo: the runner answers git cat-file with 0)
+        srv = self.paths['server']
+        write(srv / 'data/rebuild/rebuild-1109/pairs.txt', '1 1\n')
+        for d in ('data/rebuild/rebuild-1109/frozen', 'data/parity27', 'data/pack-frozen/inputs-r9'):
+            write(srv / d / 'a.json', '{}')
+        cfg = {'boxq_tools_commit': 'c' * 40, 'boxq_replay_pairs': str(srv / 'data/rebuild/rebuild-1109/pairs.txt'),
+               'boxq_replay_frozen': str(srv / 'data/rebuild/rebuild-1109/frozen'), 'boxq_parity_pack': str(srv / 'data/parity27'),
+               'boxq_parity_frozen': str(srv / 'data/pack-frozen/inputs-r9'), 'boxq_first_prev_side': 's638ff2cf'}
+        seen = []
+        c = self.by_name(pf.boxq_checks(self.paths, cfg, runner=lambda cmd: (seen.append(cmd), (0, ''))[1]))
+        for n in names:
+            self.assertTrue(c[n].ok, c[n].line)
+            self.assertIn('present', c[n].line)
+        self.assertEqual(seen, [['git', '-C', str(srv), 'cat-file', '-e', 'c' * 40 + '^{commit}']])
+        # a commit the server repo does not hold, an empty folder and a missing file are missing lines
+        (srv / 'data/parity27/a.json').unlink()
+        (srv / 'data/rebuild/rebuild-1109/pairs.txt').unlink()
+        c = self.by_name(pf.boxq_checks(self.paths, cfg, runner=lambda cmd: (128, 'fatal')))
+        self.assertFalse(c['boxq_tools_commit'].ok)
+        self.assertIn('does not hold it', c['boxq_tools_commit'].line)
+        self.assertFalse(c['boxq_parity_pack'].ok)
+        self.assertFalse(c['boxq_replay_pairs'].ok)
+        self.assertTrue(c['boxq_replay_frozen'].ok)
+
+
+class SetupBoxqSettingsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.b = Path(self.tmp.name)
+        self.paths = {'app': self.b / 'Shiru', 'server': self.b / 'anime-release-index', 'guards': self.b / 'shiru-guards',
+                      'home': self.b / 'home'}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_write_config_writes_the_job_queue_settings(self):
+        import setup_pc
+        sha = 'ab' * 20
+        calls = []
+
+        def runner(cmd):
+            calls.append(cmd)
+            return 0, sha + '\n'
+        with contextlib.redirect_stdout(io.StringIO()) as buf:
+            setup_pc.write_config(self.paths, self.paths['app'], None, runner=runner)
+        cfg = json.loads((self.paths['app'] / 'docs/foundation/autopilot/config.local.json').read_text(encoding='utf-8'))
+        srv = mb.posix(self.paths['server'])
+        self.assertEqual(cfg['boxq_tools_commit'], sha)
+        self.assertEqual(calls[0], ['git', '-C', str(self.paths['server']), 'rev-parse', '--verify', 'refs/heads/master^{commit}'])
+        self.assertEqual(cfg['boxq_replay_pairs'], srv + '/data/rebuild/rebuild-1109/pairs.txt')
+        self.assertEqual(cfg['boxq_replay_frozen'], srv + '/data/rebuild/rebuild-1109/frozen')
+        self.assertEqual(cfg['boxq_parity_pack'], srv + '/data/parity27')
+        self.assertEqual(cfg['boxq_parity_frozen'], srv + '/data/pack-frozen/inputs-r9')
+        self.assertEqual(cfg['boxq_first_prev_side'], 's638ff2cf')
+        self.assertIn('boxq_tools_commit: ' + sha[:12], buf.getvalue())
+        # a second set-up: the tools commit is the master of now; a value set by hand is kept
+        cfg['boxq_parity_pack'] = 'E:/elsewhere/parity27'
+        (self.paths['app'] / 'docs/foundation/autopilot/config.local.json').write_text(json.dumps(cfg), encoding='utf-8')
+        sha2 = 'cd' * 20
+        with contextlib.redirect_stdout(io.StringIO()):
+            setup_pc.write_config(self.paths, self.paths['app'], None, runner=lambda cmd: (0, sha2))
+        cfg2 = json.loads((self.paths['app'] / 'docs/foundation/autopilot/config.local.json').read_text(encoding='utf-8'))
+        self.assertEqual(cfg2['boxq_tools_commit'], sha2)
+        self.assertEqual(cfg2['boxq_parity_pack'], 'E:/elsewhere/parity27')
+
+    def test_master_not_readable_writes_no_tools_commit(self):
+        import setup_pc
+        out, lines = setup_pc.boxq_settings(self.paths['server'], {}, runner=lambda cmd: (128, 'fatal: not a git repository'))
+        self.assertNotIn('boxq_tools_commit', out)
+        self.assertIn('NOT written', lines[0])
+        self.assertEqual(out['boxq_first_prev_side'], 's638ff2cf')
 
 
 if __name__ == '__main__':
