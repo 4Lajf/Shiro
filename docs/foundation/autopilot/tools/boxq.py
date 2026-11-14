@@ -54,6 +54,10 @@ Exit codes: 0 fine (wait: passed or ready), 1 failed (wait: the job failed), 2 r
 9 refused (the tool refused its own arguments: exit 2 before any machine or run record, or a full check's own step
 refused them; no retry, the item waits). Every job runs its tool at most 4 times (a pause never resets that); a full
 check's failures never count toward account health, and the same full check is never started again within 10 min.
+A job whose runner dies without a result more than 3 times is stuck. A replay or comparison is "ready" only with
+machines in its run.json and result files to read; a comparison's rerun of crashed shards is read joined with the first
+run's whole files. Under 60 GB free on the data drive nothing new starts: `status` says so and the coordinator gets one
+inbox line per spell.
 Environment: AUTOPILOT_DIR (the kit folder), AUTOPILOT_NOW (the clock, tests), AUTOPILOT_SERVER_REPO, SHIRU_POOL_ENV,
 SHIRU_POOL_ACCOUNTS / SHIRU_POOL_KEYFILES (win over pool.env), BOXQ_WT_ROOT, BOXQ_OUT_ROOT, BOXQ_QUOTA_VCPU,
 BOXQ_UPLOAD_MB_S, RI_SERVER_SSH, RI_SERVER_CONTAINER.
@@ -115,6 +119,7 @@ QUOTA_VCPU = 100
 GATE_OTHERS_MAX = 40          # a5's other work beside a full check
 GATE_JOB_PREFIXES = ('ga-', 'ns-', 'rpost-', 'cmpsides-')   # the full check's own machines (pool.py:72-90)
 INFRA_RETRIES = 2
+RUNNER_LOST_MAX = 3      # a job whose runner dies without a result more often than this is stuck
 # Every job's hard cap on the attempts its tool really ran (a wait for a lock or for room is not one): the main run,
 # 2 retries after machine failures and one rerun (a red's control or a crashed shard). An account pause gives
 # machine-failure retries back but never resets this count (the paid run of 14 Nov 12:53: 4 full checks in 5 min).
@@ -743,6 +748,9 @@ def classify_boxes(run, label=''):
     if isinstance(boxes, dict):
         boxes = list(boxes.values())
     pre = (label + ' ') if label else ''
+    if not any(isinstance(b, dict) for b in boxes):
+        # No machine listed: nothing ran, whatever "complete" says (a "ready" here would be read from nothing).
+        return ['%srun.json lists no machine' % pre], []
     for b in boxes:
         if not isinstance(b, dict):
             continue
@@ -844,12 +852,65 @@ def read_replay(out_root_dir, name, rc, phase):
     if rc not in (0, None):
         return outcome('infra', 'ab.sh exited %s with every shard at 0' % rc, **data)
     h, n = replay_rows_hash(Path(out_root_dir) / ('%s-ctl' % name), Path(out_root_dir) / ('%s-arm' % name))
+    if h is None or n is None:
+        return outcome('infra', 'every shard 0 but an arm left no result file (res-*.jsonl.gz): nothing to read', **data)
     data.update(rows_hash=h, changed_rows=n)
     return outcome('ready', 'both arms complete, every shard 0; the reading decides (%s%s)' % (
         report.name, ', %d changed rows' % n if n is not None else ''), **data)
 
 
-def read_parity(out, rc, phase):
+def _parity_boxes(run):
+    boxes = run.get('boxes') or []
+    return [b for b in (list(boxes.values()) if isinstance(boxes, dict) else boxes) if isinstance(b, dict)]
+
+
+def _parity_box_ok(b):
+    """A comparison box with no machine fault whose every process exited "0" (its result file is whole)."""
+    rcs = b.get('rc') or {}
+    return bool(rcs) and not any(b.get(k) for k in ('error', 'deadline', 'stopped', 'failed')) and all(
+        str(v).strip() == '0' for v in rcs.values())
+
+
+def merge_parity(first, out, run):
+    """(folder, None) holding the first run's whole result files and every result file of the rerun of its crashed
+    shards, or (None, why). run_pipeline_parity.py writes one file per machine (res-<slot>), and a rerun with
+    --only-shards numbers its machines from 0 again, so the files are copied under new numbers; merged.json says
+    which file came from where. The two runs must cover the first run's pack shards exactly, with no shard twice."""
+    if not isinstance(first, dict) or 'good_files' not in first or not first.get('all_shards'):
+        return None, 'the first run\'s whole shards are not recorded, so the rerun cannot be joined to it'
+    want = {int(x) for x in first['all_shards']}
+    good = {int(x) for x in first.get('good_shards') or []}
+    again = {int(x) for b in _parity_boxes(run) for x in b.get('shards') or []}
+    if good & again:
+        return None, 'the rerun ran shards the first run had whole: %s' % ','.join(map(str, sorted(good & again)[:12]))
+    if (good | again) != want:
+        return None, 'the first run and the rerun do not cover the pack: shards %s missing%s' % (
+            ','.join(map(str, sorted(want - good - again)[:12])) or 'none',
+            ', shards %s not in the first run' % ','.join(map(str, sorted((good | again) - want)[:12])) if (good | again) - want else '')
+    src = Path(first.get('first_out') or '')
+    files = {}
+    for name in sorted(first['good_files']):
+        p = src / name
+        if not p.is_file():
+            return None, 'the first run\'s result file %s is gone' % p
+        files['res-%d.jsonl.gz' % len(files)] = str(p)
+    rerun_files = sorted(Path(out).glob('res-*.jsonl.gz'))
+    if not rerun_files:
+        return None, 'the rerun left no result file'
+    for p in rerun_files:
+        files['res-%d.jsonl.gz' % len(files)] = str(p)
+    merged = Path(out).parent / ('%s-merged' % Path(out).name)
+    merged.mkdir(parents=True, exist_ok=True)
+    for dst, s in files.items():
+        shutil.copyfile(s, str(merged / dst))
+    write_json(merged / 'merged.json', {'first': str(src), 'rerun': str(out), 'shards': sorted(want),
+                                        'first_shards': sorted(good), 'rerun_shards': sorted(again), 'files': files})
+    return merged, None
+
+
+def read_parity(out, rc, phase, first=None):
+    """run_pipeline_parity.py's run.json. A crashed box: its pack shards rerun once; the rerun's reading (and its
+    rows_hash) covers the first run's whole files and the rerun's together (`first`: the first reading's data)."""
     run = read_json(Path(out) / 'run.json')
     if run is None:
         return outcome('infra', 'the comparison left no run.json (exit %s)' % rc)
@@ -862,9 +923,25 @@ def read_parity(out, rc, phase):
         data['rerun_shards'] = shards
         if phase == 'rerun':
             return outcome('failed', 'crashed again on fresh machines (the item\'s code; read the box logs in %s)' % out, **data)
+        boxes = _parity_boxes(run)
+        whole = [b for b in boxes if _parity_box_ok(b)]
+        data.update(first_out=str(out), good_files=sorted('res-%s.jsonl.gz' % s for b in whole for s in b['rc']),
+                    good_shards=sorted({int(x) for b in whole for x in b.get('shards') or []}),
+                    all_shards=sorted({int(x) for b in boxes for x in b.get('shards') or []}
+                                      | {int(x) for x in run.get('missingShards') or []}))
         return outcome(None, 'box(es) %s exited non-zero; pack shards %s rerun once' % (
             ', '.join('%s rc %s' % (s, r) for s, r, _ in crashed), ','.join(map(str, shards))), 'rerun', **data)
-    h, n = parity_rows_hash(out)
+    read_dir = Path(out)
+    if phase == 'rerun' and first is not None:
+        merged, why = merge_parity(first, out, run)
+        if why:
+            return outcome('infra', why, **data)
+        read_dir = merged
+        data.update(out=str(merged), merged_from=[str(first.get('first_out')), str(out)])
+    h, n = parity_rows_hash(read_dir)
+    if h is None or n is None:
+        return outcome('infra', 'every shard 0 but the comparison left no result file (res-*.jsonl.gz): nothing to read',
+                       **data)
     data.update(rows_hash=h, changed_rows=n)
     return outcome('ready', 'every shard 0; the reading decides%s' % (
         ' (%d rows not the same)' % n if n is not None else ''), **data)
@@ -1442,8 +1519,17 @@ class Queue:
         alive = self.out.alive(runner.get('pid'), runner.get('start'))
         if not alive:
             self.sweep(job)
-            return self.requeue(job, 'the runner is gone without a result (a boxq crash or a PC restart): requeued, no retry',
-                                interrupted=True)
+            job['runner_lost'] = job.get('runner_lost', 0) + 1
+            if job['runner_lost'] > RUNNER_LOST_MAX:
+                self.finding('Job %s (%s of item %s on %s): its runner died without a result %d times; its machines are '
+                             'deleted and it is stuck' % (job['id'], job['kind'], job.get('item'), job['commit'][:12],
+                                                          job['runner_lost']), 'boxq job %s' % job['id'],
+                             key='runner-lost-%s' % job['id'])
+                return self.finish(job, 'running', 'stuck', 'stuck: the runner died without a result %d times (a boxq '
+                                   'crash, a PC restart or the runner itself); last attempt %s' % (
+                                       job['runner_lost'], a.get('n')))
+            return self.requeue(job, 'the runner is gone without a result (a boxq crash or a PC restart, %d of %d): '
+                                'requeued, no retry' % (job['runner_lost'], RUNNER_LOST_MAX), interrupted=True)
         if not a.get('adopted') and a.get('tick_pid') != os.getpid():
             a['adopted'] = iso()
             self.save('running', job)
@@ -1513,7 +1599,7 @@ class Queue:
         elif kind == 'replay':
             o = read_replay(a['out'], a['ab_name'], rc, phase)
         elif kind == 'parity':
-            o = read_parity(a['out'], rc, phase)
+            o = read_parity(a['out'], rc, phase, first=(job.get('rerun') or {}) if phase == 'rerun' else None)
         elif kind == 'load':
             o = read_load(a['out'], rc)
         elif kind == 'apptest':
@@ -1681,7 +1767,7 @@ class Queue:
         if data:
             for k in ('owed', 'reading_owed', 'report', 'excused', 'refused', 'failing_selftests', 'failing_index',
                       'server_job', 'side', 'free_disk_gb', 'out', 'rows_hash', 'changed_rows', 'failing_steps', 'windows_only',
-                      'windows_only_cmds', 'failing_guards', 'broken_guards', 'guards_commit'):
+                      'windows_only_cmds', 'failing_guards', 'broken_guards', 'guards_commit', 'merged_from'):
                 if k in data:
                     result[k] = data[k]
         job['state'] = 'done'
@@ -1702,7 +1788,13 @@ class Queue:
             free = None
         if free is not None and free < DISK_FLOOR_GB:
             self.say('the data drive has %.0f GB free (under %d GB): no new job starts' % (free, DISK_FLOOR_GB))
+            self.disk_low(free)
             return
+        if free is not None and self.p('disk-low.json').exists():
+            try:
+                self.p('disk-low.json').unlink()
+            except OSError:
+                pass
         queued = self.jobs('in')
         queued.sort(key=lambda j: (j.get('phase', 'main') == 'main', j.get('submitted', '')))
         flag_t = parse_time(flag_at)
@@ -1720,6 +1812,30 @@ class Queue:
                     self.try_start(job, running)
             except Exception as e:  # noqa: BLE001
                 self.say('job %s could not start: %s: %s' % (job['id'], type(e).__name__, str(e)[:200]))
+
+    def disk_low(self, free):
+        """Under the floor: state/boxq/disk-low.json (status shows it) and ONE inbox line to the coordinator per spell
+        (the file goes when a round finds the floor met again)."""
+        rec = read_json(self.p('disk-low.json'))
+        first = not isinstance(rec, dict)
+        rec = rec if not first else {'since': iso()}
+        rec.update(free_gb=round(free, 1), at=iso(), path=str(out_root()))
+        if first:
+            cfg = {}
+            for name in ('config.json', 'config.local.json'):
+                data = read_json(self.adir / name, {})
+                if isinstance(data, dict):
+                    cfg.update(data)
+            who = cfg.get('coordinator_name') or 'coordinator'
+            try:
+                import chats
+                chats.inbox_add(self.adir, who, 'the data drive of the job queue (%s) has %.0f GB free, under %d GB: no new '
+                                'job starts until space is freed (running jobs go on); `boxq.py status` shows it'
+                                % (out_root(), free, DISK_FLOOR_GB), 'boxq')
+                rec['told'] = who
+            except Exception as e:  # noqa: BLE001
+                self.say('the coordinator could not be told of the low disk (%s: %s)' % (type(e).__name__, str(e)[:120]))
+        write_json(self.p('disk-low.json'), rec)
 
     def try_start(self, job, running):
         kind = job['kind']
@@ -1890,7 +2006,7 @@ class Queue:
             limit = TIME_LIMIT_MIN['compose']
         elif kind == 'replay':
             deadline = float(args.get('deadline_min') or DEFAULT_DEADLINE['replay'])
-            name = 'bq-%s' % job['id'][:10]
+            name = job_tag(job['id'])   # ab.sh's --job-tag matcher-<name>-<arm>: the machines carry the tag sweep() finds
             out = ab_out_root()
             attempt['ab_name'] = name
             argv = ['bash', 'tools/daytona/weekend/ab.sh', name, args['ctl'], job['commit'], args['pairs'], args['frozen'],
@@ -2258,7 +2374,7 @@ class Queue:
                 'fullcheck_hold': self.hold_state(), 'pc_heavy_running': [j['id'] for j in running
                                                                           if j['kind'] in UPLOAD_HEAVY + ('local',)],
                 'spend_usd': round(spend, 3), 'spend_by_kind': {k: round(v, 3) for k, v in by_kind.items()},
-                'spend_unknown_jobs': unknown}
+                'spend_unknown_jobs': unknown, 'disk_low': read_json(self.p('disk-low.json'))}
 
 
 def peak(job):
@@ -2381,23 +2497,76 @@ def run_attempt(spec_path):
 # ---------------------------------------------------------------- the instance lock and the breaker
 
 class InstanceLock:
+    """boxq's one-instance lock, state/boxq/boxq.lock = {pid, start, at, token}. It is made by an exclusive create, so of
+    two rounds starting at once exactly one holds it. A dead holder's lock (its process gone, checked with its start
+    time) is moved aside by a rename and the create tried again; the taker checks that what it moved is the dead record
+    it read, and puts back a lock taken meanwhile. A lock file still empty for under 30 s is being written: held."""
+    EMPTY_HELD_S = 30
+
     def __init__(self, q):
         self.q = q
         self.path = q.p('boxq.lock')
         self.held = False
+        self.token = '%d-%s' % (os.getpid(), os.urandom(6).hex())
+
+    def _create(self):
+        rec = {'pid': os.getpid(), 'start': proc_start(os.getpid()), 'at': iso(), 'token': self.token}
+        try:
+            fd = os.open(str(self.path), os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, 'O_BINARY', 0))
+        except FileExistsError:
+            return False
+        try:
+            os.write(fd, (json.dumps(rec) + '\n').encode('utf-8'))
+        finally:
+            os.close(fd)
+        return True
 
     def take(self):
-        cur = read_json(self.path)
-        if cur and cur.get('pid') != os.getpid() and self.q.out.alive(cur.get('pid'), cur.get('start')):
-            return False
-        write_json(self.path, {'pid': os.getpid(), 'start': proc_start(os.getpid()), 'at': iso()})
-        self.held = True
-        return True
+        for _ in range(4):
+            if self._create():
+                self.held = True
+                return True
+            cur = read_json(self.path)
+            if cur is None:
+                try:
+                    age = time.time() - self.path.stat().st_mtime
+                except OSError:
+                    continue            # gone meanwhile: create again
+                if age < self.EMPTY_HELD_S:
+                    return False        # its taker is writing it
+            elif cur.get('token') == self.token:
+                self.held = True
+                return True
+            elif self.q.out.alive(cur.get('pid'), cur.get('start')):
+                return False
+            aside = self.path.with_name('boxq.lock.dead-%s' % self.token)
+            try:
+                os.replace(str(self.path), str(aside))
+            except OSError:
+                continue                # another taker moved it first
+            moved = read_json(aside)
+            if moved != cur:
+                # Not the dead record read above: a lock another round took meanwhile. Back it goes (a link fails when
+                # yet another round made a new one since; then that one holds).
+                try:
+                    os.link(str(aside), str(self.path))
+                except OSError:
+                    pass
+                try:
+                    aside.unlink()
+                except OSError:
+                    pass
+                return False
+            try:
+                aside.unlink()
+            except OSError:
+                pass
+        return False
 
     def drop(self):
         if self.held:
             cur = read_json(self.path) or {}
-            if cur.get('pid') == os.getpid():
+            if cur.get('token') == self.token:
                 try:
                     self.path.unlink()
                 except OSError:
@@ -2454,6 +2623,11 @@ def status_lines(snap, q):
     for a, v in snap['accounts'].items():
         if v.get('paused_until') and parse_time(v['paused_until']) > now():
             lines.append('account %s paused until %s: %s' % (a, plain_time(v['paused_until']), v.get('why')))
+    low = snap.get('disk_low')
+    if isinstance(low, dict):
+        lines.append('the data drive (%s) had %s GB free at %s, under %d GB: no new job starts until space is freed '
+                     '(since %s)' % (low.get('path'), low.get('free_gb'), plain_time(low.get('at')), DISK_FLOOR_GB,
+                                    plain_time(low.get('since'))))
     if snap.get('fullcheck_hold'):
         h = snap['fullcheck_hold']
         lines.append('the matcher\'s full checks are paused since %s: %s%s' % (plain_time(h.get('at')), h.get('why'),
