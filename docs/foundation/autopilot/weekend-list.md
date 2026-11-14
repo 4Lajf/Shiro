@@ -4,12 +4,12 @@ Made by worklist.py render from weekend-list.json. Do not edit by hand. The regi
 
 Started from: app not given, server not given.
 
-**295 tasks in three sections:**
-- To build: 85. Clear work: built, checked and landed on the weekend line, one item at a time.
-- To build after your answer: 75. Each waits for a choice of yours and stays parked until you answer; the question is under the item.
-- To read or measure: 135. Read, measured or prepared only; nothing lands in the code.
+**311 tasks in three sections:**
+- To build: 89. Clear work: built, checked and landed on the weekend line, one item at a time.
+- To build after your answer: 76. Each waits for a choice of yours and stays parked until you answer; the question is under the item.
+- To read or measure: 146. Read, measured or prepared only; nothing lands in the code.
 
-## To build (85)
+## To build (89)
 
 ### app-dates · Dates and the clock by the patterns set by hand in Windows (written, not built)
 
@@ -436,7 +436,27 @@ Done means: R12's row names the place its two checks really run; check.py exits 
 Repo: app. Area: coordinator. Registry: 10.8.
 Done means: A head owing the reading of its lost rows waits at most the reading limit, then leaves (not a try); the kit's tests pass.
 
-## To build after your answer (75)
+### p10-10-9-check-py-kit-folder · The foundation's own check checks the repo's own pages even when a run has pointed the kit at another folder
+
+Repo: app. Area: coordinator. Registry: 10.9.
+Done means: check.py checks the repo's own list and registry wherever AUTOPILOT_DIR points; its tests pass.
+
+### p10-10-10-not-ready-head-moved · A head of the train that is not ready no longer blocks the places behind it: it moves behind ready places whose checks take under 30 minutes
+
+Repo: app. Area: coordinator. Registry: 10.10.
+Done means: A not-ready head waits behind ready short places instead of in front of them; the kit's tests and the benchmark's fault pass.
+
+### p10-10-11-more-read-helpers · More than one read helper runs at once, as many as the usage rule allows
+
+Repo: app. Area: coordinator. Registry: 10.11.
+Done means: Several read helpers can run at once, each on its own read item; the kit's tests pass.
+
+### p10-10-12-may-touch-red-howto · The kit's start page says how the coordinator lets an item change a protected file (its may_touch_red list)
+
+Repo: app. Area: coordinator. Registry: 10.12.
+Done means: The start page tells a coordinator how to let an item touch a protected file.
+
+## To build after your answer (76)
 
 ### never-deploy · Any deploy after the two pieces of 13 Nov
 
@@ -946,7 +966,13 @@ Repo: none. Area: yours. Registry: 6.23.
 Waits for:
 - May the weekend send the 60 seeder posts to the live server (they write to it), or does the whole re-run of the security tools wait until you are ...
 
-## To read or measure (135)
+### p10-10-13-app-tool-switches · The tool servers switched on in the Claude app that the weekend does not use
+
+Repo: none. Area: yours. Registry: 10.13.
+Waits for:
+- Switch these off in the Claude app before the weekend, or leave them on?
+
+## To read or measure (146)
 
 ### read-open-work · Bring parts 1 to 7 of the open-work list up to date
 
@@ -1488,9 +1514,53 @@ Repo: none. Area: coordinator. Registry: 9.49, 9.54.
 
 Repo: none. Area: coordinator. Registry: 9.52.
 
+### p10-10-14-held-back-app-originals · The 13 old app-side files and folders kept on this PC after their upload, because a page still names them
+
+Repo: none. Area: coordinator. Registry: 10.14.
+
+### p10-10-15-app-lines-by-hand · The 8 app-side lines of old data to move off this PC that name a group of folders, not one path, uploaded by hand
+
+Repo: none. Area: coordinator. Registry: 10.15.
+
+### p10-10-16-server-lines-by-hand · The 5 server-side lines of small grouped old data (about 1 GB) uploaded by hand
+
+Repo: none. Area: coordinator. Registry: 10.16.
+
+### p10-10-17-audit-files-no-twin · About 5 GB of the old app audit files whose server copy was removed as rebuildable: uploaded or kept, by name
+
+Repo: none. Area: coordinator. Registry: 10.17.
+
+### p10-10-18-choices-page-cleanup · The page of open choices loses the choices his later replies settled, gets the examples it lacks, and is opened once in a real browser
+
+Repo: none. Area: coordinator. Registry: 10.18.
+
+### p10-10-19-facts-52-56 · Five decisions of his found only in old notes (handbook 05, facts 52 to 56) checked against his own messages and written on the decisions page
+
+Repo: app. Area: coordinator. Registry: 10.19.
+
+### p10-10-20-lookup-guard-first-fetch · Why the lookup guard blocks a helper's first fetch of each address, and what fix keeps its purpose
+
+Repo: none. Area: coordinator. Registry: 10.20.
+
+### p10-10-21-showcase-fixtures · Whether the app file common/routes/showcase/fixtures.js is used, which the app's clean-up left as unsure
+
+Repo: none. Area: app. Registry: 10.21.
+
+### p10-10-22-full-check-inputs-and-lock · Whether the server volume holds the full check's inputs, and how long the weekend's full checks hold the server's heavy-job lock
+
+Repo: none. Area: coordinator. Registry: 10.22.
+
+### p10-10-23-states-r358-r372 · A last pass over the states written for his decisions R358 to R372
+
+Repo: none. Area: coordinator. Registry: 10.23.
+
+### p10-10-24-list-reread · The weekend list re-read item by item: wide paths, green items that touch the original author's files, the matcher chain's length
+
+Repo: none. Area: coordinator. Registry: 10.24.
+
 ## Progress
 
-220 to do, 0 being worked on, 0 done, 75 parked (the 75 to build after your answer are parked until you answer).
+235 to do, 0 being worked on, 0 done, 76 parked (the 76 to build after your answer are parked until you answer).
 
 ## Being worked on (0)
 

@@ -62,12 +62,12 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 
 | Section | Tasks | Registry items |
 |---|---|---|
-| A. To build | 85 | 120 |
-| B. To build after your answer | 75 | 86 |
-| C. To read or measure | 135 | 164 |
-| D. Set-up before the weekend, not weekend work | - | 8 |
+| A. To build | 89 | 124 |
+| B. To build after your answer | 76 | 87 |
+| C. To read or measure | 146 | 175 |
+| D. Set-up before the weekend, not weekend work | - | 17 |
 | E. Found during the weekend, waiting for your pick | - | 0 |
-| All | 295 (85 + 75 + 135) | 378 (120 + 86 + 164 + 8) |
+| All | 311 (89 + 76 + 146) | 403 (124 + 87 + 175 + 17) |
 
 **From the old parts to the sections** (registry items; each old part's count = A + B + C + D):
 
@@ -82,8 +82,8 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 | 7 (state not known) | 24 | 0 | 1 | 23 | 0 |
 | 8 (from the audits of 13 Nov) | 72 | 36 | 12 | 24 | 0 |
 | 9 (where work stopped on 13 Nov) | 57 | 20 | 14 | 15 | 8 |
-| 10 (named on 14 Nov) | 8 | 8 | 0 | 0 | 0 |
-| All | 378 | 120 | 86 | 164 | 8 |
+| 10 (named on 14 Nov) | 33 | 12 | 1 | 11 | 9 |
+| All | 403 | 124 | 87 | 175 | 17 |
 
 **One late change to know before reading.** The coordinator's log, written at 23:21, says the server's newest main line was not yet switched on. The open list's newest line, written after it, says it was switched on at 23:26 and that the server then restarted once by itself (items 2.1 and 3.8). This file follows the later source. Nothing that went live at 23:26 has been read since.
 
@@ -117,7 +117,7 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 
 ---
 
-## A. To build: 85 tasks, 120 registry items
+## A. To build: 89 tasks, 124 registry items
 
 Clear work: built, checked and landed on the weekend line, one task at a time. Under each task: the registry items it covers.
 
@@ -546,7 +546,23 @@ Clear work: built, checked and landed on the weekend line, one task at a time. U
 
 - **10.8 A full check's reading of its lost rows waits without a time limit** — A head whose passed full check owes a reading of its lost rows by name (`reading_owed`) waits for it with no limit, while every other reading waits at most 2 hours (`HEAD_WAIT_MAX_MIN`, `train.py`). It gets the same limit, and leaving after it is not a try. Size: small (my estimate). Depends on: nothing. Sources: the coordinator's notes of 14 Nov 12:09 ("Open for judges: full-check lost-rows reading wait has no time limit"). [was part 10: named on 14 Nov]
 
-## B. To build after your answer: 75 tasks, 86 registry items
+### p10-10-9-check-py-kit-folder · The foundation's own check checks the repo's own pages even when a run has pointed the kit at another folder
+
+- **10.9 The foundation's check fails when the kit folder is pointed elsewhere** — `check.py` runs the list check, which reads its folder from `AUTOPILOT_DIR`; a run that points the kit at a scratch folder (as the paid-run helper did) makes check.py exit 1 with "the work list ... does not exist" (read 14 Nov with an empty folder). It should check the repo's own pages. Size: small. Depends on: nothing. Sources: the coordinator's notes of 13 Nov ("list-sync fails with AUTOPILOT_DIR override"). [was part 10: named on 14 Nov]
+
+### p10-10-10-not-ready-head-moved · A head of the train that is not ready no longer blocks the places behind it: it moves behind ready places whose checks take under 30 minutes
+
+- **10.10 A not-ready head of the train blocks the places behind it** — The minimum cut ejects a head that is not ready (PLAN-final point 3); the plan's design moves it behind ready places that do not depend on it and whose checks take under 30 minutes (app and server places; matcher places never), rebuilding them by script (PLAN-v10 section C). Left for the weekend by the cut. Size: medium (my estimate). Depends on: nothing. Sources: `.local/parallel/PLAN-final.md` "Left for the weekend"; `PLAN-v10.md` section C. [was part 10: named on 14 Nov]
+
+### p10-10-11-more-read-helpers · More than one read helper runs at once, as many as the usage rule allows
+
+- **10.11 Only one read helper at a time** — The minimum cut runs one read helper; the plan sizes read helpers like the other chats (PLAN-v10 section A and line 116). Left for the weekend by the cut. Size: small to medium (my estimate). Depends on: nothing. Sources: `.local/parallel/PLAN-final.md` "Left for the weekend". [was part 10: named on 14 Nov]
+
+### p10-10-12-may-touch-red-howto · The kit's start page says how the coordinator lets an item change a protected file (its may_touch_red list)
+
+- **10.12 How a coordinator lets an item touch a protected file is written nowhere** — Your R383 says protected files do not hold work back; the start page has the rule but not the steps (the item's `may_touch_red` and `may_touch_red_why`, read by `gate.py check`). Size: small. Depends on: nothing. Sources: the coordinator's notes of 13 Nov ("Explain how a coordinator adds a file to an item's may-touch-red list"). [was part 10: named on 14 Nov]
+
+## B. To build after your answer: 76 tasks, 87 registry items
 
 Each task waits for a choice of yours and stays parked until you answer; its question is on `autopilot/weekend-list.md` and on the choices page.
 
@@ -894,13 +910,17 @@ Each task waits for a choice of yours and stays parked until you answer; its que
 
 ### p6-6-19-upload-memory · Does the upload tool hold a whole file in memory?
 
-- **6.19 Does the upload tool hold a whole file in memory?** — Suspected: a 4.46 GB archive was killed at a 2 GB limit. Left: measure memory during one upload, else send the file in pieces. Size: small. Depends on: nothing. Sources: open list 1239. [was part 6b: measurement never made]
+- **6.19 Does the upload tool hold a whole file in memory?** — Suspected: a 4.46 GB archive was killed at a 2 GB limit. Left: measure memory during one upload, else send the file in pieces. Size: small. Depends on: nothing. Sources: open list 1239. [was part 6b: measurement never made] [READ 14 Nov in the coordinator's notes of 13 Nov 21:20 (`.local/coordinator-audit-2026-11-13/coordinator-state-1605.md`, line 239): on 13 Nov the one-file upload of the data zip with the project's tool held the file in memory, 6.45 GB after 36 minutes; the zip then went up as one file with curl (`.local/jobs/coord-pixeldrain-1113/pd_zip_one.sh`). Not measured again since.]
 
 ### p6-6-23-security-tools-again · The security audit's tools run again on today's app and the running server
 
 - **6.23 The security audit's tools run again on today's app and on the running server** — Owed: the two write-place cases; the download forgotten by its name; the Usenet hand-over with no proven files; the lobby; the fake-name, airing-window and "Allowed" tools against tonight's matcher version on the server (the three fake-name cases failed before the repair); on the live server the 60 seeder posts for the post limit and the case where a checked trusted download is picked instead of "none". Size: medium (my estimate). Depends on: nothing. Sources: open list 1034, 1028, 1089, 1086, 1054, 982, 870; security audit (state of every finding; live server checks). [was part 6c: measurement never made]
 
-## C. To read or measure: 135 tasks, 164 registry items
+### p10-10-13-app-tool-switches · The tool servers switched on in the Claude app that the weekend does not use
+
+- **10.13 Tool servers on in the Claude app that the weekend does not use** — Named on 13 Nov as "his switches in the app": artifacts, Chrome, visualisation, scheduled tasks. Only you can switch them. Size: small. Depends on: nothing. Sources: the coordinator's notes of 13 Nov (line 159). [was part 10: named on 14 Nov]
+
+## C. To read or measure: 146 tasks, 175 registry items
 
 Read, measured or prepared only; nothing lands in the code.
 
@@ -1581,7 +1601,51 @@ Read, measured or prepared only; nothing lands in the code.
 
 - (9.52: full text under p9-9-52-server-stale-lines above; here only the part for this task: Two tools outside git and one count that do not agree)
 
-## D. Set-up before the weekend, not weekend work: 8 registry items
+### p10-10-14-held-back-app-originals · The 13 old app-side files and folders kept on this PC after their upload, because a page still names them
+
+- **10.14 Thirteen old app-side originals held on this PC after their upload** — Of 97 uploaded originals 84 were removed on 13 Nov; 13 stay because a foundation page, the packing list or the weekend list names them: owner-rules-checklist.md, episode-title-sources-2026-11-04.md, ui-label-audit-2026-11-02.md, deleted-builds-2026-11-07.md, brief-preamble.md, owner-approval-classes-2026-11-06.md, owner-decisions-log-2026-11-07.md, port-audit-10-2026-11-06.md, registry-audit-2026-11-12, worktree-cleanup-2026-11-12, removed-helper-files-2026-11-13.zip (also task p9-9-48-cloudflare-archive), server-limit-test-2026-11-11, fetch-run3-evidence (all under `D:/Projekty/Shiru/.local/`). Also one file in `.local/code-reduction` that could not be deleted. Only on this PC. Size: small. Depends on: nothing. Sources: `.local/jobs/coord-delete-1113/plan-app-3.log`; the coordinator's notes of 13 Nov (lines 175, 279). [was part 10: named on 14 Nov]
+
+### p10-10-15-app-lines-by-hand · The 8 app-side lines of old data to move off this PC that name a group of folders, not one path, uploaded by hand
+
+- **10.15 Eight app-side groups of old data to upload by hand** — The 13 Nov upload took every plain line; 8 lines of the app's list name a group, not one path: `.local/audit-2026-10-10` (files only here, 19.1 GB, with `round40/roots`), `worktree-archives/Shiru-benchmark-*` (nine folders, 3.6 GB), `shiru-ui` (the rest, 2.7 GB), `worktree-archives/` (the 59 other folders, 1.4 GB), `jobs` (the rest), `matcher-map` (all but code-pin), `scripts` (the rest), `untrusted-security-audit-2026-11-11` (the rest). Uploaded by hand with the project's tool (your "just upload it to our filesystem", R373), then removed here. The signed-in link `pixeldrain.com/d/me` works; the direct form with the folder's name is not confirmed. Only on this PC. Size: medium (my estimate). Depends on: nothing. Sources: `.local/coordinator-audit-2026-11-13/audits/old-data/manifest-app.tsv`; the coordinator's notes of 13 Nov (lines 144, 209, 217-218). [was part 10: named on 14 Nov]
+
+### p10-10-16-server-lines-by-hand · The 5 server-side lines of small grouped old data (about 1 GB) uploaded by hand
+
+- **10.16 Five server-side groups of small old data to upload by hand** — Under `D:/Projekty/anime-release-index`: `data/rebuild/ab/` (599 small entries, 1.0 GB), `data/harness/` (5 small entries), `data/harness/local/at-data/` (6), `data/harness/seeder-proof/` (2), `.local/worktree-archives/` (69). The server side's plain lines were all uploaded and confirmed on 13 Nov at 20:40. Only on this PC. Size: small (my estimate). Depends on: nothing. Sources: `manifest-server.tsv` beside the app list; the coordinator's notes of 13 Nov (lines 132, 217, 260). [was part 10: named on 14 Nov]
+
+### p10-10-17-audit-files-no-twin · About 5 GB of the old app audit files whose server copy was removed as rebuildable: uploaded or kept, by name
+
+- **10.17 About 5 GB of old app audit files with no twin left** — When the app's `audit-2026-10-10` twins were deleted on 13 Nov (14.85 GB), 24.1 GB stayed: the 19.1 GB "only here" part (10.15) and about 5 GB whose server twin the first pass had deleted as rebuildable. Those 5 GB are named folder by folder, then uploaded or kept. Only on this PC. Size: small (my estimate). Depends on: nothing. Sources: the coordinator's notes of 13 Nov 19:32 (line 175). [was part 10: named on 14 Nov]
+
+### p10-10-18-choices-page-cleanup · The page of open choices loses the choices his later replies settled, gets the examples it lacks, and is opened once in a real browser
+
+- **10.18 The page of open choices holds settled ones** — `.local/foundation-choices/choices-2.html`: choices settled by your later replies are still on it, choice S4 has no list of examples, and the page was never opened in a real browser. Size: small (my estimate). Depends on: nothing. Sources: the coordinator's notes of 13 Nov (lines 126, 151, 272). [was part 10: named on 14 Nov]
+
+### p10-10-19-facts-52-56 · Five decisions of his found only in old notes (handbook 05, facts 52 to 56) checked against his own messages and written on the decisions page
+
+- **10.19 Five decisions of his known only from old notes** — Handbook 05, facts 52 to 56: AutoGrab best overall and most consistent with what the show already got (2026-11-01); the waste audit of 6 Nov approved as a batch ("Yes, fix them"); old-index releases from before the matcher moved never shown as stale ("Keep them hidden", 2026-11-06); the hidden test set: all 2,105 shows, two scores every time ("yeah", 2026-11-11); a bump in hardware when measurements show it is needed (2026-11-07). Each is checked against his raw messages and put on the decisions page. Size: small (my estimate). Depends on: nothing. Sources: handbook 05 lines 288-303; the coordinator's notes of 13 Nov (lines 170, 404). [was part 10: named on 14 Nov]
+
+### p10-10-20-lookup-guard-first-fetch · Why the lookup guard blocks a helper's first fetch of each address, and what fix keeps its purpose
+
+- **10.20 The lookup guard blocks a helper's first fetch of each address** — It fired for real on 13 Nov: the helper read the refusal as final and gave up until told to retry. A weakness to fix. Size: small (my estimate). Depends on: nothing. Sources: the coordinator's notes of 13 Nov (line 219). [was part 10: named on 14 Nov]
+
+### p10-10-21-showcase-fixtures · Whether the app file common/routes/showcase/fixtures.js is used, which the app's clean-up left as unsure
+
+- **10.21 One app file the clean-up could not place** — The app's inventory of 14 Nov left `common/routes/showcase/fixtures.js` as unsure. Size: small. Depends on: nothing. Sources: the coordinator's notes of 14 Nov (line 284). [was part 10: named on 14 Nov]
+
+### p10-10-22-full-check-inputs-and-lock · Whether the server volume holds the full check's inputs, and how long the weekend's full checks hold the server's heavy-job lock
+
+- **10.22 The full check's inputs and its hold on the server** — The full check's upload inputs (gatedata `out-i275bddf2`, `side-ie9dbae65`) were never on this PC: not checked whether the server volume has them. And about 22 full checks at about 66 minutes each would hold the server's heavy-job lock for about 24 hours (the coordinator's count, not measured); with R411 the driver stays on the server. Size: small. Depends on: nothing. Sources: the coordinator's notes of 14 Nov (lines 278, 281). [was part 10: named on 14 Nov]
+
+### p10-10-23-states-r358-r372 · A last pass over the states written for his decisions R358 to R372
+
+- **10.23 The states of R358 to R372 were never given a last pass** — Named on 13 Nov as owed before the weekend. Size: small. Depends on: nothing. Sources: the coordinator's notes of 13 Nov (line 90). [was part 10: named on 14 Nov]
+
+### p10-10-24-list-reread · The weekend list re-read item by item: wide paths, green items that touch the original author's files, the matcher chain's length
+
+- **10.24 The weekend list was never re-read item by item** — The list's own note says it was made by three builders and checked by script, "not re-read item by item". Open points named on 13 Nov: wide paths on about 10 items; green items that may touch the original author's files without his words; the matcher chain of 13 versions at about 70 minutes each. Size: medium (my estimate). Depends on: nothing. Sources: the coordinator's notes of 13 Nov (line 137); `weekend-list.json` `_about`. [was part 10: named on 14 Nov]
+
+## D. Set-up before the weekend, not weekend work: 17 registry items
 
 The coordinator's own work on this PC before the weekend; `autopilot/weekend-list.skipped.json` holds each number with that reason. No weekend task covers them.
 
@@ -1590,6 +1654,7 @@ The coordinator's own work on this PC before the weekend; `autopilot/weekend-lis
 - **9.45 The kit does not yet mark what was read against what was only reported (G16, your R369)** — The ledger takes no "read where" field yet and the report does not print the two kinds apart. Small; before the weekend starts. **[BUILT 13 Nov 17:17, checked by its own tests only (the kit: 218 tests pass, run by the coordinator): the ledger takes the two marks, the report prints them apart and refuses a state with neither. Not tried in a real run.]** [was part 9h: where work stopped on 13 Nov]
 
 - **9.46 A benchmark of the guardrail kit (your R370)** — Built and published (`docs/foundation/autopilot/bench/`). Run by the coordinator on 13 Nov on the published kit: its 250 tests and the benchmark's own 19 pass (18:29, 18:30); level 1 "PASS caught 56 of 56 claimed, 0 gaps" (18:39); level 2, the scripted 48-hour weekend through the real tools with the weekend's own settings, "PASS 29 of 29 checks" (twice, 18:59 and 19:05). The 11 gaps the first runs found are closed in the kit. On its first runs it had found real faults (the restart after a usage stop was blocked by the watcher's own stop; a counter kept running while the work was stopped; a log that ran no test counted as a pass; and eight more): those are what was closed. Not done: level 3 (the sealed practice ground with real chats, 2 or 8 hours) has never been run. What the benchmark does not prove: the helpers of level 2 are scripts, not chats, so it tests the tools and the procedure over time, not judgement; nothing in it tests the live server, deploys, rented machines, money or a real usage stop of the chat app. Left to decide: whether a practice run of level 3 is made before the weekend starts. [was part 9h: where work stopped on 13 Nov]
+  [14 Nov: level 3 is not run (your R401); levels 1 and 2 are run again on the final kit: set-up item 10.25.]
 
 - **9.53 What a fresh PC cannot get from GitHub, beyond the `.local` folders** — Reported by the handbook builder: the guard checks (`D:/Projekty/shiru-guards`) are a local repository with no copy on GitHub; the five attack tools live under the app's `.local`; the app's whole test reads a path inside the server checkout (it falls back to a copied list when that is absent). The packing list has to carry the first two. [was part 9h: where work stopped on 13 Nov]
 
@@ -1600,6 +1665,24 @@ The coordinator's own work on this PC before the weekend; `autopilot/weekend-lis
 - **9.57 Why the coordinator keeps saying stale things, answers outside the project and forgets: audit and a lasting fix (your R375)** — Running since 13 Nov 18:20, read-only. Its result comes to you as: every earlier time you asked for this and whether the answer held; today's corrections sorted by cause; each steering file rule by rule (needed, true, doubled, against a later decision, enforced or only written); your three guesses tested (too much to read, wrong places, wrong kind of enforcement); and three to five ways to a lasting fix, with what each does not cover. What is changed afterwards is yours to choose. [was part 9h: where work stopped on 13 Nov]
 
 - **9.58 Your replies of 13 Nov 19:07 and what follows from each (R376 to R382)** — (1) No GitHub Pro and no second login: the design's first choice is replaced; the other PC uses GitHub as this one does ("with no github pro", 19:19). (2) Everything important goes into the zip: the server project's still-true notes are carried into the handbook. (3) The 121 registry numbers that are not weekend items are looked at again: done ones move to a page of completed work, real actions become items. (4) Nothing is trimmed for time. (5) The lasting fix: the short start on this PC, the exact checks, the orders list. (6) The old data: delete, upload then remove, keep, as the table says. (7) Not added to Cloudflare; the detector is another project; the pictures are skipped. [was part 9h: where work stopped on 13 Nov]
+
+- **10.25 Benchmark levels 1 and 2 again on the final kit, every breaker tripped once, the restart command tried by hand** — Levels 1 and 2 last ran on 14 Nov about 11:52, before the later kit fixes; the restart command written by the set-up was never tried for real (its shape is a proposal); a dry run with every breaker tripped once is owed. Sources: the coordinator's notes (lines 29, 90, 300, 365, 374, 385). [was part 10: named on 14 Nov]
+
+- **10.26 Before the first watcher round on the weekend PC: the decisions lock taken, the first heartbeat written, the pre-push checks installed** — `decisions_lock.py` snapshot, `watcher.py beat --who coordinator`, and the set-up's pre-push hook confirmed on that PC. Sources: the coordinator's notes of 13 Nov (line 51). [was part 10: named on 14 Nov]
+
+- **10.27 The three judges on the build, until each gives 9 or more; the council skill's own rounds** — Your R400: the build is rated by three fair Opus 5.5 judges until every one gives 9/10 or more. The council skill (R409) had its own rounds (last: 7.5, 7, 7, then edited). Sources: the coordinator's notes of 14 Nov (lines 344, 365, 374, 383-404). [was part 10: named on 14 Nov]
+
+- **10.28 The app's main line checked as a whole and pushed** — The local app master is ahead of GitHub with the parallel-weekend merges and R408-R411; its batch check (whole test, guards, kit) and then the push. Sources: the coordinator's notes of 14 Nov (lines 365, 374, 385). [was part 10: named on 14 Nov]
+
+- **10.29 The small zip made again, uploaded and checked, and the set-up tried from the zips alone** — Version 5 with the history and the council skill (version 4 was not uploaded); your R393 leftovers (the installer build folder of 2.5 GB and the caches into the zip; the side folders `D:/Projekty/shiru-e45` and `D:/Projekty/shiru-weekend` moved inside `D:/Projekty/Shiru` with every reference changed, asked first because tools expect `shiru-guards` beside the app); a third audit of a fresh copy after the Electron fix, with the 3 tasks whose owner's words were missing. Sources: the coordinator's notes (lines 220, 226, 272, 275, 285, 344, 385). [was part 10: named on 14 Nov]
+
+- **10.30 `03-state.md` written again from what is read now** — It still names three app work folders that are gone (nontv-reprobe, online-lobby-1110, ui-release-index-6e6d27; read 14 Nov) and is behind the 14 Nov work. Sources: the coordinator's notes (lines 256, 285, 365). [was part 10: named on 14 Nov]
+
+- **10.31 The build's worktrees and branches removed, and the test copies** — App: parallel-boxq, parallel-train, parallel-weekend, parallel-e and parked-rebuilt (each when its work is on master); server: parallel-server, parallel-e, parked-rebuilt; the scratch clone ari-content in an old scratch folder; the two test copies `D:/shiru-fresh` and `D:/shiru-fresh2` (untracked data: your yes first). Sources: the coordinator's notes (lines 275, 350, 359, 365, 385). [was part 10: named on 14 Nov]
+
+- **10.32 What the paid runs of 14 Nov left behind** — On the live server: the side s27bb8b02 left unpacked (free disk 42.5 to 39.1 GB; "the next PASS packs it") and the job folder gate-28842cf1-1; on the account a5: the phantom ledger entry cfc72310 to close (`close_ledger_entry.py --account a5 --id cfc72310-... --seconds-from-job --write`). Sources: the coordinator's notes of 14 Nov (lines 347, 365, 377, 385). [was part 10: named on 14 Nov]
+
+- **10.33 The build plan's "Why a cut" corrected** — `.local/parallel/PLAN-final.md` still explains the minimum cut by a usage reading that no longer binds (you have other accounts); its "Left for the weekend" now names registry tasks by id. Sources: the coordinator's notes of 14 Nov (line 413). [was part 10: named on 14 Nov]
 
 ## E. Found during the weekend, waiting for your pick: 0 registry items
 
@@ -1779,11 +1862,11 @@ Your words: "can you write all of that to the registry, answer my questions and 
 ## RECONCILIATION
 
 **The sections and the old parts (13 Nov 2026 evening).** The 370 open registry items were in nine parts by state; they now stand in four sections:
-- A. To build: 120 registry items in 85 tasks = part 1: 2 + part 3: 16 + part 4: 11 + part 5: 27 + part 8: 36 + part 9: 20 + part 10: 8.
-- B. To build after your answer: 86 registry items in 75 tasks = part 1: 2 + part 2: 7 + part 3: 7 + part 4: 5 + part 5: 35 + part 6: 3 + part 7: 1 + part 8: 12 + part 9: 14.
-- C. To read or measure: 164 registry items in 135 tasks = part 1: 2 + part 2: 42 + part 3: 11 + part 4: 4 + part 5: 19 + part 6: 24 + part 7: 23 + part 8: 24 + part 9: 15.
-- D. Set-up before the weekend: 8 registry items = part 9: 8.
-- In all: 378 = 120 + 86 + 164 + 8. Tasks: 295 = 85 + 75 + 135 (the weekend list; 13 Nov evening the two wrong-episode tasks became one, and 6.19 and 6.23 moved from C to B because each needs your word).
+- A. To build: 124 registry items in 89 tasks = part 1: 2 + part 3: 16 + part 4: 11 + part 5: 27 + part 8: 36 + part 9: 20 + part 10: 12.
+- B. To build after your answer: 87 registry items in 76 tasks = part 1: 2 + part 2: 7 + part 3: 7 + part 4: 5 + part 5: 35 + part 6: 3 + part 7: 1 + part 8: 12 + part 9: 14 + part 10: 1.
+- C. To read or measure: 175 registry items in 146 tasks = part 1: 2 + part 2: 42 + part 3: 11 + part 4: 4 + part 5: 19 + part 6: 24 + part 7: 23 + part 8: 24 + part 9: 15 + part 10: 11.
+- D. Set-up before the weekend: 17 registry items = part 9: 8 + part 10: 9.
+- In all: 403 = 124 + 87 + 175 + 17. Tasks: 311 = 89 + 76 + 146 (the weekend list; 13 Nov evening the two wrong-episode tasks became one, and 6.19 and 6.23 moved from C to B because each needs your word).
 - The right-hand column of the table below counts items by their sources; moving items between sections changes none of it.
 
 How each source was carried into this file. "Open items" is what the source itself holds as open; "entries here" is how many distinct items of this file name that source. One item usually has several sources, so the right-hand column does not add up to 271. On 13 Nov 2026 evening 40 items of parts 1 to 7 moved to `08-completed.md`; each figure of the right-hand column is lowered by the moved items whose Sources name that source (counted by script over the moved lines), and the arithmetic stands in the cell.

@@ -3691,6 +3691,162 @@
    "done_means": "A head owing the reading of its lost rows waits at most the reading limit, then leaves (not a try); the kit's tests pass."
   },
   {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [
+    "docs/foundation/check.py",
+    "docs/foundation/autopilot/tools/"
+   ],
+   "may_touch_red_why": "The fault is in check.py's call of the list check (autopilot/tools/registry_sync.py).",
+   "must_not_touch": [
+    "What the list check compares: only which folder check.py points it at"
+   ],
+   "id": "p10-10-9-check-py-kit-folder",
+   "title": "The foundation's own check checks the repo's own pages even when a run has pointed the kit at another folder",
+   "registry": [
+    "10.9"
+   ],
+   "decisions": [
+    "R378",
+    "R388"
+   ],
+   "repo": "app",
+   "owner": "coordinator",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 1,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "docs/foundation/check.py",
+    "docs/foundation/autopilot/tools/registry_sync.py",
+    "docs/foundation/autopilot/tools/tests/**"
+   ],
+   "check": "A commit on the app repo's weekend line tagged [item:p10-10-9-check-py-kit-folder]: python -I docs/foundation/check.py exits 0 with AUTOPILOT_DIR set to an empty folder (it exits 1 on master 8d72a14dc: \"the work list <folder>/weekend-list.json does not exist\", read 14 Nov), and still exits 1 when the repo's own list and registry differ, with a test of both; the kit suite passes; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a).",
+   "proof_needed": "log",
+   "proof_marker": [
+    "TEST_EXIT=0",
+    "GUARDS_EXIT=0"
+   ],
+   "done_means": "check.py checks the repo's own list and registry wherever AUTOPILOT_DIR points; its tests pass."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [
+    "docs/foundation/autopilot/tools/"
+   ],
+   "may_touch_red_why": "The order of the places is decided in the train itself (tools/train.py).",
+   "must_not_touch": [
+    "Matcher places: never moved (their full check costs about 68 minutes)",
+    "A moved place is rebuilt by script; moving it is not a try"
+   ],
+   "id": "p10-10-10-not-ready-head-moved",
+   "title": "A head of the train that is not ready no longer blocks the places behind it: it moves behind ready places whose checks take under 30 minutes",
+   "registry": [
+    "10.10"
+   ],
+   "decisions": [
+    "R400",
+    "R403"
+   ],
+   "repo": "app",
+   "owner": "coordinator",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 6,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "docs/foundation/autopilot/tools/train.py",
+    "docs/foundation/autopilot/tools/tests/**",
+    "docs/foundation/autopilot/bench/**"
+   ],
+   "check": "A commit on the app repo's weekend line tagged [item:p10-10-10-not-ready-head-moved]: train.py tick moves a not-ready head (a reading or look owed after a rebuild) behind ready app and server places that do not depend on it, rebuilding them by script (readings carried over by hash), never a matcher place; a head waiting more than 2 hours leaves (not a try); tests that fail without it, and benchmark level 1's \"a not-ready head moved behind ready places\" fault; the kit suite passes; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a).",
+   "proof_needed": "log",
+   "proof_marker": [
+    "TEST_EXIT=0",
+    "GUARDS_EXIT=0"
+   ],
+   "done_means": "A not-ready head waits behind ready short places instead of in front of them; the kit's tests and the benchmark's fault pass."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [
+    "docs/foundation/autopilot/tools/"
+   ],
+   "may_touch_red_why": "The chats are started by the kit's own chat tool (tools/chats.py).",
+   "must_not_touch": [
+    "The usage rule for adding a chat (PLAN-v10 section A): unchanged",
+    "What a read helper may land: only its page, through the app's train"
+   ],
+   "id": "p10-10-11-more-read-helpers",
+   "title": "More than one read helper runs at once, as many as the usage rule allows",
+   "registry": [
+    "10.11"
+   ],
+   "decisions": [
+    "R400",
+    "R402"
+   ],
+   "repo": "app",
+   "owner": "coordinator",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 3,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "docs/foundation/autopilot/tools/chats.py",
+    "docs/foundation/autopilot/tools/worklist.py",
+    "docs/foundation/autopilot/tools/tests/**"
+   ],
+   "check": "A commit on the app repo's weekend line tagged [item:p10-10-11-more-read-helpers]: chats.py starts read helpers by the same sizing rule as the other chats (PLAN-v10 section A), each picking its own read item (worklist.py next), with a test that a second read helper starts and takes another item; the kit suite passes; a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a).",
+   "proof_needed": "log",
+   "proof_marker": [
+    "TEST_EXIT=0",
+    "GUARDS_EXIT=0"
+   ],
+   "done_means": "Several read helpers can run at once, each on its own read item; the kit's tests pass."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [
+    "docs/foundation/autopilot/README.md"
+   ],
+   "may_touch_red_why": "The how-to belongs on the kit's start page.",
+   "must_not_touch": [
+    "Which files are red: only how an item is given one"
+   ],
+   "id": "p10-10-12-may-touch-red-howto",
+   "title": "The kit's start page says how the coordinator lets an item change a protected file (its may_touch_red list)",
+   "registry": [
+    "10.12"
+   ],
+   "decisions": [
+    "R383"
+   ],
+   "repo": "app",
+   "owner": "coordinator",
+   "colour": "green",
+   "section": "build",
+   "size_hours": 0.5,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "docs/foundation/autopilot/README.md"
+   ],
+   "check": "A commit on the app repo's weekend line tagged [item:p10-10-12-may-touch-red-howto] adding to the start page's R383 paragraph the steps for adding a file to an item's may_touch_red and may_touch_red_why (who may, where it is written, that gate.py check reads it, a ledger line); a proof log whose lines are TEST_EXIT=0 from \"pnpm test\" and GUARDS_EXIT=0 from the guard checks (handbook 04, job a).",
+   "proof_needed": "log",
+   "proof_marker": [
+    "TEST_EXIT=0",
+    "GUARDS_EXIT=0"
+   ],
+   "done_means": "The start page tells a coordinator how to let an item touch a protected file."
+  },
+  {
    "state": "parked",
    "attempts": 0,
    "try_limit": 2,
@@ -6786,6 +6942,40 @@
     }
    ],
    "his_words_searched": "02-decisions.md searched 13 Nov evening for seeder posts, post limit and security audit: no words of yours for posts to the live server during the weekend."
+  },
+  {
+   "state": "parked",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [],
+   "id": "p10-10-13-app-tool-switches",
+   "title": "The tool servers switched on in the Claude app that the weekend does not use",
+   "registry": [
+    "10.13"
+   ],
+   "decisions": [],
+   "repo": "none",
+   "owner": "owner",
+   "colour": "never",
+   "section": "after-answer",
+   "size_hours": 0,
+   "paths": [],
+   "parked_why": "Yours: switches in the Claude app that only you can change.",
+   "questions": [
+    {
+     "id": "p10-10-13-app-tool-switches-a",
+     "question": "Switch these off in the Claude app before the weekend, or leave them on?",
+     "examples": [
+      "The artifacts tool server",
+      "The Chrome browser tool server",
+      "The visualisation tool server",
+      "The scheduled-tasks tool server"
+     ]
+    }
+   ],
+   "proof_needed": "log",
+   "done_means": "Not worked on."
   },
   {
    "state": "todo",
@@ -10066,6 +10256,331 @@
    "check": "Read: (3) where the matcher's gen-arm.sh and the held replay's box_run_tests.sh are (they are not files of the server repo's git) and which missing folders they point at; (5) why the attack tool secaudit-round3.mjs (under the app's .local, outside git) prints \"could not run: remoteLoads not found in this tree\" and still ends as passed (its line 131) and the change it needs; (6) the hand-started run of 14:41: 12,557 or 12,568, from its job.log. Written to the ledger; nothing in .local is changed by this item. Commit \"none\".",
    "proof_needed": "measure",
    "done_means": "The three answered with where each was read."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "Any file a page still names: it stays until that page points at its uploaded copy"
+   ],
+   "id": "p10-10-14-held-back-app-originals",
+   "title": "The 13 old app-side files and folders kept on this PC after their upload, because a page still names them",
+   "registry": [
+    "10.14"
+   ],
+   "decisions": [
+    "R373"
+   ],
+   "repo": "none",
+   "owner": "coordinator",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 2,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "For each of the 13 named in .local/jobs/coord-delete-1113/plan-app-3.log (\"held back: 13\"): which page, packing-list entry or list item names it (read), whether its uploaded copy reads back equal (the upload tool's record), and then either the naming line pointed at the uploaded copy and the original removed, or the reason it stays here. Also the one file of .local/code-reduction that could not be deleted on 13 Nov. Written to the ledger by name. Commit \"none\".",
+   "proof_needed": "measure",
+   "done_means": "Each of the 13 is removed after its naming line points at its uploaded copy, or stays with its reason, by name.",
+   "not_for_the_other_pc": "Every file named is on this PC only (the old PC); none is in the copy.",
+   "examples": [
+    "owner-rules-checklist.md",
+    "episode-title-sources-2026-11-04.md",
+    "ui-label-audit-2026-11-02.md",
+    "deleted-builds-2026-11-07.md",
+    "brief-preamble.md",
+    "owner-approval-classes-2026-11-06.md",
+    "owner-decisions-log-2026-11-07.md",
+    "port-audit-10-2026-11-06.md",
+    "registry-audit-2026-11-12",
+    "worktree-cleanup-2026-11-12",
+    "removed-helper-files-2026-11-13.zip",
+    "server-limit-test-2026-11-11",
+    "fetch-run3-evidence"
+   ]
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "Keys, sign-ins and the hidden test set: never uploaded"
+   ],
+   "id": "p10-10-15-app-lines-by-hand",
+   "title": "The 8 app-side lines of old data to move off this PC that name a group of folders, not one path, uploaded by hand",
+   "registry": [
+    "10.15"
+   ],
+   "decisions": [
+    "R373"
+   ],
+   "repo": "none",
+   "owner": "coordinator",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 4,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "Each of the 8 lines of .local/coordinator-audit-2026-11-13/audits/old-data/manifest-app.tsv marked MOVE OFF THE PC whose path describes a group uploaded with the project's own pixeldrain tool, which reads each file back and compares it; its upload record named; the original removed only after that. Written to the ledger by name, with the signed-in link to the folder. Commit \"none\".",
+   "proof_needed": "measure",
+   "done_means": "The 8 groups are on the owner's file storage, read back equal, and gone from this PC, by name.",
+   "not_for_the_other_pc": "All 8 are on this PC only (the old PC); none is in the copy.",
+   "examples": [
+    "D:/Projekty/Shiru/.local/audit-2026-10-10 (files only here: 100 folders, 19.1 GB; plus round40/roots, two old commits that existed only here)",
+    "D:/Projekty/Shiru/.local/worktree-archives/Shiru-benchmark-* (nine folders, 3.6 GB)",
+    "D:/Projekty/Shiru/.local/shiru-ui (the rest, 2.7 GB)",
+    "D:/Projekty/Shiru/.local/worktree-archives/(the 59 other folders, 1.4 GB)",
+    "D:/Projekty/Shiru/.local/jobs (the rest, 0.25 GB)",
+    "D:/Projekty/Shiru/.local/matcher-map (all but code-pin, 50 MB)",
+    "D:/Projekty/Shiru/.local/scripts (the rest, 4.9 MB)",
+    "D:/Projekty/Shiru/.local/untrusted-security-audit-2026-11-11 (the rest, 2 MB)"
+   ]
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "Keys, sign-ins and the hidden test set: never uploaded"
+   ],
+   "id": "p10-10-16-server-lines-by-hand",
+   "title": "The 5 server-side lines of small grouped old data (about 1 GB) uploaded by hand",
+   "registry": [
+    "10.16"
+   ],
+   "decisions": [
+    "R373"
+   ],
+   "repo": "none",
+   "owner": "coordinator",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 2,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "Each of the 5 grouped lines of .local/coordinator-audit-2026-11-13/audits/old-data/manifest-server.tsv (the server repo's data) uploaded with the project's own pixeldrain tool (read back and compared), then removed here. Written to the ledger by name. Commit \"none\".",
+   "proof_needed": "measure",
+   "done_means": "The 5 groups are on the owner's file storage, read back equal, and gone from this PC, by name.",
+   "not_for_the_other_pc": "All 5 are on this PC only (the old PC); none is in the copy.",
+   "examples": [
+    "data/rebuild/ab/(599 small entries), 1.0 GB",
+    "data/harness/(5 small entries), 17 MB",
+    "data/harness/local/at-data/(6 small entries), 12 MB",
+    "data/harness/seeder-proof/(2 small entries), 6 MB",
+    ".local/worktree-archives/(69 small entries), 1.6 MB"
+   ]
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "Keys, sign-ins and the hidden test set: never uploaded"
+   ],
+   "id": "p10-10-17-audit-files-no-twin",
+   "title": "About 5 GB of the old app audit files whose server copy was removed as rebuildable: uploaded or kept, by name",
+   "registry": [
+    "10.17"
+   ],
+   "decisions": [
+    "R373"
+   ],
+   "repo": "none",
+   "owner": "coordinator",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 2,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "The files of D:/Projekty/Shiru/.local/audit-2026-10-10 that are not in its \"files only here\" part and whose server twin the first pass deleted as rebuildable (about 5 GB, the coordinator's notes of 13 Nov 19:32): listed by folder, then uploaded with the project's own pixeldrain tool (read back and compared) and removed, or kept with the reason. Written to the ledger by name. Commit \"none\".",
+   "proof_needed": "measure",
+   "done_means": "Every one of those folders is uploaded and removed, or kept with its reason, by name.",
+   "not_for_the_other_pc": "They are on this PC only (the old PC); none is in the copy."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "A choice he has not answered: it stays, with every example"
+   ],
+   "id": "p10-10-18-choices-page-cleanup",
+   "title": "The page of open choices loses the choices his later replies settled, gets the examples it lacks, and is opened once in a real browser",
+   "registry": [
+    "10.18"
+   ],
+   "decisions": [],
+   "repo": "none",
+   "owner": "coordinator",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 2,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "In .local/foundation-choices/choices-2.html: every choice whose answer is on 02-decisions.md (named with its R-number) is taken off, each named in the ledger; choice S4 gets its list of examples; the page is opened once in a real browser and its JSON export read; the ids of the list items each remaining choice un-parks still match weekend-list.json. Commit \"none\" (the page is not in git).",
+   "proof_needed": "measure",
+   "done_means": "The page holds only open choices, each with every example; seen once in a browser."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [
+    "docs/foundation/02-decisions.md",
+    "docs/foundation/owner-rules-checklist.md"
+   ],
+   "may_touch_red_why": "What is verified goes onto the decisions page with a checklist row, as every decision of his.",
+   "must_not_touch": [
+    "A fact whose words are not found in his own messages: it stays a fact, marked not found"
+   ],
+   "id": "p10-10-19-facts-52-56",
+   "title": "Five decisions of his found only in old notes (handbook 05, facts 52 to 56) checked against his own messages and written on the decisions page",
+   "registry": [
+    "10.19"
+   ],
+   "decisions": [],
+   "repo": "app",
+   "owner": "coordinator",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 2,
+   "size_note": "estimate, not measured",
+   "paths": [
+    "docs/foundation/02-decisions.md",
+    "docs/foundation/owner-rules-checklist.md",
+    "docs/foundation/handbook/05-facts-worth-knowing.md"
+   ],
+   "check": "Each of facts 52 to 56 of handbook 05 searched in his own raw messages (the session transcripts): found (the place named) or not found (what was searched); each found one written on 02-decisions.md with his words and date and a row in owner-rules-checklist.md; python -I docs/foundation/check.py exits 0. Written to the ledger by name.",
+   "proof_needed": "measure",
+   "done_means": "Each of the five is on the decisions page with his words, or marked not found, by name."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [],
+   "id": "p10-10-20-lookup-guard-first-fetch",
+   "title": "Why the lookup guard blocks a helper's first fetch of each address, and what fix keeps its purpose",
+   "registry": [
+    "10.20"
+   ],
+   "decisions": [],
+   "repo": "none",
+   "owner": "coordinator",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 2,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "The lookup guard's script (docs/foundation/autopilot/tools/hooks/, installed by setup_pc.py) read and run on a made-up first fetch: what it refuses, what its refusal tells the helper, and a proposed fix (a new task of section E if it is code). Written to the ledger. Commit \"none\".",
+   "proof_needed": "measure",
+   "done_means": "The cause and a proposed fix, or the reads that found none."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [],
+   "id": "p10-10-21-showcase-fixtures",
+   "title": "Whether the app file common/routes/showcase/fixtures.js is used, which the app's clean-up left as unsure",
+   "registry": [
+    "10.21"
+   ],
+   "decisions": [],
+   "repo": "none",
+   "owner": "app",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 1,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "Every reader of common/routes/showcase/fixtures.js searched in the app repo (imports, tests, build entries) and named; used or unused, with the reads. Written to the ledger. Commit \"none\".",
+   "proof_needed": "measure",
+   "done_means": "The file is named used (by whom) or unused (what was searched)."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "Starting any full check or upload"
+   ],
+   "id": "p10-10-22-full-check-inputs-and-lock",
+   "title": "Whether the server volume holds the full check's inputs, and how long the weekend's full checks hold the server's heavy-job lock",
+   "registry": [
+    "10.22"
+   ],
+   "decisions": [
+    "R411"
+   ],
+   "repo": "none",
+   "owner": "coordinator",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 1,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "Read on the live server, read-only: whether the full check's inputs (the gatedata folders out-i275bddf2 and side-ie9dbae65, which were never on this PC) are on its volume (server_job.sh seed-gate's place); and the lock time the weekend's full checks need: the number of matcher items with a full check times its measured 65-68 minutes (13 Nov), against the server's other heavy jobs. Written to the ledger with the reads. Commit \"none\".",
+   "proof_needed": "measure",
+   "done_means": "The inputs named present or missing on the server, and the lock time stated from the count and the measured minutes."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "His words and the rules: only their STATE parts"
+   ],
+   "id": "p10-10-23-states-r358-r372",
+   "title": "A last pass over the states written for his decisions R358 to R372",
+   "registry": [
+    "10.23"
+   ],
+   "decisions": [],
+   "repo": "none",
+   "owner": "coordinator",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 1,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "Each of R358 to R372 on 02-decisions.md: its STATE read against what is on master and in the list (read where), a corrected state proposed where it is wrong. Written to the ledger by R-number. Commit \"none\".",
+   "proof_needed": "measure",
+   "done_means": "Each of the fifteen named right or with a corrected state."
+  },
+  {
+   "state": "todo",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [],
+   "id": "p10-10-24-list-reread",
+   "title": "The weekend list re-read item by item: wide paths, green items that touch the original author's files, the matcher chain's length",
+   "registry": [
+    "10.24"
+   ],
+   "decisions": [
+    "R383"
+   ],
+   "repo": "none",
+   "owner": "coordinator",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 4,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "Every green item of weekend-list.json read: paths wider than its change needs (named), green items whose paths reach the original author's files (torrent.js, notification/manager.js, HomeSection.svelte, ErrorCard.svelte and the rest of red line \"original-author\") without his words for that change (named), and the matcher chain's length (items times about 70 minutes each). A list of proposed corrections in the ledger. Commit \"none\".",
+   "proof_needed": "measure",
+   "done_means": "A proposed correction, or \"fine\", for every green item, by id."
   }
  ]
 }
