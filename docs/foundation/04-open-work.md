@@ -66,10 +66,10 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 |---|---|---|
 | A. To build | 122 | 156 |
 | B. To build after your answer | 0 | 0 |
-| C. To read or measure | 161 | 197 |
+| C. To read or measure | 162 | 198 |
 | D. Set-up before the weekend, not weekend work | - | 31 |
 | E. Found during the weekend, waiting for your pick | - | 0 |
-| All | 283 (122 + 0 + 161) | 384 (156 + 0 + 197 + 31) |
+| All | 284 (122 + 0 + 162) | 385 (156 + 0 + 198 + 31) |
 
 **From the old parts to the sections** (registry items; each old part's count = A + B + C + D):
 
@@ -84,8 +84,8 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 | 7 (state not known) | 23 | 0 | 0 | 23 | 0 |
 | 8 (from the audits of 13 Nov) | 67 | 40 | 0 | 26 | 1 |
 | 9 (where work stopped on 13 Nov) | 52 | 22 | 0 | 17 | 13 |
-| 10 (named on 14 Nov) | 34 | 13 | 0 | 12 | 9 |
-| All | 384 | 156 | 0 | 197 | 31 |
+| 10 (named on 14 Nov) | 35 | 13 | 0 | 13 | 9 |
+| All | 385 | 156 | 0 | 198 | 31 |
 
 **One late change to know before reading.** The coordinator's log, written at 23:21, says the server's newest main line was not yet switched on. The open list's newest line, written after it, says it was switched on at 23:26 and that the server then restarted once by itself (items 2.1 and 3.8). This file follows the later source. Nothing that went live at 23:26 has been read since.
 
@@ -744,7 +744,7 @@ Clear work: built, checked and landed on the weekend line, one task at a time. U
 
 ### p5-5-82-auto-pip · Picture-in-picture by itself when the window loses focus
 
-**Answered 14 Nov 18:21:** W34 (R483): "add new way for the pip to work". Its default (Hayase's is off) and its words were not given: answered for you and listed in the report (R445).
+**Answered 14 Nov 18:21:** W34 (R483): "add new way for the pip to work". Its default (Hayase's is off) and its words were not given: answered for you (R445), 14 Nov: off by default, as in Hayase (on R483); its words are proposed by the building chat and listed for you.
 
 - **5.82 Picture-in-picture by itself when the window loses focus** — Hayase has it as a setting (`playerAutoPiP`, off by default). Ours only pauses. Size: small (my estimate). Depends on: your pick. [was part 5n: planned, not built]
 
@@ -794,7 +794,7 @@ Clear work: built, checked and landed on the weekend line, one task at a time. U
 
 Each task waits for a choice of yours and stays parked until you answer; its question is on `autopilot/weekend-list.md` and on the choices page. Empty since 14 Nov 18:21: you answered every choice on the page; each task it held moved to section A or C, to section D (the coordinator's steps), or to `08-completed.md` (dropped or answered with nothing left).
 
-## C. To read or measure: 161 tasks, 197 registry items
+## C. To read or measure: 162 tasks, 198 registry items
 
 Read, measured or prepared only; nothing lands in the code.
 
@@ -1624,6 +1624,12 @@ Read, measured or prepared only; nothing lands in the code.
 **Answered 14 Nov 18:21:** Y2 (R437): only the night recording; your note "use ssh to investigaste that".
 
 - (3.11: full text under read-freeze-table; here only the part for this task: the night recording (Y2): across midnight and several tops of the hour, on the machine over SSH, read-only, removed afterwards)
+
+### p10-10-37-anilist-refresh-lighter · Can the server's own daily AniList refresh be made lighter? Decided by measured data
+
+**Answered for you (R445), 14 Nov, on R432 (X1):** the server stops serving show data to the app, as you chose, and keeps the AniList data its matcher needs; whether its daily refresh can be lighter is read here.
+
+- **10.37 The server's own daily AniList refresh, measured** — Your words on X1: "I dont think we should hammer the anilist daily refreshing all the data". The server keeps its own AniList copy (22,666 entries, renewed daily) because its matcher reads it. Left: measure on the live server, read-only, how many AniList requests one daily refresh makes and how long it takes, and how many of those entries changed from one day to the next; then a lighter way (for example only airing and changed entries) is proposed with the measured numbers, and nothing is changed before that. Size: small (my estimate). Depends on: nothing. Sources: R432; the coordinator's answer for you of 14 Nov. [was part 10: named on 14 Nov]
 
 ## D. Set-up before the weekend, not weekend work: 31 registry items
 

@@ -6,7 +6,8 @@ weekend (PLAN-v10 sections 0 and C, within the minimum cut of PLAN-final.md).
       the commit a worker starts the item from: the place of its "after" item when that is in the train, else the
       weekend line's tip (the train's last logged landing, or the list's base when nothing has landed yet).
   train.py review-info <item> [--branch <b>] [--base <commit>]
-      the change a reviewer reads (base..tip) and its patch id (the line "patch: <id>" a review names).
+      the change a reviewer reads (base..tip) and its patch id (the line "patch: <id>" a review names); for an item
+      in the train, its place as built now (parent..commit, also after a rebuild), which a re-review must name.
   train.py join <item> --who <chat> --covers-not "..." [--branch <b>] [--base <commit>]
       the item enters its repo's train. Refused unless the caller started it (started_by), `gate.py check` passes on
       its commits, and its review passed on its own patch id (review before join). Its commits are replayed onto the
@@ -19,27 +20,42 @@ weekend (PLAN-v10 sections 0 and C, within the minimum cut of PLAN-final.md).
   train.py tick [--repo app|server]
       one round (run by the scheduler every 5 minutes, or by the coordinator): recovers a landing whose push or
       "done" is missing; reads the job results; a failed place leaves (its try) and every place that names it under
-      "after" leaves too (not a try); the places behind are rebuilt by script; readings are checked (or carried over
+      "after" leaves too (not a try), as do the dependents of a place that no longer applies after a rebuild; the
+      places behind are rebuilt by script; a job that ended infra (cancelled), stuck or hold is run again with
+      --arg again=<n> (the queue keeps a finished job under its id; at most 2 such new runs per check of a commit, a
+      held full check once the pause is lifted), else the coordinator is told once with the command to use, and a
+      head stalled that way leaves after 2 hours (stop time not counted, not a try; config
+      train_stalled_head_max_min) so the places behind go on; readings are checked (or carried over
       when the new run's changed-rows hash equals the one read); a head whose own checks are all in and which owes
       its FIRST reading is asked for it (inbox) and waited for; one that owes a reading after a rebuild, or a new
       review, is ejected at once (not a try), and so is a head that waited more than 2 hours for its reading (stop time
-      not counted; config train_head_wait_max_min); missing checks are submitted to the job queue
+      not counted; config train_head_wait_max_min), a passed full check owing a reading of its lost rows included;
+      every ejection is told to the coordinator; missing checks are submitted to the job queue
       (`boxq.py submit`; an app place's app test and guard checks run there too, R406), the PC checks are asked of
       the coordinator (inbox): a look, and the windows-only check (the commands and guards of
-      apptest-windows-only.json that the machines' results name as owed on the PC, run under the PC lock; asked once
+      apptest-windows-only.json that the machines' results name as owed on the PC, run under the PC lock in a fresh
+      checkout of exactly the place's commit that the train makes, state/train/pc/<item>-<commit12>; asked once
       both passed, and passed at once when they named nothing); a matcher place's full check starts
       only at the head; the head lands when every check passed on its exact commit, its reading matches, its review's
       patch id matches, no stop is set and the newest watcher round is at most 20 minutes old.
       Under any stop it only reads results and says where things stand: nothing is submitted, rebuilt or landed.
   train.py record <item> --kind windows-only|look --commit <sha> --log <file> [--exit <n>] [--seen <picture>]
+                  [--checkout <dir>]
       the coordinator's result of a PC check, tied to the place's exact commit (windows-only: refused until the
-      machines' app test and guard checks both passed on it).
+      machines' app test and guard checks both passed on it, and without --checkout; the checkout it ran in must be
+      at exactly that commit with no tracked file changed, and not the train's own worktree; a look's --checkout is
+      checked the same way when given).
   train.py leave <item> --why "..."      the coordinator takes a place out, back to its chat (not a try).
+  train.py resubmit <item> <kind>
+      the coordinator asks a new run (--arg again=<n>) of a place's check whose job ended infra, stuck, hold or
+      refused; the place's job is the new one (not counted among the train's own 2 new runs).
   train.py wait <item> [--max-min 240]
       blocks for a chat until its item landed (exit 0), left the train (5), an inbox line waits (6), it was parked
       (7), the stop flag is set (2) or the time ran out (8); writes the chat's heartbeat every minute.
   train.py status                         the trains, place by place.
-  train.py leftovers [--delete]           refs/train/<item> of items landed or parked (for the Monday report).
+  train.py leftovers [--delete]           refs/train/<item> of items landed or parked, the refs/parked/<item> kept,
+                                          and the PC checkouts left (for the Monday report; --delete deletes only
+                                          refs/train of landed items and of parked ones whose refs/parked is there).
   train.py digest --dir <src/shiru>       the copy's digest as src/live/shiru-copy.mjs computes it (for checks).
 
 Landing (only the train lands on `weekend`; gate.py's pre-push hook refuses every other push):
@@ -51,9 +67,12 @@ Landing (only the train lands on `weekend`; gate.py's pre-push hook refuses ever
   4. appends {kind: pushed}, moves the local ref (`git update-ref refs/heads/weekend <new> <old>`), runs
      `worklist.py done --range <place's parent>..<place>` with the proof log state/proofs/<item>.log it writes from
      the results, appends {kind: done}, and deletes refs/train/<item>.
+  The stop is read again right before step 2, so a stop set during the round logs no line.
   A landing whose push was never made is pushed again by the next tick only with no stop set and the place still
   the ready head at that commit (a fresh line under the new process, the old one marked abandoned), else marked
-  abandoned. A push made whose "done" is missing is finished by the next tick after the stop lifts.
+  abandoned. A push made whose "done" is missing is finished by the next tick after the stop lifts. A parked item's
+  commits are kept as refs/parked/<item> (and state/train/parked/<item>.json); refs/train/<item> is deleted only
+  after that.
   A landing line's "old" is always the "new" of the landing before it (abandoned lines left out); the watcher
   stops the work when a weekend tip, here or on the remote, is anything else (landing_problems below).
 
@@ -99,6 +118,8 @@ CONFLICTS_PARK = 3
 WATCHER_MAX_AGE_MIN = 20
 PENDING_GRACE_MIN = 20          # a landing line younger than this may still be pushing (the watcher's window)
 HEAD_WAIT_MAX_MIN = 120         # a head waits this long for its first reading (stop time not counted), then leaves
+STALLED_HEAD_MAX_MIN = 120      # a head whose job is stalled waits this long (stop time not counted), then leaves
+AGAIN_AUTO_MAX = 2              # new runs (--arg again=N) the train asks by itself per check of a place's commit
 MARKERS = {'content': 'GATE_EXIT', 'suite': 'GATE_EXIT', 'compose': 'GATE_EXIT', 'fullcheck': 'FULLCHECK_EXIT',
            'apptest': 'TEST_EXIT', 'guards': 'GUARDS_EXIT', 'windows-only': 'WINDOWS_ONLY_EXIT'}
 EXIT_LANDED, EXIT_LEFT, EXIT_INBOX, EXIT_PARKED, EXIT_TIME = 0, 5, 6, 7, 8
@@ -880,12 +901,16 @@ def boxq_program():
     return os.environ.get('AUTOPILOT_BOXQ') or str(TOOLS / 'boxq.py')
 
 
-def boxq_submit(adir, kind, repo_name, commit, item, control=None, prev=None):
+def boxq_submit(adir, kind, repo_name, commit, item, control=None, prev=None, again=None):
+    """(job id, None) or (None, the reason). The queue's job id is a hash of the job's content, so the same job asked
+    again is the same finished job; `again` (--arg again=N) asks for a new run of it."""
     args = [sys.executable, boxq_program(), 'submit', '--kind', kind, '--repo', repo_name, '--commit', commit, '--item', item]
     if control:
         args += ['--control', control]
     if prev:
         args += ['--prev', prev]
+    if again is not None:
+        args += ['--arg', 'again=%d' % int(again)]
     env = dict(os.environ, AUTOPILOT_DIR=str(adir))
     env.pop('AUTOPILOT_CHAT', None)
     try:
@@ -909,6 +934,52 @@ def boxq_cancel(adir, job, why):
         return False, str(e)[:200]
     line = ((r.stdout + r.stderr).strip().splitlines() or ['exit %d' % r.returncode])[-1][:200]
     return r.returncode == 0, line
+
+
+def final_hold(adir):
+    """boxq's pause of the matcher's full checks that waits for `boxq.py clear-hold` (a "final" hold), or None."""
+    h = read_json(Path(adir) / 'state' / 'boxq' / 'fullcheck-hold.json', None)
+    return h if isinstance(h, dict) and h.get('final') else None
+
+
+def next_again(state):
+    """A number for --arg again=N that this train has never used (so the queue's job id is new)."""
+    state['again_seq'] = int(state.get('again_seq') or 0) + 1
+    return state['again_seq']
+
+
+def submit_check(adir, repo_name, state, idx, p, kind, again=False):
+    """Submits one check of the place at idx in the train's form: --control is the place before it (or the landed tip;
+    a full check: the place's parent), a full check's --prev the last landed matcher place. again: a new run of a job
+    that has a result (--arg again=<n>, n never used before by this train). Returns (job, plain error, n)."""
+    if kind == 'fullcheck':
+        control, prev = p['parent'], last_matcher(adir, repo_name)
+    else:
+        control, prev = (state['places'][idx - 1]['commit'] if idx > 0 else last_landed(adir, repo_name)), None
+    n = next_again(state) if again else None
+    old = (p.get('jobs') or {}).get(kind)
+    job, err = boxq_submit(adir, kind, repo_name, p['commit'], p['item'], control=control, prev=prev, again=n)
+    if job and again and job == old:
+        return None, 'the job queue gave back the same job %s for --arg again=%d' % (job, n), n
+    return job, err, n
+
+
+def submit_line(adir, repo_name, state, idx, p, kind, again=False):
+    """Submits a missing check of the place, or (again) a new run of one whose job ended infra, stuck or hold; sets
+    the place's job. Returns the plain line."""
+    name = 'full check' if kind == 'fullcheck' else '%s check' % kind
+    old = (p.get('jobs') or {}).get(kind)
+    old_cls = (result_of(adir, old) or {}).get('class') if old else None
+    job, err, n = submit_check(adir, repo_name, state, idx, p, kind, again=again)
+    if not job:
+        return 'item %s: the %s could not be submitted (%s)' % (p['item'], name, err)
+    p['jobs'][kind] = job
+    if not again:
+        return 'item %s: %s submitted as %s' % (p['item'], name, job)
+    auto = p.setdefault('again_auto', {})
+    auto[kind] = int(auto.get(kind) or 0) + 1
+    return ('item %s: its %s job %s ended %s; a new run is submitted as %s (--arg again=%d; the train\'s new run %d of %d)'
+            % (p['item'], kind, old, old_cls, job, n, auto[kind], AGAIN_AUTO_MAX))
 
 
 def cancel_unfinished_jobs(adir, place, why, on='on'):
@@ -998,12 +1069,20 @@ def place_state(adir, place):
             out[k] = 'passed' if reading_ok(adir, place, k, res) else 'reading'
         elif cls == 'failed':
             out[k] = 'failed'
-        elif cls == 'infra':
-            # boxq retries machine failures itself and ends those as "stuck"; a job that ENDS as infra was cancelled
-            # (not by this train: its own cancels come with a new commit or a leave). It is submitted again.
-            out[k] = 'missing'
-        elif cls in ('stuck', 'hold', 'refused'):
-            # Nothing of the item's own: the place cannot go on by itself. The coordinator is told once (tick_repo).
+        elif cls in ('infra', 'stuck', 'hold'):
+            # infra: a job that ENDS as infra was cancelled (not by this train: its own cancels come with a new commit
+            # or a leave); stuck: boxq ran out of attempts on machine failures; hold: the matcher's full checks were
+            # paused. The queue keeps that result under the same job id, so the train asks a new run (--arg again=N),
+            # at most AGAIN_AUTO_MAX times per check of this commit; a held one only once the pause is lifted. Beyond
+            # that the place is stalled: the coordinator is told once (`train.py resubmit`), and a stalled head leaves
+            # after STALLED_HEAD_MAX_MIN.
+            used = int((place.get('again_auto') or {}).get(k) or 0)
+            if used >= AGAIN_AUTO_MAX or (cls == 'hold' and final_hold(adir)):
+                out[k] = 'stalled'
+            else:
+                out[k] = 'again'
+        elif cls == 'refused':
+            # the tool refused its own arguments: no new run until the call or the tool is fixed (train.py resubmit)
             out[k] = 'stalled'
         else:
             out[k] = 'waiting'
@@ -1088,36 +1167,91 @@ def delete_train_ref(repo, iid):
     git(repo, 'update-ref', '-d', 'refs/train/%s' % iid)
 
 
+def parked_dir(adir):
+    d = train_dir(adir) / 'parked'
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def keep_parked(adir, repo_name, iid, place=None):
+    """A parked item's commits: refs/parked/<item> at its branch tip (refs/train/<item>, else the place's last own
+    commit) and state/train/parked/<item>.json naming its commits. Returns the plain place they are kept, or None when
+    the ref could not be made (then refs/train/<item> must stay)."""
+    repo = repo_path(adir, repo_name)
+    tip = rev(repo, 'refs/train/%s' % iid) or ((place or {}).get('commits') or [None])[-1]
+    if not tip:
+        return None
+    ref = 'refs/parked/%s' % iid
+    code, _, _ = git(repo, 'update-ref', ref, tip)
+    if code != 0 or rev(repo, ref) != tip:
+        return None
+    rec = {'item': iid, 'repo': repo_name, 'ref': ref, 'tip': tip, 'at': iso()}
+    if place:
+        rec.update({k: place.get(k) for k in ('commits', 'base', 'parent', 'commit', 'chat')})
+    write_json(parked_dir(adir) / ('%s.json' % iid), rec)
+    return '%s (the %s repo; its commits listed in %s)' % (ref, repo_name,
+                                                           (parked_dir(adir) / ('%s.json' % iid)).as_posix())
+
+
 def leave(adir, repo_name, state, place, why, try_counts=False, park=False):
     """A place leaves the train: back to its chat (not a try), its try (fail), or parked. Its jobs with no result yet
-    are cancelled through boxq first, so no rented machine keeps checking a commit that will not land."""
+    are cancelled through boxq first, so no rented machine keeps checking a commit that will not land. A parked item's
+    commits move to refs/parked/<item>; refs/train/<item> is deleted only once the park went through and that ref
+    is made."""
     iid = place['item']
     repo = repo_path(adir, repo_name)
     cancelled = cancel_unfinished_jobs(adir, place, 'item %s left the train: %s' % (iid, why))
     if cancelled:
         inbox(adir, coordinator_name(adir), '; '.join(cancelled))
     state['places'] = [p for p in state['places'] if p['item'] != iid]
+    run_kit(adir, 'worklist.py', 'from-train', iid, '--why', why)
+    parked = False
     if park:
-        run_kit(adir, 'worklist.py', 'from-train', iid, '--why', why)
         code, out = run_kit(adir, 'worklist.py', 'park', iid, '--why', why)
-        delete_train_ref(repo, iid)
-        inbox(adir, place['chat'], 'item %s is parked: %s' % (iid, why))
-        return
-    code, out = run_kit(adir, 'worklist.py', 'from-train', iid, '--why', why)
-    if try_counts:
+        parked = code == 0
+    elif try_counts:
         code, out = run_kit(adir, 'worklist.py', 'fail', iid, '--why', why)
-        if 'parked' in out:
+        parked = code == 0 and 'parked' in out
+    where = 'refs/train/%s' % iid
+    if parked:
+        kept = keep_parked(adir, repo_name, iid, place)
+        if kept:
             delete_train_ref(repo, iid)
-    inbox(adir, place['chat'], 'item %s left the train%s: %s. Its commits are kept as refs/train/%s.'
-          % (iid, ' (a try)' if try_counts else ' (not a try)', why, iid))
+            where = kept
+        else:
+            inbox(adir, coordinator_name(adir), 'item %s is parked, but refs/parked/%s could not be made; its commits '
+                  'stay as refs/train/%s' % (iid, iid, iid))
+    elif park:
+        inbox(adir, coordinator_name(adir), 'item %s could not be parked (%s); it is back with %s and its commits stay '
+              'as refs/train/%s' % (iid, (out.splitlines() or ['no reason'])[-1][:200], place['chat'], iid))
+    if parked:
+        inbox(adir, place['chat'], 'item %s is parked: %s. Its commits are kept as %s.' % (iid, why, where))
+    else:
+        inbox(adir, place['chat'], 'item %s left the train%s: %s. Its commits are kept as %s.'
+              % (iid, ' (a try)' if try_counts else ' (not a try)', why, where))
+
+
+def leave_with_dependents(adir, repo_name, state, place, why, items, try_counts=False, park=False):
+    """The place leaves, and every place behind it built on it (under "after", transitively) leaves too (not a try).
+    Returns the dependents' items."""
+    idx = next(i for i, p in enumerate(state['places']) if p['item'] == place['item'])
+    deps = dependents(state['places'][idx + 1:], place['item'], items)
+    leave(adir, repo_name, state, place, why, try_counts=try_counts, park=park)
+    for d in deps:
+        dp = next((x for x in state['places'] if x['item'] == d), None)
+        if dp is not None:
+            leave(adir, repo_name, state, dp, 'item %s, which it is built on, left the train' % place['item'])
+    return deps
 
 
 def rebuild(adir, repo_name, state, start_index, items):
     """Rebuilds the places from start_index onto the one before them (or the landed tip). A place that no longer
-    applies leaves back to its chat (not a try); 3 such conflicts with no landing between park it. A rebuilt place's
-    old jobs with no result yet are cancelled through boxq. Returns the lines to say."""
+    applies leaves back to its chat (not a try), and so does every place built on it ("after"); 3 such conflicts
+    with no landing between park it. A rebuilt place's old jobs with no result yet are cancelled through boxq.
+    Returns the lines to say."""
     out = []
     i = start_index
+    items = items or {}
     while i < len(state['places']):
         p = state['places'][i]
         onto = state['places'][i - 1]['commit'] if i > 0 else last_landed(adir, repo_name)
@@ -1127,14 +1261,17 @@ def rebuild(adir, repo_name, state, start_index, items):
         tip, why = build(adir, repo_name, onto, p['commits'])
         if tip is None:
             streak = count_conflict(adir, repo_name, state, p['item'])
-            leave(adir, repo_name, state, p, 'it no longer applies after the places ahead of it changed (%s)' % why,
-                  park=streak >= CONFLICTS_PARK)
+            deps = leave_with_dependents(adir, repo_name, state, p, 'it no longer applies after the places ahead of it '
+                                         'changed (%s)' % why, items, park=streak >= CONFLICTS_PARK)
+            out.append('item %s left the train: it no longer applies (%s)%s' % (
+                p['item'], why, '; with it: ' + ', '.join(deps) if deps else ''))
             continue
         out += cancel_old_jobs(adir, p, onto)
         if p.get('reading'):
             p['read_before'] = dict(p['reading'].get('hashes') or {})
-        p.pop('waiting_since', None)
-        p.update(parent=onto, commit=tip, jobs={}, pc={}, reading=None,
+        for k in ('waiting_since', 'stalled_since'):
+            p.pop(k, None)
+        p.update(parent=onto, commit=tip, jobs={}, pc={}, reading=None, again_auto={},
                  patch=worklist.patch_id(repo_path(adir, repo_name), onto, tip), rebuilt_at=iso())
         if p['patch'] != p.get('review_patch'):
             inbox(adir, coordinator_name(adir), 'item %s was rebuilt and its patch id changed: start its re-review '
@@ -1144,18 +1281,28 @@ def rebuild(adir, repo_name, state, start_index, items):
 
 
 STALLED_NEXT = {
-    'stuck': 'the job queue gave up on machine failures or ran out of attempts; once the cause is fixed, submit it again '
-             'with `boxq.py submit` and set the place\'s job (or let the item leave: `train.py leave %(item)s`)',
-    'hold': 'the matcher\'s full checks are paused; lift it with `boxq.py clear-hold` once the cause is fixed',
-    'refused': 'the tool refused its own arguments; the item waits for that fix (a kit or server change)',
+    'stuck': 'the job queue ran out of attempts (machine failures) and the train\'s %(auto)d new runs are used; once the '
+             'cause is fixed (`boxq.py status`), `train.py resubmit %(item)s %(kind)s` starts a new run',
+    'infra': 'it was cancelled (not by the train) and the train\'s %(auto)d new runs are used; `train.py resubmit '
+             '%(item)s %(kind)s` starts a new run',
+    'hold': 'the matcher\'s full checks are paused (`boxq.py status` says why); once the cause is fixed, `boxq.py '
+            'clear-hold --by coordinator --why "<what was fixed>"` lifts it and the train submits the check again by '
+            'itself (after its %(auto)d new runs: `train.py resubmit %(item)s %(kind)s`)',
+    'refused': 'the tool refused its own arguments; once the call or the tool is fixed, `train.py resubmit %(item)s '
+               '%(kind)s` starts a new run',
 }
 
 
-def stalled_ask(place, kind, res):
+def stalled_ask(adir, place, kind, res):
     cls = res.get('class')
-    return ('item %s: its %s job %s on commit %s ended %s (%s); the place waits. Next: %s'
+    limit = float(config(adir).get('train_stalled_head_max_min') or STALLED_HEAD_MAX_MIN)
+    return ('item %s: its %s job %s on commit %s ended %s (%s); the place waits. Next: %s. Or take it out: '
+            '`train.py leave %s --why "<why>"`. As the head it leaves by itself (not a try) after %d min stalled, stops '
+            'not counted, so the places behind it go on.'
             % (place['item'], kind, place['jobs'].get(kind), place['commit'][:12], cls, str(res.get('detail') or '')[:200],
-               STALLED_NEXT.get(cls, 'read the job') % {'item': place['item']}))
+               STALLED_NEXT.get(cls, 'read the job (`boxq.py status`)') % {'item': place['item'], 'kind': kind,
+                                                                           'auto': AGAIN_AUTO_MAX},
+               place['item'], limit))
 
 
 def head_ready(states):
@@ -1263,7 +1410,8 @@ def push(adir, repo_name, new, old):
 
 
 def land(adir, repo_name, state, place, redo_of=None):
-    """Lands the head. Returns a plain line."""
+    """Lands the head. Returns a plain line. The stop is read again right before the landing line is written, so a
+    stop set during the round logs nothing (the push would be refused and the line left for a breaker)."""
     repo = repo_path(adir, repo_name)
     expected = last_landed(adir, repo_name)
     remote = remote_tip(adir, repo)
@@ -1276,6 +1424,9 @@ def land(adir, repo_name, state, place, redo_of=None):
         return text
     if place['parent'] != expected:
         return 'the head was built on %s, not on the weekend tip %s; it is rebuilt first' % (place['parent'][:12], expected[:12])
+    flag = stop_flag(adir)
+    if flag is not None:
+        return 'item %s does not land: the work was stopped during this round (%s)' % (place['item'], flag.get('cause'))
     line = dict({'kind': 'landing', 'id': '%s-%d' % (place['commit'][:12], int(time.time() * 1000)), 'at': iso(),
                  'repo': repo_name, 'item': place['item'], 'chat': place['chat'], 'new': place['commit'], 'old': expected,
                  'matcher': bool(place.get('matcher')),
@@ -1356,23 +1507,69 @@ def guards_folder(adir):
     return (Path(app).parent / 'shiru-guards').as_posix() if app else 'shiru-guards'
 
 
+def pc_checkouts_dir(adir):
+    return train_dir(adir) / 'pc'
+
+
+def pc_checkout(adir, repo_name, p):
+    """A fresh checkout of exactly the place's commit for a PC check (state/train/pc/<item>-<commit12>, a detached
+    worktree made once per commit; never the train's own worktree, which every round resets). Returns (path, None) or
+    (None, the plain reason)."""
+    d = pc_checkouts_dir(adir) / ('%s-%s' % (p['item'], p['commit'][:12]))
+    repo = repo_path(adir, repo_name)
+    if (d / '.git').exists():
+        if rev(d, 'HEAD') == p['commit']:
+            return d, None
+        return None, 'the PC checkout %s is not at %s' % (d.as_posix(), p['commit'][:12])
+    d.parent.mkdir(parents=True, exist_ok=True)
+    git(repo, 'worktree', 'prune')
+    code, _, err = git(repo, 'worktree', 'add', '--detach', str(d), p['commit'], timeout=900)
+    if code != 0:
+        return None, 'a checkout of %s could not be made: %s' % (p['commit'][:12], err.strip()[-200:])
+    return d, None
+
+
+def checkout_problem(adir, repo_name, p, checkout):
+    """Why a PC run's checkout is not one of exactly the place's commit (None when it is): its HEAD must be the
+    commit, no tracked file changed, and it must not be the train's own worktree."""
+    d = Path(checkout)
+    if not d.is_dir():
+        return 'the checkout %s does not exist' % d.as_posix()
+    if same_dir(d, train_dir(adir) / ('wt-%s' % repo_name)):
+        return 'the checkout is the train\'s own worktree, which every round resets; run it in a fresh checkout'
+    head = rev(d, 'HEAD')
+    if head != p['commit']:
+        return 'the checkout %s is at %s, not at the place\'s commit %s' % (d.as_posix(), (head or 'nothing')[:12],
+                                                                           p['commit'][:12])
+    code, out, _ = git(d, 'status', '--porcelain', '--untracked-files=no')
+    if code != 0:
+        return 'git cannot read the checkout %s' % d.as_posix()
+    if out.strip():
+        return 'the checkout %s has changed tracked files (%s)' % (d.as_posix(), out.strip().splitlines()[0][:120])
+    return None
+
+
 def pc_ask(adir, repo_name, p, k):
     """The coordinator's inbox line for a PC check of a place: a look, or the windows-only commands and guards the
-    rented machines left to the PC (run under the PC lock, looks.py run), each on the place's exact commit."""
-    wt = (train_dir(adir) / ('wt-%s' % repo_name)).as_posix()
+    rented machines left to the PC (run under the PC lock, looks.py run), each in a fresh checkout of the place's
+    exact commit (pc_checkout), which `record --checkout` checks."""
+    d, err = pc_checkout(adir, repo_name, p)
+    where = ('the fresh checkout %s (exactly %s; install its packages there first)' % (d.as_posix(), p['commit'])
+             if d else 'a fresh worktree of exactly %s that you make (`git -C %s worktree add --detach <dir> %s`; the '
+             'train could not: %s)' % (p['commit'], Path(repo_path(adir, repo_name)).as_posix(), p['commit'], err))
+    co = d.as_posix() if d else '<that dir>'
     if k == 'look':
-        return ('item %s: run the look on commit %s (train worktree %s), then `train.py record %s --kind look --commit %s '
-                '--log <its log> --seen <picture>`' % (p['item'], p['commit'][:12], wt, p['item'], p['commit']))
+        return ('item %s: run the look on commit %s in %s, then `train.py record %s --kind look --commit %s --checkout '
+                '%s --log <its log> --seen <picture>`' % (p['item'], p['commit'][:12], where, p['item'], p['commit'], co))
     _, cmds, guards = windows_only_owed(adir, p)
     runs = ['`%s` (%s)' % (text or 'its command in %s' % WINDOWS_ONLY, sid) for sid, text in cmds]
     if guards:
-        runs.append('`node %s/run-guards.mjs <the checkout> --only %s`' % (guards_folder(adir), ','.join(guards)))
+        runs.append('`node %s/run-guards.mjs %s --only %s`' % (guards_folder(adir), co, ','.join(guards)))
     return ('item %s: the rented machines passed its app test and guard checks on commit %s; owed on the PC (Windows-only, '
-            '%s): in a checkout of exactly %s (the train worktree %s, or a worktree of that commit), under the PC lock '
-            '(`looks.py run --who <you> --why "windows-only %s" -- <command>`) run %s; then `train.py record %s --kind '
-            'windows-only --commit %s --log <one log of all of them> --exit <0 only if every one passed>`'
-            % (p['item'], p['commit'][:12], WINDOWS_ONLY, p['commit'], wt, p['item'], '; '.join(runs), p['item'],
-               p['commit']))
+            '%s): in %s, under the PC lock (`looks.py run --who <you> --why "windows-only %s" -- <command>`) run %s; then '
+            '`train.py record %s --kind windows-only --commit %s --checkout %s --log <one log of all of them> --exit <0 '
+            'only if every one passed>`'
+            % (p['item'], p['commit'][:12], WINDOWS_ONLY, where, p['item'], '; '.join(runs), p['item'], p['commit'], co))
 
 
 def tick_repo(adir, repo_name):
@@ -1408,12 +1605,8 @@ def tick_repo(adir, repo_name):
                 st = place_state(adir, p)
                 bad = [k for k, v in st.items() if v == 'failed']
                 if bad and stopped is None:
-                    deps = dependents(state['places'][idx + 1:], p['item'], items)
-                    leave(adir, repo_name, state, p, 'its %s check failed on %s' % ('/'.join(bad), p['commit'][:12]),
-                          try_counts=True)
-                    for d in deps:
-                        dp = next(x for x in state['places'] if x['item'] == d)
-                        leave(adir, repo_name, state, dp, 'item %s, which it is built on, left the train' % p['item'])
+                    leave_with_dependents(adir, repo_name, state, p, 'its %s check failed on %s'
+                                          % ('/'.join(bad), p['commit'][:12]), items, try_counts=True)
                     out.append('item %s left the train: its %s check failed' % (p['item'], '/'.join(bad)))
                     out += rebuild(adir, repo_name, state, idx, items)
                     changed = True
@@ -1422,10 +1615,13 @@ def tick_repo(adir, repo_name):
             # The head whose own checks are in but which owes a reading or a review (PLAN-v10 section C, PLAN-final):
             # a FIRST reading (no reading of this item yet) is asked of its chat and waited for; a reading owed after a
             # rebuild (the one read before no longer carries over) or a new review is ejected at once (not a try);
-            # any head waiting for its reading more than 2 hours (stop time not counted) is ejected too.
+            # any head waiting for its reading more than 2 hours (stop time not counted) is ejected too. A passed full
+            # check that owes a reading of its lost rows counts as the head's own check here (same 2-hour limit).
+            # A head with a stalled job (stuck, held, refused, its new runs used) leaves after
+            # train_stalled_head_max_min (stop time not counted, not a try), so the places behind it go on.
             head = state['places'][0]
             st = place_state(adir, head)
-            own = {k: v for k, v in st.items() if k != 'fullcheck'}
+            own = {k: v for k, v in st.items() if k != 'fullcheck' or v == 'reading'}
             review_bad = head.get('patch') != head.get('review_patch')
             in_and_owed = all(v in ('passed', 'reading') for v in own.values()) and ('reading' in own.values() or review_bad)
             why = None
@@ -1443,12 +1639,19 @@ def tick_repo(adir, repo_name):
                     out.append('item %s waits at the head for its first reading (asked of %s)' % (head['item'], head['chat']))
             else:
                 head.pop('waiting_since', None)
+            stalled = sorted(k for k, v in st.items() if v == 'stalled')
+            if stalled and not why:
+                head.setdefault('stalled_since', iso())
+                waited = worklist.worked_seconds(Path(adir), parse_time(head['stalled_since']), now()) / 60.0
+                if waited > float(config(adir).get('train_stalled_head_max_min') or STALLED_HEAD_MAX_MIN):
+                    why = 'its %s job%s stalled at the head for %d min (stops not counted)' % (
+                        '/'.join(stalled), '' if len(stalled) == 1 else 's', waited)
+            elif not stalled:
+                head.pop('stalled_since', None)
             if why:
-                deps = dependents(state['places'][1:], head['item'], items)
-                leave(adir, repo_name, state, head, why)
-                for d in deps:
-                    dp = next(x for x in state['places'] if x['item'] == d)
-                    leave(adir, repo_name, state, dp, 'item %s, which it is built on, left the train' % head['item'])
+                deps = leave_with_dependents(adir, repo_name, state, head, why, items)
+                inbox(adir, coordinator_name(adir), 'item %s left the head of the %s train (not a try): %s%s' % (
+                    head['item'], repo_name, why, '; with it: ' + ', '.join(deps) if deps else ''))
                 out.append('item %s was ejected from the head (not a try): %s' % (head['item'], why))
                 out += rebuild(adir, repo_name, state, 0, items)
         # submit, ask, land
@@ -1467,34 +1670,22 @@ def tick_repo(adir, repo_name):
             if stopped is not None:
                 continue
             for k, v in st.items():
-                if v == 'missing' and k != 'fullcheck':
-                    prev = state['places'][idx - 1]['commit'] if idx > 0 else last_landed(adir, repo_name)
-                    job, err = boxq_submit(adir, k, repo_name, p['commit'], p['item'], control=prev)
-                    if job:
-                        p['jobs'][k] = job
-                        out.append('item %s: %s check submitted as %s' % (p['item'], k, job))
-                    else:
-                        out.append('item %s: the %s check could not be submitted (%s)' % (p['item'], k, err))
+                if v in ('missing', 'again') and k != 'fullcheck':
+                    out.append(submit_line(adir, repo_name, state, idx, p, k, again=v == 'again'))
                 elif v == 'owed' and ask_once(state, 'pc %s %s %s' % (p['item'], k, p['commit'])):
                     inbox(adir, coordinator_name(adir), pc_ask(adir, repo_name, p, k))
                 elif v == 'stalled' and ask_once(state, 'stalled %s %s %s' % (p['item'], k, p['jobs'].get(k))):
                     res = result_of(adir, p['jobs'][k]) or {}
-                    inbox(adir, coordinator_name(adir), stalled_ask(p, k, res))
+                    inbox(adir, coordinator_name(adir), stalled_ask(adir, p, k, res))
                     out.append('item %s: its %s job %s ended %s; the coordinator is told' % (
                         p['item'], k, p['jobs'][k], res.get('class')))
         if stopped is None and state['places']:
             head = state['places'][0]
             st = place_state(adir, head)
             others = {k: v for k, v in st.items() if k != 'fullcheck'}
-            if st.get('fullcheck') == 'missing' and head_ready(others) and head.get('patch') == head.get('review_patch'):
-                prev = last_matcher(adir, repo_name)
-                job, err = boxq_submit(adir, 'fullcheck', repo_name, head['commit'], head['item'],
-                                       control=head['parent'], prev=prev)
-                if job:
-                    head['jobs']['fullcheck'] = job
-                    out.append('item %s: full check submitted as %s' % (head['item'], job))
-                else:
-                    out.append('item %s: the full check could not be submitted (%s)' % (head['item'], err))
+            if st.get('fullcheck') in ('missing', 'again') and head_ready(others) \
+                    and head.get('patch') == head.get('review_patch'):
+                out.append(submit_line(adir, repo_name, state, 0, head, 'fullcheck', again=st['fullcheck'] == 'again'))
                 st = place_state(adir, head)
             if head_ready(st) and head.get('patch') == head.get('review_patch'):
                 fresh, why = watcher_fresh(adir)
@@ -1572,6 +1763,16 @@ def cmd_review_info(adir, a):
     it, _ = item_of(adir, a.item)
     repo_name = repo_of(it)
     repo = repo_path(adir, repo_name)
+    place = next((p for p in load_state(adir, repo_name)['places'] if p['item'] == str(it['id'])), None)
+    if place is not None and not a.branch and not a.base:
+        # In the train (its branch is gone): the change a re-review reads is the place as built now, parent..commit,
+        # with the patch id the tick compares the review with.
+        pid = worklist.patch_id(repo, place['parent'], place['commit'])
+        say('item %s, repo %s: the change is %s..%s (its place in the train%s)' % (
+            it['id'], repo_name, place['parent'], place['commit'], ', rebuilt %s' % place['rebuilt_at']
+            if place.get('rebuilt_at') else ''))
+        say('patch: %s' % (pid or 'none (the change is empty)'))
+        return 0 if pid else 1
     branch = find_branch(adir, repo, str(it['id']), a.branch)
     tip = rev(repo, branch)
     base = find_base(adir, repo_name, it, tip, a.base)
@@ -1704,6 +1905,13 @@ def cmd_record(adir, a):
         if a.kind == 'windows-only' and not windows_only_owed(adir, p)[0]:
             raise Refused('the app test and guard checks of item %s on rented machines have not both passed on %s yet, so '
                           'what is owed on the PC is not known; wait for the inbox line' % (a.item, p['commit'][:12]))
+        if a.kind == 'windows-only' and not a.checkout:
+            raise Refused('--checkout <the checkout it ran in> is needed: the windows-only run must be in a fresh checkout '
+                          'of exactly %s (the inbox line names one)' % p['commit'])
+        if a.checkout:
+            why = checkout_problem(adir, repo_name, p, a.checkout)
+            if why:
+                raise Refused('%s; run it again in a checkout of exactly %s' % (why, p['commit']))
         if not Path(a.log).is_file():
             raise Refused('the log %s does not exist' % a.log)
         if a.kind == 'look':
@@ -1717,6 +1925,7 @@ def cmd_record(adir, a):
         body = Path(a.log).read_bytes()
         p.setdefault('pc', {})[a.kind] = {'commit': p['commit'], 'log': Path(a.log).resolve().as_posix(), 'exit': code,
                                           'seen': Path(a.seen).resolve().as_posix() if a.seen else None, 'at': iso(),
+                                          'checkout': Path(a.checkout).resolve().as_posix() if a.checkout else None,
                                           'id': 'pc-%s' % hashlib.sha256(body).hexdigest()[:12]}
         save_state(adir, repo_name, state)
     finally:
@@ -1734,11 +1943,7 @@ def cmd_leave(adir, a):
         state = load_state(adir, repo_name)
         idx = next(i for i, p in enumerate(state['places']) if p['item'] == a.item)
         items = {str(i.get('id')): i for i in load_list(adir)['items']}
-        deps = dependents(state['places'][idx + 1:], a.item, items)
-        leave(adir, repo_name, state, state['places'][idx], a.why)
-        for d in deps:
-            leave(adir, repo_name, state, next(x for x in state['places'] if x['item'] == d),
-                  'item %s, which it is built on, left the train' % a.item)
+        deps = leave_with_dependents(adir, repo_name, state, state['places'][idx], a.why, items)
         if stop_flag(adir) is None:
             for line in rebuild(adir, repo_name, state, idx, items):
                 say(line)
@@ -1746,6 +1951,55 @@ def cmd_leave(adir, a):
     finally:
         lock.release()
     say('item %s left the %s train (not a try)%s' % (a.item, repo_name, '; with it: ' + ', '.join(deps) if deps else ''))
+    return 0
+
+
+def cmd_resubmit(adir, a):
+    """The coordinator asks a new run (--arg again=N) of one check of a place whose job ended infra, stuck, hold or
+    refused (or ran out of the train's own new runs): the place's job is set to the new one. Not counted among the
+    train's automatic new runs."""
+    flag = stop_flag(adir)
+    if flag:
+        say('refused: the work is stopped (%s); nothing is submitted' % flag.get('cause'))
+        return 2
+    if a.kind not in BOXQ_KINDS:
+        raise Refused('--kind must be a job-queue check (%s); the PC checks are recorded with `train.py record`'
+                      % ', '.join(BOXQ_KINDS))
+    repo_name, _, _ = find_place(adir, a.item)
+    lock = TrainLock(adir, repo_name, wait=120)
+    if not lock.acquire():
+        raise Refused('another train.py holds the %s train; try again' % repo_name)
+    try:
+        state = load_state(adir, repo_name)
+        idx = next((i for i, x in enumerate(state['places']) if x['item'] == a.item), None)
+        if idx is None:
+            raise Refused('item %s left the train meanwhile' % a.item)
+        p = state['places'][idx]
+        if a.kind not in p['checks']:
+            raise Refused('item %s does not need a %s check' % (a.item, a.kind))
+        old = p['jobs'].get(a.kind)
+        res = result_of(adir, old) if old else None
+        if old and res is None:
+            raise Refused('its %s job %s has no result yet; a new run is asked only of a finished one' % (a.kind, old))
+        if res and res.get('class') in ('passed', 'ready'):
+            raise Refused('its %s job %s ended %s; nothing to run again' % (a.kind, old, res.get('class')))
+        if res and res.get('class') == 'failed':
+            raise Refused('its %s job %s failed; a failed place leaves the train at the next tick' % (a.kind, old))
+        if a.kind == 'fullcheck' and idx != 0:
+            raise Refused('a full check starts only at the head; item %s is at place %d' % (a.item, idx + 1))
+        if a.kind == 'fullcheck' and final_hold(adir):
+            raise Refused('the matcher\'s full checks are paused (%s): `boxq.py clear-hold --by coordinator --why "..."` '
+                          'first' % final_hold(adir).get('why'))
+        job, err, n = submit_check(adir, repo_name, state, idx, p, a.kind, again=bool(old))
+        if not job:
+            raise Refused('the %s check could not be submitted: %s' % (a.kind, err))
+        p['jobs'][a.kind] = job
+        p.pop('stalled_since', None)
+        save_state(adir, repo_name, state)
+    finally:
+        lock.release()
+    say('item %s: its %s check is submitted again as %s%s (it was %s)' % (
+        a.item, a.kind, job, ' (--arg again=%d)' % n if n else '', old or 'not submitted'))
     return 0
 
 
@@ -1815,11 +2069,26 @@ def cmd_leftovers(adir, a):
                 continue
             n += 1
             why = 'landed' if states.get(iid) == 'done' else (states.get(iid) or 'not on the list')
-            if a.delete and states.get(iid) in ('done', 'parked'):
+            if a.delete and states.get(iid) == 'parked' and not keep_parked(adir, r, iid):
+                say('%s: %s is left (parked, and refs/parked/%s could not be made)' % (r, ref, iid))
+            elif a.delete and states.get(iid) in ('done', 'parked'):
                 delete_train_ref(repo, iid)
-                say('%s: deleted %s (%s)' % (r, ref, why))
+                say('%s: deleted %s (%s%s)' % (r, ref, why, '; its commits are kept as refs/parked/%s' % iid
+                                               if states.get(iid) == 'parked' else ''))
             else:
                 say('%s: %s is left (%s)' % (r, ref, why))
+        code, out, _ = git(repo, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/parked/')
+        for line in out.splitlines():
+            if line.strip():
+                ref, sha = line.split()
+                say('%s: %s keeps a parked item\'s commits at %s (never deleted by the train)' % (r, ref, sha[:12]))
+    pcs = pc_checkouts_dir(adir)
+    if pcs.is_dir():
+        for d in sorted(pcs.iterdir()):
+            if d.is_dir():
+                n += 1
+                say('PC checkout %s is left (made for a PC check; remove it by hand: it may hold installed packages '
+                    'with folder links)' % d.as_posix())
     if not n:
         say('no refs/train/ left over')
     return 0
@@ -1867,9 +2136,13 @@ def main(argv=None):
     s.add_argument('--log', required=True)
     s.add_argument('--exit', type=int)
     s.add_argument('--seen')
+    s.add_argument('--checkout')
     s = sub.add_parser('leave')
     s.add_argument('item')
     s.add_argument('--why', required=True)
+    s = sub.add_parser('resubmit')
+    s.add_argument('item')
+    s.add_argument('kind')
     s = sub.add_parser('wait')
     s.add_argument('item')
     s.add_argument('--max-min', type=float, default=240)
@@ -1893,7 +2166,7 @@ def main(argv=None):
         os.environ.setdefault('AUTOPILOT_SERVER_REPO', repo_path(adir, 'server'))
     chats.print_inbox(adir)
     cmds = {'base': cmd_base, 'review-info': cmd_review_info, 'join': cmd_join, 'tick': cmd_tick, 'record': cmd_record,
-            'leave': cmd_leave, 'wait': cmd_wait, 'status': cmd_status, 'leftovers': cmd_leftovers, 'digest': cmd_digest}
+            'leave': cmd_leave, 'resubmit': cmd_resubmit, 'wait': cmd_wait, 'status': cmd_status, 'leftovers': cmd_leftovers, 'digest': cmd_digest}
     try:
         return cmds[a.cmd](adir, a)
     except (Refused, worklist.Refused) as e:

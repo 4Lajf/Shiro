@@ -743,6 +743,10 @@ def cmd_next(adir, a):
             return False
         if it.get('owner') and it['owner'] != area:
             return False
+        if it.get('not_for_the_other_pc'):
+            # files that exist only on the owner's own PC (14 Nov pre-flight): the coordinator does these there, by hand,
+            # after the owner's yes; a weekend worker would fail them twice on missing files
+            return False
         if int(it.get('attempts') or 0) >= MAX_ATTEMPTS:
             return False
         held = str(it.get('reserved_for') or '').strip()

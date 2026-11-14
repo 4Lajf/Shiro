@@ -109,6 +109,14 @@ class Parallel(unittest.TestCase):
         code, out = self.tool('next', '--area', 'load')
         self.assertEqual(code, 1, out)
 
+    def test_next_skips_a_task_that_only_the_owners_pc_can_do(self):
+        # 14 Nov pre-flight: four tasks read files that exist only on the owner's PC; a weekend worker would fail them twice
+        self.write_list([self.item('M1', not_for_the_other_pc=True), self.item('M2')])
+        self.assertEqual(self.tool('next', '--area', 'matcher')[1].strip(), 'M2')
+        self.write_list([self.item('M1', not_for_the_other_pc=True)])
+        code, out = self.tool('next', '--area', 'matcher')
+        self.assertEqual(code, 1, out)
+
     def test_from_train_is_not_a_try_and_waits_for_a_busy_chat(self):
         self.write_list([self.item('M1'), self.item('M2'), self.item('M3')])
         self.tool('start', 'M1', '--who', 'matcher-1')
