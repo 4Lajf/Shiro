@@ -161,6 +161,18 @@
       ]
     },
     {
+      "from": "{home}/skills/council",
+      "to": "claude-home/skills/council",
+      "why": "the council skill: independent Opus 5.5 delegates score a piece of work until each reaches the bar (R409)",
+      "group": "base",
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/02-decisions.md",
+          "find": "The council skill"
+        }
+      ]
+    },
+    {
       "from": "{guards}",
       "to": "guards",
       "why": "the guard checks every app change must pass (no copy on GitHub); its history goes in as guards-history.bundle",
