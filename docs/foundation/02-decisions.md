@@ -939,6 +939,8 @@ Your export of the choices page (`.local/foundation-choices/answers-2026-11-14-1
 
 - **Weird and unpopular edge cases are treated as fine: not fixed, not listed, unless they stop the weekend, land unchecked work, lose work or spend without limit.** — "dont stress over weird and unpoular edge casese / just rreat them as fine" (to: the scope freeze R501) (2026-11-14, 19:42) · R502 · STATE: KEPT (14 Nov 19:42: sent to every running chat; the round-2 brief names it)
 
+- **Plan for the normal run, not for every failure: the weekend PC is taken as online and awake for the whole run (no planning for reboots, sleep, lost network or the machine going away); working beats perfect, so a part that works is shipped rather than perfected.** — "treat that the machine will be online for the entirety etc / like dont plan on every single opportunity you dont have to perfect you have to work / and working app is better than not ever built perfect app" (2026-11-14, 19:42) · R503 · STATE: KEPT (14 Nov 19:42: sent to every running chat; the round-2 brief names it)
+
 ## Replaced decisions (history)
 
 Decisions a later decision of yours changed. They are kept for the record; the areas above hold what stands today.
