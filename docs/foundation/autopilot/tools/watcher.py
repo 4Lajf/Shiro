@@ -345,6 +345,8 @@ def check_gate(ctx):
 
 def check_landings(ctx):
     """The train's landing log against the weekend tips here and on the remote (train.py landing_problems)."""
+    if config().get('only_train_lands', True) is False:   # the switch gate.py's hook reads too (practice runs only)
+        return True, 'only_train_lands is off in config.json (a practice run): the landing log is not checked'
     try:
         sys.path.insert(0, str(TOOLS))
         import train

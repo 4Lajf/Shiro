@@ -37,7 +37,8 @@ Only the train lands on the weekend line (PLAN-v10 section 0): the hook accepts 
 when the newest line of the train's landing log (state/train/<repo>.landings.jsonl) names exactly this new commit
 and the remote's old value, was written by a live train.py holding the train lock, and the push comes from the
 train's worktree (state/train/wt-<repo>); any other push to it (a worker's own) is refused. config
-"only_train_lands": false switches this off (practice runs only). A hook skipped with --no-verify is caught by the
+"only_train_lands": false switches this off, and the watcher's landing check with it (practice runs only: bench
+level 3, built before the train). A hook skipped with --no-verify is caught by the
 watcher (a weekend tip outside the landing log is a breaker).
 
 The pre-push hook refuses every push while the stop flag (state/STOP) is set.

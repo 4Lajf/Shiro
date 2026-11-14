@@ -125,6 +125,12 @@ class WatcherParallel(unittest.TestCase):
         self.assertIn('on the remote', line)
         self.assertEqual(watcher.run_once(self.args, [('landings', watcher.check_landings)]), 1)
         self.assertEqual(json.loads((self.ap / 'state' / 'STOP').read_text(encoding='utf-8'))['cause'], 'landings')
+        # the practice-run switch gate.py's hook reads (only_train_lands false) turns this check off too
+        (self.ap / 'config.json').write_text(json.dumps({'app_repo': str(self.repo), 'weekend_branch': 'weekend',
+                                                         'only_train_lands': False}), encoding='utf-8')
+        ok, line = watcher.check_landings(self.ctx())
+        self.assertTrue(ok)
+        self.assertIn('only_train_lands is off', line)
 
     def test_a_breaker_stops_the_workers_and_never_the_coordinator(self):
         self.chats(matcher_1='worker', review_1='reviewer', coordinator='coordinator')
