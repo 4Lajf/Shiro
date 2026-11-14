@@ -149,8 +149,8 @@ Each: what it stops, how it works, what enforces it, what it does not cover. All
 - **How:** a record of every rule's words and your quote is taken before you leave. During the weekend only a rule's state may change, through G5's script; no rule may be added. Your standing permissions that the weekend must not use (chats may push the main lines; deploy at any time) are suspended in writing in the weekend list, so no chat can cite them.
 - **Enforced by:** script.
 
-### G12. One coordinator, few chats, one heavy run
-- One coordinator; one chat per area; helpers that only read; no chat starts a chat; one line of work per chat; one heavy run on the PC at a time, taken through a lock that covers builds, tests and looks. Lines are counted by G8; the lock is a script; the rest is written.
+### G12. One coordinator, chats started only by it, one heavy run
+- One coordinator. The parallel weekend (R402, R403; PLAN-v10 section 0, noted under R407): several worker chats per area, as many as usage allows; only the coordinator starts and stops worker and reviewer chats (`tools/chats.py`), and the watcher stops the workers itself on your STOP and every breaker but a usage stop; helpers that only read; a chat has one item in work and any number riding the train; only the train lands on the weekend line (`tools/train.py`; the push guard refuses every other push, the watcher stops the work on a weekend commit outside the train's landing log); rented machines only through the job queue (`tools/boxq.py`); looks and Windows-only runs on the PC under the PC lock (`tools/looks.py`), which the job queue respects. Chats and branches are counted by G8 (13 chats; 3 branches plus 2 per worker chat); the lock, the train and the queue are scripts; that no other chat starts a chat is written.
 
 ### G13. A second pair of eyes on every landing change
 - **Stops:** the failures only you caught by asking: the "correctly refused" cases, the same design mistake five times, a proof of the wrong thing.
@@ -216,7 +216,7 @@ The kit's tests, run then: "Ran 142 tests in 154.663s", "OK". "Tested" below mea
 | G9 running in circles | built and tested, not tested in a real run; not built: more chats active than the list allows |
 | G10 money and usage | the restart after a usage stop: built and tested by its own tests (13 Nov), switched on in the weekend config; it acts only once the command that opens the coordinator again is set on the other PC, and that command has not been tried. Breakers for disk room and for the rented-machine provider saying "suspended": built and tested. Spend caps per run: written only |
 | G11 your decisions locked | built and tested, not tested in a real run; your three suspended permissions are written in the weekend list |
-| G12 one coordinator, few chats | written only (the watcher counts branches) |
+| G12 one coordinator, chats started only by it | the parallel weekend's kit (14 Nov: `chats.py`, the train, the job queue, the PC lock; the watcher counts chats and branches and stops the workers on a breaker): built and tested by its own tests and bench levels 1 and 2, not tried in a real run; that no other chat starts a chat: written only |
 | G13 a second pair of eyes | built and tested by its own tests (13 Nov): an item is not done without a review file by someone other than its worker, naming the proof commit, with a pass verdict; switched on in the weekend config; not tried in a real run |
 | G14 deleting made hard | built and tested by its own tests (13 Nov, with a real folder link, 68 command lines): a guard refuses a recursive delete through a link, of a protected folder, or of a path not written out exactly; the set-up tool wires it on the other PC (in work); not installed on this PC |
 | G15 the Monday report | built and tested, not tested in a real run |
