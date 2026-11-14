@@ -614,7 +614,11 @@
    "done_means": "Later seasons get their episode list; full check passed, the 52 shows read by name; not switched on.",
    "proof_marker": [
     "FULLCHECK_EXIT=0"
-   ]
+   ],
+   "after": [
+    "matcher-next-version"
+   ],
+   "after_why": "Its own wording builds on the next version (PLAN-v10 section 0: the one dependency in the list's wording that names another item as its base; the real chain matcher-next-version, matcher-later-seasons, p4-4-4, p5-5-2)."
   },
   {
    "state": "todo",
@@ -1253,7 +1257,8 @@
     "src/shiru/**",
     "test/*.test.mjs",
     "test/lib/**",
-    "test/fixtures/**"
+    "test/fixtures/**",
+    "src/live/pipeline.mjs"
    ],
    "check": "Each change its own commit on the server repo's weekend line tagged [item:p4-4-4-parked-version-pieces]. Handbook 04, job e steps 1 to 5: its own tests; self-tests and suite on a rented machine; a replay before and after on the same recorded inputs, every changed row read by name, obscure shows apart, 0 lost and 0 wrong episodes; the comparison of the 9,291 known rows, every differing row read; the server's full check; its exit written as FULLCHECK_EXIT=0 into the proof log. Read by name: Pokemon's 570 replayed episodes (its earlier replay: 252 of 276 against 187, 0 lost, 52 another copy) and Monogatari Series Second Season 6; the rules audit's two points for this version: a comparison report that counts rows whose danger answer changes, and one version on top of the running one. Not switched on (red line 16), not deployed (red line 15).",
    "seen": "cannot be seen until switched on and deployed: stays 'tests only'; the replay's changed rows read by name are the proof",
@@ -1266,7 +1271,9 @@
     "matcher-later-seasons"
    ],
    "after_why": "A matcher version is built on top of the one before it; matcher-next-version and matcher-later-seasons come first.",
-   "done_means": "Pokemon's first series and Monogatari Series Second Season 6 deliver in a replay of the version built on today's; full check passed; not switched on."
+   "done_means": "Pokemon's first series and Monogatari Series Second Season 6 deliver in a replay of the version built on today's; full check passed; not switched on.",
+   "paths_note": "src/live/pipeline.mjs added for the parallel weekend (PLAN-v10 section 0): the start commit 7459f968 changes it. .env.example stays forbidden (red line 15).",
+   "start_from_note": "When the start commit 7459f968 is rebuilt onto the weekend base (PLAN-final.md point 5): its .env.example hunks are dropped (red line 15; this item's own \"if a piece needs a new switch, it has none; the switch is left out\"), and its RI_EXACT_SINGLES read in src/live/pipeline.mjs is made unconditional: the option (exactSinglesPastLimit: true) is always passed, with no process.env read. The three content tests (no-shiru-paths, no-committed-secrets, env-example) run on the rebuilt start commit; a file outside this item's paths or behind a red line parks it."
   },
   {
    "state": "todo",
@@ -1301,7 +1308,8 @@
     "src/shiru/**",
     "test/*.test.mjs",
     "test/lib/**",
-    "test/fixtures/**"
+    "test/fixtures/**",
+    "src/live/pipeline.mjs"
    ],
    "check": "Each change its own commit on the server repo's weekend line tagged [item:p4-4-6-oversized-curated]. Handbook 04, job e steps 1 to 5: its own tests; self-tests and suite on a rented machine; a replay before and after on the same recorded inputs, every changed row read by name, obscure shows apart, 0 lost and 0 wrong episodes; the comparison of the 9,291 known rows, every differing row read; the server's full check; its exit written as FULLCHECK_EXIT=0 into the proof log. Also: a test that holds both halves (automatic pick skips it while another exists; takes it when it is the only one; the window's order the same); the ten named examples owed to you (registry 1.38; R329 names them as owed) written into the ledger with --read-from the replay. Not switched on (red line 16), not deployed (red line 15).",
    "seen": "cannot be seen until switched on and deployed: stays 'tests only'; the replay's changed rows read by name are the proof",
@@ -1314,11 +1322,18 @@
     "\"Taken automatically when nothing else exists.\" (R279, 13 Nov, his pick on the confirm page)"
    ],
    "start_from": "commit 414de354 in .local/parked-work/server-matcher-next-version.bundle (ref refs/heads/claude/matcher-next-pin-r28); its replay of 6,429 episodes: 827 change download, 0 lose it",
-   "after": [
-    "p4-4-4-parked-version-pieces"
-   ],
-   "after_why": "Same version line; one matcher version at a time.",
-   "done_means": "Built on today's version with both halves of your rule held by tests; the release window's order and reasons unchanged; the ten examples written; full check passed; not switched on."
+   "after": null,
+   "after_why": null,
+   "done_means": "Built on today's version with both halves of your rule held by tests; the release window's order and reasons unchanged; the ten examples written; full check passed; not switched on.",
+   "after_dropped": {
+    "was": [
+     "p4-4-4-parked-version-pieces"
+    ],
+    "was_why": "Same version line; one matcher version at a time.",
+    "why": "dropped for the parallel weekend (PLAN-v10 section 0, noted under R407): its own reason was only \"one matcher version at a time\" / \"same version line\", which the train keeps by landing one place at a time; no decision of the owner is behind it. A chat that finds a real code dependency while building adds the link back and writes a ledger line."
+   },
+   "paths_note": "src/live/pipeline.mjs added for the parallel weekend (PLAN-v10 section 0): the start commit 414de354 changes it. .env.example stays forbidden (red line 15).",
+   "start_from_note": "When the start commit 414de354 is rebuilt onto the weekend base (PLAN-final.md point 5): its .env.example hunks are dropped (red line 15; this item's own \"if a piece needs a new switch, it has none; the switch is left out\"), and its RI_CURATED_OVERSIZE read in src/live/pipeline.mjs is made unconditional: the option (curatedYieldsToSize: true) is always passed, with no process.env read. The three content tests (no-shiru-paths, no-committed-secrets, env-example) run on the rebuilt start commit; a file outside this item's paths or behind a red line parks it."
   },
   {
    "state": "todo",
@@ -1355,11 +1370,16 @@
     "FULLCHECK_EXIT=0"
    ],
    "start_from": "commit 82edf44e in .local/parked-work/server-matcher-next-version.bundle (ref refs/heads/claude/matcher-next-pin-r28)",
-   "after": [
-    "p4-4-6-oversized-curated"
-   ],
-   "after_why": "Same version line.",
-   "done_means": "The file records read off the server, the 316-episode replay read by name, full check passed; not switched on."
+   "after": null,
+   "after_why": null,
+   "done_means": "The file records read off the server, the 316-episode replay read by name, full check passed; not switched on.",
+   "after_dropped": {
+    "was": [
+     "p4-4-6-oversized-curated"
+    ],
+    "was_why": "Same version line.",
+    "why": "dropped for the parallel weekend (PLAN-v10 section 0, noted under R407): its own reason was only \"one matcher version at a time\" / \"same version line\", which the train keeps by landing one place at a time; no decision of the owner is behind it. A chat that finds a real code dependency while building adds the link back and writes a ledger line."
+   }
   },
   {
    "state": "todo",
@@ -1668,12 +1688,17 @@
    "his_words": [
     "\"No; as running today.\" (R309, 13 Nov, his pick on the confirm page: under \"Allowed\", an untrusted ordinary download does not pass a curated best one, except when the curated one has only 1 or 2 seeders and a healthy download exists)"
    ],
-   "after": [
-    "p4-4-8-joined-short-episodes"
-   ],
-   "after_why": "One matcher version at a time, on top of the one before.",
+   "after": null,
+   "after_why": null,
    "done_means": "Your rule R309 holds in the version built on today's: the 1,203 sampled lists read again, every list where an untrusted download still passes a curated best named; full check passed; not switched on.",
-   "files_in_copy": "In the copy (added after the confirming audit of 13 Nov): the coverage notes and extracts: the server repo's `.local/coverage/`; the top-band pair lists and notes: the server repo's `.local/top-band-100/` (for the last 474 episodes: `tb100-pairs-ab5.txt` and `tb100-pairs-range-rows.txt`; the raw outputs were removed on 13 Nov)."
+   "files_in_copy": "In the copy (added after the confirming audit of 13 Nov): the coverage notes and extracts: the server repo's `.local/coverage/`; the top-band pair lists and notes: the server repo's `.local/top-band-100/` (for the last 474 episodes: `tb100-pairs-ab5.txt` and `tb100-pairs-range-rows.txt`; the raw outputs were removed on 13 Nov).",
+   "after_dropped": {
+    "was": [
+     "p4-4-8-joined-short-episodes"
+    ],
+    "was_why": "One matcher version at a time, on top of the one before.",
+    "why": "dropped for the parallel weekend (PLAN-v10 section 0, noted under R407): its own reason was only \"one matcher version at a time\" / \"same version line\", which the train keeps by landing one place at a time; no decision of the owner is behind it. A chat that finds a real code dependency while building adds the link back and writes a ledger line."
+   }
   },
   {
    "state": "todo",
@@ -1753,12 +1778,17 @@
     "\"depends on whetever the 1080p was upsaclaed or not (like in case of naruto it was upscaled)\" (2026-11-11, R117)",
     "\"yes that shoulkd be the case\" (2026-11-11, R135: read per episode where the curated files say which is which; a mixed show counts as an upscale for the trust order only)"
    ],
-   "after": [
-    "p5-5-1-curated-under-allowed"
-   ],
-   "after_why": "One matcher version at a time.",
+   "after": null,
+   "after_why": null,
    "done_means": "The upscale reading in the version built on today's; the 310 changed episodes read by name, the 1 loss settled, the count against 460 private-tracker downloads made; full check passed; not switched on.",
-   "files_in_copy": "In the copy (added after the confirming audit of 13 Nov): the coverage notes and extracts: the server repo's `.local/coverage/`; the top-band pair lists and notes: the server repo's `.local/top-band-100/` (for the last 474 episodes: `tb100-pairs-ab5.txt` and `tb100-pairs-range-rows.txt`; the raw outputs were removed on 13 Nov)."
+   "files_in_copy": "In the copy (added after the confirming audit of 13 Nov): the coverage notes and extracts: the server repo's `.local/coverage/`; the top-band pair lists and notes: the server repo's `.local/top-band-100/` (for the last 474 episodes: `tb100-pairs-ab5.txt` and `tb100-pairs-range-rows.txt`; the raw outputs were removed on 13 Nov).",
+   "after_dropped": {
+    "was": [
+     "p5-5-1-curated-under-allowed"
+    ],
+    "was_why": "One matcher version at a time.",
+    "why": "dropped for the parallel weekend (PLAN-v10 section 0, noted under R407): its own reason was only \"one matcher version at a time\" / \"same version line\", which the train keeps by landing one place at a time; no decision of the owner is behind it. A chat that finds a real code dependency while building adds the link back and writes a ledger line."
+   }
   },
   {
    "state": "todo",
@@ -1842,10 +1872,16 @@
     "FULLCHECK_EXIT=0"
    ],
    "after": [
-    "p5-5-5-weak-or-healthy"
+    "matcher-later-seasons"
    ],
    "after_why": "Read on top of matcher-later-seasons, which repairs part of these.",
-   "done_means": "The 267 episodes of 49 shows read by name on the version after the later-seasons piece; what still does not deliver gets its change; full check passed; not switched on."
+   "done_means": "The 267 episodes of 49 shows read by name on the version after the later-seasons piece; what still does not deliver gets its change; full check passed; not switched on.",
+   "after_moved": {
+    "was": [
+     "p5-5-5-weak-or-healthy"
+    ],
+    "why": "moved to the item its own reason names (PLAN-v10 section 0, noted under R407)"
+   }
   },
   {
    "state": "todo",
@@ -1918,12 +1954,17 @@
    "proof_marker": [
     "FULLCHECK_EXIT=0"
    ],
-   "after": [
-    "p5-5-6-sequel-numbered-under-first"
-   ],
-   "after_why": "One matcher version at a time.",
+   "after": null,
+   "after_why": null,
    "done_means": "The 11 of 60 triaged copies and the 10 packs holding several works read by name, the faults changed; PriPara 111 and Ling Jian Zun 183 (in a 1-660 pack) read; full check passed; not switched on.",
-   "files_in_copy": "In the copy (added after the confirming audit of 13 Nov): the arrived episodes still unproven: the server repo's `data/rebuild/arrived-still-unproven-2026-11-10.txt`."
+   "files_in_copy": "In the copy (added after the confirming audit of 13 Nov): the arrived episodes still unproven: the server repo's `data/rebuild/arrived-still-unproven-2026-11-10.txt`.",
+   "after_dropped": {
+    "was": [
+     "p5-5-6-sequel-numbered-under-first"
+    ],
+    "was_why": "One matcher version at a time.",
+    "why": "dropped for the parallel weekend (PLAN-v10 section 0, noted under R407): its own reason was only \"one matcher version at a time\" / \"same version line\", which the train keeps by landing one place at a time; no decision of the owner is behind it. A chat that finds a real code dependency while building adds the link back and writes a ledger line."
+   }
   },
   {
    "state": "todo",
@@ -1957,11 +1998,16 @@
    "proof_marker": [
     "FULLCHECK_EXIT=0"
    ],
-   "after": [
-    "p5-5-10-readable-number-unproven"
-   ],
-   "after_why": "One matcher version at a time.",
-   "done_means": "Each named oddity changed or explained: Mo Dao Zu Shi (a third season's batch tried first for season 1), the 11 web-series rows that now get a download with fewer seeders, web series ranked as extras (the look owed), the one list defect never read, To Be Hero X's order (the count of a group's releases includes other shows); full check passed; not switched on."
+   "after": null,
+   "after_why": null,
+   "done_means": "Each named oddity changed or explained: Mo Dao Zu Shi (a third season's batch tried first for season 1), the 11 web-series rows that now get a download with fewer seeders, web series ranked as extras (the look owed), the one list defect never read, To Be Hero X's order (the count of a group's releases includes other shows); full check passed; not switched on.",
+   "after_dropped": {
+    "was": [
+     "p5-5-10-readable-number-unproven"
+    ],
+    "was_why": "One matcher version at a time.",
+    "why": "dropped for the parallel weekend (PLAN-v10 section 0, noted under R407): its own reason was only \"one matcher version at a time\" / \"same version line\", which the train keeps by landing one place at a time; no decision of the owner is behind it. A chat that finds a real code dependency while building adds the link back and writes a ledger line."
+   }
   },
   {
    "state": "todo",
@@ -1995,12 +2041,17 @@
    "proof_marker": [
     "FULLCHECK_EXIT=0"
    ],
-   "after": [
-    "p5-5-15-ranking-oddities"
-   ],
-   "after_why": "One matcher version at a time.",
+   "after": null,
+   "after_why": null,
    "done_means": "Both cases named and delivered in the replay, or named with why not; full check passed; not switched on.",
-   "files_in_copy": "In the copy (added after the confirming audit of 13 Nov): the examples of the two misses: the app repo's `.local/held-replay/not-coming-range-20261112-1616.examples.jsonl`."
+   "files_in_copy": "In the copy (added after the confirming audit of 13 Nov): the examples of the two misses: the app repo's `.local/held-replay/not-coming-range-20261112-1616.examples.jsonl`.",
+   "after_dropped": {
+    "was": [
+     "p5-5-15-ranking-oddities"
+    ],
+    "was_why": "One matcher version at a time.",
+    "why": "dropped for the parallel weekend (PLAN-v10 section 0, noted under R407): its own reason was only \"one matcher version at a time\" / \"same version line\", which the train keeps by landing one place at a time; no decision of the owner is behind it. A chat that finds a real code dependency while building adds the link back and writes a ledger line."
+   }
   },
   {
    "state": "todo",
@@ -2906,7 +2957,8 @@
     "src/live/pipeline.mjs",
     "test/*.test.mjs",
     "test/lib/**",
-    "test/fixtures/**"
+    "test/fixtures/**",
+    "src/shiru/MANIFEST.json"
    ],
    "after": [
     "matcher-next-version"
@@ -2919,7 +2971,8 @@
    "done_means": "A download with no file list counts as \"not read yet\", not as a spent try; full check passed; not switched on.",
    "proof_marker": [
     "FULLCHECK_EXIT=0"
-   ]
+   ],
+   "paths_note": "src/shiru/MANIFEST.json added explicitly for the parallel weekend (PLAN-v10 section 0): its paths name single files, and every change under src/shiru re-makes the manifest's digest."
   },
   {
    "state": "todo",
@@ -3042,7 +3095,8 @@
     "src/shiru/common/modules/seasonal/grab/pick.js",
     "test/*.test.mjs",
     "test/lib/**",
-    "test/fixtures/**"
+    "test/fixtures/**",
+    "src/shiru/MANIFEST.json"
    ],
    "after": [
     "matcher-next-version"
@@ -3055,7 +3109,8 @@
    "done_means": "Only a download counted at 0 is in the dead list; the named rows move back; full check passed; not switched on.",
    "proof_marker": [
     "FULLCHECK_EXIT=0"
-   ]
+   ],
+   "paths_note": "src/shiru/MANIFEST.json added explicitly for the parallel weekend (PLAN-v10 section 0): its paths name single files, and every change under src/shiru re-makes the manifest's digest."
   },
   {
    "state": "todo",

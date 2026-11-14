@@ -178,18 +178,105 @@ class RestartTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn('restarts this weekend: 1 of 3', out)
 
-    def test_silence_after_restart_sets_stop(self):
+    def test_one_silent_restart_is_recorded_and_the_next_follows(self):
+        # PLAN-v10 A: one restart without a heartbeat is not yet the weekly limit; the next restart follows the gap
         self.config(restart_command=self.fake)
         self.beat(T0)
         t1 = T0 + timedelta(hours=6)
         code, out = self.run_tool('run', at=t1)
         self.assertEqual(code, 0, out)
         self.wait_for_log(1)
-        code, out = self.run_tool('run', at=t1 + timedelta(minutes=31))
+        code, out = self.run_tool('check', at=t1 + timedelta(minutes=16))
+        self.assertNotIn('silent', [e['action'] for e in self.history()])  # check changes nothing
+        code, out = self.run_tool('run', at=t1 + timedelta(minutes=16))
+        self.assertEqual(code, 1, out)
+        self.assertIn('at least 60 min apart', out)
+        self.assertEqual([e['action'] for e in self.history()], ['restart', 'silent'])
+        self.assertIsNone(self.stop())
+        code, out = self.run_tool('run', at=t1 + timedelta(minutes=61))
+        self.assertEqual(code, 0, out)
+        self.assertIn('restart 2 of 3', out)
+        self.wait_for_log(2)
+
+    def test_two_silent_restarts_in_a_row_are_the_weekly_stop(self):
+        self.config(restart_command=self.fake)
+        self.beat(T0)
+        t1 = T0 + timedelta(hours=6)
+        self.assertEqual(self.run_tool('run', at=t1)[0], 0)
+        self.wait_for_log(1)
+        self.assertEqual(self.run_tool('run', at=t1 + timedelta(minutes=16))[0], 1)
+        self.assertEqual(self.run_tool('run', at=t1 + timedelta(minutes=61))[0], 0)
+        self.wait_for_log(2)
+        code, out = self.run_tool('run', at=t1 + timedelta(minutes=61 + 10))
+        self.assertEqual(code, 1, out)          # under 15 min: still waiting for the second one's heartbeat
+        code, out = self.run_tool('run', at=t1 + timedelta(minutes=61 + 16))
         self.assertEqual(code, 2, out)
+        self.assertIn('weekly limit', out)
         s = self.stop()
-        self.assertEqual(s['cause'], 'restart-silent')
-        self.assertIn('no heartbeat', s['text'])
+        self.assertEqual(s['cause'], 'weekly-limit')
+        self.assertTrue((self.adir / 'state' / 'weekly_stop.json').exists())
+        self.assertIn('weekly-stop', [e['action'] for e in self.history()])
+        self.assertIn('report', [e for e in self.history() if e['action'] == 'weekly-stop'][0])
+        # never again this weekend, even with the flag lifted
+        (self.adir / 'state' / 'STOP').unlink()
+        code, out = self.run_tool('run', at=t1 + timedelta(hours=12))
+        self.assertEqual(code, 2, out)
+        self.assertIn('weekly limit', out)
+        self.assertFalse((self.adir / 'state' / 'restart-3.log').exists())
+
+    def test_limit_message_in_the_restarted_session_log_is_the_weekly_stop(self):
+        fake_claude = Path(self.tmp.name) / 'fake_claude.py'
+        fake_claude.write_text(
+            'import json, sys\n'
+            'a = sys.argv[1:]\n'
+            'if a[:2] == ["agents", "--json"]: print(json.dumps([]))\n'
+            'elif a[:1] == ["logs"]: print("You have hit your limit. It resets Thursday 09:00.")\n',
+            encoding='utf-8')
+        self.env['AUTOPILOT_CLAUDE'] = json.dumps([sys.executable, str(fake_claude)])
+        # the restart command prints the session id, as claude --bg does
+        self.config(restart_command=[sys.executable, '-c', 'print("fake coordinator started 1a2b3c4d")'])
+        self.beat(T0)
+        t1 = T0 + timedelta(hours=6)
+        self.assertEqual(self.run_tool('run', at=t1)[0], 0)
+        self.wait_for_log(1)
+        code, out = self.run_tool('run', at=t1 + timedelta(minutes=3))
+        self.assertEqual(code, 2, out)
+        self.assertEqual(self.stop()['cause'], 'weekly-limit')
+
+    def test_boot_after_the_last_heartbeat_restarts_at_once(self):
+        self.config(restart_command=self.fake)
+        self.beat(T0)
+        code, out = self.run_tool('run', at=T0 + timedelta(minutes=20))
+        self.assertEqual(code, 1, out)                       # no boot seen: the 300-minute wait holds
+        self.env['AUTOPILOT_BOOT_AT'] = iso(T0 + timedelta(minutes=10))
+        code, out = self.run_tool('run', at=T0 + timedelta(minutes=20))
+        self.assertEqual(code, 0, out)
+        self.assertIn('booted', out)
+        self.wait_for_log(1)
+
+    def test_a_crashed_coordinator_restarts_at_once_but_not_a_live_one(self):
+        fake_claude = Path(self.tmp.name) / 'fake_claude.py'
+        listing = Path(self.tmp.name) / 'listing.json'
+        listing.write_text(json.dumps([{'sessionId': 'abcdef12-0000', 'name': 'coordinator', 'status': 'busy'}]),
+                           encoding='utf-8')
+        fake_claude.write_text(
+            'import sys\n'
+            'a = sys.argv[1:]\n'
+            'if a[:2] == ["agents", "--json"]: print(open(%r, encoding="utf-8").read())\n'
+            'elif a[:1] == ["logs"]: print("working on item A1")\n' % str(listing), encoding='utf-8')
+        self.env['AUTOPILOT_CLAUDE'] = json.dumps([sys.executable, str(fake_claude)])
+        (self.adir / 'state' / 'chats').mkdir(parents=True, exist_ok=True)
+        (self.adir / 'state' / 'chats' / 'registry.json').write_text(json.dumps(
+            {'coordinator': {'kind': 'coordinator', 'id': 'abcdef12', 'state': 'registered'}}), encoding='utf-8')
+        self.config(restart_command=self.fake)
+        self.beat(T0)
+        code, out = self.run_tool('run', at=T0 + timedelta(minutes=20))
+        self.assertEqual(code, 1, out)                       # its session still runs: no restart
+        listing.write_text('[]', encoding='utf-8')
+        code, out = self.run_tool('run', at=T0 + timedelta(minutes=20))
+        self.assertEqual(code, 0, out)
+        self.assertIn('crash', out)
+        self.wait_for_log(1)
 
     def test_beat_after_restart_then_next_wave_restarts_again(self):
         self.config(restart_command=self.fake)
