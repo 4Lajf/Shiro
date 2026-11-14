@@ -31,7 +31,9 @@ check through tools/daytona/server_job.sh gate/status), local (a large readout o
 
 Files (under the autopilot folder's state/boxq/): in/<id>.json, running/<id>.json, done/<id>.json and
 done/<id>/result.json = {id, kind, class, detail, log, account, started, ended, spend_usd, ...}; class is passed,
-failed, infra, hold, stuck or ready. Machines get BOXQ_JOB=<id> (pool.py refuses to create one without a running job)
+failed, infra, hold, stuck or ready. A replay's and a comparison's result also has rows_hash at its top level (the
+sha256 of the sorted changed-rows list the chat reads; the train carries a reading over when it is equal) and
+changed_rows (how many). Machines get BOXQ_JOB=<id> (pool.py refuses to create one without a running job)
 and the job tag bq<id10> in their labels, so a job's machines are found and deleted by their exact labels.
 
 Exit codes: 0 fine (wait: passed or ready), 1 failed (wait: the job failed), 2 refused because the work is stopped,
@@ -702,6 +704,53 @@ def classify_boxes(run, label=''):
     return infra, crashed
 
 
+def _res_lines(folder):
+    """Every JSON line of a run's result files (<folder>/res-*.jsonl.gz), one at a time."""
+    import gzip
+    for f in sorted(Path(folder).glob('res-*.jsonl.gz')):
+        with gzip.open(str(f), 'rt', encoding='utf-8', errors='replace') as h:
+            for line in h:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    yield json.loads(line)
+                except ValueError:
+                    continue
+
+
+def _row_sig(j):
+    """A replay answer's delivered rows, as ab_diff.py / changed_detail.py compare them (kept as a short digest)."""
+    sig = '|'.join(str(r.get('btih') or (r.get('nzb') or {}).get('guid')) + str(r.get('file')) for r in j.get('rows') or [])
+    return hashlib.sha256(sig.encode('utf-8')).hexdigest()[:24]
+
+
+def replay_rows_hash(ctl_dir, arm_dir):
+    """(sha256 of the sorted changed-rows list, how many rows changed) of a replay: every answer in both arms whose
+    delivered rows differ (the list changed_detail.py prints for the chat), each as `<anilist id>/<episode> <control
+    rows> <arm rows>`; None when an arm has no result file. Equal hashes = the same rows changed the same way."""
+    if not list(Path(ctl_dir).glob('res-*.jsonl.gz')) or not list(Path(arm_dir).glob('res-*.jsonl.gz')):
+        return None, None
+    ctl = {(j.get('anilistId'), j.get('episode')): _row_sig(j) for j in _res_lines(ctl_dir)}
+    lines = []
+    for j in _res_lines(arm_dir):
+        k = (j.get('anilistId'), j.get('episode'))
+        if k in ctl and ctl[k] != _row_sig(j):
+            lines.append('%s/%s %s %s' % (k[0], k[1], ctl[k], _row_sig(j)))
+    lines.sort()
+    return hashlib.sha256('\n'.join(lines).encode('utf-8')).hexdigest(), len(lines)
+
+
+def parity_rows_hash(out):
+    """(sha256 of the sorted changed-rows list, how many) of a comparison: every row whose cause is not "same" (the
+    rows the chat reads), each as [id, cause, ours]; None when the run left no result file."""
+    if not list(Path(out).glob('res-*.jsonl.gz')):
+        return None, None
+    lines = sorted(json.dumps([j.get('id'), j.get('cause'), j.get('ours')], sort_keys=True, ensure_ascii=False)
+                   for j in _res_lines(out) if j.get('cause') != 'same')
+    return hashlib.sha256('\n'.join(lines).encode('utf-8')).hexdigest(), len(lines)
+
+
 def read_replay(out_root_dir, name, rc, phase):
     """ab.sh's two arms: <out>/<name>-ctl/run.json and <name>-arm/run.json, the report <name>.report.txt."""
     if rc == 3:
@@ -728,7 +777,10 @@ def read_replay(out_root_dir, name, rc, phase):
                        'rerun', **data)
     if rc not in (0, None):
         return outcome('infra', 'ab.sh exited %s with every shard at 0' % rc, **data)
-    return outcome('ready', 'both arms complete, every shard 0; the reading decides (%s)' % report.name, **data)
+    h, n = replay_rows_hash(Path(out_root_dir) / ('%s-ctl' % name), Path(out_root_dir) / ('%s-arm' % name))
+    data.update(rows_hash=h, changed_rows=n)
+    return outcome('ready', 'both arms complete, every shard 0; the reading decides (%s%s)' % (
+        report.name, ', %d changed rows' % n if n is not None else ''), **data)
 
 
 def read_parity(out, rc, phase):
@@ -746,7 +798,10 @@ def read_parity(out, rc, phase):
             return outcome('failed', 'crashed again on fresh machines (the item\'s code; read the box logs in %s)' % out, **data)
         return outcome(None, 'box(es) %s exited non-zero; pack shards %s rerun once' % (
             ', '.join('%s rc %s' % (s, r) for s, r, _ in crashed), ','.join(map(str, shards))), 'rerun', **data)
-    return outcome('ready', 'every shard 0; the reading decides', **data)
+    h, n = parity_rows_hash(out)
+    data.update(rows_hash=h, changed_rows=n)
+    return outcome('ready', 'every shard 0; the reading decides%s' % (
+        ' (%d rows not the same)' % n if n is not None else ''), **data)
 
 
 # The full check (server-driven).
@@ -1337,7 +1392,7 @@ class Queue:
             result['cancelled'] = True
         if data:
             for k in ('owed', 'reading_owed', 'report', 'excused', 'refused', 'failing_selftests', 'failing_index',
-                      'server_job', 'side', 'free_disk_gb', 'out'):
+                      'server_job', 'side', 'free_disk_gb', 'out', 'rows_hash', 'changed_rows'):
                 if k in data:
                     result[k] = data[k]
         job['state'] = 'done'
