@@ -72,7 +72,7 @@ class JoinAndLand(TrainCase):
         self.assertEqual(it['proof']['range_base'], self.server_base)
         proof = (self.adir / 'state' / 'proofs' / 'S1.log').read_text(encoding='utf-8')
         self.assertIn('GATE_EXIT=0', proof)
-        self.assertIn('JOB suite suite-S1-', proof)
+        self.assertIn('JOB suite %s on %s' % (next(s['job'] for s in subs if s['--kind'] == 'suite'), place[:12]), proof)
         self.assertEqual(self.git(self.server, 'for-each-ref', 'refs/train/'), '')   # deleted once landed
         self.assertEqual(self.worklist('check')[0], 0)
 
@@ -300,22 +300,39 @@ class FailuresAndReadings(TrainCase):
         inbox = (self.adir / 'state' / 'chats' / 'coordinator.inbox').read_text(encoding='utf-8')
         self.assertIn('compose job %s on %s is cancelled' % (compose, p['commit'][:12]), inbox)
 
-    def test_a_stuck_job_tells_the_coordinator_once_and_the_place_waits(self):
-        # 14 Nov: a job ended stuck, held or refused left its place waiting with nothing asked of anyone
+    def test_a_stuck_job_runs_again_twice_then_tells_the_coordinator_once_and_the_place_waits(self):
+        # 14 Nov: a job ended stuck, held or refused left its place waiting with nothing asked of anyone; and the
+        # queue keeps a finished job under its id, so only --arg again=N runs it again (council r1 seat 1 #13)
         self.plan(suite='pending')
         self.ready_item(self.server, 'S1', {'src/b.js': 'b\n'}, 'server-1')
         self.tick()
-        job = self.state()['places'][0]['jobs']['suite']
-        self.finish_job(job, 'stuck')
+        jobs = [self.state()['places'][0]['jobs']['suite']]
+        for n in (1, 2):
+            self.finish_job(jobs[-1], 'stuck')
+            out = self.tick()
+            jobs.append(self.state()['places'][0]['jobs']['suite'])
+            self.assertIn('a new run is submitted as %s (--arg again=%d' % (jobs[-1], n), out)
+            self.assertNotIn(jobs[-1], jobs[:-1], 'a new job id, not the finished one')
+        self.finish_job(jobs[-1], 'stuck')
         out = self.tick()
-        self.assertIn('its suite job %s ended stuck; the coordinator is told' % job, out)
+        self.assertIn('its suite job %s ended stuck; the coordinator is told' % jobs[-1], out)
         self.tick()
         inbox = (self.adir / 'state' / 'chats' / 'coordinator.inbox').read_text(encoding='utf-8')
-        self.assertEqual(inbox.count('suite job %s' % job), 1, 'told once, not every round')
-        self.assertIn('boxq.py submit', inbox)
+        self.assertEqual(inbox.count('suite job %s' % jobs[-1]), 1, 'told once, not every round')
+        self.assertIn('`train.py resubmit S1 suite`', inbox)
+        self.assertNotIn('set the place\'s job', inbox, 'the text names a command that exists')
+        subs = [json.loads(l) for l in (self.adir / 'fake-boxq-submits.jsonl').read_text().splitlines()]
+        self.assertEqual([s['args'].get('again') for s in subs if s['--kind'] == 'suite'], [None, '1', '2'])
         self.assertEqual([p['item'] for p in self.state()['places']], ['S1'], 'the place waits; nothing is its try')
         self.assertEqual(self.log(), [])
         self.assertFalse((self.adir / 'fake-boxq-cancels.jsonl').exists())
+        # the coordinator's new run: the place's job is the new one, and it lands once that passes
+        code, out = self.train('resubmit', 'S1', 'suite')
+        self.assertEqual(code, 0, out)
+        new = self.state()['places'][0]['jobs']['suite']
+        self.assertNotIn(new, jobs)
+        self.finish_job(new, 'passed')
+        self.assertIn('landed', self.tick())
 
     def test_a_job_that_ended_cancelled_is_submitted_again(self):
         self.plan(suite='pending')
