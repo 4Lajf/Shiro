@@ -204,6 +204,13 @@ def autopilot_dir():
 
 
 def app_repo():
+    """AUTOPILOT_APP_REPO, else config app_repo, else the checkout this kit folder sits in (as the other kit tools)."""
+    env = os.environ.get('AUTOPILOT_APP_REPO')
+    if env:
+        return Path(env)
+    cfg = read_config().get('app_repo')
+    if cfg:
+        return Path(cfg)
     return autopilot_dir().resolve().parents[2]
 
 

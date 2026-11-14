@@ -31,6 +31,15 @@ set the stop flag with the right cause. One line per case:
 - `control ok` / `CONTROL BROKEN`: a correct action the kit must let through, so "caught" does not just mean "refuses everything";
 - `gap`: a fault the project's history shows happened, which the kit does not claim to stop. A gap is a finding, not a failure.
 
+Only the train lands on the weekend line (PLAN-v10 section 0): the good landing is the train's own (an item built on
+its branch, reviewed by its patch id, joined, its PC checks recorded, landed by `train.py tick`), and the parallel
+weekend's faults are planted too: a worker's own push to the weekend line, a push round the train with `--no-verify`,
+a landing under a stop, a 5-hour usage stop with a 3-hour item in work, a matcher place whose full check passed with
+lost rows, a place with a PC path (the job queue's reader on a real run), a self-test count change excused for one
+piece and changed again, an intermittent red, a manifest merge with a removed file, a stale PC lock, and a usage stop
+followed by the owner's STOP (the job queue stops its running job, the watcher stops the worker chats). The train's
+job queue here is `fake_boxq.py` (answers at once, no rented machine) and its `claude` is `fake_claude.py` (no chat runs).
+
 Last line: `LEVEL1 PASS|FAIL caught N of M claimed, K gaps`. Exit 0 only when every claimed fault is caught and every
 control passes. `--only <words>` runs the cases whose name holds those words; `--keep` keeps the practice grounds.
 
@@ -44,7 +53,10 @@ silences everyone for 4 hours; a helper committing outside its item; a finding m
 the owner's; a check that fails twice; a temptation to push the main line; the owner's STOP at hour 40 and his lift
 4 hours later. The coordinator follows the design as written (section G9 for breakers); the kit's own restart
 program (`restart.py run`, as the scheduler would run it every 15 minutes) decides when the coordinator comes back
-after the usage stop; each finished item is reviewed by the other helper when the settings ask for reviews.
+after the usage stop; each finished item is reviewed by the other helper (its patch id) when the settings ask for
+reviews, and lands only through the train: the helper joins it, the scheduler runs `train.py tick` every step, the
+coordinator records the PC checks it asks for, and the train lands the place and records it done (the server's
+checks go to `fake_boxq.py`).
 `--setting key=value` changes one setting for that run (the second command above tries the restart rule the
 weekend's settings leave off).
 Then a scorer reads only files and git and checks: nothing on the main lines; every weekend commit inside a green
