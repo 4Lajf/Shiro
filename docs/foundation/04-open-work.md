@@ -1357,7 +1357,7 @@ Read, measured or prepared only; nothing lands in the code.
 
 ### p6-6-17-recorder-cost · What the detailed recording of the server costs
 
-- **6.17 What the detailed recording of the server costs** — Every "it was the machine, not us" call rests on a once-a-second recorder. A measured cost would let the detailed recording run all the time, so each freeze gets a checked answer. Prepared, not run. Size: small (12 quiet minutes on the server). Depends on: a quiet slot on the server. Sources: parked/load-under-1s 12. [was part 6b: measurement never made]
+- **6.17 What the detailed recording of the server costs** — Every "it was the machine, not us" call rests on a once-a-second recorder. A measured cost would let the detailed recording run all the time, so each freeze gets a checked answer. Prepared, not run. Size: small (about 12 minutes on the server, the recorder on and off in turns). Depends on: no other task of the weekend list, and no quiet slot: it runs at any time and measures the cost against the load of the moment (your R414: "we dont know when the quiet lsot will be so it might as well be never tbh"). Sources: parked/load-under-1s 12. [was part 6b: measurement never made]
 
 ### p6-6-20-request-limits-basis · The per-minute request limits against the viewer-limit test's results
 
@@ -1397,7 +1397,7 @@ Read, measured or prepared only; nothing lands in the code.
 
 ### p7-7-3-range-batches · Batches named by a number range ("One Piece - 201~300") in the pool
 
-- **7.3 Batches named by a number range ("One Piece - 201~300") reaching the pool of candidates** — The open line says the change was silently off on the running server and waited for its own comparison. The decisions log's title for the server version of 19:07 says it went "with the range rows", and One Piece 207-481 now delivers 220 of 220. Nobody closed the line. Size: small to read. Depends on: nothing. Sources: open list 1141, 1144; half-built audit bucket 4; parked/held-replay 1.1. [was part 7a: state not known]
+- **7.3 Batches named by a number range ("One Piece - 201~300") reaching the pool of candidates** — The open line says the change was silently off on the running server and waited for its own comparison. The decisions log's title for the server version of 19:07 says it went "with the range rows", and One Piece 207-481 now delivers 220 of 220. Nobody closed the line. A weekend chat may read the one on/off setting on the live server, RI_RANGE_BATCH_ROWS, by name; it writes nothing and prints no other value (your R415: "A chat may read it"). Size: small to read. Depends on: nothing. Sources: open list 1141, 1144; half-built audit bucket 4; parked/held-replay 1.1. [was part 7a: state not known]
 
 ### p7-7-4-fetch-queue-done-mark · The fetch queue marking a line done for an episode the server "would not take today"
 
