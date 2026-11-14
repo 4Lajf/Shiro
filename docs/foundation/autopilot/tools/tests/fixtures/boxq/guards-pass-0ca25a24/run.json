@@ -1,0 +1,145 @@
+{
+ "job": "ri-guards-bqd20c5edd25-0ca25a24-1114-1551",
+ "kind": "guards",
+ "commit": "0ca25a241e8fb31517aff3e601a13b8b2d0e3a6c",
+ "snapshot": "ari-app-node22-d0b3f18327",
+ "appArchiveSha256": "de302196f0c22bf5baeb5818548e5eb27f1172eb7351a27a40a062532e1bde87",
+ "excluded": [
+  ".github"
+ ],
+ "guardsCommit": "e4386f0d9af349fc6aabbd55ab282ec71fc7fb5e",
+ "guardsUncommitted": [],
+ "indexFixtureSha256": "4267bf96feac0d17c514b50576aea2683911d63e71f91fcbd0b38b3a2ca72648",
+ "sandboxIds": [
+  "8f84de15-fcb6-4299-81c6-6e4c8a329c36"
+ ],
+ "sweptAtEnd": 1,
+ "wall_s": 69,
+ "billed_s": 67.8,
+ "spend_usd": 0.006,
+ "boxes": {
+  "0": {
+   "box": 0,
+   "group": null,
+   "setup_s": 7.0,
+   "rc": "1",
+   "billed_s": 67.8
+  }
+ },
+ "guards": {
+  "verdict": "VERDICT FAIL",
+  "results": [
+   {
+    "name": "finder-moved",
+    "code": 0,
+    "ms": 156
+   },
+   {
+    "name": "harness-moved",
+    "code": 0,
+    "ms": 32
+   },
+   {
+    "name": "no-find-on-nyaa",
+    "code": 0,
+    "ms": 69
+   },
+   {
+    "name": "no-leech-text",
+    "code": 0,
+    "ms": 59
+   },
+   {
+    "name": "no-local-ranking",
+    "code": 0,
+    "ms": 31
+   },
+   {
+    "name": "original-files-unused",
+    "code": 0,
+    "ms": 66
+   },
+   {
+    "name": "plain-highlights",
+    "code": 0,
+    "ms": 599
+   },
+   {
+    "name": "shared-with-server",
+    "code": 0,
+    "ms": 36
+   },
+   {
+    "name": "fix-search-panel-fit",
+    "code": 0,
+    "ms": 31
+   },
+   {
+    "name": "poster-box",
+    "code": 0,
+    "ms": 43
+   },
+   {
+    "name": "card-kind",
+    "code": 0,
+    "ms": 145
+   },
+   {
+    "name": "usenet-setup-reachable",
+    "code": 0,
+    "ms": 31
+   },
+   {
+    "name": "web-search-drift",
+    "code": 1,
+    "ms": 57939
+   },
+   {
+    "name": "wiring-tabs-and-player",
+    "code": 0,
+    "ms": 35
+   },
+   {
+    "name": "wiring-episode-titles",
+    "code": 0,
+    "ms": 57
+   },
+   {
+    "name": "wiring-downloads",
+    "code": 0,
+    "ms": 31
+   },
+   {
+    "name": "wiring-delay-notices",
+    "code": 0,
+    "ms": 45
+   },
+   {
+    "name": "wiring-release-window",
+    "code": 0,
+    "ms": 32
+   },
+   {
+    "name": "wiring-autograb-and-source",
+    "code": 0,
+    "ms": 53
+   },
+   {
+    "name": "build-electron-pinned",
+    "code": 0,
+    "ms": 33
+   },
+   {
+    "name": "wiring-dates-and-errors",
+    "code": 0,
+    "ms": 68
+   },
+   {
+    "name": "wiring-lists-settings-rss",
+    "code": 0,
+    "ms": 48
+   }
+  ]
+ },
+ "complete": true
+}
