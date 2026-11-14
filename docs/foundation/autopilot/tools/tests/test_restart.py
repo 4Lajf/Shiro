@@ -37,7 +37,22 @@ class RestartTest(unittest.TestCase):
         self.fake = [sys.executable, '-c', 'import sys; print("fake coordinator started", sys.argv[1:])', 'hello']
 
     def tearDown(self):
-        self.tmp.cleanup()
+        self.remove_folder()
+
+    def remove_folder(self, wait_s=30):
+        """restart.py starts the coordinator detached, its output into state/restart-<n>.log; the fake one may still
+        hold that file for a moment after its line is in (on a busy PC: seconds), and Windows refuses to delete an
+        open file (WinError 32). The folder is removed once it lets go, within wait_s (14 Nov ~16:00 a full kit run
+        failed here; alone it passed). A second cleanup() removes what the first one left."""
+        end = time.time() + wait_s
+        while True:
+            try:
+                self.tmp.cleanup()
+                return
+            except PermissionError:
+                if time.time() > end:
+                    raise
+                time.sleep(0.2)
 
     def write_list(self, items, base=None):
         (self.adir / 'weekend-list.json').write_text(
@@ -316,6 +331,16 @@ class RestartTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn('restart 1 of 3', out)
         self.wait_for_log(1)
+
+    def test_a_coordinator_still_holding_its_log_does_not_break_the_clean_up(self):
+        # the fake keeps its log open 3 s after its line, as a slow exit on a busy PC does
+        self.config(restart_command=[sys.executable, '-c', 'import sys, time; print("fake coordinator started"); '
+                                     'sys.stdout.flush(); time.sleep(3)'])
+        self.beat(T0)
+        self.assertEqual(self.run_tool('run', at=T0 + timedelta(hours=6))[0], 0)
+        self.wait_for_log(1)
+        self.remove_folder()
+        self.assertFalse(Path(self.tmp.name).exists())
 
     def test_command_that_cannot_start_sets_stop(self):
         self.config(restart_command=[str(Path(self.tmp.name) / 'no-such-program.exe')])
