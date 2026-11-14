@@ -357,8 +357,8 @@ class FailuresAndReadings(TrainCase):
         inbox = (self.adir / 'state' / 'chats' / 'server-1.inbox').read_text(encoding='utf-8')
         self.assertIn(p['jobs']['replay'], inbox)
         (self.adir / 'state' / 'proofs').mkdir(parents=True, exist_ok=True)
-        (self.adir / 'state' / 'proofs' / 'R1.md').write_text('commit: %s\nreplay: %s\n' % (p['commit'], p['jobs']['replay']),
-                                                              encoding='utf-8')
+        (self.adir / 'state' / 'proofs' / 'R1.md').write_text('commit: %s\nreplay: %s\nverdict: accept\n'
+                                                              % (p['commit'], p['jobs']['replay']), encoding='utf-8')
         self.assertIn('landed', self.tick())
         self.assertEqual(self.list_items()['R1']['state'], 'done')
 
@@ -396,7 +396,7 @@ class FailuresAndReadings(TrainCase):
         p = self.state()['places'][1]
         job = p['jobs']['replay']
         (self.adir / 'state' / 'proofs').mkdir(parents=True, exist_ok=True)
-        (self.adir / 'state' / 'proofs' / 'R1.md').write_text('commit: %s\nreplay: %s\nread by name; 0 lost\n'
+        (self.adir / 'state' / 'proofs' / 'R1.md').write_text('commit: %s\nreplay: %s\nread by name; 0 lost\nverdict: accept\n'
                                                               % (p['commit'], job), encoding='utf-8')
         self.tick()
         self.assertEqual(self.state()['places'][1]['reading']['jobs']['replay'], job)
@@ -415,8 +415,8 @@ class FailuresAndReadings(TrainCase):
         self.tick()
         p = self.state()['places'][1]
         (self.adir / 'state' / 'proofs').mkdir(parents=True, exist_ok=True)
-        (self.adir / 'state' / 'proofs' / 'R1.md').write_text('commit: %s\nreplay: %s\n' % (p['commit'], p['jobs']['replay']),
-                                                              encoding='utf-8')
+        (self.adir / 'state' / 'proofs' / 'R1.md').write_text('commit: %s\nreplay: %s\nverdict: accept\n'
+                                                              % (p['commit'], p['jobs']['replay']), encoding='utf-8')
         self.tick()
         self.plan(**{'replay': 'ready', 'R1:replay:hash': 'h-2'})
         self.finish_job(self.state()['places'][0]['jobs']['suite'], 'failed')

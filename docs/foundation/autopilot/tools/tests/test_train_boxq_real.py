@@ -158,8 +158,8 @@ class RealQueue(TrainCase):
         self.assertIn('waits at the head for its first reading', out, 'the head is asked and waited for, not ejected')
         inbox = (self.adir / 'state' / 'chats' / 'matcher-1.inbox').read_text(encoding='utf-8')
         self.assertIn(replay, inbox)
-        (self.adir / 'state' / 'proofs' / 'M1.md').write_text('commit: %s\nreplay: %s\n' % (place['commit'], replay),
-                                                              encoding='utf-8')
+        (self.adir / 'state' / 'proofs' / 'M1.md').write_text('commit: %s\nreplay: %s\nverdict: accept\n'
+                                                              % (place['commit'], replay), encoding='utf-8')
         out = self.tick()
         full = re.search(r'full check submitted as (\S+)', out)
         self.assertTrue(full, out)
@@ -204,8 +204,14 @@ class RealQueue(TrainCase):
         self.assertIn(fc, inbox)
         self.assertIn('lostRows', inbox)
         self.assertEqual(len(self.state()['places']), 1, 'its own checks are in: the head waits for the reading, not ejected')
-        (self.adir / 'state' / 'proofs' / 'M1.md').write_text('commit: %s\nfullcheck: %s\nthe 3 lost rows read by name\n'
-                                                              % (place['commit'], fc), encoding='utf-8')
+        # the reading names each lost row with its approval class (council r2 seat 3 #1); with fewer rows named than
+        # the 3 the check lost it is still owed
+        md = self.adir / 'state' / 'proofs' / 'M1.md'
+        head = 'commit: %s\nfullcheck: %s\nthe lost rows read by name:\n' % (place['commit'], fc)
+        md.write_text(head + 'lost on-behalf: Detective Conan 1\nverdict: accept\n', encoding='utf-8')
+        self.assertNotIn('landed', self.tick())
+        md.write_text(head + 'lost on-behalf: Detective Conan 1\nlost on-behalf: Detective Conan 904\n'
+                             'lost owner: Pocket Monsters 5\nverdict: accept\n', encoding='utf-8')
         self.assertIn('landed', self.tick())
         self.assertEqual(self.remote_weekend(self.server_bare), place['commit'])
 
