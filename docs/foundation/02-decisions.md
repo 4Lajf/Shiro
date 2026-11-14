@@ -941,6 +941,8 @@ Your export of the choices page (`.local/foundation-choices/answers-2026-11-14-1
 
 - **Plan for the normal run, not for every failure: the weekend PC is taken as online and awake for the whole run (no planning for reboots, sleep, lost network or the machine going away); working beats perfect, so a part that works is shipped rather than perfected.** — "treat that the machine will be online for the entirety etc / like dont plan on every single opportunity you dont have to perfect you have to work / and working app is better than not ever built perfect app" (2026-11-14, 19:42) · R503 · STATE: KEPT (14 Nov 19:42: sent to every running chat; the round-2 brief names it)
 
+- **The coordinator answers every question a side chat asks; the side chats do not wait for him; the package is finished without his help.** — "okay so withjout my assitance do everything to cut the scope creep / answer questions what side chats may have always" (2026-11-14, 19:48) · R504 · STATE: KEPT (14 Nov 19:48: in the global rules file and its weekend-kit copy, beside R412)
+
 ## Replaced decisions (history)
 
 Decisions a later decision of yours changed. They are kept for the record; the areas above hold what stands today.
