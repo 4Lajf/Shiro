@@ -49,8 +49,9 @@ class AppOnMachines(TrainCase):
         self.assertEqual(self.remote_weekend(self.app_bare), place['commit'])
         self.assertNotIn('A1', self.inbox())                 # nothing asked of the coordinator: nothing was owed
         proof = (self.adir / 'state' / 'proofs' / 'A1.log').read_text(encoding='utf-8')
-        for line in ('TEST_EXIT=0', 'GUARDS_EXIT=0', 'WINDOWS_ONLY_EXIT=0', 'JOB apptest apptest-A1-', 'JOB guards guards-A1-',
-                     'PC windows-only: nothing owed'):
+        jobs = {s['--kind']: s['job'] for s in subs}
+        for line in ('TEST_EXIT=0', 'GUARDS_EXIT=0', 'WINDOWS_ONLY_EXIT=0', 'JOB apptest %s' % jobs['apptest'],
+                     'JOB guards %s' % jobs['guards'], 'PC windows-only: nothing owed'):
             self.assertIn(line, proof)
         self.assertEqual(self.list_items()['A1']['state'], 'done')
 
@@ -67,19 +68,40 @@ class AppOnMachines(TrainCase):
         self.assertIn('item A1: the rented machines passed its app test and guard checks on commit %s' % commit[:12], ask)
         self.assertIn(POLL, ask)
         self.assertIn('test:providers#5', ask)
-        self.assertIn('run-guards.mjs <the checkout> --only %s' % DRIFT, ask)
+        # a fresh checkout of exactly the place's commit, made by the train (council r1 seat 1 #5: not the train's own
+        # worktree, which every round resets)
+        co = self.adir / 'state' / 'train' / 'pc' / ('A1-%s' % commit[:12])
+        self.assertEqual(self.git(co, 'rev-parse', 'HEAD'), commit)
+        self.assertIn('run-guards.mjs %s --only %s' % (co.as_posix(), DRIFT), ask)
+        self.assertIn('the fresh checkout %s' % co.as_posix(), ask)
+        self.assertNotIn('wt-app', ask)
         self.assertIn('looks.py run', ask)                    # under the PC lock
-        self.assertIn('--kind windows-only --commit %s' % commit, ask)
+        self.assertIn('--kind windows-only --commit %s --checkout %s' % (commit, co.as_posix()), ask)
         self.tick('app')
         self.assertEqual(self.inbox().count('item A1: the rented machines'), 1)   # asked once
+        rec = lambda *extra: self.train('record', 'A1', '--kind', 'windows-only', '--log', self.pc_log(), '--exit', 0, *extra)
         # tied to the exact commit
-        code, out = self.train('record', 'A1', '--kind', 'windows-only', '--commit', self.app_base, '--log', self.pc_log(),
-                               '--exit', 0)
+        code, out = rec('--commit', self.app_base, '--checkout', co)
         self.assertEqual(code, 1, out)
         self.assertIn('run it again on', out)
-        code, out = self.train('record', 'A1', '--kind', 'windows-only', '--commit', commit, '--log', self.pc_log(),
-                               '--exit', 0)
+        # and to the checkout it ran in: named, at that commit, unchanged, not the train's worktree
+        code, out = rec('--commit', commit)
+        self.assertEqual(code, 1, out)
+        self.assertIn('--checkout', out)
+        code, out = rec('--commit', commit, '--checkout', self.adir / 'state' / 'train' / 'wt-app')
+        self.assertEqual(code, 1, out)
+        self.assertIn("the train's own worktree", out)
+        code, out = rec('--commit', commit, '--checkout', self.app)
+        self.assertEqual(code, 1, out)
+        self.assertIn("not at the place's commit", out)
+        (co / 'src' / 'a.js').write_text('changed\n', encoding='utf-8')
+        code, out = rec('--commit', commit, '--checkout', co)
+        self.assertEqual(code, 1, out)
+        self.assertIn('changed tracked files', out)
+        self.git(co, 'checkout', '--', 'src/a.js')
+        code, out = rec('--commit', commit, '--checkout', co)
         self.assertEqual(code, 0, out)
+        self.assertEqual(self.state('app')['places'][0]['pc']['windows-only']['checkout'], co.resolve().as_posix())
         out = self.tick('app')
         self.assertIn('landed', out)
         self.assertEqual(self.remote_weekend(self.app_bare), commit)
@@ -94,8 +116,9 @@ class AppOnMachines(TrainCase):
         commit = self.state('app')['places'][0]['commit']
         self.tick('app')
         self.tick('app')
+        co = self.adir / 'state' / 'train' / 'pc' / ('A1-%s' % commit[:12])
         code, out = self.train('record', 'A1', '--kind', 'windows-only', '--commit', commit, '--log', self.pc_log('red\n'),
-                               '--exit', 1)
+                               '--exit', 1, '--checkout', co)
         self.assertEqual(code, 0, out)
         out = self.tick('app')
         self.assertIn('item A1 left the train: its windows-only check failed', out)
