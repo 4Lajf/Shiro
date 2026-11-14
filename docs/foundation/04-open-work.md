@@ -1694,7 +1694,7 @@ The coordinator's own work on this PC before the weekend; `autopilot/weekend-lis
 
 - **10.32 What the paid runs of 14 Nov left behind** — On the live server: the side s27bb8b02 left unpacked (free disk 42.5 to 39.1 GB; "the next PASS packs it") and the job folder gate-28842cf1-1; on the account a5: the phantom ledger entry cfc72310 to close (`close_ledger_entry.py --account a5 --id cfc72310-... --seconds-from-job --write`). Sources: the coordinator's notes of 14 Nov (lines 347, 365, 377, 385). [was part 10: named on 14 Nov]
 
-- **10.33 The build plan's "Why a cut" corrected** — `.local/parallel/PLAN-final.md` still explains the minimum cut by a usage reading that no longer binds (you have other accounts); its "Left for the weekend" now names registry tasks by id. Sources: the coordinator's notes of 14 Nov (line 413). [was part 10: named on 14 Nov]
+- **10.33 The build plan's "Why a cut" corrected** — Done 14 Nov 16:44: the section now says the usage reason no longer holds and that Part E is built (read after the edit). Before: `.local/parallel/PLAN-final.md` still explained the minimum cut by a usage reading that no longer binds (you have other accounts); its "Left for the weekend" now names registry tasks by id. Sources: the coordinator's notes of 14 Nov (line 413). [was part 10: named on 14 Nov]
 
 ## E. Found during the weekend, waiting for your pick: 0 registry items
 

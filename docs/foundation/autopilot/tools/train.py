@@ -64,6 +64,9 @@ state/boxq/done/<id>/result.json (class passed|failed|infra|hold|stuck|ready). A
 read by name), owe the chat a reading: state/proofs/<item>.md with the lines "commit: <the
 place's commit>" and "<kind>: <job id>" for each such job. After a rebuild, a reading carries over when the new
 result's rows_hash (in result.json, or its "detail") equals the one read; it is logged in that file.
+A rebuild cancels the old commit's jobs that have no result yet (`boxq.py cancel <id> --why ...`: a queued one ends at
+once, a running one at boxq's next round, its machines deleted by boxq by their exact job labels; a full check once
+started on the server always finishes), and the new commit's checks are submitted in the same tick.
 Exit codes: 0 fine, 1 refused or failed, 2 stopped, 3 bad usage, 4 the tool itself broke (wait: see above).
 Environment: AUTOPILOT_DIR, AUTOPILOT_NOW, AUTOPILOT_APP_REPO, AUTOPILOT_SERVER_REPO, AUTOPILOT_CHAT, AUTOPILOT_BOXQ.
 """
@@ -895,6 +898,32 @@ def boxq_submit(adir, kind, repo_name, commit, item, control=None, prev=None):
     return words[-1][-1], None
 
 
+def boxq_cancel(adir, job, why):
+    """(ok, the line boxq printed): cancels a job through boxq, which deletes its machines by their job labels."""
+    args = [sys.executable, boxq_program(), 'cancel', job, '--why', why]
+    env = dict(os.environ, AUTOPILOT_DIR=str(adir))
+    env.pop('AUTOPILOT_CHAT', None)
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, encoding='utf-8', errors='replace', env=env, timeout=300)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, str(e)[:200]
+    line = ((r.stdout + r.stderr).strip().splitlines() or ['exit %d' % r.returncode])[-1][:200]
+    return r.returncode == 0, line
+
+
+def cancel_old_jobs(adir, place, onto):
+    """Before a place's commit is replaced: its jobs that have no result yet are cancelled through boxq."""
+    out = []
+    for k, job in sorted((place.get('jobs') or {}).items()):
+        if not job or result_of(adir, job) is not None:
+            continue
+        ok, line = boxq_cancel(adir, job, 'item %s was rebuilt onto %s: its old commit %s is no longer checked'
+                               % (place['item'], onto[:12], place['commit'][:12]))
+        out.append('item %s: its %s job %s on the old commit %s %s (%s)' % (
+            place['item'], k, job, place['commit'][:12], 'is cancelled' if ok else 'could not be cancelled', line))
+    return out
+
+
 # ---- places ----
 
 def windows_only_owed(adir, place):
@@ -1068,7 +1097,9 @@ def leave(adir, repo_name, state, place, why, try_counts=False, park=False):
 
 def rebuild(adir, repo_name, state, start_index, items):
     """Rebuilds the places from start_index onto the one before them (or the landed tip). A place that no longer
-    applies leaves back to its chat (not a try); 3 such conflicts with no landing between park it."""
+    applies leaves back to its chat (not a try); 3 such conflicts with no landing between park it. A rebuilt place's
+    old jobs with no result yet are cancelled through boxq. Returns the lines to say."""
+    out = []
     i = start_index
     while i < len(state['places']):
         p = state['places'][i]
@@ -1082,6 +1113,7 @@ def rebuild(adir, repo_name, state, start_index, items):
             leave(adir, repo_name, state, p, 'it no longer applies after the places ahead of it changed (%s)' % why,
                   park=streak >= CONFLICTS_PARK)
             continue
+        out += cancel_old_jobs(adir, p, onto)
         if p.get('reading'):
             p['read_before'] = dict(p['reading'].get('hashes') or {})
         p.pop('waiting_since', None)
@@ -1091,6 +1123,7 @@ def rebuild(adir, repo_name, state, start_index, items):
             inbox(adir, coordinator_name(adir), 'item %s was rebuilt and its patch id changed: start its re-review '
                   '(chats.py review %s)' % (p['item'], p['item']))
         i += 1
+    return out
 
 
 def head_ready(states):
@@ -1350,7 +1383,7 @@ def tick_repo(adir, repo_name):
                         dp = next(x for x in state['places'] if x['item'] == d)
                         leave(adir, repo_name, state, dp, 'item %s, which it is built on, left the train' % p['item'])
                     out.append('item %s left the train: its %s check failed' % (p['item'], '/'.join(bad)))
-                    rebuild(adir, repo_name, state, idx, items)
+                    out += rebuild(adir, repo_name, state, idx, items)
                     changed = True
                     break
         if stopped is None and state['places']:
@@ -1385,7 +1418,7 @@ def tick_repo(adir, repo_name):
                     dp = next(x for x in state['places'] if x['item'] == d)
                     leave(adir, repo_name, state, dp, 'item %s, which it is built on, left the train' % head['item'])
                 out.append('item %s was ejected from the head (not a try): %s' % (head['item'], why))
-                rebuild(adir, repo_name, state, 0, items)
+                out += rebuild(adir, repo_name, state, 0, items)
         # submit, ask, land
         for idx, p in enumerate(state['places']):
             st = place_state(adir, p)
@@ -1432,7 +1465,7 @@ def tick_repo(adir, repo_name):
                     out.append('item %s is ready but does not land: %s' % (head['item'], why))
                 else:
                     out.append(land(adir, repo_name, state, head))
-                    rebuild(adir, repo_name, state, 0, items)
+                    out += rebuild(adir, repo_name, state, 0, items)
         if stopped is not None:
             out.append('the work is stopped (%s): nothing is submitted, rebuilt or landed' % stopped.get('cause'))
         save_state(adir, repo_name, state)
@@ -1670,7 +1703,8 @@ def cmd_leave(adir, a):
             leave(adir, repo_name, state, next(x for x in state['places'] if x['item'] == d),
                   'item %s, which it is built on, left the train' % a.item)
         if stop_flag(adir) is None:
-            rebuild(adir, repo_name, state, idx, items)
+            for line in rebuild(adir, repo_name, state, idx, items):
+                say(line)
         save_state(adir, repo_name, state)
     finally:
         lock.release()
