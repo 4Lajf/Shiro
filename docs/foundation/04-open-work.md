@@ -66,10 +66,10 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 |---|---|---|
 | A. To build | 122 | 156 |
 | B. To build after your answer | 0 | 0 |
-| C. To read or measure | 184 | 220 |
+| C. To read or measure | 188 | 224 |
 | D. Set-up before the weekend, not weekend work | - | 31 |
 | E. Found during the weekend, waiting for your pick | - | 0 |
-| All | 306 (122 + 0 + 184) | 407 (156 + 0 + 220 + 31) |
+| All | 310 (122 + 0 + 188) | 411 (156 + 0 + 224 + 31) |
 
 **From the old parts to the sections** (registry items; each old part's count = A + B + C + D):
 
@@ -84,8 +84,8 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 | 7 (state not known) | 23 | 0 | 0 | 23 | 0 |
 | 8 (from the audits of 13 Nov) | 67 | 40 | 0 | 26 | 1 |
 | 9 (where work stopped on 13 Nov) | 52 | 22 | 0 | 17 | 13 |
-| 10 (named on 14 Nov) | 57 | 13 | 0 | 35 | 9 |
-| All | 407 | 156 | 0 | 220 | 31 |
+| 10 (named on 14 Nov) | 61 | 13 | 0 | 39 | 9 |
+| All | 411 | 156 | 0 | 224 | 31 |
 
 **One late change to know before reading.** The coordinator's log, written at 23:21, says the server's newest main line was not yet switched on. The open list's newest line, written after it, says it was switched on at 23:26 and that the server then restarted once by itself (items 2.1 and 3.8). This file follows the later source. Nothing that went live at 23:26 has been read since.
 
@@ -794,7 +794,7 @@ Clear work: built, checked and landed on the weekend line, one task at a time. U
 
 Each task waits for a choice of yours and stays parked until you answer; its question is on `autopilot/weekend-list.md` and on the choices page. Empty since 14 Nov 18:21: you answered every choice on the page; each task it held moved to section A or C, to section D (the coordinator's steps), or to `08-completed.md` (dropped or answered with nothing left).
 
-## C. To read or measure: 184 tasks, 220 registry items
+## C. To read or measure: 188 tasks, 224 registry items
 
 Read, measured or prepared only; nothing lands in the code.
 
@@ -1496,7 +1496,7 @@ Read, measured or prepared only; nothing lands in the code.
 
 ### p10-10-19-facts-52-56 · Five decisions of his found only in old notes (handbook 05, facts 52 to 56) checked against his own messages and written on the decisions page
 
-- **10.19 Five decisions of his known only from old notes** — Handbook 05, facts 52 to 56: AutoGrab best overall and most consistent with what the show already got (2026-11-01); the waste audit of 6 Nov approved as a batch ("Yes, fix them"); old-index releases from before the matcher moved never shown as stale ("Keep them hidden", 2026-11-06); the hidden test set: all 2,105 shows, two scores every time ("yeah", 2026-11-11); a bump in hardware when measurements show it is needed (2026-11-07). Each is checked against his raw messages and put on the decisions page. Size: small (my estimate). Depends on: nothing. Sources: handbook 05 lines 288-303; the coordinator's notes of 13 Nov (lines 170, 404). [was part 10: named on 14 Nov]
+- **10.19 Five decisions of his known only from old notes** — Handbook 05, facts 52 to 56: AutoGrab best overall and most consistent with what the show already got (2026-11-01); the waste audit of 6 Nov approved as a batch ("Yes, fix them"); old-index releases from before the matcher moved never shown as stale ("Keep them hidden", 2026-11-06); the hidden test set: all 2,105 shows, two scores every time ("yeah", 2026-11-11); a bump in hardware when measurements show it is needed (2026-11-07). Each is checked against his raw messages and put on the decisions page. Parked for after the weekend (R501/R502): its result is new rules on the decisions page, which is locked while the owner is away. Size: small (my estimate). Depends on: nothing. Sources: handbook 05 lines 288-303; the coordinator's notes of 13 Nov (lines 170, 404). [was part 10: named on 14 Nov]
 
 ### p10-10-20-lookup-guard-first-fetch · Why the lookup guard blocks a helper's first fetch of each address, and what fix keeps its purpose
 
@@ -1718,6 +1718,22 @@ Read, measured or prepared only; nothing lands in the code.
 ### p10-10-59-reviews-honour-based · Reviews are honour-based: nothing but the review file shows that another chat read the change
 
 - **10.59 Reviews are honour-based** — A review counts by its file (patch id, reviewer, verdict); nothing proves that a chat other than the worker read the change. As designed; read after the weekend whether any review of the weekend looks written by its own worker. Read after the weekend, not weekend work (R501, R502). Where: worklist.py done and train.py review_ok_for, the weekend's state/reviews/ files. Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 3, seat 3 (15 Nov), `.local/briefs/council-build-r3-seat3.md`. [part 10: named on 15 Nov]
+
+### p10-10-60-disk-pause-never-clears · A server disk pause that never clears sends each new matcher head out after 2 hours, and the places behind it are rebuilt each time
+
+- **10.60 A disk pause that never clears keeps sending matcher heads out** — While the server's full checks are paused for disk room and the pause never lifts, each new matcher head waits 2 hours and leaves (not a try), and the places behind it are rebuilt and checked again each time (bounded by the weekend; unlikely by the reviewers' reading: 44.5 GB free against the 30 GB floor). The fix named by the reviewers: refuse matcher joins, or tell the matcher chats to move on, while that pause holds. Read after the weekend, not weekend work (R501, R502). Where: train.py, the head's wait limit for a held full check, and boxq.py's disk pause. Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 4, seat 1 and seat 2 #2 (15 Nov), `.local/briefs/council-build-r4-seat1.md` and `.local/briefs/council-build-r4-seat2.md`. [part 10: named on 15 Nov]
+
+### p10-10-61-task-start-minutes · The scheduled tasks start on their own minutes: whether that held on the weekend PC
+
+- **10.61 The scheduled tasks' own start minutes, read on the weekend PC** — The watcher's and the train's tasks were made with no start time, so their rounds could start together. Built on 15 Nov: setup_pc.py gives each task its own start minute (the train on a minute ending in 0 or 5, the job queue 1 later, the watcher 2, the orders 3, the restart 4), and the watcher's landing check holds the train's lock; checked by the kit's tests only, never on a real scheduler. Left: read on the weekend PC the five tasks' next run times and whether the watcher's log shows a landing check that could not run for the lock. Read after the weekend, not weekend work (R501, R502). Where: setup_pc.py task_specs; `schtasks /Query /TN "<task>" /V /FO LIST` on the weekend PC; the weekend's state/watch.log. Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 4, seat 1 (15 Nov), `.local/briefs/council-build-r4-seat1.md`. [part 10: named on 15 Nov]
+
+### p10-10-62-hiccup-pushes-matcher-out · A brief network or server hiccup can push a good matcher item out of the train
+
+- **10.62 A brief hiccup can push a good matcher item out** — boxq.py clears a temporary full-check pause only after its wait for "under 40 vCPU of other work" on a5 (the lines that wait return before the clearing); while a5 drains (up to about 155 minutes behind a replay) the train counts the queued full check as stalled, and after 2 hours the head leaves (not a try) and the places behind it are rebuilt and checked again. The fix named by the reviewer: count it stalled only for a final or disk pause, or check and clear the pause before the a5 wait. Read after the weekend, not weekend work (R501, R502). Where: boxq.py about lines 2117-2138 and train.py's stalled-head rule. Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 4, seat 2 #1 (15 Nov), `.local/briefs/council-build-r4-seat2.md`. [part 10: named on 15 Nov]
+
+### p10-10-63-gone-worker-branches · The branches of worker chats that are gone still stand, while the branch cap counts only running chats
+
+- **10.63 A gone worker's branch can push the branch count past its cap** — A worker chat that is gone leaves its branch, and the watcher's branch cap counts only the chats running; after two usage stops, the new chats' branches for the handed-back tasks could pass the cap and trip the branch breaker (not probed by the reviewer). The fix named by the reviewer: the next chat reuses the old branch, or the branches of gone chats do not count. Read after the weekend, not weekend work (R501, R502). Where: watcher.py check_branches and chats.py where a gone worker's item is handed back. Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 4, seat 2 #4 (15 Nov), `.local/briefs/council-build-r4-seat2.md`. [part 10: named on 15 Nov]
 
 ## D. Set-up before the weekend, not weekend work: 31 registry items
 

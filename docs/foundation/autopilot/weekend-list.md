@@ -4,10 +4,10 @@ Made by worklist.py render from weekend-list.json. Do not edit by hand. The regi
 
 Started from: app not given, server not given.
 
-**306 tasks in three sections:**
+**310 tasks in three sections:**
 - To build: 122. Clear work: built, checked and landed on the weekend line, one item at a time.
 - To build after your answer: 0. Each waits for a choice of yours and stays parked until you answer; the question is under the item.
-- To read or measure: 184. Read, measured or prepared only; nothing lands in the code.
+- To read or measure: 188. Read, measured or prepared only; nothing lands in the code.
 
 ## To build (122)
 
@@ -625,7 +625,7 @@ Done means: Every card title reads with only the first word capitalised ("Prefer
 
 Nothing.
 
-## To read or measure (184)
+## To read or measure (188)
 
 ### read-open-work · Bring parts 1 to 7 of the open-work list up to date
 
@@ -1182,6 +1182,7 @@ Repo: none. Area: coordinator. Registry: 10.17.
 ### p10-10-19-facts-52-56 · Five decisions of his found only in old notes (handbook 05, facts 52 to 56) checked against his own messages and written on the decisions page
 
 Repo: app. Area: coordinator. Registry: 10.19.
+State: parked: For after the weekend (R501/R502): its result is new rules on the decisions page, which is locked while the owner is .
 
 ### p10-10-20-lookup-guard-first-fetch · Why the lookup guard blocks a helper's first fetch of each address, and what fix keeps its purpose
 
@@ -1385,9 +1386,29 @@ State: parked: For after the weekend: a minor finding of the council on the buil
 Repo: none. Area: coordinator. Registry: 10.59.
 State: parked: For after the weekend: a minor finding of the council on the build, round 3 (15 Nov), not weekend work (R501: the scope .
 
+### p10-10-60-disk-pause-never-clears · A server disk pause that never clears sends each new matcher head out after 2 hours, and the places behind it are rebuilt each time
+
+Repo: none. Area: coordinator. Registry: 10.60.
+State: parked: For after the weekend: a minor finding of the council on the build, round 4 (15 Nov), not weekend work (R501: the scope .
+
+### p10-10-61-task-start-minutes · The scheduled tasks start on their own minutes: whether that held on the weekend PC
+
+Repo: none. Area: coordinator. Registry: 10.61.
+State: parked: For after the weekend: a minor finding of the council on the build, round 4 (15 Nov), not weekend work (R501: the scope .
+
+### p10-10-62-hiccup-pushes-matcher-out · A brief network or server hiccup can push a good matcher item out of the train
+
+Repo: none. Area: coordinator. Registry: 10.62.
+State: parked: For after the weekend: a minor finding of the council on the build, round 4 (15 Nov), not weekend work (R501: the scope .
+
+### p10-10-63-gone-worker-branches · The branches of worker chats that are gone still stand, while the branch cap counts only running chats
+
+Repo: none. Area: coordinator. Registry: 10.63.
+State: parked: For after the weekend: a minor finding of the council on the build, round 4 (15 Nov), not weekend work (R501: the scope .
+
 ## Progress
 
-284 to do, 0 being worked on, 0 done, 22 parked (the 0 to build after your answer are parked until you answer).
+283 to do, 0 being worked on, 0 done, 27 parked (the 0 to build after your answer are parked until you answer).
 
 ## Being worked on (0)
 
@@ -1397,10 +1418,11 @@ Nothing.
 
 Nothing.
 
-## Parked during the work (22)
+## Parked during the work (27)
 
 | Item | What | Who | Done means | Why parked (tries) |
 |---|---|---|---|---|
+| p10-10-19-facts-52-56 | Five decisions of his found only in old notes (handbook 05, facts 52 to 56) checked against his own messages and written on the decisions page | coordinator | Each of the five is on the decisions page with his words, or marked not found, by name. | For after the weekend (R501/R502): its result is new rules on the decisions page, which is locked while the owner is away. (0) |
 | p10-10-38-packing-wait-uses-a-try | A packing re-run that ends "wait" uses up one of the packing tries, and two such pauses hold every full check until cleared | coordinator | Whether it happened during the weekend, with the log lines that show it, and the change named; nothing built. | For after the weekend: a minor finding of the council on the build, round 2 (14 Nov), not weekend work (R501: the scope is frozen; R502: such cases are fine unless they stop the weekend, land unchecked work, lose work or spend without limit). (0) |
 | p10-10-39-replay-control-crash-counts | A replay whose control side (the earlier version) crashes twice is counted against the task, not against the machine | coordinator | Whether it happened during the weekend, with the log lines that show it, and the change named; nothing built. | For after the weekend: a minor finding of the council on the build, round 2 (14 Nov), not weekend work (R501: the scope is frozen; R502: such cases are fine unless they stop the weekend, land unchecked work, lose work or spend without limit). (0) |
 | p10-10-40-wait-endings-not-swept | Jobs that end "wait" are neither cleaned away nor limited in number | coordinator | Whether it happened during the weekend, with the log lines that show it, and the change named; nothing built. | For after the weekend: a minor finding of the council on the build, round 2 (14 Nov), not weekend work (R501: the scope is frozen; R502: such cases are fine unless they stop the weekend, land unchecked work, lose work or spend without limit). (0) |
@@ -1423,3 +1445,7 @@ Nothing.
 | p10-10-57-lost-count-result-lines-only | The count of lost rows is read only from the result's "lost N rows" lines | coordinator | Whether it happened during the weekend, with the log lines that show it, and the change named; nothing built. | For after the weekend: a minor finding of the council on the build, round 3 (15 Nov), not weekend work (R501: the scope is frozen; R502: such cases are fine unless they stop the weekend, land unchecked work, lose work or spend without limit). (0) |
 | p10-10-58-replay-hash-one-arm | The replay's changed-rows hash leaves out answers that are in one arm only | coordinator | Whether it happened during the weekend, with the log lines that show it, and the change named; nothing built. | For after the weekend: a minor finding of the council on the build, round 3 (15 Nov), not weekend work (R501: the scope is frozen; R502: such cases are fine unless they stop the weekend, land unchecked work, lose work or spend without limit). (0) |
 | p10-10-59-reviews-honour-based | Reviews are honour-based: nothing but the review file shows that another chat read the change | coordinator | Whether it happened during the weekend, with the log lines that show it, and the change named; nothing built. | For after the weekend: a minor finding of the council on the build, round 3 (15 Nov), not weekend work (R501: the scope is frozen; R502: such cases are fine unless they stop the weekend, land unchecked work, lose work or spend without limit). (0) |
+| p10-10-60-disk-pause-never-clears | A server disk pause that never clears sends each new matcher head out after 2 hours, and the places behind it are rebuilt each time | coordinator | Whether it happened during the weekend, with the log lines that show it, and the change named; nothing built. | For after the weekend: a minor finding of the council on the build, round 4 (15 Nov), not weekend work (R501: the scope is frozen; R502: such cases are fine unless they stop the weekend, land unchecked work, lose work or spend without limit). (0) |
+| p10-10-61-task-start-minutes | The scheduled tasks start on their own minutes: whether that held on the weekend PC | coordinator | The five tasks' start minutes as read on the weekend PC, and any landing check that could not run, by name; nothing built. | For after the weekend: a minor finding of the council on the build, round 4 (15 Nov), not weekend work (R501: the scope is frozen; R502: such cases are fine unless they stop the weekend, land unchecked work, lose work or spend without limit). (0) |
+| p10-10-62-hiccup-pushes-matcher-out | A brief network or server hiccup can push a good matcher item out of the train | coordinator | Whether it happened during the weekend, with the log lines that show it, and the change named; nothing built. | For after the weekend: a minor finding of the council on the build, round 4 (15 Nov), not weekend work (R501: the scope is frozen; R502: such cases are fine unless they stop the weekend, land unchecked work, lose work or spend without limit). (0) |
+| p10-10-63-gone-worker-branches | The branches of worker chats that are gone still stand, while the branch cap counts only running chats | coordinator | Whether it happened during the weekend, with the log lines that show it, and the change named; nothing built. | For after the weekend: a minor finding of the council on the build, round 4 (15 Nov), not weekend work (R501: the scope is frozen; R502: such cases are fine unless they stop the weekend, land unchecked work, lose work or spend without limit). (0) |
