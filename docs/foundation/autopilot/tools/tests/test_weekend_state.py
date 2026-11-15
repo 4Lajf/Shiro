@@ -52,7 +52,7 @@ class SetUpThenAStateCommit(unittest.TestCase):
         (self.adir / 'weekend-list.json').write_text(json.dumps(listing, indent=1), encoding='utf-8')
         for f in ('config.json', 'red-lines.json', 'weekend-list.md'):
             shutil.copy2(KIT / f, self.adir / f)
-        (self.adir / 'ledger.jsonl').write_text('', encoding='utf-8')
+        # no ledger.jsonl: the ledger is made during the weekend, so master does not track it (round 4, seat 3)
         for f in ('03-state.md', '04-open-work.md'):
             (self.app / 'docs' / 'foundation' / f).write_text('# %s\n' % f, encoding='utf-8')
         (self.app / '.gitignore').write_text('docs/foundation/autopilot/state/\n', encoding='utf-8')
@@ -140,14 +140,18 @@ class SetUpThenAStateCommit(unittest.TestCase):
 
         # the README's hourly state commit, from the main checkout
         readme = (KIT / 'README.md').read_text(encoding='utf-8')
-        m = re.search(r'`(git commit -m "Hourly state \[autopilot-state\]" -- [^`]+)`', readme)
-        self.assertIsNotNone(m, 'the README names the hourly state commit')
-        commit = shlex.split(m.group(1))
+        m = re.search(r'`(git add -- [^`&]+?) && (git commit -m "Hourly state \[autopilot-state\]" -- [^`]+)`', readme)
+        self.assertIsNotNone(m, 'the README names the hourly state commit, its git add first')
+        add, commit = shlex.split(m.group(1)), shlex.split(m.group(2))
+        self.assertEqual(tuple(add[add.index('--') + 1:]), STATE_FILES)
         self.assertEqual(tuple(commit[commit.index('--') + 1:]), STATE_FILES)
-        with open(self.adir / 'ledger.jsonl', 'a', encoding='utf-8') as f:
+        self.assertEqual(self.git(self.app, 'ls-files', '--', STATE_FILES[0]), '', 'the ledger is new on weekend-state')
+        with open(self.adir / 'ledger.jsonl', 'a', encoding='utf-8') as f:     # the weekend's first ledger entry
             f.write('{"id": "L0001"}\n')
-        code, out = self.run_cmd(commit)
-        self.assertEqual(code, 0, out)
+        for step in (add, commit):                                            # a && b: the commit only after the add
+            code, out = self.run_cmd(step)
+            self.assertEqual(code, 0, '%s: %s' % (' '.join(step), out))
+        self.assertIn('ledger.jsonl', self.git(self.app, 'show', '--name-only', '--format=', 'weekend-state'))
 
         self.assertEqual(self.git(self.app, 'log', '-1', '--format=%s', 'weekend-state'), 'Hourly state [autopilot-state]')
         with mock.patch.dict(os.environ, self.env):
