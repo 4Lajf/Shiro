@@ -1196,7 +1196,12 @@ def closing_lines(paths: dict, a, done: list, ok: bool, pf_code, hard: dict | No
     out.append('Done:')
     out += [f'  - {d}' for d in done]
     out.append(f'Next, in this order (all from the app repo, {mb.posix(app)}):')
-    n = 0
+    n = 1
+    # Claude starts no chat in a folder nobody has trusted yet ("Workspace not trusted"): the readiness check's real
+    # background chat, and every weekend chat, need it. Accepting that prompt is the owner's own step (15 Nov clean unpack).
+    out.append(f'  {n}. Open Claude once in the app folder and accept its "trust this folder" prompt, then close it '
+               '(a chat cannot start in an untrusted folder); then run this set-up again with --no-clone:')
+    out.append(f'       cd /d "{app}" && claude')
     if not a.schedule:
         n += 1
         out.append(f'  {n}. Make the five scheduled tasks (restart after a usage stop, the watcher, his orders page, the job queue, the trains):')
