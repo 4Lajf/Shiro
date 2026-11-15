@@ -4,10 +4,10 @@ Made by worklist.py render from weekend-list.json. Do not edit by hand. The regi
 
 Started from: app not given, server not given.
 
-**300 tasks in three sections:**
+**306 tasks in three sections:**
 - To build: 122. Clear work: built, checked and landed on the weekend line, one item at a time.
 - To build after your answer: 0. Each waits for a choice of yours and stays parked until you answer; the question is under the item.
-- To read or measure: 178. Read, measured or prepared only; nothing lands in the code.
+- To read or measure: 184. Read, measured or prepared only; nothing lands in the code.
 
 ## To build (122)
 
@@ -625,7 +625,7 @@ Done means: Every card title reads with only the first word capitalised ("Prefer
 
 Nothing.
 
-## To read or measure (178)
+## To read or measure (184)
 
 ### read-open-work · Bring parts 1 to 7 of the open-work list up to date
 
@@ -1355,9 +1355,39 @@ State: parked: For after the weekend: a minor finding of the council on the buil
 Repo: none. Area: coordinator. Registry: 10.53.
 State: parked: For after the weekend: a minor finding of the council on the build, round 2 (14 Nov), not weekend work (R501: the scope .
 
+### p10-10-54-lost-counts-added · The full check's two counts of lost rows (fullpos and pk) are added together, so a row lost in both and named once falls short
+
+Repo: none. Area: coordinator. Registry: 10.54.
+State: parked: For after the weekend: a minor finding of the council on the build, round 3 (15 Nov), not weekend work (R501: the scope .
+
+### p10-10-55-lost-rows-where · The ask for a reading of lost rows does not say where the lost rows are listed
+
+Repo: none. Area: coordinator. Registry: 10.55.
+State: parked: For after the weekend: a minor finding of the council on the build, round 3 (15 Nov), not weekend work (R501: the scope .
+
+### p10-10-56-setup-coordinator-start · The set-up's last step starts the coordinator without its name and its settings file
+
+Repo: none. Area: coordinator. Registry: 10.56.
+State: parked: For after the weekend: a minor finding of the council on the build, round 3 (15 Nov), not weekend work (R501: the scope .
+
+### p10-10-57-lost-count-result-lines-only · The count of lost rows is read only from the result's "lost N rows" lines
+
+Repo: none. Area: coordinator. Registry: 10.57.
+State: parked: For after the weekend: a minor finding of the council on the build, round 3 (15 Nov), not weekend work (R501: the scope .
+
+### p10-10-58-replay-hash-one-arm · The replay's changed-rows hash leaves out answers that are in one arm only
+
+Repo: none. Area: coordinator. Registry: 10.58.
+State: parked: For after the weekend: a minor finding of the council on the build, round 3 (15 Nov), not weekend work (R501: the scope .
+
+### p10-10-59-reviews-honour-based · Reviews are honour-based: nothing but the review file shows that another chat read the change
+
+Repo: none. Area: coordinator. Registry: 10.59.
+State: parked: For after the weekend: a minor finding of the council on the build, round 3 (15 Nov), not weekend work (R501: the scope .
+
 ## Progress
 
-284 to do, 0 being worked on, 0 done, 16 parked (the 0 to build after your answer are parked until you answer).
+284 to do, 0 being worked on, 0 done, 22 parked (the 0 to build after your answer are parked until you answer).
 
 ## Being worked on (0)
 
@@ -1367,7 +1397,7 @@ Nothing.
 
 Nothing.
 
-## Parked during the work (16)
+## Parked during the work (22)
 
 | Item | What | Who | Done means | Why parked (tries) |
 |---|---|---|---|---|
@@ -1387,3 +1417,9 @@ Nothing.
 | p10-10-51-handback-no-commits-named | An item handed back from a worker that died does not say that its commits are kept in refs/train/<item> | coordinator | Whether it happened during the weekend, with the log lines that show it, and the change named; nothing built. | For after the weekend: a minor finding of the council on the build, round 2 (14 Nov), not weekend work (R501: the scope is frozen; R502: such cases are fine unless they stop the weekend, land unchecked work, lose work or spend without limit). (0) |
 | p10-10-52-exceptions-entry-not-tied | An entry in the self-test exceptions is not tied to the item that wrote it | coordinator | Whether it happened during the weekend, with the log lines that show it, and the change named; nothing built. | For after the weekend: a minor finding of the council on the build, round 2 (14 Nov), not weekend work (R501: the scope is frozen; R502: such cases are fine unless they stop the weekend, land unchecked work, lose work or spend without limit). (0) |
 | p10-10-53-bench2-no-inbox | Benchmark level 2 does not read the coordinator's inbox | coordinator | Whether it happened during the weekend, with the log lines that show it, and the change named; nothing built. | For after the weekend: a minor finding of the council on the build, round 2 (14 Nov), not weekend work (R501: the scope is frozen; R502: such cases are fine unless they stop the weekend, land unchecked work, lose work or spend without limit). (0) |
+| p10-10-54-lost-counts-added | The full check's two counts of lost rows (fullpos and pk) are added together, so a row lost in both and named once falls short | coordinator | Whether it happened during the weekend, with the log lines that show it, and the change named; nothing built. | For after the weekend: a minor finding of the council on the build, round 3 (15 Nov), not weekend work (R501: the scope is frozen; R502: such cases are fine unless they stop the weekend, land unchecked work, lose work or spend without limit). (0) |
+| p10-10-55-lost-rows-where | The ask for a reading of lost rows does not say where the lost rows are listed | coordinator | Whether it happened during the weekend, with the log lines that show it, and the change named; nothing built. | For after the weekend: a minor finding of the council on the build, round 3 (15 Nov), not weekend work (R501: the scope is frozen; R502: such cases are fine unless they stop the weekend, land unchecked work, lose work or spend without limit). (0) |
+| p10-10-56-setup-coordinator-start | The set-up's last step starts the coordinator without its name and its settings file | coordinator | Whether it happened during the weekend, with the log lines that show it, and the change named; nothing built. | For after the weekend: a minor finding of the council on the build, round 3 (15 Nov), not weekend work (R501: the scope is frozen; R502: such cases are fine unless they stop the weekend, land unchecked work, lose work or spend without limit). (0) |
+| p10-10-57-lost-count-result-lines-only | The count of lost rows is read only from the result's "lost N rows" lines | coordinator | Whether it happened during the weekend, with the log lines that show it, and the change named; nothing built. | For after the weekend: a minor finding of the council on the build, round 3 (15 Nov), not weekend work (R501: the scope is frozen; R502: such cases are fine unless they stop the weekend, land unchecked work, lose work or spend without limit). (0) |
+| p10-10-58-replay-hash-one-arm | The replay's changed-rows hash leaves out answers that are in one arm only | coordinator | Whether it happened during the weekend, with the log lines that show it, and the change named; nothing built. | For after the weekend: a minor finding of the council on the build, round 3 (15 Nov), not weekend work (R501: the scope is frozen; R502: such cases are fine unless they stop the weekend, land unchecked work, lose work or spend without limit). (0) |
+| p10-10-59-reviews-honour-based | Reviews are honour-based: nothing but the review file shows that another chat read the change | coordinator | Whether it happened during the weekend, with the log lines that show it, and the change named; nothing built. | For after the weekend: a minor finding of the council on the build, round 3 (15 Nov), not weekend work (R501: the scope is frozen; R502: such cases are fine unless they stop the weekend, land unchecked work, lose work or spend without limit). (0) |

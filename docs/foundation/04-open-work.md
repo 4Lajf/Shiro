@@ -66,10 +66,10 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 |---|---|---|
 | A. To build | 122 | 156 |
 | B. To build after your answer | 0 | 0 |
-| C. To read or measure | 178 | 214 |
+| C. To read or measure | 184 | 220 |
 | D. Set-up before the weekend, not weekend work | - | 31 |
 | E. Found during the weekend, waiting for your pick | - | 0 |
-| All | 300 (122 + 0 + 178) | 401 (156 + 0 + 214 + 31) |
+| All | 306 (122 + 0 + 184) | 407 (156 + 0 + 220 + 31) |
 
 **From the old parts to the sections** (registry items; each old part's count = A + B + C + D):
 
@@ -84,8 +84,8 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 | 7 (state not known) | 23 | 0 | 0 | 23 | 0 |
 | 8 (from the audits of 13 Nov) | 67 | 40 | 0 | 26 | 1 |
 | 9 (where work stopped on 13 Nov) | 52 | 22 | 0 | 17 | 13 |
-| 10 (named on 14 Nov) | 51 | 13 | 0 | 29 | 9 |
-| All | 401 | 156 | 0 | 214 | 31 |
+| 10 (named on 14 Nov) | 57 | 13 | 0 | 35 | 9 |
+| All | 407 | 156 | 0 | 220 | 31 |
 
 **One late change to know before reading.** The coordinator's log, written at 23:21, says the server's newest main line was not yet switched on. The open list's newest line, written after it, says it was switched on at 23:26 and that the server then restarted once by itself (items 2.1 and 3.8). This file follows the later source. Nothing that went live at 23:26 has been read since.
 
@@ -794,7 +794,7 @@ Clear work: built, checked and landed on the weekend line, one task at a time. U
 
 Each task waits for a choice of yours and stays parked until you answer; its question is on `autopilot/weekend-list.md` and on the choices page. Empty since 14 Nov 18:21: you answered every choice on the page; each task it held moved to section A or C, to section D (the coordinator's steps), or to `08-completed.md` (dropped or answered with nothing left).
 
-## C. To read or measure: 178 tasks, 214 registry items
+## C. To read or measure: 184 tasks, 220 registry items
 
 Read, measured or prepared only; nothing lands in the code.
 
@@ -1694,6 +1694,30 @@ Read, measured or prepared only; nothing lands in the code.
 ### p10-10-53-bench2-no-inbox · Benchmark level 2 does not read the coordinator's inbox
 
 - **10.53 Benchmark level 2 does not read the coordinator's inbox** — The simulated weekend (bench level 2) runs a coordinator that never reads its inbox; the bench README says so. Read after the weekend, not weekend work (R501, R502). Where: bench/level2_simulated.py and bench/README.md. Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 2, seat 3 (14 Nov), `.local/briefs/council-build-r2-seat3.md`. [part 10: named on 14 Nov]
+
+### p10-10-54-lost-counts-added · The full check's two counts of lost rows (fullpos and pk) are added together, so a row lost in both and named once falls short
+
+- **10.54 The lost-row counts of the two sets are added together** — The train adds the full check's two lost-row counts (fullpos and pk); a row lost in both sets and named once in the reading falls one short, so a correct reading is not accepted and the head leaves after 2 hours (not a try). The fix named by the reviewers: give the count per set in the reading's ask. Read after the weekend, not weekend work (R501, R502). Where: train.py lost_count (about line 944) and reading_ask. Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 3, seat 1 #3 and seat 2 (15 Nov), `.local/briefs/council-build-r3-seat1.md` and `.local/briefs/council-build-r3-seat2.md`. [part 10: named on 15 Nov]
+
+### p10-10-55-lost-rows-where · The ask for a reading of lost rows does not say where the lost rows are listed
+
+- **10.55 The lost-rows ask does not say where the rows are** — Neither the inbox line nor the kit README says that the full check's lost rows are listed in its verdict/ folder (recall-lost-*.jsonl), so the worker has to find them. Read after the weekend, not weekend work (R501, R502). Where: train.py reading_ask (about line 1748) and the kit README section on readings. Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 3, seat 2 (15 Nov), `.local/briefs/council-build-r3-seat2.md`. [part 10: named on 15 Nov]
+
+### p10-10-56-setup-coordinator-start · The set-up's last step starts the coordinator without its name and its settings file
+
+- **10.56 The set-up starts the coordinator without -n coordinator --settings** — The closing list of setup_pc.py prints `claude --model ...` for the coordinator without `-n coordinator --settings <its settings>`, so a coordinator started that way has no AUTOPILOT_CHAT; the kit README section 4 (about line 65) gives the right command, and a coordinator reads its inbox with `chats.py inbox coordinator` anyway. Read after the weekend, not weekend work (R501, R502). Where: setup_pc.py closing_lines (about line 1210) and the kit README section 4. Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 3, seat 2 (15 Nov), `.local/briefs/council-build-r3-seat2.md`. [part 10: named on 15 Nov]
+
+### p10-10-57-lost-count-result-lines-only · The count of lost rows is read only from the result's "lost N rows" lines
+
+- **10.57 The lost-row count is read only from the result's lines** — lost_count reads the number of lost rows only from the result's "lost N rows" lines; with no verdict file there is no count, and a reading can then be accepted without naming any row. Read after the weekend, not weekend work (R501, R502). Where: train.py lost_count (about line 944) and the full check's verdict files. Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 3, seat 3 (15 Nov), `.local/briefs/council-build-r3-seat3.md`. [part 10: named on 15 Nov]
+
+### p10-10-58-replay-hash-one-arm · The replay's changed-rows hash leaves out answers that are in one arm only
+
+- **10.58 The replay's changed-rows hash leaves out one-arm answers** — The hash that lets a replay's reading carry over after a rebuild leaves out answers present in only one of the two arms, so a rebuilt place can carry over a reading although those answers changed. Read after the weekend, not weekend work (R501, R502). Where: boxq.py replay_rows_hash (about line 802). Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 3, seat 3 (15 Nov), `.local/briefs/council-build-r3-seat3.md`. [part 10: named on 15 Nov]
+
+### p10-10-59-reviews-honour-based · Reviews are honour-based: nothing but the review file shows that another chat read the change
+
+- **10.59 Reviews are honour-based** — A review counts by its file (patch id, reviewer, verdict); nothing proves that a chat other than the worker read the change. As designed; read after the weekend whether any review of the weekend looks written by its own worker. Read after the weekend, not weekend work (R501, R502). Where: worklist.py done and train.py review_ok_for, the weekend's state/reviews/ files. Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 3, seat 3 (15 Nov), `.local/briefs/council-build-r3-seat3.md`. [part 10: named on 15 Nov]
 
 ## D. Set-up before the weekend, not weekend work: 31 registry items
 

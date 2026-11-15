@@ -10639,6 +10639,180 @@
    "proof_needed": "measure",
    "done_means": "Whether it happened during the weekend, with the log lines that show it, and the change named; nothing built.",
    "parked_why": "For after the weekend: a minor finding of the council on the build, round 2 (14 Nov), not weekend work (R501: the scope is frozen; R502: such cases are fine unless they stop the weekend, land unchecked work, lose work or spend without limit)."
+  },
+  {
+   "state": "parked",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "Nothing is changed by this task: it is read after the weekend"
+   ],
+   "id": "p10-10-54-lost-counts-added",
+   "title": "The full check's two counts of lost rows (fullpos and pk) are added together, so a row lost in both and named once falls short",
+   "registry": [
+    "10.54"
+   ],
+   "decisions": [
+    "R501",
+    "R502"
+   ],
+   "repo": "none",
+   "owner": "coordinator",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 1,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "After the weekend, read-only: train.py lost_count (about line 944) and reading_ask read on the main line; whether the weekend's own logs show it happening (named by job, place or time); the smallest change named. Written to the ledger; commit \"none\".",
+   "proof_needed": "measure",
+   "done_means": "Whether it happened during the weekend, with the log lines that show it, and the change named; nothing built.",
+   "parked_why": "For after the weekend: a minor finding of the council on the build, round 3 (15 Nov), not weekend work (R501: the scope is frozen; R502: such cases are fine unless they stop the weekend, land unchecked work, lose work or spend without limit)."
+  },
+  {
+   "state": "parked",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "Nothing is changed by this task: it is read after the weekend"
+   ],
+   "id": "p10-10-55-lost-rows-where",
+   "title": "The ask for a reading of lost rows does not say where the lost rows are listed",
+   "registry": [
+    "10.55"
+   ],
+   "decisions": [
+    "R501",
+    "R502"
+   ],
+   "repo": "none",
+   "owner": "coordinator",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 1,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "After the weekend, read-only: train.py reading_ask (about line 1748) and the kit README section on readings read on the main line; whether the weekend's own logs show it happening (named by job, place or time); the smallest change named. Written to the ledger; commit \"none\".",
+   "proof_needed": "measure",
+   "done_means": "Whether it happened during the weekend, with the log lines that show it, and the change named; nothing built.",
+   "parked_why": "For after the weekend: a minor finding of the council on the build, round 3 (15 Nov), not weekend work (R501: the scope is frozen; R502: such cases are fine unless they stop the weekend, land unchecked work, lose work or spend without limit)."
+  },
+  {
+   "state": "parked",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "Nothing is changed by this task: it is read after the weekend"
+   ],
+   "id": "p10-10-56-setup-coordinator-start",
+   "title": "The set-up's last step starts the coordinator without its name and its settings file",
+   "registry": [
+    "10.56"
+   ],
+   "decisions": [
+    "R501",
+    "R502"
+   ],
+   "repo": "none",
+   "owner": "coordinator",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 1,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "After the weekend, read-only: setup_pc.py closing_lines (about line 1210) and the kit README section 4 read on the main line; whether the weekend's own logs show it happening (named by job, place or time); the smallest change named. Written to the ledger; commit \"none\".",
+   "proof_needed": "measure",
+   "done_means": "Whether it happened during the weekend, with the log lines that show it, and the change named; nothing built.",
+   "parked_why": "For after the weekend: a minor finding of the council on the build, round 3 (15 Nov), not weekend work (R501: the scope is frozen; R502: such cases are fine unless they stop the weekend, land unchecked work, lose work or spend without limit)."
+  },
+  {
+   "state": "parked",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "Nothing is changed by this task: it is read after the weekend"
+   ],
+   "id": "p10-10-57-lost-count-result-lines-only",
+   "title": "The count of lost rows is read only from the result's \"lost N rows\" lines",
+   "registry": [
+    "10.57"
+   ],
+   "decisions": [
+    "R501",
+    "R502"
+   ],
+   "repo": "none",
+   "owner": "coordinator",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 1,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "After the weekend, read-only: train.py lost_count (about line 944) and the full check's verdict files read on the main line; whether the weekend's own logs show it happening (named by job, place or time); the smallest change named. Written to the ledger; commit \"none\".",
+   "proof_needed": "measure",
+   "done_means": "Whether it happened during the weekend, with the log lines that show it, and the change named; nothing built.",
+   "parked_why": "For after the weekend: a minor finding of the council on the build, round 3 (15 Nov), not weekend work (R501: the scope is frozen; R502: such cases are fine unless they stop the weekend, land unchecked work, lose work or spend without limit)."
+  },
+  {
+   "state": "parked",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "Nothing is changed by this task: it is read after the weekend"
+   ],
+   "id": "p10-10-58-replay-hash-one-arm",
+   "title": "The replay's changed-rows hash leaves out answers that are in one arm only",
+   "registry": [
+    "10.58"
+   ],
+   "decisions": [
+    "R501",
+    "R502"
+   ],
+   "repo": "none",
+   "owner": "coordinator",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 1,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "After the weekend, read-only: boxq.py replay_rows_hash (about line 802) read on the main line; whether the weekend's own logs show it happening (named by job, place or time); the smallest change named. Written to the ledger; commit \"none\".",
+   "proof_needed": "measure",
+   "done_means": "Whether it happened during the weekend, with the log lines that show it, and the change named; nothing built.",
+   "parked_why": "For after the weekend: a minor finding of the council on the build, round 3 (15 Nov), not weekend work (R501: the scope is frozen; R502: such cases are fine unless they stop the weekend, land unchecked work, lose work or spend without limit)."
+  },
+  {
+   "state": "parked",
+   "attempts": 0,
+   "try_limit": 2,
+   "may_touch_red": [],
+   "must_not_touch": [
+    "Nothing is changed by this task: it is read after the weekend"
+   ],
+   "id": "p10-10-59-reviews-honour-based",
+   "title": "Reviews are honour-based: nothing but the review file shows that another chat read the change",
+   "registry": [
+    "10.59"
+   ],
+   "decisions": [
+    "R501",
+    "R502"
+   ],
+   "repo": "none",
+   "owner": "coordinator",
+   "colour": "read",
+   "section": "read",
+   "size_hours": 1,
+   "size_note": "estimate, not measured",
+   "paths": [],
+   "check": "After the weekend, read-only: worklist.py done and train.py review_ok_for, the weekend's state/reviews/ files read on the main line; whether the weekend's own logs show it happening (named by job, place or time); the smallest change named. Written to the ledger; commit \"none\".",
+   "proof_needed": "measure",
+   "done_means": "Whether it happened during the weekend, with the log lines that show it, and the change named; nothing built.",
+   "parked_why": "For after the weekend: a minor finding of the council on the build, round 3 (15 Nov), not weekend work (R501: the scope is frozen; R502: such cases are fine unless they stop the weekend, land unchecked work, lose work or spend without limit)."
   }
  ]
 }
