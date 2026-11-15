@@ -92,8 +92,8 @@
       "why": "the old global rules mislead a fresh start; the handbook's claude-home/CLAUDE.md is installed instead (the old file only with --with-history, as old-pc-archive/claude-home/old-global-rules.md)"
     },
     {
-      "what": "{home}/behavior-bench, {home}/rec-ledger.jsonl",
-      "why": "no page or packed script uses them"
+      "what": "{home}/rec-ledger.jsonl",
+      "why": "no page or packed script uses it (the behaviour benchmark beside it travels with --with-history since 15 Nov: task p5-5-79 runs it)"
     },
     {
       "what": "{home}/projects/D--Projekty-anime-release-index/memory (the server chats' memory)",
@@ -2929,6 +2929,80 @@
         {
           "page": "app:docs/foundation/autopilot/README.md",
           "find": "final-decisions-audit-2026-11-11/measure/fix_count.py"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/code-reduction/file-safety",
+      "to": "repos-local/Shiru/.local/code-reduction/file-safety",
+      "why": "the code-reduction chat's file-safety folder, among them the three written guard checks (hb9-guard-snippet.txt, r2-guard-snippet.txt, uc6-guard-snippet.txt) the code-reduction parking note points to; task p4-4-19 names where each check is (added 15 Nov after the third fresh-copy audit: a weekend task reads it)",
+      "group": "base",
+      "measured_mb": 1.38,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/weekend-list.json",
+          "find": ".local/code-reduction/file-safety/"
+        }
+      ]
+    },
+    {
+      "from": "{home}/behavior-bench",
+      "to": "old-pc-archive/claude-home/behavior-bench",
+      "why": "the behaviour benchmark for chats (run.py, scenarios.json, its two self-tests, field_scan.py, the runs of 11 Nov and the field scans) that task p5-5-79 runs again; history only, beside the repos, never where a chat loads it (added 15 Nov after the third fresh-copy audit: a weekend task reads it)",
+      "group": "history",
+      "exclude": [
+        "__pycache__/**"
+      ],
+      "measured_mb": 1.91,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/weekend-list.json",
+          "find": "old-pc-archive/claude-home/behavior-bench/"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/held-replay/hashes-known-20261112-1849.examples.jsonl",
+      "to": "repos-local/Shiru/.local/held-replay/hashes-known-20261112-1849.examples.jsonl",
+      "why": "the One Piece examples the \"onepiece\" step of held-replay/tools/slot_after_round12.sh hands to hashes_known_run.sh; one of task p6-6-6's three counts (added 15 Nov after the third fresh-copy audit: a weekend task reads it)",
+      "group": "base",
+      "measured_mb": 0.0,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/weekend-list.json",
+          "find": "hashes-known-20261112-1849.examples.jsonl"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/held-replay",
+      "to": "repos-local/Shiru/.local/held-replay",
+      "why": "the 13 Nov stale snapshot held-replay/tools/stale_table.py reads (the stale step list, the r294 cause list and the morning run of the live version); tasks p8-8-7, p8-8-31, p8-8-32, p8-8-54 and p9-9-25 (added 15 Nov after the third fresh-copy audit: a weekend task reads it; the server tools make it again, live)",
+      "group": "base",
+      "include": [
+        "stale-step-*.json",
+        "r294-cause-*.json",
+        "r294-all-box/run/**"
+      ],
+      "max_file_mb": 25,
+      "measured_mb": 22.53,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/weekend-list.json",
+          "find": ".local/held-replay/r294-all-box/run/"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/held-replay/usenet-screen-triage-2026-11-11.txt",
+      "to": "repos-local/Shiru/.local/held-replay/usenet-screen-triage-2026-11-11.txt",
+      "why": "the 11 Nov triage of the Usenet screen that task p5-5-9 names (added 15 Nov after the third fresh-copy audit: a weekend task reads it)",
+      "group": "base",
+      "measured_mb": 0.01,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/weekend-list.json",
+          "find": "usenet-screen-triage-2026-11-11.txt"
         }
       ]
     }

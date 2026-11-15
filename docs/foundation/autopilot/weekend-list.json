@@ -23,7 +23,7 @@
     "electron/src/main/dialog.js",
     "electron/src/preload/preload.js",
     "package.json",
-    "common/components/EpisodeList.svelte",
+    "common/modals/details/components/EpisodeList.svelte",
     "common/modals/UpdateModal.svelte",
     "common/routes/settings/tabs/ChangelogTab.svelte"
    ],
@@ -65,7 +65,7 @@
     "scripts/*-selftest.mjs",
     "common/**/*.selftest.mjs",
     "package.json",
-    "common/components/EpisodeList.svelte",
+    "common/modals/details/components/EpisodeList.svelte",
     "common/modals/UpdateModal.svelte",
     "common/routes/settings/tabs/ChangelogTab.svelte"
    ],
@@ -382,7 +382,7 @@
     "test/reason-codes-1113.test.mjs"
    ],
    "start_from": "commit 097108b1 on branch claude/server-answers-1113 (suite on a rented machine: 1,479 pass, 0 fail)",
-   "check": "A commit on the server repo's weekend line tagged [item:server-reason-codes]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0); plus a before-and-after read of the audit's named episodes from the replay (.local/held-replay/rc-replay-20261113-1523.json, in the copy) saved as --seen. Not deployed.",
+   "check": "A commit on the server repo's weekend line tagged [item:server-reason-codes]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0); plus a before-and-after read of the audit's named episodes from the replay (the app repo's .local/held-replay/rc-replay-20261113-1523.json, in the copy) saved as --seen. Not deployed.",
    "proof_needed": "log",
    "done_means": "An answer's reason is the real cause; its checks pass and the named episodes read right before and after. Not live.",
    "proof_marker": [
@@ -807,7 +807,7 @@
     "src/live/answer-verdict.mjs",
     "test/*.test.mjs"
    ],
-   "check": "A commit on the server repo's weekend line tagged [item:p3-3-6b-deleted-still-delivered]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0). Not deployed (red line 15). Plus a before-and-after read of the 34 named episodes from the dry run .local/held-replay/r295-dryrun-20261113-0808.json, saved as --seen.",
+   "check": "A commit on the server repo's weekend line tagged [item:p3-3-6b-deleted-still-delivered]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0). Not deployed (red line 15). Plus a before-and-after read of the 34 named episodes from the dry run in the app repo's .local/held-replay/r295-dryrun-20261113-0808.json, saved as --seen.",
    "proof_needed": "log",
    "seen": "cannot be seen until deployed: stays 'tests only'",
    "done_means": "For the 34 named episodes (Kinnikuman: Kinnikusei Oui Soudatsu-hen 1-13 and 15-23, Sekai Douwa Anime Zenshuu 1-5 and 7-9, Pocket Monsters Sun & Moon 117, 122, 126, one hidden-test episode) the stored answer no longer names the deleted download as delivered; checks pass. Not live.",
@@ -1286,7 +1286,7 @@
    "after_why": "A matcher version is built on top of the one before it; matcher-next-version and matcher-later-seasons come first. p4-4-8 too, a code link found on 14 Nov: the start commit a9c38bbb uses 82edf44e's per-file lengths (measuredPerFile, needsPerFileLengths) and does not apply without it.",
    "done_means": "Pokemon's first series and Monogatari Series Second Season 6 deliver in a replay of the version built on today's; full check passed; not switched on.",
    "paths_note": "src/live/pipeline.mjs added for the parallel weekend (PLAN-v10 section 0): the start commit 7459f968 changes it. .env.example stays forbidden (red line 15).",
-   "start_from_note": "When the start commit 7459f968 is rebuilt onto the weekend base (PLAN-final.md point 5): its .env.example hunks are dropped (red line 15; this item's own \"if a piece needs a new switch, it has none; the switch is left out\"), and its RI_EXACT_SINGLES read in src/live/pipeline.mjs is made unconditional: the option (exactSinglesPastLimit: true) is always passed, with no process.env read. The three content tests (no-shiru-paths, no-committed-secrets, env-example) run on the rebuilt start commit; a file outside this item's paths or behind a red line parks it."
+   "start_from_note": "When the start commit 7459f968 is rebuilt onto the weekend base (the app repo's .local/parallel/PLAN-final.md, point 5): its .env.example hunks are dropped (red line 15; this item's own \"if a piece needs a new switch, it has none; the switch is left out\"), and its RI_EXACT_SINGLES read in src/live/pipeline.mjs is made unconditional: the option (exactSinglesPastLimit: true) is always passed, with no process.env read. The three content tests (no-shiru-paths, no-committed-secrets, env-example) run on the rebuilt start commit; a file outside this item's paths or behind a red line parks it."
   },
   {
    "state": "todo",
@@ -1346,7 +1346,7 @@
     "why": "dropped for the parallel weekend (PLAN-v10 section 0, noted under R407): its own reason was only \"one matcher version at a time\" / \"same version line\", which the train keeps by landing one place at a time; no decision of the owner is behind it. A chat that finds a real code dependency while building adds the link back and writes a ledger line."
    },
    "paths_note": "src/live/pipeline.mjs added for the parallel weekend (PLAN-v10 section 0): the start commit 414de354 changes it. .env.example stays forbidden (red line 15).",
-   "start_from_note": "When the start commit 414de354 is rebuilt onto the weekend base (PLAN-final.md point 5): its .env.example hunks are dropped (red line 15; this item's own \"if a piece needs a new switch, it has none; the switch is left out\"), and its RI_CURATED_OVERSIZE read in src/live/pipeline.mjs is made unconditional: the option (curatedYieldsToSize: true) is always passed, with no process.env read. The three content tests (no-shiru-paths, no-committed-secrets, env-example) run on the rebuilt start commit; a file outside this item's paths or behind a red line parks it."
+   "start_from_note": "When the start commit 414de354 is rebuilt onto the weekend base (the app repo's .local/parallel/PLAN-final.md, point 5): its .env.example hunks are dropped (red line 15; this item's own \"if a piece needs a new switch, it has none; the switch is left out\"), and its RI_CURATED_OVERSIZE read in src/live/pipeline.mjs is made unconditional: the option (curatedYieldsToSize: true) is always passed, with no process.env read. The three content tests (no-shiru-paths, no-committed-secrets, env-example) run on the rebuilt start commit; a file outside this item's paths or behind a red line parks it."
   },
   {
    "state": "todo",
@@ -1423,7 +1423,7 @@
     "test/*.test.mjs",
     "test/lib/**"
    ],
-   "check": "A commit on the server repo's weekend line tagged [item:p4-4-11-list-maker-given]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0); and a comparison of the lists of 300 recorded episodes before and after, 0 different. Not deployed (red line 15). The capacity chat's notes with its 300-episode comparison (its tool and run logs; the list of the 300 episodes is `data/harness/tmp/load/pass/pairs-orders300.txt`) are in the copy, in the server repo's `.local/capacity/` (fetched back from the owner's pixeldrain storage on 13 Nov at 22:34 and equal, by size and checksum, to what was uploaded there at 18:47).",
+   "check": "A commit on the server repo's weekend line tagged [item:p4-4-11-list-maker-given]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0); and a comparison of the lists of 300 recorded episodes before and after, 0 different. Not deployed (red line 15). The capacity chat's notes with its 300-episode comparison (its tool and run logs; the list of the 300 episodes is `data/harness/tmp/load/pass/pairs-orders300.txt`) are in the copy, in the server repo's `.local/capacity/` (fetched back from the owner's pixeldrain storage on 13 Nov at 22:34 and equal, by size and checksum, to what was uploaded there at 18:47). Its launcher `.local/capacity/tools/pass_launch.sh` runs on rented account a4 unless told otherwise, and a4 is out of credit: set the rented account (SHIRU_POOL_ACCOUNTS=a5 or a6) before running it.",
    "seen": "cannot be seen until deployed: stays 'tests only'",
    "proof_needed": "log",
    "proof_marker": [
@@ -1492,7 +1492,7 @@
     "test/*.test.mjs",
     "test/lib/**"
    ],
-   "check": "A commit on the server repo's weekend line tagged [item:p4-4-12-list-file]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0); plus the 300-episode comparison of the choice from the file against the server's own (five settings), the 9 that differ in a count explained. Not deployed (red line 15). The capacity chat's notes with its 300-episode comparison (its tool and run logs; the list of the 300 episodes is `data/harness/tmp/load/pass/pairs-orders300.txt`) are in the copy, in the server repo's `.local/capacity/` (fetched back from the owner's pixeldrain storage on 13 Nov at 22:34 and equal, by size and checksum, to what was uploaded there at 18:47).",
+   "check": "A commit on the server repo's weekend line tagged [item:p4-4-12-list-file]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0); plus the 300-episode comparison of the choice from the file against the server's own (five settings), the 9 that differ in a count explained. Not deployed (red line 15). The capacity chat's notes with its 300-episode comparison (its tool and run logs; the list of the 300 episodes is `data/harness/tmp/load/pass/pairs-orders300.txt`) are in the copy, in the server repo's `.local/capacity/` (fetched back from the owner's pixeldrain storage on 13 Nov at 22:34 and equal, by size and checksum, to what was uploaded there at 18:47). Its launcher `.local/capacity/tools/pass_launch.sh` runs on rented account a4 unless told otherwise, and a4 is out of credit: set the rented account (SHIRU_POOL_ACCOUNTS=a5 or a6) before running it.",
    "seen": "cannot be seen until deployed: stays 'tests only'",
    "proof_needed": "log",
    "proof_marker": [
@@ -1933,7 +1933,7 @@
     "FULLCHECK_EXIT=0"
    ],
    "done_means": "Of the 42 test episodes, the 16 read-but-unproven posts each delivered or named with why; the 228 \"no seeders\" Usenet rows counted again; full check passed; not switched on.",
-   "files_in_copy": "In the copy (added after the confirming audit of 13 Nov): the second list of dead torrents with Usenet posts: the server repo's `data/rebuild/dead-usenet2-2026-11-10.tsv`."
+   "files_in_copy": "In the copy (added after the confirming audit of 13 Nov): the second list of dead torrents with Usenet posts: the server repo's `data/rebuild/dead-usenet2-2026-11-10.tsv`. In the copy (added after the third fresh-copy audit of 15 Nov): the 11 Nov triage of the Usenet screen: the app repo's `.local/held-replay/usenet-screen-triage-2026-11-11.txt`."
   },
   {
    "state": "todo",
@@ -2128,6 +2128,7 @@
    "size_hours": 6,
    "paths": [
     "src/live/tiers.mjs",
+    "src/live/targets.mjs",
     "src/live/site-gate.mjs",
     "src/live/metadata-overlay.mjs",
     "src/live/scoreboard.mjs",
@@ -2262,6 +2263,7 @@
    "size_hours": 3,
    "paths": [
     "common/modules/torrent.js",
+    "common/modules/stageReplay.js",
     "common/modules/seasonal/grab/enqueue.js",
     "common/modules/notification/manager.js",
     "scripts/*-selftest.mjs",
@@ -4711,7 +4713,9 @@
    "state": "todo",
    "attempts": 0,
    "try_limit": 2,
-   "may_touch_red": [],
+   "may_touch_red": [
+    "deploy/coolify/Caddyfile"
+   ],
    "must_not_touch": [],
    "id": "p3-3-27-cloudflare-ranges",
    "title": "The server's Cloudflare address list removed as a whole",
@@ -4732,9 +4736,11 @@
     "src/**",
     "scripts/vps-server.mjs",
     "test/*.test.mjs",
-    "docs/**"
+    "docs/**",
+    "deploy/coolify/Caddyfile"
    ],
-   "paths_note": "Named by area from the registry text on 14 Nov; the exact files were not read for this item. A protected file it needs is named under may_touch_red by the coordinator (R383) before the work starts.",
+   "paths_note": "Named by area from the registry text on 14 Nov; the exact files were not read for this item. A protected file it needs is named under may_touch_red by the coordinator (R383) before the work starts. Added 15 Nov (third fresh-copy audit): the Cloudflare range list itself stands in deploy/coolify/Caddyfile (its @via-cloudflare block), so that file is named here and under may_touch_red.",
+   "may_touch_red_why": "The Cloudflare range list the item removes (R459) is the @via-cloudflare block of deploy/coolify/Caddyfile; only that block and what reads it change. Nothing is deployed (red line 15).",
    "check": "A commit on the server repo's weekend line tagged [item:p3-3-27-cloudflare-ranges]; a proof log with GATE_EXIT=0 from tools/daytona/gate-commit.sh on that exact commit (handbook 04, job b: suite 0 fail, container test 0; pass marker GATE_EXIT=0). Not deployed (red line 15).",
    "proof_marker": [
     "GATE_EXIT=0"
@@ -6836,7 +6842,8 @@
    "paths": [],
    "check": "Each of the five named with the file it is in today (or \"not found\"): download hand-over on both systems, the graphics safety line, the update check's one line, the check that the five kept original files equal the original app's, the poster-size check; and that registering them is a change in the guard checks folder beside the app repo (`shiru-guards`), a third repo the weekend's gate cannot check (so not built this weekend). Written into the ledger with --read-from; commit \"none\".",
    "proof_needed": "measure",
-   "done_means": "The five checks found and named; registering them waits for a pick."
+   "done_means": "The five checks found and named; registering them waits for a pick.",
+   "files_in_copy": "In the copy (added after the third fresh-copy audit of 15 Nov): the three written guard checks' snippets: the app repo's `.local/code-reduction/file-safety/` (hb9-guard-snippet.txt, r2-guard-snippet.txt, uc6-guard-snippet.txt), the files the parking note `.local/coordinator-audit-2026-11-12/parked/code-reduction.md` points to."
   },
   {
    "state": "todo",
@@ -7590,7 +7597,8 @@
    "paths": [],
    "check": "With the ready tools, through the heavy-job lock: One Piece downloads in the candidate pools; how many episodes \"Usenet post kept\" and \"better seeded\" touch; the dry run of the deletion-mark repair (dry run only, nothing written). Written into the ledger with --read-from the saved output; commit \"none\".",
    "proof_needed": "measure",
-   "done_means": "The three counts."
+   "done_means": "The three counts.",
+   "files_in_copy": "In the copy (added after the third fresh-copy audit of 15 Nov): the One Piece examples the \"onepiece\" step of `held-replay/tools/slot_after_round12.sh` reads: the app repo's `.local/held-replay/hashes-known-20261112-1849.examples.jsonl`."
   },
   {
    "state": "todo",
@@ -8647,7 +8655,8 @@
    "after": [
     "p9-9-25-stale-count"
    ],
-   "after_why": "Its own text: \"After the stale causes are repaired (8d)\"."
+   "after_why": "Its own text: \"After the stale causes are repaired (8d)\".",
+   "files_in_copy": "In the copy (added after the third fresh-copy audit of 15 Nov): the 13 Nov stale snapshot `held-replay/tools/stale_table.py` reads: the app repo's `.local/held-replay/stale-step-20261113-1340.json`, `.local/held-replay/r294-cause-20261113-0813.json` and `.local/held-replay/r294-all-box/run/` (the server tools make it again on the live server)."
   },
   {
    "state": "todo",
@@ -8746,7 +8755,8 @@
    "after": [
     "matcher-next-version"
    ],
-   "after_why": "The rows are judged on the next version's replay, not the live one."
+   "after_why": "The rows are judged on the next version's replay, not the live one.",
+   "files_in_copy": "In the copy (added after the third fresh-copy audit of 15 Nov): the 13 Nov stale snapshot `held-replay/tools/stale_table.py` reads: the app repo's `.local/held-replay/stale-step-20261113-1340.json`, `.local/held-replay/r294-cause-20261113-0813.json` and `.local/held-replay/r294-all-box/run/` (the server tools make it again on the live server)."
   },
   {
    "state": "todo",
@@ -8770,7 +8780,8 @@
    "paths": [],
    "check": "The cause read on the 74 (24 delivered again on 13 Nov), with five named examples and the source of each fact. Written to the ledger. Commit \"none\".",
    "proof_needed": "measure",
-   "done_means": "A cause for the 74, or the ones without one named."
+   "done_means": "A cause for the 74, or the ones without one named.",
+   "files_in_copy": "In the copy (added after the third fresh-copy audit of 15 Nov): the 13 Nov stale snapshot `held-replay/tools/stale_table.py` reads: the app repo's `.local/held-replay/stale-step-20261113-1340.json`, `.local/held-replay/r294-cause-20261113-0813.json` and `.local/held-replay/r294-all-box/run/` (the server tools make it again on the live server)."
   },
   {
    "state": "todo",
@@ -8840,7 +8851,8 @@
    "paths": [],
    "check": "Each of the 23 by name, matched to its row of the stale table (.local/held-replay/stale-table-20261113.txt: cut at 75, never asked, not held, other), or named as unexplained. Written to the ledger. Commit \"none\".",
    "proof_needed": "measure",
-   "done_means": "Every one of the 23 with its cause, or named as unexplained."
+   "done_means": "Every one of the 23 with its cause, or named as unexplained.",
+   "files_in_copy": "In the copy (added after the third fresh-copy audit of 15 Nov): the 13 Nov stale snapshot `held-replay/tools/stale_table.py` reads: the app repo's `.local/held-replay/stale-step-20261113-1340.json`, `.local/held-replay/r294-cause-20261113-0813.json` and `.local/held-replay/r294-all-box/run/` (the server tools make it again on the live server)."
   },
   {
    "state": "todo",
@@ -9046,7 +9058,8 @@
     "p8-8-30-unasked-downloads",
     "matcher-later-seasons"
    ],
-   "after_why": "It counts again after the two search repairs."
+   "after_why": "It counts again after the two search repairs.",
+   "files_in_copy": "In the copy (added after the third fresh-copy audit of 15 Nov): the 13 Nov stale snapshot `held-replay/tools/stale_table.py` reads: the app repo's `.local/held-replay/stale-step-20261113-1340.json`, `.local/held-replay/r294-cause-20261113-0813.json` and `.local/held-replay/r294-all-box/run/` (the server tools make it again on the live server)."
   },
   {
    "state": "todo",
@@ -9769,7 +9782,8 @@
      }
     ],
     "moved": "14 Nov 18:21: moved from parked to read or measure on his answers W33"
-   }
+   },
+   "files_in_copy": "In the copy (added after the third fresh-copy audit of 15 Nov): the benchmark itself, packed with --with-history: `old-pc-archive/claude-home/behavior-bench/` beside the repos (run.py, scenarios.json, selftest_checks.py, selftest_runner.py, field_scan.py, the runs of 11 Nov in runs/ and the field scans in field/); on the old PC it was `~/.claude/behavior-bench`."
   },
   {
    "state": "todo",
