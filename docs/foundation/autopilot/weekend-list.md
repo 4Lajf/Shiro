@@ -4,10 +4,10 @@ Made by worklist.py render from weekend-list.json. Do not edit by hand. The regi
 
 Started from: app not given, server not given.
 
-**310 tasks in three sections:**
+**306 tasks in three sections:**
 - To build: 122. Clear work: built, checked and landed on the weekend line, one item at a time.
 - To build after your answer: 0. Each waits for a choice of yours and stays parked until you answer; the question is under the item.
-- To read or measure: 188. Read, measured or prepared only; nothing lands in the code.
+- To read or measure: 184. Read, measured or prepared only; nothing lands in the code.
 
 ## To build (122)
 
@@ -625,7 +625,7 @@ Done means: Every card title reads with only the first word capitalised ("Prefer
 
 Nothing.
 
-## To read or measure (188)
+## To read or measure (184)
 
 ### read-open-work · Bring parts 1 to 7 of the open-work list up to date
 
@@ -1163,22 +1163,6 @@ Repo: none. Area: coordinator. Registry: 9.49, 9.54.
 
 Repo: none. Area: coordinator. Registry: 9.52.
 
-### p10-10-14-held-back-app-originals · The 13 old app-side files and folders kept on this PC after their upload, because a page still names them
-
-Repo: none. Area: coordinator. Registry: 10.14.
-
-### p10-10-15-app-lines-by-hand · The 8 app-side lines of old data to move off this PC that name a group of folders, not one path, uploaded by hand
-
-Repo: none. Area: coordinator. Registry: 10.15.
-
-### p10-10-16-server-lines-by-hand · The 5 server-side lines of small grouped old data (about 1 GB) uploaded by hand
-
-Repo: none. Area: coordinator. Registry: 10.16.
-
-### p10-10-17-audit-files-no-twin · About 5 GB of the old app audit files whose server copy was removed as rebuildable: uploaded or kept, by name
-
-Repo: none. Area: coordinator. Registry: 10.17.
-
 ### p10-10-19-facts-52-56 · Five decisions of his found only in old notes (handbook 05, facts 52 to 56) checked against his own messages and written on the decisions page
 
 Repo: app. Area: coordinator. Registry: 10.19.
@@ -1408,7 +1392,7 @@ State: parked: For after the weekend: a minor finding of the council on the buil
 
 ## Progress
 
-283 to do, 0 being worked on, 0 done, 27 parked (the 0 to build after your answer are parked until you answer).
+279 to do, 0 being worked on, 0 done, 27 parked (the 0 to build after your answer are parked until you answer).
 
 ## Being worked on (0)
 

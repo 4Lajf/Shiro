@@ -66,10 +66,10 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 |---|---|---|
 | A. To build | 122 | 156 |
 | B. To build after your answer | 0 | 0 |
-| C. To read or measure | 188 | 224 |
+| C. To read or measure | 184 | 220 |
 | D. Set-up before the weekend, not weekend work | - | 31 |
 | E. Found during the weekend, waiting for your pick | - | 0 |
-| All | 310 (122 + 0 + 188) | 411 (156 + 0 + 224 + 31) |
+| All | 306 (122 + 0 + 184) | 407 (156 + 0 + 220 + 31) |
 
 **From the old parts to the sections** (registry items; each old part's count = A + B + C + D):
 
@@ -84,8 +84,8 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 | 7 (state not known) | 23 | 0 | 0 | 23 | 0 |
 | 8 (from the audits of 13 Nov) | 67 | 40 | 0 | 26 | 1 |
 | 9 (where work stopped on 13 Nov) | 52 | 22 | 0 | 17 | 13 |
-| 10 (named on 14 Nov) | 61 | 13 | 0 | 39 | 9 |
-| All | 411 | 156 | 0 | 224 | 31 |
+| 10 (named on 14 Nov) | 57 | 13 | 0 | 35 | 9 |
+| All | 407 | 156 | 0 | 220 | 31 |
 
 **One late change to know before reading.** The coordinator's log, written at 23:21, says the server's newest main line was not yet switched on. The open list's newest line, written after it, says it was switched on at 23:26 and that the server then restarted once by itself (items 2.1 and 3.8). This file follows the later source. Nothing that went live at 23:26 has been read since.
 
@@ -794,7 +794,7 @@ Clear work: built, checked and landed on the weekend line, one task at a time. U
 
 Each task waits for a choice of yours and stays parked until you answer; its question is on `autopilot/weekend-list.md` and on the choices page. Empty since 14 Nov 18:21: you answered every choice on the page; each task it held moved to section A or C, to section D (the coordinator's steps), or to `08-completed.md` (dropped or answered with nothing left).
 
-## C. To read or measure: 188 tasks, 224 registry items
+## C. To read or measure: 184 tasks, 220 registry items
 
 Read, measured or prepared only; nothing lands in the code.
 
@@ -1477,22 +1477,6 @@ Read, measured or prepared only; nothing lands in the code.
 ### p9-9-52-tools-and-count · Two tools outside git and one count that do not agree
 
 - (9.52: full text under p9-9-52-server-stale-lines above; here only the part for this task: Two tools outside git and one count that do not agree)
-
-### p10-10-14-held-back-app-originals · The 13 old app-side files and folders kept on this PC after their upload, because a page still names them
-
-- **10.14 Thirteen old app-side originals held on this PC after their upload** — Of 97 uploaded originals 84 were removed on 13 Nov; 13 stay because a foundation page, the packing list or the weekend list names them: owner-rules-checklist.md, episode-title-sources-2026-11-04.md, ui-label-audit-2026-11-02.md, deleted-builds-2026-11-07.md, brief-preamble.md, owner-approval-classes-2026-11-06.md, owner-decisions-log-2026-11-07.md, port-audit-10-2026-11-06.md, registry-audit-2026-11-12, worktree-cleanup-2026-11-12, removed-helper-files-2026-11-13.zip (also task p9-9-48-cloudflare-archive), server-limit-test-2026-11-11, fetch-run3-evidence (all under `D:/Projekty/Shiru/.local/`). Also one file in `.local/code-reduction` that could not be deleted. Only on this PC. Size: small. Depends on: nothing. Sources: `.local/jobs/coord-delete-1113/plan-app-3.log`; the coordinator's notes of 13 Nov (lines 175, 279). [was part 10: named on 14 Nov]
-
-### p10-10-15-app-lines-by-hand · The 8 app-side lines of old data to move off this PC that name a group of folders, not one path, uploaded by hand
-
-- **10.15 Eight app-side groups of old data to upload by hand** — The 13 Nov upload took every plain line; 8 lines of the app's list name a group, not one path: `.local/audit-2026-10-10` (files only here, 19.1 GB, with `round40/roots`), `worktree-archives/Shiru-benchmark-*` (nine folders, 3.6 GB), `shiru-ui` (the rest, 2.7 GB), `worktree-archives/` (the 59 other folders, 1.4 GB), `jobs` (the rest), `matcher-map` (all but code-pin), `scripts` (the rest), `untrusted-security-audit-2026-11-11` (the rest). Uploaded by hand with the project's tool (your "just upload it to our filesystem", R373), then removed here. The signed-in link `pixeldrain.com/d/me` works; the direct form with the folder's name is not confirmed. Only on this PC. Size: medium (my estimate). Depends on: nothing. Sources: `.local/coordinator-audit-2026-11-13/audits/old-data/manifest-app.tsv`; the coordinator's notes of 13 Nov (lines 144, 209, 217-218). [was part 10: named on 14 Nov]
-
-### p10-10-16-server-lines-by-hand · The 5 server-side lines of small grouped old data (about 1 GB) uploaded by hand
-
-- **10.16 Five server-side groups of small old data to upload by hand** — Under `D:/Projekty/anime-release-index`: `data/rebuild/ab/` (599 small entries, 1.0 GB), `data/harness/` (5 small entries), `data/harness/local/at-data/` (6), `data/harness/seeder-proof/` (2), `.local/worktree-archives/` (69). The server side's plain lines were all uploaded and confirmed on 13 Nov at 20:40. Only on this PC. Size: small (my estimate). Depends on: nothing. Sources: `manifest-server.tsv` beside the app list; the coordinator's notes of 13 Nov (lines 132, 217, 260). [was part 10: named on 14 Nov]
-
-### p10-10-17-audit-files-no-twin · About 5 GB of the old app audit files whose server copy was removed as rebuildable: uploaded or kept, by name
-
-- **10.17 About 5 GB of old app audit files with no twin left** — When the app's `audit-2026-10-10` twins were deleted on 13 Nov (14.85 GB), 24.1 GB stayed: the 19.1 GB "only here" part (10.15) and about 5 GB whose server twin the first pass had deleted as rebuildable. Those 5 GB are named folder by folder, then uploaded or kept. Only on this PC. Size: small (my estimate). Depends on: nothing. Sources: the coordinator's notes of 13 Nov 19:32 (line 175). [was part 10: named on 14 Nov]
 
 ### p10-10-19-facts-52-56 · Five decisions of his found only in old notes (handbook 05, facts 52 to 56) checked against his own messages and written on the decisions page
 

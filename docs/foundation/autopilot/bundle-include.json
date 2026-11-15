@@ -6,7 +6,7 @@
     {
       "what": "{app}/.local/audit-2026-10-10",
       "measured_mb": 37152,
-      "why": "old benchmark rounds of October, finished; nothing today reads it"
+      "why": "old benchmark rounds of October, finished; only round30/fixF is read today (the server's gate-shiru.sh reads its sf.txt), and it travels with --with-registry-data"
     },
     {
       "what": "{app}/.local/daytona",
@@ -40,7 +40,7 @@
       "why": "no page points to them"
     },
     {
-      "what": "{app}/.local/usenet (all but amenzb.key and amenzb-usage.json: the other keys are the same as the server's copies, the nzbfinder usage file, the samples and the slice markers), {app}/.local/decodo (all but credentials.json and credentials-dc.json: the old probe scripts), {app}/.local/animeschedule-from-delay-worktree token, {app}/.local/holdout-2026-10-09",
+      "what": "{app}/.local/usenet (all but amenzb.key and amenzb-usage.json: the other keys are the same as the server's copies, the nzbfinder usage file, the samples and the slice markers), {app}/.local/decodo (all but credentials.json and credentials-dc.json: the old probe scripts), {app}/.local/holdout-2026-10-09",
       "why": "the key files the tools read travel in the keys group (--with-keys); these copies are read by no packed tool. The app's holdout-2026-10-09 is the source the server's harness copy was made from (same 1855 files; the harness copy adds its own two copy-record files) and no app-side tool reads it; the server's copy travels in the keys group"
     },
     {
@@ -1374,14 +1374,10 @@
     {
       "from": "{server}/data/parity17",
       "to": "repos-local/anime-release-index/data/parity17",
-      "why": "the two parity class files the gate reads (gate_set.py, parity classes)",
+      "why": "the whole parity17 pack: its two class files the gate reads (gate_set.py, parity classes) and the pack the SeaDex sub-pack script reads by default (scripts/parity-subpack-seadex.py --pack data/parity17) (added 15 Nov under R505: everything the two repos read travels in the zips)",
       "group": "registry-data",
       "optional": false,
-      "include": [
-        "ujp2-classified.json",
-        "run-d/classes.json"
-      ],
-      "measured_mb": 0.5,
+      "measured_mb": 68.6,
       "needed_for": [
         {
           "page": "app:docs/foundation/04-open-work.md",
@@ -1390,6 +1386,10 @@
         {
           "page": "server:tools/daytona/gate_set.py",
           "find": "'master side'"
+        },
+        {
+          "page": "server:scripts/parity-subpack-seadex.py",
+          "find": "--pack data/parity17"
         }
       ]
     },
@@ -1795,13 +1795,10 @@
     {
       "from": "{server}/data/harness/tmp/trust-pc-20261112/in/anizip",
       "to": "repos-local/anime-release-index/data/harness/tmp/trust-pc-20261112/in/anizip",
-      "why": "the one show file the Pokémon title judge reads (pokemon_title_judge.py: 527.json); items 5.2, 5.3",
+      "why": "the whole show folder the Pokémon title judge reads from (pokemon_title_judge.py reads trust-pc-20261112/in/; it names 527.json); items 5.2, 5.3 (added 15 Nov under R505: everything the two repos read travels in the zips)",
       "group": "registry-data",
       "optional": false,
-      "include": [
-        "527.json"
-      ],
-      "measured_mb": 0.3,
+      "measured_mb": 101.0,
       "needed_for": [
         {
           "page": "app:docs/foundation/04-open-work.md",
@@ -1810,6 +1807,10 @@
         {
           "page": "app:docs/foundation/04-open-work.md",
           "find": "**5.3 "
+        },
+        {
+          "page": "server:.local/matcher/tools/pokemon_title_judge.py",
+          "find": "data/harness/tmp/trust-pc-20261112/in/"
         }
       ]
     },
@@ -2424,6 +2425,355 @@
         {
           "page": "app:docs/foundation/04-open-work.md",
           "find": "pd_zip_one.sh"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/rebuild/rebuild-1109/pairs.txt",
+      "to": "repos-local/anime-release-index/data/rebuild/rebuild-1109/pairs.txt",
+      "why": "the replay's episode list (the job queue's boxq_replay_pairs, which setup_pc.py writes and the readiness check needs) (added 15 Nov under R505: everything the two repos read travels in the zips)",
+      "group": "registry-data",
+      "optional": false,
+      "measured_mb": 2.5,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/tools/setup_pc.py",
+          "find": "data/rebuild/rebuild-1109/pairs.txt"
+        },
+        {
+          "page": "app:docs/foundation/autopilot/tools/tests/test_preflight.py",
+          "find": "data/rebuild/rebuild-1109/pairs.txt"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/animeschedule-from-delay-worktree",
+      "to": "keys/Shiru/.local/animeschedule-from-delay-worktree",
+      "why": "the animeschedule.net token and client secret with the delay-check scripts beside them (his Z1 of 14 Nov: \"pack everything\") (added 15 Nov under R505: everything the two repos read travels in the zips)",
+      "optional": true,
+      "group": "keys",
+      "allow": [
+        "key"
+      ],
+      "measured_mb": 0.3,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/02-decisions.md",
+          "find": "the animeschedule.net token"
+        },
+        {
+          "page": "app:docs/episode-delays-research-2026-11-07.md",
+          "find": "animeschedule-delay-check.py"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/briefs",
+      "to": "repos-local/Shiru/.local/briefs",
+      "why": "every brief a helper chat was started from (the pre-agent guard sends helpers there; open work cites the council briefs by name) (added 15 Nov under R505: everything the two repos read travels in the zips)",
+      "group": "base",
+      "measured_mb": 18.8,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/tools/hooks/pre_agent_guard.py",
+          "find": ".local/briefs/"
+        },
+        {
+          "page": "app:docs/foundation/04-open-work.md",
+          "find": "council-build-r2-seat1.md"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/parallel/partE/pc-steps-0ca25a24.json",
+      "to": "repos-local/Shiru/.local/parallel/partE/pc-steps-0ca25a24.json",
+      "why": "the PC steps of 14 Nov that the Windows-only app test's proof names (added 15 Nov under R505: everything the two repos read travels in the zips)",
+      "group": "base",
+      "measured_mb": 0.1,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/apptest-windows-only.json",
+          "find": "partE/pc-steps-0ca25a24.json"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/harness/local/torrent-store/v1",
+      "to": "repos-local/anime-release-index/data/harness/local/torrent-store/v1",
+      "why": "the recorded torrent files the crawled-replay inject reads by default (replay-inject-crawled.mjs --torrent-store) and the matcher tool r23_fetch_torrents.py adds to (added 15 Nov under R505: everything the two repos read travels in the zips)",
+      "group": "registry-data",
+      "optional": false,
+      "measured_mb": 2148.8,
+      "needed_for": [
+        {
+          "page": "server:scripts/replay-inject-crawled.mjs",
+          "find": "data/harness/local/torrent-store/v1"
+        },
+        {
+          "page": "server:.local/matcher/tools/r23_fetch_torrents.py",
+          "find": "data/harness/local/torrent-store/v1"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/rebuild/ab",
+      "to": "repos-local/anime-release-index/data/rebuild/ab",
+      "why": "the replay arms and reports the matcher tools and one server test record read: debuglang (trust_kept_count.py, trust_lang_count.py), heldfix1113-ctl (fix1113-heldcopy.sh), heldline1113-n3 and heldline2-1113-n3 (their arms scripts), s01hold.report.txt (test/fixtures/season-label-s01hold-run.json), s9pin.report.txt (s9pin_affected.py) (added 15 Nov under R505: everything the two repos read travels in the zips)",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "debuglang/**",
+        "heldfix1113-ctl/**",
+        "heldline1113-n3/**",
+        "heldline2-1113-n3/**",
+        "s01hold.report.txt",
+        "s9pin.report.txt"
+      ],
+      "measured_mb": 37.3,
+      "needed_for": [
+        {
+          "page": "server:.local/matcher/tools/trust_kept_count.py",
+          "find": "data/rebuild/ab/debuglang"
+        },
+        {
+          "page": "server:.local/matcher/tools/fix1113-heldcopy.sh",
+          "find": "data/rebuild/ab/heldfix1113-ctl"
+        },
+        {
+          "page": "server:.local/matcher/tools/heldline1113-arms.sh",
+          "find": "data/rebuild/ab/heldline1113-n3"
+        },
+        {
+          "page": "server:.local/matcher/tools/heldline2-1113-arms.sh",
+          "find": "data/rebuild/ab/heldline2-1113-n3"
+        },
+        {
+          "page": "server:test/fixtures/season-label-s01hold-run.json",
+          "find": "data/rebuild/ab/s01hold.report.txt"
+        },
+        {
+          "page": "server:.local/matcher/tools/s9pin_affected.py",
+          "find": "data/rebuild/ab/s9pin.report.txt"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/rebuild/glitter/pairs.txt",
+      "to": "repos-local/anime-release-index/data/rebuild/glitter/pairs.txt",
+      "why": "the episode list glitter_count.py writes and its run reads (added 15 Nov under R505: everything the two repos read travels in the zips)",
+      "group": "registry-data",
+      "optional": false,
+      "measured_mb": 0.001,
+      "needed_for": [
+        {
+          "page": "server:.local/matcher/tools/glitter_count.py",
+          "find": "data/rebuild/glitter/pairs.txt"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/rebuild/resume-test",
+      "to": "repos-local/anime-release-index/data/rebuild/resume-test",
+      "why": "the runs of the resume test (resume_live_test.sh writes each under it) (added 15 Nov under R505: everything the two repos read travels in the zips)",
+      "group": "registry-data",
+      "optional": false,
+      "measured_mb": 7.8,
+      "needed_for": [
+        {
+          "page": "server:.local/matcher/tools/resume_live_test.sh",
+          "find": "data/rebuild/resume-test"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/parity27",
+      "to": "repos-local/anime-release-index/data/parity27",
+      "why": "three files of the parity folder the matcher tools read: the launch script launch-parity-a4.sh follows and the two row comparisons pin_tiers_r18_r21.py and pin_tiers_c6abb2f5.py read (added 15 Nov under R505: everything the two repos read travels in the zips)",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "launch-run-8ed056e.sh",
+        "rowdiff-d14ae56a-vs-pinline-27bb8b0.txt",
+        "rowdiff-d14ae56a-vs-pinline-c6abb2f.txt"
+      ],
+      "measured_mb": 0.2,
+      "needed_for": [
+        {
+          "page": "server:.local/matcher/tools/launch-parity-a4.sh",
+          "find": "data/parity27/launch-run-8ed056e.sh"
+        },
+        {
+          "page": "server:.local/matcher/tools/pin_tiers_r18_r21.py",
+          "find": "rowdiff-d14ae56a-vs-pinline-27bb8b0.txt"
+        },
+        {
+          "page": "server:.local/matcher/tools/pin_tiers_c6abb2f5.py",
+          "find": "rowdiff-d14ae56a-vs-pinline-c6abb2f.txt"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/harness/tmp/load/pass/answers-20261109.tgz",
+      "to": "repos-local/anime-release-index/data/harness/tmp/load/pass/answers-20261109.tgz",
+      "why": "the recorded answers pack the capacity chat's box set-up repeat sends as extra.tgz (box_setup_repro.py) (added 15 Nov under R505: everything the two repos read travels in the zips)",
+      "group": "registry-data",
+      "optional": false,
+      "measured_mb": 14.0,
+      "needed_for": [
+        {
+          "page": "server:.local/capacity/tools/box_setup_repro.py",
+          "find": "load/pass/answers-20261109.tgz"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/live/serve/builds/pipeline-20261109-275bddf2/catalog.json",
+      "to": "repos-local/anime-release-index/data/live/serve/builds/pipeline-20261109-275bddf2/catalog.json",
+      "why": "the catalogue of the build that ran until 13 Nov, which the top-band tool tb100-borrow.mjs reads (added 15 Nov under R505: everything the two repos read travels in the zips)",
+      "group": "registry-data",
+      "optional": false,
+      "measured_mb": 50.4,
+      "needed_for": [
+        {
+          "page": "server:.local/top-band-100/tb100-borrow.mjs",
+          "find": "pipeline-20261109-275bddf2/catalog.json"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/held-replay",
+      "to": "repos-local/Shiru/.local/held-replay",
+      "why": "the held-replay inputs and results its packed tools and the server's code name: box-runs (box_run_tests.sh), changed-per-night (src/cloud/site.mjs), the two dmhy lists (pin392_affected.py, r24_triage.py), origin-probe (src/live/post-origin.mjs), rolling-ondemand (watchlist_state.sh), the s19 pairs (s19_ab_box.sh), the search timeouts (closing_table.py), the dead Usenet records (usenet_dead_sample.py), the repair list (src/live/wrong-site-deletions.mjs) (added 15 Nov under R505: everything the two repos read travels in the zips)",
+      "group": "base",
+      "include": [
+        "box-runs/**",
+        "changed-per-night-2026-11-10.txt",
+        "dmhy-affected-all-gated-2026-11-11.txt",
+        "dmhy-replay-unproven-2026-11-11.txt",
+        "origin-probe/result.json",
+        "rolling-ondemand-20261112/**",
+        "s19-ab-20261112/pairs.txt",
+        "search-timeouts-20261112-1652.json",
+        "usenet-dead-records-2026-11-10.txt",
+        "wrong-deleted-repair-list-2026-11-11.txt"
+      ],
+      "measured_mb": 22.4,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/README.md",
+          "find": "held-replay/box-runs"
+        },
+        {
+          "page": "server:src/cloud/site.mjs",
+          "find": ".local/held-replay/changed-per-night-2026-11-10.txt"
+        },
+        {
+          "page": "server:.local/matcher/tools/pin392_affected.py",
+          "find": "held-replay/dmhy-affected-all-gated-2026-11-11.txt"
+        },
+        {
+          "page": "server:.local/matcher/tools/r24_triage.py",
+          "find": "held-replay/dmhy-replay-unproven-2026-11-11.txt"
+        },
+        {
+          "page": "server:src/live/post-origin.mjs",
+          "find": ".local/held-replay/origin-probe/result.json"
+        },
+        {
+          "page": "app:docs/foundation/autopilot/README.md",
+          "find": "held-replay/rolling-ondemand-20261112"
+        },
+        {
+          "page": "app:docs/foundation/autopilot/README.md",
+          "find": "held-replay/s19-ab-20261112/pairs.txt"
+        },
+        {
+          "page": "app:docs/foundation/autopilot/README.md",
+          "find": "held-replay/search-timeouts-20261112-1652.json"
+        },
+        {
+          "page": "app:docs/foundation/autopilot/README.md",
+          "find": "held-replay/usenet-dead-records-2026-11-10.txt"
+        },
+        {
+          "page": "server:src/live/wrong-site-deletions.mjs",
+          "find": ".local/held-replay/wrong-deleted-repair-list-2026-11-11.txt"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/harness/local/downloads/mal-top-10000/library-all.json",
+      "to": "repos-local/anime-release-index/data/harness/local/downloads/mal-top-10000/library-all.json",
+      "why": "the MAL top-10000 library build-catalog.mjs reads by default (added 15 Nov under R505: everything the two repos read travels in the zips)",
+      "group": "registry-data",
+      "optional": false,
+      "measured_mb": 47.2,
+      "needed_for": [
+        {
+          "page": "server:scripts/build-catalog.mjs",
+          "find": "downloads/mal-top-10000/library-all.json"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/harness/local/at-data/index",
+      "to": "repos-local/anime-release-index/data/harness/local/at-data/index",
+      "why": "the AnimeTosho index prepare-releases.mjs reads by default (AT_INDEX); the two files the gate data names were already packed (added 15 Nov under R505: everything the two repos read travels in the zips)",
+      "group": "registry-data",
+      "optional": false,
+      "max_file_mb": 2000,
+      "measured_mb": 802.7,
+      "needed_for": [
+        {
+          "page": "server:scripts/prepare-releases.mjs",
+          "find": "data/harness/local/at-data/index"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/harness/local/abtest-2026-10-10",
+      "to": "repos-local/anime-release-index/data/harness/local/abtest-2026-10-10",
+      "why": "the whole A/B of 10 Oct: parity-pack.mjs reads it by default (--abtest) and pipeline-parity-report.mjs its rescore-6b161db8 reports (--reports) (added 15 Nov under R505: everything the two repos read travels in the zips)",
+      "group": "registry-data",
+      "optional": false,
+      "max_file_mb": 2000,
+      "measured_mb": 4993.1,
+      "needed_for": [
+        {
+          "page": "server:scripts/parity-pack.mjs",
+          "find": "data/harness/local/abtest-2026-10-10"
+        },
+        {
+          "page": "server:scripts/pipeline-parity-report.mjs",
+          "find": "abtest-2026-10-10/rescore-6b161db8"
+        }
+      ]
+    },
+    {
+      "from": "{server}/data/rebuild/pairs-all.txt",
+      "to": "repos-local/anime-release-index/data/rebuild/pairs-all.txt",
+      "why": "the full list of pairs the pipeline rebuild runs over (run_pipeline_rebuild.py --pairs) (added 15 Nov under R505: everything the two repos read travels in the zips)",
+      "group": "registry-data",
+      "optional": false,
+      "measured_mb": 2.2,
+      "needed_for": [
+        {
+          "page": "server:tools/daytona/run_pipeline_rebuild.py",
+          "find": "data/rebuild/pairs-all.txt"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/audit-2026-10-10/round30/fixF",
+      "to": "repos-local/Shiru/.local/audit-2026-10-10/round30/fixF",
+      "why": "the round-30 fix folder the server's gate scripts read (gate-shiru.sh reads its sf.txt) (added 15 Nov under R505: everything the two repos read travels in the zips)",
+      "group": "registry-data",
+      "optional": false,
+      "measured_mb": 93.9,
+      "needed_for": [
+        {
+          "page": "server:tools/daytona/gate/gate-shiru.sh",
+          "find": ".local/audit-2026-10-10/round30/fixF/sf.txt"
         }
       ]
     }
