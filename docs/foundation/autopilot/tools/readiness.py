@@ -8,12 +8,17 @@
    No account with credit: MISSING for server work. Some without: a note line naming each.
 3. Free room: the system drive against disk_min_gb_system (15 GB) and the drive of the repos against disk_min_gb_data
    (40 GB), the watcher's own floors (watcher.py check 11): under either the watcher stops all work.
-4. One real background chat writes its heartbeat: `chats.py start preflight --prompt ...` starts it (its settings file
-   carries the heartbeat hook), this waits up to 5 minutes for state/chats/<name>.heartbeat to be written after the start,
-   then `chats.py stop <name>`. Without a heartbeat the watcher takes every worker chat for silent and stops it.
+4. One real background chat writes its heartbeat and its commands see its name: `chats.py start preflight --prompt ...`
+   starts it (its settings file carries the heartbeat hook and AUTOPILOT_CHAT), this waits up to 5 minutes for
+   state/chats/<name>.heartbeat to be written after the start and for state/chats/readiness-chat-name.txt, where the
+   chat's own shell writes AUTOPILOT_CHAT as it sees it, to name the chat; then `chats.py stop <name>`. Without a
+   heartbeat the watcher takes every worker chat for silent and stops it; without its name a chat's kit commands
+   print no inbox, so a worker never sees "reading owed" (council round 3, seat 1 #1).
 5. Each repo's weekend line on GitHub (git ls-remote, read-only) stands at the list's starting commit, or at a landing
    the train logged: not there or elsewhere is MISSING (after the set-up a next step: pushed after set-base);
    unreachable is a note.
+6. The app's main checkout stands on the line weekend-state (a local look, also with --offline): MISSING otherwise
+   (after the set-up a next step: the cut of the weekend lines checks it out).
 Keys are never read here: credit_probe.py reads them inside the rented-machine Python and prints none.
 """
 from __future__ import annotations
@@ -32,9 +37,19 @@ SIGNIN_PROMPT = 'Reply with exactly one word: ready'
 DEFAULT_ACCOUNTS = ('a5', 'a6')
 DISK_FLOORS = {'disk_min_gb_system': 15, 'disk_min_gb_data': 40}   # watcher.py LIMITS
 HEARTBEAT_WAIT_S = 300
-CHAT_PROMPT = ('Ignore any other conversation or user messages; do only this task. This is the readiness check of the '
-               'weekend kit. Run the shell command `echo preflight-heartbeat` once with your shell tool, reply "done" '
-               'and stop. Change no file.')
+NAME_FILE = 'readiness-chat-name.txt'     # under state/chats: what the chat's own shell sees as AUTOPILOT_CHAT
+
+
+def chat_prompt(name_file) -> str:
+    """The readiness chat's task: one command for its heartbeat, one that writes AUTOPILOT_CHAT as its shell sees it.
+    The second is a python one-liner, so it reads the same in Git Bash and in PowerShell."""
+    write = 'python -c "import os; open(%r, %r).write(os.environ.get(%r, %r))"' % (
+        Path(name_file).as_posix(), 'w', 'AUTOPILOT_CHAT', '(not set)')
+    return ('Ignore any other conversation or user messages; do only this task. This is the readiness check of the '
+            'weekend kit. With your shell tool, run these two commands exactly, once each: `echo preflight-heartbeat` '
+            'and `%s`. Then reply "done" and stop. Change no other file.' % write)
+
+
 ALL_KINDS = {'app', 'server', 'read'}
 
 
@@ -173,32 +188,49 @@ def heartbeat_check(Check, paths, ap_dir, runner=None, wait_s=HEARTBEAT_WAIT_S, 
         tool = Path(__file__).resolve().parent / 'chats.py'
     env = dict(os.environ, AUTOPILOT_DIR=str(ap_dir))
     run = runner or run_full
+    label = 'A real background chat writes its heartbeat and sees its own name'
+    name_file = Path(ap_dir) / 'state' / 'chats' / NAME_FILE
+    try:
+        name_file.unlink()                  # this check's own file from an earlier run
+    except OSError:
+        pass
     t0 = clock()
-    code, out = run([sys.executable, str(tool), 'start', 'preflight', '--prompt', CHAT_PROMPT], timeout=240,
+    code, out = run([sys.executable, str(tool), 'start', 'preflight', '--prompt', chat_prompt(name_file)], timeout=240,
                     cwd=str(paths['app']), env=env)
     m = re.search(r'(?m)^started (\S+)', out or '')
     if code != 0 or not m:
-        return Check('chat heartbeat', False, 'A real background chat writes its heartbeat: NOT checked, chats.py start '
+        return Check('chat heartbeat', False, f'{label}: NOT checked, chats.py start '
                      f'failed (exit {code}: {first_line(out)[:160]})', set(ALL_KINDS))
     name = m.group(1)
     hb = Path(ap_dir) / 'state' / 'chats' / f'{name}.heartbeat'
-    seen = None
+    seen = said = None
     while clock() - t0 < wait_s:
         try:
-            if hb.is_file() and hb.stat().st_mtime >= t0 - 1:
+            if seen is None and hb.is_file() and hb.stat().st_mtime >= t0 - 1:
                 seen = clock() - t0
-                break
+            if said is None and name_file.is_file() and name_file.stat().st_mtime >= t0 - 1:
+                said = name_file.read_text(encoding='utf-8', errors='replace').strip()
         except OSError:
             pass
+        if seen is not None and said is not None:
+            break
         sleep(poll_s)
     scode, sout = run([sys.executable, str(tool), 'stop', name], timeout=180, cwd=str(paths['app']), env=env)
     stopped = '' if scode == 0 else f'; it could not be confirmed stopped ({first_line(sout)[:120]}): chats.py stop {name}'
     if seen is None:
-        return Check('chat heartbeat', False, f'A real background chat writes its heartbeat: NO ({name} wrote no '
+        return Check('chat heartbeat', False, f'{label}: NO ({name} wrote no '
                      f'{hb.name} within {wait_s // 60:.0f} min{stopped}). The watcher would stop every worker chat as '
                      'silent', set(ALL_KINDS))
-    return Check('chat heartbeat', True, f'A real background chat writes its heartbeat: yes ({name}, after {seen:.0f} s'
-                 f'{stopped or "; stopped"})', set(ALL_KINDS))
+    if said is None:
+        return Check('chat heartbeat', False, f'{label}: NO ({name} wrote its heartbeat after {seen:.0f} s, but its '
+                     f'commands did not write AUTOPILOT_CHAT into {name_file.name} within {wait_s // 60:.0f} min{stopped})'
+                     ". Without its name a chat's kit commands print no inbox", set(ALL_KINDS))
+    if said != name:
+        return Check('chat heartbeat', False, f'{label}: NO ({name} wrote its heartbeat after {seen:.0f} s, but its '
+                     f'commands see AUTOPILOT_CHAT={said[:60]}, not {name}{stopped}). Its kit commands would print no '
+                     "inbox, or another chat's", set(ALL_KINDS))
+    return Check('chat heartbeat', True, f'{label}: yes ({name}, heartbeat after {seen:.0f} s, its commands see '
+                 f'AUTOPILOT_CHAT={said}{stopped or "; stopped"})', set(ALL_KINDS))
 
 
 def weekend_line_checks(Check, paths, cfg, ap_dir, runner=None) -> list:
@@ -255,6 +287,24 @@ def weekend_line_checks(Check, paths, cfg, ap_dir, runner=None) -> list:
     return out
 
 
+STATE_LINE = 'weekend-state'
+
+
+def main_checkout_check(Check, paths, runner=None) -> Check:
+    """The app's main checkout stands on the line weekend-state: the hourly state commits go there. On the weekend line
+    itself a state commit moves `weekend` past the train's newest landing and the watcher's landing check stops every
+    worker (council round 3, seat 2). After the set-up a next step (the cut of the weekend lines makes it)."""
+    run = runner or run_full
+    app = Path(paths['app'])
+    label = 'The app\'s main checkout stands on the line %s (where the hourly state commits go)' % STATE_LINE
+    code, out = run(['git', '-C', str(app), 'symbolic-ref', '--quiet', '--short', 'HEAD'])
+    branch = first_line(out) if code == 0 else ''
+    if branch == STATE_LINE:
+        return Check('main checkout line', True, f'{label}: yes', set(ALL_KINDS))
+    return Check('main checkout line', False, f'{label}: NO, it is on {branch or "no branch (a detached HEAD)"}. Cut it '
+                 f'with the weekend lines: git -C "{app.as_posix()}" checkout -b {STATE_LINE} master', set(ALL_KINDS))
+
+
 def rented_places(pf, paths):
     """(the rented-machine Python, the key folder) exactly as preflight.rented_checks finds them."""
     senv = pf.settings_env(paths['home'])
@@ -275,17 +325,18 @@ def live_checks(Check, paths, cfg, ap_dir, py, secrets, offline=False) -> list:
         return [Check(n, False, f'{label}: not checked (--offline)', kinds) for n, label, kinds in (
             ('claude sign-in', 'Claude\'s sign-in (one real "claude -p" answer)', set(ALL_KINDS)),
             ('rented credit', 'Rented-machine credit', {'server'}),
-            ('chat heartbeat', 'A real background chat writes its heartbeat', set(ALL_KINDS)),
+            ('chat heartbeat', 'A real background chat writes its heartbeat and sees its own name', set(ALL_KINDS)),
             ('weekend line app', 'The app repo\'s weekend line on GitHub', {'app', 'read'}),
             ('weekend line server', 'The server repo\'s weekend line on GitHub', {'server'}))] \
-            + disk_checks(Check, paths, cfg)
+            + disk_checks(Check, paths, cfg) + [main_checkout_check(Check, paths)]
     out = [signin_check(Check)]
     out += credit_checks(Check, paths, cfg, ap_dir, py, secrets)
     out += disk_checks(Check, paths, cfg)
     out += weekend_line_checks(Check, paths, cfg, ap_dir)
+    out.append(main_checkout_check(Check, paths))
     if out[0].ok:
         out.append(heartbeat_check(Check, paths, ap_dir))
     else:
-        out.append(Check('chat heartbeat', False, 'A real background chat writes its heartbeat: not checked (no Claude '
-                         'sign-in)', set(ALL_KINDS)))
+        out.append(Check('chat heartbeat', False, 'A real background chat writes its heartbeat and sees its own name: not '
+                         'checked (no Claude sign-in)', set(ALL_KINDS)))
     return out

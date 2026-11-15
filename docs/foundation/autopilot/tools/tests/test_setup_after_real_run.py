@@ -136,7 +136,9 @@ class FakeRepoSetup(unittest.TestCase):
         self.assertLess(out.index('setup_pc.py" --schedule'), out.index('worklist.py" set-base'))
         self.assertLess(out.index('worklist.py" set-base'), out.index('decisions_lock.py" snapshot'))
         # the weekend lines are cut, their start written, and only then pushed (the push guard accepts only the base)
-        self.assertLess(out.index('checkout -b weekend master'), out.index('worklist.py" set-base'))
+        self.assertLess(out.index('branch weekend master'), out.index('worklist.py" set-base'))
+        self.assertLess(out.index('checkout -b weekend-state master'), out.index('worklist.py" set-base'))
+        self.assertNotIn('checkout -b weekend master', out, 'the weekend line is never checked out')
         self.assertLess(out.index('worklist.py" set-base'), out.index('push origin weekend'))
         self.assertLess(out.index('decisions_lock.py" snapshot'), out.index('claude --model'))
 

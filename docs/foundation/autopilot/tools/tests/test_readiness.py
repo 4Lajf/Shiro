@@ -3,8 +3,10 @@ Every program is a fake here: no real claude, no rented machine, no chat."""
 import io
 import contextlib
 import json
+import re
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -149,21 +151,57 @@ class Heartbeat(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def runner(self, beat):
+    def runner(self, beat, name='preflight-2'):
+        """A fake chats.py: the started chat writes its heartbeat (beat) and, as its prompt asks, the AUTOPILOT_CHAT its
+        shell sees into the name file (name; None writes nothing)."""
         def run(cmd, timeout, cwd=None, env=None):
             self.calls.append(cmd[2:4])
             self.assertEqual(env['AUTOPILOT_DIR'], str(self.ap))
             if cmd[2] == 'start':
+                self.prompt = cmd[cmd.index('--prompt') + 1]
                 if beat:
                     (self.ap / 'state' / 'chats' / 'preflight-2.heartbeat').write_text('now', encoding='utf-8')
+                if name is not None:
+                    m = re.search(r"open\('([^']+)', 'w'\)", self.prompt)
+                    Path(m.group(1)).write_text(name, encoding='utf-8')
                 return 0, 'started preflight-2 (session abc)\n'
             return 0, 'stopped preflight-2 (gone from claude agents)\n'
         return run
 
-    def test_a_heartbeat_after_the_start_is_ok_and_the_chat_is_stopped(self):
+    def clock(self):
+        t = [0.0]
+
+        def clock():
+            t[0] += 1.0
+            return t[0] + 1e9
+        return clock
+
+    def test_a_heartbeat_and_its_own_name_after_the_start_is_ok_and_the_chat_is_stopped(self):
         c = rd.heartbeat_check(C, self.paths, self.ap, runner=self.runner(True), wait_s=5, poll_s=0, sleep=lambda s: None)
         self.assertTrue(c.ok, c.line)
+        self.assertIn('AUTOPILOT_CHAT=preflight-2', c.line)
         self.assertEqual(self.calls, [['start', 'preflight'], ['stop', 'preflight-2']])
+        self.assertIn('AUTOPILOT_CHAT', self.prompt)
+        self.assertIn((self.ap / 'state' / 'chats' / rd.NAME_FILE).as_posix(), self.prompt)
+
+    def test_a_chat_whose_commands_do_not_see_its_name_is_missing(self):
+        # council round 3, seat 1 #1: without AUTOPILOT_CHAT a chat's kit commands print no inbox
+        for said, want in ((None, 'did not write AUTOPILOT_CHAT'), ('(not set)', 'AUTOPILOT_CHAT=(not set), not preflight-2'),
+                           ('coordinator', 'AUTOPILOT_CHAT=coordinator, not preflight-2')):
+            self.calls = []
+            c = rd.heartbeat_check(C, self.paths, self.ap, runner=self.runner(True, name=said), wait_s=5, poll_s=0,
+                                   sleep=lambda s: None, clock=self.clock() if said is None else time.time)
+            self.assertFalse(c.ok, said)
+            self.assertFalse(c.warn)
+            self.assertIn(want, c.line)
+            self.assertEqual(self.calls[-1], ['stop', 'preflight-2'])
+
+    def test_a_name_file_from_an_earlier_run_does_not_count(self):
+        old = self.ap / 'state' / 'chats' / rd.NAME_FILE
+        old.write_text('preflight-2', encoding='utf-8')
+        c = rd.heartbeat_check(C, self.paths, self.ap, runner=self.runner(True, name=None), wait_s=5, poll_s=0,
+                               sleep=lambda s: None, clock=self.clock())
+        self.assertFalse(c.ok, c.line)
 
     def test_no_heartbeat_is_missing_and_the_chat_is_still_stopped(self):
         t = [0.0]

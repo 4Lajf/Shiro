@@ -1190,9 +1190,14 @@ def closing_lines(paths: dict, a, done: list, ok: bool, pf_code, hard: dict | No
         n += 1
         # The order matters: the push guard installed above accepts the first push of `weekend` only when it is the
         # list's starting commit, so the line is cut, its start written, and only then pushed (council round 2, seat 1 #3).
-        out.append(f'  {n}. Cut the weekend lines, write where they start, then push them: in each repo')
-        out.append(f'       git -C "{mb.posix(app)}" checkout -b weekend master')
-        out.append(f'       git -C "{mb.posix(paths["server"])}" checkout -b weekend master')
+        # `weekend` is never checked out: only the train moves it. The app's main checkout goes onto weekend-state,
+        # where the hourly state commits go (a state commit on `weekend` trips the watcher's landing check; council
+        # round 3, seat 2).
+        out.append(f'  {n}. Cut the weekend lines, put the app\'s main checkout on weekend-state, write where the lines '
+                   'start, then push them:')
+        out.append(f'       git -C "{mb.posix(app)}" branch weekend master')
+        out.append(f'       git -C "{mb.posix(app)}" checkout -b weekend-state master')
+        out.append(f'       git -C "{mb.posix(paths["server"])}" branch weekend master')
         out.append(f'     then: {py} "{mb.posix(tools / "worklist.py")}" set-base')
         out.append(f'     then: git -C "{mb.posix(app)}" push origin weekend')
         out.append(f'       git -C "{mb.posix(paths["server"])}" push origin weekend')

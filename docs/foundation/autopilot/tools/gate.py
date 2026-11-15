@@ -31,7 +31,7 @@ red-lines.json (the coordinator fills it; see red-lines.example.json):
 
 On the weekend line itself (--head is the weekend branch, and every push to it) a change to
 docs/foundation/03-state.md or docs/foundation/04-open-work.md is refused: those two pages go on the line
-`weekend-state` (the main checkout's line, PLAN-v10 section 0, kit README line 126), never on `weekend`.
+`weekend-state` (the main checkout's line, PLAN-v10 section 0, kit README line 52), never on `weekend`.
 
 Only the train lands on the weekend line (PLAN-v10 section 0): the hook accepts a push to the weekend branch only
 when the newest line of the train's landing log (state/train/<repo>.landings.jsonl) names exactly this new commit
