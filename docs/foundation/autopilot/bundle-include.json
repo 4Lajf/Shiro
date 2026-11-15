@@ -2776,6 +2776,161 @@
           "find": ".local/audit-2026-10-10/round30/fixF/sf.txt"
         }
       ]
+    },
+    {
+      "from": "{app}/.local/daytona/home-relay/relay.mjs",
+      "to": "repos-local/Shiru/.local/daytona/home-relay/relay.mjs",
+      "why": "the home relay the server's live replay tunnels its nyaa.si / sukebei / AniList leg to (tools/daytona/shiru_bench/live_shards.py); the only copy is on the app side (added 15 Nov under R505: a packed tool reads it; the coordinator's ruling to pack every such follow-up)",
+      "group": "base",
+      "measured_mb": 0.003,
+      "needed_for": [
+        {
+          "page": "server:tools/daytona/shiru_bench/live_shards.py",
+          "find": ".local/daytona/home-relay/relay.mjs"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/daytona",
+      "to": "keys/Shiru/.local/daytona",
+      "why": "the rented-machine key a1 and the relay token at the app-side place the harness copy of the pool reads them from (its KEY_FILES 'key' and RELAY_TOKEN_FILE); the key is the same bytes as the server's key-1 (compared by hash on 15 Nov, never printed) (added 15 Nov under R505: a packed tool reads it; the coordinator's ruling to pack every such follow-up)",
+      "optional": true,
+      "group": "keys",
+      "allow": [
+        "key"
+      ],
+      "include": [
+        "key",
+        "relay-token"
+      ],
+      "measured_mb": 0.0001,
+      "needed_for": [
+        {
+          "page": "server:data/harness/local/daytona/tools/shiru_bench/pool.py",
+          "find": "(\"a1\", \"key\")"
+        },
+        {
+          "page": "server:data/harness/local/daytona/tools/shiru_bench/common.py",
+          "find": "RELAY_TOKEN_FILE = DAYTONA_DIR / \"relay-token\""
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/scripts/live-download-matrix.mjs",
+      "to": "repos-local/Shiru/.local/scripts/live-download-matrix.mjs",
+      "why": "the live download matrix whose tracker list the trickle probe copies (shiru-ui-trickle-probe.mjs) (added 15 Nov under R505: a packed tool reads it; the coordinator's ruling to pack every such follow-up)",
+      "group": "base",
+      "measured_mb": 0.05,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/README.md",
+          "find": "scripts/live-download-matrix.mjs"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/shiru-ui/runs/speed-round1.latest",
+      "to": "repos-local/Shiru/.local/shiru-ui/runs/speed-round1.latest",
+      "why": "the pointer to the latest speed round 1 run that shiru-ui-chain-bc.sh reads (added 15 Nov under R505: a packed tool reads it; the coordinator's ruling to pack every such follow-up)",
+      "group": "base",
+      "measured_mb": 0.0001,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/README.md",
+          "find": "shiru-ui/runs/speed-round1.latest"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/shiru-ui/runs/trickle-1112/onepiece-files/files",
+      "to": "repos-local/Shiru/.local/shiru-ui/runs/trickle-1112/onepiece-files/files",
+      "why": "the One Piece batch file list the top-band tool tb100-onepiece-batch-manifest.py reads (added 15 Nov under R505: a packed tool reads it; the coordinator's ruling to pack every such follow-up)",
+      "group": "base",
+      "measured_mb": 0.07,
+      "needed_for": [
+        {
+          "page": "server:.local/top-band-100/tb100-onepiece-batch-manifest.py",
+          "find": "trickle-1112/onepiece-files/files/"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/jobs",
+      "to": "repos-local/Shiru/.local/jobs",
+      "why": "the gate queue and the gate runner's folder (pid and log files) the harness copy of gate_runner.py works through; its lock folder gate-turn.lock stays out (a copied lock would keep the runner from starting) (added 15 Nov under R505: a packed tool reads it; the coordinator's ruling to pack every such follow-up)",
+      "group": "registry-data",
+      "optional": false,
+      "include": [
+        "gate-queue.txt",
+        "gate-runner/**"
+      ],
+      "measured_mb": 0.04,
+      "needed_for": [
+        {
+          "page": "server:data/harness/local/daytona/tools/shiru_bench/gate_runner.py",
+          "find": "QUEUE = JOBS / \"gate-queue.txt\""
+        },
+        {
+          "page": "server:data/harness/local/daytona/tools/shiru_bench/gate_runner.py",
+          "find": "RDIR = JOBS / \"gate-runner\""
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/jobs/coord-pixeldrain-1113/zip-data.log",
+      "to": "repos-local/Shiru/.local/jobs/coord-pixeldrain-1113/zip-data.log",
+      "why": "the data zip's upload log of 13 Nov that foundation-choices/apply-1113-2050.py names (added 15 Nov under R505: a packed tool reads it; the coordinator's ruling to pack every such follow-up)",
+      "group": "registry-data",
+      "optional": false,
+      "measured_mb": 0.0001,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/README.md",
+          "find": "jobs/coord-pixeldrain-1113/zip-data.log"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/app-audit-2026-11-10/walk/engine2",
+      "to": "repos-local/Shiru/.local/app-audit-2026-11-10/walk/engine2",
+      "why": "the walk screenshots and logs of the app audit that code-reduction/walk-leftovers-cleanup.py reads (added 15 Nov under R505: a packed tool reads it; the coordinator's ruling to pack every such follow-up)",
+      "group": "registry-data",
+      "optional": false,
+      "measured_mb": 7.0,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/README.md",
+          "find": "app-audit-2026-11-10/walk/engine2"
+        }
+      ]
+    },
+    {
+      "from": "{app}/.local/half-built-audit-2026-11-12/hb-promises-raw.jsonl",
+      "to": "repos-local/Shiru/.local/half-built-audit-2026-11-12/hb-promises-raw.jsonl",
+      "why": "the raw promises the half-built audit extracted (hb-extract-promises.py writes it; its sources, the chat transcripts, do not move) (added 15 Nov under R505: a packed tool reads it; the coordinator's ruling to pack every such follow-up)",
+      "group": "registry-data",
+      "optional": false,
+      "measured_mb": 0.6,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/README.md",
+          "find": "half-built-audit-2026-11-12/hb-promises-raw.jsonl"
+        }
+      ]
+    },
+    {
+      "from": "{user}/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_18668355-54ef-4894-9ab8-1eeb17b528aa/final-decisions-audit-2026-11-11.md",
+      "to": "old-pc-archive/side-session-notes/final-decisions-audit-2026-11-11.md",
+      "why": "the coordinator's side note on the final-decisions audit that final-decisions-audit-2026-11-11/measure/fix_count.py reads (history: outside both repos) (added 15 Nov under R505: a packed tool reads it; the coordinator's ruling to pack every such follow-up)",
+      "group": "history",
+      "optional": true,
+      "measured_mb": 0.005,
+      "needed_for": [
+        {
+          "page": "app:docs/foundation/autopilot/README.md",
+          "find": "final-decisions-audit-2026-11-11/measure/fix_count.py"
+        }
+      ]
     }
   ],
   "helper_file_audit": "done 13 Nov 2026 16:30: 1,516 spent helper files of the coordinator were removed from the old PC (kept in one archive there, which does not travel); the three entries once flagged here carry only what the handbook names",
