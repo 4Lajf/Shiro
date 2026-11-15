@@ -947,6 +947,8 @@ Your export of the choices page (`.local/foundation-choices/answers-2026-11-14-1
 
 - **One more review round (round 4, three new reviewers) after the round-3 fixes pass their tests; it is beyond the R501 limit by his word.** — "A" (to: "Once those fixes pass their tests, do you want: A. One more review round with three new reviewers ... B. No more rounds: ship once the fixes pass their tests") (2026-11-15, 01:26) · R506 · STATE: NOT BUILT (15 Nov 01:26: round 4 starts when the round-3 fixes are merged and the kit suite passes)
 
+- **No round 5: ship the build after round 4's fixes (the app test and push, the packing additions, both zips rebuilt, uploaded and read back, the clean-unpack test, then the delete list).** — "ok run B" (to: "Once those fixes pass their tests, you decide again: A. One more round ... B. Ship") (2026-11-15, 15:48) · R507 · STATE: NOT BUILT (15 Nov 15:48: started)
+
 ## Replaced decisions (history)
 
 Decisions a later decision of yours changed. They are kept for the record; the areas above hold what stands today.
