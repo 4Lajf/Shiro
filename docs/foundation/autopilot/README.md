@@ -109,9 +109,11 @@ python docs/foundation/autopilot/tools/worklist.py render
 #    checks it, so say in the ledger that it was done.
 
 # 8. The job queue and the trains run by themselves, each a scheduled task every 5 minutes (like the watcher's), made
-#    by `setup_pc.py --schedule` with the other three and reported by preflight.py; made by hand they would be:
-#    schtasks /Create /SC MINUTE /MO 5 /TN "Shiru autopilot boxq" /TR "python <app repo>/docs/foundation/autopilot/tools/boxq.py tick"
-#    schtasks /Create /SC MINUTE /MO 5 /TN "Shiru autopilot train" /TR "python <app repo>/docs/foundation/autopilot/tools/train.py tick"
+#    by `setup_pc.py --schedule` with the other three and reported by preflight.py; each task starts on its own minute
+#    (/ST: the train on a minute ending in 0 or 5, the queue 1 later, the watcher 2), so the watcher's landing check
+#    never starts with a train round; made by hand they would be:
+#    schtasks /Create /SC MINUTE /MO 5 /TN "Shiru autopilot boxq" /TR "python <app repo>/docs/foundation/autopilot/tools/boxq.py tick" /ST <HH:M1 or HH:M6>
+#    schtasks /Create /SC MINUTE /MO 5 /TN "Shiru autopilot train" /TR "python <app repo>/docs/foundation/autopilot/tools/train.py tick" /ST <HH:M0 or HH:M5>
 #    Then each prints where it stands (exit 0):
 python docs/foundation/autopilot/tools/boxq.py status
 python docs/foundation/autopilot/tools/train.py status
@@ -227,7 +229,7 @@ python docs/foundation/autopilot/tools/stopflag.py why
 
 1. Interrupt every chat at once; a stop is a full stop. On the owner's STOP and on every breaker but a heartbeat stop the watcher has already run `chats.py stop --workers` (worker and reviewer chats, never you); nothing lands under any stop.
 2. Write what tripped and what was tried into the ledger.
-3. If the cause is a wrong line of one item: park that item. If it is running in circles: park the item, do not push on. If it is the owner's `STOP` file: do not lift it; the weekend ends there.
+3. If the cause is a wrong line of one item: park that item. If it is running in circles: park the item, do not push on. If it is the owner's `STOP` file: do not lift it; the weekend ends there. If it is `landings` (a weekend line at a commit the train did not log): compare the commit its line names with the newest line of `state/train/<repo>.landings.jsonl` and `git log` of that weekend line; lift it only when that commit is the train's own landing (then write so in the ledger); a commit the train never logged is a push round the train: leave the stop set and write it into the ledger for the owner.
 4. Lift it only when the cause is dealt with, saying why:
    `python docs/foundation/autopilot/tools/stopflag.py clear --by coordinator --why "<what was wrong and what was done>"`
 5. If no green item is left, the weekend is finished: build the report (section 8).

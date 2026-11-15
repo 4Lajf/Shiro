@@ -38,7 +38,8 @@ The checks, in order (each a small function returning (ok, one plain line); ok N
   14 landings   the train's landing log (judge 1, round 10): each repo's weekend tip, on this PC and on its remote
                 (fetched), equals the newest logged landing or the starting commit, and each landing line's old
                 value equals the line before's new value (train.py landing_problems); anything else is a push that
-                went round the train (a --no-verify push included)
+                went round the train (a --no-verify push included). Read while holding that repo's train lock
+                (waits up to 10 minutes; not taken in time = could not run, never a stop)
   main-line     a repo's master (or main), on this PC or as last seen on its remote (no fetch), is no longer the commit
                 recorded at the start (the list's main_at_start from worklist.py set-base; its base when missing)
 The six-hour "nothing finished" counter runs from the latest of: the last item done or commit on a weekend line, the
@@ -344,6 +345,9 @@ def check_gate(ctx):
     return True, 'the weekend branches keep to the list' + ('; ' + '; '.join(notes) if notes else '')
 
 
+LANDING_LOCK_WAIT_S = 600   # how long the landing check waits for a repo's train lock (seconds)
+
+
 def check_landings(ctx):
     """The train's landing log against the weekend tips here and on the remote (train.py landing_problems)."""
     if config().get('only_train_lands', True) is False:   # the switch gate.py's hook reads too (practice runs only)
@@ -358,25 +362,34 @@ def check_landings(ctx):
     remote = config().get('remote', 'origin')
     bad, notes = [], []
     for name, repo in ctx['repos'].items():
-        local = git(repo, 'rev-parse', '--verify', '--quiet', 'refs/heads/' + weekend)
-        if local.returncode != 0:
-            notes.append('no %s branch in the %s repo' % (weekend, name))
-            continue
-        if not (wl.get('base') or {}).get(name):
-            return None, 'could not check the landings: the weekend list names no base for the %s repo' % name
+        # The repo's train lock is held around the tip read, the fetch and the log read (round 4, seat 1): a landing
+        # finishing during the fetch would leave the old local tip against a log whose newest line is pushed.
+        lock = train.TrainLock(autopilot_dir(), name, wait=LANDING_LOCK_WAIT_S)
+        if not lock.acquire():
+            return None, ('could not check the landings: the %s train held its lock for %d minutes (a landing or a '
+                          'tick still running); checked again next round' % (name, LANDING_LOCK_WAIT_S // 60))
         try:
-            f = git(repo, 'fetch', '--quiet', remote, '+refs/heads/%s:refs/remotes/%s/%s' % (weekend, remote, weekend),
-                    timeout=90)
-            fetched = f.returncode == 0
-        except subprocess.TimeoutExpired:
-            fetched = False
-        r = git(repo, 'rev-parse', '--verify', '--quiet', 'refs/remotes/%s/%s' % (remote, weekend))
-        remote_tip = out_text(r).strip() if r.returncode == 0 else None
-        if not fetched:
-            notes.append('the %s remote could not be read now (its last known tip is checked)' % name)
-        os.environ['AUTOPILOT_DIR'] = str(autopilot_dir())
-        os.environ['AUTOPILOT_APP_REPO' if name == 'app' else 'AUTOPILOT_SERVER_REPO'] = str(repo)
-        bad.extend(train.landing_problems(autopilot_dir(), name, out_text(local).strip(), remote_tip))
+            local = git(repo, 'rev-parse', '--verify', '--quiet', 'refs/heads/' + weekend)
+            if local.returncode != 0:
+                notes.append('no %s branch in the %s repo' % (weekend, name))
+                continue
+            if not (wl.get('base') or {}).get(name):
+                return None, 'could not check the landings: the weekend list names no base for the %s repo' % name
+            try:
+                f = git(repo, 'fetch', '--quiet', remote,
+                        '+refs/heads/%s:refs/remotes/%s/%s' % (weekend, remote, weekend), timeout=90)
+                fetched = f.returncode == 0
+            except subprocess.TimeoutExpired:
+                fetched = False
+            r = git(repo, 'rev-parse', '--verify', '--quiet', 'refs/remotes/%s/%s' % (remote, weekend))
+            remote_tip = out_text(r).strip() if r.returncode == 0 else None
+            if not fetched:
+                notes.append('the %s remote could not be read now (its last known tip is checked)' % name)
+            os.environ['AUTOPILOT_DIR'] = str(autopilot_dir())
+            os.environ['AUTOPILOT_APP_REPO' if name == 'app' else 'AUTOPILOT_SERVER_REPO'] = str(repo)
+            bad.extend(train.landing_problems(autopilot_dir(), name, out_text(local).strip(), remote_tip))
+        finally:
+            lock.release()
     if bad:
         return False, '; '.join(bad)
     return True, 'the weekend lines are where the train landed them' + ('; ' + '; '.join(notes) if notes else '')

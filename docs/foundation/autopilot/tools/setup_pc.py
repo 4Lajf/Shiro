@@ -55,7 +55,9 @@ usage stop) and one runs watcher.py once (the watching is done by a program, not
 end); every 5 minutes one runs orders.py scan and then orders.py page (the owner's open orders, read from the chats'
 records; nothing is written into a chat), one runs boxq.py tick (a round of the job queue: rented machines and the
 server's full check) and one runs train.py tick (a round of each repo's train: the only way work lands on the weekend
-line), so the queue and the trains outlive every chat (PLAN-v10 section 0). --with-watcher-task is kept for old command lines and changes nothing. Without
+line), so the queue and the trains outlive every chat (PLAN-v10 section 0). Each starts on its own minute (/ST; the
+train on a minute ending in 0 or 5, the queue 1 later, the watcher 2, the orders 3, the restart 4), so the
+watcher's landing check never starts with a train round. --with-watcher-task is kept for old command lines and changes nothing. Without
 --schedule the exact schtasks command lines are printed. --unschedule removes exactly those tasks by name.
 Both work alone too: `setup_pc.py --schedule` (paths from config.local.json).
 Restart: when the Claude Code program is found, config.local.json gets a restart_command (its shape is a proposal no one
@@ -113,6 +115,18 @@ TASK_TRAIN = 'Shiru autopilot train'        # train.py tick: one round of each r
 TASKS_ALL = ('Shiru autopilot restart', 'Shiru autopilot watcher', TASK_ORDERS, TASK_BOXQ, TASK_TRAIN)
 TASK_EVERY_MIN = 15
 TASK_ORDERS_EVERY_MIN = 5
+# Each task starts on its own minute (the minute's remainder by 5), so the watcher's landing check and the
+# train's round never start together (council on the build, round 4, seat 1): the train on :00/:05/..., the
+# job queue one minute after, the watcher two, the orders three, the restart four.
+TASK_START_OFFSET = {TASK_TRAIN: 0, TASK_BOXQ: 1, TASK_WATCHER: 2, TASK_ORDERS: 3, TASK_RESTART: 4}
+
+
+def start_time(offset: int, now=None) -> str:
+    """The schtasks /ST (HH:MM): the first minute at least one minute from now whose remainder by 5 is offset."""
+    t = (now or datetime.datetime.now()).replace(second=0, microsecond=0) + datetime.timedelta(minutes=1)
+    while t.minute % 5 != offset % 5:
+        t += datetime.timedelta(minutes=1)
+    return t.strftime('%H:%M')
 WEEKEND_MODEL = 'claude-opus-5-5'           # owner 13 Nov 2026: "Opus 5.5 runs the weekend" (R387); claude --model takes a full name
 RESTART_PROMPT = ('Read docs/foundation/autopilot/README.md and continue the weekend from where it stopped. '
                   'The owner\'s rules for this weekend: R502: weird and unpopular edge cases are fine: not fixed, not '
@@ -195,7 +209,7 @@ def wrapper_env(paths: dict) -> dict:
             'SHIRU_GUARDS_INDEX_CHECKOUT': mb.posix(server), 'ARI_HOME': mb.posix(server)}
 
 
-def task_specs(paths: dict, with_watcher: bool = True, python: str = None, drive_base=None) -> list:
+def task_specs(paths: dict, with_watcher: bool = True, python: str = None, drive_base=None, now=None) -> list:
     """drive_base: the folder given the drive letter D: on a PC with no drive D: (config.local.json's old_root_drive_base);
     each wrapper then gives the letter back to itself first when it is missing."""
     python = python or sys.executable
@@ -221,8 +235,9 @@ def task_specs(paths: dict, with_watcher: bool = True, python: str = None, drive
         s['head'] = head
         s['runs'] = [f'"{python}" "{tools / s["tool"]}" {arg} >> "{s["log"]}" 2>&1' for arg in runs]
         s['lines'] = ['@echo off'] + head + [f'cd /d "{Path(paths["app"])}"'] + s['runs']
+        s['start'] = start_time(TASK_START_OFFSET.get(s['name'], 0), now)
         s['create'] = ['schtasks', '/Create', '/TN', s['name'], '/SC', 'MINUTE', '/MO', str(s['every']),
-                       '/TR', str(s['wrapper']), '/F']
+                       '/TR', str(s['wrapper']), '/ST', s['start'], '/F']
     return specs
 
 
@@ -249,7 +264,7 @@ def schedule(specs: list, runner=default_runner) -> bool:
     ok = True
     for s in specs:
         code, out = runner(s['create'])
-        print(f'Scheduled task "{s["name"]}" (every {s.get("every", TASK_EVERY_MIN)} minutes, output to {mb.posix(s["log"])}): '
+        print(f'Scheduled task "{s["name"]}" (every {s.get("every", TASK_EVERY_MIN)} minutes from {s.get("start", "now")}, output to {mb.posix(s["log"])}): '
               + ('made' if code == 0 else f'NOT made ({(out or "no answer")[:200]})'))
         ok = ok and code == 0
     return ok

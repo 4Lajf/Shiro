@@ -578,6 +578,18 @@ class WiringTests(unittest.TestCase):
         self.assertIn('train.py" tick >>', Path(specs[4]['wrapper']).read_text(encoding='utf-8'))
         self.assertIn('SHIRU_APP_REPO=', Path(specs[4]['wrapper']).read_text(encoding='utf-8'))
 
+    def test_each_task_starts_on_its_own_minute_so_the_watcher_never_starts_with_the_train(self):
+        import datetime as dt
+        specs = sp.task_specs(self.paths, python='C:/py/python.exe', now=dt.datetime(2026, 11, 15, 9, 58, 30))
+        start = {s['name']: s['create'][s['create'].index('/ST') + 1] for s in specs}
+        self.assertEqual(start[sp.TASK_TRAIN], '10:00')
+        self.assertEqual(start[sp.TASK_BOXQ], '10:01')
+        self.assertEqual(start[sp.TASK_WATCHER], '10:02')
+        self.assertEqual(start[sp.TASK_ORDERS], '10:03')
+        self.assertEqual(start[sp.TASK_RESTART], '09:59')
+        # every 5 or 15 minutes from those starts: the minutes' remainders by 5 never meet
+        self.assertEqual(len({int(v[-2:]) % 5 for v in start.values()}), 5)
+
     def test_default_schedules_the_restart_and_the_watcher(self):
         # the watching is done by a program the scheduler runs, not by a chat (a usage stop ends every chat at once)
         self.assertEqual([s['name'] for s in sp.task_specs(self.paths)],
