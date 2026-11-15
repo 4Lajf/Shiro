@@ -945,6 +945,8 @@ Your export of the choices page (`.local/foundation-choices/answers-2026-11-14-1
 
 - **Everything the two repos need to work goes into the zips; whatever is outside them is deleted from this PC. This is the answer to every delete and move question of the decisions page (choices-3): no separate uploads or keeps. The deleting happens only after the package is uploaded, read back equal, and the clean-unpack test passed; the exact list is shown to him once right before, because it cannot be undone.** — "Everything that should be used for the two repos to work should be in the zip / if anything is outside zip it would be deleted / So this is the fianl answer to all the dletion questions from file:///D:/Projekty/Shiru/.local/foundation-choices/choices-3.html" (2026-11-15, 00:03) · R505 · STATE: NOT BUILT (15 Nov 00:03: the zip-completeness check and the delete step are on the finish line in PLAN-final.md)
 
+- **One more review round (round 4, three new reviewers) after the round-3 fixes pass their tests; it is beyond the R501 limit by his word.** — "A" (to: "Once those fixes pass their tests, do you want: A. One more review round with three new reviewers ... B. No more rounds: ship once the fixes pass their tests") (2026-11-15, 01:26) · R506 · STATE: NOT BUILT (15 Nov 01:26: round 4 starts when the round-3 fixes are merged and the kit suite passes)
+
 ## Replaced decisions (history)
 
 Decisions a later decision of yours changed. They are kept for the record; the areas above hold what stands today.
