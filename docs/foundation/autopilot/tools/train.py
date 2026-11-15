@@ -23,15 +23,18 @@ weekend (PLAN-v10 sections 0 and C, within the minimum cut of PLAN-final.md).
       "after" leaves too (not a try), as do the dependents of a place that no longer applies after a rebuild; the
       places behind are rebuilt by script; a job that ended infra (cancelled), stuck or hold is run again with
       --arg again=<n> (the queue keeps a finished job under its id; at most 2 such new runs per check of a commit, a
-      held full check once the pause is lifted), else the coordinator is told once with the command to use, and a
+      held full check once the pause is lifted), else the coordinator is told once with the command to use (a full
+      check still queued while the matcher's full checks are paused, of any kind, counts as stalled too), and a
       head stalled that way leaves after 2 hours from its first stall (stop time not counted, not a try; config
-      train_stalled_head_max_min; the coordinator's own new runs do not restart that clock) so the places behind go
+      train_stalled_head_max_min; the coordinator's own new runs do not restart that clock; it ends once every check
+      that stalled under it has passed, so a later stall starts its own) so the places behind go
       on; readings are checked (a verdict per job: accept lands, reject leaves as a try, none is still owed) or
       carried over when the new run's changed-rows hash equals the one accepted; a reading that says reject leaves
       (its try) like a failed check; a head whose own checks are all in and which owes its FIRST reading, or a PC
       check, is asked for it (inbox) and waited for (a PC check asked of the coordinator again every 30 minutes,
       config train_pc_reask_min, since a restarted coordinator does not see lines already printed); one that owes a
-      reading after a rebuild, or a new review, is ejected at once (not a try), and so is a head that waited more than
+      reading after a rebuild (a replay or comparison read before it; a full check's lost-rows reading is always a
+      first one), or a new review, is ejected at once (not a try), and so is a head that waited more than
       2 hours for its reading or its PC check (stop time not counted; config train_head_wait_max_min), a passed full
       check owing a reading of its lost rows included; every ejection is told to the coordinator; missing checks are
       submitted to the job queue (`boxq.py submit`; an app place's app test and guard checks run there too, R406),
@@ -1019,6 +1022,18 @@ def final_hold(adir):
     return h if isinstance(h, dict) and h.get('final') else None
 
 
+def held_in_queue(adir, job):
+    """The pause of the matcher's full checks (state/boxq/fullcheck-hold.json, of any kind) while this job is still
+    queued (state/boxq/in/<job>.json): it is not started until the pause ends. None when it is not held so."""
+    q = Path(adir) / 'state' / 'boxq'
+    if not job or not (q / 'in' / ('%s.json' % job)).is_file():
+        return None
+    if not (q / 'fullcheck-hold.json').exists():
+        return None
+    h = read_json(q / 'fullcheck-hold.json', None)
+    return h if isinstance(h, dict) else {'why': 'the pause file cannot be read'}
+
+
 def next_again(state):
     """A number for --arg again=N that this train has never used (so the queue's job id is new)."""
     state['again_seq'] = int(state.get('again_seq') or 0) + 1
@@ -1137,7 +1152,10 @@ def place_state(adir, place):
         res = result_of(adir, job)
         cls = (res or {}).get('class')
         if res is None:
-            out[k] = 'running'
+            # a full check still queued while the matcher's full checks are paused (any pause: a final one, or one boxq
+            # lifts by itself, such as the server's disk under 30 GB) is stalled, not running: the head's stall limit
+            # applies and the coordinator is told (council round 3, seat 3 #2)
+            out[k] = 'stalled' if k == 'fullcheck' and held_in_queue(adir, job) else 'running'
         elif cls == 'passed' and not res.get('reading_owed'):
             out[k] = 'passed'
         elif cls == 'ready' or cls == 'passed':
@@ -1369,7 +1387,7 @@ def rebuild(adir, repo_name, state, start_index, items):
         out += cancel_old_jobs(adir, p, onto)
         if p.get('reading'):
             p['read_before'] = dict(p['reading'].get('hashes') or {})
-        for k in ('waiting_since', 'stalled_since'):
+        for k in ('waiting_since', 'stalled_since', 'stalled_kinds'):
             p.pop(k, None)
         p.update(parent=onto, commit=tip, jobs={}, pc={}, reading=None, again_auto={}, again_coord={}, rejected={},
                  pc_asked={},
@@ -1399,6 +1417,15 @@ STALLED_CAP = (' (`train.py resubmit` runs it again at most %d times per check o
 def stalled_ask(adir, place, kind, res):
     cls = res.get('class')
     limit = float(config(adir).get('train_stalled_head_max_min') or STALLED_HEAD_MAX_MIN)
+    if not res:
+        hold = held_in_queue(adir, place['jobs'].get(kind)) or {}
+        return ('item %s: its %s job %s on commit %s is queued while the matcher\'s full checks are paused (%s%s); the '
+                'place waits. Next: fix the cause (`boxq.py status` says it), then `boxq.py clear-hold --by coordinator '
+                '--why "<what was fixed>"` (a pause boxq set by itself also ends at its next try that finds the cause '
+                'gone). Or take it out: `train.py leave %s --why "<why>"`. As the head it leaves by itself (not a try) '
+                'after %d min stalled, stops not counted, so the places behind it go on.'
+                % (place['item'], kind, place['jobs'].get(kind), place['commit'][:12], str(hold.get('why') or '?')[:200],
+                   '; lifted only by boxq.py clear-hold' if hold.get('final') else '', place['item'], limit))
     return ('item %s: its %s job %s on commit %s ended %s (%s); the place waits. Next: %s%s. Or take it out: '
             '`train.py leave %s --why "<why>"`. As the head it leaves by itself (not a try) after %d min stalled, stops '
             'not counted, so the places behind it go on.'
@@ -1803,7 +1830,12 @@ def tick_repo(adir, repo_name):
             if in_and_owed:
                 head.setdefault('waiting_since', iso())
                 waited = worklist.worked_seconds(Path(adir), parse_time(head['waiting_since']), now()) / 60.0
-                first = reading_owed and not review_bad and not head.get('read_before')
+                # "after a rebuild" only when a replay or comparison check owes a reading and its kind was read before
+                # the rebuild (an earlier changed-rows hash); a full check's lost-rows reading is always a first one
+                # (PLAN-final; council round 3, seat 3 #1)
+                read_before = head.get('read_before') or {}
+                reread = [k for k, v in own.items() if v == 'reading' and k != 'fullcheck' and read_before.get(k)]
+                first = reading_owed and not review_bad and not reread
                 what = ' and '.join((['its reading'] if reading_owed else []) + (['its %s' % k for k in pc_owed]))
                 if review_bad:
                     why = 'it reached the head with a new review owed'
@@ -1819,10 +1851,16 @@ def tick_repo(adir, repo_name):
             else:
                 head.pop('waiting_since', None)
             stalled = sorted(k for k, v in st.items() if v == 'stalled')
+            if not stalled and all(st.get(k) in (None, 'passed', 'reading') for k in head.get('stalled_kinds') or []):
+                # every check that stalled under the clock has passed: a later stall of the same commit starts its own
+                # clock (council round 3, seat 1 #2); one still on a new run keeps it (round 2, seat 1 #6)
+                head.pop('stalled_since', None)
+                head.pop('stalled_kinds', None)
             if stalled and not why:
                 # the clock runs from the first stall of this commit: a new run the coordinator asks does not restart
                 # it (seat 1 #6); a rebuild (a new commit) does
                 head.setdefault('stalled_since', iso())
+                head['stalled_kinds'] = sorted(set(head.get('stalled_kinds') or []) | set(stalled))
                 waited = worklist.worked_seconds(Path(adir), parse_time(head['stalled_since']), now()) / 60.0
                 if waited > float(config(adir).get('train_stalled_head_max_min') or STALLED_HEAD_MAX_MIN):
                     why = 'its %s job%s stalled at the head for %d min (stops not counted)' % (
@@ -1857,8 +1895,9 @@ def tick_repo(adir, repo_name):
                 elif v == 'stalled' and ask_once(state, 'stalled %s %s %s' % (p['item'], k, p['jobs'].get(k))):
                     res = result_of(adir, p['jobs'][k]) or {}
                     inbox(adir, coordinator_name(adir), stalled_ask(adir, p, k, res))
-                    out.append('item %s: its %s job %s ended %s; the coordinator is told' % (
-                        p['item'], k, p['jobs'][k], res.get('class')))
+                    out.append('item %s: its %s job %s %s; the coordinator is told' % (
+                        p['item'], k, p['jobs'][k], 'ended %s' % res.get('class') if res else
+                        'is queued while the full checks are paused'))
         if stopped is None and state['places']:
             head = state['places'][0]
             st = place_state(adir, head)
