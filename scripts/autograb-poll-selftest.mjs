@@ -61,7 +61,19 @@ export async function notifyCanDownload (ev) { (globalThis.__notified ||= []).pu
 export function startWaitingForRelease () {}
 export async function catchUpWaiting () { globalThis.__caughtUp = (globalThis.__caughtUp || 0) + 1; return 0 }
 export async function onWaitedChange (ep) { (globalThis.__waited ||= []).push(ep); return 'ignored' }
-export function passedOver () { return false }`)
+export function passedOver () { return false }`),
+  // The torrent engine's lists, as the download status bridge (statusBridge.js) reads them when the last case starts the client: the
+  // real module needs a browser window (navigation.js), and on a slow machine its load outlived this file's checks (open work 10.35).
+  '/common/modules/torrent.js': stub(`
+const store = (value) => ({ value, subscribe (fn) { globalThis.__bridgeSubscribed = (globalThis.__bridgeSubscribed || 0) + 1; fn(value); return () => {} } })
+export const stagingTorrents = store([])
+export const seedingTorrents = store([])
+export const completedTorrents = store([])
+export const loadedTorrent = store(null)
+export const loadingSession = store(false)
+export const awayTorrents = store([])
+export async function pause () {}
+export async function untrack () {}`)
 }
 register(stub(`
 const stubs = ${JSON.stringify(stubs)}
@@ -1323,6 +1335,10 @@ await ok('the poll timer follows pollRetry.js: a failed check is tried again aft
     globalThis.__pollTargets = []
     globalThis.__queueFails = true
     client.startGrabClient()
+    // The download status bridge it starts in the background has started (it subscribed to the engine's five lists) before the
+    // checks go on, so nothing of it is still loading when this file ends.
+    for (let waited = 0; waited < 5_000 && (globalThis.__bridgeSubscribed || 0) < 5; waited += 10) await new Promise((resolve) => realSetTimeout(resolve, 10))
+    assert.equal(globalThis.__bridgeSubscribed, 5, "the status bridge started on the engine's lists")
     await setAgain(1)
     // Every check fails (the list is not loaded): RETRY_MAX quick tries, then the usual interval.
     for (let n = 1; n <= RETRY_MAX + 1; n++) {
