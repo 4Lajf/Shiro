@@ -157,14 +157,19 @@ async function processTargetBody (target, settings, opts, stats) {
   // on a sweep. Only an explicit retry (which clears the decline) may override it.
   if (flags?.declined && !opts.manual) {
     debug(`skip declined ${target.anilistId}:${target.nextEpisode}`)
+    if (!opts.beside) byItself.passOver(target.anilistId, target.nextEpisode)
     return
   }
   // The viewer asks for the episode by hand: it is wanted again, so automatic checks may look for it too from here on. (Before,
   // only Retry cleared the mark, and removing a download also removes the row Retry sits on.)
-  if (flags?.declined && opts.manual) await SEASONAL.undeclineGrab({ anilistId: target.anilistId, episode: target.nextEpisode })
+  if (flags?.declined && opts.manual) {
+    await SEASONAL.undeclineGrab({ anilistId: target.anilistId, episode: target.nextEpisode })
+    byItself.wantedAgain(target.anilistId, target.nextEpisode)
+  }
   // Manual grab may retry a false "queued" that never landed in Torrents
   if (flags?.claimedEpisode && !opts.manual && !opts.beside) {
     debug(`skip claimed ${target.anilistId}:${target.nextEpisode}`)
+    byItself.passOver(target.anilistId, target.nextEpisode)
     return
   }
   // Only while the row is within its age (rowAge.js, the record's own 60 days): the record stops claiming an old row each time
@@ -792,7 +797,8 @@ async function runSweep ({ manual = false, anilistId, episode, preferredGroup = 
       queueOpts.alsoShows = anilistId != null ? [anilistId] : byItself.reported()
     }
     // Which episode a show gets when none is named: its next one in order, passing over what the app has (byItself.js).
-    queueOpts.taken = passedOver
+    // And what a check found it must not take (deleted by hand, or claimed by a record older than the page's newest 100).
+    queueOpts.taken = (id, ep) => passedOver(id, ep) || byItself.passedOver(id, ep)
 
     let targets = await buildGrabWorkQueue(queueOpts)
     if (anilistId != null) targets = targets.filter((t) => t.anilistId === anilistId)

@@ -16,6 +16,10 @@
  * - a show that was given an episode and has a later aired one stays reported, so it goes on at one episode per timed check
  *   until it has caught up.
  *
+ * - an episode the check finds it must not take (deleted or removed by hand, so not wanted; or already claimed by a record older
+ *   than the newest the page holds) is passed over (`passOver`): the next check gives the show its episode after it, instead of
+ *   choosing the same one every time (open work 9.34).
+ *
  * An episode the viewer asks for by hand (the menu, "Download when available", a downloads window opened on an episode with
  * nothing in it) is that one episode and is not decided here.
  *
@@ -46,6 +50,9 @@ export function createByItself ({ gapMs, now = Date.now }) {
   /** @type {Map<number, { at: number, episode: number | null }>} */
   const givenAt = new Map()
   const idOf = (anilistId) => Number(anilistId)
+  /** Episodes a check found it must not take ("<id>:<episode>"), passed over by `nextInOrder` from then on. @type {Set<string>} */
+  const skipped = new Set()
+  const keyOf = (anilistId, episode) => `${idOf(anilistId)}:${Number(episode)}`
   const givenLately = (anilistId) => now() - (givenAt.get(idOf(anilistId))?.at ?? -Infinity) < gapMs
   return {
     /**
@@ -77,13 +84,29 @@ export function createByItself ({ gapMs, now = Date.now }) {
     looked (anilistId, { given = false, more = false, episode = null } = {}) {
       const id = idOf(anilistId)
       if (given) givenAt.set(id, { at: now(), episode: episode == null ? null : Number(episode) })
-      if (given && more) reported.add(id)
+      // A show whose episode was passed over in this look stays reported: the next check gives it the episode after.
+      if ((given && more) || (!given && episode != null && skipped.has(keyOf(id, episode)))) reported.add(id)
       else reported.delete(id)
+    },
+    /**
+     * The check must not take this episode (deleted or removed by hand; claimed by an older record): it is passed over from now on.
+     * @param {number} anilistId @param {number} episode
+     */
+    passOver (anilistId, episode) {
+      if (!Number.isInteger(idOf(anilistId)) || !Number.isFinite(Number(episode))) return
+      skipped.add(keyOf(anilistId, episode))
+    },
+    /** Whether a check passed this episode over. @param {number} anilistId @param {number} episode */
+    passedOver: (anilistId, episode) => skipped.has(keyOf(anilistId, episode)),
+    /** The viewer asked for the episode by hand: it is wanted again. @param {number} anilistId @param {number} episode */
+    wantedAgain (anilistId, episode) {
+      skipped.delete(keyOf(anilistId, episode))
     },
     /** Forget every report and every "given lately" (a round started over: the selftest's fresh polls). */
     forget () {
       reported.clear()
       givenAt.clear()
+      skipped.clear()
     }
   }
 }

@@ -73,4 +73,26 @@ round.forget()
 assert.deepEqual(round.reported(), [])
 assert.equal(round.givenLately(9), false)
 
+// ---- an episode deleted by hand does not stop the show (open work 9.34) ----
+{
+  const r = createByItself({ gapMs: GAP, now: () => clock })
+  const has = new Set(['5:1'])
+  const taken = (id, ep) => has.has(`${id}:${ep}`) || r.passedOver(id, ep)
+  // Episode 2 was deleted by hand: the check chooses it, finds it not wanted and passes it over.
+  assert.equal(nextInOrder({ anilistId: 5, progress: 1, latestAired: 4, taken }), 2)
+  r.passOver(5, 2)
+  r.looked(5, { given: false, episode: 2 })
+  assert.equal(r.isReported(5), true, 'the show stays reported, so the next check looks at it again')
+  assert.equal(nextInOrder({ anilistId: 5, progress: 1, latestAired: 4, taken }), 3, 'the next check gives it the episode after')
+  // Asked for by hand: wanted again.
+  r.wantedAgain(5, 2)
+  assert.equal(nextInOrder({ anilistId: 5, progress: 1, latestAired: 4, taken }), 2)
+  // A show looked at with nothing passed over and nothing given is done until reported again.
+  r.looked(5, { given: false, episode: 2 })
+  assert.equal(r.isReported(5), false)
+  r.passOver(5, 3)
+  r.forget()
+  assert.equal(r.passedOver(5, 3), false, 'a fresh round forgets')
+}
+
 console.log('by-itself selftest: ok')
