@@ -50,7 +50,7 @@
    */
   export async function getReleaseByTag(version) {
     try {
-      const response = await fetch(`https://api.github.com/repos/RockinChaos/Shiru/releases/tags/v${semver.valid(version)?.replace(/^v/, '') ?? version}`)
+      const response = await fetch(`https://api.github.com/repos/4Lajf/Shiru/releases/tags/v${semver.valid(version)?.replace(/^v/, '') ?? version}`)
       if (!response.ok) return null
       const [entry] = mapLogs([await response.json()])
       return entry
