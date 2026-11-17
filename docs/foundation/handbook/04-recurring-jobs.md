@@ -531,7 +531,8 @@ Read on 13 Nov in each script. A new PC needs these exact folders, or the script
 | `<app>/.local/shiru-ui/shiru-ui-handover-run.sh` | `D:/Projekty/Shiru/.local/shiru-ui/runs` | none |
 | `<app>/.local/scripts/extract-owner-messages-full.py` | `C:/Users/4Lajf/.claude/projects` | none |
 | `<app>/.local/scripts/worktree_cleanup.py` | `D:/Projekty/anime-release-index` | none |
-| `<server>/.local/matcher/tools/ab.sh`, `fix1113-parity.sh`, `fix1113-selftests.sh`, `fix1113-heldcopy.sh`, `gate-wait-1113.sh` | `D:/Projekty/anime-release-index`, its `.claude/worktrees/matcher-batch5-64cb80`, `.local/daytona/venv` | `RUNNER`, `SHIRU_POOL_ACCOUNTS` |
+| `<server>/tools/daytona/weekend/ab.sh` (tracked; the job queue's replay runs it) and its readers `ab_diff.py`, `changed_detail.py`, `changed_lean.py` in the same folder | its own checkout (`AB_RUNNER`, default the checkout it sits in) | `AB_RUNNER`, `AB_PY`, `AB_OUT`, `AB_DEADLINE_MIN`, `AB_WAIT_MIN`, `SHIRU_POOL_ACCOUNTS` |
+| `<server>/.local/matcher/tools/fix1113-parity.sh`, `fix1113-selftests.sh`, `fix1113-heldcopy.sh`, `gate-wait-1113.sh` | `D:/Projekty/anime-release-index`, its `.claude/worktrees/matcher-batch5-64cb80`, `.local/daytona/venv` | `RUNNER`, `SHIRU_POOL_ACCOUNTS` |
 | `<server>/.local/matcher/tools/gen-arm.sh` | `D:/Projekty/ari-runner` (**missing on 13 Nov**), account a4 | none |
 | `<app>/.local/held-replay/tools/box_run_tests.sh` | `D:/Projekty/ari-wt-usenet` (**missing on 13 Nov**), account a4 | none |
 | `<app>/.local/held-replay/tools/nights_dry_run.sh` | `D:/Projekty/Shiru/.local/held-replay`, `<server>/.claude/worktrees/held-replay-346c18` | none |
