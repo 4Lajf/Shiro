@@ -1,0 +1,73 @@
+/**
+ * The UI Kit walk's rules (common/routes/showcase/walkChecks.mjs, used by scripts/uikit-walk.mjs; R7, U8): which pieces of one box
+ * count as saying the same thing, and the report naming every failure.
+ *
+ * Run: node --experimental-default-type=module scripts/uikit-walk-selftest.mjs
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { repeatedLabels, repeatedIn, reportMarkdown, collectBoxes, pageSignature } from '../common/routes/showcase/walkChecks.mjs'
+
+// The same words, case, spaces and a trailing colon ignored.
+assert.deepEqual(repeatedLabels(['Downloading', 'downloading:']), [{ words: 'downloading', other: 'downloading' }])
+assert.equal(repeatedLabels(['Watching', '  WATCHING ']).length, 1)
+// A bare number beside the same number with a word, either side.
+assert.equal(repeatedLabels(['12', '12 episodes']).length, 1)
+assert.equal(repeatedLabels(['Episode 3', '3']).length, 1)
+// Different values, or two numbers with different words, are not repeats.
+assert.deepEqual(repeatedLabels(['3 days', '3 episodes']), [])
+assert.deepEqual(repeatedLabels(['12', '13 episodes']), [])
+assert.deepEqual(repeatedLabels(['Play', 'Pause', 'Next']), [])
+// One piece, or more than twelve, is not a box the walk reads; empty and very long pieces are left out.
+assert.deepEqual(repeatedLabels(['Play']), [])
+assert.deepEqual(repeatedLabels(Array(13).fill('x')), [])
+assert.deepEqual(repeatedLabels(['', 'Play', 'a'.repeat(90)]), [])
+// Three equal pieces are one failure, not three.
+assert.equal(repeatedLabels(['Seeding', 'Seeding', 'Seeding']).length, 1)
+
+// Nested boxes that show the same pair again are listed once for that place.
+const rows = repeatedIn('Library / Watching', [
+  { box: 'div.card', pieces: ['Ep 3', 'Ep 3', 'Play'] },
+  { box: 'div.card-inner', pieces: ['Ep 3', 'ep 3'] },
+  { box: 'div.row', pieces: ['5', '5 left'] }
+])
+assert.deepEqual(rows.map((r) => [r.where, r.box, r.words]), [['Library / Watching', 'div.card', 'ep 3'], ['Library / Watching', 'div.row', '5 left']])
+
+// The report names every failure by place, element and words, with its picture, and says when nothing failed.
+const md = reportMarkdown({
+  at: 'Tue Nov 17 2026 23:59', commit: 'abc123',
+  scenes: [{ scene: 'Library', states: ['Watching', 'Empty'] }, { scene: 'Pop-up messages', states: [] }],
+  repeated: [{ where: 'Library / Watching', box: 'div.card', words: 'ep 3', other: 'ep 3', picture: '001-x.png' }],
+  silent: [{ where: 'Library / Empty', button: 'Refresh', picture: '002-y.png' }],
+  notes: []
+})
+assert.match(md, /2 scenes, 3 states; repeated labels: 1; presses with no visible change: 1/)
+assert.match(md, /- Library \/ Watching: "ep 3" beside "ep 3" \(div\.card\) \[001-x\.png\]/)
+assert.match(md, /- Library \/ Empty: "Refresh" \[002-y\.png\]/)
+assert.match(md, /- Pop-up messages: \(one state\)/)
+assert.match(reportMarkdown({ scenes: [], repeated: [], silent: [], notes: [] }), /## Repeated labels\n- none found/)
+
+// The two functions sent into the page use nothing from their module (the walker sends their source text).
+for (const fn of [collectBoxes, pageSignature]) {
+  const src = fn.toString()
+  for (const name of ['normLabel', 'numberOf', 'repeatedLabels', 'repeatedIn', 'reportMarkdown']) assert.ok(!src.includes(name), `${fn.name} uses ${name}`)
+  assert.doesNotThrow(() => new Function(`return (${src})`)(), `${fn.name} stands alone`)
+}
+// pageSignature changes when the page's text changes and not otherwise (a stand-in document).
+const doc = (text, html, open = 0) => ({ body: { innerText: text }, querySelector: () => ({ innerHTML: html }), querySelectorAll: () => ({ length: open }) })
+assert.equal(pageSignature(doc('a', '<b>')), pageSignature(doc('a', '<b>')))
+assert.notEqual(pageSignature(doc('a', '<b>')), pageSignature(doc('ab', '<b>')))
+assert.notEqual(pageSignature(doc('a', '<b>')), pageSignature(doc('a', '<b class="x">')))
+assert.notEqual(pageSignature(doc('a', '<b>')), pageSignature(doc('a', '<b>', 1)))
+
+// The walker reads the UI Kit by the class names its pages use today; a rename there must fail here, not in a look.
+const page = readFileSync(new URL('../common/routes/showcase/ShowcasePage.svelte', import.meta.url), 'utf8')
+const shell = readFileSync(new URL('../common/routes/showcase/SceneShell.svelte', import.meta.url), 'utf8')
+const walker = readFileSync(new URL('./uikit-walk.mjs', import.meta.url), 'utf8')
+for (const [cls, where] of [['showcase-nav', page], ['nav-item', page], ['showcase-main', page], ['scene-toolbar', shell], ['state-chip', shell], ['scene-body', shell]]) {
+  assert.ok(walker.includes(cls), `the walker reads .${cls}`)
+  assert.ok(where.includes(`'${cls}`) || where.includes(` ${cls}`), `.${cls} is still in the UI Kit's markup`)
+}
+assert.match(page, />UI Kit</, 'the side list is headed UI Kit')
+
+console.log('uikit-walk-selftest: ok')
