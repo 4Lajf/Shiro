@@ -578,3 +578,9 @@ export const allMedia = [
 ]
 
 export const homeStripMedia = [media, mediaB, mediaC, mediaCompleted, mediaPlanning, mediaPaused, missedBehind.media, missedToday.media]
+
+/** Rows of the drawer's "Still looking for" list (waitingForRelease.js's `waitingShows` shape): one episode, and a run with a gap. */
+export const waitingDemoRows = [
+  { anilistId: mediaB.id, episodes: [2], media: mediaB, title: null },
+  { anilistId: mediaC.id, episodes: [9, 10, 11, 13], media: mediaC, title: null }
+]

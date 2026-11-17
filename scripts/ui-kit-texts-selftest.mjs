@@ -25,6 +25,11 @@ assert.ok(files.length >= 13, `scenes: ${files.length}`)
 for (const f of files) assert.ok(existsSync(new URL(`../common/routes/showcase/${f}`, import.meta.url)), f)
 const ids = [...table.matchAll(/\{ id: '([\w-]+)'/g)].map((m) => m[1])
 assert.equal(new Set(ids).size, ids.length, 'each scene id once')
+// The Downloads scene mounts the app's own drawer, not a copy of its markup (R339: the same code drives the kit).
+const downloads = readFileSync(new URL('../common/routes/showcase/scenes/DownloadsScene.svelte', import.meta.url), 'utf8')
+assert.match(downloads, /import DownloadDrawer from '@\/routes\/library\/components\/DownloadDrawer\.svelte'/, 'Downloads scene imports the app drawer')
+assert.match(downloads, /<DownloadDrawer\b/, 'Downloads scene mounts the app drawer')
+assert.doesNotMatch(downloads, /DownloadRow\.svelte/, 'Downloads scene draws no rows of its own')
 
 const reasons = await import('../common/modules/seasonal/grab/reasons.js')
 assert.ok(reasons.REASON_CODES.length > 40, `reason codes: ${reasons.REASON_CODES.length}`)
