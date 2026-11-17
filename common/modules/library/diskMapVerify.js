@@ -97,7 +97,8 @@ export function matchByViewer (map, paths = [], { mediaId, episode = null } = {}
   for (const path of paths || []) {
     const old = next[path]
     if (!old) continue
-    const number = Number.isFinite(Number(episode)) && Number(episode) > 0 ? Number(episode) : old.episode
+    // Episode 0 (a prologue, an S00 file) is an answer too (open work 5.43); no episode given keeps the file's own.
+    const number = episode != null && episode !== '' && Number.isInteger(Number(episode)) && Number(episode) >= 0 ? Number(episode) : old.episode
     if (old.byViewer && old.mediaId === show && old.episode === number) continue
     next[path] = { mediaId: show, episode: number, mtime: old.mtime || 0, size: old.size || 0, byViewer: true }
     changed.push(path)

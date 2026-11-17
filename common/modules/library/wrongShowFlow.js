@@ -61,8 +61,6 @@ export function startWrongShow ({ card, episode, isListed = () => true }) {
         mediaId: media.id,
         media,
         heading: WHICH_EPISODE,
-        // The Library's store cannot hold an episode 0 (final-audit, 2026-11-12): not offered.
-        noZero: true,
         also: alsoLabel(mates.length, listedUnder),
         // A show on none of the viewer's lists has no card in the Library: said before the answer, and the viewer can close the
         // window and choose again. (Seen by final-audit 2026-11-12: the file left every card and no row was left to undo on.)

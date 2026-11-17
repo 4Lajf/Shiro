@@ -67,4 +67,18 @@ assert.equal(placedUnderLine({ showName: 'Naruto', episode: 5 }), 'Listed under 
 assert.equal(placedUnderLine({ showName: 'Naruto' }), 'Listed under Naruto')
 assert.equal(placedUnderLine({ episode: 2 }), 'Listed under a show that is not loaded yet, episode 2')
 
+// Episode 0 can be chosen (open work 5.43): the store keeps the viewer's 0, the window offers it, and no episode given keeps the
+// file's own number (the checkbox's other files of the folder).
+{
+  const { matchByViewer } = await import('./diskMapVerify.js')
+  const { readFileSync } = await import('node:fs')
+  const start = { 'D:/Anime/Show - OVA.mkv': { mediaId: 7, episode: 3, mtime: 5, size: 9 } }
+  assert.deepEqual(matchByViewer(start, ['D:/Anime/Show - OVA.mkv'], { mediaId: 99, episode: 0 }).next['D:/Anime/Show - OVA.mkv'], { mediaId: 99, episode: 0, mtime: 5, size: 9, byViewer: true })
+  assert.equal(matchByViewer(start, ['D:/Anime/Show - OVA.mkv'], { mediaId: 99 }).next['D:/Anime/Show - OVA.mkv'].episode, 3)
+  assert.equal(matchByViewer(start, ['D:/Anime/Show - OVA.mkv'], { mediaId: 99, episode: null }).next['D:/Anime/Show - OVA.mkv'].episode, 3)
+  assert.equal(matchByViewer(start, ['D:/Anime/Show - OVA.mkv'], { mediaId: 99, episode: -1 }).next['D:/Anime/Show - OVA.mkv'].episode, 3)
+  const flow = readFileSync(new URL('./wrongShowFlow.js', import.meta.url), 'utf8')
+  assert.doesNotMatch(flow, /noZero/, '"Wrong show…" no longer leaves episode 0 out of the window')
+}
+
 console.log('wrongShow selftest: ok')
