@@ -45,7 +45,9 @@ export class MutationQueue {
     this.#provider = cacheKey === 'syncQueueAni' ? 'AniList' : 'MyAnimeList'
     if (malAuth) this.RATE_LIMITS.MyAnimeList = { perMinute: 15, delayMs: 3_000 }
     try {
-      const stored = cache.getEntry(caches.GENERAL, cacheKey)
+      // A queue saved by the build before this one is a JSON string: read too, so list changes waiting at the update are still sent.
+      const kept = cache.getEntry(caches.GENERAL, cacheKey)
+      const stored = typeof kept === 'string' ? JSON.parse(kept) : kept
       if (Array.isArray(stored) && stored.length) {
         this.#queue.value = stored
         debug(`[${this.#provider}] loaded ${this.#queue.value.length} persisted mutation(s)`)
