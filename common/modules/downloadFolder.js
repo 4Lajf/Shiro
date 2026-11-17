@@ -97,11 +97,13 @@ export async function askForAutomaticDownload (page = null) {
  */
 export const clearedFolder = (before, after) => !SUPPORTS.isAndroid && !!String(before?.torrentPathNew || '').trim() && !String(after?.torrentPathNew || '').trim()
 
-let lastValue = null
+// The folder as last seen, kept as its text: the Settings page changes the settings object in place (its tabs are bound to it), so
+// a kept object would already hold the cleared folder (the train's look of 17 Nov 17:50: nothing was asked).
+let lastFolder = null
 settings.subscribe?.((value) => {
-  const before = lastValue
-  lastValue = value
-  if (!before || !clearedFolder(before, value)) return
+  const before = lastFolder
+  lastFolder = String(value?.torrentPathNew || '')
+  if (before === null || !clearedFolder({ torrentPathNew: before }, value)) return
   // The earlier answer was about the folder now gone: asked again, as on a first start.
   dismissed = false
   queueMicrotask(() => {

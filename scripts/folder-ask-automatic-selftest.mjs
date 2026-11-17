@@ -114,6 +114,17 @@ await settle()
 assert.equal(questionUp(), true, 'asked again once the player is left')
 assert.equal(folder.automaticDownloadMay({ holdsDownloads: false }), 'wait', "the app's own download waits again, as on a first start")
 folder.folderQuestion.value.done()
+// The Settings page clears it in the settings object itself (its tabs are bound to it) and sets that same object again: asked
+// again all the same (the train's look of 17 Nov 17:50 found nothing asked).
+setSettings({ torrentPathNew: 'D:/Anime', downloadFolderAsked: true })
+await settle()
+const same = globalThis.__settings.value
+same.torrentPathNew = undefined
+globalThis.__settings.value = same
+await settle()
+assert.equal(globalThis.__settings.value.downloadFolderAsked, false, 'cleared in place: the earlier answer no longer stands')
+assert.equal(questionUp(), true, 'cleared in place: asked again')
+folder.folderQuestion.value.done()
 // A folder chosen or changed (not cleared) asks nothing.
 setSettings({ torrentPathNew: 'D:/Anime', downloadFolderAsked: true })
 await settle()
