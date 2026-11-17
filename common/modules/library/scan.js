@@ -153,17 +153,27 @@ export async function scanLibraryFolders ({ onProgress, force = false } = {}) {
     let uncertain = lookupUncertain()
     const unansweredBefore = unanswered()
 
-    const fileResolved = (await AnimeResolver.resolveFileAnime(fileNameOf(file.path)))?.[0]
-
-    const folder = parentFolderName(file.path)
+    // One look-up that fails (a thrown error, not an answer) is this file's alone: it is counted as looked up with no answer, nothing
+    // final is stored for it, and the scan goes on to the next file (open work 5.39: it ended the scan before what it had
+    // matched was stored).
+    let fileResolved
     let folderResolved
-    if ((!fileResolved?.media?.id || fileResolved?.failed) && folder) {
-      // Taiga-style layout: identify the show from the parent folder using a synthetic probe
-      // filename. This probe is ONLY for identifying the media — its "- 01" episode is fake and
-      // must never be persisted; if the real file name had no valid episode, this file stays
-      // unmatched even though the show was identified. See `resolveScanMatch`.
-      folderResolved = (await AnimeResolver.resolveFileAnime(`${folder} - 01.mkv`))?.[0]
+    let threw = false
+    const folder = parentFolderName(file.path)
+    try {
+      fileResolved = (await AnimeResolver.resolveFileAnime(fileNameOf(file.path)))?.[0]
+      if ((!fileResolved?.media?.id || fileResolved?.failed) && folder) {
+        // Taiga-style layout: identify the show from the parent folder using a synthetic probe
+        // filename. This probe is ONLY for identifying the media — its "- 01" episode is fake and
+        // must never be persisted; if the real file name had no valid episode, this file stays
+        // unmatched even though the show was identified. See `resolveScanMatch`.
+        folderResolved = (await AnimeResolver.resolveFileAnime(`${folder} - 01.mkv`))?.[0]
+      }
+    } catch (error) {
+      debug(`look-up failed for ${fileNameOf(file.path)}: ${error?.message || error}`)
+      threw = true
     }
+    if (threw) { noAnswer++; unmatched++; continue }
 
     const match = resolveScanMatch({
       fileMediaId: fileResolved?.media?.id,
@@ -185,8 +195,10 @@ export async function scanLibraryFolders ({ onProgress, force = false } = {}) {
     matched++
     nowMatched.push(file.path)
     // A match made while AniList could not be asked is a guess: kept, and looked up again when it can be (scanMemory.js).
+    // Stored at once: a file that needed a look-up shows as on the device as soon as it is matched, not when the whole scan ends
+    // (look-ups are slow: a first scan, a folder just added). The quick ones above are still stored together.
     batch.push({ path: file.path, mediaId: match.mediaId, episode: match.episode, mtime: file.mtime, size: file.size, ...(uncertain ? { unsure: true } : {}) })
-    if (batch.length >= UPSERT_BATCH_SIZE) upsertDiskEntries(batch.splice(0, batch.length))
+    upsertDiskEntries(batch.splice(0, batch.length))
   }
   if (batch.length) upsertDiskEntries(batch)
 
