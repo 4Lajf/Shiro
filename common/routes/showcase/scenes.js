@@ -17,6 +17,7 @@ import HoverTextsScene from './scenes/HoverTextsScene.svelte'
 import SettingsScene from './scenes/SettingsScene.svelte'
 import DialogsScene from './scenes/DialogsScene.svelte'
 import ReasonPostersScene from './scenes/ReasonPostersScene.svelte'
+import PosterStatesScene from './scenes/PosterStatesScene.svelte'
 
 /** @type {Array<{ id: string, label: string, component: any }>} */
 export const SCENES = [
@@ -30,6 +31,7 @@ export const SCENES = [
   { id: 'notifications', label: 'Notifications', component: NotificationsScene },
   { id: 'reasons', label: 'Why not downloaded', component: ReasonsScene },
   { id: 'reason-posters', label: 'Reasons on posters', component: ReasonPostersScene },
+  { id: 'poster-states', label: 'Poster states', component: PosterStatesScene },
   { id: 'popups', label: 'Pop-up messages', component: PopupsScene },
   { id: 'hovers', label: 'Hover texts', component: HoverTextsScene },
   { id: 'settings', label: 'Settings', component: SettingsScene },
