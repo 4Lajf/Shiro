@@ -136,6 +136,8 @@
   /** @type {{ media: Media, episode?: number, autoplayBest?: boolean }} */
   export let search
   export let close
+  /** The UI Kit's stand-in for the release index (its release window scene, R339); the app leaves it unset and uses the connected one. */
+  export let indexClient = null
 
   /** Close the search and open Settings -> Seasonal, where Usenet is set up. */
   function openUsenetSettings () {
@@ -380,7 +382,7 @@
     if ($status === 'offline') got = { status: 'unreachable', message: 'You are offline. Connect to the internet to look for episodes.' }
     else {
       got = await loadRankedModal({
-        client: releaseIndexClient(),
+        client: indexClient || releaseIndexClient(),
         anilistId: request.media.id,
         episode: Number(request.episode) || 1,
         resolution,
@@ -1048,7 +1050,7 @@
   async function handQueueSelection (result) {
     const ask = { item: result, episode: search?.episode, search, pick: ranked?.view?.pick ?? null }
     const first = handQueueNzbSelection(ask)
-    const client = releaseIndexClient()
+    const client = indexClient || releaseIndexClient()
     if (!client || !servedNzbIdentity(result?.nzb) || (first && 'files' in first)) return first
     const target = { anilistId: search?.media?.id, nextEpisode: Number(search?.episode) }
     await Promise.race([client.prefetch(target), new Promise((resolve) => setTimeout(resolve, SERVED_ANSWER_WAIT_MS))])

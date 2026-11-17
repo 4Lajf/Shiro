@@ -6,7 +6,7 @@
 import LibraryScene from './scenes/LibraryScene.svelte'
 import SeasonalScene from './scenes/SeasonalScene.svelte'
 import WeekScene from './scenes/WeekScene.svelte'
-import TorrentSearchScene from './scenes/TorrentSearchScene.svelte'
+import ReleaseWindowScene from './scenes/ReleaseWindowScene.svelte'
 import TorrentBadgesScene from './scenes/TorrentBadgesScene.svelte'
 import DownloadsScene from './scenes/DownloadsScene.svelte'
 import HomeCardsScene from './scenes/HomeCardsScene.svelte'
@@ -23,7 +23,7 @@ export const SCENES = [
   { id: 'library', label: 'Library', component: LibraryScene },
   { id: 'seasonal', label: 'Seasonal', component: SeasonalScene },
   { id: 'week', label: 'Week schedule', component: WeekScene },
-  { id: 'torrents', label: 'Torrent search', component: TorrentSearchScene },
+  { id: 'torrents', label: 'Release window', component: ReleaseWindowScene },
   { id: 'badges', label: 'Torrent badges', component: TorrentBadgesScene },
   { id: 'downloads', label: 'Downloads', component: DownloadsScene },
   { id: 'home', label: 'Home cards', component: HomeCardsScene },
