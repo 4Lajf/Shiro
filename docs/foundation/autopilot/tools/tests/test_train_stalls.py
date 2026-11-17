@@ -176,6 +176,19 @@ class NewRuns(Base):
         self.assertIn('item M1 left the head of the server train', self.inbox())
         self.assertEqual(self.remote_weekend(self.server_bare), self.server_base)
 
+    def test_a_full_check_owing_a_reading_does_not_count_stopped_time(self):
+        # 10.8: the reading's 2-hour wait (train_head_wait_max_min) counts worked time only, as every other reading does
+        self.plan(**{'M1:fullcheck:extra': {'reading_owed': True, 'owed': ['lostRows: 3']}})
+        self.ready_item(self.server, 'M1', {'src/m.js': 'm\n'}, 'matcher-1')
+        t0 = datetime.now().astimezone()
+        self.tick_at(t0, 0)                                            # the full check passes, owing a reading
+        self.assertIn('waits at the head for its first reading', self.tick_at(t0, 1))
+        self.stop_between(t0, 10, 70)
+        self.assertNotIn('ejected', self.tick_at(t0, 125))             # 124 min, 60 of them stopped: 64 min
+        out = self.tick_at(t0, 185, watcher=True)                      # 124 min waited, stops not counted
+        self.assertIn('item M1 was ejected from the head (not a try): it waited 124 min at the head for its reading', out)
+        self.assertEqual(self.list_items()['M1']['attempts'], 0, 'not a try')
+
 
 class LeavingAndParking(Base):
     def setUp(self):

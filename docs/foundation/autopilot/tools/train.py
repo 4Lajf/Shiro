@@ -1813,7 +1813,8 @@ def tick_repo(adir, repo_name):
             # a FIRST reading (no reading of this item yet) is asked of its chat and waited for; a reading owed after a
             # rebuild (the one read before no longer carries over) or a new review is ejected at once (not a try);
             # any head waiting for its reading more than 2 hours (stop time not counted) is ejected too. A passed full
-            # check that owes a reading of its lost rows counts as the head's own check here (same 2-hour limit).
+            # check that owes a reading of its lost rows counts as the head's own check here (same 2-hour limit,
+            # train_head_wait_max_min, stop time not counted, not a try: registry 10.8).
             # A head with a stalled job (stuck, held, refused, its new runs used) leaves after
             # train_stalled_head_max_min (stop time not counted, not a try), so the places behind it go on.
             head = state['places'][0]
