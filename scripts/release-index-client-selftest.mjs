@@ -3,6 +3,7 @@
 // when nyaa cannot answer.
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/release-index-client-selftest.mjs
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { createReleaseIndexClient, connectReleaseIndex, followShiruSource, shareMeasuredSeeders, releaseIndexBase, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from '../common/modules/seasonal/grab/releaseIndexClient.js'
 import { releaseIndexSearchRows } from '../common/modules/seasonal/grab/releaseIndexSearch.js'
 import { applySeederCheck } from '../common/modules/seasonal/grab/modalView.js'
@@ -230,6 +231,26 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   assert.equal(await client.postSeeders(hex('c'), { seeders: 4 }), false, 'a release the index never listed')
   assert.equal(await client.postSeeders(hex('a'), { seeders: -1 }), false)
   assert.equal(await client.postSeeders(hex('b'), { seeders: 1 }), false, 'the index refusing it (404) answers false')
+}
+
+// 3b. A clicked seeder count (R457) is sent even for a row no episode page listed here (the release window's `/rank` rows); the
+// server's answer still decides, and an unclicked count keeps today's rule.
+{
+  const idx = fakeIndex({ [`/releases/${hex('d')}/seeders`]: { status: 200, body: { accepted: true } } })
+  const client = createReleaseIndexClient({ base: 'https://index.test', fetch: idx.fetch })
+  assert.equal(await client.postSeeders(hex('d'), { seeders: 7 }), false, 'not clicked, not listed: not sent')
+  assert.equal(idx.calls.length, 0)
+  assert.equal(await client.postSeeders(hex('d'), { seeders: 7, checkedAt: '2026-11-17T21:00:00.000Z' }, { clicked: true }), true, 'clicked: sent')
+  const sent = idx.calls.find((c) => c.method === 'POST')
+  assert.equal(sent.url, `https://index.test/releases/${hex('d')}/seeders`)
+  assert.equal(JSON.parse(sent.body).seeders, 7)
+  assert.equal(await client.postSeeders(hex('e'), { seeders: 1 }, { clicked: true }), false, 'clicked, the server refusing it (404): false')
+  assert.equal(await client.postSeeders(hex('e'), { seeders: -1 }, { clicked: true }), false, 'a bad count is never sent')
+  assert.equal(idx.calls.filter((c) => c.url.endsWith(`${hex('e')}/seeders`)).length, 1, 'only the good count was sent')
+  // The release window: the badge click passes `clicked`, and the scrape's post hands it on.
+  const win = readFileSync(new URL('../common/modals/torrent/components/ReleaseSearch.svelte', import.meta.url), 'utf8')
+  assert.match(win, /async function scrapeRow \(row\) \{[\s\S]*?await scrapeHashes\(\[hash\], scrapePool\(\), \{ clicked: true \}\)/, 'the badge click is marked clicked')
+  assert.match(win, /postSeeders\(h, \{[^\n]*\}, \{ clicked \}\)/, 'the post carries the click')
 }
 
 // 4. Connected: the search rows read the client's answer; the events stream is the same base; an empty url disconnects.

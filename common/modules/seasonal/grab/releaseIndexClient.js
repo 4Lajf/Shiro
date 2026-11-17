@@ -486,13 +486,17 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
     },
     /**
      * Post a measured seeder count (only for a release the index listed: the index refuses others). Fire and forget; never rejects.
+     * `clicked`: the viewer clicked that download's seeder count (R457, 2026-11-14: "clicking on seeder count re-evaluates it and
+     * sends it to server"): sent whatever list the row came from (the release window's rows come from `/rank`, not from an episode
+     * page read here); the server still takes it only for a release it serves, as today.
      * @param {string} btih @param {{ seeders: number, leechers?: number | null, downloads?: number | null, checkedAt?: string }} count
      *   `downloads`: the swarm's completed count the tracker stated beside the seeders.
+     * @param {{ clicked?: boolean }} [opts]
      */
-    async postSeeders (btih, { seeders, leechers = null, downloads = null, checkedAt = new Date(now()).toISOString() }) {
+    async postSeeders (btih, { seeders, leechers = null, downloads = null, checkedAt = new Date(now()).toISOString() }, { clicked = false } = {}) {
       const hash = String(btih || '').toLowerCase()
       if (!/^[a-f0-9]{40}$/.test(hash) || !Number.isSafeInteger(seeders) || seeders < 0) return false
-      const listed = [...answers.values()].some((a) => a.releases.some((r) => r.btih === hash))
+      const listed = clicked === true || [...answers.values()].some((a) => a.releases.some((r) => r.btih === hash))
       if (!listed) return false
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), timeoutMs)

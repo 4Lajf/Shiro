@@ -685,11 +685,11 @@
       toast.message("The seeders of this one can't be counted.")
       return
     }
-    await scrapeHashes([hash], scrapePool())
+    await scrapeHashes([hash], scrapePool(), { clicked: true })
   }
 
-  /** @param {string[]} hashes @param {Result[]} pool */
-  async function scrapeHashes (hashes, pool) {
+  /** @param {string[]} hashes @param {Result[]} pool @param {{ clicked?: boolean }} [opts] `clicked`: the viewer's badge click (R457) */
+  async function scrapeHashes (hashes, pool, { clicked = false } = {}) {
     if (scraping || !hashes.length) return
     scraping = true
     try {
@@ -711,8 +711,9 @@
       // Saved, stamped (owner: "save the new seeders"): the next search of this episode starts from the hand check.
       const checkedAt = Date.now()
       saveSeederChecks(Object.fromEntries(hashes.filter((h) => next[h] != null).map((h) => [h, next[h]])), checkedAt)
-      // Shared with everyone through the release index (only for releases it listed; fire and forget).
-      for (const h of hashes) if (next[h] != null) releaseIndexClient()?.postSeeders(h, { seeders: next[h], leechers: leechers[h] ?? null, downloads: downloads[h] ?? null, checkedAt: new Date(checkedAt).toISOString() })
+      // Shared with everyone through the release index (fire and forget). A click sends it whatever list the row came from (R457);
+      // the server takes it only for a release it serves.
+      for (const h of hashes) if (next[h] != null) releaseIndexClient()?.postSeeders(h, { seeders: next[h], leechers: leechers[h] ?? null, downloads: downloads[h] ?? null, checkedAt: new Date(checkedAt).toISOString() }, { clicked })
       // Write the measurement onto the rows themselves: the seeder badge and the click's route read `seeders`. The row stays in
       // its section until the next request (owner 2026-11-01: rows never jump mid-action).
       for (const row of pool) {
