@@ -53,9 +53,9 @@
       <button type='button' use:click={setTorrentPath} class='btn btn-primary input-group-append d-flex align-items-center justify-content-center'><span>Select Folder</span></button>
     </div>
     {#if !SUPPORTS.isAndroid}
-      <input type='url' class='form-control bg-dark mw-100 text-truncate' readonly bind:value={settings.torrentPathNew} placeholder="Temporary folder" />
+      <input type='url' class='form-control bg-dark mw-0 text-truncate' readonly bind:value={settings.torrentPathNew} placeholder="Temporary folder" />
     {:else}
-      <input type='text' class='form-control bg-dark mw-100 text-truncate' bind:value={settings.torrentPathNew} disabled={true} placeholder="Temporary folder" />
+      <input type='text' class='form-control bg-dark mw-0 text-truncate' bind:value={settings.torrentPathNew} disabled={true} placeholder="Temporary folder" />
     {/if}
     <div class='input-group-prepend'>
       <button type='button' use:click={() => { settings.torrentPathNew = undefined; if (SUPPORTS.isAndroid) toast.dismiss() }} disabled={!settings.torrentPathNew} class='btn btn-danger input-group-append px-10 d-flex align-items-center text-nowrap'><Eraser size='1.8rem' /><span class='ml-5'>Use the default folder</span></button>
