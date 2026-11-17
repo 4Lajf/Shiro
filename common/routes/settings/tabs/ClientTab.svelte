@@ -48,18 +48,18 @@
 </script>
 <h4 class='mb-10 font-weight-bold'>Downloads</h4>
 <SettingCard title='Download Location' description={settings.torrentPathNew ? 'Where episodes are saved.' : `Where episodes are saved. No folder is chosen: downloads go to a temporary folder${$temporaryFolder ? ` (${$temporaryFolder})` : ''}, where your system or a clean-up tool can delete them. Choose your own folder to keep them.`}>
-  <div class='input-group mw-100 w-400 flex-nowrap'>
-    <div class='input-group-prepend'>
-      <button type='button' use:click={setTorrentPath} class='btn btn-primary input-group-append d-flex align-items-center justify-content-center'><span>Select Folder</span></button>
+  <div class='d-flex flex-column gap-10 mw-100 w-400'>
+    <div class='input-group flex-nowrap'>
+      <div class='input-group-prepend'>
+        <button type='button' use:click={setTorrentPath} class='btn btn-primary input-group-append d-flex align-items-center justify-content-center'><span>Select Folder</span></button>
+      </div>
+      {#if !SUPPORTS.isAndroid}
+        <input type='url' class='form-control bg-dark mw-0 text-truncate' readonly bind:value={settings.torrentPathNew} placeholder="Temporary folder" />
+      {:else}
+        <input type='text' class='form-control bg-dark mw-0 text-truncate' bind:value={settings.torrentPathNew} disabled={true} placeholder="Temporary folder" />
+      {/if}
     </div>
-    {#if !SUPPORTS.isAndroid}
-      <input type='url' class='form-control bg-dark mw-0 text-truncate' readonly bind:value={settings.torrentPathNew} placeholder="Temporary folder" />
-    {:else}
-      <input type='text' class='form-control bg-dark mw-0 text-truncate' bind:value={settings.torrentPathNew} disabled={true} placeholder="Temporary folder" />
-    {/if}
-    <div class='input-group-prepend'>
-      <button type='button' use:click={() => { settings.torrentPathNew = undefined; if (SUPPORTS.isAndroid) toast.dismiss() }} disabled={!settings.torrentPathNew} class='btn btn-danger input-group-append px-10 d-flex align-items-center text-nowrap'><Eraser size='1.8rem' /><span class='ml-5'>Use the default folder</span></button>
-    </div>
+    <button type='button' use:click={() => { settings.torrentPathNew = undefined; if (SUPPORTS.isAndroid) toast.dismiss() }} disabled={!settings.torrentPathNew} class='btn btn-danger px-10 d-flex align-items-center justify-content-center text-nowrap'><Eraser size='1.8rem' /><span class='ml-5'>Use the default folder</span></button>
   </div>
 </SettingCard>
 <SettingCard title='Persist Files' description='Keep episodes you only played. When off, they are deleted once you play something else. Downloads you queued are always kept.'>
