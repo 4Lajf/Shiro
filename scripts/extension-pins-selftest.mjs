@@ -42,7 +42,8 @@ const x = globalThis.__x = {
     deleteEntry: async (_cache, key) => { delete store[`code:${key}`] }
   },
   settings: {
-    value: { extensionsNew: {} },
+    // Shiru's own source switched off: installed extensions load only then (owner R26; sourceConflict.js `mayLoadExtension`).
+    value: { extensionsNew: { shiru: { enabled: false } } },
     subscribe (fn) { fn(this.value); return () => {} },
     update (fn) { this.value = fn(this.value) }
   }
@@ -102,7 +103,7 @@ const questions = () => x.toasts.splice(0).filter((t) => t.action)
 
 await ok('added by the viewer: its code runs and is pinned; the next start runs the stored copy and fetches no code', async () => {
   assert.equal(await extensionManager.addSource(SOURCE), undefined)
-  x.settings.update((value) => ({ ...value, extensionsNew: { [KEY]: { enabled: true, settings: {} } } }))
+  x.settings.update((value) => ({ ...value, extensionsNew: { shiru: { enabled: false }, [KEY]: { enabled: true, settings: {} } } }))
   await start()
   assert.deepEqual(ranWith(), ['export default class { v = 1 }'])
   assert.equal(store.extensionPins[KEY], await codeFingerprint('export default class { v = 1 }'))
@@ -421,7 +422,7 @@ await ok('the stored copy of an extension is held to its pin: a copy changed in 
   x.toasts.length = 0; x.runs.length = 0
   remote.version = '1.0.0'; remote.code = 'export default class { v = 1 }'
   await extensionManager.addSource(SOURCE)
-  x.settings.update((value) => ({ ...value, extensionsNew: { [KEY]: { enabled: true, settings: {} } } }))
+  x.settings.update((value) => ({ ...value, extensionsNew: { shiru: { enabled: false }, [KEY]: { enabled: true, settings: {} } } }))
   await start()
   assert.deepEqual(ranWith(), ['export default class { v = 1 }'])
   closed()
