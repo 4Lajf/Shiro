@@ -10,6 +10,7 @@
   import { malDubs } from '@/modules/anime/animedubs.js'
   import { settings } from '@/modules/settings.js'
   import { packOnlyLine, PACK_WHOLE_SIZE } from '@/modules/seasonal/grab/packWords.js'
+  import ProgramFilesNote from './ProgramFilesNote.svelte'
   import { toast } from 'svelte-sonner'
   import { Database, BadgeCheck, HardDrive, FileQuestion, AlertCircle, TriangleAlert, Award } from 'lucide-svelte'
   import { seederTier } from '@/modules/seasonal/grab/seedTier.js'
@@ -915,6 +916,7 @@
           {/if}
           <div class='text-light d-flex align-items-center text-nowrap'>&nbsp;•&nbsp;</div>
           <div class='text-light d-flex align-items-center text-nowrap' title={result.dateKnown === false ? undefined : humanDayTime(result.date) || undefined} tabindex={result.dateKnown === false || !humanDayTime(result.date) ? undefined : 0}>{result.dateKnown === false || !Number.isFinite(new Date(result.date).getTime()) ? '–' : since(new Date(result.date))}</div>
+          <ProgramFilesNote files={result.dangerousFiles} />
         </div>
         <div class='secondary-metadata d-flex flex-wrap ml-auto justify-content-end gap-5'>
           <!-- One fixed order, left to right (owner 2026-11-01: "places of badges predictable"): why the row is unsure, why it
