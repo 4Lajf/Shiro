@@ -12,12 +12,17 @@
   const FIRST_ID = 950000
   const cards = REASON_CODES.map((code, i) => ({
     ...missedFailed,
-    media: makeMedia({ id: FIRST_ID + i, title: { userPreferred: reasonLabel(code), romaji: code, english: reasonLabel(code) } })
+    // Nothing watched: a miss on an episode already watched counts as settled and draws no mark (pendingDecisions.js decisionResolved).
+    media: makeMedia({ id: FIRST_ID + i, title: { userPreferred: reasonLabel(code), romaji: code, english: reasonLabel(code) }, mediaListEntry: { id: FIRST_ID + i, progress: 0, status: 'CURRENT', score: 0, repeat: 0 } })
   }))
-  const events = REASON_CODES.map((code, i) => ({ anilistId: FIRST_ID + i, episode: missedFailed.nextEpisode, status: 'failed', reason: code, group: null, title: null }))
+  // Recorded now, so a miss is fresh, not one old enough to have been dropped.
+  const at = Date.now()
+  const events = REASON_CODES.map((code, i) => ({ anilistId: FIRST_ID + i, episode: missedFailed.nextEpisode, status: 'failed', reason: code, group: null, title: null, updatedAt: at, firstAttemptAt: at }))
   const ours = (ev) => ev?.anilistId >= FIRST_ID && ev.anilistId < FIRST_ID + REASON_CODES.length
-  grabQueue.update((list) => [...events, ...(list || []).filter((ev) => !ours(ev))])
-  onDestroy(() => grabQueue.update((list) => (list || []).filter((ev) => !ours(ev))))
+  // The app's own record list replaces the whole list when it refreshes: the scene's records are put back each time, while it is open.
+  const putBack = (list) => (Array.isArray(list) && events.every((e) => list.some((ev) => ev?.anilistId === e.anilistId)) ? null : [...events, ...(list || []).filter((ev) => !ours(ev))])
+  const stop = grabQueue.subscribe((list) => { const next = putBack(list); if (next) grabQueue.value = next })
+  onDestroy(() => { stop(); grabQueue.update((list) => (list || []).filter((ev) => !ours(ev))) })
 </script>
 
 <SceneShell title='Reason lines on posters' hint={`${REASON_CODES.length} posters, one per reason code; the mark and its pop-over are the app's own.`}>
