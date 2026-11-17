@@ -26,7 +26,8 @@ export async function resolve (specifier, context, next) {
 
 const kept = globalThis.__kept = new Map()
 const { MutationQueue } = await import('../common/modules/providers/lib/mutationqueue.js')
-const saved = () => JSON.parse(kept.get('syncQueueAni') || '[]')
+// The queue is kept as a list (the original's "media query queue" fix); one kept as text by the build before is read too.
+const saved = () => { const v = kept.get('syncQueueAni'); return typeof v === 'string' ? JSON.parse(v) : (v || []) }
 const realNow = Date.now
 let clock = realNow()
 Date.now = () => clock
@@ -154,7 +155,22 @@ await ok('the 7-day rule and the line the viewer reads', async () => {
   assert.match(droppedNotice({ site: 'AniList', type: 'entry', show: 'X' }).message, /^A change you made offline could not be saved to AniList\./)
 })
 
+await ok('a queue kept as text by the build before the list form is still read and sent after the update', async () => {
+  kept.clear()
+  const first = makeQueue()
+  first.enqueue('entry', 31, { id: 31, episode: 7, status: 'CURRENT' }, null, 4, false)
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  const waiting = saved()
+  assert.equal(waiting.length, 1)
+  kept.set('syncQueueAni', JSON.stringify(waiting))
+  const after = makeQueue()
+  const sent = []
+  await after.flush(null, async () => {}, async (mutation) => { sent.push(mutation.variables.episode) })
+  assert.deepEqual(sent, [7], 'the change waiting in the old form is sent')
+})
+
 Date.now = realNow
 clearTimeout(watchdog)
 console.log(`refused-offline-update-selftest: ${passed} passed`)
 process.exit(0)
+
