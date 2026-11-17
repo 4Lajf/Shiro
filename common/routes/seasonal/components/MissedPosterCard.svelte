@@ -21,6 +21,9 @@
   import { mediaCache, fromCache } from '@/modules/cache.js'
   import { CalendarDays, Tv, Clock, Download, RotateCcw, AlertTriangle, Pause, Lock } from 'lucide-svelte'
   import { privatelyAvailableNote } from '@/modules/seasonal/grab/privateAvailability.js'
+
+  /** The longest note that fits one line across the poster (19rem card, 1rem letters). */
+  const PRIVATE_NOTE_FITS = 30
   import { openAnimeDetails, canPlayOrGrabEpisode } from '@/modules/seasonal/hooks.js'
   import { modal } from '@/modules/navigation.js'
   import { grabQueue, retryGrab } from '@/modules/seasonal/grab/client.js'
@@ -210,6 +213,9 @@
   // Private-tracker copies AutoGrab saw but never downloads: said whenever the grab carries any, not only when the private copy
   // was all there was.
   $: privateNote = privatelyAvailableNote(grabEvent?.privatelyAvailable)
+  // On the poster the note keeps one line (R343: "dont wrap use shorter wording"): tracker names that would not fit give the
+  // note's own shorter words, "Also on a private tracker"; the full note stays in the mark's title.
+  $: privateNoteShort = privateNote.length > PRIVATE_NOTE_FITS ? privatelyAvailableNote([{}]) : privateNote
 
   // Progress bar: blue watched · yellow on-disk unwatched · red missing
   $: diskBehind = mergeDiskWithGrab(card, $localDiskMap, showEvents)
@@ -581,9 +587,9 @@
 
       <!-- A grab with no transient badge still says it has private copies, in words on the poster (no text only on hover: 9.22). -->
       {#if privateNote && !showGrabBadge}
-        <div class="private-mark" class:beside-behind={behindCount > 0} title={privateNote}>
+        <div class="private-mark" title={privateNote}>
           <Lock size="1.2rem" class="flex-shrink-0" />
-          <span class="private-mark-text">{privateNote}</span>
+          <span class="private-mark-text">{privateNoteShort}</span>
         </div>
       {/if}
 
@@ -721,31 +727,24 @@
     position: absolute;
     left: 0.45rem;
     right: 0.45rem;
-    bottom: 0.85rem;
+    bottom: 3.35rem;
     z-index: 3;
-    min-height: 2.2rem;
-    padding: 0.25rem 0.45rem;
+    height: 2.2rem;
+    padding: 0 0.45rem;
     display: flex;
     align-items: center;
     gap: 0.4rem;
     border-radius: 0.3rem;
-    font-size: 1.05rem;
-    line-height: 1.2;
+    font-size: 1rem;
+    line-height: 1;
+    white-space: nowrap;
     color: #fcd34d;
     background: rgba(0, 0, 0, 0.62);
     border: 1px solid rgba(252, 211, 77, 0.45);
   }
-  .private-mark.beside-behind {
-    right: 3.1rem;
-  }
   .private-mark-text {
     min-width: 0;
-    overflow-wrap: anywhere;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+    white-space: nowrap;
   }
   .behind-badge {
     position: absolute;

@@ -18,7 +18,15 @@ const at = src.indexOf('class="private-mark"')
 assert.ok(at > 0, 'the poster has its private-tracker mark')
 const mark = src.slice(at, src.indexOf('</div>', at))
 assert.match(mark, /<Lock\b/, 'the lock is still shown')
-assert.match(mark, /<span class="private-mark-text">\{privateNote\}<\/span>/, 'the note is text on the card, not only a hover title')
+assert.match(mark, /<span class="private-mark-text">\{privateNoteShort\}<\/span>/, 'the note is text on the card, not only a hover title')
+// One line (R343): no wrap; a note too long for the line gives the shorter existing words.
+const css = src.slice(src.indexOf('.private-mark {'), src.indexOf('.behind-badge {'))
+assert.match(css, /white-space: nowrap/)
+assert.doesNotMatch(css, /line-clamp|overflow-wrap/)
+assert.match(src, /privateNoteShort = privateNote\.length > PRIVATE_NOTE_FITS \? privatelyAvailableNote\(\[\{\}\]\) : privateNote/)
+const fits = Number(/const PRIVATE_NOTE_FITS = (\d+)/.exec(src)[1])
+assert.ok('Also on bakabt.me (private)'.length <= fits, 'one tracker name keeps its full note')
+assert.ok('Also on a private tracker'.length <= fits)
 
 // The words are the ones the item names, unchanged.
 assert.equal(privatelyAvailableNote([{ trackerHosts: ['bakabt.me'] }]), 'Also on bakabt.me (private)')
