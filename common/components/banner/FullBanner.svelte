@@ -121,7 +121,7 @@
     <button class='btn bg-dark-light ml-10 px-20 shadow-none border-0 d-flex align-items-center justify-content-center' title='View Details' use:click={() => modal.open(modal.ANIME_DETAILS, current)}>
       <span>View Details</span>
     </button>
-    {#if Helper.isAuthorized()}
+    {#if Helper.keepsList()}
       <Scoring media={current} />
     {/if}
     {#if Helper.isAniAuth()}

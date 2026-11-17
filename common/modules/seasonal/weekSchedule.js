@@ -130,7 +130,7 @@ export function bucketIntoWeekColumns (entries, weekStart) {
  * @returns {Promise<Array<{ media: any, progress: number, onList: boolean }>>}
  */
 async function resolveMediaPool ({ listOnly = true, excludeList = false, fromMs, toMs } = {}) {
-  if (listOnly && Helper.isAuthorized()) {
+  if (listOnly && Helper.hasList()) {
     const entries = await getSeasonalListEntries()
     // Only hydrate titles that lack schedule nodes — avoid refetching the whole list.
     const needHydrate = entries.filter(({ media }) => {
@@ -182,7 +182,7 @@ async function resolveMediaPool ({ listOnly = true, excludeList = false, fromMs,
   const res = await anilistClient.searchAllIDS({ id: unique, page: 1, perPage: 50 })
   let mediaList = res?.data?.Page?.media || []
 
-  if (excludeList && Helper.isAuthorized()) {
+  if (excludeList && Helper.hasList()) {
     const listEntries = await getSeasonalListEntries()
     const listIds = new Set(listEntries.map(({ media }) => media.id).filter(Boolean))
     mediaList = mediaList.filter((media) => !listIds.has(media.id))

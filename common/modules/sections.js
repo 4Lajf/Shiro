@@ -57,7 +57,7 @@ export default class SectionsManager {
     return (page = 1, perPage = 50, search = variables) => {
       const res = (search.hideSubs ? malDubs.dubLists.value : Promise.resolve()).then(dubLists => {
         const hideSubs = search.hideSubs ? { idMal: dubLists?.dubbed } : {}
-        if ((search.hideMyAnime || search.showMyAnime) && Helper.isAuthorized()) {
+        if ((search.hideMyAnime || search.showMyAnime) && Helper.hasList()) {
           return Helper.userLists(search).then(_res => {
             let animeFilter = {}
             const hasHideSubs = Object.keys(hideSubs)?.length > 0
@@ -213,7 +213,7 @@ function createSections () {
         return SectionsManager.wrapResponse(res, perPage)
       } // disable this section when authenticated with MyAnimeList. API for userLists fail to return relations and likely will never be fixed on their end.
     }, { userList: true, missedList: true, disableHide: true }),
-    createSection({ title: 'Continue Watching', sort: 'UPDATED_TIME_DESC', format: [], hide: !Helper.isAuthorized(),
+    createSection({ title: 'Continue Watching', sort: 'UPDATED_TIME_DESC', format: [], hide: !Helper.hasList(),
       load: (page = 1, perPage = 50, variables = {}) => {
         const res = Helper.userLists(variables).then(res => {
           if (!res?.data && res?.errors) throw res.errors[0]
@@ -262,7 +262,7 @@ function createSections () {
         return SectionsManager.wrapResponse(res, perPage)
       }
     }, { userList: true, continueWatching: true, disableHide: true, status_not }),
-    createSection({ title: 'Watching List', sort: 'UPDATED_TIME_DESC', format: [], hide: !Helper.isAuthorized(),
+    createSection({ title: 'Watching List', sort: 'UPDATED_TIME_DESC', format: [], hide: !Helper.hasList(),
       load: (page = 1, perPage = 50, variables = {}) => {
         const res = Helper.userLists(variables).then(res => {
           if (!res?.data && res?.errors) throw res.errors[0]
@@ -275,7 +275,7 @@ function createSections () {
         return SectionsManager.wrapResponse(res, perPage)
       }
     }, { userList: true, disableHide: true, status_not }),
-    createSection({ title: 'Rewatching List', sort: 'UPDATED_TIME_DESC', format: [], hide: !Helper.isAuthorized(),
+    createSection({ title: 'Rewatching List', sort: 'UPDATED_TIME_DESC', format: [], hide: !Helper.hasList(),
       load: (page = 1, perPage = 50, variables = {}) => {
         const res = Helper.userLists(variables).then(res => {
           if (!res?.data && res?.errors) throw res.errors[0]
@@ -288,7 +288,7 @@ function createSections () {
         return SectionsManager.wrapResponse(res, perPage)
       }
     }, { userList: true, disableHide: true, status_not }),
-    createSection({ title: 'Completed List', sort: 'UPDATED_TIME_DESC', format: [], hide: !Helper.isAuthorized(),
+    createSection({ title: 'Completed List', sort: 'UPDATED_TIME_DESC', format: [], hide: !Helper.hasList(),
       load: (page = 1, perPage = 50, variables = {}) => {
         const res = Helper.userLists(variables).then(res => {
           if (!res?.data && res?.errors) throw res.errors[0]
@@ -301,7 +301,7 @@ function createSections () {
         return SectionsManager.wrapResponse(res, perPage)
       }
     }, { userList: true, completedList: true, disableHide: true, status_not }),
-    createSection({ title: 'Planning List', sort: 'POPULARITY_DESC', format: [], hide: !Helper.isAuthorized(),
+    createSection({ title: 'Planning List', sort: 'POPULARITY_DESC', format: [], hide: !Helper.hasList(),
       load: (page = 1, perPage = 50, variables = {}) => {
         const res = Helper.userLists(variables).then(res => {
           if (!res?.data && res?.errors) throw res.errors[0]
@@ -314,7 +314,7 @@ function createSections () {
         return SectionsManager.wrapResponse(res, perPage)
       }
     }, { userList: true, planningList: true, disableHide: true, status_not }),
-    createSection({ title: 'Paused List', sort: 'UPDATED_TIME_DESC', format: [], hide: !Helper.isAuthorized(),
+    createSection({ title: 'Paused List', sort: 'UPDATED_TIME_DESC', format: [], hide: !Helper.hasList(),
       load: (page = 1, perPage = 50, variables = {}) => {
         const res = Helper.userLists(variables).then(res => {
           if (!res?.data && res?.errors) throw res.errors[0]
@@ -327,7 +327,7 @@ function createSections () {
         return SectionsManager.wrapResponse(res, perPage)
       }
     }, { userList: true, disableHide: true, status_not }),
-    createSection({ title: 'Dropped List', sort: 'UPDATED_TIME_DESC', format: [], hide: !Helper.isAuthorized(),
+    createSection({ title: 'Dropped List', sort: 'UPDATED_TIME_DESC', format: [], hide: !Helper.hasList(),
       load: (page = 1, perPage = 50, variables = {}) => {
         const res = Helper.userLists(variables).then(res => {
           if (!res?.data && res?.errors) throw res.errors[0]

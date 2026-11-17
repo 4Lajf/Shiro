@@ -4,7 +4,7 @@
   import { Search, ChevronUp, ChevronDown } from 'lucide-svelte'
   import { matchPhrase } from '@/modules/util.js'
   import { status } from '@/modules/networking.js'
-  import { isAuthorized, ensureAniListScoreFormat } from '@/modules/settings.js'
+  import { ensureAniListScoreFormat } from '@/modules/settings.js'
   import { COMMON } from '@/modules/bridge.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import Helper from '@/modules/providers/helper.js'
@@ -63,7 +63,7 @@
    * @type {{ hasList: () => boolean, loadLists: () => Promise<Record<string, any[]>> } | null}
    */
   export let listSource = null
-  const hasList = () => (listSource ? listSource.hasList() : isAuthorized())
+  const hasList = () => (listSource ? listSource.hasList() : Helper.hasList())
 
   let lists = {}
   let loadingLists = true

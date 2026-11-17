@@ -35,7 +35,7 @@
 
   // Rows the Seasonal sections above already show: its Continue Watching (signed in), and signed out its Airing, which is the
   // season's popular shows that are airing (no two rows with the same list).
-  const replaced = new Set(Helper.isAuthorized() ? ['Continue Watching'] : ['Popular This Season'])
+  const replaced = new Set(Helper.hasList() ? ['Continue Watching'] : ['Popular This Season'])
 
   const isPreviousRSS = (i) => {
     let index = i - 1

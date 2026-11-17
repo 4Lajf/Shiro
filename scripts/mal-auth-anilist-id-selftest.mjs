@@ -70,6 +70,7 @@ export const malClient = { userID: 1, userLists: writable(Promise.resolve(${JSON
   '/common/modules/providers/helper.js': stub(`const MAL_TO_ANILIST = { watching: 'CURRENT', plan_to_watch: 'PLANNING', completed: 'COMPLETED', dropped: 'DROPPED', on_hold: 'PAUSED' }
 export default class Helper {
   static isAuthorized () { return true }
+  static hasList () { return true }
   static isAniAuth () { return false }
   static isMalAuth () { return true }
   static statusMap (s) { return MAL_TO_ANILIST[s] }

@@ -85,7 +85,7 @@ async function deliversNow (ep) {
 
 /** The whole list, every status; empty when signed out or when it cannot be read now. */
 async function listEntries () {
-  if (!Helper.isAuthorized()) return []
+  if (!Helper.hasList()) return []
   try {
     return await getSeasonalListEntries({ statuses: ALL_STATUSES })
   } catch (e) {
@@ -95,7 +95,7 @@ async function listEntries () {
 }
 
 // Signed out, AutoGrab downloads nothing (client.js runSweep): a waited-for episode then gets the Inbox line.
-export const automaticDownloads = () => { const s = getSeasonalSettings(); return !!s.autoGrab && Helper.isAuthorized() }
+export const automaticDownloads = () => { const s = getSeasonalSettings(); return !!s.autoGrab && Helper.hasList() }
 
 /**
  * What the app will do for a show's episode whose release window offers nothing ('arrives', 'note' or null: waitingEpisodes.js

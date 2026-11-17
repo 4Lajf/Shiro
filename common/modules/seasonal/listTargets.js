@@ -18,7 +18,7 @@ const debug = Debug('ui:seasonal:listTargets')
  * @returns {Promise<Array<{ media: import('@/modules/providers/anilist/al.d.ts').Media, progress: number, status: string }>>}
  */
 export async function getSeasonalListEntries ({ statuses = null } = {}) {
-  if (!Helper.isAuthorized()) return []
+  if (!Helper.hasList()) return []
 
   // `statuses`: other lists than AutoGrab's own (waitingForRelease.js reads the whole list: a waited-for episode of a Planning or
   // Paused show, and Completed / Dropped shows left out).

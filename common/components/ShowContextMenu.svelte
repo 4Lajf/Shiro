@@ -104,7 +104,7 @@
     const clientY = e?.clientY ?? 0
     menuX = clientX
     menuY = clientY
-    try { signedIn = !!Helper.isAuthorized() } catch { signedIn = true }
+    try { signedIn = !!Helper.hasList() } catch { signedIn = true }
     menuOpen = true
     await tick()
     ensureBody(menuLayerEl)
@@ -189,7 +189,7 @@
    */
   export function downloadBest () {
     let signedInNow = true
-    try { signedInNow = !!Helper.isAuthorized() } catch { signedInNow = true }
+    try { signedInNow = !!Helper.hasList() } catch { signedInNow = true }
     const ep = showMenuRows({ behindEpisode: grabTargetEp, latestAired: card?.latestAired, behind: behindCount, signedIn: signedInNow }).downloadEpisode
     if (ep == null || !media?.id) return false
     // Signed out the show is on no list: the app's stored data of the show goes with the request (grab/client.js `grabShow`).

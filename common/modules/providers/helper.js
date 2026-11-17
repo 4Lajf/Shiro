@@ -11,6 +11,7 @@ import { matchKeys, isValidNumber } from '@/modules/util.js'
 import { plainStatusLine } from '@/modules/plainWords.js'
 import { userListAnswer, LIST_NOT_LOADED } from '@/modules/providers/userListAnswer.js'
 import { createListRecovery } from '@/modules/providers/listRecovery.js'
+import { localClient, hasList, keepsList } from '@/modules/localList/index.js' // R344: signed out, the list on this device
 import { toast } from 'svelte-sonner'
 import Debug from 'debug'
 const debug = Debug('ui:helper')
@@ -91,9 +92,10 @@ export default class Helper {
   static isAuthorized() {
     return isAuthorized()
   }
+  static hasList () { return hasList() } static keepsList () { return keepsList() } // R344: a list, the account's or this device's
 
   static getClient() {
-    return this.isAniAuth() ? anilistClient : malClient
+    return this.isAniAuth() ? anilistClient : this.isMalAuth() ? malClient : localClient
   }
 
   static getUser() {
@@ -246,7 +248,7 @@ export default class Helper {
 
   static async updateEntry(filemedia) {
     // check if values exist
-    if (filemedia.media && this.isAuthorized()) {
+    if (filemedia.media && this.hasList()) {
       const { media, failed } = filemedia
       const cachedMedia = await cache.requestMedia(media?.id)
       debug(`Checking entry for ${cachedMedia?.title?.userPreferred}`)
@@ -304,7 +306,7 @@ export default class Helper {
           res = await anilistClient.entry(variables)
         } else if (this.isMalAuth()) {
           res = await malClient.malEntry(cachedMedia, variables)
-        }
+        } else res = await localClient.entry(variables)
         if (res?.data?.mediaListEntry || res?.data?.SaveMediaListEntry) {
           readNotification({
             id: media.id,

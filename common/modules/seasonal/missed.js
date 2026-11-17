@@ -174,7 +174,7 @@ export async function buildDayCards (dayAnchor = Date.now()) {
 export async function buildSeasonalHomeCards () {
   // Signed out (owner 2026-11-10: the first screen works with no account): what is popular among the shows airing now, from
   // AniList's public search; nothing to catch up on.
-  if (!Helper.isAuthorized()) return { airing: await publicAiringCards(), catchUp: [] }
+  if (!Helper.hasList()) return { airing: await publicAiringCards(), catchUp: [] }
   const entries = await getSeasonalListEntries()
   /** @type {import('./types.js').MissedCard[]} */
   const airing = []

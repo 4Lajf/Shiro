@@ -20,7 +20,7 @@ export const weekStatus = writable('idle')
  * Global schedule list filter: show = my list, hide = exclude my list, all = everything.
  * @type {import('simple-store-svelte').Writable<ScheduleListMode>}
  */
-export const weekListMode = writable(Helper.isAuthorized() ? 'show' : 'all')
+export const weekListMode = writable(Helper.hasList() ? 'show' : 'all')
 
 let weekPromise = null
 

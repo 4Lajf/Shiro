@@ -740,7 +740,7 @@ async function runSweep ({ manual = false, anilistId, episode, preferredGroup = 
     debug('skip: autoGrab off')
     return { ok: false, reason: 'disabled' }
   }
-  if (!Helper.isAuthorized() && !asked) {
+  if (!Helper.hasList() && !asked) {
     debug('skip: not authorized')
     return { ok: false, reason: 'unauthorized' }
   }
@@ -992,7 +992,7 @@ async function wakeForReleaseIndexEvent ({ anilistId, episode }) {
   // The event says the server has something new for this episode: what was read before it is dropped, so the check reads again.
   releaseIndexClient()?.forget({ anilistId, nextEpisode: episode })
   const s = getSeasonalSettings()
-  if (s.autoGrab && Helper.isAuthorized()) {
+  if (s.autoGrab && Helper.hasList()) {
     const entry = (await getSeasonalListEntries()).find((e) => Number(e.media?.id) === anilistId)
     // The notice names an episode; which one the show gets is the check's to decide (its next one in order): the show is reported.
     // Only a show that is still airing is reported (owner 2026-11-13: "only airing shows that are not yet watched"). A finished

@@ -41,6 +41,7 @@ export const malClient = { userID: null, userLists: writable() }`),
   // Signed in to AniList as user 1; the list is AniList's own (getUserLists), read through the real client.
   '/common/modules/providers/helper.js': stub(`export default class Helper {
   static isAuthorized () { return true }
+  static hasList () { return true }
   static isAniAuth () { return true }
   static isUserSort (v) { return ['UPDATED_TIME_DESC', 'STARTED_ON_DESC', 'FINISHED_ON_DESC', 'PROGRESS_DESC', 'USER_SCORE_DESC'].includes(v?.sort) }
   static userLists () { return globalThis.__anilistClient.getUserLists({ userID: 1, sort: 'UPDATED_TIME_DESC' }) }

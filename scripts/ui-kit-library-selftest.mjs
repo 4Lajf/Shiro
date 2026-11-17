@@ -35,9 +35,9 @@ for (const id of ids) assert.equal(standInLists(id).hasList(), id !== 'signed-ou
 
 const page = readFileSync(new URL('../common/routes/library/LibraryPage.svelte', import.meta.url), 'utf8')
 assert.match(page, /export let listSource = null/)
-assert.match(page, /const hasList = \(\) => \(listSource \? listSource\.hasList\(\) : isAuthorized\(\)\)/, 'unset: signed in or not, as before')
+assert.match(page, /const hasList = \(\) => \(listSource \? listSource\.hasList\(\) : Helper\.hasList\(\)\)/, 'unset: the account\'s list or this device\'s, as before')
 assert.match(page, /if \(listSource\) lists = await listSource\.loadLists\(\)/, 'the lists are asked of the stand-in when given')
-assert.equal(page.match(/isAuthorized\(\)/g)?.length, 1, 'every "signed in" test goes through the stand-in when given')
+assert.equal(page.match(/Helper\.hasList\(\)/g)?.length, 1, 'every "has a list" test goes through the stand-in when given')
 const scene = readFileSync(new URL('../common/routes/showcase/scenes/LibraryScene.svelte', import.meta.url), 'utf8')
 assert.match(scene, /<LibraryPage listSource=\{source\} \/>/, 'the scene mounts the real page')
 assert.doesNotMatch(scene, /LibraryShowCard|StatusTabs/, 'the scene keeps no copy of the page\'s rows')

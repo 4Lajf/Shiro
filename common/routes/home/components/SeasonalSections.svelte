@@ -55,7 +55,7 @@
   let airingRow
   let catchUpRow
   // Signed out these sections show what airs and what is popular now (owner 2026-11-10: the first screen works with no account).
-  const signedIn = Helper.isAuthorized()
+  const signedIn = Helper.hasList()
 
   onMount(() => {
     refreshMissedCards()

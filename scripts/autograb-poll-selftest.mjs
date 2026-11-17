@@ -48,7 +48,7 @@ export async function buildGrabWorkQueue (opts) {
 }`),
   '/common/modules/seasonal/listTargets.js': stub(`
 export async function getSeasonalListEntries () { return [] }`),
-  '/common/modules/providers/helper.js': stub('export default class Helper { static isAuthorized () { return true } }'),
+  '/common/modules/providers/helper.js': stub('export default class Helper { static isAuthorized () { return true } static hasList () { return true } }'),
   '/common/modules/seasonal/grab/enqueue.js': stub(`
 export async function enqueueCandidate (args) { (globalThis.__enqueued ||= []).push(args); return globalThis.__enqueueAnswer ? globalThis.__enqueueAnswer(args) : { ok: true } }
 export async function isAlreadyLocal () { return false }`),

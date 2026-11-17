@@ -244,7 +244,7 @@
                     {playButtonText}
                   </button>
                   <div class='mt-20 d-flex'>
-                    {#if Helper.isAuthorized()}
+                    {#if Helper.keepsList()}
                       <Scoring class='mr-10 '{media} viewAnime={true} />
                     {/if}
                     {#if Helper.isAniAuth()}
