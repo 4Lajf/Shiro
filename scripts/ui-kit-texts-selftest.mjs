@@ -7,6 +7,7 @@
  * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/ui-kit-texts-selftest.mjs
  */
 import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
 import { collect } from '../common/routes/showcase/collectTexts.mjs'
 
 const now = collect()
@@ -16,6 +17,14 @@ assert.ok(now.hovers.some((h) => h.kind === 'hoverTip' && h.madeBy === 'groupTip
 const kit = await import('../common/routes/showcase/texts.generated.js')
 assert.ok(kit.POPUPS.length > 50 && kit.HOVER_TEXTS.length > 50, 'the kit has its lists')
 assert.ok(kit.POPUPS.every((p) => p.kind && p.file) && kit.HOVER_TEXTS.every((h) => h.file && (h.text || h.madeBy)), 'each entry names its file and its words')
+
+// The kit's scene table names only scenes that exist, each once.
+const table = readFileSync(new URL('../common/routes/showcase/scenes.js', import.meta.url), 'utf8')
+const files = [...table.matchAll(/from '\.\/(scenes\/\w+\.svelte)'/g)].map((m) => m[1])
+assert.ok(files.length >= 13, `scenes: ${files.length}`)
+for (const f of files) assert.ok(existsSync(new URL(`../common/routes/showcase/${f}`, import.meta.url)), f)
+const ids = [...table.matchAll(/\{ id: '([\w-]+)'/g)].map((m) => m[1])
+assert.equal(new Set(ids).size, ids.length, 'each scene id once')
 
 const reasons = await import('../common/modules/seasonal/grab/reasons.js')
 assert.ok(reasons.REASON_CODES.length > 40, `reason codes: ${reasons.REASON_CODES.length}`)

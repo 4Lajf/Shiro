@@ -14,6 +14,8 @@ import NotificationsScene from './scenes/NotificationsScene.svelte'
 import ReasonsScene from './scenes/ReasonsScene.svelte'
 import PopupsScene from './scenes/PopupsScene.svelte'
 import HoverTextsScene from './scenes/HoverTextsScene.svelte'
+import SettingsScene from './scenes/SettingsScene.svelte'
+import DialogsScene from './scenes/DialogsScene.svelte'
 
 /** @type {Array<{ id: string, label: string, component: any }>} */
 export const SCENES = [
@@ -27,5 +29,7 @@ export const SCENES = [
   { id: 'notifications', label: 'Notifications', component: NotificationsScene },
   { id: 'reasons', label: 'Why not downloaded', component: ReasonsScene },
   { id: 'popups', label: 'Pop-up messages', component: PopupsScene },
-  { id: 'hovers', label: 'Hover texts', component: HoverTextsScene }
+  { id: 'hovers', label: 'Hover texts', component: HoverTextsScene },
+  { id: 'settings', label: 'Settings', component: SettingsScene },
+  { id: 'dialogs', label: 'Questions', component: DialogsScene }
 ]
