@@ -84,6 +84,10 @@ const REASONS = {
   },
   no_result: NOT_FOUND,
   missing_anidb_eid: NOT_FOUND,
+  // Everything found was out before the show or the episode aired (older works, earlier episodes): this episode is not uploaded
+  // yet (open work 8.22; the server's benchmarkVerifier.js `released_before_*`).
+  released_before_target_aired: NOT_FOUND,
+  released_before_episode_aired: NOT_FOUND,
   no_match: {
     label: 'Nothing matched this episode',
     summary: 'Shiru found uploads with a similar name, but none is this show and episode.'
@@ -295,8 +299,14 @@ const ENQUEUE_CAUSES = {
 
 /** @param {string} [code] @returns {ReasonInfo} */
 export function reasonInfo (code) {
-  return (code && Object.hasOwn(REASONS, code) && REASONS[code]) || UNKNOWN
+  return (code && Object.hasOwn(REASONS, code) && REASONS[code]) || (code && Object.hasOwn(REASONS, baseCode(code)) && REASONS[baseCode(code)]) || UNKNOWN
 }
+
+/**
+ * A code the server writes with the work it names after a colon (`wrong_sibling:5`) has the words of its own name (open work 8.28).
+ * @param {string} code
+ */
+const baseCode = (code) => String(code).split(':')[0]
 
 /** @param {string} [code] @returns {string} */
 export function reasonLabel (code) {
@@ -324,7 +334,7 @@ const DECISION_TEXT = {
  * @returns {string}
  */
 export function decisionReasonText (code) {
-  return (code && Object.hasOwn(DECISION_TEXT, code) && DECISION_TEXT[code]) || reasonLabel(code)
+  return (code && Object.hasOwn(DECISION_TEXT, baseCode(code)) && DECISION_TEXT[baseCode(code)]) || reasonLabel(code)
 }
 
 /** An automatic download whose release has several videos, none of which could be matched to the episode (torrentSelection.js). */
