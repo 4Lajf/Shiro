@@ -178,6 +178,7 @@ export function registerSeasonalIpc (appCtx) {
 
   /** Stops a running built-in download: its connections close and its unfinished file is deleted. */
   ipcMain.handle('seasonal:cancelNzbDirect', (_e, id) => {
+    if (!fromAppWindow(_e)) return false // only the app's own window stops a download (open work 5.48)
     const controller = directDownloads.get(String(id || ''))
     if (!controller) return false
     controller.abort()

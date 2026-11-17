@@ -380,14 +380,14 @@ try {
     const slow = await startFakeServer({ articles: release.articles, ...account, delayMs: 200 })
     const cancelled = mkdtempSync(join(userData, 'cancel-'))
     sent.length = 0
-    page.listener = (channel, payload) => { if (payload?.id === 'dl-3') cancel(null, 'dl-3') }
+    page.listener = (channel, payload) => { if (payload?.id === 'dl-3') { cancel({ sender: { send: () => {} } }, 'dl-3'); cancel(FROM_APP, 'dl-3') } }
     const running = download(FROM_APP,
       { id: 'dl-3', nzbContent: release.nzb, provider: { ...provider, port: slow.port, connections: 1 }, destDir: cancelled })
     const stopped = await running
     await slow.close()
     assert.equal(stopped.reason, 'aborted', JSON.stringify(stopped))
     assert.deepEqual(readdirSync(cancelled), [], 'a cancelled download leaves no file and no .part')
-    assert.equal(await cancel(null, 'dl-3'), false, 'a finished download is no longer cancellable')
+    assert.equal(await cancel(FROM_APP, 'dl-3'), false, 'a finished download is no longer cancellable')
   }
 
   // An episode's record had no age: a row nothing touches (a show that left the lists; a row beyond the newest 100, which are
