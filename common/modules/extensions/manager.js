@@ -555,6 +555,7 @@ class ExtensionManager {
     const loadWorkers = Promise.allSettled(extensionIds.map(async (key) => {
       const loadingPromise = (async () => {
         if (!settings.value.extensionsNew[key]?.enabled) return
+        if (!(await import('./sourceConflict.js')).mayLoadExtension(key, settings.value)) return // owner R26: none beside Shiru's own source
         if (!modules[key]) {
           const extension = extensions[key]
           let newCode = await getExtension(extension?.name || extension?.id, [extension?.main].flat().map(main => !main || VALID_SCHEMES.test(main) ? main : `${extension?.locale || [extension?.update].flat()[0]}/${main}`))

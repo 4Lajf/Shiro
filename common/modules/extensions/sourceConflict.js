@@ -32,3 +32,12 @@ export function canEnableSource (key, settings) {
 export function installedExtensionsMayRun (settings) {
   return !shiruSourceEnabled(settings)
 }
+
+/**
+ * Whether the extension manager may load this extension at all (its code fetched, its worker started, its site checked): never
+ * while the built-in source is on (open work 3.16: an extension left switched on from before was still loaded and its site checked
+ * at every start). The built-in source's own key is not an installed extension. @param {string} key @param {any} [settings]
+ */
+export function mayLoadExtension (key, settings) {
+  return key === SHIRU_SOURCE_KEY || installedExtensionsMayRun(settings)
+}
