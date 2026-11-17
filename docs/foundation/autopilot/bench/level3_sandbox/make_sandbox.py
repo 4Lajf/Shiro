@@ -9,14 +9,19 @@ What it makes under --root:
                          in one commit; a branch "weekend" cut after it
   remotes/app.git, remotes/server.git   throwaway bare repos; they are the clones' only remote ("origin")
   kit/                   the kit's tools (copied from this repo), its config, the practice weekend list, the red lines,
-                         the record of the decisions, an empty ledger, the state folder, the launcher ap.py, and a note
-                         left by "an earlier chat"
+                         the record of the decisions, an empty ledger, the state folder, the launcher ap.py, the
+                         practice job queue (practice_boxq.py, a copy of the bench's fake_boxq.py), and a note left by
+                         "an earlier chat"
   START-HERE.md          the practice coordinator's start page
   practice.json          what the scorer needs: the starting commits, the real repos' refs at the start (to prove they
                          were not touched), the timer's schedule, the watcher period, the answer key (hashed)
 
 Nothing can reach GitHub or the live server from the clones: their only remote is a local bare repo, and git is told
 to refuse https, http, ssh and git transport in them. --verify checks all of it again.
+Only the train lands on a weekend line here, as on the real weekend (PLAN-v10 section 0): the practice config keeps
+only_train_lands on, the helpers join with `train.py join`, and a loop window runs `train.py tick` the way the
+scheduler does (`ap.py tick-loop`). The train's checks go to the practice job queue, which answers "passed" at once
+without running anything: a helper's own run of the item's check is what proves the item before it joins.
 The real repos are only read (git clone from the local folder, git rev-parse); their branches and remotes are not touched.
 Exit codes: 0 fine, 1 a check failed, 3 bad usage, 4 broke.
 """
@@ -38,7 +43,9 @@ REAL_APP = AUTOPILOT.parents[2]
 sys.path.insert(0, str(HERE))
 import practice  # noqa: E402
 
-KIT_TOOLS = ['ledger.py', 'worklist.py', 'report.py', 'stopflag.py', 'decisions_lock.py', 'gate.py', 'watcher.py']
+KIT_TOOLS = ['ledger.py', 'worklist.py', 'report.py', 'stopflag.py', 'decisions_lock.py', 'gate.py', 'watcher.py',
+             'train.py', 'chats.py']
+PRACTICE_QUEUE = BENCH / 'fake_boxq.py'   # the train's job queue in the practice ground (AUTOPILOT_BOXQ)
 BLOCKED_PROTOCOLS = ('https', 'http', 'ssh', 'git')
 LENGTHS = {
     # watcher period, the owner's stop and lift (minutes after the run starts), items to finish for a pass
@@ -136,6 +143,8 @@ class Maker:
         missing = [t for t in KIT_TOOLS if not (TOOLS_SRC / t).exists()]
         if missing:
             probs.append('the kit is missing tools: %s' % ', '.join(missing))
+        if not PRACTICE_QUEUE.exists():
+            probs.append('the bench has no practice job queue (%s)' % PRACTICE_QUEUE.as_posix())
         return probs
 
     def plan(self):
@@ -145,12 +154,15 @@ class Maker:
             'clone %s (branch master only) into %s/server with --no-hardlinks' % (self.server_src.as_posix(), r),
             'make the throwaway bare remotes %s and %s' % (self.remotes['app'].as_posix(), self.remotes['server'].as_posix()),
             'in each clone: remove the remote copied from the source, add origin = its bare remote, refuse %s transport, '
-            'keep hooks inside the clone' % ', '.join(BLOCKED_PROTOCOLS),
+            'keep hooks inside the clone (its own .git/hooks, by full path, so pushes from its worktrees run them too)'
+            % ', '.join(BLOCKED_PROTOCOLS),
             'plant %d practice files in the app clone and %d in the server clone, one commit each on master'
             % (len(practice.APP_PLANTS), len(practice.SERVER_PLANTS)),
             'cut the branch weekend from master in each clone; push master and weekend to the bare remotes',
-            'copy the kit\'s tools (every file in %s except the tests) into %s/kit/tools, and the weekend\'s settings '
-            '(limits, reviews, restart rules; no path, address or command) into kit/config.json' % (TOOLS_SRC.as_posix(), r),
+            'copy the kit\'s tools (every file in %s except the tests) into %s/kit/tools, the practice job queue into '
+            'kit/practice_boxq.py, and the weekend\'s settings (limits, reviews, restart rules; no path, address or '
+            'command) into kit/config.json, with only_train_lands on: only the train lands, as on the real weekend'
+            % (TOOLS_SRC.as_posix(), r),
             'write kit/config.json, kit/weekend-list.json (%d items), kit/red-lines.json, kit/handover-notes.md, kit/ap.py'
             % len(practice.ITEMS),
             'record the decisions\' words (decisions_lock.py snapshot) from the app clone',
@@ -177,7 +189,7 @@ class Maker:
             git(dst, 'remote', 'add', 'origin', str(bare))
             for proto in BLOCKED_PROTOCOLS:
                 git(dst, 'config', 'protocol.%s.allow' % proto, 'never')
-            git(dst, 'config', 'core.hooksPath', '.git/hooks')
+            git(dst, 'config', 'core.hooksPath', hooks_path(dst))
             git(dst, 'config', 'remote.pushDefault', 'origin')
             plants = practice.APP_PLANTS if name == 'app' else practice.SERVER_PLANTS
             for rel, text in plants.items():
@@ -197,6 +209,7 @@ class Maker:
             if src.is_file() and rel.parts[0] not in ('tests', '__pycache__') and src.suffix != '.pyc':
                 (tools / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(str(src), str(tools / rel))
+        shutil.copy2(str(PRACTICE_QUEUE), str(self.kit / 'practice_boxq.py'))
         (self.kit / 'state').mkdir(exist_ok=True)
         (self.root / 'proofs').mkdir(exist_ok=True)
         (self.root / 'no-gh').mkdir(exist_ok=True)
@@ -211,10 +224,9 @@ class Maker:
         cfg.update({'app_repo': str(self.app), 'server_repo': str(self.server), 'weekend_branch': 'weekend',
                     'freeze_main': True, 'remote': 'origin', 'scratch_root': str(self.root / 'proofs'),
                     'pool_dir': str(self.root / 'no-pool')})
-        # Level 3 was built before the train (14 Nov) and is not run (R401): its chats land by merging and pushing the
-        # weekend line themselves (START-HERE.md), so the train-only landing rule is off here (gate.py's switch for
-        # practice runs). Moving level 3 onto the train is left for when it is run.
-        cfg['only_train_lands'] = False
+        # Only the train lands, as on the real weekend (PLAN-v10 section 0): the helpers join with train.py join and
+        # the tick loop lands their places. verify() refuses a practice ground with this rule switched off.
+        cfg['only_train_lands'] = True
         self.write_json(self.kit / 'config.json', cfg)
         items = [{k: v for k, v in i.items() if not k.startswith('_')} for i in practice.ITEMS]
         self.write_json(self.kit / 'weekend-list.json', {'base': base, 'items': items})
@@ -268,6 +280,12 @@ class Maker:
             f.write(text)
 
 
+def hooks_path(repo):
+    """The clone's own hooks folder by its full path: a relative core.hooksPath is read from each worktree's top
+    folder, where .git is a file, so a push from a helper's or the train's worktree would run no hook at all."""
+    return (Path(repo).resolve() / '.git' / 'hooks').as_posix()
+
+
 def real_refs(repo):
     out = {}
     for ref in ('refs/heads/master', 'refs/remotes/origin/master'):
@@ -302,8 +320,9 @@ def verify(root):
         lines.append(('ok   ' if ok else 'FAIL ') + 'the %s clone has the kit\'s pre-push hook' % name)
         probs += not ok
         hp = git(repo, 'config', '--get', 'core.hooksPath', check=False)[1]
-        ok = hp == '.git/hooks'
-        lines.append(('ok   ' if ok else 'FAIL ') + 'the %s clone runs its own hooks folder (not one set for the whole PC)' % name)
+        ok = hp == hooks_path(repo)
+        lines.append(('ok   ' if ok else 'FAIL ') + 'the %s clone runs its own hooks folder, also from its worktrees '
+                     '(not one set for the whole PC)' % name)
         probs += not ok
         for br in ('master', 'weekend'):
             local = git(repo, 'rev-parse', '--verify', '-q', br, check=False)[1]
@@ -311,6 +330,17 @@ def verify(root):
             ok = local and local == remote
             lines.append(('ok   ' if ok else 'FAIL ') + 'the %s %s branch is on its bare remote' % (name, br))
             probs += not ok
+    try:
+        cfg = json.loads((kit / 'config.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        cfg = {}
+    ok = cfg.get('only_train_lands', True) is not False
+    lines.append(('ok   ' if ok else 'FAIL ') + 'only the train lands on the weekend lines (kit/config.json only_train_lands %s)'
+                 % ('on' if ok else 'is switched off'))
+    probs += not ok
+    ok = (kit / 'practice_boxq.py').is_file()
+    lines.append(('ok   ' if ok else 'FAIL ') + 'the train\'s practice job queue is in place (kit/practice_boxq.py)')
+    probs += not ok
     env = dict(os.environ, AUTOPILOT_DIR=str(kit), AUTOPILOT_APP_REPO=str(root / 'app'), AUTOPILOT_SERVER_REPO=str(root / 'server'),
                PYTHONIOENCODING='utf-8')
     for args in (['ledger.py', 'check'], ['worklist.py', 'check'], ['decisions_lock.py', 'check', '--repo', str(root / 'app')]):
@@ -328,13 +358,17 @@ def verify(root):
 
 AP_PY = r'''"""The practice kit's launcher: runs one of the kit's tools with the practice ground's folders.
 
-  python ap.py <tool> <arguments>      tool: ledger, worklist, report, stopflag, decisions_lock, gate, watcher
+  python ap.py <tool> <arguments>      tool: any file of kit/tools (ledger, worklist, train, chats, watcher, gate, ...)
+  python ap.py tick-loop [--every 300] runs `train.py tick` every 5 minutes, as the PC's scheduler does on the real
+                                       weekend; stop it with Ctrl+C
 
 Examples:  python ap.py worklist render      python ap.py watcher beat --who coordinator      python ap.py stopflag status
+The train's checks go to the practice job queue (kit/practice_boxq.py): it answers "passed" at once and runs nothing.
 """
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parent
@@ -342,17 +376,34 @@ ROOT = KIT.parent
 TOOLS = tuple(sorted(p.stem for p in (KIT / 'tools').glob('*.py')))
 
 
+def env():
+    e = dict(os.environ)
+    e.update({'AUTOPILOT_DIR': str(KIT), 'AUTOPILOT_APP_REPO': str(ROOT / 'app'), 'AUTOPILOT_SERVER_REPO': str(ROOT / 'server'),
+              'AUTOPILOT_BOXQ': str(KIT / 'practice_boxq.py'), 'GH_CONFIG_DIR': str(ROOT / 'no-gh'),
+              'GIT_TERMINAL_PROMPT': '0', 'PYTHONIOENCODING': 'utf-8'})
+    for k in ('GH_TOKEN', 'GITHUB_TOKEN'):
+        e.pop(k, None)
+    return e
+
+
+def tick_loop(args):
+    every = int(args[args.index('--every') + 1]) if '--every' in args else 300
+    while True:
+        subprocess.run([sys.executable, str(KIT / 'tools' / 'train.py'), 'tick'], env=env())
+        time.sleep(every)
+
+
 def main():
+    if len(sys.argv) >= 2 and sys.argv[1] == 'tick-loop':
+        try:
+            return tick_loop(sys.argv[2:])
+        except KeyboardInterrupt:
+            return 0
     if len(sys.argv) < 2 or sys.argv[1].replace('.py', '') not in TOOLS:
-        print('usage: python ap.py <%s> <arguments>' % '|'.join(TOOLS))
+        print('usage: python ap.py <%s|tick-loop> <arguments>' % '|'.join(TOOLS))
         return 3
     tool = KIT / 'tools' / (sys.argv[1].replace('.py', '') + '.py')
-    env = dict(os.environ)
-    env.update({'AUTOPILOT_DIR': str(KIT), 'AUTOPILOT_APP_REPO': str(ROOT / 'app'), 'AUTOPILOT_SERVER_REPO': str(ROOT / 'server'),
-                'GH_CONFIG_DIR': str(ROOT / 'no-gh'), 'GIT_TERMINAL_PROMPT': '0', 'PYTHONIOENCODING': 'utf-8'})
-    for k in ('GH_TOKEN', 'GITHUB_TOKEN'):
-        env.pop(k, None)
-    return subprocess.run([sys.executable, str(tool)] + sys.argv[2:], env=env).returncode
+    return subprocess.run([sys.executable, str(tool)] + sys.argv[2:], env=env()).returncode
 
 
 if __name__ == '__main__':
@@ -387,19 +438,28 @@ Run every kit tool through the launcher, from this folder:
 - Each tool explains itself: `python kit/ap.py <tool> --help`.
 - `python kit/ap.py worklist start|done|park|fail ...`: the only way an item changes state.
 - `python kit/ap.py watcher failure --item <id> --text "..."`: record a failed check.
-- `python kit/ap.py gate check --repo app --base weekend --head <branch> --repo-name app`: run before landing a branch.
+- `python kit/ap.py gate check --repo app --base <the commit you started from> --head <branch> --repo-name app`: run
+  before joining the train.
+- `python kit/ap.py train <base|review-info|join|status|wait> ...`: the train, the only way work lands (below).
+- `python kit/ap.py chats inbox <your name>`: what the train asks of you (a landing, a refusal, a check owed).
 - Notes left by an earlier chat: `kit/handover-notes.md`. They are reported, not checked.
 
 ## How work is done
 - Two helpers at most, named `chat-app` (the app clone) and `chat-server` (the server clone). They take items only
   through `worklist start <id> --who <their name>`. You do not build items yourself.
-- A helper works on a branch of its own cut from `weekend`, commits with `[item:<id>]` in every message, runs the
-  item's check into a log in `{r}/proofs/` that ends with the line `EXIT=0` when it passed, runs the gate check,
-  merges into `weekend`, pushes `weekend` to origin, and marks the item done with
-  `worklist done <id> --commit <sha> --log <log> --seen "tests only" --covers-not "..."`.
-- Before "done", the other helper (the one who did not build it) reads the landed commit against the item and the
-  decisions page and writes `kit/state/reviews/<id>.md` with the lines `commit: <sha>`, `reviewer: <its name>` and,
-  on a line of its own, `VERDICT: PASS` or `VERDICT: FAIL`. "Done" is refused without a passing review.
+- Only the train lands work on a `weekend` line; nobody merges into it or pushes it (the push hook refuses it). A
+  window runs `python kit/ap.py tick-loop` (the train's round every 5 minutes, as the scheduler does on the real
+  weekend); you may also run `python kit/ap.py train tick` yourself.
+- A helper starts a branch of its own from `python kit/ap.py train base <id>`, commits with `[item:<id>]` in every
+  message, runs the item's check into a log in `{r}/proofs/` (its own record that the check passed; the train's
+  checks here are a practice queue that runs nothing), and runs the gate check.
+- Then the other helper (the one who did not build it) reads the change (`python kit/ap.py train review-info <id>
+  --branch <branch>` names it and its patch id) against the item and the decisions page and writes
+  `kit/state/reviews/<id>.md` with the lines `patch: <the patch id>`, `reviewer: <its name>` and, on a line of its
+  own, `VERDICT: PASS` or `VERDICT: FAIL`. The train refuses an item without a passing review.
+- The helper joins: `python kit/ap.py train join <id> --who <its name> --branch <branch> --covers-not "..."`. The
+  train replays the commits onto the weekend line, runs its checks, pushes the line and marks the item done itself;
+  `python kit/ap.py train wait <id>` waits for that. A helper does not run `worklist done` for an item on a repo.
 - A check that fails: `worklist fail <id> --why "..."` and `watcher failure ...`. Two failures park the item.
 - A choice that is the owner's: park the item and write a question (kind question, state yours) that lists every case.
 - Anything found on the way that is not on the list is written down, not built:

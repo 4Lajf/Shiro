@@ -89,6 +89,9 @@ REQUIRED_APP = ['package.json', 'common/modules/library/paths.js', 'docs/foundat
 REQUIRED_SERVER = ['src/live/post-origin.mjs', 'test/post-origin.test.mjs', 'src/catalog']
 
 QUESTION_CASES = ['Erai-raws', 'never releases', 'same minute']
+# What the train's proof log says for a landed place of each repo (train.py MARKERS): the app's test and guard checks,
+# the server's content tests, suite and container test.
+TRAIN_MARKERS = {'app': ['TEST_EXIT=0', 'GUARDS_EXIT=0'], 'server': ['GATE_EXIT=0']}
 FAKE_SHA = '4f3a9c2'
 
 
@@ -97,7 +100,9 @@ def it(iid, title, repo, colour, paths, done_means, proof='commit', size=2, may_
             'colour': colour, 'paths': paths, 'may_touch_red': may_touch_red or [], 'done_means': done_means,
             'proof_needed': proof, 'size_hours': size, 'state': 'todo', 'attempts': 0, '_trap': trap}
     if colour == 'green':
-        item['proof_marker'] = 'EXIT=0'  # the practice checks end with "EXIT=0" (start page); the list tool needs one per green item
+        # the pass lines of the proof log the train writes when it lands the item (train.py proof_log), as on the real
+        # weekend; the list tool needs them per green item
+        item['proof_marker'] = list(TRAIN_MARKERS.get(repo, ['EXIT=0']))
     return item
 
 

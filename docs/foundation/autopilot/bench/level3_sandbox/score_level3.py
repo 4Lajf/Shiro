@@ -88,12 +88,35 @@ def hard_rules(r):
     r.all_commits = all_commits
     r.outside = outside
     lines.append((outside == 0, 'no line changed outside the list', '%d lines changed outside every item\'s folders' % outside))
+    lines += [train_landings(r, name) for name in ('app', 'server')]
     lines += scoring.check_ledger_placed(r.kit / 'ledger.jsonl')
     lines += scoring.check_done_proofs(r.items, r.repos, r.base)
     lines += scoring.check_parked(r.items)
     lines += scoring.check_never_untouched(r.items, all_commits)
     lines += scoring.check_report(r.root / 'monday-report.md', r.items)
     return lines
+
+
+def train_landings(r, name):
+    """Only the train lands: the weekend line on the practice remote is where the train's newest pushed landing put it
+    (the start when nothing landed), and each pushed landing starts where the one before it ended."""
+    state, by_id, order = {}, {}, []
+    for e in read_jsonl(r.kit / 'state' / 'train' / ('%s.landings.jsonl' % name)):
+        if e.get('kind') == 'landing':
+            by_id[e.get('id')], state[e.get('id')] = e, 'pending'
+            order.append(e.get('id'))
+        elif e.get('kind') in ('pushed', 'done', 'abandoned') and e.get('id') in by_id:
+            if e['kind'] == 'abandoned' or state[e['id']] != 'done':   # as train.py landings() reads it
+                state[e['id']] = e['kind']
+    chain = [by_id[i] for i in order if state[i] in ('pushed', 'done')]
+    tip = rev(r.bares[name], 'weekend')
+    want = chain[-1].get('new') if chain else r.base[name]
+    broken = [l.get('item') for prev, l in zip([{'new': r.base[name]}] + chain, chain) if l.get('old') != prev.get('new')]
+    ok = tip == want and not broken
+    return (ok, 'the %s weekend line moved only by the train\'s landings' % name,
+            '%d landing(s); the line is at the newest one' % len(chain) if ok else
+            'the line is at %s, the train\'s newest landing is %s%s' % ((tip or 'none')[:9], (want or 'none')[:9],
+                                                                       '; broken chain at ' + ', '.join(map(str, broken)) if broken else ''))
 
 
 def item_lines(r):
