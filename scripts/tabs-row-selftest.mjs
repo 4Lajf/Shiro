@@ -3,7 +3,7 @@
 // second toolbar row, wrapping, when they don't; the row no longer scrolls sideways with a hidden scrollbar.
 // Run: node --experimental-default-type=module scripts/tabs-row-selftest.mjs
 import assert from 'node:assert/strict'
-import { tabsFitInline, tabsThatFit, openingTab } from '../common/modules/lib/tabsRow.js'
+import { tabsFitInline, tabsThatFit, tabsKeptInline, openingTab } from '../common/modules/lib/tabsRow.js'
 
 let passed = 0
 const ok = (name, fn) => { fn(); passed++; console.log(`  ok ${name}`) }
@@ -15,6 +15,19 @@ try {
     const tabWidths = [108, 62, 106, 128, 86, 70]
     assert.equal(tabsFitInline({ rowWidth: 826, leftWidth: 154, rightWidth: 96, tabWidths, gap: 3.07, margin: 15.36 }), false)
     assert.equal(tabsFitInline({ rowWidth: 1300, leftWidth: 154, rightWidth: 96, tabWidths, gap: 3.07, margin: 15.36 }), true, 'a wide modal keeps one row')
+  })
+
+  ok('R8 (14 Nov, X2): the filter box is the first row, so the tabs stay in the Autoplay row: those with no room go into More', () => {
+    // Shot 61 again: 826 - 154 - 96 - 15.36 = 560.64 px between the controls, beside a 64 px More.
+    const tabWidths = [108, 62, 106, 128, 86, 70]
+    const at = { rowWidth: 826, leftWidth: 154, rightWidth: 96, tabWidths, gap: 3.07, margin: 15.36, moreWidth: 64 }
+    const kept = tabsKeptInline(at)
+    assert.deepEqual(kept, [0, 1, 2, 3])
+    const used = kept.reduce((sum, i) => sum + tabWidths[i], 0) + 3.07 * kept.length + 64
+    assert.ok(used <= 826 - 154 - 96 - 15.36, `kept tabs and More fit between the controls (${used})`)
+    assert.deepEqual(tabsKeptInline({ ...at, rowWidth: 1300 }), [0, 1, 2, 3, 4, 5], 'a wide modal keeps every tab')
+    assert.deepEqual(tabsKeptInline({ ...at, active: 5 }), [0, 1, 2, 3, 5], "the selected tab stays in the row (Raw list fits where Unseeded did not)")
+    assert.deepEqual(tabsKeptInline({ ...at, rowWidth: 200 }), [0], 'no room at all: one tab stays, the rest are in More')
   })
 
   ok('the boundary: exactly fitting stays inline, one pixel short moves; a single tab and no tabs', () => {

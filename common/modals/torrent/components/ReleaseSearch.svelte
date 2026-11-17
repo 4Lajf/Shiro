@@ -1186,8 +1186,8 @@
           <input type='number' inputmode='numeric' pattern='[0-9]*' max={maxEpisode} class='form-control bg-dark-very-light pl-40 control' placeholder='5' step='1' value={episodeSearch} on:input={episodeInput} disabled={(!search.episode && search.episode !== 0) || movie} />
         </div>
       </div>
-      <!-- The section tabs share the controls' row (owner 2026-11-02: "the 3 levels of buttons 2 is fine but not 3"); when they
-           don't fit there they take the second toolbar row, and the ones that don't fit that row go into "More" (tabsRow.js). -->
+      <!-- The section tabs share the controls' row (owner 2026-11-02: "the 3 levels of buttons 2 is fine but not 3"; 14 Nov, R8: the
+           filter box is the first row, so the tabs never take a row of their own): the ones that don't fit go into "More" (tabsRow.js). -->
       {#if sectionTabs.length > 1}
         <div class='section-tabs d-flex flex-nowrap align-items-center' role='tablist'>
           {#each sectionTabs as t (t.id)}
@@ -1604,8 +1604,8 @@
   .toolbar-row {
     row-gap: 0.5rem;
   }
-  /* Between the left and right controls while they fit (tabsRow.js measures); otherwise the second toolbar row, wrapping there.
-     Never scrolled or clipped: every tab stays visible (owner 2026-11-02, UI main 2026-11-05). */
+  /* Between the left and right controls; the tabs with no room there go into More (tabsRow.js measures; since 14 Nov, R8, it no
+     longer puts them on a row of their own, `own-row` below). Never scrolled or clipped: every tab stays visible (owner 2026-11-02, UI main 2026-11-05). */
   .section-tabs {
     position: relative;
     gap: 0.4rem;

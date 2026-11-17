@@ -39,6 +39,28 @@ export function nextInOrder ({ anilistId, progress = 0, latestAired = 0, taken =
   return null
 }
 
+/** How long after a show's end date its last episode is still taken by itself (R439). */
+export const LAST_EPISODE_DAYS = 14
+
+/**
+ * Whether `episode` is the last episode of a show that turned finished lately (owner 2026-11-14, R439: "when the last episodes comes
+ * out and the anime turns to FINISHED make sure to download the last episode too so you dont trip on the case of the last missing
+ * episode"). Automatic downloads take only airing shows, and a show turns finished as its last episode airs, often before that
+ * episode's release is out: without this its release notice found the show finished and the episode was never taken.
+ * @param {{ status?: string, episodes?: number | null, endDate?: { year?: number | null, month?: number | null, day?: number | null } | null } | null | undefined} media
+ * @param {number} episode
+ * @param {number} [now]
+ */
+export function lastEpisodeOfJustFinished (media, episode, now = Date.now()) {
+  if (media?.status !== 'FINISHED') return false
+  const last = Number(media.episodes)
+  if (!Number.isInteger(last) || last < 1 || Number(episode) !== last) return false
+  const { year, month, day } = media.endDate || {}
+  if (!year || !month || !day) return false
+  const ended = new Date(Number(year), Number(month) - 1, Number(day)).getTime()
+  return now >= ended && now - ended < (LAST_EPISODE_DAYS + 1) * 24 * 60 * 60 * 1000
+}
+
 /**
  * The reported shows and when each was last given an episode.
  * @param {{ gapMs: number, now?: () => number }} o `gapMs`: how long after an episode a show is left alone (a little under the

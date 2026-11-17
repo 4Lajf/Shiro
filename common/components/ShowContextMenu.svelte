@@ -27,7 +27,7 @@
   /** True while a download this menu started is being looked for (the card can show it too). */
   export let grabbing = false
   export let menuOpen = false
-  /** The gestures the card answers to, by action ('search', 'download', 'play'), named beside those entries (owner 2026-11-10:
+  /** The gestures the card answers to, by action ('search', 'download', 'play', 'online'), named beside those entries (owner 2026-11-10:
    *  gestures are fine "as long as context menu documents this"). @type {Record<string, string>} */
   export let gestures = {}
 
@@ -264,10 +264,12 @@
     <button type='button' class='menu-backdrop' aria-label='Close menu' on:click={close} on:contextmenu|preventDefault={close}></button>
     <div bind:this={menuEl} class='card-menu' style='left: {menuX}px; top: {menuY}px;' role='menu'>
       <!-- A greyed row says why in the row itself, where a working row names its gesture (no hover-only text). -->
-      <button type='button' class='card-menu-item' on:click={() => search()} disabled={grabbing || rows.find.off}>
-        <Search size='1.4rem' class='menu-icon' />
-        <span class='menu-item-text'>{rows.openEpisode != null ? `Find downloads for episode ${rows.openEpisode}` : 'Find downloads'}</span>
-        {#if rows.find.why}<span class='menu-gesture'>{rows.find.why}</span>{:else if gestures.search}<span class='menu-gesture'>{gestures.search}</span>{/if}
+      <!-- The owner's order (R433, 14 Nov): Play the best one, Download the best one, Download missing episodes, Watch online (greyed);
+           "Find downloads", not in his list, stays below them (R445, answered for him). -->
+      <button type='button' class='card-menu-item' on:click={streamBest} disabled={grabbing || rows.play.off}>
+        <Play size='1.4rem' class='menu-icon' />
+        <span class='menu-item-text'>{rows.openEpisode != null ? `Play episode ${rows.openEpisode}` : 'Play the best one'}</span>
+        {#if rows.play.why}<span class='menu-gesture'>{rows.play.why}</span>{:else if gestures.play}<span class='menu-gesture'>{gestures.play}</span>{/if}
       </button>
       <button type='button' class='card-menu-item' on:click={downloadBest} disabled={grabbing || rows.download.off}>
         <Download size='1.4rem' class='menu-icon' />
@@ -279,18 +281,18 @@
         <span class='menu-item-text'>Download missing episodes</span>
         {#if rows.missing.why}<span class='menu-gesture'>{rows.missing.why}</span>{/if}
       </button>
-      <button type='button' class='card-menu-item' on:click={streamBest} disabled={grabbing || rows.play.off}>
-        <Play size='1.4rem' class='menu-icon' />
-        <span class='menu-item-text'>{rows.openEpisode != null ? `Play episode ${rows.openEpisode}` : 'Play the best one'}</span>
-        {#if rows.play.why}<span class='menu-gesture'>{rows.play.why}</span>{:else if gestures.play}<span class='menu-gesture'>{gestures.play}</span>{/if}
-      </button>
       <!-- A placeholder, back beside Play where it was until 10 Nov (owner 2026-11-13: "this would be opening the unoficial
            streams from other websites but isint implemented yet hence it should be a button placeholder disabled now"). Never
            enabled and no setting; why it cannot be pressed is said in the row itself, not in a hover text. -->
       <button type='button' class='card-menu-item' disabled>
         <MonitorPlay size='1.4rem' class='menu-icon' />
         <span class='menu-item-text'>Watch online</span>
-        <span class='menu-gesture'>Not available yet</span>
+        <span class='menu-gesture'>{gestures.online ? `${gestures.online} · Not available yet` : 'Not available yet'}</span>
+      </button>
+      <button type='button' class='card-menu-item' on:click={() => search()} disabled={grabbing || rows.find.off}>
+        <Search size='1.4rem' class='menu-icon' />
+        <span class='menu-item-text'>{rows.openEpisode != null ? `Find downloads for episode ${rows.openEpisode}` : 'Find downloads'}</span>
+        {#if rows.find.why}<span class='menu-gesture'>{rows.find.why}</span>{:else if gestures.search}<span class='menu-gesture'>{gestures.search}</span>{/if}
       </button>
       <div class='menu-sep'></div>
       <button type='button' class='card-menu-item' on:click={openDetails}>

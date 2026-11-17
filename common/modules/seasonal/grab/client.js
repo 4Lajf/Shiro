@@ -28,7 +28,7 @@ import { usenetDownloadReady, nzbBlockedReason } from './usenetReady.js'
 import { nzbJobState, failedPostsOf, withFailedPost, postOf, handedOverJobs } from './nzbJobRetry.js'
 import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
 import { startWaitingForRelease, onWaitedChange, catchUpWaiting, passedOver } from './waitingForRelease.js'
-import { createByItself } from './byItself.js'
+import { createByItself, lastEpisodeOfJustFinished } from './byItself.js'
 import { CHECKED_STATUSES } from './waitingEpisodes.js'
 import { adultAllowed } from './sukebei.js'
 import { wrongHashesFor } from './wrongMarks.js'
@@ -1000,6 +1000,12 @@ async function wakeForReleaseIndexEvent ({ anilistId, episode }) {
     // nothing, or asked for the show.
     if (entry && Number(entry.progress || 0) < episode && airingWindowState(entry.media) !== 'closed') {
       await reportShow(anilistId, { eventEpisode: episode })
+      return
+    }
+    // The last episode of a show that turned finished lately is still taken by itself (owner 2026-11-14, R439), named, so the
+    // check admits it although the show is no longer airing.
+    if (entry && Number(entry.progress || 0) < episode && lastEpisodeOfJustFinished(entry.media, episode)) {
+      await checkNow({ manual: false, anilistId, episode, event: true, eventEpisode: episode })
       return
     }
   }

@@ -299,7 +299,9 @@
   let clickTimer = null
   const CLICK_DELAY_MS = 280
   // What each gesture on the poster does, named in its right-click menu (owner 2026-11-10: "as long as context menu documents this").
-  const POSTER_GESTURES = { search: 'Click, Enter', download: 'Double-click', play: 'Middle-click' }
+  // The owner's clicks (R427, 14 Nov): one click opens the download search, a double click plays the first-choice download, a middle
+  // click plays it online (greyed while that is not available).
+  const POSTER_GESTURES = { search: 'Click, Enter', play: 'Double-click', online: 'Middle-click' }
 
   /** @param {MouseEvent} [e] */
   // A remote's OK can arrive as a key and then a click: the search opened by the key is not opened again by the click.
@@ -340,15 +342,15 @@
       clearTimeout(clickTimer)
       clickTimer = null
     }
-    // The menu's "Download episode N" (signed out: the newest aired one); with no episode to take, the downloads window.
-    if (grabNext() === false) openTorrentSearch()
+    // The menu's "Play episode N": the first-choice download, in the player (R427).
+    streamBest()
   }
 
   function handlePosterMouseDown (e) {
     if (e.button === 1) e.preventDefault()
   }
 
-  /** Middle-click: stream best match for the latest unwatched episode. */
+  /** Middle-click: plays the episode online (R427), not available yet: it does nothing, as the menu's greyed "Watch online" row. */
   function handlePosterAuxClick (e) {
     if (e.button !== 1) return
     e.preventDefault()
@@ -356,7 +358,6 @@
       clearTimeout(clickTimer)
       clickTimer = null
     }
-    streamBest()
   }
 
   function streamBest () {
@@ -383,11 +384,6 @@
   function openFailFixSearch () {
     grabHover = false
     openOverridesPanel({ anilistId: media?.id })
-  }
-
-  /** Double-click: the menu's Download best. */
-  function grabNext () {
-    return showMenu ? showMenu.downloadBest() : false
   }
 
   function onGrabBadgeEnter () {

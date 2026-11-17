@@ -3,7 +3,7 @@
 // per show per check; the start's read and a server notice only report a show. The case that started it (2026-11-13): with
 // nothing watched, episodes 1 and 2 of a show were started within 20 seconds, by two parts that each took one.
 import assert from 'node:assert/strict'
-import { nextInOrder, createByItself } from '../common/modules/seasonal/grab/byItself.js'
+import { nextInOrder, createByItself, lastEpisodeOfJustFinished, LAST_EPISODE_DAYS } from '../common/modules/seasonal/grab/byItself.js'
 
 // ---- the next episode in order ----
 assert.equal(nextInOrder({ anilistId: 1, progress: 0, latestAired: 6 }), 1, 'nothing watched: episode 1')
@@ -93,6 +93,22 @@ assert.equal(round.givenLately(9), false)
   r.passOver(5, 3)
   r.forget()
   assert.equal(r.passedOver(5, 3), false, 'a fresh round forgets')
+}
+
+// The last episode of a show that turned finished lately is still taken by itself (R439); not an earlier one, not a show that
+// ended long ago, not one still airing (the airing rules take those), not one with no end date or episode count.
+{
+  const day = 24 * 60 * 60 * 1000
+  const ended = new Date(2026, 10, 14).getTime()
+  const show = { status: 'FINISHED', episodes: 12, endDate: { year: 2026, month: 11, day: 14 } }
+  assert.equal(lastEpisodeOfJustFinished(show, 12, ended + 20 * 60 * 60 * 1000), true, 'its release came out the evening after')
+  assert.equal(lastEpisodeOfJustFinished(show, 12, ended + 3 * day), true, 'or days later')
+  assert.equal(lastEpisodeOfJustFinished(show, 12, ended + (LAST_EPISODE_DAYS + 2) * day), false, "a show that ended long ago: the search window is the viewer's")
+  assert.equal(lastEpisodeOfJustFinished(show, 11, ended + day), false, 'an earlier episode is not the last one')
+  assert.equal(lastEpisodeOfJustFinished({ ...show, status: 'RELEASING' }, 12, ended + day), false, "a show still airing is the airing rules'")
+  assert.equal(lastEpisodeOfJustFinished({ ...show, endDate: null }, 12, ended + day), false)
+  assert.equal(lastEpisodeOfJustFinished({ ...show, episodes: null }, 12, ended + day), false)
+  assert.equal(lastEpisodeOfJustFinished(null, 12, ended + day), false)
 }
 
 console.log('by-itself selftest: ok')

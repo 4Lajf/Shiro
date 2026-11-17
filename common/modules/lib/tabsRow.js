@@ -1,9 +1,11 @@
 /**
- * The search modal's section tabs (ReleaseSearch.svelte) share the toolbar row with the controls while they fit, and take a
- * second toolbar row of their own when they don't (owner: the tabs live in the Autoplay row, "the 3 levels of buttons
- * 2 is fine but not 3"). When even their own row is too narrow (seven tabs took a third row below a ~900 px wide window and a
+ * The search modal's section tabs (ReleaseSearch.svelte) share the toolbar row with the controls (owner: the tabs live in the
+ * Autoplay row, "the 3 levels of buttons 2 is fine but not 3"). Until 14 Nov they took a second toolbar row of their own when they
+ * did not fit, and when even that row was too narrow (seven tabs took a third row below a ~900 px wide window and a
  * fourth at 400 px), the tabs that don't fit go into a "More" menu at the row's end; the selected tab always stays
  * on the row. Nothing is cut off or scrolled: every tab is on the row or in the menu.
+ * Since 14 Nov (R8, his answer X2: "Two rows: the tabs move up into the Autoplay row, as I said"; the filter box is the first row)
+ * the tabs never take a row of their own: those with no room beside the controls go into "More" (`tabsKeptInline`).
  */
 
 /**
@@ -58,6 +60,18 @@ export function tabsThatFit ({ rowWidth, tabWidths, gap = 0, moreWidth = 0, acti
 }
 
 /**
+ * The tabs kept in the Autoplay row, between the left and right controls (R8: two rows at most, the filter box being the first):
+ * all of them when they fit there; otherwise those that fit beside "More" in the room left (`tabsThatFit`). Widths in px.
+ * @param {{ rowWidth: number, leftWidth: number, rightWidth: number, tabWidths: number[], gap?: number, margin?: number,
+ *   moreWidth?: number, active?: number }} o
+ * @returns {number[]} the indices kept on the row, in order
+ */
+export function tabsKeptInline ({ rowWidth, leftWidth, rightWidth, tabWidths, gap = 0, margin = 0, moreWidth = 0, active = -1 }) {
+  if (tabsFitInline({ rowWidth, leftWidth, rightWidth, tabWidths, gap, margin })) return tabWidths.map((_, i) => i)
+  return tabsThatFit({ rowWidth: Math.max(0, rowWidth - leftWidth - rightWidth - margin), tabWidths, gap, moreWidth, active })
+}
+
+/**
  * Svelte action on the toolbar row: puts `own-row` on its `.section-tabs` when they do not fit beside `.toolbar-left` and
  * `.toolbar-right`, and takes it off when they do. On their own row, the tabs that don't fit are named in a `tabsoverflow` event
  * (`detail.hidden`: their `data-tab` ids) for the "More" menu (`.tab-more`). Re-measured when the row resizes or its text
@@ -76,20 +90,20 @@ export function tabsRow (node) {
     const tabEls = /** @type {HTMLElement[]} */ ([...tabs.querySelectorAll('[data-tab]')])
     const tabWidths = tabEls.map((t) => t.offsetWidth)
     const gap = parseFloat(getComputedStyle(tabs).columnGap) || 0
-    const fits = tabsFitInline({
+    // Never a row of their own (R8, 14 Nov): the tabs stay beside the controls, the rest go into More.
+    tabs.classList.remove('own-row')
+    const more = /** @type {HTMLElement | null} */ (tabs.querySelector('.tab-more'))
+    const kept = tabsKeptInline({
       rowWidth: node.clientWidth,
       leftWidth: left?.offsetWidth || 0,
       rightWidth: right?.offsetWidth || 0,
       tabWidths,
       gap,
       // .section-tabs' own side margins (ReleaseSearch.svelte: 1rem each)
-      margin: 2 * rem
+      margin: 2 * rem,
+      moreWidth: more?.offsetWidth || 7 * rem,
+      active: tabEls.findIndex((t) => t.getAttribute('aria-selected') === 'true')
     })
-    tabs.classList.toggle('own-row', !fits)
-    const more = /** @type {HTMLElement | null} */ (tabs.querySelector('.tab-more'))
-    const kept = fits
-      ? tabEls.map((_, i) => i)
-      : tabsThatFit({ rowWidth: node.clientWidth, tabWidths, gap, moreWidth: more?.offsetWidth || 7 * rem, active: tabEls.findIndex((t) => t.getAttribute('aria-selected') === 'true') })
     const hidden = tabEls.filter((_, i) => !kept.includes(i)).map((t) => t.dataset.tab)
     if (hidden.join() !== last) {
       last = hidden.join()
