@@ -297,6 +297,11 @@ const ENQUEUE_CAUSES = {
   }
 }
 
+/** Every reason code with its own words, in the order written above: the UI Kit lists them all (R339). */
+export const REASON_CODES = Object.freeze(Object.keys(REASONS))
+/** Every cause a download that did not start can carry (`enqueueCauseInfo`), for the UI Kit. */
+export const ENQUEUE_CAUSE_CODES = Object.freeze(Object.keys(ENQUEUE_CAUSES))
+
 /** @param {string} [code] @returns {ReasonInfo} */
 export function reasonInfo (code) {
   return (code && Object.hasOwn(REASONS, code) && REASONS[code]) || (code && Object.hasOwn(REASONS, baseCode(code)) && REASONS[baseCode(code)]) || UNKNOWN

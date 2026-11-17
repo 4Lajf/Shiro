@@ -3,25 +3,9 @@
   import { COMMON } from '@/modules/bridge.js'
   import { page } from '@/modules/navigation.js'
   import { seedShowcaseData } from './seed.js'
-  import LibraryScene from './scenes/LibraryScene.svelte'
-  import SeasonalScene from './scenes/SeasonalScene.svelte'
-  import WeekScene from './scenes/WeekScene.svelte'
-  import TorrentSearchScene from './scenes/TorrentSearchScene.svelte'
-  import TorrentBadgesScene from './scenes/TorrentBadgesScene.svelte'
-  import DownloadsScene from './scenes/DownloadsScene.svelte'
-  import HomeCardsScene from './scenes/HomeCardsScene.svelte'
-  import NotificationsScene from './scenes/NotificationsScene.svelte'
+  import { SCENES } from './scenes.js'
 
-  const views = [
-    { id: 'library', label: 'Library' },
-    { id: 'seasonal', label: 'Seasonal' },
-    { id: 'week', label: 'Week schedule' },
-    { id: 'torrents', label: 'Torrent search' },
-    { id: 'badges', label: 'Torrent badges' },
-    { id: 'downloads', label: 'Downloads' },
-    { id: 'home', label: 'Home cards' },
-    { id: 'notifications', label: 'Notifications' }
-  ]
+  const views = SCENES
 
   let activeView = 'library'
   let allowed = COMMON.getPlatformInfo().development
@@ -61,23 +45,7 @@
     </aside>
 
     <main class='showcase-main flex-grow-1 min-w-0 min-h-0 overflow-hidden'>
-      {#if activeView === 'library'}
-        <LibraryScene />
-      {:else if activeView === 'seasonal'}
-        <SeasonalScene />
-      {:else if activeView === 'week'}
-        <WeekScene />
-      {:else if activeView === 'torrents'}
-        <TorrentSearchScene />
-      {:else if activeView === 'badges'}
-        <TorrentBadgesScene />
-      {:else if activeView === 'downloads'}
-        <DownloadsScene />
-      {:else if activeView === 'home'}
-        <HomeCardsScene />
-      {:else if activeView === 'notifications'}
-        <NotificationsScene />
-      {/if}
+      <svelte:component this={SCENES.find((v) => v.id === activeView)?.component} />
     </main>
   </div>
 {/if}

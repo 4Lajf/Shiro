@@ -1,0 +1,31 @@
+/**
+ * The UI Kit's scenes, in one table (R339: every state of the app, easy to see; a walker visits every scene from this list). Each
+ * scene mounts the app's own components with made-up data (seed.js, fixtures.js) or lists the app's own words (reasons.js,
+ * texts.generated.js).
+ */
+import LibraryScene from './scenes/LibraryScene.svelte'
+import SeasonalScene from './scenes/SeasonalScene.svelte'
+import WeekScene from './scenes/WeekScene.svelte'
+import TorrentSearchScene from './scenes/TorrentSearchScene.svelte'
+import TorrentBadgesScene from './scenes/TorrentBadgesScene.svelte'
+import DownloadsScene from './scenes/DownloadsScene.svelte'
+import HomeCardsScene from './scenes/HomeCardsScene.svelte'
+import NotificationsScene from './scenes/NotificationsScene.svelte'
+import ReasonsScene from './scenes/ReasonsScene.svelte'
+import PopupsScene from './scenes/PopupsScene.svelte'
+import HoverTextsScene from './scenes/HoverTextsScene.svelte'
+
+/** @type {Array<{ id: string, label: string, component: any }>} */
+export const SCENES = [
+  { id: 'library', label: 'Library', component: LibraryScene },
+  { id: 'seasonal', label: 'Seasonal', component: SeasonalScene },
+  { id: 'week', label: 'Week schedule', component: WeekScene },
+  { id: 'torrents', label: 'Torrent search', component: TorrentSearchScene },
+  { id: 'badges', label: 'Torrent badges', component: TorrentBadgesScene },
+  { id: 'downloads', label: 'Downloads', component: DownloadsScene },
+  { id: 'home', label: 'Home cards', component: HomeCardsScene },
+  { id: 'notifications', label: 'Notifications', component: NotificationsScene },
+  { id: 'reasons', label: 'Why not downloaded', component: ReasonsScene },
+  { id: 'popups', label: 'Pop-up messages', component: PopupsScene },
+  { id: 'hovers', label: 'Hover texts', component: HoverTextsScene }
+]
