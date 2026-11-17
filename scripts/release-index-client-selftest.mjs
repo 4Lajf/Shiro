@@ -320,10 +320,14 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
     await settle(); await settle()
     assert.deepEqual(timers.map((t) => t.wait), [ms], `retryAfterSeconds ${seconds}`)
     assert.deepEqual(client2.releases(T5), [], 'queued: no rows until the poll file answers')
+    // R224: the place the server named is kept for the release window until the episode's answer comes.
+    assert.deepEqual(client2.queuePlace(T5), { ahead: 3, waitSeconds: 40 }, 'the queue place the 202 named')
+    assert.equal(client2.queuePlace({ anilistId: 2118, nextEpisode: 6 }), null, 'another episode has none')
     routes['/anime/anilist/2118/5.json'] = { status: 200, body: { count: 2, releases: answer.releases } }
     timers[0].fn()
     await settle(); await settle()
     assert.deepEqual(client2.releases(T5).map((r) => r.btih[0]), ['a', 'b'], 'the poll file answers the episode')
+    assert.equal(client2.queuePlace(T5), null, 'answered: no queue place any more')
     assert.ok(idx2.calls.filter((c) => c.url === 'https://index.test/anime/anilist/2118/5.json').length === 2, 'the poll path the server named')
   }
   // A poll naming the old whole-show file is not followed: the episode's own file is read.

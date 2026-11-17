@@ -23,6 +23,21 @@ export const RANK_OUTAGE_MESSAGES = Object.freeze({
 
 /** Shown in the window while the server is still making the episode's list and the app is waiting to ask again. */
 export const RANK_LOOKING_LINE = 'Shiru is still looking for downloads of this episode.'
+/**
+ * The episode's place in the search service's queue, under the looking line (R224 "return the queue information instantly"; the
+ * words are a chat's, R458, listed for the owner to correct). `ahead`: the episodes before it (0: next); `waitSeconds`: the
+ * service's estimate, or null. Null when there is no place to show.
+ * @param {{ ahead: number, waitSeconds: number | null } | null | undefined} place
+ */
+export function rankQueueLine (place) {
+  const ahead = Number(place?.ahead)
+  if (!Number.isSafeInteger(ahead) || ahead < 0) return null
+  const where = ahead === 0 ? 'Your episode is next in line at Shiru\'s search service.' : `${ahead} ${ahead === 1 ? 'episode is' : 'episodes are'} ahead of yours at Shiru's search service.`
+  const seconds = Number(place?.waitSeconds)
+  if (!Number.isFinite(seconds) || seconds <= 0) return where
+  const minutes = Math.round(seconds / 60)
+  return `${where} ${seconds < 60 ? 'Less than a minute' : minutes <= 1 ? 'About 1 minute' : `About ${minutes} minutes`} to go.`
+}
 /** How often the list is asked for in all while the server says "still looking" (20 s apart as it states: about 3 minutes). */
 export const LOOKING_MAX_ASKS = 10
 /** The wait the server states is kept within these (seconds). */

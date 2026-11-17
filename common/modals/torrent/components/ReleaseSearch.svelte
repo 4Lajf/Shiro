@@ -14,7 +14,7 @@
   import { add, stage } from '@/modules/torrent.js'
   import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
   import { displayCardType, modalResolution, scrapeableHash, releasePageUrl, modalDeliveryRoute, readSeederChecks, saveSeederChecks, releaseHostLabel } from '@/modules/seasonal/grab/modalView.js'
-  import { loadRankedModal, rankedViewIsEmpty, withLocalRows, forgetLastUsedInPlace, RANK_LOOKING_LINE } from '@/modules/seasonal/grab/rankedModal.js'
+  import { loadRankedModal, rankedViewIsEmpty, withLocalRows, forgetLastUsedInPlace, RANK_LOOKING_LINE, rankQueueLine } from '@/modules/seasonal/grab/rankedModal.js'
   import { extensionModalView } from '@/modules/extensions/extensionResults.js'
   import { releaseIndexClient, shareMeasuredSeeders } from '@/modules/seasonal/grab/releaseIndexClient.js'
   import { mirrorsFor, rowMirrors } from '@/modules/seasonal/grab/mirrorsLookup.js'
@@ -358,6 +358,21 @@
   let rankRun = 0
   /** The server is still making this episode's list; the window says so while it waits to ask again (rankedModal.js). */
   let stillLooking = false
+  /** While it looks: the episode's place in the server's queue, in words (R224), or null when the server named none. */
+  let queueLine = null
+
+  /**
+   * The server is still making the list: the episode is asked for once (`POST /requests`, at most once per ten minutes per episode,
+   * releaseIndexClient `prefetch`), and the place in the queue its answer names is shown under the looking line.
+   * @param {number} run @param {{ media: any, episode?: number }} request
+   */
+  async function showQueuePlace (run, request) {
+    const client = releaseIndexClient()
+    if (!client?.queuePlace) return
+    const target = { anilistId: request?.media?.id, nextEpisode: Number(request?.episode) || 1 }
+    try { await client.prefetch(target) } catch {}
+    if (run === rankRun && stillLooking) queueLine = rankQueueLine(client.queuePlace(target))
+  }
 
   /** The hash of the release last selected for this episode (or the show's batch), or ''. @param {{ media: any, episode?: number }} request */
   function lastSelectedHash (request) {
@@ -374,6 +389,7 @@
   async function rankList (request, resolution, { fresh = false } = {}) {
     const run = ++rankRun
     stillLooking = false
+    queueLine = null
     ranked = null
     results.set({})
     // The viewer's own copies, looked up while the server answers: shown as Shiru showed them, whatever the server says.
@@ -392,12 +408,15 @@
         lastSelected: lastSelectedHash(request),
         checks: readSeederChecks(),
         // The server is still making this episode's list: the window says so and the list is asked for again by itself.
-        onLooking: () => { if (run === rankRun) stillLooking = true },
+        onLooking: () => {
+          if (run !== rankRun) return
+          if (!stillLooking) { stillLooking = true; showQueuePlace(run, request) }
+        },
         stillWanted: () => run === rankRun && search != null,
         fresh
       })
     }
-    if (run === rankRun) stillLooking = false
+    if (run === rankRun) { stillLooking = false; queueLine = null }
     const localRows = await local
     if (run !== rankRun || search == null) return
     debug(`list ${request.media.id}:${request.episode} ${got.status} from ${got.source || 'none'}, ${localRows.length} local`)
@@ -1067,6 +1086,8 @@
   /** Nyaa removed the upload (the index's mirror lookup answered 410): no links are offered. */
   let mirrorsRemoved = false
   let mirrorsLoading = false
+  /** Why the lookup brought no links (mirrorsLookup.js `MIRROR_FAILURE_LINES`), or null. */
+  let mirrorsFailed = null
   /** The release's Anime Tosho page, when the index's lookup named one. */
   let mirrorViewPage = null
 
@@ -1078,6 +1099,7 @@
   async function openMirrors (result) {
     mirrorFor = result
     mirrorsRemoved = false
+    mirrorsFailed = null
     mirrorViewPage = null
     mirrors = rowMirrors(result)
     mirrorsLoading = !mirrors.length
@@ -1087,6 +1109,7 @@
     mirrors = found.mirrors
     mirrorsRemoved = found.removed
     mirrorViewPage = found.viewPage
+    mirrorsFailed = found.failed
     mirrorsLoading = false
   }
 
@@ -1315,7 +1338,7 @@
       <TorrentCardSk />
     {/if}
     {#if stillLooking && !$results?.resolved}
-      <p class='section-note text-muted font-size-12 px-20 mb-10' role='status'>{RANK_LOOKING_LINE}</p>
+      <p class='section-note text-muted font-size-12 px-20 mb-10' role='status'>{RANK_LOOKING_LINE}{#if queueLine}<br />{queueLine}{/if}</p>
     {/if}
     {#if tab === 'main'}
     <!--
@@ -1493,7 +1516,7 @@
       {#if mirrorsLoading}
         <p class='text-white-50 font-size-13'>Looking for website links…</p>
       {:else if !mirrors.length}
-        <p class='text-white-50 font-size-13'>No website links found.</p>
+        <p class='text-white-50 font-size-13'>{mirrorsFailed || 'No website links found.'}</p>
       {:else}
         <div class='mirror-list'>
           {#each mirrors as m}

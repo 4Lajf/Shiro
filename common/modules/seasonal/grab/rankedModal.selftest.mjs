@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
-import { rankedModalView, modalRowOf, privateModalRowOf, underTheirRelease, loadRankedModal, rankedViewIsEmpty, withLocalRows, forgetLastUsedInPlace, RANK_OUTAGE_MESSAGES } from './rankedModal.js'
+import { rankedModalView, modalRowOf, privateModalRowOf, underTheirRelease, loadRankedModal, rankedViewIsEmpty, withLocalRows, forgetLastUsedInPlace, RANK_OUTAGE_MESSAGES, rankQueueLine } from './rankedModal.js'
 
 const fixture = JSON.parse(gunzipSync(readFileSync(new URL('../../../../scripts/rank-stub.fixture.json.gz', import.meta.url))).toString('utf8'))
 const hex = (c) => c.repeat(40)
@@ -237,5 +237,13 @@ for (const [k, { body }] of Object.entries(fixture.answers)) {
   const both = rankedModalView({ sections: { recommended: [served({ mirrorCount: 2 })], possible: [served({ mirrorCount: 2 })], raw: [served({ mirrorCount: 2 })] } })
   assert.deepEqual([both.results[0].mirrorCount, both.possibleResults[0].mirrorCount, both.rawResults[0].mirrorCount], [2, 2, 2])
 }
+
+// The place in the search service's queue under the looking line (R224; the words are a chat's, R458).
+assert.equal(rankQueueLine(null), null, 'no place: no line')
+assert.equal(rankQueueLine({ ahead: -1, waitSeconds: 10 }), null)
+assert.equal(rankQueueLine({ ahead: 0, waitSeconds: null }), "Your episode is next in line at Shiru's search service.")
+assert.equal(rankQueueLine({ ahead: 1, waitSeconds: 30 }), "1 episode is ahead of yours at Shiru's search service. Less than a minute to go.")
+assert.equal(rankQueueLine({ ahead: 3, waitSeconds: 80 }), "3 episodes are ahead of yours at Shiru's search service. About 1 minute to go.")
+assert.equal(rankQueueLine({ ahead: 12, waitSeconds: 400 }), "12 episodes are ahead of yours at Shiru's search service. About 7 minutes to go.")
 
 console.log('rankedModal selftest: ok')

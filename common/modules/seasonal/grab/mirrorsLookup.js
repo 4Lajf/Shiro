@@ -5,11 +5,22 @@
  *
  * - links found: they are listed (label and address), with the release's Anime Tosho page (`viewPage`) when the index names one.
  * - Nyaa removed the upload (410): `removed`, no links: the dialog says so plainly.
- * - anything else (not served, its checks failed, unreachable): the row's own list.
+ * - a lookup that failed: the row's own list, and `failed` names why, so the dialog says it instead of "No website links found."
+ *   (R458: the words are a chat's, listed for the owner to correct; `MIRROR_FAILURE_LINES`).
  */
 import { writable } from 'simple-store-svelte'
 import { releaseIndexClient } from './releaseIndexClient.js'
 import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
+
+/** Why no website links came, in the dialog's words (releaseIndexClient `mirrors` `why`). */
+export const MIRROR_FAILURE_LINES = Object.freeze({
+  'used-up': 'Shiru has looked up as many website links as it may today. Try again tomorrow.',
+  busy: 'Too many website links were looked up just now. Try again in a minute.',
+  tosho: 'Anime Tosho, where Shiru looks up website links, did not answer. Try again in a few minutes.',
+  'still-asking': 'Anime Tosho has not answered yet. Open Website links again in a minute.',
+  'not-served': "Shiru's search service does not list this upload, so it cannot look up its website links.",
+  unreachable: 'Shiru could not connect to its search service, so no website links were looked up. Check your internet connection and try again.'
+})
 
 /** What a lookup this session found, by info hash: how many mirrors (0 when none). The Mirrors button reads it. */
 export const lookedUpMirrors = writable(/** @type {Record<string, number>} */ ({}))
@@ -57,27 +68,28 @@ function torrentHash (result) {
 /**
  * @param {any} result the modal row
  * @param {{ client?: { mirrors: (btih: string) => Promise<any> } | null, sourceOn?: boolean, now?: number }} [o]
- * @returns {Promise<{ mirrors: Array<{ label: string, url: string, host?: string }>, removed: boolean, viewPage: string | null }>}
- *   never rejects
+ * @returns {Promise<{ mirrors: Array<{ label: string, url: string, host?: string }>, removed: boolean, viewPage: string | null,
+ *   failed: string | null }>} never rejects; `failed`: the line saying why the lookup brought nothing, or null
  */
 export async function mirrorsFor (result, { client = releaseIndexClient(), sourceOn = shiruSourceEnabled(), now = Date.now() } = {}) {
   const own = rowMirrors(result)
   const hash = torrentHash(result)
-  if (own.length || !sourceOn || !client?.mirrors || !hash) return { mirrors: own, removed: false, viewPage: null }
+  if (own.length || !sourceOn || !client?.mirrors || !hash) return { mirrors: own, removed: false, viewPage: null, failed: null }
   let answer = null
-  try { answer = await client.mirrors(hash) } catch { answer = null }
+  try { answer = await client.mirrors(hash) } catch { answer = { status: 'failed', why: 'unreachable' } }
   if (answer?.status === 'deleted') {
     // Remembered with its time, not as a count of 0: a count stands for the session (the store tells the button to look again).
     removedAt.set(hash, now)
     const { [hash]: _, ...rest } = lookedUpMirrors.value
     lookedUpMirrors.value = rest
-    return { mirrors: [], removed: true, viewPage: null }
+    return { mirrors: [], removed: true, viewPage: null, failed: null }
   }
   if (answer?.status === 'ok' && Array.isArray(answer.mirrors)) {
     removedAt.delete(hash)
     const mirrors = rowMirrors(answer)
     lookedUpMirrors.value = { ...lookedUpMirrors.value, [hash]: mirrors.length }
-    return { mirrors, removed: false, viewPage: typeof answer.viewPage === 'string' ? answer.viewPage : null }
+    return { mirrors, removed: false, viewPage: typeof answer.viewPage === 'string' ? answer.viewPage : null, failed: null }
   }
-  return { mirrors: own, removed: false, viewPage: null }
+  const failed = answer?.status === 'failed' ? (MIRROR_FAILURE_LINES[answer.why] || MIRROR_FAILURE_LINES.unreachable) : null
+  return { mirrors: own, removed: false, viewPage: null, failed }
 }

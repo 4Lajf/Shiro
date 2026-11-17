@@ -4,7 +4,7 @@
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/mirrors-lookup-selftest.mjs
 import assert from 'node:assert/strict'
 import { createReleaseIndexClient, RELEASE_INDEX_TIMEOUT_MS, RELEASE_INDEX_MIRRORS_TIMEOUT_MS } from '../common/modules/seasonal/grab/releaseIndexClient.js'
-import { mirrorsFor, rowMirrors, knownMirrorCount, lookedUpMirrors, REMOVED_HIDES_MS } from '../common/modules/seasonal/grab/mirrorsLookup.js'
+import { mirrorsFor, rowMirrors, knownMirrorCount, lookedUpMirrors, REMOVED_HIDES_MS, MIRROR_FAILURE_LINES } from '../common/modules/seasonal/grab/mirrorsLookup.js'
 
 let passed = 0
 async function ok (name, fn) {
@@ -46,7 +46,7 @@ const found = {
 }
 
 try {
-  await ok('client: 200 lists the http(s) links with their host labels; 410 is "deleted"; 404/503/502/unreachable/timeout are null', async () => {
+  await ok('client: 200 lists the http(s) links with their host labels; 410 is "deleted"; 404/429/502/503/unreachable/timeout name why they failed', async () => {
     const path = `/releases/${H}/mirrors`
     const ask = async (route) => createReleaseIndexClient({ base: 'https://index.test', fetch: index({ [path]: route }).fetch, timeoutMs: 30, mirrorsTimeoutMs: 30, schedule: () => {} }).mirrors(H)
     assert.deepEqual(await ask({ status: 200, body: found }), { status: 'ok', mirrors: [{ label: 'Gofile', host: 'gofile.io', url: 'https://gofile.io/d/x1' }], viewPage: 'https://animetosho.net/view/show-01-1080p.n1234567' })
@@ -58,9 +58,15 @@ try {
     assert.equal(await view({ url: 'https://evil.example/view/a.n1' }), null, 'another host is refused')
     assert.equal(await view({ url: 'https://animetosho.net/search?q=a' }), null, 'not a /view/ page')
     assert.deepEqual(await ask({ status: 410, body: { error: 'deleted on nyaa' } }), { status: 'deleted' })
-    for (const status of [404, 503, 502]) assert.equal(await ask({ status, body: { error: 'x' } }), null, `${status} -> null`)
-    assert.equal(await ask('throw'), null, 'unreachable -> null')
-    assert.equal(await ask('hang'), null, 'timeout -> null')
+    // A failed lookup says why (R458): the dialog shows it instead of "No website links found.".
+    const why = async (route) => { const got = await ask(route); assert.equal(got?.status, 'failed', JSON.stringify(route)); return got.why }
+    assert.equal(await why({ status: 404, body: { error: 'the index does not serve this release' } }), 'not-served')
+    assert.equal(await why({ status: 502, body: { error: 'Anime Tosho could not be asked; try again later' } }), 'tosho')
+    assert.equal(await why({ status: 503, body: { error: 'x' } }), 'unreachable')
+    assert.equal(await why({ status: 429, body: { error: 'the day\'s mirror lookups are used up', retryAfterSeconds: 40000 } }), 'used-up')
+    assert.equal(await why({ status: 429, body: { error: 'too many requests', retryAfterSeconds: 3 } }), 'busy')
+    assert.equal(await why('throw'), 'unreachable', 'unreachable')
+    assert.equal(await why('hang'), 'unreachable', 'timeout')
     const idx = index({})
     // A lookup the server answers after the read limit (Anime Tosho asked live: measured up to 17.3 s on 2026-11-06) still arrives:
     // mirrors waits on its own, longer limit.
@@ -89,25 +95,32 @@ try {
     assert.equal(got?.status, 'ok')
     assert.deepEqual(s.asked, [path, path], 'asked twice: the 202, then the cached answer')
     const never = scripted([pending])
-    assert.equal(await createReleaseIndexClient({ base: 'https://index.test', fetch: never.fetch, mirrorsTimeoutMs: 1500, schedule: () => {} }).mirrors(H), null,
-      'a lookup still pending at the limit is null (the row keeps its own list), never an empty list')
+    assert.deepEqual(await createReleaseIndexClient({ base: 'https://index.test', fetch: never.fetch, mirrorsTimeoutMs: 1500, schedule: () => {} }).mirrors(H), { status: 'failed', why: 'still-asking' },
+      'a lookup still pending at the limit says so (the row keeps its own list), never an empty list')
   })
 
   await ok('dialog: a row without mirrors shows the index\'s links; 410 shows "removed" with no links; errors keep the row\'s list', async () => {
     const row = { hash: H, title: '[G] Show - 01', mirrors: [] }
     const client = (answer) => ({ asked: 0, async mirrors () { this.asked++; if (answer instanceof Error) throw answer; return answer } })
     assert.deepEqual(await mirrorsFor(row, { client: client({ status: 'ok', mirrors: found.mirrors, viewPage: 'https://animetosho.net/view/show-01-1080p.n1234567' }), sourceOn: true }),
-      { mirrors: [found.mirrors[0]], removed: false, viewPage: 'https://animetosho.net/view/show-01-1080p.n1234567' })
-    assert.deepEqual(await mirrorsFor(row, { client: client({ status: 'deleted' }), sourceOn: true }), { mirrors: [], removed: true, viewPage: null })
-    for (const answer of [null, new Error('boom')]) {
-      assert.deepEqual(await mirrorsFor(row, { client: client(answer), sourceOn: true }), { mirrors: [], removed: false, viewPage: null }, 'falls back: today\'s "No website links found."')
+      { mirrors: [found.mirrors[0]], removed: false, viewPage: 'https://animetosho.net/view/show-01-1080p.n1234567', failed: null })
+    assert.deepEqual(await mirrorsFor(row, { client: client({ status: 'deleted' }), sourceOn: true }), { mirrors: [], removed: true, viewPage: null, failed: null })
+    assert.deepEqual(await mirrorsFor(row, { client: client(null), sourceOn: true }), { mirrors: [], removed: false, viewPage: null, failed: null }, 'no answer: today\'s "No website links found."')
+    assert.deepEqual(await mirrorsFor(row, { client: client(new Error('boom')), sourceOn: true }), { mirrors: [], removed: false, viewPage: null, failed: MIRROR_FAILURE_LINES.unreachable }, 'a thrown lookup says the service was not reached')
+    // Each reason the client names has its own line; one it does not know reads as not reached.
+    for (const why of ['used-up', 'busy', 'tosho', 'still-asking', 'not-served', 'unreachable']) {
+      const got = await mirrorsFor(row, { client: client({ status: 'failed', why }), sourceOn: true })
+      assert.equal(got.failed, MIRROR_FAILURE_LINES[why], why)
+      assert.ok(got.failed && got.failed !== 'No website links found.', `${why} has its own words`)
     }
+    assert.equal(new Set(Object.values(MIRROR_FAILURE_LINES)).size, Object.keys(MIRROR_FAILURE_LINES).length, 'no two reasons share their words')
+    assert.equal((await mirrorsFor(row, { client: client({ status: 'failed', why: 'new-kind' }), sourceOn: true })).failed, MIRROR_FAILURE_LINES.unreachable)
     const own = { hash: H, mirrors: [{ label: 'Own', url: 'https://host.example/f' }] }
     const c = client({ status: 'deleted' })
-    assert.deepEqual(await mirrorsFor(own, { client: c, sourceOn: true }), { mirrors: rowMirrors(own), removed: false, viewPage: null }, 'a row with its own links keeps them')
+    assert.deepEqual(await mirrorsFor(own, { client: c, sourceOn: true }), { mirrors: rowMirrors(own), removed: false, viewPage: null, failed: null }, 'a row with its own links keeps them')
     assert.equal(c.asked, 0, 'and the index is not asked')
     const off = client({ status: 'ok', mirrors: found.mirrors })
-    assert.deepEqual(await mirrorsFor(row, { client: off, sourceOn: false }), { mirrors: [], removed: false, viewPage: null }, 'Shiru source off: nothing asked')
+    assert.deepEqual(await mirrorsFor(row, { client: off, sourceOn: false }), { mirrors: [], removed: false, viewPage: null, failed: null }, 'Shiru source off: nothing asked')
     assert.equal(off.asked, 0)
     const nzb = client({ status: 'ok', mirrors: found.mirrors })
     await mirrorsFor({ kind: 'nzb', hash: H }, { client: nzb, sourceOn: true })

@@ -97,6 +97,9 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
   const busy = new Set()
   /** Until when the server asked not to be read (its last 429's `retry-after`): every episode read waits for it. */
   let readsWaitUntil = 0
+  // The place in the server's queue it named when it queued an episode (202 `queue`): episodes ahead of it and its estimated wait.
+  /** @type {Map<string, { ahead: number, waitSeconds: number | null, at: number }>} */
+  const queuePlaces = new Map()
   const outages = { count: 0, lastError: /** @type {string | null} */ (null), lastAt: /** @type {number | null} */ (null) }
 
   const fresh = (key) => { const a = answers.get(key); return a && now() - a.at < ttlMs ? a : null }
@@ -113,13 +116,15 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       answer: e?.answer && typeof e.answer === 'object' ? e.answer : null })
     failed.delete(`${id}:${n}`)
     busy.delete(`${id}:${n}`)
+    queuePlaces.delete(`${id}:${n}`)
   }
 
   /**
    * Ask the index server to judge an episode its file does not list (`POST /requests`, docs/coolify.md in the index repo):
    * - 200 `{ episode }`: the answer itself, kept at once;
    * - 202 `{ queued, retryAfterSeconds, poll, queue }`: queued; `poll` (the episode's own file) is read once after
-   *   `retryAfterSeconds` (5-300 s); `queue` (position, wait) is not kept: no screen shows it;
+   *   `retryAfterSeconds` (5-300 s); `queue` (`position`: the episodes ahead of it, `estimatedWaitSeconds`) is kept for the
+   *   release window (`queuePlace`, R224);
    * - 503 `{ reasons }`: the server's publish guard refuses; not asked again before its `retry-after` (an hour);
    * - 429: too many requests (busy); not asked again before its `retry-after` or the usual gap, whichever is later.
    * @param {any} target @param {string} id @param {string} ep
@@ -143,6 +148,9 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
         return
       }
       if (res.status === 202) {
+        const ahead = Number(body?.queue?.position)
+        const waitSeconds = Number(body?.queue?.estimatedWaitSeconds)
+        if (Number.isSafeInteger(ahead) && ahead >= 0) queuePlaces.set(key, { ahead, waitSeconds: Number.isFinite(waitSeconds) && waitSeconds > 0 ? waitSeconds : null, at: now() })
         const seconds = Number(body?.retryAfterSeconds)
         const wait = Math.min(300, Math.max(5, Number.isFinite(seconds) ? seconds : 5))
         // Only the per-episode file is read: a `poll` naming anything else reads the episode's own path.
@@ -367,6 +375,18 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
     rankFile,
     releases,
     /**
+     * The target's place in the server's queue as it named it when it queued the episode (`POST /requests` 202, R224): `ahead` (the
+     * episodes before it, 0: next) and `waitSeconds` (its estimate, null when it has none); null when the episode was not queued
+     * by this client in the last ten minutes, or its answer came since.
+     * @param {any} target
+     */
+    queuePlace (target) {
+      const key = keyOf(target)
+      const place = key ? queuePlaces.get(key) : null
+      if (!place || now() - place.at >= RELEASE_INDEX_REQUEST_GAP_MS) return null
+      return { ahead: place.ahead, waitSeconds: place.waitSeconds }
+    },
+    /**
      * The server's answer for the target's episode (what its pipeline picked, walked and delivered), or null when none is in hand.
      * The download hand-off is `handoff` (`torrentUrl`: the listing's public .torrent), the delivered release `delivered.hash`.
      */
@@ -447,9 +467,11 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
      * docs/api.md): `{ status: 'ok', mirrors: [{ label, host, url }], viewPage }` (only http(s) links kept; `viewPage` is the
      * release's Anime Tosho page, read from the route's `viewPage: { url, fetched, reason }` object and kept only as an https
      * animetosho.(net|org|xyz)/view/ address, else null), or `{ status:
-     * 'deleted' }` when Nyaa removed the upload (410, possibly malware: no links). Null for anything else (404 not served or not
-     * deployed, 503 its Nyaa check failed, 502 Anime Tosho unreachable, a timeout, a bad body): the caller shows what it had.
-     * Never rejects.
+     * 'deleted' }` when Nyaa removed the upload (410, possibly malware: no links), or `{ status: 'failed', why }` saying why none came
+     * (the dialog says it, R458): 'used-up' (429 with a wait past an hour: the day's lookups are used up), 'busy' (another 429),
+     * 'tosho' (502: Anime Tosho could not be asked), 'still-asking' (202 still at this call's limit), 'not-served' (404: the
+     * server does not serve this release), 'unreachable' (a timeout, a refused connection, any other answer or a bad body).
+     * Null only for a malformed hash (nothing is asked). Never rejects.
      * @param {string} btih
      */
     async mirrors (btih) {
@@ -464,12 +486,18 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
         while (res.status === 202) {
           const stated = Number(res.headers?.get?.('retry-after')) || Number((await res.json().catch(() => null))?.retryAfterSeconds) || 5
           const waitMs = Math.min(Math.max(stated, 1), 10) * 1000
-          if (now() + waitMs >= until) return null
+          if (now() + waitMs >= until) return { status: 'failed', why: 'still-asking' }
           await new Promise((resolve) => setTimeout(resolve, waitMs))
           res = await fetchImpl(`${base}/releases/${hash}/mirrors`, { signal: controller.signal, headers: { accept: 'application/json' } })
         }
         if (res.status === 410) return { status: 'deleted' }
-        if (!res.ok) return null
+        if (res.status === 429) {
+          const stated = Number(res.headers?.get?.('retry-after')) || Number((await res.json().catch(() => null))?.retryAfterSeconds) || 0
+          return { status: 'failed', why: stated > 3600 ? 'used-up' : 'busy' }
+        }
+        if (res.status === 502) return { status: 'failed', why: 'tosho' }
+        if (res.status === 404) return { status: 'failed', why: 'not-served' }
+        if (!res.ok) return { status: 'failed', why: 'unreachable' }
         const body = await res.json()
         const link = (u) => typeof u === 'string' && /^https?:\/\//i.test(u)
         const mirrors = (Array.isArray(body?.mirrors) ? body.mirrors : [])
@@ -479,7 +507,7 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
         const viewPage = typeof view === 'string' && /^https:\/\/animetosho\.(?:net|org|xyz)\/view\/[^\s/?#]+$/i.test(view) ? view : null
         return { status: 'ok', mirrors, viewPage }
       } catch {
-        return null
+        return { status: 'failed', why: 'unreachable' }
       } finally {
         clearTimeout(timer)
       }
