@@ -56,7 +56,8 @@ for tool in ('timecheck', 'statecheck', 'registry_sync'):
         print(f'{tool}: not run (autopilot/tools/{tool}.py is not in this copy)')
         continue
     try:
-        code = __import__(tool).main([])
+        # the list check reads this repo's own list and registry, wherever a run has pointed AUTOPILOT_DIR (registry 10.9)
+        code = __import__(tool).main(['--root', os.path.join(HERE, 'autopilot')] if tool == 'registry_sync' else [])
     except Exception as e:  # noqa: BLE001 - a broken check is said, and counts as failed
         print(f'{tool} broke: {type(e).__name__}: {e}')
         code = 2
