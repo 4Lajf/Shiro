@@ -211,6 +211,12 @@
       <label for='player-pause'>{settings.playerPause ? 'On' : 'Off'}</label>
     </div>
   </SettingCard>
+  <SettingCard title='Picture-in-picture on lost focus' description='Keep watching in a small window when you switch to another window. It closes when you come back.'>
+    <div class='custom-switch fit-content'>
+      <input type='checkbox' id='player-auto-pip' bind:checked={settings.playerAutoPiP} />
+      <label for='player-auto-pip'>{settings.playerAutoPiP ? 'On' : 'Off'}</label>
+    </div>
+  </SettingCard>
 {/if}
 <SettingCard title='Auto-complete episodes' description='Mark episodes watched on AniList or MyAnimeList when you finish them. Needs you to be logged in.'>
   <div class='custom-switch fit-content'>

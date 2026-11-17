@@ -549,6 +549,9 @@
       }
     }
   }
+  // R483: picture-in-picture by itself when the window loses focus (setting playerAutoPiP, off at first), closed again on coming back if it opened by itself; a refused one is put back.
+  let autoPip = false; $: if (!pip) autoPip = false
+  function autoPopout (focused) { if (!$settings.playerAutoPiP || !video?.readyState) return; if (!focused && !pip && !paused && !document.pictureInPictureElement) { togglePopout(); autoPip = pip; setTimeout(() => { if (autoPip && !document.pictureInPictureElement) pip = false }, 2000) } else if (focused && autoPip && pip) { autoPip = false; togglePopout() } }
   ELECTRON.isMinimized().then(isMinimized => {
     handleVisibility(!isMinimized)
     ELECTRON.onMinimize(handleVisibility)
@@ -1688,6 +1691,7 @@
   }
 </script>
 
+<svelte:window on:blur={() => autoPopout(false)} on:focus={() => autoPopout(true)} />
 <div
   class='player w-full h-full d-flex flex-column overflow-hidden position-relative'
   class:ratio-16-9={!canPlay || !src || externalPlayback}

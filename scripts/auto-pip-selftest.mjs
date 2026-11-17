@@ -1,0 +1,39 @@
+/**
+ * Picture-in-picture by itself when the window loses focus (owner 2026-11-14, R483: "add new way for the pip to work"; off at
+ * first, as Hayase's playerAutoPiP: answered for him, R445). The player and its Settings card are Svelte files, compiled here and
+ * read for their wiring; that it works is the look's (the window losing focus during playback, in a built app).
+ *
+ * Run: node --experimental-default-type=module scripts/auto-pip-selftest.mjs
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { compile } from 'svelte/compiler'
+
+const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+const player = read('common/routes/player/PlayerPage.svelte')
+const tab = read('common/routes/settings/tabs/PlayerTab.svelte')
+const util = read('common/modules/util.js')
+for (const [name, src] of [['PlayerPage.svelte', player], ['PlayerTab.svelte', tab]]) compile(src, { filename: name, generate: 'dom' })
+
+// Off at first: the setting has no default, so it reads as off until it is switched on.
+assert.ok(!/playerAutoPiP/.test(util), 'no default for playerAutoPiP: off at first')
+// The card, on the Player tab, where Pause On Lost Focus is (not on Android: a phone has no window to leave).
+const card = tab.indexOf("title='Picture-in-picture on lost focus'")
+assert.ok(card > 0, 'the Settings card')
+assert.match(tab.slice(card, card + 600), /bind:checked=\{settings\.playerAutoPiP\}/)
+const android = tab.lastIndexOf('{#if !SUPPORTS.isAndroid}', card)
+assert.ok(android > 0 && tab.indexOf('{/if}', android) > card, 'inside the not-Android block')
+assert.ok(tab.indexOf("id='player-pause'") < card, 'below Pause On Lost Focus')
+
+// The player: losing focus opens the player's own picture-in-picture (togglePopout) while it plays; coming back closes it only
+// when it opened by itself; a request the system refused is put back.
+assert.match(player, /<svelte:window on:blur=\{\(\) => autoPopout\(false\)\} on:focus=\{\(\) => autoPopout\(true\)\} \/>/)
+const fn = player.match(/function autoPopout \(focused\) \{.*\}\n/)?.[0] || ''
+assert.ok(fn, 'autoPopout')
+assert.match(fn, /if \(!\$settings\.playerAutoPiP \|\| !video\?\.readyState\) return/, 'nothing when off or with no video')
+assert.match(fn, /!focused && !pip && !paused && !document\.pictureInPictureElement\) \{ togglePopout\(\); autoPip = pip;/, 'only while playing, not over another')
+assert.match(fn, /focused && autoPip && pip\) \{ autoPip = false; togglePopout\(\)/, 'closed on coming back only when it opened by itself')
+assert.match(fn, /if \(autoPip && !document\.pictureInPictureElement\) pip = false/, 'a refused one is put back')
+assert.match(player, /\$: if \(!pip\) autoPip = false/, 'closed by hand: not reopened or closed later')
+
+console.log('auto-pip selftest: ok')
