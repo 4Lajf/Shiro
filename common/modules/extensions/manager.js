@@ -677,6 +677,7 @@ class ExtensionManager {
   async updateExtensions(currentExtensions, repositorySources) {
     const extensionIds = Object.keys(currentExtensions || {})
     if (!extensionIds?.length || status.value === 'offline') return false
+    if (!(await import('./sourceConflict.js')).installedExtensionsMayRun(settings.value)) return false // owner R26: no site checked beside Shiru's own source
     try {
       // Check for source repository updates
       const sourceUrls = Object.keys(repositorySources || {})

@@ -24,7 +24,16 @@ const src = readFileSync(new URL('../common/modules/extensions/manager.js', impo
 const at = src.indexOf('async loadExtensions(')
 assert.ok(at > 0)
 const body = src.slice(at, src.indexOf('getExtension(', at))
-assert.match(body, /if \(!settings\.value\.extensionsNew\[key\]\?\.enabled\) return\n\s*if \(!\(await import\('\.\/sourceConflict\.js'\)\)\.mayLoadExtension\(key, settings\.value\)\) return/,
+assert.match(body, /if \(!settings\.value\.extensionsNew\[key\]\?\.enabled\) return\r?\n\s*if \(!\(await import\('\.\/sourceConflict\.js'\)\)\.mayLoadExtension\(key, settings\.value\)\) return/,
   'the loader asks before fetching the code or starting the worker')
+
+// The update check at start (manager.js `updateExtensions`, run before the loader) fetches every installed extension's and source
+// list's address: it asks the same rule first (the train's look of 17 Nov 16:59 saw https://look-extension.invalid/index.json asked).
+const upd = src.indexOf('async updateExtensions(')
+assert.ok(upd > 0)
+const updBody = src.slice(upd, src.indexOf('getManifest(', upd))
+assert.match(updBody, /return false\r?\n\s*if \(!\(await import\('\.\/sourceConflict\.js'\)\)\.installedExtensionsMayRun\(settings\.value\)\) return false/,
+  'the update check asks before any address is fetched')
+assert.ok(updBody.indexOf('installedExtensionsMayRun') < updBody.indexOf('updateSources('), 'before the source lists are asked too')
 
 console.log('extension-not-loaded selftest: ok')
