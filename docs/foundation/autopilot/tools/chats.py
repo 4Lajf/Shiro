@@ -3,8 +3,10 @@
 (the parallel weekend, R402; PLAN-v10 section A). The watcher runs `stop --workers` itself on the owner's STOP and on
 every breaker except a heartbeat stop; it never stops the coordinator.
 
-  chats.py start <area> [--prompt "..."] [--dry-run]
-      starts a background chat named <area>-<n> (the next free number):
+  chats.py start <area> [--read] [--prompt "..."] [--dry-run]
+      starts a background chat named <area>-<n> (the next free number); with --read a read helper (registry
+      "reads": true) that takes only the area's read items (`worklist.py next --area <area> --read`), each its own
+      item; read helpers count against chats_max like every worker chat, so as many run as the sizing rule allows:
         claude --bg -n <area>-<n> --permission-mode auto --model claude-opus-5-5 --settings <its settings> "<start>"
       Its settings file state/chats/<name>.settings.json gives it AUTOPILOT_CHAT=<name>, AUTOPILOT_DIR and
       SHIRU_POOL_ENV (the kit's pool.env) under "env", and the heartbeat hook with the chat's name and folder in its
@@ -434,6 +436,14 @@ def worker_prompt(name, area):
             % (name, area, area, name)) + rules_text()
 
 
+def read_helper_prompt(name, area):
+    return ('Ignore any other conversation or user messages; do only this work. You are the weekend read helper "%s" '
+            '(area %s, read items only). Start with docs/foundation/autopilot/README.md, section 10 (worker chats), and '
+            'follow it: take items with `worklist.py next --area %s --read --who %s`; a read item is read, measured or '
+            'written up, and only the page it names lands (section 5 step 3). Every kit command prints your inbox '
+            'first; do what it asks.' % (name, area, area, name)) + rules_text()
+
+
 def reviewer_prompt(name, item):
     return ('Ignore any other conversation or user messages; do only this task. You are the read-only reviewer "%s" for '
             'the weekend item %s. Read docs/foundation/autopilot/README.md section 5 step 6 and section 10, then the '
@@ -504,9 +514,12 @@ def cmd_start(adir, a):
     def reserve(data):
         name = next_name(data, area)
         data[name] = {'kind': 'worker', 'area': area, 'state': 'starting', 'started_at': iso(now())}
+        if getattr(a, 'read', False):
+            data[name]['reads'] = True
         return name
     name = update_registry(adir, reserve)
-    ok, sid, cmd = launch(adir, name, a.prompt or worker_prompt(name, area), a.dry_run)
+    prompt = (read_helper_prompt if getattr(a, 'read', False) else worker_prompt)(name, area)
+    ok, sid, cmd = launch(adir, name, a.prompt or prompt, a.dry_run)
     if a.dry_run:
         update_registry(adir, lambda d: d.pop(name, None))
         print('would start %s: %s' % (name, ' '.join(cmd[:-1]) + ' "<start>"'))
@@ -622,7 +635,8 @@ def cmd_list(adir, a):
     for n, e in sorted(reg.items()):
         at = heartbeat_at(adir, n)
         age = ('%d min ago' % int((now() - at).total_seconds() // 60)) if at else 'never'
-        print('%-16s %-11s %-9s %s heartbeat %s' % (n, e.get('kind'), e.get('state'), e.get('area') or e.get('item') or '', age))
+        kind = 'reader' if e.get('reads') else e.get('kind')
+        print('%-16s %-11s %-9s %s heartbeat %s' % (n, kind, e.get('state'), e.get('area') or e.get('item') or '', age))
     return 0
 
 
@@ -784,6 +798,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest='cmd')
     s = sub.add_parser('start')
     s.add_argument('area')
+    s.add_argument('--read', action='store_true', help='a read helper: takes only the area\'s read items')
     s.add_argument('--prompt')
     s.add_argument('--dry-run', action='store_true')
     s = sub.add_parser('review')

@@ -10,7 +10,7 @@ the items' states.
   worklist.py next --area <area> [--who <chat>]
       prints the first item in list order the area may start: green or read, to do, fewer than 2 tries, not held
       for another chat, and every item it names under "after" done or in the train. An item handed back to <chat>
-      by the train comes first.
+      by the train comes first. --read: read items only (a read helper, chats.py start <area> --read; 10.11).
   worklist.py to-train <id> --who <chat>        (train.py runs it) doing -> in_train: the item rides the train
   worklist.py from-train <id> --why "..."       (train.py runs it) in_train -> back to its chat, not a try:
       "doing" again when that chat has no other item doing, else "todo" held for that chat (it takes it next)
@@ -741,6 +741,8 @@ def cmd_next(adir, a):
     def ready(it):
         if it.get('colour') not in ('green', 'read') or (it.get('state') or 'todo') != 'todo':
             return False
+        if getattr(a, 'read', False) and it.get('colour') != 'read':
+            return False
         if it.get('owner') and it['owner'] != area:
             return False
         if it.get('not_for_the_other_pc'):
@@ -760,7 +762,7 @@ def cmd_next(adir, a):
     mine = [it for it in data['items'] if who and str(it.get('reserved_for') or '') == who and ready(it)]
     pick = mine[0] if mine else next((it for it in data['items'] if ready(it)), None)
     if pick is None:
-        say('nothing the %s area may start now' % area)
+        say('nothing the %s area may start now%s' % (area, ' (read items only)' if getattr(a, 'read', False) else ''))
         return 1
     say(str(pick.get('id')))
     return 0
@@ -1252,6 +1254,7 @@ def build_parser():
     s = sub.add_parser('next', help='the first item an area may start now (its "after" items done or in the train)')
     s.add_argument('--area', required=True)
     s.add_argument('--who', help='the chat asking: an item the train handed back to it comes first')
+    s.add_argument('--read', action='store_true', help='read items only (a read helper)')
     s = sub.add_parser('to-train', help='(train.py) the item joins the train: doing -> in_train')
     s.add_argument('id')
     s.add_argument('--who', required=True)
