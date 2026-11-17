@@ -402,8 +402,9 @@ export function episodesFromFileName (name, opts = {}) {
     if (Number.isFinite(n) && n > 0) return [n]
   }
   // A scene file's `E01` between dots (`Show.E01.1080p.BluRay`), two or three digits standing alone, and the Japanese
-  // episode counter (`第01話`, `第3回`) state the episode as plainly.
-  const labelled = stem.match(/(?:^|[\s._-])E(\d{2,3})(?=$|[\s._-])/i) || base.normalize('NFKC').match(/第\s*(\d{1,3})\s*[話回]/)
+  // episode counter (`第01話`, `第3回`) state the episode as plainly; so do the Chinese ones (`唯我独神第01话`, `山河社稷图 第2话`,
+  // `第18集`; round 24: dmhy/Mikan files). A season counter (`第2季`, `第二季`) is no episode.
+  const labelled = stem.match(/(?:^|[\s._-])E(\d{2,3})(?=$|[\s._-])/i) || base.normalize('NFKC').match(/第\s*(\d{1,3})\s*[話话回集]/)
   if (labelled) {
     const n = Number(labelled[1])
     if (Number.isFinite(n) && n > 0) return [n]

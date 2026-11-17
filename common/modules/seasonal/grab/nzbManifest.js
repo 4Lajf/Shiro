@@ -127,6 +127,20 @@ export function nzbManifest (files, { title = '' } = {}) {
 }
 
 /**
+ * What the NZB screen is handed for an NZB that arrived and holds nothing a downloader could use (`unusable`: why), in a manifest's
+ * shape with no files: nothing but repair data ('repair_only': Anime Tosho's NZB 155585 of 2026-11-12, served cut off inside its one
+ * video file, so the reader keeps its seven PAR2 files and no video), no file at all ('no_files'), or refused as not shaped like an
+ * NZB by the door in front of the reader ('http_422'). Under `ledger.nzbUnusableRefused` such a post is not delivered on Anime
+ * Tosho's file list of the torrent it mirrors (verifiedSelection.js `nzbDeliveryInspection`): that list proves the torrent's files,
+ * and this post holds none of them. A fetch that failed (a timeout, a 404, a 5xx) is not this: its NZB never arrived.
+ * @param {string} why
+ */
+export const unusableNzbManifest = (why) => ({ name: '', files: [], par2: [], archive: null, unusable: String(why || 'unusable') })
+
+/** A failed NZB fetch's reasons that say the NZB arrived and is not usable (strict-usenet-fallback.mjs's receipt reasons). */
+export const NZB_ARRIVED_UNUSABLE_REASONS = Object.freeze(['no_files', 'http_422'])
+
+/**
  * Whether a post holds a whole archive set, so that its set name may prove it (`nzbDeliveryInspection`). An indexer that lists each
  * posted file as its own release (ameNZB, 2026-10-31/11-01: `[ILA]_Eat-Man_-_01.mkv.006` alone, `... - 01v2.part2.rar` alone, and
  * `[ILA]_Eat-Man_-_01.mkv.001` with the episode's PAR2 set but none of its other parts) answers part of a set, which no downloader can
