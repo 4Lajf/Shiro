@@ -18,6 +18,7 @@ import SettingsScene from './scenes/SettingsScene.svelte'
 import DialogsScene from './scenes/DialogsScene.svelte'
 import ReasonPostersScene from './scenes/ReasonPostersScene.svelte'
 import PosterStatesScene from './scenes/PosterStatesScene.svelte'
+import PlayerScene from './scenes/PlayerScene.svelte'
 
 /** @type {Array<{ id: string, label: string, component: any }>} */
 export const SCENES = [
@@ -35,5 +36,6 @@ export const SCENES = [
   { id: 'popups', label: 'Pop-up messages', component: PopupsScene },
   { id: 'hovers', label: 'Hover texts', component: HoverTextsScene },
   { id: 'settings', label: 'Settings', component: SettingsScene },
-  { id: 'dialogs', label: 'Questions', component: DialogsScene }
+  { id: 'dialogs', label: 'Questions', component: DialogsScene },
+  { id: 'player', label: 'Player', component: PlayerScene }
 ]
