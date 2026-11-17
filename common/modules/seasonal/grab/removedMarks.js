@@ -32,6 +32,16 @@ function keep (next) {
   try { globalThis.localStorage?.setItem(KEY, JSON.stringify(Object.fromEntries(Object.entries(next).slice(-500)))) } catch { /* storage full or absent: kept for this run only */ }
 }
 
+/**
+ * Whether a download's row carries the line: its release is marked removed. The row passes its download's fingerprint as it is
+ * now (the row of the download being played is reused for the next one), in any case.
+ * @param {Record<string, string>} marks `$removedMarks` @param {unknown} hash
+ */
+export const rowMarkedRemoved = (marks, hash) => {
+  const h = String(hash || '').toLowerCase()
+  return HEX40.test(h) && Object.hasOwn(marks || {}, h)
+}
+
 /** What removedRelease.js's watch takes as `marks`. */
 export const storedMarks = Object.freeze({
   /** @param {string} hash @param {string} site */

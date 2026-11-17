@@ -34,7 +34,7 @@
   import { openEpisodePicker } from '@/modals/episode/EpisodePickerModal.svelte'
   import { declineRemovedTorrent, grabQueue } from '@/modules/seasonal/grab/client.js'
   import { BESIDE_WORDS, besideRole } from '@/modules/seasonal/grab/besideRace.js'
-  import { removedMarks, REMOVED_ROW_LINE } from '@/modules/seasonal/grab/removedMarks.js'
+  import { removedMarks, REMOVED_ROW_LINE, rowMarkedRemoved } from '@/modules/seasonal/grab/removedMarks.js'
 
   export let data
   export let current = false
@@ -565,7 +565,7 @@
   {/if}
 
   <!-- A release its site has removed (most often a fake that was taken down): the row says so; nothing is deleted. -->
-  {#if infoHash && $removedMarks[infoHash]}
+  {#if rowMarkedRemoved($removedMarks, data.infoHash)}
     <div class='row-detail'><p class='episode-warning'>{REMOVED_ROW_LINE}</p></div>
   {/if}
 
