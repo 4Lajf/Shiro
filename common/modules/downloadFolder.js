@@ -12,6 +12,8 @@
  *   "Waiting for you to choose where downloads go"); on an install that already downloads it goes on where it does, so an app
  *   nobody is sitting at keeps getting its episodes (owner 2026-11-10: "always" keep looking), and the viewer is asked all the same.
  * - Closing the question without an answer is no answer: it comes again at the next start, not again in this one.
+ * - Clearing the chosen folder (Settings) is like a first start again: the earlier answer no longer stands, and the question comes
+ *   at once (held while the player is open), so the Library and Settings do not just say "temporary folder" (open work 5.31).
  */
 import { writable } from 'simple-store-svelte'
 import { settings } from '@/modules/settings.js'
@@ -88,6 +90,25 @@ export async function askForAutomaticDownload (page = null) {
     askDownloadFolderOnce()
   })
 }
+
+/**
+ * Whether a settings change cleared the folder the viewer had chosen (Settings, Client, Download Location emptied).
+ * @param {any} before @param {any} after
+ */
+export const clearedFolder = (before, after) => !SUPPORTS.isAndroid && !!String(before?.torrentPathNew || '').trim() && !String(after?.torrentPathNew || '').trim()
+
+let lastValue = null
+settings.subscribe?.((value) => {
+  const before = lastValue
+  lastValue = value
+  if (!before || !clearedFolder(before, value)) return
+  // The earlier answer was about the folder now gone: asked again, as on a first start.
+  dismissed = false
+  queueMicrotask(() => {
+    if (settings.value?.downloadFolderAsked) settings.value = { ...settings.value, downloadFolderAsked: false }
+    askForAutomaticDownload()
+  })
+})
 
 /** Told when the question gets its answer (a folder, or "temporary for now"), by whichever screen. */
 const answerListeners = new Set()

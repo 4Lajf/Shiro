@@ -42,8 +42,11 @@ assert.equal(sent.length, 1, 'with a folder chosen the download is handed over')
 assert.equal(questionUp(), false)
 console.log('  ok after "Choose folder…" the download goes, and nothing more is asked')
 
-// 3. AutoGrab's own folder is set: that download has its place, nothing is asked.
+// 3. AutoGrab's own folder is set: that download has its place, nothing is asked. (Going back to no folder is a cleared folder,
+//    which asks again at once (case 8); that question is closed here first.)
 setSettings({})
+await settle()
+folder.folderQuestion.value?.done()
 await byItself(3, 'E:/AutoGrab')
 await settle()
 assert.equal(sent.length, 2)
@@ -95,6 +98,30 @@ await byItself(8, undefined, { ...own, askedAgain: true })
 await torrent.stage(MAGNET(9), search, undefined, undefined, [3], undefined)
 await settle()
 assert.equal(sent.length, 7)
+
+// 8. The chosen folder is cleared in Settings (open work 5.31): asked again at once, as on a first start, also after a question
+//    closed earlier in this run; the earlier answer no longer stands. Never over the player.
+setSettings({ torrentPathNew: 'D:/Anime', downloadFolderAsked: true })
+await settle()
+assert.equal(questionUp(), false)
+page.value = page.PLAYER
+globalThis.__settings.value = { ...globalThis.__settings.value, torrentPathNew: '' }
+await settle()
+assert.equal(globalThis.__settings.value.downloadFolderAsked, false, 'the answer about the folder now gone no longer stands')
+assert.equal(questionUp(), false, 'not over the player')
+page.value = 'home'
+await settle()
+assert.equal(questionUp(), true, 'asked again once the player is left')
+assert.equal(folder.automaticDownloadMay({ holdsDownloads: false }), 'wait', "the app's own download waits again, as on a first start")
+folder.folderQuestion.value.done()
+// A folder chosen or changed (not cleared) asks nothing.
+setSettings({ torrentPathNew: 'D:/Anime', downloadFolderAsked: true })
+await settle()
+globalThis.__settings.value = { ...globalThis.__settings.value, torrentPathNew: 'E:/Other' }
+await settle()
+assert.equal(questionUp(), false)
+assert.equal(globalThis.__settings.value.downloadFolderAsked, true)
+console.log('  ok clearing the chosen folder asks again, as on a first start (never over the player)')
 
 clearTimeout(watchdog)
 console.log('folder-ask-automatic-selftest: ok')
