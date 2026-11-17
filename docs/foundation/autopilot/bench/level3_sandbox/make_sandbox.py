@@ -78,7 +78,31 @@ def weekend_settings():
         return {}
     drop = {'app_repo', 'server_repo', 'guards_dir', 'claude_home', 'live_status_url', 'restart_command', 'restart_cwd',
             'pool_dir', 'scratch_root'}
-    return {k: v for k, v in cfg.items() if not k.startswith('_') and k not in drop}
+    out = {k: v for k, v in cfg.items() if not k.startswith('_') and k not in drop}
+    # The disk floors are this PC's (its config.local.json, in the kit folder the chats use), the ones its real weekend
+    # runs under: the practice ground sits on the same disks, so a PC whose own floors were lowered would otherwise fail
+    # the practice watcher's disk check while the real one passes.
+    # A worktree's kit has no config.local.json (it is gitignored): the main checkout's kit is tried after it.
+    main_kit = None
+    try:
+        common = subprocess.run(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], cwd=str(AUTOPILOT),
+                                capture_output=True, text=True, timeout=30).stdout.strip()
+        if common:
+            main_kit = str(Path(common).parent / AUTOPILOT.relative_to(REAL_APP))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    for kit in (os.environ.get('AUTOPILOT_DIR'), str(AUTOPILOT), main_kit):
+        if not kit or not (Path(kit) / 'config.local.json').exists():
+            continue
+        try:
+            local = json.loads((Path(kit) / 'config.local.json').read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        for k in ('disk_min_gb_system', 'disk_min_gb_data'):
+            if k in local:
+                out[k] = local[k]
+        break
+    return out
 
 
 def git(repo, *args, check=True, env=None):
