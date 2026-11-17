@@ -47,6 +47,9 @@ const helper = readFileSync(new URL('../common/modules/providers/helper.js', imp
 assert.match(helper, /return this\.isAniAuth\(\) \? anilistClient : this\.isMalAuth\(\) \? malClient : localClient/, 'signed out, the local client')
 assert.match(helper, /if \(filemedia\.media && this\.hasList\(\)\) \{/, 'progress after playing is saved with a local list too')
 assert.match(helper, /\} else res = await localClient\.entry\(variables\)/, 'and saved on it when no account is signed in')
+// The list button on a show can be pressed signed out (the review of 19:41: its own disabled check still asked for an account).
+const scoring = readFileSync(new URL('../common/components/Scoring.svelte', import.meta.url), 'utf8')
+assert.ok(scoring.includes('disabled={disabled || !Helper.keepsList()}') && !scoring.includes('Helper.isAuthorized()'), 'the list button works signed out')
 localList.clear()
 console.log('local-list-wiring selftest: ok')
 process.exit(0)
