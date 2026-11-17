@@ -22,6 +22,8 @@ export function notAgainLine (episodes) {
 export function deletedDescription ({ label = '', files = 0, episodes = 0 } = {}) {
   const what = String(label || '').trim() || (files > 0 ? `${files} file${files === 1 ? '' : 's'}` : '')
   const more = notAgainLine(episodes)
-  const text = [what && more ? `${what.charAt(0).toUpperCase()}${what.slice(1)}.` : what, more].filter(Boolean).join(' ')
+  // A label that already ends its sentence ("Episode 3 removed.") gets no second full stop (open work 3.13).
+  const sentence = what && more ? `${what.charAt(0).toUpperCase()}${what.slice(1)}${/[.!?]$/.test(what) ? '' : '.'}` : what
+  const text = [sentence, more].filter(Boolean).join(' ')
   return text || undefined
 }
