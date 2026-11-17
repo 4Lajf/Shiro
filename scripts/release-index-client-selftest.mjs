@@ -330,6 +330,26 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
     assert.equal(client2.queuePlace(T5), null, 'answered: no queue place any more')
     assert.ok(idx2.calls.filter((c) => c.url === 'https://index.test/anime/anilist/2118/5.json').length === 2, 'the poll path the server named')
   }
+  // The release window's own ask: `prefetch` does not wait for `POST /requests`; `asked` does, so the place is there to read
+  // (the review of 23:15: read at once, it was still null).
+  {
+    let release
+    const slow = new Promise((resolve) => { release = resolve })
+    const base = fakeIndex({}).fetch
+    const fetch = async (url, init = {}) => {
+      if (new URL(url).pathname !== '/requests') return base(url, init)
+      await slow
+      return new Response(JSON.stringify({ queued: true, retryAfterSeconds: 30, poll: '/anime/anilist/2118/5.json', queue: { position: 0, estimatedWaitSeconds: null } }), { status: 202, headers: { 'content-type': 'application/json' } })
+    }
+    const client6 = createReleaseIndexClient({ base: 'https://index.test', fetch, schedule: () => {} })
+    await client6.prefetch(T5)
+    assert.equal(client6.queuePlace(T5), null, 'the request is still on its way')
+    const waited = client6.asked(T5)
+    release()
+    await waited
+    assert.deepEqual(client6.queuePlace(T5), { ahead: 0, waitSeconds: null }, 'after asked(): the place the server named')
+    await client6.asked({ anilistId: 1, nextEpisode: 1 })
+  }
   // A poll naming the old whole-show file is not followed: the episode's own file is read.
   {
     const routes = { '/requests': { status: 202, body: { queued: true, retryAfterSeconds: 5, poll: '/anime/anilist/2118.json?episode=5' } } }

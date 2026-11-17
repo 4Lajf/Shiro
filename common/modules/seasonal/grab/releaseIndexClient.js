@@ -100,6 +100,8 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
   // The place in the server's queue it named when it queued an episode (202 `queue`): episodes ahead of it and its estimated wait.
   /** @type {Map<string, { ahead: number, waitSeconds: number | null, at: number }>} */
   const queuePlaces = new Map()
+  /** @type {Map<string, Promise<void>>} the `POST /requests` being sent, by `${id}:${ep}` (the window waits for its queue place) */
+  const asking = new Map()
   const outages = { count: 0, lastError: /** @type {string | null} */ (null), lastAt: /** @type {number | null} */ (null) }
 
   const fresh = (key) => { const a = answers.get(key); return a && now() - a.at < ttlMs ? a : null }
@@ -247,7 +249,10 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
           answers.set(key, { at: now(), releases: [], possiblyInaccurate: [], privatelyAvailable: [] })
           failed.delete(key)
           busy.delete(key)
-          if (request) requestEpisode(target, id, ep)
+          if (request) {
+            const ask = requestEpisode(target, id, ep).finally(() => { if (asking.get(key) === ask) asking.delete(key) })
+            asking.set(key, ask)
+          }
         }
       } catch (e) {
         if (/** @type {any} */ (e)?.busy) {
@@ -380,6 +385,8 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
      * by this client in the last ten minutes, or its answer came since.
      * @param {any} target
      */
+    /** Wait for the target's `POST /requests` while it is being sent (nothing to wait for: at once); never rejects. @param {any} target */
+    asked (target) { const key = keyOf(target); return (key && asking.get(key)) || Promise.resolve() },
     queuePlace (target) {
       const key = keyOf(target)
       const place = key ? queuePlaces.get(key) : null

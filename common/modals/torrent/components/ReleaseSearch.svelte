@@ -370,7 +370,7 @@
     const client = releaseIndexClient()
     if (!client?.queuePlace) return
     const target = { anilistId: request?.media?.id, nextEpisode: Number(request?.episode) || 1 }
-    try { await client.prefetch(target) } catch {}
+    try { await client.prefetch(target); await client.asked?.(target) } catch {}
     if (run === rankRun && stillLooking) queueLine = rankQueueLine(client.queuePlace(target))
   }
 
