@@ -168,8 +168,8 @@
         {/each}
       </select>
       <div class='input-group-append'>
-        <button type='button' use:click={removeFont} class='btn btn-danger btn-square input-group-append px-5 d-flex align-items-center' title='Reset to default font' disabled={!settings.font}>
-          <Eraser size='1.8rem' />
+        <button type='button' use:click={removeFont} class='btn btn-danger input-group-append px-10 d-flex align-items-center text-nowrap' disabled={!settings.font}>
+          <Eraser size='1.8rem' /><span class='ml-5'>Reset to default font</span>
         </button>
       </div>
     </div>
@@ -276,7 +276,7 @@
       </div>
       <input type='url' class='form-control bg-dark text-truncate mw-100' readonly value={settings.playerPath} placeholder='No player chosen' />
       <div class='input-group-prepend'>
-        <button type='button' use:click={() => settings.playerPath = ''} disabled={!settings.playerPath} class='btn btn-danger btn-square input-group-append px-5 d-flex align-items-center' title='Clear'><Eraser size='1.8rem' /></button>
+        <button type='button' use:click={() => settings.playerPath = ''} disabled={!settings.playerPath} class='btn btn-danger input-group-append px-10 d-flex align-items-center text-nowrap'><Eraser size='1.8rem' /><span class='ml-5'>Clear</span></button>
       </div>
     </div>
   </SettingCard>

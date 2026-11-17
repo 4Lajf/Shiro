@@ -27,7 +27,7 @@
     <input class='w-full p-2 bg-dark-light' type='range' id='ui-scale' min='0.5' max='2' step='0.05' bind:value={settings.uiScale} on:change={() => setScale()}/>
     <div class='d-flex align-items-center justify-content-center gap-2 position-relative'>
       <strong>{Math.round(settings.uiScale * 100)}%</strong>
-      <button type='button' use:click={() => { settings.uiScale = 1; setScale() }} class='btn btn-danger btn-square px-5 d-flex align-items-center position-absolute right-0' title='Reset' disabled={settings.uiScale === 1}><RotateCcw size='1.8rem' /></button>
+      <button type='button' use:click={() => { settings.uiScale = 1; setScale() }} class='btn btn-danger px-10 d-flex align-items-center text-nowrap' disabled={settings.uiScale === 1}><RotateCcw size='1.8rem' /><span class='ml-5'>Reset</span></button>
     </div>
   </div>
 </SettingCard>

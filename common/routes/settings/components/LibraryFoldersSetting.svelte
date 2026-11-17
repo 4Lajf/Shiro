@@ -15,9 +15,9 @@
     {#each settings.libraryFolders || [] as folder, i}
       <div class='d-flex align-items-center'>
         <span class='text-truncate flex-1 mr-10'>{folder}</span>
-        <button type='button' class='btn btn-danger btn-square px-5 d-flex align-items-center flex-shrink-0' title='Remove' use:click={() => {
+        <button type='button' class='btn btn-danger px-10 d-flex align-items-center flex-shrink-0 text-nowrap' use:click={() => {
           settings.libraryFolders = (settings.libraryFolders || []).filter((_, idx) => idx !== i)
-        }}><Trash2 size='1.8rem' /></button>
+        }}><Trash2 size='1.8rem' /><span class='ml-5'>Remove</span></button>
       </div>
     {/each}
     <button type='button' class='btn btn-primary' use:click={() => {
