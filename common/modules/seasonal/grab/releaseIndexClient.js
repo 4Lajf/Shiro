@@ -511,6 +511,32 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       }
     },
     /**
+     * Tell the server that a viewer marked this download as not that episode (`POST /releases/{btih}/wrong-episode`; owner
+     * 2026-11-13, R346: "only locally but logged in the sever to put in a future admin console"). The server writes one line and
+     * reads nothing about the sender. One request, never retried here; never rejects.
+     * @param {string} btih the download
+     * @param {{ anilistId: number, episode: number, appVersion?: string | null }} said
+     */
+    async postWrongEpisode (btih, { anilistId, episode, appVersion = null } = /** @type {any} */ ({})) {
+      const hash = String(btih || '').toLowerCase()
+      if (!/^[a-f0-9]{40}$/.test(hash) || !Number.isSafeInteger(anilistId) || anilistId <= 0 || !Number.isSafeInteger(episode) || episode <= 0) return false
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), timeoutMs)
+      try {
+        const res = await fetchImpl(`${base}/releases/${hash}/wrong-episode`, {
+          method: 'POST',
+          signal: controller.signal,
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ anilistId, episode, ...(appVersion ? { appVersion } : {}) })
+        })
+        return res.ok
+      } catch {
+        return false
+      } finally {
+        clearTimeout(timer)
+      }
+    },
+    /**
      * Tell the server that a release's link answered with another file (`POST /releases/{btih}/link-mismatch`; the server counts
      * each release once and keeps nothing about the sender). One request, never retried here; never rejects.
      * @param {string} btih the release

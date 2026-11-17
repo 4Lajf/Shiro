@@ -21,6 +21,7 @@ import { pathInsideDownload } from './actions.js'
 import { scanLibraryFolders } from './scan.js'
 import { torrentHashesForEpisode } from './index.js'
 import { markWrong, unmarkWrong } from './wrongEpisode.js'
+import { sendWrongEpisodeReport } from './wrongEpisodeReport.js'
 import { reportedLine, countsAgainLine } from './wrongEpisodeCore.js'
 
 /** The downloads the Library counts as that episode now (a marked one is not among them): the entry is offered when there is one. */
@@ -56,6 +57,8 @@ export async function reportWrongEpisode ({ mediaId, episode, hashes = null } = 
     const name = nameOfDownload(hash)
     const paths = listedFilesOf(show, ep, name)
     markWrong({ mediaId: show, episode: ep, hash, name, paths })
+    // Also written down on the server for a later admin console (R346); the mark itself stays this install's own.
+    sendWrongEpisodeReport({ hash, mediaId: show, episode: ep })
     removeDiskPaths(paths)
     try { pause(hash) } catch (error) { console.error('the wrong download could not be paused', error) }
   }
