@@ -2433,48 +2433,6 @@ export const HOVER_TEXTS = [
   "madeBy": null
  },
  {
-  "file": "common/routes/torrentManager/components/TorrentCard.svelte",
-  "kind": "title",
-  "text": "${anilistClient.title($mediaCache[resolvedId])}${(episode || episode === 0) ? ` Episode ${episode}` : ``}",
-  "madeBy": null
- },
- {
-  "file": "common/routes/torrentManager/components/TorrentCard.svelte",
-  "kind": "title",
-  "text": "Episode ${episodeRange || episode}",
-  "madeBy": null
- },
- {
-  "file": "common/routes/torrentManager/components/TorrentCard.svelte",
-  "kind": "title",
-  "text": "Movie",
-  "madeBy": null
- },
- {
-  "file": "common/routes/torrentManager/components/TorrentCard.svelte",
-  "kind": "title",
-  "text": "Batch",
-  "madeBy": null
- },
- {
-  "file": "common/routes/torrentManager/components/TorrentCard.svelte",
-  "kind": "title",
-  "text": null,
-  "madeBy": "data.name"
- },
- {
-  "file": "common/routes/torrentManager/components/TorrentCard.svelte",
-  "kind": "title",
-  "text": "Options",
-  "madeBy": null
- },
- {
-  "file": "common/routes/torrentManager/components/TorrentCard.svelte",
-  "kind": "title",
-  "text": "Options",
-  "madeBy": null
- },
- {
   "file": "common/routes/w2g/components/Lobby.svelte",
   "kind": "title",
   "text": "Leave",

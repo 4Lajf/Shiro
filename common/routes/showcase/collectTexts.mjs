@@ -16,6 +16,9 @@ import { fileURLToPath } from 'node:url'
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const OUT = join(root, 'common/routes/showcase/texts.generated.js')
 const SKIP = new Set(['node_modules', 'showcase'])
+// A folder of the original author's that the app never shows: it holds one card that nothing imports (the guard no-leech-text
+// keeps that card out of every list).
+const NOT_SHOWN_DIR = 'common/routes/torrentManager/components/'
 
 function files (dir) {
   const out = []
@@ -55,6 +58,7 @@ export function collect () {
   for (const path of files(join(root, 'common'))) {
     const src = readFileSync(path, 'utf8').replace(/\r\n/g, '\n')
     const file = relative(root, path).split(sep).join('/')
+    if (file.startsWith(NOT_SHOWN_DIR)) continue
     for (const m of src.matchAll(/\btoast\.(error|warning|success|message|info)\(/g)) {
       const start = skipSpace(src, m.index + m[0].length)
       const title = literal(src, start)
