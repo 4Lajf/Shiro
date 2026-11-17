@@ -8,7 +8,7 @@
     "common/modules/anime/cleanFileName.js": "0a97117c57d94e2c3a118ee896cc5cea4394bc748377f8ad6b494fcfbb562019",
     "common/modules/anime/releaseTitleClean.js": "d95917d376a96e8ed1a9ec789b20618e0abba584e27cce79e81bb4621314294c",
     "common/modules/anime/titleOwnedTokens.js": "e16ca6e20faa85dd42187b4d22464262bfbba26f7b1cd8dbea2206da1d527950",
-    "common/modules/anime/videoFiles.js": "e941bd10abf084f5d92766f98199a13848ca9da0ad36a42fe017782cbebac4d3",
+    "common/modules/anime/videoFiles.js": "19c735a5a37a3d3e03a6fbb559ca4e4532f869c2ff6c5b9d65b2ea16f5c419ed",
     "common/modules/torrentSafety.js": "7d1176705aab6eb6d08c1f3b892a0f49fc8f2bf5657d1ead6751a2216ef29ff3",
     "common/modules/torrentEpisodes.js": "c9e90c2d09f8dbbf07bec593b4605e56173da7a7958700c502b5f46e18a029b8",
     "common/modules/seasonal/grab/airing.js": "4e00f4a31b4078401da9d63966b04733499f0388b12e1281992a935273d388c3",
