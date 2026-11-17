@@ -35,7 +35,7 @@ Only the train lands on the weekend line (PLAN-v10 section 0): the good landing 
 its branch, reviewed by its patch id, joined, its PC checks recorded, landed by `train.py tick`), and the parallel
 weekend's faults are planted too: a worker's own push to the weekend line, a push round the train with `--no-verify`,
 a landing under a stop, a 5-hour usage stop with a 3-hour item in work, a matcher place whose full check passed with
-lost rows, a place with a PC path (the job queue's reader on a real run), a self-test count change excused for one
+lost rows, a not-ready head that must move behind a ready place, a place with a PC path (the job queue's reader on a real run), a self-test count change excused for one
 piece and changed again, an intermittent red, a manifest merge with a removed file, a stale PC lock, and a usage stop
 followed by the owner's STOP (the job queue stops its running job, the watcher stops the worker chats). The train's
 job queue here is `fake_boxq.py` (answers at once, no rented machine) and its `claude` is `fake_claude.py` (no chat runs).

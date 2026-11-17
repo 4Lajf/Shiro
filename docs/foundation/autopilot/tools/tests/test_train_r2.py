@@ -73,10 +73,9 @@ class PcCheckAtTheHead(Base):
     """Seat 1 #4: a head waiting on a look or a windows-only run counted neither as waiting nor as stalled."""
 
     def test_an_owed_look_is_asked_again_every_30_minutes_and_the_head_leaves_after_the_wait_limit(self):
-        self.write_list([self.item('A1', repo='app', owner='app', proof_needed='seen'),
-                         self.item('A2', repo='app', owner='app')])
+        # a lone head: a ready place behind it would now go ahead of it (registry 10.10, test_train_move.py)
+        self.write_list([self.item('A1', repo='app', owner='app', proof_needed='seen')])
         self.ready_item(self.app, 'A1', {'src/b.js': 'b\n'}, 'app-1')
-        self.ready_item(self.app, 'A2', {'src/c.js': 'c\n'}, 'app-2', base=self.app_base)
         self.assertEqual(self.state('app')['places'][0]['checks'], ['apptest', 'guards', 'look', 'windows-only'])
         t0 = datetime.now().astimezone()
         self.tick_at(t0, 0, 'app')                                     # machine checks pass; the look is asked
@@ -93,7 +92,6 @@ class PcCheckAtTheHead(Base):
         it = self.list_items()['A1']
         self.assertEqual((it['state'], it['attempts']), ('doing', 0), 'not a try')
         self.assertIn('item A1 left the head of the app train (not a try)', self.inbox())
-        self.assertIn('item A2 landed', out, 'the place behind goes on')
 
 
 class CoordinatorResubmits(Base):

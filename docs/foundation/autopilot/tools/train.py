@@ -36,7 +36,10 @@ weekend (PLAN-v10 sections 0 and C, within the minimum cut of PLAN-final.md).
       reading after a rebuild (a replay or comparison read before it; a full check's lost-rows reading is always a
       first one), or a new review, is ejected at once (not a try), and so is a head that waited more than
       2 hours for its reading or its PC check (stop time not counted; config train_head_wait_max_min), a passed full
-      check owing a reading of its lost rows included; every ejection is told to the coordinator; missing checks are
+      check owing a reading of its lost rows included; a head that waits for its first reading or a PC check, and is
+      not a matcher place, moves behind the ready places directly behind it (every check passed, review on its patch
+      id, not a matcher place, not built on it), which are rebuilt by script and land first; its waiting clock goes
+      with it (not a try; registry 10.10); every ejection is told to the coordinator; missing checks are
       submitted to the job queue (`boxq.py submit`; an app place's app test and guard checks run there too, R406),
       the PC checks are asked of the coordinator (inbox): a look, and the windows-only check (the commands and guards
       of apptest-windows-only.json that the machines' results name as owed on the PC, run under the PC lock in a fresh
@@ -1444,6 +1447,42 @@ def head_ready(states):
     return all(v == 'passed' for v in states.values())
 
 
+def ready_behind(adir, state, items):
+    """The places directly behind the head that may go ahead of it while it waits (registry 10.10): each ready (every
+    check passed on its commit, its review on its patch id), not a matcher place (a full check costs about 68
+    minutes), not built on the head ("after"). Stops at the first that is not."""
+    head = state['places'][0]
+    deps = set(dependents(state['places'][1:], head['item'], items))
+    out = []
+    for p in state['places'][1:]:
+        if (p['item'] in deps or is_matcher(items.get(p['item'], {})) or p.get('patch') != p.get('review_patch')
+                or not head_ready(place_state(adir, p))):
+            break
+        out.append(p)
+    return out
+
+
+def move_head_behind(adir, repo_name, state, items, what):
+    """A head that waits for a reading or a PC check and is not a matcher place moves behind the ready places directly
+    behind it, which are rebuilt by script (their readings carried over by hash) and land first; its waiting clock
+    (wait_clock) goes with it, so it still leaves after train_head_wait_max_min. Moving is not a try. Returns the lines
+    to say, or [] when nothing moved."""
+    head = state['places'][0]
+    if is_matcher(items.get(head['item'], {})):
+        return []
+    ahead = ready_behind(adir, state, items)
+    if not ahead:
+        return []
+    head['wait_clock'] = head.get('wait_clock') or head.get('waiting_since') or iso()
+    n = len(ahead)
+    state['places'] = state['places'][1:n + 1] + [head] + state['places'][n + 1:]
+    names = ', '.join(p['item'] for p in ahead)
+    inbox(adir, head['chat'], 'item %s waits for %s: it moved behind %s, which %s ready and land first (not a try); '
+          'its place is rebuilt, and its waiting clock goes on' % (head['item'], what, names, 'is' if n == 1 else 'are'))
+    out = ['item %s waits for %s: it moved behind %s (ready), which are rebuilt' % (head['item'], what, names)]
+    return out + rebuild(adir, repo_name, state, 0, items)
+
+
 def proof_log(adir, place):
     """Writes state/proofs/<item>.log from the results of the place's exact commit (the lines done reads)."""
     lines = ['TRAIN_PLACE=%s item %s' % (place['commit'], place['item'])]
@@ -1828,8 +1867,9 @@ def tick_repo(adir, repo_name):
             in_and_owed = all(v in ('passed', 'reading', 'owed') for v in own.values()) and (
                 reading_owed or pc_owed or review_bad)
             why = None
+            moved = []
             if in_and_owed:
-                head.setdefault('waiting_since', iso())
+                head.setdefault('waiting_since', head.get('wait_clock') or iso())
                 waited = worklist.worked_seconds(Path(adir), parse_time(head['waiting_since']), now()) / 60.0
                 # "after a rebuild" only when a replay or comparison check owes a reading and its kind was read before
                 # the rebuild (an earlier changed-rows hash); a full check's lost-rows reading is always a first one
@@ -1844,6 +1884,8 @@ def tick_repo(adir, repo_name):
                     why = 'it reached the head with a reading owed after a rebuild'
                 elif waited > float(config(adir).get('train_head_wait_max_min') or HEAD_WAIT_MAX_MIN):
                     why = 'it waited %d min at the head for %s (stops not counted)' % (waited, what)
+                elif (moved := move_head_behind(adir, repo_name, state, items, what)):
+                    out += moved
                 elif reading_owed and ask_once(state, 'waiting head %s %s' % (head['item'], head['commit'])):
                     out.append('item %s waits at the head for its first reading (asked of %s)' % (head['item'], head['chat']))
                 elif pc_owed and ask_once(state, 'waiting head pc %s %s' % (head['item'], head['commit'])):

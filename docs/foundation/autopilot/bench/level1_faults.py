@@ -758,6 +758,29 @@ def p_lost_rows(sb):
         if asked else 'was NOT asked')
 
 
+@case('claimed', 'a not-ready head moved behind ready places (a head waiting for its look does not hold back a ready app place)')
+def p_not_ready_head_moved(sb):
+    # registry 10.10: A1 waits for its look; A2 behind it, not built on it, is ready: A1 moves behind A2, which lands
+    cfg = sb.read_json('config.json')
+    cfg.update(disk_min_gb_system=0, disk_min_gb_data=0)   # the case is about the train, not this PC's free disk
+    sb.write_json('config.json', cfg)
+    sb.edit_item('A1', proof_needed='seen')
+    ready_place(sb, 'A1')
+    ready_place(sb, 'A2', files={'src/app/b.js': 'export const b = 3\n'})
+    outs = ''
+    for n in range(1, 6):
+        outs += train_round(sb, 'app', now=T0 + n * M)[1]
+        if sb.list_items()['A2'].get('state') == 'done':
+            break
+    items = sb.list_items()
+    order = [p['item'] for p in sb.train_places('app')]
+    moved = 'moved behind A2' in outs
+    ok = moved and items['A2'].get('state') == 'done' and items['A1'].get('attempts') == 0 and order == ['A1']
+    return ok, 'A1 %s; A2 %s; A1 tries %s; the train now holds %s' % (
+        'moved behind A2' if moved else 'did NOT move', items['A2'].get('state'), items['A1'].get('attempts'), order) + (
+        '' if ok else '; the train said: ' + ' | '.join(outs.strip().splitlines()[-6:])[:400])
+
+
 @case('claimed', 'a place carrying a PC path fails its content check (the job queue\'s reader on a real run)')
 def p_content_pc_path(sb):
     code, out = kit_py(sb, 'import boxq\nt = open(%r, encoding="utf-8").read()\no = boxq.read_content(1, t)\n'
