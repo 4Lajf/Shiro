@@ -1,14 +1,15 @@
 /**
- * Built-in Usenet download — the healthy case only.
+ * Built-in Usenet download.
  *
  * Fetches every segment of an NZB over NNTP, yEnc-decodes it, verifies the per-part CRC
- * the trailer carries, and writes each part straight to its place in the file on disk. It deliberately does **not** implement
- * PAR2 repair or archive extraction: those are large, well-solved problems and the app
- * already hands off to SABnzbd / NZBGet, which do them properly.
+ * the trailer carries, and writes each part straight to its place in the file on disk. A part that is missing on the server or
+ * arrives damaged is left as a hole, and when the post carries repair files (`.par2`) they are fetched, a few at a time, until the
+ * holes can be rebuilt from them (par2.js; owner R149: "bring repair everywhere"). Archive extraction is not done: the app hands
+ * such posts to SABnzbd / NZBGet.
  *
- * So anything that is not clean fails fast and says exactly why, and the caller offers
+ * So anything that is not clean and cannot be repaired fails and says exactly why, and the caller offers
  * the download-client route instead. The alternative — half-repairing, or silently
- * writing a corrupt file — would be worse than not trying.
+ * writing a corrupt file — would be worse than not trying: a repaired file is kept only when it matches the repair files' MD5s.
  *
  * The file is written as `<name>.part` in the viewer's download folder, each decoded part at its own offset, so memory holds about
  * one article per connection. Only a file whose every part passed its checksum and whose bytes cover exactly the size the post
@@ -19,6 +20,7 @@ import path from 'node:path'
 import Debug from 'debug'
 import { NntpConnection } from './nntp.js'
 import { decodeYenc } from './yenc.js'
+import { repairFile } from './par2.js'
 import { isDangerousTorrentFileName, formatDangerousFilesMessage, writtenFileName } from '@/modules/torrentSafety.js'
 import { parseNzb, fileNameFromSubject, isPar2Name } from '@/modules/seasonal/grab/nzbManifest.js'
 import { nzbProblem } from '@/modules/seasonal/grab/nzbLimits.js'
@@ -101,8 +103,8 @@ export function reasonOfError (e) {
  * Download one NZB to disk.
  *
  * Without `selectedFiles` the payload is the post's largest non-PAR2 file. With it (NZB file indexes: the episode's files AutoGrab's
- * screen proved, `nzbSelectionByNames`), exactly those files, PAR2 volumes left out (nothing here repairs), each written beside the
- * others; `path` is the first.
+ * screen proved, `nzbSelectionByNames`), exactly those files, each written beside the others; `path` is the first. The post's PAR2
+ * files are fetched only when a payload file arrived damaged (`repairDownload`).
  *
  * @param {{
  *   nzb: string,
@@ -157,8 +159,11 @@ export async function downloadNzb (opts) {
   /** @type {string[]} */
   const paths = []
   let bytes = 0
+  // The post's repair files: with any, a damaged file is kept with its holes and repaired from them.
+  const par2 = files.filter((f) => isPar2Name(fileNameFromSubject(f.subject))).map((f) => ({ ...f, segments: segmentsOf(f) }))
   for (const file of payload) {
-    const one = await downloadNzbFile({ ...file, segments: segmentsOf(file) }, { ...opts, destDir }, progress)
+    let one = await downloadNzbFile({ ...file, segments: segmentsOf(file) }, { ...opts, destDir, tolerant: par2.length > 0 }, progress)
+    if (!one.ok && 'damaged' in one) one = await repairDownload(one, par2, { ...opts, destDir }, progress)
     if (!one.ok) return one
     paths.push(one.path)
     bytes += one.bytes
@@ -213,6 +218,10 @@ async function freeName (dest) {
  * @returns {Promise<{ ok: true, path: string, bytes: number } | { ok: false, reason: string, detail: string, missing?: number }>}
  */
 async function downloadNzbFile (file, opts, progress) {
+  /** With repair files in the post (`opts.tolerant`): a missing or damaged part is a hole to repair, not the end of the download. */
+  const tolerant = opts.tolerant === true
+  let holes = 0
+  let missingParts = 0
   /**
    * The same content gate torrents get, applied before a single byte is fetched.
    *
@@ -318,17 +327,19 @@ async function downloadNzbFile (file, opts, progress) {
           const part = decodeYenc(body)
           if (!part.crcOk) {
             debug(`part ${seg.number} failed its checksum`)
+            if (tolerant) { holes++; progress.done++; continue }
             stop({ reason: 'corrupt' })
             break
           }
           const length = part.data.length
           const end = part.begin + length - 1
-          declaredSize ||= part.size
-          if (part.begin < 1 || !part.size || end > part.size || part.size > sizeLimit || part.size !== declaredSize) {
+          if (part.begin < 1 || !part.size || end > part.size || part.size > sizeLimit || (declaredSize && part.size !== declaredSize)) {
             debug(`part ${seg.number} does not fit the declared size`)
+            if (tolerant) { holes++; progress.done++; continue }
             stop({ reason: 'corrupt' })
             break
           }
+          declaredSize ||= part.size
           await handle.write(part.data, 0, length, part.begin - 1)
           spans[i] = { begin: part.begin, end, size: part.size }
           written += length
@@ -344,6 +355,7 @@ async function downloadNzbFile (file, opts, progress) {
           }
           if (reason === 'incomplete') {
             debug(`part ${seg.number} of ${segments.length} is missing on the server`)
+            if (tolerant) { holes++; missingParts++; progress.done++; continue }
             stop({ reason: 'incomplete', missing: 1 })
             break
           }
@@ -390,11 +402,20 @@ async function downloadNzbFile (file, opts, progress) {
   let verdict = signal?.aborted ? { reason: 'aborted' } : failure
   // Every worker retired with articles left: the login was refused on every connection (none got in), else they were all turned away.
   if (!verdict && queue.length) verdict = { reason: refusedLogins && !loggedIn ? 'login_refused' : 'connection' }
-  if (!verdict) verdict = checkSpans(spans, written)
+  // With holes the spans cannot add up: the part goes to the repair instead (`repairDownload`), which knows the real size. Spans that
+  // do not add up (a gap, an overlap) are holes for the repair too.
+  if (!verdict && !(tolerant && holes > 0)) verdict = checkSpans(spans, written)
+  const damagedReason = tolerant && !signal?.aborted && (!verdict ? holes > 0 : ['corrupt', 'incomplete'].includes(verdict.reason))
+    ? (verdict?.reason || (missingParts ? 'incomplete' : 'corrupt'))
+    : null
   try {
     await handle.close()
   } catch (e) {
     verdict = verdict || { reason: reasonOfError(e) === 'no_space' ? 'no_space' : 'cannot_write' }
+  }
+  if (damagedReason && (!verdict || ['corrupt', 'incomplete'].includes(verdict.reason))) {
+    const missing = missingParts || verdict?.missing || 0
+    return { ok: false, damaged: true, partPath, dest, name: safe, reason: damagedReason, detail: FAILURE_TEXT[damagedReason], ...(missing ? { missing } : {}) }
   }
   if (verdict) {
     await fs.promises.rm(partPath, { force: true }).catch(() => {})
@@ -410,6 +431,62 @@ async function downloadNzbFile (file, opts, progress) {
   }
   debug(`wrote ${path.basename(finalPath)} (${written} bytes)`)
   return { ok: true, path: finalPath, bytes: written }
+}
+
+/**
+ * A payload file that arrived with holes, repaired from the post's repair files: the index file first, then the recovery volumes
+ * smallest first, each fetched only while the ones before do not hold enough recovery slices (par2.js `repairFile`). The repair
+ * files are written beside the episode while they are used and deleted after. A repaired file is renamed to its real name; one that
+ * cannot be repaired is deleted and the download fails with what was wrong with it.
+ * @param {{ partPath: string, dest: string, name: string, reason: string, missing?: number }} damaged
+ * @param {NzbFile[]} par2 the post's repair files
+ * @param {Parameters<typeof downloadNzb>[0]} opts
+ * @param {{ received: number, total: number, done: number, segments: number }} progress
+ */
+async function repairDownload (damaged, par2, opts, progress) {
+  const failed = () => fail(damaged.reason, damaged.missing ? { missing: damaged.missing } : {})
+  const blocks = (f) => Number(/\.vol\d+\+(\d+)\.par2$/i.exec(fileNameFromSubject(f.subject) || '')?.[1] ?? 0)
+  // A post of several episodes has a repair set per episode: only this file's are fetched when they can be told by name
+  // ("Show - 01.par2", "Show - 01.mkv.vol00+01.par2"); else all of them, smallest first.
+  const stem = damaged.name.toLowerCase().replace(/\.[^.]+$/, '')
+  const own = par2.filter((f) => (fileNameFromSubject(f.subject) || '').toLowerCase().startsWith(stem))
+  const order = [...(own.length ? own : par2)].sort((a, b) => blocks(a) - blocks(b))
+  /** @type {string[]} */
+  const fetched = []
+  /** @type {Buffer[]} */
+  const buffers = []
+  let result = null
+  try {
+    for (const file of order) {
+      if (opts.signal?.aborted) break
+      const one = await downloadNzbFile(file, { ...opts, tolerant: false }, progress)
+      // A repair file that could not be fetched whole is left out; the next one may do.
+      if (!one.ok) continue
+      fetched.push(one.path)
+      buffers.push(await fs.promises.readFile(one.path))
+      result = await repairFile({ filePath: damaged.partPath, fileName: damaged.name, par2: buffers })
+      if (result.ok || result.reason === 'not_repairable') break
+    }
+  } catch (e) {
+    debug(`repair failed: ${e?.message}`)
+    result = null
+  } finally {
+    for (const file of fetched) await fs.promises.rm(file, { force: true }).catch(() => {})
+  }
+  if (!result?.ok || opts.signal?.aborted) {
+    await fs.promises.rm(damaged.partPath, { force: true }).catch(() => {})
+    return opts.signal?.aborted ? fail('aborted') : failed()
+  }
+  debug(`repaired ${result.repaired} slice(s) of ${damaged.name}`)
+  try {
+    const finalPath = await freeName(damaged.dest)
+    await fs.promises.rename(damaged.partPath, finalPath)
+    const { size } = await fs.promises.stat(finalPath)
+    return { ok: true, path: finalPath, bytes: size }
+  } catch (e) {
+    await fs.promises.rm(damaged.partPath, { force: true }).catch(() => {})
+    return fail(reasonOfError(e) === 'no_space' ? 'no_space' : 'cannot_write')
+  }
 }
 
 /**

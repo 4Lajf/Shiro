@@ -1,10 +1,8 @@
 /**
  * Minimal NNTP client — enough to fetch article bodies, and nothing else.
  *
- * Scope is deliberate. This exists to download an NZB whose articles are all present and
- * intact; it does not do PAR2 repair or unpacking, because those are large problems with
- * mature solutions (SABnzbd, NZBGet) that the app already hands off to. Anything this
- * cannot finish cleanly is reported as needing one of those, rather than half-solved.
+ * Scope is deliberate. This only fetches article bodies; a missing or damaged article is repaired a layer up from the post's
+ * PAR2 files (`usenetFetch.js`, `par2.js`), and unpacking is left to SABnzbd / NZBGet, which the app hands such posts to.
  *
  * One connection per instance. Pooling lives a layer up in `usenetFetch.js`, so this file
  * stays a straight reading of the protocol.
