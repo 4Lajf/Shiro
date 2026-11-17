@@ -572,7 +572,7 @@
           {#if !filteredCards.length}
             <div class='text-muted py-40 text-center'>{searchText?.length ? 'No shows match your search.' : 'Nothing here yet.'}</div>
           {:else}
-            <div class='list-scroll overflow-y-auto overflow-x-hidden flex-1 min-h-0'>
+            <div class='list-scroll overflow-y-auto flex-1 min-h-0'>
               <div class='library-list w-full'>
                 <div class='library-head' role='row'>
                   {#each SORT_COLUMNS as column (column.key)}
@@ -696,6 +696,9 @@
   .min-h-0 {
     min-height: 0;
   }
+  .list-scroll {
+    overflow-x: hidden;
+  }
   .library-list {
     min-width: 0;
   }
@@ -748,6 +751,35 @@
     .details-pane {
       width: min(44%, 40rem);
       min-width: 26rem;
+    }
+  }
+  /* A narrow window (open work 9.26: at 320 pixels the "Completed" tab, the titles and the Episodes column were cut off). No word
+     changes and nothing wraps inside a text: the tabs take their own row under the title and the search and fold onto a second row
+     of tabs when they do not fit; the list keeps the width its columns need and scrolls sideways. */
+  @media (max-width: 640px) {
+    .toolbar {
+      flex-wrap: wrap;
+      row-gap: 1rem;
+    }
+    .filter-input {
+      width: auto;
+      flex: 1 1 12rem;
+      min-width: 0;
+    }
+    .tabs-slot {
+      order: 3;
+      flex: 1 0 100%;
+    }
+    .tabs-slot :global(.status-tabs) {
+      flex-wrap: wrap;
+      overflow-x: visible;
+      row-gap: 0.4rem;
+    }
+    .list-scroll {
+      overflow-x: auto;
+    }
+    .library-list {
+      min-width: 64rem;
     }
   }
   .storage-line {

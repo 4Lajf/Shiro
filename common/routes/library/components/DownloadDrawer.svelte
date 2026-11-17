@@ -320,6 +320,11 @@
   .filter-input {
     height: 3.2rem;
   }
+  /* The filter takes a row of its own before its hint is cut (open work 9.26: at 320 pixels the buttons left it a sliver). */
+  .toolbar > .input-group {
+    flex: 1 1 28rem;
+    min-width: 0;
+  }
   .toolbar-actions {
     gap: 0.75rem;
   }
