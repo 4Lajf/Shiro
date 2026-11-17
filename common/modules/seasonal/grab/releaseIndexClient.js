@@ -586,6 +586,33 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       }
     },
     /**
+     * Tell the server that a viewer marked this Usenet post as not that episode (`POST /usenet/{indexer}/{id}/not-this-post`;
+     * owner 2026-11-14, R471: "the same as the torrent report: in the right-click menu, local, logged on the server"). The server
+     * writes one line and reads nothing about the sender. One request, never retried here; never rejects.
+     * @param {string} indexer the post's site @param {string} id its id there (notThisPost.js checked both)
+     * @param {{ anilistId: number, episode: number, appVersion?: string | null }} said
+     */
+    async postNotThisPost (indexer, id, { anilistId, episode, appVersion = null } = /** @type {any} */ ({})) {
+      const site = String(indexer || '')
+      const post = String(id || '')
+      if (!/^[a-z0-9.-]{1,40}$/.test(site) || !post || post.length > 200 || !Number.isSafeInteger(anilistId) || anilistId <= 0 || !Number.isSafeInteger(episode) || episode <= 0) return false
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), timeoutMs)
+      try {
+        const res = await fetchImpl(`${base}/usenet/${encodeURIComponent(site)}/${encodeURIComponent(post)}/not-this-post`, {
+          method: 'POST',
+          signal: controller.signal,
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ anilistId, episode, ...(appVersion ? { appVersion } : {}) })
+        })
+        return res.ok
+      } catch {
+        return false
+      } finally {
+        clearTimeout(timer)
+      }
+    },
+    /**
      * Tell the server that a release's link answered with another file (`POST /releases/{btih}/link-mismatch`; the server counts
      * each release once and keeps nothing about the sender). One request, never retried here; never rejects.
      * @param {string} btih the release

@@ -19,6 +19,7 @@
   import { detectStreamingService, stripStreamingServiceTokens } from '@/modules/seasonal/grab/releaseQuality.js'
   import { scrapeableHash, releaseHostLabel } from '@/modules/seasonal/grab/modalView.js'
   import { nzbRowBlocked } from '@/modules/seasonal/grab/usenetReady.js'
+  import { NOT_THIS_POST } from '@/modules/seasonal/grab/notThisPost.js'; import { notThisPost } from '@/modules/seasonal/grab/notThisPostSend.js'; import { postOf } from '@/modules/seasonal/grab/nzbJobRetry.js'
 
   const { reactive, init } = createListener(['torrent-button', 'torrent-safe-area'])
 
@@ -716,6 +717,7 @@
           {#if !usenetReady}<span class='route-default'>not set up</span>{:else if blocked}<span class='route-default'>{blocked.label.charAt(0).toLowerCase() + blocked.label.slice(1)}</span>{:else if clickAction === 'download' && defaultRoute === 'nzb'}<span class='route-default'>default</span>{/if}
         </button>
       {/if}
+      {#if hasNzb && postOf(result) && media?.id && Number(episode) > 0}<button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => notThisPost({ post: postOf(result), mediaId: media.id, episode: Number(episode) }))}>{NOT_THIS_POST}</button>{/if}
       <div class='route-menu-sep' />
       {#if openMirrors && (hasTorrent || result.toshoUrl || result.mirrors?.length || pageUrl)}
         <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => openMirrors?.(result))}>Download from a website…</button>

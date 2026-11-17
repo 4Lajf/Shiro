@@ -26,6 +26,7 @@ import { followShiruSource, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from
 import { servedPreflight } from './servedPreflight.js'
 import { usenetDownloadReady, nzbBlockedReason } from './usenetReady.js'
 import { nzbJobState, failedPostsOf, withFailedPost, postOf, handedOverJobs } from './nzbJobRetry.js'
+import { notThisPostsFor } from './notThisPost.js'
 import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
 import { startWaitingForRelease, onWaitedChange, catchUpWaiting, passedOver } from './waitingForRelease.js'
 import { createByItself, lastEpisodeOfJustFinished } from './byItself.js'
@@ -318,7 +319,9 @@ async function processTargetBody (target, settings, opts, stats) {
   const profile = rankPrefsFor({ anilistId: target.anilistId, seasonal: DEFAULT_SEASONAL, app: appDefaults })
   // A served Usenet post this viewer cannot download (Usenet off or no client; no key for its indexer) is not taken.
   // Nor is a post the viewer's download program already failed on (`failedPosts`): the torrent is asked for instead.
-  const nzbBlocked = (/** @type {any} */ item) => (failedPosts.includes(postOf(item)) ? 'nzb_failed' : nzbBlockedReason(item, settings.usenet))
+  // And a post the viewer marked "Not this Usenet post" for this episode (notThisPost.js, R471), by hand or not.
+  const notThis = notThisPostsFor(target.anilistId, target.nextEpisode)
+  const nzbBlocked = (/** @type {any} */ item) => (failedPosts.includes(postOf(item)) || notThis.includes(postOf(item)) ? 'nzb_failed' : nzbBlockedReason(item, settings.usenet))
   const served = picksDifferently(prefs, profile)
     ? { decision: /** @type {const} */ ('rank'), reason: 'own_preferences' }
     : servedDeliveryFor({ answer, rows, prefs: groupPrefs, excludeHashes: tried, nzbBlocked, episodeMinutes: target.duration ?? null })

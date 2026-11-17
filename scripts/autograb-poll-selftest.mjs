@@ -850,6 +850,34 @@ await ok('a Usenet post that names no video is refused once for good: over three
   })
 })
 
+await ok('a post marked "Not this Usenet post" for the episode is never taken: the server is asked without Usenet and its torrent is taken (R471); unmarked, the same check takes the post', async () => {
+  const { markNotThisPost, notThisPostsFor } = await import('../common/modules/seasonal/grab/notThisPost.js')
+  const rank = (asked) => (asked.prefs?.usenet?.enabled === false ? torrentPick : nzbPick('animetosho', '664474'))
+  const store = new Map()
+  const hadStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => { store.set(k, String(v)) } } })
+  await withUsenet({}, async () => {
+    try {
+      freshPoll({ answer: servedNzb('animetosho', '664474'), rank })
+      index.releases = [...RELEASES, nzbRow('animetosho', '664474')]
+      await poll()
+      assert.deepEqual(enqueuedKinds(), [`nzb:${HASH_S}`], 'unmarked: the served post is taken')
+      assert.equal(markNotThisPost({ post: 'nzb:animetosho:664474', mediaId: TARGET.anilistId, episode: 1 }), true)
+      assert.deepEqual(notThisPostsFor(TARGET.anilistId, 1), ['nzb:animetosho:664474'])
+      freshPoll({ answer: servedNzb('animetosho', '664474'), rank })
+      index.releases = [...RELEASES, nzbRow('animetosho', '664474')]
+      await poll()
+      assert.deepEqual(enqueuedKinds(), [`torrent:${HASH_B}`], 'marked: the torrent is taken instead')
+      // The mark is that episode's only: another episode of the show still takes its post.
+      assert.deepEqual(notThisPostsFor(TARGET.anilistId, 2), [])
+    } finally {
+      clearGroup(TARGET.anilistId)
+      if (hadStorage) Object.defineProperty(globalThis, 'localStorage', hadStorage)
+      else delete globalThis.localStorage
+    }
+  })
+})
+
 // A post handed to the viewer's Usenet download program (nzbJobRetry.js). The hand-off itself is stubbed here, so each case
 // writes the record the real one leaves (enqueue.js: `queued_nzb` with the program's job number).
 await ok('a post with the Usenet download program: nothing is handed over again while it runs; a failed job is remembered and the torrent is taken', async () => {
