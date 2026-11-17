@@ -3,7 +3,7 @@
 // crypto, which Node has too); the clock is the test's.
 // Run: node --experimental-default-type=module common/modules/lobbyHost.selftest.mjs
 import assert from 'node:assert/strict'
-import { makeMemberKey, makeLobbyHost, memberId, lobbyCodeFor, creatorOf, chainHosts, chainWins, signedBy, HOST_GONE_MS, MOST_LINKS, MOST_ANSWERED_LINKS, BEAT_MS } from './lobbyHost.js'
+import { makeMemberKey, makeLobbyHost, memberId, lobbyCodeFor, creatorOf, chainHosts, chainWins, signedBy, HOST_GONE_MS, MOST_LINKS, MOST_ANSWERED_LINKS, BEAT_MS, TURN_MS } from './lobbyHost.js'
 
 let passed = 0
 const ok = async (name, fn) => { await fn(); passed++; console.log(`  ok ${name}`) }
@@ -352,6 +352,29 @@ await ok('the host vanishes without a word: after the wait the next person in li
   await b.lobby.pick('magnet:?xt=urn:btih:' + 'b'.repeat(40))
   await w.settle()
   assert.equal(d.picks.at(-1).hostId, b.key.id)
+})
+
+await ok('a member that answers "are you there" and never takes over has its turn, then the next one in line takes over (open work 5.40)', async () => {
+  const w = await world()
+  const host = await w.join('host')
+  const b = await w.join('b')
+  const c = await w.join('c')
+  const d = await w.join('d')
+  await w.mesh(host, b, c, d)
+  await w.kill(host)
+  // b answers every "are you there" (it is alive) but is never given a turn to look: it never takes over.
+  w.wait(HOST_GONE_MS + 1)
+  await w.tick(d, c)
+  for (const member of [c, d]) assert.equal(await hostOf(member), host.key.id, `${member.name}: b's turn first`)
+  w.wait(TURN_MS - 2)
+  await w.tick(d, c)
+  for (const member of [c, d]) assert.equal(await hostOf(member), host.key.id, `${member.name}: still b's turn`)
+  w.wait(2)
+  // b's turn is over: c, next in line, takes over; d (behind c, whose turn has not ended) follows it.
+  await w.tick(d, c)
+  await w.tick(d)
+  for (const member of [c, d]) assert.equal(await hostOf(member), c.key.id, member.name)
+  assert.deepEqual(d.hosts.at(-1), { id: c.key.id, mine: false, term: 2, why: 'takeover', creator: false })
 })
 
 await ok('a take-over while the host is there: members who see the host ignore it, the host answers it, and that member is off the list', async () => {

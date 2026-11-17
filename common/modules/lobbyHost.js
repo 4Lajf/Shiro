@@ -19,8 +19,10 @@
  * - A host hands the role on by signing a hand-over (by choice, or to the first member of its list when it leaves).
  * - A host that vanishes without one is followed by the next member of its last signed list: that member signs a take-over.
  *   Another member accepts it only when, for itself, the host has been out of reach for `HOST_GONE_MS` and nobody standing
- *   earlier on the list is reachable. Of two take-overs the one from the earlier place wins; a hand-over signed by the host
- *   beats any take-over (a host that is still there answers a take-over with a hand-over to itself).
+ *   earlier on the list is reachable, or each one that is has had its turn (`TURN_MS` each, in list order) and did not take
+ *   over: a member that answers "are you there" and never takes over no longer holds up those behind it (open work 5.40).
+ *   Of two take-overs the one from the earlier place wins; a hand-over signed by the host beats any take-over (a host that is
+ *   still there answers a take-over with a hand-over to itself).
  * - The chain from the creator to the present host (each hand-over or take-over) is handed to newcomers, who check every
  *   signature back to the fingerprint in their link.
  * - A sound signature on a take-over says only that its signer stood on the host's list, and anyone who joined does. So a
@@ -45,6 +47,11 @@
 
 /** How long a host must be out of a member's reach before that member accepts, or signs, a take-over. */
 export const HOST_GONE_MS = 10_000
+/**
+ * Each member in reach that stands earlier on the list has this long, in list order, after `HOST_GONE_MS` to take over; one
+ * that has not by the end of its turn is passed over (it answers "are you there" and does nothing else).
+ */
+export const TURN_MS = 10_000
 /**
  * The beat of "are you there": every this often a member sends each connection that proved its key a fresh number, and the
  * other side answers with a signed "still here" that carries it (a line like any other a member says: for that connection,
@@ -441,6 +448,9 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
     return count
   }
 
+  /** Whether the turns of `ahead` members in reach earlier on the list are over: the host gone long enough for all of them. */
+  const turnsOver = (ahead) => now() - hostSeenAt >= HOST_GONE_MS + TURN_MS * ahead
+
   /**
    * Whether this member itself may follow a take-over of the term it is in: only once the host has been out of its own reach
    * for a while, and nobody standing earlier on that host's list is in reach.
@@ -450,7 +460,7 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
     if (now() - hostSeenAt < HOST_GONE_MS) return false // the host's last signed sign of life is that recent
     const order = (list && list.term === link.term && list.seq >= link.list.seq ? list : link.list).members
     const place = order.indexOf(link.by)
-    return place >= 0 && !order.slice(0, place).some((member) => member !== hostKey() && member !== key.publicKey && fresh(member)) &&
+    return place >= 0 && turnsOver(order.slice(0, place).filter((member) => member !== hostKey() && member !== key.publicKey && fresh(member)).length) &&
       !(order.indexOf(key.publicKey) >= 0 && order.indexOf(key.publicKey) < place)
   }
 
@@ -525,7 +535,7 @@ export function makeLobbyHost ({ code, key, send, onHost = () => {}, onPick = ()
     }
     if (iAmHost() || !list || list.term !== term() || now() - hostSeenAt < HOST_GONE_MS || chain.links.length >= MOST_LINKS) return
     const place = list.members.indexOf(key.publicKey)
-    if (place < 0 || list.members.slice(0, place).some((member) => member !== hostKey() && fresh(member))) return
+    if (place < 0 || !turnsOver(list.members.slice(0, place).filter((member) => member !== hostKey() && fresh(member)).length)) return
     const link = { kind: 'takeover', term: term(), list, by: key.publicKey }
     const next = { creator: chain.creator, links: [...chain.links, { ...link, sig: await key.sign(takeoverText(code, link)) }] }
     await follow(next, [...hosts, key.publicKey], 'takeover')
