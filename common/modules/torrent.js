@@ -17,7 +17,7 @@ import { TORRENT, ELECTRON } from '@/modules/bridge.js'
 import { playbackEpisode, stagedEpisodeList, createEpisodeRowMemory, createOnceGate, createStagedTargetMemory } from '@/modules/torrentEpisodes.js'
 import { normalizeFileIndexHints, manualDeliveryOpts } from '@/modules/torrentDelivery.js'
 import { makeEngineConnect } from '@/modules/engineConnect.js'
-import { makeStageReplay } from '@/modules/stageReplay.js'
+import { makeStageReplay, droppedLine } from '@/modules/stageReplay.js'
 import { askDownloadFolderOnce, automaticDownloadMay, askForAutomaticDownload } from '@/modules/downloadFolder.js'
 import { servedChoiceOf, withServed } from '@/modules/servedChoice.js'
 import { get } from 'svelte/store'
@@ -178,7 +178,7 @@ export const torrentPortReady = writable(false)
 
 const ENGINE_NOTICE = 'torrent-engine-unavailable'
 // Downloads asked for and not yet acknowledged by the engine (stageReplay.js): asked again once the engine is connected.
-const stageReplay = makeStageReplay()
+const stageReplay = makeStageReplay({ engineAway: () => !torrentPortReady.value, onDropped: (args) => toast.warning(droppedLine(args), { duration: 60_000 }) })
 
 /** The engine is connected (first start, or again after a crash): its client is set up, then what it never acknowledged is asked for again. */
 function afterEngineConnected () {

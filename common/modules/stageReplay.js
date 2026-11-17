@@ -8,8 +8,41 @@
  *
  * An ask is kept by its hash; one without a hash (a link the engine has to resolve first) cannot be matched to an
  * acknowledgement, so it is kept for a short time only. A file's bytes with no hash are not kept at all.
+ *
+ * An ask kept by its hash that is still waiting after `keepMs` (10 minutes) while the engine is away, or that comes back too old
+ * when the engine does, is dropped and said once (`onDropped`; owner 2026-11-14, R496: "<name> did not start. Try the download
+ * again."). Before that, it was dropped in silence.
  */
-export function makeStageReplay ({ now = Date.now, keepMs = 10 * 60_000, keepUnmatchedMs = 60_000 } = {}) {
+
+/**
+ * What the viewer is told for a dropped ask (R496, X10): the download's name, else "This download".
+ * @param {any[]} args the ask's `stage()` arguments (torrentID, search, hash, downloadPath, episodes, opts)
+ */
+export function droppedLine (args) {
+  return `${askName(args) || 'This download'} did not start. Try the download again.`
+}
+
+/** The name an ask carries: the link's own name (a magnet's `dn`), else the show and episode it was asked for. @param {any[]} args */
+export function askName (args) {
+  const [torrentID, search, , , , opts] = Array.isArray(args) ? args : []
+  if (typeof opts?.name === 'string' && opts.name.trim()) return opts.name.trim()
+  if (typeof torrentID === 'string' && torrentID.startsWith('magnet:')) {
+    try {
+      const dn = new URLSearchParams(torrentID.slice(torrentID.indexOf('?') + 1)).get('dn')
+      if (dn?.trim()) return dn.trim()
+    } catch {}
+  }
+  const title = search?.media?.title?.userPreferred || search?.media?.title?.english || search?.media?.title?.romaji
+  if (title) return Number.isFinite(Number(search?.episode)) && search?.episode !== null && search?.episode !== '' ? `${title} Episode ${Number(search.episode)}` : String(title)
+  return ''
+}
+
+/**
+ * @param {{ now?: () => number, keepMs?: number, keepUnmatchedMs?: number, engineAway?: () => boolean, onDropped?: (args: any[]) => void,
+ *   schedule?: (fn: () => void, ms: number) => any }} [o] `engineAway`: whether the engine is away now; `onDropped`: an ask kept by its
+ *   hash was given up on; `schedule`: the timer
+ */
+export function makeStageReplay ({ now = Date.now, keepMs = 10 * 60_000, keepUnmatchedMs = 60_000, engineAway = () => false, onDropped = () => {}, schedule = (fn, ms) => { const t = setTimeout(fn, ms); t?.unref?.(); return t } } = {}) {
   /** @type {Map<string, { args: any[], at: number }>} */
   const waiting = new Map()
   const keyOf = (torrentID, hash) => {
@@ -17,23 +50,44 @@ export function makeStageReplay ({ now = Date.now, keepMs = 10 * 60_000, keepUnm
     return typeof torrentID === 'string' && torrentID ? `id:${torrentID}` : null
   }
   const fresh = (key, entry, t) => t - entry.at <= (key.startsWith('h:') ? keepMs : keepUnmatchedMs)
+  const drop = (key, entry) => {
+    waiting.delete(key)
+    if (key.startsWith('h:')) {
+      try { onDropped(entry.args) } catch {}
+    }
+  }
   return {
     /** A download was asked for with these arguments of `stage()` (torrentID, search, hash, ...). */
     asked (args) {
       const key = keyOf(args?.[0], args?.[2])
       if (!key) return
       waiting.delete(key)
-      waiting.set(key, { args, at: now() })
+      const entry = { args, at: now() }
+      waiting.set(key, entry)
+      // Still waiting once its time is up, with the engine away: given up on, and said.
+      if (key.startsWith('h:')) {
+        schedule(() => {
+          if (waiting.get(key) === entry && !fresh(key, entry, now()) && engineAway()) drop(key, entry)
+        }, keepMs + 1_000)
+      }
     },
     /** The engine named this hash: it has the download. */
     taken (hash) {
       if (hash && typeof hash === 'string') waiting.delete(`h:${hash.toLowerCase()}`)
     },
-    /** The asks to make again, oldest first. Called when the engine is connected (first start, or after a crash); each is handed out once. */
+    /**
+     * The asks to make again, oldest first. Called when the engine is connected (first start, or after a crash); each is handed out
+     * once. One kept by its hash that is too old to ask again is said instead (`onDropped`).
+     */
     toAskAgain () {
       const t = now()
-      const again = [...waiting].filter(([key, entry]) => fresh(key, entry, t)).map(([, entry]) => entry.args)
+      const entries = [...waiting]
       waiting.clear()
+      const again = []
+      for (const [key, entry] of entries) {
+        if (fresh(key, entry, t)) again.push(entry.args)
+        else drop(key, entry)
+      }
       return again
     },
     get size () { return waiting.size }

@@ -57,4 +57,45 @@ const B = 'b'.repeat(40)
   assert.deepEqual(r.toAskAgain(), [])
 }
 
+// 6. Ten minutes with the engine away: the ask is given up on and said once, in the owner's words (R496); with the engine there, or
+//    acknowledged in time, nothing is said. One that comes back too old when the engine returns is said too.
+{
+  const { droppedLine, askName } = await import('./stageReplay.js')
+  let t = 0
+  let away = true
+  const said = []
+  const timers = []
+  const r = makeStageReplay({ now: () => t, engineAway: () => away, onDropped: (args) => said.push(droppedLine(args)), schedule: (fn, ms) => timers.push({ fn, at: t + ms }) })
+  const run = () => { for (const timer of timers.splice(0)) if (timer.at <= t) timer.fn(); else timers.push(timer) }
+  const C = 'cc'.repeat(20)
+  const D = 'dd'.repeat(20)
+  r.asked(['magnet:?xt=urn:btih:' + C + '&dn=%5BGroup%5D%20Show%20-%2003.mkv', null, C])
+  r.asked(['magnet:?xt=urn:btih:' + D, { media: { title: { userPreferred: 'Show' } }, episode: 4 }, D])
+  t = 5 * 60_000
+  run()
+  assert.deepEqual(said, [], 'nothing before ten minutes')
+  t = 10 * 60_000 + 1_000
+  r.taken(D)
+  run()
+  assert.deepEqual(said, ['[Group] Show - 03.mkv did not start. Try the download again.'], 'once, by its name; the acknowledged one says nothing')
+  assert.equal(r.size, 0)
+  // The engine is there when the time is up: kept (it may still acknowledge), nothing said.
+  away = false
+  r.asked(['magnet:?xt=urn:btih:' + C, null, C])
+  t += 10 * 60_000 + 1_000
+  run()
+  assert.equal(said.length, 1)
+  assert.equal(r.size, 1)
+  // It comes back too old when the engine returns: said instead of asked again.
+  t += 60_000
+  assert.deepEqual(r.toAskAgain(), [])
+  assert.deepEqual(said.at(-1), 'This download did not start. Try the download again.', 'no name known: "This download"')
+  // A link with no hash is not said (it cannot be matched to an acknowledgement).
+  r.asked(['https://example.invalid/a.torrent', null, undefined])
+  t += 2 * 60_000
+  assert.deepEqual(r.toAskAgain(), [])
+  assert.equal(said.length, 2)
+  assert.equal(askName(['x', { media: { title: { romaji: 'Romaji' } }, episode: 0 }]), 'Romaji Episode 0')
+}
+
 console.log('stageReplay selftest passed')
