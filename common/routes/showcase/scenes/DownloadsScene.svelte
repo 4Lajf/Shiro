@@ -32,7 +32,19 @@
 
   $: apply(state)
 
-  onDestroy(() => apply('rows'))
+  // The app works its "Still looking for" rows out again by itself (waitingForRelease.js `refreshWaitingShows`, e.g. when the
+  // download engine connects), which dropped the made-up rows (the look of 23:09): in that state they are put back.
+  let open = true
+  const unsubscribe = waitingShows.subscribe((rows) => {
+    if (state !== 'waiting' || waitingDemoRows.every((d) => (rows || []).some((r) => r.anilistId === d.anilistId))) return
+    queueMicrotask(() => { if (open && state === 'waiting') apply('waiting') })
+  })
+
+  onDestroy(() => {
+    open = false
+    unsubscribe()
+    apply('rows')
+  })
 </script>
 
 <SceneShell

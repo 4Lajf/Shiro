@@ -52,9 +52,19 @@ export function seedShowcaseData () {
   const seededLoaded = !prevLoaded?.infoHash || DEMO_HASHES.has(prevLoaded.infoHash)
   if (seededLoaded) loadedTorrent.set({ ...demoLoadedTorrent })
 
-  stagingTorrents.update((list) => mergeByHash(list, [demoStagingTorrent, managerDownloading, managerPaused]))
-  seedingTorrents.update((list) => mergeByHash(list, [demoSeedingTorrent, managerSeeding]))
-  completedTorrents.update((list) => mergeByHash(list, [demoCompletedTorrent, demoIncompleteTorrent, managerIncomplete, managerCompleted]))
+  // A connected download engine rewrites these lists with its own downloads (every second while something downloads, and once at
+  // its start: torrent.js), which dropped the made-up ones a moment after the kit opened (the look of 23:07). While the kit is
+  // open they are put back whenever an update drops them; the engine's own rows are kept as it sent them.
+  const kept = [
+    [stagingTorrents, [demoStagingTorrent, managerDownloading, managerPaused]],
+    [seedingTorrents, [demoSeedingTorrent, managerSeeding]],
+    [completedTorrents, [demoCompletedTorrent, demoIncompleteTorrent, managerIncomplete, managerCompleted]]
+  ]
+  let open = true
+  const unsubscribes = kept.map(([store, demos]) => store.subscribe((list) => {
+    if (demos.every((d) => (list || []).some((t) => t.infoHash === d.infoHash))) return
+    queueMicrotask(() => { if (open) store.update((now) => mergeByHash(now || [], demos)) })
+  }))
 
   grabQueue.update((list) => {
     const without = list.filter((ev) => !demoGrabEvents.some((d) => d.anilistId === ev.anilistId && d.episode === ev.episode))
@@ -67,6 +77,8 @@ export function seedShowcaseData () {
   })
 
   return () => {
+    open = false
+    for (const unsubscribe of unsubscribes) unsubscribe()
     if (seededLoaded) loadedTorrent.set(prevLoaded && !DEMO_HASHES.has(prevLoaded.infoHash) ? prevLoaded : {})
 
     stagingTorrents.update((list) => list.filter((t) => !DEMO_HASHES.has(t.infoHash)))
