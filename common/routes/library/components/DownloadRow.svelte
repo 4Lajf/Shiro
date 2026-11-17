@@ -333,6 +333,12 @@
   $: etaLabel = fetching && data.eta > 0 && data.eta < Infinity ? eta(new Date(Date.now() + data.eta)) : '—'
   $: downLabel = fetching ? `${fastPrettyBytes(data.downloadSpeed || 0)}/s` : '—'
   $: upLabel = completed ? '—' : `${fastPrettyBytes(data.uploadSpeed || 0)}/s`
+  /**
+   * The trackers' seeder count, or a dash while it is not known (open work 3.15; owner R4: no made-up numbers). The engine gives 0
+   * both before any tracker has answered and for a download no tracker lists, so 0 reads as a dash.
+   * @param {unknown} total
+   */
+  const trackerSeeders = (total) => (Number(total) > 0 ? String(Number(total)) : '—')
   $: ratioLabel = !completed && data.name
     ? `${(data.progress ? ((Math.ceil((data.ratio || 0) * 100) / 100)?.toFixed(2)) : '0.00')}`
     : (data.incomplete && !data.missing_pieces ? '0.01' : '—')
@@ -653,7 +659,7 @@
       <span><span class='adv-label'>Size</span> {sizeLabel}</span>
       <span><span class='adv-label'>Sent back</span> {ratioLabel}{#if data.name && !completed}<span class='adv-label adv-after'>{ratioType(data.ratio || 0, data.progress)}</span>{/if}</span>
       <span><span class='adv-label'>Upload speed</span> {upLabel}</span>
-      <span><span class='adv-label'>Seeders</span> {completed ? '—' : `${data.numSeeders || 0}`}{#if !completed}<span class='adv-label adv-after'>of {data.totalSeeders || 0}</span>{/if}</span>
+      <span><span class='adv-label'>Seeders</span> {completed ? '—' : `${data.numSeeders || 0}`}{#if !completed}<span class='adv-label adv-after'>of {trackerSeeders(data.totalSeeders)}</span>{/if}</span>
     </div>
   {/if}
 </div>
