@@ -10,6 +10,8 @@
   import { settings } from '@/modules/settings.js'
   import { mediaCache, fromCache } from '@/modules/cache.js'
   import { modal } from '@/modules/navigation.js'
+  import ShowContextMenu from '@/components/ShowContextMenu.svelte'
+  import { showCardFromMedia } from '@/modules/seasonal/showCard.js'
 
   /** @type {import('@/modules/providers/anilist/al.d.ts').Media} */
   export let data
@@ -24,6 +26,16 @@
   function viewMedia () {
     if (_variables?.fileEdit) _variables.fileEdit(media)
     else modal.open(modal.ANIME_DETAILS, media)
+  }
+
+  // Right-click: the show's menu, the same as on every other card (owner R171, as SmallCard.svelte and EpisodeCard.svelte). Linking a
+  // file to a show keeps right-click as its pick.
+  /** @type {ShowContextMenu} */
+  let showMenu
+  $: menuCard = media ? showCardFromMedia(media) : null
+  function openMenu (e) {
+    if (_variables?.fileEdit || !menuCard) return viewMedia()
+    showMenu?.open(e)
   }
 
   let baseWidth
@@ -49,7 +61,8 @@
   onDestroy(() => clearTimeout(airingInterval))
 </script>
 
-<div class='d-flex px-md-20 px-sm-10 px-5 py-10 position-relative justify-content-center full-card-ct' use:click={viewMedia}>
+{#if menuCard}<ShowContextMenu bind:this={showMenu} card={menuCard} />{/if}
+<div class='d-flex px-md-20 px-sm-10 px-5 py-10 position-relative justify-content-center full-card-ct' use:click={viewMedia} on:contextmenu|preventDefault={openMenu} data-held-menu>
   <div class='card load-in m-0 p-0 pointer full-card rounded' class:airing={airingInfo?.episode.match(/came out/i)} style:--color={media.coverImage?.color || 'var(--tertiary-color)'}>
     <div class='row h-full'>
       <div use:trackWidth class='img-col d-inline-block position-relative col-3 col-md-4'>
