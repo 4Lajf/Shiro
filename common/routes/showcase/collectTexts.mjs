@@ -1,9 +1,10 @@
 /**
  * The UI Kit's lists of pop-up messages and hover texts (R339: "the pop-up messages and the hover texts" in the UI Kit), read from
  * the app's own code so the kit never keeps its own copy: every `toast.<kind>(...)` call and every hover text (`use:hoverTip=` and
- * `title=` with words) under common/, with the file and line it is written on. Words built at run time keep their `${...}` parts.
+ * `title=` with words) under common/, with the file it is written in. Words built at run time keep their `${...}` parts.
  *
- * Writes common/routes/showcase/texts.generated.js. scripts/ui-kit-texts-selftest.mjs fails when that file is behind the code.
+ * Writes common/routes/showcase/texts.generated.js, a list as of the moment it was run: run it again to bring the kit up to date.
+ * It is not compared with the code by a test: other work changes pop-ups and hover texts, and must not fail on the kit's list.
  *
  * Run: node common/routes/showcase/collectTexts.mjs            (writes the file)
  *      node common/routes/showcase/collectTexts.mjs --print    (prints what it would write)
@@ -45,7 +46,6 @@ function literal (src, at) {
   return null
 }
 
-const lineOf = (src, at) => src.slice(0, at).split('\n').length
 const skipSpace = (src, at) => { while (/\s/.test(src[at] || '')) at++; return at }
 const words = (text) => /[A-Za-z]{2,}/.test(text)
 
@@ -58,7 +58,7 @@ export function collect () {
     for (const m of src.matchAll(/\btoast\.(error|warning|success|message|info)\(/g)) {
       const start = skipSpace(src, m.index + m[0].length)
       const title = literal(src, start)
-      const entry = { kind: m[1], file, line: lineOf(src, m.index), title: title ? title.text : null, description: null }
+      const entry = { kind: m[1], file, title: title ? title.text : null, description: null }
       if (title) {
         // The description, when the options follow at once and give it as written words.
         const rest = src.slice(title.end, title.end + 400)
@@ -78,7 +78,7 @@ export function collect () {
       // A hover text given as a name (`use:hoverTip={groupTip}`) is kept as that name: its words are made at run time.
       const name = text ? null : (/^[\w.?]+/.exec(src.slice(start)) || [''])[0]
       if (!text && !name) continue
-      hovers.push({ file, line: lineOf(src, m.index), kind: m[0].startsWith('use:') ? 'hoverTip' : 'title', text: text ? text.text : null, madeBy: name })
+      hovers.push({ file, kind: m[0].startsWith('use:') ? 'hoverTip' : 'title', text: text ? text.text : null, madeBy: name })
     }
   }
   return { popups, hovers }
@@ -86,7 +86,7 @@ export function collect () {
 
 export function render ({ popups, hovers }) {
   return [
-    '// Written by common/routes/showcase/collectTexts.mjs from the app\'s own code: do not edit by hand (scripts/ui-kit-texts-selftest.mjs checks it).',
+    '// Written by common/routes/showcase/collectTexts.mjs from the app\'s own code, as it stood when run; run it again to refresh.',
     `export const POPUPS = ${JSON.stringify(popups, null, 1)}`,
     `export const HOVER_TEXTS = ${JSON.stringify(hovers, null, 1)}`,
     ''

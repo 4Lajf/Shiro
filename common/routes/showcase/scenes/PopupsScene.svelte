@@ -10,19 +10,19 @@
   const STATES = [{ id: 'all', label: `All (${POPUPS.length})` }, ...KINDS.filter((k) => POPUPS.some((p) => p.kind === k)).map((k) => ({ id: k, label: `${k} (${POPUPS.filter((p) => p.kind === k).length})` }))]
   $: rows = state === 'all' ? POPUPS : POPUPS.filter((p) => p.kind === state)
   /** @param {typeof POPUPS[number]} p */
-  const show = (p) => toast[p.kind](p.title ?? `(made at run time: ${p.file}:${p.line})`, p.description ? { description: p.description } : {})
+  const show = (p) => toast[p.kind](p.title ?? `(made at run time: ${p.file})`, p.description ? { description: p.description } : {})
 </script>
 
-<SceneShell title='Pop-up messages' hint='Every toast call in the app, with the file it is written in. Show opens it as the app does.' states={STATES} {state} onState={(id) => { state = id }}>
+<SceneShell title='Pop-up messages' hint='Every toast call in the app, with the file it is written in, as of the last run of collectTexts.mjs. Show opens it as the app does.' states={STATES} {state} onState={(id) => { state = id }}>
   <div class='h-full overflow-y-auto px-15 pb-20'>
-    {#each rows as p (p.file + ':' + p.line)}
+    {#each rows as p, i (p.file + ':' + i)}
       <div class='kit-row d-flex align-items-start'>
         <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 mr-10 flex-shrink-0' on:click={() => show(p)}>Show</button>
         <span class='kind kind-{p.kind} mr-10 flex-shrink-0'>{p.kind}</span>
         <div class='min-w-0'>
           <div class='font-weight-semi-bold'>{p.title ?? 'Words made at run time'}</div>
           {#if p.description}<div class='text-muted'>{p.description}</div>{/if}
-          <div class='where'>{p.file}:{p.line}</div>
+          <div class='where'>{p.file}</div>
         </div>
       </div>
     {/each}

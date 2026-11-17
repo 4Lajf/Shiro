@@ -1,19 +1,21 @@
 /**
- * The UI Kit's lists of pop-ups and hover texts (common/routes/showcase/texts.generated.js) are the app's own, as its code stands:
- * a pop-up or hover text added, changed or removed without running common/routes/showcase/collectTexts.mjs fails here (R339: the same code drives
- * the kit). Also: every reason code the poster mark can show is listed by reasons.js for the kit's reasons scene.
+ * The UI Kit's lists of pop-ups and hover texts come from the app's own code (R339): the collector (common/routes/showcase/
+ * collectTexts.mjs) still finds them, and the list the kit shows (texts.generated.js) is one it wrote. Not compared entry by entry
+ * with the code: other work changes pop-ups and hover texts and must not fail here (the review of 17 Nov 18:21). Also: every reason
+ * code the poster mark can show is listed by reasons.js for the kit's reasons scene.
  *
  * Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/ui-kit-texts-selftest.mjs
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { collect, render } from '../common/routes/showcase/collectTexts.mjs'
+import { collect } from '../common/routes/showcase/collectTexts.mjs'
 
-const written = readFileSync(new URL('../common/routes/showcase/texts.generated.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 const now = collect()
-assert.equal(written, render(now), 'texts.generated.js is behind the code: run node common/routes/showcase/collectTexts.mjs')
 assert.ok(now.popups.length > 50 && now.hovers.length > 50, `pop-ups ${now.popups.length}, hover texts ${now.hovers.length}`)
-assert.ok(now.popups.some((p) => p.title === 'Could not open the file'), 'a known pop-up is found')
+assert.ok(now.popups.some((p) => p.kind === 'error' && p.file === 'common/components/MediaHandler.svelte' && p.title === 'Could not open the file'), 'a known pop-up is found with its words')
+assert.ok(now.hovers.some((h) => h.kind === 'hoverTip' && h.madeBy === 'groupTip'), 'a hover text made at run time is found by its name')
+const kit = await import('../common/routes/showcase/texts.generated.js')
+assert.ok(kit.POPUPS.length > 50 && kit.HOVER_TEXTS.length > 50, 'the kit has its lists')
+assert.ok(kit.POPUPS.every((p) => p.kind && p.file) && kit.HOVER_TEXTS.every((h) => h.file && (h.text || h.madeBy)), 'each entry names its file and its words')
 
 const reasons = await import('../common/modules/seasonal/grab/reasons.js')
 assert.ok(reasons.REASON_CODES.length > 40, `reason codes: ${reasons.REASON_CODES.length}`)
