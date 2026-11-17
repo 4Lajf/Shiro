@@ -2,7 +2,7 @@
 // 2026.": "make the date more human friednly than like a string of Date()"). The helper's own cases.
 // Run: node --experimental-default-type=module scripts/human-date-selftest.mjs
 import assert from 'node:assert/strict'
-import { humanDay, humanTime, humanDayTime, airsLine, humanWeekday, humanMonthDay, humanDayRange, setDatePatterns } from '../common/modules/humanDate.js'
+import { humanDay, humanTime, humanDayTime, airsLine, humanWeekday, humanMonthDay, humanDayRange, setDatePatterns, windowsDate } from '../common/modules/humanDate.js'
 
 const now = new Date(2026, 10, 11, 18, 0) // Wednesday 11 November 2026, 18:00 local
 const gb = { now, locale: 'en-GB' }
@@ -76,15 +76,15 @@ assert.ok(RAW_DATE.test(new Date(2026, 10, 14, 17, 30).toLocaleString('en-US')),
   // The clock: 24 hours, although the region alone would say "5:30 PM".
   assert.equal(humanTime(sat, us), '17:30')
   assert.equal(humanTime(new Date(2026, 10, 14, 5, 7), us), '05:07')
-  assert.equal(humanDayTime(sat, us), 'Saturday, November 14 at 17:30')
-  // A date in words: the long pattern's order; the year only when it is another year (as before); today and tomorrow as before.
-  assert.equal(humanDay(sat, us), 'Saturday, November 14')
-  assert.equal(humanDay(sat, { ...us, weekday: false }), 'November 14')
+  assert.equal(humanDayTime(sat, us), 'Saturday, November 14, 2026 at 17:30')
+  // A date in words: the long pattern's order; the year as the pattern says (owner 2026-11-14, R448); today and tomorrow as before.
+  assert.equal(humanDay(sat, us), 'Saturday, November 14, 2026')
+  assert.equal(humanDay(sat, { ...us, weekday: false }), 'November 14, 2026')
   assert.equal(humanDay(new Date(2027, 0, 2), us), 'Saturday, January 2, 2027')
   assert.equal(humanDay(new Date(2027, 0, 2), { ...us, weekday: false }), 'January 2, 2027')
   assert.equal(humanDay(now, us), 'today')
   assert.equal(humanDay(new Date(2026, 10, 12, 9, 0), us), 'tomorrow')
-  assert.equal(humanDay(sat, { ...us, capital: true }), 'Saturday, November 14')
+  assert.equal(humanDay(sat, { ...us, capital: true }), 'Saturday, November 14, 2026')
   // A date by itself in a column or a chip: the short pattern exactly as set, with its year.
   assert.equal(humanDay(sat, { ...us, weekday: false, relative: false, shortMonth: true }), '2026-11-14')
   assert.equal(humanDay(new Date(2025, 0, 2), { ...us, weekday: false, relative: false, shortMonth: true }), '2025-01-02')
@@ -93,12 +93,40 @@ assert.ok(RAW_DATE.test(new Date(2026, 10, 14, 17, 30).toLocaleString('en-US')),
   assert.equal(humanMonthDay(sat, us), 'Nov 14')
   assert.equal(humanMonthDay(sat, { ...us, year: true }), 'Nov 14, 2026')
   assert.equal(humanDayRange(new Date(2026, 10, 9), new Date(2026, 10, 15), us), 'Nov 9 – Nov 15, 2026')
-  assert.deepEqual(airsLine('Episode 5', sat, us), { line: 'Episode 5 airs in 2d 23h 30m.', date: 'Saturday, November 14' })
+  assert.deepEqual(airsLine('Episode 5', sat, us), { line: 'Episode 5 airs in 2d 23h 30m.', date: 'Saturday, November 14, 2026' })
+
+  // The original author's five date lines (owner 2026-11-14, R422: "Change all five: each uses my Windows pattern (the short
+  // date in rows, the long date in sentences)."). Without a usable pattern windowsDate gives '' and his line keeps its words.
+  {
+    const p = (raw) => ({ patterns: setDatePatterns(raw) })
+    for (const [raw, sentence, month, row, monthRow] of [
+      [{ shortDate: 'yyyy-MM-dd', longDate: 'dddd, MMMM d, yyyy' }, 'November 14, 2026', 'November 2026', '2026-11-14', '2026-11'],
+      [{ shortDate: 'dd.MM.yyyy', longDate: 'dddd, d MMMM yyyy' }, '14 November 2026', 'November 2026', '14.11.2026', '11.2026'],
+      [{ shortDate: 'M/d/yyyy', longDate: 'dddd, MMMM d, yyyy' }, 'November 14, 2026', 'November 2026', '11/14/2026', '11/2026'],
+      [{ shortDate: 'd-MMM-yy', longDate: "d 'de' MMMM 'de' yyyy" }, '14 de November de 2026', 'November de 2026', '14-Nov-26', 'Nov-26']
+    ]) {
+      const o = p(raw)
+      // A show's page: "will be released on <date>." and "in <month and year>." (sentences), and the row chip (a row).
+      assert.equal(windowsDate(sat, o), sentence, raw.longDate)
+      assert.equal(windowsDate(sat, { ...o, day: false }), month, raw.longDate)
+      assert.equal(windowsDate(sat, { ...o, long: false, day: false }), monthRow, raw.shortDate)
+      // The update window (a sentence-like line under the version) and the changelog beside each version (a row).
+      assert.equal(windowsDate('2026-11-14T12:00:00', o), sentence)
+      assert.equal(windowsDate('2026-11-14T12:00:00', { ...o, long: false }), row)
+    }
+    assert.equal(windowsDate(sat, { ...p({ longDate: 'dddd, MMMM d, yyyy' }), weekday: true }), 'Saturday, November 14, 2026')
+    // No pattern, a pattern that is no date, or no date: '' so his own words stay.
+    assert.equal(windowsDate(sat, p(null)), '')
+    assert.equal(windowsDate(sat, { ...p({ shortDate: 'yyyy-MM-dd' }) }), '', 'no long pattern: the sentence keeps his words')
+    assert.equal(windowsDate(sat, { ...p({ longDate: 'dddd, MMMM d, yyyy' }), long: false }), '', 'no short pattern: the row keeps his words')
+    assert.equal(windowsDate('nope', p({ shortDate: 'yyyy-MM-dd', longDate: 'dddd, MMMM d, yyyy' })), '')
+    setDatePatterns(null)
+  }
 
   // Another viewer: day first, a 12-hour clock, set by hand on a PC whose region alone says otherwise.
   setDatePatterns({ shortDate: 'd.M.yyyy', longDate: 'dddd, d MMMM yyyy', shortTime: 'h:mm tt', am: 'AM', pm: 'PM' })
   assert.equal(humanTime(sat, { locale: 'en-GB' }), '5:30 PM')
-  assert.equal(humanDay(sat, { now, locale: 'en-US' }), 'Saturday, 14 November')
+  assert.equal(humanDay(sat, { now, locale: 'en-US' }), 'Saturday, 14 November 2026')
   assert.equal(humanDay(sat, { now, locale: 'en-US', weekday: false, relative: false, shortMonth: true }), '14.11.2026')
   assert.equal(humanMonthDay(sat, { locale: 'en-US' }), '14 Nov')
   assert.equal(humanDayRange(new Date(2026, 10, 9), new Date(2026, 10, 15), { locale: 'en-US' }), '9 Nov – 15 Nov 2026')

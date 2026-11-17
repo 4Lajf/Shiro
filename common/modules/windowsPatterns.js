@@ -64,10 +64,11 @@ const separates = (text) => !/[\p{L}\p{N}]/u.test(text || '')
 /**
  * A date pattern's pieces without some of its fields: the weekday and / or the year. A field goes with the text that belongs
  * to it (a unit word after it) and with ONE separator: the one after it when it was the first field, else the one before it.
- * @param {Piece[]} list @param {{ weekday?: boolean, year?: boolean }} [keep] false leaves that field out
+ * @param {Piece[]} list @param {{ weekday?: boolean, year?: boolean, day?: boolean }} [keep] false leaves that field out
+ *   (`day: false`: a month and its year only, "November 2026" or "2026-11")
  * @returns {Piece[]}
  */
-export function without (list, { weekday = true, year = true } = {}) {
+export function without (list, { weekday = true, year = true, day = true } = {}) {
   let out = list.map((p) => ({ ...p }))
   const drop = (kind) => {
     for (;;) {
@@ -78,12 +79,16 @@ export function without (list, { weekday = true, year = true } = {}) {
       let to = i + 1
       // The text that belongs to the field (a unit word right after it).
       if (out[to]?.kind === 'text' && !separates(out[to].text)) to++
-      if (firstField) { if (out[to]?.kind === 'text' && separates(out[to].text)) to++ } else if (out[from - 1]?.kind === 'text' && separates(out[from - 1].text)) from--
+      const before = out[from - 1]?.kind === 'text' && separates(out[from - 1].text) ? out[from - 1].text : null
+      const after = out[to]?.kind === 'text' && separates(out[to].text) && out[to + 1] ? out[to].text : null
+      // A field between two others goes with the longer separator: "MMMM d, yyyy" without its day is "MMMM yyyy", not "MMMM, yyyy".
+      if (firstField || (before != null && after != null && after.length > before.length)) { if (after != null || (firstField && out[to]?.kind === 'text' && separates(out[to].text))) to++ } else if (before != null) from--
       out = [...out.slice(0, from), ...out.slice(to)]
     }
   }
   if (!weekday) drop('weekday')
   if (!year) { drop('year'); drop('era') }
+  if (!day) { drop('day'); drop('weekday') }
   // No separator is left at either end.
   while (out[0]?.kind === 'text' && separates(out[0].text)) out.shift()
   while (out[out.length - 1]?.kind === 'text' && separates(out[out.length - 1].text)) out.pop()

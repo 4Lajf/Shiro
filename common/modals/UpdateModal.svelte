@@ -8,6 +8,7 @@
   import SoftModal from '@/components/modals/SoftModal.svelte'
   import Changelog, { changeLog, latestVersion, updateChannel } from '@/routes/settings/components/Changelog.svelte'
   import { settings } from '@/modules/settings.js'
+  import { windowsDate } from '@/modules/humanDate.js'
   import { page, modal } from '@/modules/navigation.js'
   import { createDeferred, uniqueStore } from '@/modules/util.js'
   import { COMMON } from '@/modules/bridge.js'
@@ -174,7 +175,7 @@
         <div class='skeloader rounded w-120 h-20 bg-ske'/>
       {:then changelog}
         {#if changelog?.entry}
-          <div class='font-size-14 text-muted'>{new Date(changelog.entry.date).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</div>
+          <div class='font-size-14 text-muted'>{windowsDate(changelog.entry.date) || new Date(changelog.entry.date).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</div>
         {/if}
       {:catch e}
         <div class='skeloader rounded w-120 h-20 bg-ske'/>

@@ -10,8 +10,8 @@
  * The words are English, as the rest of the app is. The ORDER and the clock are the viewer's own:
  * - on Windows, the patterns the viewer set by hand (owner 2026-11-13: "yes" to "Should it follow your hand-set patterns
  *   exactly?" and to the clock): the time pattern for every clock time ("17:30" or "5:30 PM"), the long-date pattern for a date
- *   in words ("Saturday, November 14"; its weekday or its year left out where a line leaves them out; the year only when it is
- *   another year, as before), and the short-date pattern, exactly as set, where a date stands by itself in a column or a chip
+ *   in words ("Saturday, November 14"; its weekday left out where a line leaves it out; the year as the pattern says, owner
+ *   2026-11-14, R448), and the short-date pattern, exactly as set, where a date stands by itself in a column or a chip
  *   ("2026-11-14"). The app's start hands them in once (`setDatePatterns`; humanDateSetup.js, windowsPatterns.js);
  * - without them (not Windows, or a pattern that is no date), the viewer's language and region decide what they decided
  *   before: whether the day or the month comes first, and whether the clock is a 24-hour one.
@@ -79,7 +79,8 @@ export function humanDay (date, { now = Date.now(), locale = undefined, weekday 
   let text = relative ? { 0: 'today', 1: 'tomorrow', [-1]: 'yesterday' }[days] : undefined
   // The viewer's own patterns: the short date as it is set, or the long date without what this line leaves out.
   if (!text && shortMonth && patterns?.shortDate) text = writeDate(d, patterns.shortDate)
-  if (!text && patterns?.longDate) text = writeDate(d, without(patterns.longDate, { weekday, year: d.getFullYear() !== n.getFullYear() }), { shortNames: shortMonth })
+  // The year as the pattern says (owner 2026-11-14, R448: "the year as the pattern says").
+  if (!text && patterns?.longDate) text = writeDate(d, without(patterns.longDate, { weekday }), { shortNames: shortMonth })
   if (!text) {
     const month = new Intl.DateTimeFormat(WORDS, { month: shortMonth ? 'short' : 'long' }).format(d)
     const first = dayFirst(locale)
@@ -124,6 +125,22 @@ export function humanMonthDay (date, { year = false, locale = undefined, pattern
   const first = dayFirst(locale)
   const text = first ? `${d.getDate()} ${month}` : `${month} ${d.getDate()}`
   return year ? (first ? `${text} ${d.getFullYear()}` : `${text}, ${d.getFullYear()}`) : text
+}
+
+/**
+ * A date by the viewer's own Windows pattern only, for the original author's date lines (owner 2026-11-14, R422: "Change all
+ * five: each uses my Windows pattern (the short date in rows, the long date in sentences)."): '' without a usable pattern, so
+ * his line keeps its own words then (`windowsDate(d) || hisOwn(d)`).
+ * @param {Date | number | string} date
+ * @param {{ long?: boolean, day?: boolean, weekday?: boolean, patterns?: any }} [o] `long`: the long-date pattern (a date in a
+ *   sentence), else the short-date one (a date in a row); `day: false`: the month and year only; `weekday: false`: no weekday
+ * @returns {string}
+ */
+export function windowsDate (date, { long = true, day = true, weekday = false, patterns = PATTERNS } = {}) {
+  const d = asDate(date)
+  const list = long ? patterns?.longDate : patterns?.shortDate
+  if (!valid(d) || !list) return ''
+  return writeDate(d, without(list, { weekday, day }))
 }
 
 /** A week (or any span of days) by its two ends: "Nov 9 – Nov 15, 2026". @param {Date | number | string} start @param {Date | number | string} end @param {Parameters<typeof humanMonthDay>[1]} [o] */

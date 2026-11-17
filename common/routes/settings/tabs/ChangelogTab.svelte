@@ -1,6 +1,7 @@
 <script context='module'>
   import Changelog, { changeLog } from '@/routes/settings/components/Changelog.svelte'
   import ChangelogSk from '@/components/skeletons/ChangelogSk.svelte'
+  import { windowsDate } from '@/modules/humanDate.js'
 </script>
 <script>
   export let version
@@ -22,7 +23,7 @@
         <div class='row py-20 px-20 px-sm-0 position-relative text-wrap text-break'>
           <div class='col-sm-3 order-first text-white mb-10 mb-sm-0'>
             <div class='position-sticky top-0 pt-20'>
-              {new Date(date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+              {windowsDate(date, { long: false }) || new Date(date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
             </div>
           </div>
           <div class='col-sm-9 text-muted'>
