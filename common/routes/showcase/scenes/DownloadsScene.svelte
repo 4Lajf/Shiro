@@ -19,18 +19,13 @@
   ]
 
   const isDemo = (row) => waitingDemoRows.some((d) => d.anilistId === row.anilistId)
-  // Set only by this scene, and only when the engine had already sent its lists: then it is put back to false.
-  let forcedLoading = false
-
+  // `loadingSession`: true while the download engine has not sent its lists. The scene shows the drawer loaded in its first two
+  // states and starting in the third, whatever the engine is doing (a development app with no download folder yet never finishes
+  // starting: its drawer stayed greyed out, the look of 23:00). Leaving sets it to loaded: an engine still starting sets it again
+  // when its lists come (torrent.js), and putting back "starting" could leave the drawer greyed out for good.
   /** @param {string} id */
   function apply (id) {
-    if (id === 'loading' && !loadingSession.value) {
-      forcedLoading = true
-      loadingSession.set(true)
-    } else if (id !== 'loading' && forcedLoading) {
-      forcedLoading = false
-      loadingSession.set(false)
-    }
+    loadingSession.set(id === 'loading')
     const others = (waitingShows.value || []).filter((row) => !isDemo(row))
     waitingShows.set(id === 'waiting' ? [...waitingDemoRows, ...others] : others)
   }
