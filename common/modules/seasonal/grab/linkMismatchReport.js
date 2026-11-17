@@ -4,6 +4,7 @@
  */
 import { releaseIndexClient } from './releaseIndexClient.js'
 import { createMismatchReporter } from './linkMismatchReportCore.js'
+import { noteLinkMismatch } from './linkMismatch.js'
 
 const SENT_KEY = 'shiru.linkMismatchReports'
 
@@ -20,4 +21,23 @@ const reporter = createMismatchReporter({
 export function reportLinkMismatch (mismatch) {
   if (!releaseIndexClient()) return false
   return reporter.report(mismatch)
+}
+
+/**
+ * A download the app started by itself met a link that answered with another file (open work 8.40, R132): the release's row
+ * says so in the release window as after a click (no pop-up: nobody clicked), and the server is told as a click tells it.
+ * `resolved` is what torrentPayload.js's resolveVerifiedTorrentStagePayload gave back; `hash` the picked release's fingerprint.
+ * Never throws: the download goes on whatever happens here.
+ * @param {{ mismatches?: Array<{ url: string, got: string | null }> } | null | undefined} resolved
+ * @param {string} hash
+ * @returns {import('./linkMismatch.js').LinkMismatch | null} the mismatch told of, or null
+ */
+export function tellLinkMismatch (resolved, hash) {
+  const wrong = resolved?.mismatches?.[0]
+  const expected = String(hash || '').toLowerCase()
+  if (!wrong?.url || !expected) return null
+  const mismatch = { link: wrong.url, got: wrong.got ?? null, expected }
+  try { noteLinkMismatch(mismatch) } catch {}
+  try { reportLinkMismatch(mismatch) } catch {}
+  return mismatch
 }

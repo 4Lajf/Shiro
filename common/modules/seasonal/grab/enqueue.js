@@ -10,6 +10,7 @@ import { getSeasonalSettings } from '../settings.js'
 import { directTorrentMetadataUrls, normalizeTorrentId, selectedTorrentV1InfoHash } from './torrentId.js'
 import { servedTorrentMetadataUrl } from './servedTorrentUrl.js'
 import { resolveVerifiedTorrentStagePayload } from './torrentPayload.js'
+import { tellLinkMismatch } from './linkMismatchReport.js'
 import { servedFileIndexHints } from '../../torrentDelivery.js'
 import { nzbFetchAuth } from './usenetIndexers.js'
 import { nzbDownloadUrl, servedNzbSelection } from './nzbDelivery.js'
@@ -287,6 +288,8 @@ export async function enqueueCandidate ({ item, target, event, matchedEpisode, s
 
     // The release's own .torrent, proven by its info hash, or a magnet for that hash (torrentPayload.js); the worker checks it again.
     const resolved = await resolveVerifiedTorrentStagePayload(torrentID, hash, { directUrls: directMetadataUrls, trackers, title: item.title })
+    // A link that answered with another file is said on the release's row and told to the server, as after a click (8.40, R132).
+    tellLinkMismatch(resolved, hash)
     const stageId = resolved.payload
     if (!stageId) {
       debug('no .torrent or magnet proved to be the picked release; nothing staged', hash, resolved.error)

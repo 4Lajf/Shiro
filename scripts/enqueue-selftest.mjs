@@ -16,7 +16,7 @@ const stubs = {
   '/common/modules/seasonal/settings.js': stub('export const getSeasonalSettings = () => globalThis.__t.seasonalSettings'),
   '/common/modules/torrent.js': stub('const t = globalThis.__t; export const stage = (...a) => t.stage(...a); export const stagingTorrents = t.lists.staging, seedingTorrents = t.lists.seeding, completedTorrents = t.lists.completed, loadedTorrent = t.lists.loaded'),
   '/common/modules/anime/animehash.js': stub('export const getHash = (...a) => globalThis.__t.localHashes'),
-  '/common/modules/seasonal/grab/releaseIndexClient.js': stub('export const releaseIndexClient = () => ({ answer: () => globalThis.__t.answer })'),
+  '/common/modules/seasonal/grab/releaseIndexClient.js': stub('export const releaseIndexClient = () => ({ answer: () => globalThis.__t.answer, postLinkMismatch: async (btih, body) => { globalThis.__t.mismatchPosts.push([btih, body]) } })'),
   '/common/modules/seasonal/grab/usenetIndexers.js': stub('export const nzbFetchAuth = () => ({})'),
   '/common/modules/seasonal/grab/nzbDelivery.js': stub('export const nzbDownloadUrl = () => globalThis.__t.nzbUrl; export const servedNzbSelection = () => globalThis.__t.nzbSelection || null'),
   '/common/modules/seasonal/grab/notify.js': stub('export const notifyGrabReady = async () => {}'),
@@ -48,7 +48,7 @@ const t = globalThis.__t = {
   cached: [], localHashes: [], answer: null, nzbUrl: null, portReady: true, stageThrows: false,
   seasonalSettings: { downloadPath: '', usenet: { enabled: false } },
   folderMay: 'go', folderAsked: [], questions: 0, records: [],
-  inLibrary: [], recorded: [],
+  inLibrary: [], recorded: [], mismatchPosts: [],
   appFolder: 'D:/Downloads', directs: [], directAnswer: { ok: true, path: 'D:/Downloads/Show - 03.mkv', bytes: 5 }, directThrows: false, failedPosts: [],
   lists: { staging: { value: [] }, seeding: { value: [] }, completed: { value: [] }, loaded: { value: {} } },
   seasonal: {
@@ -123,6 +123,27 @@ assert.equal(res.ok, true)
 assert.match(t.staged[0][0], new RegExp(`^magnet:\\?xt=urn:btih:${HASH}&dn=.*&tr=udp`))
 assert.equal(lastRow().link, t.staged[0][0])
 assert.equal(lastRow().status, 'queued')
+assert.deepEqual(t.mismatchPosts, [[HASH, { answeredBtih: null, linkHost: 'nyaa.si' }]], 'an unreadable answer is told as a click tells it')
+
+// The link answers with ANOTHER release's .torrent (open work 8.40, R132): the download goes on with the picked hash's magnet, the
+// release's row in the release window says so as after a click, and the server is told as a click tells it.
+{
+  const { linkMismatches, mismatchOf } = await import('../common/modules/seasonal/grab/linkMismatch.js')
+  const { get } = await import('svelte/store')
+  reset()
+  // The earlier case already told of this release today (once per release per day, linkMismatchReportCore.js): a new day here.
+  t.mismatchPosts = []
+  localStorage.removeItem('shiru.linkMismatchReports')
+  const otherInfo = { ...info, name: 'Other - 03.mkv' }
+  const otherHash = sha1(bencode.encode(otherInfo)).toString('hex')
+  t.fetchBody = new Uint8Array(bencode.encode({ info: otherInfo }))
+  res = await enqueueCandidate({ item, target, event, served })
+  assert.equal(res.ok, true, 'the download is not held back')
+  assert.ok(t.staged[0][0].startsWith(`magnet:?xt=urn:btih:${HASH}&`), "the picked release is what downloads")
+  const said = mismatchOf({ hash: HASH, link: URL_ }, get(linkMismatches))
+  assert.deepEqual(said, { link: URL_, got: otherHash, expected: HASH }, "the release's row carries the line")
+  assert.deepEqual(t.mismatchPosts, [[HASH, { answeredBtih: otherHash, linkHost: 'nyaa.si' }]], 'the server is told once')
+}
 
 // AutoGrab's own folder is passed on.
 reset()
