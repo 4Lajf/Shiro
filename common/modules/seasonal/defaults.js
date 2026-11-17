@@ -13,10 +13,10 @@ export const DEFAULT_SEASONAL = {
    * change of contract — the list becomes a priority order *and* a hard gate for unattended
    * grabs — so it is opt-in.
    *
-   * In both modes the group a show was last played in is a gate for unattended grabs, not a
-   * preference (`groupLadderAt`): while it is absent the episode waits, a hand grab opens the
-   * search modal, and an automatic one reaches the pending-decisions banner 24 hours after the
-   * episode aired. AutoGrab never silently takes another group; only the ladder may widen.
+   * Settings shows it as the "Last group" setting (owner R334, R495; "One after another" folded in, R426): `equivalent` is
+   * "Prefer" (the group a show was last taken in is waited for `lastGroupWaitMins` after the episode airs, then any good
+   * download is taken, listed or not); `ladder` is "Always wait" (only your groups are taken; the pending-decisions banner
+   * asks 24 hours after the episode aired).
    *
    * @type {'equivalent' | 'ladder'}
    */
@@ -29,6 +29,12 @@ export const DEFAULT_SEASONAL = {
    * and lose the lock entirely.
    */
   groupLadderStepMins: 180,
+  /**
+   * The "Last group" setting's wait (Settings, Releases; owner 2026-11-13 R334: "the default being 1h"): under "Prefer"
+   * (`groupPriority: 'equivalent'`), minutes after an episode airs during which an automatic download waits for the group the show
+   * was last taken in; after it any good download is taken (`grabPrefs.js` `lastGroupWait`). The app's own: never sent to the server.
+   */
+  lastGroupWaitMins: 60,
   /** Fansub groups AutoGrab never accepts (unless a per-show preferredGroup overrides). */
   blacklistGroups: [],
   /**

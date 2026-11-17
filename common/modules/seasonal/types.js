@@ -10,6 +10,8 @@
  *   unattended grabs: no other group is taken while it is absent.
  * @property {number} [groupLadderStepMins] Minutes after an episode airs before the next
  *   ladder rung joins the admissible set. Only read when `groupPriority` is `ladder`.
+ * @property {number} [lastGroupWaitMins] Minutes after an episode airs that an automatic download waits for the show's last group
+ *   under "Prefer" (`groupPriority` `equivalent`); default 60. Read by the app only (`grabPrefs.js` `lastGroupWait`).
  * @property {string[]} [blacklistGroups]
  * @property {string[]} [trustedGroups] Groups the user trusts by the name in the release (sent to the server, rankPrefs.js); not a
  *   Nyaa account. Trusted is a Nyaa trusted uploader, a release listed on SeaDex (owner 2026-11-06: "SeaDex is trusted") or one of

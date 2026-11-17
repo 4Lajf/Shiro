@@ -97,19 +97,48 @@
   />
 </SettingCard>
 
-<SettingCard title="Group Order" description="All equal: any of your groups is fine. One after another: Shiru waits for the first group, then also accepts the second, and so on.">
-  <select
-    id="group-priority-mode"
-    class="form-control bg-dark w-160 mw-full text-truncate"
-    value={settings.seasonal.groupPriority || 'equivalent'}
-    on:change={(e) => {
-      settings.seasonal.groupPriority = /** @type {any} */ (e.currentTarget.value)
-      persist()
-    }}
-  >
-    <option value="equivalent">All equal</option>
-    <option value="ladder">One after another</option>
-  </select>
+<SettingCard title="Last group" description="Wait for the group you used last, or prefer it and take another good download after a while.">
+  <!-- Owner R334 / R495; "Group Order: One after another" folded in (R426): "Always wait" is the group ladder (only your groups),
+       "Prefer" waits `lastGroupWaitMins` (default 1 hour) for the last group, then takes any good download. -->
+  <div class="d-flex flex-wrap align-items-center">
+    <select
+      id="group-priority-mode"
+      class="form-control bg-dark w-160 mw-full text-truncate"
+      aria-label="Last group"
+      value={settings.seasonal.groupPriority || 'equivalent'}
+      on:change={(e) => {
+        settings.seasonal.groupPriority = /** @type {any} */ (e.currentTarget.value)
+        persist()
+      }}
+    >
+      <option value="ladder">Always wait</option>
+      <option value="equivalent">Prefer</option>
+    </select>
+    {#if (settings.seasonal.groupPriority || 'equivalent') !== 'ladder'}
+      <label class="ml-15 mb-0 mr-10" for="last-group-wait">Wait</label>
+      <div class="input-group w-150 mw-full">
+        <input
+          id="last-group-wait"
+          class="form-control text-right bg-dark"
+          type="number"
+          min="0"
+          max="168"
+          step="0.5"
+          value={(settings.seasonal.lastGroupWaitMins ?? DEFAULT_SEASONAL.lastGroupWaitMins) / 60}
+          on:change={(e) => {
+            const n = Number(e.currentTarget.value)
+            settings.seasonal.lastGroupWaitMins = Number.isFinite(n) && n >= 0
+              ? Math.min(10080, Math.round(n * 60))
+              : DEFAULT_SEASONAL.lastGroupWaitMins
+            persist()
+          }}
+        />
+        <div class="input-group-append">
+          <span class="input-group-text bg-dark">h</span>
+        </div>
+      </div>
+    {/if}
+  </div>
 </SettingCard>
 
 {#if settings.seasonal.groupPriority === 'ladder'}

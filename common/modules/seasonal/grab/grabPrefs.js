@@ -1,6 +1,6 @@
 /**
- * The viewer's own AutoGrab preferences read off the settings and the continuity record: the group a show is held to, and the quiet
- * hours. Not a judge: what the server ranks with is `rankPrefs.js`; this is what the app itself reads to ask (`lastUsed`), to state the
+ * The viewer's own AutoGrab preferences read off the settings and the continuity record: the group a show is held to, the wait for
+ * the last group (`lastGroupWait`), and the quiet hours. Not a judge: what the server ranks with is `rankPrefs.js`; this is what the app itself reads to ask (`lastUsed`), to state the
  * group on a poster (`groupTip.js`) and to stay quiet at night (`notify.js`, the poll).
  *
  * **Not a pure module.** `lastGroupFor` reads `localStorage`; Node selftests get it from `scripts/shiru-node-hooks.mjs`.
@@ -54,6 +54,62 @@ export function configuredGroup (target, settings) {
   const pinned = String(scoped || '').trim()
   if (pinned) return pinned
   return String(lastGroupFor(target?.anilistId)?.group || '').trim()
+}
+
+/** The wait for the last group when the setting holds none (owner 2026-11-13, R334: "the default being 1h"). */
+export const LAST_GROUP_WAIT_DEFAULT_MINS = 60
+/** The longest wait the setting takes: a week, the server's own ceiling for a group wait (`groupLadderStepMins`). */
+export const LAST_GROUP_WAIT_MAX_MINS = 10080
+
+/**
+ * The wait for the last group, in minutes, as the setting holds it (`lastGroupWaitMins`): whole minutes from 0 to a week; anything
+ * else is the default hour.
+ * @param {{ lastGroupWaitMins?: unknown } | null | undefined} settings
+ */
+export function lastGroupWaitMins (settings) {
+  const raw = settings?.lastGroupWaitMins
+  const n = raw == null || raw === '' ? NaN : Number(raw)
+  return Number.isFinite(n) && n >= 0 ? Math.min(LAST_GROUP_WAIT_MAX_MINS, Math.round(n)) : LAST_GROUP_WAIT_DEFAULT_MINS
+}
+
+/**
+ * The "Last group" setting of automatic downloads (owner 2026-11-13 R334, its words R495, "One after another" folded into it R426):
+ * - "Prefer" (`groupPriority: 'equivalent'`, the default): the group the show was last taken in is waited for until the wait after
+ *   the episode aired is over; then any good download is taken, listed or not.
+ * - "Always wait" (`groupPriority: 'ladder'`): only your groups are taken, however long that takes (the server's group ladder; the
+ *   pending-decisions banner asks after a day). The wait is not read.
+ *
+ * `waiting`: under "Prefer", the wait holds now (the show has a last group, the episode's airing time is known and the wait after it
+ * is not over). A show with no last group, or an episode with no known airing time (an old show), has no wait. The wait is the
+ * app's own (`lastGroupWaitMins`, never sent to the server). Pure: the clock is given.
+ * @param {{ lastGroup?: string, airedAt?: unknown, settings?: { groupPriority?: string, lastGroupWaitMins?: unknown } | null, now?: number }} [o]
+ *   `lastGroup`: `groupPreferencesFor(...).lastPlayedGroup`; `airedAt`: when the episode aired, in ms
+ * @returns {{ mode: 'prefer' | 'wait', waiting: boolean, until: number | null }}
+ */
+export function lastGroupWait ({ lastGroup = '', airedAt = null, settings = null, now = Date.now() } = {}) {
+  const mode = settings?.groupPriority === 'ladder' ? 'wait' : 'prefer'
+  const aired = Number(airedAt)
+  if (mode === 'wait' || !String(lastGroup || '').trim() || !Number.isFinite(aired) || aired <= 0) return { mode, waiting: false, until: null }
+  const until = aired + lastGroupWaitMins(settings) * 60_000
+  return { mode, waiting: now < until, until }
+}
+
+/**
+ * The "Last group" setting's wait (owner 2026-11-13 R334, R495, R426): under "Prefer", an automatic download of another group than the
+ * one the show was last taken in waits until the wait after the episode aired is over (`lastGroupWaitMins`, 1 hour by default), and is
+ * recorded meanwhile as a `wrong_group` hold with its end (`heldUntil`), which the pending-decisions banner does not ask about. A
+ * download by hand, a second download beside one, and the last group's own release are never held. null when nothing is held.
+ * @param {any} target @param {{ group?: string | null, item?: any }} delivery @param {any} settings @param {number} [now]
+ * @returns {{ reason: 'wrong_group', detail: { cause: string, waitingFor: string, heldUntil: number, transient: true } } | null}
+ */
+export function lastGroupHold (target, delivery, settings, now = Date.now()) {
+  if (target?.userInitiated || target?.beside) return null
+  const lastGroup = groupPreferencesFor(target, settings).lastPlayedGroup
+  const wait = lastGroupWait({ lastGroup, airedAt: target?.airedAt, settings, now })
+  if (!wait.waiting || wait.until == null) return null
+  const group = String(delivery?.group || delivery?.item?.releaseGroup || '').trim()
+  if (group && foldGroupFamily(group) === foldGroupFamily(lastGroup)) return null
+  return { reason: 'wrong_group', detail: { cause: 'last_group_wait', waitingFor: lastGroup, heldUntil: wait.until, transient: true } }
 }
 
 /**

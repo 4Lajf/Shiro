@@ -2,7 +2,7 @@ import { writable } from 'simple-store-svelte'
 import { SEASONAL } from '@/modules/bridgeShiru.js'
 import { getSeasonalSettings, seasonalSettings } from '../settings.js'
 import { buildGrabWorkQueue } from './workQueue.js'
-import { inQuietHours, msUntilQuietEnds, groupPreferencesFor } from './grabPrefs.js'
+import { inQuietHours, msUntilQuietEnds, groupPreferencesFor, lastGroupHold } from './grabPrefs.js'
 import { servedDeliveryFor, rankedDeliveryFor, foreignOnlyMatches, servedPrivatelyAvailable } from './servedDelivery.js'
 import { rankPrefsFor, picksDifferently } from './rankPrefs.js'
 import { DEFAULT_SEASONAL } from '../defaults.js'
@@ -410,6 +410,8 @@ async function rankCached (indexClient, target, prefs, answer, rows) {
  * @param {any} indexClient @param {{ privatelyAvailable?: any[] }} extra
  */
 async function preflightAndTake (target, delivery, stats, indexClient, extra) {
+  const held = lastGroupHold(target, delivery, getSeasonalSettings())
+  if (held) return recordRefusal(target, held, stats, { privatelyAvailable: extra.privatelyAvailable })
   const pre = await servedPreflight({ item: delivery.item, rows: indexClient.rows(target), existence: (btih) => indexClient.existence(btih) })
   if (!pre.take) return recordRefusal(target, { reason: pre.reason, detail: pre.detail }, stats, { privatelyAvailable: extra.privatelyAvailable })
   return takeServedDelivery(target, delivery, stats, extra)
