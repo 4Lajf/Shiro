@@ -770,16 +770,31 @@
       order: 3;
       flex: 1 0 100%;
     }
+    /* !important: the tabs carry the helper class flex-nowrap, which forces no wrapping (the look of 17 Nov 19:00). */
     .tabs-slot :global(.status-tabs) {
-      flex-wrap: wrap;
+      flex-wrap: wrap !important;
       overflow-x: visible;
       row-gap: 0.4rem;
     }
     .list-scroll {
       overflow-x: auto;
     }
+    /* One grid for the head and every row (each a subgrid of it), its title column as wide as the longest title and the line
+       under it: nothing ends in "..." (the look of 17 Nov 19:00); the list scrolls sideways instead. Rows are laid out even off
+       screen here, so every title counts. */
     .library-list {
-      min-width: 64rem;
+      display: grid;
+      grid-template-columns: max-content minmax(10rem, 1fr) 8rem 7rem 6rem;
+      width: max-content;
+      min-width: 100%;
+    }
+    .library-head,
+    .library-list :global(.library-row) {
+      grid-template-columns: subgrid;
+      grid-column: 1 / -1;
+    }
+    .library-list :global(.library-row) {
+      content-visibility: visible;
     }
   }
   .storage-line {
