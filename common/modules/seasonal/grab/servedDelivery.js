@@ -46,16 +46,6 @@ function dangerousIn (files, extra = null) {
  *   | { decision: 'refuse', reason: string, detail?: any } | { decision: 'rank', reason: string }}
  */
 /**
- * The server's own words for "nothing was taken", the ONE reader of them: its sentence (`message`: which groups are waited
- * for, the private tracker), the groups by name (`waitingFor`) and when the wait ends (`heldUntil`, as a time in ms). The
- * episode's own file carries them in `answer.detail`, a list's pick in `pick.detail` (server round 12; half-built audit HB16:
- * before, the pick's words were dropped and no path kept the end of the wait, which pendingDecisions.js reads). Only what the
- * server stated is returned; a missing field is left out, never made up.
- * @param {any} detail the server's `detail` object
- * @returns {{ message?: string, waitingFor?: string, heldUntil?: number }}
- */
-
-/**
  * A Usenet post's proven files as the app hands them on: `{ index, path }`, and the server's note of what a file holds when it
  * gives one (`joined`, a file of several episodes; 5.28), as a torrent's proven file keeps it.
  * @param {any} files the served `nzbSelectedFiles`
@@ -66,6 +56,15 @@ function usenetProvenFiles (files) {
     ...(f && typeof f === 'object' && f.joined && typeof f.joined === 'object' ? { joined: f.joined } : {}) }))
 }
 
+/**
+ * The server's own words for "nothing was taken", the ONE reader of them: its sentence (`message`: which groups are waited
+ * for, the private tracker), the groups by name (`waitingFor`) and when the wait ends (`heldUntil`, as a time in ms). The
+ * episode's own file carries them in `answer.detail`, a list's pick in `pick.detail` (server round 12; half-built audit HB16:
+ * before, the pick's words were dropped and no path kept the end of the wait, which pendingDecisions.js reads). Only what the
+ * server stated is returned; a missing field is left out, never made up.
+ * @param {any} detail the server's `detail` object
+ * @returns {{ message?: string, waitingFor?: string, heldUntil?: number }}
+ */
 export function serverWords (detail) {
   if (!detail || typeof detail !== 'object') return {}
   /** @type {{ message?: string, waitingFor?: string, heldUntil?: number }} */
