@@ -34,7 +34,8 @@ const out = { at: new Date().toString(), commit: arg('--commit', ''), scenes: []
 const note = (s) => { out.notes.push(s); console.error(`note ${s}`) }
 // Its own temp folder: otherwise the download folder is D:\tmp\webtorrent, which holds real files on this PC (handbook 04 f, step 5).
 const OWN_TMP = mkdtempSync(join(tmpdir(), 'shiru-uikit-walk-'))
-const A = await launch(BUILD, { cwd: OWN_TMP, env: { TMP: OWN_TMP, TEMP: OWN_TMP } })
+// NODE_ENV development: launch() sets production unless told, and the side bar shows the UI Kit only in development.
+const A = await launch(BUILD, { cwd: OWN_TMP, env: { TMP: OWN_TMP, TEMP: OWN_TMP, NODE_ENV: 'development' } })
 
 let pics = 0
 async function picture (name) {
