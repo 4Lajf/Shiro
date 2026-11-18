@@ -9,6 +9,23 @@ import { cleanFileName } from '@/modules/anime/cleanFileName.js'
 import Debug from 'debug'
 const debug = Debug('ui:animeresolver')
 
+/**
+ * The original app's per-show name rules (c44d11e2), only for the shows our general naming finds no show for: measured 18 Nov with
+ * real release names against AniList, each of these names found nothing before its rule and the right show with it. The original's
+ * All Works Maid rule is left out: the names it rewrites were already found. Applied after cleanFileName (shared with the server, so
+ * not changed here), which has already folded the period and double space the original's Tai-Ari rule expected: hence its `\.?`.
+ * @param {string} name
+ */
+export function showNameRules (name) {
+  if (name.match(/Toukutsu Ou/i)) name = name.replace(/Toukutsu Ou/i, 'Tomb Raider King') // Tomb Raider King fix...
+  if (name.match(/Yoroi Shin Den Samurai Troopers/i)) name = name.replace(/Yoroi Shin Den Samurai Troopers/i, 'Yoroi-Shinden Samurai Troopers') // Yoroi-Shinden Samurai Troopers fix...
+  if (name.match(/Tai-Ari deshita\.? Ojousama wa Kakutou Game nante Shinai/i)) name = name.replace(/Tai-Ari deshita\.? Ojousama wa Kakutou Game nante Shinai/i, 'Young Ladies Don\'t Play Fighting Games') // Young Ladies Don't Play Fighting Games fix...
+  if (name.match(/Suterare Seijo no Isekai/i) && (name.match(/Gohan Tabi/i) || !name.match(/Kakure Skill/i))) name = name.replace(/Gohan Tabi/i, 'Gohantabi').replace('Gohan Tabi', 'Gohan Tabi: Kakure Skill de Camping Car wo Shoukan shimashita') // The Forsaken Saintess and her Foodie Roadtrip in Another World fix...
+  if (name.match(/Futsutsuka na Akujo dewa/i)) name = name.replace(/Futsutsuka na Akujo dewa/i, 'Futsutsuka na Akujo de wa') // Though I Am an Inept Villainess fix...
+  if (name.match(/wa Tensei shitemo Kenka ga Shitai/i)) name = name.replace(/Hanaorisan/i, 'Hanaori-san').replace(/Hanaori san/i, 'Hanaori-san').replace(/Hanaori-san wa Tensei shitemo Kenka ga Shitai/i, 'Hanaori-san Still Wants to Fight in the Next Life') // Hanaori-san Still Wants to Fight in the Next Life fix...
+  return name
+}
+
 const postfix = {
   1: 'st', 2: 'nd', 3: 'rd'
 }
@@ -258,7 +275,8 @@ export default new class AnimeResolver {
    * @returns {*}
    */
   cleanFileName(fileName) {
-    return cleanFileName(fileName)
+    const cleaned = cleanFileName(fileName)
+    return typeof cleaned === 'string' ? showNameRules(cleaned) : cleaned?.map(showNameRules)
   }
 
   /**
