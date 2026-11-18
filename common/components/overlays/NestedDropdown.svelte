@@ -504,7 +504,7 @@
           {#each stack as panel, panelIndex (panelIndex)}
             <div class='nd-slide flex-shrink-0 mw-0' style='width: {renderPanelWidth}rem;' aria-hidden={panelIndex !== depth ? true : undefined}>
               <ul role='menu' class='nd-list overflow-y-auto overflow-x-hidden mw-0 py-5 m-0' class:sliding={isSliding}>
-                {#each filterItems(panel.items) as item, itemIndex (item.type === 'separator' ? `separator-${itemIndex}` : (item.label ?? `item-${itemIndex}`))}
+                {#each filterItems(panel.items) as item, itemIndex (item.type === 'separator' ? `separator-${itemIndex}` : `${item.label ?? 'item'}-${itemIndex}`)}
                   {#if item.type === 'separator'}
                     <li class='nd-separator my-5 mx-0' role='separator' />
                   {:else if item.type === 'input'}
