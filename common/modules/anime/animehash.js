@@ -1,6 +1,7 @@
 import { cache, caches } from '@/modules/cache.js'
 import { loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents, stagedTargetMemory } from '@/modules/torrent.js'
 import { writable } from 'simple-store-svelte'
+import { equalsIgnoreCase } from '@/modules/util.js'
 import { torrentMediaIdForFiles } from '@/modules/torrentEpisodes.js'
 import { playGuessRefuted } from '@/modules/anime/playGuess.js'
 import { provenSpan, spanHolds, proofsAgree, recordHoldsEpisode, provenFileOf, provenPaths, keptPastExpiry } from '@/modules/anime/joinedFile.js'
@@ -60,11 +61,11 @@ function pushFiles(files, data) {
 }
 
 export function setHash(hash, data) {
-    const existing = hashes.value.find(item => item.hash === hash)
+    const existing = hashes.value.find(item => equalsIgnoreCase(item.hash, hash))
     if (existing) {
         if (data.fileHash) {
             const files = existing.files || []
-            const existingFile = files.find(item => item.fileHash === data.fileHash)
+            const existingFile = files.find(item => equalsIgnoreCase(item.fileHash, data.fileHash))
             const protectedRuntimeProof = !!(existingFile?.seasonalRuntimeVerified && !data.locked && !data.seasonalRuntimeVerified)
             // A runtime-verifed seasonal child is stricter evidence than the filename parser.
             // Keep it stable across MediaHandler rescans; a user-locked correction remains the
@@ -265,7 +266,7 @@ export const provenFileAtPath = (diskPath) => provenFileLookup()(diskPath)
  * @returns {boolean} whether a guess was dropped
  */
 export function dropRefutedPlayGuess (hash, videoCount) {
-  const item = hashes.value.find((entry) => entry.hash === hash)
+  const item = hashes.value.find((entry) => equalsIgnoreCase(entry.hash, hash))
   if (!item || !playGuessRefuted(item, item.files, videoCount)) return false
   delete item.episode
   delete item.episodeRange
@@ -278,22 +279,24 @@ export function getHash(mediaId, data, ignoreCached = false, ignoreExpiry = fals
   const fileOnly = !!data?.fileOnly
   const seasonalRuntimeVerifiedOnly = !!data?.seasonalRuntimeVerifiedOnly
   const requestedEpisode = Number.isFinite(Number(data?.episode)) ? Number(data.episode) : data?.episode
-  const loadedHash = loadedTorrent.value?.infoHash
-  const seedingHashes = new Set(seedingTorrents.value.map(torrent => torrent.infoHash).filter(Boolean))
-  const stagingHashes = new Set(stagingTorrents.value.map(torrent => torrent.infoHash).filter(Boolean))
-  const completedHashes = new Set(completedTorrents.value.map(torrent => torrent.infoHash).filter(Boolean))
+  // Hashes are compared without regard to the case of their letters (the original app's e248ea73).
+  const lower = (hash) => typeof hash === 'string' ? hash.toLowerCase() : hash
+  const loadedHash = lower(loadedTorrent.value?.infoHash)
+  const seedingHashes = new Set(seedingTorrents.value.map(torrent => lower(torrent.infoHash)).filter(Boolean))
+  const stagingHashes = new Set(stagingTorrents.value.map(torrent => lower(torrent.infoHash)).filter(Boolean))
+  const completedHashes = new Set(completedTorrents.value.map(torrent => lower(torrent.infoHash)).filter(Boolean))
   const availableHashes = ignoreCached ? null : new Set([...completedHashes, ...stagingHashes, ...seedingHashes, loadedHash].filter(Boolean))
   const getPriority = (hash) => {
-    if (hash === loadedHash) return 0
-    if (seedingHashes.has(hash)) return 1
-    if (stagingHashes.has(hash)) return 2
-    if (completedHashes.has(hash)) return 3
+    if (equalsIgnoreCase(hash, loadedHash)) return 0
+    if (seedingHashes.has(lower(hash))) return 1
+    if (stagingHashes.has(lower(hash))) return 2
+    if (completedHashes.has(lower(hash))) return 3
     return 4
   }
 
   const foundHashes = []
   const cacheDuration = cache.getMedia(mediaId)?.status === 'FINISHED' ? 7 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000
-  const filtered = ignoreCached ? hashes.value : hashes.value.filter(item => availableHashes.has(item.hash) || (item.files?.length && item.files.some(file => availableHashes.has(file.fileHash))))
+  const filtered = ignoreCached ? hashes.value : hashes.value.filter(item => availableHashes.has(lower(item.hash)) || (item.files?.length && item.files.some(file => availableHashes.has(lower(file.fileHash)))))
   for (const item of filtered) {
     let matchFound = false
     // A torrent root and the historical "semi file" form only prove a swarm association.
@@ -329,11 +332,11 @@ export function getHash(mediaId, data, ignoreCached = false, ignoreExpiry = fals
 }
 
 export function getId(hash, data, ignoreExpiry = false) {
-    const item = hashes.value.find(entry => entry.hash === hash || entry.files?.some(file => file.fileHash === hash))
+    const item = hashes.value.find(entry => equalsIgnoreCase(entry.hash, hash) || entry.files?.some(file => equalsIgnoreCase(file.fileHash, hash)))
     if (!item) return null
     if (!data.fileHash && (ignoreExpiry || item.locked || (item.updatedAt >= Date.now() - (cache.getMedia(item.mediaId)?.status === 'FINISHED' ? 7 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000)))) return item // No fileHash: use top-level match
     else if (Array.isArray(item.files)) { // fileHash exists: try to find matching file
-        const file = item.files.find(file => file.fileHash === data.fileHash)
+        const file = item.files.find(file => equalsIgnoreCase(file.fileHash, data.fileHash))
         if (file && (ignoreExpiry || file.locked || keptPastExpiry(file) || (file.updatedAt >= Date.now() - (cache.getMedia(file.mediaId)?.status === 'FINISHED' ? 7 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000)))) return file
     }
     return null

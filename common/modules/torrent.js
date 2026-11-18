@@ -6,7 +6,7 @@ import { SUPPORTS } from '@/modules/support.js'
 import { status } from '@/modules/networking.js'
 import { writable } from 'simple-store-svelte'
 import { toast } from 'svelte-sonner'
-import { capitalize } from '@/modules/util.js'
+import { capitalize, equalsIgnoreCase } from '@/modules/util.js'
 import { plainTorrentNotice } from '@/modules/plainWords.js'
 import { askLinkDownload, ownDownload } from '@/modules/linkDownload.js'
 import { showLinkQuestion } from '@/modules/linkQuestion.js'
@@ -330,10 +330,10 @@ connectTorrentPort().then(() => {
     if (!torrents.includes(detail)) {
       cache.setEntry(caches.GENERAL, 'stagingTorrents', Array.from(new Set([...torrents, detail])))
     }
-    const found = structuredClone(seedingTorrents.value.find(torrent => torrent.infoHash === detail) || completedTorrents.value.find(torrent => torrent.infoHash === detail))
+    const found = structuredClone(seedingTorrents.value.find(torrent => equalsIgnoreCase(torrent.infoHash, detail)) || completedTorrents.value.find(torrent => equalsIgnoreCase(torrent.infoHash, detail)))
     deduplicate(detail, 'seedingTorrents', 'completedTorrents')
-    if (loadedTorrent.value?.infoHash === detail) loadedTorrent.update(() => ({}))
-    if (found) (found.incomplete ? stagingTorrents : seedingTorrents).update(prev => [found, ...prev.filter(torrent => torrent.infoHash !== detail)])
+    if (equalsIgnoreCase(loadedTorrent.value?.infoHash, detail)) loadedTorrent.update(() => ({}))
+    if (found) (found.incomplete ? stagingTorrents : seedingTorrents).update(prev => [found, ...prev.filter(torrent => !equalsIgnoreCase(torrent.infoHash, detail))])
   })
 
   TORRENT.onSeed(detail => {
@@ -354,8 +354,8 @@ connectTorrentPort().then(() => {
     const torrents = cache.getEntry(caches.GENERAL, 'completedTorrents') || []
     if (!torrents.includes(detail?.infoHash)) cache.setEntry(caches.GENERAL, 'completedTorrents', Array.from(new Set([...torrents, detail.infoHash])))
     deduplicate(detail?.infoHash, 'stagingTorrents', 'seedingTorrents')
-    if (loadedTorrent.value?.infoHash === detail.infoHash) loadedTorrent.update(() => ({}))
-    completedTorrents.update(prev => [detail, ...prev.filter(torrent => torrent.infoHash !== detail.infoHash)])
+    if (equalsIgnoreCase(loadedTorrent.value?.infoHash, detail.infoHash)) loadedTorrent.update(() => ({}))
+    completedTorrents.update(prev => [detail, ...prev.filter(torrent => !equalsIgnoreCase(torrent.infoHash, detail.infoHash))])
   })
 
   TORRENT.onCompletedStats(detail => {
@@ -407,7 +407,7 @@ export async function add(torrentID, search, hash, magnet, base64 = false) {
     // from the download list names its file itself (`fileHash`); its episode label can be wrong.
     const asked = search?.delivery?.opts || (search?.media?.format ? manualDeliveryOpts(search) : undefined)
     const episodes = stagedEpisodeList(search?.delivery?.episodes, search?.fileHash ? undefined : search?.episode)
-    TORRENT.stream(torrentID, (hash === torrentID && torrentID) || false, magnet, base64, search ? { ...(asked || {}), episodes } : undefined)
+    TORRENT.stream(torrentID, (equalsIgnoreCase(hash, torrentID) && torrentID) || false, magnet, base64, search ? { ...(asked || {}), episodes } : undefined)
   }
 }
 /**
@@ -500,12 +500,12 @@ export function holdsADownload () {
 
 /** A finished or seeding card joins the downloading list at once, before the worker lists it there (`resumedAt`, `onStats`). */
 function showAsDownloading (hash) {
-  const existingTorrent = seedingTorrents.value.find(torrent => torrent.infoHash === hash) || completedTorrents.value.find(torrent => torrent.infoHash === hash)
+  const existingTorrent = seedingTorrents.value.find(torrent => equalsIgnoreCase(torrent.infoHash, hash)) || completedTorrents.value.find(torrent => equalsIgnoreCase(torrent.infoHash, hash))
   if (!existingTorrent) return
   resumedAt.set(hash, Date.now())
   stagingTorrents.update(list => [...list, existingTorrent])
-  seedingTorrents.update(torrents => torrents.filter(torrent => torrent.infoHash !== hash))
-  completedTorrents.update(torrents => torrents.filter(torrent => torrent.infoHash !== hash))
+  seedingTorrents.update(torrents => torrents.filter(torrent => !equalsIgnoreCase(torrent.infoHash, hash)))
+  completedTorrents.update(torrents => torrents.filter(torrent => !equalsIgnoreCase(torrent.infoHash, hash)))
 }
 export async function unload(torrent, hash, force = false) {
   if (torrent) {
@@ -529,7 +529,7 @@ export async function untrack(hash, opts = {}) {
     // The command is asynchronous across the MessagePort. Invalidate before posting it so a
     // buffered old File#done mapping cannot land in the gap before `onUntrack` returns.
     forgetSeasonalProofRun(hash)
-    if (loadedTorrent.value?.infoHash === hash) {
+    if (equalsIgnoreCase(loadedTorrent.value?.infoHash, hash)) {
       files.value = []
       media.value = { ...media.value, display: true } // set display to true to allow the 'Last Watched' button to remain on the SideBar.
     }
@@ -554,7 +554,7 @@ export function resume (hash) {
   debug('Resuming torrent', hash)
   TORRENT.resume(hash)
   // A paused download is already in its list; one from the finished list is loaded again by the worker.
-  if (completedTorrents.value.some(torrent => torrent.infoHash === hash)) showAsDownloading(hash)
+  if (completedTorrents.value.some(torrent => equalsIgnoreCase(torrent.infoHash, hash))) showAsDownloading(hash)
 }
 
 /**
@@ -623,15 +623,15 @@ function deduplicate(hash, ..._caches) {
   const cacheList = _caches.length ? _caches : ['stagingTorrents', 'seedingTorrents', 'completedTorrents']
   for (const cacheName of cacheList) {
     const list = cache.getEntry(caches.GENERAL, cacheName) || []
-    const filtered = list.filter(h => h !== hash)
+    const filtered = list.filter(h => !equalsIgnoreCase(h, hash))
     if (filtered.length !== list.length) {
       debug(`Detected duplicate torrent in: ${cacheName}`)
       cache.setEntry(caches.GENERAL, cacheName, filtered)
     }
   }
-  if (_caches.includes('stagingTorrents') || !_caches.length) stagingTorrents.update(arr => arr.filter(torrent => torrent.infoHash !== hash))
-  if (_caches.includes('seedingTorrents') || !_caches.length) seedingTorrents.update(arr => arr.filter(torrent => torrent.infoHash !== hash))
-  if (_caches.includes('completedTorrents') || !_caches.length) completedTorrents.update(arr => arr.filter(torrent => torrent.infoHash !== hash))
+  if (_caches.includes('stagingTorrents') || !_caches.length) stagingTorrents.update(arr => arr.filter(torrent => !equalsIgnoreCase(torrent.infoHash, hash)))
+  if (_caches.includes('seedingTorrents') || !_caches.length) seedingTorrents.update(arr => arr.filter(torrent => !equalsIgnoreCase(torrent.infoHash, hash)))
+  if (_caches.includes('completedTorrents') || !_caches.length) completedTorrents.update(arr => arr.filter(torrent => !equalsIgnoreCase(torrent.infoHash, hash)))
 }
 
 function setupTorrentClient() {
