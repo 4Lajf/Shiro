@@ -1,5 +1,5 @@
 import { join } from 'path'
-import { mkdir, readFile, writeFile, unlink, access, readdir } from 'fs/promises'
+import { mkdir, readFile, writeFile, unlink, access, readdir, truncate } from 'fs/promises'
 import parseTorrent from 'parse-torrent'
 import bencode from 'bencode'
 import { protectWritePlace } from './writePlaces.js'
@@ -66,6 +66,7 @@ export default class Cache {
     const path = join(await this.cacheFolder, key)
     try {
       await writeFile(path, buffer, { mode: 0o666, flag: 'r+' })
+      await truncate(path, buffer.length) // 'r+' keeps an older, longer entry's tail: a shorter one would not read back
     } catch (error) {
       if (error.code === 'ENOENT') {
         try {
