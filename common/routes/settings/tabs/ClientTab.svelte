@@ -47,7 +47,7 @@
   }
 </script>
 <h4 class='mb-10 font-weight-bold'>Downloads</h4>
-<SettingCard title='Download Location' description={settings.torrentPathNew ? 'Where episodes are saved.' : `Where episodes are saved. No folder is chosen: downloads go to a temporary folder${$temporaryFolder ? ` (${$temporaryFolder})` : ''}, where your system or a clean-up tool can delete them. Choose your own folder to keep them.`}>
+<SettingCard title='Download location' description={settings.torrentPathNew ? 'Where episodes are saved.' : `Where episodes are saved. No folder is chosen: downloads go to a temporary folder${$temporaryFolder ? ` (${$temporaryFolder})` : ''}, where your system or a clean-up tool can delete them. Choose your own folder to keep them.`}>
   <div class='d-flex flex-column gap-10 mw-100 w-400'>
     <div class='input-group flex-nowrap'>
       <div class='input-group-prepend'>
@@ -62,19 +62,19 @@
     <button type='button' use:click={() => { settings.torrentPathNew = undefined; if (SUPPORTS.isAndroid) toast.dismiss() }} disabled={!settings.torrentPathNew} class='btn btn-danger px-10 d-flex align-items-center justify-content-center text-nowrap'><Eraser size='1.8rem' /><span class='ml-5'>Use the default folder</span></button>
   </div>
 </SettingCard>
-<SettingCard title='Persist Files' description='Keep episodes you only played. When off, they are deleted once you play something else. Downloads you queued are always kept.'>
+<SettingCard title='Persist files' description='Keep episodes you only played. When off, they are deleted once you play something else. Downloads you queued are always kept.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='torrent-persist' bind:checked={settings.torrentPersist} />
     <label for='torrent-persist'>{settings.torrentPersist ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Streamed Download' description="From a download that holds many episodes, download only the episode you're watching.">
+<SettingCard title='Streamed download' description="From a download that holds many episodes, download only the episode you're watching.">
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='torrent-streamed-download' bind:checked={settings.torrentStreamedDownload} />
     <label for='torrent-streamed-download'>{settings.torrentStreamedDownload ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Resume the Last Download at Start' description='Carry on with the last download when the app starts.'>
+<SettingCard title='Resume the last download at start' description='Carry on with the last download when the app starts.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='disable-torrent-autoload' checked={!settings.disableStartupTorrent} on:change={(e) => { settings.disableStartupTorrent = !e.currentTarget.checked }} />
     <label for='disable-torrent-autoload'>{settings.disableStartupTorrent ? 'Off' : 'On'}</label>
@@ -84,7 +84,7 @@
 <LibraryFoldersSetting bind:settings />
 
 <h4 class='mb-10 font-weight-bold'>Connection</h4>
-<SettingCard title='Transfer Speed Limit' description='Highest download and upload speed. 0 is no limit.'>
+<SettingCard title='Transfer speed limit' description='Highest download and upload speed. 0 is no limit.'>
   <div class='input-group w-150 mw-full'>
     <ClampedNumber bind:bindTo={settings.torrentSpeed} min={0} max={500} step={1} class='form-control text-right bg-dark'/>
     <div class='input-group-append'>
@@ -92,16 +92,16 @@
     </div>
   </div>
 </SettingCard>
-<SettingCard title='Max Connections' description="How many other people's computers to connect to per download. More is faster but can overload your router.">
+<SettingCard title='Max connections' description="How many other people's computers to connect to per download. More is faster but can overload your router.">
   <ClampedNumber bind:bindTo={settings.maxConns} min={1} max={512} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
 </SettingCard>
 <SettingCard title={WORDS.seedingLimit} description='Share at most this many finished downloads. The ones the fewest other people share keep sharing; the rest stop uploading but stay on your disk. 0 is no limit.'>
   <ClampedNumber bind:bindTo={settings.seedingLimit} min={0} max={SUPPORTS.maxSeeding} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
 </SettingCard>
-<SettingCard title='Torrent Port' description='Network port for downloads. 0 picks one by itself.'>
+<SettingCard title='Torrent port' description='Network port for downloads. 0 picks one by itself.'>
   <ClampedNumber bind:bindTo={settings.torrentPort} min={0} max={65536} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
 </SettingCard>
-<SettingCard title='DHT Port' description='Network port for finding people who have a file without a tracker (a server that lists them). 0 picks one by itself.'>
+<SettingCard title='DHT port' description='Network port for finding people who have a file without a tracker (a server that lists them). 0 picks one by itself.'>
   <ClampedNumber bind:bindTo={settings.dhtPort} min={0} max={65536} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
 </SettingCard>
 <SettingCard title='Use DHT' description='Find people who have a file without a tracker. Turn off for private trackers; off finds far fewer people.'>
@@ -123,7 +123,7 @@
   </div>
 </SettingCard>
 {#if configTrackers()}
-  <SettingCard title='Custom Trackers' description={`Trackers are servers that help a download find people who have the file. Tracker addresses, one per line (${settings.trackers.length} now). Downloads already running pick up changes after a restart.`} stacked={true}>
+  <SettingCard title='Custom trackers' description={`Trackers are servers that help a download find people who have the file. Tracker addresses, one per line (${settings.trackers.length} now). Downloads already running pick up changes after a restart.`} stacked={true}>
     <div class='d-flex flex-column align-items-start'>
       <textarea class='form-control w-md-500 w-full bg-dark hm-20' placeholder={defaults.trackers.join('\n') || ''} bind:value={trackers} on:input={(event) => { trackers = event.target.value; updateTrackers(event) }} />
       <ConfirmButton click={() => { settings.trackers = defaults.trackers; trackers = defaults.trackers.join('\n') || '' }} class='btn btn-danger d-flex align-items-center justify-content-center mt-10' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex'>
@@ -135,14 +135,14 @@
 
 {#if SUPPORTS.doh}
   <h4 class='mb-10 font-weight-bold'>DNS</h4>
-  <SettingCard title='Use DNS Over HTTPS' description='Look up sites through an encrypted service. Helps when your internet provider blocks sites.'>
+  <SettingCard title='Use DNS over HTTPS' description='Look up sites through an encrypted service. Helps when your internet provider blocks sites.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='rss-dohtoggle' bind:checked={settings.enableDoH} />
       <label for='rss-dohtoggle'>{settings.enableDoH ? 'On' : 'Off'}</label>
     </div>
   </SettingCard>
   {#if settings.enableDoH}
-    <SettingCard title='DNS Over HTTPS Address' description='The lookup service to use.'>
+    <SettingCard title='DNS over HTTPS address' description='The lookup service to use.'>
       <input type='url' class='form-control bg-dark w-300 mw-full text-truncate' bind:value={settings.doHURL} placeholder={defaults.doHURL} />
     </SettingCard>
   {/if}

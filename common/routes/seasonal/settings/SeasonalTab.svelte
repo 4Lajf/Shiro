@@ -65,8 +65,8 @@
 
 </script>
 
-<h4 class="mb-10 font-weight-bold">Seasonal Home</h4>
-<SettingCard title="Lists to Show" description="Which of your lists appear in the Seasonal sections on Home.">
+<h4 class="mb-10 font-weight-bold">Seasonal home</h4>
+<SettingCard title="Lists to show" description="Which of your lists appear in the Seasonal sections on Home.">
   <ChoiceChips
     label='Lists to Show'
     options={[['CURRENT', 'Watching'], ['REPEATING', 'Rewatching'], ['PLANNING', 'Planning']].map(([value, label]) => ({ value, label }))}
@@ -78,8 +78,8 @@
 <!-- Automatic downloads need the record the desktop app keeps: their switch, quiet hours, notes and folder are not offered
      where there is none (Android). "Fix the search" below also serves a download started by hand, and stays. -->
 {#if KEEPS_DOWNLOAD_RECORDS}
-<h4 class="mb-10 font-weight-bold">Automatic Downloads</h4>
-<SettingCard title="Download New Episodes Automatically" description="For shows you are watching that are still airing: downloads the episodes you have not watched, one after another, and each new one when it comes out. Shows that have finished airing are left alone: use &quot;Download missing episodes&quot; in the show&apos;s menu for those.">
+<h4 class="mb-10 font-weight-bold">Automatic downloads</h4>
+<SettingCard title="Download new episodes automatically" description="For shows you are watching that are still airing: downloads the episodes you have not watched, one after another, and each new one when it comes out. Shows that have finished airing are left alone: use &quot;Download missing episodes&quot; in the show&apos;s menu for those.">
   <div class="custom-switch fit-content">
     <input
       type="checkbox"
@@ -94,7 +94,7 @@
   </div>
 </SettingCard>
 
-<SettingCard title="Quiet Hours" description="No automatic checks and no download notifications between these times." class={quietEnabled ? 'quiet-open' : ''}>
+<SettingCard title="Quiet hours" description="No automatic checks and no download notifications between these times." class={quietEnabled ? 'quiet-open' : ''}>
   <div class="quiet" class:on={quietEnabled}>
     <div class="custom-switch fit-content">
       <input
@@ -145,7 +145,7 @@
   </div>
 </SettingCard>
 
-<SettingCard title="Download Notifications" description="Tell you when an automatically downloaded episode is ready to watch. Reminders for new episodes are under Interface → New Episode Notifications.">
+<SettingCard title="Download notifications" description="Tell you when an automatically downloaded episode is ready to watch. Reminders for new episodes are under Interface → New Episode Notifications.">
   <div class="custom-switch fit-content">
     <input
       type="checkbox"
@@ -160,7 +160,7 @@
   </div>
 </SettingCard>
 
-<SettingCard title="Folder for Automatic Downloads" description="Where automatically downloaded episodes are saved. Empty uses the Download Location in Settings → Client. These episodes are kept after you watch them.">
+<SettingCard title="Folder for automatic downloads" description="Where automatically downloaded episodes are saved. Empty uses the Download Location in Settings → Client. These episodes are kept after you watch them.">
   <!-- The chosen folder is shown whole, on as many lines as it needs: squeezed between two buttons it had 104 px, about 16
        letters. Both buttons carry their words: the second was an eraser icon whose only name was a hover text. -->
   <div class="folder">
@@ -220,7 +220,7 @@
       </div>
     </SettingCard>
 
-    <SettingCard title="Torrent or Usenet First" description="When an episode can be downloaded both ways: which one a click uses, and which one automatic downloads use when both are equally good. Automatic: the torrent when people are sharing it, Usenet when nobody is.">
+    <SettingCard title="Torrent or Usenet first" description="When an episode can be downloaded both ways: which one a click uses, and which one automatic downloads use when both are equally good. Automatic: the torrent when people are sharing it, Usenet when nobody is.">
       <select
         class="form-control bg-dark w-250 mw-full text-truncate"
         value={settings.seasonal.usenet.preferDelivery || 'auto'}
@@ -240,7 +240,7 @@
 
     <!-- Owner 2026-11-01: "What is a news provider? it does not explain that and for what it is needed". The built-in downloader reads
          these (`usenet.provider`, usenetReady.js); nothing could set them before. -->
-    <SettingCard title="Usenet Provider" description="The paid account your Usenet downloads come from." stacked={true}>
+    <SettingCard title="Usenet provider" description="The paid account your Usenet downloads come from." stacked={true}>
       <div class="field-block provider-grid">
         <div class="field-row provider">
           <label class="field mb-0 span-2">
@@ -284,7 +284,7 @@
       </div>
     </SettingCard>
 
-    <SettingCard title="Usenet App" description="SABnzbd or NZBGet, on this computer or your network." stacked={true}>
+    <SettingCard title="Usenet app" description="SABnzbd or NZBGet, on this computer or your network." stacked={true}>
       <div class="field-block field-rows">
         <div class="field-row app">
           <label class="field mb-0">
@@ -368,7 +368,7 @@
 
     <!-- The user's own ameNZB key (owner 2026-11-03: "user still needs their own NZB keys to download the episodes tho we wont share
          ours"). The app never searches with it: the key downloads the NZB the release index names, from ameNZB only. -->
-    <SettingCard title="ameNZB Key" description="Your own key from ameNZB, a Usenet search site. Used only to download what Shiru found there, and never sent anywhere else.">
+    <SettingCard title="ameNZB key" description="Your own key from ameNZB, a Usenet search site. Used only to download what Shiru found there, and never sent anywhere else.">
       <input
         type="password"
         class="form-control bg-dark w-300 mw-full text-truncate"

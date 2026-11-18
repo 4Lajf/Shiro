@@ -32,14 +32,14 @@
   </div>
 </SettingCard>
 
-<SettingCard title='Card Type' description='Size of the show cards across the app.'>
+<SettingCard title='Card type' description='Size of the show cards across the app.'>
   <select class='form-control bg-dark w-100 mw-full text-truncate' bind:value={settings.cards}>
     <option value='small' selected>Small</option>
     <option value='full'>Full</option>
   </select>
 </SettingCard>
 
-<SettingCard title='Card Icons' description='Show sub, dub and age-rating icons on cards.'>
+<SettingCard title='Card icons' description='Show sub, dub and age-rating icons on cards.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='card-audio' bind:checked={settings.cardAudio} />
     <label for='card-audio'>{settings.cardAudio ? 'On' : 'Off'}</label>
@@ -47,7 +47,7 @@
 </SettingCard>
 
 {#if !Helper.isAniAuth()}
-  <SettingCard title='Preferred Title Language' description='Which title each show is listed under.'>
+  <SettingCard title='Preferred title language' description='Which title each show is listed under.'>
     <select class='form-control bg-dark mw-150 w-150' bind:value={settings.titleLang}>
       <option value='romaji' selected>Japanese (romaji)</option>
       <option value='english'>English</option>
@@ -55,14 +55,14 @@
   </SettingCard>
 {/if}
 
-<SettingCard title='Watch Together' description='Show Lobby in the sidebar, to watch in sync with friends. Everyone needs the same episode.'>
+<SettingCard title='Watch together' description='Show Lobby in the sidebar, to watch in sync with friends. Everyone needs the same episode.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='syncplay' bind:checked={settings.syncplay} />
     <label for='syncplay'>{settings.syncplay ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
 
-<SettingCard title='Donate Button' description='Show the Donate button in the sidebar.'>
+<SettingCard title='Donate button' description='Show the Donate button in the sidebar.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='donate' bind:checked={settings.donate} />
     <label for='donate'>{settings.donate ? 'On' : 'Off'}</label>
@@ -71,14 +71,14 @@
 
 <h4 class='mb-10 font-weight-bold'>Content</h4>
 
-<SettingCard title='Prefer Dubs' description='Hide a show from Continue Watching until its next dub is out.'>
+<SettingCard title='Prefer dubs' description='Hide a show from Continue Watching until its next dub is out.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='prefer-dubs' bind:checked={settings.preferDubs} />
     <label for='prefer-dubs'>{settings.preferDubs ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
 
-<SettingCard title='Spoiler Control' description='Minimal hides images, Moderate also descriptions, Strict also titles and ratings, Hermit also durations.'>
+<SettingCard title='Spoiler control' description='Minimal hides images, Moderate also descriptions, Strict also titles and ratings, Hermit also durations.'>
   <select class='form-control bg-dark w-150 mw-full text-truncate' bind:value={settings.spoilers} on:change={(event) => { if (event.target.value === 'off') settings.spoilerStatus = [] }}>
     <option value='off' selected>Off</option>
     <option value='minimal'>Minimal</option>
@@ -88,12 +88,12 @@
   </select>
 </SettingCard>
 {#if settings.spoilers !== 'off'}
-  <SettingCard title='Spoiler Status' description='List statuses where spoilers are hidden.'>
+  <SettingCard title='Spoiler status' description='List statuses where spoilers are hidden.'>
     <ChoiceChips label='Spoiler Status' options={listStatus.filter(option => option[1] !== 'COMPLETED').map(([label, value]) => ({ value, label }))} values={settings.spoilerStatus} on:change={(e) => { settings.spoilerStatus = e.detail }} />
   </SettingCard>
 {/if}
 
-<SettingCard title='Adult Content' description='Adult adds 18+ anime, usually with nudity, to search. Hentai also adds hentai to search, genres, tags and the home page.'>
+<SettingCard title='Adult content' description='Adult adds 18+ anime, usually with nudity, to search. Hentai also adds hentai to search, genres, tags and the home page.'>
   <select class='form-control bg-dark w-100 mw-full text-truncate' bind:value={settings.adult}>
     <option value='none' selected>None</option>
     <option value='adult'>Adult</option>
@@ -101,7 +101,7 @@
   </select>
 </SettingCard>
 {#if settings.adult === 'hentai'}
-  <SettingCard title='Hentai Banner' description='Show only hentai in the home page banner.'>
+  <SettingCard title='Hentai banner' description='Show only hentai in the home page banner.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='hentai-banner' bind:checked={settings.hentaiBanner} />
       <label for='hentai-banner'>{settings.hentaiBanner ? 'On' : 'Off'}</label>
@@ -111,21 +111,21 @@
 
 <h4 class='mb-10 font-weight-bold'>Accessibility</h4>
 
-<SettingCard title='Show Labels' description='Show text names under icons and buttons across the app.'>
+<SettingCard title='Show labels' description='Show text names under icons and buttons across the app.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='show-labels' bind:checked={settings.showLabels} on:change={() => setScale()} />
     <label for='show-labels'>{settings.showLabels ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
 
-<SettingCard title='Expandable Sidebar' description='Let the sidebar widen to show page names.'>
+<SettingCard title='Expandable sidebar' description='Let the sidebar widen to show page names.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='disable-sidebar' bind:checked={settings.expandingSidebar} />
     <label for='disable-sidebar'>{settings.expandingSidebar ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
 {#if SUPPORTS.isAndroid}
-  <SettingCard title='Expandable Lists' description='Lists on a show page, like recommendations, open as dropdowns instead of scrolling sideways. Scrolling suits small screens better.'>
+  <SettingCard title='Expandable lists' description='Lists on a show page, like recommendations, open as dropdowns instead of scrolling sideways. Scrolling suits small screens better.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='toggle-list' bind:checked={settings.toggleList} />
       <label for='toggle-list'>{settings.toggleList ? 'On' : 'Off'}</label>
@@ -135,7 +135,7 @@
 
 <h4 class='mb-10 font-weight-bold'>Notifications</h4>
 
-<SettingCard title='System Notifications' description='Also show notifications in your system, not only in the app.'>
+<SettingCard title='System notifications' description='Also show notifications in your system, not only in the app.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='system-notify' bind:checked={settings.systemNotify} />
     <label for='system-notify'>{settings.systemNotify ? 'On' : 'Off'}</label>
@@ -144,7 +144,7 @@
 {#if Helper.isAniAuth()}
   <!-- On/Off: with AniList's "is out in Japan" airing notices dropped (owner 2026-11-09: "Notify only when subs are out"), All and
        Limited show the same thing. Stored values stay: off is 'none', on keeps a saved 'limited' and otherwise is 'all'. -->
-  <SettingCard title='AniList Notifications' description='Notifications from your AniList account, such as newly announced shows.'>
+  <SettingCard title='AniList notifications' description='Notifications from your AniList account, such as newly announced shows.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='ani-notify' checked={settings.aniNotify !== 'none'}
         on:change={(e) => { settings.aniNotify = e.currentTarget.checked ? (settings.aniNotify === 'limited' ? 'limited' : 'all') : 'none' }} />
@@ -153,17 +153,17 @@
   </SettingCard>
 {/if}
 
-<SettingCard title='New Episode Notifications' description='Notify when a new episode comes out, for shows in these lists.'>
+<SettingCard title='New episode notifications' description='Notify when a new episode comes out, for shows in these lists.'>
   <ChoiceChips label='New Episode Notifications' options={listStatus.map(([label, value]) => ({ value, label }))} values={settings.releasesNotify} on:change={(e) => { settings.releasesNotify = e.detail }} />
 </SettingCard>
 
-<SettingCard title='Feed Notifications' description='Notify when one of your feeds lists a new episode of a show in these lists.'>
+<SettingCard title='Feed notifications' description='Notify when one of your feeds lists a new episode of a show in these lists.'>
   <ChoiceChips label='Feed Notifications' options={listStatus.map(([label, value]) => ({ value, label }))} values={settings.rssNotify} on:change={(e) => { settings.rssNotify = e.detail }} />
 </SettingCard>
 
 {#each ['Sub', 'Dub', 'Hentai'] as type}
   {#if type !== 'Hentai' || settings.adult === 'hentai'}
-    <SettingCard title='{type} Announcements' description={`Notify when ${type === 'Dub' ? 'a dub' : type === 'Sub' ? 'a new show' : 'a new hentai'} gets an air date.`}>
+    <SettingCard title='{type} announcements' description={`Notify when ${type === 'Dub' ? 'a dub' : type === 'Sub' ? 'a new show' : 'a new hentai'} gets an air date.`}>
       <select class='form-control bg-dark w-120 mw-120 text-truncate' bind:value={settings[`${type.toLowerCase()}Announce`]}>
         <option value='all' selected>All</option>
         <option value='following'>Only my list</option>
@@ -173,10 +173,10 @@
   {/if}
 {/each}
 
-<h4 class='mb-10 font-weight-bold'>Home Screen</h4>
+<h4 class='mb-10 font-weight-bold'>Home screen</h4>
 
 {#if Helper.isAuthorized()}
-  <SettingCard title='Hide My Anime' description='Hide shows already on your list from the default home sections.'>
+  <SettingCard title='Hide my anime' description='Hide shows already on your list from the default home sections.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='hide-my-anime' bind:checked={settings.hideMyAnime} />
       <label for='hide-my-anime'>{settings.hideMyAnime ? 'On' : 'Off'}</label>
@@ -199,7 +199,7 @@
   </div>
 </SettingCard>
 
-<SettingCard title='Custom Sections' description='Your own home sections, built from genres and tags.' stacked={true}>
+<SettingCard title='Custom sections' description='Your own home sections, built from genres and tags.' stacked={true}>
   <div>
     {#each settings.customSections as _, i}
       {#if i === 0}
@@ -235,7 +235,7 @@
   </div>
 </SettingCard>
 
-<SettingCard title='Sections And Order' description='Which sections the home screen shows, in this order.' stacked={true}>
+<SettingCard title='Sections and order' description='Which sections the home screen shows, in this order.' stacked={true}>
   <div class='position-relative'>
     <HomeSections bind:homeSections={settings.homeSections} />
   </div>
@@ -243,7 +243,7 @@
 
 {#if SUPPORTS.discord}
   <h4 class='mb-10 font-weight-bold'>Discord</h4>
-  <SettingCard title='Discord Rich Presence' description="Show what you're watching on Discord. Limited hides the show and episode.">
+  <SettingCard title='Discord rich presence' description="Show what you're watching on Discord. Limited hides the show and episode.">
     <select class='form-control bg-dark w-100 mw-full text-truncate' bind:value={settings.enableRPC}>
       <option value='full' selected>Full</option>
       <option value='limited'>Limited</option>
@@ -255,7 +255,7 @@
 <h4 class='mb-10 font-weight-bold'>Advanced</h4>
 
 {#if SUPPORTS.angle}
-  <SettingCard title='Graphics Backend' description='Leave on Default unless the app flickers. A wrong choice can stop the app from starting.'>
+  <SettingCard title='Graphics backend' description='Leave on Default unless the app flickers. A wrong choice can stop the app from starting.'>
     <select class='form-control bg-dark w-300 mw-full text-truncate' bind:value={settings.angle} on:change={() => ELECTRON.setAngle(settings.angle)}>
       <option value='default' selected>Default</option>
       <option value='d3d9'>D3D9</option>
@@ -270,7 +270,7 @@
   </SettingCard>
 {/if}
 
-<SettingCard title='CSS Variables' description='Your own colours and sizes, written as CSS variables. For advanced users.'>
+<SettingCard title='CSS variables' description='Your own colours and sizes, written as CSS variables. For advanced users.'>
   <div class='d-flex flex-column'>
     <textarea class='form-control w-md-500 w-full bg-dark' placeholder='--accent-color: #e5204c;' bind:value={$variables} />
     <button type='button' use:click={() => ELECTRON.openDevTools()} class='btn btn-primary d-none align-items-center justify-content-center mt-10' class:d-flex={!SUPPORTS.isAndroid}><span class='text-truncate'>Open Devtools</span></button>

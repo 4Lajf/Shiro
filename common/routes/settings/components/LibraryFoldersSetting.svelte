@@ -10,7 +10,7 @@
 </script>
 
 <h4 class='mb-10 font-weight-bold'>Library</h4>
-<SettingCard title='Library Folders' description='More folders to look in for episodes, besides the download location. Desktop only.'>
+<SettingCard title='Library folders' description='More folders to look in for episodes, besides the download location. Desktop only.'>
   <div class='d-flex flex-column gap-10 w-md-400 w-full'>
     {#each settings.libraryFolders || [] as folder, i}
       <div class='d-flex align-items-center'>

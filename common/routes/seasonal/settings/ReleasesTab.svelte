@@ -41,7 +41,7 @@
 
 <h4 class="mb-10 font-weight-bold">Download choice</h4>
 <p class="text-muted mb-15 wm-1200">Which download of an episode Shiru takes, for you or automatically, and the order downloads are listed in.</p>
-<SettingCard title="Preferred Resolution" description="The resolution automatic downloads look for first.">
+<SettingCard title="Preferred resolution" description="The resolution automatic downloads look for first.">
   <select
     class="form-control bg-dark w-160 mw-full text-truncate"
     value={settings.seasonal.resolution}
@@ -57,7 +57,7 @@
   </select>
 </SettingCard>
 
-<SettingCard title="Preferred Download Size" description="File size of one 24-minute episode. From a download that holds many episodes, only the episodes you take count. Other sizes are still downloaded when nothing else fits.">
+<SettingCard title="Preferred download size" description="File size of one 24-minute episode. From a download that holds many episodes, only the episodes you take count. Other sizes are still downloaded when nothing else fits.">
   <select
     class="form-control bg-dark w-250 mw-full text-truncate"
     value={settings.seasonal.autoGrabSize || ''}
@@ -75,7 +75,7 @@
 </SettingCard>
 
 <SettingCard
-  title="Preferred Groups"
+  title="Preferred groups"
   description={settings.seasonal.groupPriority === 'ladder'
     ? 'Groups are the teams that upload episodes; their name starts the file name, like [SubsPlease]. List the ones you like, separated by commas, best first.'
     : 'Groups are the teams that upload episodes; their name starts the file name, like [SubsPlease]. List the ones you like, separated by commas. Other groups rank lower but are still downloaded.'}
@@ -145,7 +145,7 @@
   {@const step = settings.seasonal.groupLadderStepMins ?? 180}
   {@const hours = (mins) => `${(mins / 60).toFixed(mins % 60 ? 1 : 0)} h`}
   <SettingCard
-    title="Wait Per Group"
+    title="Wait per group"
     description={settings.seasonal.groups.length > 1
       ? `How long Shiru waits for one group before it also accepts the next. Now: ${settings.seasonal.groups[0]} first, then ${settings.seasonal.groups.slice(1).map((g, i) => `${g} after ${hours((i + 1) * step)}`).join(', ')}. If none of them uploads an episode, Shiru asks you to choose.`
       : settings.seasonal.groups.length === 1
@@ -177,7 +177,7 @@
   </SettingCard>
 {/if}
 
-<SettingCard title="Blocked Groups" description="Groups that automatic downloads never use, separated by commas. A group you chose for one show in Fix the search is still used for that show.">
+<SettingCard title="Blocked groups" description="Groups that automatic downloads never use, separated by commas. A group you chose for one show in Fix the search is still used for that show.">
   <input
     class="form-control bg-dark w-md-400 w-full"
     type="text"
@@ -198,7 +198,7 @@
 <!-- One trust setting (owner 2026-11-03: "only one level and one setting"): Nyaa's flag on the uploader, a release listed on SeaDex
      (owner 2026-11-06: "SeaDex is trusted (also make that clear in the trust settings)"), plus the groups the user adds by name
      ("a derived from name release group not like a trusted nyaa flag on an account"); safety checks run on all three. -->
-<SettingCard title="Trusted Downloads" description="Trusted means the uploader is marked as trusted on Nyaa, the download is listed on SeaDex (a site where fans pick the best version), or it carries the name of a group you add here. A group you add is recognised only by its name in the file name, so anyone can upload under it; safety checks run on every download. &quot;Untrusted Downloads&quot; decides when automatic downloads take the rest.">
+<SettingCard title="Trusted downloads" description="Trusted means the uploader is marked as trusted on Nyaa, the download is listed on SeaDex (a site where fans pick the best version), or it carries the name of a group you add here. A group you add is recognised only by its name in the file name, so anyone can upload under it; safety checks run on every download. &quot;Untrusted Downloads&quot; decides when automatic downloads take the rest.">
   <div class="d-flex flex-column fields w-md-400 w-full">
     <div class="field">
       <label class="field-label mb-0" for="seasonal-trusted-groups">Trusted Groups</label>
@@ -234,14 +234,14 @@
 <!-- Shown, never changeable (owner 2026-07-20: "expose this as an option in the settings but make it always on and you cant turn
      it off it is htere purerly for information purposes"). The check itself is the download engine's and the Usenet
      downloader's (torrentSafety.js); nothing here can reach it. -->
-<SettingCard title="Dangerous File Protection" description="Program and script files that come inside a download (.exe, .bat and the like) are never saved to your disk. A download that holds nothing else is refused. Always on: it cannot be switched off.">
+<SettingCard title="Dangerous file protection" description="Program and script files that come inside a download (.exe, .bat and the like) are never saved to your disk. A download that holds nothing else is refused. Always on: it cannot be switched off.">
   <div class="custom-switch fit-content">
     <input type="checkbox" id="seasonal-dangerous-files" checked disabled />
     <label for="seasonal-dangerous-files">On</label>
   </div>
 </SettingCard>
 
-<SettingCard title="Allow Re-encodes" description="Download a group's re-encode of another group's download. Often lower quality.">
+<SettingCard title="Allow re-encodes" description="Download a group's re-encode of another group's download. Often lower quality.">
   <div class="custom-switch fit-content">
     <input
       type="checkbox"

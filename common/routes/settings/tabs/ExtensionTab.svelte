@@ -97,32 +97,32 @@
   }
 </script>
 
-<h4 class='mb-10 font-weight-bold'>Choosing and Playing</h4>
-<SettingCard title='Play the Best One Without Asking' description='Starts the best download 5 seconds after the list opens, unless you choose another one or switch Autoplay off there.'>
+<h4 class='mb-10 font-weight-bold'>Choosing and playing</h4>
+<SettingCard title='Play the best one without asking' description='Starts the best download 5 seconds after the list opens, unless you choose another one or switch Autoplay off there.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='rss-autoplay' bind:checked={settings.rssAutoplay} />
     <label for='rss-autoplay'>{settings.rssAutoplay ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Auto-Select Files' description='Play a file you already have without asking, when it matches the episode.'>
+<SettingCard title='Auto-select files' description='Play a file you already have without asking, when it matches the episode.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='rss-autofile' bind:checked={settings.rssAutofile} />
     <label for='rss-autofile'>{settings.rssAutofile ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Live Seeder Counts' description='Count how many people are sharing each download when the list opens. Slower, but the numbers are current.'>
+<SettingCard title='Live seeder counts' description='Count how many people are sharing each download when the list opens. Slower, but the numbers are current.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='rss-autoscrape' bind:checked={settings.torrentAutoScrape} />
     <label for='rss-autoscrape'>{settings.torrentAutoScrape ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='What a Click Does' description="What happens when you click an entry in an episode's list: download it, or play it right away.">
+<SettingCard title='What a click does' description="What happens when you click an entry in an episode's list: download it, or play it right away.">
   <select class='form-control bg-dark mw-220 w-220 text-truncate' bind:value={settings.torrentClickAction}>
     <option value='download' selected>Download</option>
     <option value='play'>Play now</option>
   </select>
 </SettingCard>
-<SettingCard title='Preferred Audio' description='Audio language preferred in results and picked when a video loads.'>
+<SettingCard title='Preferred audio' description='Audio language preferred in results and picked when a video loads.'>
   <select class='form-control bg-dark mw-220 w-220 text-truncate' bind:value={settings.audioLanguage}>
     <option value='eng'>English</option>
     <option value='jpn' selected>Japanese</option>
@@ -150,7 +150,7 @@
     <option value='idn'>Indonesian</option>
   </select>
 </SettingCard>
-<SettingCard title='Preferred Streaming Services' description='Downloads taken from these services (for example Crunchyroll) are preferred when Shiru chooses the best one.'>
+<SettingCard title='Preferred streaming services' description='Downloads taken from these services (for example Crunchyroll) are preferred when Shiru chooses the best one.'>
   <div>
     {#each settings.torrentProvider as _, i}
       <div class='input-group mb-10 w-200 mw-full'>

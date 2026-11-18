@@ -121,7 +121,7 @@
 </script>
 <h4 class='mb-10 font-weight-bold'>App</h4>
 
-<SettingCard title='About This App' description='Not sure what a setting does? Leave it as default. Some settings require the app to be restarted to take effect.' class='d-lg-none'>
+<SettingCard title='About this app' description='Not sure what a setting does? Leave it as default. Some settings require the app to be restarted to take effect.' class='d-lg-none'>
   <div class='d-flex flex-column'>
     <span class='text-nowrap'>{version ? `v${version} ${semver.prerelease(version) ? `(Nightly)` : ``}` : ``} {platformMap[COMMON.getPlatformInfo().platform] || ''} {COMMON.getPlatformInfo().arch || ''} {capitalize(COMMON.getPlatformInfo().session) || ''}</span>
     <button type='button' use:click={() => { toast('The update will be ready shortly.') }} class='btn btn-primary mt-5 d-none align-items-center justify-content-center' style='background-color: var(--tertiary-color-light);' class:d-flex={$updateState === 'downloading'}><span class='text-truncate'>Update Downloading...</span></button>
@@ -129,7 +129,7 @@
   </div>
 </SettingCard>
 
-<SettingCard title='Update Channel' description="Nightly gets early builds that may have bugs. You can't go back to an older stable version.">
+<SettingCard title='Update channel' description="Nightly gets early builds that may have bugs. You can't go back to an older stable version.">
   <div>
     <select class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={settings.updateChannel}>
       <option value='stable'>Stable</option>
@@ -139,7 +139,7 @@
 </SettingCard>
 
 {#if !SUPPORTS.isAndroid}
-  <SettingCard title='Exit Action' description='What the close button does.'>
+  <SettingCard title='Exit action' description='What the close button does.'>
     <div>
       <select class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={settings.closeAction}>
         <option value='Prompt'>Ask each time</option>
@@ -150,14 +150,14 @@
   </SettingCard>
 {/if}
 
-<SettingCard title='Offline Sync' description='Sync list changes made offline once you reconnect.'>
+<SettingCard title='Offline sync' description='Sync list changes made offline once you reconnect.'>
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='offline-sync' bind:checked={settings.offlineSync} />
     <label for='offline-sync'>{settings.offlineSync ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
 
-<SettingCard title='Pop-up Messages' description='Which pop-up messages the app shows.'>
+<SettingCard title='Pop-up messages' description='Which pop-up messages the app shows.'>
   <select class='form-control bg-dark mw-220 w-220 text-truncate' bind:value={settings.toasts}>
     <option value='All' selected>All</option>
     <option value='Warnings / Successes'>Warnings and successes</option>
@@ -166,7 +166,7 @@
   </select>
 </SettingCard>
 
-<SettingCard title='Show Details' description='Full loads more about each show at once: pages load slower, but the app asks AniList less often later.'>
+<SettingCard title='Show details' description='Full loads more about each show at once: pages load slower, but the app asks AniList less often later.'>
   <div>
     <select class='form-control bg-dark mw-180 w-180 text-truncate' bind:value={settings.queryComplexity}>
       <option value='Complex'>Full (slower)</option>
@@ -179,7 +179,7 @@
 
 <h4 class='mb-10 font-weight-bold'>Reset</h4>
 
-<SettingCard title='Settings Backup' description='Copy your settings to the clipboard, load them from it, or reset them to the defaults. Passwords and keys are left out of the copy, and loading settings keeps the ones on this device.'>
+<SettingCard title='Settings backup' description='Copy your settings to the clipboard, load them from it, or reset them to the defaults. Passwords and keys are left out of the copy, and loading settings keeps the ones on this device.'>
   <div class='d-inline-flex flex-column'>
     <button use:click={() => copyToClipboard(JSON.stringify(withoutSecrets(cache.getEntry(caches.GENERAL, 'settings'))), 'settings')} class='btn btn-primary d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Export to Clipboard</span></button>
     <button use:click={importSettings} class='btn btn-primary mt-5 d-flex align-items-center justify-content-center' type='button'><span class='text-truncate'>Import from Clipboard</span></button>
@@ -189,7 +189,7 @@
   </div>
 </SettingCard>
 
-<SettingCard title='Reset Notifications' description='Clears all notifications. Older ones may show again.'>
+<SettingCard title='Reset notifications' description='Clears all notifications. Older ones may show again.'>
   <div class='d-inline-flex flex-column'>
     <ConfirmButton click={() => { resetNotifications(); toast.success('Notifications reset') }} class='btn btn-primary d-flex align-items-center justify-content-center' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
       <span class='text-truncate'>Reset Notifications</span>
@@ -197,7 +197,7 @@
   </div>
 </SettingCard>
 
-<SettingCard title='Reset History' description='Clears episode progress, subtitle choices, volume boost and remembered downloads.'>
+<SettingCard title='Reset history' description='Clears episode progress, subtitle choices, volume boost and remembered downloads.'>
   <div class='d-inline-flex flex-column'>
     <ConfirmButton click={() => cache.resetHistory().then(() => toast.success('History reset'))} class='btn btn-primary d-flex align-items-center justify-content-center' primaryClass='px-30' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
       <span class='text-truncate'>Reset History</span>
@@ -205,7 +205,7 @@
   </div>
 </SettingCard>
 
-<SettingCard title='Reset Extensions' description='Reload fetches extension code again and restarts the app. Remove All deletes every extension you added.'>
+<SettingCard title='Reset extensions' description='Reload fetches extension code again and restarts the app. Remove All deletes every extension you added.'>
   <div class='d-inline-flex flex-column mb-5'>
     <ConfirmButton click={() => cache.resetExtensions()} class='btn btn-primary d-flex align-items-center justify-content-center mt-5' primaryClass='px-30' confirmText='Confirm Reload' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
       <span class='text-truncate'>Reload Extensions</span>
@@ -216,7 +216,7 @@
   </div>
 </SettingCard>
 
-<SettingCard title='Reset Show Data' description='Clears saved show and list data, not settings or extensions. Restarts the app.'>
+<SettingCard title='Reset show data' description='Clears saved show and list data, not settings or extensions. Restarts the app.'>
   <div class='d-inline-flex flex-column'>
     <ConfirmButton click={() => cache.resetCaches()} class='btn btn-primary d-flex align-items-center justify-content-center' primaryClass='px-30' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
       <span class='text-truncate'>Reset Show Data</span>
@@ -226,17 +226,17 @@
 
 <h4 class='mb-10 font-weight-bold'>Troubleshooting</h4>
 
-<SettingCard title='App and Device Info' description='Copy app and device info for bug reports.'>
+<SettingCard title='App and device info' description='Copy app and device info for bug reports.'>
   <button type='button' use:click={writeAppInfo} class='btn btn-primary d-flex align-items-center justify-content-center'><span class='text-truncate'>Copy to Clipboard</span></button>
 </SettingCard>
 
-<SettingCard title='Show Error Details' description="Adds the full error text under the app's error messages, with a button to copy it. Useful when reporting a problem.">
+<SettingCard title='Show error details' description="Adds the full error text under the app's error messages, with a button to copy it. Useful when reporting a problem.">
   <div class='custom-switch fit-content'>
     <input type='checkbox' id='show-error-details' bind:checked={settings.showErrorDetails} />
     <label for='show-error-details'>{settings.showErrorDetails ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Log Output' description='Save the log to a file, or clear it.'>
+<SettingCard title='Log output' description='Save the log to a file, or clear it.'>
   <div class='d-inline-flex flex-column'>
     <button type='button' use:click={exportLog} class='btn btn-primary d-flex align-items-center justify-content-center px-40'><span class='text-truncate'>Save Log</span></button>
     <ConfirmButton click={resetLog} class='btn btn-danger mt-5 d-flex align-items-center justify-content-center' confirmText='Confirm Clear' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>
@@ -245,7 +245,7 @@
   </div>
 </SettingCard>
 
-<SettingCard title='Logging Levels' description='Choose which parts of the app write to the log.'>
+<SettingCard title='Logging levels' description='Choose which parts of the app write to the log.'>
   <select class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={$debugStore}>
     <option value='' selected>None</option>
     <option value='*'>All</option>
@@ -260,7 +260,7 @@
 <PickerBenchSetting bind:settings />
 
 {#if !SUPPORTS.isAndroid}
-  <SettingCard title='Developer Tools' description='For finding bugs. Never paste code someone sends you into them.'>
+  <SettingCard title='Developer tools' description='For finding bugs. Never paste code someone sends you into them.'>
     <div class='d-inline-flex flex-column'>
       <button type='button' use:click={() => ELECTRON.openDevTools()} class='btn btn-primary d-flex align-items-center justify-content-center'><span class='text-truncate'>Open for Interface</span></button>
       <button type='button' use:click={() => ELECTRON.openTorrentDevTools()} class='btn btn-primary mt-5 d-flex align-items-center justify-content-center'><span class='text-truncate'>Open for Downloads</span></button>
