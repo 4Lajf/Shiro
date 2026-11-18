@@ -161,6 +161,44 @@ await ok('the list\'s own rules keep the span, and the viewer\'s word still wins
   })
 })
 
+await ok('a file of several episodes saved by the built-in Usenet download is listed and counted as what it holds, not as its name reads (5.28)', async () => {
+  const { recordDownloadedFile } = await import('../common/modules/library/diskMap.js')
+  const ONIPAN = 4242
+  const usenetFile = 'D:\\Anime\\[Grp] Onipan - 02 [1080p].mkv'
+  // Its name reads as episode 2; nothing in the torrent engine's proofs knows it.
+  globalThis.__names['[Grp] Onipan - 02 [1080p].mkv'] = { media: { id: ONIPAN }, episode: 2 }
+  globalThis.__disk.push({ path: usenetFile, mtime: 2000, size: 900 })
+  // The download for episode 7, whose proven file the server says holds episodes 6 to 10 (nzbDelivery.js `servedNzbSpan`).
+  assert.equal(recordDownloadedFile({ path: usenetFile, mediaId: ONIPAN, episode: 7, size: 950, span: { first: 6, last: 10 }, proven: true }), true)
+  assert.deepEqual(libraryDiskMap.value[usenetFile], { mediaId: ONIPAN, episode: 6, mtime: 0, size: 950, span: { first: 6, last: 10 }, proven: true }, 'filed under the first episode it holds')
+  for (const episode of [6, 7, 8, 9, 10]) assert.equal(libraryHasEpisode(ONIPAN, episode), true, `episode ${episode} is on this device at once`)
+  assert.equal(libraryHasEpisode(ONIPAN, 2), false)
+  // The next scan reads the file by its name (episode 2): the proof stands, and the file's own size and time are taken.
+  await scanLibraryFolders()
+  assert.deepEqual(libraryDiskMap.value[usenetFile], { mediaId: ONIPAN, episode: 6, mtime: 2000, size: 900, span: { first: 6, last: 10 }, proven: true })
+  assert.equal(libraryHasEpisode(ONIPAN, 2), false, 'still not episode 2 after the scan')
+  const card = { media: { id: ONIPAN }, watched: 5, aired: 12, files: filesByMedia().get(ONIPAN) }
+  assert.deepEqual([...availableEpisodes(card)].sort((a, b) => a - b), [6, 7, 8, 9, 10], 'the Library counts the five')
+  assert.equal(uniqueEpisodeCount(card.files), 5)
+  // A second scan changes nothing.
+  const kept = JSON.stringify(libraryDiskMap.value)
+  await scanLibraryFolders()
+  assert.equal(JSON.stringify(libraryDiskMap.value), kept)
+  // The file is replaced (another size): a new file, matched by its name again.
+  globalThis.__disk[globalThis.__disk.length - 1] = { path: usenetFile, mtime: 3000, size: 700 }
+  await scanLibraryFolders()
+  assert.deepEqual(libraryDiskMap.value[usenetFile], { mediaId: ONIPAN, episode: 2, mtime: 3000, size: 700 }, 'a changed file is read by its name')
+  // A download nothing was proved for keeps the old rule: the scan corrects it by the name.
+  const plain = 'D:\\Anime\\[Grp] Another Show - 05 [1080p].mkv'
+  recordDownloadedFile({ path: plain, mediaId: 99, episode: 6, size: 300 })
+  assert.equal(libraryDiskMap.value[plain].proven, undefined)
+  await scanLibraryFolders()
+  assert.equal(libraryDiskMap.value[plain].episode, 5, 'not proven: the name wins, as before')
+  // The viewer's word still wins over a proven file.
+  const { next } = mergeDiskEntries({ 'u.mkv': { mediaId: 1, episode: 6, mtime: 5, size: 5, span: { first: 6, last: 10 }, proven: true } }, [{ path: 'u.mkv', mediaId: 9, episode: 1, mtime: 5, size: 5, byViewer: true }])
+  assert.deepEqual(next['u.mkv'], { mediaId: 9, episode: 1, mtime: 5, size: 5, byViewer: true })
+})
+
 clearTimeout(watchdog)
 console.log(`joined-files-library-selftest: ok (${passed} passed)`)
 process.exit(0)

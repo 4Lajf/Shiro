@@ -4,7 +4,7 @@
 // the same link helper.
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/nzbDelivery.selftest.mjs
 import assert from 'node:assert/strict'
-import { nzbDownloadUrl, servedNzbSelection, handQueueNzbSelection } from './nzbDelivery.js'
+import { nzbDownloadUrl, servedNzbSelection, handQueueNzbSelection, servedNzbSpan } from './nzbDelivery.js'
 import { nzbManifestFromXml, trimNzb, parseNzb, fileNameFromSubject } from './nzbManifest.js'
 import { nzbSelectionByEpisodes, nzbSelectionFor } from './nzbSelection.js'
 import { rankedModalView } from './rankedModal.js'
@@ -100,6 +100,21 @@ assert.equal(servedNzbSelection([]), null)
   assert.deepEqual(nzbSelectionFor(manifest, { episodes: [9] }), { keep: null, refused: false })
   assert.deepEqual(nzbSelectionFor(manifest, { files: ['[G] Show - 03 [1080p].mkv'], archive: false }).refused, false)
   assert.deepEqual(nzbSelectionFor(manifest, { files: ['[G] Show - 09 [1080p].mkv'], archive: false }), { keep: null, refused: true })
+}
+
+// What a proven Usenet file holds (5.28): the server's `joined` on the one proven video, read as the torrent path reads it.
+{
+  const joined = { lo: 2, hi: 2, episode: 2, place: 2, episodes: 5 }
+  const video = { index: 0, path: '[G] Saiki - 02 [1080p].mkv', joined }
+  assert.deepEqual(servedNzbSpan([video], 7), { first: 6, last: 10 }, 'episode 7 at place 2 of 5: episodes 6 to 10')
+  assert.deepEqual(servedNzbSpan([video, { index: 1, path: '[G] Saiki - 02 [1080p].ass' }], 7), { first: 6, last: 10 }, 'a subtitle beside it changes nothing')
+  assert.equal(servedNzbSpan([{ index: 0, path: '[G] Show - 05 [1080p].mkv' }], 5), null, 'no note: one episode, as before')
+  assert.equal(servedNzbSpan([video, { index: 2, path: '[G] Saiki - 03 [1080p].mkv', joined }], 7), null, 'two proven videos: no span')
+  assert.equal(servedNzbSpan(['[G] Saiki - 02 [1080p].mkv'], 7), null, 'names only: nothing is known of what it holds')
+  assert.equal(servedNzbSpan([{ ...video, joined: { place: 1, episodes: 1 } }], 7), null, 'a file of one episode has no span')
+  assert.equal(servedNzbSpan([{ ...video, joined: { place: 6, episodes: 5 } }], 7), null, 'a place outside the file: no span')
+  assert.equal(servedNzbSpan(null, 7), null)
+  assert.equal(servedNzbSpan([video], null), null, 'no asked episode: no span')
 }
 
 // The modal keeps the server's pick beside its list (read by the hand queue only).

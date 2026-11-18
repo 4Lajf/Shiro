@@ -47,11 +47,19 @@ export function mergeDiskEntries (map, entries = []) {
     if (!e?.path || !e.mediaId || !e.episode) continue
     // What a joined file holds, when the scan took it from the stored proof and it holds the entry's own episode.
     const span = provenSpan(e.span)
-    const entry = { mediaId: e.mediaId, episode: e.episode, mtime: e.mtime || 0, size: e.size || 0, ...(spanHolds(span, e.episode) ? { span } : {}), ...(e.unsure ? { unsure: true } : {}), ...(e.byViewer ? { byViewer: true } : {}) }
+    const entry = { mediaId: e.mediaId, episode: e.episode, mtime: e.mtime || 0, size: e.size || 0, ...(spanHolds(span, e.episode) ? { span } : {}), ...(e.unsure ? { unsure: true } : {}), ...(e.byViewer ? { byViewer: true } : {}), ...(e.proven ? { proven: true } : {}) }
     const old = next[e.path]
     // The viewer's own word about this very file (`matchByViewer`) stands against any match the app makes by itself.
     if (old?.byViewer && !entry.byViewer && old.mtime === entry.mtime && old.size === entry.size) continue
-    if (old && old.mediaId === entry.mediaId && old.episode === entry.episode && old.mtime === entry.mtime && old.size === entry.size && !!old.unsure === !!entry.unsure && !!old.byViewer === !!entry.byViewer && (!(old.span || entry.span) || sameSpan(old.span, entry.span))) continue
+    // A file the app saved itself for an episode the server proved it for (the built-in Usenet download, `recordDownloadedFile`
+    // with `proven`) stands against a match the scan makes by the file's name: a file of several episodes named "02" is
+    // episodes 6 to 10, not episode 2 (5.28). The first scan that sees it gives it its own size and time (it was recorded
+    // without them); a later change to the file is a new file and is matched by its name again.
+    if (old?.proven && !entry.proven && !entry.byViewer) {
+      if (!old.mtime) { next[e.path] = { ...old, mtime: entry.mtime, size: entry.size }; changed = true; continue }
+      if (old.mtime === entry.mtime && old.size === entry.size) continue
+    }
+    if (old && old.mediaId === entry.mediaId && old.episode === entry.episode && old.mtime === entry.mtime && old.size === entry.size && !!old.unsure === !!entry.unsure && !!old.byViewer === !!entry.byViewer && !!old.proven === !!entry.proven && (!(old.span || entry.span) || sameSpan(old.span, entry.span))) continue
     next[e.path] = entry
     changed = true
   }

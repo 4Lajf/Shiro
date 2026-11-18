@@ -18,7 +18,7 @@ const stubs = {
   '/common/modules/anime/animehash.js': stub('export const getHash = (...a) => globalThis.__t.localHashes'),
   '/common/modules/seasonal/grab/releaseIndexClient.js': stub('export const releaseIndexClient = () => ({ answer: () => globalThis.__t.answer, postLinkMismatch: async (btih, body) => { globalThis.__t.mismatchPosts.push([btih, body]) } })'),
   '/common/modules/seasonal/grab/usenetIndexers.js': stub('export const nzbFetchAuth = () => ({})'),
-  '/common/modules/seasonal/grab/nzbDelivery.js': stub('export const nzbDownloadUrl = () => globalThis.__t.nzbUrl; export const servedNzbSelection = () => globalThis.__t.nzbSelection || null'),
+  '/common/modules/seasonal/grab/nzbDelivery.js': stub('export const nzbDownloadUrl = () => globalThis.__t.nzbUrl; export const servedNzbSelection = () => globalThis.__t.nzbSelection || null; export const servedNzbSpan = () => globalThis.__t.nzbSpan || null'),
   '/common/modules/seasonal/grab/notify.js': stub('export const notifyGrabReady = async () => {}'),
   // The Library's own list of files (library/diskMap.js): what it holds, and what the app puts on it.
   '/common/modules/library/diskMap.js': stub('const t = globalThis.__t; export const libraryHasEpisode = (id, episode) => t.inLibrary.some(([i, e]) => i === id && e === episode); export const recordDownloadedFile = (file) => { t.recorded.push(file); return true }'),
@@ -261,13 +261,20 @@ t.nzbAnswer = { ok: true }
     ['ready', 'usenet_downloaded', { cause: 'usenet_downloaded', path: 'D:/Downloads/Show - 03.mkv' }, 7, 3, post.title, t.nzbUrl, null], 'the episode is ready, and the record says where the file is')
   assert.deepEqual(t.seen.at(-1), { infoHash: HASH, title: post.title, anilistId: 7, episode: 3 })
   // The file is put on the Library's list at once: nothing else knows it is here (half-built audit HB05).
-  assert.deepEqual(t.recorded, [{ path: 'D:/Downloads/Show - 03.mkv', mediaId: 7, episode: 3, size: 5 }])
+  assert.deepEqual(t.recorded, [{ path: 'D:/Downloads/Show - 03.mkv', mediaId: 7, episode: 3, size: 5, span: null, proven: false }]) // nothing proven: the scan may correct it by its name
   // The files the server proved are the ones asked for; AutoGrab's own folder goes before the app's.
   fresh()
   t.nzbSelection = { files: [{ index: 2, path: 'Show - 03.mkv' }] }
   t.seasonalSettings.downloadPath = 'E:/Anime'
   res = await enqueueCandidate({ item: post, target, event, served })
   assert.deepEqual([t.directs[0].selection, t.directs[0].destDir], [{ files: [{ index: 2, path: 'Show - 03.mkv' }] }, 'E:/Anime'])
+  assert.deepEqual(t.recorded, [{ path: 'D:/Downloads/Show - 03.mkv', mediaId: 7, episode: 3, size: 5, span: null, proven: true }], 'a file the server proved is kept as that episode')
+  // A proven file of several episodes (5.28): what it holds goes on the Library's list with it (nzbDelivery.js `servedNzbSpan`).
+  fresh()
+  t.nzbSpan = { first: 1, last: 5 }
+  res = await enqueueCandidate({ item: post, target, event, served })
+  assert.deepEqual(t.recorded, [{ path: 'D:/Downloads/Show - 03.mkv', mediaId: 7, episode: 3, size: 5, span: { first: 1, last: 5 }, proven: true }])
+  t.nzbSpan = null
   t.nzbSelection = null
   // No download folder chosen: nothing is fetched (never a temporary folder), the viewer is asked where downloads go.
   fresh()

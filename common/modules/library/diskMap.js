@@ -96,13 +96,18 @@ export const libraryHasEpisode = (mediaId, episode) => episodeInMap(libraryDiskM
 /**
  * A file the app itself has just saved for an episode outside the torrent engine (the built-in Usenet download): put on the
  * list at once, so the episode counts as here without waiting for a scan of the folder. A later scan reads the same file by
- * its name and keeps or corrects the entry.
- * @param {{ path?: string | null, mediaId?: number | null, episode?: number | null, size?: number }} file
+ * its name and keeps or corrects the entry; not a file saved for an episode the server proved it for (`proven`), which keeps
+ * its show, episode and what it holds (`span`: a file of several episodes, 5.28) against a match by its name
+ * (diskMapVerify.js `mergeDiskEntries`).
+ * @param {{ path?: string | null, mediaId?: number | null, episode?: number | null, size?: number,
+ *   span?: { first: number, last: number } | null, proven?: boolean }} file
  * @returns {boolean} whether it was recorded
  */
-export function recordDownloadedFile ({ path, mediaId, episode, size = 0 } = {}) {
+export function recordDownloadedFile ({ path, mediaId, episode, size = 0, span = null, proven = false } = {}) {
   if (!path || !mediaId || !episode) return false
-  upsertDiskEntries([{ path: String(path), mediaId: Number(mediaId), episode: Number(episode), mtime: 0, size: Number(size) || 0 }])
+  // A file of several episodes is filed under the first it holds, as a torrent's proven file is (animehash.js).
+  const first = span && Number(span.first) > 0 ? Number(span.first) : Number(episode)
+  upsertDiskEntries([{ path: String(path), mediaId: Number(mediaId), episode: first, mtime: 0, size: Number(size) || 0, ...(span ? { span } : {}), ...(proven ? { proven: true } : {}) }])
   return true
 }
 

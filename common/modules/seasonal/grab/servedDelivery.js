@@ -54,6 +54,18 @@ function dangerousIn (files, extra = null) {
  * @param {any} detail the server's `detail` object
  * @returns {{ message?: string, waitingFor?: string, heldUntil?: number }}
  */
+
+/**
+ * A Usenet post's proven files as the app hands them on: `{ index, path }`, and the server's note of what a file holds when it
+ * gives one (`joined`, a file of several episodes; 5.28), as a torrent's proven file keeps it.
+ * @param {any} files the served `nzbSelectedFiles`
+ * @returns {Array<{ index: number, path: string | null, joined?: any }>}
+ */
+function usenetProvenFiles (files) {
+  return (Array.isArray(files) ? files : []).map((f, index) => ({ index, path: typeof f === 'string' ? f : f?.path ?? f?.name ?? null,
+    ...(f && typeof f === 'object' && f.joined && typeof f.joined === 'object' ? { joined: f.joined } : {}) }))
+}
+
 export function serverWords (detail) {
   if (!detail || typeof detail !== 'object') return {}
   /** @type {{ message?: string, waitingFor?: string, heldUntil?: number }} */
@@ -98,7 +110,7 @@ export function servedDeliveryFor ({ answer, rows, prefs = {}, excludeHashes = [
     const blocked = listed && typeof nzbBlocked === 'function' ? nzbBlocked(listed) : null
     if (blocked) return { decision: 'rank', reason: `served_${blocked}` }
     item = listed
-    selectedFiles = (answer.usenet?.delivered?.nzbSelectedFiles || []).map((f, index) => ({ index, path: typeof f === 'string' ? f : f?.path ?? f?.name ?? null }))
+    selectedFiles = usenetProvenFiles(answer.usenet?.delivered?.nzbSelectedFiles)
   } else {
     const hash = String(delivered.hash || '').toLowerCase()
     if (!HEX40.test(hash)) return { decision: 'rank', reason: 'served_delivery_unnamed' }
@@ -277,7 +289,7 @@ export function rankedDeliveryFor ({ body, answer = null, rows = [], allowAdult 
     item = listed || (row ? itemOfRankRow(row) : null)
     // The pick's `btih` is the post's source torrent (index pipeline.mjs usenetRow), which the preflight's Nyaa check reads.
     if (!item && pick?.name) item = itemOfRankRow({ kind: 'nzb', title: pickTitle(pick), nzb: nzbId, size: pick.size, hash })
-    selectedFiles = (pick.nzbSelectedFiles || pick.files || []).map((f, index) => ({ index, path: typeof f === 'string' ? f : f?.path ?? f?.name ?? null }))
+    selectedFiles = usenetProvenFiles(pick.nzbSelectedFiles || pick.files)
   } else {
     // A release only a private tracker has is never auto-downloaded.
     const privateOnly = [...(Array.isArray(body?.sections?.private) ? body.sections.private : []), ...(answer?.privatelyAvailable || [])]

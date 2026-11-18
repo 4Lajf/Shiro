@@ -13,6 +13,8 @@
  */
 import { servedNzbIdentity, servedNzbUrl } from './usenetIndexers.js'
 import { manualDeliveryOpts } from '../../torrentDelivery.js'
+import { catalogueSpan } from '../../anime/joinedFile.js'
+import { isVideoFilePath } from '../../anime/videoFiles.js'
 
 /** A row the index served (a /rank row, an episode-file row): it never downloads from a link of its own. @param {any} item */
 const servedRow = (item) => !!(item?.served || item?.releaseIndex || item?.nzb)
@@ -40,6 +42,21 @@ export function servedNzbSelection (selectedFiles) {
   const names = (Array.isArray(selectedFiles) ? selectedFiles : [])
     .map((f) => String((typeof f === 'string' ? f : f?.path ?? /** @type {any} */ (f)?.name) || '').split('/').at(-1) || '')
   return names.length && names.every(Boolean) ? { files: names, archive: false } : null
+}
+
+/**
+ * What the one video the server proved for a Usenet post holds, in catalogue episodes (5.28; as the torrent path keeps it,
+ * torrentDelivery.js `rowDeliveryStage`): the server states it on that proven file (`joined`, answer-detail.mjs) and the span
+ * is made from it and the asked episode (joinedFile.js `catalogueSpan`). null when the server proved no video, more than one, or
+ * says nothing of what the file holds: the file is then one episode, as before.
+ * @param {Array<{ path?: string | null, joined?: any } | string> | null | undefined} selectedFiles the server's proven files
+ * @param {unknown} episode the catalogue episode the post was taken for
+ * @returns {{ first: number, last: number } | null}
+ */
+export function servedNzbSpan (selectedFiles, episode) {
+  const videos = (Array.isArray(selectedFiles) ? selectedFiles : [])
+    .filter((f) => f && typeof f === 'object' && isVideoFilePath(String(f.path || '')))
+  return videos.length === 1 ? catalogueSpan(/** @type {any} */ (videos[0]).joined, episode) : null
 }
 
 /**

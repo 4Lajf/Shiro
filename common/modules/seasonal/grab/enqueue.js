@@ -13,7 +13,7 @@ import { resolveVerifiedTorrentStagePayload } from './torrentPayload.js'
 import { tellLinkMismatch } from './linkMismatchReport.js'
 import { servedFileIndexHints } from '../../torrentDelivery.js'
 import { nzbFetchAuth } from './usenetIndexers.js'
-import { nzbDownloadUrl, servedNzbSelection } from './nzbDelivery.js'
+import { nzbDownloadUrl, servedNzbSelection, servedNzbSpan } from './nzbDelivery.js'
 import { nzbJobOf, postOf, failedPostsOf, withFailedPost } from './nzbJobRetry.js'
 import { usenetAppSignIn } from './usenetAppSignIn.js'
 import { USENET_DAY_LIMIT } from '@/modules/plainWords.js'
@@ -423,8 +423,12 @@ async function downloadNzbBuiltIn ({ item, target, event, served, usenet, nzbUrl
     if (item.infoHash) {
       try { await SEASONAL.markSeen({ infoHash: item.infoHash, title: item.title, anilistId: target.anilistId, episode: target.nextEpisode }) } catch (_) {}
     }
-    // On the Library's list at once: nothing else knows this file is here (the torrent engine does not hold it).
-    try { (await import('@/modules/library/diskMap.js')).recordDownloadedFile({ path: direct.path, mediaId: target.anilistId, episode: target.nextEpisode, size: direct.bytes }) } catch (_) {}
+    // On the Library's list at once: nothing else knows this file is here (the torrent engine does not hold it). A file the server
+    // proved for the episode is kept as that episode against a later match by its name, with what it holds when it holds several
+    // (5.28, as the torrent path keeps it): a file named "02" that holds episodes 6 to 10 is listed and counted as them.
+    const proven = servedNzbSelection(served?.selectedFiles) != null
+    const span = proven ? servedNzbSpan(served?.selectedFiles, target.nextEpisode) : null
+    try { (await import('@/modules/library/diskMap.js')).recordDownloadedFile({ path: direct.path, mediaId: target.anilistId, episode: target.nextEpisode, size: direct.bytes, span, proven }) } catch (_) {}
     debug(`downloaded over Usenet ${target.displayTitle} ep${target.nextEpisode}`)
     try {
       const { notifyGrabReady } = await import('./notify.js')
