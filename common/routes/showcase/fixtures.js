@@ -144,25 +144,6 @@ export const libraryCardOffline = makeLibraryCard(makeMedia({
   title: { userPreferred: 'Offline Showcase' }
 }))
 
-/** Fresh list for interactive library scene (cloned per mount). */
-export function createLibraryCards () {
-  return [
-    makeLibraryCard(media),
-    makeLibraryCard(mediaB),
-    makeLibraryCard(mediaC, { onDisk: 4, watched: 7, aired: 8, files: Array.from({ length: 4 }, (_, i) => ({
-      path: `C:/Showcase/900009/ep${String(i + 1).padStart(2, '0')}.mkv`,
-      episode: i + 1,
-      mtime: Date.now(),
-      size: 340_000_000,
-      source: 'scan'
-    })) }),
-    makeLibraryCard(mediaPlanning, { watched: 0, onDisk: 0, aired: 0, files: [], torrentEpisodes: [], torrentHashes: [] }),
-    makeLibraryCard(mediaPaused),
-    makeLibraryCard(mediaCompleted, { watched: 12, onDisk: 12, aired: 12, torrentEpisodes: [], torrentHashes: [] }),
-    makeLibraryCard(mediaDropped)
-  ]
-}
-
 /** @type {import('@/modules/seasonal/types.js').MissedCard} */
 export const missedCaughtUp = {
   media: makeMedia({ id: 900010, title: { userPreferred: 'Caught Up' } }),

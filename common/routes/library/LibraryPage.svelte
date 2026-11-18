@@ -57,6 +57,14 @@
   ]
 </script>
 <script>
+  /**
+   * Where the lists come from: unset in the app (the signed-in account's lists). The UI Kit's Library scene gives made-up ones
+   * (showcase/libraryLists.js), so the kit shows this page itself (R339).
+   * @type {{ hasList: () => boolean, loadLists: () => Promise<Record<string, any[]>> } | null}
+   */
+  export let listSource = null
+  const hasList = () => (listSource ? listSource.hasList() : isAuthorized())
+
   let lists = {}
   let loadingLists = true
   let listsError = null
@@ -75,16 +83,19 @@
   }
 
   async function refreshLists () {
-    if (!isAuthorized()) {
+    if (!hasList()) {
       loadingLists = false
       return
     }
     loadingLists = true
     listsError = null
     try {
-      // Ensure scoreFormat is available before cards render (converts POINT_10 → user metric).
-      await ensureAniListScoreFormat()
-      lists = await loadLibraryLists()
+      if (listSource) lists = await listSource.loadLists()
+      else {
+        // Ensure scoreFormat is available before cards render (converts POINT_10 → user metric).
+        await ensureAniListScoreFormat()
+        lists = await loadLibraryLists()
+      }
     } catch (err) {
       listsError = err
       lists = {}
@@ -503,7 +514,7 @@
   <div class='toolbar w-full status-transition px-20 pb-10 flex-shrink-0 d-flex align-items-center' class:pt-28px={!$status.match(/offline/i)} class:pt-15={$status.match(/offline/i)}>
     <h2 class='m-0 font-weight-semi-bold font-size-24 flex-shrink-0'>Library</h2>
     <div class='tabs-slot flex-1 mw-0'>
-      {#if isAuthorized() && !loadingLists && !listsError}
+      {#if hasList() && !loadingLists && !listsError}
         <StatusTabs {buckets} active={activeStatus} onSelect={selectStatus} />
       {/if}
     </div>
@@ -529,7 +540,7 @@
         <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' on:click={pickDownloadFolder}>Choose a folder</button>
       </div>
     {/if}
-    {#if !isAuthorized()}
+    {#if !hasList()}
       <div class='text-muted py-40 text-center'>Sign in to see your library.</div>
     {:else if loadingLists}
       <div class='text-muted py-40 text-center'>Loading your library&hellip;</div>
