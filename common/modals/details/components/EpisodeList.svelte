@@ -279,7 +279,8 @@
     keepRows = currentEpisodes.length
     titleCredits = usedTvmaze ? [TVMAZE_CREDIT] : []
     if (zeroEpisode && result.length === alEpisodes.length) result = result.slice(0, -1)
-    if (media?.bannerImage && result?.some(episode => episode?.image)) result = result.map(episode => episode?.image ? episode : { ...episode, image: media?.bannerImage })
+    const bannerImage = media?.bannerImage || media?.coverImage?.extraLarge || mappings?.images?.find(image => image.coverType === 'Fanart')?.url || mappings?.images?.find(image => image.coverType === 'Poster')?.url || mappings?.images?.find(image => image.coverType === 'Banner')?.url || mappings?.images?.find(image => image.coverType === 'Clearlogo')?.url
+    if (bannerImage && result?.some(episode => episode?.image)) result = result.map(episode => episode?.image ? episode : { ...episode, image: bannerImage })
     currentEpisodes = result?.slice(0, maxEpisodes)
     episodeList = result
     if (malStillComing.length) Promise.all(malStillComing).then(() => { if (!cancelled()) load(true) })
