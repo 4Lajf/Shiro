@@ -19,6 +19,7 @@
   import { servedPlaybackFile } from '@/modules/torrentDelivery.js'
   import { pickPlaybackFile, missingEpisodeNotice } from '@/modules/playbackPick.js'
   import { provenFileOf, recordSpan } from '@/modules/anime/joinedFile.js'
+  import { rangeWithinShow } from '@/modules/anime/guessedRange.js'
   import { TORRENT } from '@/modules/bridge.js'
   import Debug from 'debug'
   const debug = Debug('ui:mediahandler')
@@ -118,6 +119,10 @@
               const episodeMultiplier = Math.round(duration / mediaDuration) // Round to nearest whole number
               const startingEpisode = (nowPlaying.value.episode * episodeMultiplier) - (episodeMultiplier - 1)
               const finalEpisode = nowPlaying.value.episode * episodeMultiplier
+              if (!rangeWithinShow(episodeMultiplier, finalEpisode, nowPlaying.value.media?.episodes)) {
+                  debug(`Rejected episode range for: ${JSON.stringify(nowPlaying.value.parseObject)} - multiplier ${episodeMultiplier}, final episode ${finalEpisode} exceeds known bounds (total: ${nowPlaying.value.media?.episodes}). Likely a bogus duration reading.`)
+                  return
+              }
               if (startingEpisode !== finalEpisode) {
                   debug(`Multiple episodes have been detected in the video file for: ${JSON.stringify(nowPlaying.value.parseObject)}`)
                   current.media.episodeRange = {
