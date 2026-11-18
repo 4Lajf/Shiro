@@ -71,4 +71,13 @@ const player = readFileSync(new URL('../common/routes/player/PlayerPage.svelte',
 for (const id of ['help_outline', 'list']) assert.ok(player.includes(`id: '${id}'`), `the player still names its key action ${id}`)
 assert.match(player, /export function playFile/, 'the player still lets its holder start a file')
 
+// The player says a video with no sound track cannot be played, and that message covered the scene's state buttons (the look of
+// 18 Nov 12:26): the made-up video is recorded with a silent sound track, in a format that carries sound.
+assert.match(player, /audioTracks\.length/, 'the player still checks for a sound track')
+const recorder = readFileSync(new URL('../common/routes/showcase/standInVideo.js', import.meta.url), 'utf8')
+assert.match(recorder, /createMediaStreamDestination\(\)/, 'the made-up video has a sound track to record')
+assert.match(recorder, /stream\.addTrack\(track\)/, 'its sound track is recorded with the picture')
+assert.match(recorder, /gain\.value = 0/, 'the sound track is silent')
+assert.match(recorder, /codecs=vp9,opus/, 'the recording format carries sound')
+
 console.log('ui-kit-player-selftest: ok')

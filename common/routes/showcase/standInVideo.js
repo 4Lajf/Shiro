@@ -82,7 +82,19 @@ export async function makeStandInVideo ({ seconds = 8, label = 'UI Kit' } = {}) 
   canvas.height = 360
   const ctx = canvas.getContext('2d')
   const stream = canvas.captureStream(30)
-  const type = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t))
+  // A silent sound track too: the player says a video with no sound track "cannot be played" (its sound check), and that message
+  // over the scene's state buttons kept the other states from being chosen (the look of 18 Nov 12:26).
+  const audio = new AudioContext()
+  const tone = audio.createOscillator()
+  const quiet = audio.createGain()
+  quiet.gain.value = 0
+  const sound = audio.createMediaStreamDestination()
+  tone.connect(quiet)
+  quiet.connect(sound)
+  tone.start()
+  audio.resume().catch(() => {})
+  for (const track of sound.stream.getAudioTracks()) stream.addTrack(track)
+  const type = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t))
   const recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined)
   const chunks = []
   recorder.ondataavailable = e => { if (e.data?.size) chunks.push(e.data) }
@@ -110,6 +122,8 @@ export async function makeStandInVideo ({ seconds = 8, label = 'UI Kit' } = {}) 
   await stopped
   clearInterval(timer)
   stream.getTracks().forEach(track => track.stop())
+  tone.stop()
+  audio.close().catch(() => {})
   const raw = new Uint8Array(await new Blob(chunks).arrayBuffer())
   const ms = performance.now() - started
   return new Blob([addWebmDuration(raw, ms)], { type: 'video/webm' })
