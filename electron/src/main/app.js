@@ -50,6 +50,9 @@ export default class App {
   torrentPortRequestProofSessionId = ''
   torrentPortRequestHeartbeatDispatched = false
   torrentPortRequestCancel = null
+  // The original's 3d22aa41: whether the download engine of this window ever connected. One that never did has nothing to save,
+  // so quitting does not wait for it. Cleared only when the engine is replaced, so a reconnect of a live engine still waits.
+  torrentAlive = false
   webtorrentGeneration = 0
   webtorrentWindow = this.makeWebTorrentWindow()
 
@@ -301,6 +304,7 @@ export default class App {
             cleanup()
             background.postMessage('torrent:port', null, [port1])
             event.sender.postMessage('electron:torrentPort', null, [port2])
+            this.torrentAlive = true
             resolve()
           }
           const onHeartbeat = (heartbeatEvent) => {
@@ -451,6 +455,7 @@ export default class App {
         // window so the renderer immediately retries against the new worker rather than
         // inheriting an old heartbeat timeout or accepting its late MessagePort.
         this.webtorrentGeneration += 1
+        this.torrentAlive = false
         this.torrentPortRequestEpoch += 1
         this.torrentPortRequestCancel?.(new Error('WebTorrent worker crashed while its port was connecting'))
         this.torrentPortRequestCancel = null
@@ -527,13 +532,15 @@ export default class App {
       if (this.webtorrentWindow && !this.webtorrentWindow.isDestroyed()) { // WebTorrent shouldn't ever be destroyed before main, but it's better to be safe.
         this.webtorrentWindow.webContents?.closeDevTools?.()
         this.webtorrentWindow.webContents?.postMessage('destroy', null)
-        let resolveTimeout
-        await new Promise(resolve => {
-          ipcMain.once('destroyed', resolve)
-          resolveTimeout = setTimeout(resolve, 5_000)
-          resolveTimeout.unref?.()
-        })
-        clearTimeout(resolveTimeout)
+        if (this.torrentAlive) { // An engine that never connected may never answer and has nothing to save: no wait (the original's 3d22aa41).
+          let resolveTimeout
+          await new Promise(resolve => {
+            ipcMain.once('destroyed', resolve)
+            resolveTimeout = setTimeout(resolve, 5_000)
+            resolveTimeout.unref?.()
+          })
+          clearTimeout(resolveTimeout)
+        }
       }
     } catch {} // WebTorrent crashed... prevents hanging infinitely.
     await pageTold
