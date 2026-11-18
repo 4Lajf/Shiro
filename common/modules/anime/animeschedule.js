@@ -166,7 +166,7 @@ class AnimeSchedule {
             const late = unaired.filter(media => untold.includes(media.id)).map(media => ({ ...media, seenBefore: true }))
             const toldNow = []
             const leftUntold = []
-            if (!newNotifications?.length && !late.length) return
+            if (!newNotifications?.length && !late.length) continue
             if (newNotifications?.length) await anilistClient.searchAllIDS({ id: newNotifications.map(media => media.id).filter(Boolean) })
             for (const media of [...(newNotifications || []), ...late]) {
                 const cachedMedia = media.seenBefore ? cache.getMedia(media.id) : await cache.requestMedia(media?.id)
