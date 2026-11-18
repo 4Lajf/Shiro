@@ -11,6 +11,7 @@
 import { rankPrefsFor } from './rankPrefs.js'
 import { unmeasuredProven, applySeederCheck } from './modalView.js'
 import { isAdultRow, isSukebeiUrl, adultAllowed } from './sukebei.js'
+import { servedNzbIdentity } from './usenetIndexers.js'
 
 /** The modal's plain words for a list the server could not give (no technical detail: owner, no technical tooltips). */
 export const RANK_OUTAGE_MESSAGES = Object.freeze({
@@ -56,6 +57,7 @@ export function modalRowOf (row, { episode = null } = {}) {
   const covered = Number(row?.episodesCovered)
   const pack = Number.isFinite(covered) && covered > 1
   const uploaded = Date.parse(str(row?.uploaded))
+  const post = row?.kind === 'nzb' ? servedNzbIdentity(row?.nzb) : null
   return {
     key: str(row?.key),
     copyKey: str(row?.copyKey) || null,
@@ -66,6 +68,9 @@ export function modalRowOf (row, { episode = null } = {}) {
     link: str(row?.link),
     nzbUrl: str(row?.nzbUrl),
     nzb: row?.nzb && typeof row.nzb === 'object' ? row.nzb : null,
+    // The post's name (`nzb:<site>:<id>`, as servedDelivery.js names it): the row's "Not this Usenet post" entry reads it
+    // (nzbJobRetry.js `postOf`). Empty for a torrent or a post the app's Usenet rule does not take.
+    guid: post ? `nzb:${post.indexer}:${post.id}` : '',
     pageUrl: str(row?.pageUrl),
     toshoUrl: str(row?.toshoUrl),
     // The Mirrors dialog lists these as served; the app looks no mirror up itself.

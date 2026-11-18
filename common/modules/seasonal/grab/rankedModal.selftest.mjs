@@ -4,6 +4,7 @@
 // e2e96e4's own server, 2026-11-04).
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module common/modules/seasonal/grab/rankedModal.selftest.mjs
 import assert from 'node:assert/strict'
+import { postOf } from './nzbJobRetry.js'
 import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import { rankedModalView, modalRowOf, privateModalRowOf, underTheirRelease, loadRankedModal, rankedViewIsEmpty, withLocalRows, forgetLastUsedInPlace, RANK_OUTAGE_MESSAGES, rankQueueLine } from './rankedModal.js'
@@ -74,6 +75,11 @@ for (const [k, { body }] of Object.entries(fixture.answers)) {
   assert.deepEqual([priv.privateTracker, priv.link, priv.served.showSeeders, priv.kind], ['example-tracker.org', '', false, 'torrent'], 'shown, never downloadable')
   assert.equal(view.usenetResults[0].kind, 'nzb')
   assert.deepEqual(view.usenetResults[0].nzb, { indexer: 'amenzb', id: '9', path: '/x' })
+  // The release window's Usenet row is named as its post, so its "Not this Usenet post" entry shows (postOf reads the name).
+  assert.equal(view.usenetResults[0].guid, 'nzb:amenzb:9')
+  assert.equal(postOf(view.usenetResults[0]), 'nzb:amenzb:9')
+  assert.equal(modalRowOf({ key: 'torrent:x', title: 'T', hash: hex('a') }).guid, '', 'a torrent row is not named as a post')
+  assert.equal(modalRowOf({ key: 'nzb:x', kind: 'nzb', nzb: { indexer: 'elsewhere', id: '9' } }).guid, '', 'a post the Usenet rule does not take has no name')
   const stale = view.possibleResults[0]
   assert.deepEqual([stale.stale, stale.rejectReason, stale.date, stale.dateKnown], [true, 'stale', null, false])
   assert.deepEqual(view.resolution, { relaxed: true, matched: 1, wanted: '1080' })
