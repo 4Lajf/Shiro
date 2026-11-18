@@ -179,6 +179,8 @@ const stampOf = (config) => `${config?.version ?? ''}|${JSON.stringify([config?.
 const isCode = (code) => typeof code === 'string' && code.trim().length > 0
 /** The key the manager files an extension under (manager.js `getKey`). @param {any} source */
 const keyOf = (source) => (source?.locale || [source?.update]?.flat()?.[0]) + '/' + source?.id
+/** Whether a newer description keeps the code: the same version, update addresses, code files and key. @param {any} a @param {any} b */
+const sameCode = (a, b) => !!a && !!b && stampOf(a) === stampOf(b) && JSON.stringify([a.main].flat()) === JSON.stringify([b.main].flat()) && keyOf(a) === keyOf(b)
 
 /**
  * @param {{
@@ -200,6 +202,15 @@ export function createExtensionPins ({ read, write, ask, updated, changed, note,
   const asked = new Set()
   /** Extensions whose update the viewer approved: the code fetched next for one of these sets its pin. */
   const renewing = new Set()
+  /**
+   * Approved updates whose code is not taken yet, by the key they were found under: the version said yes to, and the keys its
+   * code may come under. The manager fetches an approved version's code before it takes the update, and that code can still wait
+   * for the viewer's answer about the code it loads; until it is taken, a pass again over the same version still has the yes.
+   * @type {Map<string, { stamp: string, keys: string[] }>}
+   */
+  const taking = new Map()
+  /** The code of `key` was taken: its approved update is used up. @param {string} key */
+  const taken = (key) => { for (const [oldId, update] of taking) if (update.keys.includes(key)) taking.delete(oldId) }
   const pins = () => ({ ...(read('extensionPins') || {}) })
   const approvals = () => ({ ...(read('extensionUpdateApprovals') || {}) })
 
@@ -214,11 +225,20 @@ export function createExtensionPins ({ read, write, ask, updated, changed, note,
     async approvedUpdates (found, current, manager) {
       await ready()
       const said = approvals()
-      const yes = found.filter(({ oldId, latest }) => said[oldId] === stampOf(latest))
-      const waiting = found.filter(({ oldId, latest }) => said[oldId] !== stampOf(latest))
+      // The manager counts any change of an extension's description as an update. One that keeps its code (the same version,
+      // addresses and code files) brings no new code, so it is not asked about.
+      const plain = found.filter(({ oldId, latest }) => sameCode(current?.[oldId], latest))
+      found = found.filter((update) => !plain.includes(update))
+      const approved = ({ oldId, latest }) => said[oldId] === stampOf(latest) || taking.get(oldId)?.stamp === stampOf(latest)
+      const yes = found.filter(approved)
+      const waiting = found.filter((update) => !approved(update))
       if (yes.length) {
-        // Used up: the code fetched next for these sets their pin (an update may also move the extension to a new key).
-        for (const { oldId, latest } of yes) { renewing.add(oldId); renewing.add(keyOf(latest)); delete said[oldId] }
+        // Used up once its code is taken: the code fetched next for these sets their pin (an update may also move the extension to
+        // a new key).
+        for (const { oldId, latest } of yes) {
+          renewing.add(oldId); renewing.add(keyOf(latest)); delete said[oldId]
+          taking.set(oldId, { stamp: stampOf(latest), keys: [oldId, keyOf(latest)] })
+        }
         write('extensionUpdateApprovals', said)
       }
       const fresh = waiting.filter(({ oldId, latest }) => !asked.has(`update:${oldId}:${stampOf(latest)}`))
@@ -243,7 +263,7 @@ export function createExtensionPins ({ read, write, ask, updated, changed, note,
           }
         })
       }
-      return yes
+      return [...plain, ...yes]
     },
 
     /**
@@ -274,13 +294,15 @@ export function createExtensionPins ({ read, write, ask, updated, changed, note,
               no: "Don't use it",
               onYes: () => {
                 write('extensionLoadsAccepted', { ...(read('extensionLoadsAccepted') || {}), [key]: fingerprint })
-                return changed(manager, key)
+                // An approved update's code: the update is taken now; an extension just added: it is loaded again.
+                return renewing.has(key) ? updated(manager) : changed(manager, key)
               }
             })
           }
           return null
         }
         renewing.delete(key)
+        taken(key)
         write('extensionPins', { ...held, [key]: fingerprint })
         note?.(key, { builds: loads.builds > 0 })
         return code
@@ -369,10 +391,12 @@ export const extensionPins = createExtensionPins({
   updated: (manager) => {
     const sources = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
     return manager.updateExtensions(sources, cache.getEntry(caches.EXTENSIONS, 'repositorySources') || {})
-      .then((update) => manager.loadExtensions(cache.getEntry(caches.EXTENSIONS, 'extensionSources') ?? sources, update))
+      .then(() => manager.loadExtensions(cache.getEntry(caches.EXTENSIONS, 'extensionSources') ?? sources))
   },
   changed: async (manager, key) => {
-    await cache.deleteEntry(caches.EXTENSIONS, key)
+    // The stored copies of its code: the manager keeps one per version (`<key>:<version>`), and an older one under the key alone.
+    const stored = Object.keys(cache.extensions?.value || {}).filter((name) => name === key || name.startsWith(`${key}:`))
+    await Promise.all(stored.map((name) => cache.deleteEntry(caches.EXTENSIONS, name)))
     return manager.reloadExtensions()
   }
 })

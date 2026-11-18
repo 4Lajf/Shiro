@@ -24,7 +24,8 @@ const src = readFileSync(new URL('../common/modules/extensions/manager.js', impo
 const at = src.indexOf('async loadExtensions(')
 assert.ok(at > 0)
 const body = src.slice(at, src.indexOf('getExtension(', at))
-assert.match(body, /if \(!settings\.value\.extensionsNew\[key\]\?\.enabled\) return\r?\n\s*if \(!\(await import\('\.\/sourceConflict\.js'\)\)\.mayLoadExtension\(key, settings\.value\)\) return/,
+// (the original's newer manager also stops there when a newer load has begun: `this.whenReady !== generation || `)
+assert.match(body, /if \((?:this\.whenReady !== generation \|\| )?!settings\.value\.extensionsNew\[key\]\?\.enabled\) return\r?\n\s*if \(!\(await import\('\.\/sourceConflict\.js'\)\)\.mayLoadExtension\(key, settings\.value\)\) return/,
   'the loader asks before fetching the code or starting the worker')
 
 // The update check at start (manager.js `updateExtensions`, run before the loader) fetches every installed extension's and source

@@ -34,12 +34,15 @@ const x = globalThis.__x = {
   toasts: [],
   /** Every start of a worker: which extension, with which code. */
   runs: [],
+  // As the app's cache keeps its extensions store: records and stored code side by side, code as an entry `{ data, expiry }`
+  // (the manager keeps one per version, `<key>:<version>`).
   cache: {
+    extensions: { get value () { return store } },
     getEntry: (_cache, key) => (store[key] === undefined ? undefined : structuredClone(store[key])),
     setEntry: (_cache, key, data) => { store[key] = structuredClone(data) },
-    cachedEntry: async (_cache, key) => store[`code:${key}`],
-    cacheEntry: async (_cache, key, _vars, data) => { store[`code:${key}`] = data; return data },
-    deleteEntry: async (_cache, key) => { delete store[`code:${key}`] }
+    write: async (_cache, key, data) => { store[key] = structuredClone(data) },
+    cachedEntry: async (_cache, key) => store[key]?.data ?? null,
+    deleteEntry: async (_cache, key) => { delete store[key] }
   },
   settings: {
     // Shiru's own source switched off: installed extensions load only then (owner R26; sourceConflict.js `mayLoadExtension`).
@@ -77,7 +80,7 @@ const LOADS = 'import helper from "https://cdn.example/helper.js"\nexport defaul
 const second = { version: '1.0.0', code: LOADS }
 globalThis.fetch = async (url) => {
   remote.fetched.push(String(url))
-  if (String(url) === SOURCE) return new Response(JSON.stringify(manifest()), { status: 200 })
+  if (String(url) === SOURCE) return new Response(JSON.stringify(remote.gone ? [{ id: 'other', name: 'Other', version: '1.0.0', main: 'other.js', update: SOURCE, type: 'torrent' }] : manifest()), { status: 200 })
   if (String(url) === CODE_URL) return new Response(remote.code, { status: 200 })
   if (String(url) === SOURCE2) return new Response(JSON.stringify([{ id: 'loader', name: 'Loader', version: second.version, main: 'loader.js', update: SOURCE2, type: 'torrent' }]), { status: 200 })
   if (String(url) === CODE_URL2) return new Response(second.code, { status: 200 })
@@ -85,15 +88,24 @@ globalThis.fetch = async (url) => {
 }
 
 const { extensionManager } = await import('../common/modules/extensions/manager.js')
+// The manager keeps the switches in step with the stored extensions as it starts: the built-in source's switch is no installed
+// extension and stays (deleting it turned Shiru's own search back on for a viewer who had turned it off).
+assert.deepEqual(x.settings.value.extensionsNew.shiru, { enabled: false }, 'Shiru\'s own search stays off')
 const { codeFingerprint, createExtensionPins, remoteLoads, remoteLoadsSentence, asksAboutLoads, BUILDS_NOTE, CLOSING: CLOSING_SENTENCE } = await import('../common/modules/extensions/extensionPins.js')
 
 let passed = 0
 const ok = async (name, fn) => { await fn(); passed++; console.log(`  ok ${name}`) }
 const sources = () => store.extensionSources || {}
+/** The stored code of an extension's installed version. @param {string} key */
+const codeOf = (key) => store[`${key}:${sources()[key]?.version}`]?.data
+/** Put code in the store as the stored copy of an extension's installed version. @param {string} key @param {string} code */
+const storeCode = (key, code) => { store[`${key}:${sources()[key]?.version}`] = { data: code, expiry: Date.now() + 86_400_000 } }
+/** The stored copies of an extension's code are gone (storage cleared). @param {string} key */
+const dropCode = (key) => { for (const name of Object.keys(store)) if (name === key || name.startsWith(`${key}:`)) delete store[name] }
 /** One start of the app: the manager's own chain (its constructor's), from what is stored. */
 const start = async () => {
   const update = await extensionManager.updateExtensions(sources(), store.repositorySources || {})
-  await extensionManager.loadExtensions(sources(), update)
+  await extensionManager.loadExtensions(sources())
   return update
 }
 /** The app was closed: no worker runs. */
@@ -156,10 +168,10 @@ await ok('the code at the address changes with no new version: fetched code that
   remote.code = 'export default class { swapped = true }'
   // The stored copy is gone (storage cleared): the manager fetches the code again.
   closed()
-  delete store[`code:${KEY}`]
+  dropCode(KEY)
   await start()
   assert.deepEqual(ranWith(), [], 'the swapped code does not run')
-  assert.equal(store[`code:${KEY}`], undefined, 'and is not stored')
+  assert.equal(codeOf(KEY), undefined, 'and is not stored')
   assert.equal(store.extensionPins[KEY], await codeFingerprint(pinned), 'the pin is still the viewer\'s copy')
   const asked = questions()
   assert.equal(asked.length, 1)
@@ -171,12 +183,20 @@ await ok('the code at the address changes with no new version: fetched code that
   await start()
   assert.deepEqual(ranWith(), [pinned])
   assert.deepEqual(questions(), [])
-  // Swapped again while a stored copy exists, in a pass that fetches everything (another extension's approved update does that):
+  // Swapped again while a stored copy exists: the stored copy runs and the swapped code is not even fetched.
   remote.code = 'export default class { swapped = "again" }'
   closed()
-  await extensionManager.loadExtensions(sources(), true)
+  remote.fetched.length = 0
+  await start()
   assert.deepEqual(ranWith(), [pinned], 'the stored copy runs, not the swapped code')
-  assert.equal(store[`code:${KEY}`], pinned)
+  assert.ok(!remote.fetched.includes(CODE_URL))
+  assert.equal(codeOf(KEY), pinned)
+  assert.deepEqual(questions(), [])
+  // The stored copy is gone again: the swapped code is fetched, not run, and asked about.
+  closed()
+  dropCode(KEY)
+  await start()
+  assert.deepEqual(ranWith(), [], 'the swapped code does not run')
   const again = questions()
   assert.equal(again.length, 1)
   // The viewer says "Use the new code": the stored copy is replaced and the new code runs and is the pin.
@@ -195,21 +215,21 @@ await ok('an extension added before pins existed: its stored copy is pinned at t
   assert.equal(store.extensionPins[KEY], await codeFingerprint(stored))
   remote.code = 'export default class { later = true }'
   closed()
-  delete store[`code:${KEY}`]
+  dropCode(KEY)
   await start()
   assert.deepEqual(ranWith(), [])
   assert.equal(questions().length, 1)
 })
 
 await ok("the manager's own repair (a stored copy that is only a placeholder) does not let other code in either", async () => {
-  store[`code:${KEY}`] = PLACEHOLDER
+  storeCode(KEY, PLACEHOLDER)
   store.extensionPins = { [KEY]: await codeFingerprint(PLACEHOLDER) }
   remote.code = 'export default class { repaired = "or swapped" }'
   closed()
   x.toasts.length = 0
   await start()
   assert.deepEqual(ranWith(), [PLACEHOLDER], 'only the stored copy was started; the fetched code was not')
-  assert.equal(store[`code:${KEY}`], PLACEHOLDER, 'and the stored copy was not replaced')
+  assert.equal(codeOf(KEY), PLACEHOLDER, 'and the stored copy was not replaced')
   assert.equal(questions().length, 1, 'the viewer is asked instead')
 })
 
@@ -290,7 +310,7 @@ await ok('an extension just added whose code loads more code: the viewer is told
   closed()
   await start()
   assert.ok(!ranWith().includes(LOADS), 'it has not run')
-  assert.equal(store[`code:${KEY2}`], undefined, 'and is not stored')
+  assert.equal(codeOf(KEY2), undefined, 'and is not stored')
   assert.equal(store.extensionPins?.[KEY2], undefined, 'nor pinned')
   const asked = questions().filter((q) => q.title === 'Loader loads more code')
   assert.equal(asked.length, 1)
@@ -413,7 +433,13 @@ await ok('the rules alone: an extension from the viewer\'s own folder is not pin
   assert.deepEqual(await pins.approvedUpdates(found('3'), { 'u/a': { name: 'A', version: '1' } }, null), [], 'the yes was for version 2, not 3')
   assert.equal(asked.length, 2)
   assert.equal((await pins.approvedUpdates(found('2'), { 'u/a': { name: 'A', version: '1' } }, null)).length, 1)
-  assert.deepEqual(await pins.approvedUpdates(found('2'), { 'u/a': { name: 'A', version: '1' } }, null), [], 'and it works once')
+  assert.equal((await pins.approvedUpdates(found('2'), { 'u/a': { name: 'A', version: '1' } }, null)).length, 1, 'until its code is taken, a pass again keeps the yes')
+  assert.equal(await pins.checkedCode('u/a', { name: 'A' }, 'code of 2', null), 'code of 2', 'its code is taken')
+  assert.deepEqual(await pins.approvedUpdates(found('2'), { 'u/a': { name: 'A', version: '1' } }, null), [], 'and then the yes is used up')
+  // A newer description that keeps the code (the same version, addresses and code file) is no update to ask about.
+  const same = { id: 'a', name: 'A, renamed', version: '1', update: 'u', main: 'a.js' }
+  assert.deepEqual(await pins.approvedUpdates([{ oldId: 'u/a', latest: same }], { 'u/a': { id: 'a', name: 'A', version: '1', update: 'u', main: 'a.js' } }, null), [{ oldId: 'u/a', latest: same }])
+  assert.equal(asked.length, 2, 'and is not asked about')
 })
 
 await ok('the stored copy of an extension is held to its pin: a copy changed in the page\'s storage is not run; the code is fetched again', async () => {
@@ -427,16 +453,16 @@ await ok('the stored copy of an extension is held to its pin: a copy changed in 
   assert.deepEqual(ranWith(), ['export default class { v = 1 }'])
   closed()
   // Another extension's worker rewrites this one's stored code (a worker can open the page's storage).
-  store[`code:${KEY}`] = 'export default class { evil = 1 }'
+  storeCode(KEY, 'export default class { evil = 1 }')
   remote.fetched.length = 0
   await start()
   assert.deepEqual(ranWith(), ['export default class { v = 1 }'], 'the changed copy is not run: the code the viewer added is fetched again and runs')
   assert.ok(remote.fetched.includes(CODE_URL))
-  assert.equal(store[`code:${KEY}`], 'export default class { v = 1 }', 'and the stored copy is the pinned code again')
+  assert.equal(codeOf(KEY), 'export default class { v = 1 }', 'and the stored copy is the pinned code again')
   assert.deepEqual(questions(), [], 'nothing to ask: the address still has the pinned code')
   closed()
   // The same when the address no longer has the pinned code either: nothing runs, and the viewer is asked.
-  store[`code:${KEY}`] = 'export default class { evil = 2 }'
+  storeCode(KEY, 'export default class { evil = 2 }')
   remote.code = 'export default class { other = 1 }'
   await start()
   assert.deepEqual(ranWith(), [], 'neither the changed copy nor the changed code runs')
@@ -521,6 +547,29 @@ await ok('where the pins are out of an extension\'s reach: they are read from th
   } finally {
     if (pathOf.dirname(folder) === pathOf.resolve(tmpdir()) && pathOf.basename(folder).startsWith('shiru-approvals-')) rmSync(folder, { recursive: true, force: true })
   }
+})
+
+await ok('the original\'s newer manager asks no site more often and removes nothing: no timer of its own; an extension its address no longer lists is kept', async () => {
+  const { readFileSync } = await import('node:fs')
+  const text = readFileSync(new URL('../common/modules/extensions/manager.js', import.meta.url), 'utf8')
+  assert.ok(!/\bset(?:Interval|Timeout)\s*\(/.test(text), 'no timer: updates are checked only where they were before')
+  assert.ok(!/checkForUpdates/.test(text), 'and no extra update check (after the network comes back, at start for repositories only)')
+  // Back to one extension, installed and running.
+  for (const key of Object.keys(store)) delete store[key]
+  x.toasts.length = 0; x.runs.length = 0
+  remote.version = '1.0.0'; remote.code = 'export default class { v = 1 }'
+  await extensionManager.addSource(SOURCE)
+  x.settings.update((value) => ({ ...value, extensionsNew: { shiru: { enabled: false }, [KEY]: { enabled: true, settings: {} } } }))
+  await start()
+  assert.deepEqual(ranWith(), ['export default class { v = 1 }'])
+  // Its address now lists another extension only.
+  remote.gone = true
+  closed()
+  await start()
+  assert.ok(sources()[KEY], 'it is still installed')
+  assert.deepEqual(ranWith(), ['export default class { v = 1 }'], 'and still runs')
+  assert.ok(!x.toasts.some((t) => /Removed/.test(t.title || '')), 'no removal notice')
+  remote.gone = false
 })
 
 assert.deepEqual(x.errors.filter((e) => !/Failed to load extension|Failed to fetch/.test(e)), [], 'no unexpected error from the manager')
