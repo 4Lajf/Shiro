@@ -35,6 +35,8 @@ const DHT_CACHE_KEY = 'dht-nodes.json'
 const DHT_CACHE_LIMIT = 500
 /** How often the DHT routing table is written to disk. */
 const DHT_SAVE_INTERVAL = 300_000
+/** The largest font handed to the subtitle renderer on Android (the font reader's limit before fonts went by address). */
+const MAX_ANDROID_FONT_BYTES = 15_000_000
 
 /**
  * A stage message crosses a renderer-owned MessagePort, so normalize its episode requests
@@ -653,6 +655,9 @@ export default class TorrentClient extends WebTorrent {
   async createAttachmentURL(data, owner) {
     await this.attachmentServerReady
     if (owner.destroyed) throw new Error('Attachment owner was destroyed')
+    // The limit the font reader had before (a phone's memory): a font over 15 MB is not handed over on Android, whether it is
+    // inside the video or beside it. The waiting ones are let go when their video closes (clearAttachments).
+    if (SUPPORTS.isAndroid && data.byteLength > MAX_ANDROID_FONT_BYTES) throw new Error('Font file too large for Android')
     const id = randomUUID()
     this.attachments.set(id, { data, owner })
     return `http://${STREAM_HOST}:${this.attachmentServer.address().port}/attachment/${id}`
