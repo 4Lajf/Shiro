@@ -91,6 +91,9 @@ mediaListEntry {
   }
 },
 airingSchedule(page: 1, perPage: 1000) {
+  pageInfo {
+    hasNextPage
+  },
   nodes {
     episode,
     airingAt

@@ -18,6 +18,7 @@ import Helper from '@/modules/providers/helper.js'
 import { queryObjects, mediaTitle } from './mediaQuery.js'
 import { retryWait } from './retryWait.js'
 import { emptyCompoundAnswer } from './compoundAnswer.js'
+import { withLatestAirTimes } from './latestAirTimes.js'
 import Debug from 'debug'
 const debug = Debug('ui:anilist')
 const trace = Debug('net:anilist')
@@ -108,6 +109,7 @@ mediaListEntry {
   }
 },
 airingSchedule(page: 1, perPage: 50) {
+  pageInfo { hasNextPage },
   nodes {
     episode,
     airingAt
@@ -501,7 +503,7 @@ class AnilistClient {
             : { data: null, errors: [{ message: `Failed to load your AniList anime lists${statusHint}. The request timed out or returned no data. Try again shortly.` }] }
         }
 
-        return await cache.cacheEntry(caches.USER_LISTS, cacheKey, variables, res, Date.now() + 14 * 60 * 1_000) // expire after 14 minutes as this will be re-cached by our 15-minute interval.
+        return await cache.cacheEntry(caches.USER_LISTS, cacheKey, variables, await withLatestAirTimes(this, res), Date.now() + 14 * 60 * 1_000) // expire after 14 minutes as this will be re-cached by our 15-minute interval.
       } finally {
         this.mutationQueue.isFetchingList = false
         this.#userListsInflight.delete(cacheKey)
@@ -767,7 +769,7 @@ class AnilistClient {
 
     const request = (async () => {
       try {
-        return await this.alRequest(query, variables)
+        return await withLatestAirTimes(this, await this.alRequest(query, variables))
       } catch {
         return this.fallbackSearch(variables)
       }
@@ -790,7 +792,7 @@ class AnilistClient {
 
     const request = (async () => {
       try {
-        return await this.alRequest(query, variables)
+        return await withLatestAirTimes(this, await this.alRequest(query, variables))
       } catch {
         return this.fallbackSearch(variables, true)
       }
@@ -824,7 +826,7 @@ class AnilistClient {
 
     const request = (async () => {
       try {
-        return await this.alRequest(query, variables)
+        return await withLatestAirTimes(this, await this.alRequest(query, variables))
       } catch {
         return this.fallbackSearch(variables)
       }
