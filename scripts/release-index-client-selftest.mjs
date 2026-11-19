@@ -350,6 +350,22 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
     assert.deepEqual(client6.queuePlace(T5), { ahead: 0, waitSeconds: null }, 'after asked(): the place the server named')
     await client6.asked({ anilistId: 1, nextEpisode: 1 })
   }
+  // The waited-for episodes' read (`peek`, no request) came first: its empty answer is still fresh when the release window's
+  // prefetch comes, and the window's prefetch asks for the episode then (the look of 18 Nov 20:58: no POST /requests was sent).
+  {
+    const idx7 = fakeIndex({ '/requests': { status: 202, body: { queued: true, retryAfterSeconds: 30, poll: '/anime/anilist/2118/5.json', queue: { position: 2, estimatedWaitSeconds: 120 } } } })
+    const client7 = createReleaseIndexClient({ base: 'https://index.test', fetch: idx7.fetch, schedule: () => {} })
+    const posts = () => idx7.calls.filter((c) => new URL(c.url).pathname === '/requests').length
+    await client7.peek(T5)
+    assert.equal(posts(), 0, 'a peek does not ask for the episode')
+    await client7.prefetch(T5)
+    await client7.asked(T5)
+    assert.equal(posts(), 1, 'the window\'s prefetch after a peek asks once')
+    assert.deepEqual(client7.queuePlace(T5), { ahead: 2, waitSeconds: 120 }, 'and its queue place is there')
+    await client7.prefetch(T5)
+    await client7.asked(T5)
+    assert.equal(posts(), 1, 'asked again within ten minutes: not sent again')
+  }
   // A poll naming the old whole-show file is not followed: the episode's own file is read.
   {
     const routes = { '/requests': { status: 202, body: { queued: true, retryAfterSeconds: 5, poll: '/anime/anilist/2118.json?episode=5' } } }

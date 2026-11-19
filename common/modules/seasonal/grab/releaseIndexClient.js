@@ -207,17 +207,30 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
     return res.json()
   }
 
+  /** Ask for the episode (`POST /requests`, its own ten-minute gap), kept in `asking` while it is sent. @param {any} target @param {string} key */
+  const askFor = (target, key) => {
+    const [id, ep] = key.split(':')
+    const ask = requestEpisode(target, id, ep).finally(() => { if (asking.get(key) === ask) asking.delete(key) })
+    asking.set(key, ask)
+  }
+
   /** The episode's file (the index's answer for one episode), or null when the index has not judged it (404). */
   const readEpisodeFile = (id, ep, signal) => getJson(episodePath(id, ep), signal)
 
   /**
    * Read the target's episode file, unless a fresh answer is in hand; never rejects. `request: false` (the start's read of the
-   * waited-for episodes, waitingForRelease.js) only reads: an episode the server has not judged is not asked for.
+   * waited-for episodes, waitingForRelease.js) only reads: an episode the server has not judged is not asked for. A later
+   * prefetch that asks finds that read's empty answer still fresh and asks for the episode then (the release window's queue place).
    * @param {any} target @param {{ request?: boolean }} [o]
    */
   function prefetch (target, { request = true } = {}) {
     const key = keyOf(target)
-    if (!key || fresh(key)) return Promise.resolve()
+    if (!key) return Promise.resolve()
+    const held = fresh(key)
+    if (held) {
+      if (request && held.unjudged && !asking.has(key)) askFor(target, key)
+      return Promise.resolve()
+    }
     const [id, ep] = key.split(':')
     if (inFlight.has(key)) return /** @type {Promise<void>} */ (inFlight.get(key))
     const job = (async () => {
@@ -246,13 +259,10 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
         // null: the index has not judged this episode yet, an answer of no rows (not an outage); the episode is asked for.
         if (body) storeEpisode(id, ep, body)
         else {
-          answers.set(key, { at: now(), releases: [], possiblyInaccurate: [], privatelyAvailable: [] })
+          answers.set(key, { at: now(), releases: [], possiblyInaccurate: [], privatelyAvailable: [], unjudged: true })
           failed.delete(key)
           busy.delete(key)
-          if (request) {
-            const ask = requestEpisode(target, id, ep).finally(() => { if (asking.get(key) === ask) asking.delete(key) })
-            asking.set(key, ask)
-          }
+          if (request) askFor(target, key)
         }
       } catch (e) {
         if (/** @type {any} */ (e)?.busy) {
@@ -379,14 +389,14 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
     rank,
     rankFile,
     releases,
+    /** Wait for the target's `POST /requests` while it is being sent (nothing to wait for: at once); never rejects. @param {any} target */
+    asked (target) { const key = keyOf(target); return (key && asking.get(key)) || Promise.resolve() },
     /**
      * The target's place in the server's queue as it named it when it queued the episode (`POST /requests` 202, R224): `ahead` (the
      * episodes before it, 0: next) and `waitSeconds` (its estimate, null when it has none); null when the episode was not queued
      * by this client in the last ten minutes, or its answer came since.
      * @param {any} target
      */
-    /** Wait for the target's `POST /requests` while it is being sent (nothing to wait for: at once); never rejects. @param {any} target */
-    asked (target) { const key = keyOf(target); return (key && asking.get(key)) || Promise.resolve() },
     queuePlace (target) {
       const key = keyOf(target)
       const place = key ? queuePlaces.get(key) : null
