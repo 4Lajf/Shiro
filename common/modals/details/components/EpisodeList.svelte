@@ -67,6 +67,7 @@
   import { loadTvmazeEpisodeTitles, TVMAZE_CREDIT } from '@/modules/anime/tvmazeTitles.js'
   import { withTvmazeTitles } from '@/modules/anime/tvmazeEpisodes.js'
   import { episodesList, malEpisode, MAL_WAIT_MS } from '@/modules/episodes.js'
+  import { createRowAnswers } from '@/modules/anime/episodeRowAnswers.js'
   import EpisodeListSk from '@/components/skeletons/EpisodeListSk.svelte'
   import TorrentButton from '@/components/TorrentButton.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
@@ -120,6 +121,8 @@
   /** The credit line of each source whose titles the list shows (TVmaze's CC BY-SA credit). */
   let titleCredits = []
   const malRow = (episode) => malEpisode(idMal, episode)
+  // A row's answers stay one promise while the column grows, so rows already there are not redrawn (episodeRowAnswers.js).
+  const rowAnswers = createRowAnswers()
   async function load () {
     const _requestId = ++requestId
     const cancelled = () => _requestId !== requestId
@@ -342,7 +345,7 @@
   {:then _}
     {#if episodeList}
       {#each currentEpisodes as { zeroEpisode, episode, image, summary, rating, title, length, airdate, filler, dubAiring}, index}
-        {#await Promise.all([title, filler, dubAiring, currentEpisodes[episodeOrder ? index - 1 : index + 1]?.dubAiring])}
+        {#await rowAnswers(currentEpisodes[index], currentEpisodes[episodeOrder ? index - 1 : index + 1])}
           {#each Array.from({length: Math.min(episodeCount || 0, maxEpisodes)}) as _, index}
             <div class='w-full px-20 content-visibility-auto scale h-150' class:h-165={SUPPORTS.isAndroid} class:my-20={!mobileList || index !== 0}>
               <EpisodeListSk/>
