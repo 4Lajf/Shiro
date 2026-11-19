@@ -990,7 +990,12 @@
   .card-menu {
     position: fixed;
     z-index: 100001;
-    min-width: 20rem;
+    /* Its own width, as the episode menu's: opened at the ⋮ button by the window's right edge, a width left to the space beside it
+       shrank the menu to its minimum and kept it there once moved left, so a long row took two lines (8.75). Never wider than the
+       window less the 8 px clampMenu keeps each side. */
+    width: max-content;
+    min-width: 26rem;
+    max-width: min(34rem, calc(100vw - 16px));
     padding: 0.4rem 0;
     border-radius: var(--tip-radius);
     background: var(--tip-bg);
