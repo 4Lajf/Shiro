@@ -28,7 +28,7 @@
   import { modal } from '@/modules/navigation.js'
   import { grabQueue, retryGrab } from '@/modules/seasonal/grab/client.js'
   import { eventReasonInfo, reasonLabel } from '@/modules/seasonal/grab/reasons.js'
-  import { badgeLabel, isUnderWay } from '@/modules/seasonal/grab/grabBadge.js'
+  import { badgeLabel, isUnderWay, isWaitingForGroup, waitingBehind } from '@/modules/seasonal/grab/grabBadge.js'
   import { pickDownloadFolder } from '@/modules/downloadFolder.js'
   import { seasonalSettings } from '@/modules/seasonal/settings.js'
   import { openOverridesPanel } from '@/modules/seasonal/overridesPanel.js'
@@ -200,15 +200,19 @@
     || null
   $: grabMissSettled = !!grabEvent && (grabEvent.status === 'failed' || grabEvent.status === 'skipped') &&
     ($localDiskMap, $seedingTorrents, $completedTorrents, $stagingTorrents, decisionResolved(grabEvent, media, { hasLocal: hasEpisodeLocally }))
+  // A wait for the viewer's groups that still runs is not a failure (7.13): it reads as waiting, in the blue of a download under
+  // way, with no Retry. `waitClock` moves when the nearest wait of this show ends, so the poster changes then by itself.
+  $: grabWaiting = isWaitingForGroup(grabEvent, waitClock)
   $: grabTone = grabEvent && !grabMissSettled
-    ? (grabEvent.status === 'failed' || grabEvent.status === 'skipped') ? 'fail'
-      : isUnderWay(grabEvent) ? 'down'
-        : null
+    ? grabWaiting ? 'wait'
+      : (grabEvent.status === 'failed' || grabEvent.status === 'skipped') ? 'fail'
+        : isUnderWay(grabEvent) ? 'down'
+          : null
     : null
   $: grabPaused = grabEvent?.reason === 'paused'
-  $: grabLabel = grabEvent ? formatGrabLabel(grabEvent) : ''
+  $: grabLabel = grabEvent ? formatGrabLabel(grabEvent, waitClock) : ''
   $: grabReason = grabEvent ? eventReasonInfo(grabEvent) : null
-  $: showGrabBadge = grabTone === 'down' || grabTone === 'fail'
+  $: showGrabBadge = grabTone === 'down' || grabTone === 'fail' || grabTone === 'wait'
   $: showFailActions = grabEvent && (grabEvent.status === 'skipped' || grabEvent.status === 'failed') && !grabPaused
   // Private-tracker copies AutoGrab saw but never downloads: said whenever the grab carries any, not only when the private copy
   // was all there was.
@@ -218,7 +222,21 @@
   $: privateNoteShort = privateNote.length > PRIVATE_NOTE_FITS ? privatelyAvailableNote([{}]) : privateNote
 
   // Progress bar: blue watched · yellow on-disk unwatched · red missing
-  $: diskBehind = mergeDiskWithGrab(card, $localDiskMap, showEvents)
+  $: diskBehind = mergeDiskWithGrab(card, $localDiskMap, showEvents, waitClock)
+  // When the nearest running wait of this show ends, the clock moves and the poster reads the records again.
+  let waitClock = Date.now()
+  let waitTimer = null
+  $: {
+    clearTimeout(waitTimer)
+    waitTimer = null
+    const ends = showEvents.filter((ev) => isWaitingForGroup(ev, waitClock)).map((ev) => Number(ev.detail.heldUntil))
+    if (ends.length) {
+      // setTimeout runs at once for a wait longer than about 24 days; a later tick sets the next one.
+      const delay = Math.min(Math.max(0, Math.min(...ends) - Date.now()) + 1000, 24 * 60 * 60 * 1000)
+      waitTimer = setTimeout(() => { waitClock = Date.now() }, delay)
+    }
+  }
+  onDestroy(() => clearTimeout(waitTimer))
   $: onDiskCount = card?.media?.id != null
     ? countOnDiskEpisodes(card.media.id, $localDiskMap)
     : 0
@@ -232,11 +250,14 @@
   // (The mark's words and which states are "under way": grabBadge.js. An episode with the viewer's Usenet app is one of them.)
   const formatGrabLabel = badgeLabel
 
-  function mergeDiskWithGrab (c, map, events) {
-    const base = countBehindDisk(c, map)
-    if (!base.behind || !c?.media?.id) return base
+  function mergeDiskWithGrab (c, map, events, clock) {
+    const counted = countBehindDisk(c, map)
+    if (!counted.behind || !c?.media?.id) return { ...counted, waiting: 0 }
     const progress = Math.max(0, Number(c.progress) || 0)
     const aired = Math.max(0, Number(c.latestAired) || 0)
+    // An episode still waiting for the viewer's groups is not marked red as missing (7.13); the tip counts it on its own.
+    const waiting = Math.min(counted.missing, waitingBehind(events, { progress, aired, now: clock, onDisk: (ep) => !!map?.[`${c.media.id}:${ep}`] }))
+    const base = { ...counted, missing: counted.missing - waiting, waiting }
     const now = Date.now()
     // Optimistic boost only for freshly-ready grabs (disk scan may lag a beat).
     // Stale ledger "ready" without files must not paint the yellow bar.
@@ -258,7 +279,7 @@
       if (map?.[`${c.media.id}:${ep}`] || readyEps.has(ep)) ready++
     }
     ready = Math.min(base.behind, ready)
-    return { ready, missing: Math.max(0, base.behind - ready), behind: base.behind }
+    return { ready, missing: Math.max(0, base.behind - ready - waiting), waiting, behind: base.behind }
   }
 
   let menuOpen = false
@@ -511,11 +532,13 @@
         >
           <div
             class="grab-mark"
-            class:down={grabTone === 'down'}
+            class:down={grabTone === 'down' || grabTone === 'wait'}
             class:fail={grabTone === 'fail'}
           >
             {#if grabTone === 'fail'}
               <AlertTriangle size="1.35rem" />
+            {:else if grabTone === 'wait'}
+              <Clock size="1.35rem" />
             {:else if grabPaused}
               <Pause size="1.35rem" />
             {:else if grabEvent.status === 'downloading'}
@@ -535,7 +558,10 @@
               <!-- One line, never cut off: "With your Usenet app · Episode 1100" reads "Ep 1100" where it has no room. -->
               <div class="grab-hover-title"><FitWords text={grabLabel} bind:need={grabTitleNeed} /></div>
               {#if grabReason && showFailActions}
-                <div class="grab-hover-fail text-danger">{grabReason.label}</div>
+                <!-- While the wait runs the title already says "Waiting for your group", and it is not a failure: no red line. -->
+                {#if !grabWaiting}
+                  <div class="grab-hover-fail text-danger">{grabReason.label}</div>
+                {/if}
                 <div class="grab-hover-summary">{grabReason.summary}</div>
               {:else}
                 <!-- The group only when the file name doesn't already start with it (owner 2026-11-09: "Do not duplicate information"). -->
@@ -565,14 +591,17 @@
                   <button type="button" class="grab-hover-btn{grabReason?.code === 'needs_download_folder' ? '' : ' primary'}" on:click|stopPropagation={openFailReleases}>
                     Choose a download yourself
                   </button>
-                  {#if showFixSearchHint(grabReason?.code)}
-                    <button type="button" class="grab-hover-btn" on:click|stopPropagation={openFailFixSearch}>
-                      Fix the search…
+                  <!-- A running wait keeps only the viewer's own pick: nothing failed to fix or retry yet. -->
+                  {#if !grabWaiting}
+                    {#if showFixSearchHint(grabReason?.code)}
+                      <button type="button" class="grab-hover-btn" on:click|stopPropagation={openFailFixSearch}>
+                        Fix the search…
+                      </button>
+                    {/if}
+                    <button type="button" class="grab-hover-btn" on:click|stopPropagation={() => onRetryGrab(grabEvent)}>
+                      <RotateCcw size="1.2rem" /> Retry
                     </button>
                   {/if}
-                  <button type="button" class="grab-hover-btn" on:click|stopPropagation={() => onRetryGrab(grabEvent)}>
-                    <RotateCcw size="1.2rem" /> Retry
-                  </button>
                 </div>
               {/if}
             </div>
@@ -637,6 +666,13 @@
               <span class="progress-tip-label">Missing</span>
               <span class="progress-tip-val">{diskBehind.missing}</span>
             </div>
+            {#if diskBehind.waiting > 0}
+              <div class="progress-tip-row">
+                <span class="progress-swatch waiting"></span>
+                <span class="progress-tip-label">Waiting for your group</span>
+                <span class="progress-tip-val">{diskBehind.waiting}</span>
+              </div>
+            {/if}
             <div class="progress-tip-foot text-muted">
               {airedCount} aired
             </div>
@@ -972,6 +1008,11 @@
   }
   .progress-swatch.missing {
     background: color-mix(in srgb, var(--dropped-color, #e85d75) 90%, white);
+  }
+  /* The bar leaves a waiting episode unpainted; the swatch shows that empty track. */
+  .progress-swatch.waiting {
+    background: rgba(0, 0, 0, 0.55);
+    box-shadow: inset 0 0 0 1px var(--dm-muted-text-color);
   }
   .progress-tip-label {
     flex: 1 1 auto;

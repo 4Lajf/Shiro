@@ -12,6 +12,8 @@
  * dismissal set, and the banner renders the count.
  */
 
+import { isWaitingForGroup } from './grabBadge.js'
+
 /** A miss becomes a decision 24 hours after the episode aired. */
 export const DECISION_DELAY_MS = 24 * 60 * 60 * 1000
 
@@ -54,9 +56,8 @@ const reasonOf = (ev) => String(ev?.reason || 'no_match')
  * @param {number} now
  */
 function stillHeld (ev, now) {
-  if (ev?.reason !== 'wrong_group') return false
-  const until = Number(ev?.detail?.heldUntil)
-  return Number.isFinite(until) && until > now
+  // The same test the poster uses (grabBadge.js), so the banner and the poster agree on when a wait is over.
+  return isWaitingForGroup(ev, now)
 }
 
 /**
