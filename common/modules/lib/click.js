@@ -1,5 +1,11 @@
 import { SUPPORTS } from '@/modules/support.js'
 import { ANDROID } from '@/modules/bridge.js'
+import { OPEN_WINDOW_SELECTOR, topWindow, entryControl } from '@/modules/lib/windowFocus.js'
+
+/** The open window on top ('.modal.show' or a SoftModal's '.modal-soft.show'), or null: the arrows stay inside it. */
+function openWindow () {
+  return topWindow([...document.querySelectorAll(OPEN_WINDOW_SELECTOR)], (el) => parseInt(getComputedStyle(el).zIndex, 10))
+}
 
 let lastTapElement = null
 let lastTapTarget = null
@@ -470,7 +476,7 @@ function getElementPosition(element) {
  */
 function getFocusableElementPositions() {
   const elements = []
-  for (const element of getKeyboardFocusableElements(document.querySelector('.modal.show') ?? document.body)) {
+  for (const element of getKeyboardFocusableElements(openWindow() ?? document.body)) {
     const position = getElementPosition(element)
     if (position) elements.push(position)
   }
@@ -518,6 +524,16 @@ function getElementsInDesiredDirection(keyboardFocusable, currentElement, direct
  * @param {string} [direction='up'] - The direction to navigate.
  */
 function navigateDPad(direction = 'up') {
+  // The focus is behind the open window (or on its frame): the first press moves it to the window's first control.
+  const root = openWindow()
+  if (root) {
+    const entry = entryControl(root, document.activeElement, getKeyboardFocusableElements(root), (el) => el.checkVisibility())
+    if (entry) {
+      entry.focus()
+      entry.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' })
+      return
+    }
+  }
   const keyboardFocusable = getFocusableElementPositions()
   const currentElement = !document.activeElement || document.activeElement === document.body ? keyboardFocusable[0] : getElementPosition(document.activeElement)
 

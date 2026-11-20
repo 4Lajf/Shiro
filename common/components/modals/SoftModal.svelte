@@ -1,5 +1,8 @@
 <script>
+  import { tick } from 'svelte'
   import { modal } from '@/modules/navigation.js'
+  import { SUPPORTS } from '@/modules/support.js'
+  import { windowControls, windowFocusKeeper } from '@/modules/lib/windowFocus.js'
 
   export let id
   export let showModal
@@ -20,12 +23,26 @@
       event.preventDefault()
     } else close()
   }
+
+  // The focus moves into the window when it opens and goes back where it was when it closes, so the arrow keys (click.js, which
+  // stays inside the open window) start in it, never on the page behind (the release window opened with Watch Now: arrows walk of
+  // 20 Nov, item p2-2-49-walk-rest). A control the window focuses itself (an input with autofocus) keeps the focus.
+  // How, and why the retries: windowFocus.js windowFocusKeeper (tested: scripts/window-focus-selftest.mjs).
+  let dialogEl
+  const openChanged = windowFocusKeeper({
+    active: () => (document.activeElement === document.body ? null : document.activeElement),
+    frame: () => dialogEl,
+    isOpen: () => !!showModal,
+    controls: windowControls,
+    later: (fn, ms) => tick().then(() => setTimeout(fn, ms))
+  })
+  $: openChanged(!!showModal)
 </script>
 
 <svelte:window on:keydown={handleKeydown} />
 
 <div class='modal-soft position-absolute d-flex align-items-center justify-content-center z-50 w-full h-full {css}' class:hide={!showModal} class:show={showModal} id={`${id}_modal`}>
-  <div class='modal-soft-dialog d-flex align-items-center justify-content-center pt-md-wh-40 {innerCss}' tabindex='-1' role='button' class:hide={!showModal} class:show={showModal} on:pointerdown|self={close}>
+  <div bind:this={dialogEl} class='modal-soft-dialog d-flex align-items-center justify-content-center pt-md-wh-40 {innerCss}' tabindex='-1' role='button' class:hide={!showModal} class:show={showModal} class:under-titlebar={!SUPPORTS.isAndroid} on:pointerdown|self={close}>
     <div class='overflow-hidden d-flex flex-column {overflowY === 'auto' ? 'overflow-y-auto' : 'overflow-y-scroll'} {$$restProps.class}'>
       {#if showModal || shouldRender}
         <slot />
@@ -60,7 +77,15 @@
   .modal-soft-dialog.hide {
     transform: scale(0.95);
   }
+  /* Below the medium size the window has no top padding (pt-md-wh-40), so on a desktop its header sat under the app's 28 px title
+     bar and its window buttons, which covered the close button (release window at 375 and 600 px wide, 20 Nov look). */
+  @media (max-width: 768px) and (pointer: fine), (max-height: 768px) and (pointer: fine) {
+    .modal-soft-dialog.under-titlebar {
+      padding-top: 28px; /* Menubar.svelte's .navbar height */
+    }
+  }
   .modal-soft-dialog:focus-visible {
     box-shadow: unset !important;
+    outline: none;
   }
 </style>
