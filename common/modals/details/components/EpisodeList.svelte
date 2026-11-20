@@ -68,6 +68,7 @@
   import { withTvmazeTitles } from '@/modules/anime/tvmazeEpisodes.js'
   import { episodesList, malEpisode, MAL_WAIT_MS } from '@/modules/episodes.js'
   import { createRowAnswers } from '@/modules/anime/episodeRowAnswers.js'
+  import { answerInHand, rowsToAdd } from '@/modules/anime/episodeColumnPace.js'
   import EpisodeListSk from '@/components/skeletons/EpisodeListSk.svelte'
   import TorrentButton from '@/components/TorrentButton.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
@@ -123,9 +124,11 @@
   const malRow = (episode) => malEpisode(idMal, episode)
   // A row's answers stay one promise while the column grows, so rows already there are not redrawn (episodeRowAnswers.js).
   const rowAnswers = createRowAnswers()
-  async function load () {
+  // The first build takes MyAnimeList's titles that are already in and is built again once the rest came (episodeColumnPace.js).
+  async function load (waitForMal = false) {
     const _requestId = ++requestId
     const cancelled = () => _requestId !== requestId
+    const malStillComing = []
 
     // The list does not wait for ani.zip without a limit: a slow or failing ani.zip (its requests queue behind a pause after one
     // failure) left the page with no episode at all for as long as it took (seen twice on 2026-11-10). After ANIZIP_WAIT_MS the
@@ -222,7 +225,7 @@
       const streamingThumbnail = media.streamingEpisodes?.find(ep => episodeRx.exec(ep.title) && Number(episodeRx.exec(ep.title)[1]) === episode)?.thumbnail
       // MyAnimeList's row is awaited only when no other source has an English title (its request is already under way for the mark).
       const titleSources = { row: { title: newTitle }, tvmaze: tvmazeTitle, media, episode }
-      const title = episode === 0 ? oldTitle : episodeTitle(titleSources, ['en']) || episodeTitle({ ...titleSources, mal: await filler }) || pickEpisodeTitle([oldTitle])
+      const title = episode === 0 ? oldTitle : episodeTitle(titleSources, ['en']) || episodeTitle({ ...titleSources, mal: waitForMal ? await filler : (await answerInHand(filler)) ?? (malStillComing.push(filler), null) }) || pickEpisodeTitle([oldTitle])
       // TVmaze is credited when one of its titles is shown that no other source gives.
       if (title && episode !== 0 && title === usableEpisodeTitle(tvmazeTitle) && title !== episodeTitle({ ...titleSources, tvmaze: null })) usedTvmaze = true
       lastDuration = length || duration || lastDuration
@@ -274,6 +277,7 @@
     if (media?.bannerImage && result?.some(episode => episode?.image)) result = result.map(episode => episode?.image ? episode : { ...episode, image: media?.bannerImage })
     currentEpisodes = result?.slice(0, maxEpisodes)
     episodeList = result
+    if (malStillComing.length) Promise.all(malStillComing).then(() => { if (!cancelled()) load(true) })
     return result?.length > 0 ? result : null
   }
 
@@ -298,7 +302,7 @@
   function renderVisible() {
     if (!container || container.scrollHeight === 0 || container.clientHeight === 0) return
     if (currentEpisodes.length !== episodeList.length && !(container.scrollHeight > container.clientHeight)) {
-      const nextBatch = (episodeOrder ? episodeList : [...episodeList]?.reverse())?.slice(currentEpisodes.length, currentEpisodes.length + maxEpisodes)
+      const nextBatch = (episodeOrder ? episodeList : [...episodeList]?.reverse())?.slice(currentEpisodes.length, currentEpisodes.length + rowsToAdd(currentEpisodes.length, maxEpisodes))
       currentEpisodes = [...new Set([...currentEpisodes, ...nextBatch])]
     }
   }
