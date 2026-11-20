@@ -68,7 +68,7 @@
   import { withTvmazeTitles } from '@/modules/anime/tvmazeEpisodes.js'
   import { episodesList, malEpisode, MAL_WAIT_MS } from '@/modules/episodes.js'
   import { createRowAnswers } from '@/modules/anime/episodeRowAnswers.js'
-  import { answerInHand, rowsToAdd } from '@/modules/anime/episodeColumnPace.js'
+  import { answerNow, rowsToAdd } from '@/modules/anime/episodeColumnPace.js'
   import EpisodeListSk from '@/components/skeletons/EpisodeListSk.svelte'
   import TorrentButton from '@/components/TorrentButton.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
@@ -124,7 +124,8 @@
   const malRow = (episode) => malEpisode(idMal, episode)
   // A row's answers stay one promise while the column grows, so rows already there are not redrawn (episodeRowAnswers.js).
   const rowAnswers = createRowAnswers()
-  // The first build takes MyAnimeList's titles that are already in and is built again once the rest came (episodeColumnPace.js).
+  // The first build takes MyAnimeList's rows (titles, filler marks) that are already in and is built again once the rest came
+  // (episodeColumnPace.js).
   async function load (waitForMal = false) {
     const _requestId = ++requestId
     const cancelled = () => _requestId !== requestId
@@ -216,6 +217,8 @@
     if (zeroEpisode) alEpisodes.unshift({ episode: 0, title: zeroEpisode[0].title, airingAt: media.airingSchedule?.nodes?.find(node => node.episode === 1)?.airingAt || zeroEpisode[0].airingAt, filler: malRow(0), dubAiring: dubbedEpisode(0, media)})
     for (const { episode, title: oldTitle, airingAt, filler, dubAiring } of alEpisodes?.length ? alEpisodes : [{ episode: 1, title: null, airingAt: null, filler: null, dubAiring: null }]) {
       if (cancelled()) return null
+      const mal = waitForMal ? { done: true, value: await filler } : await answerNow(filler)
+      if (!mal.done) malStillComing.push(filler)
       const airingPromise = await airingAt
       const alDate = airingPromise && new Date(typeof airingPromise === 'number' ? (airingPromise || 0) * 1000 : (airingPromise || 0))
 
@@ -223,9 +226,9 @@
       const needsValidation = !(!specialCount || (media.episodes && media.episodes === newEpisodeCount && episodes && getEpisode(Number(episode))))
       const { image, summary, overview, rating, title: newTitle, tvmazeTitle, length, airdate } = needsValidation ? episodeByAirDate(null, episodes, episode) : (episodes && getEpisode(Number(episode)) || {})
       const streamingThumbnail = media.streamingEpisodes?.find(ep => episodeRx.exec(ep.title) && Number(episodeRx.exec(ep.title)[1]) === episode)?.thumbnail
-      // MyAnimeList's row is awaited only when no other source has an English title (its request is already under way for the mark).
+      // MyAnimeList's title is used only when no other source has an English one (its row is asked for the mark anyway).
       const titleSources = { row: { title: newTitle }, tvmaze: tvmazeTitle, media, episode }
-      const title = episode === 0 ? oldTitle : episodeTitle(titleSources, ['en']) || episodeTitle({ ...titleSources, mal: waitForMal ? await filler : (await answerInHand(filler)) ?? (malStillComing.push(filler), null) }) || pickEpisodeTitle([oldTitle])
+      const title = episode === 0 ? oldTitle : episodeTitle(titleSources, ['en']) || episodeTitle({ ...titleSources, mal: mal.value }) || pickEpisodeTitle([oldTitle])
       // TVmaze is credited when one of its titles is shown that no other source gives.
       if (title && episode !== 0 && title === usableEpisodeTitle(tvmazeTitle) && title !== episodeTitle({ ...titleSources, tvmaze: null })) usedTvmaze = true
       lastDuration = length || duration || lastDuration
@@ -268,10 +271,12 @@
 
       const episodeNumber = episode - (zeroAsFirstEpisode ? 1 : 0)
       const foundTitle = (media?.status === 'FINISHED' || (validatedAiringAt && new Date(validatedAiringAt).getTime() <= (Date.now() + 7 * 24 * 60 * 60 * 1000))) ? usableEpisodeTitle(title) : null
-      result[episodeNumber - (!zeroEpisode ? 1 : 0)] = { zeroEpisode, episode: episodeNumber, image: (media?.status === 'FINISHED' || (validatedAiringAt && new Date(validatedAiringAt).getTime() <= (Date.now() + 7 * 24 * 60 * 60 * 1000))) ? episode === 0 ? zeroEpisode[0]?.thumbnail : result.some((ep) => ep.image === (image || streamingThumbnail) && ep.episode !== episodeNumber) ? null : (image || streamingThumbnail) : null, summary: (media?.status === 'FINISHED' || (validatedAiringAt && new Date(validatedAiringAt).getTime() <= Date.now()) || ((episode === 0 || episode === 1) && !validatedAiringAt && media?.status === 'RELEASING')) ? episode === 0 ? (zeroSummary || summary || overview) : result.some((ep) => ep.summary === (summary || overview) && ep.episode !== episodeNumber) ? null : (summary || overview) : `This episode ${validatedAiringAt || (media?.status === 'NOT_YET_RELEASED' && (media?.startDate?.month || media?.season || media?.seasonYear)) ? `will be released ${validatedAiringAt || media?.startDate?.month ? `${validatedAiringAt ? `on` : `in`} ${(windowsDate(validatedAiringAt || new Date(media.startDate.year, media.startDate.month, media.startDate.day), { day: !!validatedAiringAt }) || monthDay(validatedAiringAt || new Date(media.startDate.year, media.startDate.month, media.startDate.day), !validatedAiringAt))}` : `in ${media?.season ? capitalize(media?.season?.toLowerCase()) : ''} ${media?.seasonYear || ''}`}.` : ` is in production and does not have an estimated release date.`}`, rating, title: foundTitle && media?.episodes === 1 && (foundTitle.match(/ web|web |movie/i) || foundTitle.toLowerCase() === 'web') ? 'The Movie' : foundTitle, length: media?.status === 'FINISHED' || validatedAiringAt ? lastDuration : null, airdate: validatedAiringAt, airingAt: validatedAiringAt, filler, dubAiring: !zeroEpisode ? _dubAiring : dubbedEpisode(episodeNumber - 1, media) }
+      result[episodeNumber - (!zeroEpisode ? 1 : 0)] = { zeroEpisode, episode: episodeNumber, image: (media?.status === 'FINISHED' || (validatedAiringAt && new Date(validatedAiringAt).getTime() <= (Date.now() + 7 * 24 * 60 * 60 * 1000))) ? episode === 0 ? zeroEpisode[0]?.thumbnail : result.some((ep) => ep.image === (image || streamingThumbnail) && ep.episode !== episodeNumber) ? null : (image || streamingThumbnail) : null, summary: (media?.status === 'FINISHED' || (validatedAiringAt && new Date(validatedAiringAt).getTime() <= Date.now()) || ((episode === 0 || episode === 1) && !validatedAiringAt && media?.status === 'RELEASING')) ? episode === 0 ? (zeroSummary || summary || overview) : result.some((ep) => ep.summary === (summary || overview) && ep.episode !== episodeNumber) ? null : (summary || overview) : `This episode ${validatedAiringAt || (media?.status === 'NOT_YET_RELEASED' && (media?.startDate?.month || media?.season || media?.seasonYear)) ? `will be released ${validatedAiringAt || media?.startDate?.month ? `${validatedAiringAt ? `on` : `in`} ${(windowsDate(validatedAiringAt || new Date(media.startDate.year, media.startDate.month, media.startDate.day), { day: !!validatedAiringAt }) || monthDay(validatedAiringAt || new Date(media.startDate.year, media.startDate.month, media.startDate.day), !validatedAiringAt))}` : `in ${media?.season ? capitalize(media?.season?.toLowerCase()) : ''} ${media?.seasonYear || ''}`}.` : ` is in production and does not have an estimated release date.`}`, rating, title: foundTitle && media?.episodes === 1 && (foundTitle.match(/ web|web |movie/i) || foundTitle.toLowerCase() === 'web') ? 'The Movie' : foundTitle, length: media?.status === 'FINISHED' || validatedAiringAt ? lastDuration : null, airdate: validatedAiringAt, airingAt: validatedAiringAt, filler: mal.value, dubAiring: !zeroEpisode ? _dubAiring : dubbedEpisode(episodeNumber - 1, media) }
     }
 
     if (cancelled()) return null
+    // A rebuild of the same show keeps the rows already on screen (the first build has none).
+    keepRows = currentEpisodes.length
     titleCredits = usedTvmaze ? [TVMAZE_CREDIT] : []
     if (zeroEpisode && result.length === alEpisodes.length) result = result.slice(0, -1)
     if (media?.bannerImage && result?.some(episode => episode?.image)) result = result.map(episode => episode?.image ? episode : { ...episode, image: media?.bannerImage })
@@ -290,10 +295,17 @@
     if (!mobileList) episodeLoad = load()
   }
 
+  let keepRows = 0
+  // Rows to show from a new list: those a rebuild keeps, once, else the first batch (a reversed order starts again at 15).
+  function rowsToShow () {
+    const rows = Math.max(maxEpisodes, keepRows)
+    keepRows = 0
+    return rows
+  }
   $: {
     if (episodeList?.length) {
-      if (episodeOrder) currentEpisodes = episodeList.slice(0, maxEpisodes)
-      else currentEpisodes = [...episodeList].reverse().slice(0, maxEpisodes)
+      if (episodeOrder) currentEpisodes = episodeList.slice(0, rowsToShow())
+      else currentEpisodes = [...episodeList].reverse().slice(0, rowsToShow())
     }
   }
 

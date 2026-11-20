@@ -1,29 +1,33 @@
-// p7-7-15: the episode column's first build does not wait for MyAnimeList's rows, and grows past hidden rows in a few steps.
+// p7-7-15: the episode column's first build does not wait for MyAnimeList's rows, grows past hidden rows in a few steps, and a
+// rebuild keeps the rows on screen.
 // run: node --experimental-default-type=module common/modules/anime/episodeColumnPace.selftest.mjs
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { answerInHand, rowsToAdd } from './episodeColumnPace.js'
+import { answerNow, rowsToAdd } from './episodeColumnPace.js'
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
 
-// 1. An answer already in is taken; one still coming gives null at once; a failed one gives null.
+// 1. An answer already in is taken (a miss in as null, a failure as null); one still coming says so at once, and is taken once in.
 {
-  const done = Promise.resolve({ title: 'Romance Dawn' })
+  const done = Promise.resolve({ title: 'Romance Dawn', filler: false })
   await tick()
-  assert.deepEqual(await answerInHand(done), { title: 'Romance Dawn' })
-  assert.equal(await answerInHand('plain'), 'plain')
-  assert.equal(await answerInHand(null), null)
+  assert.deepEqual(await answerNow(done), { done: true, value: { title: 'Romance Dawn', filler: false } })
+  assert.deepEqual(await answerNow('plain'), { done: true, value: 'plain' })
+  assert.deepEqual(await answerNow(null), { done: true, value: null })
+  const miss = Promise.resolve(null)
+  await tick()
+  assert.deepEqual(await answerNow(miss), { done: true, value: null }, 'a miss that came is in: no rebuild for it')
   let release
   const coming = new Promise((resolve) => { release = resolve })
   const t0 = Date.now()
-  assert.equal(await answerInHand(coming), null)
+  assert.deepEqual(await answerNow(coming), { done: false, value: null })
   assert.equal(Date.now() - t0 < 50, true, 'no wait for a row still coming')
-  release({ title: 'late' })
-  assert.deepEqual(await answerInHand(coming), { title: 'late' }, 'once in, it is taken')
+  release({ filler: true })
+  assert.deepEqual(await answerNow(coming), { done: true, value: { filler: true } }, 'once in, it is taken')
   const failed = Promise.reject(new Error('down'))
   failed.catch(() => {})
   await tick()
-  assert.equal(await answerInHand(failed), null)
+  assert.deepEqual(await answerNow(failed), { done: true, value: null })
 }
 
 // 2. Growing while the column cannot scroll: at least 15 at a time, then as many as are shown. One Piece's 1181 rows, of which the
@@ -42,12 +46,19 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
   assert.equal(oldSteps, 74)
 }
 
-// 3. The column uses both: the timer's growth and the first build's titles; the reader's own scrolling still adds 15.
+// 3. The column uses them: the timer's growth, the first build's rows (title and mark), the rebuild once the rest came, and a
+// rebuild keeping the rows on screen; the reader's own scrolling still adds 15, and a reversed order starts again at 15.
 {
   const svelte = readFileSync(new URL('../../modals/details/components/EpisodeList.svelte', import.meta.url), 'utf8')
   assert.match(svelte, /currentEpisodes\.length \+ rowsToAdd\(currentEpisodes\.length, maxEpisodes\)/)
-  assert.match(svelte, /waitForMal \? await filler : \(await answerInHand\(filler\)\) \?\? \(malStillComing\.push\(filler\), null\)/)
+  assert.match(svelte, /const mal = waitForMal \? \{ done: true, value: await filler \} : await answerNow\(filler\)\r?\n\s*if \(!mal\.done\) malStillComing\.push\(filler\)/)
+  assert.match(svelte, /episodeTitle\(\{ \.\.\.titleSources, mal: mal\.value \}\)/)
+  assert.match(svelte, /airingAt: validatedAiringAt, filler: mal\.value, dubAiring:/)
+  assert.doesNotMatch(svelte, /await filler \}\)/, 'no title waits on its own for the row')
   assert.match(svelte, /if \(malStillComing\.length\) Promise\.all\(malStillComing\)\.then\(\(\) => \{ if \(!cancelled\(\)\) load\(true\) \}\)/)
+  assert.match(svelte, /keepRows = currentEpisodes\.length\r?\n/)
+  assert.match(svelte, /const rows = Math\.max\(maxEpisodes, keepRows\)\r?\n\s*keepRows = 0/)
+  assert.equal(svelte.match(/\.slice\(0, rowsToShow\(\)\)/g)?.length, 2)
   assert.equal(svelte.match(/currentEpisodes\.length \+ maxEpisodes\)/g)?.length, 1, 'scrolling by hand adds 15')
 }
 
