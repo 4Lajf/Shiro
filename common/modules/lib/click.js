@@ -1,3 +1,4 @@
+import { navigateDPad as moveFocus } from './dpadNavigate.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { ANDROID } from '@/modules/bridge.js'
 import { OPEN_WINDOW_SELECTOR, topWindow, entryControl } from '@/modules/lib/windowFocus.js'
@@ -598,6 +599,6 @@ queueMicrotask(() => {
     }
     e.preventDefault()
     lastInteractionMethod = 'dpad'
-    navigateDPad(DirectionKeyMap[e.key])
+    moveFocus(DirectionKeyMap[e.key])
   })
 })
