@@ -81,5 +81,10 @@ assert.match(walker, /Page\.javascriptDialogOpening/)
 assert.match(walker, /Page\.handleJavaScriptDialog', \{ accept: false \}/)
 assert.match(walker, /await A\.send\('Page\.enable'\)/)
 assert.match(walker, /await backTo\(scene, state, /)
+// ...including a panel over the kit (the downloads panel covered the side list and the scene: the look of 20 Nov 07:45), and a
+// scene or state that cannot be opened is tried again after a reload.
+assert.match(walker, /const before = \{ overlays: await A\.ev\(OPEN_OVERLAYS\), clear: await A\.ev\(KIT_CLEAR\) \}/)
+assert.match(walker, /elementFromPoint/)
+assert.match(walker, /await reach\(scene, state\)/)
 
 console.log('uikit-walk-selftest: ok')

@@ -5,9 +5,10 @@
 //  - repeated labels: common/routes/showcase/walkChecks.mjs (repeatedLabels), on every card, row, dialog or menu of the scene;
 //  - presses with no visible change: every enabled button of the scene's own area (not the kit's side list or its state buttons)
 //    is pressed once; when the page's signature (walkChecks.mjs pageSignature) is the same 1 s later, it is listed with a picture.
-//    Escape is pressed after each press and the scene and state are opened again. A window or menu the press left open (the show's
-//    details window, a right-click menu) that Escape does not close is closed by reloading the page and opening the kit, the scene
-//    and the state again, so the next press lands on the scene and not on what the last one opened;
+//    Escape is pressed after each press and the scene and state are opened again. A window, menu or panel the press left open
+//    (the show's details window, a right-click menu, the downloads panel over the kit) that Escape does not take away goes by
+//    reloading the page and opening the kit, the scene and the state again, so the next press lands on the scene and not on what
+//    the last one opened; a scene or state that cannot be opened is tried once more after a reload;
 //  - page questions: a press that raises a page question (a confirm, alert or prompt, such as the Library's "Clear local downloads
 //    for …?") gets Cancel at once (the page answers nothing while one is open; Cancel so nothing is cleared), and each is listed.
 // Writes walk.json and walk.md (each failure by scene, state, element and words, with its picture) into --shots.
@@ -69,6 +70,12 @@ const signature = () => A.ev(`(${pageSignature.toString()})(document)`)
 const SCENE_BUTTONS = `[...document.querySelectorAll('.showcase-main .scene-body button:not([disabled])')].filter((b) => b.getBoundingClientRect().width > 0)`
 // Windows and menus open on the page (the show's details window, a right-click menu, a dialog): counted before and after a press.
 const OPEN_OVERLAYS = `[...document.querySelectorAll('.modal.show, [role=dialog], dialog[open]')].filter((e) => e.getBoundingClientRect().width > 0).length`
+// The kit can be pressed: the middle of its side list and of its scene area are the kit's own, not something over them (the
+// downloads panel a press opened covered both: the look of 20 Nov 07:45 then opened no later scene). False when the kit is gone.
+const KIT_CLEAR = `(() => {
+  const own = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); if (r.width <= 0 || r.height <= 0) return false; const t = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return !!t && el.contains(t) }
+  return own(document.querySelector('.showcase-nav')) && own(document.querySelector('.showcase-main'))
+})()`
 const openKit = async () => {
   await A.waitFor?.(`!!document.querySelector('nav, .sidebar, [class*=nav]')`, 60_000)
   await sleep(4000)
@@ -76,21 +83,38 @@ const openKit = async () => {
   if (ok) await sleep(1500)
   return ok
 }
-// Back to the scene and state after a press; what the press left open and Escape did not close goes with a reload.
-const backTo = async (scene, state, where, button, overlaysBefore) => {
+// Back to the scene and state after a press. What the press left open or over the kit (a window, a menu, a panel) and Escape
+// did not take away goes with a reload. `before` is how the place was before the press: { overlays, clear }.
+const backTo = async (scene, state, where, button, before) => {
+  const back = async () => {
+    const left = (await A.ev(OPEN_OVERLAYS)) > before.overlays
+    const covered = before.clear && !(await A.ev(KIT_CLEAR))
+    return !left && !covered
+  }
   await esc()
   await clickText('.showcase-nav .nav-item', scene)
   if (state) await clickText('.scene-toolbar .state-chip', state)
-  if ((await A.ev(OPEN_OVERLAYS)) <= overlaysBefore) return
+  if (await back()) return
   await esc(); await esc()
-  if ((await A.ev(OPEN_OVERLAYS)) <= overlaysBefore) return
-  note(`${where}: "${button}" left a window or menu open that Escape did not close; the page was reloaded before the next press`)
+  if (await back()) return
+  note(`${where}: "${button}" left a window, menu or panel open over the kit that Escape did not close; the page was reloaded before the next press`)
   await A.send('Page.reload')
   await sleep(3000)
   if (!await openKit()) throw new Error('the UI Kit could not be opened again after a reload')
   await clickText('.showcase-nav .nav-item', scene)
   if (state) await clickText('.scene-toolbar .state-chip', state)
   await sleep(800)
+  if (!await back()) note(`${where}: after the reload the kit is still covered; the next presses may not land on the scene`)
+}
+
+// Opens a scene (and a state) from its button; when that fails, the page is reloaded and it is tried once more.
+const reach = async (scene, state) => {
+  const once = async () => (await clickText('.showcase-nav .nav-item', scene)) && (!state || await clickText('.scene-toolbar .state-chip', state))
+  if (await once()) return true
+  await A.send('Page.reload')
+  await sleep(3000)
+  if (!await openKit()) return false
+  return once()
 }
 
 try {
@@ -101,11 +125,11 @@ try {
     const scenes = (await A.ev(`[...document.querySelectorAll('.showcase-nav .nav-item')].map((b) => b.textContent.trim())`)) || []
     if (!scenes.length) { note('the UI Kit opened but its side list named no scene'); process.exitCode = 3 }
     for (const scene of scenes) {
-      if (!await clickText('.showcase-nav .nav-item', scene)) { note(`scene "${scene}" could not be opened`); continue }
+      if (!await reach(scene, '')) { note(`scene "${scene}" could not be opened, also after a reload`); continue }
       const states = (await A.ev(`[...document.querySelectorAll('.scene-toolbar .state-chip')].map((b) => b.textContent.trim())`)) || []
       out.scenes.push({ scene, states })
       for (const state of states.length ? states : ['']) {
-        if (state && !await clickText('.scene-toolbar .state-chip', state)) { note(`${scene}: state "${state}" could not be opened`); continue }
+        if (state && !await reach(scene, state)) { note(`${scene}: state "${state}" could not be opened, also after a reload`); continue }
         await sleep(800)
         const where = `${scene}${state ? ` / ${state}` : ''}`
         const boxes = (await A.ev(`(${collectBoxes.toString()})(document.querySelector('.showcase-main .scene-body') || document.body)`)) || []
@@ -116,7 +140,7 @@ try {
         }
         const buttons = (await A.ev(`${SCENE_BUTTONS}.map((b, i) => ({ i, words: (b.innerText || b.getAttribute('aria-label') || b.title || '').trim().slice(0, 60) }))`)) || []
         if (buttons.length > MAX_PRESSES) note(`${where}: ${buttons.length} buttons, only the first ${MAX_PRESSES} pressed`)
-        const overlaysBefore = await A.ev(OPEN_OVERLAYS)
+        const before = { overlays: await A.ev(OPEN_OVERLAYS), clear: await A.ev(KIT_CLEAR) }
         for (const b of buttons.slice(0, MAX_PRESSES)) {
           const before = await signature()
           const p = await A.at(`${SCENE_BUTTONS}[${b.i}]`)
@@ -132,7 +156,7 @@ try {
             const file = await picture(`silent-${where}-${b.words}`)
             out.silent.push({ where, button: b.words || '(no words)', picture: file })
           }
-          await backTo(scene, state, where, b.words || '(no words)', overlaysBefore)
+          await backTo(scene, state, where, b.words || '(no words)', before)
         }
       }
     }
