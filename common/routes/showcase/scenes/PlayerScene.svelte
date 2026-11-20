@@ -10,7 +10,7 @@
   import SceneShell from '../SceneShell.svelte'
   import { makeMedia } from '../fixtures.js'
   import { makeStandInVideo } from '../standInVideo.js'
-  import { PLAYER_STATES, playerMedia, playerFiles } from '../playerFixtures.js'
+  import { PLAYER_STATES, playerMedia, playerFiles, videoAddresses } from '../playerFixtures.js'
 
   export let state = 'paused'
 
@@ -26,16 +26,18 @@
   const show = makeMedia({ id: 900020, idMal: null, episodes: null, nextAiringEpisode: null, status: 'FINISHED', title: { userPreferred: 'Made-up Show' } })
   const media = playerMedia(show)
 
-  let url = null
+  let recorded = null
   let failedToRecord = null
   makeStandInVideo({ seconds: 8, label: 'Made-up Show' })
-    .then(blob => { url = URL.createObjectURL(blob) })
+    .then(blob => { recorded = blob })
     .catch(err => { failedToRecord = String(err?.message || err) })
-  onDestroy(() => { if (url) URL.revokeObjectURL(url) })
+  // Each state's player gets its own address for the recorded video (the player may free the one it was given), all freed on leaving.
+  const addresses = videoAddresses(blob => URL.createObjectURL(blob), url => URL.revokeObjectURL(url))
+  onDestroy(() => addresses.freeAll())
 
   let player
   let host
-  $: files = url ? playerFiles(url, state === 'unknown') : []
+  $: files = recorded ? playerFiles(addresses.next(recorded), state === 'unknown') : []
   $: if (player && files.length) start(state)
 
   function runKey (id) {
@@ -73,7 +75,7 @@
   <div class='h-full w-full d-flex align-items-center justify-content-center' bind:this={host}>
     {#if failedToRecord}
       <div class='text-muted px-15'>The made-up video could not be recorded: {failedToRecord}</div>
-    {:else if !url}
+    {:else if !recorded}
       <div class='text-muted px-15'>Recording the made-up video (8 s)…</div>
     {:else}
       {#key state}

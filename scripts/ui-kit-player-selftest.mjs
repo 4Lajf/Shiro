@@ -8,7 +8,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync, existsSync } from 'node:fs'
 import { addWebmDuration, readVint, writeVint } from '../common/routes/showcase/standInVideo.js'
-import { PLAYER_STATES, playerMedia, playerFiles } from '../common/routes/showcase/playerFixtures.js'
+import { PLAYER_STATES, playerMedia, playerFiles, videoAddresses } from '../common/routes/showcase/playerFixtures.js'
+
+const playerSource = () => readFileSync(new URL('../common/routes/player/PlayerPage.svelte', import.meta.url), 'utf8')
 
 // Sizes.
 for (const [value, length] of [[0, 1], [5, 1], [125, 1], [126, 2], [1000, 2], [123456, 8]]) {
@@ -56,9 +58,30 @@ const np = playerMedia({ episodes: null, nextAiringEpisode: null, title: { userP
 assert.equal(np.title, 'Made-up Show')
 assert.equal(np.episode, 2)
 const files = playerFiles('blob:x')
-assert.equal(files.length, 2)
 assert.ok(files.every(f => /\.webm$/.test(f.name) && f.url === 'blob:x' && !f.failed))
 assert.ok(playerFiles('blob:x', true).every(f => f.failed), 'the "show not known" state marks its files')
+
+// Later states never loaded their video (the look of 20 Nov 06:08): at the video's end the player started the scene's second
+// made-up file, and starting a file frees the address of the video its seek-bar pictures came from, which was the one address every
+// state shared. One file, so the end is the end; and each state's player has its own address, freed only when the scene is left.
+assert.equal(files.length, 1, 'one file: the player has no next file to move to at the end')
+assert.match(playerSource(), /URL\.revokeObjectURL\(thumbnailData\.video\?\.src\)/, 'the player still frees its picture video\'s address on a new file (why each state needs its own)')
+const made = []
+const freed = []
+let n = 0
+const addresses = videoAddresses(blob => { const url = `blob:${blob}-${++n}`; made.push(url); return url }, url => freed.push(url))
+const a = addresses.next('video')
+const b = addresses.next('video')
+assert.notEqual(a, b, 'each state gets its own address')
+assert.deepEqual(freed, [], 'no address is freed while the scene is open')
+addresses.freeAll()
+assert.deepEqual(freed, [a, b], 'leaving the scene frees every address it made')
+addresses.freeAll()
+assert.deepEqual(freed, [a, b], 'and only once')
+const scene = readFileSync(new URL('../common/routes/showcase/scenes/PlayerScene.svelte', import.meta.url), 'utf8')
+assert.match(scene, /\$: files = recorded \? playerFiles\(addresses\.next\(recorded\), state === 'unknown'\)/, 'the scene makes a new address for each state')
+assert.match(scene, /onDestroy\(\(\) => addresses\.freeAll\(\)\)/, 'the scene frees its addresses on leaving')
+assert.doesNotMatch(scene, /URL\.createObjectURL\(blob\) \}\)/, 'no single address made once and shared by every state')
 const ids = PLAYER_STATES.map(s => s.id)
 assert.equal(new Set(ids).size, ids.length)
 for (const id of ['paused', 'playing', 'ended', 'keys', 'stats', 'unknown', 'mini']) assert.ok(ids.includes(id), id)
