@@ -26,7 +26,9 @@ import { collectBoxes, pageSignature, repeatedIn, reportMarkdown } from '../comm
 const CDP = process.env.SHIRU_CDP || 'file:///D:/Projekty/Shiru/.local/scripts/cdp.mjs'
 const { launch, sleep, maxRunTime } = await import(CDP)
 
-maxRunTime(20 * 60_000, '(uikit-walk)')
+// 45 minutes: with every scene reachable, the whole kit (15 scenes, up to 40 presses a state) took more than 20 (the look of 20 Nov
+// 08:03 reached its 11th scene at 20 minutes).
+maxRunTime(45 * 60_000, '(uikit-walk)')
 const argv = process.argv.slice(2)
 const arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d }
 const BUILD = arg('--build')
@@ -84,11 +86,11 @@ const openKit = async () => {
   return ok
 }
 // Back to the scene and state after a press. What the press left open or over the kit (a window, a menu, a panel) and Escape
-// did not take away goes with a reload. `before` is how the place was before the press: { overlays, clear }.
-const backTo = async (scene, state, where, button, before) => {
+// did not take away goes with a reload. `place` is how the scene and state were before any press: { overlays, clear }.
+const backTo = async (scene, state, where, button, place) => {
   const back = async () => {
-    const left = (await A.ev(OPEN_OVERLAYS)) > before.overlays
-    const covered = before.clear && !(await A.ev(KIT_CLEAR))
+    const left = (await A.ev(OPEN_OVERLAYS)) > place.overlays
+    const covered = place.clear && !(await A.ev(KIT_CLEAR))
     return !left && !covered
   }
   await esc()
@@ -107,6 +109,11 @@ const backTo = async (scene, state, where, button, before) => {
   if (!await back()) note(`${where}: after the reload the kit is still covered; the next presses may not land on the scene`)
 }
 
+// The report so far, written after every state too: a walk stopped by its time limit still leaves what it saw.
+const save = () => {
+  writeFileSync(join(SHOTS, 'walk.json'), JSON.stringify(out, null, 1))
+  writeFileSync(join(SHOTS, 'walk.md'), reportMarkdown(out))
+}
 // Opens a scene (and a state) from its button; when that fails, the page is reloaded and it is tried once more.
 const reach = async (scene, state) => {
   const once = async () => (await clickText('.showcase-nav .nav-item', scene)) && (!state || await clickText('.scene-toolbar .state-chip', state))
@@ -140,7 +147,7 @@ try {
         }
         const buttons = (await A.ev(`${SCENE_BUTTONS}.map((b, i) => ({ i, words: (b.innerText || b.getAttribute('aria-label') || b.title || '').trim().slice(0, 60) }))`)) || []
         if (buttons.length > MAX_PRESSES) note(`${where}: ${buttons.length} buttons, only the first ${MAX_PRESSES} pressed`)
-        const before = { overlays: await A.ev(OPEN_OVERLAYS), clear: await A.ev(KIT_CLEAR) }
+        const place = { overlays: await A.ev(OPEN_OVERLAYS), clear: await A.ev(KIT_CLEAR) }
         for (const b of buttons.slice(0, MAX_PRESSES)) {
           const before = await signature()
           const p = await A.at(`${SCENE_BUTTONS}[${b.i}]`)
@@ -156,8 +163,9 @@ try {
             const file = await picture(`silent-${where}-${b.words}`)
             out.silent.push({ where, button: b.words || '(no words)', picture: file })
           }
-          await backTo(scene, state, where, b.words || '(no words)', before)
+          await backTo(scene, state, where, b.words || '(no words)', place)
         }
+        save()
       }
     }
   }
@@ -165,8 +173,7 @@ try {
   note(`walk stopped: ${e.message}`)
   process.exitCode = 3
 } finally {
-  writeFileSync(join(SHOTS, 'walk.json'), JSON.stringify(out, null, 1))
-  writeFileSync(join(SHOTS, 'walk.md'), reportMarkdown(out))
+  save()
   console.log(`WALK scenes=${out.scenes.length} repeated=${out.repeated.length} silent=${out.silent.length} questions=${out.questions.length} report=${join(SHOTS, 'walk.md')}`)
   await A.stop()
 }

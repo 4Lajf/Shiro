@@ -83,7 +83,12 @@ assert.match(walker, /await A\.send\('Page\.enable'\)/)
 assert.match(walker, /await backTo\(scene, state, /)
 // ...including a panel over the kit (the downloads panel covered the side list and the scene: the look of 20 Nov 07:45), and a
 // scene or state that cannot be opened is tried again after a reload.
-assert.match(walker, /const before = \{ overlays: await A\.ev\(OPEN_OVERLAYS\), clear: await A\.ev\(KIT_CLEAR\) \}/)
+assert.match(walker, /const place = \{ overlays: await A\.ev\(OPEN_OVERLAYS\), clear: await A\.ev\(KIT_CLEAR\) \}/)
+assert.match(walker, /await backTo\(scene, state, where, b\.words \|\| '\(no words\)', place\)/)
+// The press loop's own page signature must not hide the place backTo compares with (it did in dd9175ce5: the check never ran).
+assert.doesNotMatch(walker, /const place = await/)
+// A walk stopped by its time limit still leaves its report: it is written after every state.
+assert.match(walker, /save\(\)\r?\n {6}\}/)
 assert.match(walker, /elementFromPoint/)
 assert.match(walker, /await reach\(scene, state\)/)
 
