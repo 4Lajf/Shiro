@@ -100,7 +100,13 @@
   let isFullscreen = false
   let ended = false
   let gain = 0
-  let volume = $settings.volume || 1
+  // The volume is stored as text (String(volume) below) and read back as a number: read as text, the first wheel turn past 100 %
+  // made '1' + 0.05 = '10.05', capped at 300 % (p5-5-65-volume-wheel-jump). Nothing stored: full volume; a stored '0' stays muted.
+  function storedVolume (stored) {
+    const value = Number(stored)
+    return stored != null && stored !== '' && Number.isFinite(value) ? value : 1
+  }
+  let volume = storedVolume($settings.volume)
   let volumeBoosted = false
   let volumeText = ''
   let volumeVisible = false
