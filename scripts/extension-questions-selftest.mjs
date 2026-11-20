@@ -2,6 +2,7 @@
 // lasts two minutes, Settings > Extensions lists the waiting ones with the same two buttons.
 // Run: node --experimental-default-type=module scripts/extension-questions-selftest.mjs
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { createExtensionQuestions } from '../common/modules/extensions/extensionQuestionsCore.js'
 
 let passed = 0
@@ -113,6 +114,18 @@ await ok('with no pop-up at all the list still works', () => {
   const id = questions.put(update(() => 'updated'))
   assert.equal(lists.at(-1).length, 1)
   assert.equal(questions.answer(id, true), 'updated')
+})
+
+await ok('the pop-up of a question is the stacked one: its text in full lines, the two buttons under it (the "Sample changed" question, 20 Nov)', () => {
+  // Read as text: the app's module loads the pop-up library, which a plain node run cannot. Beside the text the long button labels
+  // ("Use the new code") left it a word or two a line; the stacked pop-up's rules wrap the buttons under a text of full width.
+  const module = readFileSync(new URL('../common/modules/extensions/extensionQuestions.js', import.meta.url), 'utf8')
+  const css = readFileSync(new URL('../common/shiru.css', import.meta.url), 'utf8')
+  const name = module.match(/export const QUESTION_TOAST_CLASS = '([\w-]+)'/)?.[1]
+  assert.equal(name, 'toast-stacked')
+  assert.match(module, /toast\(title, \{[^}]*class: QUESTION_TOAST_CLASS,/)
+  assert.match(css, new RegExp(`\\[data-sonner-toast\\]\\.${name} \\{[^}]*flex-wrap: wrap !important;`))
+  assert.match(css, new RegExp(`\\[data-sonner-toast\\]\\.${name} > \\[data-content\\] \\{[^}]*flex: 1 1 100% !important;`))
 })
 
 console.log(`extension-questions-selftest: ${passed} passed`)
