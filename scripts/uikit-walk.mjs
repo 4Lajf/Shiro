@@ -16,6 +16,7 @@
 // limit (from cdp.mjs).
 //
 // usage: node scripts/uikit-walk.mjs --build <development build dir> --shots <dir> [--max-presses 40] [--commit <sha>]
+//        [--scenes "<scene>,<scene>"]   only these scenes of the side list (a walk split into shorter runs)
 // It drives the build with the PC's look helper (handbook 04, job f): SHIRU_CDP=<file URL of cdp.mjs>, by default the main
 // checkout's file:///D:/Projekty/Shiru/.local/scripts/cdp.mjs. A look: run by the coordinator under the PC lock.
 import { mkdirSync, writeFileSync, mkdtempSync } from 'node:fs'
@@ -34,6 +35,9 @@ const arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] :
 const BUILD = arg('--build')
 const SHOTS = arg('--shots')
 const MAX_PRESSES = Number(arg('--max-presses', '40'))
+// --scenes "Library,Seasonal": walk only these scenes of the side list (by their words), so a walk can be split into PC runs of
+// 30 minutes or less (the whole kit took 35: the look of 20 Nov 08:28). Left out: every scene.
+const ONLY = arg('--scenes') ? arg('--scenes').split(',').map((s) => s.trim()).filter(Boolean) : null
 if (!BUILD || !SHOTS) { console.error('usage: node scripts/uikit-walk.mjs --build <development build dir> --shots <dir>'); process.exit(3) }
 mkdirSync(SHOTS, { recursive: true })
 
@@ -129,10 +133,19 @@ try {
     note('no "UI Kit" item in the side bar: not a development build?')
     process.exitCode = 3
   } else {
-    const scenes = (await A.ev(`[...document.querySelectorAll('.showcase-nav .nav-item')].map((b) => b.textContent.trim())`)) || []
-    if (!scenes.length) { note('the UI Kit opened but its side list named no scene'); process.exitCode = 3 }
+    const all = (await A.ev(`[...document.querySelectorAll('.showcase-nav .nav-item')].map((b) => b.textContent.trim())`)) || []
+    if (!all.length) { note('the UI Kit opened but its side list named no scene'); process.exitCode = 3 }
+    for (const s of ONLY || []) if (!all.includes(s)) note(`scene "${s}" (asked by --scenes) is not in the side list`)
+    const scenes = ONLY ? all.filter((s) => ONLY.includes(s)) : all
+    if (ONLY) out.only = ONLY
+    // The scene's own toolbar title: its state buttons are read only once the last scene's toolbar is gone (Hover texts was read
+    // with Pop-up messages' six state buttons still on screen: the look of 20 Nov 08:28).
+    const TITLE = `(document.querySelector('.scene-toolbar .font-weight-bold')?.textContent || '').trim()`
+    let lastTitle = null
     for (const scene of scenes) {
       if (!await reach(scene, '')) { note(`scene "${scene}" could not be opened, also after a reload`); continue }
+      if (lastTitle !== null && (await A.waitFor(`${TITLE} !== ${JSON.stringify(lastTitle)}`, 8000)) == null) note(`scene "${scene}": its toolbar still showed "${lastTitle}" after 8 s`)
+      lastTitle = await A.ev(TITLE)
       const states = (await A.ev(`[...document.querySelectorAll('.scene-toolbar .state-chip')].map((b) => b.textContent.trim())`)) || []
       out.scenes.push({ scene, states })
       for (const state of states.length ? states : ['']) {

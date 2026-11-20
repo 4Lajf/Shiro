@@ -87,6 +87,9 @@ assert.match(walker, /const place = \{ overlays: await A\.ev\(OPEN_OVERLAYS\), c
 assert.match(walker, /await backTo\(scene, state, where, b\.words \|\| '\(no words\)', place\)/)
 // The press loop's own page signature must not hide the place backTo compares with (it did in dd9175ce5: the check never ran).
 assert.doesNotMatch(walker, /const place = await/)
+// A scene's state buttons are read only once its own toolbar shows (not the last scene's), and --scenes walks a part of the kit.
+assert.match(walker, /waitFor\(`\$\{TITLE\} !== \$\{JSON\.stringify\(lastTitle\)\}`/)
+assert.match(walker, /const scenes = ONLY \? all\.filter\(\(s\) => ONLY\.includes\(s\)\) : all/)
 // A walk stopped by its time limit still leaves its report: it is written after every state.
 assert.match(walker, /save\(\)\r?\n {6}\}/)
 assert.match(walker, /elementFromPoint/)
