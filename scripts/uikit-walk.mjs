@@ -5,7 +5,11 @@
 //  - repeated labels: common/routes/showcase/walkChecks.mjs (repeatedLabels), on every card, row, dialog or menu of the scene;
 //  - presses with no visible change: every enabled button of the scene's own area (not the kit's side list or its state buttons)
 //    is pressed once; when the page's signature (walkChecks.mjs pageSignature) is the same 1 s later, it is listed with a picture.
-//    Escape is pressed after each press and the scene and state are opened again.
+//    Escape is pressed after each press and the scene and state are opened again. A window or menu the press left open (the show's
+//    details window, a right-click menu) that Escape does not close is closed by reloading the page and opening the kit, the scene
+//    and the state again, so the next press lands on the scene and not on what the last one opened;
+//  - page questions: a press that raises a page question (a confirm, alert or prompt, such as the Library's "Clear local downloads
+//    for …?") gets Cancel at once (the page answers nothing while one is open; Cancel so nothing is cleared), and each is listed.
 // Writes walk.json and walk.md (each failure by scene, state, element and words, with its picture) into --shots.
 // Exit 0 when the walk ran (failures or not; they are its report), 3 when it could not start or reached no scene, 4 on its time
 // limit (from cdp.mjs).
@@ -30,12 +34,20 @@ const MAX_PRESSES = Number(arg('--max-presses', '40'))
 if (!BUILD || !SHOTS) { console.error('usage: node scripts/uikit-walk.mjs --build <development build dir> --shots <dir>'); process.exit(3) }
 mkdirSync(SHOTS, { recursive: true })
 
-const out = { at: new Date().toString(), commit: arg('--commit', ''), scenes: [], repeated: [], silent: [], notes: [] }
+const out = { at: new Date().toString(), commit: arg('--commit', ''), scenes: [], repeated: [], silent: [], questions: [], notes: [] }
 const note = (s) => { out.notes.push(s); console.error(`note ${s}`) }
 // Its own temp folder: otherwise the download folder is D:\tmp\webtorrent, which holds real files on this PC (handbook 04 f, step 5).
 const OWN_TMP = mkdtempSync(join(tmpdir(), 'shiru-uikit-walk-'))
 // NODE_ENV development: launch() sets production unless told, and the side bar shows the UI Kit only in development.
 const A = await launch(BUILD, { cwd: OWN_TMP, env: { TMP: OWN_TMP, TEMP: OWN_TMP, NODE_ENV: 'development' } })
+// A page question blocks the page: every press, picture and read after it gets no answer. Cancel it at once and list it.
+let pressing = null
+A.on((m) => {
+  if (m.method !== 'Page.javascriptDialogOpening') return
+  out.questions.push({ where: pressing?.where || '(not during a press)', button: pressing?.button || '', type: m.params.type, words: String(m.params.message || '').replace(/\s+/g, ' ').slice(0, 200) })
+  A.send('Page.handleJavaScriptDialog', { accept: false }).catch((e) => note(`a page question could not be cancelled: ${e.message}`))
+})
+await A.send('Page.enable')
 
 let pics = 0
 async function picture (name) {
@@ -55,15 +67,37 @@ const clickText = async (selector, text) => {
 }
 const signature = () => A.ev(`(${pageSignature.toString()})(document)`)
 const SCENE_BUTTONS = `[...document.querySelectorAll('.showcase-main .scene-body button:not([disabled])')].filter((b) => b.getBoundingClientRect().width > 0)`
-
-try {
+// Windows and menus open on the page (the show's details window, a right-click menu, a dialog): counted before and after a press.
+const OPEN_OVERLAYS = `[...document.querySelectorAll('.modal.show, [role=dialog], dialog[open]')].filter((e) => e.getBoundingClientRect().width > 0).length`
+const openKit = async () => {
   await A.waitFor?.(`!!document.querySelector('nav, .sidebar, [class*=nav]')`, 60_000)
   await sleep(4000)
-  if (!await clickText('a, button, [role=button], .nav-link, div', 'UI Kit')) {
+  const ok = await clickText('a, button, [role=button], .nav-link, div', 'UI Kit')
+  if (ok) await sleep(1500)
+  return ok
+}
+// Back to the scene and state after a press; what the press left open and Escape did not close goes with a reload.
+const backTo = async (scene, state, where, button, overlaysBefore) => {
+  await esc()
+  await clickText('.showcase-nav .nav-item', scene)
+  if (state) await clickText('.scene-toolbar .state-chip', state)
+  if ((await A.ev(OPEN_OVERLAYS)) <= overlaysBefore) return
+  await esc(); await esc()
+  if ((await A.ev(OPEN_OVERLAYS)) <= overlaysBefore) return
+  note(`${where}: "${button}" left a window or menu open that Escape did not close; the page was reloaded before the next press`)
+  await A.send('Page.reload')
+  await sleep(3000)
+  if (!await openKit()) throw new Error('the UI Kit could not be opened again after a reload')
+  await clickText('.showcase-nav .nav-item', scene)
+  if (state) await clickText('.scene-toolbar .state-chip', state)
+  await sleep(800)
+}
+
+try {
+  if (!await openKit()) {
     note('no "UI Kit" item in the side bar: not a development build?')
     process.exitCode = 3
   } else {
-    await sleep(1500)
     const scenes = (await A.ev(`[...document.querySelectorAll('.showcase-nav .nav-item')].map((b) => b.textContent.trim())`)) || []
     if (!scenes.length) { note('the UI Kit opened but its side list named no scene'); process.exitCode = 3 }
     for (const scene of scenes) {
@@ -82,20 +116,23 @@ try {
         }
         const buttons = (await A.ev(`${SCENE_BUTTONS}.map((b, i) => ({ i, words: (b.innerText || b.getAttribute('aria-label') || b.title || '').trim().slice(0, 60) }))`)) || []
         if (buttons.length > MAX_PRESSES) note(`${where}: ${buttons.length} buttons, only the first ${MAX_PRESSES} pressed`)
+        const overlaysBefore = await A.ev(OPEN_OVERLAYS)
         for (const b of buttons.slice(0, MAX_PRESSES)) {
           const before = await signature()
           const p = await A.at(`${SCENE_BUTTONS}[${b.i}]`)
           if (!p) continue
+          pressing = { where, button: b.words || '(no words)' }
+          const asked = out.questions.length
           await A.mouse(p)
           await sleep(1000)
+          pressing = null
           const after = await signature()
-          if (before === after) {
+          // A press that raised a page question did something visible (the question), even when Cancel left the page as it was.
+          if (before === after && out.questions.length === asked) {
             const file = await picture(`silent-${where}-${b.words}`)
             out.silent.push({ where, button: b.words || '(no words)', picture: file })
           }
-          await esc()
-          await clickText('.showcase-nav .nav-item', scene)
-          if (state) await clickText('.scene-toolbar .state-chip', state)
+          await backTo(scene, state, where, b.words || '(no words)', overlaysBefore)
         }
       }
     }
@@ -106,6 +143,6 @@ try {
 } finally {
   writeFileSync(join(SHOTS, 'walk.json'), JSON.stringify(out, null, 1))
   writeFileSync(join(SHOTS, 'walk.md'), reportMarkdown(out))
-  console.log(`WALK scenes=${out.scenes.length} repeated=${out.repeated.length} silent=${out.silent.length} report=${join(SHOTS, 'walk.md')}`)
+  console.log(`WALK scenes=${out.scenes.length} repeated=${out.repeated.length} silent=${out.silent.length} questions=${out.questions.length} report=${join(SHOTS, 'walk.md')}`)
   await A.stop()
 }

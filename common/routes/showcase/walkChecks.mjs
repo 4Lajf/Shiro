@@ -110,11 +110,12 @@ export function repeatedIn (where, boxes) {
  */
 export function reportMarkdown (out) {
   const states = out.scenes.reduce((n, s) => n + Math.max(1, s.states.length), 0)
+  const questions = out.questions || []
   return [
     '# UI Kit walk (R7, U8)',
     '',
     `${out.at ? `Walked ${out.at}` : 'Walked'}${out.commit ? ` on commit ${out.commit}` : ''}: ${out.scenes.length} scenes, ${states} states; ` +
-      `repeated labels: ${out.repeated.length}; presses with no visible change: ${out.silent.length}.`,
+      `repeated labels: ${out.repeated.length}; presses with no visible change: ${out.silent.length}; page questions: ${questions.length}.`,
     '',
     '## Scenes and states walked',
     ...out.scenes.map((s) => `- ${s.scene}: ${s.states.length ? s.states.join(', ') : '(one state)'}`),
@@ -124,6 +125,9 @@ export function reportMarkdown (out) {
     '',
     '## Presses with no visible change within 1 s',
     ...(out.silent.length ? out.silent.map((s) => `- ${s.where}: "${s.button}"${s.picture ? ` [${s.picture}]` : ''}`) : ['- none found']),
+    '',
+    '## Page questions a press raised (each answered Cancel)',
+    ...(questions.length ? questions.map((q) => `- ${q.where}: "${q.button}" raised a ${q.type}: "${q.words}"`) : ['- none']),
     '',
     '## Notes',
     ...(out.notes.length ? out.notes.map((n) => `- ${n}`) : ['- none']),

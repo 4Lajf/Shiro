@@ -46,6 +46,12 @@ assert.match(md, /- Library \/ Watching: "ep 3" beside "ep 3" \(div\.card\) \[00
 assert.match(md, /- Library \/ Empty: "Refresh" \[002-y\.png\]/)
 assert.match(md, /- Pop-up messages: \(one state\)/)
 assert.match(reportMarkdown({ scenes: [], repeated: [], silent: [], notes: [] }), /## Repeated labels\n- none found/)
+// A page question a press raised is listed by place, button, kind and words (the walker answers it Cancel; the look of 20 Nov 05:33
+// stopped on one: the page answers nothing while it is open).
+const asked = reportMarkdown({ scenes: [], repeated: [], silent: [], notes: [], questions: [{ where: 'Library / Populated', button: 'Continue', type: 'confirm', words: 'Clear local downloads for "Dropped Showcase"? (showcase only)' }] })
+assert.match(asked, /page questions: 1\./)
+assert.match(asked, /## Page questions a press raised \(each answered Cancel\)\n- Library \/ Populated: "Continue" raised a confirm: "Clear local downloads for "Dropped Showcase"\? \(showcase only\)"/)
+assert.match(reportMarkdown({ scenes: [], repeated: [], silent: [], notes: [] }), /## Page questions a press raised \(each answered Cancel\)\n- none/)
 
 // The two functions sent into the page use nothing from their module (the walker sends their source text).
 for (const fn of [collectBoxes, pageSignature]) {
@@ -69,5 +75,11 @@ for (const [cls, where] of [['showcase-nav', page], ['nav-item', page], ['showca
   assert.ok(where.includes(`'${cls}`) || where.includes(` ${cls}`), `.${cls} is still in the UI Kit's markup`)
 }
 assert.match(page, />UI Kit</, 'the side list is headed UI Kit')
+// The walker cancels page questions (otherwise the walk stops: every later press gets no answer) and gets back from what a press
+// left open before the next press.
+assert.match(walker, /Page\.javascriptDialogOpening/)
+assert.match(walker, /Page\.handleJavaScriptDialog', \{ accept: false \}/)
+assert.match(walker, /await A\.send\('Page\.enable'\)/)
+assert.match(walker, /await backTo\(scene, state, /)
 
 console.log('uikit-walk-selftest: ok')
