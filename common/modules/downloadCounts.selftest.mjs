@@ -55,9 +55,9 @@ assert.equal(rowState(row('a', { seeding: true, progress: 1, size: 9e9 })), 'see
 // Why a finished download is not shared is a line of its row, never a hover text: a TV remote and a touch screen have no hover
 // (audit 2026-11-11, item 6; owner: Android/TV matters).
 {
-  assert.equal(notSharedWhy({ stopped: true, stoppedByLimit: true }, 10), 'Not shared right now: the Seeding Limit is 10 downloads at a time, and others are rarer.')
-  assert.equal(notSharedWhy({ stopped: true, stoppedByLimit: true }, 1), 'Not shared right now: the Seeding Limit is 1 download at a time, and others are rarer.')
-  assert.equal(notSharedWhy({ stopped: true, stoppedByLimit: true }), 'Not shared right now: the Seeding Limit is reached, and others are rarer.')
+  assert.equal(notSharedWhy({ stopped: true, stoppedByLimit: true }, 10), 'Not shared right now: the Seeding limit is 10 downloads at a time, and others are rarer.')
+  assert.equal(notSharedWhy({ stopped: true, stoppedByLimit: true }, 1), 'Not shared right now: the Seeding limit is 1 download at a time, and others are rarer.')
+  assert.equal(notSharedWhy({ stopped: true, stoppedByLimit: true }), 'Not shared right now: the Seeding limit is reached, and others are rarer.')
   assert.equal(notSharedWhy({ stopped: true }), '', 'stopped by the viewer: no line')
   assert.equal(notSharedWhy({}), '')
 }
@@ -66,9 +66,9 @@ assert.equal(rowState(row('a', { seeding: true, progress: 1, size: 9e9 })), 'see
 // menu, above the rows and in Settings.
 {
   assert.ok(!/seed/i.test(downloadsHeading({ downloading: 1, paused: 1, seeding: 3, completed: 2 })), downloadsHeading({ downloading: 1, paused: 1, seeding: 3, completed: 2 }))
-  // The setting's name is the owner's own word, "Seeding Limit" (2026-11-11: he typed "seeding limit to 10"); the queue button's
+  // The setting's name is the owner's own word, "Seeding limit" (2026-11-11: he typed "seeding limit to 10"); the queue button's
   // blocked text names it the same way. Every other line about a shared download says Sharing.
-  assert.equal(WORDS.seedingLimit, 'Seeding Limit')
+  assert.equal(WORDS.seedingLimit, 'Seeding limit')
   for (const [key, word] of Object.entries(WORDS)) if (key !== 'seedingLimit') assert.ok(!/seeding/i.test(word), `${key}: ${word}`)
 }
 

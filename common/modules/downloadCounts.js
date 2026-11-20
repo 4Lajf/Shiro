@@ -54,7 +54,7 @@ export function seedingLimitReached (counts, settings) {
  * the setting's own name and the viewer's own number (owner 2026-11-11 answered "what" to "Not shared: your sharing limit is used
  * by rarer downloads").
  * @param {any} row a torrent as the worker lists it
- * @param {unknown} [limit] the Seeding Limit setting
+ * @param {unknown} [limit] the Seeding limit setting
  */
 export function notSharedWhy (row, limit) {
   if (!(row?.stopped && row.stoppedByLimit)) return ''

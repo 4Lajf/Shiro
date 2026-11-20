@@ -93,7 +93,7 @@ export const WORDS = Object.freeze({
   sharing: 'Sharing',
   sharingCount: 'sharing',
   // The setting keeps the owner's own word for it (2026-11-10 "no seeding limit by default", 2026-11-11 "seeding limit to 10").
-  seedingLimit: 'Seeding Limit',
+  seedingLimit: 'Seeding limit',
   nobodySharing: 'Nobody online',
   filterOrPaste: 'Filter, or paste a download link',
   scheduleNotLoaded: 'Schedule not loaded',

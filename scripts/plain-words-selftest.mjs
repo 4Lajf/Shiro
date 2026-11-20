@@ -133,7 +133,7 @@ for (const file of ['providers/anilist/anilist.js', 'providers/myanimelist/myani
 }
 // The download screens' words (item 7): one wording for sharing, none of the technical ones in it.
 {
-  // (The setting's name is the owner's own word, "Seeding Limit", and the queue button's blocked text names it: the two exceptions.)
+  // (The setting's name is the owner's own word, "Seeding limit", and the queue button's blocked text names it: the two exceptions.)
   for (const [key, word] of Object.entries(WORDS)) assert.ok(!(['seedingLimit', 'limitBlocksQueue'].includes(key) ? /reannounce|magnet|migrat|cache/i : /seed|reannounce|magnet|migrat|cache/i).test(word), word)
 }
 // The empty-state card's raw errors (ErrorLine.svelte): plain, never the raw words.
