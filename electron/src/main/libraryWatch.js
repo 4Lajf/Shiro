@@ -54,10 +54,13 @@ export function makeLibraryWatch ({ onChange, watch = fs.watch, stat = fs.promis
     if (closed) return
     looking = true
     let finished = 0
+    // One clock reading for the whole look: files looked at together stay together, so a burst is told of once even when
+    // the looks at its files take uneven times (a slow first look, a busy machine).
+    const lookedAt = now()
     try {
       for (const [file, entry] of [...waited]) {
         const at = entry.at
-        if (now() - at < settleMs) continue
+        if (lookedAt - at < settleMs) continue
         let size = -1 // not there (it went, or was renamed away)
         try { size = Number((await stat(file)).size) } catch (_) {}
         if (closed) return
@@ -67,7 +70,7 @@ export function makeLibraryWatch ({ onChange, watch = fs.watch, stat = fs.promis
           finished++
         } else {
           entry.size = size
-          entry.at = now()
+          entry.at = lookedAt
         }
       }
     } finally {

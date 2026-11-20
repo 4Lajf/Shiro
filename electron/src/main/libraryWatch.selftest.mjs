@@ -37,6 +37,14 @@ function system () {
 }
 // With `settleMs` 50 a finished file is told of after two looks, a little over 100 ms; this is well past that.
 const SOON = 400
+/**
+ * Waits until `said()` reaches `count` (up to 10 s, for a busy machine), then a while longer so a telling too many would show.
+ * A count still short after 10 s is left for the assertion that follows to name.
+ */
+async function toldOf (said, count) {
+  for (let waited = 0; waited < 10_000 && said() < count; waited += 20) await sleep(20)
+  await sleep(SOON)
+}
 
 // A video file appears: said once, when the files were finished.
 {
@@ -49,7 +57,7 @@ const SOON = 400
   s.put(A, 'Show/Show - 04.mkv', 700)
   s.put(B, 'Other - 01.MP4', 300)
   assert.equal(said, 0, 'not at once')
-  await sleep(SOON)
+  await toldOf(() => said, 1)
   assert.equal(said, 1, 'three files, one telling')
   // Writing to a file that was not new, and files that are no videos, are not news.
   s.event(A, 'change', 'Show/Show - 03.mkv')
@@ -61,7 +69,7 @@ const SOON = 400
   assert.equal(said, 1)
   // A file that goes is news too (the Library drops it).
   s.put(A, 'Show/Show - 03.mkv', undefined)
-  await sleep(SOON)
+  await toldOf(() => said, 2)
   assert.equal(said, 2)
   // Other folders named: the old ones are let go, the ones that stay are not opened twice.
   const listenerOfA = s.open.get(A).listener
@@ -99,8 +107,27 @@ const SOON = 400
   // A program that writes without the system saying so (the writes sit in memory): the size still grows between two looks.
   for (let i = 0; i < 12; i++) { await sleep(25); s.sizes.set(file, 2000 + i * 100) }
   assert.equal(said, 0, 'not while it grows')
-  await sleep(SOON)
+  await toldOf(() => said, 1)
   assert.equal(said, 1, 'told of once it stopped growing')
+  w.close()
+}
+// Files that come together are told of together, also when the looks at them take uneven times (the first look at each file
+// slow, the next fast, as on a busy machine): one telling, not a second one for the file looked at last.
+{
+  const s = system()
+  const looked = new Set()
+  const stat = async (file) => {
+    if (!looked.has(file)) { looked.add(file); await sleep(5) }
+    return s.stat(file)
+  }
+  let said = 0
+  const w = makeLibraryWatch({ onChange: () => said++, watch: s.watch, stat, settleMs: 50, apartMs: 0 })
+  w.set([A])
+  s.put(A, 'Burst - 01.mkv', 700)
+  s.put(A, 'Burst - 02.mkv', 700)
+  s.put(A, 'Burst - 03.mkv', 700)
+  await toldOf(() => said, 1)
+  assert.equal(said, 1, 'three files looked at unevenly, one telling')
   w.close()
 }
 // One long download does not hold back the news of another file.
@@ -114,13 +141,13 @@ const SOON = 400
   const long = (async () => { for (let i = 2; writing; i++) { await sleep(20); s.sizes.set(path.join(A, 'Long - 01.mkv'), i); s.event(A, 'change', 'Long - 01.mkv') } })()
   await sleep(100)
   s.put(A, 'Show - 09.mkv', 700)
-  await sleep(SOON)
+  await toldOf(() => said, 1)
   assert.equal(said, 1, 'the finished file was told of while the other is still written')
   await sleep(SOON)
   assert.equal(said, 1, 'and the one still written was not')
   writing = false
   await long
-  await sleep(SOON)
+  await toldOf(() => said, 2)
   assert.equal(said, 2, 'until it was finished')
   w.close()
 }
