@@ -90,6 +90,12 @@ assert.doesNotMatch(walker, /const place = await/)
 // A scene's state buttons are read only once its own toolbar shows (not the last scene's), and --scenes walks a part of the kit.
 assert.match(walker, /waitFor\(`\$\{TITLE\} !== \$\{JSON\.stringify\(lastTitle\)\}`/)
 assert.match(walker, /const scenes = ONLY \? all\.filter\(\(s\) => ONLY\.includes\(s\)\) : all/)
+// Before pressing a side-list item or state button the walker closes the app's downloads panel when it lies over it; the panel's
+// class names are the ones the walker reads (a rename must fail here, not in a look).
+assert.match(walker, /if \(!await A\.ev\(ownAt\(find\)\)\)/)
+const drawer = readFileSync(new URL('../common/routes/library/components/DownloadDrawer.svelte', import.meta.url), 'utf8')
+assert.match(walker, /\.download-drawer\.expanded \.drawer-bar/)
+assert.ok(drawer.includes("class='download-drawer ") && drawer.includes('class:expanded') && drawer.includes("class='drawer-bar "), 'the downloads panel is still .download-drawer, .expanded when open, with its .drawer-bar')
 // A walk stopped by its time limit still leaves its report: it is written after every state.
 assert.match(walker, /save\(\)\r?\n {6}\}/)
 assert.match(walker, /elementFromPoint/)

@@ -65,8 +65,18 @@ const esc = async () => {
   for (const type of ['keyDown', 'keyUp']) await A.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
   await sleep(300)
 }
+// The element is in view and nothing is over its middle.
+const ownAt = (find) => `(() => { const e = ${find}; if (!e) return false; e.scrollIntoView({ block: 'nearest', behavior: 'instant' }); const r = e.getBoundingClientRect(); const t = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return !!t && e.contains(t) })()`
+// The app's downloads panel, open, lies over the lower half of the kit's side list (the look of 20 Nov 09:41: "Hover texts" was
+// under it, so its press opened nothing); its bar closes it.
+const OPEN_DRAWER_BAR = `document.querySelector('.download-drawer.expanded .drawer-bar')`
 const clickText = async (selector, text) => {
-  const p = await A.at(`[...document.querySelectorAll(${JSON.stringify(selector)})].find((e) => e.textContent.trim() === ${JSON.stringify(text)} && e.getBoundingClientRect().width > 0)`)
+  const find = `[...document.querySelectorAll(${JSON.stringify(selector)})].find((e) => e.textContent.trim() === ${JSON.stringify(text)} && e.getBoundingClientRect().width > 0)`
+  if (!await A.ev(ownAt(find))) {
+    const bar = await A.at(OPEN_DRAWER_BAR)
+    if (bar) { await A.mouse(bar); await sleep(700) }
+  }
+  const p = await A.at(find)
   if (!p) return false
   await A.mouse(p)
   await sleep(700)
