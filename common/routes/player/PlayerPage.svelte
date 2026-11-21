@@ -1418,7 +1418,7 @@
   }
   let thumbnailProcess = null
   async function generateThumbnails() {
-    if (externalPlayback || SUPPORTS.isAndroid) return // TODO: Generate and show thumbnails on android when seeking.
+    if (externalPlayback) return
     debug('Starting thumbnail generation...')
     if (thumbnailProcess && thumbnailProcess.running) {
       debug('Detected a currently running thumbnail generation process, interrupting...')
