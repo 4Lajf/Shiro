@@ -37,4 +37,15 @@ assert.equal(reasonLabel(undefined), UNKNOWN)
 assert.equal(reasonLabel(':5'), UNKNOWN)
 assert.equal(reasonLabel('toString'), UNKNOWN)
 
+// R464: an episode that only comes split into several parts (the server's `part_only_episode`) has its own words, not the fallback.
+assert.equal(reasonLabel('part_only_episode'), 'Download manually (not supported)')
+assert.equal(reasonInfo('part_only_episode').summary, 'This episode only comes split into several parts, which Shiru does not handle.')
+assert.equal(eventReasonInfo({ status: 'failed', reason: 'part_only_episode', detail: { served: true } }).label, 'Download manually (not supported)')
+{
+  const { servedDeliveryFor } = await import('../common/modules/seasonal/grab/servedDelivery.js')
+  const served = servedDeliveryFor({ answer: { delivered: null, pass: false, failureReason: 'part_only_episode', retry: { transient: false } }, rows: [] })
+  assert.equal(served.reason, 'part_only_episode')
+  assert.equal(reasonLabel(served.reason), 'Download manually (not supported)', 'a served answer with this reason shows its words, not the fallback')
+}
+
 console.log('reason-words selftest: ok')

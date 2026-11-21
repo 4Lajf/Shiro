@@ -129,6 +129,12 @@ const REASONS = {
     label: 'Only on a private tracker',
     summary: 'The only download is on a private tracker. Shiru never downloads from those.'
   },
+  // The episode only comes split into several part files (the server's `part_only_episode`, R464). The label is the owner's own
+  // wording (R129, R464); the sentence was proposed and accepted under R456 (review-342), listed for the owner to correct.
+  part_only_episode: {
+    label: 'Download manually (not supported)',
+    summary: 'This episode only comes split into several parts, which Shiru does not handle.'
+  },
   nyaa_existence_unconfirmed: {
     label: 'Checking it is still on Nyaa',
     summary: 'Shiru could not check that the best download is still on Nyaa, the site it was uploaded to, so nothing was downloaded yet.'
