@@ -796,7 +796,7 @@
     </div>
     <div class='position-absolute rounded-3 opacity-transition-hack' style='background: var(--torrent-card-gradient);' />
   </div>
-  <div class='d-flex pl-10 flex-column justify-content-between w-full h-auto position-relative' style='min-height: {scorePeek ? "13.5rem" : "10rem"}; min-width: 0;'>
+  <div class='d-flex pl-10 flex-column justify-content-between w-full h-auto position-relative card-column' style='min-height: {scorePeek ? "13.5rem" : "10rem"}; min-width: 0;'>
     <div class='d-flex w-full align-items-center'>
       {#if type === 'error'}
         <div class='d-flex align-items-center justify-content-center mr-10 z-1' class:text-warning-dim={errorType === 'warning'} class:text-danger-dim={errorType === 'error'}>
@@ -884,14 +884,14 @@
           <!-- And it says in words that only this episode is downloaded (owner 2026-08-10: "user can think we are downloading
                the whole batch while we not so we should indicate that somehow"): text of the row, not a hover text. -->
           {#if packSize?.perEpisode}
-            <div class='text-light d-flex align-items-center text-nowrap pack-only' title='All episodes together: {fastPrettyBytes(result.size)}'>{#if packOnly}{packOnly}:&nbsp;{/if}{packSize.estimate ? '~' : ''}{fastPrettyBytes(packSize.perEpisode)}</div>
+            <div class='text-light d-flex align-items-center text-nowrap pack-only' title='All episodes together: {fastPrettyBytes(result.size)}'>{#if packOnly}<span class='pack-words'>{packOnly}:&nbsp;</span>{/if}{packSize.estimate ? '~' : ''}{fastPrettyBytes(packSize.perEpisode)}</div>
           {:else}
             <!-- A size nobody stated is a dash, never "0 B" (owner: no made-up numbers). A pack with nothing to divide its
                  size by shows the whole download's size, and says that it is the whole. -->
-            <div class='text-light d-flex align-items-center text-nowrap pack-only'>{#if packOnly}{packOnly}.&nbsp;{PACK_WHOLE_SIZE}&nbsp;{/if}{Number(result.size) > 0 ? fastPrettyBytes(result.size) : '–'}</div>
+            <div class='text-light d-flex align-items-center text-nowrap pack-only'>{#if packOnly}<span class='pack-words'>{packOnly}.&nbsp;</span>{PACK_WHOLE_SIZE}&nbsp;{/if}{Number(result.size) > 0 ? fastPrettyBytes(result.size) : '–'}</div>
           {/if}
           {#if showSeeders}
-            <div class='text-light d-flex align-items-center text-nowrap'>&nbsp;•&nbsp;</div>
+            <div class='text-light d-flex align-items-center text-nowrap meta-dot'>&nbsp;•&nbsp;</div>
             <!-- A button when the row can be scraped (clicking the badge asks the trackers); a plain label otherwise. -->
             <svelte:element
               this={canScrape ? 'button' : 'div'}
@@ -916,7 +916,7 @@
               {/if}
             </svelte:element>
           {/if}
-          <div class='text-light d-flex align-items-center text-nowrap'>&nbsp;•&nbsp;</div>
+          <div class='text-light d-flex align-items-center text-nowrap meta-dot'>&nbsp;•&nbsp;</div>
           <div class='text-light d-flex align-items-center text-nowrap' title={result.dateKnown === false ? undefined : humanDayTime(result.date) || undefined} tabindex={result.dateKnown === false || !humanDayTime(result.date) ? undefined : 0}>{result.dateKnown === false || !Number.isFinite(new Date(result.date).getTime()) ? '–' : since(new Date(result.date))}</div>
           <ProgramFilesNote files={result.dangerousFiles} />
         </div>
@@ -1138,6 +1138,23 @@
   .secondary-metadata {
     min-width: 0;
     padding-left: 1rem;
+  }
+  /* A narrow row (a 320-pixel window: 217 px for it; his answer of 21 Nov 19:42, R488): no text is cut and none wraps. The pack's
+     words ("Only episode 3 is downloaded:") take a line of their own above size, seeders and age, which stay on one line, and the
+     chips go below them instead of beside; in the narrowest rows the spaces around the dots and inside the seeder badge are
+     smaller. */
+  .card-column { container-type: inline-size; }
+  @container (max-width: 400px) {
+    .metadata-container { flex-wrap: wrap; }
+    .primary-metadata { flex: 1 1 100%; flex-wrap: wrap !important; }
+    .pack-only { display: contents !important; }
+    .pack-words { flex-basis: 100%; }
+    .secondary-metadata { padding-left: 0; }
+  }
+  @container (max-width: 250px) {
+    .primary-metadata { gap: 0.2rem; }
+    .meta-dot { margin: 0 -0.2rem; }
+    .seeders-pill { padding: 0.15rem 0.3rem; }
   }
   .kind-fansub { --chip: #f472b6; }
   .seed-dead {
