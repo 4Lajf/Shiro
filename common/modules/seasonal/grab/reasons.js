@@ -110,6 +110,12 @@ const REASONS = {
     label: 'Waiting to check a better download',
     summary: 'A better download exists but could not be checked yet, so Shiru did not take a worse one.'
   },
+  // Downloads were found, but none of their file lists has been read yet (open work 8.23; the server's p8-8-23 build). Words
+  // proposed and accepted by a chat under R456 (21 Nov), listed for the owner to correct.
+  files_not_read: {
+    label: 'Downloads found, not checked yet',
+    summary: 'Downloads exist for this episode, but what is inside them has not been read yet.'
+  },
   delivery_unproven: NOT_CONFIRMED,
   over_size_band: NOT_CONFIRMED,
   size_band_held: NOT_CONFIRMED,

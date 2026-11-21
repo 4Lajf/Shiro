@@ -9,6 +9,7 @@
  */
 import assert from 'node:assert/strict'
 import { reasonInfo, reasonLabel, decisionReasonText, eventReasonInfo } from '../common/modules/seasonal/grab/reasons.js'
+import { servedDeliveryFor } from '../common/modules/seasonal/grab/servedDelivery.js'
 
 const UNKNOWN = 'Could not download this episode'
 assert.equal(reasonLabel('released_before_target_aired'), 'Nobody has uploaded it yet')
@@ -20,6 +21,14 @@ assert.equal(reasonLabel('wrong_sibling:5'), reasonLabel('wrong_sibling'))
 assert.notEqual(reasonLabel('wrong_sibling:5'), UNKNOWN)
 assert.equal(decisionReasonText('wrong_sibling:5'), decisionReasonText('wrong_sibling'))
 assert.equal(decisionReasonText('wrong_group:x'), 'Not uploaded by your groups')
+
+// 8.23: downloads found whose file lists were never read (the server's `files_not_read`) have their own words, not the fallback.
+assert.equal(reasonLabel('files_not_read'), 'Downloads found, not checked yet')
+assert.equal(reasonInfo('files_not_read').summary, 'Downloads exist for this episode, but what is inside them has not been read yet.')
+assert.equal(eventReasonInfo({ status: 'failed', reason: 'files_not_read', detail: { served: true } }).label, 'Downloads found, not checked yet')
+const servedNotRead = servedDeliveryFor({ answer: { delivered: null, pass: false, failureReason: 'files_not_read', retry: { transient: false } }, rows: [] })
+assert.equal(servedNotRead.reason, 'files_not_read')
+assert.equal(reasonLabel(servedNotRead.reason), 'Downloads found, not checked yet', 'a served answer with this reason shows its words, not the fallback')
 
 // Codes with no words stay the general line; nothing else changes.
 assert.equal(reasonLabel('no_acceptable_release'), UNKNOWN)
