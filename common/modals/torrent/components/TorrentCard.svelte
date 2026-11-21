@@ -1145,8 +1145,9 @@
      smaller. */
   .card-column { container-type: inline-size; }
   @container (max-width: 400px) {
-    .metadata-container { flex-wrap: wrap; }
-    .primary-metadata { flex: 1 1 100%; flex-wrap: wrap !important; }
+    .metadata-container { flex-direction: column; }
+    .primary-metadata { flex-wrap: wrap !important; max-width: 100%; }
+    .secondary-metadata { max-width: 100%; }
     .pack-only { display: contents !important; }
     .pack-words { flex-basis: 100%; }
     .secondary-metadata { padding-left: 0; }
