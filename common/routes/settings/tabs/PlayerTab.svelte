@@ -211,7 +211,7 @@
       <label for='player-pause'>{settings.playerPause ? 'On' : 'Off'}</label>
     </div>
   </SettingCard>
-  <SettingCard title='Picture-in-picture on lost focus' description='Keep watching in a small window when you switch to another window. It closes when you come back.'>
+  <SettingCard title='Keep playing in a small window' description='When you switch to another window, the episode keeps playing in a small window on top. It closes when you come back.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='player-auto-pip' bind:checked={settings.playerAutoPiP} />
       <label for='player-auto-pip'>{settings.playerAutoPiP ? 'On' : 'Off'}</label>
