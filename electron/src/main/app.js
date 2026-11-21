@@ -128,6 +128,15 @@ export default class App {
     this.mainWindow.on('hide', () => minimize(true))
     this.mainWindow.on('restore', () => minimize(false))
     this.mainWindow.on('show', () => minimize(false))
+    // R483 "Keep playing in a small window": Chromium opens picture-in-picture only inside a user gesture, which a page's own
+    // blur is not; told from here with executeJavaScript(..., true), the player's handler runs as one (look L0527).
+    const windowFocus = (focused) => {
+      const contents = this.mainWindow?.webContents
+      if (!contents || contents.isDestroyed()) return
+      contents.executeJavaScript(`window.dispatchEvent(new CustomEvent('shiru-window-focus', { detail: ${focused} }))`, true).catch(() => {})
+    }
+    this.mainWindow.on('blur', () => windowFocus(false))
+    this.mainWindow.on('focus', () => windowFocus(true))
     const debounceState = () => {
       clearTimeout(this.stateTimeout)
       this.stateTimeout = setTimeout(() => saveWindowState(this.mainWindow), 150)
