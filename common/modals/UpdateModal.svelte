@@ -112,6 +112,8 @@
   $: view = kit
     ? { current: version, android: false, manualInstall: false, platform: platformInfo, state: 'ready', updating: false, progress: 0, ...kit }
     : { version: $updateVersion, current: version, android: SUPPORTS.isAndroid, manualInstall, platform: platformInfo, state: $updateState, updating, progress: $updateProgress }
+  // The notes are asked again only when the update's version changes, as before the seam (not on each progress or button change).
+  $: notesVersion = kit ? kit.version : $updateVersion
   /** @param {string} v */
   const notesOf = (v) => (kit ? Promise.resolve(kit.changelog) : getChangelog(v))
 
@@ -191,7 +193,7 @@
           </div>
         </div>
       </div>
-      {#await notesOf(view.version)}
+      {#await notesOf(notesVersion)}
         <div class='skeloader rounded w-120 h-20 bg-ske'/>
       {:then changelog}
         {#if changelog?.entry}
@@ -202,7 +204,7 @@
       {/await}
     </div>
   </div>
-  {#await notesOf(view.version)}
+  {#await notesOf(notesVersion)}
     <UpdatelogSk {deliveryText} />
   {:then changelog}
     {@const isLesser = changelog?.preVersion && semver.lt(view.current, changelog.preVersion)}

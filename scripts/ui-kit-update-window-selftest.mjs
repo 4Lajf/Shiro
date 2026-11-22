@@ -5,6 +5,7 @@
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/ui-kit-update-window-selftest.mjs
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import semver from 'semver'
 import { UPDATE_WINDOW_STATES, updateWindowKit } from '../common/routes/showcase/updateWindow.js'
 
@@ -57,7 +58,16 @@ for (const name of ['manualInstall', 'updating']) {
   assert.ok(!new RegExp(`(?<![\\w.])${name}\\b`).test(markup), `the markup reads ${name} past the seam`)
 }
 assert.match(markup, /showModal=\{kit \? true : \$modal\[modal\.UPDATE_PROMPT\]\}/)
-assert.equal((markup.match(/\{#await notesOf\(view\.version\)\}/g) || []).length, 2)
+assert.equal((markup.match(/\{#await notesOf\(notesVersion\)\}/g) || []).length, 2)
+assert.match(script, /\$: notesVersion = kit \? kit\.version : \$updateVersion/)
+// Compiled: both notes blocks are asked again only when the version changes (review-355: keyed on `view`, every progress event of
+// an update and the Update press put the loading skeleton back and asked GitHub again).
+const { compile } = createRequire(import.meta.url)('svelte/compiler')
+const js = compile(win, { filename: 'UpdateModal.svelte', generate: 'dom' }).js.code
+const asks = [...js.matchAll(/dirty & \/\*([^*]*)\*\/ \d+ && (promise\w*) !== \(\2 = \/\*notesOf\*\/ /g)].map((m) => m[1])
+assert.ok(asks.length === 2 && asks.every((deps) => deps === 'notesVersion'), `the notes are asked again on: ${asks.join(' | ') || '(nothing found)'}`)
+const versionDeps = /if \(\$\$self\.\$\$\.dirty & \/\*([^*]*)\*\/ \d+\) \{(?:\s|\/\/[^\n]*)*\$: \$\$invalidate\(\d+, notesVersion =/.exec(js)
+assert.ok(versionDeps && /\$updateVersion/.test(versionDeps[1]) && !/updating|\$updateProgress|\$updateState/.test(versionDeps[1]), `notesVersion follows: ${versionDeps?.[1]}`)
 
 const scene = readFileSync(new URL('../common/routes/showcase/scenes/UpdateWindowScene.svelte', import.meta.url), 'utf8')
 assert.match(scene, /import UpdateModal from '@\/modals\/UpdateModal\.svelte'/)
