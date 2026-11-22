@@ -894,16 +894,12 @@
     // The row's own delivery: the files the server proved, as AutoGrab's served take stages them; when a served row
     // carries no `delivery` of its own, resolve from `/rank`'s pick or the episode's served answer (mirroring
     // `handQueueSelection` for NZBs, item 11.26). With the window's show and episode, the engine writes the proof when done.
-    const asked = { media: search?.media, episode: search?.episode }
-    starting = true
     let served
+    starting = true
+    try { served = await handQueueDelivery(result) } catch { served = null }
+    const asked = { media: search?.media, episode: search?.episode }
     let payload
-    try {
-      served = await handQueueDelivery(result)
-      payload = await clickedRowPayload(result)
-    } finally {
-      starting = false
-    }
+    try { payload = await clickedRowPayload(result) } finally { starting = false }
     if (!payload.id) { startError = `${payload.error || 'rejected'} (${result.hash || 'no hash'}, ${result.link || 'no link'})`; return rowNotStarted() }
     linkAnsweredWrong(payload)
     stage(payload.id, asked, result.hash, undefined, served?.episodes, served?.opts)
