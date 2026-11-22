@@ -102,7 +102,7 @@ export function tabsRow (node) {
     // Never a row of their own (R8, 14 Nov): the tabs stay beside the controls, the rest go into More.
     tabs.classList.remove('own-row')
     const more = /** @type {HTMLElement | null} */ (tabs.querySelector('.tab-more'))
-    if (more && !more.hasAttribute('data-folded') && more.offsetWidth > 0) baseMoreWidth = more.offsetWidth
+    if (more && !tabs.hasAttribute('data-folded') && !more.hasAttribute('data-folded') && more.offsetWidth > 0) baseMoreWidth = more.offsetWidth
     const kept = tabsKeptInline({
       rowWidth: node.clientWidth,
       leftWidth: left?.offsetWidth || 0,

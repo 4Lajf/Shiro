@@ -3,6 +3,7 @@
 // second toolbar row, wrapping, when they don't; the row no longer scrolls sideways with a hidden scrollbar.
 // Run: node --experimental-default-type=module scripts/tabs-row-selftest.mjs
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { tabsFitInline, tabsThatFit, tabsKeptInline, openingTab } from '../common/modules/lib/tabsRow.js'
 
 let passed = 0
@@ -90,6 +91,13 @@ try {
     assert.equal(openingTab(tabs({})), 'main', 'an empty list stays on Recommended, where its line is')
     assert.equal(openingTab([]), 'main')
     assert.equal(openingTab(null), 'main')
+  })
+
+  ok('11.34 wiring: ReleaseSearch marks data-folded on .section-tabs and tabsRow guards baseMoreWidth against it', () => {
+    const modal = readFileSync(new URL('../common/modals/torrent/components/ReleaseSearch.svelte', import.meta.url), 'utf8')
+    const action = readFileSync(new URL('../common/modules/lib/tabsRow.js', import.meta.url), 'utf8')
+    assert.match(modal, /class='section-tabs [^']*'[^>]*data-folded=\{allTabsFolded \? 'true' : undefined\}/)
+    assert.match(action, /!tabs\.hasAttribute\('data-folded'\)/)
   })
 
   console.log(`tabs-row-selftest: ${passed} passed`)
