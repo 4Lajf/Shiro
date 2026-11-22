@@ -16,6 +16,7 @@ import { getLibraryRoots, scanLibraryFolders, loadDefaultDownloadFolder } from '
 import { loadDiskMap, verifyDiskMap } from './diskMap.js'
 import { withoutWrong } from './wrongEpisode.js'
 import { startLibraryWatch } from './folderWatch.js'
+import { withPlayedFile } from './playedFiles.js'
 import { settings } from '@/modules/settings.js'
 import Debug from 'debug'
 const debug = Debug('ui:library:index')
@@ -44,7 +45,8 @@ function currentTorrentHashes () {
  */
 export function torrentInfoForAllMedia () {
   // Without the episodes a download is marked as not being ("Wrong episode", wrongEpisode.js).
-  return torrentInfoByMedia(currentTorrentHashes().map(hash => ({ hash, item: withoutWrong(hash, getId(hash, {}, true)) })))
+  // A file only played from the release window counts for every episode its proven file holds (playedFiles.js, R325).
+  return torrentInfoByMedia(currentTorrentHashes().map(hash => ({ hash, item: withoutWrong(hash, withPlayedFile(hash, getId(hash, {}, true))) })))
 }
 
 /**
@@ -59,7 +61,7 @@ export function torrentHashesForEpisode (mediaId, episode) {
 
   const hashSet = new Set()
   for (const hash of currentTorrentHashes()) {
-    const item = withoutWrong(hash, getId(hash, {}, true))
+    const item = withoutWrong(hash, withPlayedFile(hash, getId(hash, {}, true)))
     if (!item) continue
 
     if (Array.isArray(item.files) && item.files.length) {

@@ -19,6 +19,7 @@
   import { releaseIndexClient, shareMeasuredSeeders } from '@/modules/seasonal/grab/releaseIndexClient.js'
   import { mirrorsFor, rowMirrors } from '@/modules/seasonal/grab/mirrorsLookup.js'
   import { rowDeliveryStage } from '@/modules/torrentDelivery.js'
+  import { rememberPlayedFile } from '@/modules/library/playedFiles.js' // R325: a played file is listed by its episodes
   import { usenetDownloadReady, nzbRowBlocked } from '@/modules/seasonal/grab/usenetReady.js'
   import { usenetAppSignIn } from '@/modules/seasonal/grab/usenetAppSignIn.js'
   import { nzbFetchAuth, servedNzbIdentity } from '@/modules/seasonal/grab/usenetIndexers.js'
@@ -845,6 +846,7 @@
     if (!payload.id) { startError = `${payload.error || 'rejected'} (${result.hash || 'no hash'}, ${result.link || 'no link'})`; return rowNotStarted() }
     linkAnsweredWrong(payload)
     const bytes = payload.id instanceof Uint8Array
+    rememberPlayedFile(result.hash, search, result.delivery)
     add(bytes ? bytesToBase64(payload.id) : payload.id, asked, result.hash, undefined, bytes)
     close()
   }
