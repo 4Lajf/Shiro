@@ -838,7 +838,7 @@
     const existingMagnets = cache.getEntry(caches.HISTORY, 'lastMagnet') || {}
     cache.setEntry(caches.HISTORY, 'lastMagnet', { ...existingMagnets, [search?.media?.id]: !result.parseObject?.episode_number || Array.isArray(result.parseObject.episode_number) ? { [`batch`]: result } : { ...(existingMagnets[search?.media?.id] || {}), [`${search.episode}`]: result } })
     // The row's proven file is the one played, when the server named exactly one.
-    const served = rowDeliveryStage(result.delivery)
+    const served = rowDeliveryStage(result.delivery, { mediaId: search?.media?.id, episode: search?.episode })
     // `listed`: this row is the release list's own; `add` does not ask the server about it again.
     const asked = { media: search?.media, episode: search?.episode, listed: true, ...(served?.paths.length ? { servedFiles: served.paths } : {}), ...(served ? { delivery: served } : {}) }
     starting = true

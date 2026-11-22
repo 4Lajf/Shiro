@@ -305,3 +305,34 @@ export function servedPlaybackFile (files, paths) {
   })
   return hits.length === 1 ? hits[0] : null
 }
+
+/**
+ * Overlay the server's proven show/episode identity onto the unique playback file matched by `servedPlaybackFile`
+ * (`MediaHandler.svelte#handleFiles`, item 11.42). Runs before `AnimeResolver` so a server-proven file skips
+ * filename resolution and never sets `failed: true` (which would trigger PlayerPage's "could not tell which show"
+ * prompt). Clears any stale `failed` flag from a prior cached guess or `parseObject`.
+ * @param {any} file
+ * @param {{ media?: any, episode?: number | null, span?: { first: number, last: number } | null }} proof
+ * @returns {boolean}
+ */
+export function applyServedPlaybackProof (file, { media, episode = null, span = null } = {}) {
+  if (!file || !media?.id) return false
+  const validSpan = provenSpan(span)
+  const ep = episode != null && episode !== '' && Number.isFinite(Number(episode)) ? Number(episode) : null
+  const existingParse = file.media?.parseObject
+  const parseObject = existingParse && typeof existingParse === 'object' ? { ...existingParse, failed: false } : undefined
+  file.media = {
+    ...(file.media || {}),
+    media,
+    ...(ep != null ? { episode: ep } : {}),
+    ...(validSpan ? { episodeRange: validSpan } : {}),
+    ...(parseObject ? { parseObject } : {}),
+    seasonalRuntimeVerified: true,
+    failed: false
+  }
+  if (file.failed) file.failed = false
+  if (file.parseObject && typeof file.parseObject === 'object' && file.parseObject.failed) {
+    file.parseObject = { ...file.parseObject, failed: false }
+  }
+  return true
+}

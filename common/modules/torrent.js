@@ -389,6 +389,7 @@ export async function add(torrentID, search, hash, magnet, base64 = false) {
     debug('Adding torrent', JSON.stringify({ torrentID, search, hash, magnet }))
     files.set([])
     page.navigateTo(page.PLAYER)
+    const servedSpan = search?.servedSpan || (search?.delivery?.opts?.fileIndexHints?.length === 1 ? search.delivery.opts.fileIndexHints[0]?.span : null)
     media.value = search
       ? {
           media: (search.media || media.value?.media),
@@ -399,6 +400,7 @@ export async function add(torrentID, search, hash, magnet, base64 = false) {
           ...(search.fileHash ? { fileHash: search.fileHash } : {}),
           // The file the server proved for a release played from the search modal (torrentDelivery.js `servedPlaybackFile`).
           ...(search.servedFiles?.length ? { servedFiles: search.servedFiles } : {}),
+          ...(servedSpan ? { servedSpan } : {}),
           ...(media.value?.torrent ? { torrent: true } : { feed: true })
         }
       : { torrent: true }

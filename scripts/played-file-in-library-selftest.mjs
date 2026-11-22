@@ -57,7 +57,7 @@ assert.equal(keep.of('abc'), null, 'the oldest went first')
 assert.deepEqual(createPlayedFiles({ load: () => { throw new Error('x') }, save: () => {} }).of('abc'), null, 'unreadable storage: nothing')
 
 // The seams.
-const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
+const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 const release = read('common/modals/torrent/components/ReleaseSearch.svelte')
 assert.match(release, /\n    rememberPlayedFile\(result\.hash, search, result\.delivery\)\n    add\(bytes \? bytesToBase64\(payload\.id\) : payload\.id, asked, result\.hash, undefined, bytes\)\n/)
 const index = read('common/modules/library/index.js')

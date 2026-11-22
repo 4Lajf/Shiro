@@ -16,7 +16,7 @@
   import { loadTvmazeEpisodeTitles } from '@/modules/anime/tvmazeTitles.js'
   import { withTvmazeTitles } from '@/modules/anime/tvmazeEpisodes.js'
   import { malEpisode } from '@/modules/episodes.js'
-  import { servedPlaybackFile } from '@/modules/torrentDelivery.js'
+  import { servedPlaybackFile, applyServedPlaybackProof } from '@/modules/torrentDelivery.js'
   import { pickPlaybackFile, missingEpisodeNotice } from '@/modules/playbackPick.js'
   import { provenFileOf, recordSpan } from '@/modules/anime/joinedFile.js'
   import { rangeWithinShow } from '@/modules/anime/guessedRange.js'
@@ -323,11 +323,34 @@
     }
     videoFiles = cleanFiles(videoFiles)
 
+    const wantHash = typeof nowPlaying.value?.fileHash === 'string' ? nowPlaying.value.fileHash : ''
+    // The episode this play is for: the release list, a feed or AutoGrab set it (torrent.js `add`); after a file plays it is
+    // that file's episode, so a later files update keeps the same file.
+    const askedMedia = nowPlaying.value?.media?.id ? nowPlaying.value.media : null
+    const askedEpisode = askedMedia && Number.isFinite(nowPlaying.value?.episode)
+      ? { mediaId: askedMedia.id, episode: Number(nowPlaying.value.episode) }
+      : null
+    // One-shot pin: consume it before AnimeResolver / findPreferredPlaybackMedia so a later files republish
+    // (metadata refresh, peer churn) does not keep forcing the same child forever.
+    const servedPin = Array.isArray(nowPlaying.value?.servedFiles) ? nowPlaying.value.servedFiles : null
+    const servedSpan = nowPlaying.value?.servedSpan || null
+    if ((wantHash && nowPlaying.value?.fileHash === wantHash) || servedPin) {
+      const { fileHash: _pin, servedFiles: _served, servedSpan: _span, ...rest } = nowPlaying.value
+      nowPlaying.set(rest)
+    }
+
     // assign any resolved media to their video files that haven't failed to be resolved.
     let resolved = []
     for (const file of videoFiles) {
         const cached = getId(file.infoHash, { fileHash: file.fileHash })
         if (cached && cached.mediaId && mediaCache.value[cached.mediaId]) file.media = { ...cached, failed: cached.failed || cached.parseObject?.failed, media: mediaCache.value[cached.mediaId] }
+    }
+
+    // A file the server already proved for this show & episode (11.42): apply its identity before AnimeResolver so
+    // it skips filename lookup and never triggers PlayerPage's resolvePrompt.
+    const servedPinned = !wantHash ? servedPlaybackFile(videoFiles, servedPin) : null
+    if (servedPinned && askedMedia?.id) {
+      applyServedPlaybackProof(servedPinned, { media: askedMedia, episode: askedEpisode?.episode ?? null, span: servedSpan })
     }
 
     let uncachedMedia = videoFiles.filter(file => !file.media)
@@ -415,6 +438,7 @@
     const resolvedFiles = videoFiles?.length
     if (resolvedFiles > 1) { // Only filter if we are resolving a batch.
       videoFiles = videoFiles.filter(file => {
+          if (file === servedPinned) return true
           if (typeof file.media?.parseObject?.anime_type === 'string') return !TYPE_EXCLUSIONS.includes(file.media?.parseObject?.anime_type.toUpperCase())
           else if (Array.isArray(file.media?.parseObject?.anime_type)) { // rare edge cases where the type is an array, only batches like a full season + movie + special.
               for (let animeType of file.media?.parseObject?.anime_type) {
@@ -430,21 +454,7 @@
       debug(`Removed matching type exclusions for ${resolvedFiles - videoFiles?.length} video files`, fileListToDebug(videoFiles))
     }
 
-    const wantHash = typeof nowPlaying.value?.fileHash === 'string' ? nowPlaying.value.fileHash : ''
-    // The episode this play is for: the release list, a feed or AutoGrab set it (torrent.js `add`); after a file plays it is
-    // that file's episode, so a later files update keeps the same file.
-    const askedEpisode = nowPlaying.value?.media?.id && Number.isFinite(nowPlaying.value?.episode)
-      ? { mediaId: nowPlaying.value.media.id, episode: Number(nowPlaying.value.episode) }
-      : null
-    // One-shot pin: consume it before findPreferredPlaybackMedia so a later files republish
-    // (metadata refresh, peer churn) does not keep forcing the same child forever.
-    const servedPin = Array.isArray(nowPlaying.value?.servedFiles) ? nowPlaying.value.servedFiles : null
-    if ((wantHash && nowPlaying.value?.fileHash === wantHash) || servedPin) {
-      const { fileHash: _pin, servedFiles: _served, ...rest } = nowPlaying.value
-      nowPlaying.set(rest)
-    }
-
-    const pinned = wantHash ? videoFiles.find((file) => file.fileHash === wantHash) : servedPlaybackFile(videoFiles, servedPin)
+    const pinned = wantHash ? videoFiles.find((file) => file.fileHash === wantHash) : servedPinned
     const newPlaying = await findPreferredPlaybackMedia(videoFiles, pinned || targetFile)
     debug(`Found preferred playback media: ${newPlaying?.media?.id}:${newPlaying?.media?.title?.userPreferred} ${newPlaying?.episode}`)
 
