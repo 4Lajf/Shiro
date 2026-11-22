@@ -48,4 +48,11 @@ assert.equal(eventReasonInfo({ status: 'failed', reason: 'part_only_episode', de
   assert.equal(reasonLabel(served.reason), 'Download manually (not supported)', 'a served answer with this reason shows its words, not the fallback')
 }
 
+// 11.4: "still looking" (the server is making the episode's list) has its own words, distinct from "Search service busy".
+assert.equal(reasonLabel('index_looking'), 'Still looking for downloads')
+assert.equal(reasonInfo('index_looking').summary, 'Shiru is still looking for downloads of this episode. It will try again.')
+assert.equal(decisionReasonText('index_looking'), 'Shiru was still looking for downloads')
+assert.equal(eventReasonInfo({ status: 'skipped', reason: 'index_looking', detail: { status: 'looking', transient: true } }).label, 'Still looking for downloads')
+assert.notEqual(reasonLabel('index_looking'), reasonLabel('index_busy'))
+
 console.log('reason-words selftest: ok')

@@ -161,6 +161,10 @@ const REASONS = {
     label: 'Search service busy. Shiru will try again.',
     summary: "Shiru's search service was busy, so it could not look for this episode this time."
   },
+  index_looking: {
+    label: 'Still looking for downloads',
+    summary: 'Shiru is still looking for downloads of this episode. It will try again.'
+  },
   needs_download_folder: {
     label: 'Waiting for you to choose where downloads go',
     summary: 'Automatic downloads start once you choose a download folder.'
@@ -340,6 +344,7 @@ const DECISION_TEXT = {
   nyaa_unavailable: 'Nyaa did not answer',
   index_unavailable: 'The search service did not answer',
   index_busy: 'The search service was busy',
+  index_looking: 'Shiru was still looking for downloads',
   usenet_unnamed: 'Usenet download was not ready',
   nyaa_existence_unconfirmed: 'Could not check it is still on Nyaa',
   delivery_unverified: 'Downloaded, but it may not be this episode'

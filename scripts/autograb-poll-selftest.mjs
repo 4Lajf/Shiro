@@ -331,12 +331,21 @@ await ok('a release already tried: POST /rank with it excluded; a hand grab may 
   assert.equal(index.asked[0].prefs.excludeHashes, undefined, 'nothing excluded by hand')
 })
 
-await ok('/rank refused, busy or unreachable: nothing taken, `index_unavailable` (asked again next poll), no search of the app\'s own', async () => {
-  // Busy (429 / 504) is its own plain reason, "Search service busy. Shiru will try again."; not "unavailable".
+await ok('/rank refused, busy, still looking or unreachable: nothing taken, own transient reason (asked again next poll), no search of the app\'s own', async () => {
+  // Busy (429 / 504) and still looking (503 lookingUp) each get their own plain reason, not "unavailable".
   const { reasonInfo } = await import('../common/modules/seasonal/grab/reasons.js')
-  for (const [rank, reason] of [[{ status: 503, body: { error: 'refused' }, headers: { 'retry-after': '3600' } }, 'index_unavailable'],
-    [{ status: 504, body: { error: 'cap', retryAfterSeconds: 30 } }, 'index_busy'], [{ status: 429, body: {}, headers: { 'retry-after': '20' } }, 'index_busy'],
-    [{ status: 500, body: {} }, 'index_unavailable']]) {
+  const expectedLabel = {
+    index_busy: 'Search service busy. Shiru will try again.',
+    index_looking: 'Still looking for downloads',
+    index_unavailable: 'Search service unavailable. Shiru will try again.'
+  }
+  for (const [rank, reason, wantRetryAfter] of [
+    [{ status: 503, body: { error: 'refused' }, headers: { 'retry-after': '3600' } }, 'index_unavailable', undefined],
+    [{ status: 504, body: { error: 'cap', retryAfterSeconds: 30 } }, 'index_busy', 30],
+    [{ status: 429, body: {}, headers: { 'retry-after': '20' } }, 'index_busy', 20],
+    [{ status: 503, body: { lookingUp: true, retryAfterSeconds: 20 } }, 'index_looking', 20],
+    [{ status: 500, body: {} }, 'index_unavailable', undefined]
+  ]) {
     freshPoll({ answer: null, rank })
     const out = await poll()
     assert.equal(out.ok, true, String(out.error))
@@ -344,7 +353,8 @@ await ok('/rank refused, busy or unreachable: nothing taken, `index_unavailable`
     const row = ledger.grabs[`${TARGET.anilistId}:1`]
     assert.equal(row.status, 'skipped')
     assert.equal(row.reason, reason, `HTTP ${rank.status}`)
-    assert.equal(reasonInfo(reason).label, reason === 'index_busy' ? 'Search service busy. Shiru will try again.' : 'Search service unavailable. Shiru will try again.')
+    assert.equal(out.retryAfterSeconds, wantRetryAfter, `retryAfterSeconds for ${reason}`)
+    assert.equal(reasonInfo(reason).label, expectedLabel[reason])
     assert.equal(row.detail.transient, true)
     nothingSearched()
   }

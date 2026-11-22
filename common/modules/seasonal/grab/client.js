@@ -483,15 +483,17 @@ async function recordIndexUnavailable (target, stats, detail) {
   stats.skipped++
   // Busy with a stated "ask again in": the sweep's soonest one brings the next poll forward (`nextPollDelaySec`).
   const after = Number(detail.retryAfterSeconds)
-  // "Still looking" (the server is making the episode's list) is the same to an automatic download: come back shortly.
-  const busy = detail.status === 'busy' || detail.status === 'looking'
+  // "Still looking" (the server is making the episode's list) shares the retry-after wait with busy,
+  // but records its own reason (`index_looking`) so the poster does not say "Search service busy".
+  const looking = detail.status === 'looking'
+  const busy = detail.status === 'busy' || looking
   if (busy && Number.isFinite(after) && after > 0) stats.retryAfterSeconds = Math.min(stats.retryAfterSeconds ?? Infinity, after)
   await SEASONAL.upsertGrab({
     anilistId: target.anilistId,
     episode: target.nextEpisode,
     status: 'skipped',
-    // Busy (429 / 504) is the server's "come back shortly", not an outage: its own plain words.
-    reason: busy ? 'index_busy' : 'index_unavailable',
+    // "Still looking" and busy (429 / 504) each get their own plain words, not an outage.
+    reason: looking ? 'index_looking' : busy ? 'index_busy' : 'index_unavailable',
     detail: { ...detail, transient: true },
     displayTitle: target.displayTitle,
     cover: target.cover,
