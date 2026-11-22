@@ -5,27 +5,39 @@
   import { writable } from 'simple-store-svelte'
   import { settings } from '@/modules/settings.js'
   import { uniqueStore } from '@/modules/util.js'
+  import { createChangelogFetcher, mapLogs } from '@/modules/changelogFetch.js'
   import semver from 'semver'
   import Debug from 'debug'
   const debug = Debug('ui:changelog-view')
+
+  const startedAt = Date.now()
+  let changelogRetry = null
+  const changelogFetcher = createChangelogFetcher({
+    onTransientError: (error) => {
+      debug('Failed to fetch changelog', error)
+      // A failed read is tried again in ten minutes (it was kept as "no changes" until the connection dropped and came back).
+      if (!changelogRetry) changelogRetry = setTimeout(() => { changelogRetry = null; changeLog.set(getChanges({ force: true })) }, 10 * 60_000)
+    }
+  })
 
   export let latestVersion
   export let updateChannel = writable(settings.value.updateChannel ?? 'stable')
   export let changeLog = writable(getChanges())
 
+  let initializedChannel = false
   uniqueStore(updateChannel).subscribe((channel) => {
-    changeLog.set(getChanges())
+    if (initializedChannel) changeLog.set(getChanges())
+    initializedChannel = true
     setTimeout(() => COMMON.setUpdateChannel(channel))
   })
 
   window.addEventListener('online', () => changeLog.set(getChanges()))
 
   settings.subscribe(value => {
-    if (value.updateChannel !== updateChannel.value) updateChannel.set(value.updateChannel)
+    const nextChannel = value.updateChannel ?? 'stable'
+    if (nextChannel !== updateChannel.value) updateChannel.set(nextChannel)
   })
 
-  const startedAt = Date.now()
-  let changelogRetry = null
   if (SUPPORTS.isAndroid || COMMON.getPlatformInfo().manualInstall) COMMON.onUpdateAvailable((version) => setChangeLog(version))
   else COMMON.onUpdateDownloaded((version) => setChangeLog(version))
 
@@ -37,7 +49,7 @@
   function setChangeLog(version) {
     if (latestVersion !== version) {
       latestVersion = version
-      if ((Date.now() - startedAt) >= 30_000) changeLog.set(getChanges())
+      if ((Date.now() - startedAt) >= 30_000) changeLog.set(getChanges({ force: true }))
     }
   }
 
@@ -66,10 +78,10 @@
    *
    * @returns {Promise<Array>} Filtered array of release entries
    */
-  async function getChanges() {
+  async function getChanges(opts = {}) {
     try {
-      const json = await (await fetch('https://api.github.com/repos/4Lajf/Shiru/releases')).json()
-      const mapJSON = mapLogs(json)
+      const mapJSON = await changelogFetcher.fetchReleases(opts)
+      if (!mapJSON.length) return []
       const currentIndex = mapJSON.findIndex(entry => semver.valid(entry.version) === semver.valid(version))
       if (currentIndex === -1) return updateChannel.value === 'stable' ? mapJSON.filter(entry => !semver.prerelease(entry.version)) : mapJSON
       const isNightlyVersion = semver.prerelease(version)
@@ -103,27 +115,8 @@
       })
     } catch (error) {
       debug('Failed to fetch changelog', error)
-      // A failed read is tried again in ten minutes (it was kept as "no changes" until the connection dropped and came back).
-      if (!changelogRetry) changelogRetry = setTimeout(() => { changelogRetry = null; changeLog.set(getChanges()) }, 10 * 60_000)
       return []
     }
-  }
-
-  /**
-   * Maps GitHub release API response to simplified changelog entries.
-   *
-   * @param {Array} json Raw GitHub API release data
-   * @returns {Array} Mapped release entries with relevant fields
-   */
-  function mapLogs(json) {
-    return json.map(({body, tag_name: version, published_at: date, assets, html_url: url, prerelease}) => ({
-      body,
-      version,
-      date,
-      assets,
-      url,
-      prerelease
-    }))
   }
 </script>
 <script>

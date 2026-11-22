@@ -2236,6 +2236,10 @@ export default class TorrentClient extends WebTorrent {
     for (const exclude of ['WebSocket', 'User-Initiated Abort, reason=', 'Connection failed.', "Cannot read properties of null (reading 'removeListener')"]) {
       if (error.startsWith(exclude)) return
     }
+    // Non-fatal uTP/socket port-bind errors (e.g. Windows excluded UDP port range on fresh start, item 11.31):
+    // WebTorrent continues over TCP; do not toast "A download ran into a problem" when no download failed.
+    if (/^(?:bind|listen)\s+(?:EACCES|EADDRINUSE)\b/i.test(error) || /\b(?:bind|utp)\b.*\b(?:EACCES|EADDRINUSE)\b/i.test(error)) return
+    if (!this.torrents?.length && /\b(?:EACCES|EADDRINUSE)\b/i.test(error)) return
     this.dispatch('error', error)
   }
 

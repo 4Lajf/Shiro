@@ -31,7 +31,7 @@ patchedDependencies:
     hash: f0c94591da45fd53ec510b56276e74597f95557fc91757f7ddc0f4a516ef90b9
     path: patches/svelte-keybinds.patch
   webtorrent@3.0.21:
-    hash: 924915bb892b303b2d854029ed636d74f4209c7e2595d7bbcb4904a5b2a8996b
+    hash: 17f7a4b3c2630b3b7e13f985c0e863ddd2a86479fdc9fec28bfebb3053c2b8b9
     path: patches/webtorrent@3.0.21.patch
 
 importers:
@@ -188,7 +188,7 @@ importers:
         version: 2.2.6
       webtorrent:
         specifier: ^3.0.21
-        version: 3.0.21(patch_hash=924915bb892b303b2d854029ed636d74f4209c7e2595d7bbcb4904a5b2a8996b)(bare-url@2.4.3)
+        version: 3.0.21(patch_hash=17f7a4b3c2630b3b7e13f985c0e863ddd2a86479fdc9fec28bfebb3053c2b8b9)(bare-url@2.4.3)
 
   common:
     dependencies:
@@ -12110,7 +12110,7 @@ snapshots:
     dependencies:
       node-datachannel: 0.32.3
 
-  webtorrent@3.0.21(patch_hash=924915bb892b303b2d854029ed636d74f4209c7e2595d7bbcb4904a5b2a8996b)(bare-url@2.4.3):
+  webtorrent@3.0.21(patch_hash=17f7a4b3c2630b3b7e13f985c0e863ddd2a86479fdc9fec28bfebb3053c2b8b9)(bare-url@2.4.3):
     dependencies:
       '@silentbot1/nat-api': 0.4.9
       '@thaunknown/simple-peer': 10.1.2
