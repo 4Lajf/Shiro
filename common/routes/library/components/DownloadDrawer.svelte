@@ -211,7 +211,7 @@
           <div class='d-none' class:d-inline-block={disableRescan}>
             <div class='alert bg-warning border-warning-dim text-warning-very-dim p-10 pl-15 mb-15 d-flex'>
               <TriangleAlert class='flex-shrink-0' size='1.8rem' />
-              <span class='ml-10'>You are sharing as many downloads as your Seeding limit allows. Stop sharing some, raise the Seeding limit, or turn on Persist Files, both in Settings → Client.</span>
+              <span class='ml-10'>You are sharing as many downloads as your Seeding limit allows. Stop sharing some, raise the Seeding limit, or turn on Persist files, both in Settings → Client.</span>
             </div>
           </div>
           {#if scanErrors?.length}

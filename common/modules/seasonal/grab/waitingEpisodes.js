@@ -66,7 +66,7 @@ export function emptyWindowLines (ending, promised) {
   const first = unshared ? 'This episode was uploaded, but nobody who has it is online right now.' : 'Nobody has uploaded this episode yet.'
   if (promised === 'arrives') return [first, unshared ? 'Shiru keeps looking and will download it for you as soon as someone is.' : 'Shiru keeps looking and will download it for you when it is there.']
   if (promised === 'note') return [first, unshared ? 'Shiru keeps looking and will tell you in the Inbox as soon as it can be downloaded.' : 'Shiru keeps looking and will tell you in the Inbox when it is there.']
-  if (promised === 'look') return [first, 'Shiru keeps looking. Download Notifications are switched off in Settings, so it will not tell you: look here again later.']
+  if (promised === 'look') return [first, 'Shiru keeps looking. Download notifications are switched off in Settings, so it will not tell you: look here again later.']
   return [first]
 }
 /** AutoGrab record statuses that mean the episode is taken (downloading, downloaded, or handed to Usenet). */

@@ -162,7 +162,7 @@
     if ('audioTracks' in HTMLVideoElement.prototype) {
       if (src && !video.audioTracks.length) {
         toast.error('This one cannot be played', {
-          description: 'Its sound is in a format Shiru cannot play. Try another one, or turn off "Play the Best One Without Asking" in Settings → Extensions.'
+          description: 'Its sound is in a format Shiru cannot play. Try another one, or turn off "Play the best one without asking" in Settings → Extensions.'
         })
       } else if (src && video.audioTracks.length > 1) {
         const preferredTrack = [...video.audioTracks].find(({ language }) => language === $settings.audioLanguage)
@@ -1569,7 +1569,7 @@
           saveAnimeProgress(true)
           toast.error('This video cannot be played', {
             raw: target.error,
-            description: 'It could not be loaded, or its format is not supported. Try another one, or turn off "Play the Best One Without Asking" in Settings → Extensions.',
+            description: 'It could not be loaded, or its format is not supported. Try another one, or turn off "Play the best one without asking" in Settings → Extensions.',
             duration: 30_000
           })
         }

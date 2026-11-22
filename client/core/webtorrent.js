@@ -1226,7 +1226,7 @@ export default class TorrentClient extends WebTorrent {
    * episode named, gets nothing more selected: it is not "queued and downloading", and the message says what is so.
    */
   alreadyHereMessage (torrent) {
-    if (torrent._streamOnly && !this.keepsFiles(torrent)) return 'This one is only being played and is not kept. Turn on Persist Files in Settings to keep what you play.'
+    if (torrent._streamOnly && !this.keepsFiles(torrent)) return 'This one is only being played and is not kept. Turn on Persist files in Settings to keep what you play.'
     // With "Streamed Download" off a played release downloads whole, so the usual words fit it.
     if (torrent._streamOnly && this.settings.torrentStreamedDownload) return 'This one is already in your downloads: what you played from it is kept. Nothing more was added.'
     return 'This torrent is already queued and downloading in the background...'

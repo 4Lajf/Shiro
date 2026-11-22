@@ -283,7 +283,7 @@ const ENQUEUE_CAUSES = {
   // The built-in Usenet download of an automatic download (enqueue.js `downloadNzbBuiltIn`).
   usenet_no_folder: {
     label: 'Download folder needed',
-    summary: 'Choose where downloads go in Settings → Client → Download Location. This Usenet download starts after that.'
+    summary: 'Choose where downloads go in Settings → Client → Download location. This Usenet download starts after that.'
   },
   usenet_post_unusable: {
     label: 'Usenet download incomplete',

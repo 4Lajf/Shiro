@@ -145,7 +145,7 @@
   </div>
 </SettingCard>
 
-<SettingCard title="Download notifications" description="Tell you when an automatically downloaded episode is ready to watch. Reminders for new episodes are under Interface → New Episode Notifications.">
+<SettingCard title="Download notifications" description="Tell you when an automatically downloaded episode is ready to watch. Reminders for new episodes are under Interface → New episode notifications.">
   <div class="custom-switch fit-content">
     <input
       type="checkbox"
@@ -160,11 +160,11 @@
   </div>
 </SettingCard>
 
-<SettingCard title="Folder for automatic downloads" description="Where automatically downloaded episodes are saved. Empty uses the Download Location in Settings → Client. These episodes are kept after you watch them.">
+<SettingCard title="Folder for automatic downloads" description="Where automatically downloaded episodes are saved. Empty uses the Download location in Settings → Client. These episodes are kept after you watch them.">
   <!-- The chosen folder is shown whole, on as many lines as it needs: squeezed between two buttons it had 104 px, about 16
        letters. Both buttons carry their words: the second was an eraser icon whose only name was a hover text. -->
   <div class="folder">
-    <div class="folder-path" class:unset={!settings.seasonal.downloadPath}>{settings.seasonal.downloadPath || 'Download Location'}</div>
+    <div class="folder-path" class:unset={!settings.seasonal.downloadPath}>{settings.seasonal.downloadPath || 'Download location'}</div>
     <div class="folder-buttons">
       <button type="button" use:click={setDownloadPath} class="btn btn-primary">Select Folder</button>
       <button type="button" use:click={clearDownloadPath} disabled={!settings.seasonal.downloadPath} class="btn btn-primary">Clear</button>

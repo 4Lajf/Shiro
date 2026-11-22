@@ -181,7 +181,7 @@ assert.equal(waitPromise({ status: 'CURRENT', autoGrab: true, adultRefused: fals
   assert.deepEqual(emptyWindowLines('unshared', 'arrives'), ['This episode was uploaded, but nobody who has it is online right now.', 'Shiru keeps looking and will download it for you as soon as someone is.'])
   assert.deepEqual(emptyWindowLines('unshared', 'note'), ['This episode was uploaded, but nobody who has it is online right now.', 'Shiru keeps looking and will tell you in the Inbox as soon as it can be downloaded.'])
   // Notifications off: the second line says the app will not tell, and what to do.
-  assert.deepEqual(emptyWindowLines('none', 'look'), ['Nobody has uploaded this episode yet.', 'Shiru keeps looking. Download Notifications are switched off in Settings, so it will not tell you: look here again later.'])
+  assert.deepEqual(emptyWindowLines('none', 'look'), ['Nobody has uploaded this episode yet.', 'Shiru keeps looking. Download notifications are switched off in Settings, so it will not tell you: look here again later.'])
   assert.equal(emptyWindowLines('unshared', 'look')[0], 'This episode was uploaded, but nobody who has it is online right now.')
   assert.equal(emptyWindowLines('unshared', 'look').length, 2)
   for (const nothing of [null, undefined]) {
