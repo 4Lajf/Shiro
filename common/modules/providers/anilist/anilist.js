@@ -190,6 +190,8 @@ class AnilistClient {
       const wait = retryWait(error, jobInfo?.retryCount ?? 0)
       if (!wait) return
       if (wait.holdAll && !this.rateLimitPromise) this.rateLimitPromise = sleep(wait.ms).then(() => { this.rateLimitPromise = null })
+      // When a stored answer already exists, return it immediately instead of stalling UI behind 3x61s retries (11.29).
+      if (jobInfo?.args?.[1]?.hasStored) return
       return wait.ms
     })
 
@@ -237,8 +239,9 @@ class AnilistClient {
   }
 
   numberOfQueries = 0
-  /** @type {(options: RequestInit) => Promise<any>} */
-  handleRequest = this.limiter.wrap(async opts => {
+  /** @type {(options: RequestInit, meta?: { hasStored?: boolean }) => Promise<any>} */
+  handleRequest = this.limiter.wrap(async (opts, meta) => {
+    if (this.rateLimitPromise && meta?.hasStored) throw new Error('AniList is holding back; using stored answer')
     await this.rateLimitPromise
     // Skip using token if its expired, causes fetch to fail for queries that do not need a token.
     if (opts.headers.Authorization && this.userID && this.userID.token === opts.headers.Authorization && this.tokenDropped()) delete opts.headers.Authorization
@@ -280,8 +283,9 @@ class AnilistClient {
   /**
    * @param {string} query
    * @param {Record<string, any>} variables
+   * @param {{ hasStored?: boolean }} [meta]
    */
-  alRequest (query, variables) {
+  alRequest (query, variables, meta) {
     const vars =  {
       variables: {
         page: 1,
@@ -308,7 +312,7 @@ class AnilistClient {
     if (variables?.token) options.headers.Authorization = variables.token
     else if (alToken?.token) options.headers.Authorization = alToken.token
 
-    return this.handleRequest(options)
+    return this.handleRequest(options, meta)
   }
 
   /** @returns {Promise<import('./al.d.ts').Query<{ Viewer: import('./al.d.ts').Viewer }>>} */
@@ -753,8 +757,10 @@ class AnilistClient {
     if (variables.search) variables.search = normalizeASCII(variables.search) // stupid fix because AniList search sucks.
 
     debug(`Searching ${JSON.stringify(variables)}`)
-    const cachedEntry = cache.cachedEntry(caches.QUERY_SEARCH, JSON.stringify(variables), status.value.match(/offline/i))
+    const key = JSON.stringify(variables)
+    const cachedEntry = cache.cachedEntry(caches.QUERY_SEARCH, key, Boolean(status.value.match(/offline/i) || this.rateLimitPromise))
     if (cachedEntry) return cachedEntry
+    const hasStored = !!cache.peekEntry(caches.QUERY_SEARCH, key)
     const query = /* js */` 
     query($page: Int, $perPage: Int, $sort: [MediaSort], $search: String, $onList: Boolean, $status: [MediaStatus], $status_not: [MediaStatus], $season: MediaSeason, $year: Int, $genre: [String], $genre_not: [String], $tag: [String], $tag_not: [String], $format: [MediaFormat], $format_not: [MediaFormat], $id_not: [Int], $idMal_not: [Int], $id: [Int], $idMal: [Int], $isAdult: Boolean) {
       Page(page: $page, perPage: $perPage) {
@@ -769,20 +775,22 @@ class AnilistClient {
 
     const request = (async () => {
       try {
-        return await withLatestAirTimes(this, await this.alRequest(query, variables))
+        return await withLatestAirTimes(this, await this.alRequest(query, variables, { hasStored }))
       } catch {
         return this.fallbackSearch(variables)
       }
     })()
 
-    return cache.cacheEntry(caches.QUERY_SEARCH, JSON.stringify(variables), { ...variables, ...(malClient.userID ? { fillLists: malClient.userLists.value } : {}) }, request, Date.now() + getRandomInt(75, 100) * 60 * 1_000)
+    return cache.cacheEntry(caches.QUERY_SEARCH, key, { ...variables, ...(malClient.userID ? { fillLists: malClient.userLists.value } : {}) }, request, Date.now() + getRandomInt(75, 100) * 60 * 1_000)
   }
 
   searchIDSingle(variables) {
     variables.sort = variables.sort || 'OMIT'
     debug(`Searching for ID: ${variables?.id || variables?.idMal}`)
-    const cachedEntry = cache.cachedEntry(caches.QUERY_SEARCH_IDS, JSON.stringify(variables), status.value.match(/offline/i))
+    const key = JSON.stringify(variables)
+    const cachedEntry = cache.cachedEntry(caches.QUERY_SEARCH_IDS, key, Boolean(status.value.match(/offline/i) || this.rateLimitPromise))
     if (cachedEntry) return cachedEntry
+    const hasStored = !!cache.peekEntry(caches.QUERY_SEARCH_IDS, key)
     const query = /* js */` 
     query($id: Int, $idMal: Int) { 
       Media(id: $id, idMal: $idMal, type: ANIME) {
@@ -792,13 +800,13 @@ class AnilistClient {
 
     const request = (async () => {
       try {
-        return await withLatestAirTimes(this, await this.alRequest(query, variables))
+        return await withLatestAirTimes(this, await this.alRequest(query, variables, { hasStored }))
       } catch {
         return this.fallbackSearch(variables, true)
       }
     })()
 
-    return cache.cacheEntry(caches.QUERY_SEARCH_IDS, JSON.stringify(variables), { ...variables, ...(malClient.userID ? { fillLists: malClient.userLists.value } : {}) }, request, Date.now() + getRandomInt(80, 100) * 60 * 1_000)
+    return cache.cacheEntry(caches.QUERY_SEARCH_IDS, key, { ...variables, ...(malClient.userID ? { fillLists: malClient.userLists.value } : {}) }, request, Date.now() + getRandomInt(80, 100) * 60 * 1_000)
   }
 
   /** returns {import('./al.d.ts').PagedQuery<{media: import('./al.d.ts').Media[]}>} */
@@ -810,8 +818,10 @@ class AnilistClient {
     if (variables.search) variables.search = normalizeASCII(variables.search) // stupid fix because AniList search sucks.
 
     debug(`Searching for IDs ${JSON.stringify(variables)}`)
-    const cachedEntry = !variables.skipCache && cache.cachedEntry(caches.QUERY_SEARCH_IDS, JSON.stringify(variables), status.value.match(/offline/i))
+    const key = JSON.stringify(variables)
+    const cachedEntry = !variables.skipCache && cache.cachedEntry(caches.QUERY_SEARCH_IDS, key, Boolean(status.value.match(/offline/i) || this.rateLimitPromise))
     if (cachedEntry) return cachedEntry
+    const hasStored = !variables.skipCache && !!cache.peekEntry(caches.QUERY_SEARCH_IDS, key)
     const query = /* js */` 
     query($id: [Int], $idMal: [Int], $id_not: [Int], $page: Int, $perPage: Int, $status: [MediaStatus], $onList: Boolean, $sort: [MediaSort], $search: String, $season: MediaSeason, $year: Int, $genre: [String], $genre_not: [String], $tag: [String], $tag_not: [String], $format: [MediaFormat], $isAdult: Boolean) { 
       Page(page: $page, perPage: $perPage) {
@@ -826,13 +836,13 @@ class AnilistClient {
 
     const request = (async () => {
       try {
-        return await withLatestAirTimes(this, await this.alRequest(query, variables))
+        return await withLatestAirTimes(this, await this.alRequest(query, variables, { hasStored }))
       } catch {
         return this.fallbackSearch(variables)
       }
     })()
 
-    return cache.cacheEntry(caches.QUERY_SEARCH_IDS, JSON.stringify(variables), { ...variables, ...(malClient.userID ? { fillLists: malClient.userLists.value } : {}) }, request, Date.now() + getRandomInt(24, 30) * 60 * 1_000)
+    return cache.cacheEntry(caches.QUERY_SEARCH_IDS, key, { ...variables, ...(malClient.userID ? { fillLists: malClient.userLists.value } : {}) }, request, Date.now() + getRandomInt(24, 30) * 60 * 1_000)
   }
 
   /** returns {import('./al.d.ts').PagedQuery<{media: import('./al.d.ts').Media[]}>} */

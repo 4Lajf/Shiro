@@ -1109,7 +1109,7 @@ class Cache {
       debug(`Found cached ${cache.key} for ${key}`)
       const data = deepClone(cachedEntry.data)
       if (cache !== caches.QUERY_RECOMMENDATIONS || this.general.value.settings.queryComplexity === 'Complex') { /* Remap media id's to their respective media in the cache */
-        if (data.data?.Page?.media) data.data.Page.media = data.data.Page.media.map(mediaId => mediaCache.value[mediaId])
+        if (data.data?.Page?.media) data.data.Page.media = data.data.Page.media.map(mediaId => mediaCache.value[mediaId]).filter(Boolean)
         if (data.data?.Media) data.data.Media = mediaCache.value[data.data.Media]
         if (data.data?.MediaListCollection && !key?.includes('token')) {
           const lists = (data.data.MediaListCollection.lists || []).map(list => ({
@@ -1162,7 +1162,8 @@ class Cache {
       // expired or not, is shown instead when there is one: it is what AniList said, the stand-in is only a guess.
       if (res?.fromFallback) return (await this.cachedEntry(cache, key, true)) || res
       const cacheRes = deepClone(res)
-      if (this.status?.value?.match(/offline/i) || (!variables?.mappings && (!res || ((res.errors?.length > 0) && !res.errors?.[0]?.title?.match(/record not found/i))))) return this.cachedEntry(cache, key, true) || res
+      const isRecordNotFound = !!res?.errors?.[0]?.title?.match(/record not found/i)
+      if (this.status?.value?.match(/offline/i) || (!variables?.mappings && (!res || (!res.data && !isRecordNotFound) || ((res.errors?.length > 0) && !isRecordNotFound)))) return (await this.cachedEntry(cache, key, true)) || res
       if (cache !== caches.QUERY_RECOMMENDATIONS || this.general.value.settings.queryComplexity === 'Complex') {
         if (res?.data?.Page?.media) {
           cacheRes.data.Page.media = cacheRes.data.Page.media.map(media => media.id)
