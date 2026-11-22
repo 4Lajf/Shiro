@@ -209,6 +209,10 @@
   .pb-100 {
     padding-bottom: 10rem;
   }
+  /* Settings cards switch between stacked and side-by-side by their container's width, not the viewport's (11.13). */
+  .page {
+    container-type: inline-size;
+  }
   /* Buttons in Settings use the app's quiet fill (the Library panel's and Fix the search's look), not solid blue or red blocks
      (owner 2026-11-09: "irregular blinding buttons"). A destructive action keeps soft red text instead of a red block. */
   .page :global(.btn.btn-primary),

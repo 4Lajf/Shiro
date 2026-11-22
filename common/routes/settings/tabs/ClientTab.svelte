@@ -48,7 +48,7 @@
 </script>
 <h4 class='mb-10 font-weight-bold'>Downloads</h4>
 <SettingCard title='Download location' description={settings.torrentPathNew ? 'Where episodes are saved.' : `Where episodes are saved. No folder is chosen: downloads go to a temporary folder${$temporaryFolder ? ` (${$temporaryFolder})` : ''}, where your system or a clean-up tool can delete them. Choose your own folder to keep them.`}>
-  <div class='d-flex flex-column gap-10 mw-100 w-400'>
+  <div class='d-flex flex-column gap-10 mw-full w-400'>
     <div class='input-group flex-nowrap'>
       <div class='input-group-prepend'>
         <button type='button' use:click={setTorrentPath} class='btn btn-primary input-group-append d-flex align-items-center justify-content-center'><span>Select Folder</span></button>

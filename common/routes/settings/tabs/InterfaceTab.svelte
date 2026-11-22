@@ -187,7 +187,7 @@
 <SettingCard title='Feeds' description='Lists of newly uploaded episodes from a site, shown as rows on the home screen. More than 5 can get blocked for asking too often.' stacked={true}>
   <div>
     {#each settings.rssFeedsNew as _, i}
-      <div class='input-group mb-10 w-500 mw-full'>
+      <div class='input-group rss-row mb-10 w-500 mw-full'>
         <input type='text' class='form-control w-150 mw-full bg-dark text-truncate' placeholder='New Releases' autocomplete='off' bind:value={settings.rssFeedsNew[i][0]} />
         <input id='rss-feed-{i}' type='text' list='rss-feed-list-{i}' class='w-400 form-control mw-full bg-dark text-truncate' placeholder='Feed address' autocomplete='off' bind:value={settings.rssFeedsNew[i][1]} />
         <div class='input-group-append'>
@@ -203,14 +203,14 @@
   <div>
     {#each settings.customSections as _, i}
       {#if i === 0}
-        <div class='d-flex mb-5 w-480 mw-full'>
+        <div class='d-flex custom-section-head mb-5 w-480 mw-full'>
           <div class='flex-shrink-1 w-150 font-size-16 text-center font-weight-bold'>Name</div>
           <div class='flex-shrink-1 w-150 font-size-16 text-center font-weight-bold'>Genres</div>
           <div class='flex-shrink-1 w-150 mr-5 font-size-16 text-center font-weight-bold'>Tags</div>
           <div class='flex-shrink-1 w-30 font-size-16 text-center font-weight-bold hidden'>&nbsp;</div>
         </div>
       {/if}
-      <div class='d-flex mb-10 w-480 mw-full'>
+      <div class='d-flex custom-section-row mb-10 w-480 mw-full'>
         <div class='position-relative flex-shrink-1 w-150'>
           <input
             type='text'
@@ -290,5 +290,26 @@
   .fix-border-right {
     border-top-right-radius: 0 !important;
     border-bottom-right-radius: 0 !important;
+  }
+  @container (max-width: 559px) {
+    .rss-row {
+      flex-wrap: wrap;
+      row-gap: 0.5rem;
+    }
+    .rss-row > input {
+      flex: 1 1 100%;
+      width: 100% !important;
+    }
+    .custom-section-head {
+      display: none !important;
+    }
+    .custom-section-row {
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+    .custom-section-row > div {
+      flex: 1 1 100%;
+      width: 100% !important;
+    }
   }
 </style>

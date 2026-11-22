@@ -145,8 +145,8 @@
 </SettingCard>
 {#if supportsLocalFonts}
   <SettingCard title='Default subtitle font' description="Font for subtitles that don't set their own. Uses the fonts installed on this computer.">
-    <div class='input-group w-400 mw-full'>
-      <select class='form-control bg-dark' style={settings.font?.name ? `font-family: 'lfa-${settings.font.name}'` : `font-family: Roboto`} bind:value={selectedFont} on:click|once={loadFonts} on:change={changeFont}>
+    <div class='input-group font-picker w-400 mw-full'>
+      <select class='form-control bg-dark mw-0' style={settings.font?.name ? `font-family: 'lfa-${settings.font.name}'` : `font-family: Roboto`} bind:value={selectedFont} on:click|once={loadFonts} on:change={changeFont}>
         <!-- Placeholder shown when no font is selected -->
         <optgroup label='Default' style='font-family: Roboto'>
           <option value='' style='font-family: Roboto'>Roboto Medium</option>
@@ -276,14 +276,27 @@
 </SettingCard>
 {#if SUPPORTS.externalPlayer && settings.enableExternal}
   <SettingCard title='External video player' description='The player app to open videos in, such as mpv or VLC. It must be able to play a stream from a link.'>
-    <div class='input-group mw-100 w-400 mw-full'>
+    <div class='input-group external-player-group w-400 mw-full'>
       <div class='input-group-prepend'>
         <button type='button' use:click={setPlayerPath} class='btn btn-primary input-group-append d-flex align-items-center justify-content-center'><span>Select Player</span></button>
       </div>
-      <input type='url' class='form-control bg-dark text-truncate mw-100' readonly value={settings.playerPath} placeholder='No player chosen' />
+      <input type='url' class='form-control bg-dark text-truncate mw-0' readonly value={settings.playerPath} placeholder='No player chosen' />
       <div class='input-group-prepend'>
         <button type='button' use:click={() => settings.playerPath = ''} disabled={!settings.playerPath} class='btn btn-danger input-group-append px-10 d-flex align-items-center text-nowrap'><Eraser size='1.8rem' /><span class='ml-5'>Clear</span></button>
       </div>
     </div>
   </SettingCard>
 {/if}
+
+<style>
+  .font-picker,
+  .external-player-group {
+    flex-wrap: wrap;
+    row-gap: 0.5rem;
+  }
+  .font-picker > select,
+  .external-player-group > input {
+    flex: 1 1 12rem;
+    min-width: 0;
+  }
+</style>

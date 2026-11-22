@@ -4,8 +4,8 @@
   /** When true, title/description stack above the controls (full-width forms). */
   export let stacked = false
 </script>
-<div class='bg-dark-light rounded px-20 py-10 d-flex mb-15 wm-1200 w-full {stacked ? "flex-column align-items-stretch" : "flex-column flex-md-row align-items-md-center justify-content-between"} {$$restProps.class || ""}'>
-  <div class='{stacked ? "mb-10" : "mb-10 mb-md-0 min-w-0"}'>
+<div class='setting-card bg-dark-light rounded px-20 py-10 d-flex mb-15 wm-1200 w-full {stacked ? "stacked" : ""} {$$restProps.class || ""}'>
+  <div class='setting-copy'>
     <div class='font-size-16 font-weight-semi-bold'>
       {title}
     </div>
@@ -24,13 +24,32 @@
 </div>
 
 <style>
+  .setting-card {
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: space-between;
+    min-width: 0;
+  }
+  .setting-copy {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    margin-bottom: 1rem;
+  }
   .setting-control {
     display: flex;
     justify-content: flex-end;
     align-items: center;
     width: 100%;
+    min-width: 0;
   }
-  @media (min-width: 769px) {
+  @container (min-width: 560px) {
+    .setting-card:not(.stacked) {
+      flex-direction: row;
+      align-items: center;
+    }
+    .setting-card:not(.stacked) > .setting-copy {
+      margin-bottom: 0;
+    }
     .setting-control {
       width: 28rem;
       margin-left: 3rem;
@@ -40,6 +59,7 @@
   .setting-control > :global(*:not(.custom-switch)) {
     width: 100% !important;
     max-width: 100% !important;
+    min-width: 0;
   }
   .setting-control > :global(div > select.form-control:only-child),
   .setting-control > :global(div > input.form-control:only-child),

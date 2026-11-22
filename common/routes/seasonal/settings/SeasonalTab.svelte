@@ -397,7 +397,7 @@
   /* Switched on, the card grows downwards only: its text and its switch stay exactly where they were (in a wide window the
      card centres its two halves, which moved the switch up by 11 px under the pointer that had just pressed it). The space
      above the switch is what centring gives it in the closed card: half of (title + one line of description - the switch). */
-  @media (min-width: 769px) {
+  @container (min-width: 560px) {
     :global(.quiet-open) {
       align-items: flex-start !important;
     }
@@ -419,7 +419,7 @@
     width: 52rem;
     max-width: 100%;
   }
-  @media (max-width: 768px) {
+  @container (max-width: 559px) {
     .field-block {
       width: 100%;
     }
@@ -452,6 +452,17 @@
   }
   .span-2 {
     grid-column: span 2;
+  }
+  @container (max-width: 559px) {
+    .provider-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .provider-grid .span-2 {
+      grid-column: span 1;
+    }
+    .field-row.app {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
   .field {
     display: flex;

@@ -44,5 +44,5 @@
 </SceneShell>
 
 <style>
-  .tab-frame { max-width: 100%; border: 0.1rem dashed hsla(0, 0%, 100%, 0.12); padding: 1rem; overflow: hidden; }
+  .tab-frame { container-type: inline-size; max-width: 100%; border: 0.1rem dashed hsla(0, 0%, 100%, 0.12); padding: 1rem; overflow: hidden; }
 </style>
