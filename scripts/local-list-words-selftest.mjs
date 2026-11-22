@@ -9,7 +9,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
 const words = await import('../common/modules/localList/words.js')
-const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
+// Plain line endings: a Windows checkout has CRLF (core.autocrlf), as in ui-kit-update-window-selftest.mjs.
+const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 
 // The words, exactly as the item has them (words_on_screen).
 assert.equal(words.WARNING_TITLE, 'Your list on this PC')
@@ -87,6 +88,56 @@ for (const file of ['common/components/localList/LocalListSignInWarning.svelte',
   text = text.replace(/<[^>]*>/g, ' ').trim()
   assert.equal(text, '', `${file} has words of its own: ${text}`)
 }
+
+// Sending the list kept on this PC (item p5-5-80-local-list-export): the two button words, exactly; each kept show saved through the
+// service's own client (stand-ins here, never a real account), AniList with its score on 100, MyAnimeList on 10 and only shows it
+// knows; a refused or throwing save is a failed one and the rest go on; the list on this PC is left as it was.
+const send = await import('../common/modules/localList/send.js')
+assert.deepEqual(send.SEND_WORDS, { AniList: 'Send to AniList', MyAnimeList: 'Send to MyAnimeList' })
+localList.clear()
+localList.entry({ id: 5114, status: 'COMPLETED', episode: 64, score: 95, startedAt: { year: 2024, month: 3, day: 2 }, completedAt: { year: 2024, month: 6 } })
+localList.entry({ id: 21, status: 'CURRENT', episode: 12 })
+localList.entry({ id: 99999, status: 'PLANNING' })
+const shows = { 5114: { id: 5114, idMal: 5114 }, 21: { id: 21, idMal: 21 }, 99999: { id: 99999, idMal: null } }
+const kept = JSON.stringify(localList.entries())
+
+const toAniList = []
+let res = await send.sendList({
+  entries: localList.entries(),
+  service: 'AniList',
+  mediaOf: (id) => shows[id],
+  save: async (media, v) => { toAniList.push(v); return { data: { SaveMediaListEntry: { id: v.id } } } }
+})
+assert.deepEqual(res, { sent: [21, 5114, 99999], failed: [] }, 'every kept show, in the order kept (by show)')
+assert.deepEqual(toAniList.find((v) => v.id === 5114), { id: 5114, status: 'COMPLETED', episode: 64, repeat: 0, score: 95, startedAt: { year: 2024, month: 3, day: 2 }, completedAt: { year: 2024, month: 6, day: null } })
+assert.deepEqual(toAniList.find((v) => v.id === 99999), { id: 99999, status: 'PLANNING', episode: 0, repeat: 0, score: 0 }, 'no dates kept: none sent')
+
+const toMal = []
+res = await send.sendList({
+  entries: localList.entries(),
+  service: 'MyAnimeList',
+  mediaOf: async (id) => shows[id],
+  save: async (media, v) => {
+    toMal.push({ idMal: media.idMal, ...v })
+    if (v.id === 21) return { data: { SaveMediaListEntry: { id: 21 } }, refusedBySite: true }
+    return { data: { SaveMediaListEntry: { id: v.id } } }
+  }
+})
+assert.deepEqual(res.sent, [5114])
+assert.deepEqual(res.failed.map((f) => f.mediaId), [21, 99999], 'refused by the site, and a show with no MyAnimeList id')
+assert.equal(toMal.length, 2, 'the show MyAnimeList does not know is never sent')
+assert.equal(toMal.find((v) => v.id === 5114).score, 10, 'MyAnimeList takes the score on 10 (9.5 rounds to 10)')
+
+res = await send.sendList({ entries: localList.entries(), service: 'AniList', mediaOf: (id) => shows[id], save: async (m, v) => { if (v.id === 5114) throw new Error('offline'); return null } })
+assert.deepEqual(res, { sent: [], failed: [{ mediaId: 21, media: shows[21] }, { mediaId: 5114, media: shows[5114] }, { mediaId: 99999, media: shows[99999] }] })
+assert.equal(JSON.stringify(localList.entries()), kept, 'sending leaves the list on this PC as it was')
+localList.clear()
+
+// The card: a send button only for the account signed in now, with the words above; none signed out.
+const card = read('common/components/localList/LocalListCard.svelte')
+assert.match(card, /const service = Helper\.isAniAuth\(\) \? 'AniList' : Helper\.isMalAuth\(\) \? 'MyAnimeList' : null/)
+assert.match(card, /\{#if service\}\n\s*<button[^>]*disabled=\{sending\} use:click=\{send\}><span class='text-truncate'>\{SEND_WORDS\[service\]\}<\/span><\/button>\n\s*\{\/if\}/)
+assert.match(card, /service === 'AniList' \? anilistClient\.entry\(variables\) : malClient\.malEntry\(media, variables\)/)
 
 console.log('local-list-words selftest: ok')
 process.exit(0) // the app's cache starts its own timers (cache.js), as in local-list-wiring-selftest.mjs
