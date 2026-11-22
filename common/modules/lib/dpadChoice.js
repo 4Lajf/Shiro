@@ -77,14 +77,44 @@ export function gapAlong (a, b, direction) {
 }
 
 /**
+ * Whether an arrow key belongs to the focused control on desktop (moving the caret inside text, or changing a select/range)
+ * rather than moving focus to the next control. Single-line text and number inputs release Up/Down and boundary Left/Right
+ * (11.40: otherwise the release window's search box traps Down and its episode number input traps Left away from Autoplay).
+ * @param {{ tagName?: string, type?: string, value?: string, selectionStart?: number | null, selectionEnd?: number | null, isContentEditable?: boolean } | null | undefined} el
+ * @param {string} key
+ * @returns {boolean}
+ */
+export function keepsArrowKey (el, key) {
+  if (!el) return false
+  const tag = String(el.tagName || '').toUpperCase()
+  if (tag === 'SELECT' || tag === 'TEXTAREA' || el.isContentEditable) return true
+  if (tag !== 'INPUT') return false
+  const type = String(el.type || 'text').toLowerCase()
+  if (type === 'checkbox' || type === 'button' || type === 'submit' || type === 'reset' || type === 'file' || type === 'image') return false
+  if (type === 'range') return key === 'ArrowLeft' || key === 'ArrowRight'
+  if (type === 'radio') return true
+  if (key === 'ArrowUp' || key === 'ArrowDown') return false
+  if (key !== 'ArrowLeft' && key !== 'ArrowRight') return false
+  const value = String(el.value ?? '')
+  if (!value.length) return false
+  const start = el.selectionStart
+  const end = el.selectionEnd
+  if (typeof start !== 'number' || typeof end !== 'number') return false
+  if (key === 'ArrowLeft') return start > 0 || end > 0
+  return start < value.length || end < value.length
+}
+
+/**
  * The control to move to, as an index into `candidates`, or -1 for none.
  *
- * With `layer` given, controls of the same layer as the focused one are tried first (the page that scrolls, or a bar fixed over
- * it), and the others only when none lies that way: on Home the player's bar floats over the bottom of the page, and down from a
- * poster row took its Seek bar, nearer than the next row; from the bar the page does not scroll, so the row under it was never
- * reached (map of 20 Nov 03:04).
+ * With a real `layer` (`layer !== undefined && layer !== null`), controls of the same layer as the focused one are tried first
+ * (the page that scrolls, or a bar fixed over it), and the others only when none lies that way: on Home the player's bar floats
+ * over the bottom of the page, and down from a poster row took its Seek bar, nearer than the next row; from the bar the page does
+ * not scroll, so the row under it was never reached (map of 20 Nov 03:04). When `layer === null` (unlayered page chrome such as
+ * the Library's Downloads drawer bar), non-floating controls are chosen geometrically across layers so Up from the bar lands on
+ * the Library list right above it rather than jumping past it to an unlayered button at the top (11.40).
  * @param {Box} current the focused control's box
- * @param {Array<{ box: Box, inViewport: boolean, visible: boolean, layer?: unknown }>} candidates every other control that takes
+ * @param {Array<{ box: Box, inViewport: boolean, visible: boolean, layer?: unknown, floating?: boolean }>} candidates every other control that takes
  *   the focus; `visible` is false for one that is not shown (its own or a parent's display or visibility hides it: the list-entry
  *   menu stays in the page while closed, 'invisible', and took presses from Home's day buttons and Show details' Videos, so the
  *   banner's buttons and the Copy link buttons were missed (check of 20 Nov 05:28)), on screen or off it
@@ -100,7 +130,10 @@ export function chooseNext (current, candidates, direction, layer) {
     usable.push({ ...c, i })
   })
   if (layer !== undefined) {
-    const own = pickAmong(current, usable.filter((c) => c.layer === layer), direction)
+    const preferred = layer !== null
+      ? usable.filter((c) => c.layer === layer)
+      : usable.filter((c) => !c.floating)
+    const own = pickAmong(current, preferred, direction)
     if (own !== -1) return own
   }
   return pickAmong(current, usable, direction)

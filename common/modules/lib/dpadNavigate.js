@@ -30,23 +30,32 @@ function boxOf (element) {
 }
 
 /**
- * The layer a control is in (dpadChoice.js chooseNext): its nearest container fixed over the page, else the nearest one that
- * scrolls up and down, else null. `seen` keeps the answer of every container already walked in this press.
- * @param {Element} element @param {Map<Element, Element | null>} seen
+ * The layer a control is in (dpadChoice.js chooseNext): its nearest container fixed over the page (`floating: true`),
+ * else the nearest one that scrolls up and down (`floating: false`), else `{ el: null, floating: false }`.
+ * `seen` keeps the answer of every container already walked in this press.
+ * @param {Element} element @param {Map<Element, { el: Element | null, floating: boolean }>} seen
  */
-export function layerOf (element, seen) {
+export function layerInfoOf (element, seen) {
   const path = []
-  let found = null
+  let found = { el: null, floating: false }
   for (let p = element.parentElement; p && p !== document.body; p = p.parentElement) {
     if (seen.has(p)) { found = seen.get(p); break }
     path.push(p)
     const style = getComputedStyle(p)
-    if (style.position === 'fixed') { found = p; break }
-    if (/auto|scroll/.test(style.overflowY) && p.scrollHeight > p.clientHeight + 1) { found = p; break }
+    if (style.position === 'fixed') { found = { el: p, floating: true }; break }
+    if (/auto|scroll/.test(style.overflowY) && p.scrollHeight > p.clientHeight + 1) { found = { el: p, floating: false }; break }
   }
   for (const p of path) seen.set(p, found)
-  if (found === null && getComputedStyle(element).position === 'fixed') return element
+  if (found.el === null && getComputedStyle(element).position === 'fixed') return { el: element, floating: true }
   return found
+}
+
+/**
+ * The layer element a control is in (or null for unlayered page chrome).
+ * @param {Element} element @param {Map<Element, { el: Element | null, floating: boolean }>} seen
+ */
+export function layerOf (element, seen) {
+  return layerInfoOf(element, seen).el
 }
 
 /**
@@ -71,13 +80,17 @@ export function navigateDPad (direction = 'up') {
   if (!current) return
   const others = all.filter(el => el !== current)
   const seen = new Map()
-  const index = chooseNext(boxOf(current), others.map(el => ({
-    box: boxOf(el),
-    inViewport: inViewport(el.getBoundingClientRect()),
-    // Hidden by visibility too (dpadChoice.js chooseNext): the original checked display only.
-    get visible () { return el.checkVisibility({ visibilityProperty: true }) },
-    layer: layerOf(el, seen)
-  })), direction, layerOf(current, seen))
+  const index = chooseNext(boxOf(current), others.map(el => {
+    const info = layerInfoOf(el, seen)
+    return {
+      box: boxOf(el),
+      inViewport: inViewport(el.getBoundingClientRect()),
+      // Hidden by visibility too (dpadChoice.js chooseNext): the original checked display only.
+      get visible () { return el.checkVisibility({ visibilityProperty: true }) },
+      layer: info.el,
+      floating: info.floating
+    }
+  }), direction, layerOf(current, seen))
   if (index === -1) return
 
   /** @type {HTMLElement} */

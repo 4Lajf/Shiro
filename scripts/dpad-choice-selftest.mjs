@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { chooseNext, liesToward, linedUp, gapAlong } from '../common/modules/lib/dpadChoice.js'
+import { chooseNext, keepsArrowKey, liesToward, linedUp, gapAlong } from '../common/modules/lib/dpadChoice.js'
 
 const box = (x, y, w, h) => ({ left: x, top: y, right: x + w, bottom: y + h })
 const at = (b, more = {}) => ({ box: b, inViewport: true, visible: true, ...more })
@@ -118,12 +118,54 @@ assert.equal(pick(row, inRow, 'right'), 'Website links')
 assert.equal(pick(row, inRow, 'down'), 'Seeders')
 assert.equal(pick(inRow.Seeders.box, { 'Website links': inRow['Website links'], 'next row': inRow['next row'] }, 'down'), 'next row')
 
+// 11.40 place 3: Up from unlayered Downloads drawer bar ('No downloads', layer === null) lands on the scrollable Library list
+// directly above it, not past it to unlayered 'Choose a folder' at the top, while still ignoring floating overlays.
+const drawerBar = box(54, 750, 1226, 30)
+const libraryUp = {
+  'Choose a folder': at(box(54, 80, 140, 28), { layer: null, floating: false }),
+  'Library row': at(box(54, 650, 800, 50), { layer: 'list-scroll', floating: false }),
+  'Floating seek': at(box(69, 710, 1196, 25), { layer: 'player-bar', floating: true })
+}
+assert.equal(pickIn(drawerBar, libraryUp, 'up', null), 'Library row', 'Up from drawer bar lands on Library list above it')
+assert.equal(pickIn(drawerBar, { 'Floating seek': libraryUp['Floating seek'] }, 'up', null), 'Floating seek', 'floating bar still reachable when nothing non-floating lies above')
+
+// 11.40 places 1 & 2: single-line text/search and number inputs release Up/Down and boundary Left/Right on desktop so arrow keys
+// reach the release window's 'Autoplay: off' toggle and '5' episode input.
+const emptySearch = { tagName: 'INPUT', type: 'search', value: '', selectionStart: 0, selectionEnd: 0 }
+for (const k of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) assert.equal(keepsArrowKey(emptySearch, k), false, `empty search releases ${k}`)
+const midSearch = { tagName: 'INPUT', type: 'search', value: 'subs', selectionStart: 2, selectionEnd: 2 }
+assert.equal(keepsArrowKey(midSearch, 'ArrowDown'), false, 'non-empty search releases ArrowDown')
+assert.equal(keepsArrowKey(midSearch, 'ArrowUp'), false, 'non-empty search releases ArrowUp')
+assert.equal(keepsArrowKey(midSearch, 'ArrowLeft'), true, 'mid-text search keeps ArrowLeft for caret')
+assert.equal(keepsArrowKey(midSearch, 'ArrowRight'), true, 'mid-text search keeps ArrowRight for caret')
+assert.equal(keepsArrowKey({ ...midSearch, selectionStart: 0, selectionEnd: 0 }, 'ArrowLeft'), false, 'caret at start releases ArrowLeft')
+assert.equal(keepsArrowKey({ ...midSearch, selectionStart: 4, selectionEnd: 4 }, 'ArrowRight'), false, 'caret at end releases ArrowRight')
+const epNumber = { tagName: 'INPUT', type: 'number', value: '5', selectionStart: null, selectionEnd: null }
+for (const k of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) assert.equal(keepsArrowKey(epNumber, k), false, `episode number input releases ${k}`)
+assert.equal(keepsArrowKey({ tagName: 'SELECT' }, 'ArrowDown'), true)
+assert.equal(keepsArrowKey({ tagName: 'TEXTAREA', value: 'a\nb', selectionStart: 1, selectionEnd: 1 }, 'ArrowDown'), true)
+assert.equal(keepsArrowKey({ tagName: 'INPUT', type: 'range', value: '1' }, 'ArrowLeft'), true)
+assert.equal(keepsArrowKey({ tagName: 'INPUT', type: 'range', value: '1' }, 'ArrowDown'), false)
+assert.equal(keepsArrowKey({ tagName: 'INPUT', type: 'checkbox' }, 'ArrowDown'), false)
+// Geometry in the release window toolbar: Down from search box -> toolbar, Left from tab -> '5' -> 'Autoplay: off'.
+const relSearch = box(30, 140, 740, 40)
+const relToolbar = {
+  'Autoplay: off': at(box(30, 190, 100, 32)),
+  '5': at(box(135, 190, 54, 32)),
+  Recommended: at(box(200, 190, 108, 32)),
+  Refresh: at(box(650, 190, 32, 32))
+}
+assert.equal(pick(relSearch, relToolbar, 'down'), 'Recommended')
+assert.equal(pick(relToolbar.Recommended.box, { 'Autoplay: off': relToolbar['Autoplay: off'], '5': relToolbar['5'], Refresh: relToolbar.Refresh }, 'left'), '5')
+assert.equal(pick(relToolbar['5'].box, { 'Autoplay: off': relToolbar['Autoplay: off'], Recommended: relToolbar.Recommended }, 'left'), 'Autoplay: off')
+
 // click.js's arrow handler calls dpadNavigate.js (the seam), and dpadNavigate.js takes its choice from here, with the layers.
 const clickSrc = readFileSync(new URL('../common/modules/lib/click.js', import.meta.url), 'utf8')
 assert.match(clickSrc, /^import \{ navigateDPad as moveFocus \} from '\.\/dpadNavigate\.js'\r?$/m)
+assert.match(clickSrc, /keepsArrowKey\(activeEl, e\.key\)/)
 assert.match(clickSrc, /lastInteractionMethod = 'dpad'\r?\n\s*moveFocus\(DirectionKeyMap\[e\.key\]\)/)
 const navSrc = readFileSync(new URL('../common/modules/lib/dpadNavigate.js', import.meta.url), 'utf8')
 assert.match(navSrc, /import \{ chooseNext \} from '\.\/dpadChoice\.js'/)
 assert.match(navSrc, /direction, layerOf\(current, seen\)\)/, 'the focused control\'s layer is given')
 
-console.log('dpad-choice selftest: 43 checks passed')
+console.log('dpad-choice selftest: 65 checks passed')

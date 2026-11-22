@@ -12,8 +12,8 @@ import { CONTROL_SELECTOR, OPEN_WINDOW_SELECTOR } from '../common/modules/lib/wi
 
 // A stand-in page: just what dpadNavigate.js reads.
 class El {
-  constructor (name, { kind = 'box', box = [0, 0, 0, 0], classes = [], style = {} } = {}) {
-    Object.assign(this, { name, kind, classes, style, children: [], parentElement: null, readOnly: false })
+  constructor (name, { kind = 'box', box = [0, 0, 0, 0], classes = [], style = {}, scrollHeight = 0, clientHeight = 0 } = {}) {
+    Object.assign(this, { name, kind, classes, style, scrollHeight, clientHeight, children: [], parentElement: null, readOnly: false })
     this.box = { left: box[0], top: box[1], right: box[0] + box[2], bottom: box[1] + box[3] }
   }
 
@@ -34,8 +34,6 @@ class El {
   checkVisibility () { for (let p = this; p; p = p.parentElement) if (p.kind === 'window' && !p.classes.includes('show')) return false; return true }
   focus () { globalThis.document.activeElement = this }
   scrollIntoView () {}
-  get scrollHeight () { return 0 }
-  get clientHeight () { return 0 }
 }
 
 const body = new El('body', { box: [0, 0, 1280, 800] })
@@ -46,7 +44,7 @@ globalThis.document = {
   querySelector: (sel) => body.querySelector(sel),
   querySelectorAll: (sel) => body.querySelectorAll(sel)
 }
-globalThis.getComputedStyle = (el) => ({ zIndex: el.style.zIndex ?? 'auto', position: el.style.position ?? 'static', overflowY: 'visible' })
+globalThis.getComputedStyle = (el) => ({ zIndex: el.style.zIndex ?? 'auto', position: el.style.position ?? 'static', overflowY: el.style.overflowY ?? 'visible' })
 
 const { navigateDPad } = await import('../common/modules/lib/dpadNavigate.js')
 const focused = () => globalThis.document.activeElement.name
@@ -90,4 +88,17 @@ search.focus()
 navigateDPad('down')
 assert.notEqual(focused(), 'Search box')
 
-console.log('dpad-window selftest: 7 checks passed')
+// 11.40 place 3: Up from unlayered Downloads drawer bar ('No downloads') lands on scrollable Library list above it,
+// not past it to unlayered 'Choose a folder' at the top.
+body.children.length = 0
+const chooseFolder = new El('Choose a folder', { kind: 'control', box: [54, 80, 140, 28] })
+const listScroll = new El('list-scroll', { box: [54, 130, 800, 600], style: { overflowY: 'auto' }, scrollHeight: 1200, clientHeight: 600 })
+const libraryRow = new El('Library row', { kind: 'control', box: [54, 650, 800, 50] })
+listScroll.add(libraryRow)
+const drawerBar = new El('No downloads', { kind: 'control', box: [54, 750, 1226, 30] })
+body.add(chooseFolder, listScroll, drawerBar)
+drawerBar.focus()
+navigateDPad('up')
+assert.equal(focused(), 'Library row', 'Up from drawer bar lands on Library list above it')
+
+console.log('dpad-window selftest: 8 checks passed')

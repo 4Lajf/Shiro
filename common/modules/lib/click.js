@@ -1,4 +1,5 @@
 import { navigateDPad as moveFocus } from './dpadNavigate.js'
+import { keepsArrowKey } from './dpadChoice.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { ANDROID } from '@/modules/bridge.js'
 import { OPEN_WINDOW_SELECTOR, topWindow, entryControl } from '@/modules/lib/windowFocus.js'
@@ -585,15 +586,10 @@ queueMicrotask(() => {
       return
     }
     const activeEl = document.activeElement
-    const inTextField = activeEl && (
-      activeEl.tagName === 'INPUT' ||
-      activeEl.tagName === 'TEXTAREA' ||
-      activeEl.tagName === 'SELECT' ||
-      activeEl.isContentEditable
-    )
-    // With a keyboard, arrow keys move the caret or change the chosen option. A TV remote has only its arrows, so there
-    // they always move focus: otherwise it could never leave the search field.
-    if (inTextField && !SUPPORTS.isAndroid) {
+    // With a keyboard, arrow keys move the caret inside text or change a chosen option, while single-line text and
+    // number inputs release Up/Down and boundary Left/Right (11.40). A TV remote has only its arrows, so on Android
+    // they always move focus: otherwise it could never leave a field.
+    if (!SUPPORTS.isAndroid && keepsArrowKey(activeEl, e.key)) {
       lastInteractionMethod = 'keyboard'
       return
     }
