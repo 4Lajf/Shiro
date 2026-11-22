@@ -5,84 +5,16 @@
  * Run: node --experimental-default-type=module scripts/startup-noise-selftest.mjs
  */
 import assert from 'node:assert/strict'
-import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
-import { register } from 'node:module'
 import { createChangelogFetcher, mapLogs, CHANGELOG_COOLDOWN_MS, CHANGELOG_NOT_FOUND_COOLDOWN_MS } from '../common/modules/changelogFetch.js'
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 
-// --- Half 1: WebTorrent ConnPool uTP bind EACCES / EADDRINUSE + TorrentClient.dispatchError ---
+// --- Half 1: TorrentClient.dispatchError suppresses non-fatal uTP/port bind EACCES / EADDRINUSE ---
 {
-  const patch = read('patches/webtorrent@3.0.21.patch')
-  assert.match(patch, /\+\+\+ b\/lib\/conn-pool\.js/, 'patch includes lib/conn-pool.js uTP bind fix')
-  assert.match(patch, /this\.utpServer\.listen\(0\)/, 'patch retries uTP once on ephemeral port 0 when torrentPort === 0')
-
-  // Load ConnPool through the same patch hook as webtorrent-patch-selftest.mjs and simulate uTP bind EACCES.
-  const list = []
-  let file = null
-  let change = null
-  for (const line of patch.replace(/\n$/, '').split('\n')) {
-    if (line.startsWith('+++ b/')) file = line.slice('+++ b/'.length)
-    if (line.startsWith('diff --git') || line.startsWith('index ') || line.startsWith('--- ') || line.startsWith('+++ ')) {
-      change = null
-    } else if (line.startsWith('@@')) {
-      change = { file, before: [], after: [] }
-      list.push(change)
-    } else if (change) {
-      if (!line.startsWith('+')) change.before.push(line.slice(1))
-      if (!line.startsWith('-')) change.after.push(line.slice(1))
-    }
-  }
-  const all = list.map(({ file: f, before, after }) => ({ file: f, before: before.join('\n'), after: after.join('\n') }))
-  register(new URL('./webtorrent-patch-node-hook.mjs', import.meta.url), { data: all })
-  const { default: ConnPool } = await import('../client/node_modules/webtorrent/lib/conn-pool.js')
-
-  const emittedErrors = []
-  let listened = 0
-  const client = Object.assign(new EventEmitter(), {
-    torrentPort: 0,
-    utp: true,
-    listening: false,
-    _onListening () { this.listening = true; listened++ },
-    _destroy (err) { emittedErrors.push(err) }
-  })
-  client.on('error', (err) => emittedErrors.push(err))
-
-  const pool = new ConnPool(client)
-  try {
-    // Wait for TCP listen callback to create utpServer, then simulate EACCES on uTP bind twice.
-    await new Promise((r) => setTimeout(r, 80))
-    // Simulate a fresh un-listened state with a fake utpServer to test retry-once then silent TCP fallback.
-    client.listening = false
-    client.utp = true
-    listened = 0
-    pool._utpBindRetried = false
-    const listenCalls = []
-    const realUtp = pool.utpServer
-    pool.utpServer = Object.assign(new EventEmitter(), {
-      listen (p) { listenCalls.push(p) },
-      close (cb) { cb?.() }
-    })
-    const eacces = Object.assign(new Error('bind EACCES 0.0.0.0:12345'), { code: 'EACCES' })
-    pool._onUTPError(eacces)
-    assert.deepEqual(listenCalls, [0], 'first EACCES retries uTP once on ephemeral port 0')
-    assert.equal(emittedErrors.length, 0, 'first EACCES does not emit fatal client error')
-    assert.equal(client.utp, true, 'uTP stays enabled for the port-0 retry')
-
-    pool._onUTPError(eacces)
-    assert.deepEqual(listenCalls, [0], 'second EACCES does not loop retrying')
-    assert.equal(emittedErrors.length, 0, 'second EACCES falls back to TCP without emitting fatal client error')
-    assert.equal(client.utp, false, 'uTP is disabled cleanly after fallback')
-    assert.equal(listened, 1, 'client transitions to listening over TCP')
-
-    // Restore real utpServer so destroy() cleans up cleanly.
-    pool.utpServer = realUtp
-  } finally {
-    await new Promise((resolve) => pool.destroy(resolve))
-  }
-
-  // Verify TorrentClient.dispatchError also suppresses non-fatal bind EACCES / EADDRINUSE.
+  // WebTorrent's own ConnPool._onUTPError already disables uTP and keeps TCP running, then emits client 'error'.
+  // Verify TorrentClient.dispatchError filters non-fatal bind/listen EACCES/EADDRINUSE (and idle EACCES/EADDRINUSE)
+  // so fresh signed-out start never toasts "A download ran into a problem".
   const wtSrc = read('client/core/webtorrent.js')
   assert.match(wtSrc, /bind\|listen.*EACCES\|EADDRINUSE/, 'dispatchError filters non-fatal bind EACCES/EADDRINUSE')
   assert.match(wtSrc, /!this\.torrents\?\.length && .*EACCES\|EADDRINUSE/, 'dispatchError suppresses bind EACCES/EADDRINUSE when idle')
