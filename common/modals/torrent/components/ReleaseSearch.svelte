@@ -533,8 +533,11 @@
   let tab = 'main'
   /** The tabs in the "More" menu: the ones their own row has no room for (tabsRow.js `tabsoverflow`). @type {string[]} */
   let hiddenTabs = []
+  $: activeTab = sectionTabs.find((t) => t.id === tab) || sectionTabs[0] || null
+  $: allTabsFolded = sectionTabs.length > 1 && sectionTabs.every((t) => hiddenTabs.includes(t.id))
   $: moreItems = sectionTabs.filter((t) => hiddenTabs.includes(t.id)).map((t) => ({
     label: `${t.label} ${t.count}`,
+    labelCSS: t.id === tab ? 'font-weight-bold text-white' : '',
     close: true,
     onSelect: () => selectTab(t.id, null)
   }))
@@ -1222,11 +1225,11 @@
         data-option='search'
         placeholder={WORDS.filterOrPaste} bind:value={searchText} />
     </div>
-    <div class='toolbar-row d-flex flex-wrap align-items-center mt-10' use:tabsRow on:tabsoverflow={(e) => { hiddenTabs = e.detail.hidden }}>
+    <div class='toolbar-row d-flex flex-nowrap align-items-center mt-10' use:tabsRow on:tabsoverflow={(e) => { hiddenTabs = e.detail.hidden }}>
       <div class='toolbar-left d-flex align-items-center flex-shrink-0'>
-        <div class='d-flex align-items-center mr-5'>
+        <div class='d-flex align-items-center mr-5 autoplay-wrap'>
           <Timer size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' />
-          <button type='button' class='form-control w-full bg-dark-very-light pointer control text-nowrap {!$settings.rssAutoplay ? `pl-15` : `px-25`}' use:click={() => autoPlayToggle()}>
+          <button type='button' class='form-control w-full bg-dark-very-light pointer control text-nowrap autoplay-btn {!$settings.rssAutoplay ? `pl-15` : `px-25`}' use:click={() => autoPlayToggle()}>
           <span class:ml-20={!$settings.rssAutoplay} class:ml-10={$settings.rssAutoplay}>
             {#if $settings.rssAutoplay}
               Autoplay in {countdown}
@@ -1250,11 +1253,12 @@
               {t.label}<span class='tab-count'>{t.count}</span>
             </button>
           {/each}
-          <!-- Always rendered so it can be measured; shown only while some tabs are in it. -->
-          <div class='tab-more' class:tab-overflowed={!moreItems.length}>
-            <NestedDropdown direction='left' panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={moreItems}>
-              <button type='button' class='form-control control pointer text-nowrap section-tab bg-dark-very-light' tabindex={moreItems.length ? 0 : -1}>
-                More<ChevronDown size='1.6rem' />
+          <!-- Always rendered so it can be measured; shown only while some tabs are in it. At narrow widths when even one tab + More
+               would overflow, all tabs fold into this single dropdown showing the active tab name (11.34). -->
+          <div class='tab-more' class:tab-overflowed={!moreItems.length} class:tab-folded={allTabsFolded} data-folded={allTabsFolded ? 'true' : undefined}>
+            <NestedDropdown direction={allTabsFolded ? 'bottom' : 'left'} panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={moreItems}>
+              <button type='button' class='form-control control pointer text-nowrap section-tab tab-more-btn' class:bg-dark-very-light={!allTabsFolded} class:active={allTabsFolded} tabindex={moreItems.length ? 0 : -1}>
+                <span class='tab-more-label'>{allTabsFolded ? (activeTab?.label || 'More') : 'More'}</span>{#if allTabsFolded && activeTab}<span class='tab-count flex-shrink-0'>{activeTab.count}</span>{/if}<ChevronDown class='flex-shrink-0' size='1.6rem' />
               </button>
             </NestedDropdown>
           </div>
@@ -1657,6 +1661,7 @@
   }
 
   .toolbar-row {
+    container-type: inline-size;
     row-gap: 0.5rem;
   }
   /* Between the left and right controls; the tabs with no room there go into More (tabsRow.js measures; since 14 Nov, R8, it no
@@ -1667,6 +1672,38 @@
     flex: 1 1 0;
     min-width: 0;
     margin: 0 1rem;
+  }
+  .tab-more {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .tab-more :global(.nd-trigger-wrap) {
+    max-width: 100%;
+    min-width: 0;
+  }
+  .tab-more-btn {
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .tab-more-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tab-folded .tab-more-btn {
+    padding: 0 0.8rem;
+    gap: 0.4rem;
+  }
+  @container (max-width: 480px) {
+    .section-tabs {
+      margin: 0 0.4rem;
+    }
+    .autoplay-btn {
+      padding-left: 0.8rem !important;
+      padding-right: 0.8rem !important;
+    }
   }
   .section-tabs:global(.own-row) {
     order: 3;

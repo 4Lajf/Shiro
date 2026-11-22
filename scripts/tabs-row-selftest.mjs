@@ -27,7 +27,29 @@ try {
     assert.ok(used <= 826 - 154 - 96 - 15.36, `kept tabs and More fit between the controls (${used})`)
     assert.deepEqual(tabsKeptInline({ ...at, rowWidth: 1300 }), [0, 1, 2, 3, 4, 5], 'a wide modal keeps every tab')
     assert.deepEqual(tabsKeptInline({ ...at, active: 5 }), [0, 1, 2, 3, 5], "the selected tab stays in the row (Raw list fits where Unseeded did not)")
-    assert.deepEqual(tabsKeptInline({ ...at, rowWidth: 200 }), [0], 'no room at all: one tab stays, the rest are in More')
+    assert.deepEqual(tabsKeptInline({ ...at, rowWidth: 200 }), [], 'no room beside More: all tabs fold into the single active-tab dropdown')
+  })
+
+  ok('11.34: at 375 px phone width, tabs fold into one dropdown instead of overlapping Refresh and Quality', () => {
+    // 375 px window: ~329 px row inside padding; left 154 px, right 96 px, margins 15.36 px -> ~63.6 px left for tabs.
+    // Active "Recommended" (109 px) + gap (3.07 px) + "More" (63 px) = 175.07 px > 63.6 px -> fold all tabs into one dropdown.
+    const tabWidths = [109, 62, 110, 128, 86, 70]
+    assert.deepEqual(
+      tabsKeptInline({ rowWidth: 329, leftWidth: 154, rightWidth: 96, tabWidths, gap: 3.07, margin: 15.36, moreWidth: 63, active: 0 }),
+      [],
+      '375 px with Recommended active folds all tabs into one button'
+    )
+    assert.deepEqual(
+      tabsKeptInline({ rowWidth: 329, leftWidth: 154, rightWidth: 96, tabWidths, gap: 3.07, margin: 15.36, moreWidth: 63, active: 3 }),
+      [],
+      '375 px with a wider tab active also folds all tabs'
+    )
+    // Once room fits active + gap + More (62 + 3.07 + 63 = 128.07 <= 135), that tab stays beside More.
+    assert.deepEqual(
+      tabsKeptInline({ rowWidth: 400, leftWidth: 154, rightWidth: 96, tabWidths, gap: 3.07, margin: 15.36, moreWidth: 63, active: 1 }),
+      [1],
+      'a narrower active tab that fits beside More stays inline'
+    )
   })
 
   ok('the boundary: exactly fitting stays inline, one pixel short moves; a single tab and no tabs', () => {
@@ -48,12 +70,13 @@ try {
     assert.ok(used <= 479, `kept tabs and More fit one line (${used})`)
   })
 
-  ok('the selected tab never goes into More: it takes the last kept place', () => {
+  ok('the selected tab stays on the row while it fits beside More, and folds into one dropdown when even it does not fit', () => {
     const tabWidths = [108, 62, 120, 110, 128, 86, 70]
     assert.deepEqual(tabsThatFit({ rowWidth: 479, tabWidths, gap: 3.07, moreWidth: 64, active: 6 }), [0, 1, 2, 6])
     assert.deepEqual(tabsThatFit({ rowWidth: 359, tabWidths, gap: 3.07, moreWidth: 64, active: 4 }), [0, 4])
-    assert.deepEqual(tabsThatFit({ rowWidth: 100, tabWidths, gap: 3.07, moreWidth: 64, active: 4 }), [4], 'at least the selected tab stays')
-    assert.deepEqual(tabsThatFit({ rowWidth: 100, tabWidths, gap: 3.07, moreWidth: 64 }), [0], 'at least one tab stays')
+    assert.deepEqual(tabsThatFit({ rowWidth: 100, tabWidths, gap: 3.07, moreWidth: 64, active: 4 }), [], 'active tab + More would overflow 100 px: fold all into one dropdown')
+    assert.deepEqual(tabsThatFit({ rowWidth: 100, tabWidths, gap: 3.07, moreWidth: 64 }), [], 'first tab + More would overflow 100 px: fold all into one dropdown')
+    assert.deepEqual(tabsThatFit({ rowWidth: 196, tabWidths, gap: 3.07, moreWidth: 64, active: 4 }), [4], 'active tab + More fits in 196 px: stays inline')
   })
 
   ok('a new list opens on Recommended when it has rows, else on the first other tab that has (never the list of everything)', () => {

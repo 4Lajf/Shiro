@@ -36,8 +36,9 @@ export function tabsFitInline ({ rowWidth, leftWidth, rightWidth, tabWidths, gap
 
 /**
  * Which tabs stay on a row `rowWidth` wide: all of them when they fit; otherwise the leading tabs that fit beside a "More" button
- * `moreWidth` wide, with the selected tab (`active`) swapped in for the last one kept when it would be in the menu. At least one
- * tab always stays.
+ * `moreWidth` wide, with the selected tab (`active`) swapped in for the last one kept when it would be in the menu. When not even
+ * the selected tab fits beside "More" (narrow phone widths like 375 px), returns `[]` so all tabs fold into one dropdown button
+ * showing the active tab instead of overlapping adjacent controls (11.34; R8 max 2 rows).
  * @param {{ rowWidth: number, tabWidths: number[], gap?: number, moreWidth?: number, active?: number }} o
  * @returns {number[]} the indices kept on the row, in order
  */
@@ -53,10 +54,13 @@ export function tabsThatFit ({ rowWidth, tabWidths, gap = 0, moreWidth = 0, acti
   }
   if (active >= 0 && active < tabWidths.length && !kept.includes(active)) {
     while (kept.length && width([...kept, active]) > room + 0.5) kept.pop()
-    kept.push(active)
-    kept.sort((a, b) => a - b)
+    if (tabWidths[active] <= room + 0.5) {
+      kept.push(active)
+      kept.sort((a, b) => a - b)
+    }
   }
-  return kept.length ? kept : [active >= 0 ? active : 0]
+  if (kept.length === 0 || (kept.length === 1 && tabWidths[kept[0]] > room + 0.5)) return []
+  return kept
 }
 
 /**
@@ -80,6 +84,9 @@ export function tabsKeptInline ({ rowWidth, leftWidth, rightWidth, tabWidths, ga
  */
 export function tabsRow (node) {
   let last = ''
+  // Keep the natural width of the unfolded "More" button so folding all tabs into an active-tab dropdown never feeds back
+  // its wider label into the fit calculation when the window widens again.
+  let baseMoreWidth = 0
   const fit = () => {
     const tabs = /** @type {HTMLElement | null} */ (node.querySelector('.section-tabs'))
     if (!tabs) return
@@ -89,19 +96,21 @@ export function tabsRow (node) {
     // Every tab is measured, those in the menu too (they keep their width, out of the flow: ReleaseSearch.svelte .tab-overflowed).
     const tabEls = /** @type {HTMLElement[]} */ ([...tabs.querySelectorAll('[data-tab]')])
     const tabWidths = tabEls.map((t) => t.offsetWidth)
-    const gap = parseFloat(getComputedStyle(tabs).columnGap) || 0
+    const tabsStyle = getComputedStyle(tabs)
+    const gap = parseFloat(tabsStyle.columnGap) || 0
+    const margin = (parseFloat(tabsStyle.marginLeft) || 0) + (parseFloat(tabsStyle.marginRight) || 0)
     // Never a row of their own (R8, 14 Nov): the tabs stay beside the controls, the rest go into More.
     tabs.classList.remove('own-row')
     const more = /** @type {HTMLElement | null} */ (tabs.querySelector('.tab-more'))
+    if (more && !more.hasAttribute('data-folded') && more.offsetWidth > 0) baseMoreWidth = more.offsetWidth
     const kept = tabsKeptInline({
       rowWidth: node.clientWidth,
       leftWidth: left?.offsetWidth || 0,
       rightWidth: right?.offsetWidth || 0,
       tabWidths,
       gap,
-      // .section-tabs' own side margins (ReleaseSearch.svelte: 1rem each)
-      margin: 2 * rem,
-      moreWidth: more?.offsetWidth || 7 * rem,
+      margin,
+      moreWidth: baseMoreWidth || more?.offsetWidth || 7 * rem,
       active: tabEls.findIndex((t) => t.getAttribute('aria-selected') === 'true')
     })
     const hidden = tabEls.filter((_, i) => !kept.includes(i)).map((t) => t.dataset.tab)
