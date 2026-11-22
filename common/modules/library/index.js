@@ -122,7 +122,22 @@ export async function initLibrary () {
 
   // A video that appears in a Library folder, or goes from it, is read without the Library being opened (half-built audit
   // 2026-11-12, HB23). Not on Android: its folders cannot be listed from here.
-  if (!SUPPORTS.isAndroid) startLibraryWatch({ bridge: COMMON, roots: getLibraryRoots, scan: scanLibraryNow, onSettings: (changed) => settings.subscribe(() => changed()) })
+  if (!SUPPORTS.isAndroid) libraryWatch = startLibraryWatch({ bridge: COMMON, roots: getLibraryRoots, scan: scanLibraryNow, onSettings: (changed) => settings.subscribe(() => changed()) })
+}
+
+/** Active folder watch handle (used to schedule a 2-minute retry when an open/post-download scan got noAnswer). */
+let libraryWatch = null
+
+/**
+ * Called when a download finishes (`onSeed` / `onComplete`): quietly scans the library folders so a hand-queued
+ * single-episode torrent without server file hints is recognized on disk right away, and schedules the 2-minute
+ * rescan if AniList was holding back during the scan (11.26).
+ */
+export async function notifyDownloadFinished () {
+  if (SUPPORTS.isAndroid) return { ran: false }
+  const res = await scanLibraryNow()
+  if (res?.again) libraryWatch?.scheduleAgain?.({ reset: true })
+  return res
 }
 
 /** The folder watch's scan is running (the Library's opening does not start a second one beside it). */
@@ -182,11 +197,12 @@ export async function scanLibraryOnOpen () {
   let ended = () => {}
   libraryOpenScan = new Promise((resolve) => { ended = resolve })
   try {
-    const { matched, unmatched, errors } = await scanLibraryFolders()
+    const { matched, unmatched, noAnswer, errors } = await scanLibraryFolders()
     if (!SUPPORTS.isAndroid) await verifyDiskMap((p) => COMMON.pathExists(p))
     lastLibraryOpenScanAt = Date.now()
-    debug(`Open scan: ${matched} matched, ${unmatched} unmatched, ${errors.length} error(s)`)
-    return { ran: true, matched, unmatched }
+    if (noAnswer > 0) libraryWatch?.scheduleAgain?.({ reset: true })
+    debug(`Open scan: ${matched} matched, ${unmatched} unmatched, ${noAnswer} with no answer, ${errors.length} error(s)`)
+    return { ran: true, matched, unmatched, noAnswer }
   } catch (err) {
     debug('Open scan failed:', err?.message || err)
     return { ran: false, skipped: 'error' }

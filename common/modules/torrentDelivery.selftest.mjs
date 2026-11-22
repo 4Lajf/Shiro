@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import {
   manualDeliveryOpts, callerSetDeliveryOpts, normalizeFileIndexHints, servedFileIndexHints, intentFileSelection, servedTargetFileMappings,
-  normalizeSeasonalTargetReference, rowDeliveryStage, servedPlaybackFile, storedDeliveryIntent
+  normalizeSeasonalTargetReference, rowDeliveryStage, handQueueTorrentDelivery, servedPlaybackFile, storedDeliveryIntent
 } from './torrentDelivery.js'
 import { stagedEpisodeList } from './torrentEpisodes.js'
 
@@ -126,6 +126,47 @@ assert.equal(normalizeSeasonalTargetReference({ targetMediaId: 5 }), null)
   const extra = storedDeliveryIntent({ wantedEpisodes: [1], extrasTarget: true, extrasKind: 'ova' })
   assert.deepEqual(extra, { wantedEpisodes: [1], extrasKind: 'ova', extrasTarget: 1 })
   assert.equal(!!extra.extrasTarget, true, 'read back as extras')
+}
+
+// Hand-queued torrent delivery resolution when a served row lacks `result.delivery` (11.26):
+// falls back to `/rank`'s `pick` or the episode's served answer for the matching hash, never inventing hints.
+{
+  const HASH = 'a'.repeat(40)
+  const OTHER = 'b'.repeat(40)
+  const ownDelivery = { selectedFiles: [{ index: 0, path: 'Show - 05.mkv' }], wantedEpisodes: [5] }
+  assert.equal(handQueueTorrentDelivery({ result: { hash: HASH, delivery: ownDelivery }, episode: 5 }), ownDelivery, 'keeps row delivery when present')
+
+  const fromPick = handQueueTorrentDelivery({
+    result: { hash: HASH, delivery: null },
+    pick: { btih: HASH.toUpperCase(), via: 'shiru', kind: 'torrent', selectedFiles: [{ index: 2, path: 'Pack/Show - 05.mkv' }] },
+    episode: 5
+  })
+  assert.deepEqual(
+    rowDeliveryStage(fromPick, { mediaId: 99, episode: 5 })?.opts,
+    { fileIndexHints: [{ index: 2, path: 'Pack/Show - 05.mkv', source: 'index' }], targetMediaId: 99, targetEpisode: 5 },
+    'resolves delivery from /rank pick when row.delivery is missing'
+  )
+
+  const fromAnswer = handQueueTorrentDelivery({
+    result: { hash: HASH, delivery: null },
+    pick: { btih: OTHER, via: 'shiru', kind: 'torrent', selectedFiles: [{ index: 0, path: 'Other.mkv' }] },
+    answer: {
+      delivered: { hash: HASH, via: 'torrent' },
+      selectedFiles: [{ index: 4, path: 'Pack/Show - 05.mkv' }],
+      handoff: { seasonHint: 2 }
+    },
+    episode: 5
+  })
+  assert.deepEqual(
+    rowDeliveryStage(fromAnswer, { mediaId: 99, episode: 5 })?.opts,
+    { fileIndexHints: [{ index: 4, path: 'Pack/Show - 05.mkv', source: 'index' }], targetMediaId: 99, targetEpisode: 5, seasonHint: 2 },
+    'falls back to served answer when /rank pick is another hash'
+  )
+
+  // Mismatched hash, Usenet pick, or no selectedFiles: returns null (never invents file hints).
+  assert.equal(handQueueTorrentDelivery({ result: { hash: HASH }, pick: { btih: OTHER, selectedFiles: [{ index: 0, path: 'x.mkv' }] }, episode: 5 }), null)
+  assert.equal(handQueueTorrentDelivery({ result: { hash: HASH }, pick: { btih: HASH, via: 'usenet', selectedFiles: [{ index: 0, path: 'x.mkv' }] }, episode: 5 }), null)
+  assert.equal(handQueueTorrentDelivery({ result: { hash: HASH }, pick: { btih: HASH, selectedFiles: [] }, answer: { delivered: { hash: HASH, via: 'torrent' }, selectedFiles: [] }, episode: 5 }), null)
 }
 
 console.log('torrentDelivery selftest: ok')

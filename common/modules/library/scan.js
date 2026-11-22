@@ -151,6 +151,9 @@ export async function scanLibraryFolders ({ onProgress, force = false } = {}) {
     if (known === 'unmatched') { unmatched++; continue }
     lookedUp++
     let uncertain = lookupUncertain()
+    // When AniList is already known to be offline or holding back, skip the immediate network lookup so
+    // folderWatch schedules its 2-minute rescan instead of burning Bottleneck retries inline (11.26).
+    if (uncertain) { noAnswer++; unmatched++; continue }
     const unansweredBefore = unanswered()
 
     // One look-up that fails (a thrown error, not an answer) is this file's alone: it is counted as looked up with no answer, nothing

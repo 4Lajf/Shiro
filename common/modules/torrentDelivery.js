@@ -252,6 +252,43 @@ export function rowDeliveryStage (delivery, target = null) {
   }
 }
 
+const HEX40 = /^[0-9a-f]{40}$/
+
+/**
+ * The delivery object for a torrent row queued by hand from the search modal when the row itself did not carry
+ * `result.delivery`: checks the modal's `/rank` pick (`pick.btih` + `pick.selectedFiles`), then the episode's
+ * served answer (`answer.delivered.hash` + `answer.selectedFiles` / `answer.handoff`), mirroring
+ * `handQueueNzbSelection` for Usenet posts (item 11.26). Never invents file hints: returns null when neither
+ * the row, the pick, nor the served answer proves files for this exact torrent hash.
+ * @param {{ result?: any, pick?: any, answer?: any, episode?: unknown }} o
+ */
+export function handQueueTorrentDelivery ({ result, pick = null, answer = null, episode = null } = {}) {
+  if (result?.delivery && rowDeliveryStage(result.delivery)) return result.delivery
+  const hash = String(result?.hash || result?.infoHash || '').trim().toLowerCase()
+  if (!HEX40.test(hash)) return null
+  const ep = episode == null || episode === '' ? NaN : Number(episode)
+  const wantedEpisodes = Number.isInteger(ep) && ep >= 0 ? [ep] : []
+  if (pick && pick.via !== 'usenet' && pick.kind !== 'nzb' && String(pick.btih || '').trim().toLowerCase() === hash) {
+    if (Array.isArray(pick.selectedFiles) && pick.selectedFiles.length) {
+      return {
+        selectedFiles: pick.selectedFiles,
+        ...(wantedEpisodes.length ? { wantedEpisodes } : {})
+      }
+    }
+  }
+  if (answer?.delivered && answer.delivered.via !== 'usenet' && String(answer.delivered.hash || '').trim().toLowerCase() === hash) {
+    if (Array.isArray(answer.selectedFiles) && answer.selectedFiles.length) {
+      const handoff = answer.handoff && typeof answer.handoff === 'object' ? answer.handoff : {}
+      return {
+        ...handoff,
+        selectedFiles: answer.selectedFiles,
+        ...(handoff.wantedEpisodes || handoff.deliveryPlan?.wantedEpisodes || !wantedEpisodes.length ? {} : { wantedEpisodes })
+      }
+    }
+  }
+  return null
+}
+
 /**
  * The one video file a hand-played release's proven path names (`rowDeliveryStage` `paths`), or null: only when exactly one path is
  * served and exactly one file's path ends with it (a torrent's paths may carry its root folder). Anything else leaves playback to the

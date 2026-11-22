@@ -116,4 +116,17 @@ const bridgeOf = () => { const b = { named: [], watchLibraryFolders: async (root
   await sleep(150)
   assert.deepEqual([scans, watch.waiting()], [3, false], 'the change made the scan that was due; none followed')
 }
+// scheduleAgain({ reset: true }) lets scanLibraryOnOpen / post-download scans queue the 2-minute retry when AniList was holding back (11.26).
+{
+  const bridge = bridgeOf()
+  let scans = 0
+  const watch = startLibraryWatch({ bridge, roots: () => ['D:/Downloads/'], scan: async () => { scans++; return { ran: true, again: false } }, againMs: [25, 40] })
+  assert.equal(watch.waiting(), false)
+  assert.equal(watch.scheduleAgain({ reset: true }), true, 'queues a scheduled retry')
+  assert.equal(watch.waiting(), true)
+  assert.equal(watch.scheduleAgain({ reset: true }), false, 'does not double-schedule while already waiting')
+  await sleep(60)
+  assert.equal(scans, 1, 'scheduled retry ran once')
+  assert.equal(watch.waiting(), false)
+}
 console.log('folderWatch selftest: ok')

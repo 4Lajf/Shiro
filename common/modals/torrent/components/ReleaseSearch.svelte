@@ -18,7 +18,7 @@
   import { extensionModalView } from '@/modules/extensions/extensionResults.js'
   import { releaseIndexClient, shareMeasuredSeeders } from '@/modules/seasonal/grab/releaseIndexClient.js'
   import { mirrorsFor, rowMirrors } from '@/modules/seasonal/grab/mirrorsLookup.js'
-  import { rowDeliveryStage } from '@/modules/torrentDelivery.js'
+  import { rowDeliveryStage, handQueueTorrentDelivery } from '@/modules/torrentDelivery.js'
   import { rememberPlayedFile } from '@/modules/library/playedFiles.js' // R325: a played file is listed by its episodes
   import { usenetDownloadReady, nzbRowBlocked } from '@/modules/seasonal/grab/usenetReady.js'
   import { usenetAppSignIn } from '@/modules/seasonal/grab/usenetAppSignIn.js'
@@ -888,13 +888,19 @@
     rememberGroup(search?.media?.id, result?.parseObject?.release_group, search?.episode, releaseLineOf(result))
     const existingMagnets = cache.getEntry(caches.HISTORY, 'lastMagnet') || {}
     cache.setEntry(caches.HISTORY, 'lastMagnet', { ...existingMagnets, [search?.media?.id]: !result.parseObject?.episode_number || Array.isArray(result.parseObject.episode_number) ? { [`batch`]: result } : { ...(existingMagnets[search?.media?.id] || {}), [`${search.episode}`]: result } })
-    // The row's own delivery: the files the server proved, as AutoGrab's served take stages them; none: the file-name selection
-    // of a hand stage. With the window's show and episode: the server proved those files for exactly them, so the download
-    // is recorded as that episode when its file is done (torrentDelivery.js `rowDeliveryStage`).
-    const served = rowDeliveryStage(result.delivery, { mediaId: search?.media?.id, episode: search?.episode })
+    // The row's own delivery: the files the server proved, as AutoGrab's served take stages them; when a served row
+    // carries no `delivery` of its own, resolve from `/rank`'s pick or the episode's served answer (mirroring
+    // `handQueueSelection` for NZBs, item 11.26). With the window's show and episode, the engine writes the proof when done.
     const asked = { media: search?.media, episode: search?.episode }
     starting = true
-    const payload = await clickedRowPayload(result).finally(() => { starting = false })
+    let served
+    let payload
+    try {
+      served = await handQueueDelivery(result)
+      payload = await clickedRowPayload(result)
+    } finally {
+      starting = false
+    }
     if (!payload.id) { startError = `${payload.error || 'rejected'} (${result.hash || 'no hash'}, ${result.link || 'no link'})`; return rowNotStarted() }
     linkAnsweredWrong(payload)
     stage(payload.id, asked, result.hash, undefined, served?.episodes, served?.opts)
@@ -1062,6 +1068,27 @@
       debug('Usenet hand-off failed', e)
       toast.error("Download couldn't start", { description: plainUsenetError(e?.message || String(e)), raw: e })
     }
+  }
+
+  /**
+   * The server's proven delivery for a torrent row queued by hand (`rowDeliveryStage` / `handQueueTorrentDelivery`):
+   * the row's own `delivery`, else this list's `/rank` pick, else the episode's served answer (waited at most a few seconds).
+   * @param {any} result
+   */
+  async function handQueueDelivery (result) {
+    const target = { mediaId: search?.media?.id, episode: search?.episode }
+    const direct = rowDeliveryStage(result?.delivery, target)
+    if (direct) return direct
+    if (!rankMode) return null
+    const pick = ranked?.view?.pick ?? null
+    const fromPick = rowDeliveryStage(handQueueTorrentDelivery({ result, pick, episode: search?.episode }), target)
+    if (fromPick) return fromPick
+    const client = indexClient || releaseIndexClient()
+    const ep = Number(search?.episode)
+    if (!client || !result?.hash || !search?.media?.id || !Number.isInteger(ep) || ep < 0) return null
+    const indexTarget = { anilistId: search.media.id, nextEpisode: ep }
+    await Promise.race([client.prefetch(indexTarget), new Promise((resolve) => setTimeout(resolve, SERVED_ANSWER_WAIT_MS))])
+    return rowDeliveryStage(handQueueTorrentDelivery({ result, pick, answer: client.answer(indexTarget), episode: search?.episode }), target)
   }
 
   /**

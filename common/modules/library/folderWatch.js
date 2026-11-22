@@ -22,8 +22,8 @@ export const SCAN_AGAIN_MS = [2 * 60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000]
  * }} o `bridge`: the app's calls (bridge.js `COMMON`); `roots`: the Library's folders now; `scan`: the quiet scan, answering
  *   `{ again: true }` when something is still not known; `onSettings`: tells when the settings changed (the folders may have);
  *   `againMs`: the waits before each further scan of its own
- * @returns {{ named: () => string[], waiting: () => boolean }} `named`: the folders last named to the main process; `waiting`:
- *   a further scan of its own is due
+ * @returns {{ named: () => string[], waiting: () => boolean, scheduleAgain: (opts?: { reset?: boolean }) => boolean }} `named`:
+ *   the folders last named to the main process; `waiting`: a further scan of its own is due; `scheduleAgain`: queue the next retry
  */
 export function startLibraryWatch ({ bridge, roots, scan, onSettings = () => {}, againMs = SCAN_AGAIN_MS }) {
   let named = null
@@ -40,6 +40,14 @@ export function startLibraryWatch ({ bridge, roots, scan, onSettings = () => {},
   // Further scans of its own, for what a scan could not find out: `tried` counts them since the folders last changed.
   let tried = 0
   let timer = null
+  const scheduleAgain = ({ reset = false } = {}) => {
+    if (scanning || timer) return false
+    if (reset) tried = 0
+    if (tried >= againMs.length) return false
+    timer = setTimeout(() => { timer = null; changed() }, againMs[tried++])
+    timer.unref?.()
+    return true
+  }
   const changed = async () => {
     if (scanning) { again = true; return }
     scanning = true
@@ -53,14 +61,11 @@ export function startLibraryWatch ({ bridge, roots, scan, onSettings = () => {},
     } finally {
       scanning = false
     }
-    if (unknown && tried < againMs.length) {
-      timer = setTimeout(() => { timer = null; changed() }, againMs[tried++])
-      timer.unref?.()
-    }
+    if (unknown) scheduleAgain()
   }
   // The folders changed: the count of its own further scans starts over.
   try { bridge.onLibraryFoldersChanged?.(() => { tried = 0; changed() }) } catch (_) {}
   name()
   try { onSettings(name) } catch (_) {}
-  return { named: () => named || [], waiting: () => !!timer }
+  return { named: () => named || [], waiting: () => !!timer, scheduleAgain }
 }

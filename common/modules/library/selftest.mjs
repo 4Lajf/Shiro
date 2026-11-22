@@ -2,6 +2,7 @@
  * Run: node --experimental-default-type=module common/modules/library/selftest.mjs
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import {
   barWidths,
   resolveAiredCount,
@@ -668,5 +669,20 @@ ok('scan memory: after a scan the new no-match files are added, matched and dele
   assert.equal(deletedDescription({}), undefined)
   passed++
 }
+
+// 11.26: scan skips immediate AniList lookups when lookupUncertain() is already true, scanLibraryOnOpen schedules
+// the 2-minute folderWatch retry on noAnswer > 0, and hand-queued torrents resolve delivery / trigger post-download scan.
+ok('11.26: uncertain scan defers lookup and open/post-download scans wire folderWatch retry', () => {
+  const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+  const scanSrc = read('./scan.js')
+  const indexSrc = read('./index.js')
+  const releaseSrc = read('../../modals/torrent/components/ReleaseSearch.svelte')
+  const torrentSrc = read('../torrent.js')
+  assert.match(scanSrc, /let uncertain = lookupUncertain\(\)[\s\S]*if \(uncertain\) \{ noAnswer\+\+; unmatched\+\+; continue \}[\s\S]*AnimeResolver\.resolveFileAnime/, 'scan skips immediate network call when lookupUncertain() is already true')
+  assert.match(indexSrc, /libraryWatch = startLibraryWatch\(/, 'initLibrary retains the folderWatch handle')
+  assert.match(indexSrc, /if \(noAnswer > 0\) libraryWatch\?\.scheduleAgain\?\.\(\{ reset: true \}\)/, 'scanLibraryOnOpen wires noAnswer > 0 to folderWatch.scheduleAgain')
+  assert.match(releaseSrc, /served = await handQueueDelivery\(result\)/, 'ReleaseSearch queue resolves missing delivery from served answer / pick')
+  assert.match(torrentSrc, /notifyDownloadFinished/, 'torrent completion triggers quiet library scan')
+})
 
 if (!process.exitCode) console.log(`\n${passed} passed`)

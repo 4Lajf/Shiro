@@ -342,6 +342,7 @@ connectTorrentPort().then(() => {
     const torrents = cache.getEntry(caches.GENERAL, 'seedingTorrents') || []
     if (!torrents.includes(detail)) cache.setEntry(caches.GENERAL, 'seedingTorrents', Array.from(new Set([...torrents, detail])))
     deduplicate(detail, 'stagingTorrents', 'completedTorrents')
+    import('@/modules/library/index.js').then(({ notifyDownloadFinished }) => notifyDownloadFinished?.()).catch(() => {})
   })
 
   TORRENT.onComplete(detail => {
@@ -356,6 +357,7 @@ connectTorrentPort().then(() => {
     deduplicate(detail?.infoHash, 'stagingTorrents', 'seedingTorrents')
     if (equalsIgnoreCase(loadedTorrent.value?.infoHash, detail.infoHash)) loadedTorrent.update(() => ({}))
     completedTorrents.update(prev => [detail, ...prev.filter(torrent => !equalsIgnoreCase(torrent.infoHash, detail.infoHash))])
+    import('@/modules/library/index.js').then(({ notifyDownloadFinished }) => notifyDownloadFinished?.()).catch(() => {})
   })
 
   TORRENT.onCompletedStats(detail => {
