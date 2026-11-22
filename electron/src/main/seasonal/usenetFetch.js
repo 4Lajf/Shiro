@@ -43,7 +43,7 @@ const LOGIN_RETRY_MS = 1_000
  */
 export const FAILURE_TEXT = {
   no_provider: 'No Usenet account is set up.',
-  no_folder: 'Choose a download folder first: Settings → Client → Download Location.',
+  no_folder: 'Choose a download folder first: Settings → Client → Download location.',
   login_refused: 'Your Usenet server refused the login. Check the user name and password.',
   incomplete: 'Parts of this download are no longer on your Usenet server.',
   corrupt: 'Part of this download arrived damaged.',
