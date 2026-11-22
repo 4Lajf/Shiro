@@ -143,9 +143,9 @@ export function flattenUserLists (res) {
  *
  * @returns {Promise<Record<string, any[]>>}
  */
-export async function loadLibraryLists () {
+export async function loadLibraryLists ({ force = false } = {}) {
   const { default: Helper } = await import('@/modules/providers/helper.js')
-  const res = await Helper.userLists({})
+  const res = await Helper.userLists(force ? { force: true } : {})
   Helper.requireUserListBuckets(res)
   const lists = flattenUserLists(res)
   return res?.data?.MediaList ? aniListLibraryLists(lists) : lists

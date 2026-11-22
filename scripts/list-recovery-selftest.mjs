@@ -3,6 +3,7 @@
 // minutes when AniList answered the list with nothing. This counts the fetches.
 // Run: node --experimental-default-type=module scripts/list-recovery-selftest.mjs
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { createListRecovery, RECOVERY_PAUSES_MS } from '../common/modules/providers/listRecovery.js'
 
 const good = { data: { MediaListCollection: { lists: [] } } }
@@ -92,6 +93,33 @@ assert.deepEqual(RECOVERY_PAUSES_MS, [30_000, 60_000, 120_000, 300_000, 900_000]
   const c = recovery.recover(); await tick(); await answer()
   assert.equal(await c, good)
   assert.equal(fetches(), 2)
+}
+
+// 5. Explicit manual retry (`recover({ force: true })`) bypasses active backoff pause (11.21) while still coalescing with an in-flight recovery.
+{
+  const { recovery, fetches, answer } = setUp([empty, good])
+  let c = recovery.recover(); await tick(); await answer(); assert.equal(await c, empty)
+  assert.ok(recovery.state().waitMs > 0, 'backoff is active after failure')
+  // Unforced call during backoff returns cached failure without fetching.
+  assert.equal(await recovery.recover(), empty)
+  assert.equal(fetches(), 1)
+  // Forced call during active backoff fetches immediately; concurrent calls coalesce on the same fetch.
+  const forced = recovery.recover({ force: true })
+  const concurrent = recovery.recover({ force: true })
+  await tick()
+  assert.equal(fetches(), 2, 'force: true bypasses backoff pause')
+  assert.equal(recovery.state().running, true)
+  await answer()
+  assert.equal(await forced, good)
+  assert.equal(await concurrent, good)
+  assert.deepEqual(recovery.state(), { failures: 0, running: false, waitMs: 0 }, 'forced success clears backoff state')
+}
+// 6. Wiring: LibraryPage Try again -> loadLibraryLists({ force }) -> Helper.userLists({ force: true }) -> recover({ force }).
+{
+  const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+  assert.match(read('common/routes/library/LibraryPage.svelte'), /on:click=\{\(\) => refreshLists\(true\)\}>Try again<\/button>/)
+  assert.match(read('common/modules/library/lists.js'), /loadLibraryLists \(\{ force = false \} = \{\}\)/)
+  assert.match(read('common/modules/providers/helper.js'), /recover\(\{ force: !!variables\?\.force \}\)/)
 }
 
 console.log('list-recovery selftest: PASS')

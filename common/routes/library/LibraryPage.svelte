@@ -82,7 +82,7 @@
     narrow = typeof window !== 'undefined' && window.innerWidth < 960
   }
 
-  async function refreshLists () {
+  async function refreshLists (force = false) {
     if (!hasList()) {
       loadingLists = false
       return
@@ -94,7 +94,7 @@
       else {
         // Ensure scoreFormat is available before cards render (converts POINT_10 → user metric).
         await ensureAniListScoreFormat()
-        lists = await loadLibraryLists()
+        lists = await loadLibraryLists({ force })
       }
     } catch (err) {
       listsError = err
@@ -547,7 +547,7 @@
     {:else if listsError}
       <div class='text-muted py-40 text-center'>
         <div class='mb-15'>Could not load your lists. Check your connection and try again.</div>
-        <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' on:click={refreshLists}>Try again</button>
+        <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' on:click={() => refreshLists(true)}>Try again</button>
       </div>
     {:else}
       <!-- Space on disk: what the Library's shows take (each file once), each drive's free space, and downloads no show claims

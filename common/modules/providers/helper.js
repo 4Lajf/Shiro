@@ -168,7 +168,7 @@ export default class Helper {
       if (!useCached) return userListAnswer(res)
       // Live store can hold a failed/empty payload after a bad fetch: one recovery for every caller, with a growing pause after a
       // failed one (listRecovery.js). Each caller fetching for itself made 95 to 217 list requests in one to four minutes.
-      const fresh = await this.listRecovery(client, defaultSort).recover()
+      const fresh = await this.listRecovery(client, defaultSort).recover({ force: !!variables?.force })
       if (this.hasUserListData(fresh)) client.userLists.value = Promise.resolve(fresh)
       return userListAnswer(fresh)
     })

@@ -19,7 +19,7 @@ export const RECOVERY_PAUSES_MS = [30_000, 60_000, 120_000, 300_000, 900_000]
 
 /**
  * @param {{ fetchFresh: () => Promise<any>, hasData: (res: any) => boolean, now?: () => number, pauses?: number[] }} o
- * @returns {{ recover: () => Promise<any>, reset: () => void, state: () => { failures: number, running: boolean, waitMs: number } }}
+ * @returns {{ recover: (opts?: { force?: boolean }) => Promise<any>, reset: () => void, state: () => { failures: number, running: boolean, waitMs: number } }}
  */
 export function createListRecovery ({ fetchFresh, hasData, now = Date.now, pauses = RECOVERY_PAUSES_MS }) {
   /** @type {Promise<any> | null} */
@@ -32,9 +32,9 @@ export function createListRecovery ({ fetchFresh, hasData, now = Date.now, pause
   const waitMs = () => (failed ? Math.max(0, failedAt + pause() - now()) : 0)
   const again = () => (failed && 'error' in failed ? Promise.reject(failed.error) : Promise.resolve(failed?.answer))
   return {
-    recover () {
+    recover ({ force = false } = {}) {
       if (running) return running
-      if (failed && waitMs() > 0) return again()
+      if (!force && failed && waitMs() > 0) return again()
       running = Promise.resolve().then(fetchFresh).then((answer) => {
         if (hasData(answer)) {
           failed = null
