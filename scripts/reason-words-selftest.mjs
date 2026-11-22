@@ -55,4 +55,15 @@ assert.equal(decisionReasonText('index_looking'), 'Shiru was still looking for d
 assert.equal(eventReasonInfo({ status: 'skipped', reason: 'index_looking', detail: { status: 'looking', transient: true } }).label, 'Still looking for downloads')
 assert.notEqual(reasonLabel('index_looking'), reasonLabel('index_busy'))
 
+// 4.4 (R456): an upload under a known group's name held back by the 14-day wait (the server's `trusted_upload_expected`) shows the same label as the server, not the fallback.
+assert.equal(reasonLabel('trusted_upload_expected'), 'New upload held back')
+assert.equal(reasonInfo('trusted_upload_expected').summary, "An upload under a known group's name came from an uploader the site does not mark as trusted, and the episode is less than 14 days old, so Shiru does not download it automatically yet.")
+assert.equal(decisionReasonText('trusted_upload_expected'), 'New upload held back')
+assert.equal(eventReasonInfo({ status: 'failed', reason: 'trusted_upload_expected', detail: { served: true } }).label, 'New upload held back')
+{
+  const served = servedDeliveryFor({ answer: { delivered: null, pass: false, failureReason: 'trusted_upload_expected', retry: { transient: false } }, rows: [] })
+  assert.equal(served.reason, 'trusted_upload_expected')
+  assert.equal(reasonLabel(served.reason), 'New upload held back', 'a served answer with this reason shows its words, not the fallback')
+}
+
 console.log('reason-words selftest: ok')

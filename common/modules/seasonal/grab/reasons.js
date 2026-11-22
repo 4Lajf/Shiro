@@ -41,6 +41,13 @@ const REASONS = {
     label: 'Only from uploaders not marked as trusted',
     summary: 'So far only uploaders who are not marked as trusted have this episode, so it was not downloaded automatically.'
   },
+  // An upload under a known group's name from an uploader the site does not mark as trusted, held back while the episode is under
+  // 14 days old (open work 4.4; the server's p4-4-4-sentences build). Label matches the server's ('New upload held back', R456);
+  // plain sentence in the app's own voice (R71), listed for the owner to correct.
+  trusted_upload_expected: {
+    label: 'New upload held back',
+    summary: "An upload under a known group's name came from an uploader the site does not mark as trusted, and the episode is less than 14 days old, so Shiru does not download it automatically yet."
+  },
   // The code is Nyaa's own flag name; the words say what the flag means.
   remake: {
     label: 'Only re-encodes',
