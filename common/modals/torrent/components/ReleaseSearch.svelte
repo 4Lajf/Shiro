@@ -898,8 +898,7 @@
     starting = true
     try { served = await handQueueDelivery(result) } catch { served = null }
     const asked = { media: search?.media, episode: search?.episode }
-    let payload
-    try { payload = await clickedRowPayload(result) } finally { starting = false }
+    const payload = await clickedRowPayload(result).finally(() => { starting = false })
     if (!payload.id) { startError = `${payload.error || 'rejected'} (${result.hash || 'no hash'}, ${result.link || 'no link'})`; return rowNotStarted() }
     linkAnsweredWrong(payload)
     stage(payload.id, asked, result.hash, undefined, served?.episodes, served?.opts)
@@ -1243,7 +1242,7 @@
       <!-- The section tabs share the controls' row (owner 2026-11-02: "the 3 levels of buttons 2 is fine but not 3"; 14 Nov, R8: the
            filter box is the first row, so the tabs never take a row of their own): the ones that don't fit go into "More" (tabsRow.js). -->
       {#if sectionTabs.length > 1}
-        <div class='section-tabs d-flex flex-nowrap align-items-center' role='tablist'>
+        <div class='section-tabs d-flex flex-nowrap align-items-center' class:tab-folded={allTabsFolded} data-folded={allTabsFolded ? 'true' : undefined} role='tablist'>
           {#each sectionTabs as t (t.id)}
             <button type='button' role='tab' data-tab={t.id} aria-selected={tab === t.id} class='form-control control pointer text-nowrap section-tab' class:bg-dark-very-light={tab !== t.id} class:active={tab === t.id} class:tab-overflowed={hiddenTabs.includes(t.id)} tabindex={hiddenTabs.includes(t.id) ? -1 : 0} aria-hidden={hiddenTabs.includes(t.id) || undefined} on:click={(e) => selectTab(t.id, e)}>
               {t.label}<span class='tab-count'>{t.count}</span>
@@ -1251,7 +1250,7 @@
           {/each}
           <!-- Always rendered so it can be measured; shown only while some tabs are in it. At narrow widths when even one tab + More
                would overflow, all tabs fold into this single dropdown showing the active tab name (11.34). -->
-          <div class='tab-more' class:tab-overflowed={!moreItems.length} class:tab-folded={allTabsFolded} data-folded={allTabsFolded ? 'true' : undefined}>
+          <div class='tab-more' class:tab-overflowed={!moreItems.length}>
             <NestedDropdown direction={allTabsFolded ? 'bottom' : 'left'} panelHeightPadding={6.5} compact alignStart={true} {containerEl} items={moreItems}>
               <button type='button' class='form-control control pointer text-nowrap section-tab tab-more-btn' class:bg-dark-very-light={!allTabsFolded} class:active={allTabsFolded} tabindex={moreItems.length ? 0 : -1}>
                 <span class='tab-more-label'>{allTabsFolded ? (activeTab?.label || 'More') : 'More'}</span>{#if allTabsFolded && activeTab}<span class='tab-count flex-shrink-0'>{activeTab.count}</span>{/if}<ChevronDown class='flex-shrink-0' size='1.6rem' />
