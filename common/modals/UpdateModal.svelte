@@ -102,10 +102,23 @@
   setInterval(() => COMMON.checkForUpdates(updateChannel.value), 60 * 60_000).unref?.()
 </script>
 <script>
-  $: $updateState === 'ready' && modal.open(modal.UPDATE_PROMPT)
-  $: ($updateState === 'up-to-date' || $updateState === 'downloading') && close()
+  /**
+   * The UI Kit's update window scene (R339, common/routes/showcase/updateWindow.js): the one state it shows, in place of the app's
+   * own update state; the window is then always open and touches nothing of the app's (no settings, no install, no events). The app
+   * leaves it unset.
+   * @type {null | { version: string, current?: string, changelog: any, android?: boolean, manualInstall?: boolean, platform?: any, state?: string, updating?: boolean, progress?: number }}
+   */
+  export let kit = null
+  $: view = kit
+    ? { current: version, android: false, manualInstall: false, platform: platformInfo, state: 'ready', updating: false, progress: 0, ...kit }
+    : { version: $updateVersion, current: version, android: SUPPORTS.isAndroid, manualInstall, platform: platformInfo, state: $updateState, updating, progress: $updateProgress }
+  /** @param {string} v */
+  const notesOf = (v) => (kit ? Promise.resolve(kit.changelog) : getChangelog(v))
+
+  $: !kit && $updateState === 'ready' && modal.open(modal.UPDATE_PROMPT)
+  $: !kit && ($updateState === 'up-to-date' || $updateState === 'downloading') && close()
   $: updating = false
-  $: isNightlyVersion = $updateVersion && semver.prerelease($updateVersion)
+  $: isNightlyVersion = view.version && semver.prerelease(view.version)
   let updatePromise = createDeferred()
 
   /**
@@ -113,7 +126,7 @@
    * @param {boolean} ignored Whether update was explicitly ignored by user
    */
   function close(ignored = false) {
-    if (updating) return
+    if (updating || kit) return
     if (ignored) {
       $updateState = 'ignored'
       settings.value.updateVersion = updateVersion.value
@@ -123,7 +136,7 @@
 
   /** Confirms and initiates the update installation process. */
   function confirm() {
-    if (updating) return
+    if (updating || kit) return
     updating = true
     updatePromise = createDeferred()
     const id = toast.loading(manualInstall ? 'Opening Download' : SUPPORTS.isAndroid ? 'Downloading Update' : 'Preparing Update', { duration: Infinity, description: manualInstall ? 'Opening the download page in your browser...' : SUPPORTS.isAndroid ? 'Please wait while the latest version is downloaded...' : 'Please wait while the update is applied. The app will restart automatically...' })
@@ -141,7 +154,7 @@
   }
 
   // Refused while the viewer waits for the install: the waiting note becomes the sentence. Refused before that: the sentence alone.
-  $: if ($updateRefused) {
+  $: if (!kit && $updateRefused) {
     const sentence = $updateRefused
     $updateRefused = null
     if (updating) {
@@ -151,7 +164,7 @@
     } else toast.error(sentence, { duration: 15_000 })
   }
 
-  COMMON.onUpdateAborted((aborted) => {
+  if (!kit) COMMON.onUpdateAborted((aborted) => {
     if (!updating) return
     updating = false
     $updateProgress = 0
@@ -162,15 +175,15 @@
   const deliveryText = 'This update was delivered directly from the GitHub release. If you originally downloaded this app from F-Droid or IzzyOnDroid, note that updating through this method bypasses the extra review and screening normally conducted by those platforms.'
 </script>
 
-<SoftModal class='m-0 d-flex flex-column bg-very-dark scrollbar-none vp-md-wh-4-3 border-md w-full h-full rounded-md-10 p-md-mwh-safe-area' css='z-105 m-0 p-0 modal-soft-ellipse' innerCss='m-0 p-0' showModal={$modal[modal.UPDATE_PROMPT]} close={() => {}} id={modal.UPDATE_PROMPT}>
-  <div class='update-header bg-very-dark px-20 px-md-40 mt-md-15 mb-1 pb-15 border-bottom' class:mt-15={!SUPPORTS.isAndroid}>
+<SoftModal class='m-0 d-flex flex-column bg-very-dark scrollbar-none vp-md-wh-4-3 border-md w-full h-full rounded-md-10 p-md-mwh-safe-area' css='z-105 m-0 p-0 modal-soft-ellipse' innerCss='m-0 p-0' showModal={kit ? true : $modal[modal.UPDATE_PROMPT]} close={() => {}} id={kit ? 'kit_update_prompt' : modal.UPDATE_PROMPT}>
+  <div class='update-header bg-very-dark px-20 px-md-40 mt-md-15 mb-1 pb-15 border-bottom' class:mt-15={!view.android}>
     <div class='text-muted w-full mt-20 mt-md-0'>
       <div class='d-flex align-items-center mb-10'>
         <Sparkles class='mr-15 text-white' size='3.6rem' strokeWidth='2'/>
         <div class='update-container'>
           <h3 class='font-weight-bold text-white font-scale-34 mb-0 d-flex align-items-center'>Update Available</h3>
           <div class='d-flex mt-5'>
-            <span class='font-scale-18 text-muted'>v{$updateVersion}</span>
+            <span class='font-scale-18 text-muted'>v{view.version}</span>
             <span class='badge nightly-badge ml-15 d-none align-items-center justify-content-center font-weight-semi-bold text-white font-scale-12' class:d-flex={isNightlyVersion}>
               <Flame size='1.4rem' class='mr-5'/>
               <span class=''>NIGHTLY</span>
@@ -178,7 +191,7 @@
           </div>
         </div>
       </div>
-      {#await getChangelog($updateVersion)}
+      {#await notesOf(view.version)}
         <div class='skeloader rounded w-120 h-20 bg-ske'/>
       {:then changelog}
         {#if changelog?.entry}
@@ -189,17 +202,17 @@
       {/await}
     </div>
   </div>
-  {#await getChangelog($updateVersion)}
+  {#await notesOf(view.version)}
     <UpdatelogSk {deliveryText} />
   {:then changelog}
-    {@const isLesser = changelog?.preVersion && semver.lt(version, changelog.preVersion)}
+    {@const isLesser = changelog?.preVersion && semver.lt(view.current, changelog.preVersion)}
     <div class='pt-20 px-20 px-md-40 overflow-y-auto'>
       {#if isNightlyVersion}
         <div class='nightly-box mb-5 p-15 rounded-2 d-flex align-items-start'>
           <TriangleAlert class='mr-10 flex-shrink-0' size='2rem' />
           <div>
             <strong class='d-block mb-5'>Nightly Build</strong>
-            <div>This pre-release version may contain experimental features and bugs, use at your own risk. {!semver.prerelease(version) ? 'You are currently on a stable release, once updated you will not be able to downgrade.' : ''}</div>
+            <div>This pre-release version may contain experimental features and bugs, use at your own risk. {!semver.prerelease(view.current) ? 'You are currently on a stable release, once updated you will not be able to downgrade.' : ''}</div>
             <div class='mt-10' class:d-none={!isLesser}>It looks like you're upgrading from an earlier version, consider checking out the <span class='custom-link' use:click={() => COMMON.openURI('https://github.com/4Lajf/Shiru/releases')}>previous release notes</span></div>
           </div>
         </div>
@@ -211,20 +224,20 @@
           <span>It looks like you're upgrading from an earlier version, consider checking out the <span class='custom-link' use:click={() => COMMON.openURI('https://github.com/4Lajf/Shiru/releases')}>previous release notes</span>.</span>
         </div>
       </div>
-      {#if manualInstall}
+      {#if view.manualInstall}
         <div class='manual-install-box p-15 rounded-2 d-flex align-items-start'>
           <CloudAlert class='mr-10 flex-shrink-0' size='2rem' />
           <div>
             <strong class='d-block mb-5'>Manual Update Required</strong>
-            {#if platformInfo.flatpak}
+            {#if view.platform.flatpak}
               <div>This app is running as a Flatpak, automatic updates are not supported directly in the app. You can manually download and install the new version directly from the releases page.</div>
-            {:else if platformInfo.platform === 'darwin'}
+            {:else if view.platform.platform === 'darwin'}
               <div>Automatic updates are not supported on macOS at this time. You can manually download and install the new version directly from the releases page.</div>
             {/if}
           </div>
         </div>
       {/if}
-      <hr class='my-20' class:d-none={!isNightlyVersion && !isLesser && !manualInstall}/>
+      <hr class='my-20' class:d-none={!isNightlyVersion && !isLesser && !view.manualInstall}/>
       <span>Consider <span class='custom-link' use:click={donatePressed}>donating on GitHub</span> to help support future Shiru development.</span>
       <hr class='my-20'/>
       {#if changelog?.entry?.body?.trim().length}
@@ -247,15 +260,15 @@
         </div>
       {/if}
       <div class='mt-10 mb-20'><span class='custom-link font-weight-bold d-flex' class:d-none={!changelog?.entry?.url} use:click={() => COMMON.openURI(changelog.entry.url)}>View on GitHub <ExternalLink class='ml-10' size='1.8rem' /></span></div>
-      <div class='mt-30 mb-20 font-italic' class:d-none={!SUPPORTS.isAndroid}>{deliveryText}</div>
+      <div class='mt-30 mb-20 font-italic' class:d-none={!view.android}>{deliveryText}</div>
     </div>
   {:catch}
     <UpdatelogSk {deliveryText} />
   {/await}
   <div class='mt-auto border-top px-40'>
     <div class='d-flex my-20 flex-column-reverse flex-md-row font-enlarge-14 gap-10'>
-      <button class='btn btn-close font-weight-bold rounded-2 w-full py-10 h-auto py-md-2 w-md-auto px-md-30' type='button' disabled={updating} on:click={() => close(true)}>Not now</button>
-      <button class='btn btn-secondary update-button position-relative overflow-hidden border-0 text-dark font-weight-bold ml-md-auto rounded-2 w-full py-10 h-auto py-md-2 w-md-auto px-md-30' type='button' disabled={updating} on:click={confirm} style={updating && $updateProgress > 0 ? `--update-progress: ${$updateProgress}%` : ''}>{manualInstall ? 'Manually Download' : SUPPORTS.isAndroid && $updateState !== 'aborted' ? (!updating ? 'Download' : 'Downloading...') : (!updating ? 'Update' : 'Updating...')}</button>
+      <button class='btn btn-close font-weight-bold rounded-2 w-full py-10 h-auto py-md-2 w-md-auto px-md-30' type='button' disabled={view.updating} on:click={() => close(true)}>Not now</button>
+      <button class='btn btn-secondary update-button position-relative overflow-hidden border-0 text-dark font-weight-bold ml-md-auto rounded-2 w-full py-10 h-auto py-md-2 w-md-auto px-md-30' type='button' disabled={view.updating} on:click={confirm} style={view.updating && view.progress > 0 ? `--update-progress: ${view.progress}%` : ''}>{view.manualInstall ? 'Manually Download' : view.android && view.state !== 'aborted' ? (!view.updating ? 'Download' : 'Downloading...') : (!view.updating ? 'Update' : 'Updating...')}</button>
     </div>
   </div>
 </SoftModal>
