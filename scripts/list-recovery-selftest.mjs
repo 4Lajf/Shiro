@@ -119,7 +119,7 @@ assert.deepEqual(RECOVERY_PAUSES_MS, [30_000, 60_000, 120_000, 300_000, 900_000]
   const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
   assert.match(read('common/routes/library/LibraryPage.svelte'), /on:click=\{\(\) => refreshLists\(true\)\}>Try again<\/button>/)
   assert.match(read('common/modules/library/lists.js'), /loadLibraryLists \(\{ force = false \} = \{\}\)/)
-  assert.match(read('common/modules/providers/helper.js'), /recover\(\{ force: !!variables\?\.force \}\)/)
+  assert.match(read('common/modules/providers/helper.js'), /recover\(\{ force: true \}\)/)
 }
 
 console.log('list-recovery selftest: PASS')
