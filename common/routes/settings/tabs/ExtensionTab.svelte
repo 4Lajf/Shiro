@@ -156,7 +156,7 @@
       <div class='input-group mb-10 w-200 mw-full'>
         <input id='torrent-provider-{i}' type='text' list='torrent-provider-list-{i}' class='w-400 form-control mw-full bg-dark text-truncate' placeholder={'Crunchyroll'} autocomplete='off' bind:value={settings.torrentProvider[i]} />
         <div class='input-group-append'>
-          <button type='button' use:click={() => { settings.torrentProvider.splice(i, 1); settings.torrentProvider = settings.torrentProvider }} class='btn btn-danger btn-square input-group-append px-5 d-flex align-items-center'><Trash2 size='1.8rem' /></button>
+          <button type='button' aria-label='Remove service' use:click={() => { settings.torrentProvider.splice(i, 1); settings.torrentProvider = settings.torrentProvider }} class='btn btn-danger input-group-append px-10 d-flex align-items-center text-nowrap'><Trash2 size='1.8rem' /><span class='ml-5'>Remove</span></button>
         </div>
       </div>
     {/each}
@@ -316,13 +316,14 @@
                                   <div class='input-group-append'>
                                     <button
                                         type='button'
-                                        class='btn btn-danger btn-square input-group-append px-5 d-flex align-items-center'
+                                        aria-label='Remove option'
+                                        class='btn btn-danger input-group-append px-10 d-flex align-items-center text-nowrap'
                                         on:click={() => {
                                           const current = [...currentValues]
                                           current.splice(i, 1)
                                           setSettingValue(key, fieldKey, current)
                                         }}>
-                                      <Trash2 size='1.8rem' />
+                                      <Trash2 size='1.8rem' /><span class='ml-5'>Remove</span>
                                     </button>
                                   </div>
                                 </div>

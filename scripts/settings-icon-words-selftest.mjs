@@ -13,6 +13,8 @@ const cases = [
   ['tabs/PlayerTab.svelte', 'Clear'],
   ['tabs/ClientTab.svelte', 'Use the default folder'],
   ['tabs/InterfaceTab.svelte', 'Reset'],
+  ['tabs/InterfaceTab.svelte', 'Remove'],
+  ['tabs/ExtensionTab.svelte', 'Remove'],
   ['components/LibraryFoldersSetting.svelte', 'Remove']
 ]
 for (const [file, words] of cases) {
@@ -20,6 +22,12 @@ for (const [file, words] of cases) {
   assert.ok(src.includes(`<span class='ml-5'>${words}</span></button>`) || src.includes(`<span class='ml-5'>${words}</span>\n`) || src.includes(`<span class='ml-5'>${words}</span>\r\n`), `${file}: "${words}" is on the button`)
   assert.ok(!src.includes(`title='${words}'`), `${file}: "${words}" is no longer a hover-only name`)
 }
-// Each of the five is no longer a square picture (the Interface tab's feed and section rows keep theirs: they have no words yet).
-for (const [file, words] of cases) assert.ok(!new RegExp(`btn-square[^>]*>\s*<[A-Z][A-Za-z0-9]* size='1.8rem' /><span class='ml-5'>${words}<`).test(read(file)), `${file}: "${words}" is not a square picture`)
+// Every button is no longer a square picture, and no icon-only input-group delete button remains in InterfaceTab or ExtensionTab (11.5).
+for (const [file, words] of cases) assert.ok(!new RegExp(`btn-square[^>]*>\\s*<[A-Z][A-Za-z0-9]* size='1.8rem' /><span class='ml-5'>${words}<`).test(read(file)), `${file}: "${words}" is not a square picture`)
+for (const [file, expected] of [['tabs/InterfaceTab.svelte', 2], ['tabs/ExtensionTab.svelte', 2]]) {
+  const src = read(file)
+  const labelledTrashCount = (src.match(/<Trash2 size='1\.8rem' \/><span class='ml-5'>Remove<\/span>/g) || []).length
+  assert.equal(labelledTrashCount, expected, `${file}: expected ${expected} labelled Remove buttons`)
+  assert.doesNotMatch(src, /<button\b[^>]*btn-square[^>]*>[\s\S]{0,120}<Trash2\b/, `${file}: no square icon-only <button> with Trash2`)
+}
 console.log(`settings-icon-words selftest: ok (${cases.length} buttons)`)
