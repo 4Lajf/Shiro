@@ -70,6 +70,7 @@
   import { resetNotifications } from '@/modules/notification/manager.js'
   import ChangelogTab from '@/routes/settings/tabs/ChangelogTab.svelte'
   import ConfirmButton from '@/components/inputs/ConfirmButton.svelte'
+  import LocalListCard from '@/components/localList/LocalListCard.svelte' // R344: the list kept on this PC
   import { extensionManager } from '@/modules/extensions/manager.js'
   import { modal } from '@/modules/navigation.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
@@ -156,6 +157,8 @@
     <label for='offline-sync'>{settings.offlineSync ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
+
+<LocalListCard />
 
 <SettingCard title='Pop-up messages' description='Which pop-up messages the app shows.'>
   <select class='form-control bg-dark mw-220 w-220 text-truncate' bind:value={settings.toasts}>

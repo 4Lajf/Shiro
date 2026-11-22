@@ -14,6 +14,7 @@
 import { mediaCache } from '@/modules/cache.js'
 import { isAuthorized } from '@/modules/settings.js'
 import { createLocalList, MAL_STATUS } from './localList.js'
+import { askBeforeSignIn as ask } from './words.js'
 
 const KEY = 'shiru.localList'
 
@@ -86,3 +87,11 @@ export const localClient = {
 export const hasList = () => !!isAuthorized() || localList.entries().length > 0
 /** A show can be put on a list: always (signed out, on this device). */
 export const keepsList = () => true
+
+/**
+ * Before a sign-in to AniList or MyAnimeList opens (ProfilesModal.svelte): signed out with a list kept on this PC, the warning asks
+ * first (words.js; R344: "a warning that signing in to anilist or mal (while signing in) will replace your local history (but still
+ * keep it if you decided to sign out so it's not lost)"). True to go on.
+ * @param {'AniList' | 'MyAnimeList'} service
+ */
+export const askBeforeSignIn = (service) => ask(service, { signedIn: isAuthorized(), kept: localList.entries().length })

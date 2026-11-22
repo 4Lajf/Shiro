@@ -11,6 +11,8 @@
   import { modal } from '@/modules/navigation.js'
   import { COMMON } from '@/modules/bridge.js'
   import { signInGate } from '@/modules/signInGate.js'
+  import { askBeforeSignIn } from '@/modules/localList/index.js' // R344: the warning while a list is kept on this PC
+  import LocalListSignInWarning from '@/components/localList/LocalListSignInWarning.svelte'
 
   const { reactive, init } = createListener(['pa-button', 'p-button', 'custom-switch', 'profile-safe-area'])
   init(true)
@@ -45,11 +47,13 @@
     else sync.value = sync.value.concat(profileID)
   }
 
-  function confirmAnilist() {
+  async function confirmAnilist() {
+    if (!await askBeforeSignIn('AniList')) return
     linkAccount(`https://anilist.co/api/v2/oauth/authorize?client_id=${atob('MjE3ODg=')}&response_type=token`) // Change redirect_url to shiru://alauth
   }
 
-  function confirmMAL() {
+  async function confirmMAL() {
+    if (!await askBeforeSignIn('MyAnimeList')) return
     const state = generateRandomString(10)
     const challenge = generateRandomString(50)
     sessionStorage.setItem(state, challenge)
@@ -97,6 +101,7 @@
       <button type='button' class='btn btn-square d-flex align-items-center justify-content-center mt-20' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
     </div>
   </div>
+  <LocalListSignInWarning />
   <div class='d-flex flex-column align-items-center'>
     {#if $currentProfile}
       <SmartImage class='h-150 rounded-circle' images={[$currentProfile.viewer.data.Viewer['avatar']?.large, $currentProfile.viewer.data.Viewer['avatar']?.medium, $currentProfile.viewer.data.Viewer['picture'], `./${getAvatar($currentProfile.viewer.data.Viewer.id)}`]}/>
