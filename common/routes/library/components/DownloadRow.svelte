@@ -43,7 +43,7 @@
   /** Show seeders / ratio / up speed / etc. */
   export let showAdvanced = false
 
-  const infoHash = data.infoHash
+  $: infoHash = data?.infoHash
 
   function ratioType (ratio, progress) {
     if ((Math.round(ratio * 100) / 100 <= 0 || progress < 1) && !data.incomplete) return 'Downloading'
@@ -297,9 +297,16 @@
   $: activeMenuItems = menuStack[menuStack.length - 1]?.items || menuItems
   $: menuDepth = menuStack.length
 
-  const { init } = createListener([`react-${infoHash}`])
-  onMount(() => init(true))
-  onDestroy(() => init(false, true))
+  let mounted = false
+  let stopListener = null
+  onMount(() => { mounted = true })
+  $: if (mounted) {
+    stopListener?.(false, true)
+    const { init } = createListener(infoHash ? [`react-${infoHash}`] : [])
+    init(true)
+    stopListener = init
+  }
+  onDestroy(() => stopListener?.(false, true))
 
   $: progressPct = data.size && !data.missing_pieces ? Math.min(100, Math.max(0, (data.progress || 0) * 100)) : 0
   $: progressLabel = data.size && !data.missing_pieces ? `${Math.floor(progressPct)}%` : '—'

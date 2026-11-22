@@ -223,7 +223,9 @@
           <div class='torrent-list'>
             {#if foundResults}
               {#if hasLoaded && (!searchText?.length || filteredLoaded)}
-                <TorrentCard data={$loadedTorrent} current={true} {disableRescan} {showAdvanced} />
+                {#key $loadedTorrent.infoHash}
+                  <TorrentCard data={$loadedTorrent} current={true} {disableRescan} {showAdvanced} />
+                {/key}
               {/if}
               {#each filteredStaging as torrent (torrent.infoHash)}
                 <TorrentCard data={torrent} {disableRescan} {showAdvanced} />
