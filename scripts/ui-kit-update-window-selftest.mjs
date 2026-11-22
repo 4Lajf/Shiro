@@ -4,10 +4,14 @@
 // the scene mounts the real window.
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/ui-kit-update-window-selftest.mjs
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync as readRaw } from 'node:fs'
 import { createRequire } from 'node:module'
 import semver from 'semver'
 import { UPDATE_WINDOW_STATES, updateWindowKit } from '../common/routes/showcase/updateWindow.js'
+
+// Read with plain line endings: a Windows checkout (core.autocrlf) has CRLF (review-356).
+/** @param {URL} url @param {'utf8'} enc */
+const readFileSync = (url, enc) => readRaw(url, enc).replace(/\r\n/g, '\n')
 
 const ids = UPDATE_WINDOW_STATES.map((s) => s.id)
 assert.equal(new Set(ids).size, ids.length, 'each state once')
