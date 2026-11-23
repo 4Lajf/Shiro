@@ -194,6 +194,13 @@ export function downloadRowsForResolution (file, resolution) {
   return packed.map((entry) => (Number.isInteger(entry) ? base[entry] : entry)).filter(Boolean)
 }
 
+const rowHash = (r) => String(r?.hash || r?.infoHash || r?.btih || '').toLowerCase()
+const normalizeRowHash = (row) => {
+  if (!isObject(row)) return row
+  const h = rowHash(row)
+  return h && row.hash !== h ? { ...row, hash: h } : row
+}
+
 /**
  * The automatic download's choice laid over the file. The choice is AutoGrab's own (the shared choice rules, run in the app
  * over the rows and stored proofs the file carries: nothing is fetched and nothing is asked of the server); it names a row by
@@ -228,10 +235,16 @@ export function downloadFromChoice (file, choice) {
       unknownSwarm: choice.unknownSwarm,
       detail: choice.detail
     })
-  const cleanRows = rows.map((r) => stripFileRow(r))
-  const recommended = choice.pickRow && !cleanRows.some((r) => (r.hash || r.infoHash) && (r.hash || r.infoHash) === (choice.pickRow.hash || choice.pickRow.infoHash))
-    ? [stripFileRow(choice.pickRow), ...cleanRows]
-    : cleanRows
+  const cleanRows = rows.map((r) => normalizeRowHash(stripFileRow(r)))
+  let recommended = cleanRows
+  if (choice.pickRow) {
+    const pickClean = normalizeRowHash(stripFileRow(choice.pickRow))
+    const pickHash = rowHash(pickClean)
+    const rest = pickHash
+      ? cleanRows.filter((r) => rowHash(r) !== pickHash || (r?.kind === 'nzb') !== (pickClean?.kind === 'nzb'))
+      : cleanRows
+    recommended = [pickClean, ...rest]
+  }
   return {
     sections: {
       recommended,

@@ -552,15 +552,21 @@ export default class App {
     this.timeouts.clear()
     youtubeServer?.close?.()
     try {
-      if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      if (this.mainWindow && !this.mainWindow.isDestroyed() && this.mainWindow.webContents && !this.mainWindow.webContents.isDestroyed()) {
         let flushTimeout
-        await new Promise(resolve => {
-          ipcMain.once('electron:cacheFlushed', resolve)
-          flushTimeout = setTimeout(resolve, 5_000)
-          flushTimeout.unref?.()
-          this.mainWindow.webContents.send('electron:onFlushCache')
-        })
-        clearTimeout(flushTimeout)
+        let onFlushed
+        try {
+          await new Promise(resolve => {
+            onFlushed = resolve
+            ipcMain.once('electron:cacheFlushed', onFlushed)
+            flushTimeout = setTimeout(resolve, 5_000)
+            flushTimeout.unref?.()
+            this.mainWindow.webContents.send('electron:onFlushCache')
+          })
+        } finally {
+          clearTimeout(flushTimeout)
+          if (onFlushed) ipcMain.removeListener('electron:cacheFlushed', onFlushed)
+        }
       }
     } catch {} // The renderer may already be gone during a forced shutdown.
     try {

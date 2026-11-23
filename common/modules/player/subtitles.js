@@ -360,7 +360,7 @@ export default class Subtitles {
     this.parser?.destroy()
     const renderer = this.renderer
     this.renderer = null
-    renderer?.destroy?.()
+    Promise.resolve(renderer?.destroy?.()).catch(() => {})
     this.files = null
     this.video = null
     this.selected = null

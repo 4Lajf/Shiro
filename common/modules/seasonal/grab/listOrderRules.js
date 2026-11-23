@@ -199,8 +199,8 @@ function episodeUpscaleReading (rows) {
 
 /**
  * Resolution rung for one row under the upscale reading (mirrors server modalView.js resolutionRung):
- *  2 = native SD copy on an upscale show (unless it's a downscaled non-curated HD web/bd rip)
- *  1 = matches wanted resolution (or wanted is '' / Any)
+ *  2 = curated best or native SD copy on an upscale show (unless it's a downscaled non-curated HD web/bd rip)
+ *  1 = matches wanted resolution, or curated best (R118), or wanted is '' / Any
  *  0 = another resolution
  * -1 = explicitly named upscale / AI-enhanced
  */
@@ -208,9 +208,9 @@ function rowResolutionRung (r, wanted, hdReading) {
   const title = String(r?.title || r?.name || '')
   if (NAMED_UPSCALE.test(title)) return -1
   const want = String(wanted || '').replace(/p$/i, '')
+  if (want && r?.seadexBest === true) return hdReading === 'upscale' ? 2 : 1
   const parsed = r?.judged?.parseObject || r?.parseObject || null
-  const res = detectResolution(title, parsed)
-  if (hdReading === 'upscale' && (!want || Number(want) >= 720)) {
+  if (hdReading === 'upscale' && want) {
     const pics = statedPicture(title)
     const isSd = pics.has('sd') && !pics.has('hd')
     const src = sourceClassOf(title, parsed)
@@ -218,6 +218,7 @@ function rowResolutionRung (r, wanted, hdReading) {
     if (isSd && !downscaledHd) return 2
   }
   if (!want) return 1
+  const res = detectResolution(title, parsed)
   return res === want ? 1 : 0
 }
 
@@ -258,17 +259,24 @@ function sizeScorePoints (row, episodeMinutes, preferredSizeBand) {
   return band === 'standard' ? 6 : band === 'mini' ? 8 : band === 'tiny' ? 4 : -4
 }
 
-/** Whether a release is trusted for this viewer, and why ('nyaa' | 'seadex' | 'user' | null). */
+/** Whether a release is trusted for this viewer, and why ('seadex' | 'tracker' | 'group' | null). */
 function effectiveTrust (r, file, trustedGroups) {
   const h = hashOf(r)
   const fact = h ? file?.facts?.[h] : null
-  if (fact?.trusted === true || r?.trustedBy === 'nyaa') return { trusted: true, trustedBy: 'nyaa' }
-  if (r?.seadex === true || r?.seadexBest === true || r?.trustedBy === 'seadex') return { trusted: true, trustedBy: 'seadex' }
+  if (r?.seadex === true || r?.seadexBest === true || r?.trustedBy === 'seadex') {
+    return { trusted: true, trustedBy: 'seadex' }
+  }
+  if (fact?.trusted === true || r?.trustedBy === 'tracker' || r?.trustedBy === 'nyaa') {
+    return { trusted: true, trustedBy: 'tracker' }
+  }
   const group = groupOf(r)
   if (group && trustedGroups.length && trustedGroups.some((g) => groupsMatch(g, group))) {
-    return { trusted: true, trustedBy: 'user' }
+    return { trusted: true, trustedBy: 'group' }
   }
-  if (r?.trusted === true && r?.trustedBy !== 'user') return { trusted: true, trustedBy: r?.trustedBy ?? 'nyaa' }
+  if (r?.trusted === true && r?.trustedBy !== 'group' && r?.trustedBy !== 'user') {
+    const by = r?.trustedBy === 'nyaa' ? 'tracker' : (r?.trustedBy || 'tracker')
+    return { trusted: true, trustedBy: by }
+  }
   return { trusted: false, trustedBy: null }
 }
 
@@ -298,6 +306,7 @@ function standingOf (r) {
 
 /** Whether a release's server-computed labels or judged data mark it as a fansub. */
 function isFansubRow (r) {
+  if (r?.fansub === true || r?.groupCategory === 'fansub') return true
   if (r?.ladderSection === 'fansub') return true
   if (Array.isArray(r?.labels) && r.labels.some((l) => l?.cls === 'kind-fansub' || l?.text === 'Fansub')) return true
   return r?.judged?.isFansub === true
@@ -310,6 +319,30 @@ function episodeMinutesOf (file) {
   if (Number.isFinite(d) && d > 0) return d
   if (String(target?.format || '').toUpperCase() === 'MOVIE') return 100
   return 24
+}
+
+/** Size-band rank matching sortEngine.js (in-band closest-to-ceiling, unknown behind in-band, overflow closest-first). */
+function sizeBandRank (band, wantBand) {
+  if (band === 'unknown') return SIZE_BAND_NAMES.length
+  const i = SIZE_BAND_NAMES.indexOf(band)
+  const want = SIZE_BAND_NAMES.indexOf(wantBand)
+  if (i < 0 || want < 0) return SIZE_BAND_NAMES.length
+  if (i <= want) return want - i
+  return SIZE_BAND_NAMES.length + (i - want)
+}
+
+/** Adult-gate stub read from `file.target` / `file.downloadTarget` (`mediaIsAdult`/`mediaGenres` or `isAdult`/`genres`). */
+function targetNsfwStub (file, targetMeta) {
+  const other = targetMeta === file?.target ? (file?.downloadTarget || {}) : (file?.target || {})
+  const isAdult = Boolean(targetMeta.mediaIsAdult ?? targetMeta.isAdult ?? other.mediaIsAdult ?? other.isAdult)
+  const genres = Array.isArray(targetMeta.mediaGenres)
+    ? targetMeta.mediaGenres
+    : Array.isArray(targetMeta.genres)
+      ? targetMeta.genres
+      : Array.isArray(other.mediaGenres)
+        ? other.mediaGenres
+        : (Array.isArray(other.genres) ? other.genres : [])
+  return { id: Number(file?.anilistId || targetMeta.anilistId || other.anilistId || 0), isAdult, genres }
 }
 
 /** Whether a row exceeds the viewer's autoGrabSize ceiling (megabytes units, matching AutoGrab). */
@@ -657,6 +690,13 @@ function rowPatchFor (entry, { ladderSection = null, isBest = false, usenetOn = 
   const overSize = !!(r.seadex && isOverSizeBand(entry.lineRow, ctx.settings.size, ctx.episodeMinutes))
   /** @type {Array<{ text: string, cls: string, title?: string }>} */
   const labels = []
+  if (r.possible?.badge) {
+    labels.push({
+      text: r.possible.badge,
+      cls: r.possible.cls || 'chip-warn',
+      ...(r.possible.why ? { title: r.possible.why } : {})
+    })
+  }
   if (cardType === 'best') labels.push({ text: 'Best', cls: 'chip-good' })
   if (preferredHit) {
     labels.push(groupPref?.source === 'override'
@@ -735,10 +775,7 @@ export function orderListFile (file, viewer = {}) {
 
   // 1. Adult show gate (classifyNsfwMode): adult content off blocks adult works completely.
   const targetMeta = file.target || file.downloadTarget || {}
-  const nsfwMode = classifyNsfwMode(
-    { id: Number(file.anilistId || targetMeta.anilistId || 0), isAdult: !!targetMeta.isAdult, genres: Array.isArray(targetMeta.genres) ? targetMeta.genres : [] },
-    { adult }
-  )
+  const nsfwMode = classifyNsfwMode(targetNsfwStub(file, targetMeta), { adult })
   if (nsfwMode == null) {
     return {
       sections: { recommended: [], usenet: [], foreign: [], possible: [], unseeded: [], unconfirmed: [] },
@@ -873,7 +910,7 @@ export function orderListFile (file, viewer = {}) {
       usenetEntries.push(e)
       continue
     }
-    if (r.possibleReason || r.judged?.possibleMatch || r.wideSection === 'possible') {
+    if (r.possibleReason || r.possible?.badge || r.stale === true || r.judged?.possibleMatch || r.wideSection === 'possible') {
       possibleEntries.push(e)
       continue
     }
@@ -1048,6 +1085,7 @@ export function orderListFile (file, viewer = {}) {
 function proofForHash (file, hash, episode, releaseRow) {
   if (!hash) return { verified: false, files: [], privateOnly: false }
   const proofs = file?.proofs
+  if (proofs === null) return { verified: false, files: [], privateOnly: false }
   if (proofs && typeof proofs === 'object') {
     const exact = proofs[`${hash}|${episode ?? ''}`]
     let check = exact
@@ -1088,13 +1126,12 @@ export function chooseListFileDownload (file, viewer = {}) {
   const adult = settings.adult || 'none'
 
   // 1. Adult show gate.
-  const nsfwMode = classifyNsfwMode(
-    { id: Number(file.anilistId || targetMeta.anilistId || 0), isAdult: !!targetMeta.isAdult, genres: Array.isArray(targetMeta.genres) ? targetMeta.genres : [] },
-    { adult }
-  )
+  const nsfwMode = classifyNsfwMode(targetNsfwStub(file, targetMeta), { adult })
   if (nsfwMode == null) {
     return { pick: null, reason: 'adult_blocked', usenetHeld: false }
   }
+  // Unchecked `.list.json` (`file.proofs === null`): fall back cleanly to POST /rank instead of guessing without proofs.
+  if (file.proofs === null) return null
 
   // 2. Fast-path: default profile with no exclusions/continuity/hand-pick -> server's default pick stands verbatim.
   if (canUseFileDefault(file, viewer) && file.default?.pick) {
@@ -1159,6 +1196,8 @@ export function chooseListFileDownload (file, viewer = {}) {
     const idKey = nzb?.indexer && nzb?.id ? `${nzb.indexer}:${nzb.id}` : String(p.key || p.guid || '')
     if (!idKey || seenNzb.has(idKey)) return
     seenNzb.add(idKey)
+    const ph = hashOf(p)
+    if (ph && file.existence?.[ph] === 'deleted') return
     if (isBlockedAdult(p)) return
     const gFold = foldGroupFamily(groupOf(p))
     if (gFold && blacklist.has(gFold)) return
@@ -1192,7 +1231,16 @@ export function chooseListFileDownload (file, viewer = {}) {
     if (rel?.possibleReason || rel?.judged?.possibleMatch) continue
     if (rel?.language?.foreign === true || rel?.judged?.fallbackLanguage === true) continue
 
-    const merged = rel ? { ...rel, ...raw, hash: h, seadex: !!(rel.seadex || raw.seadex), seadexBest: !!(rel.seadexBest || raw.seadexBest) } : { ...raw, hash: h }
+    const merged = rel
+      ? {
+          ...raw,
+          ...rel,
+          hash: h,
+          parseObject: rel.judged?.parseObject || rel.parseObject || raw.parseObject || null,
+          seadex: !!(rel.seadex || raw.seadex),
+          seadexBest: !!(rel.seadexBest || raw.seadexBest)
+        }
+      : { ...raw, hash: h }
     if (merged.remake && settings.allowRemake === false) continue
 
     const group = groupOf(merged)
@@ -1205,10 +1253,30 @@ export function chooseListFileDownload (file, viewer = {}) {
     const fact = file.facts?.[h] || null
     if (Array.isArray(fact?.dangerousFiles) && fact.dangerousFiles.length > 0) continue
 
-    // Swarm status from file.facts[h] (falls back to row seeders).
-    const swarm = fact?.swarm
-    const seeders = Number.isSafeInteger(fact?.seeders) ? fact.seeders : (Number.isSafeInteger(merged.seeders) ? merged.seeders : null)
-    const measuredZero = swarm?.status === 'measured_zero' || swarm?.ownTrackerZero === true || seeders === 0
+    // Swarm status from file.facts[h] (falls back to row seeders only when fact.swarm is absent).
+    const swarm = fact?.swarm && typeof fact.swarm === 'object' ? fact.swarm : null
+    let seeders = null
+    let measuredZero = false
+    if (swarm) {
+      measuredZero = swarm.status === 'measured_zero' || swarm.ownTrackerZero === true
+      if (measuredZero) {
+        seeders = 0
+      } else if (swarm.status === 'measurement_missing' || swarm.status === 'unmeasured' || swarm.status === 'scrape_failed') {
+        seeders = null
+      } else {
+        const s = Number.isSafeInteger(fact?.tracker?.seeders)
+          ? fact.tracker.seeders
+          : (Number.isSafeInteger(fact?.seeders)
+            ? fact.seeders
+            : (Number.isSafeInteger(rel?.seeders) ? rel.seeders : (Number.isSafeInteger(raw?.seeders) ? raw.seeders : null)))
+        seeders = s != null && s > 0 ? s : null
+      }
+    } else {
+      seeders = Number.isSafeInteger(fact?.seeders)
+        ? fact.seeders
+        : (Number.isSafeInteger(rel?.seeders) ? rel.seeders : (Number.isSafeInteger(raw?.seeders) ? raw.seeders : null))
+      measuredZero = seeders === 0
+    }
     if (measuredZero) { hadDeadOnly = true; continue }
 
     // Proof verification from file.proofs (never guesses without proof!).
@@ -1225,6 +1293,9 @@ export function chooseListFileDownload (file, viewer = {}) {
       sizeIsPerFile: merged.sizeIsPerFile,
       episodesCovered: modalPackSpan(merged, media)
     }
+    const bpe = bytesPerEpisode(lineRow)
+    const rowSizeBand = sizeBand(bpe, episodeMinutes, 'megabytes')
+    const sizeRank = sizePref && SIZE_BAND_NAMES.includes(sizePref) ? sizeBandRank(rowSizeBand, sizePref) : 0
     const overSize = isOverSizeBand(lineRow, sizePref, episodeMinutes)
     const resRung = rowResolutionRung(merged, wanted, hdReading)
     const entry = {
@@ -1243,6 +1314,8 @@ export function chooseListFileDownload (file, viewer = {}) {
       weakSwarm: seeders != null && seeders >= 1 && seeders <= WEAK_SWARM_MAX_SEEDERS ? 1 : 0,
       wrongSeason: contradictsSeason(merged, targetMeta) ? 1 : 0,
       resRung,
+      bpe,
+      sizeRank,
       overSize,
       version: releaseVersionOf(merged.title || merged.name, parsed),
       uploadedMs: Date.parse(String(merged.uploaded || fact?.uploaded || '')) || 0,
@@ -1268,7 +1341,6 @@ export function chooseListFileDownload (file, viewer = {}) {
   }
 
   if (candidates.length) {
-    const hasInBand = candidates.some((c) => !c.overSize)
     const hasHealthy = candidates.some((c) => c.seeders == null || c.seeders >= 4)
     const cmpCtx = {
       settings,
@@ -1300,9 +1372,17 @@ export function chooseListFileDownload (file, viewer = {}) {
           if (ca !== cb) return ca - cb
         }
       }
-      // 4. Size preference (p4-4-6: oversized curated copy yields when an in-band copy exists; taken when it is the only one)
-      if (sizePref && hasInBand && a.overSize !== b.overSize) {
-        return (a.overSize ? 1 : 0) - (b.overSize ? 1 : 0)
+      // 4. Size preference (sortEngine.js:962-1036: in-band closest-to-ceiling standard > mini > tiny,
+      //    unknown behind measured in-band, overflow closest-first with smallest-overshoot when oversized)
+      if (sizePref && SIZE_BAND_NAMES.includes(sizePref)) {
+        if (a.sizeRank !== b.sizeRank) return a.sizeRank - b.sizeRank
+        if (a.sizeRank > SIZE_BAND_NAMES.length) {
+          const sa = a.row?.revisedAway === true ? 1 : 0
+          const sb = b.row?.revisedAway === true ? 1 : 0
+          if (sa !== sb) return sa - sb
+          const bytes = a.bpe - b.bpe
+          if (bytes) return bytes
+        }
       }
       // 5. Trusted first (under 'last')
       if (trustedFirst && a.trusted !== b.trusted) return (b.trusted ? 1 : 0) - (a.trusted ? 1 : 0)

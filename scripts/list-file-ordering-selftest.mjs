@@ -21,6 +21,7 @@ import assert from 'node:assert/strict'
 import { createReleaseIndexClient, listFilePath, LIST_FILE_CACHE_TTL_MS } from '../common/modules/seasonal/grab/releaseIndexClient.js'
 import { loadRankedModal } from '../common/modules/seasonal/grab/rankedModal.js'
 import { orderedList, chosenDownload, viewerOf } from '../common/modules/seasonal/grab/episodeList.js'
+import { downloadFromChoice } from '../common/modules/seasonal/grab/orderedList.js'
 import { orderListFile, chooseListFileDownload, hasSearchOverrides } from '../common/modules/seasonal/grab/listOrderRules.js'
 import { rankedDeliveryFor, foreignOnlyMatches } from '../common/modules/seasonal/grab/servedDelivery.js'
 import { servedChoiceFor } from '../common/modules/seasonal/grab/servedChoiceCore.js'
@@ -41,8 +42,8 @@ function makeRow (c, title, extra = {}) {
     title,
     displayName: title,
     kind: extra.kind || 'torrent',
-    link: extra.kind === 'nzb' ? null : `https://nyaa.si/download/${c.charCodeAt(0)}.torrent`,
-    pageUrl: extra.kind === 'nzb' ? null : `https://nyaa.si/view/${c.charCodeAt(0)}`,
+    link: extra.link !== undefined ? extra.link : (extra.kind === 'nzb' ? null : `https://nyaa.si/download/${c.charCodeAt(0)}.torrent`),
+    pageUrl: extra.pageUrl !== undefined ? extra.pageUrl : (extra.kind === 'nzb' ? null : `https://nyaa.si/view/${c.charCodeAt(0)}`),
     host: extra.kind === 'nzb' ? 'animetosho' : 'nyaa',
     size: extra.size ?? 1_300_000_000,
     episodesCovered: extra.episodesCovered ?? 1,
@@ -236,20 +237,20 @@ function buildFixtureFile () {
   const dlNever = chosenDownload(file, vNever, chooseListFileDownload)
   assert.notEqual(dlNever.pick.btih, hex('e'), 'untrusted ASW refused under untrustedDownloads: never')
 
-  // Adding ASW to trustedGroups trusts it as 'user'
+  // Adding ASW to trustedGroups trusts it as 'group' (matches trusted-by.mjs & TorrentCard.svelte)
   const vTrusted = viewerOf({ anilistId: 990001, seasonal: { ...DEFAULT_SEASONAL, untrustedDownloads: 'never', trustedGroups: ['ASW'] }, app: appDefaults, lastUsed: { group: 'ASW' } })
   const lTrusted = orderedList(file, vTrusted, orderListFile)
   const aswRow = lTrusted.sections.recommended.find((r) => r.hash === hex('e'))
   assert.equal(aswRow.trusted, true)
-  assert.equal(aswRow.trustedBy, 'user')
+  assert.equal(aswRow.trustedBy, 'group')
   const dlTrusted = chosenDownload(file, vTrusted, chooseListFileDownload)
   assert.equal(dlTrusted.pick.btih, hex('e'), 'ASW accepted once added to trustedGroups')
 
-  // p5-5-1: Under 'allow', a curated best with 1-2 seeders yields to healthy download
+  // p5-5-1: Under 'allow' (no size cap), a curated best with 1-2 seeders yields to healthy download
   const thinFile = buildFixtureFile()
   thinFile.releases[3].seeders = 2
   thinFile.facts[hex('d')].seeders = 2
-  const vAllow = viewerOf({ anilistId: 990001, seasonal: { ...DEFAULT_SEASONAL, untrustedDownloads: 'allow', autoGrabSize: 'huge' }, app: appDefaults })
+  const vAllow = viewerOf({ anilistId: 990001, seasonal: { ...DEFAULT_SEASONAL, untrustedDownloads: 'allow', autoGrabSize: '' }, app: appDefaults })
   const dlAllow = chosenDownload(thinFile, vAllow, chooseListFileDownload)
   assert.notEqual(dlAllow.pick.btih, hex('d'), 'under allow, 2-seeder curated best gives way to healthy release')
 }
@@ -425,6 +426,340 @@ function buildFixtureFile () {
   const dlForeign = chosenDownload(foreignOnlyFile, viewerOf({ anilistId: 990001, seasonal: DEFAULT_SEASONAL, app: appDefaults }), chooseListFileDownload)
   assert.equal(dlForeign.pick.reason, 'foreign_only')
   assert.equal(foreignOnlyMatches({ body: dlForeign })?.length, 1)
+}
+
+// ---------------------------------------------------------------- 11. Real-server `.list.json` schema parity (Blockers 1-6 + polish 7-11)
+{
+  // Blocker 1: `mediaIsAdult` / `mediaGenres` on real server `file.target` / `file.downloadTarget`
+  {
+    const base = buildFixtureFile()
+    const serverAdultFile = {
+      ...base,
+      target: { anilistId: 990001, nextEpisode: 1, episodes: 12, duration: 24, format: 'TV', seasonHint: 1, mediaIsAdult: true, mediaGenres: ['Hentai'] },
+      downloadTarget: { anilistId: 990001, nextEpisode: 1, episodes: 12, duration: 24, format: 'TV', seasonHint: 1, mediaIsAdult: true, mediaGenres: ['Hentai'] }
+    }
+    const vNone = viewerOf({ anilistId: 990001, seasonal: DEFAULT_SEASONAL, app: { ...appDefaults, adult: 'none' } })
+    const blockedList = orderedList(serverAdultFile, vNone, orderListFile)
+    assert.equal(blockedList.adultBlocked, true, 'Blocker 1: mediaIsAdult blocks orderListFile under adult=none')
+    assert.equal(blockedList.sections.recommended.length, 0)
+    assert.equal(blockedList.pick.reason, 'adult_blocked')
+
+    const blockedDl = chosenDownload(serverAdultFile, vNone, chooseListFileDownload)
+    assert.equal(blockedDl.pick.btih, null)
+    assert.equal(blockedDl.pick.reason, 'adult_blocked', 'Blocker 1: mediaIsAdult blocks chooseListFileDownload under adult=none')
+
+    const vHentai = viewerOf({ anilistId: 990001, seasonal: DEFAULT_SEASONAL, app: { ...appDefaults, adult: 'hentai' } })
+    const allowedList = orderedList(serverAdultFile, vHentai, orderListFile)
+    assert.notEqual(allowedList.adultBlocked, true, 'Blocker 1: adult=hentai allows mediaIsAdult show')
+    assert.ok(allowedList.sections.recommended.length > 0)
+    const allowedDl = chosenDownload(serverAdultFile, vHentai, chooseListFileDownload)
+    assert.ok(allowedDl.pick.btih, 'Blocker 1: adult=hentai allows AutoGrab on mediaIsAdult show')
+  }
+
+  // Blocker 2: `downloadFromChoice` preserves full served `choice.pickRow` ahead of raw `cascadeItems` (`infoHash`),
+  // normalizes `hash` on remaining `cleanRows`, and preserves `episodesCovered`/`group`/`pageUrl`/`link`/`stale` for `servedDelivery.js`
+  {
+    const base = buildFixtureFile()
+    const fullPackRow = makeRow('2', '[SubsPlease] Pack Fixture (01-12) (1080p).mkv', {
+      size: 14_400_000_000,
+      episodesCovered: 12,
+      seeders: 60,
+      trusted: true,
+      trustedBy: 'tracker',
+      pageUrl: 'https://nyaa.si/view/777777',
+      link: 'https://nyaa.si/download/777777.torrent'
+    })
+    const rawCascadePick = {
+      infoHash: hex('2').toUpperCase(),
+      title: fullPackRow.title,
+      size: fullPackRow.size,
+      seeders: 0 // raw cascadeItem lacks served metadata & hash
+    }
+    const rawCascadeOther = {
+      infoHash: hex('3'),
+      title: '[Erai-raws] Pack Fixture - 01 (1080p).mkv',
+      size: 1_300_000_000,
+      seeders: 25
+    }
+    const cascadeFile = {
+      ...base,
+      default: null,
+      releases: [fullPackRow],
+      downloadRows: [rawCascadePick, rawCascadeOther],
+      proofs: {
+        [`${hex('2')}|1`]: { verification: { verdict: 'verified' }, files: [{ index: 0, path: '[SubsPlease] Pack Fixture - 01 (1080p).mkv' }] },
+        [`${hex('3')}|1`]: { verification: { verdict: 'verified' }, files: [{ index: 0, path: '[Erai-raws] Pack Fixture - 01 (1080p).mkv' }] }
+      },
+      facts: {
+        [hex('2')]: { seeders: 60, trusted: true, swarm: { status: 'measured_live', ownTrackerZero: false, asked: true } },
+        [hex('3')]: { seeders: 25, trusted: true, swarm: { status: 'measured_live', ownTrackerZero: false, asked: true } }
+      },
+      existence: { [hex('2')]: 'present', [hex('3')]: 'present' }
+    }
+    const v = viewerOf({ anilistId: 990001, seasonal: DEFAULT_SEASONAL, app: appDefaults })
+    const dlBody = chosenDownload(cascadeFile, v, chooseListFileDownload)
+    assert.equal(dlBody.pick.btih, hex('2'))
+    assert.equal(dlBody.sections.recommended.length, 2, 'Blocker 2: dedupes raw cascadeItem with same hash as pickRow')
+    assert.equal(dlBody.sections.recommended[0].hash, hex('2'), 'Blocker 2: full served pickRow placed first with normalized hash')
+    assert.equal(dlBody.sections.recommended[0].episodesCovered, 12, 'Blocker 2: full served pickRow retains episodesCovered')
+    assert.equal(dlBody.sections.recommended[0].pageUrl, 'https://nyaa.si/view/777777')
+    assert.equal(dlBody.sections.recommended[1].hash, hex('3'), 'Blocker 2: raw cascadeItem cleanRows normalized with hash')
+
+    const taken = rankedDeliveryFor({ body: dlBody, answer: null, rows: [], allowAdult: false })
+    assert.equal(taken.decision, 'take')
+    assert.equal(taken.item.infoHash, hex('2'))
+    assert.equal(taken.item.releaseGroup, 'SubsPlease', 'Blocker 2: servedDelivery reads group from served pickRow')
+    assert.equal(taken.item.episodesCovered, 12, 'Blocker 2: servedDelivery reads episodesCovered from served pickRow')
+    assert.equal(taken.item.nyaaUrl, 'https://nyaa.si/view/777777', 'Blocker 2: servedDelivery reads pageUrl from served pickRow')
+    assert.equal(taken.item.link, 'https://nyaa.si/download/777777.torrent', 'Blocker 2: servedDelivery reads link from served pickRow')
+
+    // Stale guard preserved when pickRow is stale
+    const staleBody = downloadFromChoice(cascadeFile, {
+      pick: 0,
+      pickRow: { ...fullPackRow, stale: true },
+      pickFiles: [{ index: 0, path: 'ep1.mkv' }],
+      rows: [rawCascadePick]
+    })
+    const staleRes = rankedDeliveryFor({ body: staleBody, answer: null, rows: [], allowAdult: false })
+    assert.equal(staleRes.decision, 'refuse', 'Blocker 2: servedDelivery stale guard fires on stale pickRow')
+  }
+
+  // Blocker 3: Unmeasured `cascadeItems` (`seeders: 0` + `measurement_missing` / `unmeasured` / `scrape_failed`) NOT treated as dead
+  {
+    const base = buildFixtureFile()
+    for (const status of ['measurement_missing', 'unmeasured', 'scrape_failed']) {
+      const rawItem = {
+        infoHash: hex('4'),
+        title: '[SubsPlease] Unmeasured Show - 01 (1080p).mkv',
+        size: 1_200_000_000,
+        seeders: 0
+      }
+      const unmeasuredFile = {
+        ...base,
+        default: null,
+        releases: [makeRow('4', rawItem.title, { size: 1_200_000_000, seeders: null, trusted: true, trustedBy: 'tracker' })],
+        downloadRows: [rawItem],
+        proofs: { [`${hex('4')}|1`]: { verification: { verdict: 'verified' }, files: [{ index: 0, path: rawItem.title }] } },
+        facts: { [hex('4')]: { trusted: true, swarm: { status, ownTrackerZero: false, asked: false } } },
+        existence: { [hex('4')]: 'present' }
+      }
+      const dl = chosenDownload(unmeasuredFile, viewerOf({ anilistId: 990001, seasonal: DEFAULT_SEASONAL, app: appDefaults }), chooseListFileDownload)
+      assert.equal(dl.pick.btih, hex('4'), `Blocker 3: swarm.status=${status} with raw seeders=0 is NOT dead`)
+    }
+
+    // Confirmed measured_zero / ownTrackerZero IS dead
+    const deadSwarmFile = {
+      ...base,
+      default: null,
+      releases: [makeRow('4', '[SubsPlease] Dead Show - 01 (1080p).mkv', { size: 1_200_000_000, seeders: 0, trusted: true, trustedBy: 'tracker' })],
+      downloadRows: [{ infoHash: hex('4'), title: '[SubsPlease] Dead Show - 01 (1080p).mkv', size: 1_200_000_000, seeders: 0 }],
+      proofs: { [`${hex('4')}|1`]: { verification: { verdict: 'verified' }, files: [{ index: 0, path: 'ep1.mkv' }] } },
+      facts: { [hex('4')]: { seeders: 0, trusted: true, swarm: { status: 'measured_zero', ownTrackerZero: true, asked: true } } },
+      existence: { [hex('4')]: 'present' },
+      answer: { reason: 'no_seeders', privatelyAvailable: [] }
+    }
+    const dlDead = chosenDownload(deadSwarmFile, viewerOf({ anilistId: 990001, seasonal: DEFAULT_SEASONAL, app: appDefaults }), chooseListFileDownload)
+    assert.equal(dlDead.pick.btih, null)
+    assert.equal(dlDead.pick.reason, 'no_seeders', 'Blocker 3: measured_zero IS treated as dead')
+
+    // Fallback when fact.swarm is absent: raw seeders === 0 IS dead
+    const noSwarmFile = {
+      ...deadSwarmFile,
+      facts: { [hex('4')]: { trusted: true } }
+    }
+    const dlNoSwarm = chosenDownload(noSwarmFile, viewerOf({ anilistId: 990001, seasonal: DEFAULT_SEASONAL, app: appDefaults }), chooseListFileDownload)
+    assert.equal(dlNoSwarm.pick.btih, null)
+    assert.equal(dlNoSwarm.pick.reason, 'no_seeders', 'Blocker 3: absent fact.swarm falls back to seeders === 0')
+  }
+
+  // Blocker 4: `effectiveTrust` values & precedence ('seadex' > 'tracker' > 'group', guarded fallback)
+  {
+    const base = buildFixtureFile()
+    const rSeadexAndNyaa = makeRow('1', '[SeaNyaa] Trust Test - 01 (1080p).mkv', { seeders: 40, seadex: true, seadexBest: true, trusted: true, trustedBy: 'tracker' })
+    const rTracker = makeRow('2', '[SubsPlease] Trust Test - 01 (1080p).mkv', { seeders: 40, trusted: true, trustedBy: 'tracker' })
+    const rLegacyNyaa = makeRow('3', '[Erai-raws] Trust Test - 01 (1080p).mkv', { seeders: 40, trusted: true, trustedBy: 'nyaa' })
+    const rUserGroup = makeRow('4', '[MyFanGrp] Trust Test - 01 (1080p).mkv', { seeders: 40, trusted: false, trustedBy: null })
+    const rStaleGroup = makeRow('5', '[OtherUserGrp] Trust Test - 01 (1080p).mkv', { seeders: 40, trusted: true, trustedBy: 'group' })
+    const trustFile = {
+      ...base,
+      default: null,
+      releases: [rSeadexAndNyaa, rTracker, rLegacyNyaa, rUserGroup, rStaleGroup],
+      facts: {
+        [hex('1')]: { seeders: 40, trusted: true },
+        [hex('2')]: { seeders: 40, trusted: true },
+        [hex('3')]: { seeders: 40, trusted: true },
+        [hex('4')]: { seeders: 40, trusted: false },
+        [hex('5')]: { seeders: 40, trusted: false }
+      }
+    }
+    const v = viewerOf({ anilistId: 990001, seasonal: { ...DEFAULT_SEASONAL, trustedGroups: ['MyFanGrp'] }, app: appDefaults })
+    const list = orderedList(trustFile, v, orderListFile)
+    const byHash = (c) => list.sections.recommended.find((r) => r.hash === hex(c))
+    assert.equal(byHash('1').trustedBy, 'seadex', 'Blocker 4: seadex takes precedence over tracker even when fact.trusted=true')
+    assert.equal(byHash('2').trustedBy, 'tracker', 'Blocker 4: tracker trusted emits tracker')
+    assert.equal(byHash('3').trustedBy, 'tracker', 'Blocker 4: legacy nyaa input normalizes to tracker')
+    assert.equal(byHash('4').trusted, true)
+    assert.equal(byHash('4').trustedBy, 'group', 'Blocker 4: trustedGroups emits group (not user)')
+    assert.equal(byHash('5').trusted, false, 'Blocker 4: final fallback refuses trustedBy=group not in viewer trustedGroups')
+    assert.equal(byHash('5').trustedBy, null)
+  }
+
+  // Blocker 5: `rowResolutionRung` R118 curated-best parity (576p/720p seadexBest vs plain 1080p) & upscale at Any vs 1080
+  {
+    const base = buildFixtureFile()
+    // Non-upscale show at 1080p: 576p DVD seadexBest vs plain 1080p WEB-DL
+    const r576Best = makeRow('1', '[GintamaDVD] Classic Show - 01 [DVD 576p].mkv', { seeders: 25, seadex: true, seadexBest: true, trusted: true, trustedBy: 'seadex' })
+    const r720Best = makeRow('2', '[Curated720] Classic Show - 01 [BD 720p].mkv', { seeders: 30, seadex: true, seadexBest: true, trusted: true, trustedBy: 'seadex' })
+    const r1080A = makeRow('3', '[SubsPlease] Classic Show - 01 (1080p).mkv', { seeders: 80, trusted: true, trustedBy: 'tracker' })
+    const r1080B = makeRow('4', '[Erai-raws] Classic Show - 01 (1080p).mkv', { seeders: 70, trusted: true, trustedBy: 'tracker' })
+    const r1080C = makeRow('5', '[ASW] Classic Show - 01 (1080p).mkv', { seeders: 60, trusted: true, trustedBy: 'tracker' })
+    const r118File = {
+      ...base,
+      default: null,
+      releases: [r576Best, r1080A, r1080B, r1080C]
+    }
+    const v1080 = viewerOf({ anilistId: 990001, seasonal: { ...DEFAULT_SEASONAL, resolution: '1080' }, app: appDefaults })
+    const l576 = orderedList(r118File, v1080, orderListFile)
+    assert.equal(l576.sections.recommended[0].hash, hex('1'), 'Blocker 5 (R118): 576p seadexBest outranks plain 1080p at wanted=1080')
+    assert.equal(l576.resolution.relaxed, false, 'Blocker 5 (R118): 576p seadexBest counted with 1080p rows')
+
+    const l720Curated = orderedList({ ...base, default: null, releases: [r720Best, r1080A, r1080B, r1080C] }, v1080, orderListFile)
+    assert.equal(l720Curated.sections.recommended[0].hash, hex('2'), 'Blocker 5 (R118): 720p seadexBest outranks plain 1080p at wanted=1080')
+
+    // Upscale show: at 1080p, curated best 1080p BD beats non-curated 480p DVD (both rung 2, curated wins);
+    // at Any (''), native 480p DVD does NOT get rung 2 promotion over a higher-scoring 1080p WEB-DL
+    const rUpCurated = makeRow('6', '[CuratedBD] OldShow - 01 [BD 1080p FLAC].mkv', { seeders: 30, seadex: true, seadexBest: true, trusted: true, trustedBy: 'seadex', hdSource: 'upscale' })
+    const rUpDvd = makeRow('7', '[RandomDVD] OldShow - 01 [DVD 480p].mkv', { seeders: 30, trusted: false, trustedBy: null, hdSource: 'upscale' })
+    const rUpWeb = makeRow('8', '[SubsPlease] OldShow - 01 [1080p WEB-DL HEVC 10bit FLAC].mkv', { seeders: 120, trusted: true, trustedBy: 'tracker', hdSource: 'upscale' })
+    const upFile1080 = { ...base, default: null, releases: [rUpCurated, rUpDvd, rUpWeb] }
+    const lUp1080 = orderedList(upFile1080, v1080, orderListFile)
+    assert.equal(lUp1080.sections.recommended[0].hash, hex('6'), 'Blocker 5: curated best takes rung 2 on upscale show ahead of non-curated DVD')
+
+    const upNoCurated = { ...base, default: null, releases: [rUpDvd, rUpWeb] }
+    const vAny = viewerOf({ anilistId: 990001, seasonal: { ...DEFAULT_SEASONAL, resolution: '' }, app: appDefaults })
+    const lUpAny = orderedList(upNoCurated, vAny, orderListFile)
+    assert.equal(lUpAny.sections.recommended[0].hash, hex('8'), 'Blocker 5: at Any resolution, upscale rung 2 promotion is inert so higher-scoring 1080p leads')
+  }
+
+  // Blocker 6: `rowPatchFor` preserves `possible: { badge, why, cls }` on `possible` & `stale` rows outside `file.default`
+  {
+    const base = buildFixtureFile()
+    const rPossible = makeRow('6', '[MaybeGrp] Kessoku Fixture - 01 (1080p).mkv', {
+      seeders: 15,
+      wideSection: 'possible',
+      possibleReason: 'episode_mismatch'
+    })
+    rPossible.possible = { badge: 'Possibly inaccurate', why: 'File number may belong to another season', cls: 'chip-warn' }
+    const rStale = makeRow('8', '[OldGrp] Kessoku Fixture - 01 (1080p).mkv', {
+      seeders: 10,
+      wideSection: 'possible',
+      possibleReason: 'stale'
+    })
+    rStale.stale = true
+    rStale.possible = { badge: 'Stale', why: 'Not seen in the latest index check', cls: 'chip-bad' }
+
+    const posFile = { ...base, default: null, releases: [...base.releases, rPossible, rStale] }
+    const vNonDefault = viewerOf({ anilistId: 990001, seasonal: DEFAULT_SEASONAL, app: appDefaults, lastUsed: { group: 'Erai-raws' } })
+    const list = orderedList(posFile, vNonDefault, orderListFile)
+    assert.equal(list.sections.possible.length, 2)
+    assert.equal(list.sections.possible[0].hash, hex('8'), 'stale row ordered first in possible')
+    assert.deepEqual(list.sections.possible[0].labels[0], {
+      text: 'Stale',
+      cls: 'chip-bad',
+      title: 'Not seen in the latest index check'
+    }, 'Blocker 6: stale reason badge preserved in rowPatchFor')
+    assert.deepEqual(list.sections.possible[1].labels[0], {
+      text: 'Possibly inaccurate',
+      cls: 'chip-warn',
+      title: 'File number may belong to another season'
+    }, 'Blocker 6: possible reason badge preserved in rowPatchFor')
+  }
+
+  // Polish 7: `isFansubRow` recognizes `fansub: true` and `groupCategory: 'fansub'`
+  {
+    const base = buildFixtureFile()
+    const rFanFlag = makeRow('1', '[FlagSub] Fan Test - 01 (1080p).mkv', { seeders: 40, trusted: true, trustedBy: 'tracker' })
+    rFanFlag.fansub = true
+    const rFanCat = makeRow('2', '[CatSub] Fan Test - 01 (1080p).mkv', { seeders: 40, trusted: true, trustedBy: 'tracker' })
+    rFanCat.groupCategory = 'fansub'
+    const fanFile = { ...base, default: null, releases: [rFanFlag, rFanCat] }
+    const list = orderedList(fanFile, viewerOf({ anilistId: 990001, seasonal: DEFAULT_SEASONAL, app: appDefaults }), orderListFile)
+    assert.equal(list.sections.recommended[0].ladderSection, 'fansub', 'Polish 7: fansub:true placed in fansub ladder section')
+    assert.equal(list.sections.recommended[1].ladderSection, 'fansub', 'Polish 7: groupCategory:fansub placed in fansub ladder section')
+  }
+
+  // Polish 8: `client.forget({ anilistId, episode })` evicts cached `.list.json`
+  {
+    const file = buildFixtureFile()
+    let hits = 0
+    const fetch = async () => {
+      hits++
+      return new Response(JSON.stringify(file), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    const client = createReleaseIndexClient({ base: 'https://index.test', fetch })
+    assert.ok(await client.listFile({ anilistId: 990001, episode: 1 }))
+    assert.equal(hits, 1)
+    assert.ok(await client.listFile({ anilistId: 990001, episode: 1 }))
+    assert.equal(hits, 1, 'cached hit before forget')
+    client.forget({ anilistId: 990001, episode: 1 })
+    assert.ok(await client.listFile({ anilistId: 990001, episode: 1 }))
+    assert.equal(hits, 2, 'Polish 8: forget({ anilistId, episode }) evicted cached .list.json')
+  }
+
+  // Polish 9: `chooseListFileDownload` returns `null` when `file.proofs === null` (clean fallback to POST /rank)
+  {
+    const uncheckedFile = { ...buildFixtureFile(), proofs: null }
+    const v = viewerOf({ anilistId: 990001, seasonal: DEFAULT_SEASONAL, app: appDefaults })
+    assert.equal(chooseListFileDownload(uncheckedFile, v), null, 'Polish 9: file.proofs === null returns null for POST /rank fallback')
+    assert.equal(chosenDownload(uncheckedFile, v, chooseListFileDownload), null)
+  }
+
+  // Polish 10: Usenet deleted existence (`file.existence[hashOf(p)] === 'deleted'`) skips deleted NZB post
+  {
+    const delUsenetFile = buildFixtureFile()
+    delUsenetFile.existence[hex('a')] = 'deleted'
+    const vUsenetPref = viewerOf({
+      anilistId: 990001,
+      seasonal: { ...DEFAULT_SEASONAL, usenet: { enabled: true, preferDelivery: 'usenet' } },
+      app: appDefaults
+    })
+    const dl = chosenDownload(delUsenetFile, vUsenetPref, chooseListFileDownload)
+    assert.notEqual(dl.pick.kind, 'nzb', 'Polish 10: deleted Usenet post skipped even under preferDelivery=usenet')
+    assert.notEqual(dl.pick.btih, hex('a'), 'deleted torrent hash skipped too')
+  }
+
+  // Polish 11: Size-band tie-breaking (`sortEngine.js:962-1036`: standard > mini > tiny > unknown > huge, smallest-overshoot when all oversized)
+  {
+    const base = buildFixtureFile()
+    const mk = (c, grp, size) => makeRow(c, `[${grp}] SizeBand - 01 (1080p).mkv`, { size, seeders: 50, trusted: true, trustedBy: 'tracker' })
+    const rStd = mk('1', 'GrpStd', 1_200_000_000)
+    const rMini = mk('2', 'GrpMini', 400_000_000)
+    const rTiny = mk('3', 'GrpTiny', 200_000_000)
+    const rUnk = mk('4', 'GrpUnk', 0)
+    const rHugeSmall = mk('5', 'GrpHugeS', 2_100_000_000)
+    const rHugeBig = mk('6', 'GrpHugeB', 4_800_000_000)
+    const all = [rStd, rMini, rTiny, rUnk, rHugeSmall, rHugeBig]
+    const sizeFile = {
+      ...base,
+      default: null,
+      releases: all,
+      downloadRows: all,
+      proofs: Object.fromEntries(all.map((r) => [`${r.hash}|1`, { verification: { verdict: 'verified' }, files: [{ index: 0, path: r.title }] }])),
+      facts: Object.fromEntries(all.map((r) => [r.hash, { seeders: 50, trusted: true, swarm: { status: 'measured_live', ownTrackerZero: false, asked: true } }])),
+      existence: Object.fromEntries(all.map((r) => [r.hash, 'present']))
+    }
+    const pickWithExcl = (excludeHashes) => chosenDownload(
+      sizeFile,
+      viewerOf({ anilistId: 990001, seasonal: { ...DEFAULT_SEASONAL, autoGrabSize: 'standard' }, app: appDefaults, excludeHashes }),
+      chooseListFileDownload
+    ).pick.btih
+
+    assert.equal(pickWithExcl([]), hex('1'), 'Polish 11: standard beats mini/tiny/unknown/huge')
+    assert.equal(pickWithExcl([hex('1')]), hex('2'), 'Polish 11: mini beats tiny/unknown/huge')
+    assert.equal(pickWithExcl([hex('1'), hex('2')]), hex('3'), 'Polish 11: tiny beats unknown/huge')
+    assert.equal(pickWithExcl([hex('1'), hex('2'), hex('3')]), hex('4'), 'Polish 11: unknown sits behind measured in-band and ahead of overflow')
+    assert.equal(pickWithExcl([hex('1'), hex('2'), hex('3'), hex('4')]), hex('5'), 'Polish 11: smallest-overshoot (2.1 GB) beats larger overshoot (4.8 GB) when all oversized')
+  }
 }
 
 console.log('list-file-ordering selftest: ok')

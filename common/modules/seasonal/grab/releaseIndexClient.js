@@ -448,7 +448,12 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
      * Drop the answer in hand for the target's episode, so the next `prefetch` reads its file again. For a release event: the
      * answer read before it (often "nothing yet") would otherwise be reused for up to ten minutes after the release came out.
      */
-    forget (target) { const key = keyOf(target); if (key) { answers.delete(key); listFiles.delete(key) } },
+    forget (target) {
+      const id = Number(target?.anilistId)
+      const ep = Number(target?.episode ?? target?.nextEpisode)
+      const key = Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(ep) && ep > 0 ? `${id}:${ep}` : null
+      if (key) { answers.delete(key); listFiles.delete(key) }
+    },
     rank,
     rankFile,
     releases,
