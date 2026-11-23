@@ -1,0 +1,1104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Night Line: Under the Hood</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=JetBrains+Mono:wght@400;700&family=M+PLUS+2:wght@400;700;800&display=swap" rel="stylesheet">
+<style>
+:root {
+  /* Night-line palette: one dark world, each flow is a coloured train line. Layout: a scroll of stages, then the full line map. */
+  --ink: #0a0e1c;
+  --ink-2: #10172b;
+  --panel: #151e38;
+  --panel-2: #1b2646;
+  --rule: #2a3760;
+  --text: #eef1ff;
+  --muted: #95a1cc;
+  --dim: #5d6a96;
+  --line-m: #4aa8ff;   /* M  metadata & schedule */
+  --line-r: #ff3d8b;   /* R  release index (server) */
+  --line-a: #ffb020;   /* A  AutoGrab */
+  --line-s: #2ee6d6;   /* S  search window */
+  --line-q: #a07cff;   /* Q  on-demand request */
+  --line-u: #8be04e;   /* U  Usenet */
+  --stop: #ff5a4e;
+  --ok: #45e08a;
+  --font-display: "Dela Gothic One", "Arial Black", system-ui, sans-serif;
+  --font-body: "M PLUS 2", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--ink);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+body::before {
+  /* faint station-map grid */
+  content: "";
+  position: fixed;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(120, 140, 220, .05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(120, 140, 220, .05) 1px, transparent 1px);
+  background-size: 48px 48px;
+  pointer-events: none;
+  z-index: 0;
+}
+main, header, nav, footer { position: relative; z-index: 1; }
+a { color: var(--line-s); }
+code, .mono { font-family: var(--font-mono); font-size: .86em; }
+code { background: rgba(255,255,255,.06); padding: .08em .35em; border-radius: 4px; }
+h1, h2, h3 { font-family: var(--font-display); font-weight: 400; letter-spacing: .01em; text-wrap: balance; margin: 0; }
+p { margin: 0; }
+:focus-visible { outline: 2px solid var(--line-s); outline-offset: 3px; }
+
+/* ---------- top bar ---------- */
+.topbar {
+  position: sticky; top: 0; z-index: 20;
+  display: flex; align-items: center; gap: 14px;
+  padding: 10px clamp(16px, 4vw, 40px);
+  background: rgba(10, 14, 28, .86);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--rule);
+}
+.brand { font-family: var(--font-display); font-size: 15px; white-space: nowrap; }
+.brand b { color: var(--line-r); font-weight: 400; }
+.stops { display: flex; gap: 6px; overflow-x: auto; flex: 1; scrollbar-width: none; }
+.stops::-webkit-scrollbar { display: none; }
+.stops a {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 10px 4px 4px; border-radius: 999px;
+  color: var(--muted); text-decoration: none; font-size: 13px; white-space: nowrap;
+  border: 1px solid transparent;
+}
+.stops a:hover, .stops a.on { color: var(--text); border-color: var(--rule); background: var(--panel); }
+.btn {
+  font: inherit; font-size: 13px; font-weight: 700; cursor: pointer;
+  color: var(--ink); background: var(--line-a); border: 0; border-radius: 999px;
+  padding: 7px 14px; white-space: nowrap;
+}
+.btn.ghost { background: transparent; color: var(--text); border: 1px solid var(--rule); }
+.btn:hover { filter: brightness(1.1); }
+
+/* line badge: circled letter + number, like a station code */
+.code {
+  --c: var(--line-r);
+  display: inline-grid; place-items: center;
+  min-width: 30px; height: 30px; padding: 0 6px;
+  border-radius: 999px; border: 3px solid var(--c);
+  background: var(--ink); color: var(--text);
+  font-family: var(--font-display); font-size: 11px; line-height: 1;
+  flex: none;
+}
+.code.big { min-width: 58px; height: 58px; border-width: 5px; font-size: 18px; }
+.c-m { --c: var(--line-m); } .c-r { --c: var(--line-r); } .c-a { --c: var(--line-a); }
+.c-s { --c: var(--line-s); } .c-q { --c: var(--line-q); } .c-u { --c: var(--line-u); } .c-x { --c: var(--stop); }
+
+/* ---------- hero ---------- */
+.hero { padding: clamp(40px, 8vw, 96px) clamp(16px, 5vw, 64px) 40px; max-width: 1280px; margin: 0 auto; }
+.kicker { font-family: var(--font-mono); font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.hero h1 { font-size: clamp(38px, 6.4vw, 86px); line-height: 1.02; margin: 14px 0 18px; }
+.hero h1 .r { color: var(--line-r); } .hero h1 .a { color: var(--line-a); } .hero h1 .s { color: var(--line-s); }
+.hero .lede { font-size: clamp(17px, 1.6vw, 21px); color: var(--muted); max-width: 68ch; }
+.hero-line { margin-top: 36px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-top: 28px; }
+.stat { background: var(--panel); border: 1px solid var(--rule); border-radius: 14px; padding: 14px 16px; }
+.stat b { display: block; font-family: var(--font-display); font-weight: 400; font-size: 28px; font-variant-numeric: tabular-nums; }
+.stat span { font-size: 13px; color: var(--muted); }
+.stat small { display: block; font-size: 11px; color: var(--dim); margin-top: 4px; font-family: var(--font-mono); }
+
+/* ---------- stage sections ---------- */
+.stage {
+  max-width: 1280px; margin: 0 auto;
+  padding: clamp(48px, 7vw, 96px) clamp(16px, 5vw, 64px);
+  border-top: 1px dashed var(--rule);
+}
+.stage-head { display: flex; gap: 18px; align-items: flex-start; margin-bottom: 22px; }
+.stage-head h2 { font-size: clamp(28px, 3.6vw, 48px); line-height: 1.08; }
+.stage-head .sub { color: var(--muted); font-size: 17px; margin-top: 8px; max-width: 76ch; }
+.stage-num { font-family: var(--font-mono); font-size: 12px; color: var(--dim); letter-spacing: .12em; text-transform: uppercase; }
+.board {
+  background: linear-gradient(180deg, var(--panel), var(--ink-2));
+  border: 1px solid var(--rule); border-radius: 22px;
+  padding: clamp(14px, 2.4vw, 28px);
+  overflow-x: auto;
+}
+.board svg { display: block; width: 100%; height: auto; min-width: 760px; }
+.board.narrow svg { min-width: 0; }
+figure { margin: 0; }
+figcaption { color: var(--muted); font-size: 14px; margin-top: 12px; max-width: 96ch; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-top: 18px; }
+.note {
+  background: var(--panel); border: 1px solid var(--rule); border-left: 4px solid var(--c, var(--line-r));
+  border-radius: 12px; padding: 14px 16px; font-size: 14.5px;
+}
+.note h3 { font-family: var(--font-body); font-weight: 800; font-size: 15px; margin-bottom: 4px; }
+.note p { color: var(--muted); }
+.note p + p { margin-top: 6px; }
+.why { margin-top: 18px; display: flex; gap: 12px; align-items: flex-start; color: var(--muted); font-size: 15px; max-width: 95ch; }
+.why b { color: var(--text); }
+
+/* ---------- svg vocabulary ---------- */
+svg text { font-family: var(--font-body); fill: var(--text); }
+svg .t-display { font-family: var(--font-display); }
+svg .t-mono { font-family: var(--font-mono); }
+svg .t-muted { fill: var(--muted); }
+svg .t-dim { fill: var(--dim); }
+svg .box { fill: var(--panel-2); stroke: var(--rule); stroke-width: 1.5; }
+svg .box-ink { fill: var(--ink); stroke: var(--rule); stroke-width: 1.5; }
+svg .track { fill: none; stroke-width: 10; stroke-linecap: round; stroke-linejoin: round; }
+svg .track.thin { stroke-width: 5; }
+svg .wire { fill: none; stroke: var(--dim); stroke-width: 1.6; stroke-dasharray: 4 5; }
+svg .station { fill: var(--ink); stroke: var(--text); stroke-width: 4; }
+svg .flow { fill: none; stroke: none; }
+.token { filter: drop-shadow(0 0 6px currentColor); }
+
+/* motion */
+@keyframes dash { to { stroke-dashoffset: -36; } }
+.marching { stroke-dasharray: 10 8; animation: dash 1.2s linear infinite; }
+@keyframes pulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+.pulse { animation: pulse 2.2s ease-in-out infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.spin { transform-box: fill-box; transform-origin: center; animation: spin 60s linear infinite; }
+@keyframes rise { from { transform: translateY(14px); opacity: .0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .marching, .pulse, .spin { animation: none; }
+  html { scroll-behavior: auto; }
+}
+
+/* tooltip */
+.tip {
+  position: fixed; z-index: 50; pointer-events: none; max-width: 340px;
+  background: #050811; border: 1px solid var(--rule); border-radius: 10px; padding: 10px 12px;
+  font-size: 13px; color: var(--text); box-shadow: 0 10px 30px rgba(0,0,0,.5);
+  opacity: 0; transform: translateY(4px); transition: opacity .12s, transform .12s;
+}
+.tip.on { opacity: 1; transform: none; }
+.tip b { display: block; font-size: 14px; margin-bottom: 2px; }
+.tip span { color: var(--muted); }
+
+footer { max-width: 1280px; margin: 0 auto; padding: 30px clamp(16px, 5vw, 64px) 60px; color: var(--dim); font-size: 13px; }
+
+@media (max-width: 640px) {
+  body { font-size: 15.5px; }
+  .topbar .stops { display: none; }
+  .stage-head { flex-direction: column; gap: 10px; }
+  .board[style*="grid-template-columns"] { grid-template-columns: minmax(0, 1fr) !important; }
+}
+.board[style*="grid-template-columns"] figure svg { min-width: 0; }
+
+/* Under-the-hood instrument-panel layer */
+.mono-k { font-family: var(--font-mono); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
+.src { font-family: var(--font-mono); font-size: 11.5px; color: var(--line-s); background: rgba(46,230,214,.08); border: 1px solid rgba(46,230,214,.25); padding: 1px 6px; border-radius: 6px; white-space: nowrap; }
+.src.app { color: #ffc861; background: rgba(255,176,32,.08); border-color: rgba(255,176,32,.28); }
+.hero.tech h1 { font-size: clamp(34px, 5vw, 64px); }
+.snap { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-top: 26px; }
+.snap div { background: var(--panel); border: 1px solid var(--rule); border-radius: 12px; padding: 12px 14px; }
+.snap b { display: block; font-family: var(--font-mono); font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.snap span { font-size: 12.5px; color: var(--muted); }
+.snap small { display: block; font-family: var(--font-mono); font-size: 10.5px; color: var(--dim); margin-top: 3px; overflow-wrap: anywhere; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); gap: 16px; }
+.card { background: linear-gradient(180deg, var(--panel), var(--ink-2)); border: 1px solid var(--rule); border-radius: 18px; padding: 18px; min-width: 0; }
+.card h3 { font-family: var(--font-body); font-weight: 800; font-size: 16px; margin: 0 0 2px; }
+.card .cap { color: var(--muted); font-size: 13.5px; margin: 2px 0 12px; }
+.card .foot { color: var(--dim); font-size: 12px; margin-top: 10px; font-family: var(--font-mono); }
+.chart svg { width: 100%; height: auto; display: block; overflow: visible; }
+.chart text { font-family: var(--font-body); }
+.chart .grid { stroke: #2a3760; stroke-width: 1; }
+.chart .lane { stroke: #26325a; stroke-width: 1; }
+.chart .axis { fill: var(--dim); font-size: 11px; font-family: var(--font-mono); }
+.chart .lbl { fill: var(--text); font-size: 12.5px; }
+.chart .val { fill: var(--muted); font-size: 12px; font-family: var(--font-mono); }
+.chart .rule { stroke: var(--stop); stroke-width: 1.5; stroke-dasharray: 4 4; }
+.chart .rule-t { fill: var(--muted); }
+.chart .seg-t { fill: #fff; font-size: 12px; font-weight: 800; }
+.legend-row { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; font-size: 12.5px; color: var(--muted); }
+.legend-row span { display: inline-flex; gap: 6px; align-items: center; }
+.legend-row i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.legend-row b { color: var(--text); font-family: var(--font-mono); font-weight: 700; }
+
+/* code path rail */
+.rail { list-style: none; margin: 0; padding: 0; position: relative; }
+.rail::before { content: ""; position: absolute; left: 15px; top: 8px; bottom: 8px; width: 4px; border-radius: 2px; background: linear-gradient(var(--line-m), var(--line-r) 30%, var(--line-q) 70%, var(--line-a)); }
+.rail li { position: relative; padding: 8px 0 12px 44px; }
+.rail li::before { content: attr(data-n); position: absolute; left: 3px; top: 8px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--ink); border: 3px solid var(--text); font-family: var(--font-mono); font-size: 11px; font-weight: 700; }
+.rail .fn { font-family: var(--font-mono); font-weight: 700; font-size: 14px; color: var(--text); }
+.rail p { color: var(--muted); font-size: 14px; margin-top: 3px; }
+.rail .data { display: inline-block; margin-top: 5px; font-family: var(--font-mono); font-size: 12px; color: #ffd27a; background: rgba(255,176,32,.08); border-radius: 6px; padding: 2px 8px; }
+
+/* annotated JSON */
+.anno { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(260px, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 900px) { .anno { grid-template-columns: 1fr; } }
+pre.json { margin: 0; background: #060912; border: 1px solid var(--rule); border-radius: 14px; padding: 14px 16px; font-family: var(--font-mono); font-size: 12px; line-height: 1.6; overflow: auto; max-height: 760px; color: #c8d0f0; }
+pre.json .k { color: #8fb8ff; } pre.json .s { color: #9ff0c2; } pre.json .n { color: #ffd27a; } pre.json .b { color: #ff9cc4; }
+pre.json .m { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-right: 6px; border-radius: 9px; background: var(--line-a); color: var(--ink); font-size: 10.5px; font-weight: 800; cursor: default; vertical-align: 1px; }
+pre.json .m.lit { background: #fff; }
+.anno-notes { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.anno-notes li { background: var(--panel); border: 1px solid var(--rule); border-radius: 12px; padding: 10px 12px; font-size: 13.5px; color: var(--muted); display: grid; grid-template-columns: 22px 1fr; gap: 8px; }
+.anno-notes li.lit { border-color: var(--line-a); background: var(--panel-2); }
+.anno-notes li > b:first-child { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 10px; background: var(--line-a); color: var(--ink); font-size: 11px; font-family: var(--font-mono); }
+.anno-notes li span b { color: var(--text); }
+
+/* tables */
+.tbl-wrap { overflow-x: auto; border: 1px solid var(--rule); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid #222d52; vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--dim); background: #0f1630; position: sticky; top: 0; }
+td.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; color: #ffd27a; }
+td code { white-space: nowrap; }
+tr:hover td { background: rgba(255,255,255,.02); }
+.pill-s { font-family: var(--font-mono); font-size: 11px; padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
+.pill-s.closed { background: rgba(255,90,78,.14); color: #ff9d95; }
+.pill-s.open { background: rgba(255,176,32,.14); color: #ffd27a; }
+.pill-s.app { background: rgba(255,176,32,.12); color: #ffc861; }
+.pill-s.srv { background: rgba(255,61,139,.12); color: #ff8fbb; }
+.filters { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.filters input, .filters select { font: inherit; font-size: 14px; color: var(--text); background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; padding: 7px 12px; }
+.filters input { min-width: min(320px, 100%); }
+.filters span { color: var(--dim); font-family: var(--font-mono); font-size: 12px; }
+.warnbox { border: 1px solid rgba(255,90,78,.45); background: rgba(255,90,78,.07); border-radius: 14px; padding: 12px 14px; font-size: 14px; color: var(--muted); }
+.warnbox b { color: var(--text); }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <span class="brand">SHIRU <b>NIGHT LINE</b> · UNDER THE HOOD</span>
+  <nav class="stops" aria-label="Sections">
+    <a href="#topo"><span class="code c-r">T</span>Topology</a>
+    <a href="#model"><span class="code c-q">D</span>Data model</a>
+    <a href="#path"><span class="code c-r">P</span>Code path</a>
+    <a href="#numbers"><span class="code c-r">N</span>29 answers</a>
+    <a href="#sched"><span class="code c-m">C</span>Clocks</a>
+    <a href="#api"><span class="code c-q">H</span>HTTP</a>
+    <a href="#app"><span class="code c-a">A</span>App side</a>
+    <a href="#safety"><span class="code c-x">!</span>Invariants</a>
+    <a href="#live"><span class="code c-u">L</span>Telemetry</a>
+    <a href="#consts"><span class="code c-s">K</span>Constants</a>
+  </nav>
+</header>
+<main>
+<section class="hero tech" id="top">
+  <div class="kicker">Night Line engineering reference · Shiru 371bce057 · Index ce39e780 · Matcher pin 8d5d7a945adb</div>
+  <h1>Under the hood: threads, files, clocks, and hard ceilings</h1>
+  <p class="lede">Every box maps directly to running code (<span class="src">server path:line</span> for <code>anime-release-index</code>, <span class="src app">app path:line</span> for Shiru). One certified matcher judges episodes into pre-compressed static files and single-copy complete lists; clients rank and AutoGrab locally with zero remote scraping. Hover any bar, code token, or block for exact values.</p>
+  <div class="snap">
+    <div><b>8d5d7a945adb</b><span>certified matcher pin (9 pins · enforce)</span><small>config/shiru-commit.json · src/shiru</small></div>
+    <div><b>58 files</b><span>web-ui/dist served by Caddy 2.11.7</span><small>web-ui/SOURCE.json · Shiru 371bce057</small></div>
+    <div><b>4 threads</b><span>main · judge · viewer · site writer</span><small>Node 22.23.1 · 8,192 MB + 3×6,144 MB</small></div>
+    <div><b>5 sites</b><span>Nyaa · Sukebei · AT · DMHY · Mikan</span><small>SQLite releases.sqlite (WAL v4)</small></div>
+    <div><b>.list.json.gz</b><span>single gzip list · client-side ordering</span><small>orderedList.js · listOrderRules.js</small></div>
+    <div><b>9,291 rows</b><span>parity certified (+52 gains · 0 unexplained)</span><small>vs 638ff2cf · 154/157 frozen selftests</small></div>
+    <div><b>497 files</b><span>automated test suite + 141 compose checks</span><small>deploy/coolify/test/compose-test.sh</small></div>
+    <div><b>4,096 conns</b><span>Caddy keep-alive pool · HSTS on host</span><small>anime.anithing.moe · Cf-Connecting-Ip stripped</small></div>
+  </div>
+</section>
+
+<!-- ============ TOPOLOGY ============ -->
+<section class="stage" id="topo">
+  <div class="stage-head"><span class="code big c-r">T</span><div><div class="stage-num">Deployment &amp; runtime</div><h2>Three containers, one volume, four threads inside <code>index</code></h2>
+  <p class="sub">Coolify runs a three-service Docker Compose stack sharing <code>ri-data:/data</code>. <code>web</code> (Caddy 2.11.7) terminates TLS with HSTS on <code>anime.anithing.moe</code>, holds 4,096 keep-alive idle connections, serves the 58-file <code>web-ui/dist</code> bundle and pre-compressed static answers straight off disk, and proxies dynamic routes to <code>index:8787</code>. Inside <code>index</code> (Node 22.23.1, 8,192 MB main heap, <code>--no-parallel-scavenge</code>), three 6,144 MB worker threads isolate judging, viewer ranking, and disk publishing from the API loop.</p></div></div>
+  <figure class="board">
+    <svg viewBox="0 0 1200 590" role="img" aria-label="Topology: Shiru app talks to Caddy 2.11.7 on port 80, which serves static web-ui and pre-compressed episode/list files from ri-data and proxies API routes to index on 8787; index runs four threads (main, judge worker, read-only viewer worker, site writer) backed by SQLite releases.sqlite and a 10-IP Decodo egress pool with 15-minute auto-renewal">
+      <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--muted)"/></marker></defs>
+      <!-- app -->
+      <g data-tip="Shiru app (371bce057)|releaseIndexClient.js reads .list.json, .rank.json, .json, /airing-arrivals.json, /syoboi.json, /latest.json; orders and picks locally via orderedList.js + listOrderRules.js; falls back to POST /rank only on search overrides or missing list files.">
+        <rect x="20" y="210" width="170" height="140" rx="16" class="box"/>
+        <text x="105" y="246" text-anchor="middle" font-weight="800">Shiru app</text>
+        <text x="105" y="268" text-anchor="middle" font-size="11.5" class="t-mono t-muted">releaseIndexClient</text>
+        <text x="105" y="288" text-anchor="middle" font-size="11" class="t-mono t-muted">local list ordering</text>
+        <text x="105" y="308" text-anchor="middle" font-size="11" class="t-mono t-muted">8 s read · 70 s rank</text>
+        <text x="105" y="330" text-anchor="middle" font-size="10.5" class="t-mono t-dim">371bce057</text>
+      </g>
+      <line x1="190" y1="280" x2="268" y2="280" stroke="var(--muted)" stroke-width="2" marker-end="url(#ar)"/>
+      <text x="229" y="272" text-anchor="middle" font-size="11" class="t-mono t-dim">HTTPS</text>
+
+      <!-- stack frame -->
+      <rect x="270" y="24" width="910" height="546" rx="22" fill="rgba(255,255,255,.02)" stroke="var(--rule)" stroke-dasharray="3 7"/>
+      <text x="292" y="52" class="t-mono t-dim" font-size="12">VPS · COOLIFY · docker-compose.yml · anime.anithing.moe</text>
+
+      <!-- caddy -->
+      <g data-tip="web · Caddy 2.11.7-alpine|Serves 58-file web-ui/dist (Shiru 371bce057), .list.json.gz as .list.json (@list-file), and pre-compressed .zst/.gz .json &amp; .rank.json (@api-file) from /data/cloud/site (ro). HSTS on anime.anithing.moe, 4,096 keep-alives, no access log, strips X-Forwarded-For / X-Real-IP / Cf-Connecting-Ip (R459), sets X-RI-Client.">
+        <rect x="290" y="190" width="200" height="175" rx="16" class="box"/>
+        <text x="390" y="220" text-anchor="middle" font-weight="800">web · Caddy 2.11.7</text>
+        <text x="390" y="242" text-anchor="middle" font-size="11" class="t-mono t-muted">58-file web-ui/dist</text>
+        <text x="390" y="261" text-anchor="middle" font-size="11" class="t-mono t-muted">4,096 keep-alives · HSTS</text>
+        <text x="390" y="280" text-anchor="middle" font-size="11" class="t-mono t-muted">.list.json.gz + .zst/.gz</text>
+        <text x="390" y="299" text-anchor="middle" font-size="11" class="t-mono t-muted">no log · R459 strip</text>
+        <text x="390" y="324" text-anchor="middle" font-size="10.5" class="t-mono t-dim">:2020 metrics (int)</text>
+        <text x="390" y="344" text-anchor="middle" font-size="10.5" class="t-mono t-dim">deploy/coolify/Caddyfile</text>
+      </g>
+
+      <!-- index container -->
+      <g data-tip="index · Node 22.23.1-bookworm-slim (SQLite 3.51.3) · :8787|RI_HEAP_MB=8192, RI_GC_FLAGS=--no-parallel-scavenge, warm-db.sh on boot. Four threads: main API/ingest/scheduler, mandatory judge worker (6,144 MB), read-only viewer worker (6,144 MB), and site writer thread (6,144 MB).">
+        <rect x="556" y="72" width="408" height="346" rx="18" fill="var(--panel-2)" stroke="var(--line-r)" stroke-width="2"/>
+        <text x="760" y="100" text-anchor="middle" font-weight="800">index · Node 22.23.1 · :8787 (internal)</text>
+        <text x="760" y="118" text-anchor="middle" font-size="10.5" class="t-mono t-muted">heap 8,192 MB · --no-parallel-scavenge · warm-db.sh</text>
+      </g>
+
+      <g font-size="11.5" class="t-mono">
+        <g data-tip="Main thread HTTP &amp; judges|Per-client + global *All rate limiters, POST Origin guard (403), askable gate (404), JUDGES=2, persisted queue max 2,000, jobs max 200, RI_RANK_FULL_PER_CALLER=2 / MAX=4.">
+          <rect x="574" y="130" width="180" height="44" rx="10" class="box-ink"/>
+          <text x="664" y="150" text-anchor="middle">HTTP API · Origin guard</text>
+          <text x="664" y="166" text-anchor="middle" font-size="10" class="t-muted">per-client + *All caps</text>
+        </g>
+        <g data-tip="Main thread queues &amp; lanes|60 s poll loop, airing lane, re-judge lane, newest-air-date needs lane (≤60/h), rolling-import lane, daily &amp; short hourly job schedulers, 5-site ingest.">
+          <rect x="766" y="130" width="180" height="44" rx="10" class="box-ink"/>
+          <text x="856" y="150" text-anchor="middle">judges ×2 · 5-site ingest</text>
+          <text x="856" y="166" text-anchor="middle" font-size="10" class="t-muted">loop · lanes · daily/hourly</text>
+        </g>
+
+        <!-- 3 worker threads -->
+        <g data-tip="Mandatory judge worker (src/live/judge-host.mjs)|6,144 MB heap (in-process mode removed). Runs manifest-verified src/shiru pipeline (pin 8d5d7a945adb), owns single SQLite writer handle to releases.sqlite (WAL v4), refreshes store every 15 s.">
+          <rect x="574" y="186" width="372" height="50" rx="10" fill="var(--ink)" stroke="var(--line-r)"/>
+          <text x="760" y="208" text-anchor="middle" font-weight="700">judge worker · 6,144 MB (mandatory)</text>
+          <text x="760" y="226" text-anchor="middle" font-size="10.5" class="t-muted">src/shiru (8d5d7a945adb) · SQLite writer · refresh 15 s</text>
+        </g>
+
+        <g data-tip="Read-only viewer worker (RI_JUDGE_VIEWER_WORKER=1)|6,144 MB heap, RI_RELEASE_DB_READER=1 (read-only SQLite WAL reader, busy_timeout 2 s). Handles POST /rank from stored lists so viewer modal requests never block behind lane judging. Starts in turn and pre-warms one large show.">
+          <rect x="574" y="246" width="182" height="54" rx="10" fill="var(--ink)" stroke="var(--line-s)"/>
+          <text x="665" y="269" text-anchor="middle" font-weight="700">viewer worker</text>
+          <text x="665" y="287" text-anchor="middle" font-size="10" class="t-muted">6,144 MB · SQLite RO</text>
+        </g>
+
+        <g data-tip="Site writer thread (src/live/site-writer.mjs)|6,144 MB heap. Atomically writes .list.json.gz, .json + .zst/.gz, .rank.json, /airing-arrivals.json, /latest.json, and computes /status disk stats off the main event loop.">
+          <rect x="764" y="246" width="182" height="54" rx="10" fill="var(--ink)" stroke="var(--line-q)"/>
+          <text x="855" y="269" text-anchor="middle" font-weight="700">site writer thread</text>
+          <text x="855" y="287" text-anchor="middle" font-size="10" class="t-muted">6,144 MB · .gz/.zst I/O</text>
+        </g>
+
+        <g data-tip="Ingest &amp; schedulers|Nyaa + Sukebei RSS (60 s) &amp; head (15 min), Anime Tosho NEW (10 min), DMHY &amp; Mikan (15 min via CN_HOSTS), Usenet crawl; daily compaction/metadata/deletion sweeps + hourly stale-settle &amp; 3 h Syoboi.">
+          <rect x="574" y="312" width="372" height="40" rx="10" class="box-ink"/>
+          <text x="760" y="336" text-anchor="middle">crawlers: Nyaa · Sukebei · AT · DMHY · Mikan · Usenet</text>
+        </g>
+        <g data-tip="Ops &amp; external tasks|Nightly Daytona rolling re-judge (account a5, ≤40k/night, oldest-judged first) + /scoreboard.json; Coolify nightly Pixeldrain tar.zst backup; 15-min alert-check.mjs (11 rules).">
+          <rect x="574" y="362" width="372" height="40" rx="10" class="box-ink"/>
+          <text x="760" y="386" text-anchor="middle">hourly: stale-settle · 3 h syoboi · daily: sweeps · Daytona a5</text>
+        </g>
+      </g>
+
+      <!-- data container -->
+      <g data-tip="data container|Same Node image with RI_DATA_HEAP_MB=4096 and RI_DATA_REFRESH=0 (idles by default). When enabled, runs scripts/shiru-data-refresh.mjs --loop to refresh metadata bundles.">
+        <rect x="556" y="446" width="190" height="64" rx="14" class="box"/>
+        <text x="651" y="473" text-anchor="middle" font-weight="800" font-size="13">data (off by default)</text>
+        <text x="651" y="493" text-anchor="middle" font-size="11" class="t-mono t-muted">4,096 MB · RI_DATA_REFRESH=0</text>
+      </g>
+
+      <!-- volume -->
+      <g data-tip="ri-data volume → /data|Holds db/releases.sqlite (WAL v4), nyaa/sukebei/dmhy/mikan/at listings, cloud/swarm/*, live/serve/*, and cloud/site (static .list.json.gz, .json/.zst/.gz, .rank.json, /airing-arrivals.json, /syoboi.json, /scoreboard.json).">
+        <path d="M786 452 v62 a102 18 0 0 0 204 0 v-62" fill="#1d2a52" stroke="var(--rule)" stroke-width="2"/>
+        <ellipse cx="888" cy="452" rx="102" ry="18" fill="#2b3c74" stroke="var(--rule)" stroke-width="2"/>
+        <text x="888" y="457" text-anchor="middle" font-weight="800" font-size="13">ri-data → /data</text>
+        <text x="888" y="494" text-anchor="middle" font-size="11" class="t-mono t-muted">releases.sqlite · site</text>
+      </g>
+
+      <path d="M490 250 H552" stroke="var(--muted)" stroke-width="2" marker-end="url(#ar)"/>
+      <text x="521" y="242" text-anchor="middle" font-size="10.5" class="t-mono t-dim">proxy</text>
+      <path d="M420 365 C 420 515, 700 535, 782 500" fill="none" stroke="var(--muted)" stroke-width="2" stroke-dasharray="5 5" marker-end="url(#ar)"/>
+      <text x="515" y="534" font-size="10.5" class="t-mono t-dim">reads /data/cloud/site (ro)</text>
+      <path d="M888 418 V432" stroke="var(--muted)" stroke-width="2" marker-end="url(#ar)"/>
+
+      <!-- egress -->
+      <g data-tip="Decodo egress pool (src/live/egress.mjs)|10 data-centre IPs with 15-minute auto-renewal (RENEW_AFTER_MS) on EGRESS_RETIRED, closing old agents 60 s later. Carries Nyaa, Sukebei, Anime Tosho, DMHY, Mikan (CN_HOSTS, no IP hop on 429 / 403), Usenet sites, and Syoboi. UDP trackers &amp; tracker scrapes go direct.">
+        <rect x="996" y="148" width="166" height="196" rx="16" fill="var(--ink)" stroke="var(--line-r)" stroke-dasharray="5 4"/>
+        <text x="1079" y="178" text-anchor="middle" font-weight="800" font-size="13">Decodo egress</text>
+        <text x="1079" y="198" text-anchor="middle" font-size="10.5" class="t-mono t-muted">10 IPs · 15 m renew</text>
+        <text x="1079" y="228" text-anchor="middle" font-size="11" class="t-mono">nyaa · sukebei</text>
+        <text x="1079" y="248" text-anchor="middle" font-size="11" class="t-mono">animetosho · syoboi</text>
+        <text x="1079" y="268" text-anchor="middle" font-size="11" class="t-mono">dmhy · mikan (CN)</text>
+        <text x="1079" y="288" text-anchor="middle" font-size="11" class="t-mono">usenet sites</text>
+        <text x="1079" y="324" text-anchor="middle" font-size="10" class="t-mono t-dim">UDP trackers: direct</text>
+      </g>
+      <path d="M964 246 H992" stroke="var(--muted)" stroke-width="2" marker-end="url(#ar)"/>
+    </svg>
+    <figcaption>Hover any block for file paths, heap caps, and isolation rules. Defined in <code>docker-compose.yml</code>, <code>deploy/coolify/Dockerfile</code>, <code>deploy/coolify/web.Dockerfile</code>, <code>deploy/coolify/entrypoint.sh</code>, and <code>deploy/coolify/Caddyfile</code>.</figcaption>
+  </figure>
+  <div class="cols">
+    <div class="note" style="--c:var(--line-s)"><h3><code>web</code> · Caddy 2.11.7</h3><p>Serves the 58-file <code>web-ui/dist</code> SPA (built from Shiru <code>371bce057</code>), zero-log public static endpoints, HSTS locked to <code>anime.anithing.moe</code>, and 4,096 keep-alive idle upstream connections. Strips <code>X-Forwarded-For</code>, <code>X-Real-IP</code>, and <code>Cf-Connecting-Ip</code> before forwarding <code>X-RI-Client</code>.</p></div>
+    <div class="note" style="--c:var(--line-r)"><h3><code>index</code> · 4-thread Node 22.23.1</h3><p>Main heap 8,192 MB with <code>--no-parallel-scavenge</code>; mandatory judge worker, read-only SQLite viewer worker, and site writer each get 6,144 MB. Startup orders workers cleanly (<code>startInTurn</code>) and pre-warms <code>releases.sqlite</code> via <code>warm-db.sh</code>.</p></div>
+    <div class="note" style="--c:var(--line-q)"><h3><code>data</code> · dormant refresh worker</h3><p>Shares the same Node image and <code>ri-data</code> volume with a 4,096 MB heap ceiling, idling when <code>RI_DATA_REFRESH=0</code> (default) until triggered for periodic Shiru data refreshes.</p></div>
+  </div>
+</section>
+
+<!-- ============ DATA MODEL ============ -->
+<section class="stage" id="model">
+  <div class="stage-head"><span class="code big c-q">D</span><div><div class="stage-num">Data model &amp; static artifacts</div><h2>Episode files, complete lists, and retired pools</h2>
+  <p class="sub">Every judged episode publishes up to three static files under <code>/anime/anilist/{id}/</code>. The complete list (<code>.list.json.gz</code>) lets Shiru compute viewer-specific ordering and AutoGrab picks locally; the lean episode answer (<code>.json</code>) ships pre-compressed <code>.zst</code> / <code>.gz</code> copies with <code>/anime/pool/</code> buckets retired; <code>.rank.json</code> serves as the default-profile fallback. Below is Frieren episode 5 (AniList <code>154587</code>, AniDB <code>17617</code>, eid <code>271708</code>).</p></div></div>
+  <div class="cols" style="margin-top:0;margin-bottom:18px">
+    <div class="note" style="--c:var(--line-s)"><h3><code>{ep}.list.json.gz</code> · complete list</h3><p>Stored <b>once</b> on disk (gzip level 6, ~22 KB compressed vs ~10× plain) and served at <code>GET /anime/anilist/{id}/{ep}.list.json</code> with <code>Content-Encoding: gzip</code> (<span class="src">src/live/list-file.mjs</span>, <span class="src">Caddyfile:53</span>). Carries every candidate, parsed/judged facts, tracker &amp; listing metadata, stored file proofs, existence marks, and <code>default</code> section indexes so Shiru ranks, filters, and picks locally.</p></div>
+    <div class="note" style="--c:var(--line-r)"><h3><code>{ep}.json</code> · lean episode answer</h3><p>Written with pre-compressed <code>.zst</code> (level 3) and <code>.gz</code> (level 6) siblings before the atomic plain write (<code>COPY_MIN_BYTES = 1024</code>, <span class="src">src/cloud/site-copies.mjs</span>). Raw <code>pool</code> payloads and <code>/anime/pool/*.json</code> bucket files are retired (<span class="src">site.mjs:104</span>, <span class="src">site.mjs:1005</span>).</p></div>
+    <div class="note" style="--c:var(--line-q)"><h3><code>{ep}.rank.json</code> · default fallback</h3><p>Pre-built default-profile ranked payload (+ <code>.zst</code> / <code>.gz</code>, <span class="src">src/live/rank-files.mjs</span>) served when <code>.list.json</code> returns 404 and viewer settings match <code>DEFAULT_APP_PROFILE</code>. Custom search overrides (<code>titleOverrides</code>, <code>episodeNumbering</code>, <code>episodeOffset</code>) route to <code>POST /rank</code>.</p></div>
+  </div>
+  <div class="anno">
+    <pre class="json" aria-label="Annotated episode answer JSON">{
+  <span class="m" data-call="1">1</span><span class="k">"build"</span>: <span class="s">&quot;pipeline-8d5d7a945adb&quot;</span>,
+  <span class="k">"anilistId"</span>: <span class="n">154587</span>,
+  <span class="k">"episode"</span>: <span class="s">&quot;5&quot;</span>,
+  <span class="k">"key"</span>: <span class="s">&quot;5&quot;</span>,
+  <span class="m" data-call="2">2</span><span class="k">"eid"</span>: <span class="n">271708</span>,
+  <span class="k">"airdate"</span>: <span class="s">&quot;2023-10-06&quot;</span>,
+  <span class="k">"length"</span>: <span class="n">25</span>,
+  <span class="m" data-call="3">3</span><span class="k">"releases"</span>: [
+    {
+      <span class="k">"btih"</span>: <span class="s">&quot;5c286b8b6059fea71be70d9fb79e226510493f08&quot;</span>,
+      <span class="k">"name"</span>: <span class="s">&quot;[Erai-raws] Sousou no Frieren - 01 ~ 28 [1080p][HEVC][BATCH][Mul…&quot;</span>,
+      <span class="k">"size"</span>: <span class="n">19970512623</span>,
+      <span class="k">"nyaa"</span>: <span class="n">1810067</span>,
+      <span class="k">"kind"</span>: <span class="s">&quot;torrent&quot;</span>,
+      <span class="m" data-call="4">4</span><span class="k">"selectedFiles"</span>: [
+        {
+          <span class="k">"index"</span>: <span class="n">4</span>,
+          <span class="k">"path"</span>: <span class="s">&quot;…/[Erai-raws] Sousou no Frieren - 05 [1080p][HEVC][A6B51C71].mkv&quot;</span>
+        }
+      ],
+      <span class="m" data-call="5">5</span><span class="k">"seeders"</span>: <span class="n">138</span>,
+      <span class="k">"downloads"</span>: <span class="n">19700</span>,
+      <span class="k">"downloadsRule"</span>: <span class="s">&quot;max-of-trackers&quot;</span>,
+      <span class="m" data-call="6">6</span><span class="k">"nyaaTrusted"</span>: <span class="b">true</span>,
+      <span class="k">"seadex"</span>: <span class="b">false</span>,
+      <span class="m" data-call="7">7</span><span class="k">"receipt"</span>: {
+        <span class="k">"pipeline"</span>: <span class="s">&quot;shiru&quot;</span>,
+        <span class="k">"commit"</span>: <span class="s">&quot;8d5d7a945adb6fc54554a9017393d46ef022b11e&quot;</span>,
+        <span class="k">"target"</span>: <span class="s">&quot;4ecb1e5af6b9db3f&quot;</span>,
+        <span class="k">"verdict"</span>: <span class="s">&quot;25670463700f519e&quot;</span>
+      }
+    }
+  ],
+  <span class="k">"answer"</span>: {
+    <span class="k">"pass"</span>: <span class="b">true</span>,
+    <span class="k">"reason"</span>: <span class="s" tabindex="0" data-tip="Found and checked (verified_delivery)|A copy passed every check (its files, Nyaa still lists it, somebody shares it) and is the answer.">&quot;verified_delivery&quot;</span>,
+    <span class="m" data-call="8">8</span><span class="k">"pick"</span>: {
+      <span class="k">"winner"</span>: {
+        <span class="k">"hash"</span>: <span class="s">&quot;143ed15e5e3df072ae91adaeb149973a887590dd&quot;</span>,
+        <span class="k">"title"</span>: <span class="s">&quot;[PMR] Frieren Beyond Journey&#x27;s End (BD R…&quot;</span>,
+        <span class="k">"group"</span>: <span class="s">&quot;PMR&quot;</span>,
+        <span class="k">"resolution"</span>: <span class="s">&quot;1080&quot;</span>,
+        <span class="k">"matchedEpisode"</span>: <span class="n">5</span>
+      },
+      <span class="k">"ranked"</span>: <span class="s">&quot;[6 rows]&quot;</span>
+    },
+    <span class="m" data-call="9">9</span><span class="k">"attempts"</span>: [
+      {
+        <span class="k">"index"</span>: <span class="n">0</span>,
+        <span class="k">"decision"</span>: <span class="s" tabindex="0" data-tip="Not proven (unproven)|The walk could not prove this copy and moved on to the next one.">&quot;unproven&quot;</span>,
+        <span class="k">"reason"</span>: <span class="s" tabindex="0" data-tip="No file list to check (delivery_unavailable)|The torrent&#x27;s file list could not be read anywhere, so its files cannot be checked.">&quot;delivery_unavailable&quot;</span>,
+        <span class="k">"availability"</span>: <span class="s" tabindex="0" data-tip="Sharing measured now (measured_live)|Who shares the torrent was counted live from the trackers.">&quot;measured_live&quot;</span>,
+        <span class="k">"existence"</span>: <span class="s" tabindex="0" data-tip="Nyaa did not confirm (unconfirmed)|Nyaa could not be asked whether the torrent still exists. Such a copy is taken anyway; only a confirmed deletion refuses.">&quot;unconfirmed&quot;</span>
+      },
+      {
+        <span class="k">"index"</span>: <span class="n">1</span>,
+        <span class="k">"decision"</span>: <span class="s">&quot;accepted&quot;</span>,
+        <span class="k">"reason"</span>: <span class="s" tabindex="0" data-tip="Found and checked (verified_delivery)|A copy passed every check (its files, Nyaa still lists it, somebody shares it) and is the answer.">&quot;verified_delivery&quot;</span>,
+        <span class="k">"availability"</span>: <span class="s" tabindex="0" data-tip="Sharing measured now (measured_live)|Who shares the torrent was counted live from the trackers.">&quot;measured_live&quot;</span>,
+        <span class="k">"existence"</span>: <span class="n">200</span>
+      }
+    ],
+    <span class="m" data-call="10">10</span><span class="k">"skipReasons"</span>: {
+      <span class="k" tabindex="0" data-tip="Name doesn&#x27;t match (no_match)|The release name matches none of the show&#x27;s names.">"no_match"</span>: <span class="n">80</span>,
+      <span class="k" tabindex="0" data-tip="Other episode number (wrong_episode)|The name states a different episode number.">"wrong_episode"</span>: <span class="n">41</span>,
+      <span class="k" tabindex="0" data-tip="Other kind of work (work_kind_for_series)|The name says it is an OVA, special, film or soundtrack, but the asked work is the series.">"work_kind_for_series"</span>: <span class="n">1</span>,
+      <span class="k" tabindex="0" data-tip="Other season (wrong_season)|The name states a different season of the show.">"wrong_season"</span>: <span class="n">58</span>,
+      <span class="k" tabindex="0" data-tip="Nobody shares it (no_seeders)|Nobody is sharing the torrent (0 seeders), so it cannot be downloaded.">"no_seeders"</span>: <span class="n">4</span>
+    },
+    <span class="m" data-call="11">11</span><span class="k">"handoff"</span>: {
+      <span class="k">"torrentUrl"</span>: <span class="s">&quot;https://nyaa.si/download/1810067.torrent&quot;</span>,
+      <span class="k">"deliveryPlan"</span>: {
+        <span class="k">"version"</span>: <span class="s">&quot;seasonal-delivery-plan-v8&quot;</span>,
+        <span class="k">"wantedEpisodes"</span>: [
+          <span class="n">5</span>
+        ],
+        <span class="k">"seasonHint"</span>: <span class="n">1</span>
+      }
+    }
+  }
+}
+<span class="m" data-call="12">12</span><span class="k">// Sibling static files on disk (no /anime/pool/ buckets):</span>
+<span class="s">// /anime/anilist/154587/5.list.json.gz  → complete client-orderable list</span>
+<span class="s">// /anime/anilist/154587/5.rank.json     → default-profile fallback (+ .zst/.gz)</span>
+<span class="s">// /anime/anilist/154587/5.json          → episode answer (+ .zst/.gz)</span></pre>
+    <ol class="anno-notes">
+      <li id="note-1"><b>1</b><span><b>build</b> tags the certified build. Promotion passes through <span class="src">src/live/publish-guard.mjs</span> and <span class="src">config/shiru-commit.json</span> (<code>enforce</code> mode, active pin <code>8d5d7a945adb</code>).</span></li>
+      <li id="note-2"><b>2</b><span><b>key / eid</b>: AniDB episode identity (aid <code>17617</code>, eid <code>271708</code>), mapped from AniList numbering by the target builder.</span></li>
+      <li id="note-3"><b>3</b><span><b>releases[]</b>: accepted delivery row(s) emitted at <span class="src">pipeline.mjs:1310</span> from the walk's winning attempt.</span></li>
+      <li id="note-4"><b>4</b><span><b>selectedFiles</b>: proven file index inside a 20.0 GB season batch — only index 4 (<code>Sousou no Frieren - 05 [1080p][HEVC][A6B51C71].mkv</code>) is selected for download.</span></li>
+      <li id="note-5"><b>5</b><span><b>seeders / downloads</b>: max across active trackers (<code>downloadsRule: max-of-trackers</code>; <span class="src">src/cloud/swarm.mjs</span>, excluding dead <code>tracker.anirena.com</code>).</span></li>
+      <li id="note-6"><b>6</b><span><b>nyaaTrusted</b>: <code>true | false | null</code>. Missing trust is treated closed (untrusted) until confirmed by Nyaa, SeaDex, or viewer list (<span class="src">src/cloud/trust.mjs</span>).</span></li>
+      <li id="note-7"><b>7</b><span><b>receipt</b>: certified matcher commit <code>8d5d7a945adb…</code> plus 16-hex fingerprints of target inputs and final verdict (<span class="src">src/live/receipt.mjs</span>).</span></li>
+      <li id="note-8"><b>8</b><span><b>pick.ranked</b>: 6 ranked candidates in walk order; <b>winner</b> names index 0 even when the walk settles on a later proven attempt.</span></li>
+      <li id="note-9"><b>9</b><span><b>attempts[]</b>: walk trace. Attempt 0 (PMR) had no stored file list (<code tabindex="0" data-tip="No file list to check (delivery_unavailable)|The torrent&#x27;s file list could not be read anywhere, so its files cannot be checked.">delivery_unavailable</code>) — unlisted copies burn zero walk budget (<code>unlistedFree: true</code>); attempt 1 (Erai-raws) passed <code tabindex="0" data-tip="Found and checked (verified_delivery)|A copy passed every check (its files, Nyaa still lists it, somebody shares it) and is the answer.">verified_delivery</code> with Nyaa 200.</span></li>
+      <li id="note-10"><b>10</b><span><b>skipReasons</b>: refusal histogram across the 271 pooled candidates (184 rejected before ranking).</span></li>
+      <li id="note-11"><b>11</b><span><b>handoff</b>: exact <code>.torrent</code> URL and <code>seasonal-delivery-plan-v8</code>. Shiru hashes the fetched <code>.torrent</code> before staging and reports mismatches via <code>POST /releases/{btih}/link-mismatch</code> (<span class="src app">enqueue.js:290</span>).</span></li>
+      <li id="note-12"><b>12</b><span><b>no pool buckets</b>: <code>/anime/pool/*.json</code> is retired and raw <code>pool</code> stripped from <code>.json</code> (<span class="src">site.mjs:104</span>, <span class="src">site.mjs:1005</span>). Full candidate metadata lives in the single gzipped <code>.list.json.gz</code> companion file.</span></li>
+    </ol>
+  </div>
+</section>
+
+<!-- ============ CODE PATH ============ -->
+<section class="stage" id="path">
+  <div class="stage-head"><span class="code big c-r">P</span><div><div class="stage-num">Server code path</div><h2>From cache miss to published list, call by call</h2>
+  <p class="sub">Execution trace when an episode has no file on disk. Amber chips show concrete values for Frieren episode 5.</p></div></div>
+  <div class="grid2">
+    <div class="card">
+      <ol class="rail">
+        <li data-n="1"><span class="fn">POST /requests → answerWithin()</span> <span class="src">vps-server.mjs:690 · :526</span><p>Enforces <code>POST</code> Origin guard (<code>403</code>), askable gate (<code>404</code>), per-client + global <code>requestsAll</code> limits, and publish-guard check (<code>503</code>). Deduplicates into the persisted queue (2,000 cap); replies <code>202</code> with queue position and wait estimate, or <code>200</code> if already solved.</p></li>
+        <li data-n="2"><span class="fn">judge() → core.onDemand() → askPipeline()</span> <span class="src">vps-server.mjs:462</span><p>Dispatches to at most <code>JUDGES = 2</code> concurrent slots. Jobs survive caller disconnect and execute on the mandatory 6,144 MB judge worker thread (<span class="src">src/live/judge-host.mjs</span>).</p></li>
+        <li data-n="3"><span class="fn">answerEpisode() → inLane()</span> <span class="src">pipeline.mjs:2905</span><p>Serializes judging against the worker's SQLite-backed store (<code>releases.sqlite</code> WAL v4, refreshed every 15 s at <span class="src">pipeline.mjs:2832</span>).</p></li>
+        <li data-n="4"><span class="fn">identity.targetFor() + addCatalogAliases()</span> <span class="src">pipeline.mjs:1005 · :1038</span><p>Runs Shiru's <code>buildGrabTarget</code>: aliases, season hint, AniDB aid/eid, TVDB slot, alias ownership, and air dates.</p><span class="data">eid 271708 · seasonHint 1 · 25 titles</span></li>
+        <li data-n="5"><span class="fn">cascadeSearch(target, …, {serial, answerDriven})</span> <span class="src">pipeline.mjs:1161</span><p>Runs query shapes against local 5-site listings (Nyaa, Sukebei, Anime Tosho, DMHY, Mikan) plus SeaDex snapshot. Inside: <code>pickAcceptableRelease</code> → <code>judgeRelease</code> per candidate.</p><span class="data">5 queries · pool 271 · 184 refused</span></li>
+        <li data-n="6"><span class="fn">selectVerifiedRelease({confirmExists, inspectCandidate})</span> <span class="src">pipeline.mjs:1228</span><p>Walks up to 15 candidates (<span class="src">verifiedSelection.js:197</span>); unlisted copies cost zero tries (<code>unlistedFree: true</code>). <span class="src">src/shiru/…/existenceFailOpen.js</span> rejects only confirmed <code>404 / 410</code> deletions and marks unconfirmed copies <code>existenceUnconfirmed</code>. Flags <code>files_not_read</code>, <code>part_only_episode</code>, and <code tabindex="0" data-tip="Wait for trusted upload (trusted_upload_expected)|An untrusted upload under a known group name is held back while the episode is unaired or under 14 days old.">trusted_upload_expected</code> cleanly.</p><span class="data">ranked 6 · attempt 2 accepted · existence 200</span></li>
+        <li data-n="7"><span class="fn">inspect() → inspectCandidateManifest()</span> <span class="src">pipeline.mjs:817</span><p>Proves target episode file index inside single or batch torrents. Bare-numbered files (<code>01.mp4</code>) pass under three ownership guards; multi-episode joined files deliver with explicit span (<span class="src">benchmarkVerifier.js:1013 · :1029</span>).</p><span class="data">file index 4 of [Erai-raws] season batch</span></li>
+        <li data-n="8"><span class="fn">fallbackRun() (Usenet)</span> <span class="src">pipeline.mjs:1252</span><p>Triggers when the torrent walk yields nothing or only uncounted swarms: Anime Tosho NZBs, queued ameNZB, then paced NZBKing, nzbindex, and binsearch. <span class="src">src/shiru/…/usenetUntrusted.js</span> accepts file-proven untrusted posts unless deleted (replacing an uncounted torrent still requires Nyaa <code>present</code>).</p><span class="data">not needed</span></li>
+        <li data-n="9"><span class="fn">makeReceipt() · listFileOf() · answerDetail()</span> <span class="src">pipeline.mjs:1310</span><p>Seals row + commit receipt, compiles the complete <code>.list.json</code> payload with default section order, and preserves skip/attempt diagnostics.</p></li>
+        <li data-n="10"><span class="fn">needs fetch → retry (≤ 2 rounds)</span> <span class="src">poller.mjs:301</span><p>Fetches missing manifests, view pages, records, or scrapes politely and re-runs up to twice. Offline Daytona builds export their waiting items directly into the server's newest-air-date needs lane (<span class="src">needs-lane.mjs</span>).</p><span class="data">waitingFor: views 1 · files 3 · records 3</span></li>
+        <li data-n="11"><span class="fn">recordAnswer() → journal.emit() → siteWriter</span> <span class="src">poller.mjs:316</span><p>Persists answer, emits <code>latest.json</code> events for uploads ≤ 3 days old, dispatches atomic <code>.list.json.gz</code> + <code>.json</code> (<code>.zst</code>/<code>.gz</code>) + <code>.rank.json</code> writes to the site writer thread, and schedules fresh tracker scrapes.</p></li>
+      </ol>
+    </div>
+    <div style="display:grid;gap:16px;align-content:start">
+      <div class="card"><h3>Query shapes for Frieren 5 and store hits</h3><p class="cap">Cascade queries (<code>debug.queryHits</code>) matched against the indexed store. <code tabindex="0" data-tip="Title-only search (or_bare)|The search that asks Nyaa for the show&#x27;s title alone, with no episode number.">or_bare</code> casts the wide net; <code>or_pack</code> pulls season batches.</p><div class="chart" id="ch-query" data-label="Store hits per query shape for Frieren episode 5"></div></div>
+      <div class="card"><h3>Ranked walk order for Frieren 5</h3><p class="cap"><code>answer.pick.ranked</code> in walk sequence. Row 1 (PMR, SeaDex) lacked a stored file list and triggered <code>unlistedFree</code> fallthrough; row 2 (Erai-raws) passed file proof and Nyaa 200.</p>
+        <div class="tbl-wrap"><table><thead><tr><th>#</th><th>group</th><th>seeders</th><th>trusted</th><th>score</th></tr></thead><tbody><tr><td class="num">1</td><td>PMR</td><td class="num">100</td><td>yes</td><td class="num">78</td></tr><tr><td class="num">2</td><td>Erai-raws</td><td class="num">138</td><td>yes</td><td class="num">80</td></tr><tr><td class="num">3</td><td>Erai-raws</td><td class="num">20</td><td>yes</td><td class="num">65</td></tr><tr><td class="num">4</td><td>SubsPlease</td><td class="num">123</td><td>yes</td><td class="num">56</td></tr><tr><td class="num">5</td><td>Erai-raws</td><td class="num">23</td><td>yes</td><td class="num">41</td></tr><tr><td class="num">6</td><td>SubsPlease</td><td class="num">91</td><td>yes</td><td class="num">49</td></tr></tbody></table></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ NUMBERS ============ -->
+<section class="stage" id="numbers">
+  <div class="stage-head"><span class="code big c-r">N</span><div><div class="stage-num">Reference sample</div><h2>Anatomy of 29 passing episode answers</h2>
+  <p class="sub">Aggregate cascade profile across 29 non-holdout episode answers (Frieren 1 &amp; 5 plus 27 aired seasonal episodes). Illustrates how raw pool volume collapses through refusal filters and ranked walks into verified single-file deliveries.</p></div></div>
+  <div class="grid2">
+    <div class="card"><h3>From pool to verified delivery</h3><p class="cap">Summed across the 29 passing answers (log scale). Unranked residuals are neither refused nor needed once a pick verifies.</p><div class="chart" id="ch-funnel" data-label="Funnel: pooled, refused, ranked, attempted, delivered"></div><div class="foot">pool.count · skips · pick.ranked · attempts · verified_delivery</div></div>
+    <div class="card"><h3>Why pooled candidates are rejected</h3><p class="cap">1,649 refusals by <code>skipReasons</code>. Most candidates match the franchise title while carrying a different episode number.</p><div class="chart" id="ch-skips" data-label="Refusal reasons share"></div></div>
+    <div class="card"><h3>Which query shapes find matches</h3><p class="cap">Store hits by query role across the 29 answers (<code>debug.queryHits</code>).</p><div class="chart" id="ch-roles" data-label="Hits by query shape"></div></div>
+    <div class="card"><h3>Swarm health of served picks</h3><p class="cap">Seeders per served release (max of active trackers). Median 77; floor 8. Trusted uploader on 20 of 29.</p><div class="chart" id="ch-seeders" data-label="Seeders per served pick"></div>
+      <div class="foot">static edge read latency: median 189 ms · p90 751 ms · max 1,021 ms</div></div>
+  </div>
+</section>
+
+<!-- ============ CLOCKS ============ -->
+<section class="stage" id="sched">
+  <div class="stage-head"><span class="code big c-m">C</span><div><div class="stage-num">Periodic jobs &amp; clocks</div><h2>Ingest, schedulers, and Daytona rolling re-judge</h2>
+  <p class="sub">Five-site ingest feeds SQLite <code>releases.sqlite</code> continuously while two dedicated job lanes (daily and hourly-short) keep existence, metadata, Syoboi schedules, and stale settlements fresh. Heavy historical re-judging runs offline on Daytona account <code>a5</code> in non-popularity order (oldest-judged first) up to 40,000 pairs per night. Blue ticks run on the server; orange ticks run in Shiru.</p></div></div>
+  <div class="card"><div class="chart" id="ch-ticks" data-label="Periodic jobs over one hour"></div>
+    <div class="legend-row"><span><i style="background:#3987e5"></i>server</span><span><i style="background:#d95926"></i>app</span></div></div>
+  <div class="grid2" style="margin-top:16px">
+    <div class="card"><h3>Tracker re-count bands vs. upload age</h3><p class="cap">Age-banded scrape intervals (<span class="src">src/cloud/swarm.mjs</span> <code>BANDS</code>) concentrate tracker traffic on fresh uploads while keeping the full multi-million-hash index refreshed on a monthly tail.</p><div class="chart" id="ch-ages" data-label="Releases per upload-age band, log scale"></div>
+      <p class="cap" style="margin-top:12px"><b>5-site ingest &amp; feeds:</b> Nyaa &amp; Sukebei (60 s RSS, 15 min head ≤10 pages, age-banded re-reads, 30 d full sweep), Anime Tosho NEW (10 min, ≤5 pages, <span class="src">atnew-poll.mjs</span>), DMHY &amp; Mikan (15 min head via Decodo <code>CN_HOSTS</code>, 1 in flight, 1.6 s gap, no IP hop on <code>429 / 403</code>). Decodo proxies auto-renew 15 min after an <code>EGRESS_RETIRED</code> response (<span class="src">egress.mjs:46</span>).</p>
+      <p class="cap" style="margin-top:8px"><b>Two scheduler lanes &amp; feeds (<span class="src">server-ops.mjs:317</span>):</b> Daily lane runs <code>compact-answers</code> (also at ≥64 MiB &amp; 2× growth), <code>metadata</code>, <code>deletions-recent</code> (10k), <code>deletions-older</code> (25k, weekly), <code>deletions-marked</code> (3k Nyaa + 3k Sukebei), and <code>one-number-copies</code>. Hourly short lane runs <code>stale-settle</code> (≤1,000/h), <code>pages-pending</code>, <code>sukebei-marks</code>, <code>snapshot-count</code>, and 3 h <code>syoboi</code> → <code>/syoboi.json</code>. Background slices refresh <code>ops.onlyStale</code> (<span class="src">only-stale.mjs</span>) and <code>/airing-arrivals.json</code> every 30 min. Coolify schedules nightly Pixeldrain <code>tar.zst</code> backups (7 daily + 4 weekly, <span class="src">backup-pixeldrain.mjs</span>) and 15-min alert checks across 11 health rules (<span class="src">alert-check.mjs</span>).</p></div>
+    <div class="card"><h3>Re-judge lane priority order</h3><p class="cap"><span class="src">src/live/rejudge.mjs:47</span> <code>PRIORITY</code>. On-server backlog is disabled (<code>backlogPerHour = 0</code>); historical turnover runs nightly on Daytona.</p>
+      <div class="tbl-wrap"><table><thead><tr><th>#</th><th>reason</th><th>re-queued when</th></tr></thead><tbody>
+        <tr><td class="num">1</td><td>deleted · restored</td><td>served release confirmed deleted on Nyaa (or restored in listing): immediate</td></tr>
+        <tr><td class="num">2</td><td>voided</td><td>served pick explicitly voided by a newer policy rule</td></tr>
+        <tr><td class="num">3</td><td>pin</td><td>existing answer came from an older matcher commit than the active pin</td></tr>
+        <tr><td class="num">4</td><td>metadata</td><td>AniList / ani.zip overlay changed: re-evaluate affected no-target answers</td></tr>
+        <tr><td class="num">5</td><td>listing-flag · viewer-empty</td><td>trusted flag arrived post-judgement, or viewer hit an empty served slot</td></tr>
+        <tr><td class="num">6</td><td>needs · seeders-appeared · list-copy</td><td>current-season waited file fetched (≤60/h), dead hash gained seeders, or <code>.list.json.gz</code> missing</td></tr>
+        <tr><td class="num">7</td><td>new-release</td><td>newly crawled listing matches show title: wake its empty answers</td></tr>
+        <tr><td class="num">8</td><td>dead-swarm</td><td>served torrent held at 0 seeders across all active trackers for 3 days</td></tr>
+        <tr><td class="num">9</td><td>file</td><td>file manifest arrived outside current-season needs fast-path</td></tr>
+        <tr><td class="num">10</td><td>no-target</td><td>identity failed to produce a target: retry every 7 days</td></tr>
+      </tbody></table></div>
+      <p class="cap" style="margin-top:10px"><b>Nightly Daytona rolling re-judge (<span class="src">deploy/coolify/rolling-rejudge.sh</span>, <span class="src">docs/rolling-rejudge.md</span>):</b> runs on Daytona account <code>a5</code> (≤24 offline boxes, <code>SHIRU_BENCHMARK_NETWORKING_STUB=1</code>, ≤40,000 pairs/night) in <b>non-popularity order</b> — oldest-judged first (ties by newest air date, then id/ep; recall and pin tiers first). Unchanged pairs stamp <code>rejudged-at.jsonl</code>; changed pairs merge via <code>rolling-import.mjs</code>; waiting needs feed the server's newest-air-date needs lane (<span class="src">needs-lane.mjs</span>); finishes with SQLite-vs-memory store equality check and writes <code>/scoreboard.json</code>.</p></div>
+  </div>
+</section>
+
+<!-- ============ HTTP ============ -->
+<section class="stage" id="api">
+  <div class="stage-head"><span class="code big c-q">H</span><div><div class="stage-num">HTTP contract &amp; limits</div><h2>Routes, status codes, guards, and global caps</h2>
+  <p class="sub">Defined in <span class="src">scripts/vps-server.mjs:358-975</span> and <span class="src">deploy/coolify/Caddyfile</span>. Every dynamic endpoint sits behind dual token buckets — a per-client bucket (hourly-salted HMAC of IPv4 or IPv6 <code>/64</code> from Caddy's <code>X-RI-Client</code>, with <code>Cf-Connecting-Ip</code> stripped per R459) and a global <code>*All</code> ceiling. Cross-origin browser <code>POST</code> requests are blocked with <code>403</code> (<span class="src">post-origin.mjs</span>); unknown shows or out-of-range episodes past <code>ASK_SLACK = 52</code> return <code>404</code> before touching queues (<span class="src">id-crosswalk.mjs</span>).</p></div></div>
+  <div class="tbl-wrap"><table>
+    <thead><tr><th>route</th><th>served by</th><th>replies</th><th>per-client · global cap</th><th>app caller</th></tr></thead>
+    <tbody>
+      <tr><td><code>GET /anime/anilist/{id}/{ep}.list.json</code></td><td>Caddy (<code>.list.json.gz</code>)</td><td>200 gzip complete list (<code>max-age=60, swr=300</code>) · 404 not built</td><td class="num">static edge</td><td><span class="src app">releaseIndexClient.js</span></td></tr>
+      <tr><td><code>GET /anime/anilist/{id}/{ep}.rank.json</code></td><td>Caddy (<code>.zst</code>/<code>.gz</code>)</td><td>200 default-profile ranked fallback · 404 not built</td><td class="num">static edge</td><td><span class="src app">releaseIndexClient.js</span></td></tr>
+      <tr><td><code>GET /anime/anilist/{id}/{ep}.json</code></td><td>Caddy (<code>.zst</code>/<code>.gz</code>) · index miss</td><td>200 episode answer · 404 unaskable or unjudged (queues via <code>requests</code> bucket)</td><td class="num">reads 120/240 · 60k/120k</td><td><span class="src app">releaseIndexClient.js</span></td></tr>
+      <tr><td><code>GET /anime/mal/{id}/{ep}.json · /anime/anidb/{aid}/{ep}.json</code></td><td>index</td><td>crosswalked AniList answer (<code>x-anilist-id</code>, <code>x-anilist-episode</code>) · 404 unmapped</td><td class="num">reads 120/240 · 60k/120k</td><td>—</td></tr>
+      <tr><td><code>POST /requests</code></td><td>index</td><td>200 answered · 202 queued {position, retryAfterSeconds} · 403 origin · 404 unaskable · 429 busy · 503 guard</td><td class="num">requests 20/40 · 1,200/2,400</td><td><span class="src app">releaseIndexClient.js</span></td></tr>
+      <tr><td><code>POST /rank</code></td><td>index (viewer worker)</td><td>200 {sections, pick, autoplay} (no 2-min <code>rankCache</code>) · 403 origin · 429 waiting&gt;8 or full-slot cap · 503 starting/lookingUp · 504 &gt;60 s</td><td class="num">ranks 20/20 · 13k/13k · full 2/caller, 4 max</td><td><span class="src app">releaseIndexClient.js</span></td></tr>
+      <tr><td><code>GET /releases/{btih}/existence?maxAge=</code></td><td>index</td><td>{status present|deleted|null, checkedAt, stale, capped} across <b>all Nyaa-listed</b> hashes · 404 unknown</td><td class="num">1 HEAD/min · 50 pending · 10k/d caller cap</td><td><span class="src app">servedPreflight.js</span></td></tr>
+      <tr><td><code>GET /releases/{btih}/mirrors</code></td><td>index</td><td>200 {mirrors[], viewPage} · 202 retry (after 4 s sync wait) · 410 deleted · 502 AT down</td><td class="num">7 d cache (6 h miss) · 5k/d caller cap</td><td><span class="src app">mirrorsLookup.js</span></td></tr>
+      <tr><td><code>POST /releases/{btih}/seeders</code></td><td>index</td><td><b>bump-only</b>: writes <code>seedersShared</code> &amp; bumps scrape queue (once/15 min); never overwrites tracker counts</td><td class="num">seederPosts 120/240 · 1,200/2,400</td><td><span class="src app">releaseIndexClient.js</span></td></tr>
+      <tr><td><code>POST /releases/{btih}/link-mismatch</code></td><td>index</td><td>verifies listing <code>.torrent</code> bytes against expected hash and repairs broken download URLs</td><td class="num">reports 20/40 · 1,200/2,400</td><td><span class="src app">enqueue.js:292</span></td></tr>
+      <tr><td><code>POST /releases/{btih}/wrong-episode</code></td><td>index (R346)</td><td>202 logged to append-only daily report file (20k lines/day, 10 MB cap) · 507 full</td><td class="num">reports 20/40 · 1,200/2,400</td><td><span class="src app">releaseIndexClient.js</span></td></tr>
+      <tr><td><code>POST /usenet/{indexer}/{id}/not-this-post</code></td><td>index (R471)</td><td>202 logged to append-only report file (20k lines/day, 10 MB cap) · 507 full</td><td class="num">reports 20/40 · 1,200/2,400</td><td><span class="src app">releaseIndexClient.js</span></td></tr>
+      <tr><td><code>GET /airing-arrivals.json · /syoboi.json · /scoreboard.json</code></td><td>Caddy / index</td><td>single-file airing arrivals (newest 7 eps), 3 h Syoboi timetable, nightly Daytona parity scoreboard</td><td class="num">static / reads</td><td><span class="src app">lateSubs.js · syoboi.js</span></td></tr>
+      <tr><td><code>GET /schedule/delays.json · /latest.json</code></td><td>index · Caddy</td><td>hourly AnimeSchedule.net delays; newest ≤200 events from active matcher pin</td><td class="num">reads / static</td><td><span class="src app">scheduleDelays.js · releaseIndexEvents.js</span></td></tr>
+      <tr><td><code>GET /status · /healthz · /health.json</code></td><td>index · Caddy</td><td>runtime telemetry &amp; build health (no caller PII; internal Docker probes exempt via <code>fromInside</code>)</td><td class="num">status 120/10 · 600/1,200</td><td>—</td></tr>
+      <tr><td><code>GET /nzb-site-arm/res.jsonl · binsearch-arm.jsonl</code></td><td>index</td><td>200 ledger stream · 401 / 403 missing or invalid <code>Authorization: Bearer &lt;RI_LEDGER_TOKEN&gt;</code></td><td class="num">tokenFails 5/10 · 60/120</td><td>ops / tools</td></tr>
+    </tbody></table></div>
+  <div class="grid2" style="margin-top:16px">
+    <figure class="card">
+      <h3>POST /requests state machine</h3>
+      <svg viewBox="0 0 560 300" role="img" aria-label="Request states: origin 403 or unaskable 404, limited 429, guard 503, queued 202, judging, answered 200" style="width:100%;height:auto">
+        <defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--muted)"/></marker></defs>
+        <g font-size="12.5" text-anchor="middle">
+          <rect x="16" y="125" width="114" height="46" rx="23" class="box"/><text x="73" y="153">POST /requests</text>
+          <rect x="200" y="16" width="150" height="46" rx="23" fill="rgba(255,176,32,.12)" stroke="#c98500"/><text x="275" y="44">429 / 403 / 404</text>
+          <rect x="200" y="125" width="150" height="46" rx="23" fill="rgba(160,124,255,.14)" stroke="var(--line-q)"/><text x="275" y="153">202 · queued</text>
+          <rect x="200" y="230" width="150" height="46" rx="23" fill="rgba(255,90,78,.12)" stroke="var(--stop)"/><text x="275" y="258">503 · guard</text>
+          <rect x="404" y="125" width="140" height="46" rx="23" class="box"/><text x="474" y="153">judging (≤2)</text>
+          <rect x="404" y="230" width="140" height="46" rx="23" fill="rgba(69,224,138,.12)" stroke="var(--ok)"/><text x="474" y="258">200 · file</text>
+        </g>
+        <g stroke="var(--muted)" stroke-width="1.6" fill="none">
+          <path d="M130 138 L198 46" marker-end="url(#ar2)"/><path d="M130 148 H198" marker-end="url(#ar2)"/><path d="M130 158 L198 248" marker-end="url(#ar2)"/>
+          <path d="M350 148 H402" marker-end="url(#ar2)"/><path d="M474 171 V228" marker-end="url(#ar2)"/>
+          <path d="M130 170 C 160 300, 380 300, 402 262" stroke-dasharray="4 4" marker-end="url(#ar2)"/>
+        </g>
+        <g font-size="10.5" class="t-mono t-dim">
+          <text x="118" y="84">cap / origin / unaskable</text><text x="358" y="140">slot</text><text x="482" y="204">judge worker</text><text x="148" y="226">pin/parity fails</text><text x="230" y="294">already answered</text>
+        </g>
+      </svg>
+      <p class="cap" style="margin-top:8px">Shiru clamps <code>retryAfterSeconds</code> to 5–300 s (<span class="src app">releaseIndexClient.js</span>) and throttles duplicate asks for the same episode to once per 10 min. While queued, <code>rankQueueLine()</code> surfaces exact queue depth and ETA inside the release modal.</p>
+    </figure>
+    <div class="card">
+      <h3>Client-side list vs. <code>POST /rank</code> fallback</h3>
+      <p class="cap">99%+ of viewer opens and AutoGrab sweeps never call <code>POST /rank</code>: they fetch <code>.list.json</code> (2-min client cache) and run pure local ordering via <span class="src app">listOrderRules.js</span> + <span class="src app">orderedList.js</span>. Only per-show search overrides or missing list files hit the read-only viewer worker (<span class="src">rank-slots.mjs</span>).</p>
+      <div class="tbl-wrap"><table><thead><tr><th>viewer preference / input</th><th>local / ranked output</th></tr></thead><tbody>
+        <tr><td><code>resolution · size · allowRemake</code></td><td><code>sections.recommended</code> (crowns first)</td></tr>
+        <tr><td><code>groups[≤20] · groupPriority · groupLadderStepMins</code></td><td><code>sections.usenet · private · foreign</code></td></tr>
+        <tr><td><code>trustedGroups[≤50] · blacklist[≤50] · untrustedDownloads</code></td><td><code>sections.possible</code> (stale first) · <code>unseeded</code></td></tr>
+        <tr><td><code>lastUsed {group, resolution, bytesPerEpisode}</code></td><td><code>sections.unconfirmed · raw</code></td></tr>
+        <tr><td><code>excludeHashes[≤50] · lastSelected · userInitiated</code></td><td><code>pick</code> + <code>usenetHeld</code> when Usenet is off</td></tr>
+        <tr><td><code>usenet {enabled, preferDelivery} · show{overrides}</code></td><td><code>autoplay</code> key · <code>resolution {relaxed, matched, wanted}</code></td></tr>
+        <tr><td><code>audioLanguage · subtitleLanguage · preferDubs · adult</code></td><td><code>RI_RANK_FULL_PER_CALLER=2</code> / <code>MAX=4</code> scratch slots</td></tr>
+      </tbody></table></div>
+      <p class="cap" style="margin-top:10px">Crowns (<span class="src">rank-gate.mjs</span>): first <code>recent</code> ladder hit takes <b>Last used</b>, then <code>seadex &amp;&amp; seadexBest</code> → <b>Curated Best</b>, then <code>type === 'best'</code> → <b>Best</b>. No 2-min <code>rankCache</code> remains on the server; every URL is stripped of credential parameters before leaving.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ APP ============ -->
+<section class="stage" id="app">
+  <div class="stage-head"><span class="code big c-a">A</span><div><div class="stage-num">App side · AutoGrab &amp; player</div><h2>Local list ranking, AutoGrab ceilings, and modular player</h2>
+  <p class="sub">The renderer owns sweeps, local <code>.list.json</code> ordering, and modal views; Electron main owns the SQLite-free JSON ledger and Usenet handoff. Preflight checks Nyaa deletion only — no live client tracker scrape — while a 3-minute parallel beside race and a 12-minute dead-swarm watchdog replace stalled downloads automatically.</p></div></div>
+  <div class="grid2">
+    <div class="card">
+      <ol class="rail">
+        <li data-n="1"><span class="fn">startGrabClient() → runSweep()</span> <span class="src app">client.js:909 · :763</span><p>300 s sweep timer (10 s initial poll, min 60 s), woken early by <code>latest.json</code> events. Gates: AutoGrab enabled (<code>false</code> on fresh install), signed in, outside quiet hours.</p></li>
+        <li data-n="2"><span class="fn">getSeasonalListEntries() → buildGrabWorkQueue()</span> <span class="src app">listTargets.js · workQueue.js</span><p>Reads <code>CURRENT</code> and <code>REPEATING</code> lists; due = <code>progress + 1</code> once aired, <code>backfillMax = 1</code>, ordered by furthest behind.</p></li>
+        <li data-n="3"><span class="fn">processTarget()</span> <span class="src app">client.js:130</span><p>Caps each sweep at ≤ 10 searches and ≤ 8 enqueues spaced 600 ms apart. Skips declined, claimed, active, or exhausted entries; files already on disk flip straight to <code>ready</code>.</p></li>
+        <li data-n="4"><span class="fn">rankCached() → listFile() → orderListFile()</span> <span class="src app">client.js:397 · listOrderRules.js</span><p>Fetches <code>.list.json</code> (2-min cache) and runs pure client-side <code>chooseListFileDownload()</code> + <code>downloadFromChoice()</code> (<span class="src app">orderedList.js</span>). Falls back to <code>.rank.json</code> or <code>POST /rank</code> only on 404 or per-show search overrides.</p></li>
+        <li data-n="5"><span class="fn">servedDeliveryFor() → take | refuse | rank</span> <span class="src app">servedDelivery.js</span><p>Refuses private-tracker-only or dangerous-file payloads. Applies continuity (<code>lastGroupWaitMins = 60</code>, resolution, bytes/ep) and <code>untrustedDownloads: 'last'</code>.</p></li>
+        <li data-n="6"><span class="fn">preflightAndTake() → servedPreflight()</span> <span class="src app">client.js:444 · servedPreflight.js:1</span><p>Checks Nyaa deletion <b>only</b> (from episode row <code>existence</code>, else <code>GET /releases/{btih}/existence</code>). Only confirmed <code>deleted</code> blocks; unknown/unreachable fails open. Zero live client <code>TORRENT.scrape</code> calls.</p></li>
+        <li data-n="7"><span class="fn">takeServedDelivery() → enqueueCandidate()</span> <span class="src app">client.js:556 · enqueue.js:180</span><p>Verifies <code>.torrent</code> bytes hash to expected BTIH (<span class="src app">enqueue.js:290</span>), reports mismatches via <code>tellLinkMismatch()</code>, stages only proven file indexes (20 s wait / 350 ms poll), writes <code>queued</code>.</p></li>
+        <li data-n="8"><span class="fn">besideRace() · 180 s silent trigger</span> <span class="src app">besideRace.js:27</span><p>If a torrent makes zero progress for 3 min (<code>SECOND_AFTER_MS = 180_000</code>), starts a second ranked torrent in parallel. First to stream keeps priority; loser and its partial files are dropped.</p></li>
+        <li data-n="9"><span class="fn">startStatusBridge() / syncOnce() → hashRematch()</span> <span class="src app">statusBridge.js:490 · :241 · hashRematch.js:27</span><p>Polls every 5 s in flight (60 s idle): <code>queued</code> → <code>downloading</code> → <code>ready</code>. Dismisses orphans at 12 s (5 min without release). Zero progress at <b>12 min</b> (<code>DEAD_SWARM_MS = 720_000</code>) trips <code tabindex="0" data-tip="Nobody left sharing it (dead_swarm)|Trackers confirm nobody is sharing the torrent any more.">dead_swarm</code>, rotates to next release (≤ 3 tries), and reopens after 24 h or a fresh server event.</p></li>
+        <li data-n="10"><span class="fn">ledger + notifyGrabReady()</span> <span class="src app">electron/src/main/seasonal/ledger.js</span><p>Persists <code>userData/seasonal/ledger.json</code> over <code>seasonal:*</code> IPC; keeps seen hashes 45 d, stuck marks 24 h, removed declines 30 d.</p></li>
+      </ol>
+    </div>
+    <div style="display:grid;gap:16px;align-content:start">
+      <div class="card"><h3>Wait ceilings &amp; watchdogs (log scale)</h3><p class="cap">Hard upper bounds across AutoGrab. Blue: network timeouts; orange: local watchdogs (including 180 s beside race &amp; 720 s dead-swarm); green: typical edge read latency.</p><div class="chart" id="ch-budget" data-label="Time ceilings per AutoGrab step, seconds, log scale"></div></div>
+      <figure class="card">
+        <h3>Ledger state transitions</h3>
+        <svg viewBox="0 0 560 236" role="img" aria-label="Ledger states: queued, downloading, 180 s beside race, ready; 720 s dead_swarm retries up to 3 times then skipped with 24 h reopen" style="width:100%;height:auto">
+          <defs><marker id="ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--muted)"/></marker></defs>
+          <g font-size="12.5" text-anchor="middle">
+            <rect x="10" y="30" width="110" height="40" rx="20" class="box"/><text x="65" y="55">queued</text>
+            <rect x="166" y="30" width="138" height="40" rx="20" class="box"/><text x="235" y="50">downloading</text><text x="235" y="63" font-size="9.5" class="t-mono t-muted">180 s beside race</text>
+            <rect x="356" y="30" width="100" height="40" rx="20" fill="rgba(69,224,138,.14)" stroke="var(--ok)"/><text x="406" y="55">ready</text>
+            <rect x="166" y="132" width="138" height="42" rx="20" fill="rgba(255,90,78,.1)" stroke="var(--stop)"/><text x="235" y="151">stuck</text><text x="235" y="165" font-size="10" class="t-mono t-muted">dead_swarm</text>
+            <rect x="356" y="132" width="100" height="42" rx="20" fill="rgba(255,90,78,.1)" stroke="var(--stop)"/><text x="406" y="157">skipped</text>
+            <rect x="10" y="132" width="110" height="42" rx="20" fill="rgba(255,176,32,.1)" stroke="#c98500"/><text x="65" y="150" font-size="11.5">needs you</text><text x="65" y="164" font-size="10" class="t-muted">pending decision</text>
+          </g>
+          <g stroke="var(--muted)" stroke-width="1.6" fill="none">
+            <path d="M120 50 H164" marker-end="url(#ar3)"/><path d="M304 50 H354" marker-end="url(#ar3)"/>
+            <path d="M235 70 V130" marker-end="url(#ar3)"/><path d="M304 153 H354" marker-end="url(#ar3)"/>
+            <path d="M196 132 C 148 102, 110 92, 80 72" stroke-dasharray="4 4" marker-end="url(#ar3)"/>
+          </g>
+          <g font-size="10.5" class="t-mono t-dim"><text x="245" y="106">720 s (12 min) silent</text><text x="309" y="146">3rd try</text><text x="92" y="102">retry next release</text><text x="12" y="202">skipped reopens after 24 h or server event · removed decline kept 30 d</text><text x="12" y="20">orphan queued entry dismissed at 12 s · no-release timeout 5 min</text></g>
+        </svg>
+      </figure>
+    </div>
+  </div>
+  <div class="card" style="margin-top:16px">
+    <h3>AutoGrab, matcher &amp; player module map</h3>
+    <p class="cap">Current module boundaries across Shiru (<code>371bce057</code>) and the server-pinned matcher (<code>src/shiru</code> at <code>8d5d7a945adb</code>). Client-side ordering, picking, section layout, and view rules over <code>.list.json</code> live in <code>orderedList.js</code> + <code>listOrderRules.js</code> + <code>rankedModal.js</code>; playback subsystems are split into <code>common/modules/player/*</code>.</p>
+    <div class="tbl-wrap"><table>
+      <thead><tr><th>module</th><th>side</th><th>responsibility</th></tr></thead>
+      <tbody>
+        <tr><td><code>common/modules/seasonal/grab/orderedList.js</code></td><td><span class="pill-s app">app</span></td><td>Applies an index order onto a <code>.list.json</code> payload (<code>listInOrder</code>, <code>defaultListFromFile</code>, <code>downloadFromChoice</code>, <code>downloadRowsForResolution</code>); strips internal file fields and returns <code>null</code> on any out-of-bounds index.</td></tr>
+        <tr><td><code>common/modules/seasonal/grab/listOrderRules.js</code></td><td><span class="pill-s app">app</span></td><td>Pure client-side engine consolidating list ordering, AutoGrab picking (<code>chooseListFileDownload</code>), section layout, and card/view rules (<code>orderListFile</code>, <code>hasSearchOverrides</code>) with zero remote fetches.</td></tr>
+        <tr><td><code>common/modules/seasonal/grab/rankedModal.js</code></td><td><span class="pill-s app">app</span></td><td>Release-modal controller (<code>loadRankedModal</code>, <code>rankedModalView</code>, <code>modalRowOf</code>, <code>withLocalRows</code>, <code>rankQueueLine</code>); keeps reply snapshots 10 min and maps server/local lists onto modal cards.</td></tr>
+        <tr><td><code>common/modules/seasonal/grab/releaseIndexClient.js</code></td><td><span class="pill-s app">app</span></td><td>Single HTTP client for <code>anime.anithing.moe</code>: <code>listFile</code> (2-min cache), <code>rankFile</code>, <code>rank</code> (70 s), <code>prefetch</code> (8 s, 10-min TTL), <code>mirrors</code> (30 s), plus <code>postWrongEpisode</code>, <code>postNotThisPost</code>, <code>postLinkMismatch</code>, and <code>postSeeders</code>.</td></tr>
+        <tr><td><code>common/modules/seasonal/grab/servedPreflight.js</code></td><td><span class="pill-s app">app</span></td><td>Existence-only pre-download guard: checks stored <code>existence</code> or <code>GET /releases/{btih}/existence</code>; only confirmed <code>deleted</code> blocks. No live client tracker scrape.</td></tr>
+        <tr><td><code>common/modules/seasonal/grab/besideRace.js</code> · <code>hashRematch.js</code></td><td><span class="pill-s app">app</span></td><td><code>besideRace</code> starts a parallel backup torrent after 180 s silent; <code>hashRematch</code> trips <code>dead_swarm</code> at 720 s (12 min), rotates up to 3 tries, and reopens after 24 h.</td></tr>
+        <tr><td><code>src/shiru/common/modules/seasonal/grab/existenceFailOpen.js</code></td><td><span class="pill-s srv">matcher</span></td><td>Server walk policy: only confirmed <code>404 / 410</code> Nyaa deletions refuse a candidate; unconfirmed copies proceed tagged <code>existenceUnconfirmed</code>.</td></tr>
+        <tr><td><code>src/shiru/common/modules/seasonal/grab/usenetUntrusted.js</code></td><td><span class="pill-s srv">matcher</span></td><td>Lifts <code>usenet_not_trusted</code> for file-proven, non-deleted posts (replacing an uncounted torrent still requires Nyaa <code>present</code>; obeys viewer <code>untrustedDownloads: 'never'</code>).</td></tr>
+        <tr><td><code>common/modules/player/*</code> (<code>subtitles.js</code>, <code>chapters.js</code>, <code>pip.js</code>, <code>holdspeed.js</code>, <code>thumbnails.js</code>, <code>volume.js</code>, <code>util.js</code>)</td><td><span class="pill-s app">app</span></td><td>Modularized playback stack extracted from <code>PlayerPage.svelte</code>: ASS/SSA rendering on <code>jassub@2.5.38</code>, chapter markers, Picture-in-Picture, hold-to-speed, seek thumbnails, and audio gain.</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+
+<!-- ============ INVARIANTS ============ -->
+<section class="stage" id="safety">
+  <div class="stage-head"><span class="code big c-x">!</span><div><div class="stage-num">Invariants &amp; certification</div><h2>What happens on "unknown", and the gates every build must pass</h2>
+  <p class="sub"><b>Closed</b> treats unknown as no. <b>Open</b> treats unknown as yes. Every rule below is enforced in production code and gated by the certified pin chain (9 certified pins, active <code>8d5d7a945adb</code>), 9,291-row parity (<code>+52</code> gains, <code>0</code> unexplained), 154/157 frozen selftests, 497 test files, and the 141-check Docker Compose verification suite.</p></div></div>
+  <div class="tbl-wrap"><table>
+    <thead><tr><th>invariant</th><th>on unknown</th><th>enforced at</th></tr></thead>
+    <tbody>
+      <tr><td><b>R341 deletion rule + 60 s control check:</b> a <code>404 / 410</code> marks a torrent deleted (<code>final: true</code>, never re-asked, stripped from searches/pools) <em>only</em> when a live control check of 3 recently confirmed pages on that site passed within 60 s (<code>CONTROL_FRESH_MS = 60000</code>). Only recovery: the site's own listing crawl sees the hash again.</td><td><span class="pill-s open">open</span> (control fails → unconfirmed, never deleted)</td><td><span class="src">src/live/deletion-rule.mjs:30</span> <span class="src">site.mjs:482</span></td></tr>
+      <tr><td><b>Existence fail-open on server walk:</b> only a confirmed <code>404 / 410</code> deletion refuses a candidate; unconfirmed copies proceed tagged <code>existenceUnconfirmed</code>.</td><td><span class="pill-s open">open</span></td><td><span class="src">src/shiru/…/existenceFailOpen.js</span> <span class="src">pipeline.mjs</span></td></tr>
+      <tr><td><b>Existence-only app preflight:</b> only confirmed <code>deleted</code> blocks an AutoGrab handoff; unreachable or stale existence downloads anyway.</td><td><span class="pill-s open">open</span></td><td><span class="src app">servedPreflight.js:1</span></td></tr>
+      <tr><td><b>Dead tracker exclusion:</b> <code>tracker.anirena.com</code> is explicitly excluded from both scrape targets and live announce probes.</td><td><span class="pill-s closed">excluded</span></td><td><span class="src">src/cloud/swarm.mjs</span> <span class="src">src/live/announce-live.mjs</span></td></tr>
+      <tr><td><b>Unlisted files &amp; walk budget (<code>files_not_read</code>):</b> releases without a stored manifest burn zero walk tries (<code>unlistedFree: true</code>); when all candidates lack manifests, the episode emits <code>files_not_read</code> cleanly.</td><td><span class="pill-s closed">closed</span> (never guessed without file proof)</td><td><span class="src">src/shiru/…/reasons.js:122</span> <span class="src">verifiedSelection.js</span></td></tr>
+      <tr><td><b>Partial-file refusal (<code>part_only_episode</code>):</b> an episode existing only split across partial files is surfaced transparently and never auto-downloaded.</td><td><span class="pill-s closed">closed</span></td><td><span class="src">src/shiru/…/reasons.js:141</span> <span class="src">episodeParts.js</span></td></tr>
+      <tr><td><b>Known-group wait window (<code>trusted_upload_expected</code>):</b> an untrusted upload claiming a known fansub/ripper name is held back automatically while the episode is unaired or &lt; 14 days old.</td><td><span class="pill-s closed">closed</span> (14 d window)</td><td><span class="src">src/shiru/…/reasons.js:149</span> <span class="src app">reasons.js:47</span></td></tr>
+      <tr><td><b>Proven untrusted Usenet posts:</b> lifts <code>usenet_not_trusted</code> when files prove the episode and the listing is not deleted (replacing an uncounted torrent still requires Nyaa <code>present</code>; honors <code>untrustedDownloads: 'never'</code>).</td><td><span class="pill-s open">open</span> (when file-proven)</td><td><span class="src">src/shiru/…/usenetUntrusted.js</span></td></tr>
+      <tr><td><b>Trust floor:</b> trusted = Nyaa trusted flag, SeaDex listing (<code>trustedBy: 'seadex'</code>), or viewer-listed group; null Nyaa flag is untrusted.</td><td><span class="pill-s closed">closed</span></td><td><span class="src">src/cloud/trust.mjs:133</span></td></tr>
+      <tr><td><b>Unknown swarm vs. measured zero:</b> unknown seeder count stays <code>null</code>; only a measured <code>0</code> blocks. Client seeder posts are bump-only (<code>seedersShared</code>) and never overwrite server counts.</td><td><span class="pill-s open">open</span></td><td><span class="src">swarm.mjs</span> <span class="src">vps-server.mjs:788</span></td></tr>
+      <tr><td><b>Dangerous files &amp; hash integrity:</b> executable/unsafe paths are deselected before write; fetched <code>.torrent</code> bytes must hash to the expected BTIH or staging aborts and fires <code>link-mismatch</code>.</td><td><span class="pill-s closed">closed</span></td><td><span class="src app">torrentSafety.js</span> <span class="src app">enqueue.js:290</span></td></tr>
+      <tr><td><b>Private-tracker &amp; credential hygiene:</b> private-only torrents never auto-download; passkeys and ameNZB keys are stripped/blocked from every served row.</td><td><span class="pill-s closed">closed</span></td><td><span class="src app">servedDelivery.js</span> <span class="src">pipeline.mjs</span></td></tr>
+      <tr><td><b>Certification &amp; publish guard:</b> 9 certified pins (latest <code>8d5d7a945adb</code>), manifest digest verified on boot, 9,291-row parity (<code>+52</code> gains, <code>0</code> unexplained), 154/157 frozen selftests, 497 test files, 141-check compose suite, and airing regression check (<code>switch-check.mjs</code>) before dropping the previous build.</td><td><span class="pill-s closed">closed</span> (enforce mode)</td><td><span class="src">config/shiru-commit.json</span> <span class="src">publish-guard.mjs</span> <span class="src">switch-check.mjs</span></td></tr>
+      <tr><td><b>Zero caller logging &amp; header sanitization:</b> Caddy disables access logs and strips <code>X-Forwarded-For</code>, <code>X-Real-IP</code>, and <code>Cf-Connecting-Ip</code> (R459); rate limiters hash IPs with an hourly-rotated in-memory salt.</td><td><span class="pill-s closed">closed</span></td><td><span class="src">Caddyfile:12,102</span> <span class="src">requests.mjs:53</span></td></tr>
+    </tbody></table></div>
+</section>
+
+<!-- ============ TELEMETRY ============ -->
+<section class="stage" id="live">
+  <div class="stage-head"><span class="code big c-u">L</span><div><div class="stage-num">Telemetry &amp; storage</div><h2>Egress balance, volume footprint, stalls, and tracker probes</h2>
+  <p class="sub">Operational telemetry exposed on <code>GET /status</code> (rate-limited externally, exempt internally) and monitored every 15 minutes by <span class="src">scripts/alert-check.mjs</span> across 11 alert conditions (<code>healthz</code>, <code>crawl</code>, <code>publish</code>, disk &gt;85%, Decodo &gt;5% error, <code>amenzb</code>, backup &gt;26 h, <code>rolling</code>, size &gt;300 MB, <code>answers</code>, gone jump &gt;200/24 h).</p></div></div>
+  <div class="grid2">
+    <div class="card"><h3>Decodo proxy egress, per IP</h3><p class="cap">Even load across 10 data-centre IPs with 0 throttled and 0 refused (<code>403</code>) across a 2,237-request window. Any <code>EGRESS_RETIRED</code> IP triggers 15-min auto-renewal (<span class="src">egress.mjs</span>).</p><div class="chart" id="ch-egress" data-label="Requests per proxy address split by outcome"></div></div>
+    <div class="card"><h3>Primary files on <code>ri-data</code></h3><p class="cap">Footprint of core stores under <code>/data</code>, anchored by the WAL-mode SQLite release database (<code>db/releases.sqlite</code>) and 5-site listing logs.</p><div class="chart" id="ch-data" data-label="File sizes on the data volume in MB"></div></div>
+    <div class="card"><h3>Main-thread event-loop stalls</h3><p class="cap">Measured main-thread stalls over 1 s against the 5 s stability bar; heavy judging, viewer ranking, and static disk writes now execute off-thread across the three 6,144 MB workers.</p><div class="chart" id="ch-stalls" data-label="Recent event-loop stalls in seconds"></div></div>
+    <div class="card"><h3>Needs-fetch volume vs. daily cap</h3><p class="cap">Daily byte breakdown across manifests, Anime Tosho records, NZBs, and view pages against the 2 GB <code>RI_NEEDS_DAILY_BYTES</code> ceiling.</p><div class="chart" id="ch-needs" data-label="Needs-fetch bytes by kind"></div>
+      <div class="foot">newest-air-date priority (R330) · ≤ 60 current-season re-judges/h</div></div>
+  </div>
+  <div class="card" style="margin-top:16px"><h3>Tracker reachability &amp; exclusion roster</h3><p class="cap">Active direct trackers probed at startup (<code>/status announce.probe</code>). <code>tracker.anirena.com</code> is permanently excluded in both <span class="src">src/cloud/swarm.mjs</span> (<code>TRACKERS</code>) and <span class="src">src/live/announce-live.mjs</span> (<code>LEFT_OUT_HOSTS</code>).</p>
+    <div class="tbl-wrap"><table><thead><tr><th>tracker</th><th>active</th><th>typical RTT</th><th>notes</th></tr></thead><tbody>
+      <tr><td><code>udp://tracker.opentrackr.org:1337/announce</code></td><td>yes</td><td class="num">22 ms</td><td>direct UDP scrape</td></tr>
+      <tr><td><code>udp://tracker.torrent.eu.org:451/announce</code></td><td>yes</td><td class="num">39 ms</td><td>direct UDP scrape</td></tr>
+      <tr><td><code>udp://open.stealth.si:80/announce</code></td><td>yes</td><td class="num">40 ms</td><td>direct UDP scrape</td></tr>
+      <tr><td><code>udp://open.demonii.com:1337/announce</code></td><td>yes</td><td class="num">292 ms</td><td>direct UDP scrape</td></tr>
+      <tr><td><code>http://nyaa.tracker.wf:7777/announce</code></td><td>yes</td><td class="num">scrape</td><td>Nyaa native HTTP scrape (direct)</td></tr>
+      <tr><td><code>http://sukebei.tracker.wf:8888/announce</code></td><td>yes</td><td class="num">scrape</td><td>Sukebei native HTTP scrape (direct)</td></tr>
+      <tr><td><code>http://tracker.anirena.com:80/announce</code></td><td><b style="color:var(--stop)">excluded</b></td><td class="num">—</td><td>removed in both <code>swarm.mjs</code> &amp; <code>announce-live.mjs</code></td></tr>
+    </tbody></table></div></div>
+</section>
+
+<!-- ============ CONSTANTS ============ -->
+<section class="stage" id="consts">
+  <div class="stage-head"><span class="code big c-s">K</span><div><div class="stage-num">Constants index</div><h2>Every ceiling, cadence, and cap with its source</h2></div></div>
+  <div class="filters"><label for="const-q" class="mono-k">filter</label><input id="const-q" type="search" placeholder="timeout, seeders, 720, rank, cap…"><select id="const-side" aria-label="Side"><option value="">app + server</option><option value="app">app</option><option value="srv">server</option></select><span id="const-n"></span></div>
+  <div class="tbl-wrap"><table id="const-table"><thead><tr><th>side</th><th>what</th><th>value</th><th>where</th></tr></thead><tbody>
+    <tr data-side="app"><td><span class="pill-s app">app</span></td><td>AutoGrab sweep interval / initial poll</td><td class="num">300 s (min 60) · first 10 s</td><td><code>common/modules/seasonal/grab/client.js:47,81</code></td></tr>
+    <tr data-side="app"><td><span class="pill-s app">app</span></td><td>AutoGrab fresh-install default</td><td class="num">false · untrustedDownloads: 'last'</td><td><code>common/modules/seasonal/defaults.js:56,89</code></td></tr>
+    <tr data-side="app"><td><span class="pill-s app">app</span></td><td>Lists AutoGrab reads / group wait</td><td class="num">CURRENT, REPEATING · 60 min</td><td><code>common/modules/seasonal/defaults.js:6,37</code></td></tr>
+    <tr data-side="app"><td><span class="pill-s app">app</span></td><td>Searches / enqueues / gap per sweep</td><td class="num">10 / 8 / 600 ms</td><td><code>grab/client.js:42-45</code></td></tr>
+    <tr data-side="app"><td><span class="pill-s app">app</span></td><td>Index read / mirrors / /rank timeouts</td><td class="num">8 s / 30 s / 70 s</td><td><code>grab/releaseIndexClient.js</code></td></tr>
+    <tr data-side="app"><td><span class="pill-s app">app</span></td><td><code>.list.json</code> client cache / answer TTL</td><td class="num">2 min / 10 min</td><td><code>grab/releaseIndexClient.js · rankedModal.js</code></td></tr>
+    <tr data-side="app"><td><span class="pill-s app">app</span></td><td><code>latest.json</code> poll interval / lead retention</td><td class="num">3 min · 3 d, max 5,000</td><td><code>grab/releaseIndexEvents.js</code></td></tr>
+    <tr data-side="app"><td><span class="pill-s app">app</span></td><td>Syoboi / airing-arrivals / delays client reads</td><td class="num">single server JSONs (3 h / 30 m / 1 h)</td><td><code>syoboi.js · lateSubs.js · scheduleDelays.js</code></td></tr>
+    <tr data-side="app"><td><span class="pill-s app">app</span></td><td>Stage wait / poll interval</td><td class="num">20 s / 350 ms</td><td><code>grab/enqueue.js:25-26</code></td></tr>
+    <tr data-side="app"><td><span class="pill-s app">app</span></td><td>Orphan queued / no-release timeout</td><td class="num">12 s / 5 min</td><td><code>grab/statusBridge.js:15,21</code></td></tr>
+    <tr data-side="app"><td><span class="pill-s app">app</span></td><td>Status bridge tick (in flight / idle)</td><td class="num">5 s / 60 s</td><td><code>grab/statusBridge.js:31,490</code></td></tr>
+    <tr data-side="app"><td><span class="pill-s app">app</span></td><td>Beside race trigger (parallel 2nd torrent)</td><td class="num">180 s (3 min silent)</td><td><code>grab/besideRace.js:27</code></td></tr>
+    <tr data-side="app"><td><span class="pill-s app">app</span></td><td>Stuck watchdog (<code>dead_swarm</code>)</td><td class="num">720 s (12 min), 3 retries, 24 h reopen</td><td><code>grab/hashRematch.js:27</code></td></tr>
+    <tr data-side="app"><td><span class="pill-s app">app</span></td><td>Ledger retention (seen / stuck / removed decline)</td><td class="num">45 d / 24 h / 30 d</td><td><code>electron/src/main/seasonal/ledger.js:14</code></td></tr>
+    <tr data-side="app"><td><span class="pill-s app">app</span></td><td>Subtitle renderer</td><td class="num">jassub@2.5.38</td><td><code>common/modules/player/subtitles.js · package.json:14</code></td></tr>
+    <tr data-side="srv"><td><span class="pill-s srv">server</span></td><td>Caddy proxy &amp; web-ui bundle</td><td class="num">Caddy 2.11.7 · 58 files · 4,096 keep-alives</td><td><code>deploy/coolify/Caddyfile · web-ui/SOURCE.json</code></td></tr>
+    <tr data-side="srv"><td><span class="pill-s srv">server</span></td><td>Node runtime &amp; thread heaps</td><td class="num">Node 22.23.1 · 8,192 MB + 3×6,144 MB · data 4,096 MB</td><td><code>docker-compose.yml · entrypoint.sh:88 · judge-host.mjs</code></td></tr>
+    <tr data-side="srv"><td><span class="pill-s srv">server</span></td><td>GC flag &amp; SQLite store</td><td class="num">--no-parallel-scavenge · releases.sqlite (WAL v4, 15 s refresh)</td><td><code>entrypoint.sh:88 · release-db.mjs · pipeline.mjs:2832</code></td></tr>
+    <tr data-side="srv"><td><span class="pill-s srv">server</span></td><td>Judges / persisted queue / jobs cap</td><td class="num">2 / 2,000 / 200</td><td><code>scripts/vps-server.mjs</code></td></tr>
+    <tr data-side="srv"><td><span class="pill-s srv">server</span></td><td>Per-client + global <code>*All</code> rate limits</td><td class="num">req 20/40 (1.2k/2.4k) · reads 120/240 (60k/120k) · ranks 20/20 (13k)</td><td><code>scripts/vps-server.mjs:358-394</code></td></tr>
+    <tr data-side="srv"><td><span class="pill-s srv">server</span></td><td>Report / seeder / status / tokenFails limits</td><td class="num">rep 20/40 (1.2k) · seed 120/240 (1.2k) · st 120/10 (600) · tok 5/10 (60)</td><td><code>scripts/vps-server.mjs:358-394</code></td></tr>
+    <tr data-side="srv"><td><span class="pill-s srv">server</span></td><td><code>POST /rank</code> slots &amp; timeout</td><td class="num">waiting 8 · full 2/caller, 4 max · 60 s → 504 (no rankCache)</td><td><code>scripts/vps-server.mjs:136-137,726 · rank-slots.mjs</code></td></tr>
+    <tr data-side="srv"><td><span class="pill-s srv">server</span></td><td>Askable gate slack</td><td class="num">ASK_SLACK = 52 past finished count → 404</td><td><code>src/live/id-crosswalk.mjs · vps-server.mjs:630</code></td></tr>
+    <tr data-side="srv"><td><span class="pill-s srv">server</span></td><td>R341 deletion control check</td><td class="num">CONTROL_FRESH_MS = 60 s · CONTROL_TRIES = 3</td><td><code>src/live/deletion-rule.mjs:30</code></td></tr>
+    <tr data-side="srv"><td><span class="pill-s srv">server</span></td><td>Existence &amp; mirrors daily caller caps</td><td class="num">existence 10,000/d · mirrors 5,000/d (4 s wait → 202)</td><td><code>src/live/existence.mjs:26 · mirrors.mjs:39</code></td></tr>
+    <tr data-side="srv"><td><span class="pill-s srv">server</span></td><td>Wrong-episode / not-this-post report caps</td><td class="num">20,000 lines/day · 10 MB → 507</td><td><code>src/live/wrong-episode-log.mjs · vps-server.mjs:815,829</code></td></tr>
+    <tr data-side="srv"><td><span class="pill-s srv">server</span></td><td>Walk attempts / needs-fetch rounds</td><td class="num">≤ 15 (unlistedFree) / ≤ 2 rounds</td><td><code>verifiedSelection.js:197 · poller.mjs:301</code></td></tr>
+    <tr data-side="srv"><td><span class="pill-s srv">server</span></td><td>Needs lane daily bytes &amp; re-judge rate</td><td class="num">2 GB/day · ≤ 60/h · newest air date first</td><td><code>src/live/needs-lane.mjs</code></td></tr>
+    <tr data-side="srv"><td><span class="pill-s srv">server</span></td><td>Decodo proxy pool &amp; auto-renewal</td><td class="num">10 IPs · Nyaa ≤15.83/s (2/IP, ≥600 ms) · renew 15 m / close 60 s</td><td><code>src/live/egress.mjs:46-47,129</code></td></tr>
+    <tr data-side="srv"><td><span class="pill-s srv">server</span></td><td>5-site crawl cadences</td><td class="num">Nyaa/Sukebei 60 s RSS / 15 m head / 30 d sweep · AT 10 m · DMHY/Mikan 15 m</td><td><code>nyaa-crawl-schedule.mjs · atnew-poll.mjs · site-crawl.mjs</code></td></tr>
+    <tr data-side="srv"><td><span class="pill-s srv">server</span></td><td>Short hourly &amp; daily job lanes</td><td class="num">stale-settle 1 h (1k) · syoboi 3 h · deletions 10k/25k/3k · onlyStale 30 m</td><td><code>src/live/server-ops.mjs:317-400 · syoboi.mjs · only-stale.mjs</code></td></tr>
+    <tr data-side="srv"><td><span class="pill-s srv">server</span></td><td>Nightly Daytona rolling re-judge</td><td class="num">account a5 · ≤ 24 boxes · ≤ 40,000 pairs/night · oldest-judged first</td><td><code>deploy/coolify/rolling-rejudge.sh · docs/rolling-rejudge.md</code></td></tr>
+    <tr data-side="srv"><td><span class="pill-s srv">server</span></td><td>Static compression thresholds</td><td class="num">.list.json.gz (gzip-6 only) · .json/.rank.json (.zst-3 &amp; .gz-6 ≥1,024 B)</td><td><code>src/live/list-file.mjs · src/cloud/site-copies.mjs</code></td></tr>
+    <tr data-side="srv"><td><span class="pill-s srv">server</span></td><td>Coolify backups &amp; alerting</td><td class="num">Pixeldrain tar.zst (7 d + 4 w) · 15-min alert checks (11 rules)</td><td><code>scripts/backup-pixeldrain.mjs · scripts/alert-check.mjs</code></td></tr>
+  </tbody></table></div>
+</section>
+</main>
+<footer>
+  Verified against live repositories: Shiru <code>master</code> (<code>web-ui/dist</code> built from <code>371bce057</code>, <code>common/modules/seasonal/**</code>, <code>common/modules/player/**</code>) and <code>anime-release-index</code> (<code>ce39e780</code>, certified matcher pin <code>8d5d7a945adb</code>, <code>shiruSource</code> <code>201cc3e0977d</code>, 9 certified pins, 497 test files, 141-check compose test, 9,291-row parity, 154/157 frozen selftests). Function names and invariants are the stable contract as line numbers evolve.
+</footer>
+
+<script type="application/json" id="data">{"sample": {"n": 29, "pooled": 2187, "refused": 1649, "ranked": 71, "attempts": 31, "delivered": 29, "accepted": 29, "skipSegs": [{"label": "wrong episode", "value": 1244}, {"label": "no match", "value": 206}, {"label": "wrong season", "value": 131}, {"label": "released before target aired", "value": 30}, {"label": "other (5 reasons)", "value": 38, "tip": "shared_relation_alias 22, no_seeders 11, work_kind_for_series 3, wrong_sibling 1, released_before_episode_aired 1"}], "roles": [{"role": "or_bare", "hits": 1285, "n": 29, "median": 50}, {"role": "or_episode", "hits": 323, "n": 29, "median": 10}, {"role": "or_episode_anchored", "hits": 232, "n": 60, "median": 0.0}, {"role": "or_language_fallback_title", "hits": 171, "n": 9, "median": 12}, {"role": "or_pack", "hits": 119, "n": 29, "median": 0}, {"role": "or_episode_head", "hits": 78, "n": 11, "median": 4}, {"role": "hybrid_hybrid_bare_stem", "hits": 73, "n": 9, "median": 0}, {"role": "hybrid_hybrid_preferred_episode", "hits": 8, "n": 9, "median": 0}, {"role": "sukebei_or_episode_head", "hits": 1, "n": 1, "median": 1}], "seeders": [{"v": 138, "name": "[Erai-raws] Sousou no Frieren - 01 ~ 28 [1080p][HEVC][BATCH][Multiple Subtitle] [ENG][POR-BR][SPA-LA][SPA][ARA][FRE][GER][ITA][RUS]"}, {"v": 138, "name": "[Erai-raws] Sousou no Frieren - 01 ~ 28 [1080p][HEVC][BATCH][Multiple Subtitle] [ENG][POR-BR][SPA-LA][SPA][ARA][FRE][GER][ITA][RUS]"}, {"v": 483, "name": "[Erai-raws] Tensei Shitara Ken Deshita II - 06 [1080p HIDIVE WEB-DL AVC AAC][23BEC8F4]"}, {"v": 81, "name": "[Erai-raws] Kikansha no Mahou wa Tokubetsu desu 2nd Season - 05 [1080p CR WEBRip HEVC AAC][MultiSub][1F10CE37].mkv"}, {"v": 12, "name": "[Doomdos] - Nitian Xie Shen Nian Fan - S02E62 [1080p IQIYI WEB-DL] [Against the Gods 2nd Season]"}, {"v": 24, "name": "[Erai-raws] Shin Tennis no Ouji-sama: U-17 World Cup Kesshou Member Ketteisen - 06 [1080p CR WEBRip HEVC AAC][MultiSub][43DD8F99]"}, {"v": 13, "name": "[AnoZu] Dandivine S01E05 1080p CR WEB-DL AAC 2.0 H.264 | Juuou Mujin Dandivine"}, {"v": 246, "name": "[SubsPlease] Tantei wa Mou, Shindeiru. S2 - 05 (1080p) [2BD0498B].mkv"}, {"v": 413, "name": "[SubsPlease] Sasaki to Pii-chan S2 - 05 (1080p) [CC78D621].mkv"}, {"v": 131, "name": "[Erai-raws] Magic Knight Rayearth (2026) - 05 [1080p CR WEBRip HEVC AAC][MultiSub][B6E4289D]"}, {"v": 41, "name": "[Erai-raws] Dark Machine the Animation - 04 [1080p CR WEBRip HEVC AAC][MultiSub][669CCCB9]"}, {"v": 59, "name": "[Erai-raws] Sora wa Akai Kawa no Hotori - 18 [1080p CR WEBRip HEVC AAC][MultiSub][0F867C7F]"}, {"v": 146, "name": "[Erai-raws] Sekai Saikyou no Majo, Hajimemashita - 05 [1080p CR WEBRip HEVC AAC][MultiSub][7B30FDB8]"}, {"v": 120, "name": "[Erai-raws] Chii Fuyo - 05 [1080p CR WEBRip HEVC AAC][MultiSub][571746E5]"}, {"v": 179, "name": "[ToonsHub] Suikoden The Anime S01E05 1080p AMZN WEB-DL AAC2.0 H.264 (Gensou Suikoden, Multi-Subs)"}, {"v": 23, "name": "[Erai-raws] Battle Spirits -Re- Zekkai no Kuu - 05 [1080p CR WEBRip HEVC AAC][MultiSub][C3E4E2CC]"}, {"v": 53, "name": "[Erai-raws] Choujun Choujou-senpai - 05 [1080p CR WEBRip HEVC AAC][MultiSub][7B05B74E]"}, {"v": 77, "name": "[Erai-raws] Shiotaiou no Satou-san ga Ore ni dake Amai - 05 [1080p CR WEBRip HEVC AAC][MultiSub][52500F0F]"}, {"v": 70, "name": "[Erai-raws] Chitose-kun wa Ramune Bin no Naka Part 2 - 04 [1080p CR WEBRip HEVC AAC][MultiSub][211DCB92]"}, {"v": 17, "name": "A Will Eternal / Yi Nian Yong Heng - Season 4 Episode 18 [183] (1080p)"}, {"v": 231, "name": "[Erai-raws] Koori no Jouheki 2nd Season - 06 [1080p NF WEBRip HEVC AAC][MultiSub][9D80ECB1]"}, {"v": 8, "name": "[ToonsHub] Mazenchu S01E05 1080p AMZN WEB-DL DDP2.0 H.264"}, {"v": 238, "name": "[Erai-raws] Tsuihou sareta Tensei Juukishi wa Game Chishiki de Musou suru - 19 [1080p CR WEBRip HEVC AAC][MultiSub][D56A97E0]"}, {"v": 93, "name": "[Erai-raws] Tetsuryou Meet with Tetsudou Musume - 05 [1080p HIDIVE WEB-DL AVC AAC][FC5A6314]"}, {"v": 10, "name": "[Shridhuu][1080p] Swallowed Star / 吞噬星空 / Tunshi Xingkong - EP248"}, {"v": 45, "name": "[Gecko] With Vengeance, Sincerely, Your Broken Saintess - S02E06 (傷だらけ聖女より報復をこめて; Kizu darake Seijo yori Houfuku wo Komete Season 2) [YTB.WEB-DL 1080P AVC, Opus, M-SUB][EE1BD5A7]"}, {"v": 83, "name": "[Erai-raws] Hyouken no Majutsushi ga Sekai o Suberu II - 05 [1080p CR WEBRip HEVC AAC][MultiSub][689980CD]"}, {"v": 26, "name": "[奶²&LoliHouse] 苍蓝传承 威尔什&榭达 / Aoki Denshou Welsh & Shedar - 05 [WebRip 1080p HEVC-10bit AAC][简日内封字幕]"}, {"v": 18, "name": "[ToonsHub] Beyond Times Gaze S02E19 1080p VIKI WEB-DL AAC2.0 H.264 (Guangyin Zhi Wai, Multi-Subs)"}]}, "frieren": {"queryHits": [{"role": "or_episode", "count": 34, "q": "(\"sousou no frieren\"|\"Frieren: Beyond Journey's End\"|\"frieren at the funeral\"|\"frieren en el funeral\"|\"frieren oltre la fine\"|\"Frieren - Oltre la Fine del Viaggio\"|\"frieren e a jornada para o alem\"|\"frieren nach dem ende\"|\"Frieren – Nach dem Ende der Reise\"|\"frieren mas alla del\"|\"frieren mas alla del final del viaje\"|\"Frieren. U kresu drogi\"|\"frieren tras finalizar el\"|\"Frieren: Tras finalizar el viaje\") (05|S01E05)"}, {"role": "or_episode_anchored", "count": 19, "q": "\"sousou no frieren - 05\"|\"sousou no frieren 05\"|\"sousou no frieren S01E05\"|\"Frieren: Beyond Journey's End - 05\"|\"Frieren: Beyond Journey's End 05\"|\"Frieren: Beyond Journey's End S01E05\"|\"frieren at the funeral - 05\"|\"frieren at the funeral 05\"|\"frieren at the funeral S01E05\"|\"frieren en el funeral - 05\"|\"frieren en el funeral 05\"|\"frieren en el funeral S01E05\"|\"frieren oltre la fine - 05\"|\"frieren oltre la fine 05\"|\"frieren oltre la fine S01E05\"|\"Frieren - Oltre la Fine del Viaggio - 05\"|\"Frieren - Oltre la Fine del Viaggio 05\""}, {"role": "or_episode_anchored #2", "count": 0, "q": "\"Frieren - Oltre la Fine del Viaggio S01E05\""}, {"role": "or_bare", "count": 75, "q": "\"sousou no frieren\"|\"Frieren: Beyond Journey's End\"|\"frieren at the funeral\"|\"frieren en el funeral\"|\"frieren oltre la fine\"|\"Frieren - Oltre la Fine del Viaggio\"|\"frieren e a jornada para o alem\"|\"frieren nach dem ende\"|\"Frieren – Nach dem Ende der Reise\"|\"frieren mas alla del\"|\"frieren mas alla del final del viaje\"|\"Frieren. U kresu drogi\"|\"frieren tras finalizar el\"|\"Frieren: Tras finalizar el viaje\""}, {"role": "or_pack", "count": 51, "q": "(\"sousou no frieren\"|\"Frieren: Beyond Journey's End\"|\"frieren at the funeral\"|\"frieren en el funeral\"|\"frieren oltre la fine\"|\"Frieren - Oltre la Fine del Viaggio\"|\"frieren e a jornada para o alem\"|\"frieren nach dem ende\"|\"Frieren – Nach dem Ende der Reise\"|\"frieren mas alla del\"|\"frieren mas alla del final del viaje\"|\"Frieren. U kresu drogi\"|\"frieren tras finalizar el\"|\"Frieren: Tras finalizar el viaje\") (batch|complete|BD|DVD)"}]}, "swarmAges": [{"band": "< 1 day", "n": 107, "every": "every 15 min to hourly"}, {"band": "1-7 days", "n": 398, "every": "daily"}, {"band": "7-90 days", "n": 0, "every": "every 2-7 days"}, {"band": "90 d - 1 y", "n": 12635, "every": "monthly"}, {"band": "older", "n": 192502, "every": "monthly"}], "lanes": [{"label": "SQLite store refresh", "sub": "pipeline.mjs:2832", "everySec": 15, "color": "#3987e5", "tip": "REFRESH_MS = 15000: new 5-site crawl, feed, and existence rows sync into releases.sqlite"}, {"label": "Nyaa + Sukebei RSS", "sub": "vps-server.mjs RI_RSS_SECONDS", "everySec": 60, "color": "#3987e5", "tip": "newest Nyaa and Sukebei uploads every 60 s via Decodo pool"}, {"label": "poll loop", "sub": "poller.mjs", "everySec": 60, "color": "#3987e5", "tip": "bump-only seeder posts, overdue tracker re-counts (≤2,960 hashes), site writer flush, latest.json"}, {"label": "Anime Tosho NEW feed", "sub": "atnew-poll.mjs", "everySec": 600, "color": "#3987e5", "tip": "feed.animetosho.net/json, ≤5 pages back with gap recovery, 1 req / 2 s per proxy IP"}, {"label": "5-site heads · Decodo renew", "sub": "nyaa-crawl-schedule · site-crawl · egress", "everySec": 900, "color": "#3987e5", "tip": "Nyaa & Sukebei head (≤10 pages), DMHY & Mikan head (CN_HOSTS, 1.6 s gap), Decodo 15-min auto-renewal on EGRESS_RETIRED, Coolify 15-min alert-check.mjs"}, {"label": "airing re-ask · aired < 1 d", "sub": "targets.mjs TARGET_BANDS", "everySec": 900, "color": "#3987e5", "tip": "<1 d every 15 min; <3 d hourly; <7 d every 3 h; <14 d every 12 h; 20 episodes per pass"}, {"label": "tracker re-count · upload < 3 h", "sub": "swarm.mjs BANDS", "everySec": 900, "color": "#3987e5", "tip": "<3 h 15 min; <1 d hourly; <7 d daily; <30 d 2 days; <90 d weekly; older monthly (anirena excluded)"}, {"label": "onlyStale & airing-arrivals", "sub": "only-stale.mjs · site.mjs", "everySec": 1800, "color": "#3987e5", "tip": "30-min background slice counting stale-only episodes (ops.onlyStale) and refreshing /airing-arrivals.json"}, {"label": "hourly short lane", "sub": "server-ops.mjs:317", "everySec": 3600, "color": "#3987e5", "tip": "stale-settle (≤1,000), pages-pending, sukebei-marks, snapshot-count; syoboi runs every 3 h → /syoboi.json"}, {"label": "daily lane & Pixeldrain backup", "sub": "server-ops.mjs · backup-pixeldrain.mjs", "note": "daily: compact-answers, metadata, deletions (10k / 25k / 3k), one-number-copies, tar.zst backup", "tip": "compact-answers (daily or ≥64 MiB & 2x), metadata overlay, recent/older/marked deletion sweeps, Pixeldrain tar.zst backup (7 daily + 4 weekly)"}, {"label": "Daytona rolling re-judge (a5)", "sub": "deploy/coolify/rolling-rejudge.sh", "note": "nightly on Daytona a5: ≤40k pairs, oldest-judged first (non-popularity) + /scoreboard.json", "tip": "≤24 offline boxes (SHIRU_BENCHMARK_NETWORKING_STUB=1), merges diffs via rolling-import.mjs, runs SQLite-vs-memory equality check, writes /scoreboard.json"}, {"label": "newest-air-date needs lane", "sub": "needs-lane.mjs", "note": "continuous (R330): newest air date first across all shows, ≤2 GB/day, ≤60/h to re-judge", "tip": "ingests waiting worklists from nightly runs within 10 min; fetches manifests, views, records, and NZBs politely behind live traffic"}, {"label": "status bridge", "sub": "statusBridge.js:490", "everySec": 5, "color": "#d95926", "tip": "queued → downloading → ready: every 5 s while active, else 60 s; drives 180 s beside race and 720 s dead_swarm"}, {"label": "latest.json read", "sub": "releaseIndexEvents.js", "everySec": 180, "color": "#d95926", "tip": "every 3 min; wakes AutoGrab early when a tracked show gets a fresh certified release"}, {"label": "AutoGrab sweep", "sub": "client.js:81", "everySec": 300, "color": "#d95926", "tip": "pollIntervalSec 300 (min 60, initial 10 s); ranks .list.json locally via listOrderRules.js"}], "dataFiles": [{"name": "releases.sqlite", "path": "db/releases.sqlite", "mb": 840}, {"name": "nyaa/listing.jsonl", "path": "nyaa/listing.jsonl", "mb": 587}, {"name": "at/toto_toto.jsonl", "path": "at/toto_toto.jsonl", "mb": 422}, {"name": "releases.jsonl", "path": "releases.jsonl", "mb": 370}, {"name": "swarm/state.json", "path": "cloud/swarm/state.json", "mb": 193}, {"name": "dmhy + mikan", "path": "dmhy/listing.jsonl + mikan/listing.jsonl", "mb": 68}, {"name": "at/toto_nzb.jsonl", "path": "at/toto_nzb.jsonl", "mb": 40}, {"name": "sukebei/listing.jsonl", "path": "sukebei/listing.jsonl", "mb": 33}, {"name": "seadex/snapshot.json", "path": "seadex/snapshot.json", "mb": 21}], "needs": [{"kind": "files", "mb": 116.279548}, {"kind": "records", "mb": 100.004237}, {"kind": "nzbs", "mb": 43.888898}, {"kind": "views", "mb": 1.479675}], "needsCapMB": 2000, "stalls": [18836, 9167, 11349, 2132, 1708, 1576, 1049], "budget": [{"label": "edge static read (typical)", "ms": 189, "text": "189 ms", "color": "#199e70", "tip": "median static read latency across 29 episode fetches; p90 751 ms"}, {"label": "index HTTP timeout", "ms": 8000, "text": "8 s", "color": "#3987e5", "tip": "RELEASE_INDEX_TIMEOUT_MS (releaseIndexClient.js)"}, {"label": "stage wait for torrent", "ms": 20000, "text": "20 s", "color": "#d95926", "tip": "STAGE_WAIT_MS, polled every 350 ms (enqueue.js:25)"}, {"label": "mirrors lookup ceiling", "ms": 30000, "text": "30 s", "color": "#3987e5", "tip": "RELEASE_INDEX_MIRRORS_TIMEOUT_MS (releaseIndexClient.js)"}, {"label": "POST /rank ceiling", "ms": 70000, "text": "70 s", "color": "#3987e5", "tip": "RELEASE_INDEX_RANK_TIMEOUT_MS; server answers 504 past 60 s"}, {"label": ".list.json client cache", "ms": 120000, "text": "2 min", "color": "#d95926", "tip": "LIST_FILE_CACHE_TTL_MS (releaseIndexClient.js)"}, {"label": "beside race trigger", "ms": 180000, "text": "180 s", "color": "#d95926", "tip": "SECOND_AFTER_MS: starts a 2nd ranked torrent after 3 min silent (besideRace.js:27)"}, {"label": "re-read after 202", "ms": 300000, "text": "5-300 s", "color": "#3987e5", "tip": "retryAfterSeconds clamped to 5-300 s (releaseIndexClient.js)"}, {"label": "answer reuse (TTL)", "ms": 600000, "text": "10 min", "color": "#d95926", "tip": "RELEASE_INDEX_TTL_MS / LIST_REPLY_KEPT_MS"}, {"label": "stuck verdict (dead_swarm)", "ms": 720000, "text": "720 s", "color": "#d95926", "tip": "DEAD_SWARM_MS = 12 min silent → rotate next release, ≤3 tries, 24 h reopen (hashRematch.js:27)"}], "egress": [{"ip": "proxy 1", "requests": 236, "ok": 236, "throttled": 0, "forbidden": 0, "timeouts": 0, "errors": 0}, {"ip": "proxy 2", "requests": 218, "ok": 218, "throttled": 0, "forbidden": 0, "timeouts": 0, "errors": 0}, {"ip": "proxy 3", "requests": 222, "ok": 222, "throttled": 0, "forbidden": 0, "timeouts": 0, "errors": 0}, {"ip": "proxy 4", "requests": 228, "ok": 225, "throttled": 0, "forbidden": 0, "timeouts": 0, "errors": 1}, {"ip": "proxy 5", "requests": 224, "ok": 223, "throttled": 0, "forbidden": 0, "timeouts": 0, "errors": 0}, {"ip": "proxy 6", "requests": 224, "ok": 224, "throttled": 0, "forbidden": 0, "timeouts": 0, "errors": 0}, {"ip": "proxy 7", "requests": 224, "ok": 224, "throttled": 0, "forbidden": 0, "timeouts": 0, "errors": 0}, {"ip": "proxy 8", "requests": 229, "ok": 229, "throttled": 0, "forbidden": 0, "timeouts": 0, "errors": 0}, {"ip": "proxy 9", "requests": 212, "ok": 212, "throttled": 0, "forbidden": 0, "timeouts": 0, "errors": 0}, {"ip": "proxy 10", "requests": 220, "ok": 220, "throttled": 0, "forbidden": 0, "timeouts": 0, "errors": 0}], "gloss": {"dead_swarm": ["Nobody left sharing it (dead_swarm)", "Zero download progress for 12 min (client) or 0 seeders across trackers for 3 days (server)."], "delivery_unavailable": ["No file list to check (delivery_unavailable)", "The torrent's file list could not be read anywhere, so its files cannot be checked."], "files_not_read": ["Manifests not yet read (files_not_read)", "Candidates exist for this episode, but none have a stored file list yet; unlisted copies burn zero walk budget."], "part_only_episode": ["Split across partial files (part_only_episode)", "The episode exists only split across multi-part files and is held out of automatic download."], "trusted_upload_expected": ["Waiting for trusted group upload (trusted_upload_expected)", "An untrusted upload under a known group's name is held back while the episode is unaired or under 14 days old."], "usenet_not_trusted": ["Untrusted Usenet post (usenet_not_trusted)", "Lifted by usenetUntrusted.js when files prove the episode and the listing is not deleted."], "existenceUnconfirmed": ["Existence unconfirmed (existenceUnconfirmed)", "Nyaa could not be asked; existenceFailOpen.js takes the copy anyway because only confirmed 404 / 410 refuses."], "no_file_list": ["No file list (no_file_list)", "No list of the torrent's files is stored."], "unproven": ["Not proven (unproven)", "The walk could not prove this copy and moved on to the next one."], "unconfirmed": ["Nyaa did not confirm (unconfirmed)", "Nyaa could not be asked whether the torrent still exists. Such a copy is taken anyway; only a confirmed deletion refuses."], "or_episode": ["Title + episode search (or_episode)", "Asks for any of the show's titles together with the episode number."], "or_episode_anchored": ["Exact title and episode search (or_episode_anchored)", "Asks for exact phrases such as \"title - 05\"."], "or_episode_head": ["Start of title + episode search (or_episode_head)", "Asks for the start of a title together with the episode number."], "or_pack": ["Batch search (or_pack)", "Asks for the show's titles with words such as batch, complete, BD or DVD."], "or_year": ["Title + year search (or_year)", "Asks for a title together with the show's year."], "or_language_fallback_title": ["Other-language title search (or_language_fallback_title)", "Asks by a title in another language."], "hybrid_hybrid_bare_stem": ["Short title search (hybrid_hybrid_bare_stem)", "Asks by a shortened title alone."], "hybrid_hybrid_preferred_episode": ["Preferred title + episode search (hybrid_hybrid_preferred_episode)", "Asks by the preferred title with the episode number."], "hybrid_hybrid_alt_title": ["Other title search (hybrid_hybrid_alt_title)", "Asks by another title of the show."], "fansub-followup": ["Group follow-up search (fansub-followup)", "Asks again by a fansub group that an earlier search found."], "sukebei_or_episode_head": ["Adult-site search (sukebei_or_episode_head)", "The start of a title with the episode number, asked of Sukebei."], "measured_live": ["Sharing measured now (measured_live)", "Who shares the torrent was counted live from the trackers."], "no_match": ["Name doesn't match (no_match)", "The release name matches none of the show's names."], "no_seeders": ["Nobody shares it (no_seeders)", "Nobody is sharing the torrent (0 seeders), so it cannot be downloaded."], "or_bare": ["Title-only search (or_bare)", "The search that asks Nyaa for the show's title alone, with no episode number."], "verified_delivery": ["Found and checked (verified_delivery)", "A copy passed every check (its files, Nyaa still lists it, somebody shares it) and is the answer."], "work_kind_for_series": ["Other kind of work (work_kind_for_series)", "The name says it is an OVA, special, film or soundtrack, but the asked work is the series."], "wrong_episode": ["Other episode number (wrong_episode)", "The name states a different episode number."], "wrong_episode_span": ["Range misses the episode (wrong_episode_span)", "The name's episode range does not include the asked episode."], "wrong_season": ["Other season (wrong_season)", "The name states a different season of the show."], "toto_toto.jsonl": ["toto_toto.jsonl", "Anime Tosho's full listing dump: one line per release it mirrors."]}}</script>
+<script>
+(() => {
+  const D = JSON.parse(document.getElementById('data').textContent)
+  const NS = 'http://www.w3.org/2000/svg'
+  const SERIES = ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#008300', '#9085e9'] // validated on #151e38
+  const fmt = (n) => (n == null ? '—' : Number(n).toLocaleString('en-US'))
+  const el = (tag, attrs = {}, parent) => {
+    const e = document.createElementNS(NS, tag)
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v)
+    if (parent) parent.appendChild(e)
+    return e
+  }
+  const txt = (parent, x, y, s, attrs = {}) => { const t = el('text', { x, y, ...attrs }, parent); t.textContent = s; return t }
+
+  /* tooltip shared with the page */
+  const tip = document.createElement('div')
+  tip.className = 'tip'
+  document.body.appendChild(tip)
+  const hover = (node, html) => {
+    node.addEventListener('pointerenter', () => { tip.innerHTML = html; tip.classList.add('on') })
+    node.addEventListener('pointermove', (e) => {
+      tip.style.left = Math.min(innerWidth - tip.offsetWidth - 12, e.clientX + 14) + 'px'
+      tip.style.top = Math.min(innerHeight - tip.offsetHeight - 12, e.clientY + 14) + 'px'
+    })
+    node.addEventListener('pointerleave', () => tip.classList.remove('on'))
+  }
+  document.addEventListener('pointermove', (e) => {
+    const t = e.target.closest?.('[data-tip]')
+    if (!t) return
+    const [a, ...b] = t.dataset.tip.split('|')
+    tip.innerHTML = `<b>${a}</b><span>${b.join('|')}</span>`
+    tip.classList.add('on')
+    tip.style.left = Math.min(innerWidth - tip.offsetWidth - 12, e.clientX + 14) + 'px'
+    tip.style.top = Math.min(innerHeight - tip.offsetHeight - 12, e.clientY + 14) + 'px'
+  })
+  document.addEventListener('pointerout', (e) => { if (e.target.closest?.('[data-tip]') && !e.relatedTarget?.closest?.('[data-tip]')) tip.classList.remove('on') })
+  document.addEventListener('focusin', (e) => {
+    const t = e.target.closest?.('[data-tip]')
+    if (!t) return
+    const [a, ...b] = t.dataset.tip.split('|')
+    tip.innerHTML = `<b>${a}</b><span>${b.join('|')}</span>`
+    tip.classList.add('on')
+    const r = t.getBoundingClientRect()
+    tip.style.left = Math.max(8, Math.min(innerWidth - tip.offsetWidth - 12, r.left)) + 'px'
+    tip.style.top = Math.min(innerHeight - tip.offsetHeight - 12, r.bottom + 6) + 'px'
+  })
+  document.addEventListener('focusout', () => tip.classList.remove('on'))
+
+  /* horizontal bars: one series, value label at the end, hover per bar */
+  function bars (id, rows, { unit = '', log = false, color = SERIES[0], labelW = 170, rule = null, max = null } = {}) {
+    const host = document.getElementById(id)
+    if (!host) return
+    const W = 640; const rowH = 30; const H = rows.length * rowH + 26
+    const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': host.dataset.label || '' }, host)
+    const plotW = W - labelW - 90
+    const vmax = max ?? Math.max(...rows.map((r) => r.value || 0), rule?.value || 0)
+    const sx = (v) => {
+      if (!v) return 0
+      if (log) return (Math.log10(v + 1) / Math.log10(vmax + 1)) * plotW
+      return (v / vmax) * plotW
+    }
+    for (let i = 0; i <= 4; i++) {
+      const x = labelW + (plotW * i) / 4
+      el('line', { x1: x, x2: x, y1: 4, y2: H - 22, class: 'grid' }, svg)
+      const v = log ? Math.round(Math.pow(10, (Math.log10(vmax + 1) * i) / 4) - 1) : (vmax * i) / 4
+      txt(svg, x, H - 6, fmt(Math.round(v)), { class: 'axis', 'text-anchor': 'middle' })
+    }
+    rows.forEach((r, i) => {
+      const y = 8 + i * rowH
+      txt(svg, labelW - 10, y + 15, r.label, { class: 'lbl', 'text-anchor': 'end' })
+      const w = Math.max(r.value ? 3 : 0, sx(r.value))
+      const hit = el('rect', { x: labelW, y: y - 2, width: plotW + 80, height: rowH - 4, fill: 'transparent' }, svg)
+      el('path', { d: barPath(labelW, y + 4, w, 14), fill: r.color || color }, svg)
+      txt(svg, labelW + w + 8, y + 15, (r.text ?? fmt(r.value)) + (unit ? ' ' + unit : ''), { class: 'val' })
+      hover(hit, `<b>${r.label}</b><span>${r.tip || (fmt(r.value) + (unit ? ' ' + unit : ''))}</span>`)
+    })
+    if (rule) {
+      const x = labelW + sx(rule.value)
+      el('line', { x1: x, x2: x, y1: 0, y2: H - 22, class: 'rule' }, svg)
+      txt(svg, x + 4, 10, rule.label, { class: 'axis rule-t' })
+    }
+    if (log) txt(svg, W - 4, H - 6, 'log scale', { class: 'axis', 'text-anchor': 'end' })
+  }
+  function barPath (x, y, w, h) {
+    const r = Math.min(4, w / 2, h / 2)
+    if (w <= 0) return ''
+    return `M${x} ${y} H${x + w - r} Q${x + w} ${y} ${x + w} ${y + r} V${y + h - r} Q${x + w} ${y + h} ${x + w - r} ${y + h} H${x} Z`
+  }
+
+  /* one tall segmented bar */
+  function segmented (id, segs, { total = null } = {}) {
+    const host = document.getElementById(id)
+    if (!host) return
+    const W = 640; const H = 74
+    const sum = total ?? segs.reduce((a, s) => a + s.value, 0)
+    const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': host.dataset.label || '' }, host)
+    let x = 0
+    segs.forEach((s, i) => {
+      const w = (s.value / sum) * W
+      const g = el('g', {}, svg)
+      el('rect', { x: x + (i ? 1 : 0), y: 8, width: Math.max(1, w - (i ? 2 : 0)), height: 34, rx: 3, fill: s.color || SERIES[i] }, g)
+      if (w > 64) txt(g, x + 8, 30, `${Math.round((s.value / sum) * 100)}%`, { class: 'seg-t' })
+      hover(g, `<b>${s.label}</b><span>${fmt(s.value)} of ${fmt(sum)} (${((s.value / sum) * 100).toFixed(1)}%)${s.tip ? '<br>' + s.tip : ''}</span>`)
+      x += w
+    })
+    const leg = document.createElement('div')
+    leg.className = 'legend-row'
+    leg.innerHTML = segs.map((s, i) => `<span><i style="background:${s.color || SERIES[i]}"></i>${s.label} <b>${fmt(s.value)}</b></span>`).join('')
+    host.appendChild(leg)
+  }
+
+  /* tick strips: one lane per periodic job across a 60-minute window */
+  function ticks (id, lanes, { minutes = 60 } = {}) {
+    const host = document.getElementById(id)
+    if (!host) return
+    const W = 1000; const labelW = 260; const rowH = 34; const H = lanes.length * rowH + 30
+    const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': host.dataset.label || '' }, host)
+    const plotW = W - labelW - 20
+    for (let m = 0; m <= minutes; m += 10) {
+      const x = labelW + (m / minutes) * plotW
+      el('line', { x1: x, x2: x, y1: 0, y2: H - 22, class: 'grid' }, svg)
+      txt(svg, x, H - 6, `${m} min`, { class: 'axis', 'text-anchor': 'middle' })
+    }
+    lanes.forEach((l, i) => {
+      const y = 6 + i * rowH
+      txt(svg, labelW - 12, y + 13, l.label, { class: 'lbl', 'text-anchor': 'end' })
+      txt(svg, labelW - 12, y + 26, l.sub, { class: 'axis', 'text-anchor': 'end' })
+      const g = el('g', {}, svg)
+      el('rect', { x: labelW, y: y + 2, width: plotW, height: 24, fill: 'transparent' }, g)
+      el('line', { x1: labelW, x2: labelW + plotW, y1: y + 14, y2: y + 14, class: 'lane' }, g)
+      if (l.everySec) {
+        const n = Math.floor((minutes * 60) / l.everySec)
+        for (let k = 0; k <= n; k++) {
+          const x = labelW + ((k * l.everySec) / (minutes * 60)) * plotW
+          el('rect', { x: x - 1, y: y + 5, width: 2.2, height: 18, rx: 1, fill: l.color || SERIES[0] }, g)
+        }
+      } else {
+        txt(g, labelW + 8, y + 18, l.note, { class: 'axis' })
+      }
+      hover(g, `<b>${l.label}</b><span>${l.tip}</span>`)
+    })
+  }
+
+  /* dot strip on a log axis */
+  function dots (id, values, { label = '' } = {}) {
+    const host = document.getElementById(id)
+    if (!host) return
+    const W = 640; const H = 90; const pad = 30
+    const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': host.dataset.label || '' }, host)
+    const lo = 1; const hi = 1000
+    const sx = (v) => pad + (Math.log10(Math.max(lo, v)) / Math.log10(hi)) * (W - 2 * pad)
+    for (const t of [1, 10, 100, 1000]) {
+      el('line', { x1: sx(t), x2: sx(t), y1: 10, y2: H - 24, class: 'grid' }, svg)
+      txt(svg, sx(t), H - 8, fmt(t), { class: 'axis', 'text-anchor': 'middle' })
+    }
+    const sorted = [...values].sort((a, b) => a.v - b.v)
+    const lanes = []
+    sorted.forEach((d) => {
+      const x = sx(d.v)
+      let lane = 0
+      while (lanes[lane] != null && x - lanes[lane] < 11) lane++
+      lanes[lane] = x
+      const c = el('circle', { cx: x, cy: H - 34 - lane * 11, r: 4.5, fill: SERIES[0], stroke: '#151e38', 'stroke-width': 2 }, svg)
+      hover(c, `<b>${fmt(d.v)} seeders</b><span>${d.name}</span>`)
+    })
+    txt(svg, W - pad, 12, label, { class: 'axis', 'text-anchor': 'end' })
+  }
+
+  /* render charts */
+  const S = D.sample
+  bars('ch-query', D.frieren.queryHits.map((q) => ({ label: q.role, value: q.count, tip: `${q.count} store rows matched this query shape<br><code>${q.q.slice(0, 160)}${q.q.length > 160 ? '…' : ''}</code>` })), { labelW: 190 })
+  bars('ch-funnel', [
+    { label: 'pooled', value: S.pooled, tip: `candidates gathered across ${S.n} answers` },
+    { label: 'refused, with reason', value: S.refused, tip: 'skips[] in the answer: no_match, wrong_episode, …' },
+    { label: 'ranked for walk', value: S.ranked, tip: 'pick.ranked[]: candidates eligible for delivery verification' },
+    { label: 'walk attempts', value: S.attempts, tip: `attempts[]: ${S.accepted} accepted, ${S.attempts - S.accepted} moved on` },
+    { label: 'delivered', value: S.delivered, tip: 'verified_delivery: one proven file each' }
+  ], { labelW: 180, log: true })
+  segmented('ch-skips', S.skipSegs)
+  bars('ch-roles', S.roles.map((r) => ({ label: r.role, value: r.hits, tip: `${r.hits} hits over ${r.n} queries in ${S.n} answers (median ${r.median} per query)` })), { labelW: 210 })
+  dots('ch-seeders', S.seeders.map((s) => ({ v: s.v, name: s.name })), { label: 'seeders of each served pick (log scale)' })
+  bars('ch-ages', D.swarmAges.map((a) => ({ label: a.band, value: a.n, tip: `${fmt(a.n)} releases, re-counted ${a.every}` })), { labelW: 120, log: true })
+  ticks('ch-ticks', D.lanes)
+  bars('ch-data', D.dataFiles.map((f) => ({ label: f.name, value: f.mb, text: fmt(f.mb), tip: `${f.path}: ${fmt(f.mb)} MB` })), { unit: 'MB', labelW: 200 })
+  bars('ch-needs', D.needs.map((n) => ({ label: n.kind, value: n.mb, text: n.mb.toFixed(1), tip: `${n.mb.toFixed(1)} MB of the ${fmt(D.needsCapMB)} MB daily cap` })), { unit: 'MB', labelW: 120 })
+  bars('ch-stalls', D.stalls.map((s, i) => ({ label: `stall ${i + 1}`, value: s, text: (s / 1000).toFixed(1) + ' s', tip: `event loop blocked ${fmt(s)} ms` })), { labelW: 80, rule: { value: 5000, label: '5 s stability bar' } })
+  bars('ch-budget', D.budget.map((b) => ({ label: b.label, value: b.ms / 1000, text: b.text, tip: b.tip, color: b.color })), { unit: '', labelW: 210, log: true })
+
+  // egress per proxy IP
+  ;(() => {
+    const host = document.getElementById('ch-egress')
+    if (!host || !D.egress.length) return
+    const W = 640; const rowH = 22; const labelW = 80; const H = D.egress.length * rowH + 26
+    const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': host.dataset.label || '' }, host)
+    const max = Math.max(...D.egress.map((e) => e.requests))
+    const plotW = W - labelW - 70
+    D.egress.forEach((e, i) => {
+      const y = 6 + i * rowH
+      txt(svg, labelW - 8, y + 12, e.ip, { class: 'lbl', 'text-anchor': 'end' })
+      let x = labelW
+      const g = el('g', {}, svg)
+      for (const [k, c] of [['ok', 'var(--ok)'], ['timeouts', '#c98500'], ['errors', 'var(--stop)']]) {
+        const w = (e[k] / max) * plotW
+        if (w > 0) el('rect', { x: x + 1, y, width: Math.max(1, w - 2), height: 14, rx: 2, fill: c }, g)
+        x += w
+      }
+      txt(svg, x + 8, y + 12, `${e.ok}/${e.requests}`, { class: 'val' })
+      hover(g, `<b>${e.ip}</b><span>${e.requests} requests · ${e.ok} ok · ${e.timeouts} timeouts · ${e.errors} errors · ${e.throttled} throttled</span>`)
+    })
+    const leg = document.createElement('div')
+    leg.className = 'legend-row'
+    leg.innerHTML = '<span><i style="background:var(--ok)"></i>ok</span><span><i style="background:#c98500"></i>timeout</span><span><i style="background:var(--stop)"></i>error</span>'
+    host.appendChild(leg)
+  })()
+
+  /* constants filter */
+  const q = document.getElementById('const-q')
+  const rows = [...document.querySelectorAll('#const-table tbody tr')]
+  const count = document.getElementById('const-n')
+  const side = document.getElementById('const-side')
+  function filter () {
+    const s = q.value.trim().toLowerCase()
+    const sd = side.value
+    let n = 0
+    rows.forEach((r) => {
+      const ok = (!s || r.textContent.toLowerCase().includes(s)) && (!sd || r.dataset.side === sd)
+      r.hidden = !ok
+      if (ok) n++
+    })
+    count.textContent = `${n} of ${rows.length}`
+  }
+  q?.addEventListener('input', filter)
+  side?.addEventListener('change', filter)
+  filter()
+
+  /* JSON callouts */
+  document.querySelectorAll('[data-call]').forEach((m) => {
+    const n = document.getElementById('note-' + m.dataset.call)
+    m.addEventListener('pointerenter', () => n?.classList.add('lit'))
+    m.addEventListener('pointerleave', () => n?.classList.remove('lit'))
+  })
+  document.querySelectorAll('.anno-notes li').forEach((li) => {
+    const k = li.id.replace('note-', '')
+    li.addEventListener('pointerenter', () => document.querySelectorAll(`[data-call="${k}"]`).forEach((m) => m.classList.add('lit')))
+    li.addEventListener('pointerleave', () => document.querySelectorAll(`[data-call="${k}"]`).forEach((m) => m.classList.remove('lit')))
+  })
+
+  /* nav highlight */
+  const links = [...document.querySelectorAll('.stops a')]
+  const io = new IntersectionObserver((es) => es.forEach((en) => {
+    if (en.isIntersecting) links.forEach((a) => a.classList.toggle('on', a.getAttribute('href') === '#' + en.target.id))
+  }), { rootMargin: '-45% 0px -50% 0px' })
+  document.querySelectorAll('section[id]').forEach((s) => io.observe(s))
+
+  /* glossary hover / keyboard definitions */
+  const G = D.gloss || {}
+  const keys = Object.keys(G).sort((x, y) => y.length - x.length)
+  document.querySelectorAll('svg text, td, li, p, span').forEach((node) => {
+    if (node.closest('[data-tip]') || node.children.length) return
+    const k = keys.find((key) => new RegExp(`(?<![\\w.])${key.replace(/[.]/g, '\\.')}(?![\\w])`).test(node.textContent))
+    if (!k) return
+    node.setAttribute('data-tip', `${G[k][0]}|${G[k][1]}`)
+    node.setAttribute('tabindex', '0')
+  })
+})()
+</script>
+</body>
+</html>

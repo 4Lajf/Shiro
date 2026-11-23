@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shiru &amp; Release Index · Architecture Guides</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+  :root {
+    --bg: #080d1a; --panel: #101830; --panel2: #152040; --line: #24335e;
+    --text: #eef2ff; --muted: #9aa7d4; --faint: #6775a8;
+    --c1: #3ddcff; --c2: #7c6bff; --c3: #3ef0a0; --c4: #ffb84d; --c5: #ff6b8b;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: radial-gradient(1200px 600px at 15% -10%, #172554 0%, transparent 60%), var(--bg); color: var(--text); font: 16px/1.6 "IBM Plex Sans", "Segoe UI", system-ui, sans-serif; min-height: 100%; }
+  main { max-width: 1120px; margin: 0 auto; padding: 48px 24px 80px; }
+  .eyebrow { font-family: "JetBrains Mono", Consolas, monospace; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--c1); margin-bottom: 10px; }
+  h1 { font-family: "Bricolage Grotesque", system-ui, sans-serif; font-size: clamp(32px, 5vw, 48px); line-height: 1.08; margin: 0 0 14px; letter-spacing: -.02em; }
+  .lede { color: var(--muted); font-size: 18px; max-width: 70ch; margin: 0 0 28px; }
+  .meta { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 36px; }
+  .pill { font-family: "JetBrains Mono", Consolas, monospace; font-size: 12.5px; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 5px 13px; color: var(--muted); }
+  .pill b { color: var(--text); font-weight: 500; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 18px; }
+  a.card { display: flex; flex-direction: column; gap: 10px; text-decoration: none; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 22px 24px; transition: transform .16s ease, border-color .16s ease, background .16s ease; position: relative; overflow: hidden; }
+  a.card::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 3px; background: var(--accent, var(--c1)); }
+  a.card:hover { transform: translateY(-2px); border-color: var(--accent, var(--c1)); background: var(--panel2); }
+  .tag { font-family: "JetBrains Mono", Consolas, monospace; font-size: 11.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent, var(--c1)); }
+  h2 { font-family: "Bricolage Grotesque", system-ui, sans-serif; font-size: 22px; margin: 0; line-height: 1.2; }
+  p.desc { margin: 0; color: var(--muted); font-size: 14.5px; flex: 1; }
+  .foot-row { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent); font-family: "JetBrains Mono", Consolas, monospace; font-size: 12px; color: var(--faint); }
+  .foot-row span.go { color: var(--accent, var(--c1)); }
+  footer { margin-top: 44px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--faint); font-size: 13.5px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; }
+  code { font-family: "JetBrains Mono", Consolas, monospace; font-size: .88em; color: var(--text); }
+</style>
+</head>
+<body>
+<main>
+  <div class="eyebrow">Shiru &amp; anime-release-index · Self-contained interactive guides</div>
+  <h1>How everything works, from crawl to playback</h1>
+  <p class="lede">Five interactive, offline-friendly architecture guides covering Shiru (desktop, Android, and 58-file web UI) and the Release Index server. Open any guide directly in your browser — no build step and no account required.</p>
+  <div class="meta">
+    <span class="pill">Shiru <b>371bce057</b></span>
+    <span class="pill">Release Index <b>ce39e780</b></span>
+    <span class="pill">Certified Pin <b>8d5d7a945adb</b> (9 pins)</span>
+    <span class="pill">Tests <b>497</b> unit · <b>141</b> compose · <b>154/157</b> selftests</span>
+  </div>
+
+  <section class="grid">
+    <a class="card" href="night-line.html" style="--accent: var(--c1)">
+      <span class="tag">Visual Story · Start Here</span>
+      <h2>Shiru Night Line</h2>
+      <p class="desc">The full system drawn as a subway map: six colour-coded lines tracing how an episode moves from Nyaa, Sukebei, Anime Tosho, DMHY, and Mikan into SQLite, through identity and file checks, into a single gzipped <code>.list.json</code>, and straight into Shiru's client-side AutoGrab and player.</p>
+      <div class="foot-row"><span>night-line.html</span><span class="go">Open guide →</span></div>
+    </a>
+
+    <a class="card" href="night-line-under-the-hood.html" style="--accent: var(--c2)">
+      <span class="tag">Technical Companion</span>
+      <h2>Night Line: Under the Hood</h2>
+      <p class="desc">Containers, worker threads, call-by-call traces, HTTP routes and rate-limit buckets, AutoGrab's client-side ranking modules, player modularization (<code>jassub@2.5.38</code>), every periodic clock, and exact failure rules.</p>
+      <div class="foot-row"><span>night-line-under-the-hood.html</span><span class="go">Open guide →</span></div>
+    </a>
+
+    <a class="card" href="release-matcher-map.html" style="--accent: var(--c3)">
+      <span class="tag">Matcher Reference</span>
+      <h2>Release Matcher Map</h2>
+      <p class="desc">Interactive execution-order pipeline, call graph, module import explorer, rule catalogue, refusal decoder, owner-rules audit, glossary, and worked examples for Shiru's release matcher at certified pin <code>8d5d7a945adb</code>.</p>
+      <div class="foot-row"><span>release-matcher-map.html</span><span class="go">Open guide →</span></div>
+    </a>
+
+    <a class="card" href="code-tour/index.html" style="--accent: var(--c4)">
+      <span class="tag">Interactive Code Walkthrough</span>
+      <h2>Shiru Code Tour</h2>
+      <p class="desc">VS Code-style guided tour across both repositories with real syntax-highlighted source files, line-by-line stops, interactive system map, Ctrl+P switcher, and built-in comprehension checks.</p>
+      <div class="foot-row"><span>code-tour/index.html</span><span class="go">Open tour →</span></div>
+    </a>
+
+    <a class="card" href="../../../anime-release-index/docs/visual-guide/index.html" style="--accent: var(--c5)">
+      <span class="tag">11-Stage Server Guide + API Spec</span>
+      <h2>Release Index Visual Guide</h2>
+      <p class="desc">Eleven stage-by-stage animated diagrams, full HTTP API specification (<code>api.html</code>), searchable plain-English glossary (<code>words.html</code>), and per-stage technical branch tables in the <code>anime-release-index</code> repository.</p>
+      <div class="foot-row"><span>anime-release-index/docs/visual-guide/</span><span class="go">Open guide →</span></div>
+    </a>
+  </section>
+
+  <footer>
+    <span>Worked example across all guides: <b>Sousou no Frieren</b> ep 5 (AniList <code>154587</code>, AniDB <code>17617</code>, eid <code>271708</code>) — verified non-holdout.</span>
+    <span>Committed in <code>Shiru/docs/guides/</code> &amp; <code>anime-release-index/docs/visual-guide/</code>.</span>
+  </footer>
+</main>
+</body>
+</html>
