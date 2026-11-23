@@ -67,9 +67,9 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 | A. To build | 2 | 5 |
 | B. To build after your answer | 0 | 0 |
 | C. To read or measure | 29 | 30 |
-| D. Set-up before the weekend, not weekend work | - | 13 |
+| D. Set-up before the weekend, not weekend work | - | 9 |
 | E. Found during the weekend, waiting for your pick | - | 0 |
-| All | 31 (2 + 0 + 29) | 48 (5 + 0 + 30 + 13) |
+| All | 31 (2 + 0 + 29) | 44 (5 + 0 + 30 + 9) |
 
 **From the old parts to the sections** (registry items; each old part's count = A + B + C + D):
 
@@ -78,14 +78,14 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 | 1 (questions waiting for you) | 0 | 0 | 0 | 0 | 0 |
 | 2 (on the main line, not seen working) | 2 | 0 | 0 | 2 | 0 |
 | 3 (broken today) | 2 | 0 | 0 | 0 | 2 |
-| 4 (built, not on the main line) | 2 | 0 | 0 | 0 | 2 |
-| 5 (planned, not built) | 5 | 0 | 0 | 1 | 4 |
+| 4 (built, not on the main line) | 1 | 0 | 0 | 0 | 1 |
+| 5 (planned, not built) | 3 | 0 | 0 | 1 | 2 |
 | 6 (measurement never made) | 0 | 0 | 0 | 0 | 0 |
 | 7 (state not known) | 0 | 0 | 0 | 0 | 0 |
 | 8 (from the audits of 13 Nov) | 6 | 4 | 0 | 1 | 1 |
-| 9 (where work stopped on 13 Nov) | 4 | 1 | 0 | 0 | 3 |
+| 9 (where work stopped on 13 Nov) | 3 | 1 | 0 | 0 | 2 |
 | 10 (named on 14 Nov) | 27 | 0 | 0 | 26 | 1 |
-| All | 48 | 5 | 0 | 30 | 13 |
+| All | 44 | 5 | 0 | 30 | 9 |
 
 **One late change to know before reading.** The coordinator's log, written at 23:21, says the server's newest main line was not yet switched on. The open list's newest line, written after it, says it was switched on at 23:26 and that the server then restarted once by itself (items 2.1 and 3.8). This file follows the later source. Nothing that went live at 23:26 has been read since.
 
@@ -265,14 +265,11 @@ Read, measured or prepared only; nothing lands in the code.
 
 - **10.63 A gone worker's branch can push the branch count past its cap** — A worker chat that is gone leaves its branch, and the watcher's branch cap counts only the chats running; after two usage stops, the new chats' branches for the handed-back tasks could pass the cap and trip the branch breaker (not probed by the reviewer). The fix named by the reviewer: the next chat reuses the old branch, or the branches of gone chats do not count. Read after the weekend, not weekend work (R501, R502). Where: watcher.py check_branches and chats.py where a gone worker's item is handed back. Size: small (my estimate). Depends on: nothing. Sources: the council on the build, round 4, seat 2 #4 (15 Nov), `.local/briefs/council-build-r4-seat2.md`. [part 10: named on 15 Nov]
 
-## D. Set-up before the weekend, not weekend work: 13 registry items
+## D. Set-up before the weekend, not weekend work: 9 registry items
 
 The coordinator's own work on this PC before the weekend, and since his answers of 14 Nov 18:21 also its steps after the weekend (the live server one step at a time, W1) and the deletes and uploads he answered (W14, Z5, Z6, OD1, OD2, P3, Y1); `autopilot/weekend-list.skipped.json` holds each number with that reason. No weekend task covers them.
 
 - **10.32 What the paid runs of 14 Nov left behind** — On the live server: the side s27bb8b02 left unpacked (free disk 42.5 to 39.1 GB; "the next PASS packs it") and the job folder gate-28842cf1-1; on the account a5: the phantom ledger entry cfc72310 to close (`close_ledger_entry.py --account a5 --id cfc72310-... --seconds-from-job --write`). Sources: the coordinator's notes of 14 Nov (lines 347, 365, 377, 385). [was part 10: named on 14 Nov]
-
-- **9.24 Older record files of the load chat still sit in the server's memory disk** — From its recordings of 10 to 12 Nov. Today's recorders were stopped at 15:22:50, their 33 files (5.9 MB) copied off and their folder removed; checked at 15:23:21 that nothing of that chat runs on the server. The older files are untouched: copy them off and delete them, or just delete them, on your word. From 15:22 on nothing counts freezes from outside. [was part 9c: where work stopped on 13 Nov]
-  **[14 Nov 18:21, his answer: Y1 (R436): the load chat's older record files are copied off, then deleted on the server (the coordinator's step). Y3 (R438): both chats are left (9.33 closed). Not weekend work; was under task never-delete-archive.]**
 
 - **3.32 "Nothing kept on my PC" is not met** — Runs on rented machines still start from this PC and the PC holds a data copy of about 31 GB; a 291 MB answers pack kept on the PC waits to be uploaded, checked and removed. Size: medium (my estimate). Depends on: a slot for the upload. Sources: open list 412, 977; parked/held-replay 3.4; rules audit R2. [was part 3d: broken today]
   **[14 Nov 18:21, his answer: P3 (R2 and R381): everything goes off this PC to your pixeldrain storage, each copy read back equal, then the original is deleted (the coordinator's step). Not weekend work; was under task p3-3-32-nothing-on-pc.]**
@@ -283,20 +280,11 @@ The coordinator's own work on this PC before the weekend, and since his answers 
 - **3.10 About 23,300 episodes have no current ready-made list** — A viewer who opens one waits while it is made. The background job that fills them made 49 in an hour and gave up 42 as too slow; at that pace it takes weeks. Old shows' first episodes had no list file at all when read on 12 Nov. A slow lane holds 7 shows whose lists take over 2 seconds (3,347 lists waiting). Nothing more to build here; the one-time conversion fills them (4.13). Size: see 4.13. Depends on: 4.13. Sources: parked/capacity 6, C; open list 824, 714, 1044; rules audit R24. [was part 3b: broken today]
   **[14 Nov 18:21, his answer: W1 (R450): after the weekend, in its place in the order, after its own check: the one-time run on rented machines and its import on the live server (the coordinator's step). Not weekend work; was under task p4-4-13-conversion.]**
 
-- **4.20 Two old trial bundles with nothing to pick up** — Trial merges of earlier candidates of tonight's matcher version, marked "not for merge", kept only so nothing was thrown away (server-matcher-nextpin-on-master-try.bundle, server-matcher-nextpin-on-r10-try.bundle). Also kept as a patch file only: a test-runner option that was dropped. Left: delete them when you say so. Size: small. Depends on: nothing. Sources: parked/matcher 6; parked/held-replay 2.2; parked-work README. [was part 4d: built, not on the main line]
-  **[14 Nov 18:21, his answer: W14 (R463): deleted after the weekend (the coordinator's step). Not weekend work; was under task p4-4-20-old-trials.]**
-
-- **5.52 Old data on the server: archive, check, then delete** — Your rule. About 12 GB of old job folders (your "delete" of 12 Nov), the 80.5 MB of thin lists kept to 19 Nov, and a list of other kept copies; one big archive is done and checked. Each needs upload, read back, compare, delete by exact path; two folders need the matcher's keep list. One listing of the check's folder is also owed. Size: medium (my estimate). Depends on: a server window. Sources: parked/held-replay 3.3; open list 976, 803, 1244. [was part 5h: planned, not built]
-  **[14 Nov 18:21, his answer: R192 and OD1 (R381): archived, checked and deleted by exact path after the weekend (the coordinator's step). Not weekend work; was under task p5-5-52-old-server-data.]**
-
 - **5.54 Splitting the server into an answering process and a working process** — A proposal only; whether it is still wanted was to be decided from the viewer-limit test. With it: removing older limits and lanes once lists are measured fast for a day. Size: large (my estimate). Depends on: 5.55. Sources: parked/capacity C; open list 508, 147. [was part 5h: planned, not built]
   **[14 Nov 18:21, his answer: W30 (R479): decided after the next viewer-limit test (the coordinator's step after the weekend). Not weekend work; was under task p5-5-54-split-server.]**
 
 - **5.55 How many viewers the server holds at once (your order: as high as possible)** — [13 Nov, from the audits: OUT OF DATE: the kernel comparison did run, on 12 Nov 17:00 to 17:54, with no gain; "at least 20,000" was withdrawn; the climb stopped after two rounds without gain; the reference is "at least 18,000 after a lower step". Next measurement: the same test once 4.12 is live.] Reference so far: at least 18,000 direct viewers; lists made to a viewer's own settings fail at about 0.2 a second. The climb is not finished: one reference run, the kernel comparison that did not run, and a rerun after ordering moves into the app. Separate limits for viewers from different addresses are proven by reading only, never from two networks. Size: large (my estimate). Depends on: 4.14; you at the keyboard for the kernel step. Sources: parked/capacity C; open list 1074, 1003, 893. [was part 5h: planned, not built]
   **[14 Nov 18:21, his answer: W1 (R450): last in the order after the weekend, once the list file is live (the coordinator's step). Not weekend work; was under task p5-5-55-viewer-limit.]**
-
-- **5.74 Folders left on disk after the clean-up** — Three old working folders in the app repo, one empty server folder held open by a process, one folder of old data; your stop of that command left them. Also the server repo's three working folders (the main one and two chats' own). Size: small. Depends on: your word. Sources: decisions log 654; open list 753, 1058, 1236. [was part 5l: planned, not built]
-  **[14 Nov 18:21, his answer: W14 (R463) and Z5 (R446): deleted by exact name; the app's three work folders now, before the weekend (Z5), the rest after it (the coordinator's step). Not weekend work; was under task p5-5-74-leftover-folders.]**
 
 - **9.37 The waiting file lists of two earlier runs of 13 Nov (03:04 and 08:00) were never handed to the fetch queue** — Hand them over once, like the 14:41 run's (item 9.1). Small. Server. [was part 9h: where work stopped on 13 Nov]
   **[14 Nov 18:21, his answer: W1 (R450): each after the weekend, one at a time, in the order, after its own check (the coordinator's step). Not weekend work; was under task p9-9-1-live-actions.]**
