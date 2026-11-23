@@ -869,7 +869,7 @@ class Cache {
     await this.isReady
     await Promise.all([
       batchWriters.get(this.cacheID)?.flushNow(),
-      batchWriters.get(SHARED_DB)?.flushNow()
+      batchWriters.get(SHARED_DB_NAME)?.flushNow()
     ])
   }
 

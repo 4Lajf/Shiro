@@ -11,14 +11,18 @@ export default class PiP {
 
   constructor(resetImmerse) {
     this.#resetImmerse = resetImmerse
-    return Object.assign(this.#init.bind(this), {
+    const fn = Object.assign(this.#init.bind(this), {
       subscribe: this.subscribe.bind(this),
-      get active () { return this.getActive() },
       setActive: this.setActive.bind(this),
       togglePopout: this.togglePopout.bind(this),
       update: this.update.bind(this),
       destroy: this.destroy.bind(this)
     })
+    Object.defineProperty(fn, 'active', {
+      get: () => this.getActive(),
+      enumerable: true
+    })
+    return fn
   }
 
   getActive () {

@@ -43,4 +43,10 @@ assert.match(fn, /focused && autoPip && pip\) \{ autoPip = false; togglePopout\(
 assert.match(fn, /if \(autoPip && !document\.pictureInPictureElement\) pip = false/, 'a refused one is put back')
 assert.match(player, /\$: if \(!pip\) autoPip = false/, 'closed by hand: not reopened or closed later')
 
+// PiP constructor exposes a live `active` getter via Object.defineProperty (putting `get active ()` inside Object.assign evaluates
+// the getter eagerly with `this` bound to the plain literal, throwing `this.getActive is not a function` on startup).
+const pipMod = read('common/modules/player/pip.js')
+assert.ok(!/Object\.assign\([\s\S]*?get active\s*\(/.test(pipMod), 'active getter must not live inside Object.assign')
+assert.match(pipMod, /Object\.defineProperty\(fn,\s*'active'/, 'active getter defined via Object.defineProperty')
+
 console.log('auto-pip selftest: ok')
