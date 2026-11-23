@@ -2,7 +2,6 @@ import JASSUB from 'jassub'
 import { toTS, subRx, videoRx } from '@/modules/util.js'
 import { settings } from '@/modules/settings.js'
 import clipboard from '@/modules/lib/clipboard.js'
-import { SUPPORTS } from '@/modules/support.js'
 import { TORRENT } from '@/modules/bridge.js'
 import { fallbackFonts } from '@/modules/subtitleFonts.js'
 
@@ -22,18 +21,30 @@ Style: Default, ${settings.value.font?.name.toLowerCase() || 'Roboto Medium'},52
 `
 const stylesRx = /^Style:[^,]*/gm
 export default class Subtitles {
+  /**
+   * Initializes subtitle delivery and loads tracks after playback is selected.
+   * @param {HTMLVideoElement} video Video element used for subtitle rendering.
+   * @param {object[]} files Available torrent files.
+   * @param {object|null} selected Selected video file.
+   * @param {() => void} onHeader Refreshes subtitle choices when headers arrive.
+   */
   constructor (video, files, selected, onHeader) {
     this.video = video
     this.selected = selected || null
     this.files = files || []
     this.headers = []
     this.tracks = []
+    /** @type {{subtitle: any, trackNumber: number}[]} */
+    this.pendingSubtitles = []
+    /** @type {boolean} */
+    this.tracksReady = false
     this._tracksString = []
     this._stylesMap = []
     // (Shiru: as full addresses beside the app's page. '/Roboto.ttf' is the drive's root for an app opened from a file, and the
     // renderer's worker asked for file:///D:/Roboto.ttf at every playback: subtitleFonts.js.)
     this.fonts = Object.values(fallbackFonts())
     this.renderer = null
+    this._renderQueue = Promise.resolve()
     this.parsed = false
     this.stream = null
     this.parser = null
@@ -42,23 +53,38 @@ export default class Subtitles {
     this.videoFiles = files.filter(file => videoRx.test(file.name))
     this.subtitleFiles = []
     this.timeout = null
+    /** Registers a remotely exposed font file.
+     * @param {{url: string}} detail Font attachment URL.
+     * @returns {void}
+     */
     this.handleFile = detail => {
       if (!this.selected || !detail?.url) return
       this.fonts.push(detail.url)
-      this.renderer?.addFont(detail.url)
+      this._runOnRenderer(target => target.addFonts ? target.addFonts([detail.url]) : target.addFont?.(detail.url))
     }
+    /** Buffers or renders a subtitle packet for its track.
+     * @param {{subtitle: any, trackNumber: number}} packet Subtitle packet and track identifier.
+     * @returns {void}
+     */
     this.handleSubtitle = ({ subtitle, trackNumber }) => {
       if (!this.selected) return
       const seen = this._tracksString[trackNumber]
-      if (!seen) return
+      if (!seen) {
+        if (!this.tracksReady) this.pendingSubtitles.push({ subtitle, trackNumber })
+        return
+      }
       const string = JSON.stringify(subtitle)
       if (seen.has(string)) return
       const assSub = this.constructSub({ ...subtitle }, this.headers[trackNumber].type !== 'ass', this.tracks[trackNumber].length, trackNumber)
       seen.add(string)
       this.tracks[trackNumber].push(assSub)
-      if (this.current === trackNumber) this.renderer?.createEvent(assSub)
+      if (this.current === trackNumber) this._runOnRenderer(target => target.createEvent?.(assSub))
     }
 
+    /** Initializes track headers, drains queued packets, and selects a subtitle language.
+     * @param {any[]} detail Parsed subtitle tracks.
+     * @returns {void}
+     */
     this.handleTracks = (detail) => {
       if (this.selected) {
         for (const track of detail) {
@@ -79,6 +105,10 @@ export default class Subtitles {
 
             this.onHeader()
           }
+        }
+        this.tracksReady = true
+        for (const subtitle of this.pendingSubtitles.splice(0)) {
+          if (this._tracksString[subtitle.trackNumber]) this.handleSubtitle(subtitle)
         }
         this.initSubtitleRenderer()
         const tracks = this.headers?.filter(t => t)
@@ -121,6 +151,37 @@ export default class Subtitles {
     clipboard.addEventListener('files', this.handleClipboardFiles)
   }
 
+  /**
+   * Serializes mutations to the JASSUB v2 worker proxy after `ready`, bailing if destroyed/replaced.
+   * @param {(target: any, instance: any) => any} fn
+   */
+  _runOnRenderer (fn) {
+    const instance = this.renderer
+    if (!instance) return
+    this._renderQueue = this._renderQueue.then(async () => {
+      if (this.renderer !== instance) return
+      if (instance.ready) await instance.ready
+      if (this.renderer !== instance) return
+      const target = instance.renderer || instance
+      await fn(target, instance)
+    }).catch(error => console.warn('Subtitle renderer error:', error))
+  }
+
+  /**
+   * Resizes/repaints the subtitle canvas safely after `ready`.
+   * @param {boolean} [forceRepaint=false]
+   * @param {number} [renderWidth=0]
+   * @param {number} [renderHeight=0]
+   */
+  resize (forceRepaint = false, renderWidth = 0, renderHeight = 0) {
+    this._runOnRenderer((_target, instance) => instance.resize?.(forceRepaint, renderWidth, renderHeight))
+  }
+
+  /**
+   * Adds a local subtitle file, selects it when no track is active, and refreshes the UI.
+   * @param {File} file Subtitle file to parse and register.
+   * @returns {Promise<boolean>} True if parsed as a valid subtitle file.
+   */
   async addSingleSubtitleFile (file) {
     // lets hope there's no more than 100 subtitle tracks in a file
     const index = 100 + this.headers.length
@@ -162,23 +223,15 @@ export default class Subtitles {
       const options = {
         video: this.video,
         subContent: defaultHeader,
-        fonts: this.fonts,
-        offscreenRender: SUPPORTS.offscreenRender,
+        fonts: [...this.fonts],
         libassMemoryLimit: 1024,
         libassGlyphLimit: 80000,
         maxRenderHeight: parseInt(settings.value.subtitleRenderHeight) || 0,
-        fallbackFont: settings.value.font?.name || 'roboto medium',
+        defaultFont: (settings.value.font?.name || 'roboto medium').toLowerCase(),
         availableFonts: fallbackFonts(), // (Shiru: as full addresses; the worker read './Roboto.ttf' against the drive's root)
-        workerUrl: new URL('jassub/dist/jassub-worker.js', import.meta.url).toString(),
-        wasmUrl: new URL('jassub/dist/jassub-worker.wasm', import.meta.url).toString(),
-        legacyWasmUrl: new URL('jassub/dist/jassub-worker.wasm.js', import.meta.url).toString(),
-        modernWasmUrl: new URL('jassub/dist/jassub-worker-modern.wasm', import.meta.url).toString(),
-        useLocalFonts: settings.value.missingFont,
-        dropAllBlur: settings.value.disableSubtitleBlur
+        queryFonts: settings.value.missingFont ? 'local' : false
       }
-      if (SUPPORTS.isAndroid) JASSUB._hasBitmapBug = true
       this.renderer = new JASSUB(options)
-      this.renderer?.setDefaultFont('noto sans cjk regular')
     }
   }
 
@@ -287,10 +340,13 @@ export default class Subtitles {
       this.current = Number(trackNumber)
       this.onHeader()
       if (this.headers) {
-        this.renderer?.setTrack(this.current !== -1 ? this.headers[this.current].header.slice(0, -1) : defaultHeader)
-        if (this.tracks[this.current]) {
-          if (this.renderer) for (const subtitle of this.tracks[this.current]) this.renderer.createEvent(subtitle)
-        }
+        const content = this.current !== -1 ? this.headers[this.current].header.slice(0, -1) : defaultHeader
+        const queued = this.tracks[this.current] ? [...this.tracks[this.current]] : []
+        this._runOnRenderer(async (target, instance) => {
+          await target.setTrack?.(content)
+          for (const subtitle of queued) await target.createEvent?.(subtitle)
+          await instance.resize?.(true)
+        })
       }
     }
   }
@@ -302,11 +358,15 @@ export default class Subtitles {
     clipboard.removeEventListener('files', this.handleClipboardFiles)
     this.stream?.destroy()
     this.parser?.destroy()
-    this.renderer?.destroy()
+    const renderer = this.renderer
+    this.renderer = null
+    renderer?.destroy?.()
     this.files = null
     this.video = null
     this.selected = null
     this.tracks = null
+    this.pendingSubtitles = []
+    this.tracksReady = false
     this.headers = null
     this.onHeader()
   }

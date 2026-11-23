@@ -99,8 +99,15 @@ const commonDefaults = {
 }
 const androidDefaults = {
   minimize: noopVoid,
+  exit: noopVoid,
+  showSplash: noopVoid,
   toast: noopAsyncVoid,
   onBackButton: noopVoid,
+  onAppStateChange: noopVoid,
+  onPictureInPictureModeChanged: noopVoid,
+  onMediaAction: noopVoid,
+  setMediaSession: noopVoid,
+  exitPiP: noopVoid,
   hideStatusBar: noopVoid,
   /** @param {'LIGHT' | 'DARK'} style */
   setSystemStyle: (style = 'LIGHT') => {},

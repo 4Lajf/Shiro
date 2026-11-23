@@ -735,6 +735,7 @@ export const defaults = {
   playerSeek: 2,
   playerSkip: false,
   playerTitleTop: true,
+  playerTorrentStats: true,
   playerCoverVideo: false,
   playerChapterSkip: 'embedded',
   configTrackers: false,

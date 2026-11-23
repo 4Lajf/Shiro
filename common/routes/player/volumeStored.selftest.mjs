@@ -3,10 +3,10 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-const svelte = readFileSync(new URL('./PlayerPage.svelte', import.meta.url), 'utf8')
-const source = svelte.match(/function storedVolume \(stored\) \{[\s\S]*?\n {2}\}/)?.[0]
-assert.ok(source, 'PlayerPage.svelte has storedVolume')
-const storedVolume = new Function(`${source}; return storedVolume`)()
+const src = readFileSync(new URL('../../modules/player/volume.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+const fnSource = src.match(/export function storedVolume \(stored\) \{[\s\S]*?\n\}/)?.[0]?.replace(/^export /, '')
+assert.ok(fnSource, 'common/modules/player/volume.js has storedVolume')
+const storedVolume = new Function(`${fnSource}; return storedVolume`)()
 
 // 1. What the settings hold (String(volume)) comes back as the same number; nothing stored is full volume; '0' stays muted.
 assert.equal(storedVolume('1'), 1)
@@ -31,9 +31,9 @@ assert.equal(level, 3, 'stops at the cap')
 // The keyboard's step down from a stored value is a number too.
 assert.equal(Math.round(Math.max(0, storedVolume('0.5') - 0.05) * 100), 45)
 
-// 3. The page uses it where it reads the setting, and still stores text.
-assert.match(svelte, /let volume = storedVolume\(\$settings\.volume\)/)
-assert.doesNotMatch(svelte, /let volume = \$settings\.volume \|\| 1/)
-assert.match(svelte, /\$: \$settings\.volume = \(String\(volume \|\| 0\)\)/)
+// 3. Volume uses storedVolume where it reads the setting, and still stores text.
+assert.match(src, /this\.level = storedVolume\(settings\.value\.volume\)/)
+assert.doesNotMatch(src, /this\.level = Number\(settings\.value\.volume \|\| 1\)/)
+assert.match(src, /settings\.value\.volume = String\(this\.level \|\| 0\)/)
 
 console.log('volumeStored selftest: ok')

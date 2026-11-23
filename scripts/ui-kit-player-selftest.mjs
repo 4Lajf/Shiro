@@ -64,8 +64,9 @@ assert.ok(playerFiles('blob:x', true).every(f => f.failed), 'the "show not known
 // Later states never loaded their video (the look of 20 Nov 06:08): at the video's end the player started the scene's second
 // made-up file, and starting a file frees the address of the video its seek-bar pictures came from, which was the one address every
 // state shared. One file, so the end is the end; and each state's player has its own address, freed only when the scene is left.
+const thumbnailsSource = () => readFileSync(new URL('../common/modules/player/thumbnails.js', import.meta.url), 'utf8')
 assert.equal(files.length, 1, 'one file: the player has no next file to move to at the end')
-assert.match(playerSource(), /URL\.revokeObjectURL\(thumbnailData\.video\?\.src\)/, 'the player still frees its picture video\'s address on a new file (why each state needs its own)')
+assert.match(thumbnailsSource(), /URL\.revokeObjectURL\(this\.#data\.video\?\.src\)/, 'the player still frees its picture video\'s address on a new file (why each state needs its own)')
 const made = []
 const freed = []
 let n = 0

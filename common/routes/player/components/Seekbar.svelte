@@ -31,8 +31,6 @@
   let thumbnail = ''
   /** @type {number} Monotonically incrementing counter used to invalidate stale thumbnail fetch requests. */
   let thumbnailRequestId = 1
-  /** @type {boolean} Whether a thumbnail fetch is in flight. */
-  let thumbnailPending = false
   /** @type {import('svelte').EventDispatcher<{ seeking: number, seeked: number }>} */
   const dispatch = createEventDispatcher()
 
@@ -70,14 +68,11 @@
   async function fetchThumbnail(seekAtRequest) {
     const requestId = ++thumbnailRequestId
     thumbnail = ''
-    thumbnailPending = true
     try {
       const result = await getThumbnail(seekAtRequest)
       if (requestId === thumbnailRequestId) thumbnail = result || ''
     } catch (_) {
       if (requestId === thumbnailRequestId) thumbnail = ''
-    } finally {
-      if (requestId === thumbnailRequestId) thumbnailPending = false
     }
   }
 
@@ -296,6 +291,11 @@
     background: linear-gradient(to bottom, hsla(var(--gray-color-hsl), .08), hsla(var(--gray-color-hsl), .02));
     pointer-events: none;
     inset: 0;
+  }
+  .tooltip-inner div:first-child {
+    border-left: 2px solid var(--accent);
+    padding-left: 6px;
+    border-radius: 0 6px 6px 0;
   }
   .thumbnail {
     border-radius: 8px;
