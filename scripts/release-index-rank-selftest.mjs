@@ -199,19 +199,19 @@ const check = (prefs) => {
     }
     return { client: createReleaseIndexClient({ base: 'http://idx', fetch }), calls }
   }
-  // Built with the viewer's own preferences: the file, no /rank.
+  // Built with the viewer's own preferences: tries .list.json first (404 here), falls back to .rank.json, no /rank.
   let f = fake()
   let got = await loadRankedModal({ client: f.client, anilistId: 7, episode: 1, seasonal: DEFAULT_SEASONAL, app: {} })
   assert.equal(got.status, 'ok')
   assert.equal(got.source, 'file')
   assert.equal(got.view.results[0].hash, hex('a'))
-  assert.deepEqual(f.calls, ['GET /anime/anilist/7/1.rank.json'], 'no /rank')
-  // A last-used group (or any other difference): /rank ranks with it.
+  assert.deepEqual(f.calls, ['GET /anime/anilist/7/1.list.json', 'GET /anime/anilist/7/1.rank.json'], 'no /rank')
+  // A last-used group (or any other difference) when .list.json is 404: /rank ranks with it.
   f = fake()
   got = await loadRankedModal({ client: f.client, anilistId: 7, episode: 1, seasonal: DEFAULT_SEASONAL, app: {}, lastUsed: { group: 'ASW' } })
   assert.equal(got.source, 'rank')
   assert.equal(got.view.results[0].hash, hex('b'))
-  assert.deepEqual(f.calls, ['GET /anime/anilist/7/1.rank.json', 'POST /rank'])
+  assert.deepEqual(f.calls, ['GET /anime/anilist/7/1.list.json', 'GET /anime/anilist/7/1.rank.json', 'POST /rank'])
   // No file, or one that is not a list or carries no profile: /rank.
   for (const opts of [{ fileStatus: 404 }, { file: { sections } }, { file: { profile: defaults } }, { fileStatus: 500 }]) {
     f = fake(opts)

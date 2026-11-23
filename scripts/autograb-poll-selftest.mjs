@@ -105,7 +105,7 @@ const rankRow = (r, extra = {}) => ({ key: `torrent:${r.btih}`, copyKey: null, h
   pageUrl: `https://nyaa.si/view/${r.nyaa}`, host: 'nyaa', size: r.size, episodesCovered: 1, seeders: 20, group: r.name.slice(1, r.name.indexOf(']')), stale: false, ...extra })
 const rankBody = (pick, extra = {}) => ({ anilistId: TARGET.anilistId, episode: 1, autoplay: null, hiddenRevisions: 0, resolution: null, shiru: { commit: 'c' }, pick,
   sections: { recommended: RELEASES.map((r) => rankRow(r)), usenet: [], private: [], foreign: [], possible: [], unseeded: [], unconfirmed: [], raw: [], ...extra } })
-const index = { answer: SERVED, rank: null, asked: [], requests: 0, existence: null, existenceAsked: [], releases: null }
+const index = { answer: SERVED, rank: null, listFile: null, asked: [], requests: 0, existence: null, existenceAsked: [], releases: null }
 const json = (status, body, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } })
 /** Every POST /rank of this whole test: each is the automatic download's or a hand grab's, so each says it is for a download. */
 const everyRankAsk = []
@@ -118,6 +118,10 @@ const indexFetch = async (url, init = {}) => {
     index.existenceAsked.push(exists[1])
     const body = index.existence?.[exists[1]]
     return body ? json(200, body) : json(404, { error: 'not found' })
+  }
+  // The episode's published `.list.json` (p4-4-14): served when `index.listFile` is set, else 404 (fallback to POST /rank).
+  if (path === `/anime/anilist/${TARGET.anilistId}/1.list.json`) {
+    return index.listFile ? json(200, index.listFile) : json(404, { error: 'not found' })
   }
   // The index's per-episode file (GET /anime/anilist/{id}/{ep}.json): the episode's entry, flattened.
   if (path === `/anime/anilist/${TARGET.anilistId}/1.json`) return json(200, { count: (index.releases || RELEASES).length, releases: index.releases || RELEASES, ...(index.answer ? { answer: index.answer } : {}) })
@@ -233,7 +237,7 @@ async function ok (name, fn) {
   passed++
   console.log(`  ok ${name}`)
 }
-function freshPoll ({ answer = SERVED, rank = null } = {}) {
+function freshPoll ({ answer = SERVED, rank = null, listFile = null } = {}) {
   connectReleaseIndex({ url: 'https://index.test', fetch: indexFetch })
   ledger.grabs = {}
   ledger.seen = new Set()
@@ -242,6 +246,7 @@ function freshPoll ({ answer = SERVED, rank = null } = {}) {
   electron.requests.length = 0
   index.answer = answer
   index.rank = rank
+  index.listFile = listFile
   index.asked = []
   index.requests = 0
   index.existence = null
@@ -1339,6 +1344,38 @@ await ok('a show reported right after it was given an episode waits: nothing is 
   assert.equal(await client.reportShow(TARGET.anilistId), 'checked')
   assert.deepEqual(taken(), [HASH_A])
   assert.equal(await client.reportShow('not a show'), 'ignored')
+})
+
+await ok('published .list.json (p4-4-14): AutoGrab picks locally for non-default settings with ZERO POST /rank, and falls back on 404', async () => {
+  const before = getSeasonalSettings().resolution
+  updateSeasonalSettings({ resolution: '720' })
+  try {
+    const publishedList = {
+      v: 2,
+      anilistId: TARGET.anilistId,
+      episode: 1,
+      releases: RELEASES.map((r) => rankRow(r, { trusted: true, trustedBy: 'nyaa' })),
+      downloadTarget: { anilistId: TARGET.anilistId, nextEpisode: 1, episodes: 12, duration: 24, format: 'TV', isAdult: false, genres: [] },
+      downloadRows: RELEASES.map((r) => rankRow(r, { trusted: true, trustedBy: 'nyaa' })),
+      resolutions: ['1080', '720'],
+      downloadRowsBy: { 720: [2] },
+      proofs: {
+        [`${HASH_E}|1`]: { verification: { verdict: 'verified' }, files: [{ index: 0, path: '[Erai-raws] Boundary Show - 01 (720p).mkv' }] }
+      },
+      existence: { [HASH_E]: 'present' },
+      facts: { [HASH_E]: { seeders: 20, trusted: true, swarm: { status: 'measured_live', ownTrackerZero: false, asked: true } } },
+      answer: { rows: [], pass: false, unknownSwarm: false, reason: null, privatelyAvailable: [] }
+    }
+    freshPoll({ listFile: publishedList })
+    const out = await poll()
+    assert.equal(out.ok, true, String(out.error))
+    assert.deepEqual(index.asked, [], 'ZERO POST /rank calls when .list.json is served')
+    assert.deepEqual(taken(), [HASH_E], 'picked 720p release directly from .list.json')
+    assert.deepEqual(globalThis.__enqueued[0].served.selectedFiles, [{ index: 0, path: '[Erai-raws] Boundary Show - 01 (720p).mkv' }])
+    nothingSearched()
+  } finally {
+    updateSeasonalSettings({ resolution: before })
+  }
 })
 
 connectReleaseIndex({ url: '' })

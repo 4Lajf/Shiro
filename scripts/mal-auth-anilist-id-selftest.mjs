@@ -245,9 +245,9 @@ await ok('library: AniList media with MAL progress and score; the modal\'s POST 
   // ReleaseSearch.svelte rankList: `anilistId: request.media.id` of the card's media.
   const modal = await loadRankedModal({ client: index, anilistId: watching[0].id, episode: 2, resolution: '1080' })
   assert.equal(modal.status, 'ok')
-  // The prebuilt list's file, then /rank (no file here): both by the AniList id.
-  assert.deepEqual(indexAsked(from).map((s) => s.split(' ').slice(0, 2).join(' ')), [`GET /anime/anilist/${ANILIST_ID}/2.rank.json`, 'POST /rank'])
-  assert.deepEqual(idsAsked(indexAsked(from)), [ANILIST_ID, ANILIST_ID])
+  // The published list file, then prebuilt .rank.json, then /rank (no files here): all by the AniList id.
+  assert.deepEqual(indexAsked(from).map((s) => s.split(' ').slice(0, 2).join(' ')), [`GET /anime/anilist/${ANILIST_ID}/2.list.json`, `GET /anime/anilist/${ANILIST_ID}/2.rank.json`, 'POST /rank'])
+  assert.deepEqual(idsAsked(indexAsked(from)), [ANILIST_ID, ANILIST_ID, ANILIST_ID])
   connectReleaseIndex({ url: '' })
 })
 

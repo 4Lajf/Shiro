@@ -66,10 +66,18 @@ export function releaseIndexBase (url) {
   return host === 'localhost' || host.endsWith('.localhost') || /^127(?:\.\d{1,3}){3}$/.test(host) || host === '[::1]' ? s : ''
 }
 
+// An episode's published `.list.json` is reused briefly in memory so changing preferences or resolution in the modal re-orders
+// locally with zero network calls, while Refresh (`fresh: true`) or expiry revalidates with `If-None-Match` (ETag) instead of
+// keeping stale 10-minute `/rank` replies.
+export const LIST_FILE_CACHE_TTL_MS = 2 * 60 * 1000
+const LIST_FILES_KEPT = 60
+
 /** The index's file of one episode. @param {string | number} id @param {string | number} ep */
 export const episodePath = (id, ep) => `/anime/anilist/${id}/${ep}.json`
 /** The episode's prebuilt list (`rankFile`). */
 export const rankFilePath = (id, ep) => `/anime/anilist/${id}/${ep}.rank.json`
+/** The episode's ONE published list (owner 2026-11-12: the app orders and filters it itself): every release found, with its facts. */
+export const listFilePath = (id, ep) => `/anime/anilist/${id}/${ep}.list.json`
 
 const keyOf = (target) => {
   const id = Number(target?.anilistId)
@@ -85,6 +93,8 @@ const keyOf = (target) => {
 export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.fetch, timeoutMs = RELEASE_INDEX_TIMEOUT_MS, mirrorsTimeoutMs = RELEASE_INDEX_MIRRORS_TIMEOUT_MS, ttlMs = RELEASE_INDEX_TTL_MS, now = Date.now, schedule = (fn, ms) => setTimeout(fn, ms), pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
   /** @type {Map<string, { at: number, releases: any[] }>} */
   const answers = new Map()
+  /** @type {Map<string, { body: any, etag: string | null, at: number }>} cached `.list.json` files per `${id}:${ep}` */
+  const listFiles = new Map()
   /** @type {Map<string, Promise<void>>} by `${id}:${ep}`: the episode file being read */
   const inFlight = new Map()
   /** @type {Map<string, number>} `${id}:${ep}` -> when the episode was asked for */
@@ -377,15 +387,68 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
     }
   }
 
+  /**
+   * The episode's ONE complete published list (`/anime/anilist/{id}/{ep}.list.json`): every release the server found for the
+   * episode, each once, with its stored facts, proofs and default order. The app orders and filters it for the viewer's settings
+   * locally (`listOrderRules.js` + `orderedList.js`), avoiding `POST /rank`.
+   *
+   * Reused briefly in memory (`LIST_FILE_CACHE_TTL_MS`) so preference / resolution switches re-sort instantaneously with zero
+   * network roundtrips; Refresh (`fresh: true`) or expiry revalidates with `If-None-Match` when the server sent an `ETag`.
+   * Returns null when the episode has no `.list.json` yet (404 — callers fall back to `.rank.json` / `POST /rank`), the body
+   * is malformed, or the request fails within `timeoutMs`. Never rejects.
+   * @param {{ anilistId: number, episode?: number, nextEpisode?: number }} target
+   * @param {{ fresh?: boolean }} [opts]
+   * @returns {Promise<any | null>}
+   */
+  async function listFile (target, { fresh = false } = {}) {
+    const id = Number(target?.anilistId)
+    const ep = Number(target?.episode ?? target?.nextEpisode)
+    if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(ep) || ep <= 0) return null
+    const key = `${id}:${ep}`
+    const cached = listFiles.get(key)
+    const t = now()
+    if (cached && !fresh && t - cached.at >= 0 && t - cached.at < LIST_FILE_CACHE_TTL_MS) {
+      return cached.body
+    }
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    try {
+      /** @type {Record<string, string>} */
+      const headers = { accept: 'application/json' }
+      if (cached?.etag) headers['if-none-match'] = cached.etag
+      const res = await fetchImpl(`${base}${listFilePath(id, ep)}`, { signal: controller.signal, headers })
+      if (res.status === 304 && cached) {
+        cached.at = now()
+        return cached.body
+      }
+      if (res.status === 404) {
+        listFiles.delete(key)
+        return null
+      }
+      if (!res.ok) return null
+      const body = await res.json()
+      if (!body || typeof body !== 'object' || !(Array.isArray(body.releases) || Array.isArray(body.sections?.raw))) return null
+      const etag = typeof res.headers?.get === 'function' ? (res.headers.get('etag') || null) : null
+      listFiles.set(key, { body, etag, at: now() })
+      if (listFiles.size > LIST_FILES_KEPT) listFiles.delete(listFiles.keys().next().value)
+      return body
+    } catch {
+      return null
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   return {
     prefetch,
+    listFile,
     /** Read the target's episode file only (never asks the server to judge it); never rejects. */
     peek: (target) => prefetch(target, { request: false }),
     /**
      * Drop the answer in hand for the target's episode, so the next `prefetch` reads its file again. For a release event: the
      * answer read before it (often "nothing yet") would otherwise be reused for up to ten minutes after the release came out.
      */
-    forget (target) { const key = keyOf(target); if (key) answers.delete(key) },
+    forget (target) { const key = keyOf(target); if (key) { answers.delete(key); listFiles.delete(key) } },
     rank,
     rankFile,
     releases,

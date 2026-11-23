@@ -5,6 +5,8 @@ import { buildGrabWorkQueue } from './workQueue.js'
 import { inQuietHours, msUntilQuietEnds, groupPreferencesFor, lastGroupHold } from './grabPrefs.js'
 import { servedDeliveryFor, rankedDeliveryFor, foreignOnlyMatches, servedPrivatelyAvailable } from './servedDelivery.js'
 import { rankPrefsFor, picksDifferently } from './rankPrefs.js'
+import { downloadFromChoice } from './orderedList.js'
+import { chooseListFileDownload, hasSearchOverrides } from './listOrderRules.js'
 import { DEFAULT_SEASONAL } from '../defaults.js'
 import { releaseIndexSearchRows } from './releaseIndexSearch.js'
 import { missingEpisodeList, runMissingSequence, withManualPicker } from './runMissing.js'
@@ -393,6 +395,28 @@ export function usenetStateOf (pref, usenet) {
  * @param {any[]} rows the episode file's served rows
  */
 async function rankCached (indexClient, target, prefs, answer, rows) {
+  // Owner 2026-11-12 (p4-4-14): try the episode's published `.list.json` FIRST and run AutoGrab's choice over its stored rows
+  // and proofs locally (ZERO `POST /rank` request). Only if `.list.json` is not published yet (404 during p4-4-13 rollout),
+  // lacks the viewer's resolution variant, or the show uses search overrides, fall back cleanly to `POST /rank`.
+  if (!hasSearchOverrides(prefs) && typeof indexClient.listFile === 'function') {
+    const rawList = await indexClient.listFile(target, { fresh: !!target.userInitiated })
+    if (rawList) {
+      const { lastUsed: used, lastSelected: selected, excludeHashes: left, userInitiated: byHand, ...settings } = prefs || {}
+      const viewer = {
+        settings,
+        lastUsed: used ? { group: used.group, ...(used.resolution ? { resolution: used.resolution } : {}), ...(used.bytesPerEpisode ? { bytesPerEpisode: used.bytesPerEpisode } : {}) } : null,
+        lastSelected: selected?.hash ?? null,
+        excludeHashes: left || [],
+        seederChecks: {},
+        userInitiated: byHand === true || !!target.userInitiated,
+        now: Date.now()
+      }
+      let choice = null
+      try { choice = chooseListFileDownload(rawList, viewer) } catch { choice = null }
+      const body = choice ? downloadFromChoice(rawList, choice) : null
+      if (body) return { status: 'ok', body, source: 'list' }
+    }
+  }
   // Every ask from here is for a download the app is about to start: it says so (releaseIndexClient.js `rank`).
   if (target.userInitiated) return indexClient.rank(target, prefs, { forDownload: true })
   const key = `${target.anilistId}:${target.episode ?? target.nextEpisode}:${JSON.stringify(prefs)}`

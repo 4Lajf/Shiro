@@ -12,6 +12,8 @@ import { rankPrefsFor } from './rankPrefs.js'
 import { unmeasuredProven, applySeederCheck } from './modalView.js'
 import { isAdultRow, isSukebeiUrl, adultAllowed } from './sukebei.js'
 import { servedNzbIdentity } from './usenetIndexers.js'
+import { listInOrder } from './orderedList.js'
+import { orderListFile, hasSearchOverrides } from './listOrderRules.js'
 
 /** The modal's plain words for a list the server could not give (no technical detail: owner, no technical tooltips). */
 export const RANK_OUTAGE_MESSAGES = Object.freeze({
@@ -345,11 +347,32 @@ const prefsKey = (prefs) => JSON.stringify(prefs || {}, (_k, x) => (x && typeof 
 export async function loadRankedModal ({ client, anilistId, episode, resolution = null, seasonal = {}, app = {}, lastUsed = null, lastSelected = null, checks = {}, onLooking = null, stillWanted = () => true, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), fresh = false, now = Date.now() }) {
   if (!client) return { status: 'unreachable', message: RANK_OUTAGE_MESSAGES.unreachable }
   const prefs = rankPrefsFor({ anilistId, seasonal, app, resolution, lastUsed, lastSelected })
-  // The server's published list, when it was made with exactly these preferences: no request at all (owner 2026-11-09, R99). Any
-  // other preferences (a last-used group, another resolution, the viewer's own trusted groups) still ask /rank, until the app
-  // orders the published list itself (owner 2026-11-12).
-  const file = typeof client.rankFile === 'function' ? await client.rankFile({ anilistId, episode }) : null
   const allowAdult = adultAllowed(app)
+  // Owner 2026-11-12 (p4-4-14): try the episode's ONE published `.list.json` FIRST and order/filter it locally for this viewer's
+  // settings (ZERO POST /rank call, instant re-sorting on preference/resolution changes). Only if `.list.json` returns 404 (not
+  // yet converted on the server during p4-4-13 rollout) or the viewer set show-level search overrides, fall back cleanly to
+  // `.rank.json` / `POST /rank`.
+  if (!hasSearchOverrides(prefs) && typeof client.listFile === 'function') {
+    const rawList = await client.listFile({ anilistId, episode }, { fresh })
+    if (rawList) {
+      const { lastUsed: used, lastSelected: selected, excludeHashes: left, userInitiated: byHand, ...settings } = prefs
+      const viewer = {
+        settings,
+        lastUsed: used ? { group: used.group, ...(used.resolution ? { resolution: used.resolution } : {}), ...(used.bytesPerEpisode ? { bytesPerEpisode: used.bytesPerEpisode } : {}), ...(used.episode != null ? { episode: used.episode } : {}) } : null,
+        lastSelected: selected?.hash ?? null,
+        excludeHashes: left || [],
+        seederChecks: checks && typeof checks === 'object' ? checks : {},
+        userInitiated: byHand === true,
+        now
+      }
+      let made = null
+      try { made = orderListFile(rawList, viewer) } catch { made = null }
+      const ordered = made ? listInOrder(rawList, made) : null
+      if (ordered) return { status: 'ok', view: rankedModalView(ordered, { episode, checks, allowAdult }), source: 'list' }
+    }
+  }
+  // Graceful fallback during rollout (`p4-4-13`): prebuilt `.rank.json` when profile matches, else `POST /rank`.
+  const file = typeof client.rankFile === 'function' ? await client.rankFile({ anilistId, episode }) : null
   if (file && sameRankProfile(prefs, file.profile)) return { status: 'ok', view: rankedModalView(file, { episode, checks, allowAdult }), source: 'file' }
   const kept = keptFor(client)
   const keptKey = `${anilistId}:${episode}:${prefsKey(prefs)}`
