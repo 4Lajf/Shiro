@@ -26,6 +26,13 @@ const capacitorConfig = {
     'require-addon': 'commonjs2 require-addon'
   },
   resolve: {
+    modules: [
+      'node_modules',
+      resolve(__dirname, '../node_modules'),
+      resolve(__dirname, '../client/node_modules'),
+      resolve(__dirname, '../capacitor/node_modules'),
+      resolve(__dirname, 'node_modules')
+    ],
     aliasFields: [],
     mainFields: ['module', 'main', 'node'],
     alias: {
@@ -59,7 +66,19 @@ const capacitorConfig = {
   plugins: [
     new CopyWebpackPlugin({
       patterns: [
-        { from: join(__dirname, 'public', 'nodejs') }
+        {
+          from: join(__dirname, 'public', 'nodejs'),
+          globOptions: {
+            ignore: [
+              '**/Dockerfile',
+              '**/setup-deps.sh',
+              '**/pnpm-lock.yaml',
+              '**/pnpm-workspace.yaml',
+              '**/node_modules/.modules.yaml',
+              '**/node_modules/.pnpm/**'
+            ]
+          }
+        }
       ]
     })
   ]

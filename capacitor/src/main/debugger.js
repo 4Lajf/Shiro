@@ -4,7 +4,8 @@ import { ipcWire } from './ipc.js'
 import { hideTokens } from '@/modules/logSecrets.js'
 
 const _console = { ...console }
-const stripAnsi = str => str?.replace(/\x1b\[[0-9;]*m/g, '')
+const escape = String.fromCharCode(27)
+const stripAnsi = str => str?.replace(new RegExp(`${escape}\\[[0-9;]*m`, 'g'), '')
 const wrap = level => (...args) => {
   SecureLogger[level](level, hideTokens(stripAnsi(args.map(arg => typeof arg === 'string' ? arg : JSON.stringify(arg)).join(' ')))) // no token, key or password value in the log (common/modules/logSecrets.js)
   _console[level === 'info' ? 'log' : level](...args)
