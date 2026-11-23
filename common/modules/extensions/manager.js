@@ -881,6 +881,7 @@ class ExtensionManager {
       if (repositoryUrls.length) {
         debug(`Checking ${repositoryUrls.length} stored source repositories for updates...`)
         const newSourceCounts = await Promise.all(repositoryUrls.map(url => this.updateSources(url)))
+        await cache.flush?.()
         const totalNew = newSourceCounts.reduce((sum, count) => sum + count, 0)
         if (totalNew > 0) {
           toast.success('New extension sources found', {

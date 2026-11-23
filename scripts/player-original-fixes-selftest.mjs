@@ -21,7 +21,8 @@ assert.equal(new Set(keys).size, rows.length, `every row has its own key, also t
 
 // 2. The scroll wheel's boost is saved when it is on, or was on before this turn of the wheel.
 const volume = read('common/modules/player/volume.js')
-const wheel = volume.slice(volume.indexOf('const wasVolumeBoosted = this.boosted'), volume.indexOf('showTemporarily('))
+const wheelStart = volume.indexOf('const wasVolumeBoosted = this.boosted')
+const wheel = wheelStart >= 0 ? volume.slice(wheelStart, volume.indexOf('showTemporarily()', wheelStart)) : ''
 assert.ok(wheel.length > 0, 'volume.js: the wheel remembers whether the boost was on before it changed the volume')
 assert.match(wheel, /if \(this\.boosted \|\| wasVolumeBoosted\) cache\.setEntry\(caches\.HISTORY, 'lastBoosted'/, 'the wheel saves the boost for the show, also when it ends the boost')
 

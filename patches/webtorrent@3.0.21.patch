@@ -1,3 +1,29 @@
+diff --git a/lib/conn-pool.js b/lib/conn-pool.js
+index 5f04bca..2f43c73 100644
+--- a/lib/conn-pool.js
++++ b/lib/conn-pool.js
+@@ -43,6 +43,21 @@ export default class ConnPool {
+     }
+ 
+     this._onUTPError = (err) => {
++      // Shiru: when torrentPort is 0, TCP's ephemeral port may be blocked on UDP (e.g. Windows excluded ranges);
++      // retry uTP once on ephemeral port 0, else fall back to TCP without emitting a fatal client error (11.31).
++      if (!this._client.listening && (err?.code === 'EACCES' || err?.code === 'EADDRINUSE')) {
++        if (this._client.torrentPort === 0 && !this._utpBindRetried && this.utpServer) {
++          this._utpBindRetried = true
++          try {
++            this.utpServer.listen(0)
++            return
++          } catch (_) {}
++        }
++        debug('uTP server could not bind (%s); continuing over TCP', err.code)
++        this._client.utp = false
++        this._onListening()
++        return
++      }
+       this._client.utp = false
+       this._client.emit('error', err)
+       if (!this._client.listening) this._onListening()
 diff --git a/lib/file.js b/lib/file.js
 index 09c43b55c4b355e5c9a695b11feb7e39710ac9b1..abd5f73c21d12ae4ea45d0084ff4b8891a54f31b 100644
 --- a/lib/file.js
@@ -40,6 +66,23 @@ index 771a87fa5004f5ff82e9b5c3d9d8b0d70e110dbf..8aee94b5b184071778460d5989f3aeec
          downloaded += (piece.length - piece.missing)
        }
      }
+@@ -327,6 +329,16 @@ export default class Torrent extends EventEmitter {
+   }
+ 
+   _processParsedTorrent (parsedTorrent) {
++    const sanitize = value => value.replace(/[<>:"/\\|?*]/g, '_')
++
++    if (parsedTorrent.name) {
++      parsedTorrent.name = sanitize(parsedTorrent.name)
++    }
++
++    parsedTorrent.files?.forEach(file => {
++      file.path = file.path.split(/[\\/]/).map(sanitize).join('/')
++    })
++
+     this._debugId = parsedTorrent.infoHash?.substring(0, 7)
+ 
+     if (typeof this.private !== 'undefined') {
 @@ -417,7 +419,8 @@ export default class Torrent extends EventEmitter {
        tracker: trackerOpts,
        port: this.client.torrentPort,

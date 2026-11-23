@@ -27,6 +27,7 @@
   import { status } from '@/modules/networking.js'
   import { Toaster } from 'svelte-sonner'
   import { onMount, onDestroy } from 'svelte'
+  import '@/modules/themes.js'
 
   // The release-picker bench is a developer tool: only a development build loads it.
   let PickerBench = null

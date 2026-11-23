@@ -744,6 +744,10 @@ body {
   font-family: 'Nunito Variable';
 }
 
+*::-webkit-scrollbar-track {
+  margin-top: var(--scrollbar-title-offset, 0px);
+}
+
 .font-weight-very-bold {
   font-weight: 900;
 }

@@ -15,7 +15,7 @@ const stub = (code) => 'data:text/javascript,' + encodeURIComponent(code)
 const any = `const any = new Proxy(function () {}, { get: (t, k) => (k === 'then' ? undefined : k === Symbol.toPrimitive ? () => '' : any), apply: () => any, construct: () => any })`
 const phone = stub(`${any}
 export const App = any, Toast = any, Browser = any, IntentUri = any, Filesystem = any, SystemBars = any, SystemBarsStyle = any, SystemBarType = any
-export const ForegroundService = any, Importance = any, ServiceType = any, FileManager = any, indexedDB = any, keyboardVisible = any
+export const ForegroundService = any, Importance = any, ServiceType = any, FileManager = any, MediaSession = any, indexedDB = any, keyboardVisible = any
 export const development = false
 export default any`)
 // The phone's wire to the engine (capacitor/src/main/ipc.js `ipcWire`): the engine's port is handed over on request; what the

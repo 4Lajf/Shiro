@@ -1,13 +1,13 @@
-import { alToken, malToken, settings, sync, isAuthorized } from '@/modules/settings.js'
+import { alToken, malToken, settings, sync, isAuthorized, profiles } from '@/modules/settings.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { malClient } from '@/modules/providers/myanimelist/myanimelist.js'
 import { malDubs } from '@/modules/anime/animedubs.js'
-import { profiles } from '@/modules/settings.js'
 import { cache, mediaCache, mapStatus } from '@/modules/cache.js'
 import { getMediaMaxEp, hasZeroEpisode } from '@/modules/anime/anime.js'
 import { resetAnimeProgress } from '@/modules/anime/animeprogress.js'
 import { readNotification } from '@/modules/notification/manager.js'
 import { matchKeys, isValidNumber } from '@/modules/util.js'
+import { getProfileKey } from '@/modules/profileKey.js'
 import { plainStatusLine } from '@/modules/plainWords.js'
 import { userListAnswer, LIST_NOT_LOADED } from '@/modules/providers/userListAnswer.js'
 import { createListRecovery } from '@/modules/providers/listRecovery.js'
@@ -325,7 +325,7 @@ export default class Helper {
 
         if (sync.value.length > 0) { // handle profile entry syncing
           for (const profile of profiles.value) {
-            if (sync.value.includes(profile?.viewer?.data?.Viewer?.id)) {
+            if (sync.value.includes(getProfileKey(profile))) {
               let res
               if (profile.viewer?.data?.Viewer?.avatar) {
                 variables.score = (cachedMedia.mediaListEntry?.score ? (cachedMedia.mediaListEntry?.score * 10) : 0)

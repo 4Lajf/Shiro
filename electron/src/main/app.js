@@ -9,7 +9,7 @@ import fs from 'fs'
 import { BrowserWindow, MessageChannelMain, Notification, Tray, Menu, nativeImage, app, dialog, ipcMain, powerMonitor, shell, session } from 'electron'
 import electronShutdownHandler from '@paymoapp/electron-shutdown-handler'
 
-import { development, getWindowState, saveWindowState, getDefaultBounds, openOutside, openNotificationLink } from './util.js'
+import { development, windowBounds, getWindowState, saveWindowState, getDefaultBounds, openOutside, openNotificationLink } from './util.js'
 import { guardAppWindow } from './windowGuard.js'
 import { whenDevServerReady } from './shiruMain.js'
 import Discord from './discord.js'
@@ -61,8 +61,8 @@ export default class App {
   windowState = getWindowState()
   mainWindow = new BrowserWindow({
     ...this.windowState.bounds,
-    minWidth: 320,
-    minHeight: 390,
+    minWidth: windowBounds.minWidth,
+    minHeight: windowBounds.minHeight,
     frame: process.platform === 'darwin',
     titleBarStyle: 'hidden',
     ...(process.platform !== 'darwin' ? { titleBarOverlay: {
@@ -114,7 +114,10 @@ export default class App {
       const engine = this.webtorrentWindow
       if (engine && !engine.isDestroyed() && sender === engine.webContents) this.workerExit.noteError(text)
     })
-    this.mainWindow.on('maximize', () => this.mainWindow.webContents.send('isMaximized', true))
+    this.mainWindow.on('maximize', () => {
+      saveWindowState(this.mainWindow)
+      this.mainWindow.webContents.send('isMaximized', true)
+    })
     this.mainWindow.on('unmaximize', () => {
       saveWindowState(this.mainWindow)
       this.mainWindow.webContents.send('isMaximized', false)
@@ -149,8 +152,14 @@ export default class App {
       this.mainWindow.webContents.send('electron:onFullScreen', isFullScreen)
     }
     ipcMain.handle('electron:isFullScreen', () => this.isFullScreen)
-    this.mainWindow.on('enter-full-screen', () => fullScreen(true))
-    this.mainWindow.on('leave-full-screen', () => fullScreen(false))
+    this.mainWindow.on('enter-full-screen', () => {
+      fullScreen(true)
+      debounceState()
+    })
+    this.mainWindow.on('leave-full-screen', () => {
+      fullScreen(false)
+      debounceState()
+    })
 
     this.setWebTorrentWindow()
 
@@ -224,7 +233,7 @@ export default class App {
 
     // Webpack + Electron start together; stay hidden until WDS can serve the page.
     this.loadWindow(this.mainWindow, 'app.html').then(() => {
-      if (development) this.mainWindow.webContents.openDevTools({ mode: 'detach' })
+      if (development && !this.destroyed && !this.mainWindow.isDestroyed()) this.mainWindow.webContents.openDevTools({ mode: 'detach' })
     }).catch((e) => {
       console.error('Main window load failed:', e)
     })
@@ -350,7 +359,10 @@ export default class App {
         }
       }
     })
-    ipcMain.on('torrent:reload', () => { if (!this.mainWindow?.isDestroyed() && !this.webtorrentWindow?.isDestroyed()) this.webtorrentWindow.webContents.postMessage('torrent:reload', null) })
+    ipcMain.on('torrent:reload', () => {
+      if (this.destroyed || this.mainWindow?.isDestroyed() || this.webtorrentWindow?.isDestroyed()) return
+      this.webtorrentWindow.webContents.postMessage('torrent:reload', null)
+    })
 
     let authWindow
     ipcMain.handle('common:linkAccount', (event, url) => {
@@ -488,7 +500,7 @@ export default class App {
       }
       this.workerExit.noteStart()
       this.torrentLoad = this.ensureWebTorrentLoaded().then(() => {
-        if (development && this.webtorrentWindow && !this.webtorrentWindow.isDestroyed()) {
+        if (development && !this.destroyed && !this.mainWindow?.isDestroyed() && this.webtorrentWindow && !this.webtorrentWindow.isDestroyed()) {
           this.webtorrentWindow.webContents.openDevTools({ mode: 'detach' })
         }
       }).catch((e) => {
@@ -525,18 +537,32 @@ export default class App {
   async destroy(forceRunAfter = false) {
     if (this.destroyed) return
     this.destroyed = true
-    this.updater.destroyed = true
+    this.updater.destroy()
     this.exit = true
     // The page says its last word while the engine below shuts down: a Watch Together host tells its members it leaves.
     const pageTold = tellPageClosing({ window: this.mainWindow, ipc: ipcMain })
-    this.mainWindow.hide()
-    this.mainWindow.webContents?.closeDevTools?.()
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      clearTimeout(this.stateTimeout)
+      saveWindowState(this.mainWindow)
+      this.mainWindow.hide()
+      this.mainWindow.webContents?.closeDevTools?.()
+    }
     this.tray?.destroy()
     for (const timeout of this.timeouts) clearTimeout(timeout)
     this.timeouts.clear()
-    clearTimeout(this.stateTimeout)
-    saveWindowState(this.mainWindow)
     youtubeServer?.close?.()
+    try {
+      if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+        let flushTimeout
+        await new Promise(resolve => {
+          ipcMain.once('electron:cacheFlushed', resolve)
+          flushTimeout = setTimeout(resolve, 5_000)
+          flushTimeout.unref?.()
+          this.mainWindow.webContents.send('electron:onFlushCache')
+        })
+        clearTimeout(flushTimeout)
+      }
+    } catch {} // The renderer may already be gone during a forced shutdown.
     try {
       if (this.webtorrentWindow && !this.webtorrentWindow.isDestroyed()) { // WebTorrent shouldn't ever be destroyed before main, but it's better to be safe.
         this.webtorrentWindow.webContents?.closeDevTools?.()
@@ -631,27 +657,34 @@ export default class App {
   restoreWindow() {
     if (this.destroyed || this.mainWindow?.isDestroyed()) return
     const defaultBounds = getDefaultBounds()
-    this.mainWindow.unmaximize()
-    this.mainWindow.setFullScreen(false)
-    this.mainWindow.setBounds(defaultBounds)
-    /** HACK: Electron doesn't handle DPI scaling differences between monitors very well so we have to set the bounds twice... */
-    setImmediate(() => {
+    const resetBounds = () => {
+      if (this.destroyed || this.mainWindow.isDestroyed()) return
+      this.mainWindow.unmaximize()
       this.mainWindow.setBounds(defaultBounds)
-      saveWindowState(this.mainWindow)
-      this.showAndFocus()
-    })
+      /** HACK: Electron doesn't handle DPI scaling differences between monitors very well so we have to set the bounds twice... */
+      setImmediate(() => {
+        if (this.destroyed || this.mainWindow.isDestroyed()) return
+        this.mainWindow.setBounds(defaultBounds)
+        saveWindowState(this.mainWindow)
+        this.showAndFocus()
+      })
+    }
+    if (this.mainWindow.isFullScreen()) {
+      this.mainWindow.once('leave-full-screen', resetBounds)
+      this.mainWindow.setFullScreen(false)
+    } else resetBounds()
   }
 
   showAndFocus(ready = false) {
-    if (!this.ready && !ready) return
+    if ((!this.ready && !ready) || this.destroyed) return
+    const firstShow = !this.ready
     if (!this.ready) {
       this.ready = true
       this.setTrayMenu()
     }
-    if (ready) {
-      if (this.windowState.bounds.x && this.windowState.bounds.y) this.mainWindow.setBounds(this.windowState.bounds)
+    if (ready && firstShow) {
+      this.mainWindow.setBounds(this.windowState.bounds)
       if (this.windowState.isMaximized) this.mainWindow.maximize()
-      if (this.windowState.isFullScreen) this.mainWindow.setFullScreen(true)
     }
     if (this.mainWindow.isMinimized()) {
       this.mainWindow.restore()

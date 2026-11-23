@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { compile } from 'svelte/compiler'
 
-const src = readFileSync(new URL('../common/routes/library/components/DownloadRow.svelte', import.meta.url), 'utf8')
+const src = readFileSync(new URL('../common/routes/library/components/DownloadRow.svelte', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 compile(src, { filename: 'DownloadRow.svelte', generate: 'dom' })
 
 const fn = /const trackerSeeders = (\(total\) => \(.*\))\n/.exec(src)

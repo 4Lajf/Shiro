@@ -9,9 +9,10 @@ import { makeUpdateGate, UPDATE_REFUSED } from './updateCheck.js'
  * Supports both stable and nightly release channels.
  */
 export default class Updater {
+  destroyed = false
   hasUpdate = false
   downloading = false
-  isManualInstall = process.platform === 'darwin' || !!process.env.FLATPAK_ID
+  isManualInstall = process.platform === 'darwin' || !!process.env.FLATPAK_ID || !!process.env.PORTABLE_EXECUTABLE_FILE
 
   window
   torrentWindow
@@ -36,6 +37,7 @@ export default class Updater {
     autoUpdater.autoInstallOnAppQuit = false
     if (this.isManualInstall && !development) autoUpdater.isUpdaterActive = () => true
     ipcMain.on('common:checkForUpdates', (event, channel) => {
+      if (this.destroyed || this.window?.isDestroyed?.()) return
       if (channel) this.updateChannel = channel
       autoUpdater.channel = this.updateChannel === 'nightly' ? 'beta' : 'latest'
       autoUpdater.allowPrerelease = this.updateChannel === 'nightly'
@@ -43,6 +45,7 @@ export default class Updater {
     })
     ipcMain.on('common:setUpdateChannel', (event, channel) => this.setUpdateChannel(channel))
     autoUpdater.on('error', () => {
+      if (this.destroyed || this.window?.isDestroyed?.()) return
       // A download that failed is no longer "downloading": the next check starts it again. It stayed set until the app was
       // restarted, so the update never arrived in that session (owner 2026-11-11: nothing final in silence).
       if (!this.hasUpdate) {
@@ -52,7 +55,7 @@ export default class Updater {
       this.window.webContents.send('common:onUpdateAborted')
     })
     autoUpdater.on('update-available', (info) => {
-      if (this.skipUpdate(info.version)) return
+      if (this.destroyed || this.window?.isDestroyed?.() || this.skipUpdate(info.version)) return
       else if (this.latestVersion !== info.version) {
         this.hasUpdate = false
         this.downloading = false
@@ -64,6 +67,7 @@ export default class Updater {
         if (!this.isManualInstall) autoUpdater.downloadUpdate()
         else this.hasUpdate = true
         this.availableInterval = setInterval(() => {
+          if (this.destroyed || this.window?.isDestroyed?.()) return
           if (!this.hasUpdate || this.isManualInstall) this.window.webContents.send('common:onUpdateAvailable', info.version)
         }, 1_000)
         this.availableInterval.unref?.()
@@ -71,12 +75,14 @@ export default class Updater {
       this.latestVersion = info.version
     })
     autoUpdater.on('update-downloaded', async (info) => {
-      if (this.skipUpdate(info.version) || this.isManualInstall) return
+      if (this.destroyed || this.window?.isDestroyed?.() || this.skipUpdate(info.version) || this.isManualInstall) return
       if (!(await this.passed(this.gate.downloaded(info)))) return
+      if (this.destroyed || this.window?.isDestroyed?.()) return
       if (!this.hasUpdate) {
         this.hasUpdate = true
         clearInterval(this.availableInterval)
         this.downloadedInterval = setInterval(() => {
+          if (this.destroyed || this.window?.isDestroyed?.()) return
           if (this.hasUpdate) this.window.webContents.send('common:onUpdateDownloaded', info.version)
         }, 1_000)
         this.downloadedInterval.unref?.()
@@ -89,6 +95,7 @@ export default class Updater {
    * @param {string} [channel='stable'] Update channel ('stable' or 'nightly')
    */
   setUpdateChannel(channel = 'stable') {
+    if (this.destroyed || this.window?.isDestroyed?.()) return
     this.updateChannel = channel
     this.hasUpdate = false
     this.downloading = false
@@ -125,7 +132,7 @@ export default class Updater {
       this.hasUpdate = false
       clearInterval(this.availableInterval)
       clearInterval(this.downloadedInterval)
-      this.window.webContents.send('common:onUpdateRefused', UPDATE_REFUSED)
+      if (!this.destroyed && !this.window?.isDestroyed?.()) this.window.webContents.send('common:onUpdateRefused', UPDATE_REFUSED)
     }
     return ok
   }
@@ -163,5 +170,12 @@ export default class Updater {
       return !this.isManualInstall
     }
     return false
+  }
+
+  /** Stops update notifications and ignores subsequent update events. */
+  destroy() {
+    this.destroyed = true
+    clearInterval(this.availableInterval)
+    clearInterval(this.downloadedInterval)
   }
 }

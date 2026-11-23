@@ -64,6 +64,7 @@ export const youtubeServer = !development ? http.createServer((req, res) => {
   ></iframe>`)
   pendingResponses.set(responseId, res)
   req.on('close', () => pendingResponses.delete(responseId))
+  res.on('error', () => {})
 }) : {}
 
 const DIRECT = 'https://www.youtube-nocookie.com'

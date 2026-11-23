@@ -241,7 +241,7 @@ contextBridge.exposeInMainWorld('common', {
     flatpak: process.env.FLATPAK_ID,
     session: process.env.XDG_SESSION_TYPE || '',
     development: process.env.NODE_ENV?.trim() === 'development',
-    manualInstall: process.platform === 'darwin' || !!process.env.FLATPAK_ID
+    manualInstall: process.platform === 'darwin' || !!process.env.FLATPAK_ID || !!process.env.PORTABLE_EXECUTABLE_FILE
   }),
   getDeviceInfo: () => ipcRenderer.invoke('common:getDeviceInfo'),
   exportLog: () => ipcRenderer.invoke('common:exportLog'),
@@ -306,6 +306,7 @@ contextBridge.exposeInMainWorld('syncplay', {
 
 contextBridge.exposeInMainWorld('electron', {
   exit: () => ipcRenderer.send('electron:Exit'),
+  cacheFlushed: () => ipcRenderer.send('electron:cacheFlushed'),
   setDoH: (url) => ipcRenderer.send('electron:setDoH', url),
   getAngle: () => ipcRenderer.invoke('electron:getAngle'),
   setAngle: (angle) => ipcRenderer.send('electron:setAngle', angle),
@@ -316,6 +317,7 @@ contextBridge.exposeInMainWorld('electron', {
   hideWindow: () => ipcRenderer.send('electron:hideWindow'),
   showAndFocus: () => ipcRenderer.send('electron:showAndFocus'),
   onExitIntent: (callback) => ipcRenderer.on('electron:onExitIntent', callback),
+  onFlushCache: (callback) => ipcRenderer.on('electron:onFlushCache', callback),
   onClosing: (callback) => ipcRenderer.on('electron:onClosing', () => callback()),
   closingDone: () => ipcRenderer.send('electron:closingDone'),
   openTorrentDevTools: () => ipcRenderer.send('electron:openTorrentDevTools'),

@@ -16,7 +16,7 @@ variables.subscribe(value => {
 })
 
 export function setStyle(value) {
-  settings.value.customCSS = value
+  settings.update(s => ({ ...s, customCSS: value ?? s.customCSS }))
   const isLight = settings.value.presetTheme === 'default-light'
   document.documentElement.setAttribute('data-theme', settings.value.presetTheme)
   // Quartermoon tooltips/controls use `.dark-mode` for dark palette vars (e.g. --dm-tooltip-*).

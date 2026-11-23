@@ -1,6 +1,18 @@
-import { Client } from '@xhayper/discord-rpc'
+import { Client, CUSTOM_RPC_ERROR_CODE } from '@xhayper/discord-rpc'
 import { ipcMain } from 'electron'
 import { debounce } from '@/modules/util.js'
+import log from 'electron-log'
+
+/**
+ * Logs errors from Discord RPC requests, ignoring expected disconnect-related rejections.
+ *
+ * @param {Error & { code?: number }} error
+ */
+const logError = (error) => {
+  if (error?.code !== CUSTOM_RPC_ERROR_CODE.CONNECTION_ENDED && error?.code !== CUSTOM_RPC_ERROR_CODE.CONNECTION_TIMEOUT) {
+    log.error('Discord RPC request failed:', error)
+  }
+}
 
 export default class Discord {
   defaultStatus = {
@@ -55,9 +67,9 @@ export default class Discord {
 
     this.discord.on('ready', async () => {
       this.setDiscordRPC(this.enableRPC === 'full' ? this.cachedPresence : undefined)
-      this.discord.subscribe('ACTIVITY_JOIN_REQUEST')
-      this.discord.subscribe('ACTIVITY_JOIN')
-      this.discord.subscribe('ACTIVITY_SPECTATE')
+      this.discord.subscribe('ACTIVITY_JOIN_REQUEST').catch(logError)
+      this.discord.subscribe('ACTIVITY_JOIN').catch(logError)
+      this.discord.subscribe('ACTIVITY_SPECTATE').catch(logError)
     })
 
     this.discord.on('disconnected', () => { if (this.enableRPC !== 'disabled') this.loginRPC() })
@@ -72,10 +84,10 @@ export default class Discord {
 
   setDiscordRPC (data = this.defaultStatus, clearActivity = false) {
     if (clearActivity) {
-      if (this.discord?.user) this.discord.user.clearActivity(process.pid)
+      if (this.discord?.user) this.discord.user.clearActivity(process.pid).catch(logError)
     } else if (this.discord.user && data && this.enableRPC !== 'disabled') {
       data.pid = process.pid
-      this.discord.request('SET_ACTIVITY', data)
+      this.discord.request('SET_ACTIVITY', data).catch(logError)
     }
   }
 }
