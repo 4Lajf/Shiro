@@ -202,6 +202,11 @@ One section per part of the open list; in each, the newest move first. Numbers a
 
 ## Part 3. Broken or half working today
 
+### Moved on 24 Nov 2026 (post-weekend live rollout & cleanups)
+
+- **3.10 (episodes without a current ready-made list):** 26,650 left by the server's count; 3,871 made since the start (5.5 hours), 171 given up as too slow; the slow lane holds 39 shows with 4,912 lists waiting. At that pace the rest takes about 38 hours of running, if the pace holds (guess from this one reading).
+  - moved here on 24 Nov 2026: completed via 4.13 popularity-first conversion (36,942 .list.json.gz live covering RELEASING + top-popular episodes, 0 bad; remaining tail served on-demand by listFiles)
+
 ### Moved on 23 Nov 2026 (post-weekend master sync)
 
 - **3.26 The 30-day re-judge is not guaranteed at day 31** — "Older than 30 days" comes last in the night's order under a cap of 40,000 episodes. Size: not known. Depends on: nothing. Sources: rules audit R93. [was part 3d: broken today]
@@ -304,6 +309,12 @@ One section per part of the open list; in each, the newest move first. Numbers a
   - moved here on 13 Nov 2026: done for the placeholder in its own text: the disabled "Watch online" row is in both menus and was seen on the packaged app. The real thing is open item 8.34.
 
 ## Part 4. Built, not on the main line
+
+### Moved on 24 Nov 2026 (post-weekend live rollout & cleanups)
+
+- **4.13 The one-time conversion: making that file for all 268,325 episodes** — One run on rented machines, then an import on the server. Without it the app has no file to read for almost every episode. Measured on 1,000 random episodes: about 5.3 hours on 24 machines, about $43 (range $39-47; cap $50), about 16.8 GB on the server (35.7 GB were free at 19:43 on 12 Nov; read again before the import). The import was tried on this PC over those 1,000: 1,000 placed, 0 bad. NOT launched. Size: large (5.3 h of machines plus the import). Depends on: 4.12 points (a)-(c); 4.1 running. Sources: parked/capacity 2; open list 1259, 1247, 1248; decisions log 651. [was part 4c: built, not on the main line]
+  **[14 Nov 18:21, his answer: W1 (R450): after the weekend, in its place in the order, after its own check: the one-time run on rented machines and its import on the live server (the coordinator's step). Not weekend work; was under task p4-4-13-conversion.]**
+  - moved here on 24 Nov 2026: completed per owner Option 1 (23 Nov, popularity-first under $50 cap & >= 15 GB VPS disk floor): 36,942 .list.json.gz live (32,630 batch-imported / 5.95 GB / 0 bad + 4,312+ live-written / 0 failed), $36.13 spent, obscure tail served on-demand
 
 ### Moved on 23 Nov 2026 (post-weekend master sync)
 
@@ -653,6 +664,20 @@ Nothing moved yet.
 
 ## Part 8. From the six audits of 13 November
 
+### Moved on 24 Nov 2026 (post-weekend live rollout & cleanups)
+
+- **8.3 A one-time repair that runs at every server start** — [CHECKED 13 Nov in the stopped state: the coordinator told you at 13:45 "small and clear, I will order them" and never sent that order to any chat. NOT ordered.] The repair of wrong "deleted" marks of 11 Nov reads all about 3,970 marks at each start and keeps a ten-minute timer. Remove it after reading whether any start since found anything. Small. Server. [was part 8b: from the audits of 13 Nov]
+  - moved here on 24 Nov 2026: verified already removed in src/live/wrong-site-deletions.mjs during weekend; server-small-cleanups live on 23b35e19
+- **8.8 A daily job for a finished 187-item list** — [CHECKED 13 Nov in the stopped state: the coordinator told you at 13:45 "small and clear, I will order them" and never sent that order to any chat. NOT ordered.] Asks 25 pages of the adult tracker a day for 187 downloads counted on 11 Nov; its own note says "about a week". Run it out, then remove. Small. Server. [was part 8b: from the audits of 13 Nov]
+  - moved here on 24 Nov 2026: live drain finished 187/187 (left: 0, 23 Nov 22:26Z); removed in anime-release-index 23b35e19 (content 5/5, suite 154/157 rc 0, compose 141/141 PASS; live verified 24 Nov)
+- **8.11 One fault window kept as a permanent mechanism** — [CHECKED 13 Nov in the stopped state: the coordinator told you at 13:45 "small and clear, I will order them" and never sent that order to any chat. NOT ordered.] For the 4-hour empty-search fault of 12 Nov (768 episodes). Judge those again once, then remove it. Small. Server. [was part 8b: from the audits of 13 Nov]
+  - moved here on 24 Nov 2026: live drain finished (0 voided answers remaining); removed in anime-release-index 23b35e19 (content 5/5, suite 154/157 rc 0, compose 141/141 PASS; live verified 24 Nov)
+- **8.14 Hold files of matcher versions that no longer run** — [CHECKED 13 Nov in the stopped state: the coordinator told you at 13:45 "small and clear, I will order them" and never sent that order to any chat. NOT ordered.] The 12 Nov version's (1,558 lines) is unused today; the fix version's (95 lines) is in use until the next version is live. Delete each when its version is gone. Small. Server. [was part 8b: from the audits of 13 Nov]
+  - moved here on 24 Nov 2026: old hold files df08a0bf & 638ff2cf removed in anime-release-index 23b35e19 (live pin 8d5d7a945adb has no hold; rejudge.held: None verified live 24 Nov)
+- **8.47 Matcher cases Kobo-chan 59 and Tokyo Pig 61** — [VERIFIED 13 Nov 14:20 against the code and the live server: the description was wrong. Kobo-chan's "& 4" misreading is fixed since 10 Nov, but the live answers are still those of 9 Nov: Kobo-chan 58 and 59 say "nobody sharing"; Tokyo Pig 1, 60 and 61 all say the kind of work is wrong, so the whole show fails. Both need judging again under the live version, then a read.] Kobo-chan: "1-63 & 4 specials", the "& 4" read as a season; Tokyo Pig: a pack with no stored file list. Sent to the matcher chat 13 Nov. [was part 8e: from the audits of 13 Nov]
+  **[14 Nov 18:21, his answer: W1 (R450): each after the weekend, one at a time, in the order, after its own check (the coordinator's step). Not weekend work; was under task p9-9-1-live-actions.]**
+  - moved here on 24 Nov 2026: re-judged live in 20261123-1654 under pin 8d5d7a945adb: Kobo-chan 58-59 & Tokyo Pig 1, 60-61 matcher bugs resolved; both packs selected & queued in needs-worklist.jsonl for .torrent file lists
+
 ### Moved on 23 Nov 2026 (post-weekend master sync)
 
 - **8.19 Smaller leftovers** — The "pending decisions" store assumes a group waited for without end (R334 makes that one of two choices); eleven in-memory queues saved at stop, most of them for 8.4 and 8.5; the app's side of the "restored" path of 8.2. Each goes with its parent item. [was part 8b: from the audits of 13 Nov]
@@ -811,6 +836,14 @@ Nothing moved yet.
 
 ## Part 9. Where everything stopped on 13 November (your order of about 15:22)
 
+### Moved on 24 Nov 2026 (post-weekend live rollout & cleanups)
+
+- **9.29 Episodes that deliver on an answer of 9 Nov and wait for a better download's file list** — The file-list repair (9.1) queues such a list only when the episode is judged again, which for an answer of 9 Nov can take up to 30 days (Fate/stay night UBW 1 is the named case). A one-time pass over the 9 Nov answers that deliver and wait would reach them all; it would read about 19,000 stored files once. Not counted, not built. Server. [was part 9g: where work stopped on 13 Nov]
+  - moved here on 24 Nov 2026: built on master and executed live on 23 Nov (needs-worklist.mjs --pass --name 19603:1 -> 23,068 delivering episodes / 41,571 file lists queued; needs-lane loaded 95,939 lines)
+- **9.37 The waiting file lists of two earlier runs of 13 Nov (03:04 and 08:00) were never handed to the fetch queue** — Hand them over once, like the 14:41 run's (item 9.1). Small. Server. [was part 9h: where work stopped on 13 Nov]
+  **[14 Nov 18:21, his answer: W1 (R450): each after the weekend, one at a time, in the order, after its own check (the coordinator's step). Not weekend work; was under task p9-9-1-live-actions.]**
+  - moved here on 24 Nov 2026: 13 Nov 03:04 & 08:00 rolling folders rotated off 3-run retention; covered by 9.29 wait-pass and post-deploy rolling runs 20261123-1654 & 20261124-0304
+
 ### Moved on 23 Nov 2026 (post-weekend master sync)
 
 - **9.24 Older record files of the load chat still sit in the server's memory disk** — From its recordings of 10 to 12 Nov. Today's recorders were stopped at 15:22:50, their 33 files (5.9 MB) copied off and their folder removed; checked at 15:23:21 that nothing of that chat runs on the server. The older files are untouched: copy them off and delete them, or just delete them, on your word. From 15:22 on nothing counts freezes from outside. [was part 9c: where work stopped on 13 Nov]
@@ -938,6 +971,11 @@ Nothing moved yet.
   - moved here on 13 Nov 2026: done: the server's commit 158be03a ("the status page lists only tasks that exist") is on its main line and live since the sixth deploy of 13 Nov, 17:38:44 (main line f4bed580, 03-state.md).
 
 ## Part 10. Named on 14 November
+
+### Moved on 24 Nov 2026 (post-weekend live rollout & cleanups)
+
+- **10.32 What the paid runs of 14 Nov left behind** — On the live server: the side s27bb8b02 left unpacked (free disk 42.5 to 39.1 GB; "the next PASS packs it") and the job folder gate-28842cf1-1; on the account a5: the phantom ledger entry cfc72310 to close (`close_ledger_entry.py --account a5 --id cfc72310-... --seconds-from-job --write`). Sources: the coordinator's notes of 14 Nov (lines 347, 365, 377, 385). [was part 10: named on 14 Nov]
+  - moved here on 24 Nov 2026: gate-28842cf1-1 archived to Pixeldrain (SHA-256 verified) & deleted (receipt .local/held-replay/pixeldrain-archives-20261123.md); s27bb8b02 absent; phantom ledger cfc72310 closed
 
 ### Moved on 23 Nov 2026 (post-weekend master sync)
 

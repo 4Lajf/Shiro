@@ -4,22 +4,14 @@ Made by worklist.py render from weekend-list.json. Do not edit by hand. The regi
 
 Started from: app not given, server not given.
 
-**31 tasks in three sections:**
-- To build: 2. Clear work: built, checked and landed on the weekend line, one item at a time.
+**29 tasks in three sections:**
+- To build: 0. Clear work: built, checked and landed on the weekend line, one item at a time.
 - To build after your answer: 0. Each waits for a choice of yours and stays parked until you answer; the question is under the item.
 - To read or measure: 29. Read, measured or prepared only; nothing lands in the code.
 
-## To build (2)
+## To build (0)
 
-### server-small-cleanups · The small clean-ups the over-engineering audit called clear
-
-Repo: server. Area: server. Registry: 8.3, 8.8, 8.11, 8.14.
-Done means: The start-time repair (8.3, when the read shows no start found anything) and the 12 Nov version's hold file (8.14) are gone; checks pass. Not live. Waiting, not this weekend: the daily job for the 187-item list (8.8) until its list has run out, about 18 Nov by its own note; the fault window of 12 Nov (8.11) until its 768 episodes have been judged again once, which only a read on the live server can say; the fix version's hold file (8.14, df08a0bf) until a newer matcher version is live. The app part (8.17) is the item app-late-subs-fallback.
-
-### p9-9-29-wait-pass-build · A one-time pass over the 9 Nov answers that deliver and wait for a better download's file list (built, not run)
-
-Repo: server. Area: server. Registry: 9.29.
-Done means: The one-time pass exists and is counted on stored data; nothing is run on the live server.
+Nothing.
 
 ## To build after your answer (0)
 
@@ -171,7 +163,7 @@ State: parked: For after the weekend: a minor finding of the council on the buil
 
 ## Progress
 
-5 to do, 0 being worked on, 0 done, 26 parked (the 0 to build after your answer are parked until you answer).
+3 to do, 0 being worked on, 0 done, 26 parked (the 0 to build after your answer are parked until you answer).
 
 ## Being worked on (0)
 
