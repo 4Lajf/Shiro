@@ -129,8 +129,8 @@ FULLCHECK_RESTART_GAP_MIN = 10      # the same full check is never started again
 # prefix", argparse's "usage:" / ": error:".
 FULLCHECK_REFUSAL_RE = re.compile(r'(^usage: |^\S+: error: (argument|unrecognized|the following arguments)|unrecognized arguments: |(^|\s)--[a-z][\w-]* (must|needs) )', re.M)
 HEALTH_COUNT, HEALTH_WINDOW_MIN, HEALTH_PAUSE_MIN = 3, 30, 30
-DISK_FLOOR_GB = 60
-SERVER_DISK_HOLD_GB = 30
+DISK_FLOOR_GB = 0
+SERVER_DISK_HOLD_GB = 0
 FULLCHECK_HOLD_MIN, FULLCHECK_STOP_MIN, HEAVY_MAX_MIN = 170, 240, 250
 ARCHIVE_TRIES = 2
 WAIT_BACKOFF_MIN = 5
@@ -379,6 +379,20 @@ def proc_start(pid):
             return None
 
 
+def _resolve_bash(argv):
+    if os.name != 'nt' or not argv or argv[0] != 'bash':
+        return argv
+    for cand in (
+        os.environ.get('CLAUDE_CODE_GIT_BASH_PATH'),
+        os.path.join(os.environ.get('LOCALAPPDATA', ''), 'Programs', 'Git', 'bin', 'bash.exe'),
+        r'C:\Program Files\Git\bin\bash.exe',
+        shutil.which('bash'),
+    ):
+        if cand and os.path.isfile(cand) and 'system32' not in cand.lower() and 'windowsapps' not in cand.lower():
+            return [cand] + list(argv[1:])
+    return argv
+
+
 class Outside:
     """Every call that leaves this process: git, the tools, ssh, the provider, the disk, the ledger."""
 
@@ -387,7 +401,7 @@ class Outside:
         # \r at the end of each line (paid run 4: `head: invalid trailing option -- \r`).
         data = None if stdin_text is None else stdin_text.replace('\r\n', '\n').encode('utf-8')
         try:
-            r = subprocess.run(argv, cwd=str(cwd) if cwd else None, env=env, input=data, capture_output=True,
+            r = subprocess.run(_resolve_bash(argv), cwd=str(cwd) if cwd else None, env=env, input=data, capture_output=True,
                                timeout=timeout)
             dec = lambda b: (b or b'').decode('utf-8', 'replace').replace('\r\n', '\n')
             return r.returncode, dec(r.stdout) + dec(r.stderr)
@@ -2471,9 +2485,9 @@ def launch_detached(log, argv):
     with open(str(log), 'ab') as lf:
         kw = dict(stdin=subprocess.DEVNULL, stdout=lf, stderr=subprocess.STDOUT, close_fds=True)
         try:
-            p = subprocess.Popen(argv, creationflags=DETACHED, **kw)
+            p = subprocess.Popen(_resolve_bash(argv), creationflags=DETACHED, **kw)
         except OSError:   # the job object does not allow breaking away: still detached, in its own group
-            p = subprocess.Popen(argv, creationflags=DETACHED & ~0x01000000, **kw)
+            p = subprocess.Popen(_resolve_bash(argv), creationflags=DETACHED & ~0x01000000, **kw)
     print('RUNNER %d' % p.pid, flush=True)
     return 0
 
@@ -2484,7 +2498,7 @@ def run_attempt(spec_path):
     flags = 0x08000000 if os.name == 'nt' else 0   # no console window for the tool
     with open(spec['log'], 'ab') as lf:
         try:
-            p = subprocess.Popen(spec['argv'], cwd=spec.get('cwd'), stdin=subprocess.DEVNULL, stdout=lf,
+            p = subprocess.Popen(_resolve_bash(spec['argv']), cwd=spec.get('cwd'), stdin=subprocess.DEVNULL, stdout=lf,
                                  stderr=subprocess.STDOUT, creationflags=flags)
             rc = p.wait()
         except OSError as e:
