@@ -177,3 +177,14 @@ export function extractGroupFromName (name) {
   const m = /^\[([^\]]+)\]/.exec(String(name || '').trim())
   return m ? m[1] : ''
 }
+
+/** Normalize raw engine label strings into user-facing release chip labels. @param {string | null | undefined} text */
+export function mapLabelText (text) {
+  const s = String(text || '').trim()
+  if (s === 'Best') return 'Best match'
+  if (s === 'Too big to auto-download') return 'Larger than preferred'
+  if (s === 'Curated Best') return 'Curated best'
+  if (s === 'Curated Alternative' || s === 'Curated Alt') return 'Curated alt'
+  if (s === 're-encode') return 'Re-encode'
+  return s
+}

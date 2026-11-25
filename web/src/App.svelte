@@ -8,7 +8,7 @@
   import { loadWebSettings, saveWebSettings, defaultWebState, customSettingsCount } from './webSettings.js'
   import {
     formatBytes, formatDateTime, formatShortDate, copyToClipboard, parseDirectAnilistId,
-    formatShowStatus, formatShowType, magnetUriOf, torrentUrlOf, isMac
+    formatShowStatus, formatShowType, magnetUriOf, torrentUrlOf, isMac, mapLabelText
   } from './format.js'
   import ReleaseCard from './ReleaseCard.svelte'
   import BrowseHome from './BrowseHome.svelte'
@@ -149,7 +149,7 @@
   $: filterNorm = filterText.trim().toLowerCase()
   function matchesFilter (row, norm) {
     if (!norm) return true
-    const hay = `${row.title || ''} ${row.served?.displayName || ''} ${row.served?.groupName || ''} ${(row.served?.terms || []).map((t) => t.text).join(' ')} ${(row.served?.labels || []).map((l) => l.text).join(' ')}`.toLowerCase()
+    const hay = `${row.title || ''} ${row.served?.displayName || ''} ${row.served?.groupName || ''} ${(row.served?.terms || []).map((t) => t.text).join(' ')} ${(row.served?.labels || []).map((l) => `${l.text} ${mapLabelText(l.text)}`).join(' ')}`.toLowerCase()
     return norm.split(/\s+/).every((part) => hay.includes(part))
   }
 
@@ -279,13 +279,14 @@
     if (rawReason === STALE_REASON && row.lastSeenAt) {
       const day = lastSeenDay(row.lastSeenAt)
       if (day) {
+        const escapedDay = day.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
         const missingReason = !row.staleReason || /no longer found|missing|gone/i.test(String(row.staleReason))
         badge = missingReason ? `Not seen since ${day}` : `Not picked since ${day}`
         // Avoid repeating the day directly beneath the chip
-        if (!row.staleReason) {
+        if (!row.staleReason || new RegExp(`^Not found since ${escapedDay}\\.?$`, 'i').test(why.trim())) {
           why = ''
         } else {
-          why = why.replace(new RegExp(`^Previously picked on ${day.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.?\\s*`, 'i'), '')
+          why = why.replace(new RegExp(`^Previously picked on ${escapedDay}\\.?\\s*`, 'i'), '')
           if (why) why = why.charAt(0).toUpperCase() + why.slice(1)
         }
       }
@@ -508,9 +509,9 @@
         if (mainEmpty) {
           const candidates = [
             ['usenet', l?.usenetResults?.length || 0, 'Only Usenet releases were found'],
-            ['private', l?.privateResults?.length || 0, 'Only private-tracker releases were found'],
+            ['private', l?.privateResults?.length || 0, 'Only private-tracker releases were found (no public download link available)'],
             ['foreign', l?.foreignResults?.length || 0, (l?.foreignResults?.length || 0) === 1 ? 'The only release found is in another language' : `The ${l?.foreignResults?.length} releases found are in another language`],
-            ['possible', l?.possibleResults?.length || 0, 'Found releases could not be confirmed for this episode'],
+            ['possible', l?.possibleResults?.length || 0, isSingleEntry ? 'Found releases could not be confirmed for this title — check the filename before downloading' : 'Found releases could not be confirmed for this episode — check the filename before downloading'],
             ['dead', l?.deadResults?.length || 0, (l?.deadResults?.length || 0) === 1 ? 'The only release found has no active seeders' : `The ${l?.deadResults?.length} releases found have no active seeders`]
           ].filter(([, count]) => count > 0)
           if (candidates.length === 1) {
@@ -777,7 +778,10 @@
               if (!hasSel) return
               const selStart = el.selectionStart
               const selEnd = el.selectionEnd
-              await copyToClipboard(selected)
+              if (!(await copyToClipboard(selected))) {
+                showToast('Could not copy to clipboard')
+                return
+              }
               el.focus()
               if (selStart != null && selEnd != null) el.setSelectionRange(selStart, selEnd)
               if (!document.execCommand?.('delete')) {
@@ -986,7 +990,7 @@
             type='search'
             role='combobox'
             aria-expanded={pickerOpen}
-            aria-controls='header-suggestions'
+            aria-controls={pickerOpen ? 'header-suggestions' : undefined}
             aria-activedescendant={pickerOpen && activePick >= 0 ? `hdr-sug-${activePick}` : undefined}
             aria-autocomplete='list'
             placeholder='Search anime or paste AniList link…'
@@ -1377,7 +1381,7 @@
           </div>
         </section>
       {:else if (state === 'done' || isRefreshing) && view}
-        {#if isUnaired && !(list?.results?.length || list?.unmeasuredResults?.length || list?.rawResults?.length)}
+        {#if isUnaired && !otherPopulatedTabs.length && !(list?.results?.length || list?.unmeasuredResults?.length)}
           <section class='empty-state'>
             {#if isUpcoming}
               <h2>This show hasn’t started airing yet</h2>
@@ -1447,7 +1451,9 @@
                     <div class='empty-acts'>
                       {#each otherPopulatedTabs as ot (ot.id)}
                         <button type='button' class='action-pill' on:click={() => selectTab(ot.id)}>
-                          {ot.id === 'raw' ? `See all ${ot.all.length} ${ot.all.length === 1 ? 'release' : 'releases'}` : `See ${ot.label.toLowerCase()} (${ot.all.length})`}
+                          {ot.id === 'raw'
+                            ? `See all ${ot.all.length} ${ot.all.length === 1 ? 'release' : 'releases'}`
+                            : `See ${ot.id === 'usenet' ? ot.label : ot.label.toLowerCase()} (${ot.all.length})`}
                         </button>
                       {/each}
                     </div>
@@ -1507,7 +1513,9 @@
                 {/each}
               </div>
             {:else if tab === 'private'}
-              <p class='list-note'>Only listed on private trackers, so no public download link is available.</p>
+              {#if !autoTabNotice}
+                <p class='list-note'>Only listed on private trackers, so no public download link is available.</p>
+              {/if}
               <div class='row-group' data-group='privateResults'>
                 {#each filteredPrivate as result (result.key || result.hash || result.title)}
                   <ReleaseCard {result} isPrivate onOpenMenu={openRowMenu} onToast={showToast} />
@@ -1527,7 +1535,9 @@
                 {/each}
               </div>
             {:else if tab === 'possible'}
-              <p class='list-note'>{isSingleEntry ? 'These could not be confirmed as this title.' : `These could not be confirmed as episode ${episode}.`} Check the filename before downloading.</p>
+              {#if !autoTabNotice}
+                <p class='list-note'>{isSingleEntry ? 'These could not be confirmed as this title.' : `These could not be confirmed as episode ${episode}.`} Check the filename before downloading.</p>
+              {/if}
               <div class='row-group' data-group='possibleResults'>
                 {#each filteredPossible as result (result.key || result.hash || result.title)}
                   <ReleaseCard
@@ -1542,7 +1552,9 @@
                 {/each}
               </div>
             {:else if tab === 'dead'}
-              <p class='list-note'>No active seeders seen, or seeder counts weren’t reported.</p>
+              {#if !autoTabNotice}
+                <p class='list-note'>No active seeders seen, or seeder counts weren’t reported.</p>
+              {/if}
               <div class='row-group' data-group='deadResults'>
                 {#each filteredDead as result (result.key || result.hash || result.title)}
                   <ReleaseCard
@@ -1629,7 +1641,7 @@
                             {:else if row.kind === 'nzb' && releasePageUrl(row)}
                               <a class='raw-mag' href={releasePageUrl(row)} target='_blank' rel='noopener noreferrer'>Listing</a>
                             {:else if row.kind === 'nzb' && row.nzb?.id}
-                              <button type='button' class='raw-mag' on:click={() => copyWithToast(String(row.nzb.id), 'Post ID copied')}>Copy ID</button>
+                              <button type='button' class='raw-mag' on:click={() => { const idx = friendlyNzbIndexer(row); copyWithToast(String(row.nzb.id), idx ? `${idx} post ID copied` : 'Post ID copied') }}>Copy ID</button>
                             {:else}
                               <span class='muted'>–</span>
                             {/if}
@@ -2740,6 +2752,8 @@
       -webkit-line-clamp: unset;
       overflow: visible;
     }
+    .raw-mag { height: 38px; padding: 0 12px; font-size: 13.5px; }
+    .raw-more { width: 38px; height: 38px; }
     .topbar-inner { height: auto; flex-wrap: wrap; padding-top: 10px; padding-bottom: 10px; gap: 10px; }
     .hdr-search { order: 3; flex: 1 0 100%; max-width: none; margin-left: 0; }
     .sheet-backdrop {

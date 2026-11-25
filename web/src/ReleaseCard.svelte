@@ -10,7 +10,7 @@
    * - Technical terms render as one quiet comma-separated inline run (hiding redundant chosen resolution).
    */
   import { releaseHostLabel, releasePageUrl } from '@/modules/seasonal/grab/modalView.js'
-  import { formatBytes, timeAgo, formatDateTime, magnetUriOf, copyToClipboard } from './format.js'
+  import { formatBytes, timeAgo, formatDateTime, magnetUriOf, copyToClipboard, mapLabelText } from './format.js'
   import { standaloneText } from './pipeline.js'
 
   export let result
@@ -26,16 +26,6 @@
 
   function normChip (s) {
     return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
-  }
-
-  function mapLabelText (text) {
-    const s = String(text || '').trim()
-    if (s === 'Best') return 'Best match'
-    if (s === 'Too big to auto-download') return 'Larger than preferred'
-    if (s === 'Curated Best') return 'Curated best'
-    if (s === 'Curated Alternative' || s === 'Curated Alt') return 'Curated alt'
-    if (s === 're-encode') return 'Re-encode'
-    return s
   }
 
   const COLORED_CHIP_CLASSES = new Set([
@@ -382,7 +372,7 @@
     font-size: 12.5px;
     color: var(--ink-3);
     line-height: 1.3;
-    flex: 1 1 0;
+    flex: 1 1 120px;
     min-width: 0;
     white-space: nowrap;
     overflow: hidden;

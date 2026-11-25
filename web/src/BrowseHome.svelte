@@ -233,7 +233,7 @@
       type='search'
       role='combobox'
       aria-expanded={open}
-      aria-controls='landing-suggestions'
+      aria-controls={open ? 'landing-suggestions' : undefined}
       aria-activedescendant={open && activePick >= 0 ? `landing-sug-${activePick}` : undefined}
       aria-autocomplete='list'
       placeholder='Search anime or paste AniList link…'
