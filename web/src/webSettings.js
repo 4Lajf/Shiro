@@ -1,26 +1,87 @@
 /**
- * The web search's settings: resolution and the preferred groups (owner 2026-11-02 brief). Kept in this
- * browser's localStorage and laid over the app's own defaults (`seasonal/defaults.js`) through the app's settings store, so an
- * unset value is exactly the app's default.
+ * Standalone web preferences over the exact shared defaults (`DEFAULT_SEASONAL` + desktop app global defaults).
+ * Stored in `localStorage['shiru-web-search']` (preserved for parity test & existing browser visitors) without pulling in
+ * the desktop app's IndexedDB cache or Electron settings store.
  */
-import { ensureSeasonalSettings, updateSeasonalSettings } from '@/modules/seasonal/settings.js'
+import { DEFAULT_SEASONAL } from '@/modules/seasonal/defaults.js'
+import { RANK_RESOLUTIONS, RANK_SIZE_BANDS } from '@/modules/seasonal/grab/rankPrefs.js'
 
 const KEY = 'shiru-web-search'
-const KEYS = ['resolution', 'groups']
 
-/** Read the saved choices and apply them over the defaults. Call once at start. */
-export function loadWebSettings () {
-  ensureSeasonalSettings()
-  let saved = null
-  try { saved = JSON.parse(localStorage.getItem(KEY) || 'null') } catch {}
-  if (!saved || typeof saved !== 'object') return
-  const patch = {}
-  if (typeof saved.resolution === 'string') patch.resolution = saved.resolution
-  if (Array.isArray(saved.groups)) patch.groups = saved.groups.filter((g) => typeof g === 'string' && g.trim())
-  if (Object.keys(patch).length) updateSeasonalSettings(patch)
+/** Exact global app defaults that affect `rankPrefsFor` and display titles (matching common/modules/util.js `defaults`). */
+export const DEFAULT_WEB_APP = Object.freeze({
+  adult: 'none',
+  titleLang: 'romaji',
+  preferDubs: false,
+  torrentStreamedDownload: true,
+  audioLanguage: 'jpn',
+  subtitleLanguage: 'eng'
+})
+
+/** @returns {{ seasonal: Record<string, any>, app: Record<string, any> }} */
+export function defaultWebState () {
+  return {
+    seasonal: {
+      ...DEFAULT_SEASONAL,
+      groups: [...DEFAULT_SEASONAL.groups],
+      blacklistGroups: [...DEFAULT_SEASONAL.blacklistGroups],
+      trustedGroups: [...DEFAULT_SEASONAL.trustedGroups],
+      usenet: { ...DEFAULT_SEASONAL.usenet, provider: { ...DEFAULT_SEASONAL.usenet.provider } },
+      perShow: {}
+    },
+    app: { ...DEFAULT_WEB_APP }
+  }
 }
 
-/** Save the choices the page offers. @param {Record<string, any>} seasonal */
-export function saveWebSettings (seasonal) {
-  try { localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(KEYS.map((k) => [k, seasonal[k]])))) } catch {}
+/** Read saved choices from localStorage and layer them over the exact defaults. */
+export function loadWebSettings () {
+  const state = defaultWebState()
+  let saved = null
+  try { saved = JSON.parse(globalThis.localStorage?.getItem(KEY) || 'null') } catch {}
+  if (!saved || typeof saved !== 'object') return state
+  if (typeof saved.resolution === 'string' && RANK_RESOLUTIONS.includes(saved.resolution)) {
+    state.seasonal.resolution = saved.resolution
+  }
+  if (Array.isArray(saved.groups)) {
+    state.seasonal.groups = saved.groups.filter((g) => typeof g === 'string' && g.trim()).map((g) => g.trim())
+  }
+  if (typeof saved.autoGrabSize === 'string' && (saved.autoGrabSize === '' || RANK_SIZE_BANDS.includes(saved.autoGrabSize))) {
+    state.seasonal.autoGrabSize = saved.autoGrabSize
+  }
+  if (saved.titleLang === 'romaji' || saved.titleLang === 'english') {
+    state.app.titleLang = saved.titleLang
+  }
+  if (typeof saved.preferDubs === 'boolean') {
+    state.app.preferDubs = saved.preferDubs
+  }
+  if (saved.adult === 'none' || saved.adult === 'hentai') {
+    state.app.adult = saved.adult
+  }
+  return state
+}
+
+/** Persist the viewer's web preferences. @param {{ seasonal: Record<string, any>, app: Record<string, any> }} state */
+export function saveWebSettings (state) {
+  const payload = {
+    resolution: state.seasonal.resolution,
+    groups: state.seasonal.groups,
+    autoGrabSize: state.seasonal.autoGrabSize,
+    titleLang: state.app.titleLang,
+    preferDubs: state.app.preferDubs,
+    adult: state.app.adult
+  }
+  try { globalThis.localStorage?.setItem(KEY, JSON.stringify(payload)) } catch {}
+}
+
+/** Count how many preferences differ from defaults (for the Preferences button badge). */
+export function customSettingsCount (state) {
+  const base = defaultWebState()
+  let n = 0
+  if (state.seasonal.resolution !== base.seasonal.resolution) n++
+  if (JSON.stringify(state.seasonal.groups) !== JSON.stringify(base.seasonal.groups)) n++
+  if (state.seasonal.autoGrabSize !== base.seasonal.autoGrabSize) n++
+  if (state.app.titleLang !== base.app.titleLang) n++
+  if (state.app.preferDubs !== base.app.preferDubs) n++
+  if (state.app.adult !== base.app.adult) n++
+  return n
 }

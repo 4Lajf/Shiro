@@ -1,24 +1,48 @@
 /**
- * One episode's release list, as Shiru's release modal lists it: the index server's `POST /rank` answer, asked and mapped by the app's
- * own modules (owner 2026-11-02: "a web version of the same search engine shiru uses - no drift - used from the same codebase";
- * 2026-11-03 "Finder only in the API"). Nothing is judged or ranked in the page:
+ * Release Index data pipeline: 100% shared client-side `.list.json` local ordering, `/rank` fallback,
+ * mirrors lookup, and AniList metadata — zero drift with the desktop app (`loadRankedModal` + `releaseIndexClient`).
  *
- *   request  rankPrefsFor   (rankPrefs.js: the viewer's settings as the server's preference keys; the app: the modal's rankList)
- *   answer   rank           (releaseIndexClient.js: POST /rank, never rejects)
- *   list     rankedModalView (rankedModal.js: the server's sections and order as the modal's card objects)
- * all three through `loadRankedModal`, the call ReleaseSearch.svelte makes. Only AniList's media (`mediaQuery.js`) is asked
- * directly, for the title and the episode count.
- *
- * The web user is never signed in: no history of taken groups, no release last selected, no hand seeder checks.
- * `scripts/web-search-parity-selftest.mjs` holds this page's request and list equal to the app modal's, row by row.
+ * Notice: no desktop `cache.js` or `settings.js` is imported here so the web bundle stays light and standalone.
  */
-import { settings } from '@/modules/settings.js'
 import { queryObjects, mediaTitle } from '@/modules/providers/anilist/mediaQuery.js'
 import { connectReleaseIndex, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from '@/modules/seasonal/grab/releaseIndexClient.js'
-import { loadRankedModal } from '@/modules/seasonal/grab/rankedModal.js'
+import { loadRankedModal, rankQueueLine } from '@/modules/seasonal/grab/rankedModal.js'
 import { modalResolution } from '@/modules/seasonal/grab/modalView.js'
 
 const ANILIST = 'https://graphql.anilist.co'
+
+/** Resolve the index origin: `RELEASE_INDEX_URL=same-origin` (production build) uses `location.origin`, else default live URL. */
+export function indexBaseUrl () {
+  // Injected at build time by webpack.DefinePlugin (`web/webpack.config.cjs`).
+  // @ts-ignore
+  const configured = typeof __RELEASE_INDEX_URL__ === 'string' ? __RELEASE_INDEX_URL__.trim() : ''
+  if (configured === 'same-origin') {
+    const origin = globalThis.location?.origin
+    if (origin && /^https?:\/\//i.test(origin)) return origin
+  }
+  if (configured && /^https?:\/\//i.test(configured)) return configured.replace(/\/+$/, '')
+  return RELEASE_INDEX_DEFAULT_URL
+}
+
+/** Rewrite desktop-specific copy to standalone Release Index wording. @param {string | null | undefined} text */
+function standaloneText (text) {
+  if (!text) return null
+  return String(text)
+    .replace(/Shiru's search service/g, 'the release index')
+    .replace(/at Shiru's search service/g, 'in the release index queue')
+    .replace(/Shiru cannot/g, 'The release index cannot')
+    .replace(/Shiru could not/g, 'Could not')
+    .replace(/Shiru is still/g, 'The release index is still')
+}
+
+const MIRROR_FAIL_WEB = Object.freeze({
+  'used-up': 'Daily website-link lookup allowance has been reached. Try again tomorrow.',
+  busy: 'Too many website-link lookups right now. Try again in a minute.',
+  tosho: 'Anime Tosho did not answer when looking up mirrors. Try again shortly.',
+  'still-asking': 'Still waiting on Anime Tosho for mirror links. Try opening Mirrors again in a moment.',
+  'not-served': 'This release is not tracked for mirror lookups.',
+  unreachable: 'Could not reach the release index to look up website links. Check your connection and try again.'
+})
 
 /** @param {string} query @param {Record<string, any>} variables */
 async function anilist (query, variables) {
@@ -33,37 +57,31 @@ async function anilist (query, variables) {
   return body.data
 }
 
-/** The app's adult setting, as its AniList search applies it (`AnilistClient.search`). */
-function adultVariables () {
-  const adult = settings.value?.adult || 'none'
+/** @param {{ app?: { adult?: string } }} webState */
+function adultVariables (webState) {
+  const adult = webState?.app?.adult || 'none'
   return { ...(adult === 'none' ? { isAdult: false } : {}), ...(adult !== 'hentai' ? { genre_not: ['Hentai'] } : {}) }
 }
 
-/**
- * Shows for the picker: AniList's search by name, sorted as AniList ranks a search.
- * @param {string} text
- */
-export async function searchShows (text) {
+/** Search AniList anime by title. @param {string} text @param {any} webState */
+export async function searchShows (text, webState) {
   const q = String(text || '').trim()
   if (!q) return []
   const data = await anilist(`query ($search: String, $isAdult: Boolean, $genre_not: [String]) {
     Page(page: 1, perPage: 12) {
       media(type: ANIME, search: $search, isAdult: $isAdult, genre_not_in: $genre_not, format_not: MUSIC, sort: SEARCH_MATCH) {
         id, title { romaji, english, native, userPreferred }, format, episodes, status, seasonYear,
-        coverImage { medium, color }, nextAiringEpisode { episode }
+        coverImage { medium, large, color }, nextAiringEpisode { episode, airingAt }
       }
     }
-  }`, { search: q, ...adultVariables() })
+  }`, { search: q, ...adultVariables(webState) })
   return data?.Page?.media || []
 }
 
 /** @type {Map<number, Promise<any>>} */
 const mediaById = new Map()
 
-/**
- * The media as the app asks AniList for it (`queryObjects`). Kept for the page's life: AniList allows 90 requests a minute.
- * @param {number} id
- */
+/** Fetch full AniList media record (cached per session). @param {number} id */
 export function fetchMedia (id) {
   if (!mediaById.has(id)) {
     const job = anilist(`query ($id: Int) { Media(id: $id, type: ANIME) { ${queryObjects} } }`, { id }).then((d) => d?.Media || null)
@@ -73,36 +91,190 @@ export function fetchMedia (id) {
   return /** @type {Promise<any>} */ (mediaById.get(id))
 }
 
-/** The display title, as the app names a media for a signed-out user. @param {any} media */
-export function displayTitle (media) {
-  return mediaTitle(media, { signedIn: false, titleLang: settings.value?.titleLang })
+/** @type {Map<number, any>} lightweight card cache for Browse / Recently Indexed */
+const summaryById = new Map()
+
+/** Fetch lightweight card metadata for a batch of AniList IDs in a single GraphQL call. @param {number[]} ids */
+export async function fetchMediaSummaries (ids) {
+  const wanted = [...new Set(ids.map(Number).filter((n) => Number.isSafeInteger(n) && n > 0))]
+  const missing = wanted.filter((id) => !summaryById.has(id))
+  if (missing.length) {
+    try {
+      const data = await anilist(`query ($ids: [Int]) {
+        Page(page: 1, perPage: 50) {
+          media(type: ANIME, id_in: $ids) {
+            id, title { romaji, english, native, userPreferred }, format, episodes, status, seasonYear,
+            isAdult, genres, coverImage { large, medium, color }, nextAiringEpisode { episode, airingAt }
+          }
+        }
+      }`, { ids: missing.slice(0, 50) })
+      for (const m of data?.Page?.media || []) summaryById.set(m.id, m)
+    } catch {}
+  }
+  return new Map(wanted.map((id) => [id, summaryById.get(id) || null]))
 }
 
-/** Connect the release index once, as the app does at start (`connectReleaseIndex`). */
-function indexClient () {
-  return releaseIndexClient() || connectReleaseIndex({ url: settings.value?.releaseIndexUrl ?? RELEASE_INDEX_DEFAULT_URL })
+/** @type {Map<string, Promise<any[]>>} */
+const browseCache = new Map()
+
+/** Fetch AniList browse shelves (`trending` | `airing` | `popular`). @param {'trending' | 'airing' | 'popular'} kind @param {any} webState */
+export function fetchBrowseShows (kind, webState) {
+  const adult = webState?.app?.adult || 'none'
+  const key = `${kind}:${adult}`
+  if (!browseCache.has(key)) {
+    const statusFilter = kind === 'airing' ? ', status: RELEASING' : ''
+    const sort = kind === 'trending' ? 'TRENDING_DESC' : 'POPULARITY_DESC'
+    const job = anilist(`query ($isAdult: Boolean, $genre_not: [String]) {
+      Page(page: 1, perPage: 20) {
+        media(type: ANIME, isAdult: $isAdult, genre_not_in: $genre_not, format_not: MUSIC${statusFilter}, sort: ${sort}) {
+          id, title { romaji, english, native, userPreferred }, format, episodes, status, seasonYear,
+          averageScore, coverImage { large, medium, color }, nextAiringEpisode { episode, airingAt }
+        }
+      }
+    }`, adultVariables(webState)).then((d) => {
+      const list = d?.Page?.media || []
+      for (const m of list) summaryById.set(m.id, m)
+      return list
+    })
+    job.catch(() => browseCache.delete(key))
+    browseCache.set(key, job)
+  }
+  return /** @type {Promise<any[]>} */ (browseCache.get(key))
+}
+
+/** Fetch recently indexed episodes from `${INDEX_BASE}/latest.json` and enrich with AniList titles/covers. */
+export async function fetchRecentReleases (webState) {
+  try {
+    const res = await fetch(`${indexBaseUrl()}/latest.json`, { headers: { accept: 'application/json' } })
+    if (!res.ok) return []
+    const body = await res.json()
+    const raw = Array.isArray(body?.events) ? body.events : []
+    // Newest first, deduplicated by anilistId:episode
+    const seen = new Set()
+    const picked = []
+    for (let i = raw.length - 1; i >= 0; i--) {
+      const ev = raw[i]
+      const id = Number(ev?.anilistId)
+      const ep = Number(ev?.episode)
+      if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(ep) || ep <= 0) continue
+      const k = `${id}:${ep}`
+      if (seen.has(k)) continue
+      seen.add(k)
+      picked.push({
+        anilistId: id,
+        episode: ep,
+        at: ev.at || ev.release?.uploaded || null,
+        name: ev.release?.name || '',
+        size: ev.release?.size || null,
+        trusted: ev.release?.nyaaTrusted === true
+      })
+      if (picked.length >= 16) break
+    }
+    if (!picked.length) return []
+    const metas = await fetchMediaSummaries(picked.map((p) => p.anilistId))
+    const allowAdult = webState?.app?.adult === 'hentai'
+    return picked
+      .map((p) => ({ ...p, media: metas.get(p.anilistId) || null }))
+      .filter((p) => allowAdult || (!p.media?.isAdult && !(p.media?.genres || []).includes('Hentai')))
+  } catch {
+    return []
+  }
+}
+
+/** Fetch lightweight live coverage stats from `/scoreboard.json` (fails silently if offline or stubbed). */
+export async function fetchIndexStats () {
+  try {
+    const res = await fetch(`${indexBaseUrl()}/scoreboard.json`, { headers: { accept: 'application/json' } })
+    if (!res.ok) return null
+    const body = await res.json()
+    const totals = body?.totals
+    const top1k = body?.malTop?.byRank?.['ranks 1-1,000']
+    if (!totals) return null
+    return {
+      shows: Number(totals.shows) || 0,
+      deliveredEpisodes: Number(totals.corrected?.good || 0) + Number(totals.corrected?.poor || 0),
+      top1kDelivered: top1k?.deliveredShare != null ? Number(top1k.deliveredShare) : null,
+      updatedAt: body?.at || body?.generatedAt || null
+    }
+  } catch {
+    return null
+  }
+}
+
+/** Display title using the viewer's chosen language (Romaji or English). @param {any} media @param {any} webState */
+export function displayTitle (media, webState) {
+  return mediaTitle(media, { signedIn: false, titleLang: webState?.app?.titleLang })
+}
+
+/** Connect the shared release index client once. */
+export function indexClient () {
+  return releaseIndexClient() || connectReleaseIndex({ url: indexBaseUrl() })
 }
 
 /**
- * The episode's release list, as the modal lists it (ReleaseSearch.svelte `rankList`, signed out).
- *
- * `status`: 'ok'; 'none' when the server has no grab target for the episode; 'refused', 'busy' or 'unreachable' when it cannot rank
- * now (`message`: the modal's plain words for it).
- * @param {any} media the AniList media (`fetchMedia`)
+ * Fetch & locally rank one episode's releases using the exact shared `loadRankedModal` pipeline.
+ * Tries static `.list.json.gz` first (instant client-side re-ordering on preference changes), falling back to `/rank`.
+ * @param {any} media
  * @param {number} episode
+ * @param {{ seasonal: Record<string, any>, app: Record<string, any> }} webState
+ * @param {{ fresh?: boolean, onLooking?: (info: { line: string, queueLine: string | null }) => void, stillWanted?: () => boolean }} [opts]
  */
-export async function episodeReleases (media, episode) {
-  const wantRes = modalResolution(settings.value)
+export async function episodeReleases (media, episode, webState, { fresh = false, onLooking = null, stillWanted = () => true } = {}) {
+  const client = indexClient()
+  const wantRes = modalResolution({ seasonal: webState.seasonal })
+  const epNum = Number(episode) || 1
   const got = await loadRankedModal({
-    client: indexClient(),
+    client,
     anilistId: media.id,
-    episode: Number(episode) || 1,
+    episode: epNum,
     resolution: wantRes,
-    seasonal: settings.value?.seasonal,
-    app: settings.value,
+    seasonal: webState.seasonal,
+    app: webState.app,
     lastUsed: null,
     lastSelected: null,
-    checks: {}
+    checks: {},
+    fresh,
+    stillWanted,
+    onLooking: async () => {
+      if (!onLooking) return
+      let qLine = null
+      try {
+        const target = { anilistId: media.id, nextEpisode: epNum }
+        await client.prefetch(target)
+        await client.asked?.(target)
+        qLine = standaloneText(rankQueueLine(client.queuePlace?.(target)))
+      } catch {}
+      onLooking({ line: 'The release index is still looking for downloads of this episode.', queueLine: qLine })
+    }
   })
-  return got.status === 'ok' ? { status: 'ok', list: got.view, wantRes } : { status: got.status, message: got.message || null, list: null, wantRes }
+  return got.status === 'ok'
+    ? { status: 'ok', list: got.view, wantRes, source: got.source || 'list' }
+    : { status: got.status, message: standaloneText(got.message), list: null, wantRes, source: null }
+}
+
+/**
+ * Look up direct-download website mirrors for a release (`GET /releases/{btih}/mirrors`).
+ * @param {any} result
+ */
+export async function lookupMirrors (result) {
+  const own = Array.isArray(result?.mirrors) ? result.mirrors.filter((m) => /^https?:\/\//i.test(String(m?.url || ''))) : []
+  const hash = result?.kind === 'nzb' ? '' : String(result?.hash || result?.infoHash || '').toLowerCase()
+  if (own.length || !/^[0-9a-f]{40}$/.test(hash)) {
+    return { mirrors: own, removed: false, viewPage: result?.toshoUrl || null, failed: null }
+  }
+  let answer = null
+  try { answer = await indexClient().mirrors(hash) } catch { answer = { status: 'failed', why: 'unreachable' } }
+  if (answer?.status === 'deleted') {
+    return { mirrors: [], removed: true, viewPage: null, failed: null }
+  }
+  if (answer?.status === 'ok' && Array.isArray(answer.mirrors)) {
+    return {
+      mirrors: answer.mirrors.filter((m) => /^https?:\/\//i.test(String(m?.url || ''))),
+      removed: false,
+      viewPage: typeof answer.viewPage === 'string' ? answer.viewPage : (result?.toshoUrl || null),
+      failed: null
+    }
+  }
+  const failed = answer?.status === 'failed' ? (MIRROR_FAIL_WEB[answer.why] || MIRROR_FAIL_WEB.unreachable) : null
+  return { mirrors: [], removed: false, viewPage: result?.toshoUrl || null, failed }
 }
