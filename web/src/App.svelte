@@ -1906,21 +1906,29 @@
 {#if adultGate}
   <div class='backdrop adult-backdrop' role='presentation' on:click|self={cancelAdultGate}>
     <div class='dialog adult-dialog' role='alertdialog' aria-modal='true' aria-labelledby='adult-gate-title'>
-      <span class='adult-badge-lg'>18+</span>
-      <h2 id='adult-gate-title'>Mature content warning</h2>
+      <div class='adult-head'>
+        <h2 id='adult-gate-title'>Mature content (18+)</h2>
+        <button type='button' class='adult-close' on:click={cancelAdultGate} aria-label='Close'>
+          <svg viewBox='0 0 16 16' width='16' height='16' fill='none' stroke='currentColor' stroke-width='1.7' stroke-linecap='round' aria-hidden='true'>
+            <path d='m4 4 8 8M12 4l-8 8' />
+          </svg>
+        </button>
+      </div>
       <p class='adult-msg'>
         {#if adultGate.title}
           <strong>{adultGate.title}</strong> is marked for adult audiences on AniList.
         {:else}
-          This title is marked for adult audiences (18+) on AniList.
+          This title is marked for adult audiences on AniList.
         {/if}
         Confirm you are 18 or older to view its releases. You won’t be asked again this session.
       </p>
-      <div class='adult-acts'>
-        <button type='button' class='adult-confirm' on:click={confirmAdultGate}>Continue (I’m 18+)</button>
-        <button type='button' class='adult-cancel' on:click={cancelAdultGate}>Go back</button>
+      <div class='adult-foot'>
+        <button type='button' class='adult-hide-link' on:click={hideAdultFromGate}>Hide adult titles</button>
+        <div class='adult-acts'>
+          <button type='button' class='adult-cancel' on:click={cancelAdultGate}>Go back</button>
+          <button type='button' class='adult-confirm' on:click={confirmAdultGate}>Continue</button>
+        </div>
       </div>
-      <button type='button' class='adult-hide-link' on:click={hideAdultFromGate}>Hide adult titles instead</button>
     </div>
   </div>
 {/if}
@@ -2922,81 +2930,101 @@
   .footer-link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
   .footer-meta { white-space: nowrap; }
 
-  /* First-time 18+ adult content confirmation dialog */
+  /* First-time 18+ adult content confirmation dialog (matches MirrorsModal chrome) */
   .adult-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 220;
+    z-index: 9000;
     display: grid;
     place-items: center;
-    padding: 20px;
-    background: rgba(12, 13, 16, 0.78);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
+    padding: 16px;
+    background: rgba(12, 13, 16, 0.72);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
   }
   .adult-dialog {
-    width: min(440px, 100%);
-    padding: 24px 24px 20px;
+    width: 100%;
+    max-width: 440px;
+    padding: 20px;
     border-radius: 16px;
     background: #26272c;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
-    text-align: center;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(255, 255, 255, 0.09);
+    color: var(--ink);
   }
-  .adult-badge-lg {
-    display: inline-flex;
+  .adult-head {
+    display: flex;
     align-items: center;
-    justify-content: center;
-    padding: 3px 10px;
-    border-radius: 999px;
-    font-size: 12px;
-    font-weight: 800;
-    letter-spacing: 0.04em;
-    background: rgba(248, 113, 113, 0.18);
-    color: #fecaca;
+    justify-content: space-between;
+    gap: 12px;
     margin-bottom: 10px;
   }
   .adult-dialog h2 {
-    margin: 0 0 10px;
-    font-size: 20px;
-    font-weight: 800;
+    margin: 0;
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .adult-close {
+    flex: none;
+    display: inline-grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    margin: -4px -4px -4px 0;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--ink-3);
+    cursor: pointer;
+  }
+  .adult-close:hover {
+    background: rgba(255, 255, 255, 0.08);
     color: var(--ink);
   }
   .adult-msg {
-    margin: 0 0 20px;
+    margin: 0;
     font-size: 14px;
-    line-height: 1.55;
+    line-height: 1.5;
     color: var(--ink-2);
   }
   .adult-msg strong { color: var(--ink); }
+  .adult-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-top: 18px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+  }
   .adult-acts {
     display: flex;
-    gap: 10px;
-    justify-content: center;
-    flex-wrap: wrap;
+    gap: 8px;
+    margin-left: auto;
   }
   .adult-confirm, .adult-cancel {
-    height: 38px;
-    padding: 0 16px;
+    height: 34px;
+    padding: 0 14px;
     border: 0;
-    border-radius: 9px;
+    border-radius: 8px;
     font: inherit;
     font-size: 13.5px;
-    font-weight: 700;
+    font-weight: 600;
     cursor: pointer;
   }
   .adult-confirm {
     background: var(--ink);
     color: #18191d;
   }
-  .adult-confirm:hover { opacity: 0.92; }
+  .adult-confirm:hover { opacity: 0.9; }
   .adult-cancel {
     background: rgba(255, 255, 255, 0.09);
     color: var(--ink);
   }
   .adult-cancel:hover { background: rgba(255, 255, 255, 0.15); }
   .adult-hide-link {
-    margin-top: 14px;
+    padding: 4px 0;
     border: 0;
     background: transparent;
     color: var(--ink-3);
@@ -3004,10 +3032,15 @@
     font-size: 12.5px;
     font-weight: 600;
     cursor: pointer;
-    text-decoration: underline;
-    text-underline-offset: 2px;
   }
   .adult-hide-link:hover { color: var(--ink-2); }
+  .adult-close:focus-visible,
+  .adult-confirm:focus-visible,
+  .adult-cancel:focus-visible,
+  .adult-hide-link:focus-visible {
+    outline: 2px solid rgba(255, 255, 255, 0.5);
+    outline-offset: 1px;
+  }
 
   /* Toast (kept mounted so screen-reader live regions reliably announce changes) */
   .toast {
