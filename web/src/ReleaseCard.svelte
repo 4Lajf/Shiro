@@ -1,393 +1,635 @@
 <script>
   /**
-   * One ranked release card: every label, chip, cleaned display name, size estimate, and seeder tier comes straight
-   * from the shared `rankedModal.js` row mapping. Adds browser-native actions (Copy Magnet, Magnet, .torrent, Mirrors,
-   * Release Page, Usenet post copy, and optional Score breakdown).
+   * One ranked release row: exact labels, cleaned display name, pack sizing, and seeder tier
+   * from the shared `rankedModal.js` row mapping.
+   *
+   * - Single merged Magnet link (left-click launches magnet URI; right-click opens custom context menu).
+   * - `⋯` opens the full row menu (including Website links, .torrent download, infohash copy).
+   * - No Score breakdown UI anywhere.
+   * - Color reserved strictly for Best match, SeaDex/Curated, warnings, and low/no seeders.
+   * - Technical terms render as one quiet comma-separated inline run (hiding redundant chosen resolution).
    */
-  import { releasePageUrl } from '@/modules/seasonal/grab/modalView.js'
-  import { packOnlyLine, PACK_WHOLE_SIZE } from '@/modules/seasonal/grab/packWords.js'
-  import { formatBytes, timeAgo, formatDateTime, copyToClipboard } from './format.js'
+  import { releaseHostLabel, releasePageUrl } from '@/modules/seasonal/grab/modalView.js'
+  import { formatBytes, timeAgo, formatDateTime, magnetUriOf, copyToClipboard } from './format.js'
+  import { standaloneText } from './pipeline.js'
 
   export let result
-  /** @type {{ badge: string, why?: string, cls?: string } | null} */
+  /** @type {{ badge?: string, rawBadge?: string, why?: string, cls?: string } | null} */
   export let reason = null
   export let seedersUnknown = false
-  export let episode = null
   export let isPrivate = false
-  export let onMirrors = null
+  export let showWhy = false
+  export let wantRes = '1080'
+  export let onOpenMenu = null
+  export let onMagnetClick = null
+  export let onToast = null
 
-  const NYAA_TRACKER = 'http://nyaa.tracker.wf:7777/announce'
-
-  let copiedWhat = ''
-  let copyTimer = null
-  let showScore = false
-
-  function markCopied (what) {
-    copiedWhat = what
-    clearTimeout(copyTimer)
-    copyTimer = setTimeout(() => { copiedWhat = '' }, 1800)
+  function normChip (s) {
+    return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
   }
 
-  async function doCopy (text, what) {
-    if (await copyToClipboard(text)) markCopied(what)
+  function mapLabelText (text) {
+    const s = String(text || '').trim()
+    if (s === 'Best') return 'Best match'
+    if (s === 'Too big to auto-download') return 'Larger than preferred'
+    if (s === 'Curated Best') return 'Curated best'
+    if (s === 'Curated Alternative' || s === 'Curated Alt') return 'Curated alt'
+    if (s === 're-encode') return 'Re-encode'
+    return s
+  }
+
+  const COLORED_CHIP_CLASSES = new Set([
+    'chip-good', 'chip-warn', 'chip-bad',
+    'seadex-badge', 'seadex-badge-best', 'section-seadex'
+  ])
+
+  function mapLabelClass (cls) {
+    // Only best, curated/SeaDex, warning, and bad carry color; ordinary classifications stay neutral.
+    const kept = String(cls || '').split(/\s+/).filter((c) => COLORED_CHIP_CLASSES.has(c))
+    return kept.length ? kept.join(' ') : 'chip-neutral'
+  }
+
+  function isChosenResolution (text, res) {
+    if (!res) return false
+    const t = String(text || '').trim().toLowerCase()
+    if (t === `${res}p`) return true
+    if (res === '1080' && t === '1920x1080') return true
+    if (res === '720' && t === '1280x720') return true
+    if (res === '2160' && (t === '3840x2160' || t === '4k')) return true
+    if (res === '480' && (t === '854x480' || t === '640x480')) return true
+    return false
+  }
+
+  function friendlyIndexer (raw, row) {
+    const s = String(raw || '').trim()
+    if (s) {
+      const known = {
+        animetosho: 'Anime Tosho',
+        nzbgeek: 'NZBGeek',
+        drunkenslug: 'DrunkenSlug',
+        nzbplanet: 'NZBplanet',
+        abnzb: 'abNZB'
+      }
+      return known[s.toLowerCase()] || s
+    }
+    const host = releaseHostLabel(row)
+    return host && !/\bshiru\b/i.test(host) ? host : ''
   }
 
   $: served = result?.served || {}
   $: type = served.cardType === 'best' ? 'best' : 'default'
+  $: groupLabel = served.groupName || (isPrivate ? result.privateTracker : '')
   $: isNzb = result?.kind === 'nzb'
-  $: hashValid = /^[0-9a-f]{40}$/i.test(String(result?.hash || ''))
-  $: magnet = !isNzb && !isPrivate && hashValid
-    ? `magnet:?xt=urn:btih:${result.hash}&dn=${encodeURIComponent(result.title || '')}&tr=${encodeURIComponent(NYAA_TRACKER)}`
-    : ''
-  $: torrentUrl = !isNzb && !isPrivate && /^https?:\/\//i.test(String(result?.link || '')) ? result.link : ''
-  $: pageUrl = releasePageUrl(result)
-  $: canMirrors = !isNzb && !isPrivate && !!onMirrors && (hashValid || result?.mirrors?.length > 0 || !!result?.toshoUrl)
-  $: labels = [
-    ...(reason?.badge ? [{ text: reason.badge, cls: reason.cls || 'chip-warn', title: reason.why || undefined }] : []),
-    ...(served.labels || [])
-  ]
-  $: perEpisode = served.packSize?.perEpisode
+  $: magnet = magnetUriOf(result)
+  $: listingUrl = releasePageUrl(result)
+  $: nzbIndexer = isNzb ? friendlyIndexer(result?.nzb?.indexer, result) : ''
+  $: nzbId = result?.nzb?.id ? String(result.nzb.id) : ''
   $: isPack = !!result?.batch
-  $: packNote = isPack ? packOnlyLine({ episode, streamed: true }) : ''
+  $: perEpisode = served.packSize?.perEpisode
   $: date = result?.date instanceof Date ? result.date : new Date(NaN)
   $: dateValid = result?.dateKnown !== false && Number.isFinite(date.getTime())
-  $: scoreRows = served.scoreBreakdown?.rows || []
-  $: nzbIndexer = result?.nzb?.indexer ? String(result.nzb.indexer) : ''
-  $: nzbId = result?.nzb?.id ? String(result.nzb.id) : ''
   $: dangerous = Array.isArray(result?.dangerousFiles) && result.dangerousFiles.length ? result.dangerousFiles : null
+
+  $: chipAndTech = (() => {
+    const chips = []
+    const neutralTerms = []
+    const seen = new Set()
+    const groupNorm = normChip(groupLabel)
+    if (groupNorm) seen.add(groupNorm)
+    const rawReasonNorm = reason?.rawBadge ? normChip(reason.rawBadge) : ''
+    const pushChip = (text, cls, title = '') => {
+      const k = normChip(text)
+      if (!k || seen.has(k)) return
+      seen.add(k)
+      chips.push({ text, cls, title: title ? standaloneText(title) : '' })
+    }
+    if (reason?.badge) pushChip(reason.badge, mapLabelClass(reason.cls || 'chip-warn'))
+    const rawLabels = served.labels || []
+    // Ensure Best match always wins over a curated chip if both ever appear on a data-type="best" row
+    const orderedLabels = type === 'best'
+      ? [...rawLabels].sort((a, b) => (mapLabelText(b.text) === 'Best match' ? 1 : 0) - (mapLabelText(a.text) === 'Best match' ? 1 : 0))
+      : rawLabels
+    for (const l of orderedLabels) {
+      const mapped = mapLabelText(l.text)
+      const k = normChip(mapped)
+      if (!k || seen.has(k)) continue
+      if (reason?.badge && (k === 'stale' || (rawReasonNorm && k === rawReasonNorm))) continue
+      if (k === 'best match' && chips.some((c) => normChip(c.text).includes('curated'))) continue
+      if (k.includes('curated') && seen.has('best match')) continue
+      const cls = mapLabelClass(l.cls)
+      if (cls === 'chip-neutral') {
+        // Keep ordinary source/classification labels (e.g. Blu-ray, Fansub) in the quiet tech run so the same fact is never rendered two ways
+        seen.add(k)
+        neutralTerms.push(mapped)
+      } else {
+        const chipTitle = String(l.text || '').trim() === 'Too big to auto-download'
+          ? 'Curated, but larger than your preferred file size.'
+          : (l.title || '')
+        pushChip(mapped, cls, chipTitle)
+      }
+    }
+    if (isPack) {
+      pushChip(result.episodesCovered ? `Pack of ${result.episodesCovered}` : 'Pack', 'chip-neutral')
+    }
+    const techParts = [...neutralTerms]
+    for (const t of served.terms || []) {
+      const text = String(t?.text || '').trim()
+      if (!text) continue
+      if (isChosenResolution(text, wantRes)) continue
+      const k = normChip(text)
+      if (!k || seen.has(k)) continue
+      seen.add(k)
+      techParts.push(text)
+    }
+    return { chips, tech: techParts.join(', ') }
+  })()
+
+  $: meaningChips = chipAndTech.chips
+  $: techSummary = chipAndTech.tech
+
+  $: hasSeadexChip = meaningChips.some((c) => {
+    const k = normChip(c.text)
+    return k.includes('seadex') || k.includes('curated')
+  })
+  $: showTrustCheck = !isPrivate && !result?.seadex && !!result?.trusted
+  $: showSeadexMark = !isPrivate && !!result?.seadex && !hasSeadexChip
+
+  $: seedsNum = result?.seeders == null ? null : Number(result.seeders)
+  $: seedState = (() => {
+    if (isNzb) return 'nzb'
+    if (isPrivate) return 'private'
+    if (seedersUnknown) return 'unknown'
+    if (!served.showSeeders && seedsNum == null) return 'none'
+    if (seedsNum == null) return 'unknown'
+    if (seedsNum === 0) return 'dead'
+    if (seedsNum < 10) return 'low'
+    return 'ok'
+  })()
+
+  async function copyPostId () {
+    if (!nzbId) return
+    const ok = await copyToClipboard(nzbId)
+    onToast?.(ok ? (nzbIndexer ? `${nzbIndexer} post ID copied` : 'Post ID copied') : 'Could not copy to clipboard')
+  }
+
+  function handleMoreClick (e) {
+    e.stopPropagation()
+    const rect = e.currentTarget.getBoundingClientRect()
+    onOpenMenu?.(result, rect.right, rect.bottom + 4, { isPrivate, alignRight: true, focusFirst: e.detail === 0 })
+  }
+
+  function handleMagnetClick () {
+    onMagnetClick?.(result)
+  }
 </script>
 
 <article
-  class='card'
-  class:best={type === 'best'}
-  class:private-row={isPrivate}
+  class='rel'
+  class:is-best={type === 'best'}
+  class:is-private={isPrivate}
   data-hash={result.hash || ''}
   data-type={type}
   data-section={result.ladderSection || ''}
+  data-row-key={result.key || result.hash || result.title || ''}
 >
-  <div class='head'>
-    <div class='identity'>
-      {#if result.seadex}
-        <span class='mark seadex' title='Curated on SeaDex'>★</span>
-      {:else if result.trusted}
-        <span class='mark trusted' title={result.trustedBy === 'group' ? 'Trusted group' : 'Trusted uploader'}>✓</span>
-      {/if}
-      <span class='group'>{served.groupName || (isPrivate ? result.privateTracker : '–')}</span>
-      {#if isPack}
-        <span class='pack-pill' title={result.episodesCovered ? `Pack covering ${result.episodesCovered} episodes` : 'Multi-episode pack'}>
-          Pack{#if result.episodesCovered}&nbsp;({result.episodesCovered} ep){/if}
+  <div class='rel-main'>
+    <div class='rel-head'>
+      <span class='group' class:group-muted={!groupLabel}>{groupLabel || 'Unknown group'}</span>
+
+      {#if showSeadexMark}
+        <span class='mark seadex' role='img' aria-label='Curated on SeaDex' title='Curated on SeaDex'>
+          <svg viewBox='0 0 16 16' width='14' height='14' fill='none' stroke='currentColor' stroke-width='1.6' aria-hidden='true'>
+            <circle cx='8' cy='6' r='3.6' /><path d='M5.5 9.2 4.6 14 8 12.2 11.4 14l-.9-4.8' />
+          </svg>
+        </span>
+      {:else if showTrustCheck}
+        <span class='mark trusted' role='img' aria-label={result.trustedBy === 'group' ? 'Trusted group' : 'Trusted uploader'} title={result.trustedBy === 'group' ? 'Trusted group' : 'Trusted uploader'}>
+          <svg viewBox='0 0 16 16' width='14' height='14' fill='none' stroke='currentColor' stroke-width='1.6' aria-hidden='true'>
+            <circle cx='8' cy='8' r='6' /><path d='m5.5 8.1 1.7 1.7 3.4-3.6' stroke-linecap='round' stroke-linejoin='round' />
+          </svg>
         </span>
       {/if}
-      {#if isNzb}
-        <span class='nzb-pill'>Usenet{#if nzbIndexer} · {nzbIndexer}{/if}</span>
+
+      {#each meaningChips as chip}
+        <span class='chip {chip.cls}' title={chip.title || undefined}>{chip.text}</span>
+      {/each}
+
+      {#if techSummary}
+        <span class='tech-run' title={techSummary}>{techSummary}</span>
       {/if}
     </div>
 
-    <div class='actions'>
-      {#if magnet}
-        <button type='button' class='act primary' class:copied={copiedWhat === 'magnet'} on:click={() => doCopy(magnet, 'magnet')} title='Copy magnet URI'>
-          {copiedWhat === 'magnet' ? 'Copied!' : 'Copy magnet'}
-        </button>
-        <a class='act' href={magnet} title='Open in torrent client'>Magnet</a>
-      {/if}
-      {#if torrentUrl}
-        <a class='act' href={torrentUrl} target='_blank' rel='noopener noreferrer' title='Download .torrent file'>.torrent</a>
-      {/if}
-      {#if isNzb && nzbId}
-        <button type='button' class='act' class:copied={copiedWhat === 'nzb'} on:click={() => doCopy(nzbId, 'nzb')} title='Copy Usenet post ID'>
-          {copiedWhat === 'nzb' ? 'Copied ID!' : 'Copy post ID'}
-        </button>
-      {/if}
-      {#if canMirrors}
-        <button type='button' class='act' on:click={() => onMirrors(result)} title='Look up direct download mirrors'>Mirrors</button>
-      {/if}
-      {#if pageUrl}
-        <a class='act subtle' href={pageUrl} target='_blank' rel='noopener noreferrer' title='Open original listing page'>Listing ↗</a>
-      {/if}
-      {#if scoreRows.length}
-        <button type='button' class='act icon-btn' class:active={showScore} on:click={() => { showScore = !showScore }} aria-expanded={showScore} title='Show ranking breakdown'>
-          Score
-        </button>
-      {/if}
-    </div>
+    <div class='rel-name' title={result.title}>{served.displayName || result.title || '–'}</div>
+
+    {#if showWhy && reason?.why}
+      <div class='rel-why'>{reason.why}</div>
+    {/if}
+
+    {#if dangerous}
+      <div class='danger-note'>
+        Contains unexpected executable files: {dangerous.slice(0, 3).join(', ')}{dangerous.length > 3 ? ` (+${dangerous.length - 3} more)` : ''}
+      </div>
+    {/if}
   </div>
 
-  <div class='name' title={result.title}>{served.displayName || result.title || '–'}</div>
-
-  {#if dangerous}
-    <div class='danger-note' role='alert'>
-      Contains unexpected executable/script files: {dangerous.slice(0, 3).join(', ')}{dangerous.length > 3 ? ` (+${dangerous.length - 3} more)` : ''}
-    </div>
-  {/if}
-
-  <div class='meta'>
-    <div class='facts'>
-      {#if perEpisode}
-        <span class='size' title='Whole pack: {formatBytes(result.size)}'>
-          {served.packSize.estimate ? '~' : ''}{formatBytes(perEpisode)}/ep
-          {#if result.size}<span class='pack-total'>({formatBytes(result.size)} pack)</span>{/if}
-        </span>
-      {:else if isPack && result.size}
-        <span class='size' title={packNote}>{PACK_WHOLE_SIZE} {formatBytes(result.size)}</span>
+  <div class='rel-facts'>
+    <div class='fact-size'>
+      {#if isPack && result.size}
+        <span class='size-main'>{formatBytes(result.size)}</span>
+        {#if perEpisode}
+          <span class='size-sub'>{served.packSize.estimate ? '~' : ''}{formatBytes(perEpisode)} per ep</span>
+        {/if}
+      {:else if perEpisode}
+        <span class='size-main'>{served.packSize.estimate ? '~' : ''}{formatBytes(perEpisode)} per ep</span>
       {:else}
-        <span class='size'>{formatBytes(result.size)}</span>
-      {/if}
-
-      {#if served.showSeeders}
-        <span class='sep'>•</span>
-        <span class='seeds seed-{seedersUnknown ? '' : (served.seedTier || '')}'>
-          {result.seeders == null || seedersUnknown
-            ? 'Seeders unknown'
-            : `${result.seeders} ${result.seeders === 1 ? 'seeder' : 'seeders'}`}
-        </span>
-      {/if}
-
-      {#if result.downloads != null && result.downloads > 0}
-        <span class='sep'>•</span>
-        <span class='dl-count' title='Recorded downloads'>{result.downloads.toLocaleString()} dl</span>
-      {/if}
-
-      {#if dateValid}
-        <span class='sep'>•</span>
-        <span title={formatDateTime(date)}>{timeAgo(date)}</span>
+        <span class='size-main'>{formatBytes(result.size)}</span>
       {/if}
     </div>
 
-    <div class='chips'>
-      {#each labels as label}
-        <span class='chip {label.cls}' title={label.title}>{label.text}</span>
-      {/each}
-      {#each served.terms || [] as term}
-        <span class='chip' style='--chip: {term.chip}'>{term.text}</span>
-      {/each}
+    <div class='fact-seeds'>
+      {#if seedState === 'nzb'}
+        <span class='seeds-muted'>{nzbIndexer || 'Usenet'}</span>
+      {:else if seedState === 'private'}
+        <span class='seeds-muted'>No public link</span>
+      {:else if seedState === 'ok'}
+        <span class='seeds-plain'>{seedsNum} {seedsNum === 1 ? 'seeder' : 'seeders'}</span>
+      {:else if seedState === 'low'}
+        <span class='seed-chip low'>{seedsNum} {seedsNum === 1 ? 'seeder' : 'seeders'}</span>
+      {:else if seedState === 'dead'}
+        <span class='seed-chip dead'>No seeders</span>
+      {:else if seedState === 'unknown'}
+        <span class='seeds-muted'>Seeders unknown</span>
+      {/if}
+    </div>
+
+    <div class='fact-age' title={dateValid ? formatDateTime(date) : ''}>
+      {dateValid ? timeAgo(date) : '–'}
     </div>
   </div>
 
-  {#if reason?.why}
-    <div class='why-line'>{reason.why}</div>
-  {/if}
-
-  {#if showScore && scoreRows.length}
-    <div class='score-panel'>
-      <table>
-        <tbody>
-          {#each scoreRows as row}
-            <tr>
-              <td>{row.label}</td>
-              <td class='pts' class:pos={row.points > 0} class:neg={row.points < 0}>
-                {row.points > 0 ? `+${row.points}` : row.points}
-              </td>
-            </tr>
-          {/each}
-          <tr class='total'>
-            <td>Total</td>
-            <td class='pts'>{served.scoreBreakdown.total}</td>
-          </tr>
-        </tbody>
-      </table>
-      {#if result.title && result.title !== served.displayName}
-        <div class='raw-title'>Raw title: <code>{result.title}</code></div>
-      {/if}
-    </div>
-  {/if}
+  <div class='rel-acts'>
+    {#if magnet}
+      <a
+        class='btn go'
+        href={magnet}
+        data-magnet-link='true'
+        on:click={handleMagnetClick}
+        title='Open in your torrent app (right-click to copy)'
+      >
+        <svg viewBox='0 0 16 16' width='14' height='14' fill='none' stroke='currentColor' stroke-width='1.7' stroke-linecap='round' aria-hidden='true'>
+          <path d='M4 3v5a4 4 0 0 0 8 0V3' /><path d='M3 5.5h2M11 5.5h2' />
+        </svg>
+        Magnet
+      </a>
+    {:else if isNzb && listingUrl}
+      <a class='btn go' href={listingUrl} target='_blank' rel='noopener noreferrer'>
+        Open listing
+      </a>
+    {:else if isNzb && nzbId}
+      <button type='button' class='btn go' on:click={copyPostId}>
+        {nzbIndexer ? `Copy ${nzbIndexer} ID` : 'Copy post ID'}
+      </button>
+    {/if}
+    <button type='button' class='btn more' aria-haspopup='menu' aria-label='More actions' title='More actions' on:click={handleMoreClick}>
+      <svg viewBox='0 0 16 16' width='15' height='15' fill='currentColor' aria-hidden='true'>
+        <circle cx='3.5' cy='8' r='1.2' /><circle cx='8' cy='8' r='1.2' /><circle cx='12.5' cy='8' r='1.2' />
+      </svg>
+    </button>
+  </div>
 </article>
 
 <style>
-  .card {
-    background: var(--ari-card);
-    border: 1px solid var(--ari-border);
-    border-radius: 0.7rem;
-    padding: 0.9rem 1.05rem;
-    margin-bottom: 0.6rem;
-    transition: border-color 120ms ease, background 120ms ease;
-  }
-  .card:hover {
-    background: var(--ari-card-hover);
-    border-color: var(--ari-border-strong);
-  }
-  .card.best {
-    border-color: rgba(74, 222, 128, 0.48);
-    box-shadow: inset 3px 0 0 #4ade80;
-  }
-  .card.private-row { opacity: 0.78; }
-  .head {
-    display: flex;
-    flex-wrap: wrap;
+  .rel {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
     align-items: center;
-    gap: 0.5rem 0.75rem;
+    padding: 13px 16px;
+    border-radius: 12px;
+    background: var(--raise);
+    transition: background 100ms ease;
   }
-  .identity {
-    display: flex;
-    align-items: center;
-    gap: 0.45rem;
+  .rel:hover {
+    background: #2b2c32;
+  }
+  .rel.is-best {
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+  }
+  .rel.is-best:hover {
+    background: #2e2f36;
+  }
+  .rel.is-private {
+    background: rgba(38, 39, 44, 0.65);
+  }
+
+  .rel-main {
     min-width: 0;
+    padding-right: 12px;
   }
-  .mark {
-    display: inline-grid;
-    place-items: center;
-    width: 1.35rem;
-    height: 1.35rem;
-    border-radius: 0.35rem;
-    font-size: 0.8rem;
-    font-weight: 800;
-    flex: none;
-  }
-  .mark.seadex { color: #60a5fa; background: rgba(96, 165, 250, 0.16); }
-  .mark.trusted { color: #4ade80; background: rgba(74, 222, 128, 0.14); }
-  .group {
-    font-weight: 700;
-    font-size: 1.05rem;
-    color: var(--ari-text);
-  }
-  .pack-pill, .nzb-pill {
-    font-size: 0.72rem;
-    font-weight: 700;
-    padding: 0.12rem 0.45rem;
-    border-radius: 0.35rem;
-    background: rgba(148, 163, 184, 0.14);
-    color: var(--ari-muted);
-    white-space: nowrap;
-  }
-  .nzb-pill { color: #c084fc; background: rgba(192, 132, 252, 0.15); }
-  .actions {
-    margin-left: auto;
+  .rel-head {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.35rem;
-  }
-  .act {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-    padding: 0.28rem 0.62rem;
-    border-radius: 0.42rem;
-    font: inherit;
-    font-size: 0.8rem;
-    font-weight: 600;
-    text-decoration: none;
-    color: var(--ari-text);
-    background: var(--ari-surface);
-    border: 1px solid var(--ari-border);
-    cursor: pointer;
-    white-space: nowrap;
+    gap: 5px 7px;
     line-height: 1.25;
   }
-  .act:hover { background: var(--ari-surface-hover); border-color: var(--ari-border-strong); }
-  .act.primary {
-    background: rgba(96, 165, 250, 0.16);
-    border-color: rgba(96, 165, 250, 0.38);
-    color: #93c5fd;
-  }
-  .act.primary:hover { background: rgba(96, 165, 250, 0.24); color: #dbeafe; }
-  .act.copied {
-    background: rgba(74, 222, 128, 0.2);
-    border-color: rgba(74, 222, 128, 0.5);
-    color: #86efac;
-  }
-  .act.subtle { color: var(--ari-muted); }
-  .act.subtle:hover { color: var(--ari-text); }
-  .act.icon-btn { color: var(--ari-muted); }
-  .act.icon-btn.active { color: var(--ari-text); border-color: var(--ari-accent-dim); }
-  .name {
-    color: var(--ari-muted);
-    font-size: 0.9rem;
-    margin: 0.35rem 0 0.55rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .danger-note {
-    font-size: 0.82rem;
-    color: #fca5a5;
-    background: rgba(248, 113, 113, 0.12);
-    border: 1px solid rgba(248, 113, 113, 0.3);
-    border-radius: 0.45rem;
-    padding: 0.35rem 0.6rem;
-    margin-bottom: 0.5rem;
-  }
-  .meta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem 1rem;
-    font-size: 0.86rem;
-  }
-  .facts {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.38rem;
-    color: var(--ari-muted);
-  }
-  .size { color: var(--ari-text); font-weight: 600; font-variant-numeric: tabular-nums; }
-  .pack-total { color: var(--ari-muted); font-weight: 400; font-size: 0.8rem; margin-left: 0.25rem; }
-  .sep { color: var(--ari-faint); }
-  .seeds { font-weight: 700; font-variant-numeric: tabular-nums; }
-  .seed-dead { color: #f87171; }
-  .seed-low { color: #fbbf24; }
-  .seed-ok, .seed-good { color: #4ade80; }
-  .dl-count { font-variant-numeric: tabular-nums; }
-  .chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.32rem;
-    margin-left: auto;
-    justify-content: flex-end;
-  }
-  .chip {
-    --chip: #94a3b8;
-    color: var(--chip);
-    background: color-mix(in srgb, var(--chip) 14%, transparent);
-    border-radius: 0.35rem;
-    padding: 0.15rem 0.48rem;
+  .group {
+    font-size: 15px;
     font-weight: 700;
-    font-size: 0.76rem;
+    color: var(--ink);
+  }
+  .group.group-muted {
+    font-weight: 600;
+    color: var(--ink-2);
+  }
+  .mark {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+  }
+  .mark.seadex { color: #60a5fa; }
+  .mark.trusted { color: var(--ink-3); }
+
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.3;
     white-space: nowrap;
+    --chip: #adada9;
+    background: color-mix(in srgb, var(--chip) 18%, transparent);
+    color: color-mix(in srgb, var(--chip) 62%, #ffffff);
   }
   .chip-good { --chip: #4ade80; }
   .chip-warn { --chip: #fbbf24; }
   .chip-bad { --chip: #f87171; }
-  .chip-neutral { --chip: #94a3b8; }
-  .seadex-badge { --chip: #60a5fa; }
-  .chip.seadex-badge-best { background: color-mix(in srgb, var(--chip) 30%, transparent); }
-  .kind-fansub { --chip: #f472b6; }
-  .section-recent { --chip: #4ade80; }
+  .chip-neutral {
+    font-weight: 500;
+    background: rgba(255, 255, 255, 0.07);
+    color: var(--ink-2);
+  }
+  .seadex-badge,
   .section-seadex { --chip: #60a5fa; }
-  .section-fansub { --chip: #f472b6; }
-  .section-disc { --chip: #fb923c; }
-  .section-ripper { --chip: #a78bfa; }
-  .why-line {
-    margin-top: 0.45rem;
-    font-size: 0.8rem;
-    color: var(--ari-muted);
+  .chip.seadex-badge-best {
+    background: color-mix(in srgb, #60a5fa 24%, transparent);
+    color: #bfdbfe;
   }
-  .score-panel {
-    margin-top: 0.65rem;
-    padding-top: 0.65rem;
-    border-top: 1px solid var(--ari-border);
-    font-size: 0.82rem;
+
+  .tech-run {
+    font-size: 12.5px;
+    color: var(--ink-3);
+    line-height: 1.3;
+    flex: 1 1 0;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
-  .score-panel table {
-    width: 100%;
-    max-width: 24rem;
-    border-collapse: collapse;
+
+  .rel-name {
+    margin-top: 5px;
+    font-size: 13.5px;
+    color: var(--ink-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .score-panel td { padding: 0.15rem 0; color: var(--ari-muted); }
-  .score-panel td.pts { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; color: var(--ari-text); }
-  .score-panel td.pts.pos { color: #4ade80; }
-  .score-panel td.pts.neg { color: #f87171; }
-  .score-panel tr.total td { border-top: 1px solid var(--ari-border); padding-top: 0.3rem; font-weight: 700; color: var(--ari-text); }
-  .raw-title {
-    margin-top: 0.5rem;
-    color: var(--ari-muted);
-    word-break: break-all;
-    font-size: 0.78rem;
+  .rel-why {
+    margin-top: 4px;
+    font-size: 12.5px;
+    color: var(--ink-3);
+    line-height: 1.35;
   }
-  .raw-title code { color: var(--ari-text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-  @media (max-width: 640px) {
-    .card { padding: 0.8rem 0.85rem; }
-    .actions { margin-left: 0; width: 100%; }
-    .chips { margin-left: 0; justify-content: flex-start; }
+  .danger-note {
+    margin-top: 6px;
+    padding: 5px 9px;
+    border-radius: 6px;
+    font-size: 12.5px;
+    color: #fca5a5;
+    background: rgba(248, 113, 113, 0.14);
+  }
+
+  .rel-facts {
+    display: contents;
+  }
+  .fact-size {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .size-main {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .size-sub {
+    font-size: 12px;
+    color: var(--ink-3);
+    margin-top: 1px;
+  }
+
+  .fact-seeds {
+    display: flex;
+    justify-content: flex-end;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .seeds-plain {
+    font-size: 13.5px;
+    color: var(--ink-2);
+  }
+  .seeds-muted {
+    font-size: 13px;
+    color: var(--ink-3);
+  }
+  .seed-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .seed-chip.low {
+    background: rgba(251, 191, 36, 0.18);
+    color: #fde68a;
+  }
+  .seed-chip.dead {
+    background: rgba(248, 113, 113, 0.18);
+    color: #fecaca;
+  }
+
+  .fact-age {
+    font-size: 13px;
+    color: var(--ink-3);
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .rel-acts {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    white-space: nowrap;
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 11px;
+    border: 0;
+    border-radius: 8px;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: none;
+    cursor: pointer;
+    color: var(--ink);
+    background: rgba(255, 255, 255, 0.08);
+    transition: background 100ms ease, color 100ms ease;
+  }
+  .btn:hover { background: rgba(255, 255, 255, 0.14); }
+  .btn:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.5); outline-offset: 1px; }
+
+  .btn.go {
+    background: rgba(255, 255, 255, 0.15);
+    color: var(--ink);
+  }
+  .btn.go:hover { background: rgba(255, 255, 255, 0.22); }
+  .rel.is-best .btn.go {
+    background: rgba(255, 255, 255, 0.22);
+  }
+  .rel.is-best .btn.go:hover {
+    background: rgba(255, 255, 255, 0.3);
+  }
+
+  .btn.more {
+    width: 32px;
+    padding: 0;
+    background: transparent;
+    color: var(--ink-3);
+  }
+  .btn.more:hover {
+    background: rgba(255, 255, 255, 0.09);
+    color: var(--ink);
+  }
+
+  /* Tablet: stacked facts in 3 aligned tracks below name so seeders still scan vertically */
+  @media (max-width: 1099px) {
+    .tech-run {
+      flex: 0 1 auto;
+      min-width: 0;
+      white-space: normal;
+      overflow: visible;
+    }
+    .rel {
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-rows: auto auto;
+      gap: 8px 14px;
+      align-items: start;
+    }
+    .rel-main {
+      grid-column: 1;
+      grid-row: 1;
+      padding-right: 0;
+    }
+    .rel-acts {
+      grid-column: 2;
+      grid-row: 1 / span 2;
+      align-self: center;
+    }
+    .rel-facts {
+      grid-column: 1;
+      grid-row: 2;
+      display: grid;
+      grid-template-columns: minmax(125px, 185px) minmax(90px, 115px) auto;
+      align-items: baseline;
+      gap: 4px 12px;
+    }
+    .fact-size {
+      flex-direction: row;
+      align-items: baseline;
+      justify-content: flex-start;
+      text-align: left;
+      gap: 6px;
+    }
+    .fact-seeds {
+      justify-content: flex-start;
+      text-align: left;
+    }
+    .fact-age {
+      text-align: left;
+    }
+  }
+
+  /* Phone: keep facts and actions on one compact bottom bar so 2+ releases fit above the fold */
+  @media (max-width: 639px) {
+    .rel {
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-rows: auto auto;
+      padding: 11px 13px;
+      gap: 7px 10px;
+      align-items: center;
+    }
+    .rel-main {
+      grid-column: 1 / -1;
+      grid-row: 1;
+      padding-right: 0;
+    }
+    .rel-name {
+      margin-top: 4px;
+      white-space: normal;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+    }
+    .rel-facts {
+      grid-column: 1;
+      grid-row: 2;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 2px 10px;
+      min-width: 0;
+    }
+    .fact-size {
+      flex-basis: 100%;
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 2px 5px;
+      white-space: normal;
+    }
+    .fact-age {
+      font-size: 12.5px;
+    }
+    .rel-acts {
+      grid-column: 2;
+      grid-row: 2;
+      justify-content: flex-end;
+      align-self: center;
+      flex-wrap: nowrap;
+      gap: 8px;
+    }
+    .btn {
+      height: 38px;
+      padding: 0 12px;
+    }
+    .btn.more {
+      width: 38px;
+      margin-left: 0;
+    }
   }
 </style>

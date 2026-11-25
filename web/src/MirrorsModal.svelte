@@ -1,84 +1,144 @@
 <script>
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import { releasePageUrl } from '@/modules/seasonal/grab/modalView.js'
   import { lookupMirrors } from './pipeline.js'
 
   export let result
-  export let onClose
+  export let onClose = () => {}
 
   let loading = true
   let mirrors = []
   let removed = false
   let viewPage = null
   let failed = null
+  let dialogEl = null
+  let openerEl = null
 
   $: listingUrl = releasePageUrl(result)
 
-  onMount(async () => {
-    const found = await lookupMirrors(result)
-    mirrors = found.mirrors
-    removed = found.removed
-    viewPage = found.viewPage
-    failed = found.failed
+  async function load () {
+    loading = true
+    failed = null
+    removed = false
+    const got = await lookupMirrors(result)
+    mirrors = got.mirrors || []
+    removed = !!got.removed
+    viewPage = got.viewPage || null
+    failed = got.failed || null
     loading = false
+  }
+
+  onMount(() => {
+    openerEl = document.activeElement
+    load()
+    tick().then(() => dialogEl?.focus({ preventScroll: true }))
+    return () => {
+      if (openerEl && typeof openerEl.focus === 'function' && document.contains(openerEl)) {
+        openerEl.focus({ preventScroll: true })
+      }
+    }
   })
 
   function onKeydown (e) {
-    if (e.key === 'Escape') onClose?.()
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      onClose()
+      return
+    }
+    if (e.key === 'Tab' && dialogEl) {
+      const focusables = [...dialogEl.querySelectorAll('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+      if (!focusables.length) return
+      const first = focusables[0]
+      const last = focusables[focusables.length - 1]
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === dialogEl)) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault()
+        first.focus()
+      }
+    }
   }
 </script>
 
 <svelte:window on:keydown={onKeydown} />
 
-<div class='backdrop' role='dialog' aria-modal='true' aria-label='Website download links'>
-  <button type='button' class='scrim' aria-label='Close dialog' on:click={onClose}></button>
-  <div class='dialog'>
-    <div class='dialog-head'>
+<div class='backdrop' role='presentation' on:click|self={onClose}>
+  <div
+    bind:this={dialogEl}
+    class='dialog'
+    role='dialog'
+    aria-modal='true'
+    aria-labelledby='mirrors-title'
+    tabindex='-1'
+  >
+    <div class='dlg-head'>
       <div>
-        <h2>Website links</h2>
-        <p class='sub' title={result?.title}>{result?.served?.displayName || result?.title || 'Release'}</p>
+        <h2 id='mirrors-title'>Website links</h2>
+        <p class='dlg-sub' title={result.title}>{result.served?.displayName || result.title}</p>
       </div>
-      <button type='button' class='close-btn' aria-label='Close' on:click={onClose}>✕</button>
+      <button type='button' class='close-btn' on:click={onClose} aria-label='Close'>
+        <svg viewBox='0 0 16 16' width='16' height='16' fill='none' stroke='currentColor' stroke-width='1.7' stroke-linecap='round' aria-hidden='true'>
+          <path d='m4 4 8 8M12 4l-8 8' />
+        </svg>
+      </button>
     </div>
 
-    {#if removed}
-      <div class='warn danger'>
-        <strong>Removed from Nyaa</strong>
-        <p>This upload was taken down, possibly because it was unsafe. No links are offered.</p>
-      </div>
-    {:else}
-      <div class='warn'>
-        <strong>Third-party file hosts</strong>
-        <p>These links open external sites we do not control. Watch out for fake download buttons and installers.</p>
-      </div>
+    {#if mirrors.length}
+      <p class='caution'>
+        These links open third-party file hosts. Watch out for fake download buttons and pop-ups.
+      </p>
+    {/if}
 
+    <div class='dlg-body'>
       {#if loading}
-        <p class='status'>Looking up website links…</p>
+        <p class='state-text'>Looking up website links…</p>
+      {:else if removed}
+        <p class='state-text warn'>This release was removed from its listing site, so no website links are offered.</p>
+      {:else if failed}
+        <p class='state-text warn'>{failed}</p>
+        <button type='button' class='retry-btn' on:click={load}>Try again</button>
       {:else if mirrors.length}
         <ul class='mirror-list'>
           {#each mirrors as m}
             <li>
               <a href={m.url} target='_blank' rel='noopener noreferrer'>
-                <span class='m-label'>{m.label || m.host || 'Mirror'}</span>
-                <span class='m-host'>{m.host || ''} ↗</span>
+                <span class='host'>{m.host || m.label || 'Direct mirror'}</span>
+                <span class='open-tag'>
+                  Open
+                  <svg viewBox='0 0 16 16' width='12' height='12' fill='none' stroke='currentColor' stroke-width='1.6' aria-hidden='true'>
+                    <path d='M6 4h6v6M12 4 5 11' stroke-linecap='round' stroke-linejoin='round' />
+                  </svg>
+                </span>
               </a>
             </li>
           {/each}
         </ul>
       {:else}
-        <p class='status'>{failed || 'No direct website mirrors were found for this release.'}</p>
+        <p class='state-text'>No direct website links were found for this release.</p>
       {/if}
+    </div>
 
-      {#if viewPage || listingUrl}
-        <div class='footer-links'>
-          {#if listingUrl}
-            <a href={listingUrl} target='_blank' rel='noopener noreferrer'>Open release listing ↗</a>
-          {/if}
-          {#if viewPage && viewPage !== listingUrl}
-            <a href={viewPage} target='_blank' rel='noopener noreferrer'>Open Anime Tosho page ↗</a>
-          {/if}
-        </div>
-      {/if}
+    {#if !removed && (listingUrl || viewPage)}
+      <div class='dlg-foot'>
+        {#if listingUrl}
+          <a href={listingUrl} target='_blank' rel='noopener noreferrer'>
+            Release listing
+            <svg viewBox='0 0 16 16' width='12' height='12' fill='none' stroke='currentColor' stroke-width='1.6' aria-hidden='true'>
+              <path d='M6 4h6v6M12 4 5 11' stroke-linecap='round' stroke-linejoin='round' />
+            </svg>
+          </a>
+        {/if}
+        {#if viewPage && viewPage !== listingUrl}
+          <a href={viewPage} target='_blank' rel='noopener noreferrer'>
+            Anime Tosho page
+            <svg viewBox='0 0 16 16' width='12' height='12' fill='none' stroke='currentColor' stroke-width='1.6' aria-hidden='true'>
+              <path d='M6 4h6v6M12 4 5 11' stroke-linecap='round' stroke-linejoin='round' />
+            </svg>
+          </a>
+        {/if}
+      </div>
     {/if}
   </div>
 </div>
@@ -87,112 +147,145 @@
   .backdrop {
     position: fixed;
     inset: 0;
-    z-index: 60;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 1rem;
-  }
-  .scrim {
-    position: fixed;
-    inset: 0;
-    background: rgba(5, 7, 11, 0.76);
+    z-index: 9000;
+    display: grid;
+    place-items: center;
+    padding: 16px;
+    background: rgba(12, 13, 16, 0.72);
     backdrop-filter: blur(4px);
-    border: 0;
-    padding: 0;
-    cursor: default;
   }
   .dialog {
-    position: relative;
-    z-index: 1;
     width: 100%;
-    max-width: 32rem;
-    max-height: 85vh;
+    max-width: 460px;
+    max-height: 86vh;
     overflow: auto;
-    background: var(--ari-panel);
-    border: 1px solid var(--ari-border);
-    border-radius: 0.85rem;
-    padding: 1.25rem;
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+    padding: 20px;
+    border-radius: 16px;
+    background: #26272c;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(255, 255, 255, 0.09);
+    color: var(--ink);
+    outline: none;
   }
-  .dialog-head {
+  .dlg-head {
     display: flex;
     align-items: flex-start;
-    gap: 0.75rem;
-    margin-bottom: 0.9rem;
+    justify-content: space-between;
+    gap: 12px;
   }
-  .dialog-head > div { min-width: 0; flex: 1; }
-  h2 { margin: 0; font-size: 1.15rem; }
-  .sub {
-    margin: 0.25rem 0 0;
-    color: var(--ari-muted);
-    font-size: 0.85rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  h2 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 700;
+  }
+  .dlg-sub {
+    margin: 4px 0 0;
+    font-size: 13.5px;
+    color: var(--ink-2);
+    word-break: break-word;
   }
   .close-btn {
     flex: none;
-    width: 2rem;
-    height: 2rem;
-    border-radius: 0.5rem;
-    border: 1px solid var(--ari-border);
-    background: var(--ari-card);
-    color: var(--ari-muted);
-    cursor: pointer;
-    display: grid;
+    display: inline-grid;
     place-items: center;
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--ink-3);
+    cursor: pointer;
   }
-  .close-btn:hover { color: var(--ari-text); background: var(--ari-card-hover); }
-  .warn {
-    background: rgba(251, 191, 36, 0.09);
-    border: 1px solid rgba(251, 191, 36, 0.28);
-    border-radius: 0.6rem;
-    padding: 0.7rem 0.85rem;
-    margin-bottom: 0.9rem;
-    font-size: 0.85rem;
+  .close-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--ink);
   }
-  .warn.danger {
-    background: rgba(248, 113, 113, 0.1);
-    border-color: rgba(248, 113, 113, 0.35);
+  .close-btn:focus-visible,
+  .retry-btn:focus-visible,
+  .mirror-list a:focus-visible,
+  .dlg-foot a:focus-visible {
+    outline: 2px solid rgba(255, 255, 255, 0.5);
+    outline-offset: 1px;
   }
-  .warn strong { display: block; margin-bottom: 0.2rem; color: #fbbf24; }
-  .warn.danger strong { color: #f87171; }
-  .warn p { margin: 0; color: var(--ari-muted); line-height: 1.4; }
-  .status { color: var(--ari-muted); font-size: 0.9rem; margin: 0.8rem 0; }
+  .caution {
+    margin: 14px 0 0;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: rgba(251, 191, 36, 0.12);
+    color: #fde68a;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .dlg-body {
+    margin-top: 16px;
+  }
+  .state-text {
+    margin: 0;
+    font-size: 14px;
+    color: var(--ink-2);
+    line-height: 1.45;
+  }
+  .state-text.warn {
+    color: #fca5a5;
+  }
+  .retry-btn {
+    margin-top: 12px;
+    height: 34px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.14);
+    color: var(--ink);
+    font: inherit;
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .retry-btn:hover { background: rgba(255, 255, 255, 0.22); }
+
   .mirror-list {
     list-style: none;
     margin: 0;
     padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.45rem;
+    display: grid;
+    gap: 6px;
   }
   .mirror-list a {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 0.75rem;
-    padding: 0.65rem 0.85rem;
-    border-radius: 0.55rem;
-    background: var(--ari-card);
-    border: 1px solid var(--ari-border);
-    color: var(--ari-text);
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: #303138;
+    color: var(--ink);
     text-decoration: none;
+    font-size: 14px;
     font-weight: 600;
-    font-size: 0.9rem;
   }
-  .mirror-list a:hover { background: var(--ari-card-hover); border-color: var(--ari-accent-dim); }
-  .m-host { color: var(--ari-link); font-weight: 500; font-size: 0.82rem; }
-  .footer-links {
+  .mirror-list a:hover { background: #383942; }
+  .open-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--ink-2);
+  }
+
+  .dlg-foot {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.9rem;
-    margin-top: 1rem;
-    padding-top: 0.85rem;
-    border-top: 1px solid var(--ari-border);
-    font-size: 0.86rem;
+    gap: 16px;
+    margin-top: 18px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
   }
-  .footer-links a { color: var(--ari-link); text-decoration: none; }
-  .footer-links a:hover { text-decoration: underline; }
+  .dlg-foot a {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 13.5px;
+    color: var(--ink-2);
+    text-decoration: none;
+  }
+  .dlg-foot a:hover { color: var(--ink); }
 </style>

@@ -22,9 +22,10 @@ const common = existsSync(join(linked, 'package.json')) ? realpathSync(linked) :
 
 const FAVICON_SVG = 'data:image/svg+xml,' + encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">' +
-  '<rect width="32" height="32" rx="8" fill="#13161c"/>' +
-  '<path d="M8 10h16v3H8zm0 5.5h11v3H8zm0 5.5h14v3H8z" fill="#60a5fa"/>' +
-  '<circle cx="23.5" cy="17" r="2.6" fill="#4ade80"/>' +
+  '<rect width="32" height="32" rx="8" fill="#26272c"/>' +
+  '<rect x="7" y="8" width="18" height="3.2" rx="1.6" fill="#ecebe7"/>' +
+  '<rect x="7" y="14.4" width="12" height="3.2" rx="1.6" fill="#adada9"/>' +
+  '<rect x="7" y="20.8" width="7" height="3.2" rx="1.6" fill="#7c7d82"/>' +
   '</svg>'
 )
 
@@ -87,8 +88,8 @@ module.exports = {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#0d0f14">
-<meta name="description" content="Verified, ranked anime episode releases — torrents, direct mirrors, and Usenet across the entire catalog.">
+<meta name="theme-color" content="#1c1d21">
+<meta name="description" content="Find the best verified release of any anime episode — magnets, website links, and Usenet posts.">
 <title>Anime Release Index</title>
 <link rel="icon" href="${FAVICON_SVG}" type="image/svg+xml">
 </head>
@@ -98,8 +99,7 @@ module.exports = {
   ],
   devServer: {
     static: join(__dirname, 'dist'),
-    port: 5180,
-    historyApiFallback: true
-  },
-  target: 'web'
+    port: Number(process.env.PORT) || 5180,
+    hot: true
+  }
 }

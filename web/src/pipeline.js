@@ -24,23 +24,36 @@ export function indexBaseUrl () {
   return RELEASE_INDEX_DEFAULT_URL
 }
 
-/** Rewrite desktop-specific copy to standalone Release Index wording. @param {string | null | undefined} text */
-function standaloneText (text) {
-  if (!text) return null
-  return String(text)
-    .replace(/Shiru's search service/g, 'the release index')
+/**
+ * Rewrite desktop-specific copy (including `possiblyInaccurate.js` staleWhy() and `rankedModal.js` status messages)
+ * into standalone Anime Release Index wording with clean sentence casing.
+ * @param {string | null | undefined} text
+ */
+export function standaloneText (text) {
+  if (!text) return ''
+  const out = String(text)
+    .replace(/Shiru cannot look for episodes right now because the search service is unavailable\./gi, 'The release index is unavailable right now.')
     .replace(/at Shiru's search service/g, 'in the release index queue')
+    .replace(/^Shiru's search service/g, 'The release index')
+    .replace(/Shiru's search service/g, 'the release index')
+    .replace(/\bsearch service\b/gi, 'release index')
+    .replace(/but Shiru's latest search/g, 'but the latest index run')
+    .replace(/Shiru's latest search/g, 'The latest index run')
+    .replace(/Shiru chose this on /g, 'Previously picked on ')
     .replace(/Shiru cannot/g, 'The release index cannot')
     .replace(/Shiru could not/g, 'Could not')
     .replace(/Shiru is still/g, 'The release index is still')
+    .replace(/\bShiru\b/g, 'the release index')
+    .trim()
+  return out ? out.charAt(0).toUpperCase() + out.slice(1) : ''
 }
 
 const MIRROR_FAIL_WEB = Object.freeze({
-  'used-up': 'Daily website-link lookup allowance has been reached. Try again tomorrow.',
+  'used-up': 'Daily website-link lookup limit reached. Try again tomorrow.',
   busy: 'Too many website-link lookups right now. Try again in a minute.',
-  tosho: 'Anime Tosho did not answer when looking up mirrors. Try again shortly.',
-  'still-asking': 'Still waiting on Anime Tosho for mirror links. Try opening Mirrors again in a moment.',
-  'not-served': 'This release is not tracked for mirror lookups.',
+  tosho: 'Anime Tosho did not answer. Try again shortly.',
+  'still-asking': 'Still waiting on Anime Tosho for website links. Try again in a moment.',
+  'not-served': 'Website-link lookups are not available for this release.',
   unreachable: 'Could not reach the release index to look up website links. Check your connection and try again.'
 })
 
@@ -81,10 +94,30 @@ export async function searchShows (text, webState) {
 /** @type {Map<number, Promise<any>>} */
 const mediaById = new Map()
 
-/** Fetch full AniList media record (cached per session). @param {number} id */
+/** Fetch full AniList media record (cached per session). Returns null when AniList reports 404 Not Found. @param {number} id */
 export function fetchMedia (id) {
   if (!mediaById.has(id)) {
-    const job = anilist(`query ($id: Int) { Media(id: $id, type: ANIME) { ${queryObjects} } }`, { id }).then((d) => d?.Media || null)
+    const job = (async () => {
+      const res = await fetch(ANILIST, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({
+          query: `query ($id: Int) { Media(id: $id, type: ANIME) { ${queryObjects} } }`,
+          variables: { id }
+        })
+      })
+      if (res.status === 404) return null
+      const body = await res.json().catch(() => null)
+      if (!res.ok) {
+        if (body?.errors?.some((err) => err?.status === 404 || /not found/i.test(err?.message || ''))) return null
+        throw new Error(`AniList HTTP ${res.status}`)
+      }
+      if (body?.errors?.length) {
+        if (body.errors.some((err) => err?.status === 404 || /not found/i.test(err?.message || ''))) return null
+        throw new Error(body.errors[0]?.message || 'AniList error')
+      }
+      return body?.data?.Media || null
+    })()
     job.catch(() => mediaById.delete(id))
     mediaById.set(id, job)
   }
@@ -125,10 +158,10 @@ export function fetchBrowseShows (kind, webState) {
     const statusFilter = kind === 'airing' ? ', status: RELEASING' : ''
     const sort = kind === 'trending' ? 'TRENDING_DESC' : 'POPULARITY_DESC'
     const job = anilist(`query ($isAdult: Boolean, $genre_not: [String]) {
-      Page(page: 1, perPage: 20) {
+      Page(page: 1, perPage: 18) {
         media(type: ANIME, isAdult: $isAdult, genre_not_in: $genre_not, format_not: MUSIC${statusFilter}, sort: ${sort}) {
           id, title { romaji, english, native, userPreferred }, format, episodes, status, seasonYear,
-          averageScore, coverImage { large, medium, color }, nextAiringEpisode { episode, airingAt }
+          averageScore, coverImage { large, medium, color }, bannerImage, nextAiringEpisode { episode, airingAt }
         }
       }
     }`, adultVariables(webState)).then((d) => {
@@ -149,7 +182,6 @@ export async function fetchRecentReleases (webState) {
     if (!res.ok) return []
     const body = await res.json()
     const raw = Array.isArray(body?.events) ? body.events : []
-    // Newest first, deduplicated by anilistId:episode
     const seen = new Set()
     const picked = []
     for (let i = raw.length - 1; i >= 0; i--) {
@@ -168,7 +200,7 @@ export async function fetchRecentReleases (webState) {
         size: ev.release?.size || null,
         trusted: ev.release?.nyaaTrusted === true
       })
-      if (picked.length >= 16) break
+      if (picked.length >= 12) break
     }
     if (!picked.length) return []
     const metas = await fetchMediaSummaries(picked.map((p) => p.anilistId))
@@ -242,14 +274,14 @@ export async function episodeReleases (media, episode, webState, { fresh = false
         const target = { anilistId: media.id, nextEpisode: epNum }
         await client.prefetch(target)
         await client.asked?.(target)
-        qLine = standaloneText(rankQueueLine(client.queuePlace?.(target)))
+        qLine = standaloneText(rankQueueLine(client.queuePlace?.(target))) || null
       } catch {}
       onLooking({ line: 'The release index is still looking for downloads of this episode.', queueLine: qLine })
     }
   })
   return got.status === 'ok'
     ? { status: 'ok', list: got.view, wantRes, source: got.source || 'list' }
-    : { status: got.status, message: standaloneText(got.message), list: null, wantRes, source: null }
+    : { status: got.status, message: standaloneText(got.message) || null, list: null, wantRes, source: null }
 }
 
 /**

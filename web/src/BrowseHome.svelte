@@ -1,348 +1,796 @@
 <script>
   import { onMount } from 'svelte'
-  import { fetchBrowseShows, fetchRecentReleases, fetchIndexStats, displayTitle } from './pipeline.js'
-  import { timeAgo, formatShowType } from './format.js'
+  import { latestAiredEpisode } from '@/modules/seasonal/grab/airing.js'
+  import { searchShows, fetchBrowseShows, fetchRecentReleases, fetchIndexStats, displayTitle } from './pipeline.js'
+  import { shortAge, timeAgo, formatShowType, parseDirectAnilistId, extractGroupFromName } from './format.js'
 
   export let webState
   export let onPickShow
+  export let searchInputEl = null
 
   let shelf = 'trending'
+  let shelfSeq = 0
   let browseShows = []
   let browseLoading = true
+  let browseFailed = false
   let recent = []
+  let recentSeq = 0
   let recentLoading = true
   let stats = null
 
-  async function loadShelf (kind, state) {
+  let query = ''
+  let suggestions = []
+  let searching = false
+  let searchFailed = false
+  let open = false
+  let activePick = -1
+  let searchDoneFor = ''
+  let pendingEnter = false
+  let searchTimer = null
+  let searchSeq = 0
+  let brokenCovers = {}
+
+  $: washCovers = browseShows.slice(0, 4).map((s) => s?.coverImage?.large || s?.coverImage?.medium).filter(Boolean)
+  $: adultMode = webState?.app?.adult || 'none'
+
+  async function loadShelf (kind, adult) {
+    const seq = ++shelfSeq
     browseLoading = true
+    browseFailed = false
     try {
-      browseShows = await fetchBrowseShows(kind, state)
+      const list = await fetchBrowseShows(kind, { app: { adult } })
+      if (seq !== shelfSeq) return
+      browseShows = list
     } catch {
+      if (seq !== shelfSeq) return
       browseShows = []
+      browseFailed = true
     } finally {
-      browseLoading = false
+      if (seq === shelfSeq) browseLoading = false
     }
   }
 
-  $: loadShelf(shelf, webState)
-
-  onMount(async () => {
-    fetchIndexStats().then((s) => { stats = s })
+  async function loadRecent (adult) {
+    const seq = ++recentSeq
+    if (!recent.length) recentLoading = true
     try {
-      recent = await fetchRecentReleases(webState)
+      const list = await fetchRecentReleases({ app: { adult } })
+      if (seq !== recentSeq) return
+      recent = list
     } catch {
+      if (seq !== recentSeq) return
       recent = []
     } finally {
-      recentLoading = false
+      if (seq === recentSeq) recentLoading = false
     }
+  }
+
+  $: loadShelf(shelf, adultMode)
+  $: loadRecent(adultMode)
+
+  onMount(() => {
+    fetchIndexStats().then((s) => { stats = s })
   })
 
-  function extractGroup (name) {
-    const m = /^\[([^\]]+)\]/.exec(String(name || '').trim())
-    return m ? m[1] : ''
+  async function executeSearch (q) {
+    const seq = ++searchSeq
+    searching = true
+    searchFailed = false
+    try {
+      const res = await searchShows(q, webState)
+      if (seq !== searchSeq || query.trim() !== q) return
+      suggestions = res
+      searchDoneFor = q
+      if (pendingEnter) {
+        pendingEnter = false
+        if (res.length) {
+          open = false
+          onPickShow(res[0])
+          return
+        }
+      }
+      open = true
+    } catch {
+      if (seq !== searchSeq || query.trim() !== q) return
+      suggestions = []
+      searchDoneFor = q
+      searchFailed = true
+      pendingEnter = false
+      open = true
+    } finally {
+      if (seq === searchSeq) searching = false
+    }
   }
+
+  function onInput () {
+    clearTimeout(searchTimer)
+    activePick = -1
+    pendingEnter = false
+    searchFailed = false
+    const q = query.trim()
+    if (!q) {
+      suggestions = []
+      open = false
+      searching = false
+      searchDoneFor = ''
+      return
+    }
+    const directId = parseDirectAnilistId(q)
+    if (directId) {
+      suggestions = []
+      open = true
+      searching = false
+      searchDoneFor = q
+      return
+    }
+    if (searchDoneFor !== q) suggestions = []
+    searching = true
+    searchTimer = setTimeout(() => executeSearch(q), 240)
+  }
+
+  function onKeydown (e) {
+    if (e.key === 'Escape') {
+      open = false
+      pendingEnter = false
+      return
+    }
+    if (e.key === 'ArrowDown' && suggestions.length) {
+      e.preventDefault()
+      open = true
+      activePick = (activePick + 1) % suggestions.length
+      return
+    }
+    if (e.key === 'ArrowUp' && suggestions.length) {
+      e.preventDefault()
+      open = true
+      activePick = activePick <= 0 ? suggestions.length - 1 : activePick - 1
+      return
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      const q = query.trim()
+      if (!q) return
+      const directId = parseDirectAnilistId(q)
+      if (directId) {
+        open = false
+        onPickShow({ id: directId })
+        return
+      }
+      if (searchDoneFor === q && suggestions.length) {
+        open = false
+        onPickShow(suggestions[activePick >= 0 ? activePick : 0])
+      } else {
+        clearTimeout(searchTimer)
+        pendingEnter = true
+        executeSearch(q)
+      }
+    }
+  }
+
+  function onDocClick (e) {
+    if (!e.target?.closest?.('.hero-search') && !e.target?.closest?.('.ctx-layer')) open = false
+  }
+
+  function cardMeta (show) {
+    if (show.status === 'RELEASING') {
+      const ep = latestAiredEpisode(show)
+      if (ep) return `Episode ${ep} is out`
+      return 'Airing'
+    }
+    const parts = []
+    if (show.seasonYear) parts.push(String(show.seasonYear))
+    if (show.episodes) parts.push(`${show.episodes} ${show.episodes === 1 ? 'episode' : 'episodes'}`)
+    else if (show.format) parts.push(formatShowType(show.format))
+    return parts.join(', ')
+  }
+
+  function suggestionMeta (show) {
+    const parts = []
+    if (show.format) parts.push(formatShowType(show.format))
+    if (show.seasonYear) parts.push(String(show.seasonYear))
+    if (show.episodes) parts.push(`${show.episodes} ${show.episodes === 1 ? 'episode' : 'episodes'}`)
+    return parts.join(', ')
+  }
+
+  function markBroken (id) {
+    brokenCovers = { ...brokenCovers, [id]: true }
+  }
+
+  function initialOf (title) {
+    return String(title || '?').trim().charAt(0).toUpperCase() || '?'
+  }
+
+  function handleNavClick (e, show, ep = null) {
+    if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+      e.preventDefault()
+      open = false
+      onPickShow(show, ep)
+    }
+  }
+
+  $: directId = parseDirectAnilistId(query)
 </script>
 
-<section class='hero'>
-  <div class='hero-copy'>
-    <h1>Anime Release Index</h1>
-    <p>
-      Search any anime to inspect verified, ranked episode releases — magnets, <code>.torrent</code> files,
-      direct download mirrors, and Usenet posts — sorted locally to your preferences.
-    </p>
+<svelte:document on:click={onDocClick} />
+
+{#if washCovers.length}
+  <div class='landing-wash' aria-hidden='true'>
+    {#each washCovers as src}
+      <img {src} alt='' />
+    {/each}
   </div>
+{/if}
+
+<section class='landing-hero'>
+  <h1>Find the best release of any anime episode</h1>
+
+  <div class='hero-search'>
+    <svg class='search-ic' viewBox='0 0 18 18' width='17' height='17' fill='none' stroke='currentColor' stroke-width='1.7' aria-hidden='true'>
+      <circle cx='8' cy='8' r='5.4' /><path d='m12.2 12.2 3.5 3.5' stroke-linecap='round' />
+    </svg>
+    <input
+      bind:this={searchInputEl}
+      type='search'
+      role='combobox'
+      aria-expanded={open}
+      aria-controls='landing-suggestions'
+      aria-activedescendant={open && activePick >= 0 ? `landing-sug-${activePick}` : undefined}
+      aria-autocomplete='list'
+      placeholder='Search anime or paste AniList link…'
+      bind:value={query}
+      on:input={onInput}
+      on:keydown={onKeydown}
+      on:focus={() => { if (query.trim() && (suggestions.length || directId || searchDoneFor || searchFailed)) open = true }}
+      aria-label='Search anime'
+      autocomplete='off'
+      spellcheck='false'
+    />
+    {#if searching}
+      <span class='kbd-hint' aria-hidden='true'>…</span>
+    {:else if !query}
+      <kbd class='kbd-hint' aria-hidden='true'>/</kbd>
+    {/if}
+
+    {#if open}
+      <ul id='landing-suggestions' class='sugg-list' role='listbox'>
+        {#if directId}
+          <li role='presentation'>
+            <a
+              href='#/{directId}'
+              role='option'
+              aria-selected='true'
+              class='sugg-item direct active'
+              data-ctx-show={directId}
+              data-ctx-title='AniList show #{directId}'
+              on:click={(e) => handleNavClick(e, { id: directId })}
+            >
+              <span>Open AniList show #{directId}</span>
+            </a>
+          </li>
+        {:else if searchFailed}
+          <li class='sugg-empty'>
+            Search isn’t answering right now. Try again in a moment.
+          </li>
+        {:else if suggestions.length}
+          {#each suggestions as show, i (show.id)}
+            {@const title = displayTitle(show, webState)}
+            <li role='presentation'>
+              <a
+                id='landing-sug-{i}'
+                href='#/{show.id}'
+                role='option'
+                aria-selected={i === activePick}
+                class='sugg-item'
+                class:active={i === activePick}
+                data-ctx-show={show.id}
+                data-ctx-title={title}
+                on:click={(e) => handleNavClick(e, show)}
+              >
+                {#if show.coverImage?.medium && !brokenCovers[show.id]}
+                  <img class='sugg-th' src={show.coverImage.medium} alt='' on:error={() => markBroken(show.id)} />
+                {:else}
+                  <span class='sugg-th ph' style='background: {show.coverImage?.color || "#303138"}'>{initialOf(title)}</span>
+                {/if}
+                <span class='sugg-tx'>
+                  <span class='sugg-title'>{title}</span>
+                  <span class='sugg-meta'>{suggestionMeta(show)}</span>
+                </span>
+              </a>
+            </li>
+          {/each}
+        {:else if searching && !suggestions.length}
+          <li class='sugg-empty'>Searching…</li>
+        {:else if !searching && searchDoneFor}
+          <li class='sugg-empty'>
+            No anime titled “{searchDoneFor}”. Check the spelling, or paste its AniList link.
+          </li>
+        {/if}
+      </ul>
+    {/if}
+  </div>
+
   {#if stats}
-    <div class='stats'>
-      <div class='stat'>
-        <span class='stat-val'>{stats.shows.toLocaleString()}</span>
-        <span class='stat-label'>Indexed shows</span>
-      </div>
-      <div class='stat'>
-        <span class='stat-val'>{stats.deliveredEpisodes.toLocaleString()}</span>
-        <span class='stat-label'>Verified episodes</span>
-      </div>
-      {#if stats.top1kDelivered != null}
-        <div class='stat'>
-          <span class='stat-val'>{stats.top1kDelivered.toFixed(1)}%</span>
-          <span class='stat-label'>Top 1,000 coverage</span>
-        </div>
-      {/if}
-    </div>
+    <p class='coverage'>
+      Covering {stats.shows.toLocaleString()} shows and {stats.deliveredEpisodes.toLocaleString()} verified episodes{#if stats.top1kDelivered != null}, including {stats.top1kDelivered.toFixed(1)}% of the 1,000 most popular{/if}.{#if stats.updatedAt}{' '}Updated {timeAgo(stats.updatedAt)}.{/if}
+    </p>
   {/if}
 </section>
 
 {#if recentLoading || recent.length}
-  <section class='block'>
-    <div class='block-head'>
+  <section class='section'>
+    <div class='sec-head'>
       <h2>Recently indexed</h2>
-      <span class='hint'>Latest verified episode arrivals</span>
     </div>
     {#if recentLoading}
       <div class='recent-grid'>
-        {#each Array(6) as _}
-          <div class='recent-card skel'></div>
+        {#each Array(8) as _}
+          <div class='recent-row skel' aria-hidden='true'></div>
         {/each}
       </div>
     {:else}
       <div class='recent-grid'>
-        {#each recent as item (item.anilistId + ':' + item.episode)}
-          <button type='button' class='recent-card' on:click={() => onPickShow({ id: item.anilistId }, item.episode)}>
-            {#if item.media?.coverImage?.medium}
-              <img src={item.media.coverImage.medium} alt='' loading='lazy' />
+        {#each recent as item (`${item.anilistId}:${item.episode}`)}
+          {@const title = item.media ? displayTitle(item.media, webState) : `AniList #${item.anilistId}`}
+          {@const grp = extractGroupFromName(item.name)}
+          {@const age = shortAge(item.at)}
+          <a
+            href='#/{item.anilistId}/{item.episode}'
+            class='recent-row'
+            data-ctx-show={item.anilistId}
+            data-ctx-ep={item.episode}
+            data-ctx-title={title}
+            on:click={(e) => handleNavClick(e, { id: item.anilistId }, item.episode)}
+          >
+            {#if item.media?.coverImage?.medium && !brokenCovers[item.anilistId]}
+              <img class='recent-th' src={item.media.coverImage.medium} alt='' loading='lazy' on:error={() => markBroken(item.anilistId)} />
             {:else}
-              <div class='cover-ph'></div>
+              <span class='recent-th ph' style='background: {item.media?.coverImage?.color || "#303138"}'>{initialOf(title)}</span>
             {/if}
-            <div class='recent-info'>
-              <div class='recent-title'>{item.media ? displayTitle(item.media, webState) : `AniList #${item.anilistId}`}</div>
-              <div class='recent-meta'>
-                <span class='ep-badge'>Ep {item.episode}</span>
-                {#if extractGroup(item.name)}<span class='grp'>{extractGroup(item.name)}</span>{/if}
-                {#if item.at}<span class='age'>{timeAgo(item.at)}</span>{/if}
-              </div>
-            </div>
-          </button>
+            <span class='recent-info'>
+              <span class='recent-title' {title}>{title}</span>
+              <span class='recent-sub'>
+                <span class='recent-ep'>Episode {item.episode}</span>
+                {#if grp}<span class='recent-grp'>{grp}</span>{/if}
+                {#if age}<span class='recent-age'>{age}</span>{/if}
+              </span>
+            </span>
+          </a>
         {/each}
       </div>
     {/if}
   </section>
 {/if}
 
-<section class='block'>
-  <div class='block-head'>
+<section class='section'>
+  <div class='sec-head'>
     <h2>Browse anime</h2>
-    <div class='shelf-tabs' role='tablist'>
-      <button type='button' role='tab' aria-selected={shelf === 'trending'} class:active={shelf === 'trending'} on:click={() => { shelf = 'trending' }}>Trending</button>
-      <button type='button' role='tab' aria-selected={shelf === 'airing'} class:active={shelf === 'airing'} on:click={() => { shelf = 'airing' }}>Airing now</button>
-      <button type='button' role='tab' aria-selected={shelf === 'popular'} class:active={shelf === 'popular'} on:click={() => { shelf = 'popular' }}>Popular</button>
+    <div class='shelf-switch' role='group' aria-label='Browse category'>
+      <button type='button' aria-pressed={shelf === 'trending'} class:active={shelf === 'trending'} on:click={() => { shelf = 'trending' }}>Trending</button>
+      <button type='button' aria-pressed={shelf === 'airing'} class:active={shelf === 'airing'} on:click={() => { shelf = 'airing' }}>Airing now</button>
+      <button type='button' aria-pressed={shelf === 'popular'} class:active={shelf === 'popular'} on:click={() => { shelf = 'popular' }}>Popular</button>
     </div>
   </div>
 
   {#if browseLoading}
     <div class='poster-grid'>
-      {#each Array(10) as _}
-        <div class='poster-skel'></div>
+      {#each Array(12) as _}
+        <div class='poster-skel' aria-hidden='true'></div>
       {/each}
     </div>
   {:else if browseShows.length}
     <div class='poster-grid'>
       {#each browseShows as show (show.id)}
-        <button type='button' class='poster-card' on:click={() => onPickShow(show)}>
-          <div class='poster-wrap' style='--cover-tint: {show.coverImage?.color || "#222733"}'>
-            {#if show.coverImage?.large || show.coverImage?.medium}
-              <img src={show.coverImage.large || show.coverImage.medium} alt='' loading='lazy' />
+        {@const title = displayTitle(show, webState)}
+        <a
+          href='#/{show.id}'
+          class='poster-card'
+          data-ctx-show={show.id}
+          data-ctx-title={title}
+          on:click={(e) => handleNavClick(e, show)}
+        >
+          <span class='poster-art' style='background: {show.coverImage?.color || "#26272c"}'>
+            {#if (show.coverImage?.large || show.coverImage?.medium) && !brokenCovers[show.id]}
+              <img src={show.coverImage.large || show.coverImage.medium} alt='' loading='lazy' on:error={() => markBroken(show.id)} />
+            {:else}
+              <span class='poster-init'>{initialOf(title)}</span>
             {/if}
-            {#if show.nextAiringEpisode?.episode > 1}
-              <span class='air-pill'>Ep {show.nextAiringEpisode.episode - 1}</span>
-            {:else if show.episodes}
-              <span class='air-pill'>{show.episodes} ep</span>
-            {/if}
-          </div>
-          <div class='poster-title'>{displayTitle(show, webState)}</div>
-          <div class='poster-sub'>
-            {formatShowType(show.format)}{show.seasonYear ? ` · ${show.seasonYear}` : ''}
-          </div>
-        </button>
+          </span>
+          <span class='poster-title'>{title}</span>
+          <span class='poster-meta'>{cardMeta(show)}</span>
+        </a>
       {/each}
     </div>
+  {:else if browseFailed}
+    <p class='empty'>
+      Could not load the anime list right now.
+      <button type='button' class='retry-link' on:click={() => loadShelf(shelf, adultMode)}>Try again</button>
+    </p>
   {:else}
-    <p class='empty'>Use the search bar above to look up any show by title or AniList ID.</p>
+    <p class='empty'>No titles available in this category right now.</p>
   {/if}
 </section>
 
 <style>
-  .hero {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1.25rem;
-    padding: 1.35rem 1.4rem;
-    margin-bottom: 1.6rem;
-    background: linear-gradient(135deg, rgba(96, 165, 250, 0.1), rgba(74, 222, 128, 0.05) 55%, var(--ari-panel));
-    border: 1px solid var(--ari-border);
-    border-radius: 0.9rem;
-  }
-  .hero-copy { max-width: 38rem; }
-  h1 { margin: 0 0 0.45rem; font-size: 1.55rem; letter-spacing: -0.02em; }
-  .hero-copy p { margin: 0; color: var(--ari-muted); line-height: 1.5; font-size: 0.95rem; }
-  .hero-copy code {
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 0.85em;
-    color: var(--ari-text);
-    background: rgba(255, 255, 255, 0.06);
-    padding: 0.08rem 0.32rem;
-    border-radius: 0.25rem;
-  }
-  .stats {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.85rem;
-  }
-  .stat {
-    background: rgba(13, 15, 20, 0.55);
-    border: 1px solid var(--ari-border);
-    border-radius: 0.65rem;
-    padding: 0.6rem 0.9rem;
-    min-width: 7.4rem;
-  }
-  .stat-val { display: block; font-size: 1.15rem; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--ari-text); }
-  .stat-label { display: block; font-size: 0.75rem; color: var(--ari-muted); margin-top: 0.1rem; }
-
-  .block { margin-bottom: 2rem; }
-  .block-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.6rem;
-    margin-bottom: 0.85rem;
-  }
-  h2 { margin: 0; font-size: 1.12rem; letter-spacing: -0.01em; }
-  .hint { color: var(--ari-muted); font-size: 0.84rem; }
-
-  .recent-grid {
+  .landing-wash {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 100vw;
+    height: 360px;
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(17.5rem, 1fr));
-    gap: 0.65rem;
+    grid-template-columns: repeat(4, 1fr);
+    overflow: hidden;
+    pointer-events: none;
+    z-index: 0;
+    opacity: 0.24;
+    filter: blur(42px) saturate(1.15);
+    mask-image: linear-gradient(to bottom, #000 0%, rgba(0, 0, 0, 0.5) 55%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to bottom, #000 0%, rgba(0, 0, 0, 0.5) 55%, transparent 100%);
   }
-  .recent-card {
+  .landing-wash img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .landing-hero {
+    position: relative;
+    z-index: 2;
+    padding: 36px 0 34px;
+    max-width: 740px;
+  }
+  h1 {
+    margin: 0 0 18px;
+    font-size: 32px;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    line-height: 1.15;
+    color: var(--ink);
+  }
+
+  .hero-search {
+    position: relative;
     display: flex;
     align-items: center;
-    gap: 0.75rem;
-    text-align: left;
-    padding: 0.55rem 0.7rem;
-    background: var(--ari-card);
-    border: 1px solid var(--ari-border);
-    border-radius: 0.65rem;
-    color: var(--ari-text);
+    max-width: 680px;
+  }
+  .search-ic {
+    position: absolute;
+    left: 14px;
+    color: var(--ink-3);
+    pointer-events: none;
+  }
+  .hero-search input {
+    width: 100%;
+    height: 46px;
+    padding: 0 42px 0 42px;
+    border: 0;
+    border-radius: 12px;
+    background: var(--raise);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+    color: var(--ink);
     font: inherit;
+    font-size: 15.5px;
+  }
+  .hero-search input::placeholder { color: var(--ink-3); }
+  .hero-search input:focus {
+    outline: 2px solid rgba(255, 255, 255, 0.45);
+    outline-offset: 1px;
+    background: var(--raise-2);
+  }
+  .kbd-hint {
+    position: absolute;
+    right: 12px;
+    padding: 2px 7px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.07);
+    color: var(--ink-3);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    pointer-events: none;
+  }
+
+  .sugg-list {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    right: 0;
+    z-index: 40;
+    margin: 0;
+    padding: 6px;
+    list-style: none;
+    max-height: 420px;
+    overflow: auto;
+    border-radius: 12px;
+    background: #2b2c32;
+    box-shadow: 0 16px 42px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(255, 255, 255, 0.09);
+  }
+  .sugg-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 7px 9px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
+    text-align: left;
+    text-decoration: none;
     cursor: pointer;
-    transition: border-color 120ms ease, background 120ms ease;
-    min-width: 0;
   }
-  .recent-card:hover { background: var(--ari-card-hover); border-color: var(--ari-accent-dim); }
-  .recent-card.skel { height: 4.4rem; background: var(--ari-card); opacity: 0.5; cursor: default; }
-  .recent-card img, .cover-ph {
-    width: 2.6rem;
-    height: 3.6rem;
+  .sugg-item:hover,
+  .sugg-item.active {
+    background: rgba(255, 255, 255, 0.09);
+  }
+  .sugg-item.direct {
+    padding: 10px 12px;
+    font-weight: 600;
+  }
+  .sugg-th {
+    width: 30px;
+    height: 42px;
+    border-radius: 6px;
     object-fit: cover;
-    border-radius: 0.35rem;
     flex: none;
-    background: var(--ari-surface);
   }
-  .recent-info { min-width: 0; flex: 1; }
-  .recent-title {
+  .sugg-th.ph, .recent-th.ph {
+    display: grid;
+    place-items: center;
     font-weight: 700;
-    font-size: 0.9rem;
+    font-size: 13px;
+    color: rgba(255, 255, 255, 0.85);
+  }
+  .sugg-tx {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .sugg-title {
+    font-size: 14.5px;
+    font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    margin-bottom: 0.25rem;
   }
-  .recent-meta {
+  .sugg-meta {
+    font-size: 12.5px;
+    color: var(--ink-3);
+  }
+  .sugg-empty {
+    padding: 12px;
+    font-size: 13.5px;
+    color: var(--ink-2);
+  }
+
+  .coverage {
+    margin: 12px 0 0;
+    font-size: 13.5px;
+    color: var(--ink-3);
+    line-height: 1.45;
+  }
+
+  .section {
+    position: relative;
+    z-index: 1;
+    margin-bottom: 36px;
+  }
+  .sec-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  h2 {
+    margin: 0;
+    font-size: 19px;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+  }
+
+  .recent-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .recent-row {
     display: flex;
     align-items: center;
-    gap: 0.4rem;
-    font-size: 0.78rem;
-    color: var(--ari-muted);
+    gap: 10px;
+    padding: 8px;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+    min-width: 0;
+    transition: background 100ms ease;
+  }
+  .recent-row:hover {
+    background: var(--raise);
+  }
+  .recent-row:focus-visible,
+  .poster-card:focus-visible,
+  .shelf-switch button:focus-visible {
+    outline: 2px solid rgba(255, 255, 255, 0.5);
+    outline-offset: 2px;
+  }
+  .recent-row.skel {
+    height: 66px;
+    background: var(--raise);
+    opacity: 0.45;
+    cursor: default;
+  }
+  .recent-th {
+    width: 36px;
+    height: 50px;
+    border-radius: 6px;
+    object-fit: cover;
+    flex: none;
+    background: var(--raise);
+  }
+  .recent-info {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .recent-title {
+    font-size: 14px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .recent-sub {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    color: var(--ink-3);
     min-width: 0;
   }
-  .ep-badge {
-    background: rgba(96, 165, 250, 0.16);
-    color: #93c5fd;
-    font-weight: 700;
-    padding: 0.08rem 0.42rem;
-    border-radius: 0.3rem;
+  .recent-ep {
+    color: var(--ink-2);
+    font-weight: 600;
     flex: none;
   }
-  .grp { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .age { margin-left: auto; flex: none; color: var(--ari-faint); }
+  .recent-grp {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .recent-age {
+    margin-left: auto;
+    flex: none;
+    font-variant-numeric: tabular-nums;
+  }
 
-  .shelf-tabs { display: flex; gap: 0.3rem; }
-  .shelf-tabs button {
-    background: var(--ari-card);
-    border: 1px solid var(--ari-border);
-    color: var(--ari-muted);
-    border-radius: 0.45rem;
-    padding: 0.3rem 0.7rem;
+  .shelf-switch {
+    display: inline-flex;
+    gap: 4px;
+    padding: 3px;
+    border-radius: 8px;
+    background: var(--raise);
+  }
+  .shelf-switch button {
+    height: 28px;
+    padding: 0 11px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--ink-2);
     font: inherit;
-    font-size: 0.84rem;
+    font-size: 13px;
     font-weight: 600;
     cursor: pointer;
   }
-  .shelf-tabs button:hover { color: var(--ari-text); background: var(--ari-card-hover); }
-  .shelf-tabs button.active {
-    background: rgba(96, 165, 250, 0.16);
-    border-color: rgba(96, 165, 250, 0.4);
-    color: #dbeafe;
+  .shelf-switch button:hover { color: var(--ink); }
+  .shelf-switch button.active {
+    background: rgba(255, 255, 255, 0.13);
+    color: var(--ink);
   }
 
   .poster-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
-    gap: 0.95rem 0.8rem;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 20px 14px;
   }
   .poster-skel {
     aspect-ratio: 2 / 3;
-    border-radius: 0.6rem;
-    background: var(--ari-card);
-    opacity: 0.5;
+    border-radius: 12px;
+    background: var(--raise);
+    opacity: 0.45;
   }
   .poster-card {
     display: flex;
     flex-direction: column;
-    text-align: left;
-    background: transparent;
-    border: 0;
     padding: 0;
-    color: var(--ari-text);
+    border: 0;
+    background: transparent;
+    color: var(--ink);
     font: inherit;
+    text-align: left;
+    text-decoration: none;
     cursor: pointer;
     min-width: 0;
   }
-  .poster-wrap {
-    position: relative;
+  .poster-art {
     width: 100%;
     aspect-ratio: 2 / 3;
-    border-radius: 0.6rem;
+    border-radius: 12px;
     overflow: hidden;
-    background: var(--cover-tint, var(--ari-card));
-    border: 1px solid var(--ari-border);
-    margin-bottom: 0.45rem;
-    transition: transform 140ms ease, border-color 140ms ease;
+    display: grid;
+    place-items: center;
+    margin-bottom: 8px;
   }
-  .poster-card:hover .poster-wrap {
-    transform: translateY(-2px);
-    border-color: var(--ari-accent-dim);
+  .poster-art img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    transition: opacity 120ms ease;
   }
-  .poster-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .air-pill {
-    position: absolute;
-    right: 0.4rem;
-    bottom: 0.4rem;
-    font-size: 0.72rem;
+  .poster-card:hover .poster-art img { opacity: 0.88; }
+  .poster-init {
+    font-size: 28px;
     font-weight: 700;
-    padding: 0.14rem 0.42rem;
-    border-radius: 0.3rem;
-    background: rgba(10, 12, 16, 0.84);
-    color: #e8e8ea;
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: rgba(255, 255, 255, 0.82);
   }
   .poster-title {
-    font-weight: 700;
-    font-size: 0.88rem;
-    line-height: 1.28;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.3;
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
-  .poster-sub { font-size: 0.76rem; color: var(--ari-muted); margin-top: 0.18rem; }
-  .empty { color: var(--ari-muted); }
+  .poster-meta {
+    margin-top: 3px;
+    font-size: 12.5px;
+    color: var(--ink-3);
+  }
+  .empty {
+    color: var(--ink-2);
+    font-size: 14px;
+  }
+  .retry-link {
+    border: 0;
+    background: transparent;
+    padding: 0 4px;
+    color: var(--ink);
+    font: inherit;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
+  .retry-link:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.5); outline-offset: 2px; border-radius: 4px; }
 
-  @media (max-width: 600px) {
-    .hero { padding: 1rem; }
-    h1 { font-size: 1.3rem; }
-    .poster-grid { grid-template-columns: repeat(auto-fill, minmax(7.6rem, 1fr)); gap: 0.75rem 0.6rem; }
+  @media (pointer: coarse) {
+    .kbd-hint { display: none; }
+  }
+  @media (max-width: 1024px) {
+    .recent-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .poster-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  }
+  @media (max-width: 639px) {
+    .landing-hero { padding: 20px 0 24px; }
+    h1 { font-size: 25px; }
+    .kbd-hint { display: none; }
+    .recent-grid { grid-template-columns: 1fr; gap: 4px; }
+    .recent-row:nth-child(n+7) { display: none; }
+    .poster-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 10px; }
   }
 </style>

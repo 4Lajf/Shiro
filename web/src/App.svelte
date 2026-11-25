@@ -1,146 +1,361 @@
 <script>
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import { RANK_RESOLUTIONS, RANK_SIZE_BANDS } from '@/modules/seasonal/grab/rankPrefs.js'
   import { latestAiredEpisode } from '@/modules/seasonal/grab/airing.js'
   import { releaseHostLabel, releasePageUrl } from '@/modules/seasonal/grab/modalView.js'
-  import { POSSIBLY_INACCURATE_TITLE, possiblyInaccurateBadge, possiblyInaccurateWhy } from '@/modules/seasonal/grab/possiblyInaccurate.js'
-  import { searchShows, fetchMedia, displayTitle, episodeReleases } from './pipeline.js'
+  import { POSSIBLY_INACCURATE_TITLE, possiblyInaccurateBadge, possiblyInaccurateTone, possiblyInaccurateWhy, STALE_REASON, lastSeenDay } from '@/modules/seasonal/grab/possiblyInaccurate.js'
+  import { searchShows, fetchMedia, displayTitle, episodeReleases, standaloneText } from './pipeline.js'
   import { loadWebSettings, saveWebSettings, defaultWebState, customSettingsCount } from './webSettings.js'
-  import { formatBytes, formatDateTime, timeAgo, copyToClipboard, parseDirectAnilistId, formatShowStatus, formatShowType } from './format.js'
+  import {
+    formatBytes, formatDateTime, formatShortDate, copyToClipboard, parseDirectAnilistId,
+    formatShowStatus, formatShowType, magnetUriOf, torrentUrlOf, isMac
+  } from './format.js'
   import ReleaseCard from './ReleaseCard.svelte'
   import BrowseHome from './BrowseHome.svelte'
+  import ContextMenu from './ContextMenu.svelte'
 
-  const RESOLUTIONS = RANK_RESOLUTIONS.map((value) => [value, value ? `${value}p` : 'Any'])
+  const RESOLUTIONS = RANK_RESOLUTIONS.map((value) => [value, value ? `${value}p` : 'Any quality'])
   const SIZE_OPTIONS = [
-    ['', 'No size preference'],
-    ...RANK_SIZE_BANDS.map((v) => [v, v === 'tiny' ? 'Tiny (< 300 MB)' : v === 'mini' ? 'Mini (< 500 MB)' : v === 'standard' ? 'Standard (<= 1.5 GB)' : 'Huge (> 1.5 GB)'])
+    ['', 'No preference'],
+    ...RANK_SIZE_BANDS.map((v) => [v, v === 'tiny' ? 'Tiny (under 300 MB)' : v === 'mini' ? 'Mini (under 500 MB)' : v === 'standard' ? 'Standard (up to 1.5 GB)' : 'Huge (over 1.5 GB)'])
   ]
-  const NYAA_TRACKER = 'http://nyaa.tracker.wf:7777/announce'
+
+  const hasInitialHash = typeof location !== 'undefined' && /^#\/\d+/.test(location.hash)
 
   let webState = loadWebSettings()
   let groupsText = (webState.seasonal.groups || []).join(', ')
   let prefsOpen = false
 
+  // Header search (active on show view)
   let query = ''
   let shows = []
   let searching = false
+  let searchFailed = false
   let pickerOpen = false
   let activePick = -1
+  let headerSearchDoneFor = ''
+  let headerPendingEnter = false
+  let headerSearchSeq = 0
+  let headerSearchInput = null
+  let landingSearchInput = null
 
+  // Show & episode state
   let media = null
   let episode = 1
-  let state = 'idle' // idle | loading | done | error
+  let state = hasInitialHash ? 'loading' : 'idle' // idle | loading | done | error
+  let errorTitle = ''
   let errorText = ''
+  let pendingPick = null // { id, ep } for accurate retry if show fetch fails
   let lookingInfo = null
   let view = null
   let tab = 'main'
+  let tabWasAuto = false
+  let autoTabNotice = ''
   let filterText = ''
   let epGridOpen = false
+  let epRangeIdx = 0
   let mirrorFor = null
+  let MirrorsModalComp = null
+  let coverBroken = false
+  let headerBrokenCovers = {}
   let runId = 0
+  let pickSeq = 0
+
+  // Sticky toolbar, popovers & tab scrolling
+  let barStuck = false
+  let tabsEl = null
+  let tabsFadeLeft = false
+  let tabsFadeRight = false
+  let prefsBtnEl = null
+  let prefsPopEl = null
+  let epGridBtnEl = null
+  let isRefreshing = false
 
   // Raw table sort
   let rawSortKey = 'seeders'
   let rawSortDesc = true
-  let copiedRawHash = ''
+
+  // Custom full-page context menu & toast
+  let ctxMenu = null
+  let lastKeyContextAt = 0
+  let toastText = ''
+  let toastTimer = null
+
+  function showToast (msg, ms = 2800) {
+    toastText = msg
+    clearTimeout(toastTimer)
+    toastTimer = setTimeout(() => { toastText = '' }, ms)
+  }
+
+  function observeSticky (node) {
+    const obs = new IntersectionObserver(
+      ([entry]) => { barStuck = !entry.isIntersecting },
+      { threshold: [1], rootMargin: '-57px 0px 0px 0px' }
+    )
+    obs.observe(node)
+    return {
+      destroy () {
+        obs.disconnect()
+        barStuck = false
+      }
+    }
+  }
+
+  function trackTabOverflow (node) {
+    const update = () => {
+      tabsFadeLeft = node.scrollLeft > 4
+      tabsFadeRight = node.scrollWidth - node.clientWidth - node.scrollLeft > 4
+    }
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null
+    ro?.observe(node)
+    node.addEventListener('scroll', update, { passive: true })
+    requestAnimationFrame(update)
+    return {
+      update,
+      destroy () {
+        ro?.disconnect()
+        node.removeEventListener('scroll', update)
+        tabsFadeLeft = false
+        tabsFadeRight = false
+      }
+    }
+  }
+
+  function sourceHostOf (row) {
+    const host = releaseHostLabel(row)
+    return !host || /\bshiru\b/i.test(host) ? '–' : host
+  }
+
+  function friendlyNzbIndexer (row) {
+    const raw = String(row?.nzb?.indexer || '').trim()
+    if (raw) {
+      const known = { animetosho: 'Anime Tosho', nzbgeek: 'NZBGeek', drunkenslug: 'DrunkenSlug', nzbplanet: 'NZBplanet', abnzb: 'abNZB' }
+      return known[raw.toLowerCase()] || raw
+    }
+    const host = releaseHostLabel(row)
+    return host && !/\bshiru\b/i.test(host) ? host : ''
+  }
 
   $: customCount = customSettingsCount(webState)
   $: airedMax = media ? Math.max(0, latestAiredEpisode(media) || 0) : 0
-  $: maxEpisode = media ? Math.max(1, Number(media.episodes) || airedMax || 1) : 1
+  $: isAiring = media?.status === 'RELEASING'
+  $: isUpcoming = media?.status === 'NOT_YET_RELEASED'
+  $: rawMaxEpisode = media ? Math.max(1, Number(media.episodes) || airedMax || 1) : 1
+  $: maxEpisode = media ? Math.min(5000, Math.max(rawMaxEpisode, episode)) : 1
+  $: isSingleEntry = !!media && rawMaxEpisode === 1 && !isAiring && (media.format === 'MOVIE' || media.format === 'SPECIAL' || media.format === 'OVA')
+  $: isUnaired = !!media && (isUpcoming || (isAiring && airedMax > 0 && episode > airedMax))
   $: list = view?.list
-  $: tabs = list
-    ? [
-        { id: 'main', label: 'Recommended', rows: [...(list.results || []), ...(list.unmeasuredResults || [])] },
-        { id: 'usenet', label: 'Usenet', rows: list.usenetResults || [] },
-        { id: 'private', label: 'Private', rows: list.privateResults || [] },
-        { id: 'foreign', label: 'Other language', rows: list.foreignResults || [] },
-        { id: 'possible', label: POSSIBLY_INACCURATE_TITLE, rows: list.possibleResults || [] },
-        { id: 'dead', label: 'Unseeded', rows: list.deadResults || [] },
-        { id: 'raw', label: 'All releases', rows: list.rawResults || [] }
-      ].filter((t) => t.id === 'main' || t.rows.length)
-    : []
-  $: if (tabs.length && !tabs.some((t) => t.id === tab)) tab = 'main'
 
   $: filterNorm = filterText.trim().toLowerCase()
-  function matchesFilter (row) {
-    if (!filterNorm) return true
+  function matchesFilter (row, norm) {
+    if (!norm) return true
     const hay = `${row.title || ''} ${row.served?.displayName || ''} ${row.served?.groupName || ''} ${(row.served?.terms || []).map((t) => t.text).join(' ')} ${(row.served?.labels || []).map((l) => l.text).join(' ')}`.toLowerCase()
-    return filterNorm.split(/\s+/).every((part) => hay.includes(part))
+    return norm.split(/\s+/).every((part) => hay.includes(part))
   }
 
-  $: filteredResults = (list?.results || []).filter(matchesFilter)
-  $: filteredUnmeasured = (list?.unmeasuredResults || []).filter(matchesFilter)
-  $: filteredUsenet = (list?.usenetResults || []).filter(matchesFilter)
-  $: filteredPrivate = (list?.privateResults || []).filter(matchesFilter)
-  $: filteredForeign = (list?.foreignResults || []).filter(matchesFilter)
-  $: filteredPossible = (list?.possibleResults || []).filter(matchesFilter)
-  $: filteredDead = (list?.deadResults || []).filter(matchesFilter)
-  $: sortedRaw = [...(list?.rawResults || []).filter(matchesFilter)].sort((a, b) => {
+  $: filteredResults = (list?.results || []).filter((r) => matchesFilter(r, filterNorm))
+  $: filteredUnmeasured = (list?.unmeasuredResults || []).filter((r) => matchesFilter(r, filterNorm))
+  $: filteredUsenet = (list?.usenetResults || []).filter((r) => matchesFilter(r, filterNorm))
+  $: filteredPrivate = (list?.privateResults || []).filter((r) => matchesFilter(r, filterNorm))
+  $: filteredForeign = (list?.foreignResults || []).filter((r) => matchesFilter(r, filterNorm))
+  $: filteredPossible = (list?.possibleResults || []).filter((r) => matchesFilter(r, filterNorm))
+  $: filteredDead = (list?.deadResults || []).filter((r) => matchesFilter(r, filterNorm))
+  $: filteredRaw = (list?.rawResults || []).filter((r) => matchesFilter(r, filterNorm))
+
+  $: tabs = list
+    ? [
+        { id: 'main', label: 'Recommended', all: [...(list.results || []), ...(list.unmeasuredResults || [])], matched: filteredResults.length + filteredUnmeasured.length },
+        { id: 'usenet', label: 'Usenet', all: list.usenetResults || [], matched: filteredUsenet.length },
+        { id: 'private', label: 'Private', all: list.privateResults || [], matched: filteredPrivate.length },
+        { id: 'foreign', label: 'Other language', all: list.foreignResults || [], matched: filteredForeign.length },
+        { id: 'possible', label: POSSIBLY_INACCURATE_TITLE, all: list.possibleResults || [], matched: filteredPossible.length },
+        { id: 'dead', label: 'Unseeded', all: list.deadResults || [], matched: filteredDead.length },
+        { id: 'raw', label: 'All releases', all: list.rawResults || [], matched: filteredRaw.length }
+      ].filter((t) => t.id === 'main' || t.all.length)
+    : []
+  $: if (tabs.length && !tabs.some((t) => t.id === tab)) tab = 'main'
+  $: otherPopulatedTabs = tabs.filter((t) => t.id !== 'main' && t.all.length > 0)
+  $: nonRawPopulatedTabs = otherPopulatedTabs.filter((t) => t.id !== 'raw')
+  $: emptyRecommendedMsg = (() => {
+    if (nonRawPopulatedTabs.length === 1) {
+      const only = nonRawPopulatedTabs[0]
+      if (only.id === 'foreign') return only.all.length === 1 ? 'The only release found is in another language.' : `The ${only.all.length} releases found are in another language.`
+      if (only.id === 'dead') return only.all.length === 1 ? 'The only release found has no active seeders.' : `The ${only.all.length} releases found have no active seeders.`
+      if (only.id === 'possible') return 'Found releases could not be confirmed for this episode.'
+      if (only.id === 'usenet') return 'Only Usenet releases were found for this episode.'
+      if (only.id === 'private') return 'Only private-tracker releases were found for this episode.'
+    }
+    return 'Downloads were found, but they are set aside under the other tabs (different language, unseeded, or unconfirmed).'
+  })()
+  $: activeTabObj = tabs.find((t) => t.id === tab) || null
+  $: activeTabEmptyByFilter = !!filterNorm && !!activeTabObj && activeTabObj.all.length > 0 && activeTabObj.matched === 0
+
+  $: bestIsNotFirst = tab === 'main' && !filterNorm && filteredResults.length > 1 && filteredResults[0]?.served?.cardType !== 'best' && filteredResults.some((r) => r?.served?.cardType === 'best')
+
+  $: sortedRaw = [...filteredRaw].sort((a, b) => {
     const dir = rawSortDesc ? -1 : 1
-    if (rawSortKey === 'source') return dir * releaseHostLabel(a).localeCompare(releaseHostLabel(b))
+    if (rawSortKey === 'source') return dir * sourceHostOf(a).localeCompare(sourceHostOf(b))
     if (rawSortKey === 'name') return dir * String(a.title || '').localeCompare(String(b.title || ''))
     if (rawSortKey === 'date') return dir * ((a.date?.getTime?.() || 0) - (b.date?.getTime?.() || 0))
-    return dir * ((Number(a[rawSortKey]) || -1) - (Number(b[rawSortKey]) || -1))
+    const av = a[rawSortKey] != null ? Number(a[rawSortKey]) : -1
+    const bv = b[rawSortKey] != null ? Number(b[rawSortKey]) : -1
+    return dir * (av - bv)
   })
 
-  // Episode picker pills (windowed cleanly for very long shows like One Piece)
-  $: epWindow = (() => {
-    if (maxEpisode <= 60) return { start: 1, end: maxEpisode }
-    const half = 25
-    let start = Math.max(1, episode - half)
-    let end = Math.min(maxEpisode, start + 50)
-    start = Math.max(1, end - 50)
-    return { start, end }
+  // Lookup map from row key -> row object for document-level right-click handling
+  $: rowLookup = (() => {
+    const map = new Map()
+    if (!list) return map
+    for (const grp of [list.results, list.unmeasuredResults, list.usenetResults, list.privateResults, list.foreignResults, list.possibleResults, list.deadResults, list.rawResults]) {
+      for (const r of grp || []) {
+        const k = r.key || r.hash || r.title || ''
+        if (k && !map.has(k)) map.set(k, r)
+      }
+    }
+    return map
   })()
-  $: epNumbers = Array.from({ length: epWindow.end - epWindow.start + 1 }, (_, i) => epWindow.start + i)
 
+  // Episode grid range tabs (for > 100 episodes)
+  $: epRanges = (() => {
+    const out = []
+    for (let s = 1; s <= maxEpisode; s += 100) {
+      out.push({ start: s, end: Math.min(maxEpisode, s + 99) })
+    }
+    return out
+  })()
+  $: if (epRangeIdx >= epRanges.length) epRangeIdx = 0
+  $: epNumbers = epRanges[epRangeIdx]
+    ? Array.from({ length: epRanges[epRangeIdx].end - epRanges[epRangeIdx].start + 1 }, (_, i) => epRanges[epRangeIdx].start + i)
+    : []
+
+  function toggleEpGrid () {
+    epGridOpen = !epGridOpen
+    if (epGridOpen) {
+      epRangeIdx = Math.floor((episode - 1) / 100)
+      tick().then(() => {
+        const activeBtn = document.querySelector('.ep-pop .ep-grid button.active') || document.querySelector('.ep-pop .ep-grid button')
+        activeBtn?.focus({ preventScroll: true })
+      })
+    }
+  }
+
+  $: primaryTitle = media ? displayTitle(media, webState) : ''
   $: altTitle = (() => {
     if (!media?.title) return ''
-    const primary = displayTitle(media, webState)
     const other = webState.app.titleLang === 'romaji' ? media.title.english : media.title.romaji
-    return other && other !== primary ? other : ''
+    return other && other !== primaryTitle ? other : ''
   })()
+  $: showFactsLine = (() => {
+    if (!media) return ''
+    const parts = []
+    if (media.format) parts.push(formatShowType(media.format))
+    if (media.seasonYear) parts.push(String(media.seasonYear))
+    if (media.episodes) parts.push(`${media.episodes} ${media.episodes === 1 ? 'episode' : 'episodes'}`)
+    if (isAiring) {
+      if (airedMax > 0) parts.push(`episode ${airedMax} is the latest`)
+    } else if (media.status) {
+      const st = formatShowStatus(media.status)
+      if (st) parts.push(st)
+    }
+    return parts.join(', ')
+  })()
+
+  $: if (typeof document !== 'undefined') {
+    document.title = media
+      ? `${primaryTitle}${isSingleEntry ? '' : ` — Episode ${episode}`} · Anime Release Index`
+      : 'Anime Release Index'
+  }
 
   function sortRaw (key) {
     if (rawSortKey === key) rawSortDesc = !rawSortDesc
     else { rawSortKey = key; rawSortDesc = key !== 'name' && key !== 'source' }
   }
 
+  function possibleReasonOf (row) {
+    const rawReason = row.rejectReason
+    const rawBadge = possiblyInaccurateBadge(rawReason)
+    let badge = rawBadge
+    let why = standaloneText(possiblyInaccurateWhy(rawReason, row.uncertainties, row))
+    if (rawReason === STALE_REASON && row.lastSeenAt) {
+      const day = lastSeenDay(row.lastSeenAt)
+      if (day) {
+        const missingReason = !row.staleReason || /no longer found|missing|gone/i.test(String(row.staleReason))
+        badge = missingReason ? `Not seen since ${day}` : `Not picked since ${day}`
+        // Avoid repeating the day directly beneath the chip
+        if (!row.staleReason) {
+          why = ''
+        } else {
+          why = why.replace(new RegExp(`^Previously picked on ${day.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.?\\s*`, 'i'), '')
+          if (why) why = why.charAt(0).toUpperCase() + why.slice(1)
+        }
+      }
+    }
+    return { badge, rawBadge, why, cls: possiblyInaccurateTone(rawReason) }
+  }
+
+  async function executeHeaderSearch (q) {
+    const seq = ++headerSearchSeq
+    searching = true
+    searchFailed = false
+    try {
+      const res = await searchShows(q, webState)
+      if (seq !== headerSearchSeq || query.trim() !== q) return
+      shows = res
+      headerSearchDoneFor = q
+      if (headerPendingEnter) {
+        headerPendingEnter = false
+        if (res.length) {
+          pickerOpen = false
+          pick(res[0])
+          return
+        }
+      }
+      pickerOpen = true
+    } catch {
+      if (seq !== headerSearchSeq || query.trim() !== q) return
+      shows = []
+      headerSearchDoneFor = q
+      searchFailed = true
+      headerPendingEnter = false
+      pickerOpen = true
+    } finally {
+      if (seq === headerSearchSeq) searching = false
+    }
+  }
+
   let searchTimer = null
-  function onQuery () {
+  function onHeaderQuery () {
     clearTimeout(searchTimer)
     activePick = -1
+    headerPendingEnter = false
+    searchFailed = false
     const q = query.trim()
     if (!q) {
       shows = []
       pickerOpen = false
       searching = false
+      headerSearchDoneFor = ''
       return
     }
     const directId = parseDirectAnilistId(q)
     if (directId) {
       shows = []
-      pickerOpen = false
+      pickerOpen = true
       searching = false
+      headerSearchDoneFor = q
       return
     }
+    if (headerSearchDoneFor !== q) shows = []
     searching = true
-    searchTimer = setTimeout(async () => {
-      try {
-        shows = await searchShows(q, webState)
-        pickerOpen = shows.length > 0
-      } catch {
-        shows = []
-        pickerOpen = false
-      } finally {
-        searching = false
-      }
-    }, 260)
+    pickerOpen = true
+    searchTimer = setTimeout(() => executeHeaderSearch(q), 240)
   }
 
-  function onSearchKeydown (e) {
+  function onHeaderKeydown (e) {
     if (e.key === 'Escape') {
       pickerOpen = false
+      headerPendingEnter = false
+      e.currentTarget.blur()
       return
     }
     if (e.key === 'ArrowDown' && shows.length) {
@@ -157,22 +372,36 @@
     }
     if (e.key === 'Enter') {
       e.preventDefault()
-      const directId = parseDirectAnilistId(query)
+      const q = query.trim()
+      if (!q) return
+      const directId = parseDirectAnilistId(q)
       if (directId) {
+        pickerOpen = false
         pick({ id: directId })
         return
       }
-      if (pickerOpen && shows.length) {
+      if (headerSearchDoneFor === q && shows.length) {
+        pickerOpen = false
         pick(shows[activePick >= 0 ? activePick : 0])
+      } else {
+        clearTimeout(searchTimer)
+        headerPendingEnter = true
+        executeHeaderSearch(q)
       }
     }
   }
 
   function goHome () {
     runId++
+    pickSeq++
     media = null
     view = null
+    tab = 'main'
+    tabWasAuto = false
+    autoTabNotice = ''
+    pendingPick = null
     state = 'idle'
+    errorTitle = ''
     errorText = ''
     lookingInfo = null
     filterText = ''
@@ -180,37 +409,86 @@
     shows = []
     pickerOpen = false
     epGridOpen = false
+    prefsOpen = false
     if (location.hash) history.pushState(null, '', location.pathname + location.search)
   }
 
-  async function pick (show, ep = null) {
+  async function pick (show, ep = null, { fromRecent = false, replaceUrl = false } = {}) {
+    const seq = ++pickSeq
+    pendingPick = { id: show.id, ep, fromRecent }
     pickerOpen = false
     activePick = -1
     filterText = ''
+    query = ''
     lookingInfo = null
+    epGridOpen = false
+    coverBroken = false
+    if (media?.id !== show.id) {
+      media = null
+      view = null
+      tab = 'main'
+      tabWasAuto = false
+    }
+    isRefreshing = false
     state = 'loading'
+    errorTitle = ''
     errorText = ''
     try {
-      media = await fetchMedia(show.id)
-      if (!media) throw new Error('AniList has no anime with that ID.')
-      query = displayTitle(media, webState)
-      const defaultEp = Math.max(1, latestAiredEpisode(media) || 1)
-      episode = ep != null ? Math.max(1, Number(ep) || 1) : defaultEp
-      await run()
-    } catch (e) {
+      const fetched = await fetchMedia(show.id)
+      if (seq !== pickSeq) return
+      if (!fetched) {
+        media = null
+        view = null
+        pendingPick = null
+        state = 'error'
+        errorTitle = 'Show not found'
+        errorText = `AniList has no anime with ID ${show.id}.`
+        return
+      }
+      media = fetched
+      const fetchedAired = Math.max(0, latestAiredEpisode(fetched) || 0)
+      const fetchedCap = Math.max(1, Number(fetched.episodes) || fetchedAired || 1)
+      // Smart episode default: airing shows open latest aired episode; finished/other shows start at Episode 1.
+      const defaultEp = fetched.status === 'RELEASING' ? Math.max(1, fetchedAired || 1) : 1
+      const requested = ep != null ? Math.max(1, Math.floor(Number(ep) || 1)) : defaultEp
+      // Keep ahead-of-AniList recent arrivals up to +2; clamp wild URL episodes cleanly.
+      const maxAllowed = fetched.episodes
+        ? (fromRecent ? fetchedCap + 2 : fetchedCap)
+        : Math.max(fetchedAired + 2, 2000)
+      const clamped = Math.min(maxAllowed, requested)
+      // Only replace history when an explicit out-of-range episode was clamped (in-app picks push so Back returns to Browse).
+      const wasNormalized = ep != null && clamped !== requested
+      episode = clamped
+      pendingPick = null
+      await run({ replaceUrl: replaceUrl || wasNormalized })
+    } catch {
+      if (seq !== pickSeq) return
       state = 'error'
-      errorText = String(e?.message || e)
+      errorTitle = 'Could not load show'
+      errorText = 'AniList is not answering right now. Try again in a moment.'
     }
   }
 
-  async function run ({ fresh = false } = {}) {
+  async function run ({ fresh = false, keepView = false, replaceUrl = false } = {}) {
     if (!media) return
     const id = ++runId
-    state = 'loading'
+    isRefreshing = keepView && !!view
+    if (tabWasAuto) {
+      tab = 'main'
+      tabWasAuto = false
+    }
+    if (!isRefreshing) {
+      view = null
+      state = 'loading'
+    }
     lookingInfo = null
+    errorTitle = ''
     errorText = ''
     const targetHash = `#/${media.id}/${episode}`
-    if (location.hash !== targetHash) location.hash = targetHash
+    if (location.hash !== targetHash) {
+      if (replaceUrl) history.replaceState(null, '', `${location.pathname}${location.search}${targetHash}`)
+      else history.pushState(null, '', `${location.pathname}${location.search}${targetHash}`)
+    }
     try {
       const got = await episodeReleases(media, episode, webState, {
         fresh,
@@ -220,987 +498,2290 @@
       if (id !== runId) return
       view = got
       lookingInfo = null
+      isRefreshing = false
+      autoTabNotice = ''
+      // When Recommended is empty on an aired episode and exactly one non-raw tab has releases (e.g. Other language),
+      // land directly on that release instead of an empty tab, with an honest one-line explanation above it.
+      if (tab === 'main' && !isUnaired && (got.status === 'ok' || got.status === 'none')) {
+        const l = got.list
+        const mainEmpty = !(l?.results?.length || l?.unmeasuredResults?.length)
+        if (mainEmpty) {
+          const candidates = [
+            ['usenet', l?.usenetResults?.length || 0, 'Only Usenet releases were found'],
+            ['private', l?.privateResults?.length || 0, 'Only private-tracker releases were found'],
+            ['foreign', l?.foreignResults?.length || 0, (l?.foreignResults?.length || 0) === 1 ? 'The only release found is in another language' : `The ${l?.foreignResults?.length} releases found are in another language`],
+            ['possible', l?.possibleResults?.length || 0, 'Found releases could not be confirmed for this episode'],
+            ['dead', l?.deadResults?.length || 0, (l?.deadResults?.length || 0) === 1 ? 'The only release found has no active seeders' : `The ${l?.deadResults?.length} releases found have no active seeders`]
+          ].filter(([, count]) => count > 0)
+          if (candidates.length === 1) {
+            tab = /** @type {string} */ (candidates[0][0])
+            tabWasAuto = true
+            const reasonText = String(candidates[0][2])
+            autoTabNotice = `No recommended releases${isSingleEntry ? '' : ` for episode ${episode}`} — ${reasonText.charAt(0).toLowerCase()}${reasonText.slice(1)}.`
+          }
+        }
+      }
       state = 'done'
-    } catch (e) {
+    } catch {
       if (id !== runId) return
       lookingInfo = null
+      isRefreshing = false
       state = 'error'
-      errorText = String(e?.message || e)
+      errorTitle = 'Could not load releases'
+      errorText = 'The release index did not answer. Check your connection and try again.'
     }
   }
 
-  function selectEpisode (n) {
-    const next = Math.min(maxEpisode, Math.max(1, Math.floor(Number(n) || 1)))
+  function selectEpisode (n, inputEl = null) {
+    const raw = String(n ?? '').trim()
+    const num = Number(raw)
+    if (!raw || !Number.isFinite(num)) {
+      if (inputEl) inputEl.value = String(episode)
+      epGridOpen = false
+      return
+    }
+    const next = Math.min(maxEpisode, Math.max(1, Math.floor(num)))
+    if (inputEl) inputEl.value = String(next)
+    epGridOpen = false
     if (next !== episode) {
       episode = next
       run()
     }
   }
 
+  function retryError () {
+    if (pendingPick) pick({ id: pendingPick.id }, pendingPick.ep, { fromRecent: pendingPick.fromRecent, replaceUrl: true })
+    else if (media) run({ fresh: true })
+    else goHome()
+  }
+
+  function prefersReducedMotion () {
+    return !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  }
+
+  function selectTab (id, { focus = false } = {}) {
+    tab = id
+    tabWasAuto = false
+    autoTabNotice = ''
+    tick().then(() => {
+      if (id === 'main' && tabsEl) {
+        tabsEl.scrollTo({ left: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
+      }
+      const btn = tabsEl?.querySelector(`[data-tab="${id}"]`)
+      if (btn) {
+        if (id !== 'main') btn.scrollIntoView({ inline: 'center', block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
+        if (focus) btn.focus({ preventScroll: true })
+      }
+    })
+  }
+
+  function onTabKeydown (e) {
+    if (!tabs.length) return
+    const idx = tabs.findIndex((t) => t.id === tab)
+    let nextIdx = -1
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length
+    else if (e.key === 'Home') nextIdx = 0
+    else if (e.key === 'End') nextIdx = tabs.length - 1
+    if (nextIdx >= 0) {
+      e.preventDefault()
+      selectTab(tabs[nextIdx].id, { focus: true })
+    }
+  }
+
+  function openAllReleasesTab () {
+    selectTab('raw')
+    tick().then(() => {
+      tabsEl?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest' })
+    })
+  }
+
   function updatePrefs (patchSeasonal = {}, patchApp = {}) {
+    const affectsRank = Object.keys(patchSeasonal).length > 0 || 'preferDubs' in patchApp
     webState = {
       seasonal: { ...webState.seasonal, ...patchSeasonal },
       app: { ...webState.app, ...patchApp }
     }
     saveWebSettings(webState)
-    if (media && Object.keys(patchApp).includes('titleLang')) {
-      query = displayTitle(media, webState)
-    }
-    if (media) run()
+    if (media && affectsRank) run({ keepView: true })
   }
 
   function onGroupsChange () {
     const groups = groupsText.split(',').map((g) => g.trim()).filter(Boolean)
+    const prev = (webState.seasonal.groups || []).join(', ')
+    if (groups.join(', ') === prev) return
     updatePrefs({ groups })
+  }
+
+  function closePrefs ({ restoreFocus = false } = {}) {
+    if (!prefsOpen) return
+    onGroupsChange()
+    prefsOpen = false
+    if (restoreFocus) prefsBtnEl?.focus({ preventScroll: true })
+  }
+
+  function togglePrefs () {
+    if (prefsOpen) {
+      closePrefs()
+    } else {
+      prefsOpen = true
+      tick().then(() => {
+        prefsPopEl?.querySelector('.prefs-fields select, .prefs-fields input')?.focus({ preventScroll: true })
+      })
+    }
   }
 
   function resetPrefs () {
     webState = defaultWebState()
     groupsText = (webState.seasonal.groups || []).join(', ')
     saveWebSettings(webState)
-    if (media) {
-      query = displayTitle(media, webState)
-      run()
-    }
+    if (media) run({ keepView: true })
   }
 
-  function magnetOf (row) {
-    return /^[0-9a-f]{40}$/i.test(String(row?.hash || ''))
-      ? `magnet:?xt=urn:btih:${row.hash}&dn=${encodeURIComponent(row.title || '')}&tr=${encodeURIComponent(NYAA_TRACKER)}`
-      : ''
+  async function openMirrors (row) {
+    if (!row) return
+    if (!MirrorsModalComp) {
+      try {
+        const mod = await import('./MirrorsModal.svelte')
+        MirrorsModalComp = mod.default
+      } catch {
+        mirrorFor = null
+        showToast('Could not open website links. Reload the page and try again.')
+        return
+      }
+    }
+    mirrorFor = row
   }
 
-  async function copyRawMagnet (row) {
-    const m = magnetOf(row)
-    if (m && await copyToClipboard(m)) {
-      copiedRawHash = row.hash
-      setTimeout(() => { if (copiedRawHash === row.hash) copiedRawHash = '' }, 1600)
+  async function copyWithToast (text, okLabel) {
+    const ok = await copyToClipboard(text)
+    showToast(ok ? okLabel : 'Could not copy to clipboard')
+  }
+
+  function onMagnetClick () {
+    const isCoarse = window.matchMedia?.('(pointer: coarse)').matches
+    showToast(isCoarse
+      ? 'Opening in your torrent app… Nothing opened? Tap ⋯ to copy the magnet.'
+      : 'Opening in your torrent app… Nothing opened? Right-click to copy the magnet.',
+      5000
+    )
+  }
+
+  // ---- Full-page custom context menu builders ----
+  function buildRowMenu (row, { isPrivate = false } = {}) {
+    const title = row.served?.displayName || row.title || 'Release'
+    const grp = row.served?.groupName || row.privateTracker || ''
+    const header = grp ? { title: grp, sub: title } : { title }
+    const pageUrl = releasePageUrl(row)
+
+    if (isPrivate || row.privateTracker) {
+      const items = []
+      if (pageUrl) items.push({ label: 'Open listing page', action: () => window.open(pageUrl, '_blank', 'noopener,noreferrer') })
+      items.push({ label: 'Copy release title', action: () => copyWithToast(row.title || title, 'Release title copied') })
+      return { header, items }
     }
+
+    if (row.kind === 'nzb') {
+      const nzbId = row.nzb?.id ? String(row.nzb.id) : ''
+      const idx = friendlyNzbIndexer(row)
+      const items = [
+        { label: 'Open listing page', disabled: !pageUrl, action: () => pageUrl && window.open(pageUrl, '_blank', 'noopener,noreferrer') },
+        { label: idx ? `Copy ${idx} post ID` : 'Copy post ID', disabled: !nzbId, action: () => copyWithToast(nzbId, idx ? `${idx} post ID copied` : 'Post ID copied') },
+        { sep: true },
+        { label: 'Copy release title', action: () => copyWithToast(row.title || title, 'Release title copied') }
+      ]
+      return { header, items }
+    }
+
+    const magnet = magnetUriOf(row)
+    const torrent = torrentUrlOf(row)
+    const hash = /^[0-9a-f]{40}$/i.test(String(row.hash || '')) ? row.hash : ''
+    const canMirrors = !!(hash || row.mirrors?.length || row.toshoUrl)
+
+    const items = [
+      { label: 'Open magnet', disabled: !magnet, action: () => { if (magnet) { location.href = magnet; onMagnetClick() } } },
+      { label: 'Copy magnet', disabled: !magnet, action: () => copyWithToast(magnet, 'Magnet copied') },
+      { sep: true },
+      { label: 'Download .torrent', disabled: !torrent, action: () => torrent && window.open(torrent, '_blank', 'noopener,noreferrer') },
+      { label: 'Copy .torrent link', disabled: !torrent, action: () => copyWithToast(torrent, '.torrent link copied') },
+      { label: 'Website links…', disabled: !canMirrors, action: () => openMirrors(row) },
+      { label: 'Open listing page', disabled: !pageUrl, action: () => pageUrl && window.open(pageUrl, '_blank', 'noopener,noreferrer') },
+      { sep: true },
+      { label: 'Copy release title', action: () => copyWithToast(row.title || title, 'Release title copied') },
+      { label: 'Copy infohash', disabled: !hash, action: () => copyWithToast(hash, 'Infohash copied') }
+    ]
+    return { header, items }
+  }
+
+  function openRowMenu (row, x, y, opts = {}) {
+    ctxMenu = { x, y, alignRight: !!opts.alignRight, focusFirst: !!opts.focusFirst, ...buildRowMenu(row, opts) }
+  }
+
+  function pointInSelection (x, y) {
+    const sel = window.getSelection?.()
+    if (!sel || sel.isCollapsed || !sel.toString().trim()) return null
+    try {
+      for (let i = 0; i < sel.rangeCount; i++) {
+        const rects = sel.getRangeAt(i).getClientRects()
+        for (const r of rects) {
+          if (x >= r.left - 4 && x <= r.right + 4 && y >= r.top - 4 && y <= r.bottom + 4) {
+            return sel.toString()
+          }
+        }
+      }
+    } catch {}
+    return null
+  }
+
+  function onGlobalContextMenu (e) {
+    const target = /** @type {HTMLElement | null} */ (e.target)
+    if (!target || target.closest('.ctx-layer')) return
+
+    const isCoarse = window.matchMedia?.('(pointer: coarse)').matches
+    // Keyboard context menu (Shift+F10 / ContextMenu key) sends pointerType '' or button -1/65535 or (0,0); touch long-press sends pointerType 'touch' with real coords.
+    const isKeyboard = (e.clientX === 0 && e.clientY === 0) ||
+      e.button < 0 ||
+      e.button === 65535 ||
+      (typeof PointerEvent !== 'undefined' && e instanceof PointerEvent && e.pointerType === '') ||
+      (Date.now() - lastKeyContextAt < 400)
+
+    // Shift + right-click (including macOS Shift + Ctrl + click) bypasses to native browser menu; Shift+F10 still opens custom menu.
+    if (e.shiftKey && !isKeyboard) return
+    let x = e.clientX
+    let y = e.clientY
+    if (isKeyboard && document.activeElement) {
+      const r = document.activeElement.getBoundingClientRect()
+      x = r.left + Math.min(24, r.width / 2)
+      y = r.bottom + 4
+    }
+
+    // Number inputs keep the native menu so spinbuttons/paste stay predictable
+    if (target.closest('input[type="number"]')) return
+
+    // 1. Text / search inputs & textareas only (skip on coarse touch so native editing works)
+    const input = target.closest('input[type="text"], input[type="search"], textarea')
+    if (input && !input.hasAttribute('disabled') && !input.hasAttribute('readonly')) {
+      if (isCoarse) return
+      e.preventDefault()
+      const el = /** @type {HTMLInputElement} */ (input)
+      const hasSel = (el.selectionEnd ?? 0) > (el.selectionStart ?? 0)
+      const selected = hasSel ? el.value.slice(el.selectionStart, el.selectionEnd) : ''
+      const pasteKey = isMac() ? 'Cmd+V' : 'Ctrl+V'
+      ctxMenu = {
+        x, y, focusFirst: isKeyboard,
+        items: [
+          {
+            label: 'Cut',
+            disabled: !hasSel,
+            action: async () => {
+              if (!hasSel) return
+              const selStart = el.selectionStart
+              const selEnd = el.selectionEnd
+              await copyToClipboard(selected)
+              el.focus()
+              if (selStart != null && selEnd != null) el.setSelectionRange(selStart, selEnd)
+              if (!document.execCommand?.('delete')) {
+                el.setRangeText('', selStart ?? 0, selEnd ?? 0, 'start')
+              }
+              el.dispatchEvent(new Event('input', { bubbles: true }))
+              el.dispatchEvent(new Event('change', { bubbles: true }))
+              showToast('Cut to clipboard')
+            }
+          },
+          { label: 'Copy', disabled: !hasSel, action: () => copyWithToast(selected, 'Copied') },
+          {
+            label: 'Paste',
+            action: async () => {
+              el.focus()
+              try {
+                if (navigator.clipboard?.readText) {
+                  const text = await navigator.clipboard.readText()
+                  el.focus()
+                  if (!document.execCommand?.('insertText', false, text)) {
+                    el.setRangeText(text, el.selectionStart ?? el.value.length, el.selectionEnd ?? el.value.length, 'end')
+                  }
+                  el.dispatchEvent(new Event('input', { bubbles: true }))
+                  el.dispatchEvent(new Event('change', { bubbles: true }))
+                  return
+                }
+              } catch {}
+              el.focus()
+              showToast(`Press ${pasteKey} to paste`)
+            }
+          },
+          { sep: true },
+          { label: 'Select all', disabled: !el.value, action: () => { el.focus(); el.select() } }
+        ]
+      }
+      return
+    }
+
+    // 2. Selected text (only when click landed on plain selected text, NOT on a link/button/show card; skip on coarse touch)
+    const onInteractiveTarget = !!target.closest('a, button, [data-ctx-show]')
+    if (!isCoarse && !isKeyboard && !onInteractiveTarget) {
+      const selText = pointInSelection(x, y)
+      if (selText) {
+        e.preventDefault()
+        ctxMenu = {
+          x, y,
+          items: [
+            { label: 'Copy', action: () => copyWithToast(selText, 'Copied') },
+            { label: 'Select all', action: () => { const r = document.createRange(); r.selectNodeContents(document.body); const s = window.getSelection(); s.removeAllRanges(); s.addRange(r) } }
+          ]
+        }
+        return
+      }
+    }
+
+    // 3. Release row / Magnet link / Raw table row
+    const rowEl = target.closest('[data-row-key]')
+    if (rowEl) {
+      const row = rowLookup.get(rowEl.getAttribute('data-row-key') || '')
+      if (row) {
+        e.preventDefault()
+        openRowMenu(row, x, y, { isPrivate: rowEl.classList.contains('is-private') || !!row.privateTracker, focusFirst: isKeyboard })
+        return
+      }
+    }
+
+    // 4. Show card / Recent arrival / Search suggestion
+    const showEl = target.closest('[data-ctx-show]')
+    if (showEl) {
+      const showId = Number(showEl.getAttribute('data-ctx-show'))
+      const epAttr = showEl.getAttribute('data-ctx-ep')
+      const epNum = epAttr ? Number(epAttr) : null
+      const title = showEl.getAttribute('data-ctx-title') || `Show #${showId}`
+      if (showId > 0) {
+        e.preventDefault()
+        const url = `${location.origin}${location.pathname}${location.search}#/${showId}${epNum ? `/${epNum}` : ''}`
+        ctxMenu = {
+          x, y, focusFirst: isKeyboard,
+          header: { title, sub: epNum ? `Episode ${epNum}` : undefined },
+          items: [
+            { label: epNum ? `Open episode ${epNum}` : 'Open show', action: () => pick({ id: showId }, epNum, { fromRecent: epNum != null }) },
+            { label: 'Open in new tab', action: () => window.open(url, '_blank', 'noopener,noreferrer') },
+            { sep: true },
+            { label: 'Copy link', action: () => copyWithToast(url, 'Link copied') }
+          ]
+        }
+        return
+      }
+    }
+
+    // On coarse touch devices, never hijack links or plain page background (preserve native long-press text selection & link sheets)
+    if (isCoarse) return
+
+    // 5. External link (AniList, MyAnimeList, mirrors, footer, etc.)
+    const linkEl = target.closest('a[href^="http"]')
+    if (linkEl) {
+      const href = linkEl.getAttribute('href')
+      if (href) {
+        e.preventDefault()
+        ctxMenu = {
+          x, y, focusFirst: isKeyboard,
+          items: [
+            { label: 'Open link in new tab', action: () => window.open(href, '_blank', 'noopener,noreferrer') },
+            { label: 'Copy link address', action: () => copyWithToast(href, 'Link copied') }
+          ]
+        }
+        return
+      }
+    }
+
+    // 6. Page background
+    e.preventDefault()
+    const inOverlay = !!mirrorFor || !!target.closest('.prefs-pop, .dialog, .ep-pop, .backdrop, .sheet-backdrop')
+    const items = []
+    if (media && !inOverlay) {
+      items.push({ label: 'Refresh releases', action: () => run({ fresh: true }) })
+    }
+    items.push({ label: 'Copy page link', action: () => copyWithToast(location.href, 'Page link copied') })
+    if (!inOverlay) {
+      items.push({ label: prefsOpen ? 'Close preferences' : 'Preferences', action: togglePrefs })
+    }
+    ctxMenu = { x, y, focusFirst: isKeyboard, items, hint: 'Shift + right-click for browser menu' }
   }
 
   function fromHash () {
     const m = /^#\/(\d+)(?:\/(\d+))?/.exec(location.hash)
     if (!m) {
-      if (media) goHome()
+      if (media || state !== 'idle') goHome()
       return
     }
     const id = Number(m[1])
     const ep = m[2] ? Number(m[2]) : null
     if (media?.id === id && (ep == null || ep === episode)) return
-    pick({ id }, ep)
+    pick({ id }, ep, { replaceUrl: true })
   }
 
-  function onDocClick (e) {
-    if (!e.target?.closest?.('.picker')) pickerOpen = false
+  function onGlobalClick (e) {
+    const t = e.target
+    if (t?.closest?.('.ctx-layer')) return
+    if (!t?.closest?.('.hdr-search')) pickerOpen = false
+    if (!t?.closest?.('.ep-grid-wrap')) epGridOpen = false
+    if (!t?.closest?.('.prefs-wrap')) closePrefs()
+  }
+
+  function onGlobalKeydown (e) {
+    if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+      lastKeyContextAt = Date.now()
+      return
+    }
+    if (e.key === 'Escape') {
+      if (ctxMenu) return
+      if (prefsOpen) closePrefs({ restoreFocus: true })
+      if (epGridOpen) {
+        epGridOpen = false
+        epGridBtnEl?.focus({ preventScroll: true })
+      }
+      if (pickerOpen) pickerOpen = false
+      return
+    }
+    if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const tag = document.activeElement?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      e.preventDefault()
+      if (headerSearchInput) headerSearchInput.focus()
+      else if (landingSearchInput) landingSearchInput.focus()
+    }
   }
 
   onMount(() => {
     fromHash()
     window.addEventListener('hashchange', fromHash)
-    document.addEventListener('click', onDocClick)
+    document.addEventListener('click', onGlobalClick)
+    document.addEventListener('contextmenu', onGlobalContextMenu)
+    window.addEventListener('keydown', onGlobalKeydown)
     return () => {
       window.removeEventListener('hashchange', fromHash)
-      document.removeEventListener('click', onDocClick)
+      document.removeEventListener('click', onGlobalClick)
+      document.removeEventListener('contextmenu', onGlobalContextMenu)
+      window.removeEventListener('keydown', onGlobalKeydown)
     }
   })
+
+  $: headerDirectId = parseDirectAnilistId(query)
 </script>
 
 <div class='shell'>
   <header class='topbar'>
-    <div class='topbar-inner'>
-      <button type='button' class='brand' on:click={goHome} title='Back to browse'>
-        <svg class='brand-mark' viewBox='0 0 32 32' aria-hidden='true'>
-          <rect width='32' height='32' rx='8' fill='#181c24' />
-          <path d='M8 10h16v3H8zm0 5.5h11v3H8zm0 5.5h14v3H8z' fill='#60a5fa' />
-          <circle cx='23.5' cy='17' r='2.6' fill='#4ade80' />
+    <div class='wrap topbar-inner'>
+      <button type='button' class='brand' on:click={goHome} title='Anime Release Index'>
+        <svg class='brand-mark' viewBox='0 0 32 32' width='26' height='26' aria-hidden='true'>
+          <rect width='32' height='32' rx='8' fill='#26272c' />
+          <rect x='7' y='8' width='18' height='3.2' rx='1.6' fill='#ecebe7' />
+          <rect x='7' y='14.4' width='12' height='3.2' rx='1.6' fill='#adada9' />
+          <rect x='7' y='20.8' width='7' height='3.2' rx='1.6' fill='#7c7d82' />
         </svg>
         <span class='brand-name'>Anime Release Index</span>
       </button>
 
-      <div class='picker'>
-        <input
-          class='search-input'
-          type='search'
-          placeholder='Search anime title or paste AniList ID / URL…'
-          bind:value={query}
-          on:input={onQuery}
-          on:keydown={onSearchKeydown}
-          on:focus={() => { pickerOpen = shows.length > 0 }}
-          aria-label='Search anime'
-          autocomplete='off'
-          spellcheck='false'
-        />
-        {#if searching}
-          <span class='search-spin' aria-hidden='true'>…</span>
-        {/if}
-        {#if pickerOpen}
-          <ul class='shows' role='listbox'>
-            {#each shows as show, idx (show.id)}
-              <li
-                role='option'
-                aria-selected={idx === activePick}
-                class:active={idx === activePick}
-                on:mousedown|preventDefault={() => pick(show)}
-              >
-                {#if show.coverImage?.medium}<img src={show.coverImage.medium} alt='' />{/if}
-                <span class='show-title'>{displayTitle(show, webState)}</span>
-                <span class='show-facts'>
-                  {formatShowType(show.format) || '–'} · {show.seasonYear || '–'} · {show.episodes ?? '–'} ep
-                </span>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-      </div>
-
-      <button
-        type='button'
-        class='prefs-btn'
-        class:open={prefsOpen}
-        on:click={() => { prefsOpen = !prefsOpen }}
-        aria-expanded={prefsOpen}
-      >
-        Preferences{#if customCount}<span class='prefs-badge'>{customCount}</span>{/if}
-      </button>
-    </div>
-
-    {#if prefsOpen}
-      <div class='prefs-drawer'>
-        <div class='prefs-grid'>
-          <label class='field'>
-            <span>Preferred resolution</span>
-            <select value={webState.seasonal.resolution ?? '1080'} on:change={(e) => updatePrefs({ resolution: e.currentTarget.value })}>
-              {#each RESOLUTIONS as [value, label]}<option {value}>{label}</option>{/each}
-            </select>
-          </label>
-
-          <label class='field'>
-            <span>Size preference</span>
-            <select value={webState.seasonal.autoGrabSize ?? 'standard'} on:change={(e) => updatePrefs({ autoGrabSize: e.currentTarget.value })}>
-              {#each SIZE_OPTIONS as [value, label]}<option {value}>{label}</option>{/each}
-            </select>
-          </label>
-
-          <label class='field'>
-            <span>Title language</span>
-            <select value={webState.app.titleLang} on:change={(e) => updatePrefs({}, { titleLang: e.currentTarget.value })}>
-              <option value='romaji'>Romaji</option>
-              <option value='english'>English</option>
-            </select>
-          </label>
-
-          <label class='field wide'>
-            <span>Preferred groups (comma separated)</span>
-            <input type='text' bind:value={groupsText} on:change={onGroupsChange} placeholder='SubsPlease, Erai-raws, ASW' />
-          </label>
-
-          <label class='toggle-field'>
-            <input type='checkbox' checked={webState.app.preferDubs} on:change={(e) => updatePrefs({}, { preferDubs: e.currentTarget.checked })} />
-            <span>Prefer English dubs</span>
-          </label>
-
-          <label class='toggle-field'>
-            <input type='checkbox' checked={webState.app.adult === 'hentai'} on:change={(e) => updatePrefs({}, { adult: e.currentTarget.checked ? 'hentai' : 'none' })} />
-            <span>Include adult / NSFW releases</span>
-          </label>
-        </div>
-        <div class='prefs-foot'>
-          <span class='prefs-note'>Ranking runs locally in your browser from the episode's complete index list.</span>
-          {#if customCount}
-            <button type='button' class='reset-btn' on:click={resetPrefs}>Reset defaults</button>
+      {#if media || state === 'error' || state === 'loading'}
+        <div class='hdr-search'>
+          <svg class='hdr-search-ic' viewBox='0 0 18 18' width='15' height='15' fill='none' stroke='currentColor' stroke-width='1.7' aria-hidden='true'>
+            <circle cx='8' cy='8' r='5.4' /><path d='m12.2 12.2 3.5 3.5' stroke-linecap='round' />
+          </svg>
+          <input
+            bind:this={headerSearchInput}
+            type='search'
+            role='combobox'
+            aria-expanded={pickerOpen}
+            aria-controls='header-suggestions'
+            aria-activedescendant={pickerOpen && activePick >= 0 ? `hdr-sug-${activePick}` : undefined}
+            aria-autocomplete='list'
+            placeholder='Search anime or paste AniList link…'
+            bind:value={query}
+            on:input={onHeaderQuery}
+            on:keydown={onHeaderKeydown}
+            on:focus={() => { if (query.trim() && (shows.length || headerDirectId || headerSearchDoneFor || searchFailed)) pickerOpen = true }}
+            aria-label='Search anime'
+            autocomplete='off'
+            spellcheck='false'
+          />
+          {#if pickerOpen}
+            <ul id='header-suggestions' class='hdr-sugg' role='listbox'>
+              {#if headerDirectId}
+                <li role='presentation'>
+                  <a
+                    href='#/{headerDirectId}'
+                    role='option'
+                    aria-selected='true'
+                    class='hdr-sugg-item active'
+                    data-ctx-show={headerDirectId}
+                    data-ctx-title='AniList show #{headerDirectId}'
+                    on:click={(e) => { if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); pick({ id: headerDirectId }) } }}
+                  >
+                    <span>Open AniList show #{headerDirectId}</span>
+                  </a>
+                </li>
+              {:else if searchFailed}
+                <li class='hdr-sugg-empty'>Search isn’t answering right now. Try again in a moment.</li>
+              {:else if shows.length}
+                {#each shows as s, i (s.id)}
+                  {@const t = displayTitle(s, webState)}
+                  <li role='presentation'>
+                    <a
+                      id='hdr-sug-{i}'
+                      href='#/{s.id}'
+                      role='option'
+                      aria-selected={i === activePick}
+                      class='hdr-sugg-item'
+                      class:active={i === activePick}
+                      data-ctx-show={s.id}
+                      data-ctx-title={t}
+                      on:click={(e) => { if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); pick(s) } }}
+                    >
+                      {#if s.coverImage?.medium && !headerBrokenCovers[s.id]}
+                        <img src={s.coverImage.medium} alt='' on:error={() => { headerBrokenCovers = { ...headerBrokenCovers, [s.id]: true } }} />
+                      {:else}
+                        <span class='s-ph' style='background: {s.coverImage?.color || "#303138"}'>{t.charAt(0).toUpperCase() || '?'}</span>
+                      {/if}
+                      <span class='s-tx'>
+                        <span class='s-title'>{t}</span>
+                        <span class='s-meta'>{[formatShowType(s.format), s.seasonYear, s.episodes ? `${s.episodes} ${s.episodes === 1 ? 'episode' : 'episodes'}` : ''].filter(Boolean).join(', ')}</span>
+                      </span>
+                    </a>
+                  </li>
+                {/each}
+              {:else if searching && !shows.length}
+                <li class='hdr-sugg-empty'>Searching…</li>
+              {:else if !searching && headerSearchDoneFor}
+                <li class='hdr-sugg-empty'>No anime titled “{headerSearchDoneFor}”. Check the spelling, or paste its AniList link.</li>
+              {/if}
+            </ul>
           {/if}
         </div>
-      </div>
-    {/if}
-  </header>
-
-  <main data-state={state} data-status={view?.status || ''}>
-    {#if !media && state === 'idle'}
-      <BrowseHome {webState} onPickShow={pick} />
-    {:else}
-      {#if media}
-        <section class='show-banner'>
-          {#if media.bannerImage}
-            <div class='banner-art' style='background-image: url({media.bannerImage})'></div>
-          {/if}
-          <div class='banner-inner'>
-            {#if media.coverImage?.large || media.coverImage?.medium}
-              <img class='show-cover' src={media.coverImage.large || media.coverImage.medium} alt='' />
-            {/if}
-            <div class='show-info'>
-              <div class='show-crumb'>
-                <button type='button' class='back-link' on:click={goHome}>← Browse</button>
-                {#if formatShowStatus(media.status)}
-                  <span class='pill status-{String(media.status || "").toLowerCase()}'>{formatShowStatus(media.status)}</span>
-                {/if}
-                {#if media.format}<span class='pill'>{formatShowType(media.format)}</span>{/if}
-                {#if media.seasonYear}<span class='pill'>{media.seasonYear}</span>{/if}
-                {#if media.episodes}<span class='pill'>{media.episodes} episodes</span>{/if}
-              </div>
-              <h1>{displayTitle(media, webState)}</h1>
-              {#if altTitle}<p class='alt-title'>{altTitle}</p>{/if}
-              <div class='ext-links'>
-                <a href='https://anilist.co/anime/{media.id}' target='_blank' rel='noopener noreferrer'>AniList ↗</a>
-                {#if media.idMal}
-                  <a href='https://myanimelist.net/anime/{media.idMal}' target='_blank' rel='noopener noreferrer'>MyAnimeList ↗</a>
-                {/if}
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section class='ep-toolbar'>
-          <div class='ep-nav' aria-label='Episode selector'>
-            <button type='button' class='step-btn' on:click={() => selectEpisode(episode - 1)} disabled={episode <= 1} aria-label='Previous episode'>‹</button>
-            <label class='ep-input-wrap'>
-              <span>Ep</span>
-              <input
-                type='number'
-                min='1'
-                max={maxEpisode}
-                bind:value={episode}
-                on:change={() => selectEpisode(episode)}
-                aria-label='Episode number'
-              />
-              <span class='ep-of'>/ {maxEpisode}</span>
-            </label>
-            <button type='button' class='step-btn' on:click={() => selectEpisode(episode + 1)} disabled={episode >= maxEpisode} aria-label='Next episode'>›</button>
-            {#if maxEpisode > 1}
-              <button type='button' class='grid-toggle' class:active={epGridOpen} on:click={() => { epGridOpen = !epGridOpen }}>
-                Episodes {epGridOpen ? '▴' : '▾'}
-              </button>
-            {/if}
-          </div>
-
-          <div class='ep-controls'>
-            <input
-              class='filter-input'
-              type='search'
-              bind:value={filterText}
-              placeholder='Filter releases…'
-              aria-label='Filter releases'
-            />
-            <select
-              class='res-select'
-              value={webState.seasonal.resolution ?? '1080'}
-              on:change={(e) => updatePrefs({ resolution: e.currentTarget.value })}
-              aria-label='Preferred resolution'
-            >
-              {#each RESOLUTIONS as [value, label]}<option {value}>{label}</option>{/each}
-            </select>
-            <button type='button' class='refresh-btn' on:click={() => run({ fresh: true })} disabled={state === 'loading'} title='Refresh episode list'>
-              ↻
-            </button>
-          </div>
-        </section>
-
-        {#if epGridOpen && maxEpisode > 1}
-          <div class='ep-grid-wrap'>
-            {#if maxEpisode > 60}
-              <div class='ep-range-note'>
-                Showing episodes {epWindow.start}–{epWindow.end} of {maxEpisode}
-                {#if epWindow.start > 1}
-                  <button type='button' class='range-jump' on:click={() => selectEpisode(Math.max(1, epWindow.start - 25))}>Earlier</button>
-                {/if}
-                {#if epWindow.end < maxEpisode}
-                  <button type='button' class='range-jump' on:click={() => selectEpisode(Math.min(maxEpisode, epWindow.end + 25))}>Later</button>
-                {/if}
-              </div>
-            {/if}
-            <div class='ep-grid'>
-              {#each epNumbers as epNum}
-                <button
-                  type='button'
-                  class='ep-pill'
-                  class:current={epNum === episode}
-                  class:unaired={airedMax > 0 && epNum > airedMax}
-                  on:click={() => selectEpisode(epNum)}
-                >{epNum}</button>
-              {/each}
-            </div>
-          </div>
-        {/if}
       {/if}
 
-      {#if state === 'loading'}
-        <div class='loading-box' role='status'>
-          <p class='note'>Loading releases…</p>
-          {#if lookingInfo}
-            <p class='note'>{lookingInfo.line}</p>
-            {#if lookingInfo.queueLine}<p class='note'>{lookingInfo.queueLine}</p>{/if}
-          {/if}
-        </div>
-      {:else if state === 'error'}
-        <p class='note bad'>{errorText}</p>
-      {:else if state === 'done' && view}
-        {#if view.status !== 'ok' && view.status !== 'none'}
-          <p class='note bad'>{view.message || 'The release list is unavailable right now. Try again later.'}</p>
-        {/if}
+      <div class='prefs-wrap'>
+        <button
+          bind:this={prefsBtnEl}
+          type='button'
+          class='prefs-btn'
+          class:open={prefsOpen}
+          aria-expanded={prefsOpen}
+          on:click={togglePrefs}
+        >
+          <svg viewBox='0 0 16 16' width='15' height='15' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' aria-hidden='true'>
+            <path d='M2.5 4.5h11M2.5 8h11M2.5 11.5h11' /><circle cx='6' cy='4.5' r='1.5' fill='#26272c' /><circle cx='10.5' cy='8' r='1.5' fill='#26272c' /><circle cx='7.5' cy='11.5' r='1.5' fill='#26272c' />
+          </svg>
+          <span>Preferences</span>
+          {#if customCount}<span class='prefs-count'>{customCount}</span>{/if}
+        </button>
 
-        {#if tabs.length > 1}
-          <div class='tabs' role='tablist'>
-            {#each tabs as t (t.id)}
-              <button
-                type='button'
-                role='tab'
-                data-tab={t.id}
-                class:active={tab === t.id}
-                aria-selected={tab === t.id}
-                on:click={() => { tab = t.id }}
-              >
-                {t.label} <span class='count'>{t.rows.length}</span>
-              </button>
-            {/each}
-          </div>
-        {/if}
-
-        {#if list?.resolution?.relaxed && tab === 'main' && list.results.length}
-          <div class='info-banner'>
-            {list.resolution.matched ? `Only ${list.resolution.matched}` : 'No'} release{list.resolution.matched === 1 ? '' : 's'} at {list.resolution.wanted}p — showing all resolutions with {list.resolution.wanted}p first.
-          </div>
-        {/if}
-
-        {#if tab === 'main' && list?.hiddenRevisions > 0}
-          <p class='tiny-note'>
-            {list.hiddenRevisions} older revision{list.hiddenRevisions === 1 ? '' : 's'} from the same group{list.hiddenRevisions === 1 ? '' : 's'} hidden (switch to <strong>All releases</strong> to see every upload).
-          </p>
-        {/if}
-
-        <section class='list' data-tab={tab}>
-          {#if tab === 'main'}
-            <div data-group='results'>
-              {#each filteredResults as result (result.key || result.hash || result.title)}
-                <ReleaseCard {result} {episode} onMirrors={(r) => { mirrorFor = r }} />
-              {:else}
-                {#if filterNorm && (list?.results?.length || 0) > 0}
-                  <p class='note'>No recommended releases match "{filterText}".</p>
-                {:else if view.status === 'ok' || view.status === 'none'}
-                  <p class='note'>No recommended releases found for episode {episode}.</p>
+        {#if prefsOpen}
+          <div class='sheet-backdrop' role='presentation' on:click|stopPropagation={() => closePrefs({ restoreFocus: true })}></div>
+          <div bind:this={prefsPopEl} class='prefs-pop' role='dialog' aria-label='Preferences'>
+            <div class='prefs-head'>
+              <span class='prefs-title'>Preferences</span>
+              <div class='prefs-head-acts'>
+                {#if customCount}
+                  <button type='button' class='reset-link' on:click={resetPrefs}>Reset to defaults</button>
                 {/if}
-              {/each}
+                <button type='button' class='sheet-close' aria-label='Close preferences' on:click={() => closePrefs({ restoreFocus: true })}>
+                  <svg viewBox='0 0 16 16' width='14' height='14' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' aria-hidden='true'><path d='m4 4 8 8M12 4l-8 8' /></svg>
+                </button>
+              </div>
             </div>
-            {#if filteredUnmeasured.length}
-              <h3 class='sub-heading'>Seeders not confirmed</h3>
-              <div data-group='unmeasuredResults'>
-                {#each filteredUnmeasured as result (result.key || result.hash || result.title)}
-                  <ReleaseCard {result} {episode} seedersUnknown onMirrors={(r) => { mirrorFor = r }} />
-                {/each}
+
+            <div class='prefs-fields'>
+              <label class='p-field'>
+                <span>Video quality</span>
+                <select value={webState.seasonal.resolution ?? '1080'} on:change={(e) => updatePrefs({ resolution: e.currentTarget.value })}>
+                  {#each RESOLUTIONS as [value, label]}<option {value}>{label}</option>{/each}
+                </select>
+              </label>
+
+              <label class='p-field'>
+                <span>File size</span>
+                <select value={webState.seasonal.autoGrabSize ?? 'standard'} on:change={(e) => updatePrefs({ autoGrabSize: e.currentTarget.value })}>
+                  {#each SIZE_OPTIONS as [value, label]}<option {value}>{label}</option>{/each}
+                </select>
+              </label>
+
+              <label class='p-field'>
+                <span>Show titles in</span>
+                <select value={webState.app.titleLang} on:change={(e) => updatePrefs({}, { titleLang: e.currentTarget.value })}>
+                  <option value='romaji'>Romaji</option>
+                  <option value='english'>English</option>
+                </select>
+              </label>
+
+              <label class='p-field'>
+                <span>Favorite groups (comma separated)</span>
+                <input
+                  type='text'
+                  bind:value={groupsText}
+                  on:change={onGroupsChange}
+                  on:keydown={(e) => { if (e.key === 'Enter') { onGroupsChange(); e.currentTarget.blur() } }}
+                  placeholder='SubsPlease, Erai-raws, ASW'
+                />
+              </label>
+
+              <label class='p-check'>
+                <input type='checkbox' checked={webState.app.preferDubs} on:change={(e) => updatePrefs({}, { preferDubs: e.currentTarget.checked })} />
+                <span>Prefer English dubs</span>
+              </label>
+
+              <label class='p-check'>
+                <input type='checkbox' checked={webState.app.adult === 'hentai'} on:change={(e) => updatePrefs({}, { adult: e.currentTarget.checked ? 'hentai' : 'none' })} />
+                <span>Show adult titles</span>
+              </label>
+            </div>
+          </div>
+        {/if}
+      </div>
+    </div>
+  </header>
+
+  <main class='wrap main' data-state={state} data-status={view?.status || ''}>
+    {#if !media && state === 'idle'}
+      <BrowseHome {webState} onPickShow={(show, ep) => pick(show, ep, { fromRecent: ep != null })} bind:searchInputEl={landingSearchInput} />
+    {:else}
+      {#if media}
+        {#if media.bannerImage || media.coverImage?.large}
+          <div class='show-wash' aria-hidden='true'>
+            <img src={media.bannerImage || media.coverImage.large} alt='' />
+          </div>
+        {/if}
+
+        <section class='show-head'>
+          <div class='show-cover-wrap' style='background: {media.coverImage?.color || "#26272c"}'>
+            {#if (media.coverImage?.large || media.coverImage?.medium) && !coverBroken}
+              <img class='show-cover' src={media.coverImage.large || media.coverImage.medium} alt='' on:error={() => { coverBroken = true }} />
+            {:else}
+              <span class='cover-init'>{primaryTitle.charAt(0).toUpperCase() || '?'}</span>
+            {/if}
+          </div>
+
+          <div class='show-tx'>
+            <button type='button' class='back-link' on:click={goHome}>
+              <svg viewBox='0 0 16 16' width='14' height='14' fill='none' stroke='currentColor' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'>
+                <path d='M10 3.5 5.5 8 10 12.5' />
+              </svg>
+              Browse
+            </button>
+
+            <h1 title={primaryTitle}>{primaryTitle}</h1>
+            {#if altTitle}<p class='alt-title'>{altTitle}</p>{/if}
+
+            <div class='show-meta-row'>
+              <div class='show-facts'>
+                {#if isAiring}
+                  <span class='air-chip'>Airing</span>
+                {/if}
+                <span>{showFactsLine}</span>
+              </div>
+              <div class='ext-links'>
+                <a href='https://anilist.co/anime/{media.id}' target='_blank' rel='noopener noreferrer'>
+                  AniList
+                  <svg viewBox='0 0 16 16' width='12' height='12' fill='none' stroke='currentColor' stroke-width='1.6' aria-hidden='true'>
+                    <path d='M6 4h6v6M12 4 5 11' stroke-linecap='round' stroke-linejoin='round' />
+                  </svg>
+                </a>
+                {#if media.idMal}
+                  <a href='https://myanimelist.net/anime/{media.idMal}' target='_blank' rel='noopener noreferrer'>
+                    MyAnimeList
+                    <svg viewBox='0 0 16 16' width='12' height='12' fill='none' stroke='currentColor' stroke-width='1.6' aria-hidden='true'>
+                      <path d='M6 4h6v6M12 4 5 11' stroke-linecap='round' stroke-linejoin='round' />
+                    </svg>
+                  </a>
+                {/if}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div use:observeSticky class='bar-sentinel' aria-hidden='true'></div>
+        <div class='bar' class:stuck={barStuck}>
+          {#if !isSingleEntry}
+            <div class='bar-l'>
+              <div class='stepper' role='group' aria-label='Episode'>
+                <button type='button' class='step-btn' disabled={episode <= 1} on:click={() => selectEpisode(episode - 1)} aria-label='Previous episode'>
+                  <svg viewBox='0 0 16 16' width='14' height='14' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'>
+                    <path d='M10 3.5 5.5 8 10 12.5' />
+                  </svg>
+                </button>
+                <label class='ep-field'>
+                  <span class='ep-word-long'>Episode</span>
+                  <span class='ep-word-short'>Ep</span>
+                  <input
+                    type='number'
+                    min='1'
+                    max={maxEpisode}
+                    value={episode}
+                    on:change={(e) => selectEpisode(e.currentTarget.value, e.currentTarget)}
+                    on:keydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); selectEpisode(e.currentTarget.value, e.currentTarget); e.currentTarget.blur() } }}
+                    aria-label='Episode number'
+                  />
+                  {#if media.episodes}
+                    <span class='ep-of-long'>of {media.episodes}</span>
+                    <span class='ep-of-short'>/ {media.episodes}</span>
+                  {:else if airedMax > 0}
+                    <span class='ep-of-long'>latest {airedMax}</span>
+                  {/if}
+                </label>
+                <button type='button' class='step-btn' disabled={episode >= maxEpisode} on:click={() => selectEpisode(episode + 1)} aria-label='Next episode'>
+                  <svg viewBox='0 0 16 16' width='14' height='14' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'>
+                    <path d='M6 3.5 10.5 8 6 12.5' />
+                  </svg>
+                </button>
+              </div>
+
+              {#if maxEpisode > 1}
+                <div class='ep-grid-wrap'>
+                  <button bind:this={epGridBtnEl} type='button' class='bar-btn' class:open={epGridOpen} aria-expanded={epGridOpen} on:click={toggleEpGrid}>
+                    Episodes
+                    <svg viewBox='0 0 16 16' width='12' height='12' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'>
+                      <path d='m4 6 4 4 4-4' />
+                    </svg>
+                  </button>
+                  {#if epGridOpen}
+                    <div class='sheet-backdrop' role='presentation' on:click|stopPropagation={() => { epGridOpen = false; epGridBtnEl?.focus({ preventScroll: true }) }}></div>
+                    <div class='ep-pop' role='dialog' aria-label='Choose episode'>
+                      <div class='ep-sheet-head'>
+                        <span>Choose episode</span>
+                        <button type='button' class='sheet-close' aria-label='Close episodes' on:click={() => { epGridOpen = false; epGridBtnEl?.focus({ preventScroll: true }) }}>
+                          <svg viewBox='0 0 16 16' width='14' height='14' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' aria-hidden='true'><path d='m4 4 8 8M12 4l-8 8' /></svg>
+                        </button>
+                      </div>
+                      {#if epRanges.length > 1}
+                        <div class='ep-ranges'>
+                          {#each epRanges as rng, idx}
+                            <button type='button' class:active={idx === epRangeIdx} on:click={() => { epRangeIdx = idx }}>
+                              {rng.start}–{rng.end}
+                            </button>
+                          {/each}
+                        </div>
+                      {/if}
+                      <div class='ep-grid'>
+                        {#each epNumbers as n}
+                          {@const notAired = isAiring && airedMax > 0 && n > airedMax}
+                          <button
+                            type='button'
+                            class:active={n === episode}
+                            class:unaired={notAired}
+                            aria-current={n === episode ? 'page' : undefined}
+                            title={notAired ? 'Not aired yet' : undefined}
+                            aria-label={notAired ? `Episode ${n} (not aired yet)` : `Episode ${n}`}
+                            on:click={() => selectEpisode(n)}
+                          >{n}</button>
+                        {/each}
+                      </div>
+                    </div>
+                  {/if}
+                </div>
+              {/if}
+            </div>
+          {/if}
+
+          <div class='bar-r'>
+            <div class='filter-wrap'>
+              <svg viewBox='0 0 16 16' width='14' height='14' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'>
+                <path d='M2.5 3.5h11l-4.2 5v4l-2.6-1.3V8.5l-4.2-5z' />
+              </svg>
+              <input type='search' bind:value={filterText} placeholder='Filter releases' aria-label='Filter releases' />
+            </div>
+
+            <label class='res-wrap'>
+              <span class='res-lbl'>Quality</span>
+              <select
+                class='res-sel'
+                value={webState.seasonal.resolution ?? '1080'}
+                on:change={(e) => updatePrefs({ resolution: e.currentTarget.value })}
+                aria-label='Preferred video quality'
+              >
+                {#each RESOLUTIONS as [value, label]}<option {value}>{label}</option>{/each}
+              </select>
+            </label>
+
+            <button type='button' class='bar-btn icon-only' on:click={() => run({ fresh: true })} title='Refresh releases' aria-label='Refresh releases'>
+              <svg viewBox='0 0 16 16' width='15' height='15' fill='none' stroke='currentColor' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'>
+                <path d='M13.5 8a5.5 5.5 0 1 1-1.4-3.7' /><path d='M13.5 2.5v3h-3' />
+              </svg>
+            </button>
+          </div>
+        </div>
+      {/if}
+
+      {#if tabs.length > 1 && media && (state === 'done' || isRefreshing)}
+        <div
+          bind:this={tabsEl}
+          use:trackTabOverflow={tabs.map((t) => `${t.id}:${filterNorm ? t.matched : t.all.length}`).join(',')}
+          class='tabs'
+          class:dim={isRefreshing}
+          class:fade-left={tabsFadeLeft}
+          class:fade-right={tabsFadeRight}
+          role='tablist'
+          aria-label='Release categories'
+        >
+          {#each tabs as t (t.id)}
+            <button
+              id='tab-{t.id}'
+              type='button'
+              role='tab'
+              data-tab={t.id}
+              class:active={tab === t.id}
+              aria-selected={tab === t.id}
+              tabindex={tab === t.id ? 0 : -1}
+              on:keydown={onTabKeydown}
+              on:click={() => selectTab(t.id)}
+            >
+              {t.label} <span class='tab-count'>{filterNorm ? t.matched : t.all.length}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+
+      {#if state === 'loading' && !isRefreshing}
+        {#if isUnaired && media}
+          <section class='empty-state'>
+            {#if isUpcoming}
+              <h2>This show hasn’t started airing yet</h2>
+              <p>Releases will appear here once episodes begin airing.</p>
+            {:else}
+              <h2>Episode {episode} hasn’t aired yet</h2>
+              <p>Episode {airedMax} is the latest aired episode for this show.</p>
+              <div class='empty-acts'>
+                <button type='button' class='action-pill' on:click={() => selectEpisode(airedMax)}>Go to episode {airedMax}</button>
               </div>
             {/if}
-          {:else if tab === 'usenet'}
-            <p class='section-note'>Usenet posts require your own NNTP provider and indexer key (such as ameNZB) to download.</p>
-            <div data-group='usenetResults'>
-              {#each filteredUsenet as result (result.key || result.guid || result.title)}
-                <ReleaseCard {result} {episode} />
-              {/each}
+            <p class='quiet-check'>Checking for early releases…</p>
+          </section>
+        {:else}
+          <section class='state-wrap'>
+            <p class='loading-line'>
+              {#if lookingInfo}
+                {lookingInfo.line}{#if lookingInfo.queueLine}{' '}{lookingInfo.queueLine}{/if}
+              {:else if media}
+                Loading releases{isSingleEntry ? '' : ` for episode ${episode}`}…
+              {:else}
+                Loading show…
+              {/if}
+            </p>
+            <div class='skel-list' aria-hidden='true'>
+              {#each Array(4) as _}<div class='skel-row'></div>{/each}
             </div>
-          {:else if tab === 'private'}
-            <p class='section-note'>Only seen on private trackers. Listed for reference — no public download link is available.</p>
-            <div data-group='privateResults'>
-              {#each filteredPrivate as result (result.key || result.hash || result.title)}
-                <ReleaseCard {result} {episode} isPrivate reason={{ badge: result.privateTracker, cls: 'chip-neutral' }} />
-              {/each}
-            </div>
-          {:else if tab === 'foreign'}
-            <div data-group='foreignResults'>
-              {#each filteredForeign as result (result.key || result.hash || result.title)}
-                <ReleaseCard {result} {episode} reason={{ badge: result.languageLabel || 'Not English' }} onMirrors={(r) => { mirrorFor = r }} />
-              {/each}
-            </div>
-          {:else if tab === 'possible'}
-            <p class='section-note'>These releases could not be verified as episode {episode}. Check the filename before downloading.</p>
-            <div data-group='possibleResults'>
-              {#each filteredPossible as result (result.key || result.hash || result.title)}
-                <ReleaseCard
-                  {result}
-                  {episode}
-                  reason={{ badge: possiblyInaccurateBadge(result.rejectReason), why: possiblyInaccurateWhy(result.rejectReason, result.uncertainties) }}
-                  onMirrors={(r) => { mirrorFor = r }}
-                />
-              {/each}
-            </div>
-          {:else if tab === 'dead'}
-            <p class='section-note'>Recorded with 0 active seeders at last check.</p>
-            <div data-group='deadResults'>
-              {#each filteredDead as result (result.key || result.hash || result.title)}
-                <ReleaseCard {result} {episode} onMirrors={(r) => { mirrorFor = r }} />
-              {/each}
-            </div>
-          {:else if tab === 'raw'}
-            <div class='raw-wrap'>
-              <table class='raw-table'>
-                <thead>
-                  <tr>
-                    <th><button type='button' on:click={() => sortRaw('source')}>Source {rawSortKey === 'source' ? (rawSortDesc ? '▾' : '▴') : ''}</button></th>
-                    <th><button type='button' on:click={() => sortRaw('name')}>Release name {rawSortKey === 'name' ? (rawSortDesc ? '▾' : '▴') : ''}</button></th>
-                    <th class='num'><button type='button' on:click={() => sortRaw('size')}>Size {rawSortKey === 'size' ? (rawSortDesc ? '▾' : '▴') : ''}</button></th>
-                    <th class='num'><button type='button' on:click={() => sortRaw('date')}>Uploaded {rawSortKey === 'date' ? (rawSortDesc ? '▾' : '▴') : ''}</button></th>
-                    <th class='num'><button type='button' on:click={() => sortRaw('seeders')}>Seeds {rawSortKey === 'seeders' ? (rawSortDesc ? '▾' : '▴') : ''}</button></th>
-                    <th class='num'><button type='button' on:click={() => sortRaw('downloads')}>DL {rawSortKey === 'downloads' ? (rawSortDesc ? '▾' : '▴') : ''}</button></th>
-                    <th class='num'>Links</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {#each sortedRaw as row (row.key || row.hash || row.title)}
-                    {@const m = magnetOf(row)}
-                    {@const p = releasePageUrl(row)}
-                    <tr class:dead={row.seeders === 0}>
-                      <td class='src-col'>{releaseHostLabel(row) || '–'}</td>
-                      <td class='name-col' title={row.title}>{row.title}</td>
-                      <td class='num'>{formatBytes(row.size)}</td>
-                      <td class='num' title={row.dateKnown !== false ? formatDateTime(row.date) : ''}>{row.dateKnown !== false ? timeAgo(row.date) : '–'}</td>
-                      <td class='num seed-col'>{row.seeders ?? '–'}</td>
-                      <td class='num'>{row.downloads ?? '–'}</td>
-                      <td class='num link-col'>
-                        {#if m}
-                          <button type='button' class='mini-link' on:click={() => copyRawMagnet(row)}>{copiedRawHash === row.hash ? 'Copied' : 'Copy'}</button>
-                          <a class='mini-link' href={m}>Magnet</a>
-                        {/if}
-                        {#if p}<a class='mini-link' href={p} target='_blank' rel='noopener noreferrer'>Page</a>{/if}
-                      </td>
-                    </tr>
-                  {/each}
-                </tbody>
-              </table>
-            </div>
-          {/if}
+          </section>
+        {/if}
+      {:else if state === 'error'}
+        <section class='empty-state'>
+          <h2>{errorTitle || 'Could not load releases'}</h2>
+          <p>{errorText || 'The release index did not answer. Check your connection and try again.'}</p>
+          <div class='empty-acts'>
+            {#if pendingPick || media}
+              <button type='button' class='action-pill' on:click={retryError}>Try again</button>
+            {:else}
+              <button type='button' class='action-pill' on:click={goHome}>Browse anime</button>
+            {/if}
+          </div>
         </section>
+      {:else if (state === 'done' || isRefreshing) && view}
+        {#if isUnaired && !(list?.results?.length || list?.unmeasuredResults?.length || list?.rawResults?.length)}
+          <section class='empty-state'>
+            {#if isUpcoming}
+              <h2>This show hasn’t started airing yet</h2>
+              <p>Releases will appear here once episodes begin airing.</p>
+            {:else}
+              <h2>Episode {episode} hasn’t aired yet</h2>
+              <p>Episode {airedMax} is the latest aired episode for this show.</p>
+              <div class='empty-acts'>
+                <button type='button' class='action-pill' on:click={() => selectEpisode(airedMax)}>Go to episode {airedMax}</button>
+              </div>
+            {/if}
+          </section>
+        {:else if view.status !== 'ok' && view.status !== 'none'}
+          <section class='empty-state'>
+            <h2>{view.status === 'looking' ? 'Still looking for this episode' : 'Release list unavailable'}</h2>
+            <p>{view.message || 'The release index could not answer right now. Try again shortly.'}</p>
+            <div class='empty-acts'>
+              <button type='button' class='action-pill' on:click={() => run({ fresh: true })}>Try again</button>
+            </div>
+          </section>
+        {:else}
+          {#if autoTabNotice && tab !== 'main'}
+            <p class='list-note'>{autoTabNotice}</p>
+          {/if}
+
+          {#if isUnaired && tab === 'main' && (filteredResults.length || filteredUnmeasured.length)}
+            <p class='list-note'>
+              {isUpcoming ? 'This show hasn’t started airing yet; early releases are shown below.' : `Episode ${episode} hasn’t aired yet; early releases are shown below.`}
+            </p>
+          {/if}
+
+          {#if list?.resolution?.relaxed && tab === 'main' && list.results.length}
+            <p class='list-note'>
+              {list.resolution.matched ? `Only ${list.resolution.matched}` : 'No'} release{list.resolution.matched === 1 ? '' : 's'} at {list.resolution.wanted}p, so other qualities follow.
+            </p>
+          {/if}
+
+          {#if bestIsNotFirst}
+            <p class='list-note'>Curated rows are community top-quality picks; the outlined row is the best fit for your quality and size preferences.</p>
+          {/if}
+
+          <div class='results' class:dim-list={isRefreshing} role={tabs.length > 1 ? 'tabpanel' : undefined} aria-labelledby={tabs.length > 1 ? `tab-${tab}` : undefined}>
+            {#if activeTabEmptyByFilter}
+              <div class='empty-inline'>
+                Nothing here matches “{filterText}”.
+                <button type='button' class='inline-link' on:click={() => { filterText = '' }}>Clear filter</button>
+              </div>
+            {:else if tab === 'main'}
+              {#if !filteredResults.length && !filteredUnmeasured.length}
+                {#if isUnaired}
+                  <div class='empty-state'>
+                    {#if isUpcoming}
+                      <h2>This show hasn’t started airing yet</h2>
+                      <p>No confirmed releases exist for it yet. Unconfirmed entries are listed under the other tabs above.</p>
+                    {:else}
+                      <h2>Episode {episode} hasn’t aired yet</h2>
+                      <p>Episode {airedMax} is the latest aired episode for this show.</p>
+                      <div class='empty-acts'>
+                        <button type='button' class='action-pill' on:click={() => selectEpisode(airedMax)}>Go to episode {airedMax}</button>
+                      </div>
+                    {/if}
+                  </div>
+                {:else if otherPopulatedTabs.length}
+                  <div class='empty-state'>
+                    <h2>No recommended releases{isSingleEntry ? '' : ` for episode ${episode}`}</h2>
+                    <p>{emptyRecommendedMsg}</p>
+                    <div class='empty-acts'>
+                      {#each otherPopulatedTabs as ot (ot.id)}
+                        <button type='button' class='action-pill' on:click={() => selectTab(ot.id)}>
+                          {ot.id === 'raw' ? `See all ${ot.all.length} ${ot.all.length === 1 ? 'release' : 'releases'}` : `See ${ot.label.toLowerCase()} (${ot.all.length})`}
+                        </button>
+                      {/each}
+                    </div>
+                  </div>
+                {:else}
+                  <div class='empty-state'>
+                    <h2>No releases found{isSingleEntry ? '' : ` for episode ${episode}`}</h2>
+                    <p>No verified downloads are indexed here yet.</p>
+                    <div class='empty-acts'>
+                      <button type='button' class='action-pill' on:click={() => run({ fresh: true })}>Refresh</button>
+                    </div>
+                  </div>
+                {/if}
+              {:else}
+                <div class='row-group' data-group='results'>
+                  {#each filteredResults as result (result.key || result.hash || result.title)}
+                    <ReleaseCard
+                      {result}
+                      wantRes={view.wantRes}
+                      onOpenMenu={openRowMenu}
+                      {onMagnetClick}
+                      onToast={showToast}
+                    />
+                  {/each}
+                </div>
+
+                {#if filteredUnmeasured.length}
+                  <div class='sub-head'>
+                    <h3>Seeders not confirmed</h3>
+                    <p>Nobody has counted the seeders on these yet, so they may be slow.</p>
+                  </div>
+                  <div class='row-group' data-group='unmeasuredResults'>
+                    {#each filteredUnmeasured as result (result.key || result.hash || result.title)}
+                      <ReleaseCard
+                        {result}
+                        seedersUnknown
+                        wantRes={view.wantRes}
+                        onOpenMenu={openRowMenu}
+                        {onMagnetClick}
+                        onToast={showToast}
+                      />
+                    {/each}
+                  </div>
+                {/if}
+
+                {#if list?.hiddenRevisions > 0 && !filterNorm}
+                  <p class='revisions-note'>
+                    {list.hiddenRevisions} older {list.hiddenRevisions === 1 ? 'version' : 'versions'} from the same groups {list.hiddenRevisions === 1 ? 'is' : 'are'} hidden.
+                    <button type='button' class='inline-link' on:click={openAllReleasesTab}>See all releases</button>
+                  </p>
+                {/if}
+              {/if}
+            {:else if tab === 'usenet'}
+              <div class='row-group' data-group='usenetResults'>
+                {#each filteredUsenet as result (result.key || result.hash || result.title)}
+                  <ReleaseCard {result} wantRes={view.wantRes} onOpenMenu={openRowMenu} onToast={showToast} />
+                {/each}
+              </div>
+            {:else if tab === 'private'}
+              <p class='list-note'>Only listed on private trackers, so no public download link is available.</p>
+              <div class='row-group' data-group='privateResults'>
+                {#each filteredPrivate as result (result.key || result.hash || result.title)}
+                  <ReleaseCard {result} isPrivate onOpenMenu={openRowMenu} onToast={showToast} />
+                {/each}
+              </div>
+            {:else if tab === 'foreign'}
+              <div class='row-group' data-group='foreignResults'>
+                {#each filteredForeign as result (result.key || result.hash || result.title)}
+                  <ReleaseCard
+                    {result}
+                    wantRes={view.wantRes}
+                    reason={{ badge: result.languageLabel || 'Other language', cls: 'chip-warn' }}
+                    onOpenMenu={openRowMenu}
+                    {onMagnetClick}
+                    onToast={showToast}
+                  />
+                {/each}
+              </div>
+            {:else if tab === 'possible'}
+              <p class='list-note'>{isSingleEntry ? 'These could not be confirmed as this title.' : `These could not be confirmed as episode ${episode}.`} Check the filename before downloading.</p>
+              <div class='row-group' data-group='possibleResults'>
+                {#each filteredPossible as result (result.key || result.hash || result.title)}
+                  <ReleaseCard
+                    {result}
+                    wantRes={view.wantRes}
+                    showWhy
+                    reason={possibleReasonOf(result)}
+                    onOpenMenu={openRowMenu}
+                    {onMagnetClick}
+                    onToast={showToast}
+                  />
+                {/each}
+              </div>
+            {:else if tab === 'dead'}
+              <p class='list-note'>No active seeders seen, or seeder counts weren’t reported.</p>
+              <div class='row-group' data-group='deadResults'>
+                {#each filteredDead as result (result.key || result.hash || result.title)}
+                  <ReleaseCard
+                    {result}
+                    wantRes={view.wantRes}
+                    onOpenMenu={openRowMenu}
+                    {onMagnetClick}
+                    onToast={showToast}
+                  />
+                {/each}
+              </div>
+            {:else if tab === 'raw'}
+              <div class='raw-mobile-sort'>
+                <label>
+                  <span>Sort by</span>
+                  <select value={rawSortKey} on:change={(e) => { rawSortKey = e.currentTarget.value; rawSortDesc = rawSortKey !== 'name' && rawSortKey !== 'source' }}>
+                    <option value='seeders'>Seeders</option>
+                    <option value='date'>Uploaded</option>
+                    <option value='size'>Size</option>
+                    <option value='downloads'>Downloads</option>
+                    <option value='name'>Release name</option>
+                    <option value='source'>Source</option>
+                  </select>
+                </label>
+                <button
+                  type='button'
+                  class='sort-dir-btn'
+                  aria-label={rawSortDesc ? 'Sort descending, switch to ascending' : 'Sort ascending, switch to descending'}
+                  title={rawSortDesc ? 'Descending' : 'Ascending'}
+                  on:click={() => { rawSortDesc = !rawSortDesc }}
+                >
+                  {rawSortDesc ? '↓' : '↑'}
+                </button>
+              </div>
+
+              <div class='raw-table-wrap'>
+                <table class='raw-table'>
+                  <thead>
+                    <tr>
+                      <th aria-sort={rawSortKey === 'source' ? (rawSortDesc ? 'descending' : 'ascending') : 'none'}>
+                        <button type='button' on:click={() => sortRaw('source')}>Source {rawSortKey === 'source' ? (rawSortDesc ? '↓' : '↑') : ''}</button>
+                      </th>
+                      <th aria-sort={rawSortKey === 'name' ? (rawSortDesc ? 'descending' : 'ascending') : 'none'}>
+                        <button type='button' on:click={() => sortRaw('name')}>Release name {rawSortKey === 'name' ? (rawSortDesc ? '↓' : '↑') : ''}</button>
+                      </th>
+                      <th class='num' aria-sort={rawSortKey === 'size' ? (rawSortDesc ? 'descending' : 'ascending') : 'none'}>
+                        <button type='button' on:click={() => sortRaw('size')}>Size {rawSortKey === 'size' ? (rawSortDesc ? '↓' : '↑') : ''}</button>
+                      </th>
+                      <th class='num' aria-sort={rawSortKey === 'date' ? (rawSortDesc ? 'descending' : 'ascending') : 'none'}>
+                        <button type='button' on:click={() => sortRaw('date')}>Uploaded {rawSortKey === 'date' ? (rawSortDesc ? '↓' : '↑') : ''}</button>
+                      </th>
+                      <th class='num' aria-sort={rawSortKey === 'seeders' ? (rawSortDesc ? 'descending' : 'ascending') : 'none'}>
+                        <button type='button' on:click={() => sortRaw('seeders')}>Seeders {rawSortKey === 'seeders' ? (rawSortDesc ? '↓' : '↑') : ''}</button>
+                      </th>
+                      <th class='num' aria-sort={rawSortKey === 'downloads' ? (rawSortDesc ? 'descending' : 'ascending') : 'none'}>
+                        <button type='button' on:click={() => sortRaw('downloads')}>Downloads {rawSortKey === 'downloads' ? (rawSortDesc ? '↓' : '↑') : ''}</button>
+                      </th>
+                      <th class='num'>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {#each sortedRaw as row (row.key || row.hash || row.title)}
+                      {@const m = magnetUriOf(row)}
+                      {@const srcHost = sourceHostOf(row)}
+                      <tr class:dead={row.seeders === 0} data-row-key={row.key || row.hash || row.title || ''}>
+                        <td class='col-src'>{srcHost}</td>
+                        <td class='col-name' title={row.title}>
+                          <span class='raw-title-clamp'>{row.title}</span>
+                          <span class='raw-mobile-facts'>
+                            {#if srcHost !== '–'}<span class='nowrap'>{srcHost}</span>{/if}
+                            <span class='nowrap'>{formatBytes(row.size)}</span>
+                            {#if row.kind !== 'nzb'}<span class='nowrap'>{row.seeders != null ? `${row.seeders} ${row.seeders === 1 ? 'seeder' : 'seeders'}` : 'seeders unknown'}</span>{/if}
+                            {#if row.dateKnown !== false}<span class='nowrap'>{formatShortDate(row.date)}</span>{/if}
+                          </span>
+                        </td>
+                        <td class='num'>{formatBytes(row.size)}</td>
+                        <td class='num' title={row.dateKnown !== false ? formatDateTime(row.date) : ''}>{row.dateKnown !== false ? formatShortDate(row.date) : '–'}</td>
+                        <td class='num'>{row.seeders ?? '–'}</td>
+                        <td class='num'>{row.downloads != null ? row.downloads.toLocaleString() : '–'}</td>
+                        <td class='num col-act'>
+                          <div class='raw-act-group'>
+                            {#if m}
+                              <a class='raw-mag' href={m} title='Open in your torrent app (right-click to copy)' on:click={onMagnetClick}>Magnet</a>
+                            {:else if row.kind === 'nzb' && releasePageUrl(row)}
+                              <a class='raw-mag' href={releasePageUrl(row)} target='_blank' rel='noopener noreferrer'>Listing</a>
+                            {:else if row.kind === 'nzb' && row.nzb?.id}
+                              <button type='button' class='raw-mag' on:click={() => copyWithToast(String(row.nzb.id), 'Post ID copied')}>Copy ID</button>
+                            {:else}
+                              <span class='muted'>–</span>
+                            {/if}
+                            <button
+                              type='button'
+                              class='raw-more'
+                              aria-haspopup='menu'
+                              aria-label='More actions'
+                              title='More actions'
+                              on:click|stopPropagation={(e) => {
+                                const r = e.currentTarget.getBoundingClientRect()
+                                openRowMenu(row, r.right, r.bottom + 4, { isPrivate: !!row.privateTracker, alignRight: true, focusFirst: e.detail === 0 })
+                              }}
+                            >
+                              <svg viewBox='0 0 16 16' width='14' height='14' fill='currentColor' aria-hidden='true'>
+                                <circle cx='3.5' cy='8' r='1.2' /><circle cx='8' cy='8' r='1.2' /><circle cx='12.5' cy='8' r='1.2' />
+                              </svg>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    {/each}
+                  </tbody>
+                </table>
+              </div>
+            {/if}
+          </div>
+        {/if}
       {/if}
     {/if}
   </main>
 
   <footer class='site-footer'>
-    <div class='footer-inner'>
-      <span>
-        Want automatic seasonal downloads, local library tracking, and built-in playback?
-        Try <a href='https://github.com/4Lajf/Shiru' target='_blank' rel='noopener noreferrer'>Shiru</a> — powered by this same release index &amp; ranking engine.
-      </span>
-      <span class='footer-meta'>Metadata via AniList</span>
+    <div class='wrap footer-inner'>
+      <p class='shiru-plug'>
+        <strong>Shiru</strong> is an all-in-one anime multimedia center. It finds, downloads and plays your shows on its own, powered by this same release index and ranking engine.
+        <a href='https://github.com/4Lajf/Shiru' target='_blank' rel='noopener noreferrer'>Get Shiru on GitHub</a>
+      </p>
+      <span class='footer-meta'>Titles and artwork from AniList</span>
     </div>
   </footer>
 </div>
 
-{#if mirrorFor}
-  {#await import('./MirrorsModal.svelte') then { default: MirrorsModal }}
-    <MirrorsModal result={mirrorFor} onClose={() => { mirrorFor = null }} />
-  {/await}
+{#if mirrorFor && MirrorsModalComp}
+  <svelte:component this={MirrorsModalComp} result={mirrorFor} onClose={() => { mirrorFor = null }} />
 {/if}
+
+<ContextMenu menu={ctxMenu} onClose={() => { ctxMenu = null }} />
+
+<div class='toast' class:visible={!!toastText} role='status' aria-live='polite' aria-atomic='true'>{toastText}</div>
 
 <style>
   :global(:root) {
-    --ari-bg: #0d0f14;
-    --ari-panel: #141720;
-    --ari-card: #191d28;
-    --ari-card-hover: #1f2433;
-    --ari-surface: #12151d;
-    --ari-surface-hover: #252b3b;
-    --ari-border: rgba(148, 163, 184, 0.14);
-    --ari-border-strong: rgba(148, 163, 184, 0.28);
-    --ari-text: #eceef4;
-    --ari-muted: #9aa3b2;
-    --ari-faint: #5f6878;
-    --ari-link: #7cb3ff;
-    --ari-accent-dim: rgba(96, 165, 250, 0.45);
+    --canvas: #1c1d21;
+    --raise: #26272c;
+    --raise-2: #303138;
+    --ink: #ecebe7;
+    --ink-2: #adada9;
+    --ink-3: #9d9ea1;
+    --line: rgba(255, 255, 255, 0.08);
   }
+  :global(html) { scrollbar-gutter: stable; }
   :global(*) { box-sizing: border-box; }
   :global(body) {
     margin: 0;
-    background: var(--ari-bg);
-    color: var(--ari-text);
-    font-family: 'Nunito Variable', system-ui, -apple-system, sans-serif;
+    background: var(--canvas);
+    color: var(--ink);
+    font-family: 'Nunito Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     font-size: 15px;
+    line-height: 1.45;
     -webkit-font-smoothing: antialiased;
+    font-variant-numeric: tabular-nums;
   }
 
   .shell {
+    position: relative;
     min-height: 100vh;
     display: flex;
     flex-direction: column;
+    overflow-x: clip;
+  }
+  .wrap {
+    width: 100%;
+    max-width: 1120px;
+    margin: 0 auto;
+    padding-left: 20px;
+    padding-right: 20px;
   }
 
+  /* Header */
   .topbar {
     position: sticky;
     top: 0;
-    z-index: 30;
-    background: rgba(16, 19, 27, 0.92);
+    z-index: 60;
+    background: rgba(28, 29, 33, 0.9);
     backdrop-filter: blur(12px);
-    border-bottom: 1px solid var(--ari-border);
+    border-bottom: 1px solid var(--line);
   }
   .topbar-inner {
-    max-width: 74rem;
-    margin: 0 auto;
-    padding: 0.65rem 1rem;
+    height: 56px;
     display: flex;
     align-items: center;
-    gap: 0.75rem;
+    gap: 14px;
   }
   .brand {
     display: inline-flex;
     align-items: center;
-    gap: 0.55rem;
-    background: transparent;
+    gap: 10px;
+    padding: 4px 6px 4px 0;
     border: 0;
-    padding: 0.2rem 0.3rem;
-    color: var(--ari-text);
-    font: inherit;
-    font-weight: 800;
-    font-size: 0.98rem;
-    letter-spacing: -0.01em;
-    cursor: pointer;
-    flex: none;
-  }
-  .brand:hover { opacity: 0.9; }
-  .brand-mark { width: 1.75rem; height: 1.75rem; flex: none; }
-
-  .picker { position: relative; flex: 1 1 auto; min-width: 0; }
-  .search-input {
-    width: 100%;
-    background: var(--ari-card);
-    color: var(--ari-text);
-    border: 1px solid var(--ari-border);
-    border-radius: 0.55rem;
-    padding: 0.48rem 0.8rem;
-    font: inherit;
-    font-size: 0.94rem;
-  }
-  .search-input:focus {
-    outline: none;
-    border-color: var(--ari-accent-dim);
-    background: var(--ari-card-hover);
-  }
-  .search-spin {
-    position: absolute;
-    right: 0.75rem;
-    top: 50%;
-    transform: translateY(-50%);
-    color: var(--ari-muted);
-    pointer-events: none;
-  }
-  .shows {
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: calc(100% + 0.35rem);
-    margin: 0;
-    padding: 0.35rem;
-    list-style: none;
-    background: var(--ari-panel);
-    border: 1px solid var(--ari-border-strong);
-    border-radius: 0.65rem;
-    max-height: 26rem;
-    overflow: auto;
-    box-shadow: 0 20px 44px rgba(0, 0, 0, 0.55);
-  }
-  .shows li {
-    display: flex;
-    align-items: center;
-    gap: 0.65rem;
-    padding: 0.4rem 0.55rem;
-    border-radius: 0.45rem;
-    cursor: pointer;
-  }
-  .shows li:hover, .shows li.active { background: var(--ari-card-hover); }
-  .shows img { width: 2.1rem; height: 2.9rem; object-fit: cover; border-radius: 0.25rem; flex: none; }
-  .show-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-  .show-facts { color: var(--ari-muted); font-size: 0.8rem; white-space: nowrap; }
-
-  .prefs-btn {
-    flex: none;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    background: var(--ari-card);
-    color: var(--ari-text);
-    border: 1px solid var(--ari-border);
-    border-radius: 0.55rem;
-    padding: 0.48rem 0.78rem;
-    font: inherit;
-    font-size: 0.88rem;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .prefs-btn:hover, .prefs-btn.open { background: var(--ari-card-hover); border-color: var(--ari-accent-dim); }
-  .prefs-badge {
-    background: #60a5fa;
-    color: #0b1120;
-    font-size: 0.72rem;
-    font-weight: 800;
-    min-width: 1.2rem;
-    height: 1.2rem;
-    padding: 0 0.3rem;
-    border-radius: 999px;
-    display: inline-grid;
-    place-items: center;
-  }
-
-  .prefs-drawer {
-    max-width: 74rem;
-    margin: 0 auto;
-    padding: 0.85rem 1rem 1rem;
-    border-top: 1px solid var(--ari-border);
-  }
-  .prefs-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(13.5rem, 1fr));
-    gap: 0.75rem;
-    align-items: end;
-  }
-  .field { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.8rem; color: var(--ari-muted); }
-  .field.wide { grid-column: span 2; }
-  .field input, .field select {
-    background: var(--ari-card);
-    color: var(--ari-text);
-    border: 1px solid var(--ari-border);
-    border-radius: 0.45rem;
-    padding: 0.42rem 0.6rem;
-    font: inherit;
-    font-size: 0.88rem;
-  }
-  .toggle-field {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-size: 0.88rem;
-    color: var(--ari-text);
-    padding: 0.45rem 0;
-    cursor: pointer;
-  }
-  .prefs-foot {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.6rem;
-    margin-top: 0.8rem;
-    padding-top: 0.65rem;
-    border-top: 1px solid var(--ari-border);
-  }
-  .prefs-note { font-size: 0.8rem; color: var(--ari-faint); }
-  .reset-btn {
     background: transparent;
-    border: 1px solid var(--ari-border);
-    color: var(--ari-muted);
-    border-radius: 0.4rem;
-    padding: 0.25rem 0.6rem;
+    color: var(--ink);
     font: inherit;
-    font-size: 0.8rem;
-    cursor: pointer;
-  }
-  .reset-btn:hover { color: var(--ari-text); border-color: var(--ari-border-strong); }
-
-  main {
-    flex: 1 0 auto;
-    width: 100%;
-    max-width: 74rem;
-    margin: 0 auto;
-    padding: 1.2rem 1rem 2rem;
-  }
-
-  .show-banner {
-    position: relative;
-    overflow: hidden;
-    border-radius: 0.85rem;
-    background: var(--ari-panel);
-    border: 1px solid var(--ari-border);
-    margin-bottom: 1rem;
-  }
-  .banner-art {
-    position: absolute;
-    inset: 0;
-    background-size: cover;
-    background-position: center 30%;
-    opacity: 0.22;
-    filter: blur(1px);
-    mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.25), rgba(0, 0, 0, 0.95));
-  }
-  .banner-inner {
-    position: relative;
-    display: flex;
-    align-items: center;
-    gap: 1.1rem;
-    padding: 1rem 1.2rem;
-  }
-  .show-cover {
-    width: 4.8rem;
-    height: 6.8rem;
-    object-fit: cover;
-    border-radius: 0.5rem;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    flex: none;
-    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
-  }
-  .show-info { min-width: 0; flex: 1; }
-  .show-crumb { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-bottom: 0.35rem; }
-  .back-link {
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid var(--ari-border);
-    color: var(--ari-text);
-    border-radius: 0.4rem;
-    padding: 0.16rem 0.55rem;
-    font: inherit;
-    font-size: 0.78rem;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .back-link:hover { background: rgba(255, 255, 255, 0.12); }
-  .pill {
-    font-size: 0.74rem;
+    font-size: 15.5px;
     font-weight: 700;
-    padding: 0.14rem 0.48rem;
-    border-radius: 0.35rem;
-    background: rgba(148, 163, 184, 0.14);
-    color: var(--ari-muted);
-  }
-  .pill.status-releasing { background: rgba(74, 222, 128, 0.16); color: #86efac; }
-  .pill.status-finished { background: rgba(96, 165, 250, 0.14); color: #93c5fd; }
-  h1 { margin: 0; font-size: 1.45rem; line-height: 1.22; letter-spacing: -0.015em; }
-  .alt-title { margin: 0.2rem 0 0; font-size: 0.86rem; color: var(--ari-muted); }
-  .ext-links { display: flex; gap: 0.85rem; margin-top: 0.5rem; font-size: 0.82rem; }
-  .ext-links a { color: var(--ari-link); text-decoration: none; }
-  .ext-links a:hover { text-decoration: underline; }
-
-  .ep-toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.6rem;
-    margin-bottom: 0.85rem;
-  }
-  .ep-nav { display: flex; align-items: center; gap: 0.35rem; }
-  .step-btn, .grid-toggle, .refresh-btn {
-    background: var(--ari-card);
-    color: var(--ari-text);
-    border: 1px solid var(--ari-border);
-    border-radius: 0.48rem;
-    padding: 0.4rem 0.68rem;
-    font: inherit;
-    font-weight: 700;
+    letter-spacing: -0.015em;
     cursor: pointer;
-  }
-  .step-btn:hover:not(:disabled), .grid-toggle:hover, .refresh-btn:hover:not(:disabled) {
-    background: var(--ari-card-hover);
-    border-color: var(--ari-border-strong);
-  }
-  .step-btn:disabled, .refresh-btn:disabled { color: var(--ari-faint); cursor: not-allowed; }
-  .grid-toggle { font-size: 0.86rem; font-weight: 600; }
-  .grid-toggle.active { border-color: var(--ari-accent-dim); color: #93c5fd; }
-  .ep-input-wrap {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    background: var(--ari-card);
-    border: 1px solid var(--ari-border);
-    border-radius: 0.48rem;
-    padding: 0.3rem 0.6rem;
-    font-size: 0.88rem;
-    color: var(--ari-muted);
-  }
-  .ep-input-wrap input {
-    width: 3.4rem;
-    background: transparent;
-    border: 0;
-    color: var(--ari-text);
-    font: inherit;
-    font-weight: 700;
-    text-align: center;
-    padding: 0.08rem 0;
-  }
-  .ep-input-wrap input:focus { outline: none; }
-  .ep-of { color: var(--ari-faint); font-variant-numeric: tabular-nums; }
-
-  .ep-controls { display: flex; align-items: center; gap: 0.45rem; flex: 1 1 16rem; justify-content: flex-end; }
-  .filter-input {
-    flex: 1 1 12rem;
-    max-width: 20rem;
-    background: var(--ari-card);
-    color: var(--ari-text);
-    border: 1px solid var(--ari-border);
-    border-radius: 0.48rem;
-    padding: 0.4rem 0.7rem;
-    font: inherit;
-    font-size: 0.88rem;
-  }
-  .filter-input:focus { outline: none; border-color: var(--ari-accent-dim); }
-  .res-select {
-    background: var(--ari-card);
-    color: var(--ari-text);
-    border: 1px solid var(--ari-border);
-    border-radius: 0.48rem;
-    padding: 0.4rem 0.6rem;
-    font: inherit;
-    font-size: 0.88rem;
-    cursor: pointer;
-  }
-
-  .ep-grid-wrap {
-    background: var(--ari-panel);
-    border: 1px solid var(--ari-border);
-    border-radius: 0.65rem;
-    padding: 0.75rem;
-    margin-bottom: 0.95rem;
-  }
-  .ep-range-note {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-size: 0.8rem;
-    color: var(--ari-muted);
-    margin-bottom: 0.55rem;
-  }
-  .range-jump {
-    background: var(--ari-card);
-    border: 1px solid var(--ari-border);
-    color: var(--ari-text);
-    border-radius: 0.35rem;
-    padding: 0.14rem 0.5rem;
-    font: inherit;
-    font-size: 0.78rem;
-    cursor: pointer;
-  }
-  .ep-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(2.85rem, 1fr));
-    gap: 0.35rem;
-  }
-  .ep-pill {
-    background: var(--ari-card);
-    border: 1px solid var(--ari-border);
-    color: var(--ari-text);
-    border-radius: 0.4rem;
-    padding: 0.34rem 0.2rem;
-    font: inherit;
-    font-size: 0.84rem;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    cursor: pointer;
-  }
-  .ep-pill:hover { background: var(--ari-card-hover); border-color: var(--ari-border-strong); }
-  .ep-pill.current {
-    background: rgba(96, 165, 250, 0.22);
-    border-color: rgba(96, 165, 250, 0.55);
-    color: #dbeafe;
-  }
-  .ep-pill.unaired { opacity: 0.45; }
-
-  .tabs { display: flex; gap: 0.32rem; flex-wrap: wrap; margin-bottom: 0.85rem; }
-  .tabs button {
-    background: transparent;
-    border: 1px solid transparent;
-    color: var(--ari-muted);
-    border-radius: 0.48rem;
-    padding: 0.38rem 0.72rem;
-    font: inherit;
-    font-size: 0.88rem;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .tabs button:hover { background: var(--ari-card); color: var(--ari-text); }
-  .tabs button.active {
-    background: var(--ari-card-hover);
-    border-color: var(--ari-border-strong);
-    color: var(--ari-text);
-  }
-  .count { color: var(--ari-faint); margin-left: 0.25rem; font-variant-numeric: tabular-nums; }
-
-  .info-banner {
-    background: rgba(96, 165, 250, 0.1);
-    border: 1px solid rgba(96, 165, 250, 0.28);
-    border-radius: 0.55rem;
-    padding: 0.55rem 0.8rem;
-    margin-bottom: 0.75rem;
-    font-size: 0.86rem;
-    color: #bfdbfe;
-  }
-  .tiny-note, .section-note, .note { color: var(--ari-muted); font-size: 0.88rem; margin: 0 0 0.75rem; }
-  .bad { color: #f87171; }
-  .sub-heading { font-size: 0.86rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ari-muted); margin: 1.2rem 0 0.6rem; }
-  .loading-box { padding: 2rem 0; }
-
-  .raw-wrap {
-    overflow-x: auto;
-    border: 1px solid var(--ari-border);
-    border-radius: 0.65rem;
-    background: var(--ari-card);
-  }
-  .raw-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 0.84rem;
-  }
-  .raw-table th {
-    text-align: left;
-    background: var(--ari-panel);
-    border-bottom: 1px solid var(--ari-border);
-    padding: 0.45rem 0.6rem;
     white-space: nowrap;
   }
-  .raw-table th button {
-    background: transparent;
+  .brand:hover { opacity: 0.9; }
+  .brand:focus-visible,
+  .prefs-btn:focus-visible,
+  .back-link:focus-visible,
+  .step-btn:focus-visible,
+  .bar-btn:focus-visible,
+  .action-pill:focus-visible,
+  .inline-link:focus-visible,
+  .tabs button:focus-visible,
+  .ext-links a:focus-visible,
+  .shiru-plug a:focus-visible,
+  .raw-mag:focus-visible,
+  .raw-more:focus-visible,
+  .reset-link:focus-visible,
+  .sheet-close:focus-visible,
+  .ep-grid button:focus-visible,
+  .ep-ranges button:focus-visible,
+  .raw-table th button:focus-visible {
+    outline: 2px solid rgba(255, 255, 255, 0.5);
+    outline-offset: 1px;
+  }
+
+  .hdr-search {
+    position: relative;
+    flex: 1;
+    max-width: 440px;
+    margin-left: 6px;
+  }
+  .hdr-search-ic {
+    position: absolute;
+    left: 11px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--ink-3);
+    pointer-events: none;
+  }
+  .hdr-search input {
+    width: 100%;
+    height: 36px;
+    padding: 0 12px 0 34px;
     border: 0;
-    padding: 0;
-    color: var(--ari-muted);
+    border-radius: 8px;
+    background: var(--raise);
+    color: var(--ink);
     font: inherit;
-    font-weight: 700;
-    cursor: pointer;
+    font-size: 14px;
   }
-  .raw-table th button:hover { color: var(--ari-text); }
-  .raw-table td {
-    padding: 0.45rem 0.6rem;
-    border-top: 1px solid rgba(148, 163, 184, 0.08);
-    vertical-align: middle;
+  .hdr-search input::placeholder { color: var(--ink-3); }
+  .hdr-search input:focus {
+    outline: 2px solid rgba(255, 255, 255, 0.45);
+    outline-offset: 1px;
+    background: var(--raise-2);
   }
-  .raw-table tr:hover td { background: rgba(96, 165, 250, 0.07); }
-  .raw-table tr.dead td { opacity: 0.55; }
-  .raw-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .raw-table .src-col { color: var(--ari-muted); white-space: nowrap; }
-  .raw-table .name-col { max-width: 32rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .raw-table .seed-col { color: #4ade80; font-weight: 700; }
-  .raw-table .link-col { display: flex; justify-content: flex-end; gap: 0.4rem; }
-  .mini-link {
-    background: var(--ari-surface);
-    border: 1px solid var(--ari-border);
-    color: var(--ari-link);
-    border-radius: 0.3rem;
-    padding: 0.14rem 0.42rem;
+  .hdr-sugg {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    right: 0;
+    z-index: 80;
+    margin: 0;
+    padding: 6px;
+    list-style: none;
+    max-height: 380px;
+    overflow: auto;
+    border-radius: 12px;
+    background: #2b2c32;
+    box-shadow: 0 16px 42px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(255, 255, 255, 0.09);
+  }
+  .hdr-sugg-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--ink);
     font: inherit;
-    font-size: 0.76rem;
+    text-align: left;
     text-decoration: none;
     cursor: pointer;
   }
-  .mini-link:hover { border-color: var(--ari-accent-dim); color: var(--ari-text); }
+  .hdr-sugg-item:hover, .hdr-sugg-item.active { background: rgba(255, 255, 255, 0.09); }
+  .hdr-sugg-item img, .s-ph { width: 28px; height: 40px; border-radius: 6px; object-fit: cover; flex: none; }
+  .s-ph { display: grid; place-items: center; font-size: 13px; font-weight: 700; color: rgba(255, 255, 255, 0.85); }
+  .s-tx { min-width: 0; display: flex; flex-direction: column; }
+  .s-title { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .s-meta { font-size: 12px; color: var(--ink-3); }
+  .hdr-sugg-empty { padding: 10px; font-size: 13.5px; color: var(--ink-2); }
 
-  .site-footer {
-    border-top: 1px solid var(--ari-border);
-    background: var(--ari-panel);
-    margin-top: auto;
+  /* Preferences popover */
+  .prefs-wrap {
+    position: relative;
+    margin-left: auto;
   }
-  .footer-inner {
-    max-width: 74rem;
-    margin: 0 auto;
-    padding: 0.9rem 1rem;
+  .prefs-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 34px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--raise);
+    color: var(--ink);
+    font: inherit;
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .prefs-btn:hover, .prefs-btn.open { background: var(--raise-2); }
+  .prefs-count {
+    display: inline-grid;
+    place-items: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.16);
+    font-size: 11.5px;
+  }
+  .prefs-pop {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    width: 316px;
+    padding: 16px;
+    border-radius: 16px;
+    background: #2b2c32;
+    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.58), inset 0 0 0 1px rgba(255, 255, 255, 0.09);
+    z-index: 90;
+  }
+  .prefs-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 14px;
+  }
+  .prefs-title { font-size: 15px; font-weight: 700; }
+  .reset-link {
+    border: 0;
+    background: transparent;
+    color: var(--ink-2);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 2px 4px;
+    border-radius: 6px;
+  }
+  .reset-link:hover { color: var(--ink); background: rgba(255, 255, 255, 0.07); }
+  .prefs-fields {
+    display: grid;
+    gap: 12px;
+  }
+  .p-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 13px;
+    color: var(--ink-2);
+  }
+  .p-field select,
+  .p-field input {
+    height: 36px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--canvas);
+    color: var(--ink);
+    font: inherit;
+    font-size: 13.5px;
+  }
+  .p-field select:focus,
+  .p-field input:focus {
+    outline: 2px solid rgba(255, 255, 255, 0.45);
+    outline-offset: 1px;
+  }
+  .p-check {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 13.5px;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .p-check input { width: 16px; height: 16px; accent-color: #ecebe7; margin: 0; }
+
+  /* Main content */
+  .main {
+    position: relative;
+    isolation: isolate;
+    flex: 1;
+    padding-top: 22px;
+    padding-bottom: 48px;
+  }
+
+  /* Show wash & compact header */
+  .show-wash {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 100vw;
+    height: 310px;
+    overflow: hidden;
+    pointer-events: none;
+    z-index: -1;
+  }
+  .show-wash img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    filter: blur(34px) saturate(1.25);
+    transform: scale(1.12);
+    opacity: 0.42;
+  }
+  .show-wash::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(to bottom, rgba(28, 29, 33, 0.26) 0%, rgba(28, 29, 33, 0.62) 60%, var(--canvas) 100%);
+  }
+
+  .show-head {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: flex-start;
+    gap: 18px;
+    margin-bottom: 20px;
+  }
+  .show-cover-wrap {
+    width: 96px;
+    aspect-ratio: 2 / 3;
+    border-radius: 12px;
+    overflow: hidden;
+    flex: none;
+    display: grid;
+    place-items: center;
+  }
+  .show-cover {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .cover-init {
+    font-size: 32px;
+    font-weight: 700;
+    color: rgba(255, 255, 255, 0.85);
+  }
+  .show-tx {
+    min-width: 0;
+    flex: 1;
+    padding-top: 2px;
+  }
+  .sheet-backdrop { display: none; }
+  .prefs-head-acts {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .ep-sheet-head {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .sheet-close {
+    display: none;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border: 0;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--ink-2);
+    cursor: pointer;
+  }
+  .sheet-close:hover { background: rgba(255, 255, 255, 0.14); color: var(--ink); }
+  .back-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 5px 10px 5px 4px;
+    margin: -3px 0 4px -4px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--ink-2);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .back-link:hover { color: var(--ink); background: rgba(255, 255, 255, 0.08); }
+  .show-tx h1 {
+    margin: 0;
+    font-size: 29px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.18;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .alt-title {
+    margin: 4px 0 0;
+    font-size: 14.5px;
+    color: var(--ink-2);
+  }
+  .show-meta-row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 0.6rem;
-    font-size: 0.84rem;
-    color: var(--ari-muted);
+    gap: 8px 16px;
+    margin-top: 10px;
   }
-  .footer-inner a { color: var(--ari-link); text-decoration: none; font-weight: 700; }
-  .footer-inner a:hover { text-decoration: underline; }
-  .footer-meta { color: var(--ari-faint); font-size: 0.78rem; }
+  .show-facts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    font-size: 13.5px;
+    color: var(--ink-2);
+  }
+  .air-chip {
+    padding: 2px 7px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    background: rgba(255, 255, 255, 0.09);
+    color: var(--ink-2);
+  }
+  .ext-links {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .ext-links a {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 5px 6px;
+    margin: -5px -6px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink-2);
+    text-decoration: none;
+  }
+  .ext-links a:hover { color: var(--ink); background: rgba(255, 255, 255, 0.06); }
 
-  @media (max-width: 640px) {
-    .topbar-inner { flex-wrap: wrap; padding: 0.55rem 0.75rem; gap: 0.5rem; }
-    .brand-name { font-size: 0.92rem; }
-    .picker { order: 3; flex-basis: 100%; }
-    .prefs-btn { margin-left: auto; }
-    .field.wide { grid-column: span 1; }
-    .banner-inner { align-items: flex-start; gap: 0.8rem; padding: 0.85rem; }
-    .show-cover { width: 3.6rem; height: 5.2rem; }
-    h1 { font-size: 1.2rem; }
-    .ep-controls { flex-basis: 100%; justify-content: flex-start; }
-    .filter-input { max-width: none; }
+  /* Single-row sticky toolbar */
+  .bar-sentinel { height: 1px; margin-bottom: -1px; }
+  .bar {
+    position: sticky;
+    top: 56px;
+    z-index: 30;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    padding: 10px 0;
+    margin-bottom: 10px;
+    background: transparent;
+    transition: background 120ms ease;
+  }
+  .bar.stuck {
+    position: sticky;
+  }
+  .bar.stuck::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 100vw;
+    background: rgba(28, 29, 33, 0.94);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--line);
+    z-index: -1;
+    pointer-events: none;
+  }
+  .bar-l, .bar-r {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .bar-r {
+    flex: 1 1 240px;
+    justify-content: flex-end;
+  }
+
+  .stepper {
+    display: inline-flex;
+    align-items: center;
+    height: 36px;
+    border-radius: 8px;
+    background: var(--raise);
+  }
+  .step-btn {
+    display: inline-grid;
+    place-items: center;
+    width: 32px;
+    height: 36px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .step-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); }
+  .step-btn:disabled { opacity: 0.35; cursor: default; }
+
+  .ep-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 0 4px;
+    font-size: 13.5px;
+    color: var(--ink-2);
+    white-space: nowrap;
+  }
+  .ep-word-short, .ep-of-short { display: none; }
+  .ep-field input {
+    width: 48px;
+    height: 26px;
+    padding: 0 4px;
+    border: 0;
+    border-radius: 6px;
+    background: var(--canvas);
+    color: var(--ink);
+    font: inherit;
+    font-weight: 700;
+    text-align: center;
+    appearance: textfield;
+    -moz-appearance: textfield;
+  }
+  .ep-field input:focus {
+    outline: 2px solid rgba(255, 255, 255, 0.45);
+    outline-offset: 1px;
+  }
+  .ep-field input::-webkit-inner-spin-button,
+  .ep-field input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+
+  .ep-grid-wrap { position: relative; }
+  .bar-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 36px;
+    padding: 0 11px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--raise);
+    color: var(--ink);
+    font: inherit;
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .bar-btn:hover, .bar-btn.open { background: var(--raise-2); }
+  .bar-btn.icon-only { width: 36px; padding: 0; color: var(--ink-2); }
+  .bar-btn.icon-only:hover { color: var(--ink); }
+
+  .ep-pop {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    width: min(364px, calc(100vw - 32px));
+    padding: 12px;
+    border-radius: 12px;
+    background: #2b2c32;
+    box-shadow: 0 16px 42px rgba(0, 0, 0, 0.58), inset 0 0 0 1px rgba(255, 255, 255, 0.09);
+    z-index: 70;
+  }
+  .ep-ranges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: 10px;
+  }
+  .ep-ranges button {
+    padding: 4px 8px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--ink-2);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .ep-ranges button:hover { background: rgba(255, 255, 255, 0.07); color: var(--ink); }
+  .ep-ranges button.active { background: rgba(255, 255, 255, 0.14); color: var(--ink); }
+  .ep-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
+    gap: 5px;
+    max-height: 280px;
+    overflow: auto;
+  }
+  .ep-grid button {
+    height: 34px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--canvas);
+    color: var(--ink-2);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .ep-grid button:hover { background: var(--raise-2); color: var(--ink); }
+  .ep-grid button.active { background: rgba(255, 255, 255, 0.18); color: var(--ink); }
+  .ep-grid button.unaired {
+    background: transparent;
+    color: var(--ink-2);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+    opacity: 0.78;
+  }
+
+  .filter-wrap {
+    position: relative;
+    flex: 0 1 210px;
+    min-width: 120px;
+  }
+  .filter-wrap svg {
+    position: absolute;
+    left: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--ink-3);
+    pointer-events: none;
+  }
+  .filter-wrap input {
+    width: 100%;
+    height: 36px;
+    padding: 0 10px 0 30px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--raise);
+    color: var(--ink);
+    font: inherit;
+    font-size: 13.5px;
+  }
+  .filter-wrap input::placeholder { color: var(--ink-3); }
+  .filter-wrap input:focus {
+    outline: 2px solid rgba(255, 255, 255, 0.45);
+    outline-offset: 1px;
+    background: var(--raise-2);
+  }
+  .res-wrap {
+    display: inline-flex;
+    align-items: center;
+    height: 36px;
+    padding: 0 4px 0 10px;
+    border-radius: 8px;
+    background: var(--raise);
+    gap: 4px;
+  }
+  .res-wrap:hover { background: var(--raise-2); }
+  .res-lbl {
+    font-size: 12.5px;
+    color: var(--ink-3);
+    user-select: none;
+  }
+  .res-sel {
+    height: 34px;
+    padding: 0 6px 0 2px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .res-sel option { background: #26272c; color: var(--ink); }
+  .res-sel:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.45); outline-offset: 1px; }
+
+  /* Underline tab strip — single baseline everywhere (scrolls cleanly with edge fade below 980px) */
+  .tabs {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 2px 4px;
+    margin-bottom: 14px;
+    border-bottom: 1px solid var(--line);
+    transition: opacity 120ms ease;
+  }
+  .tabs.dim { opacity: 0.55; }
+  .tabs button {
+    position: relative;
+    padding: 9px 12px 10px;
+    border: 0;
+    background: transparent;
+    color: var(--ink-2);
+    font: inherit;
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    flex: none;
+  }
+  .tabs button:hover { color: var(--ink); }
+  .tabs button.active { color: var(--ink); }
+  .tabs button.active::after {
+    content: '';
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 0;
+    height: 2px;
+    border-radius: 2px;
+    background: rgba(236, 235, 231, 0.85);
+  }
+  .tab-count {
+    margin-left: 4px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--ink-3);
+  }
+
+  /* Release rows grid (subgrid aligns size, seeders, age, and content-sized actions across rows) */
+  .row-group {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 98px 116px 98px auto;
+    column-gap: 14px;
+    row-gap: 8px;
+  }
+  @media (max-width: 1099px) {
+    .row-group {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+  }
+
+  .sub-head {
+    margin: 22px 0 10px;
+  }
+  .sub-head h3 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .sub-head p {
+    margin: 3px 0 0;
+    font-size: 13px;
+    color: var(--ink-3);
+  }
+
+  .list-note, .revisions-note {
+    margin: 0 0 12px;
+    font-size: 13.5px;
+    color: var(--ink-2);
+  }
+  .revisions-note {
+    margin: 14px 0 0;
+    color: var(--ink-3);
+  }
+  .inline-link {
+    border: 0;
+    background: transparent;
+    padding: 0 2px;
+    color: var(--ink);
+    font: inherit;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
+
+  /* Loading & empty states */
+  .loading-line {
+    margin: 4px 0 12px;
+    font-size: 14px;
+    color: var(--ink-2);
+  }
+  .skel-list {
+    display: grid;
+    gap: 8px;
+  }
+  .skel-row {
+    height: 70px;
+    border-radius: 12px;
+    background: var(--raise);
+    opacity: 0.55;
+  }
+  .empty-state {
+    padding: 36px 0;
+    text-align: left;
+  }
+  .empty-state h2 {
+    margin: 0 0 6px;
+    font-size: 18px;
+  }
+  .empty-state p {
+    margin: 0;
+    font-size: 14.5px;
+    color: var(--ink-2);
+  }
+  .empty-acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 14px;
+  }
+  .quiet-check {
+    margin: 14px 0 0;
+    font-size: 13px;
+    color: var(--ink-3);
+  }
+  .action-pill {
+    height: 36px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.14);
+    color: var(--ink);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .action-pill:hover { background: rgba(255, 255, 255, 0.22); }
+  .empty-inline {
+    padding: 20px 4px;
+    font-size: 14px;
+    color: var(--ink-2);
+  }
+
+  .results.dim-list {
+    opacity: 0.55;
+    transition: opacity 120ms ease;
+  }
+
+  /* All releases table */
+  .raw-mobile-sort { display: none; margin-bottom: 10px; }
+  .raw-table-wrap { width: 100%; }
+  .raw-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13.5px;
+  }
+  .raw-table th {
+    position: sticky;
+    top: 112px;
+    z-index: 5;
+    background: var(--canvas);
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--line);
+    color: var(--ink-3);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .raw-table th button {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    padding: 0;
+    cursor: pointer;
+  }
+  .raw-table th button:hover { color: var(--ink); }
+  .raw-table td {
+    padding: 10px;
+    border-bottom: 1px solid var(--line);
+    vertical-align: middle;
+  }
+  .raw-table tbody tr:hover { background: rgba(255, 255, 255, 0.035); }
+  .raw-table tr.dead td { color: var(--ink-3); }
+  .raw-table .num { text-align: right; white-space: nowrap; }
+  .col-src { color: var(--ink-2); white-space: nowrap; }
+  .col-name { max-width: 480px; }
+  .raw-title-clamp {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    word-break: break-word;
+  }
+  .raw-mobile-facts { display: none; }
+  .raw-act-group {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+  .raw-mag {
+    display: inline-flex;
+    align-items: center;
+    height: 28px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.12);
+    color: var(--ink);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .raw-mag:hover { background: rgba(255, 255, 255, 0.2); }
+  .raw-more {
+    display: inline-grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--ink-3);
+    cursor: pointer;
+  }
+  .raw-more:hover { background: rgba(255, 255, 255, 0.1); color: var(--ink); }
+  .muted { color: var(--ink-3); }
+
+  /* Standalone footer with Shiru all-in-one multimedia center plug */
+  .site-footer {
+    margin-top: auto;
+    border-top: 1px solid var(--line);
+    padding: 20px 0 28px;
+  }
+  .footer-inner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px 24px;
+    font-size: 13.5px;
+    color: var(--ink-3);
+  }
+  .shiru-plug {
+    margin: 0;
+    max-width: 72ch;
+    line-height: 1.5;
+  }
+  .shiru-plug strong { color: var(--ink); }
+  .shiru-plug a {
+    color: var(--ink);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    white-space: nowrap;
+  }
+  .footer-meta { white-space: nowrap; }
+
+  /* Toast (kept mounted so screen-reader live regions reliably announce changes) */
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 20px;
+    transform: translateX(-50%);
+    z-index: 11000;
+    padding: 9px 14px;
+    border-radius: 12px;
+    background: #303138;
+    color: var(--ink);
+    font-size: 13.5px;
+    font-weight: 600;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+    max-width: calc(100vw - 32px);
+    text-align: center;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms ease;
+  }
+  .toast.visible {
+    opacity: 1;
+  }
+
+  /* Stacked All releases list on tablet & phone (matching ReleaseCard breakpoint) */
+  @media (max-width: 1099px) {
+    .raw-mobile-sort {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .sort-dir-btn {
+      display: inline-grid;
+      place-items: center;
+      width: 34px;
+      height: 34px;
+      border: 0;
+      border-radius: 8px;
+      background: var(--raise);
+      color: var(--ink);
+      font: inherit;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .sort-dir-btn:hover { background: var(--raise-2); }
+    .sort-dir-btn:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.5); outline-offset: 1px; }
+    .raw-mobile-sort label {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--ink-2);
+    }
+    .raw-mobile-sort select {
+      height: 34px;
+      padding: 0 10px;
+      border: 0;
+      border-radius: 8px;
+      background: var(--raise);
+      color: var(--ink);
+      font: inherit;
+      font-size: 13.5px;
+    }
+    .raw-table thead,
+    .raw-table td.col-src,
+    .raw-table td.num:not(.col-act) { display: none; }
+    .raw-table td.col-name { padding: 11px 10px 11px 8px; max-width: none; }
+    .raw-mobile-facts {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 2px 10px;
+      margin-top: 4px;
+      font-size: 12.5px;
+      color: var(--ink-3);
+    }
+    .nowrap { white-space: nowrap; }
+    .raw-mag { height: 34px; padding: 0 11px; font-size: 13px; }
+    .raw-more { width: 34px; height: 34px; }
+  }
+
+  /* Compact stepper and single-row scrollable tabs below 980px */
+  @media (max-width: 980px) {
+    .ep-word-long, .ep-of-long { display: none; }
+    .ep-word-short, .ep-of-short { display: inline; }
+    .bar-r { flex-basis: 200px; }
+    .filter-wrap { flex: 1 1 120px; min-width: 100px; }
+    .res-lbl { display: none; }
+    .res-wrap { padding: 0 4px 0 8px; }
+    .tabs {
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .tabs.fade-right {
+      mask-image: linear-gradient(to right, #000 0%, #000 90%, transparent 100%);
+      -webkit-mask-image: linear-gradient(to right, #000 0%, #000 90%, transparent 100%);
+    }
+    .tabs.fade-left {
+      mask-image: linear-gradient(to right, transparent 0%, #000 8%, #000 100%);
+      -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 8%, #000 100%);
+    }
+    .tabs.fade-left.fade-right {
+      mask-image: linear-gradient(to right, transparent 0%, #000 8%, #000 90%, transparent 100%);
+      -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 8%, #000 90%, transparent 100%);
+    }
+    .tabs::-webkit-scrollbar { display: none; }
+    .tabs button { padding: 8px 10px 9px; font-size: 13px; }
+    .tabs button.active::after { left: 8px; right: 8px; }
+  }
+
+  @media (max-width: 639px) {
+    .wrap { padding-left: 14px; padding-right: 14px; }
+    .topbar {
+      position: relative;
+      z-index: auto;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      background: var(--canvas);
+    }
+    .raw-title-clamp {
+      display: block;
+      -webkit-line-clamp: unset;
+      overflow: visible;
+    }
+    .topbar-inner { height: auto; flex-wrap: wrap; padding-top: 10px; padding-bottom: 10px; gap: 10px; }
+    .hdr-search { order: 3; flex: 1 0 100%; max-width: none; margin-left: 0; }
+    .sheet-backdrop {
+      display: block;
+      position: fixed;
+      inset: 0;
+      z-index: 90;
+      background: rgba(0, 0, 0, 0.45);
+    }
+    .sheet-close { display: inline-grid; }
+    .ep-sheet-head { display: flex; }
+    .prefs-pop {
+      position: fixed;
+      inset: auto 0 0 0;
+      width: auto;
+      max-height: 85vh;
+      overflow: auto;
+      border-radius: 16px 16px 0 0;
+      padding: 18px 16px max(22px, env(safe-area-inset-bottom));
+      z-index: 95;
+    }
+    .main { padding-top: 14px; }
+    .show-head { gap: 12px; margin-bottom: 12px; }
+    .show-cover-wrap { width: 62px; }
+    .show-tx h1 { font-size: 22px; }
+    .alt-title { display: none; }
+    .show-meta-row { margin-top: 6px; gap: 6px 12px; }
+    .bar { position: relative; top: auto; z-index: auto; padding: 6px 0; margin-bottom: 6px; }
+    .bar.stuck::before { display: none; }
+    .bar-r { justify-content: flex-start; flex-basis: 100%; }
+    .filter-wrap { flex: 1 1 auto; max-width: none; }
+    .ep-pop {
+      position: fixed;
+      inset: auto 0 0 0;
+      top: auto;
+      left: 0;
+      width: auto;
+      max-height: 75vh;
+      overflow: auto;
+      border-radius: 16px 16px 0 0;
+      padding: 14px 14px max(20px, env(safe-area-inset-bottom));
+      z-index: 95;
+    }
   }
 </style>
