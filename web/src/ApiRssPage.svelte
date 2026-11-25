@@ -28,7 +28,6 @@
   // OpenAPI state
   let loadingSpec = true
   let rawSpec = null
-  let specSource = 'bundled'
   let parsed = null
   let selectedTag = 'All'
   let endpointQuery = ''
@@ -50,7 +49,6 @@
   onMount(async () => {
     const got = await loadOpenApiSpec(baseUrl)
     rawSpec = got.spec
-    specSource = got.source
     parsed = parseOpenApiSpec(got.spec, baseUrl)
     const defaults = {}
     for (const ep of parsed.endpoints) {
@@ -235,7 +233,7 @@
         <div class='spec-meta'>
           <span>OpenAPI {parsed.openapiVersion} · v{parsed.version}</span>
           <span class='dot' aria-hidden='true'>·</span>
-          <span>{specSource === 'live' ? 'Parsed live from /openapi.json' : 'Parsed from synced OpenAPI spec'}</span>
+          <span>Read-only public GET routes</span>
           <span class='dot' aria-hidden='true'>·</span>
           <span>Accepts AniList, MAL, and AniDB IDs</span>
         </div>
@@ -321,36 +319,6 @@
                       </div>
                     {/if}
 
-                    {#if ep.requestBody}
-                      <div class='sub-block'>
-                        <h3>Request body <span class='muted'>(application/json)</span></h3>
-                        {#if ep.requestBody.fields.length}
-                          <div class='table-wrap'>
-                            <table>
-                              <thead>
-                                <tr>
-                                  <th>Field</th>
-                                  <th>Type</th>
-                                  <th>Description</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {#each ep.requestBody.fields as f (f.name)}
-                                  <tr>
-                                    <td class='mono'>
-                                      {f.name}{#if f.required}<span class='req' title='Required'>*</span>{/if}
-                                    </td>
-                                    <td class='mono muted'>{f.type}</td>
-                                    <td>{f.description || '–'}</td>
-                                  </tr>
-                                {/each}
-                              </tbody>
-                            </table>
-                          </div>
-                        {/if}
-                      </div>
-                    {/if}
-
                     <div class='sub-block'>
                       <h3>Responses</h3>
                       <div class='resp-list'>
@@ -358,7 +326,10 @@
                           <div class='resp-row'>
                             <span class='status-code' class:is-ok={r.code.startsWith('2')} class:is-warn={r.code.startsWith('4')} class:is-err={r.code.startsWith('5')}>{r.code}</span>
                             <div class='resp-info'>
-                              <div>{r.description}</div>
+                              <div class='resp-desc-line'>
+                                <span>{r.description}</span>
+                                {#if r.contentType}<span class='mono muted resp-ct'>{r.contentType}</span>{/if}
+                              </div>
                               {#if r.headers.length}
                                 <div class='resp-headers'>
                                   Headers:
@@ -367,11 +338,23 @@
                                   {/each}
                                 </div>
                               {/if}
-                              {#if r.fields.length}
-                                <div class='resp-fields'>
-                                  {#each r.fields as f (f.name)}
-                                    <span class='field-chip'><code class='mono'>{f.name}</code> <span class='muted'>{f.type}</span></span>
-                                  {/each}
+                              {#if r.schemaText || r.exampleText}
+                                <div class='resp-folds'>
+                                  {#if r.schemaText}
+                                    <details class='resp-fold'>
+                                      <summary>Response schema</summary>
+                                      <pre class='code-box fold-code'><code>{r.schemaText}</code></pre>
+                                    </details>
+                                  {/if}
+                                  {#if r.exampleText}
+                                    <details class='resp-fold'>
+                                      <summary>Example response</summary>
+                                      <div class='fold-wrap'>
+                                        <button type='button' class='mini-btn fold-copy' on:click={() => copyText(r.exampleText, 'Example copied')}>Copy</button>
+                                        <pre class='code-box fold-code'><code>{r.exampleText}</code></pre>
+                                      </div>
+                                    </details>
+                                  {/if}
                                 </div>
                               {/if}
                             </div>
@@ -898,22 +881,62 @@
   .status-code.is-warn { background: rgba(251, 191, 36, 0.18); color: #fde68a; }
   .status-code.is-err { background: rgba(248, 113, 113, 0.18); color: #fecaca; }
   .resp-info { flex: 1 1 auto; min-width: 0; }
-  .resp-headers { margin-top: 4px; font-size: 12px; color: var(--ink-3); }
-  .resp-fields {
+  .resp-desc-line {
     display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 6px;
-  }
-  .field-chip {
-    display: inline-flex;
     align-items: baseline;
-    gap: 5px;
-    padding: 2px 7px;
-    border-radius: 6px;
-    background: rgba(255, 255, 255, 0.05);
-    font-size: 12px;
-    color: var(--ink);
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .resp-ct { font-size: 11.5px; }
+  .resp-headers { margin-top: 4px; font-size: 12px; color: var(--ink-3); }
+  .resp-folds {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .resp-fold {
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.035);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    overflow: hidden;
+  }
+  .resp-fold summary {
+    padding: 7px 11px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ink-2);
+    cursor: pointer;
+    user-select: none;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .resp-fold summary::-webkit-details-marker { display: none; }
+  .resp-fold summary::before {
+    content: '▸';
+    font-size: 11px;
+    color: var(--ink-3);
+    transition: transform 100ms ease;
+  }
+  .resp-fold[open] summary::before { transform: rotate(90deg); }
+  .resp-fold summary:hover { color: var(--ink); background: rgba(255, 255, 255, 0.04); }
+  .fold-wrap { position: relative; }
+  .fold-copy {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    height: 26px;
+    padding: 0 9px;
+    font-size: 11.5px;
+  }
+  .fold-code {
+    border-radius: 0;
+    border-top: 1px solid var(--line);
+    max-height: 320px;
+    overflow: auto;
   }
 
   .code-head {

@@ -1,7 +1,126 @@
 /**
- * OpenAPI 3.1.0 loader, parser, and fallback spec for the standalone Anime Release Index API & RSS page.
- * Fetches live `${baseUrl}/openapi.json` first and falls back to the synced OpenAPI 3.1.0 spec when unavailable.
+ * OpenAPI 3.1.0 loader, parser, and fallback spec for the public Anime Release Index API & RSS page.
+ * Documents ONLY safe, read-only public GET routes; internal app/server routes (`POST /rank`,
+ * `POST /requests`, `/releases/{btih}/{seeders,existence,mirrors}`, `.list.json`, `/healthz`,
+ * `/status`, `/syoboi.json`, `/schedule/delays.json`) stay hidden.
  */
+
+const EPISODE_EXAMPLE = {
+  rowShape: 2,
+  build: '20261124-45bdce4a',
+  anilistId: 154587,
+  episode: '1',
+  count: 2,
+  deletedOnNyaa: 0,
+  releases: [
+    {
+      btih: '0123456789abcdef0123456789abcdef01234567',
+      name: '[SubsPlease] Sousou no Frieren - 01 (1080p) [D0EE360D].mkv',
+      size: 1410234880,
+      nyaa: 1723841,
+      sukebei: null,
+      atId: 1723841,
+      nyaaTrusted: true,
+      seeders: 342,
+      downloads: 44120,
+      uploaded: '2023-09-29T15:02:11.000Z',
+      file: '[SubsPlease] Sousou no Frieren - 01 (1080p) [D0EE360D].mkv',
+      source: ['nyaa', 'animetosho'],
+      existence: { status: 'present', checkedAt: '2026-11-24T04:00:00.000Z' }
+    }
+  ],
+  possiblyInaccurate: []
+}
+
+const ERROR_404_EXAMPLE = {
+  error: 'no judged answer for anilist 154587 episode 99',
+  reason: 'unknown-id'
+}
+
+const LATEST_EXAMPLE = {
+  lastId: 48291,
+  updatedAt: '2026-11-25T14:00:00.000Z',
+  events: [
+    {
+      id: 48291,
+      at: '2026-11-25T14:00:00.000Z',
+      anilistId: 154587,
+      episode: 1,
+      release: {
+        btih: '0123456789abcdef0123456789abcdef01234567',
+        name: '[SubsPlease] Sousou no Frieren - 01 (1080p) [D0EE360D].mkv',
+        size: 1410234880,
+        nyaa: 1723841,
+        atId: 1723841,
+        nyaaTrusted: true,
+        uploaded: '2026-11-25T13:58:10.000Z',
+        file: '[SubsPlease] Sousou no Frieren - 01 (1080p) [D0EE360D].mkv'
+      }
+    }
+  ]
+}
+
+const RSS_EXAMPLE = `<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/" xmlns:torznab="http://torznab.com/schemas/2015/feed">
+  <channel>
+    <title>Anime Release Index — Latest Verified Releases</title>
+    <link>https://anime.anithing.moe/</link>
+    <ttl>15</ttl>
+    <newznab:response offset="0" total="1" />
+    <item>
+      <title>[SubsPlease] Sousou no Frieren - 01 (1080p) [D0EE360D].mkv</title>
+      <guid isPermaLink="false">ari:154587:1:0123456789abcdef0123456789abcdef01234567</guid>
+      <link>https://nyaa.si/download/1723841.torrent</link>
+      <pubDate>Fri, 29 Sep 2023 15:02:11 +0000</pubDate>
+      <category>5070</category>
+      <enclosure url="https://nyaa.si/download/1723841.torrent" length="1410234880" type="application/x-bittorrent" />
+      <torznab:attr name="category" value="5070" />
+      <torznab:attr name="infohash" value="0123456789abcdef0123456789abcdef01234567" />
+      <torznab:attr name="size" value="1410234880" />
+      <torznab:attr name="seeders" value="342" />
+      <torznab:attr name="anilistid" value="154587" />
+      <torznab:attr name="episode" value="1" />
+    </item>
+  </channel>
+</rss>`
+
+const TORZNAB_CAPS_EXAMPLE = `<?xml version="1.0" encoding="utf-8"?>
+<caps>
+  <server version="1.0" title="Anime Release Index" strapline="Verified anime releases" url="https://anime.anithing.moe/" />
+  <limits max="200" default="50" />
+  <registration available="no" open="no" />
+  <searching>
+    <search available="yes" supportedParams="q" />
+    <tv-search available="yes" supportedParams="q,ep,anilistid,malid,anidbid" />
+    <movie-search available="yes" supportedParams="q,anilistid,malid,anidbid" />
+  </searching>
+  <categories>
+    <category id="5000" name="TV">
+      <subcat id="5070" name="TV/Anime" />
+    </category>
+    <category id="2000" name="Movies" />
+  </categories>
+</caps>`
+
+const SCOREBOARD_EXAMPLE = {
+  updatedAt: '2026-11-25T03:15:00.000Z',
+  totals: {
+    shows: 14820,
+    corrected: { good: 184210, poor: 5240 }
+  },
+  malTop: {
+    byRank: {
+      'ranks 1-1,000': { deliveredShare: 0.974 }
+    }
+  }
+}
+
+const HEALTH_EXAMPLE = {
+  build: '20261124-45bdce4a',
+  commit: '23b35e19',
+  files: 192410,
+  updatedAt: '2026-11-25T14:00:00.000Z'
+}
 
 export function buildBundledOpenApiSpec (origin = 'https://anime.anithing.moe') {
   const base = String(origin || 'https://anime.anithing.moe').replace(/\/+$/, '')
@@ -10,16 +129,14 @@ export function buildBundledOpenApiSpec (origin = 'https://anime.anithing.moe') 
     info: {
       title: 'Anime Release Index API',
       version: '1.0.0',
-      summary: 'Verified anime episode releases, client-side ranking lists, website mirrors, RSS 2.0, and Torznab 1.3.',
-      description: 'Open, no-auth HTTP API serving verified anime torrent and Usenet releases keyed by AniList, MyAnimeList, or AniDB ID. All GET routes return Access-Control-Allow-Origin: * and never store or log caller IPs.'
+      summary: 'Read-only JSON API, RSS 2.0 feed, and Torznab 1.3 indexer for verified anime episode releases.',
+      description: 'Open, no-auth read-only HTTP API serving verified anime releases keyed by AniList, MyAnimeList, or AniDB ID. All routes return Access-Control-Allow-Origin: * and never store or log caller IPs.'
     },
     servers: [{ url: base, description: 'Anime Release Index' }],
     tags: [
-      { name: 'Releases', description: 'Per-episode verified release files and complete client-ranking lists.' },
-      { name: 'Ranking', description: 'On-demand ranking and episode judgement queue endpoints.' },
-      { name: 'Mirrors & Swarm', description: 'Direct-download website mirrors, listing existence checks, and seeder counts.' },
+      { name: 'Releases', description: 'Per-episode verified release files keyed by AniList, MyAnimeList, or AniDB ID.' },
       { name: 'RSS & Torznab', description: 'RSS 2.0 feeds and Torznab 1.3 XML API for Sonarr, Radarr, Prowlarr, and torrent clients.' },
-      { name: 'Feeds & Health', description: 'Recent verified arrivals, broadcast schedules, coverage scoreboard, and health.' }
+      { name: 'Feeds & Meta', description: 'Recent verified arrivals, index coverage stats, and build metadata.' }
     ],
     paths: {
       '/anime/anilist/{id}/{ep}.json': {
@@ -27,15 +144,31 @@ export function buildBundledOpenApiSpec (origin = 'https://anime.anithing.moe') 
           tags: ['Releases'],
           operationId: 'getAnilistEpisode',
           summary: 'Get verified releases for an AniList episode',
-          description: 'Returns the verified releases judged for (anilistId, episode). Episodes not judged yet are judged on demand or return 404 naming POST /requests. Cached public, max-age=60, stale-while-revalidate=300.',
+          description: 'Returns the verified releases judged for (anilistId, episode). Cached public, max-age=60, stale-while-revalidate=300.',
           parameters: [
             { name: 'id', in: 'path', required: true, description: 'AniList anime ID.', schema: { type: 'integer', minimum: 1 }, example: 154587 },
             { name: 'ep', in: 'path', required: true, description: 'Episode number (1-based).', schema: { type: 'integer', minimum: 1 }, example: 1 }
           ],
           responses: {
-            200: { description: 'Verified episode release payload.', content: { 'application/json': { schema: { $ref: '#/components/schemas/EpisodeAnswer' } } } },
-            404: { description: 'Episode not judged yet (or currently being written).', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
-            429: { description: 'Per-client read or judgement rate limit exceeded.' }
+            200: {
+              description: 'Verified episode release payload.',
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/EpisodeAnswer' },
+                  example: EPISODE_EXAMPLE
+                }
+              }
+            },
+            404: {
+              description: 'Episode has not been indexed yet.',
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/ErrorResponse' },
+                  example: ERROR_404_EXAMPLE
+                }
+              }
+            },
+            429: { description: 'Per-client read rate limit exceeded.' }
           }
         }
       },
@@ -57,9 +190,22 @@ export function buildBundledOpenApiSpec (origin = 'https://anime.anithing.moe') 
                 'x-anilist-episode': { description: 'Resolved AniList episode number.', schema: { type: 'integer' } },
                 'x-crosswalk-via': { description: 'Mapping source (anilist-idMal or fribb).', schema: { type: 'string' } }
               },
-              content: { 'application/json': { schema: { $ref: '#/components/schemas/EpisodeAnswer' } } }
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/EpisodeAnswer' },
+                  example: EPISODE_EXAMPLE
+                }
+              }
             },
-            404: { description: 'Unknown, ambiguous, or conflicting MAL ID, or episode unjudged.', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+            404: {
+              description: 'Unknown, ambiguous, or conflicting MAL ID, or episode not indexed.',
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/ErrorResponse' },
+                  example: ERROR_404_EXAMPLE
+                }
+              }
+            }
           }
         }
       },
@@ -68,7 +214,7 @@ export function buildBundledOpenApiSpec (origin = 'https://anime.anithing.moe') 
           tags: ['Releases'],
           operationId: 'getAnidbEpisode',
           summary: 'Get verified releases by AniDB ID',
-          description: 'Maps an AniDB anime ID and regular episode number through the catalog numbering (including split cours and offset continuations) to the corresponding AniList entry and episode.',
+          description: 'Maps an AniDB anime ID and regular episode number through catalog numbering (including split cours and offset continuations) to the corresponding AniList entry and episode.',
           parameters: [
             { name: 'aid', in: 'path', required: true, description: 'AniDB anime ID.', schema: { type: 'integer', minimum: 1 }, example: 17617 },
             { name: 'ep', in: 'path', required: true, description: 'AniDB regular episode number.', schema: { type: 'integer', minimum: 1 }, example: 1 }
@@ -81,161 +227,22 @@ export function buildBundledOpenApiSpec (origin = 'https://anime.anithing.moe') 
                 'x-anilist-episode': { description: 'Resolved AniList episode number.', schema: { type: 'integer' } },
                 'x-crosswalk-via': { description: 'Mapping source (catalog-numbering).', schema: { type: 'string' } }
               },
-              content: { 'application/json': { schema: { $ref: '#/components/schemas/EpisodeAnswer' } } }
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/EpisodeAnswer' },
+                  example: EPISODE_EXAMPLE
+                }
+              }
             },
-            404: { description: 'AniDB ID or episode outside mapped AniList entries.', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-          }
-        }
-      },
-      '/anime/anilist/{id}/{ep}.list.json': {
-        get: {
-          tags: ['Releases'],
-          operationId: 'getEpisodeListFile',
-          summary: 'Get complete episode release list for client-side ranking',
-          description: 'Static gzip-compressed complete release list containing all discovered candidates, server proofs, default ordering, and swarm facts so clients can re-rank locally with zero extra server requests.',
-          parameters: [
-            { name: 'id', in: 'path', required: true, description: 'AniList anime ID.', schema: { type: 'integer', minimum: 1 }, example: 154587 },
-            { name: 'ep', in: 'path', required: true, description: 'Episode number.', schema: { type: 'integer', minimum: 1 }, example: 1 }
-          ],
-          responses: {
-            200: { description: 'Complete episode list file (always served gzip-compressed).', content: { 'application/json': { schema: { type: 'object' } } } },
-            404: { description: 'No complete list file written for this episode yet.' }
-          }
-        }
-      },
-      '/rank': {
-        post: {
-          tags: ['Ranking'],
-          operationId: 'rankEpisode',
-          summary: 'Rank an episode with custom preferences',
-          description: 'Computes the sectioned release list (recommended, unmeasured, usenet, private, foreign, possible, dead, raw) and top pick using optional resolution, size, group, and language preferences. Accepts anilistId, malId, or anidbId.',
-          requestBody: {
-            required: true,
-            content: {
-              'application/json': {
-                schema: { $ref: '#/components/schemas/RankRequest' },
-                example: { anilistId: 154587, episode: 1, prefs: { resolution: '1080', size: 'standard' } }
+            404: {
+              description: 'AniDB ID or episode outside mapped AniList entries.',
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/ErrorResponse' },
+                  example: ERROR_404_EXAMPLE
+                }
               }
             }
-          },
-          responses: {
-            200: { description: 'Ranked release sections and top pick.', content: { 'application/json': { schema: { $ref: '#/components/schemas/RankResponse' } } } },
-            400: { description: 'Invalid preferences or body.' },
-            404: { description: 'No grab target or crosswalk mismatch.' },
-            429: { description: 'Too many concurrent rank requests.' },
-            503: { description: 'Episode still being looked up (lookingUp: true) or publish guard active.' }
-          }
-        }
-      },
-      '/requests': {
-        post: {
-          tags: ['Ranking'],
-          operationId: 'requestEpisode',
-          summary: 'Queue an episode for on-demand judgement',
-          description: 'Returns 200 immediately if the episode is already judged, or 202 with queue position, estimated wait, and the static episode file URL to poll.',
-          requestBody: {
-            required: true,
-            content: {
-              'application/json': {
-                schema: {
-                  type: 'object',
-                  required: ['episode'],
-                  properties: {
-                    anilistId: { type: 'integer', minimum: 1, description: 'AniList anime ID.' },
-                    malId: { type: 'integer', minimum: 1, description: 'MyAnimeList anime ID.' },
-                    anidbId: { type: 'integer', minimum: 1, description: 'AniDB anime ID.' },
-                    episode: { type: 'integer', minimum: 1, description: '1-based episode number.' }
-                  }
-                },
-                example: { anilistId: 154587, episode: 1 }
-              }
-            }
-          },
-          responses: {
-            200: { description: 'Episode already judged.' },
-            202: { description: 'Queued for judgement; includes queue, retryAfterSeconds, and poll URL.' },
-            429: { description: 'Per-client request limit (20/min, burst 40) or queue full.' }
-          }
-        }
-      },
-      '/releases/{btih}/mirrors': {
-        get: {
-          tags: ['Mirrors & Swarm'],
-          operationId: 'getReleaseMirrors',
-          summary: 'Get direct-download website mirrors for a release',
-          description: 'Looks up direct-download host mirrors (Gofile, KrakenFiles, Pixeldrain, etc.) via Anime Tosho for a 40-char torrent infohash, cached for 7 days. Refuses with 410 if Nyaa deleted the upload.',
-          parameters: [
-            { name: 'btih', in: 'path', required: true, description: 'Lowercase 40-character hex BitTorrent infohash.', schema: { type: 'string', pattern: '^[a-f0-9]{40}$' }, example: '0123456789abcdef0123456789abcdef01234567' }
-          ],
-          responses: {
-            200: { description: 'Mirror links and optional Anime Tosho view page.', content: { 'application/json': { schema: { $ref: '#/components/schemas/MirrorsResponse' } } } },
-            202: { description: 'Uncached lookup still running; retry after Retry-After seconds.' },
-            404: { description: 'Release not served by the index.' },
-            410: { description: 'Listing was removed on Nyaa; no mirrors returned.' },
-            429: { description: 'Daily or burst lookup cap reached.' },
-            502: { description: 'Anime Tosho upstream unavailable.' }
-          }
-        }
-      },
-      '/releases/{btih}/existence': {
-        get: {
-          tags: ['Mirrors & Swarm'],
-          operationId: 'getReleaseExistence',
-          summary: 'Check whether a release listing still exists on Nyaa',
-          description: 'Returns the latest Nyaa listing check (present, deleted, or null if not on Nyaa), rechecking automatically if older than maxAge seconds.',
-          parameters: [
-            { name: 'btih', in: 'path', required: true, description: '40-char hex infohash.', schema: { type: 'string', pattern: '^[a-f0-9]{40}$' } },
-            { name: 'maxAge', in: 'query', required: false, description: 'Maximum cache age in seconds (default 600).', schema: { type: 'integer', minimum: 0, maximum: 2592000, default: 600 }, example: 600 }
-          ],
-          responses: {
-            200: { description: 'Listing existence check result.' },
-            404: { description: 'Release not served by the index.' }
-          }
-        }
-      },
-      '/releases/{btih}/seeders': {
-        get: {
-          tags: ['Mirrors & Swarm'],
-          operationId: 'getReleaseSeeders',
-          summary: 'Get latest client-shared seeder count',
-          parameters: [
-            { name: 'btih', in: 'path', required: true, description: '40-char hex infohash.', schema: { type: 'string', pattern: '^[a-f0-9]{40}$' } }
-          ],
-          responses: {
-            200: { description: 'Latest shared seeder observation.' },
-            404: { description: 'No shared count recorded.' }
-          }
-        },
-        post: {
-          tags: ['Mirrors & Swarm'],
-          operationId: 'postReleaseSeeders',
-          summary: 'Submit a freshly measured seeder count',
-          description: 'Records an app-measured seeder count for a served release (triggers an earlier server re-scrape; never overwrites verified tracker scrapes). Limited to 120/min per client.',
-          parameters: [
-            { name: 'btih', in: 'path', required: true, description: '40-char hex infohash.', schema: { type: 'string', pattern: '^[a-f0-9]{40}$' } }
-          ],
-          requestBody: {
-            required: true,
-            content: {
-              'application/json': {
-                schema: {
-                  type: 'object',
-                  required: ['seeders'],
-                  properties: {
-                    seeders: { type: 'integer', minimum: 0, description: 'Measured seeder count.' },
-                    leechers: { type: ['integer', 'null'], minimum: 0, description: 'Optional leecher count.' },
-                    downloads: { type: ['integer', 'null'], minimum: 0, description: 'Optional completed downloads.' },
-                    checkedAt: { type: 'string', format: 'date-time', description: 'ISO-8601 observation time.' }
-                  }
-                },
-                example: { seeders: 142, downloads: 1840 }
-              }
-            }
-          },
-          responses: {
-            200: { description: 'Seeder observation accepted.' },
-            404: { description: 'Release not served.' },
-            429: { description: 'Rate limit exceeded.' }
           }
         }
       },
@@ -255,7 +262,15 @@ export function buildBundledOpenApiSpec (origin = 'https://anime.anithing.moe') 
             { name: 'limit', in: 'query', required: false, description: 'Maximum items returned (1–200, default 50).', schema: { type: 'integer', minimum: 1, maximum: 200, default: 50 }, example: 50 }
           ],
           responses: {
-            200: { description: 'RSS 2.0 XML document.', content: { 'application/rss+xml': { schema: { type: 'string' } } } },
+            200: {
+              description: 'RSS 2.0 XML document.',
+              content: {
+                'application/rss+xml': {
+                  schema: { type: 'string' },
+                  example: RSS_EXAMPLE
+                }
+              }
+            },
             404: { description: 'Requested show ID could not be crosswalked.' }
           }
         }
@@ -279,149 +294,207 @@ export function buildBundledOpenApiSpec (origin = 'https://anime.anithing.moe') 
             { name: 'limit', in: 'query', required: false, description: 'Maximum items returned (1–200, default 50).', schema: { type: 'integer', minimum: 1, maximum: 200, default: 50 } }
           ],
           responses: {
-            200: { description: 'Torznab XML (<caps>, <rss>, or <error>).', content: { 'application/rss+xml': { schema: { type: 'string' } }, 'application/xml': { schema: { type: 'string' } } } }
+            200: {
+              description: 'Torznab XML (<caps> for t=caps, <rss> for searches, or <error>).',
+              content: {
+                'application/xml': {
+                  schema: { type: 'string' },
+                  example: TORZNAB_CAPS_EXAMPLE
+                }
+              }
+            }
           }
         }
       },
       '/latest.json': {
         get: {
-          tags: ['Feeds & Health'],
+          tags: ['Feeds & Meta'],
           operationId: 'getLatestEvents',
           summary: 'Newest 200 verified release events (JSON feed)',
           description: 'Returns the newest 200 instant verified arrivals plus recent answer-changed and release-removed notices. Cached public, max-age=60.',
           responses: {
-            200: { description: 'Event list with rising id and updatedAt.', content: { 'application/json': { schema: { $ref: '#/components/schemas/LatestFeed' } } } }
+            200: {
+              description: 'Event list with rising id and updatedAt.',
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/LatestFeed' },
+                  example: LATEST_EXAMPLE
+                }
+              }
+            }
           }
         }
       },
       '/scoreboard.json': {
         get: {
-          tags: ['Feeds & Health'],
+          tags: ['Feeds & Meta'],
           operationId: 'getScoreboard',
           summary: 'Coverage scoreboard across indexed shows',
           description: 'Nightly aggregate coverage counts (totals.shows, totals.corrected, and top-1,000 delivery share). Cached public, max-age=300.',
           responses: {
-            200: { description: 'Coverage metrics JSON.' },
+            200: {
+              description: 'Aggregate coverage metrics.',
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/Scoreboard' },
+                  example: SCOREBOARD_EXAMPLE
+                }
+              }
+            },
             404: { description: 'Scoreboard not generated yet.' }
-          }
-        }
-      },
-      '/syoboi.json': {
-        get: {
-          tags: ['Feeds & Health'],
-          operationId: 'getSyoboiSchedule',
-          summary: 'Japanese TV broadcast listings for airing shows',
-          description: 'Syoboi Calendar broadcast programmes keyed by AniList ID (21 days back to 16 days ahead), refreshed every 3 hours. Cached public, max-age=600.',
-          responses: {
-            200: { description: 'Programmes keyed by AniList ID.' },
-            404: { description: 'Not populated yet.' }
-          }
-        }
-      },
-      '/schedule/delays.json': {
-        get: {
-          tags: ['Feeds & Health'],
-          operationId: 'getScheduleDelays',
-          summary: 'Current anime broadcast and subtitle delays',
-          description: 'Current episode delays sourced hourly from AnimeSchedule.net, keyed by AniList ID. Cached public, max-age=600.',
-          responses: {
-            200: { description: 'Active episode delays.' },
-            404: { description: 'Delay feed not configured.' }
           }
         }
       },
       '/health.json': {
         get: {
-          tags: ['Feeds & Health'],
+          tags: ['Feeds & Meta'],
           operationId: 'getHealthFile',
           summary: 'Published index build metadata',
+          description: 'Static metadata describing the currently served index build and episode file count. Cached public, max-age=60.',
           responses: {
-            200: { description: 'Static build metadata (build ID, commit, file count).' }
-          }
-        }
-      },
-      '/healthz': {
-        get: {
-          tags: ['Feeds & Health'],
-          operationId: 'getHealthz',
-          summary: 'Live server health probe',
-          responses: {
-            200: { description: 'Index process and poll loop healthy.' },
-            503: { description: 'Starting or reporting degraded checks.' }
+            200: {
+              description: 'Static build metadata.',
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/HealthInfo' },
+                  example: HEALTH_EXAMPLE
+                }
+              }
+            }
           }
         }
       },
       '/openapi.json': {
         get: {
-          tags: ['Feeds & Health'],
+          tags: ['Feeds & Meta'],
           operationId: 'getOpenApiSpec',
           summary: 'OpenAPI 3.1.0 machine-readable specification',
           description: 'Returns this OpenAPI 3.1.0 document as JSON for SDK generation, Postman/Insomnia import, and automated tooling.',
           responses: {
-            200: { description: 'OpenAPI 3.1.0 JSON specification.', content: { 'application/json': { schema: { type: 'object' } } } }
+            200: {
+              description: 'OpenAPI 3.1.0 JSON specification.',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    properties: {
+                      openapi: { type: 'string', example: '3.1.0' },
+                      info: { type: 'object' },
+                      servers: { type: 'array', items: { type: 'object' } },
+                      paths: { type: 'object' },
+                      components: { type: 'object' }
+                    }
+                  },
+                  example: { openapi: '3.1.0', info: { title: 'Anime Release Index API', version: '1.0.0' }, servers: [{ url: base }], paths: { '/anime/anilist/{id}/{ep}.json': { get: { summary: '…' } } } }
+                }
+              }
+            }
           }
         }
       }
     },
     components: {
       schemas: {
+        ReleaseItem: {
+          type: 'object',
+          properties: {
+            btih: { type: 'string', description: '40-char lowercase BitTorrent infohash.' },
+            name: { type: 'string', description: 'Exact release filename.' },
+            size: { type: 'integer', description: 'Total size in bytes.' },
+            nyaa: { type: ['integer', 'null'], description: 'Nyaa.si view ID when listed on Nyaa.' },
+            sukebei: { type: ['integer', 'null'], description: 'Sukebei view ID when listed on Sukebei.' },
+            atId: { type: ['integer', 'null'], description: 'Anime Tosho release ID.' },
+            nyaaTrusted: { type: ['boolean', 'null'], description: 'Trusted flag (true, false, or null if unknown).' },
+            seeders: { type: ['integer', 'null'], description: 'Highest measured seeder count across trackers.' },
+            downloads: { type: ['integer', 'null'], description: 'Highest measured completed download count.' },
+            uploaded: { type: 'string', format: 'date-time', description: 'Upload timestamp.' },
+            file: { type: 'string', description: 'Matched video filename inside the release.' },
+            source: { type: 'array', items: { type: 'string' }, description: 'Sites where the release was seen.' },
+            existence: {
+              type: ['object', 'null'],
+              properties: {
+                status: { type: ['string', 'null'], enum: ['present', 'deleted', null] },
+                checkedAt: { type: 'string', format: 'date-time' }
+              }
+            }
+          }
+        },
         EpisodeAnswer: {
           type: 'object',
           properties: {
-            rowShape: { type: 'integer', example: 2, description: 'Payload schema revision.' },
+            rowShape: { type: 'integer', example: 2, description: 'Payload schema version.' },
+            build: { type: 'string', description: 'Index build identifier.' },
             anilistId: { type: 'integer', example: 154587, description: 'AniList anime ID.' },
             episode: { type: 'string', example: '1', description: 'Episode key.' },
-            count: { type: 'integer', example: 12, description: 'Count of verified releases.' },
-            deletedOnNyaa: { type: 'integer', example: 0, description: 'Removed listings excluded from releases.' },
-            releases: { type: 'array', description: 'Verified releases with btih, name, size, nyaa/sukebei/atId, nyaaTrusted, seeders, downloads, uploaded, source.', items: { type: 'object' } },
-            possiblyInaccurate: { type: 'array', description: 'Unconfirmed candidates set aside for manual review.', items: { type: 'object' } }
+            count: { type: 'integer', example: 2, description: 'Number of verified releases.' },
+            deletedOnNyaa: { type: 'integer', example: 0, description: 'Count of removed listings excluded.' },
+            releases: { type: 'array', items: { $ref: '#/components/schemas/ReleaseItem' }, description: 'Verified releases for this episode.' },
+            possiblyInaccurate: { type: 'array', items: { type: 'object' }, description: 'Unconfirmed candidates set aside for manual review.' }
           }
         },
-        RankRequest: {
-          type: 'object',
-          required: ['episode'],
-          properties: {
-            anilistId: { type: 'integer', minimum: 1, description: 'AniList anime ID (provide exactly one of anilistId, malId, anidbId).' },
-            malId: { type: 'integer', minimum: 1, description: 'MyAnimeList anime ID.' },
-            anidbId: { type: 'integer', minimum: 1, description: 'AniDB anime ID.' },
-            episode: { type: 'integer', minimum: 1, description: '1-based episode number.' },
-            prefs: { type: 'object', description: 'Optional ranking preferences (resolution, size, groups, blacklist, allowUntrusted, allowRemake).' }
-          }
-        },
-        RankResponse: {
+        LatestEvent: {
           type: 'object',
           properties: {
-            anilistId: { type: 'integer', description: 'Resolved AniList anime ID.' },
-            episode: { type: 'integer', description: 'Resolved episode number.' },
-            sections: { type: 'object', description: 'Sectioned rows: recommended, unmeasured, usenet, private, foreign, possible, dead, raw.' },
-            pick: { type: ['object', 'null'], description: 'Top recommended release pick for the given preferences.' },
-            hiddenRevisions: { type: 'integer', description: 'Count of older revisions from the same groups collapsed.' },
-            resolution: { type: ['object', 'null'], description: 'Resolution filter outcome (wanted, matched, relaxed).' }
-          }
-        },
-        MirrorsResponse: {
-          type: 'object',
-          properties: {
-            btih: { type: 'string', description: '40-char lowercase infohash.' },
-            source: { type: 'string', example: 'animetosho', description: 'Mirror provider.' },
-            found: { type: 'boolean', description: 'Whether any direct mirror links were found.' },
-            mirrors: { type: 'array', description: 'Direct-download mirror entries ({ label, host, url }).', items: { type: 'object' } },
-            viewPage: { type: ['object', 'null'], description: 'Optional Anime Tosho listing page reference ({ url, fetched, reason }).' },
-            cached: { type: 'boolean', description: 'Whether served from cache.' }
+            id: { type: 'integer', description: 'Monotonically rising event ID.' },
+            at: { type: 'string', format: 'date-time', description: 'Event timestamp.' },
+            anilistId: { type: 'integer' },
+            episode: { type: 'integer' },
+            release: {
+              type: 'object',
+              properties: {
+                btih: { type: 'string' },
+                name: { type: 'string' },
+                size: { type: 'integer' },
+                nyaa: { type: ['integer', 'null'] },
+                atId: { type: ['integer', 'null'] },
+                nyaaTrusted: { type: ['boolean', 'null'] },
+                uploaded: { type: 'string', format: 'date-time' },
+                file: { type: 'string' }
+              }
+            }
           }
         },
         LatestFeed: {
           type: 'object',
           properties: {
-            lastId: { type: 'integer', description: 'Monotonically increasing event cursor.' },
+            lastId: { type: 'integer', description: 'Latest event cursor.' },
             updatedAt: { type: 'string', format: 'date-time', description: 'Newest event timestamp.' },
-            events: { type: 'array', description: 'Up to 200 newest verified arrival, answer-changed, and release-removed events.', items: { type: 'object' } }
+            events: { type: 'array', items: { $ref: '#/components/schemas/LatestEvent' }, description: 'Up to 200 newest verified events.' }
+          }
+        },
+        Scoreboard: {
+          type: 'object',
+          properties: {
+            updatedAt: { type: 'string', format: 'date-time' },
+            totals: {
+              type: 'object',
+              properties: {
+                shows: { type: 'integer' },
+                corrected: {
+                  type: 'object',
+                  properties: {
+                    good: { type: 'integer' },
+                    poor: { type: 'integer' }
+                  }
+                }
+              }
+            },
+            malTop: { type: 'object' }
+          }
+        },
+        HealthInfo: {
+          type: 'object',
+          properties: {
+            build: { type: 'string' },
+            commit: { type: 'string' },
+            files: { type: 'integer' },
+            updatedAt: { type: 'string', format: 'date-time' }
           }
         },
         ErrorResponse: {
           type: 'object',
           properties: {
-            error: { type: 'string', description: 'Plain error explanation.' },
+            error: { type: 'string', description: 'Human-readable error description.' },
             reason: { type: 'string', description: 'Machine-readable reason code (e.g. unknown-id, ambiguous, conflict).' },
             retryAfterSeconds: { type: 'integer', description: 'Suggested wait before retrying.' }
           }
@@ -432,7 +505,7 @@ export function buildBundledOpenApiSpec (origin = 'https://anime.anithing.moe') 
 }
 
 /**
- * Fetch live `/openapi.json` from the index server, falling back to the synced OpenAPI 3.1.0 spec.
+ * Fetch live `/openapi.json` from the index server, falling back to the built-in spec when unavailable.
  * @param {string} baseUrl
  */
 export async function loadOpenApiSpec (baseUrl) {
@@ -451,7 +524,7 @@ export async function loadOpenApiSpec (baseUrl) {
 
 /** Resolve an internal JSON Pointer `$ref` (`#/components/schemas/...`) safely. */
 export function resolveSchema (spec, schema, depth = 0) {
-  if (!schema || typeof schema !== 'object' || depth > 6) return schema || null
+  if (!schema || typeof schema !== 'object' || depth > 8) return schema || null
   if (typeof schema.$ref === 'string' && schema.$ref.startsWith('#/')) {
     const parts = schema.$ref.slice(2).split('/').map((p) => p.replace(/~1/g, '/').replace(/~0/g, '~'))
     let cur = spec
@@ -477,20 +550,42 @@ export function schemaTypeLabel (spec, rawSchema) {
   return s.format ? `${t} (${s.format})` : t
 }
 
-/** Extract top-level property rows from an object schema for clean table display. */
-export function schemaFields (spec, rawSchema) {
+/**
+ * Render a JSON Schema object as a readable, indented TypeScript/JSON-like object schema block
+ * (resolving all nested `$ref`s recursively).
+ */
+export function formatSchemaObject (spec, rawSchema, indent = 0, depth = 0) {
   const s = resolveSchema(spec, rawSchema)
-  if (!s || typeof s !== 'object' || !s.properties) return []
-  const req = new Set(Array.isArray(s.required) ? s.required : [])
-  return Object.entries(s.properties).map(([name, prop]) => {
-    const resolved = resolveSchema(spec, prop)
-    return {
-      name,
-      type: schemaTypeLabel(spec, resolved),
-      required: req.has(name),
-      description: String(resolved?.description || '')
+  if (!s || typeof s !== 'object') return 'any'
+  if (depth > 5) return schemaTypeLabel(spec, s)
+  const pad = '  '.repeat(indent)
+  const inner = '  '.repeat(indent + 1)
+
+  if (s.type === 'array' && s.items) {
+    const item = resolveSchema(spec, s.items)
+    if (item?.properties) {
+      return `[\n${inner}${formatSchemaObject(spec, item, indent + 1, depth + 1)}\n${pad}]`
     }
-  })
+    return `${schemaTypeLabel(spec, item)}[]`
+  }
+
+  if (s.properties && typeof s.properties === 'object') {
+    const req = new Set(Array.isArray(s.required) ? s.required : [])
+    const entries = Object.entries(s.properties)
+    if (!entries.length) return '{}'
+    const lines = entries.map(([key, prop]) => {
+      const resolved = resolveSchema(spec, prop)
+      const opt = req.size && !req.has(key) ? '?' : ''
+      const val = (resolved?.properties || (resolved?.type === 'array' && resolveSchema(spec, resolved.items)?.properties))
+        ? formatSchemaObject(spec, resolved, indent + 1, depth + 1)
+        : schemaTypeLabel(spec, resolved)
+      const note = resolved?.description && !val.includes('\n') ? `  // ${resolved.description}` : ''
+      return `${inner}${key}${opt}: ${val}${note}`
+    })
+    return `{\n${lines.join('\n')}\n${pad}}`
+  }
+
+  return schemaTypeLabel(spec, s)
 }
 
 const HTTP_METHODS = ['get', 'post', 'put', 'patch', 'delete']
@@ -526,18 +621,18 @@ export function parseOpenApiSpec (spec, fallbackBase = 'https://anime.anithing.m
         }
       })
 
-      const jsonReq = op.requestBody?.content?.['application/json'] || null
-      const requestBody = jsonReq
-        ? {
-            required: !!op.requestBody?.required,
-            fields: schemaFields(spec, jsonReq.schema),
-            example: jsonReq.example ? JSON.stringify(jsonReq.example, null, 2) : ''
-          }
-        : null
-
       const responses = Object.entries(op.responses || {}).map(([code, r]) => {
-        const jsonContent = r?.content?.['application/json']
-        const contentTypes = Object.keys(r?.content || {})
+        const contentEntries = Object.entries(r?.content || {})
+        const primary = contentEntries[0] || null
+        const contentType = primary ? primary[0] : ''
+        const mediaObj = primary ? primary[1] : null
+        const schemaText = mediaObj?.schema ? formatSchemaObject(spec, mediaObj.schema) : ''
+        let exampleText = ''
+        if (mediaObj?.example !== undefined) {
+          exampleText = typeof mediaObj.example === 'string'
+            ? mediaObj.example
+            : JSON.stringify(mediaObj.example, null, 2)
+        }
         const headers = Object.entries(r?.headers || {}).map(([hName, hVal]) => ({
           name: hName,
           description: String(hVal?.description || ''),
@@ -546,9 +641,10 @@ export function parseOpenApiSpec (spec, fallbackBase = 'https://anime.anithing.m
         return {
           code,
           description: String(r?.description || ''),
-          contentTypes,
+          contentType,
           headers,
-          fields: jsonContent ? schemaFields(spec, jsonContent.schema) : []
+          schemaText,
+          exampleText
         }
       })
 
@@ -569,7 +665,6 @@ export function parseOpenApiSpec (spec, fallbackBase = 'https://anime.anithing.m
         description: String(op.description || ''),
         tags: opTags,
         parameters: params,
-        requestBody,
         responses
       })
     }
@@ -607,14 +702,6 @@ export function buildEndpointUrl (baseUrl, endpoint, values = {}) {
 /** Generate clean `curl` and `fetch()` snippets for an endpoint. */
 export function endpointSnippets (baseUrl, endpoint, values = {}) {
   const url = buildEndpointUrl(baseUrl, endpoint, values)
-  if (endpoint.method === 'POST') {
-    const body = endpoint.requestBody?.example || '{}'
-    const oneLine = body.replace(/\s+/g, ' ').trim()
-    return {
-      curl: `curl -X POST "${url}" \\\n  -H "Content-Type: application/json" \\\n  -d '${oneLine}'`,
-      js: `const res = await fetch(${JSON.stringify(url)}, {\n  method: 'POST',\n  headers: { 'Content-Type': 'application/json' },\n  body: JSON.stringify(${body})\n})\nconst data = await res.json()`
-    }
-  }
   const isXml = endpoint.path.endsWith('.xml') || endpoint.path.startsWith('/torznab')
   return {
     curl: `curl -s "${url}"`,
