@@ -42,6 +42,11 @@ assert.equal(parseAnimeSiteLink('https://www.anime-planet.com/anime/frieren-beyo
 assert.equal(parseAnimeSiteLink('https://www.livechart.me/anime/11428')?.id, '11428')
 assert.equal(parseAnimeSiteLink('https://www.anisearch.com/anime/17700,frieren')?.id, '17700')
 assert.equal(parseAnimeSiteLink('https://thetvdb.com/series/424536')?.id, '424536')
+const tvdbSlug = parseAnimeSiteLink('https://thetvdb.com/series/frieren-beyond-journeys-end')
+assert.equal(tvdbSlug?.site, 'tvdb')
+assert.equal(tvdbSlug?.slug, 'frieren-beyond-journeys-end')
+assert.equal(tvdbSlug?.fallbackQuery, 'frieren beyond journeys end')
+assert.equal(parseAnimeSiteLink('https://thetvdb.com/movies/suzume')?.fallbackQuery, 'suzume')
 assert.equal(parseAnimeSiteLink('https://www.themoviedb.org/tv/209867-frieren')?.id, '209867')
 assert.equal(parseAnimeSiteLink('https://www.imdb.com/title/tt22248376/')?.id, 'tt22248376')
 assert.equal(parseAnimeSiteLink('https://notify.moe/anime/abcXYZ')?.id, 'abcXYZ')
@@ -73,11 +78,17 @@ const rMalFallback = await resolveAnimeSiteLink('https://myanimelist.net/anime/9
 })
 assert.equal(rMalFallback?.anilistId, 200001)
 
-// Kitsu slug title fallback when Kitsu API fails
+// Kitsu & TVDB slug title fallback
 const rKitsuFallback = await resolveAnimeSiteLink('https://kitsu.app/anime/some-brand-new-show', {
   fetchImpl: async () => { throw new Error('CORS') },
   searchByTitle: async (q) => (q === 'some brand new show' ? 200002 : null)
 })
 assert.equal(rKitsuFallback?.anilistId, 200002)
+
+const rTvdbSlug = await resolveAnimeSiteLink('https://thetvdb.com/series/frieren-beyond-journeys-end', {
+  fetchImpl: mockFetch,
+  searchByTitle: async (q) => (q === 'frieren beyond journeys end' ? 154587 : null)
+})
+assert.equal(rTvdbSlug?.anilistId, 154587)
 
 console.log('animeLink selftest: ok')

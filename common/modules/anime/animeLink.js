@@ -141,11 +141,21 @@ export function parseAnimeSiteLink (raw) {
     if (id) return { site: 'anisearch', label: 'AniSearch', id: String(id), anizipParam: 'anisearch_id', episode: ep }
   }
 
-  // TheTVDB: thetvdb.com/series/424536 or thetvdb.com/?tab=series&id=424536
+  // TheTVDB: thetvdb.com/series/424536, thetvdb.com/series/frieren-beyond-journeys-end, thetvdb.com/movies/..., or ?tab=series&id=424536
   if (host === 'thetvdb.com') {
-    const m = /^\/series\/(\d{1,8})(?:\/|$)/i.exec(path)
-    const id = posInt(m?.[1] || url.searchParams.get('id'))
-    if (id) return { site: 'tvdb', label: 'TVDB', id: String(id), anizipParam: 'thetvdb_id', episode: ep }
+    const numId = posInt(url.searchParams.get('id'))
+    if (numId) return { site: 'tvdb', label: 'TVDB', id: String(numId), anizipParam: 'thetvdb_id', episode: ep }
+    const m = /^\/(?:series|movies)\/([^/?#]+)(?:\/|$)/i.exec(path)
+    if (m?.[1]) {
+      const seg = decodeURIComponent(m[1]).trim()
+      if (/^\d{1,8}$/.test(seg)) {
+        const id = posInt(seg)
+        if (id) return { site: 'tvdb', label: 'TVDB', id: String(id), anizipParam: 'thetvdb_id', episode: ep }
+      }
+      if (seg && !/^(?:search|browse|genres|networks|lists|people|companies)$/i.test(seg)) {
+        return { site: 'tvdb', label: 'TVDB', id: seg, slug: seg, anizipParam: null, fallbackQuery: slugToQuery(seg), episode: ep }
+      }
+    }
   }
 
   // TMDB: themoviedb.org/tv/209867-frieren or themoviedb.org/movie/916224-...
