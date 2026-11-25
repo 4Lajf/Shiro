@@ -178,6 +178,7 @@
   })()
 
   $: mirrorCount = !isPrivate && !isNzb && onOpenMirrors ? (knownMirrorCount(result, $lookedUpMirrors) || 0) : 0
+  $: hasPrimaryAction = !!(magnet || (isNzb && (listingUrl || nzbId)) || mirrorCount > 0)
 
   async function copyPostId () {
     if (!nzbId) return
@@ -200,6 +201,7 @@
   class='rel'
   class:is-best={type === 'best'}
   class:is-private={isPrivate}
+  class:no-primary={!hasPrimaryAction}
   data-hash={result.hash || ''}
   data-type={type}
   data-section={result.ladderSection || ''}
@@ -275,7 +277,7 @@
       {/if}
     </div>
 
-    <div class='fact-age' title={dateValid ? formatDateTime(date) : ''}>
+    <div class='fact-age' class:age-empty={!dateValid} title={dateValid ? formatDateTime(date) : ''}>
       {dateValid ? timeAgo(date) : '–'}
     </div>
   </div>
@@ -667,6 +669,29 @@
     }
     .fact-age {
       font-size: 12.5px;
+    }
+    .fact-age.age-empty {
+      display: none;
+    }
+    .rel.no-primary {
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-rows: auto auto;
+      gap: 6px 8px;
+    }
+    .rel.no-primary .rel-main {
+      grid-column: 1;
+      grid-row: 1;
+    }
+    .rel.no-primary .rel-acts {
+      grid-column: 2;
+      grid-row: 1;
+      align-self: start;
+      padding-top: 0;
+      margin: -4px -4px 0 0;
+    }
+    .rel.no-primary .rel-facts {
+      grid-column: 1 / -1;
+      grid-row: 2;
     }
     .rel-acts {
       grid-column: 1 / -1;
