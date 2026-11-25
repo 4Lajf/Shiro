@@ -103,6 +103,22 @@ export default class App {
     else ipcMain.on('common:windowReady', () => this.showAndFocus(true)) // HACK: Prevents the window from being shown while it's still loading. This is nice for production as the window can't be moved without the elements being rendered.
     ipcMain.on('electron:openTorrentDevTools', () => this.webtorrentWindow.webContents.openDevTools({ mode: 'detach' }))
     ipcMain.on('electron:openDevTools', ({ sender }) => sender.openDevTools({ mode: 'detach' }))
+    ipcMain.on('electron:showTextContextMenu', ({ sender }, { editable, textField, hasSelection, canUndo, canRedo }) => {
+      Menu.buildFromTemplate(editable ? [
+        { role: 'undo', enabled: canUndo },
+        { role: 'redo', enabled: canRedo },
+        { type: 'separator' },
+        { role: 'cut', enabled: hasSelection },
+        { role: 'copy', enabled: hasSelection },
+        { role: 'paste' },
+        { role: 'delete', enabled: hasSelection },
+        { type: 'separator' },
+        { role: 'selectAll' }
+      ] : [
+        { role: 'copy', enabled: hasSelection },
+        textField ? { role: 'selectAll' } : { label: 'Select All', click: () => sender.send('electron:onSelectContextText') }
+      ]).popup({ window: this.mainWindow })
+    })
     ipcMain.on('electron:hideWindow', () => this.mainWindow.hide())
     // The viewer's answers about extensions: kept here, told to the app's own window only (extensionApprovals.js).
     registerExtensionApprovals({ ipcMain, folder: app.getPath('userData'), fromApp: (event) => !!this.mainWindow && !this.mainWindow.isDestroyed() && event.sender === this.mainWindow.webContents && !!event.senderFrame && event.senderFrame.parent === null })

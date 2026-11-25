@@ -51,7 +51,7 @@ async function markWatchedAsRead() {
  */
 function processNotifications() {
   if (!incomingNotifications.length) return
-  const { localNotifications: local, systemNotifications } = splitLocalAndSystem(dedupe(incomingNotifications))
+  const { localNotifications: local, systemNotifications } = splitLocalAndSystem(dedupe(incomingNotifications), localNotifications.value)
   for (const notification of local) localNotifications.update((n) => upsert(n, notification))
   systemNotifications.forEach((notification, i) => setTimeout(() => COMMON.notify(notification), 5 * (i + 1)).unref?.())
   cache.setEntry(caches.NOTIFICATIONS, 'incomingNotifications', [])
@@ -84,7 +84,7 @@ export function queueNotification(notification) {
  * @param {Object} notification Notification payload
  */
 export function notifyAtOnce(notification) {
-  const { localNotifications: local, systemNotifications } = splitLocalAndSystem(dedupe([plainNotice(notification)]))
+  const { localNotifications: local, systemNotifications } = splitLocalAndSystem(dedupe([plainNotice(notification)]), localNotifications.value)
   for (const one of local) localNotifications.update((n) => upsert(n, one))
   systemNotifications.forEach((one, i) => setTimeout(() => COMMON.notify(one), 5 * (i + 1)).unref?.())
 }

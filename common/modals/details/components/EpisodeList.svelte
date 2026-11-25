@@ -62,7 +62,7 @@
   import { episodeByAirDate } from '@/modules/extensions/handler.js'
   import { liveAnimeProgress } from '@/modules/anime/animeprogress.js'
   import { getHash } from '@/modules/anime/animehash.js'
-  import { getAniMappings, hasZeroEpisode, durationMap, dueDateOf } from '@/modules/anime/anime.js'
+  import { getAniMappings, getMappedEpisodeCount, hasZeroEpisode, durationMap, dueDateOf } from '@/modules/anime/anime.js'
   import { episodeTitle, pickEpisodeTitle, usableEpisodeTitle } from '@/modules/anime/episodeTitle.js'
   import { loadTvmazeEpisodeTitles, TVMAZE_CREDIT } from '@/modules/anime/tvmazeTitles.js'
   import { withTvmazeTitles } from '@/modules/anime/tvmazeEpisodes.js'
@@ -134,7 +134,7 @@
     // The list does not wait for ani.zip without a limit: a slow or failing ani.zip (its requests queue behind a pause after one
     // failure) left the page with no episode at all for as long as it took (seen twice on 2026-11-10). After ANIZIP_WAIT_MS the
     // episodes are listed from AniList's count, and when the answer arrives the list is built again with its titles and pictures.
-    const asked = Promise.resolve(getAniMappings(id)).then((m) => m || {}).catch(() => ({}))
+    const asked = Promise.resolve(getAniMappings({ id, idMal })).then((m) => m || {}).catch(() => ({}))
     const early = await Promise.race([asked, new Promise((resolve) => setTimeout(() => resolve(null), ANIZIP_WAIT_MS))])
     if (cancelled()) return null
     if (early === null) {
@@ -150,6 +150,8 @@
     if (cancelled()) return null
     let usedTvmaze = false
     const { specialCount, episodeCount: newEpisodeCount } = mappings
+    const mappedEpisodeCount = getMappedEpisodeCount(media, mappings)
+    const listEpisodeCount = Math.max(episodeCount || 0, mappedEpisodeCount || 0)
     // TVmaze's titles ride on ani.zip's rows, so each follows its row wherever the list places it (air-date matching, episode 0).
     const episodes = withTvmazeTitles(mappings.episodes, tvmaze)
     const getEpisode = (episode) => {
@@ -163,7 +165,7 @@
     }
 
     /** @type {{ zeroEpisode: object; airingAt: number; episode: number; filler?: boolean; dubAiring?: object; }[]} */
-    let result = Array.from({ length: (newEpisodeCount > episodeCount ? newEpisodeCount : episodeCount) }, (_, i) => ({
+    let result = Array.from({ length: listEpisodeCount }, (_, i) => ({
       episode: i + 1, image: null, summary: null, rating: null, title: null, length: null, airdate: null, airingAt: null, filler: malRow(i + 1), dubAiring: dubbedEpisode(i, media)
     }))
     let alEpisodes = result
@@ -208,6 +210,9 @@
         }))
       }
     }
+
+    // Airing and MAL fallbacks must respect a rejected mapping count too.
+    if (mappedEpisodeCount < newEpisodeCount) alEpisodes = alEpisodes.filter(({ episode }) => episode <= listEpisodeCount)
 
     let lastValidAirDate = null
     let lastDuration = durationMap[media?.format]

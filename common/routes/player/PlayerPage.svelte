@@ -168,22 +168,28 @@
     cache.setEntry(caches.HISTORY, 'lastSubtitle', { ...(cache.getEntry(caches.HISTORY, 'lastSubtitle') || {}), [media?.media?.id || media?.title || media?.parseObject?.title || media?.parseObject?.file_name]: label })
   }
   function checkSubtitle () {
+    if (!subs?.tracksReady || !subHeaders?.length) return
     const lastSubtitle = cache.getEntry(caches.HISTORY, 'lastSubtitle')?.[`${media?.media?.id || media?.title || media?.parseObject?.title || media?.parseObject?.file_name}`]
-    if (subHeaders?.length && lastSubtitle) {
-      if (lastSubtitle === 'OFF') {
-        subs.selectCaptions(-1)
-        updateSubs()
-      } else {
-        for (const track of subHeaders) {
-          if (!track) continue
-          const trackName = (track?.language || (!Object.values(subs?.headers).some(header => header?.language === 'eng' || header?.language === 'en') ? 'eng' : track?.type)) + (track?.name ? ' - ' + track?.name : '')
-          if (matchPhrase(lastSubtitle, trackName, trackName?.length > 10 ? 3 : 2, true) && track?.number) {
-            subs.selectCaptions(track.number)
-            updateSubs()
-            break
-          }
+    if (!lastSubtitle) return
+    let trackNumber = -1
+    if (lastSubtitle !== 'OFF') {
+      trackNumber = undefined
+      for (const track of subHeaders) {
+        if (!track) continue
+        const trackName = (track?.language || (!Object.values(subs?.headers).some(header => header?.language === 'eng' || header?.language === 'en') ? 'eng' : track?.type)) + (track?.name ? ' - ' + track?.name : '')
+        if (trackName.toLowerCase() === lastSubtitle.toLowerCase()) {
+          trackNumber = track.number
+          break
+        }
+        if (trackNumber === undefined && matchPhrase(lastSubtitle, trackName, trackName?.length > 10 ? 3 : 2, true) && track?.number != null) {
+          trackNumber = track.number
         }
       }
+      if (trackNumber === undefined) return
+    }
+    if (subs.current !== trackNumber) {
+      subs.selectCaptions(trackNumber)
+      updateSubs()
     }
   }
 
@@ -203,8 +209,10 @@
     }
   })
 
-  function handleHeaders () {
+  function handleHeaders (tracksChanged = false) {
     subHeaders = subs?.headers
+    if (subHeaders && subs?.renderer) subs.renderer.timeOffset = Number(subDelay)
+    if (tracksChanged) checkSubtitle()
   }
 
   function updateFiles (files) {

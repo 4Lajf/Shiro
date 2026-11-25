@@ -69,7 +69,7 @@ const ERROR_LINES = /** @type {Array<[RegExp, string]>} */ ([
   [/^Failed to fetch the .* anime mappings!?$/i, 'Show details could not be loaded.'],
   [/^Failed to load dub information!?$/i, 'The dub list could not be loaded.'],
   [/^Failed to fetch the anime schedule\(s\)!?$/i, 'The schedule could not be loaded.'],
-  [/^Failed to fetch jikan anime episodes!?$/i, 'The episode list could not be loaded.']
+  [/^Failed to fetch (?:jikan|tenrai) anime episodes!?$/i, 'The episode list could not be loaded.']
 ])
 /** 'Search Failed' notes that are not searches, by the caller's line (anime.js, animeschedule.js, anilist.js, myanimelist.js). */
 const SEARCH_FAILED_BY_LINE = /** @type {Array<[RegExp, string]>} */ ([

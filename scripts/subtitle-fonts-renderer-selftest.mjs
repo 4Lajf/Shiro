@@ -54,5 +54,36 @@ assert.ok(Object.keys(options.availableFonts).includes(options.defaultFont), `th
 subtitles.handleFile({ url: 'http://127.0.0.1:4567/font.ttf' })
 await subtitles._renderQueue
 assert.ok(calls.some(([name, arg]) => name === 'addFonts' && arg?.[0] === 'http://127.0.0.1:4567/font.ttf'), 'handleFile forwards font URL to renderer.addFonts')
+
+// Upstream 7aa6f56f regression checks on jassub 2.5.38:
+// 1. Style index parsing respects Format column order and strips leading '*' markers.
+const assHeader = '[Script Info]\nScriptType: v4.00+\n[V4+ Styles]\nFormat: Fontname, Name, Fontsize\nStyle: Arial, *Default, 48\nStyle: Arial, Signs, 36\n[Events]\n'
+subtitles.handleTracks([{ number: 2, type: 'ass', language: 'eng', header: assHeader }])
+subtitles.selectCaptions(2)
+subtitles.handleSubtitle({ trackNumber: 2, subtitle: { time: 1000, duration: 2000, style: '*Signs', text: 'Karaoke', readOrder: 7, layer: 2 } })
+await subtitles._renderQueue
+const created = calls.find(([name]) => name === 'createEvent')?.[1]
+assert.ok(created, 'handleSubtitle forwards event to renderer.createEvent')
+assert.equal(created.ReadOrder, 7, 'ReadOrder is preserved to prevent karaoke flicker')
+assert.equal(created.Style, 2, 'Style lookup honors Format column order and strips * prefix')
+// 2. External ASS file header is passed intact (last character is not sliced off).
+const extAss = '[Script Info]\nTitle: Ext\n[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,EndChar!'
+await subtitles.addSingleSubtitleFile(new File([extAss], 'Show - 01.en.ass'))
+subtitles.selectCaptions(100)
+await subtitles._renderQueue
+const setTrackCalls = calls.filter(([name]) => name === 'setTrack')
+assert.equal(setTrackCalls[setTrackCalls.length - 1]?.[1], extAss, 'external ASS header is not truncated by slice(0, -1)')
+// 3. Re-selecting the already-active track skips reloading.
+const beforeReselect = calls.length
+subtitles.selectCaptions(100)
+await subtitles._renderQueue
+assert.equal(calls.length, beforeReselect, 'selecting the active track does not reload it')
+// 4. SRT & MicroDVD .sub timing conversion works cleanly.
+const srtLines = Subtitles.convertSubText('1\n00:00:01,250 --> 00:00:03,500\n<i>Hi</i> &amp; bye\n', 'srt')
+assert.deepEqual(srtLines, ['Dialogue: 0,00:00:01.25,00:00:03.50,Default,,0,0,0,,{\\i1}Hi{\\i0} & bye'])
+const subLines = Subtitles.convertSubText('{1}{1}25\n{25}{50}Line1|Line2\n', 'sub')
+assert.equal(subLines.length, 1)
+assert.ok(subLines[0].includes('Line1\\NLine2'), 'MicroDVD pipe breaks convert to \\N')
+
 console.log('subtitle-fonts-renderer selftest: ok')
 process.exit(0)

@@ -212,6 +212,44 @@ export function getMediaMaxEp (media, playable) {
   else return Math.max(media.airingSchedule?.nodes?.[media.airingSchedule?.nodes?.length - 1]?.episode || 0, media.airingSchedule?.nodes?.length || 0, (!media.streamingEpisodes || (media.status === 'FINISHED' && media.episodes) ? 0 : media.streamingEpisodes?.filter((ep) => { const match = (/Episode (\d+(\.\d+)?) - /).exec(ep.title); return match ? Number.isInteger(parseFloat(match[1])) : false}).length), media.episodes || 0, media.nextAiringEpisode?.episode || 0) || (media.status === 'RELEASING' ? (media.mediaListEntry?.progress ?? 1) : 0)
 }
 
+/**
+ * Returns the mapped episode count for a media entry, taking into account the known episode count and any additional information from the mappings.
+ * @param media
+ * @param mappings
+ * @returns {number}
+ */
+export function getMappedEpisodeCount (media, mappings) {
+  const count = mappings?.episodeCount
+  const knownCount = media?.episodes
+  if (media?.status !== 'FINISHED' || !knownCount || !(count > knownCount)) return count
+
+  if (media.airingSchedule?.nodes?.some(node => node.episode > knownCount) ||
+    media.streamingEpisodes?.some(episode => Number(/^Episode (\d+) - /.exec(episode.title)?.[1]) > knownCount)) return count
+
+  const regularEpisodes = Object.entries(mappings.episodes || {}).filter(([key]) => Number.isInteger(Number(key)) && Number(key) > 0)
+  // A movie split into streaming parts can legitimately have a much larger episode count.
+  const runtimes = regularEpisodes.map(([, episode]) => Number(episode.length || episode.runtime))
+  const totalRuntime = runtimes.reduce((sum, runtime) => sum + runtime, 0)
+  const splitMovie = media.duration > 0 && regularEpisodes.length === count && runtimes.every(runtime => runtime > 0) &&
+    totalRuntime >= media.duration * 0.75 && totalRuntime <= media.duration * 1.25
+  if (knownCount === 1 && splitMovie) return count
+
+  // A completed one-episode release mapped to an entire season is suspicious even without dates.
+  if (knownCount === 1 && count >= 6) return knownCount
+
+  const end = media.endDate
+  if (!end?.year || !end.month || !end.day) return count
+  const endTime = Date.UTC(end.year, end.month - 1, end.day)
+  const tolerance = 30 * 24 * 60 * 60 * 1_000 // 30 days
+  const episodeDate = episode => Date.parse(episode?.airDateUtc || episode?.airdate || episode?.airDate)
+  const lastDate = episodeDate(mappings.episodes?.[knownCount])
+  const extras = regularEpisodes.filter(([key]) => Number(key) > knownCount)
+  // Require a matching final episode and complete evidence that the extras aired after this entry ended.
+  if (Math.abs(lastDate - endTime) <= tolerance && extras.length === count - knownCount &&
+    extras.every(([, episode]) => episodeDate(episode) > endTime + tolerance)) return knownCount
+  return count
+}
+
 // utility method for correcting anitomyscript woes for what's needed
 export async function anitomyscript (...args) {
   const parseObjs = await parseAnitomy(...args)
@@ -228,7 +266,7 @@ export async function anitomyscript (...args) {
  */
 export async function hasZeroEpisode(media, existingMappings) { // really wish they could make fetching zero episodes less painful.
   if (!media) return null
-  const mappings = existingMappings || (await getAniMappings(media.id)) || {}
+  const mappings = existingMappings || (await getAniMappings(media)) || {}
   const hasZeroEpisode = media.streamingEpisodes?.filter((ep) => { const match = (/Episode (\d+(\.\d+)?) - /).exec(ep.title); return match ? Number.isInteger(parseFloat(match[1])) && Number(parseFloat(match[1])) === 0 : false})
   const zeroAsFirstEpisode = /episode\s*0/i.test(mappings?.episodes?.[1]?.title?.en || mappings?.episodes?.[1]?.title?.['x-jat']) // The first episode is titled as Episode 0 so this is likely a Prologue, fixes issues with series like `Fate/stay night: Unlimited Blade Works`
   // no clue what fixed Mushoku but this initial part seems to allow 'Episode 0 : Guardian Fits' to properly be mapped to season 2 part 1, ensure when making changes this doesn't appear on season 1 part 1.
@@ -1039,23 +1077,28 @@ aniLimiter.on('failed', async (error, jobInfo) => {
   return time
 })
 
-export async function getAniMappings(anilistID) {
-  if (!anilistID) return
-  const cachedEntry = cache.cachedEntry(caches.QUERY_MAPPINGS, `ani-${anilistID}`, status.value === 'offline')
-  if (cachedEntry) return cachedEntry
+export async function getAniMappings(rawOpts) {
+  const normalized = (typeof rawOpts === 'number' || typeof rawOpts === 'string') ? { id: rawOpts } : rawOpts
+  const corrections = correctAniMappings(normalized)
+  const opts = corrections.options
+  if (!opts?.id && !opts?.idMal) return
+  const cacheKey = opts.id ? `ani-${opts.id}` : `mal-${opts.idMal}`
+  const cachedEntry = cache.cachedEntry(caches.QUERY_MAPPINGS, cacheKey, status.value === 'offline')
+  if (cachedEntry) return corrections.apply(await cachedEntry)
   else if (status.value === 'offline') return
-  const failUntil = aniFailUntil.get(anilistID) || 0
+  const failUntil = aniFailUntil.get(cacheKey) || 0
   if (failUntil > Date.now()) {
-    debug(`Skipping api.ani.zip for ${anilistID} — in failure cooldown`)
-    return cache.cachedEntry(caches.QUERY_MAPPINGS, `ani-${anilistID}`, true)
+    debug(`Skipping api.ani.zip for ${cacheKey} — in failure cooldown`)
+    return corrections.apply(await cache.cachedEntry(caches.QUERY_MAPPINGS, cacheKey, true))
   }
-  if (concurrentRequests.has(`ani-${anilistID}`)) return concurrentRequests.get(`ani-${anilistID}`)
+  if (concurrentRequests.has(cacheKey)) return corrections.apply(await concurrentRequests.get(cacheKey))
   const requestPromise = aniLimiter.wrap(async () => {
     await aniRateLimitPromise
     try {
       let res = {}
       try {
-        res = await fetch(`https://api.ani.zip/mappings?anilist_id=${anilistID}`)
+        res = await fetch(`https://api.ani.zip/v1/episodes?${opts.id ? `anilist_id=${opts.id}` : `mal_id=${opts.idMal}`}`)
+        if (res?.status === 404 && opts.id && opts.idMal) res = await fetch(`https://api.ani.zip/v1/episodes?mal_id=${opts.idMal}`)
       } catch (e) {
         if (!res || res.status !== 404) throw e
       }
@@ -1078,30 +1121,50 @@ export async function getAniMappings(anilistID) {
         }
       }
       // An answer that is not the site's page (nor its own "not known") is not stored as the show's data (notFinal.js).
-      if (!storableAnswer(res, json)) return cache.cachedEntry(caches.QUERY_MAPPINGS, `ani-${anilistID}`, true) || json
-      aniFailUntil.delete(anilistID)
+      if (!storableAnswer(res, json)) return cache.cachedEntry(caches.QUERY_MAPPINGS, cacheKey, true) || json
+      aniFailUntil.delete(cacheKey)
       const date = new Date()
-      const media = cache.getMedia(anilistID)
-      const cacheDuration = media?.status === 'FINISHED' && media?.endDate && (date.getFullYear() - media.endDate.year) * 12 + (date.getMonth() + 1 - media.endDate.month) >= 12 ? getRandomInt(24, 48) * 60 * 60 * 1_000 : getRandomInt(30, 60) * 60 * 1_000
-      return cache.cacheEntry(caches.QUERY_MAPPINGS, `ani-${anilistID}`, {}, json, date.getTime() + cacheDuration) // caches currently airing series for 30 to 60 minutes, or 24 to 48 hours for series that finished at least a year ago (its highly unlikely the mappings will change drastically at that point).
+      const media = opts.id && cache.getMedia(opts.id)
+      const cacheDuration = media?.status === 'FINISHED' && media?.endDate && (date.getFullYear() - media.endDate.year) * 12 + (date.getMonth() + 1 - media.endDate.month) >= 12 ? getRandomInt(24, 72) * 60 * 60 * 1_000 : getRandomInt(2, 6) * 60 * 60 * 1_000
+      return cache.cacheEntry(caches.QUERY_MAPPINGS, cacheKey, {}, json, date.getTime() + cacheDuration) // caches currently airing series for 2 to 6 hours, or 24 to 72 hours for series that finished at least a year ago.
     } catch (e) {
       const msg = String(e?.message || e?.statusText || e || '')
       if (!e?.status || /failed to fetch|ERR_CERT|ERR_SSL|ERR_ECH|certificate/i.test(msg)) {
-        aniFailUntil.set(anilistID, Date.now() + ANI_FAIL_COOLDOWN_MS)
+        aniFailUntil.set(cacheKey, Date.now() + ANI_FAIL_COOLDOWN_MS)
       }
-      const cachedEntry = cache.cachedEntry(caches.QUERY_MAPPINGS, `ani-${anilistID}`, true)
+      const cachedEntry = cache.cachedEntry(caches.QUERY_MAPPINGS, cacheKey, true)
       if (cachedEntry) {
-        debug(`Failed to request Anilist Mappings for ${anilistID}, this is likely due to an outage... falling back to cached data.`)
+        debug(`Failed to request Ani mappings for ${opts.id || opts.idMal}, this is likely due to an outage... falling back to cached data.`)
         return cachedEntry
       }
-      debug(`Failed to request Anilist Mappings for ${anilistID}: ${msg}`)
+      debug(`Failed to request Ani mappings for ${opts.id || opts.idMal}: ${msg}`)
       return undefined
     }
   })().finally(() => {
-    concurrentRequests.delete(`ani-${anilistID}`)
+    concurrentRequests.delete(cacheKey)
   })
-  concurrentRequests.set(`ani-${anilistID}`, requestPromise)
-  return requestPromise
+  concurrentRequests.set(cacheKey, requestPromise)
+  return corrections.apply(await requestPromise)
+}
+
+function correctAniMappings (opts) {
+  const id = Number(opts?.id)
+  return {
+    options: id === 210482 ? { ...opts, id: 190327 } : opts,
+    apply (mappings) {
+      const steelBallRun = id === 190327 || id === 210482
+      if (!steelBallRun || !mappings?.episodes) return mappings
+
+      // AniList splits Steel Ball Run after episode 1
+      const episodes = Object.fromEntries(Object.entries(mappings.episodes)
+        .filter(([key]) => id === 190327 ? key === '1' : Number.isInteger(Number(key)) && Number(key) > 1)
+        .map(([key, episode]) => {
+          const number = id === 190327 ? key : String(Number(key) - 1)
+          return [number, { ...episode, episode: number }]
+        }))
+      return { ...mappings, episodes, episodeCount: Object.keys(episodes).length, specialCount: 0 }
+    }
+  }
 }
 
 function checkError(error, type) {

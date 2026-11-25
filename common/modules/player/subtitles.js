@@ -19,30 +19,57 @@ Style: Default, ${settings.value.font?.name.toLowerCase() || 'Roboto Medium'},52
 [Events]
 
 `
-const stylesRx = /^Style:[^,]*/gm
+const cueEntities = { amp: '&', lt: '<', gt: '>', nbsp: '\\h' }
+
+const isAssType = type => type === 'ass' || type === 'ssa'
+
+function getStyleIndexes (header) {
+  const styles = new Map([['Default', 0]])
+  let inStyles = false
+  let nameColumn = 0
+  let index = 1
+  for (const line of header.split(/[\r\n]+/)) {
+    const value = line.trimStart()
+    if (value.startsWith('[')) inStyles = /^\[V4\+? Styles]/i.test(value)
+    if (!inStyles) continue
+    if (value.startsWith('Format:')) {
+      nameColumn = value.slice(7).split(',').findIndex(field => field.trim().toLowerCase() === 'name')
+    } else if (value.startsWith('Style:')) {
+      const name = value.slice(6).split(',')[nameColumn]?.trimStart().replace(/^\*+/, '') || 'Default'
+      styles.set(name, index++)
+    }
+  }
+  return styles
+}
+
+function formatCueText (text) {
+  return text.replace(/<(\/?)([^\s>][^>]*)>/g, (_tag, closing, name) =>
+    /^[bius]$/i.test(name) ? '{\\' + name.toLowerCase() + (closing ? '0' : '1') + '}' : ''
+  ).replace(/&(amp|lt|gt|nbsp);/g, (_entity, name) => cueEntities[name]).replace(/\r?\n/g, '\\N')
+}
+
 export default class Subtitles {
   /**
    * Initializes subtitle delivery and loads tracks after playback is selected.
    * @param {HTMLVideoElement} video Video element used for subtitle rendering.
    * @param {object[]} files Available torrent files.
    * @param {object|null} selected Selected video file.
-   * @param {() => void} onHeader Refreshes subtitle choices when headers arrive.
+   * @param {(tracksChanged?: boolean) => void} onHeader Refreshes subtitle choices when headers arrive.
    */
   constructor (video, files, selected, onHeader) {
     this.video = video
     this.selected = selected || null
     this.files = files || []
     this.headers = []
-    this.tracks = []
+    this.embeddedTracks = new Map()
     /** @type {{subtitle: any, trackNumber: number}[]} */
     this.pendingSubtitles = []
     /** @type {boolean} */
     this.tracksReady = false
-    this._tracksString = []
-    this._stylesMap = []
     // (Shiru: as full addresses beside the app's page. '/Roboto.ttf' is the drive's root for an app opened from a file, and the
     // renderer's worker asked for file:///D:/Roboto.ttf at every playback: subtitleFonts.js.)
     this.fonts = Object.values(fallbackFonts())
+    this.dropAllBlur = !!settings.value.disableSubtitleBlur
     this.renderer = null
     this._renderQueue = Promise.resolve()
     this.parsed = false
@@ -53,6 +80,7 @@ export default class Subtitles {
     this.videoFiles = files.filter(file => videoRx.test(file.name))
     this.subtitleFiles = []
     this.timeout = null
+
     /** Registers a remotely exposed font file.
      * @param {{url: string}} detail Font attachment URL.
      * @returns {void}
@@ -62,23 +90,24 @@ export default class Subtitles {
       this.fonts.push(detail.url)
       this._runOnRenderer(target => target.addFonts ? target.addFonts([detail.url]) : target.addFont?.(detail.url))
     }
+
     /** Buffers or renders a subtitle packet for its track.
      * @param {{subtitle: any, trackNumber: number}} packet Subtitle packet and track identifier.
      * @returns {void}
      */
     this.handleSubtitle = ({ subtitle, trackNumber }) => {
       if (!this.selected) return
-      const seen = this._tracksString[trackNumber]
-      if (!seen) {
+      const track = this.embeddedTracks.get(trackNumber)
+      if (!track) {
         if (!this.tracksReady) this.pendingSubtitles.push({ subtitle, trackNumber })
         return
       }
       const string = JSON.stringify(subtitle)
-      if (seen.has(string)) return
-      const assSub = this.constructSub({ ...subtitle }, this.headers[trackNumber].type !== 'ass', this.tracks[trackNumber].length, trackNumber)
-      seen.add(string)
-      this.tracks[trackNumber].push(assSub)
-      if (this.current === trackNumber) this._runOnRenderer(target => target.createEvent?.(assSub))
+      if (track.seen.has(string)) return
+      const event = this.constructSub(subtitle, track)
+      track.seen.add(string)
+      track.events.push(event)
+      if (this.current === track.number) this._runOnRenderer(target => target.createEvent?.(event))
     }
 
     /** Initializes track headers, drains queued packets, and selects a subtitle language.
@@ -86,54 +115,35 @@ export default class Subtitles {
      * @returns {void}
      */
     this.handleTracks = (detail) => {
-      if (this.selected) {
-        for (const track of detail) {
-          if (!this.tracks[track.number]) {
-            // overwrite webvtt or other header with custom one
-            if (track.type !== 'ass') track.header = defaultHeader
-            this.tracks[track.number] = []
-            this._tracksString[track.number] = new Set()
-            this.headers[track.number] = track
-            this._stylesMap[track.number] = {
-              Default: 0
-            }
-            const styleMatches = track.header.match(stylesRx) ?? []
-            for (let i = 0; i < styleMatches.length; ++i) {
-              const style = styleMatches[i].replace('Style:', '').trim()
-              this._stylesMap[track.number][style] = i + 1
-            }
-
-            this.onHeader()
-          }
-        }
-        this.tracksReady = true
-        for (const subtitle of this.pendingSubtitles.splice(0)) {
-          if (this._tracksString[subtitle.trackNumber]) this.handleSubtitle(subtitle)
-        }
-        this.initSubtitleRenderer()
-        const tracks = this.headers?.filter(t => t)
-        if (tracks?.length && settings.value.subtitleLanguage) {
-          if (tracks.length === 1) {
-            this.selectCaptions(tracks[0].number)
-          } else {
-            let wantedTrack = tracks.find(({ language }) => {
-              if (language == null) language = 'eng'
-              return language === settings.value.subtitleLanguage
-            })
-            if (!wantedTrack) wantedTrack = tracks.find(track => (track.name?.toLowerCase() ?? '').includes(settings.value.subtitleLanguage.toLowerCase()))
-            if (wantedTrack) return this.selectCaptions(wantedTrack.number)
-
-            const englishTrack = tracks.find(({ language }) => language == null || language === 'eng')
-            if (englishTrack) return this.selectCaptions(englishTrack.number)
-
-            this.selectCaptions(tracks[0].number)
-          }
-        }
+      if (!this.selected) return
+      for (const track of detail || []) {
+        if (this.embeddedTracks.has(track.number)) continue
+        const header = isAssType(track.type) ? track.header : defaultHeader
+        if (!header?.trim()) continue
+        // A sidecar can arrive before the MKV track numbers are known.
+        const number = this.headers[track.number] ? this.headers.length : track.number
+        const entry = { ...track, number, header, styles: getStyleIndexes(header), events: [], seen: new Set() }
+        this.embeddedTracks.set(track.number, entry)
+        this.headers[number] = entry
+      }
+      this.tracksReady = true
+      for (const packet of this.pendingSubtitles.splice(0)) this.handleSubtitle(packet)
+      if (this.headers.length) this.initSubtitleRenderer()
+      this.onHeader(true)
+      const tracks = this.headers.filter(Boolean)
+      const language = settings.value.subtitleLanguage
+      if (!this.current && tracks.length && language) {
+        const wantedTrack = tracks.find(track => (track.language ?? 'eng') === language)
+          || tracks.find(track => track.name?.toLowerCase().includes(language.toLowerCase()))
+          || tracks.find(track => (track.language ?? 'eng') === 'eng')
+          || tracks[0]
+        this.selectCaptions(wantedTrack.number)
       }
     }
+
     this.handleClipboardText = ({ detail }) => {
       for (const { text, type } of detail) {
-        if (text.startsWith('[Script Info]')) this.addSingleSubtitleFile(new File([text], 'Subtitle', { type }))
+        if (text.startsWith('[Script Info]')) this.addSingleSubtitleFile(new File([text], 'Subtitle.ass', { type }))
       }
     }
     this.handleClipboardFiles = ({ detail }) => {
@@ -142,7 +152,8 @@ export default class Subtitles {
       }
     }
     this.handleSubtitleFile = (detail) => {
-      this.addSingleSubtitleFile(new File([detail.data], detail.name))
+      if (!this.selected) return
+      this.addSingleSubtitleFile(new File([detail.data], detail.name), true)
     }
 
     TORRENT.onTracks(this.handleTracks)
@@ -180,42 +191,46 @@ export default class Subtitles {
   /**
    * Adds a local subtitle file, selects it when no track is active, and refreshes the UI.
    * @param {File} file Subtitle file to parse and register.
+   * @param {boolean} [automatic=false] True for sidecar subtitles loaded automatically.
    * @returns {Promise<boolean>} True if parsed as a valid subtitle file.
    */
-  async addSingleSubtitleFile (file) {
+  async addSingleSubtitleFile (file, automatic = false) {
+    if (!this.selected) return false
+    const dot = file.name.lastIndexOf('.')
+    const type = dot < 0 ? '' : file.name.slice(dot + 1).toLowerCase()
+    let subtitles
+    try {
+      subtitles = Subtitles.convertSubText(await file.text(), type)
+    } catch (error) {
+      if (this.selected) console.warn('Failed to load subtitle file', error)
+      return false
+    }
+    if (!this.selected || !subtitles?.length) {
+      console.debug(`Failed to load the file ${file.name} as it is not a subtitle file.`)
+      return false
+    }
+
     // lets hope there's no more than 100 subtitle tracks in a file
-    const index = 100 + this.headers.length
+    const index = Math.max(100, this.headers.length)
     // the name shown when the file name says nothing beyond the video's name: its place among the visible tracks
     const position = this.headers.filter(Boolean).length + 1
     this.subtitleFiles[index] = file
-    const type = file.name.substring(file.name.lastIndexOf('.') + 1).toLowerCase()
-    const subname = file.name.lastIndexOf('.') > 0 ? file.name.slice(0, file.name.lastIndexOf('.')) : file.name
+    const subname = dot < 0 ? file.name : file.name.slice(0, dot)
     // sub name could contain video name with or without extension, possibly followed by lang, or not.
     const name = subname.includes(this.selected.name)
       ? subname.replace(this.selected.name, '')
       : subname.replace(this.selected.name.slice(0, this.selected.name.lastIndexOf('.')), '')
     this.headers[index] = {
-      header: defaultHeader,
+      header: typeof subtitles === 'string' ? subtitles : defaultHeader + subtitles.join('\n'),
       language: name.replace(/[,._-]/g, ' ').trim() || subname.trim() || 'Track ' + position,
       number: index,
       type
     }
-    this.onHeader()
-    this.tracks[index] = []
-    const subtitles = Subtitles.convertSubText(await file.text(), type)
-    if (subtitles) {
-      if (type === 'ass') this.headers[index].header = subtitles
-      else this.headers[index].header += subtitles.join('\n')
-      if (!this.current) {
-        this.current = index
-        this.initSubtitleRenderer()
-        this.selectCaptions(this.current)
-        this.onHeader()
-      }
-      return true
+    this.onHeader(true)
+    if (!this.current && (!automatic || (this.tracksReady && settings.value.subtitleLanguage))) {
+      this.selectCaptions(index)
     }
-    console.debug(`Failed to load the file ${file.name} as it is not a subtitle file.`)
-    return false
+    return true
   }
 
   initSubtitleRenderer () {
@@ -236,119 +251,73 @@ export default class Subtitles {
   }
 
   static convertSubText (text, type) {
-    const srtRx = /(?:\d+\r?\n)?(\S{9,12})\s?-->\s?(\S{9,12})(.*)\r?\n([\s\S]*)$/i
-    const srt = text => {
+    if (isAssType(type)) return text.trim() ? text : undefined
+
+    const normalized = text.replace(/\r\n?/g, '\n')
+    const srtRx = /^((?:\d+:)?\d{2}:\d{2}[.,]\d{2,3})[ \t]*-->[ \t]*((?:\d+:)?\d{2}:\d{2}[.,]\d{2,3})[^\n]*\n([\s\S]*)$/m
+    const subRx = /^[{[](\d+)[}\]][{[](\d+)[}\]](.+)$/
+    if (type === 'srt' || type === 'vtt' || (type !== 'sub' && srtRx.test(normalized))) {
+      const assTime = value => {
+        const [clock, fraction] = value.split(/[.,]/)
+        const timestamp = clock + '.' + fraction.slice(0, 2)
+        return timestamp.split(':').length === 2 ? '0:' + timestamp : timestamp
+      }
       const subtitles = []
-      const replaced = text.replace(/\r/g, '')
-      for (const split of replaced.split(/\r?\n\r?\n/)) {
-        const match = split.match(srtRx)
-        if (match) {
-          // timestamps
-          match[1] = match[1].match(/.*[.,]\d{2}/)[0]
-          match[2] = match[2].match(/.*[.,]\d{2}/)[0]
-          if (match[1].length === 9) {
-            match[1] = '0:' + match[1]
-          } else {
-            if (match[1][0] === '0') {
-              match[1] = match[1].substring(1)
-            }
-          }
-          match[1].replace(',', '.')
-          if (match[2].length === 9) {
-            match[2] = '0:' + match[2]
-          } else {
-            if (match[2][0] === '0') {
-              match[2] = match[2].substring(1)
-            }
-          }
-          match[2].replace(',', '.')
-          // create array of all tags
-          const matches = match[4].match(/<[^>]+>/g)
-          if (matches) {
-            matches.forEach(matched => {
-              if (/<\//.test(matched)) { // check if its a closing tag
-                match[4] = match[4].replace(matched, matched.replace('</', '{\\').replace('>', '0}'))
-              } else {
-                match[4] = match[4].replace(matched, matched.replace('<', '{\\').replace('>', '1}'))
-              }
-            })
-          }
-          subtitles.push('Dialogue: 0,' + match[1].replace(',', '.') + ',' + match[2].replace(',', '.') + ',Default,,0,0,0,,' + match[4].replace(/\r?\n/g, '\\N'))
-        }
+      for (const block of normalized.split(/\n[ \t]*\n/)) {
+        const match = block.match(srtRx)
+        if (!match) continue
+        const [, start, end, cue] = match
+        subtitles.push('Dialogue: 0,' + assTime(start) + ',' + assTime(end) + ',Default,,0,0,0,,' + formatCueText(cue.replace(/\n+$/, '')))
       }
       return subtitles
     }
-    const subRx = /[{[](\d+)[}\]][{[](\d+)[}\]](.+)/i
-    const sub = text => {
-      const subtitles = []
-      const replaced = text.replace(/\r/g, '')
-      let frames = 1000 / Number(replaced.match(subRx)[3])
-      if (!frames || isNaN(frames)) frames = 41.708
-      for (const split of replaced.split('\r?\n')) {
-        const match = split.match(subRx)
-        if (match) subtitles.push('Dialogue: 0,' + toTS((match[1] * frames) / 1000, 1) + ',' + toTS((match[2] * frames) / 1000, 1) + ',Default,,0,0,0,,' + match[3].replace('|', '\\N'))
-      }
-      return subtitles
-    }
-    const subtitles = type === 'ass' ? text : []
-    if (type === 'ass') {
-      return subtitles
-    } else if (type === 'srt' || type === 'vtt') {
-      return srt(text)
-    } else if (type === 'sub') {
-      return sub(text)
-    } else {
-      // subbers have a tendency to not set the extensions properly
-      if (srtRx.test(text)) return srt(text)
-      if (subRx.test(text)) return sub(text)
-    }
+
+    const cues = normalized.split('\n').map(line => line.match(subRx)).filter(Boolean)
+    const first = cues[0]
+    const fps = Number(first?.[3])
+    const hasFps = first && first[1] === first[2] && Number(first[1]) <= 1 && Number.isFinite(fps) && fps > 0
+    const secondsPerFrame = hasFps ? 1 / fps : 0.041708
+    return cues.slice(hasFps ? 1 : 0).map(([, start, end, cue]) =>
+      'Dialogue: 0,' + toTS(Number(start) * secondsPerFrame, 1) + ',' + toTS(Number(end) * secondsPerFrame, 1) + ',Default,,0,0,0,,' + cue.replaceAll('|', '\\N')
+    )
   }
 
-  constructSub (subtitle, isNotAss, subtitleIndex, trackNumber) {
-    if (isNotAss === true) { // converts VTT or other to SSA
-      const matches = subtitle.text.match(/<[^>]+>/g) // create array of all tags
-      if (matches) {
-        matches.forEach(match => {
-          if (/<\//.test(match)) { // check if its a closing tag
-            subtitle.text = subtitle.text.replace(match, match.replace('</', '{\\').replace('>', '0}'))
-          } else {
-            subtitle.text = subtitle.text.replace(match, match.replace('<', '{\\').replace('>', '1}'))
-          }
-        })
-      }
-      // replace all html special tags with normal ones
-      subtitle.text = subtitle.text.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, '\\h').replace(/\r?\n/g, '\\N')
-    }
+  constructSub (subtitle, track) {
+    const style = (subtitle.style || '').trimStart().replace(/^\*+/, '').replace(/^default$/i, 'Default')
+    const text = subtitle.text || ''
+    const cue = isAssType(track.type) ? text : formatCueText(text)
+    const readOrder = Number(subtitle.readOrder ?? 1)
     return {
       Start: subtitle.time,
       Duration: subtitle.duration,
-      Style: this._stylesMap[trackNumber][subtitle.style || 'Default'] || 0,
+      Style: track.styles.get(style) ?? track.styles.get('Default'),
       Name: subtitle.name || '',
       MarginL: Number(subtitle.marginL) || 0,
       MarginR: Number(subtitle.marginR) || 0,
       MarginV: Number(subtitle.marginV) || 0,
-      Effect: subtitle.effect || '',
-      Text: subtitle.text || '',
-      ReadOrder: 1,
-      Layer: Number(subtitle.layer) || 0,
-      _index: subtitleIndex
+      Effect: subtitle.effect?.trimStart() || '',
+      Text: this.dropAllBlur ? cue.replace(/\\blur(?:[0-9]+\.)?[0-9]+/g, '') : cue,
+      ReadOrder: Number.isInteger(readOrder) ? readOrder : 1,
+      Layer: Number(subtitle.layer) || 0
     }
   }
 
   selectCaptions (trackNumber) {
-    if (trackNumber != null) {
-      this.current = Number(trackNumber)
-      this.onHeader()
-      if (this.headers) {
-        const content = this.current !== -1 ? this.headers[this.current].header.slice(0, -1) : defaultHeader
-        const queued = this.tracks[this.current] ? [...this.tracks[this.current]] : []
-        this._runOnRenderer(async (target, instance) => {
-          await target.setTrack?.(content)
-          for (const subtitle of queued) await target.createEvent?.(subtitle)
-          await instance.resize?.(true)
-        })
-      }
-    }
+    if (trackNumber == null || !this.headers) return
+    const current = Number(trackNumber)
+    if (current === this.current) return
+    const track = this.headers[current]
+    if (current !== -1 && !track) return
+    this.current = current
+    if (track) this.initSubtitleRenderer()
+    const content = track?.header || defaultHeader
+    const queued = track?.events ? [...track.events] : []
+    this._runOnRenderer(async (target, instance) => {
+      await target.setTrack?.(content)
+      for (const subtitle of queued) await target.createEvent?.(subtitle)
+      await instance.resize?.(true)
+    })
+    this.onHeader()
   }
 
   destroy () {
@@ -364,9 +333,9 @@ export default class Subtitles {
     this.files = null
     this.video = null
     this.selected = null
-    this.tracks = null
     this.pendingSubtitles = []
     this.tracksReady = false
+    this.embeddedTracks.clear()
     this.headers = null
     this.onHeader()
   }
