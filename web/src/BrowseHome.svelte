@@ -4,7 +4,7 @@
   import { parseAnimeSiteLink } from '@/modules/anime/animeLink.js'
   import { searchShows, resolveAnimeLink, fetchBrowseShows, fetchRecentReleases, fetchIndexStats, displayTitle } from './pipeline.js'
   import { isAdultMedia } from './webSettings.js'
-  import { shortAge, timeAgo, formatShowType, extractGroupFromName } from './format.js'
+  import { shortAge, formatShowType, extractGroupFromName } from './format.js'
 
   export let webState
   export let onPickShow
@@ -400,7 +400,7 @@
 
   {#if stats}
     <p class='coverage'>
-      Covering {stats.shows.toLocaleString()} shows and {stats.deliveredEpisodes.toLocaleString()} verified episodes{#if stats.top1kDelivered != null}, including {stats.top1kDelivered.toFixed(1)}% of the 1,000 most popular{/if}.{#if stats.updatedAt}{' '}Updated {timeAgo(stats.updatedAt)}.{/if}
+      Covering {stats.shows.toLocaleString()} shows and {stats.deliveredEpisodes.toLocaleString()} verified episodes.
     </p>
   {/if}
 </section>
