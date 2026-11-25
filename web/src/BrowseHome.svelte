@@ -854,9 +854,13 @@
     font-size: 12.5px;
     color: var(--ink-3);
   }
-  .adult-blur {
-    filter: blur(8px);
-    transform: scale(1.14);
+  .poster-art img.adult-blur {
+    filter: blur(4px);
+    transform: scale(1.06);
+  }
+  .sugg-th.adult-blur,
+  .recent-th.adult-blur {
+    filter: blur(2.5px);
   }
   .adult-pill {
     display: inline-block;

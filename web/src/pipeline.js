@@ -78,10 +78,92 @@ function adultVariables (webState) {
   return { ...(adult === 'none' ? { isAdult: false } : {}), ...(adult !== 'hentai' ? { genre_not: ['Hentai'] } : {}) }
 }
 
-/** Search AniList anime by title. @param {string} text @param {any} webState */
-export async function searchShows (text, webState) {
-  const q = String(text || '').trim()
-  if (!q) return []
+/** Client-side equivalent of `adultVariables` for cached / Kitsu-resolved media records. */
+function passesAdultFilter (media, webState) {
+  if (!media || media.format === 'MUSIC') return false
+  const adult = webState?.app?.adult || 'none'
+  const isHentai = Array.isArray(media.genres) && media.genres.includes('Hentai')
+  if (adult === 'none') return !media.isAdult && !isHentai
+  if (adult !== 'hentai') return !isHentai
+  return true
+}
+
+/** Substring/prefix search across already-loaded anime summaries (recent, trending, airing, popular, prior searches). */
+function searchLocalSummaries (q, webState) {
+  const tokens = q.toLowerCase().split(/\s+/).filter(Boolean)
+  if (!tokens.length) return []
+  const scored = []
+  for (const m of summaryById.values()) {
+    if (!passesAdultFilter(m, webState)) continue
+    const titles = [m.title?.romaji, m.title?.english, m.title?.userPreferred, m.title?.native]
+      .filter(Boolean)
+      .map((t) => String(t).toLowerCase())
+    if (!titles.length) continue
+    let best = 0
+    for (const t of titles) {
+      if (!tokens.every((tok) => t.includes(tok))) continue
+      const score = t.startsWith(tokens[0]) ? 3 : (tokens.every((tok) => t.includes(` ${tok}`) || t.startsWith(tok)) ? 2 : 1)
+      if (score > best) best = score
+    }
+    if (best > 0) scored.push({ m, score: best })
+  }
+  scored.sort((a, b) => b.score - a.score)
+  return scored.map((x) => x.m)
+}
+
+/** @type {Map<string, Promise<Array<{ kitsuId: string, canonicalTitle: string }>>>} */
+const kitsuSearchCache = new Map()
+/** @type {Map<string, Promise<number | null>>} */
+const kitsuToAnilistCache = new Map()
+
+/** Prefix/fuzzy anime search via Kitsu (Algolia-backed, CORS `*`) used when AniList full-word search returns few/no matches. */
+async function searchKitsuPrefix (q) {
+  const key = q.toLowerCase()
+  if (!kitsuSearchCache.has(key)) {
+    const job = (async () => {
+      try {
+        const res = await fetch(
+          `https://kitsu.app/api/edge/anime?filter[text]=${encodeURIComponent(q)}&page[limit]=6&fields[anime]=canonicalTitle,subtype`,
+          { headers: { accept: 'application/vnd.api+json, application/json' } }
+        )
+        if (!res.ok) return []
+        const body = await res.json().catch(() => null)
+        return (Array.isArray(body?.data) ? body.data : [])
+          .filter((d) => d?.id && String(d?.attributes?.subtype || '').toLowerCase() !== 'music')
+          .map((d) => ({ kitsuId: String(d.id), canonicalTitle: String(d?.attributes?.canonicalTitle || '').trim() }))
+      } catch {
+        return []
+      }
+    })()
+    job.then((list) => { if (!list.length) kitsuSearchCache.delete(key) }).catch(() => kitsuSearchCache.delete(key))
+    kitsuSearchCache.set(key, job)
+  }
+  return /** @type {Promise<Array<{ kitsuId: string, canonicalTitle: string }>>} */ (kitsuSearchCache.get(key))
+}
+
+/** Resolve a Kitsu anime ID to its AniList ID via `api.ani.zip/mappings`. */
+function kitsuIdToAnilistId (kitsuId) {
+  if (!kitsuToAnilistCache.has(kitsuId)) {
+    const job = (async () => {
+      try {
+        const res = await fetch(`https://api.ani.zip/mappings?kitsu_id=${encodeURIComponent(kitsuId)}`, {
+          headers: { accept: 'application/json' }
+        })
+        if (!res.ok) return null
+        const body = await res.json().catch(() => null)
+        const id = Number(body?.mappings?.anilist_id)
+        return Number.isSafeInteger(id) && id > 0 ? id : null
+      } catch {
+        return null
+      }
+    })()
+    job.then((id) => { if (!id) kitsuToAnilistCache.delete(kitsuId) }).catch(() => kitsuToAnilistCache.delete(kitsuId))
+    kitsuToAnilistCache.set(kitsuId, job)
+  }
+  return /** @type {Promise<number | null>} */ (kitsuToAnilistCache.get(kitsuId))
+}
+
+async function queryAnilistSearch (q, webState) {
   const data = await anilist(`query ($search: String, $isAdult: Boolean, $genre_not: [String]) {
     Page(page: 1, perPage: 12) {
       media(type: ANIME, search: $search, isAdult: $isAdult, genre_not_in: $genre_not, format_not: MUSIC, sort: SEARCH_MATCH) {
@@ -90,7 +172,56 @@ export async function searchShows (text, webState) {
       }
     }
   }`, { search: q, ...adultVariables(webState) })
-  return data?.Page?.media || []
+  const list = data?.Page?.media || []
+  for (const m of list) summaryById.set(m.id, m)
+  return list
+}
+
+/**
+ * Search anime by title: combines AniList GraphQL full-text search with local substring hits and
+ * Kitsu prefix/fuzzy fallback (resolved back to AniList IDs via `api.ani.zip`) so partial words
+ * like `"nukita"` or `"friere"` still match.
+ * @param {string} text
+ * @param {any} webState
+ */
+export async function searchShows (text, webState) {
+  const q = String(text || '').trim()
+  if (!q) return []
+
+  const localHits = searchLocalSummaries(q, webState)
+  const alHits = await queryAnilistSearch(q, webState)
+
+  const merged = []
+  const seen = new Set()
+  const add = (m) => {
+    if (!m?.id || seen.has(m.id) || !passesAdultFilter(m, webState)) return
+    seen.add(m.id)
+    merged.push(m)
+  }
+
+  for (const m of alHits) add(m)
+
+  // AniList's `search` only matches whole words — when results are sparse, fall back to Kitsu prefix/fuzzy search.
+  if (alHits.length < 4 && q.length >= 2) {
+    const kitsuHits = await searchKitsuPrefix(q)
+    if (kitsuHits.length) {
+      const mappedIds = (await Promise.all(kitsuHits.map((k) => kitsuIdToAnilistId(k.kitsuId)))).filter(Boolean)
+      if (mappedIds.length) {
+        const metas = await fetchMediaSummaries(mappedIds)
+        for (const id of mappedIds) add(metas.get(id))
+      }
+      // If ani.zip lacked the top Kitsu hit (e.g. brand-new entry), retry AniList with Kitsu's full canonical title.
+      if (merged.length < 2 && kitsuHits[0]?.canonicalTitle && kitsuHits[0].canonicalTitle.toLowerCase() !== q.toLowerCase()) {
+        try {
+          const retry = await queryAnilistSearch(kitsuHits[0].canonicalTitle, webState)
+          for (const m of retry) add(m)
+        } catch {}
+      }
+    }
+  }
+
+  for (const m of localHits) add(m)
+  return merged.slice(0, 12)
 }
 
 /** Resolve a MyAnimeList ID directly via AniList GraphQL (fallback if api.ani.zip lacks the entry). @param {number} malId */
