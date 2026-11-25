@@ -4,7 +4,7 @@
   import { latestAiredEpisode } from '@/modules/seasonal/grab/airing.js'
   import { releaseHostLabel, releasePageUrl } from '@/modules/seasonal/grab/modalView.js'
   import { POSSIBLY_INACCURATE_TITLE, possiblyInaccurateBadge, possiblyInaccurateTone, possiblyInaccurateWhy, STALE_REASON, lastSeenDay } from '@/modules/seasonal/grab/possiblyInaccurate.js'
-  import { searchShows, fetchMedia, displayTitle, episodeReleases, standaloneText } from './pipeline.js'
+  import { searchShows, fetchMedia, displayTitle, episodeReleases, standaloneText, knownMirrorCount, lookedUpMirrors } from './pipeline.js'
   import { loadWebSettings, saveWebSettings, defaultWebState, customSettingsCount } from './webSettings.js'
   import {
     formatBytes, formatDateTime, formatShortDate, copyToClipboard, parseDirectAnilistId,
@@ -1474,6 +1474,7 @@
                       {result}
                       wantRes={view.wantRes}
                       onOpenMenu={openRowMenu}
+                      onOpenMirrors={openMirrors}
                       {onMagnetClick}
                       onToast={showToast}
                     />
@@ -1492,6 +1493,7 @@
                         seedersUnknown
                         wantRes={view.wantRes}
                         onOpenMenu={openRowMenu}
+                        onOpenMirrors={openMirrors}
                         {onMagnetClick}
                         onToast={showToast}
                       />
@@ -1529,6 +1531,7 @@
                     wantRes={view.wantRes}
                     reason={{ badge: result.languageLabel || 'Other language', cls: 'chip-warn' }}
                     onOpenMenu={openRowMenu}
+                    onOpenMirrors={openMirrors}
                     {onMagnetClick}
                     onToast={showToast}
                   />
@@ -1546,6 +1549,7 @@
                     showWhy
                     reason={possibleReasonOf(result)}
                     onOpenMenu={openRowMenu}
+                    onOpenMirrors={openMirrors}
                     {onMagnetClick}
                     onToast={showToast}
                   />
@@ -1561,6 +1565,7 @@
                     {result}
                     wantRes={view.wantRes}
                     onOpenMenu={openRowMenu}
+                    onOpenMirrors={openMirrors}
                     {onMagnetClick}
                     onToast={showToast}
                   />
@@ -1619,6 +1624,7 @@
                     {#each sortedRaw as row (row.key || row.hash || row.title)}
                       {@const m = magnetUriOf(row)}
                       {@const srcHost = sourceHostOf(row)}
+                      {@const rawMirrors = m ? (knownMirrorCount(row, $lookedUpMirrors) || 0) : 0}
                       <tr class:dead={row.seeders === 0} data-row-key={row.key || row.hash || row.title || ''}>
                         <td class='col-src'>{srcHost}</td>
                         <td class='col-name' title={row.title}>
@@ -1636,6 +1642,17 @@
                         <td class='num'>{row.downloads != null ? row.downloads.toLocaleString() : '–'}</td>
                         <td class='num col-act'>
                           <div class='raw-act-group'>
+                            {#if rawMirrors > 0}
+                              <button
+                                type='button'
+                                class='raw-mir'
+                                title={rawMirrors === 1 ? '1 website mirror' : `${rawMirrors} website mirrors`}
+                                aria-label={rawMirrors === 1 ? 'Mirrors (1 website link)' : `Mirrors (${rawMirrors} website links)`}
+                                on:click|stopPropagation={() => openMirrors(row)}
+                              >
+                                Mirrors
+                              </button>
+                            {/if}
                             {#if m}
                               <a class='raw-mag' href={m} title='Open in your torrent app (right-click to copy)' on:click={onMagnetClick}>Magnet</a>
                             {:else if row.kind === 'nzb' && releasePageUrl(row)}
@@ -2567,6 +2584,26 @@
     justify-content: flex-end;
     gap: 4px;
   }
+  .raw-mir {
+    display: inline-flex;
+    align-items: center;
+    height: 28px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--ink-2);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 100ms ease, color 100ms ease;
+  }
+  .raw-mir:hover {
+    background: rgba(255, 255, 255, 0.13);
+    color: var(--ink);
+  }
+  .raw-mir:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.5); outline-offset: 1px; }
   .raw-mag {
     display: inline-flex;
     align-items: center;
@@ -2705,6 +2742,7 @@
       color: var(--ink-3);
     }
     .nowrap { white-space: nowrap; }
+    .raw-mir { height: 34px; padding: 0 9px; font-size: 12.5px; }
     .raw-mag { height: 34px; padding: 0 11px; font-size: 13px; }
     .raw-more { width: 34px; height: 34px; }
   }
@@ -2752,6 +2790,7 @@
       -webkit-line-clamp: unset;
       overflow: visible;
     }
+    .raw-mir { height: 38px; padding: 0 9px; font-size: 12.5px; }
     .raw-mag { height: 38px; padding: 0 12px; font-size: 13.5px; }
     .raw-more { width: 38px; height: 38px; }
     .topbar-inner { height: auto; flex-wrap: wrap; padding-top: 10px; padding-bottom: 10px; gap: 10px; }

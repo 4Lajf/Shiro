@@ -11,7 +11,7 @@
    */
   import { releaseHostLabel, releasePageUrl } from '@/modules/seasonal/grab/modalView.js'
   import { formatBytes, timeAgo, formatDateTime, magnetUriOf, copyToClipboard, mapLabelText } from './format.js'
-  import { standaloneText } from './pipeline.js'
+  import { standaloneText, knownMirrorCount, lookedUpMirrors } from './pipeline.js'
 
   export let result
   /** @type {{ badge?: string, rawBadge?: string, why?: string, cls?: string } | null} */
@@ -21,6 +21,7 @@
   export let showWhy = false
   export let wantRes = '1080'
   export let onOpenMenu = null
+  export let onOpenMirrors = null
   export let onMagnetClick = null
   export let onToast = null
 
@@ -156,6 +157,8 @@
     return 'ok'
   })()
 
+  $: mirrorCount = !isPrivate && !isNzb && onOpenMirrors ? (knownMirrorCount(result, $lookedUpMirrors) || 0) : 0
+
   async function copyPostId () {
     if (!nzbId) return
     const ok = await copyToClipboard(nzbId)
@@ -258,6 +261,21 @@
   </div>
 
   <div class='rel-acts'>
+    {#if mirrorCount > 0}
+      <button
+        type='button'
+        class='btn mirrors'
+        on:click|stopPropagation={() => onOpenMirrors(result)}
+        title={mirrorCount === 1 ? '1 website mirror' : `${mirrorCount} website mirrors`}
+        aria-label={mirrorCount === 1 ? 'Mirrors (1 website link)' : `Mirrors (${mirrorCount} website links)`}
+      >
+        <svg class='mir-ic' viewBox='0 0 16 16' width='13' height='13' fill='none' stroke='currentColor' stroke-width='1.55' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'>
+          <circle cx='8' cy='8' r='5.8' />
+          <path d='M2.4 8h11.2M8 2.2c1.6 1.6 2.4 3.6 2.4 5.8S9.6 12.2 8 13.8C6.4 12.2 5.6 10.2 5.6 8S6.4 3.8 8 2.2Z' />
+        </svg>
+        Mirrors
+      </button>
+    {/if}
     {#if magnet}
       <a
         class='btn go'
@@ -505,6 +523,19 @@
     background: rgba(255, 255, 255, 0.3);
   }
 
+  .btn.mirrors {
+    gap: 5px;
+    padding: 0 9px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--ink-2);
+    background: rgba(255, 255, 255, 0.06);
+  }
+  .btn.mirrors:hover {
+    background: rgba(255, 255, 255, 0.13);
+    color: var(--ink);
+  }
+
   .btn.more {
     width: 32px;
     padding: 0;
@@ -616,6 +647,13 @@
     .btn {
       height: 38px;
       padding: 0 12px;
+    }
+    .btn.mirrors {
+      padding: 0 9px;
+      font-size: 12.5px;
+    }
+    .btn.mirrors .mir-ic {
+      display: none;
     }
     .btn.more {
       width: 38px;

@@ -4,6 +4,7 @@
  *
  * Notice: no desktop `cache.js` or `settings.js` is imported here so the web bundle stays light and standalone.
  */
+import { writable } from 'svelte/store'
 import { queryObjects, mediaTitle } from '@/modules/providers/anilist/mediaQuery.js'
 import { connectReleaseIndex, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from '@/modules/seasonal/grab/releaseIndexClient.js'
 import { loadRankedModal, rankQueueLine } from '@/modules/seasonal/grab/rankedModal.js'
@@ -284,24 +285,67 @@ export async function episodeReleases (media, episode, webState, { fresh = false
     : { status: got.status, message: standaloneText(got.message) || null, list: null, wantRes, source: null }
 }
 
+/** What a mirror lookup found this session, by lowercase infohash (number of mirrors, or -1 while recently marked removed). */
+export const lookedUpMirrors = writable(/** @type {Record<string, number>} */ ({}))
+
+const REMOVED_HIDES_MS = 10 * 60_000
+/** @type {Map<string, number>} */
+const removedMirrorsAt = new Map()
+
+/** @param {any} row */
+function rowOwnMirrors (row) {
+  return Array.isArray(row?.mirrors) ? row.mirrors.filter((m) => /^https?:\/\//i.test(String(m?.url || ''))) : []
+}
+
+/** @param {any} row */
+function torrentHashOf (row) {
+  if (!row || row.kind === 'nzb' || row.privateTracker) return ''
+  const h = String(row.hash || row.infoHash || '').toLowerCase()
+  return /^[0-9a-f]{40}$/.test(h) ? h : ''
+}
+
+/**
+ * How many website mirrors a release is known to have (own links, session lookup, or server `mirrorCount`);
+ * null when unknown. Matches desktop `mirrorsLookup.js` `knownMirrorCount`.
+ * @param {any} result
+ * @param {Record<string, number>} [looked]
+ * @param {number} [now]
+ * @returns {number | null}
+ */
+export function knownMirrorCount (result, looked = null, now = Date.now()) {
+  if (!result || result.kind === 'nzb' || result.privateTracker) return 0
+  const own = rowOwnMirrors(result).length
+  if (own) return own
+  const hash = torrentHashOf(result)
+  if (hash && removedMirrorsAt.has(hash) && now - Number(removedMirrorsAt.get(hash)) < REMOVED_HIDES_MS) return 0
+  if (hash && looked && Number.isFinite(looked[hash]) && looked[hash] >= 0) return looked[hash]
+  const served = Number(result?.mirrorCount)
+  return result?.mirrorCount != null && result.mirrorCount !== 'unknown' && Number.isFinite(served) ? served : null
+}
+
 /**
  * Look up direct-download website mirrors for a release (`GET /releases/{btih}/mirrors`).
  * @param {any} result
  */
 export async function lookupMirrors (result) {
-  const own = Array.isArray(result?.mirrors) ? result.mirrors.filter((m) => /^https?:\/\//i.test(String(m?.url || ''))) : []
-  const hash = result?.kind === 'nzb' ? '' : String(result?.hash || result?.infoHash || '').toLowerCase()
-  if (own.length || !/^[0-9a-f]{40}$/.test(hash)) {
+  const own = rowOwnMirrors(result)
+  const hash = torrentHashOf(result)
+  if (own.length || !hash) {
     return { mirrors: own, removed: false, viewPage: result?.toshoUrl || null, failed: null }
   }
   let answer = null
   try { answer = await indexClient().mirrors(hash) } catch { answer = { status: 'failed', why: 'unreachable' } }
   if (answer?.status === 'deleted') {
+    removedMirrorsAt.set(hash, Date.now())
+    lookedUpMirrors.update((cur) => ({ ...cur, [hash]: -1 }))
     return { mirrors: [], removed: true, viewPage: null, failed: null }
   }
   if (answer?.status === 'ok' && Array.isArray(answer.mirrors)) {
+    removedMirrorsAt.delete(hash)
+    const mirrors = rowOwnMirrors(answer)
+    lookedUpMirrors.update((cur) => ({ ...cur, [hash]: mirrors.length }))
     return {
-      mirrors: answer.mirrors.filter((m) => /^https?:\/\//i.test(String(m?.url || ''))),
+      mirrors,
       removed: false,
       viewPage: typeof answer.viewPage === 'string' ? answer.viewPage : (result?.toshoUrl || null),
       failed: null
