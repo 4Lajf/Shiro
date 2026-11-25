@@ -38,7 +38,6 @@
 
   // RSS / Torznab URL builder state
   let feedFormat = 'torznab' // 'torznab' | 'rss'
-  let torznabFn = 'tvsearch' // 'tvsearch' | 'movie' | 'search' | 'caps'
   let idKind = 'none' // 'none' | 'anilist' | 'mal' | 'anidb'
   let idValue = '154587'
   let epValue = ''
@@ -145,12 +144,11 @@
     const params = new URLSearchParams()
 
     if (feedFormat === 'torznab') {
-      if (torznabFn === 'caps') return `${baseUrl}/torznab?t=caps`
-      params.set('t', torznabFn)
+      params.set('t', 'search')
       if (idKind !== 'none' && cleanId) {
         const key = idKind === 'anilist' ? 'anilistid' : idKind === 'mal' ? 'malid' : 'anidbid'
         params.set(key, cleanId)
-        if (cleanEp && torznabFn !== 'movie') params.set('ep', cleanEp)
+        if (cleanEp) params.set('ep', cleanEp)
       }
       if (q) params.set('q', q)
       if (trustedOnly) params.set('trusted', '1')
@@ -442,63 +440,47 @@
         </div>
 
         <div class='builder-grid'>
-          {#if feedFormat === 'torznab'}
+          <label>
+            <span>Show ID filter</span>
+            <select bind:value={idKind}>
+              <option value='none'>All anime &amp; movies (latest verified)</option>
+              <option value='anilist'>AniList ID</option>
+              <option value='mal'>MyAnimeList ID</option>
+              <option value='anidb'>AniDB ID</option>
+            </select>
+          </label>
+
+          {#if idKind !== 'none'}
             <label>
-              <span>Function</span>
-              <select bind:value={torznabFn}>
-                <option value='tvsearch'>tvsearch (TV / Anime &amp; RSS Sync)</option>
-                <option value='movie'>movie (Anime movies)</option>
-                <option value='search'>search (General)</option>
-                <option value='caps'>caps (Capabilities XML)</option>
-              </select>
+              <span>{idKind === 'anilist' ? 'AniList ID' : idKind === 'mal' ? 'MAL ID' : 'AniDB ID'}</span>
+              <input type='text' inputmode='numeric' bind:value={idValue} placeholder='154587' />
+            </label>
+
+            <label>
+              <span>Episode (optional)</span>
+              <input type='text' inputmode='numeric' bind:value={epValue} placeholder='All / latest' />
             </label>
           {/if}
 
-          {#if feedFormat === 'rss' || torznabFn !== 'caps'}
-            <label>
-              <span>Show ID filter</span>
-              <select bind:value={idKind}>
-                <option value='none'>All shows (latest verified arrivals)</option>
-                <option value='anilist'>AniList ID</option>
-                <option value='mal'>MyAnimeList ID</option>
-                <option value='anidb'>AniDB ID</option>
-              </select>
-            </label>
+          <label>
+            <span>Keyword filter (q)</span>
+            <input type='text' bind:value={qValue} placeholder='e.g. SubsPlease 1080p' />
+          </label>
 
-            {#if idKind !== 'none'}
-              <label>
-                <span>{idKind === 'anilist' ? 'AniList ID' : idKind === 'mal' ? 'MAL ID' : 'AniDB ID'}</span>
-                <input type='text' inputmode='numeric' bind:value={idValue} placeholder='154587' />
-              </label>
+          <label>
+            <span>Item limit</span>
+            <select bind:value={limitValue}>
+              <option value='25'>25</option>
+              <option value='50'>50 (default)</option>
+              <option value='100'>100</option>
+              <option value='200'>200 (max)</option>
+            </select>
+          </label>
 
-              {#if feedFormat === 'rss' || torznabFn !== 'movie'}
-                <label>
-                  <span>Episode (optional)</span>
-                  <input type='text' inputmode='numeric' bind:value={epValue} placeholder='All / latest' />
-                </label>
-              {/if}
-            {/if}
-
-            <label>
-              <span>Keyword filter (q)</span>
-              <input type='text' bind:value={qValue} placeholder='e.g. SubsPlease 1080p' />
-            </label>
-
-            <label>
-              <span>Item limit</span>
-              <select bind:value={limitValue}>
-                <option value='25'>25</option>
-                <option value='50'>50 (default)</option>
-                <option value='100'>100</option>
-                <option value='200'>200 (max)</option>
-              </select>
-            </label>
-
-            <label class='check-field'>
-              <input type='checkbox' bind:checked={trustedOnly} />
-              <span>Trusted uploaders only</span>
-            </label>
-          {/if}
+          <label class='check-field'>
+            <input type='checkbox' bind:checked={trustedOnly} />
+            <span>Trusted uploaders only</span>
+          </label>
         </div>
 
         <div class='url-out'>
