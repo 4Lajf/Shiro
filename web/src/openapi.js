@@ -206,3 +206,146 @@ export function endpointSnippets (baseUrl, endpoint, values = {}) {
     js: `const res = await fetch(${JSON.stringify(url)})\nconst data = await res.${isXml ? 'text()' : 'json()'}`
   }
 }
+
+function escHtml (s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+/** Run a single-pass tokenizer on raw text, HTML-escaping every slice safely. */
+function highlightByRegex (raw, regex, classify) {
+  const text = String(raw ?? '')
+  let out = ''
+  let last = 0
+  regex.lastIndex = 0
+  let m
+  while ((m = regex.exec(text)) !== null) {
+    if (m.index > last) out += escHtml(text.slice(last, m.index))
+    const cls = classify(m)
+    out += cls ? `<span class='${cls}'>${escHtml(m[0])}</span>` : escHtml(m[0])
+    last = m.index + m[0].length
+  }
+  if (last < text.length) out += escHtml(text.slice(last))
+  return out
+}
+
+function highlightSchemaType (raw) {
+  return highlightByRegex(
+    raw,
+    /"(?:\\.|[^"\\])*"|\b(?:integer|number|string|boolean|object|array|any)\b|\bnull\b|\([a-z0-9-]+\)|[{}\[\]|,<>]/gi,
+    (m) => {
+      const t = m[0]
+      if (t.startsWith('"')) return 'hl-str'
+      if (t.toLowerCase() === 'null') return 'hl-lit'
+      if (t === 'integer' || t === 'number') return 'hl-num'
+      if (t.startsWith('(')) return 'hl-cm'
+      if (/^[{}\[\]|,<>]$/.test(t)) return 'hl-punc'
+      return 'hl-type'
+    }
+  )
+}
+
+/** Syntax-highlight an indented OpenAPI schema block (`Response schema`). */
+export function highlightSchema (text) {
+  return String(text ?? '')
+    .split('\n')
+    .map((line) => {
+      const cmIdx = line.indexOf('  // ')
+      const codePart = cmIdx >= 0 ? line.slice(0, cmIdx) : line
+      const commentPart = cmIdx >= 0 ? `<span class='hl-cm'>${escHtml(line.slice(cmIdx))}</span>` : ''
+      const prop = /^(\s*)([A-Za-z0-9_$-]+)(\??)(:\s*)(.*)$/.exec(codePart)
+      if (prop) {
+        return `${escHtml(prop[1])}<span class='hl-key'>${escHtml(prop[2])}</span>${prop[3] ? `<span class='hl-punc'>${escHtml(prop[3])}</span>` : ''}<span class='hl-punc'>${escHtml(prop[4])}</span>${highlightSchemaType(prop[5])}${commentPart}`
+      }
+      return `${highlightSchemaType(codePart)}${commentPart}`
+    })
+    .join('\n')
+}
+
+/** Syntax-highlight formatted JSON. */
+export function highlightJson (text) {
+  return highlightByRegex(
+    text,
+    /"(?:\\.|[^"\\])*"(?=\s*:)|"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\b(?:true|false|null)\b|[{}\[\]:,]/g,
+    (m) => {
+      const t = m[0]
+      if (t.startsWith('"')) {
+        const rest = text.slice(m.index + t.length)
+        return /^\s*:/.test(rest) ? 'hl-key' : 'hl-str'
+      }
+      if (/^[{}\[\]:,]$/.test(t)) return 'hl-punc'
+      if (t === 'true' || t === 'false' || t === 'null') return 'hl-lit'
+      return 'hl-num'
+    }
+  )
+}
+
+/** Syntax-highlight XML / RSS 2.0 / Torznab markup. */
+export function highlightXml (text) {
+  const src = String(text ?? '')
+  let out = ''
+  let last = 0
+  const re = /<\?[\s\S]*?\?>|(<\/?)([A-Za-z0-9:_-]+)([^>]*?)(\/?>)/g
+  let m
+  while ((m = re.exec(src)) !== null) {
+    if (m.index > last) out += escHtml(src.slice(last, m.index))
+    if (!m[1]) {
+      out += `<span class='hl-cm'>${escHtml(m[0])}</span>`
+    } else {
+      let attrHtml = ''
+      let aLast = 0
+      const aRe = /([A-Za-z0-9:_-]+)(=)("[^"]*")/g
+      let am
+      while ((am = aRe.exec(m[3])) !== null) {
+        if (am.index > aLast) attrHtml += escHtml(m[3].slice(aLast, am.index))
+        attrHtml += `<span class='hl-key'>${escHtml(am[1])}</span><span class='hl-punc'>=</span><span class='hl-str'>${escHtml(am[3])}</span>`
+        aLast = am.index + am[0].length
+      }
+      if (aLast < m[3].length) attrHtml += escHtml(m[3].slice(aLast))
+      out += `<span class='hl-punc'>${escHtml(m[1])}</span><span class='hl-lit'>${escHtml(m[2])}</span>${attrHtml}<span class='hl-punc'>${escHtml(m[4])}</span>`
+    }
+    last = m.index + m[0].length
+  }
+  if (last < src.length) out += escHtml(src.slice(last))
+  return out
+}
+
+/** Auto-detect JSON or XML payload and return syntax-highlighted HTML. */
+export function highlightPayload (text, contentType = '') {
+  const s = String(text ?? '')
+  const trimmed = s.trimStart()
+  if (/xml/i.test(contentType) || trimmed.startsWith('<')) return highlightXml(s)
+  if (/json/i.test(contentType) || trimmed.startsWith('{') || trimmed.startsWith('[')) return highlightJson(s)
+  return escHtml(s)
+}
+
+/** Syntax-highlight `curl` or `js` request snippets. */
+export function highlightSnippet (text, lang = 'curl') {
+  if (lang === 'js') {
+    return highlightByRegex(
+      text,
+      /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:const|let|await|async|return)\b|\b(?:fetch|json|text)\b|[(){}=.;]/g,
+      (m) => {
+        const t = m[0]
+        if (t.startsWith('"') || t.startsWith("'")) return 'hl-str'
+        if (t === 'fetch' || t === 'json' || t === 'text') return 'hl-key'
+        if (/^[(){}=.;]$/.test(t)) return 'hl-punc'
+        return 'hl-type'
+      }
+    )
+  }
+  return highlightByRegex(
+    text,
+    /"(?:\\.|[^"\\])*"|\bcurl\b|\s-[A-Za-z]+/g,
+    (m) => {
+      const t = m[0]
+      if (t.startsWith('"')) return 'hl-str'
+      if (t === 'curl') return 'hl-type'
+      return 'hl-key'
+    }
+  )
+}

@@ -13,7 +13,10 @@
     loadOpenApiSpec,
     parseOpenApiSpec,
     buildEndpointUrl,
-    endpointSnippets
+    endpointSnippets,
+    highlightSchema,
+    highlightPayload,
+    highlightSnippet
   } from './openapi.js'
 
   export let initialTab = 'api' // 'api' | 'rss'
@@ -130,7 +133,7 @@
       if (formatted.length > 8000) formatted = `${formatted.slice(0, 8000)}\n… (truncated, ${raw.length.toLocaleString()} bytes total)`
       tryResults = {
         ...tryResults,
-        [ep.id]: { loading: false, ok: res.ok, status: res.status, ms, url, body: formatted, error: '' }
+        [ep.id]: { loading: false, ok: res.ok, status: res.status, ms, url, body: formatted, contentType: ct, error: '' }
       }
     } catch (err) {
       tryResults = {
@@ -358,7 +361,7 @@
                                   {#if r.schemaText}
                                     <details class='resp-fold'>
                                       <summary>Response schema</summary>
-                                      <pre class='code-box fold-code'><code>{r.schemaText}</code></pre>
+                                      <pre class='code-box fold-code'><code>{@html highlightSchema(r.schemaText)}</code></pre>
                                     </details>
                                   {/if}
                                   {#if r.exampleText}
@@ -366,7 +369,7 @@
                                       <summary>Example response</summary>
                                       <div class='fold-wrap'>
                                         <button type='button' class='mini-btn fold-copy' on:click={() => copyText(r.exampleText, 'Example copied')}>Copy</button>
-                                        <pre class='code-box fold-code'><code>{r.exampleText}</code></pre>
+                                        <pre class='code-box fold-code'><code>{@html highlightPayload(r.exampleText, r.contentType)}</code></pre>
                                       </div>
                                     </details>
                                   {/if}
@@ -388,7 +391,7 @@
                           Copy
                         </button>
                       </div>
-                      <pre class='code-box'><code>{lang === 'js' ? snips.js : snips.curl}</code></pre>
+                      <pre class='code-box'><code>{@html highlightSnippet(lang === 'js' ? snips.js : snips.curl, lang)}</code></pre>
                     </div>
 
                     {#if ep.method === 'GET'}
@@ -428,7 +431,7 @@
                             {#if result.error}
                               <p class='try-err'>{result.error}</p>
                             {:else}
-                              <pre class='code-box result-box'><code>{result.body}</code></pre>
+                              <pre class='code-box result-box'><code>{@html highlightPayload(result.body, result.contentType)}</code></pre>
                             {/if}
                           </div>
                         {/if}
@@ -969,6 +972,13 @@
     overflow-x: auto;
     white-space: pre;
   }
+  .code-box :global(.hl-key) { color: #93c5fd; }
+  .code-box :global(.hl-str) { color: #86efac; }
+  .code-box :global(.hl-num) { color: #fcd34d; }
+  .code-box :global(.hl-type) { color: #c4b5fd; }
+  .code-box :global(.hl-lit) { color: #fda4af; }
+  .code-box :global(.hl-cm) { color: #7c7e87; font-style: italic; }
+  .code-box :global(.hl-punc) { color: #7c7e87; }
   .result-box { max-height: 300px; overflow: auto; margin-top: 8px; }
 
   .try-block {
