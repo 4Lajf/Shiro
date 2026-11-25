@@ -8,7 +8,7 @@ const frameSceneId = params.get('frame')
 if (frameSceneId) {
   const scene = SCENES.find((s) => s.id === frameSceneId)
   if (frameSceneId === 'adult-gate') {
-    try { localStorage.removeItem('ari-adult-confirmed') } catch {}
+    try { sessionStorage.removeItem('ari-adult-confirmed') } catch {}
   }
   installUikitFetch(frameSceneId)
   if (scene?.kind === 'gallery') {

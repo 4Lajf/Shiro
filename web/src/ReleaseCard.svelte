@@ -10,7 +10,7 @@
    * - Technical terms render as one quiet comma-separated inline run (hiding redundant chosen resolution).
    */
   import { releaseHostLabel, releasePageUrl } from '@/modules/seasonal/grab/modalView.js'
-  import { formatBytes, timeAgo, formatDateTime, magnetUriOf, copyToClipboard, mapLabelText } from './format.js'
+  import { formatBytes, timeAgo, formatDateTime, magnetUriOf, copyToClipboard, mapLabelText, extractGroupFromName } from './format.js'
   import { standaloneText, knownMirrorCount, lookedUpMirrors } from './pipeline.js'
 
   export let result
@@ -67,9 +67,26 @@
     return host && !/\bshiru\b/i.test(host) ? host : ''
   }
 
+  function friendlyPrivateTracker (raw) {
+    const host = String(raw || '').trim().toLowerCase().replace(/^www\./, '')
+    if (!host || host === '–' || host === '-') return ''
+    const known = {
+      'animebytes.tv': 'AnimeBytes',
+      'bakabt.me': 'BakaBT',
+      'beyond-hd.me': 'BeyondHD',
+      'blutopia.cc': 'Blutopia',
+      'aither.cc': 'Aither',
+      'privatehd.to': 'PrivateHD',
+      'animetorrents.me': 'AnimeTorrents',
+      'u2.dmhy.org': 'U2'
+    }
+    return known[host] || host
+  }
+
   $: served = result?.served || {}
   $: type = served.cardType === 'best' ? 'best' : 'default'
-  $: groupLabel = served.groupName || (isPrivate ? result.privateTracker : '')
+  $: privateTrackerName = isPrivate ? friendlyPrivateTracker(result?.privateTracker) : ''
+  $: groupLabel = served.groupName || (isPrivate ? (extractGroupFromName(result?.title) || privateTrackerName) : '')
   $: isNzb = result?.kind === 'nzb'
   $: magnet = magnetUriOf(result)
   $: listingUrl = releasePageUrl(result)
@@ -121,6 +138,9 @@
     }
     if (isPack) {
       pushChip(result.episodesCovered ? `Pack of ${result.episodesCovered}` : 'Pack', 'chip-neutral')
+    }
+    if (isPrivate && privateTrackerName && normChip(privateTrackerName) !== groupNorm) {
+      pushChip(privateTrackerName, 'chip-neutral')
     }
     const techParts = [...neutralTerms]
     for (const t of served.terms || []) {
@@ -243,7 +263,7 @@
       {#if seedState === 'nzb'}
         <span class='seeds-muted'>{nzbIndexer || 'Usenet'}</span>
       {:else if seedState === 'private'}
-        <span class='seeds-muted'>No public link</span>
+        <span class='seeds-muted'>{privateTrackerName ? `${privateTrackerName} (private)` : 'Private tracker'}</span>
       {:else if seedState === 'ok'}
         <span class='seeds-plain'>{seedsNum} {seedsNum === 1 ? 'seeder' : 'seeders'}</span>
       {:else if seedState === 'low'}
@@ -290,12 +310,12 @@
         Magnet
       </a>
     {:else if isNzb && listingUrl}
-      <a class='btn go' href={listingUrl} target='_blank' rel='noopener noreferrer'>
+      <a class='btn go nzb-act' href={listingUrl} target='_blank' rel='noopener noreferrer'>
         Open listing
       </a>
     {:else if isNzb && nzbId}
-      <button type='button' class='btn go' on:click={copyPostId}>
-        {nzbIndexer ? `Copy ${nzbIndexer} ID` : 'Copy post ID'}
+      <button type='button' class='btn go nzb-act' on:click={copyPostId} title={nzbIndexer ? `Copy ${nzbIndexer} post ID` : 'Copy post ID'}>
+        Copy post ID
       </button>
     {/if}
     <button type='button' class='btn more' aria-haspopup='menu' aria-label='More actions' title='More actions' on:click={handleMoreClick}>
@@ -512,8 +532,12 @@
   .btn:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.5); outline-offset: 1px; }
 
   .btn.go {
+    min-width: 98px;
     background: rgba(255, 255, 255, 0.15);
     color: var(--ink);
+  }
+  .btn.go.nzb-act {
+    min-width: 114px;
   }
   .btn.go:hover { background: rgba(255, 255, 255, 0.22); }
   .rel.is-best .btn.go {
@@ -575,9 +599,9 @@
       grid-column: 1;
       grid-row: 2;
       display: grid;
-      grid-template-columns: minmax(125px, 185px) minmax(90px, 115px) auto;
+      grid-template-columns: minmax(86px, 148px) minmax(84px, 118px) auto;
       align-items: baseline;
-      gap: 4px 12px;
+      gap: 4px 10px;
     }
     .fact-size {
       flex-direction: row;
@@ -595,14 +619,14 @@
     }
   }
 
-  /* Phone: keep facts and actions on one compact bottom bar so 2+ releases fit above the fold */
+  /* Phone: roomy 3-row stack (title, single-line facts, full-width actions) so Mirrors + Magnet never crowd */
   @media (max-width: 639px) {
     .rel {
-      grid-template-columns: minmax(0, 1fr) auto;
-      grid-template-rows: auto auto;
-      padding: 11px 13px;
-      gap: 7px 10px;
-      align-items: center;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto auto auto;
+      padding: 12px 13px;
+      gap: 8px;
+      align-items: start;
     }
     .rel-main {
       grid-column: 1 / -1;
@@ -617,16 +641,16 @@
       -webkit-box-orient: vertical;
     }
     .rel-facts {
-      grid-column: 1;
+      grid-column: 1 / -1;
       grid-row: 2;
       display: flex;
       flex-wrap: wrap;
       align-items: baseline;
-      gap: 2px 10px;
+      gap: 4px 12px;
       min-width: 0;
     }
     .fact-size {
-      flex-basis: 100%;
+      flex-basis: auto;
       flex-direction: row;
       flex-wrap: wrap;
       align-items: baseline;
@@ -637,25 +661,30 @@
       font-size: 12.5px;
     }
     .rel-acts {
-      grid-column: 2;
-      grid-row: 2;
-      justify-content: flex-end;
-      align-self: center;
+      grid-column: 1 / -1;
+      grid-row: 3;
+      justify-content: flex-start;
+      align-self: stretch;
       flex-wrap: nowrap;
       gap: 8px;
+      padding-top: 2px;
     }
     .btn {
       height: 38px;
       padding: 0 12px;
     }
-    .btn.mirrors {
-      padding: 0 9px;
-      font-size: 12.5px;
+    .btn.go {
+      flex: 1 1 auto;
+      min-width: 0;
     }
-    .btn.mirrors .mir-ic {
-      display: none;
+    .btn.mirrors {
+      flex: 0 1 auto;
+      min-width: 96px;
+      padding: 0 11px;
+      font-size: 13px;
     }
     .btn.more {
+      flex: none;
       width: 38px;
       margin-left: 0;
     }

@@ -1605,9 +1605,12 @@
           {/if}
 
           {#if list?.resolution?.relaxed && tab === 'main' && list.results.length}
-            <p class='list-note'>
-              {list.resolution.matched ? `Only ${list.resolution.matched}` : 'No'} release{list.resolution.matched === 1 ? '' : 's'} at {list.resolution.wanted}p, so other qualities follow.
-            </p>
+            {@const wantedRes = String(list.resolution.wanted || view?.wantRes || '').replace(/p$/i, '')}
+            {#if wantedRes}
+              <p class='list-note'>
+                {list.resolution.matched ? `Only ${list.resolution.matched}` : 'No'} release{list.resolution.matched === 1 ? '' : 's'} at {wantedRes}p, so other qualities follow.
+              </p>
+            {/if}
           {/if}
 
           {#if bestIsNotFirst}
@@ -1911,7 +1914,7 @@
         {:else}
           This title is marked for adult audiences (18+) on AniList.
         {/if}
-        Confirm you are 18 or older to view its releases. You won’t be asked again in this browser.
+        Confirm you are 18 or older to view its releases. You won’t be asked again this session.
       </p>
       <div class='adult-acts'>
         <button type='button' class='adult-confirm' on:click={confirmAdultGate}>Continue (I’m 18+)</button>

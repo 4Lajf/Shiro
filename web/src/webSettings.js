@@ -27,16 +27,16 @@ export function isAdultMedia (m) {
   return !!(m?.isAdult || (Array.isArray(m?.genres) && m.genres.includes('Hentai')))
 }
 
-/** Whether the viewer already confirmed the one-time 18+ warning in this browser. */
+/** Whether the viewer already confirmed the 18+ warning in this session. */
 export function isAdultConfirmed () {
-  try { return globalThis.localStorage?.getItem(ADULT_ACK_KEY) === '1' } catch { return false }
+  try { return globalThis.sessionStorage?.getItem(ADULT_ACK_KEY) === '1' } catch { return false }
 }
 
-/** Persist the viewer's 18+ warning acknowledgement. */
+/** Persist the viewer's 18+ warning acknowledgement for the current browser session. */
 export function setAdultConfirmed (ok = true) {
   try {
-    if (ok) globalThis.localStorage?.setItem(ADULT_ACK_KEY, '1')
-    else globalThis.localStorage?.removeItem(ADULT_ACK_KEY)
+    if (ok) globalThis.sessionStorage?.setItem(ADULT_ACK_KEY, '1')
+    else globalThis.sessionStorage?.removeItem(ADULT_ACK_KEY)
   } catch {}
 }
 

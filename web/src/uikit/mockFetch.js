@@ -163,7 +163,7 @@ function rankForScene (sceneId, anilistId, ep) {
     return Promise.resolve(jsonRes({
       sections: { ...emptySections(), recommended: rows, raw: rows },
       hiddenRevisions: 0,
-      resolution: { wanted: 1080, matched: 1, relaxed: true }
+      resolution: { wanted: '1080', matched: 1, relaxed: true }
     }))
   }
   if (sceneId === 'auto-foreign') {

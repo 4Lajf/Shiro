@@ -4,7 +4,7 @@
    * - `gallery-rows`: every ReleaseCard state, chip tone, seeder tier, Mirrors button, pack size, and warning.
    * - `gallery-overlays`: interactive triggers for every MirrorsModal state and every ContextMenu variant.
    */
-  import { modalRowOf } from '@/modules/seasonal/grab/rankedModal.js'
+  import { modalRowOf, privateModalRowOf } from '@/modules/seasonal/grab/rankedModal.js'
   import { possiblyInaccurateBadge, possiblyInaccurateTone, possiblyInaccurateWhy } from '@/modules/seasonal/grab/possiblyInaccurate.js'
   import { RICH_RANK_RESPONSE, makeServedRow } from './fixtures.js'
   import ReleaseCard from '../ReleaseCard.svelte'
@@ -17,7 +17,7 @@
   const recRows = RICH_RANK_RESPONSE.sections.recommended.map(mapRow)
   const unmeasuredRow = mapRow(RICH_RANK_RESPONSE.sections.unmeasured[0])
   const usenetRows = RICH_RANK_RESPONSE.sections.usenet.map(mapRow)
-  const privateRow = mapRow(RICH_RANK_RESPONSE.sections.private[0])
+  const privateRow = privateModalRowOf(RICH_RANK_RESPONSE.sections.private[0])
   const foreignRow = mapRow(RICH_RANK_RESPONSE.sections.foreign[0])
   const possibleRows = RICH_RANK_RESPONSE.sections.possible.map(mapRow)
   const deadRows = RICH_RANK_RESPONSE.sections.dead.map(mapRow)
