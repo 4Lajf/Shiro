@@ -56,6 +56,9 @@
   let epRangeIdx = 0
   let mirrorFor = null
   let MirrorsModalComp = null
+  let apiView = false
+  let apiTab = 'api'
+  let ApiRssPageComp = null
   let coverBroken = false
   let headerBrokenCovers = {}
   let runId = 0
@@ -261,9 +264,11 @@
   })()
 
   $: if (typeof document !== 'undefined') {
-    document.title = media
-      ? `${primaryTitle}${isSingleEntry ? '' : ` — Episode ${episode}`} · Anime Release Index`
-      : 'Anime Release Index'
+    document.title = apiView
+      ? 'API & RSS · Anime Release Index'
+      : media
+        ? `${primaryTitle}${isSingleEntry ? '' : ` — Episode ${episode}`} · Anime Release Index`
+        : 'Anime Release Index'
   }
 
   function sortRaw (key) {
@@ -392,9 +397,33 @@
     }
   }
 
+  async function openApiPage (sub = 'api', { replaceUrl = false } = {}) {
+    runId++
+    pickSeq++
+    apiView = true
+    apiTab = sub === 'rss' ? 'rss' : 'api'
+    pickerOpen = false
+    epGridOpen = false
+    prefsOpen = false
+    const targetHash = apiTab === 'rss' ? '#/api/rss' : '#/api'
+    if (location.hash !== targetHash) {
+      if (replaceUrl) history.replaceState(null, '', `${location.pathname}${location.search}${targetHash}`)
+      else history.pushState(null, '', `${location.pathname}${location.search}${targetHash}`)
+    }
+    if (!ApiRssPageComp) {
+      try {
+        const mod = await import('./ApiRssPage.svelte')
+        ApiRssPageComp = mod.default
+      } catch {
+        showToast('Could not load API & RSS page. Reload and try again.')
+      }
+    }
+  }
+
   function goHome () {
     runId++
     pickSeq++
+    apiView = false
     media = null
     view = null
     tab = 'main'
@@ -416,6 +445,7 @@
 
   async function pick (show, ep = null, { fromRecent = false, replaceUrl = false } = {}) {
     const seq = ++pickSeq
+    apiView = false
     pendingPick = { id: show.id, ep, fromRecent }
     pickerOpen = false
     activePick = -1
@@ -907,11 +937,17 @@
   }
 
   function fromHash () {
-    const m = /^#\/(\d+)(?:\/(\d+))?/.exec(location.hash)
-    if (!m) {
-      if (media || state !== 'idle') goHome()
+    const apiMatch = /^#\/api(?:\/(rss))?\/?$/i.exec(location.hash)
+    if (apiMatch) {
+      openApiPage(apiMatch[1] ? 'rss' : 'api', { replaceUrl: true })
       return
     }
+    const m = /^#\/(\d+)(?:\/(\d+))?/.exec(location.hash)
+    if (!m) {
+      if (apiView || media || state !== 'idle') goHome()
+      return
+    }
+    apiView = false
     const id = Number(m[1])
     const ep = m[2] ? Number(m[2]) : null
     if (media?.id === id && (ep == null || ep === episode)) return
@@ -980,7 +1016,7 @@
         <span class='brand-name'>Anime Release Index</span>
       </button>
 
-      {#if media || state === 'error' || state === 'loading'}
+      {#if apiView || media || state === 'error' || state === 'loading'}
         <div class='hdr-search'>
           <svg class='hdr-search-ic' viewBox='0 0 18 18' width='15' height='15' fill='none' stroke='currentColor' stroke-width='1.7' aria-hidden='true'>
             <circle cx='8' cy='8' r='5.4' /><path d='m12.2 12.2 3.5 3.5' stroke-linecap='round' />
@@ -1057,7 +1093,17 @@
         </div>
       {/if}
 
-      <div class='prefs-wrap'>
+      <div class='topbar-right'>
+        <a
+          href='#/api'
+          class='nav-link'
+          class:active={apiView}
+          on:click|preventDefault={() => openApiPage('api')}
+        >
+          API &amp; RSS
+        </a>
+
+        <div class='prefs-wrap'>
         <button
           bind:this={prefsBtnEl}
           type='button'
@@ -1135,11 +1181,18 @@
           </div>
         {/if}
       </div>
+      </div>
     </div>
   </header>
 
   <main class='wrap main' data-state={state} data-status={view?.status || ''}>
-    {#if !media && state === 'idle'}
+    {#if apiView}
+      {#if ApiRssPageComp}
+        <svelte:component this={ApiRssPageComp} initialTab={apiTab} onBack={goHome} onToast={showToast} />
+      {:else}
+        <p class='list-note'>Loading API &amp; RSS reference…</p>
+      {/if}
+    {:else if !media && state === 'idle'}
       <BrowseHome {webState} onPickShow={(show, ep) => pick(show, ep, { fromRecent: ep != null })} bind:searchInputEl={landingSearchInput} />
     {:else}
       {#if media}
@@ -1697,7 +1750,10 @@
         <strong>Shiru</strong> is an all-in-one anime multimedia center. It finds, downloads and plays your shows on its own, powered by this same release index and ranking engine.
         <a href='https://github.com/4Lajf/Shiru' target='_blank' rel='noopener noreferrer'>Get Shiru on GitHub</a>
       </p>
-      <span class='footer-meta'>Titles and artwork from AniList</span>
+      <div class='footer-right'>
+        <a href='#/api' class='footer-link' on:click|preventDefault={() => openApiPage('api')}>API &amp; RSS</a>
+        <span class='footer-meta'>Titles and artwork from AniList</span>
+      </div>
     </div>
   </footer>
 </div>
@@ -1869,10 +1925,36 @@
   .s-meta { font-size: 12px; color: var(--ink-3); }
   .hdr-sugg-empty { padding: 10px; font-size: 13.5px; color: var(--ink-2); }
 
+  /* Topbar right controls (API & RSS link + Preferences popover) */
+  .topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+    flex: none;
+  }
+  .nav-link {
+    display: inline-flex;
+    align-items: center;
+    height: 34px;
+    padding: 0 11px;
+    border-radius: 8px;
+    color: var(--ink-2);
+    font-size: 13.5px;
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: background 100ms ease, color 100ms ease;
+  }
+  .nav-link:hover, .nav-link.active {
+    background: var(--raise);
+    color: var(--ink);
+  }
+  .nav-link:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.5); outline-offset: 1px; }
+
   /* Preferences popover */
   .prefs-wrap {
     position: relative;
-    margin-left: auto;
   }
   .prefs-btn {
     display: inline-flex;
@@ -2662,6 +2744,19 @@
     text-underline-offset: 2px;
     white-space: nowrap;
   }
+  .footer-right {
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .footer-link {
+    color: var(--ink-2);
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .footer-link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
   .footer-meta { white-space: nowrap; }
 
   /* Toast (kept mounted so screen-reader live regions reliably announce changes) */

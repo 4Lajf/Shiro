@@ -11,6 +11,7 @@ import {
   MIRRORS_RESPONSES,
   makeServedRow
 } from './fixtures.js'
+import { buildBundledOpenApiSpec } from '../openapi.js'
 
 function jsonRes (body, status = 200, headers = {}) {
   return new Response(JSON.stringify(body), {
@@ -247,6 +248,40 @@ export function installUikitFetch (sceneId) {
         return jsonRes({ data: { Page: { media: BROWSE_LIST.filter((m) => m.status === 'RELEASING' || m.id === 154587 || m.id === 999006) } } })
       }
       return jsonRes({ data: { Page: { media: BROWSE_LIST } } })
+    }
+
+    // OpenAPI spec, RSS 2.0, and Torznab mocks for interactive Try-it in UI Kit
+    if (url.endsWith('/openapi.json')) {
+      return jsonRes(buildBundledOpenApiSpec('https://anime.anithing.moe'))
+    }
+    if (url.includes('/rss.xml') || url.includes('/torznab')) {
+      const isCaps = url.includes('t=caps')
+      const xml = isCaps
+        ? '<?xml version="1.0" encoding="utf-8"?>\n<caps>\n  <server version="1.0" title="Anime Release Index" />\n  <limits max="200" default="50" />\n  <searching>\n    <search available="yes" supportedParams="q" />\n    <tv-search available="yes" supportedParams="q,ep,anilistid,malid,anidbid" />\n    <movie-search available="yes" supportedParams="q,anilistid,malid,anidbid" />\n  </searching>\n  <categories>\n    <category id="5000" name="TV"><subcat id="5070" name="TV/Anime" /></category>\n    <category id="2000" name="Movies" />\n  </categories>\n</caps>'
+        : '<?xml version="1.0" encoding="utf-8"?>\n<rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed">\n  <channel>\n    <title>Anime Release Index</title>\n    <item>\n      <title>[SubsPlease] Sousou no Frieren - 01 (1080p) [D0EE360D].mkv</title>\n      <enclosure url="https://nyaa.si/download/1800102.torrent" length="1410000000" type="application/x-bittorrent" />\n      <torznab:attr name="category" value="5070" />\n      <torznab:attr name="seeders" value="342" />\n    </item>\n  </channel>\n</rss>'
+      return new Response(xml, { status: 200, headers: { 'content-type': isCaps ? 'application/xml; charset=utf-8' : 'application/rss+xml; charset=utf-8' } })
+    }
+
+    // Episode JSON file (for OpenAPI Try-it on /anime/{anilist|mal|anidb}/{id}/{ep}.json)
+    if (/\/anime\/(?:anilist|mal|anidb)\/\d+\/\d+\.json$/.test(url)) {
+      return jsonRes({
+        rowShape: 2,
+        anilistId: 154587,
+        episode: '1',
+        count: 2,
+        deletedOnNyaa: 0,
+        releases: RICH_RANK_RESPONSE.sections.recommended.slice(0, 2).map((r) => ({
+          btih: r.hash,
+          name: r.title,
+          size: r.size,
+          nyaa: 1800102,
+          nyaaTrusted: r.trusted,
+          seeders: r.seeders,
+          downloads: r.downloads,
+          uploaded: r.uploaded,
+          source: ['nyaa']
+        }))
+      })
     }
 
     // Release index static files

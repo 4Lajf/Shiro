@@ -780,6 +780,22 @@ export const SCENES = [
     hash: '#/500500/1'
   },
   {
+    group: 'API & RSS',
+    id: 'api-reference',
+    label: 'API Reference (OpenAPI)',
+    desc: 'Dynamically parsed OpenAPI 3.1.0 reference with tag filters, resolved schemas, curl/JS snippets, and interactive Try-it.',
+    kind: 'app',
+    hash: '#/api'
+  },
+  {
+    group: 'API & RSS',
+    id: 'api-rss-guide',
+    label: 'RSS & *arr Integration',
+    desc: 'Interactive Torznab/RSS URL builder and setup guides for Sonarr, Radarr, Prowlarr, and qBittorrent.',
+    kind: 'app',
+    hash: '#/api/rss'
+  },
+  {
     group: 'Component Galleries',
     id: 'gallery-rows',
     label: 'Release Rows & Chips',
