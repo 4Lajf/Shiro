@@ -32,11 +32,16 @@ const FAVICON_SVG = 'data:image/svg+xml,' + encodeURIComponent(
 /** @type {import('webpack').Configuration} */
 module.exports = {
   devtool: 'source-map',
-  entry: join(__dirname, 'src', 'main.js'),
+  entry: isDev
+    ? {
+        main: join(__dirname, 'src', 'main.js'),
+        uikit: join(__dirname, 'src', 'uikit', 'main.js')
+      }
+    : join(__dirname, 'src', 'main.js'),
   stats: { warnings: false },
   output: {
     path: join(__dirname, 'dist'),
-    filename: 'search.[contenthash:8].js',
+    filename: isDev ? '[name].[contenthash:8].js' : 'search.[contenthash:8].js',
     chunkFilename: 'chunk.[contenthash:8].js',
     publicPath: '/',
     clean: true
@@ -77,9 +82,10 @@ module.exports = {
     new webpack.DefinePlugin({
       __RELEASE_INDEX_URL__: JSON.stringify(releaseIndexUrl)
     }),
-    new MiniCssExtractPlugin({ filename: 'search.[contenthash:8].css' }),
+    new MiniCssExtractPlugin({ filename: isDev ? '[name].[contenthash:8].css' : 'search.[contenthash:8].css' }),
     new HtmlWebpackPlugin({
       filename: 'index.html',
+      chunks: ['main'],
       inject: 'body',
       scriptLoading: 'module',
       templateContent: /* html */`<!DOCTYPE html>
@@ -95,11 +101,40 @@ module.exports = {
 </head>
 <body></body>
 </html>`
-    })
+    }),
+    ...(isDev
+      ? [
+          new HtmlWebpackPlugin({
+            filename: 'uikit.html',
+            chunks: ['uikit'],
+            inject: 'body',
+            scriptLoading: 'module',
+            templateContent: /* html */`<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#1c1d21">
+<title>UI Kit · Anime Release Index (Local)</title>
+<link rel="icon" href="${FAVICON_SVG}" type="image/svg+xml">
+</head>
+<body></body>
+</html>`
+          })
+        ]
+      : [])
   ],
   devServer: {
     static: join(__dirname, 'dist'),
     port: Number(process.env.PORT) || 5180,
-    hot: true
+    hot: true,
+    setupMiddlewares (middlewares, devServer) {
+      devServer.app.get(['/uikit', '/uikit/'], (req, res, next) => {
+        req.url = '/uikit.html'
+        next()
+      })
+      return middlewares
+    }
   }
 }
