@@ -251,7 +251,7 @@ async function webLists (cases, { dropFirstRecommended = false, pageResolution =
       await c.send('Page.navigate', { url: `${origin}/?blank` }, sessionId)
       // The page's storage is this origin's once the blank page is the document (it was a fixed 300 ms).
       for (let t = 0; t < 6000 && await evaluate('location.search').catch(() => '') !== '?blank'; t++) await new Promise((r) => setTimeout(r, 100))
-      await evaluate(`localStorage.setItem('shiru-web-search', ${JSON.stringify(JSON.stringify({ resolution: pageResolution ?? resolution }))}); true`)
+      await evaluate(`localStorage.setItem('shiru-web-search', ${JSON.stringify(JSON.stringify({ resolution: pageResolution ?? resolution, groups: settings.value.seasonal.groups, adult: settings.value.adult }))}); true`)
       await c.send('Page.navigate', { url: `${origin}/?run=${i}#/${ID}/${episode}` }, sessionId)
       let state = ''
       for (let t = 0; t < 6000 && state !== 'done' && state !== 'error'; t++) {

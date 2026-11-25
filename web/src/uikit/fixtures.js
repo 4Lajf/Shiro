@@ -214,6 +214,30 @@ export const FIXTURE_MEDIA = {
     },
     bannerImage: svgArt(1280, 360, '#212947', '#3b4975', '#141828'),
     nextAiringEpisode: null
+  },
+  999008: {
+    id: 999008,
+    idMal: 59108,
+    title: {
+      romaji: 'Midnight Sample (18+ Demo)',
+      english: 'Midnight Sample (18+ Demo)',
+      native: 'サンプル',
+      userPreferred: 'Midnight Sample (18+ Demo)'
+    },
+    format: 'OVA',
+    episodes: 2,
+    status: 'FINISHED',
+    seasonYear: 2025,
+    averageScore: 72,
+    isAdult: true,
+    genres: ['Hentai'],
+    coverImage: {
+      large: svgArt(300, 440, '#5a1e2e', '#8b2f47', '#261018', '18+ Demo'),
+      medium: svgArt(180, 260, '#5a1e2e', '#8b2f47', '#261018', '18+ Demo'),
+      color: '#8b2f47'
+    },
+    bannerImage: svgArt(1280, 360, '#4a1825', '#78283d', '#200e14'),
+    nextAiringEpisode: null
   }
 }
 
@@ -778,6 +802,14 @@ export const SCENES = [
     desc: 'Connection failure state with Try again button.',
     kind: 'app',
     hash: '#/500500/1'
+  },
+  {
+    group: 'Loading & Errors',
+    id: 'adult-gate',
+    label: 'Adult Warning (18+)',
+    desc: 'First-time 18+ confirmation gate shown before revealing an adult title or its releases.',
+    kind: 'app',
+    hash: '#/999008/1'
   },
   {
     group: 'API & RSS',

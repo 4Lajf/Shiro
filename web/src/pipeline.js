@@ -86,7 +86,7 @@ export async function searchShows (text, webState) {
     Page(page: 1, perPage: 12) {
       media(type: ANIME, search: $search, isAdult: $isAdult, genre_not_in: $genre_not, format_not: MUSIC, sort: SEARCH_MATCH) {
         id, title { romaji, english, native, userPreferred }, format, episodes, status, seasonYear,
-        coverImage { medium, large, color }, nextAiringEpisode { episode, airingAt }
+        isAdult, genres, coverImage { medium, large, color }, nextAiringEpisode { episode, airingAt }
       }
     }
   }`, { search: q, ...adultVariables(webState) })
@@ -190,7 +190,7 @@ export function fetchBrowseShows (kind, webState) {
       Page(page: 1, perPage: 18) {
         media(type: ANIME, isAdult: $isAdult, genre_not_in: $genre_not, format_not: MUSIC${statusFilter}, sort: ${sort}) {
           id, title { romaji, english, native, userPreferred }, format, episodes, status, seasonYear,
-          averageScore, coverImage { large, medium, color }, bannerImage, nextAiringEpisode { episode, airingAt }
+          isAdult, genres, averageScore, coverImage { large, medium, color }, bannerImage, nextAiringEpisode { episode, airingAt }
         }
       }
     }`, adultVariables(webState)).then((d) => {

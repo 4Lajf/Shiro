@@ -7,10 +7,14 @@ import { DEFAULT_SEASONAL } from '@/modules/seasonal/defaults.js'
 import { RANK_RESOLUTIONS, RANK_SIZE_BANDS } from '@/modules/seasonal/grab/rankPrefs.js'
 
 const KEY = 'shiru-web-search'
+const ADULT_ACK_KEY = 'ari-adult-confirmed'
 
-/** Exact global app defaults that affect `rankPrefsFor` and display titles (matching common/modules/util.js `defaults`). */
+/** Default preferred release groups for the standalone web index. */
+export const DEFAULT_WEB_GROUPS = Object.freeze(['SubsPlease', 'Erai-raws', 'ASW'])
+
+/** Global app defaults for the standalone web index. */
 export const DEFAULT_WEB_APP = Object.freeze({
-  adult: 'none',
+  adult: 'hentai',
   titleLang: 'romaji',
   preferDubs: false,
   torrentStreamedDownload: true,
@@ -18,12 +22,30 @@ export const DEFAULT_WEB_APP = Object.freeze({
   subtitleLanguage: 'eng'
 })
 
+/** Whether an AniList media object is marked adult / Hentai. @param {any} m */
+export function isAdultMedia (m) {
+  return !!(m?.isAdult || (Array.isArray(m?.genres) && m.genres.includes('Hentai')))
+}
+
+/** Whether the viewer already confirmed the one-time 18+ warning in this browser. */
+export function isAdultConfirmed () {
+  try { return globalThis.localStorage?.getItem(ADULT_ACK_KEY) === '1' } catch { return false }
+}
+
+/** Persist the viewer's 18+ warning acknowledgement. */
+export function setAdultConfirmed (ok = true) {
+  try {
+    if (ok) globalThis.localStorage?.setItem(ADULT_ACK_KEY, '1')
+    else globalThis.localStorage?.removeItem(ADULT_ACK_KEY)
+  } catch {}
+}
+
 /** @returns {{ seasonal: Record<string, any>, app: Record<string, any> }} */
 export function defaultWebState () {
   return {
     seasonal: {
       ...DEFAULT_SEASONAL,
-      groups: [...DEFAULT_SEASONAL.groups],
+      groups: [...DEFAULT_WEB_GROUPS],
       blacklistGroups: [...DEFAULT_SEASONAL.blacklistGroups],
       trustedGroups: [...DEFAULT_SEASONAL.trustedGroups],
       usenet: { ...DEFAULT_SEASONAL.usenet, provider: { ...DEFAULT_SEASONAL.usenet.provider } },

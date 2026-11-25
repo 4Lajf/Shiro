@@ -6,7 +6,7 @@
   import { POSSIBLY_INACCURATE_TITLE, possiblyInaccurateBadge, possiblyInaccurateTone, possiblyInaccurateWhy, STALE_REASON, lastSeenDay } from '@/modules/seasonal/grab/possiblyInaccurate.js'
   import { parseAnimeSiteLink } from '@/modules/anime/animeLink.js'
   import { searchShows, resolveAnimeLink, fetchMedia, displayTitle, episodeReleases, standaloneText, knownMirrorCount, lookedUpMirrors } from './pipeline.js'
-  import { loadWebSettings, saveWebSettings, defaultWebState, customSettingsCount } from './webSettings.js'
+  import { loadWebSettings, saveWebSettings, defaultWebState, customSettingsCount, isAdultConfirmed, setAdultConfirmed, isAdultMedia } from './webSettings.js'
   import {
     formatBytes, formatDateTime, formatShortDate, copyToClipboard,
     formatShowStatus, formatShowType, magnetUriOf, torrentUrlOf, isMac, mapLabelText
@@ -62,6 +62,8 @@
   let apiView = false
   let apiTab = 'api'
   let ApiRssPageComp = null
+  let adultConfirmed = isAdultConfirmed()
+  let adultGate = null
   let coverBroken = false
   let headerBrokenCovers = {}
   let runId = 0
@@ -500,9 +502,43 @@
     if (location.hash) history.pushState(null, '', location.pathname + location.search)
   }
 
+  function confirmAdultGate () {
+    if (!adultGate) return
+    const target = adultGate
+    adultConfirmed = true
+    setAdultConfirmed(true)
+    adultGate = null
+    pick(target.show, target.ep, { fromRecent: target.fromRecent, replaceUrl: target.replaceUrl })
+  }
+
+  function cancelAdultGate () {
+    adultGate = null
+    if (!media && location.hash) goHome()
+  }
+
+  function hideAdultFromGate () {
+    adultGate = null
+    updatePrefs({}, { adult: 'none' })
+    if (!media && location.hash) goHome()
+    showToast('Adult titles hidden in Preferences')
+  }
+
   async function pick (show, ep = null, { fromRecent = false, replaceUrl = false } = {}) {
+    if (!adultConfirmed && isAdultMedia(show)) {
+      pickerOpen = false
+      epGridOpen = false
+      adultGate = {
+        show,
+        ep,
+        fromRecent,
+        replaceUrl,
+        title: show?.title ? displayTitle(show, webState) : ''
+      }
+      return
+    }
     const seq = ++pickSeq
     apiView = false
+    adultGate = null
     pendingPick = { id: show.id, ep, fromRecent }
     pickerOpen = false
     activePick = -1
@@ -531,6 +567,20 @@
         state = 'error'
         errorTitle = 'Show not found'
         errorText = `AniList has no anime with ID ${show.id}.`
+        return
+      }
+      if (!adultConfirmed && isAdultMedia(fetched)) {
+        media = null
+        view = null
+        pendingPick = null
+        state = 'idle'
+        adultGate = {
+          show: fetched,
+          ep,
+          fromRecent,
+          replaceUrl,
+          title: displayTitle(fetched, webState)
+        }
         return
       }
       media = fetched
@@ -981,7 +1031,7 @@
 
     // 6. Page background
     e.preventDefault()
-    const inOverlay = !!mirrorFor || !!target.closest('.prefs-pop, .dialog, .ep-pop, .backdrop, .sheet-backdrop')
+    const inOverlay = !!mirrorFor || !!adultGate || !!target.closest('.prefs-pop, .dialog, .ep-pop, .backdrop, .sheet-backdrop')
     const items = []
     if (media && !inOverlay) {
       items.push({ label: 'Refresh releases', action: () => run({ fresh: true }) })
@@ -1026,6 +1076,7 @@
     }
     if (e.key === 'Escape') {
       if (ctxMenu) return
+      if (adultGate) { cancelAdultGate(); return }
       if (prefsOpen) closePrefs({ restoreFocus: true })
       if (epGridOpen) {
         epGridOpen = false
@@ -1280,7 +1331,7 @@
         <p class='list-note'>Loading API &amp; RSS reference…</p>
       {/if}
     {:else if !media && state === 'idle'}
-      <BrowseHome {webState} onPickShow={(show, ep) => pick(show, ep, { fromRecent: ep != null })} bind:searchInputEl={landingSearchInput} />
+      <BrowseHome {webState} {adultConfirmed} onPickShow={(show, ep) => pick(show, ep, { fromRecent: ep != null })} bind:searchInputEl={landingSearchInput} />
     {:else}
       {#if media}
         {#if media.bannerImage || media.coverImage?.large}
@@ -1847,6 +1898,28 @@
 
 {#if mirrorFor && MirrorsModalComp}
   <svelte:component this={MirrorsModalComp} result={mirrorFor} onClose={() => { mirrorFor = null }} />
+{/if}
+
+{#if adultGate}
+  <div class='backdrop adult-backdrop' role='presentation' on:click|self={cancelAdultGate}>
+    <div class='dialog adult-dialog' role='alertdialog' aria-modal='true' aria-labelledby='adult-gate-title'>
+      <span class='adult-badge-lg'>18+</span>
+      <h2 id='adult-gate-title'>Mature content warning</h2>
+      <p class='adult-msg'>
+        {#if adultGate.title}
+          <strong>{adultGate.title}</strong> is marked for adult audiences on AniList.
+        {:else}
+          This title is marked for adult audiences (18+) on AniList.
+        {/if}
+        Confirm you are 18 or older to view its releases. You won’t be asked again in this browser.
+      </p>
+      <div class='adult-acts'>
+        <button type='button' class='adult-confirm' on:click={confirmAdultGate}>Continue (I’m 18+)</button>
+        <button type='button' class='adult-cancel' on:click={cancelAdultGate}>Go back</button>
+      </div>
+      <button type='button' class='adult-hide-link' on:click={hideAdultFromGate}>Hide adult titles instead</button>
+    </div>
+  </div>
 {/if}
 
 <ContextMenu menu={ctxMenu} onClose={() => { ctxMenu = null }} />
@@ -2845,6 +2918,93 @@
   }
   .footer-link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
   .footer-meta { white-space: nowrap; }
+
+  /* First-time 18+ adult content confirmation dialog */
+  .adult-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 220;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+    background: rgba(12, 13, 16, 0.78);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+  }
+  .adult-dialog {
+    width: min(440px, 100%);
+    padding: 24px 24px 20px;
+    border-radius: 16px;
+    background: #26272c;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+    text-align: center;
+  }
+  .adult-badge-lg {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    background: rgba(248, 113, 113, 0.18);
+    color: #fecaca;
+    margin-bottom: 10px;
+  }
+  .adult-dialog h2 {
+    margin: 0 0 10px;
+    font-size: 20px;
+    font-weight: 800;
+    color: var(--ink);
+  }
+  .adult-msg {
+    margin: 0 0 20px;
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--ink-2);
+  }
+  .adult-msg strong { color: var(--ink); }
+  .adult-acts {
+    display: flex;
+    gap: 10px;
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+  .adult-confirm, .adult-cancel {
+    height: 38px;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 9px;
+    font: inherit;
+    font-size: 13.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .adult-confirm {
+    background: var(--ink);
+    color: #18191d;
+  }
+  .adult-confirm:hover { opacity: 0.92; }
+  .adult-cancel {
+    background: rgba(255, 255, 255, 0.09);
+    color: var(--ink);
+  }
+  .adult-cancel:hover { background: rgba(255, 255, 255, 0.15); }
+  .adult-hide-link {
+    margin-top: 14px;
+    border: 0;
+    background: transparent;
+    color: var(--ink-3);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .adult-hide-link:hover { color: var(--ink-2); }
 
   /* Toast (kept mounted so screen-reader live regions reliably announce changes) */
   .toast {

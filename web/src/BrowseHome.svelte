@@ -3,10 +3,12 @@
   import { latestAiredEpisode } from '@/modules/seasonal/grab/airing.js'
   import { parseAnimeSiteLink } from '@/modules/anime/animeLink.js'
   import { searchShows, resolveAnimeLink, fetchBrowseShows, fetchRecentReleases, fetchIndexStats, displayTitle } from './pipeline.js'
+  import { isAdultMedia } from './webSettings.js'
   import { shortAge, timeAgo, formatShowType, extractGroupFromName } from './format.js'
 
   export let webState
   export let onPickShow
+  export let adultConfirmed = false
   export let searchInputEl = null
 
   let shelf = 'trending'
@@ -33,8 +35,8 @@
   let searchSeq = 0
   let brokenCovers = {}
 
-  $: washCovers = browseShows.slice(0, 4).map((s) => s?.coverImage?.large || s?.coverImage?.medium).filter(Boolean)
-  $: adultMode = webState?.app?.adult || 'none'
+  $: washCovers = browseShows.filter((s) => adultConfirmed || !isAdultMedia(s)).slice(0, 4).map((s) => s?.coverImage?.large || s?.coverImage?.medium).filter(Boolean)
+  $: adultMode = webState?.app?.adult || 'hentai'
 
   async function loadShelf (kind, adult) {
     const seq = ++shelfSeq
@@ -340,12 +342,12 @@
               on:click={(e) => handleNavClick(e, matchedShow, linkMatch.episode)}
             >
               {#if matchedShow.coverImage?.medium && !brokenCovers[matchedShow.id]}
-                <img class='sugg-th' src={matchedShow.coverImage.medium} alt='' on:error={() => markBroken(matchedShow.id)} />
+                <img class='sugg-th' class:adult-blur={!adultConfirmed && isAdultMedia(matchedShow)} src={matchedShow.coverImage.medium} alt='' on:error={() => markBroken(matchedShow.id)} />
               {:else}
                 <span class='sugg-th ph' style='background: {matchedShow.coverImage?.color || "#303138"}'>{initialOf(matchedTitle)}</span>
               {/if}
               <span class='sugg-tx'>
-                <span class='sugg-title'>{matchedTitle}</span>
+                <span class='sugg-title'>{matchedTitle}{#if isAdultMedia(matchedShow)} <span class='adult-pill'>18+</span>{/if}</span>
                 <span class='sugg-meta'>Matched from {linkMatch.link.label}{linkMatch.episode ? ` · Episode ${linkMatch.episode}` : ''}{suggestionMeta(matchedShow) ? ` · ${suggestionMeta(matchedShow)}` : ''}</span>
               </span>
             </a>
@@ -374,12 +376,12 @@
                 on:click={(e) => handleNavClick(e, show)}
               >
                 {#if show.coverImage?.medium && !brokenCovers[show.id]}
-                  <img class='sugg-th' src={show.coverImage.medium} alt='' on:error={() => markBroken(show.id)} />
+                  <img class='sugg-th' class:adult-blur={!adultConfirmed && isAdultMedia(show)} src={show.coverImage.medium} alt='' on:error={() => markBroken(show.id)} />
                 {:else}
                   <span class='sugg-th ph' style='background: {show.coverImage?.color || "#303138"}'>{initialOf(title)}</span>
                 {/if}
                 <span class='sugg-tx'>
-                  <span class='sugg-title'>{title}</span>
+                  <span class='sugg-title'>{title}{#if isAdultMedia(show)} <span class='adult-pill'>18+</span>{/if}</span>
                   <span class='sugg-meta'>{suggestionMeta(show)}</span>
                 </span>
               </a>
@@ -426,15 +428,15 @@
             data-ctx-show={item.anilistId}
             data-ctx-ep={item.episode}
             data-ctx-title={title}
-            on:click={(e) => handleNavClick(e, { id: item.anilistId }, item.episode)}
+            on:click={(e) => handleNavClick(e, item.media || { id: item.anilistId }, item.episode)}
           >
             {#if item.media?.coverImage?.medium && !brokenCovers[item.anilistId]}
-              <img class='recent-th' src={item.media.coverImage.medium} alt='' loading='lazy' on:error={() => markBroken(item.anilistId)} />
+              <img class='recent-th' class:adult-blur={!adultConfirmed && isAdultMedia(item.media)} src={item.media.coverImage.medium} alt='' loading='lazy' on:error={() => markBroken(item.anilistId)} />
             {:else}
               <span class='recent-th ph' style='background: {item.media?.coverImage?.color || "#303138"}'>{initialOf(title)}</span>
             {/if}
             <span class='recent-info'>
-              <span class='recent-title' {title}>{title}</span>
+              <span class='recent-title' {title}>{title}{#if isAdultMedia(item.media)} <span class='adult-pill'>18+</span>{/if}</span>
               <span class='recent-sub'>
                 <span class='recent-ep'>Episode {item.episode}</span>
                 {#if grp}<span class='recent-grp'>{grp}</span>{/if}
@@ -477,9 +479,12 @@
         >
           <span class='poster-art' style='background: {show.coverImage?.color || "#26272c"}'>
             {#if (show.coverImage?.large || show.coverImage?.medium) && !brokenCovers[show.id]}
-              <img src={show.coverImage.large || show.coverImage.medium} alt='' loading='lazy' on:error={() => markBroken(show.id)} />
+              <img class:adult-blur={!adultConfirmed && isAdultMedia(show)} src={show.coverImage.large || show.coverImage.medium} alt='' loading='lazy' on:error={() => markBroken(show.id)} />
             {:else}
               <span class='poster-init'>{initialOf(title)}</span>
+            {/if}
+            {#if isAdultMedia(show)}
+              <span class='poster-adult-tag'>18+</span>
             {/if}
           </span>
           <span class='poster-title'>{title}</span>
@@ -813,6 +818,7 @@
     min-width: 0;
   }
   .poster-art {
+    position: relative;
     width: 100%;
     aspect-ratio: 2 / 3;
     border-radius: 12px;
@@ -848,6 +854,35 @@
     font-size: 12.5px;
     color: var(--ink-3);
   }
+  .adult-blur {
+    filter: blur(8px);
+    transform: scale(1.14);
+  }
+  .adult-pill {
+    display: inline-block;
+    vertical-align: middle;
+    margin-left: 4px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-size: 10.5px;
+    font-weight: 700;
+    line-height: 1.3;
+    background: rgba(248, 113, 113, 0.2);
+    color: #fecaca;
+  }
+  .poster-adult-tag {
+    position: absolute;
+    top: 7px;
+    right: 7px;
+    padding: 2px 6px;
+    border-radius: 5px;
+    font-size: 11px;
+    font-weight: 800;
+    background: rgba(20, 21, 25, 0.82);
+    color: #fecaca;
+    border: 1px solid rgba(248, 113, 113, 0.35);
+  }
+
   .empty {
     color: var(--ink-2);
     font-size: 14px;
