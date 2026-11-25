@@ -356,15 +356,21 @@
   }
   .rel-head {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
-    gap: 5px 7px;
+    gap: 7px;
+    min-width: 0;
     line-height: 1.25;
   }
   .group {
+    flex: 0 1 auto;
+    min-width: 0;
     font-size: 15px;
     font-weight: 700;
     color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .group.group-muted {
     font-weight: 600;
@@ -379,6 +385,7 @@
   .mark.trusted { color: var(--ink-3); }
 
   .chip {
+    flex: none;
     display: inline-flex;
     align-items: center;
     padding: 2px 7px;
@@ -410,7 +417,7 @@
     font-size: 12.5px;
     color: var(--ink-3);
     line-height: 1.3;
-    flex: 1 1 120px;
+    flex: 1 1 0;
     min-width: 0;
     white-space: nowrap;
     overflow: hidden;
@@ -573,12 +580,6 @@
 
   /* Tablet: stacked facts in 3 aligned tracks below name so seeders still scan vertically */
   @media (max-width: 1099px) {
-    .tech-run {
-      flex: 0 1 auto;
-      min-width: 0;
-      white-space: normal;
-      overflow: visible;
-    }
     .rel {
       grid-template-columns: minmax(0, 1fr) auto;
       grid-template-rows: auto auto;
@@ -632,6 +633,13 @@
       grid-column: 1 / -1;
       grid-row: 1;
       padding-right: 0;
+    }
+    .rel-head {
+      gap: 6px;
+    }
+    .chip {
+      padding: 2px 6px;
+      font-size: 11.5px;
     }
     .rel-name {
       margin-top: 4px;
