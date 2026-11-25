@@ -1,5 +1,6 @@
 import { anilistClient, seasons, currentSeason, currentYear } from '@/modules/providers/anilist/anilist.js'
 import { animeSchedule } from '@/modules/anime/animeschedule.js'
+import { parseAnimeSiteLink, resolveAnimeSiteLink } from '@/modules/anime/animeLink.js'
 import { cache, caches } from '@/modules/cache.js'
 import { malDubs } from '@/modules/anime/animedubs.js'
 import { writable } from 'simple-store-svelte'
@@ -55,6 +56,24 @@ export default class SectionsManager {
 
   static createFallbackLoad (variables, type) {
     return (page = 1, perPage = 50, search = variables) => {
+      const parsedLink = typeof search?.search === 'string' ? parseAnimeSiteLink(search.search) : null
+      if (parsedLink) {
+        const res = page > 1
+          ? Promise.resolve({ data: { Page: { pageInfo: { hasNextPage: false }, media: [] } } })
+          : resolveAnimeSiteLink(search.search).then(async (resolved) => {
+            if (resolved?.anilistId) {
+              return anilistClient.searchIDS({ page: 1, perPage: 1, id: [resolved.anilistId] })
+            }
+            if (parsedLink.site === 'mal' && Number(parsedLink.id) > 0) {
+              return anilistClient.searchIDS({ page: 1, perPage: 1, idMal: [Number(parsedLink.id)] })
+            }
+            if (parsedLink.fallbackQuery) {
+              return anilistClient.search({ page: 1, perPage, search: parsedLink.fallbackQuery })
+            }
+            return { data: { Page: { pageInfo: { hasNextPage: false }, media: [] } } }
+          })
+        return SectionsManager.wrapResponse(res, 1, type)
+      }
       const res = (search.hideSubs ? malDubs.dubLists.value : Promise.resolve()).then(dubLists => {
         const hideSubs = search.hideSubs ? { idMal: dubLists?.dubbed } : {}
         if ((search.hideMyAnime || search.showMyAnime) && Helper.hasList()) {

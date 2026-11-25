@@ -6,6 +6,7 @@
  */
 import { writable } from 'svelte/store'
 import { queryObjects, mediaTitle } from '@/modules/providers/anilist/mediaQuery.js'
+import { resolveAnimeSiteLink } from '@/modules/anime/animeLink.js'
 import { connectReleaseIndex, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from '@/modules/seasonal/grab/releaseIndexClient.js'
 import { loadRankedModal, rankQueueLine } from '@/modules/seasonal/grab/rankedModal.js'
 import { modalResolution } from '@/modules/seasonal/grab/modalView.js'
@@ -90,6 +91,33 @@ export async function searchShows (text, webState) {
     }
   }`, { search: q, ...adultVariables(webState) })
   return data?.Page?.media || []
+}
+
+/** Resolve a MyAnimeList ID directly via AniList GraphQL (fallback if api.ani.zip lacks the entry). @param {number} malId */
+async function resolveMalViaAnilist (malId) {
+  const data = await anilist(`query ($idMal: Int) { Media(idMal: $idMal, type: ANIME) { id } }`, { idMal })
+  return Number(data?.Media?.id) || null
+}
+
+/**
+ * Resolve any pasted anime website link (AniList, MAL, AniDB, Kitsu, Anime-Planet, LiveChart, AniSearch,
+ * TVDB, TMDB, IMDb, Notify.moe) to its AniList media record via `api.ani.zip`.
+ * @param {string} raw
+ * @param {any} webState
+ */
+export async function resolveAnimeLink (raw, webState) {
+  const resolved = await resolveAnimeSiteLink(raw, {
+    resolveMalToAnilist: resolveMalViaAnilist,
+    searchByTitle: async (title) => {
+      const list = await searchShows(title, webState)
+      return list[0]?.id || null
+    }
+  })
+  if (!resolved) return null
+  if (!resolved.anilistId) return { link: resolved, media: null, episode: resolved.episode || null }
+  let media = null
+  try { media = await fetchMedia(resolved.anilistId) } catch {}
+  return { link: resolved, media, episode: resolved.episode || null }
 }
 
 /** @type {Map<number, Promise<any>>} */

@@ -4,10 +4,11 @@
   import { latestAiredEpisode } from '@/modules/seasonal/grab/airing.js'
   import { releaseHostLabel, releasePageUrl } from '@/modules/seasonal/grab/modalView.js'
   import { POSSIBLY_INACCURATE_TITLE, possiblyInaccurateBadge, possiblyInaccurateTone, possiblyInaccurateWhy, STALE_REASON, lastSeenDay } from '@/modules/seasonal/grab/possiblyInaccurate.js'
-  import { searchShows, fetchMedia, displayTitle, episodeReleases, standaloneText, knownMirrorCount, lookedUpMirrors } from './pipeline.js'
+  import { parseAnimeSiteLink } from '@/modules/anime/animeLink.js'
+  import { searchShows, resolveAnimeLink, fetchMedia, displayTitle, episodeReleases, standaloneText, knownMirrorCount, lookedUpMirrors } from './pipeline.js'
   import { loadWebSettings, saveWebSettings, defaultWebState, customSettingsCount } from './webSettings.js'
   import {
-    formatBytes, formatDateTime, formatShortDate, copyToClipboard, parseDirectAnilistId,
+    formatBytes, formatDateTime, formatShortDate, copyToClipboard,
     formatShowStatus, formatShowType, magnetUriOf, torrentUrlOf, isMac, mapLabelText
   } from './format.js'
   import ReleaseCard from './ReleaseCard.svelte'
@@ -31,6 +32,8 @@
   let shows = []
   let searching = false
   let searchFailed = false
+  let headerLinkMatch = null
+  let headerLinkNotFound = null
   let pickerOpen = false
   let activePick = -1
   let headerSearchDoneFor = ''
@@ -299,10 +302,48 @@
     return { badge, rawBadge, why, cls: possiblyInaccurateTone(rawReason) }
   }
 
+  async function executeHeaderLinkResolve (q, parsed) {
+    const seq = ++headerSearchSeq
+    searching = true
+    searchFailed = false
+    headerLinkMatch = null
+    headerLinkNotFound = null
+    pickerOpen = true
+    try {
+      const got = await resolveAnimeLink(q, webState)
+      if (seq !== headerSearchSeq || query.trim() !== q) return
+      headerSearchDoneFor = q
+      if (got?.link?.anilistId) {
+        const show = got.media || { id: got.link.anilistId }
+        headerLinkMatch = { show, link: got.link, episode: got.episode }
+        if (headerPendingEnter) {
+          headerPendingEnter = false
+          pickerOpen = false
+          pick(show, got.episode)
+          return
+        }
+      } else {
+        headerLinkNotFound = parsed
+        headerPendingEnter = false
+      }
+      pickerOpen = true
+    } catch {
+      if (seq !== headerSearchSeq || query.trim() !== q) return
+      searchFailed = true
+      headerSearchDoneFor = q
+      headerPendingEnter = false
+      pickerOpen = true
+    } finally {
+      if (seq === headerSearchSeq) searching = false
+    }
+  }
+
   async function executeHeaderSearch (q) {
     const seq = ++headerSearchSeq
     searching = true
     searchFailed = false
+    headerLinkMatch = null
+    headerLinkNotFound = null
     try {
       const res = await searchShows(q, webState)
       if (seq !== headerSearchSeq || query.trim() !== q) return
@@ -335,6 +376,8 @@
     activePick = -1
     headerPendingEnter = false
     searchFailed = false
+    headerLinkMatch = null
+    headerLinkNotFound = null
     const q = query.trim()
     if (!q) {
       shows = []
@@ -343,12 +386,16 @@
       headerSearchDoneFor = ''
       return
     }
-    const directId = parseDirectAnilistId(q)
-    if (directId) {
+    const parsed = parseAnimeSiteLink(q)
+    if (parsed) {
       shows = []
-      pickerOpen = true
-      searching = false
-      headerSearchDoneFor = q
+      if (parsed.anilistId) {
+        pickerOpen = true
+        searching = false
+        headerSearchDoneFor = q
+        return
+      }
+      executeHeaderLinkResolve(q, parsed)
       return
     }
     if (headerSearchDoneFor !== q) shows = []
@@ -380,10 +427,20 @@
       e.preventDefault()
       const q = query.trim()
       if (!q) return
-      const directId = parseDirectAnilistId(q)
-      if (directId) {
-        pickerOpen = false
-        pick({ id: directId })
+      const parsed = parseAnimeSiteLink(q)
+      if (parsed) {
+        if (parsed.anilistId) {
+          pickerOpen = false
+          pick({ id: parsed.anilistId }, parsed.episode)
+          return
+        }
+        if (headerLinkMatch && headerSearchDoneFor === q) {
+          pickerOpen = false
+          pick(headerLinkMatch.show, headerLinkMatch.episode)
+          return
+        }
+        headerPendingEnter = true
+        if (!searching) executeHeaderLinkResolve(q, parsed)
         return
       }
       if (headerSearchDoneFor === q && shows.length) {
@@ -1000,7 +1057,7 @@
     }
   })
 
-  $: headerDirectId = parseDirectAnilistId(query)
+  $: headerDirectLink = parseAnimeSiteLink(query)
 </script>
 
 <div class='shell'>
@@ -1029,31 +1086,61 @@
             aria-controls={pickerOpen ? 'header-suggestions' : undefined}
             aria-activedescendant={pickerOpen && activePick >= 0 ? `hdr-sug-${activePick}` : undefined}
             aria-autocomplete='list'
-            placeholder='Search anime or paste AniList link…'
+            placeholder='Search anime or paste AniList, MAL, AniDB, or Kitsu link…'
             bind:value={query}
             on:input={onHeaderQuery}
             on:keydown={onHeaderKeydown}
-            on:focus={() => { if (query.trim() && (shows.length || headerDirectId || headerSearchDoneFor || searchFailed)) pickerOpen = true }}
+            on:focus={() => { if (query.trim() && (shows.length || headerDirectLink || headerLinkMatch || headerLinkNotFound || headerSearchDoneFor || searchFailed)) pickerOpen = true }}
             aria-label='Search anime'
             autocomplete='off'
             spellcheck='false'
           />
           {#if pickerOpen}
             <ul id='header-suggestions' class='hdr-sugg' role='listbox'>
-              {#if headerDirectId}
+              {#if headerDirectLink?.anilistId}
                 <li role='presentation'>
                   <a
-                    href='#/{headerDirectId}'
+                    href='#/{headerDirectLink.anilistId}{headerDirectLink.episode ? `/${headerDirectLink.episode}` : ''}'
                     role='option'
                     aria-selected='true'
                     class='hdr-sugg-item active'
-                    data-ctx-show={headerDirectId}
-                    data-ctx-title='AniList show #{headerDirectId}'
-                    on:click={(e) => { if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); pick({ id: headerDirectId }) } }}
+                    data-ctx-show={headerDirectLink.anilistId}
+                    data-ctx-ep={headerDirectLink.episode || undefined}
+                    data-ctx-title='AniList show #{headerDirectLink.anilistId}'
+                    on:click={(e) => { if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); pick({ id: headerDirectLink.anilistId }, headerDirectLink.episode) } }}
                   >
-                    <span>Open AniList show #{headerDirectId}</span>
+                    <span>Open AniList show #{headerDirectLink.anilistId}{headerDirectLink.episode ? ` — Episode ${headerDirectLink.episode}` : ''}</span>
                   </a>
                 </li>
+              {:else if headerLinkMatch}
+                {@const matchedShow = headerLinkMatch.show}
+                {@const matchedTitle = matchedShow?.title ? displayTitle(matchedShow, webState) : `AniList show #${matchedShow.id}`}
+                <li role='presentation'>
+                  <a
+                    href='#/{matchedShow.id}{headerLinkMatch.episode ? `/${headerLinkMatch.episode}` : ''}'
+                    role='option'
+                    aria-selected='true'
+                    class='hdr-sugg-item active'
+                    data-ctx-show={matchedShow.id}
+                    data-ctx-ep={headerLinkMatch.episode || undefined}
+                    data-ctx-title={matchedTitle}
+                    on:click={(e) => { if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); pick(matchedShow, headerLinkMatch.episode) } }}
+                  >
+                    {#if matchedShow.coverImage?.medium && !headerBrokenCovers[matchedShow.id]}
+                      <img src={matchedShow.coverImage.medium} alt='' on:error={() => { headerBrokenCovers = { ...headerBrokenCovers, [matchedShow.id]: true } }} />
+                    {:else}
+                      <span class='s-ph' style='background: {matchedShow.coverImage?.color || "#303138"}'>{matchedTitle.charAt(0).toUpperCase() || '?'}</span>
+                    {/if}
+                    <span class='s-tx'>
+                      <span class='s-title'>{matchedTitle}</span>
+                      <span class='s-meta'>Matched from {headerLinkMatch.link.label}{headerLinkMatch.episode ? ` · Episode ${headerLinkMatch.episode}` : ''}</span>
+                    </span>
+                  </a>
+                </li>
+              {:else if headerDirectLink && searching}
+                <li class='hdr-sugg-empty'>Matching {headerDirectLink.label} link via ani.zip…</li>
+              {:else if headerLinkNotFound}
+                <li class='hdr-sugg-empty'>Couldn’t match that {headerLinkNotFound.label} link to an AniList entry. Try searching by title.</li>
               {:else if searchFailed}
                 <li class='hdr-sugg-empty'>Search isn’t answering right now. Try again in a moment.</li>
               {:else if shows.length}
@@ -1086,7 +1173,7 @@
               {:else if searching && !shows.length}
                 <li class='hdr-sugg-empty'>Searching…</li>
               {:else if !searching && headerSearchDoneFor}
-                <li class='hdr-sugg-empty'>No anime titled “{headerSearchDoneFor}”. Check the spelling, or paste its AniList link.</li>
+                <li class='hdr-sugg-empty'>No anime titled “{headerSearchDoneFor}”. Check the spelling, or paste a link from AniList, MAL, AniDB, or Kitsu.</li>
               {/if}
             </ul>
           {/if}

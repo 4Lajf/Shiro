@@ -208,6 +208,14 @@ export function installUikitFetch (sceneId) {
   window.fetch = async (input, init = {}) => {
     const url = typeof input === 'string' ? input : input?.url || ''
 
+    // api.ani.zip mock for pasting MAL / AniDB / Kitsu / Anime-Planet / IMDb / TMDB links in UI Kit
+    if (url.includes('api.ani.zip/mappings')) {
+      if (/(?:mal_id=52991|anidb_id=17617|kitsu_id=46474|animeplanet_id=frieren|themoviedb_id=209867|imdb_id=tt22248376)/i.test(url)) {
+        return jsonRes({ mappings: { anilist_id: 154587, mal_id: 52991, anidb_id: 17617, kitsu_id: 46474 } })
+      }
+      return jsonRes({}, 404)
+    }
+
     // AniList GraphQL
     if (url.includes('graphql.anilist.co')) {
       const body = init?.body ? JSON.parse(String(init.body)) : {}

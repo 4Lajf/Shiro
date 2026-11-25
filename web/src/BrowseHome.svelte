@@ -1,8 +1,9 @@
 <script>
   import { onMount } from 'svelte'
   import { latestAiredEpisode } from '@/modules/seasonal/grab/airing.js'
-  import { searchShows, fetchBrowseShows, fetchRecentReleases, fetchIndexStats, displayTitle } from './pipeline.js'
-  import { shortAge, timeAgo, formatShowType, parseDirectAnilistId, extractGroupFromName } from './format.js'
+  import { parseAnimeSiteLink } from '@/modules/anime/animeLink.js'
+  import { searchShows, resolveAnimeLink, fetchBrowseShows, fetchRecentReleases, fetchIndexStats, displayTitle } from './pipeline.js'
+  import { shortAge, timeAgo, formatShowType, extractGroupFromName } from './format.js'
 
   export let webState
   export let onPickShow
@@ -22,6 +23,8 @@
   let suggestions = []
   let searching = false
   let searchFailed = false
+  let linkMatch = null
+  let linkNotFound = null
   let open = false
   let activePick = -1
   let searchDoneFor = ''
@@ -72,10 +75,48 @@
     fetchIndexStats().then((s) => { stats = s })
   })
 
+  async function executeLinkResolve (q, parsed) {
+    const seq = ++searchSeq
+    searching = true
+    searchFailed = false
+    linkMatch = null
+    linkNotFound = null
+    open = true
+    try {
+      const got = await resolveAnimeLink(q, webState)
+      if (seq !== searchSeq || query.trim() !== q) return
+      searchDoneFor = q
+      if (got?.link?.anilistId) {
+        const show = got.media || { id: got.link.anilistId }
+        linkMatch = { show, link: got.link, episode: got.episode }
+        if (pendingEnter) {
+          pendingEnter = false
+          open = false
+          onPickShow(show, got.episode)
+          return
+        }
+      } else {
+        linkNotFound = parsed
+        pendingEnter = false
+      }
+      open = true
+    } catch {
+      if (seq !== searchSeq || query.trim() !== q) return
+      searchFailed = true
+      searchDoneFor = q
+      pendingEnter = false
+      open = true
+    } finally {
+      if (seq === searchSeq) searching = false
+    }
+  }
+
   async function executeSearch (q) {
     const seq = ++searchSeq
     searching = true
     searchFailed = false
+    linkMatch = null
+    linkNotFound = null
     try {
       const res = await searchShows(q, webState)
       if (seq !== searchSeq || query.trim() !== q) return
@@ -107,6 +148,8 @@
     activePick = -1
     pendingEnter = false
     searchFailed = false
+    linkMatch = null
+    linkNotFound = null
     const q = query.trim()
     if (!q) {
       suggestions = []
@@ -115,12 +158,16 @@
       searchDoneFor = ''
       return
     }
-    const directId = parseDirectAnilistId(q)
-    if (directId) {
+    const parsed = parseAnimeSiteLink(q)
+    if (parsed) {
       suggestions = []
-      open = true
-      searching = false
-      searchDoneFor = q
+      if (parsed.anilistId) {
+        open = true
+        searching = false
+        searchDoneFor = q
+        return
+      }
+      executeLinkResolve(q, parsed)
       return
     }
     if (searchDoneFor !== q) suggestions = []
@@ -150,10 +197,20 @@
       e.preventDefault()
       const q = query.trim()
       if (!q) return
-      const directId = parseDirectAnilistId(q)
-      if (directId) {
-        open = false
-        onPickShow({ id: directId })
+      const parsed = parseAnimeSiteLink(q)
+      if (parsed) {
+        if (parsed.anilistId) {
+          open = false
+          onPickShow({ id: parsed.anilistId }, parsed.episode)
+          return
+        }
+        if (linkMatch && searchDoneFor === q) {
+          open = false
+          onPickShow(linkMatch.show, linkMatch.episode)
+          return
+        }
+        pendingEnter = true
+        if (!searching) executeLinkResolve(q, parsed)
         return
       }
       if (searchDoneFor === q && suggestions.length) {
@@ -208,7 +265,7 @@
     }
   }
 
-  $: directId = parseDirectAnilistId(query)
+  $: directLink = parseAnimeSiteLink(query)
 </script>
 
 <svelte:document on:click={onDocClick} />
@@ -236,11 +293,11 @@
       aria-controls={open ? 'landing-suggestions' : undefined}
       aria-activedescendant={open && activePick >= 0 ? `landing-sug-${activePick}` : undefined}
       aria-autocomplete='list'
-      placeholder='Search anime or paste AniList link…'
+      placeholder='Search anime or paste AniList, MAL, AniDB, or Kitsu link…'
       bind:value={query}
       on:input={onInput}
       on:keydown={onKeydown}
-      on:focus={() => { if (query.trim() && (suggestions.length || directId || searchDoneFor || searchFailed)) open = true }}
+      on:focus={() => { if (query.trim() && (suggestions.length || directLink || linkMatch || linkNotFound || searchDoneFor || searchFailed)) open = true }}
       aria-label='Search anime'
       autocomplete='off'
       spellcheck='false'
@@ -253,20 +310,50 @@
 
     {#if open}
       <ul id='landing-suggestions' class='sugg-list' role='listbox'>
-        {#if directId}
+        {#if directLink?.anilistId}
           <li role='presentation'>
             <a
-              href='#/{directId}'
+              href='#/{directLink.anilistId}{directLink.episode ? `/${directLink.episode}` : ''}'
               role='option'
               aria-selected='true'
               class='sugg-item direct active'
-              data-ctx-show={directId}
-              data-ctx-title='AniList show #{directId}'
-              on:click={(e) => handleNavClick(e, { id: directId })}
+              data-ctx-show={directLink.anilistId}
+              data-ctx-ep={directLink.episode || undefined}
+              data-ctx-title='AniList show #{directLink.anilistId}'
+              on:click={(e) => handleNavClick(e, { id: directLink.anilistId }, directLink.episode)}
             >
-              <span>Open AniList show #{directId}</span>
+              <span>Open AniList show #{directLink.anilistId}{directLink.episode ? ` — Episode ${directLink.episode}` : ''}</span>
             </a>
           </li>
+        {:else if linkMatch}
+          {@const matchedShow = linkMatch.show}
+          {@const matchedTitle = matchedShow?.title ? displayTitle(matchedShow, webState) : `AniList show #${matchedShow.id}`}
+          <li role='presentation'>
+            <a
+              href='#/{matchedShow.id}{linkMatch.episode ? `/${linkMatch.episode}` : ''}'
+              role='option'
+              aria-selected='true'
+              class='sugg-item active'
+              data-ctx-show={matchedShow.id}
+              data-ctx-ep={linkMatch.episode || undefined}
+              data-ctx-title={matchedTitle}
+              on:click={(e) => handleNavClick(e, matchedShow, linkMatch.episode)}
+            >
+              {#if matchedShow.coverImage?.medium && !brokenCovers[matchedShow.id]}
+                <img class='sugg-th' src={matchedShow.coverImage.medium} alt='' on:error={() => markBroken(matchedShow.id)} />
+              {:else}
+                <span class='sugg-th ph' style='background: {matchedShow.coverImage?.color || "#303138"}'>{initialOf(matchedTitle)}</span>
+              {/if}
+              <span class='sugg-tx'>
+                <span class='sugg-title'>{matchedTitle}</span>
+                <span class='sugg-meta'>Matched from {linkMatch.link.label}{linkMatch.episode ? ` · Episode ${linkMatch.episode}` : ''}{suggestionMeta(matchedShow) ? ` · ${suggestionMeta(matchedShow)}` : ''}</span>
+              </span>
+            </a>
+          </li>
+        {:else if directLink && searching}
+          <li class='sugg-empty'>Matching {directLink.label} link via ani.zip…</li>
+        {:else if linkNotFound}
+          <li class='sugg-empty'>Couldn’t match that {linkNotFound.label} link to an AniList entry. Try searching by title.</li>
         {:else if searchFailed}
           <li class='sugg-empty'>
             Search isn’t answering right now. Try again in a moment.
@@ -302,7 +389,7 @@
           <li class='sugg-empty'>Searching…</li>
         {:else if !searching && searchDoneFor}
           <li class='sugg-empty'>
-            No anime titled “{searchDoneFor}”. Check the spelling, or paste its AniList link.
+            No anime titled “{searchDoneFor}”. Check the spelling, or paste a link from AniList, MAL, AniDB, or Kitsu.
           </li>
         {/if}
       </ul>
