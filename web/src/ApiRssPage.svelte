@@ -1,7 +1,7 @@
 <script>
   /**
    * API & RSS page (`#/api` and `#/api/rss`):
-   * - Dynamically parses and renders the OpenAPI 3.1.0 specification (live `/openapi.json` with bundled fallback),
+   * - Dynamically fetches and parses live `/openapi.json` (OpenAPI 3.1.0),
    *   with tag filtering, search, resolved parameter/schema tables, curl/JS snippets, and interactive GET "Try it".
    * - Provides an interactive RSS 2.0 & Torznab 1.3 URL builder plus step-by-step setup guides for
    *   Sonarr, Radarr, Prowlarr, and qBittorrent RSS auto-downloaders.
@@ -27,6 +27,7 @@
 
   // OpenAPI state
   let loadingSpec = true
+  let specError = ''
   let rawSpec = null
   let parsed = null
   let selectedTag = 'All'
@@ -45,24 +46,35 @@
   let trustedOnly = false
   let limitValue = '50'
 
-  onMount(async () => {
-    const got = await loadOpenApiSpec(baseUrl)
-    rawSpec = got.spec
-    parsed = parseOpenApiSpec(got.spec, baseUrl)
-    const defaults = {}
-    for (const ep of parsed.endpoints) {
-      const map = {}
-      for (const p of ep.parameters) {
-        if (p.example) map[p.name] = p.example
+  async function loadSpec () {
+    loadingSpec = true
+    specError = ''
+    try {
+      const got = await loadOpenApiSpec(baseUrl)
+      rawSpec = got.spec
+      parsed = parseOpenApiSpec(got.spec, baseUrl)
+      const defaults = {}
+      for (const ep of parsed.endpoints) {
+        const map = {}
+        for (const p of ep.parameters) {
+          if (p.example) map[p.name] = p.example
+        }
+        defaults[ep.id] = map
       }
-      defaults[ep.id] = map
+      tryValues = defaults
+      if (parsed.endpoints.length) {
+        openEndpoints = { [parsed.endpoints[0].id]: true }
+      }
+    } catch (err) {
+      rawSpec = null
+      parsed = null
+      specError = String(err?.message || `Could not load ${baseUrl}/openapi.json.`)
+    } finally {
+      loadingSpec = false
     }
-    tryValues = defaults
-    if (parsed.endpoints.length) {
-      openEndpoints = { [parsed.endpoints[0].id]: true }
-    }
-    loadingSpec = false
-  })
+  }
+
+  onMount(loadSpec)
 
   function switchSection (next) {
     section = next
@@ -226,7 +238,12 @@
   {#if section === 'api'}
     <section class='api-section' aria-label='OpenAPI reference'>
       {#if loadingSpec}
-        <p class='muted-note'>Parsing OpenAPI specification…</p>
+        <p class='muted-note'>Loading OpenAPI specification…</p>
+      {:else if specError}
+        <div class='empty-box'>
+          {specError}
+          <button type='button' class='inline-btn' on:click={loadSpec}>Retry</button>
+        </div>
       {:else if parsed}
         <div class='spec-meta'>
           <span>OpenAPI {parsed.openapiVersion} · v{parsed.version}</span>

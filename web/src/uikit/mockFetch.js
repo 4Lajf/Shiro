@@ -11,7 +11,56 @@ import {
   MIRRORS_RESPONSES,
   makeServedRow
 } from './fixtures.js'
-import { buildBundledOpenApiSpec } from '../openapi.js'
+
+const UIKIT_OPENAPI_MOCK = {
+  openapi: '3.1.0',
+  info: { title: 'Anime Release Index API', version: '1.0.0' },
+  servers: [{ url: 'https://anime.anithing.moe' }],
+  tags: [
+    { name: 'Releases', description: 'Per-episode verified release files.' },
+    { name: 'RSS & Torznab', description: 'RSS 2.0 feeds and Torznab 1.3 XML API.' }
+  ],
+  paths: {
+    '/anime/anilist/{id}/{ep}.json': {
+      get: {
+        tags: ['Releases'],
+        operationId: 'getAnilistEpisode',
+        summary: 'Get verified releases for an AniList episode',
+        description: 'Returns verified releases judged for (anilistId, episode).',
+        parameters: [
+          { name: 'id', in: 'path', required: true, description: 'AniList anime ID.', schema: { type: 'integer' }, example: 154587 },
+          { name: 'ep', in: 'path', required: true, description: 'Episode number.', schema: { type: 'integer' }, example: 1 }
+        ],
+        responses: {
+          200: {
+            description: 'Verified episode release payload.',
+            content: {
+              'application/json': {
+                schema: { type: 'object', properties: { anilistId: { type: 'integer' }, episode: { type: 'string' }, count: { type: 'integer' }, releases: { type: 'array', items: { type: 'object', properties: { btih: { type: 'string' }, name: { type: 'string' }, size: { type: 'integer' }, seeders: { type: ['integer', 'null'] } } } } } },
+                example: { anilistId: 154587, episode: '1', count: 1, releases: [{ btih: '0123456789abcdef0123456789abcdef01234567', name: '[SubsPlease] Sousou no Frieren - 01 (1080p).mkv', size: 1410234880, seeders: 342 }] }
+              }
+            }
+          }
+        }
+      }
+    },
+    '/rss.xml': {
+      get: {
+        tags: ['RSS & Torznab'],
+        operationId: 'getRssFeed',
+        summary: 'RSS 2.0 feed of verified anime releases',
+        description: 'Standard RSS 2.0 feed with Torznab attributes.',
+        parameters: [{ name: 'q', in: 'query', required: false, description: 'Filter tokens.', schema: { type: 'string' }, example: '1080p' }],
+        responses: {
+          200: {
+            description: 'RSS 2.0 XML document.',
+            content: { 'application/rss+xml': { schema: { type: 'string' }, example: '<?xml version="1.0" encoding="utf-8"?>\n<rss version="2.0"><channel><title>Anime Release Index</title></channel></rss>' } }
+          }
+        }
+      }
+    }
+  }
+}
 
 function jsonRes (body, status = 200, headers = {}) {
   return new Response(JSON.stringify(body), {
@@ -260,7 +309,7 @@ export function installUikitFetch (sceneId) {
 
     // OpenAPI spec, RSS 2.0, and Torznab mocks for interactive Try-it in UI Kit
     if (url.endsWith('/openapi.json')) {
-      return jsonRes(buildBundledOpenApiSpec('https://anime.anithing.moe'))
+      return jsonRes(UIKIT_OPENAPI_MOCK)
     }
     if (url.includes('/rss.xml') || url.includes('/torznab')) {
       const isCaps = url.includes('t=caps')
