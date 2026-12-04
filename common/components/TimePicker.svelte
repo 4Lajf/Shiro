@@ -247,6 +247,19 @@
     .time-opt {
       height: var(--button-height);
     }
+    /* The Hour and Min heads were 9 pixels on a phone (review of 4 Dec). */
+    .time-head {
+      font-size: 1.25rem;
+    }
+  }
+  /* The Hour and Min heads were 10 pixels on a TV (review of 4 Dec). */
+  :global(:root.tv) .time-head {
+    font-size: 1.3rem;
+  }
+  @media (hover: none) and (pointer: none) {
+    .time-head {
+      font-size: 1.3rem;
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {

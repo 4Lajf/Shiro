@@ -267,12 +267,13 @@ export function navigateDPad (direction = 'up') {
     }
   }
   // Up and Down stay in the focused control's column (a Schedule day) while it has one that way, then leave only to a control in
-  // no column (review of 4 Dec).
+  // no column (review of 4 Dec). Whether the focused control floats is given too: from one that does not, Up and Down reach the
+  // nearest control that way when none is lined up (the Schedule's day heads to the week's arrows, review of 4 Dec).
   let pool = others
   let index = -1
   for (const step of columnSteps(current, others, direction)) {
     pool = step
-    index = chooseNext(boxOf(current), step.map(candidateOf), direction, layerOf(current, seen, stop))
+    index = chooseNext(boxOf(current), step.map(candidateOf), direction, layerOf(current, seen, stop), own.floating)
     if (index !== -1) break
   }
   if (index === -1) return

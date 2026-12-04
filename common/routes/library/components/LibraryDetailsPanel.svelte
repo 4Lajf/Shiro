@@ -694,20 +694,6 @@
       min-width: 4.2rem;
     }
   }
-  /* A finger: the show's details, the watched count, the group and the episode range readable on a phone (they were 10.8 pixels),
-     the count kept on one line (review of 4 Dec). */
-  @media (pointer: coarse) {
-    .stats,
-    .group-pref,
-    .synopsis,
-    .ep-count,
-    .episodes-head-row :global(.range-select) {
-      font-size: 1.3rem;
-    }
-    .ep-count {
-      white-space: nowrap;
-    }
-  }
   .action-main {
     flex: 1 1 0;
     min-width: 0;
@@ -797,6 +783,24 @@
     gap: 0.4rem;
     padding-bottom: 0.4rem;
     overscroll-behavior: contain;
+  }
+  /* A finger: the show's details, the watched count, the group and the episode range readable on a phone (they were 10.8 pixels),
+     the count kept on one line (review of 4 Dec). After the rules above, which it lost to when it came first, and the range
+     at the app's button height (it was 22 pixels tall; review of 4 Dec). */
+  @media (pointer: coarse) {
+    .stats,
+    .group-pref,
+    .synopsis,
+    .ep-count,
+    .episodes-head-row :global(.range-select) {
+      font-size: 1.3rem;
+    }
+    .ep-count {
+      white-space: nowrap;
+    }
+    .episodes-head-row :global(.range-select) {
+      height: var(--button-height);
+    }
   }
   @media (max-height: 820px), (max-width: 1200px) {
     .banner {

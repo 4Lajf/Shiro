@@ -676,6 +676,10 @@
       width: 4rem;
       height: 4rem;
     }
+    /* The weekday heads were 9 pixels on a phone (review of 4 Dec). */
+    .cal-weekday {
+      font-size: 1.25rem;
+    }
   }
 
   /* On a TV the remote's place in the calendar is the app's usual thick ring, so it shows from the sofa (review of 4 Dec). */
@@ -702,6 +706,15 @@
     }
     .cal-days:focus-visible .cal-day.active, .cal-picks:focus-visible .cal-pick.active {
       box-shadow: inset 0 0 0 .4rem var(--tertiary-color);
+    }
+  }
+  /* The weekday heads were 10 pixels on a TV (review of 4 Dec). */
+  :global(:root.tv) .cal-weekday {
+    font-size: 1.3rem;
+  }
+  @media (hover: none) and (pointer: none) {
+    .cal-weekday {
+      font-size: 1.3rem;
     }
   }
 

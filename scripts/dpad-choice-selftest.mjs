@@ -17,7 +17,7 @@ const pick = (current, named, direction) => {
   const i = chooseNext(current, names.map((n) => named[n]), direction)
   return i === -1 ? null : names[i]
 }
-const pickIn = (current, named, direction, layer) => { const names = Object.keys(named); const i = chooseNext(current, names.map((n) => named[n]), direction, layer); return i === -1 ? null : names[i] }
+const pickIn = (current, named, direction, layer, floating) => { const names = Object.keys(named); const i = chooseNext(current, names.map((n) => named[n]), direction, layer, floating); return i === -1 ? null : names[i] }
 
 // Home at 1280 x 800, scrolled to the top (probe of 01:36).
 const sidebar = {
@@ -117,6 +117,12 @@ assert.equal(pickIn(box(54, 413, 161, 299), { 'sidebar 413': at(box(6, 413, 43, 
 // to the side rail's More, and Down from More to a poster beside it).
 assert.equal(pickIn(box(72, 250, 98, 270), { More: at(box(5, 467, 58, 68), { layer: 'rail', floating: true }) }, 'down', 'page'), null, 'last row: Down does not jump to the side rail')
 assert.equal(pickIn(box(5, 467, 58, 68), { poster: at(box(90, 480, 160, 240), { layer: 'page' }) }, 'down', 'rail'), null, 'More: Down does not jump to a poster beside it')
+// The same with the focused control's floating flag as dpadNavigate.js gives it (review of 4 Dec): the rail floats, so from the last
+// row it is still never taken, and from the rail (floating itself) Down takes no poster, not even one wholly below it.
+assert.equal(pickIn(box(72, 250, 98, 270), { More: at(box(5, 467, 58, 68), { layer: 'rail', floating: true }) }, 'down', 'page', false), null, 'last row, flag given: Down does not jump to the side rail')
+assert.equal(pickIn(box(5, 467, 58, 68), { poster: at(box(90, 480, 160, 240), { layer: 'page' }) }, 'down', 'rail', true), null, 'More, flag given: Down does not jump to a poster beside it')
+assert.equal(pickIn(box(5, 467, 58, 68), { poster: at(box(90, 560, 160, 240), { layer: 'page' }) }, 'down', 'rail', true), null, 'More: nor to a poster wholly below it')
+assert.equal(pickIn(box(72, 250, 98, 270), { Seek: at(box(300, 620, 600, 25), { layer: 'miniplayer', floating: true }) }, 'down', 'page', false), null, 'last row: Down does not jump sideways into the miniplayer')
 
 // Up or down with nothing lined up: the nearest row that way, nearest across in it (TV walk of 3 Dec: Down from the Settings tab
 // "Player" at the left went past six settings on the right to the seventh).
@@ -128,6 +134,7 @@ assert.equal(pick(box(853, 175, 40, 20), { Cancel: at(box(660, 420, 70, 36)), 'S
 assert.equal(pick(box(100, 100, 40, 40), { sameRow: at(box(300, 110, 40, 40)), nextRow: at(box(600, 200, 40, 40)) }, 'down'), 'nextRow')
 // On a page that does not scroll (no layer), Down past its last control does not cross to the side rail (Watch Together, 3 Dec).
 assert.equal(pickIn(box(300, 300, 400, 40), { Inbox: at(box(5, 392, 58, 68), { layer: 'rail', floating: true }) }, 'down', null), null)
+assert.equal(pickIn(box(300, 300, 400, 40), { Inbox: at(box(5, 392, 58, 68), { layer: 'rail', floating: true }) }, 'down', null, false), null, 'with the floating flag too')
 
 // A hidden control is skipped wherever it is (Home's closed list-entry menu sat over the banner and took the day buttons' up press).
 assert.equal(pick(box(98, 370, 44, 25), { 'closed list menu': at(box(60, 280, 300, 80), { visible: false }), 'Watch Now': at(box(69, 241, 109, 25)) }, 'up'), 'Watch Now')
@@ -187,7 +194,7 @@ assert.match(clickSrc, /keepsArrowKey\(activeEl, e\.key\)/)
 assert.match(clickSrc, /lastInteractionMethod = 'dpad'\r?\n\s*moveFocus\(DirectionKeyMap\[e\.key\]\)/)
 const navSrc = readFileSync(new URL('../common/modules/lib/dpadNavigate.js', import.meta.url), 'utf8')
 assert.match(navSrc, /import \{ chooseNext, CLOSE_CONTROL_SELECTOR, closeLeadsToEntry, openTabFor \} from '\.\/dpadChoice\.js'/)
-assert.match(navSrc, /direction, layerOf\(current, seen, stop\)\)/, 'the focused control\'s layer is given')
+assert.match(navSrc, /direction, layerOf\(current, seen, stop\), own\.floating\)/, 'the focused control\'s layer and whether it floats are given')
 // In an open window the layers are counted inside the window only (the bulk-download question, review of 3 Dec).
 assert.match(navSrc, /const stop = root \?\? document\.body/)
 assert.match(navSrc, /layerInfoOf\(el, seen, stop\)/)
@@ -365,6 +372,42 @@ assert.match(navSrc, /const element = \/\*\* @type \{HTMLElement\} \*\/ \(pool\[
 const weekColSrc = readFileSync(new URL('../common/routes/seasonal/components/WeekColumn.svelte', import.meta.url), 'utf8')
 assert.match(weekColSrc, /<div class='week-col [^>]*data-dpad-column>/)
 
+// TV Schedule at 960 x 540 (review of 4 Dec): the week's arrows, Today and Refresh sit at the right of the bar (from x 627), over
+// Saturday and Sunday only. Up from Friday's head (the first press lands there; the days scroll inside the frame, a layer of their
+// own) went nowhere: in its day nothing is above it, and of the controls in no day none is lined up with it. Now it takes the nearest
+// control above that does not float; the side rail (floating) is still never taken.
+const weekBar = {
+  'Previous week': at(box(627, 27, 40, 40), { layer: null, floating: false }),
+  'Next week': at(box(786, 27, 40, 40), { layer: null, floating: false }),
+  Today: at(box(830, 27, 66, 40), { layer: null, floating: false }),
+  Refresh: at(box(900, 27, 40, 40), { layer: null, floating: false })
+}
+const weekRail = {
+  Home: at(box(5, 30, 58, 60), { layer: 'rail', floating: true }),
+  Schedule: at(box(5, 100, 58, 60), { layer: 'rail', floating: true })
+}
+const credit = { 'AnimeSchedule.net': at(box(86, 512, 110, 14), { layer: null, floating: false }) }
+const thuHead = box(86, 85, 214, 50)
+const friHead = box(300, 85, 214, 50)
+const satHead = box(514, 85, 214, 50)
+const noDay = { ...weekBar, ...weekRail, ...credit }
+assert.equal(pickIn(friHead, noDay, 'up', 'week frame'), null, 'without the flag (as before): Up from Friday\'s head goes nowhere')
+assert.equal(pickIn(friHead, noDay, 'up', 'week frame', false), 'Previous week', 'Up from Friday\'s head: the nearest control above, the previous-week arrow')
+assert.equal(pickIn(thuHead, noDay, 'up', 'week frame', false), 'Previous week', 'Up from Thursday\'s head too')
+assert.equal(pickIn(satHead, noDay, 'up', 'week frame', false), 'Previous week', 'Saturday\'s head is lined up with it, as before')
+assert.equal(pickIn(box(728, 85, 214, 50), noDay, 'up', 'week frame', false), 'Today', 'Sunday\'s head: the control most over it, as before')
+assert.equal(pickIn(friHead, { ...weekBar, ...weekRail, Airing: at(box(160, 27, 80, 40), { layer: null, floating: false }) }, 'up', 'week frame', false), 'Airing', 'signed in: the list tab nearer across')
+assert.equal(pickIn(friHead, { ...weekRail, ...credit }, 'up', 'week frame', false), null, 'only the rail above: not taken')
+// Down from the last show of a day reaches the credit link below it (a control in no day), not the rail.
+assert.equal(pickIn(box(300, 420, 214, 60), noDay, 'down', 'week frame', false), 'AnimeSchedule.net')
+assert.equal(pickIn(box(300, 420, 214, 60), { ...weekBar, ...weekRail }, 'down', 'week frame', false), null, 'no link below: Down stays')
+// A control beside the head at its own height is no row above it (Left and Right's).
+assert.equal(pickIn(friHead, { beside: at(box(600, 90, 40, 40), { layer: null, floating: false }) }, 'up', 'week frame', false), null)
+// A pick out of sight gives way to one of its layer in sight that way.
+assert.equal(pickIn(friHead, { far: at(box(520, 50, 40, 20), { layer: null, inViewport: false }), 'Previous week': weekBar['Previous week'] }, 'up', 'week frame', false), 'Previous week')
+// The time picker (popover.js gives no flag) keeps its columns: Down from the last hour still goes to no minute.
+assert.equal(pickIn(hourAt(23), without(timeCols(true), 'hour 23'), 'down', 'hours'), null)
+
 // TV Settings (review of 4 Dec): a move into the tab row from outside lands on the open tab while it is in sight (Up from the open
 // Client tab's first setting took "Download choice", the tab nearest by place); Left and Right inside the row keep their pick.
 const { openTabFor, TAB_ROW_SELECTOR, OPEN_TAB_SELECTOR } = await import('../common/modules/lib/dpadChoice.js')
@@ -414,4 +457,4 @@ assert.match(settingsPageSrc, /<div class='[^']*\btab-row' data-dpad-tabs /)
 const tabLabelSrc = readFileSync(new URL('../common/components/tabs/TabLabel.svelte', import.meta.url), 'utf8')
 assert.match(tabLabelSrc, /<div data-dpad-active=\{\$selectedTab === tab \? '' : undefined\} class='tab-label /)
 
-console.log('dpad-choice selftest: 160 checks passed')
+console.log('dpad-choice selftest: 177 checks passed')

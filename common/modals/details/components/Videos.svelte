@@ -519,4 +519,27 @@
   .fallback-actions {
     gap: .8rem;
   }
+  /* A finger: the tabs are as tall as the app's other touch buttons and the tab and caption text is readable on a phone
+     (review of 4 Dec). */
+  @media (pointer: coarse) {
+    .browser-tab {
+      height: var(--button-height);
+      font-size: 1.3rem;
+    }
+    .now-sub {
+      font-size: 1.3rem;
+    }
+    .now-badge, .now-meta {
+      font-size: 1.25rem;
+    }
+  }
+  /* A TV: the tab and caption text is large enough to read from the sofa (review of 4 Dec). */
+  :global(:root.tv) .browser-tab { font-size: 1.4rem; }
+  :global(:root.tv) .now-sub { font-size: 1.35rem; }
+  :global(:root.tv) .now-badge, :global(:root.tv) .now-meta { font-size: 1.3rem; }
+  @media (hover: none) and (pointer: none) {
+    .browser-tab { font-size: 1.4rem; }
+    .now-sub { font-size: 1.35rem; }
+    .now-badge, .now-meta { font-size: 1.3rem; }
+  }
 </style>

@@ -127,6 +127,20 @@
 .shiru-hover-tip > div + div {
   margin-top: 0.25rem;
 }
+/* The tip text was 11 pixels on a phone and 12 on a TV (review of 4 Dec). */
+@media (pointer: coarse) {
+  .shiru-hover-tip {
+    font-size: 1.3rem;
+  }
+}
+:root.tv .shiru-hover-tip {
+  font-size: 1.4rem;
+}
+@media (hover: none) and (pointer: none) {
+  .shiru-hover-tip {
+    font-size: 1.4rem;
+  }
+}
 
 /* While a lobby is open on the Watch Together page, pop-ups sit beside its member list (the page's right column, 35rem wide),
    not over it: one covered the names, the "Host" mark and "Make host" at the moment they changed (seen 2026-11-12). Only where

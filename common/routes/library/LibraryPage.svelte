@@ -291,8 +291,11 @@
     if (nextRh > 0 && nextRh !== rowHeight) rowHeight = nextRh
     const progHead = container.querySelector('.head-cell.col-progress')
     if (progHead) {
-      // Subtract .col horizontal padding (2rem), two .ep-btn (2 * 2.6rem), and two .episode-bar gaps (2 * 0.6rem) = 8.4rem.
-      const nextBw = Math.max(0, progHead.clientWidth - 8.4 * rem)
+      // Subtract .col horizontal padding (2rem), two .ep-btn and two .episode-bar gaps (2 * 0.6rem). The buttons are measured: they
+      // are bigger on a touch screen (4.2rem, review of 4 Dec), 2.6rem elsewhere.
+      const epBtn = container.querySelector('.library-row .ep-btn')
+      const btnW = epBtn?.offsetWidth || 2.6 * rem
+      const nextBw = Math.max(0, progHead.clientWidth - 3.2 * rem - 2 * btnW)
       if (Math.abs(nextBw - barWidth) >= 0.5) barWidth = nextBw
     }
   }

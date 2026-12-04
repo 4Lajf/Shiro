@@ -467,6 +467,28 @@
       margin-left: 0.8rem;
     }
   }
+  /* A TV: the same finger-sized filter tag, a step larger, with its remove cross always shown, as a remote has no hover
+     to reveal it (the tag text was 11 pixels and the cross hidden; review of 4 Dec). */
+  :global(:root.tv) .badge {
+    min-height: 4rem;
+    font-size: 1.4rem;
+  }
+  :global(:root.tv) .badge .x-filter {
+    opacity: 0.85;
+    max-width: 2rem;
+    margin-left: 0.8rem;
+  }
+  @media (hover: none) and (pointer: none) {
+    .badge {
+      min-height: 4rem;
+      font-size: 1.4rem;
+    }
+    .badge .x-filter {
+      opacity: 0.85;
+      max-width: 2rem;
+      margin-left: 0.8rem;
+    }
+  }
 
   form.search-container::after {
     content: '';

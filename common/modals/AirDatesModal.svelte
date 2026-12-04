@@ -451,6 +451,19 @@
     }
   }
 
+  /* A phone: the next episode's countdown goes on its own line under the date, where it was cut ("in 1d 23h 5…";
+     review of 4 Dec). */
+  @media (pointer: coarse) and (max-width: 575px) {
+    .air-sep {
+      display: none;
+    }
+    .air-countdown {
+      display: block;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
+
   .air-empty {
     padding: 2rem 1rem;
     text-align: center;

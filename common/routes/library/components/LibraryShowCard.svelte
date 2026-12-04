@@ -154,7 +154,9 @@
   })
 
   function onKeydown (e) {
-    if (e.key === 'Enter' || e.key === ' ') {
+    // Only the row's own Enter or Space opens the panel: on the minus, plus or a menu item it cancelled that control's own
+    // press (review of 4 Dec).
+    if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
       e.preventDefault()
       onSelect(card)
     }

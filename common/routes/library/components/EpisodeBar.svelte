@@ -158,11 +158,11 @@
     cursor: default;
   }
   /* A touch screen: the minus and plus are a finger's size, on the same row beside the bar (they were 22 pixels square on
-     a phone; review of 3 Dec). */
+     a phone; review of 3 Dec). The app's button height, as 3.6rem was still 31 pixels (review of 4 Dec). */
   @media (pointer: coarse) {
     .ep-btn {
-      width: 3.6rem;
-      height: 3.6rem;
+      width: var(--button-height);
+      height: var(--button-height);
     }
   }
   /* Solid colours on a visible track, so the bar stands off the dark row (owner 2026-11-02: it was "blending in to the background"). */

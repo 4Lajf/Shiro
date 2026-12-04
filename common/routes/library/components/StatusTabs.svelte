@@ -59,4 +59,19 @@
     opacity: 0.75;
     font-variant-numeric: tabular-nums;
   }
+  /* A finger: each tab's count readable on a phone (it was 9.9 pixels; review of 4 Dec). */
+  @media (pointer: coarse) {
+    .tab-count {
+      font-size: 1.3rem;
+    }
+  }
+  /* A TV: each tab's count readable from the sofa (it was 11 pixels; review of 4 Dec). */
+  :global(:root.tv) .tab-count {
+    font-size: 1.35rem;
+  }
+  @media (hover: none) and (pointer: none) {
+    .tab-count {
+      font-size: 1.35rem;
+    }
+  }
 </style>

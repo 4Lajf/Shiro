@@ -473,11 +473,15 @@
   :global(:root.tv) .ep-stack-head, :global(:root.tv) .ep-stack { display: flex !important; }
   :global(:root.tv) .ep-stack { flex: 0 0 100%; max-width: 100%; }
   :global(:root.tv) .ep-side { display: none !important; }
+  /* A TV: Reverse in the episodes heading is large enough to read from the sofa, and the focus ring sits round the word
+     instead of over its letters (review of 4 Dec). */
+  :global(:root.tv) .ep-stack-head .more { font-size: 1.4rem !important; padding: .6rem 1.2rem !important; }
   @media (hover: none) and (pointer: none) {
     .details-main { flex: 0 0 100%; max-width: 100%; }
     .ep-stack-head, .ep-stack { display: flex !important; }
     .ep-stack { flex: 0 0 100%; max-width: 100%; }
     .ep-side { display: none !important; }
+    .ep-stack-head .more { font-size: 1.4rem !important; padding: .6rem 1.2rem !important; }
   }
   .close {
     top: 5rem !important;

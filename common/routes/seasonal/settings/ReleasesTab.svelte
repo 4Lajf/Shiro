@@ -119,7 +119,9 @@
 <SettingCard title="Last group" description="Wait for the group you used last, or prefer it and take another good download after a while.">
   <!-- Owner R334 / R495; "Group Order: One after another" folded in (R426): "Always wait" is the group ladder (only your groups),
        "Prefer" waits `lastGroupWaitMins` (default 1 hour) for the last group, then takes any good download. -->
-  <div class="d-flex flex-wrap align-items-center">
+  <!-- On a narrow screen "Wait" and its hours drop under the choice together, flush left; the row's gap gives the same
+       space the label's left margin gave on one line (review of 4 Dec). -->
+  <div class="d-flex flex-wrap align-items-center last-group-row">
     <SelectMenu
       variant="control"
       id="group-priority-mode"
@@ -133,7 +135,8 @@
       }}
     />
     {#if (settings.seasonal.groupPriority || 'equivalent') !== 'ladder'}
-      <label class="ml-15 mb-0 mr-10" for="last-group-wait">Wait</label>
+      <div class="d-flex align-items-center">
+      <label class="mb-0 mr-10" for="last-group-wait">Wait</label>
       <div class="input-group w-150 mw-full">
         <input
           id="last-group-wait"
@@ -154,6 +157,7 @@
         <div class="input-group-append">
           <span class="input-group-text bg-dark">h</span>
         </div>
+      </div>
       </div>
     {/if}
   </div>
@@ -274,6 +278,12 @@
 </SettingCard>
 
 <style>
+  /* The Last group row: the space between the choice and "Wait" on one line, and between the lines when it wraps
+     (review of 4 Dec). */
+  .last-group-row {
+    column-gap: 1.5rem;
+    row-gap: 0.8rem;
+  }
   .fields {
     gap: 1rem;
   }

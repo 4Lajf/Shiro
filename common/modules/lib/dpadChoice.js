@@ -153,8 +153,9 @@ export function keepsArrowKey (el, key) {
  *   the same row that scrolls sideways as the focused control (taken to the right even off screen)
  * @param {Direction} direction
  * @param {unknown} [layer] the focused control's layer (dpadNavigate.js layerOf)
+ * @param {boolean} [floating] whether the focused control's layer is fixed over the page (dpadNavigate.js gives it; popover.js not)
  */
-export function chooseNext (current, candidates, direction, layer) {
+export function chooseNext (current, candidates, direction, layer, floating) {
   const usable = []
   candidates.forEach((c, i) => {
     if (!c.visible) return
@@ -175,10 +176,15 @@ export function chooseNext (current, candidates, direction, layer) {
     // Together) Up and Down went across to the rail (TV walks of 3 Dec).
     if (direction === 'up' || direction === 'down') {
       const lined = pickAmong(current, usable.filter((c) => linedUp(current, c.box, direction)), direction)
+      // With nothing lined up, a control not floating (`floating === false`, from dpadNavigate.js) takes the nearest control that way
+      // that is not floating either: Up from the Schedule's day heads did nothing, its week arrows, Today and Refresh sitting at the
+      // right over Saturday and Sunday only (TV Schedule, review of 4 Dec). The side rail and the miniplayer float, so they still are
+      // never taken this way; the time picker (popover.js) gives no flag and keeps its columns.
+      const next = lined !== -1 || floating !== false ? lined : pickAmong(current, usable.filter((c) => !c.floating), direction)
       // A lined-up control out of sight (scrolled off in another list, so counted at that list's edge) gives way to the controls of
       // its layer in sight: Down from the TV Settings' Client tab went to "Reset to Defaults" at the very bottom, and from the
       // Interface tab to "Sort: Last Updated" far down, past every setting on screen. One in sight still wins (review of 4 Dec).
-      return inSightFirst(current, usable, lined, direction)
+      return inSightFirst(current, usable, next, direction)
     }
   }
   return pickAmong(current, usable, direction)
