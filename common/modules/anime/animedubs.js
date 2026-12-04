@@ -41,40 +41,51 @@ class MALDubs {
         }
     }
 
+    #inFlight = null
+
     async getMALDubs() {
         debug('Getting MyAnimeList Dubs IDs')
-        try {
-            const cachedEntry = await cache.cachedEntry(caches.QUERY_RSS, 'MALDubs', true)
-            if (status.value === 'offline' && cachedEntry) return cachedEntry
-            let res = {}
+        const freshEntry = await cache.cachedEntry(caches.QUERY_RSS, 'MALDubs', status.value === 'offline')
+        if (freshEntry) return freshEntry
+        if (this.#inFlight) return this.#inFlight
+        const job = (async () => {
             try {
-                res = await fetch(`${atob('aHR0cHM6Ly9yYXcuZ2l0aHVidXNlcmNvbnRlbnQuY29tL01BTC1EdWJzL01BTC1EdWJzL21haW4vZGF0YS9kdWJJbmZvLmpzb24=')}?timestamp=${new Date().getTime()}`)
+                const cachedEntry = await cache.cachedEntry(caches.QUERY_RSS, 'MALDubs', true)
+                let res = {}
+                try {
+                    res = await fetch(atob('aHR0cHM6Ly9yYXcuZ2l0aHVidXNlcmNvbnRlbnQuY29tL01BTC1EdWJzL01BTC1EdWJzL21haW4vZGF0YS9kdWJJbmZvLmpzb24='), { cache: 'no-cache', signal: AbortSignal.timeout(10_000) })
+                } catch (error) {
+                    if (!res || res.status !== 404) throw error
+                }
+                if (!res.ok && (res.status === 429 || res.status === 500 || res.status === 502 || res.status === 503 || res.status === 504)) throw res
+                let json = null
+                try {
+                    json = await res.json()
+                } catch (error) {
+                    if (res.ok && !cachedEntry) printError('Dub Caching Failed', 'Failed to load dub information!', error)
+                }
+                if (!res.ok) {
+                    if (json) {
+                        for (const error of json?.errors || []) {
+                            if (!cachedEntry) printError('Dub Caching Failed', 'Failed to load dub information!', error)
+                        }
+                    } else if (!cachedEntry) printError('Dub Caching Failed', 'Failed to load dub information!', res)
+                } else if (json) return await cache.cacheEntry(caches.QUERY_RSS, 'MALDubs', { mappings: true }, json, Date.now() + getRandomInt(100, 200) * 60 * 1000)
+                else throw res
+                if (cachedEntry) return cachedEntry
             } catch (error) {
-                if (!res || res.status !== 404) throw error
+                const cachedEntry = await cache.cachedEntry(caches.QUERY_RSS, 'MALDubs', true)
+                if (cachedEntry) {
+                    debug(`Failed to request MALDubs RSS, this is likely due to an outage... falling back to cached data.`)
+                    return cachedEntry
+                }
+                else throw error
+            } finally {
+                this.#inFlight = null
             }
-            if (!res.ok && (res.status === 429 || res.status === 500)) throw res
-            let json = null
-            try {
-                json = await res.json()
-            } catch (error) {
-                if (res.ok && !cachedEntry) printError('Dub Caching Failed', 'Failed to load dub information!', error)
-            }
-            if (!res.ok) {
-                if (json) {
-                    for (const error of json?.errors || []) {
-                        if (!cachedEntry) printError('Dub Caching Failed', 'Failed to load dub information!', error)
-                    }
-                } else if (!cachedEntry) printError('Dub Caching Failed', 'Failed to load dub information!', res)
-            } else if (json) return await cache.cacheEntry(caches.QUERY_RSS, 'MALDubs', { mappings: true }, json, Date.now() + getRandomInt(100, 200) * 60 * 1000)
-            else throw res
-        } catch (error) {
-            const cachedEntry = await cache.cachedEntry(caches.QUERY_RSS, 'MALDubs', true)
-            if (cachedEntry) {
-                debug(`Failed to request MALDubs RSS, this is likely due to an outage... falling back to cached data.`)
-                return cachedEntry
-            }
-            else throw error
-        }
+        })()
+        this.#inFlight = job
+        return job
     }
 }
 

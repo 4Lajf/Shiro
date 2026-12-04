@@ -1,4 +1,27 @@
+<script context='module'>
+  // One shared window 'online' listener instead of hundreds of per-image Svelte window listeners.
+  const failedRetryCallbacks = new Set()
+  let onlineListening = false
+  function handleGlobalOnline () {
+    for (const cb of [...failedRetryCallbacks]) cb()
+  }
+  function registerFailedRetry (cb) {
+    failedRetryCallbacks.add(cb)
+    if (!onlineListening && typeof window !== 'undefined') {
+      onlineListening = true
+      window.addEventListener('online', handleGlobalOnline)
+    }
+  }
+  function unregisterFailedRetry (cb) {
+    failedRetryCallbacks.delete(cb)
+    if (onlineListening && failedRetryCallbacks.size === 0 && typeof window !== 'undefined') {
+      onlineListening = false
+      window.removeEventListener('online', handleGlobalOnline)
+    }
+  }
+</script>
 <script>
+  import { onDestroy } from 'svelte'
   import { resolveImageSlot } from './resolveImageSlot.js'
 
   export let images = []
@@ -67,8 +90,10 @@
     // The 1x1 loading placeholder fires load too; only a real image ends the skeleton.
     if (!String(image.currentSrc || image.src).startsWith('data:')) painted = true
   }
+  $: if (failed) registerFailedRetry(retryWhenBack)
+  else unregisterFailedRetry(retryWhenBack)
+  onDestroy(() => unregisterFailedRetry(retryWhenBack))
 </script>
-<svelte:window on:online={retryWhenBack} />
 <img
     class={($$restProps.class ? $$restProps.class.split(' ').filter(_class => (_class !== 'cover-rotated' && _class !== 'cr-380' && _class !== 'cr-400') || !resolvedImages[index]?.includes('404')).join(' ') : '') + (color && !painted ? ' skeleton-img' : '')}
     style={style || null}
@@ -79,6 +104,7 @@
     title={title}
     draggable='false'
     loading='lazy'
+    decoding='async'
     referrerpolicy='no-referrer'
     src={(!hidden && !failed) ? (loading || !resolvedImages[index] ? 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7' : resolvedImages[index]) : ''}
 />

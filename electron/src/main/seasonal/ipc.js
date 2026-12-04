@@ -16,6 +16,7 @@ import {
   upsertGrab,
   dismissGrab,
   declineGrab,
+  declineGrabs,
   declineGrabsOfHash,
   undeclineGrab,
   isDeclined,
@@ -230,6 +231,11 @@ export function registerSeasonalIpc (appCtx) {
     if (infoHash) declineGrabsOfHash(infoHash, { episode, reason })
     else if (anilistId != null && episode != null) declineGrab(anilistId, episode, reason)
     broadcastQueue(appCtx)
+    return true
+  })
+
+  ipcMain.handle('seasonal:declineGrabs', (_e, items = []) => {
+    if (declineGrabs(items)) broadcastQueue(appCtx)
     return true
   })
 

@@ -21,6 +21,7 @@ import { makeStageReplay, droppedLine } from '@/modules/stageReplay.js'
 import { askDownloadFolderOnce, automaticDownloadMay, askForAutomaticDownload } from '@/modules/downloadFolder.js'
 import { servedChoiceOf, withServed } from '@/modules/servedChoice.js'
 import { get } from 'svelte/store'
+import equal from 'fast-deep-equal/es6'
 import Debug from 'debug'
 const debug = Debug('ui:torrent')
 
@@ -104,6 +105,20 @@ export const stagingTorrents = writable([])
 /** Torrents resumed here and not yet listed again by the worker: hash -> when (`stage`, `onStats`). */
 const resumedAt = new Map()
 const RESUME_GRACE_MS = 20_000
+/** Torrents optimistically removed in the UI while the worker finishes untracking: lowerHash -> when (`untrack`, `onStats`). */
+const untrackingAt = new Map()
+const UNTRACK_GRACE_MS = 30_000
+function isUntracking (hash) {
+  const key = String(hash || '').toLowerCase()
+  if (!key) return false
+  const at = untrackingAt.get(key)
+  if (!at) return false
+  if (Date.now() - at > UNTRACK_GRACE_MS) {
+    untrackingAt.delete(key)
+    return false
+  }
+  return true
+}
 export const seedingTorrents = writable([])
 export const completedTorrents = writable([])
 /**
@@ -167,9 +182,25 @@ function speedLimit (mbps) {
   return Number.isFinite(bytes) && bytes > 0 ? bytes : -1
 }
 
-/** @param {typeof settings.value} value */
+import { releaseIndexManifest, connectedSourceTrackers } from '@/modules/seasonal/grab/releaseIndexClient.js'
+
+function mergedTrackers (value) {
+  const base = Array.isArray(value?.trackers) ? value.trackers : []
+  const extra = connectedSourceTrackers()
+  if (!extra.length) return base
+  const seen = new Set(base)
+  return [...base, ...extra.filter((t) => !seen.has(t))]
+}
+
+/**
+ * On an Android TV nothing played is kept (owner rule R528, review of 4 Dec): the engine is told to drop what was played, to
+ * share nothing once done and to fetch only the episode watched, whatever the stored settings say (they are left as they are,
+ * like seasonal/settings.js `hereOnly`).
+ * @param {typeof settings.value} value
+ */
 function clientSettings (value) {
-  return { userID: cache.cacheID, dht: !value.torrentDHT, torrentUTP: !value.torrentUTP, torrentPeX: !value.torrentPeX, maxConns: value.maxConns, downloadLimit: speedLimit(value.torrentSpeed), uploadLimit: speedLimit(value.torrentSpeed), torrentPort: value.torrentPort || 0, dhtPort: value.dhtPort || 0, torrentPersist: value.torrentPersist, torrentStreamedDownload: value.torrentStreamedDownload, torrentPathNew: value.torrentPathNew, playerPath: value.playerPath, seedingLimit: value.seedingLimit, trackers: value.trackers, debug: get(debugStore), seasonalProofSessionId }
+  if (SUPPORTS.isTV) value = { ...value, torrentPersist: false, seedingLimit: 1, torrentStreamedDownload: true }
+  return { userID: cache.cacheID, dht: !value.torrentDHT, torrentUTP: !value.torrentUTP, torrentPeX: !value.torrentPeX, maxConns: value.maxConns, downloadLimit: speedLimit(value.torrentSpeed), uploadLimit: speedLimit(value.torrentSpeed), torrentPort: value.torrentPort || 0, dhtPort: value.dhtPort || 0, torrentPersist: value.torrentPersist, torrentStreamedDownload: value.torrentStreamedDownload, torrentPathNew: value.torrentPathNew, playerPath: value.playerPath, seedingLimit: value.seedingLimit, trackers: mergedTrackers(value), debug: get(debugStore), seasonalProofSessionId }
 }
 
 _settings = clientSettings(settings.value)
@@ -214,13 +245,15 @@ function connectTorrentPort (noticeAfter = 8) {
 connectTorrentPort().then(() => {
   afterEngineConnected()
   status.subscribe(value => TORRENT.updateNetwork(value))
-  settings.subscribe(value => {
-    let settingsVal = clientSettings(value)
+  const syncClientSettings = (value = settings.value) => {
+    const settingsVal = clientSettings(value)
     if (JSON.stringify(_settings) !== JSON.stringify(settingsVal)) {
       _settings = settingsVal
       TORRENT.updateSettings(_settings)
     }
-  })
+  }
+  settings.subscribe(value => syncClientSettings(value))
+  releaseIndexManifest.subscribe(() => syncClientSettings(settings.value))
 
   window.addEventListener('add', (event) => add(event.detail.resolvedHash, event.detail.search, event.detail.resolvedHash)) // TODO: Circular Dependency (MediaHandler.svelte)
   TORRENT.onCrash(() => {
@@ -246,12 +279,35 @@ connectTorrentPort().then(() => {
     }
     // The app's own notification button, with the fingerprint it was shown for: only that very release is added (linkDownload.js).
     if (opts.own) {
-      return void ownDownload(opts.magnet, opts.own, { trackers: settings.value?.trackers || [] })
+      return void ownDownload(opts.magnet, opts.own, { trackers: mergedTrackers(settings.value) })
         .then((payload) => (payload ? add(payload) : toast.error("Shiru didn't add that download", { description: 'The link in the notification is not the download it was shown for.', duration: 10_000 })))
         .catch((error) => debug('own download failed', error))
     }
     add(opts.magnet, null, null, null, opts.base64)
   })
+
+  const reuseUnchangedRows = (prevList, nextList) => {
+    if (!Array.isArray(prevList) || !prevList.length) return { changed: nextList.length > 0, list: nextList }
+    const prevByHash = new Map()
+    for (let i = 0; i < prevList.length; i++) {
+      const row = prevList[i]
+      if (row?.infoHash) prevByHash.set(row.infoHash, row)
+    }
+    let changed = prevList.length !== nextList.length
+    const merged = new Array(nextList.length)
+    for (let i = 0; i < nextList.length; i++) {
+      const next = nextList[i]
+      const prev = next?.infoHash ? prevByHash.get(next.infoHash) : null
+      if (prev && equal(prev, next)) {
+        merged[i] = prev
+        if (prevList[i] !== prev) changed = true
+      } else {
+        merged[i] = next
+        changed = true
+      }
+    }
+    return { changed, list: changed ? merged : prevList }
+  }
 
   TORRENT.onStats(detail => {
     // Finished downloads too (the engine lists a loaded one's episodes): their rows are kept for when they are no longer loaded.
@@ -260,15 +316,25 @@ connectTorrentPort().then(() => {
         episodeRowMemory.remember(torrent.infoHash, torrent.episodes, torrent.wholePackFallback)
       }
     }
-    loadedTorrent.update(() => ({ ...detail.current }))
+    const liveStaging = (detail.staging || []).filter((torrent) => !isUntracking(torrent?.infoHash))
+    const liveSeeding = (detail.seeding || []).filter((torrent) => !isUntracking(torrent?.infoHash))
+    const liveCurrent = detail.current?.infoHash && isUntracking(detail.current.infoHash) ? {} : { ...detail.current }
+    // Skip store updates when the incoming snapshot is identical so 5s reports do not cascade across statusBridge/localDisk/decisionQueue/UI.
+    if (!equal(loadedTorrent.value, liveCurrent)) {
+      loadedTorrent.update(() => liveCurrent)
+    }
     // A torrent resumed here moves to the downloading list at once; the worker lists it only once it has loaded it again. Until
     // then (at most RESUME_GRACE_MS) the card stays, instead of vanishing from the Library for a few seconds (owner 2026-11-09).
-    const reported = new Set([...(detail.staging || []), ...(detail.seeding || [])].map((torrent) => torrent?.infoHash))
+    const reported = new Set([...liveStaging, ...liveSeeding].map((torrent) => torrent?.infoHash))
     const now = Date.now()
     for (const [hash, at] of resumedAt) if (reported.has(hash) || now - at > RESUME_GRACE_MS) resumedAt.delete(hash)
-    const waiting = stagingTorrents.value.filter((torrent) => resumedAt.has(torrent.infoHash) && !reported.has(torrent.infoHash))
-    stagingTorrents.update(() => Array.from(new Map([...detail.staging, ...waiting].map(torrent => [torrent.infoHash, torrent])).values()))
-    seedingTorrents.update(() => Array.from(new Map(detail.seeding.map(torrent => [torrent.infoHash, torrent])).values()))
+    const waiting = stagingTorrents.value.filter((torrent) => resumedAt.has(torrent.infoHash) && !reported.has(torrent.infoHash) && !isUntracking(torrent.infoHash))
+    const nextStaging = Array.from(new Map([...liveStaging, ...waiting].map(torrent => [torrent.infoHash, torrent])).values())
+    const stagingDiff = reuseUnchangedRows(stagingTorrents.value, nextStaging)
+    if (stagingDiff.changed) stagingTorrents.update(() => stagingDiff.list)
+    const nextSeeding = Array.from(new Map(liveSeeding.map(torrent => [torrent.infoHash, torrent])).values())
+    const seedingDiff = reuseUnchangedRows(seedingTorrents.value, nextSeeding)
+    if (seedingDiff.changed) seedingTorrents.update(() => seedingDiff.list)
   })
 
   TORRENT.onFiles(_files => {
@@ -317,10 +383,25 @@ connectTorrentPort().then(() => {
 
   TORRENT.onUntrack(detail => {
     debug(`Got untrack request for torrent:`, JSON.stringify(detail))
-    forgetSeasonalProofRun(detail?.hash || detail)
-    episodeRowMemory.forget(typeof detail === 'string' ? detail : detail?.hash)
-    stagedTargetMemory.forget(typeof detail === 'string' ? detail : detail?.hash)
-    deduplicate(detail)
+    const h = typeof detail === 'string' ? detail : detail?.hash
+    if (h) untrackingAt.delete(String(h).toLowerCase())
+    forgetSeasonalProofRun(h)
+    episodeRowMemory.forget(h)
+    stagedTargetMemory.forget(h)
+    deduplicate(h)
+  })
+
+  TORRENT.onUntrackMany?.(hashes => {
+    const list = Array.isArray(hashes) ? hashes.filter(Boolean) : []
+    if (!list.length) return
+    debug(`Got untrack_many for ${list.length} torrent(s)`)
+    for (const h of list) {
+      untrackingAt.delete(String(h).toLowerCase())
+      forgetSeasonalProofRun(h)
+    }
+    episodeRowMemory.forgetMany(list)
+    stagedTargetMemory.forgetMany(list)
+    deduplicateMany(list)
   })
 
   TORRENT.onStage(detail => {
@@ -387,8 +468,8 @@ export async function add(torrentID, search, hash, magnet, base64 = false) {
     // A play downloads too: the viewer is asked once where downloads go (downloadFolder.js).
     await askDownloadFolderOnce()
     debug('Adding torrent', JSON.stringify({ torrentID, search, hash, magnet }))
-    files.set([])
-    page.navigateTo(page.PLAYER)
+    if (search?.clearFiles !== false) files.set([])
+    if (search?.navigate !== false) page.navigateTo(page.PLAYER)
     const servedSpan = search?.servedSpan || (search?.delivery?.opts?.fileIndexHints?.length === 1 ? search.delivery.opts.fileIndexHints[0]?.span : null)
     media.value = search
       ? {
@@ -404,7 +485,7 @@ export async function add(torrentID, search, hash, magnet, base64 = false) {
           ...(media.value?.torrent ? { torrent: true } : { feed: true })
         }
       : { torrent: true }
-    if (hash && search) setHash(hash, { mediaId: search.media?.id, episode: search.episode, client: true })
+    if (hash && search?.media?.id) setHash(hash, { mediaId: search.media.id, episode: search.episode, client: true })
     if (SUPPORTS.isAndroid && !settings.value.enableExternal) document.querySelector('.content-wrapper').requestFullscreen() // this WILL not work with auto-select torrents due to permissions check.
     // What this play is for, so the worker fetches that episode's file and never the whole release (torrentSelection.js): the
     // release list's proven file when it has one, else the episode with the hints a hand-queued download gets. A row played
@@ -426,6 +507,11 @@ export async function add(torrentID, search, hash, magnet, base64 = false) {
  *   against the actual manifest path before it can select anything.
  */
 export async function stage(torrentID, search, hash, downloadPath, episodes, opts) {
+  // An Android TV keeps nothing (owner rule R528, review of 4 Dec): it offers no downloads, and one asked for anyway is not made.
+  if (SUPPORTS.isTV) {
+    debug('Not downloading on a TV: episodes are only streamed there')
+    return
+  }
   if (torrentID) {
     // A download the viewer started: asked once where downloads go. One the app starts by itself (AutoGrab: `unattended`), and an
     // ask repeated after the engine came back (`askedAgain`: the question was dealt with the first time), never waits on it.
@@ -532,12 +618,50 @@ export async function untrack(hash, opts = {}) {
     debug('Untracking torrent', hash, { destroyStore })
     // The command is asynchronous across the MessagePort. Invalidate before posting it so a
     // buffered old File#done mapping cannot land in the gap before `onUntrack` returns.
+    untrackingAt.set(String(hash).toLowerCase(), Date.now())
     forgetSeasonalProofRun(hash)
+    episodeRowMemory.forget(hash)
+    stagedTargetMemory.forget(hash)
     if (equalsIgnoreCase(loadedTorrent.value?.infoHash, hash)) {
       files.value = []
       media.value = { ...media.value, display: true } // set display to true to allow the 'Last Watched' button to remain on the SideBar.
+      loadedTorrent.update(() => ({}))
     }
+    deduplicate(hash)
     TORRENT.untrack(destroyStore ? hash : { hash, destroyStore: false })
+  }
+}
+
+/**
+ * Remove many torrents in a single batched worker operation and a single UI/cache update pass.
+ * @param {string[]} hashes
+ * @param {{ destroyStore?: boolean }} [opts] `destroyStore: false` keeps downloaded files on disk.
+ */
+export async function untrackMany (hashes = [], opts = {}) {
+  const unique = [...new Set((Array.isArray(hashes) ? hashes : []).filter((h) => typeof h === 'string' && h))]
+  if (!unique.length) return
+  if (unique.length === 1) return untrack(unique[0], opts)
+  const destroyStore = opts.destroyStore !== false
+  debug(`Untracking ${unique.length} torrents`, { destroyStore })
+  const now = Date.now()
+  let clearedLoaded = false
+  for (const hash of unique) {
+    untrackingAt.set(hash.toLowerCase(), now)
+    forgetSeasonalProofRun(hash)
+    if (!clearedLoaded && equalsIgnoreCase(loadedTorrent.value?.infoHash, hash)) {
+      clearedLoaded = true
+      files.value = []
+      media.value = { ...media.value, display: true }
+      loadedTorrent.update(() => ({}))
+    }
+  }
+  episodeRowMemory.forgetMany(unique)
+  stagedTargetMemory.forgetMany(unique)
+  deduplicateMany(unique)
+  if (typeof TORRENT.untrackMany === 'function') {
+    TORRENT.untrackMany({ hashes: unique, destroyStore })
+  } else {
+    for (const hash of unique) TORRENT.untrack(destroyStore ? hash : { hash, destroyStore: false })
   }
 }
 
@@ -624,18 +748,28 @@ export async function reannounce(hash) {
 
 function deduplicate(hash, ..._caches) {
   if (!hash) return
+  deduplicateMany([hash], ..._caches)
+}
+
+function deduplicateMany (hashes, ..._caches) {
+  const drop = new Set((Array.isArray(hashes) ? hashes : []).filter(Boolean).map((h) => String(h).toLowerCase()))
+  if (!drop.size) return
   const cacheList = _caches.length ? _caches : ['stagingTorrents', 'seedingTorrents', 'completedTorrents']
   for (const cacheName of cacheList) {
     const list = cache.getEntry(caches.GENERAL, cacheName) || []
-    const filtered = list.filter(h => !equalsIgnoreCase(h, hash))
+    const filtered = list.filter((h) => !drop.has(String(h || '').toLowerCase()))
     if (filtered.length !== list.length) {
-      debug(`Detected duplicate torrent in: ${cacheName}`)
+      debug(`Removed ${list.length - filtered.length} torrent(s) from: ${cacheName}`)
       cache.setEntry(caches.GENERAL, cacheName, filtered)
     }
   }
-  if (_caches.includes('stagingTorrents') || !_caches.length) stagingTorrents.update(arr => arr.filter(torrent => !equalsIgnoreCase(torrent.infoHash, hash)))
-  if (_caches.includes('seedingTorrents') || !_caches.length) seedingTorrents.update(arr => arr.filter(torrent => !equalsIgnoreCase(torrent.infoHash, hash)))
-  if (_caches.includes('completedTorrents') || !_caches.length) completedTorrents.update(arr => arr.filter(torrent => !equalsIgnoreCase(torrent.infoHash, hash)))
+  const keep = (arr) => {
+    const next = arr.filter((torrent) => !drop.has(String(torrent?.infoHash || '').toLowerCase()))
+    return next.length === arr.length ? arr : next
+  }
+  if (_caches.includes('stagingTorrents') || !_caches.length) stagingTorrents.update(keep)
+  if (_caches.includes('seedingTorrents') || !_caches.length) seedingTorrents.update(keep)
+  if (_caches.includes('completedTorrents') || !_caches.length) completedTorrents.update(keep)
 }
 
 function setupTorrentClient() {
@@ -645,7 +779,8 @@ function setupTorrentClient() {
   seedingTorrents.value = []
   completedTorrents.value = []
   awayTorrents.value = new Set()
-  if (!settings.value.disableStartupTorrent) TORRENT.restoreSession(cache.getEntry(caches.GENERAL, 'stagingTorrents').filter(Boolean), cache.getEntry(caches.GENERAL, 'seedingTorrents').filter(Boolean), cache.getEntry(caches.GENERAL, 'completedTorrents').filter(Boolean), cache.getEntry(caches.GENERAL, 'loadedTorrent'))
+  // A TV keeps nothing (R528): it never brings back the last session's downloads, whatever the hidden switch says (review of 4 Dec).
+  if (!settings.value.disableStartupTorrent && !SUPPORTS.isTV) TORRENT.restoreSession(cache.getEntry(caches.GENERAL, 'stagingTorrents').filter(Boolean), cache.getEntry(caches.GENERAL, 'seedingTorrents').filter(Boolean), cache.getEntry(caches.GENERAL, 'completedTorrents').filter(Boolean), cache.getEntry(caches.GENERAL, 'loadedTorrent'))
   else {
     debug(`Unloading torrent(s) from previous session`)
     TORRENT.unload(cache.getEntry(caches.GENERAL, 'loadedTorrent'))

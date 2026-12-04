@@ -7,6 +7,8 @@ import { cache } from '@/modules/cache.js'
 import { anilistClient } from '@/modules/providers/anilist/anilist.js'
 import { getSeasonalSettings } from '../settings.js'
 import { inQuietHours } from './grabPrefs.js'
+import { backlogNoticeWords } from './behindBacklog.js'
+import { toast } from 'svelte-sonner'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:notify')
@@ -184,4 +186,36 @@ export async function notifyForeignOnly (ev, opts = {}) {
     }
   })
   debug('queued foreign-only notify', key, ev.sampleTitle || '')
+}
+
+/**
+ * Tell the user that automatic downloads were paused because they are heavily behind:
+ * only the latest episodes will download automatically, and older ones can be downloaded manually.
+ * Shown both as an immediate toast and in the Inbox.
+ *
+ * @param {{ missingCount?: number, showCount?: number }} info
+ */
+export async function notifyBacklogPaused ({ missingCount = 0, showCount = 0 } = {}) {
+  const words = backlogNoticeWords({ missingCount, showCount })
+  try {
+    toast.warning(words.title, {
+      description: words.message,
+      duration: 15_000
+    })
+  } catch (_) {}
+  try {
+    notifyAtOnce({
+      id: 0,
+      title: words.title,
+      message: words.message,
+      timestamp: Math.floor(Date.now() / 1000),
+      click_action: 'HOME',
+      activation: {
+        type: 'protocol',
+        launch: 'shiru://home'
+      }
+    })
+  } catch (e) {
+    debug('backlog paused inbox notify failed', e)
+  }
 }

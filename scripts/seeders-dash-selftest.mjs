@@ -16,9 +16,9 @@ const fn = /const trackerSeeders = (\(total\) => \(.*\))\n/.exec(src)
 assert.ok(fn, 'the row has its trackerSeeders')
 // eslint-disable-next-line no-new-func
 const trackerSeeders = new Function(`return ${fn[1]}`)()
-assert.equal(trackerSeeders(0), '—', 'no tracker has answered (the engine gives 0): a dash')
-assert.equal(trackerSeeders(undefined), '—')
-assert.equal(trackerSeeders(null), '—')
+assert.equal(trackerSeeders(0), '-', 'no tracker has answered (the engine gives 0): a dash')
+assert.equal(trackerSeeders(undefined), '-')
+assert.equal(trackerSeeders(null), '-')
 assert.equal(trackerSeeders(12), '12')
 
 assert.match(src, /<span class='adv-label adv-after'>of \{trackerSeeders\(data\.totalSeeders\)\}<\/span>/, 'the Seeders cell uses it')

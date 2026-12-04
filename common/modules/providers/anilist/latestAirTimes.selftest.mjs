@@ -33,14 +33,39 @@ await t('Chiikawa counts 382 aired once its newest dates are filled in, oldest f
   assert.equal(media.airingSchedule.pageInfo.hasNextPage, true)
 })
 
-await t('a show with a next date, or whose dates fit on one page, is not asked about', async () => {
+await t('a show with a next date, or whose dates fit on one page, or a finished show with known episodes, is not asked about', async () => {
   const withNext = { ...chiikawa(), id: 21, nextAiringEpisode: { episode: 1181, airingAt: LAST_AT + WEEK } }
   const short = { ...chiikawa(), id: 5, airingSchedule: { pageInfo: { hasNextPage: false }, nodes: [{ episode: 1, airingAt: at(1) }] } }
   const old = { ...chiikawa(), id: 6, airingSchedule: { nodes: [{ episode: 1, airingAt: at(1) }] } }
+  const finished = { ...chiikawa(), id: 64, status: 'FINISHED', episodes: 64, airingSchedule: { pageInfo: { hasNextPage: true }, nodes: range(1, 25).map(ep => ({ episode: ep, airingAt: at(ep) })) } }
   let asked = 0
-  await fillLatestAirTimes({ data: { Page: { media: [withNext, short, old] } } }, async () => { asked++; return {} })
+  await fillLatestAirTimes({ data: { Page: { media: [withNext, short, old, finished] } } }, async () => { asked++; return {} })
   assert.equal(asked, 0)
   assert.equal(resolveAiredCount(withNext), 1180)
+  assert.equal(resolveAiredCount(finished), 64)
+})
+
+await t('duplicate media IDs across custom lists are queried once and all copies updated', async () => {
+  const copy1 = chiikawa()
+  const copy2 = chiikawa()
+  const asked = []
+  await fillLatestAirTimes({
+    data: { MediaListCollection: { lists: [{ entries: [{ media: copy1 }] }, { entries: [{ media: copy2 }] }] } }
+  }, async (q) => { asked.push(q); return { data: newest(140842, 382, at) } })
+  assert.equal(asked.length, 1)
+  assert.equal(asked[0].match(/mediaId: 140842/g)?.length, 1)
+  assert.equal(resolveAiredCount(copy1), 382)
+  assert.equal(resolveAiredCount(copy2), 382)
+})
+
+await t('a rate-limit or failed batch stops remaining batches instead of hammering AniList', async () => {
+  const shows = range(1, 23).map(id => ({ ...chiikawa(), id }))
+  let asked = 0
+  await fillLatestAirTimes({ data: { Page: { media: shows } } }, async () => {
+    asked++
+    return { errors: [{ message: 'Too Many Requests.' }], data: null }
+  })
+  assert.equal(asked, 1)
 })
 
 await t('the user\'s lists are filled too, many shows in batches of ' + SHOWS_PER_REQUEST, async () => {
@@ -71,13 +96,24 @@ await t('the query names only numbers', () => {
   assert.equal(latestAirTimesQuery(['12', 3]), 'query { m12: Page(page: 1, perPage: 25) { airingSchedules(mediaId: 12, sort: TIME_DESC) { episode, airingAt } } m3: Page(page: 1, perPage: 25) { airingSchedules(mediaId: 3, sort: TIME_DESC) { episode, airingAt } } }')
 })
 
-await t('the client seam asks through the client\'s own request, without its default sort', async () => {
-  const media = chiikawa()
+await t('the client seam asks through the client\'s own request, without its default sort, and reuses its cache on repeat calls', async () => {
+  const media1 = chiikawa()
+  const media2 = chiikawa()
   const calls = []
   const client = { alRequest: async (q, v) => { calls.push(v); return { data: newest(140842, 382, at) } } }
-  await withLatestAirTimes(client, { data: { Page: { media: [media] } } })
+  await withLatestAirTimes(client, { data: { Page: { media: [media1] } } })
   assert.deepEqual(calls, [{ sort: 'OMIT' }])
-  assert.equal(resolveAiredCount(media), 382)
+  assert.equal(resolveAiredCount(media1), 382)
+  await withLatestAirTimes(client, { data: { Page: { media: [media2] } } })
+  assert.equal(calls.length, 1, 'second call reused cached latest air times without another AniList request')
+  assert.equal(resolveAiredCount(media2), 382)
+})
+
+await t('empty airingSchedules: [] does not cache stale page-1 nodes', async () => {
+  const m = chiikawa()
+  const cache = new Map()
+  await fillLatestAirTimes({ data: { Page: { media: [m] } } }, async () => ({ data: { m140842: { airingSchedules: [] } } }), { cache })
+  assert.equal(cache.size, 0, 'empty airingSchedules must not store truncated page-1 nodes in cache')
 })
 
 console.log(`latestAirTimes selftest: ${passed} passed`)

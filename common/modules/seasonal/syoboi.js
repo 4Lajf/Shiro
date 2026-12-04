@@ -5,7 +5,7 @@
  * maps the shows. syoboiCore.js has the rules; nothing is read while the server is not connected.
  */
 import { writable } from 'simple-store-svelte'
-import { releaseIndexConnectedBase } from '@/modules/seasonal/grab/releaseIndexClient.js'
+import { scheduleMetadataBase } from '@/modules/seasonal/grab/releaseIndexClient.js'
 import { createServedSyoboi } from './syoboiCore.js'
 import Debug from 'debug'
 const debug = Debug('ui:syoboi')
@@ -14,7 +14,7 @@ const debug = Debug('ui:syoboi')
 export const syoboiByMedia = writable({})
 
 const served = createServedSyoboi({
-  base: releaseIndexConnectedBase,
+  base: scheduleMetadataBase,
   fetchFile: (base) => fetch(`${base}/syoboi.json`, { headers: { accept: 'application/json' } }),
   // Shows set by another screen (a showcase's made-up case) stay.
   publish: (byMedia) => { syoboiByMedia.value = { ...syoboiByMedia.value, ...byMedia } },

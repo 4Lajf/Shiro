@@ -19,9 +19,17 @@
   import { toast } from 'svelte-sonner'
   import Helper from '@/modules/providers/helper.js'
   import CustomDropdown from '@/components/CustomDropdown.svelte'
+  import SelectMenu from '@/components/SelectMenu.svelte'
   import { BookUser, Type, Leaf, CalendarRange, MonitorPlay, MonitorUp, MonitorX, Tv, ArrowDownWideNarrow, Filter, FilterX, X, Tags, Hash, SlidersHorizontal, Eye, EyeOff, Hourglass, Mic, ImageUp, Search, Grid3X3, Grid2X2 } from 'lucide-svelte'
 
   const MY_ANIME_STATUSES = ['CURRENT', 'COMPLETED', 'DROPPED', 'PAUSED', 'REPEATING']
+  const SEASON_OPTIONS = [
+    { value: '', label: 'Any', empty: true },
+    { value: 'WINTER', label: 'Winter' },
+    { value: 'SPRING', label: 'Spring' },
+    { value: 'SUMMER', label: 'Summer' },
+    { value: 'FALL', label: 'Fall' }
+  ]
 
   export let clearNow
   export let search
@@ -208,11 +216,29 @@
   function toArray(value) {
     return Array.isArray(value) ? value : value ? [value] : []
   }
+
+  $: sortMenuOptions = [
+    { value: search.sort === 'TRENDING_DESC' ? 'TRENDING_DESC' : '', label: 'Trending' },
+    { value: 'POPULARITY_DESC', label: 'Popularity' },
+    { value: 'TITLE_ROMAJI', label: 'Title' },
+    { value: 'SCORE_DESC', label: 'Score' },
+    { value: 'SEARCH_MATCH', label: 'Relevance' },
+    { value: 'START_DATE_DESC', label: 'Release Date' },
+    ...(search.userList && search.title && !search.missedList
+      ? [
+          ...(search.completedList ? [{ value: 'FINISHED_ON_DESC', label: 'Completed Date' }] : []),
+          ...(!search.planningList ? [{ value: 'STARTED_ON_DESC', label: 'Start Date' }] : []),
+          { value: 'UPDATED_TIME_DESC', label: 'Last Updated' },
+          ...(!search.completedList && !search.planningList ? [{ value: 'PROGRESS_DESC', label: 'Your Progress' }] : []),
+          ...(search.completedList || search.droppedList ? [{ value: 'USER_SCORE_DESC', label: 'Your Score' }] : [])
+        ]
+      : [])
+  ]
 </script>
 
-<form class='container-fluid px-md-10 bg-dark position-sticky top-0 search-container z-40' class:px-10={search.fileEdit} class:px-md-50={!search.fileEdit} class:pt-20={!search.fileEdit} class:mt-20={!SUPPORTS.isAndroid && !search.fileEdit} class:mt-md-0={!SUPPORTS.isAndroid && !search.fileEdit} class:bg-very-dark={search.fileEdit} style:--container-color={search.fileEdit ? 'var(--dark-color-dim)' : 'var(--dark-color)'} on:input bind:this={form}>
+<form class='container-fluid px-md-10 bg-dark position-sticky top-0 search-container z-40' class:px-10={search.fileEdit} class:px-md-50={!search.fileEdit} class:pt-28px={!SUPPORTS.isAndroid && !search.fileEdit} class:pt-20={SUPPORTS.isAndroid && !search.fileEdit} class:mt-20={!SUPPORTS.isAndroid && !search.fileEdit} class:mt-md-0={!SUPPORTS.isAndroid && !search.fileEdit} class:bg-very-dark={search.fileEdit} style:--container-color={search.fileEdit ? 'var(--dark-color-dim)' : 'var(--dark-color)'} on:input bind:this={form}>
   <div class='row'>
-    <div class='col-lg col-4 p-10 d-flex flex-column justify-content-end' class:d-advanced-title={advancedSearch}>
+    <div class='col-lg col-sm-4 col-6 p-10 d-flex flex-column justify-content-end' class:d-advanced-title={advancedSearch}>
       <div class='pb-10 font-weight-semi-bold d-flex align-items-center {advancedSearch} font-scale-24'>
         <Type class='mr-10 block-scale-30'/>
         <div>Title</div>
@@ -222,95 +248,87 @@
         <input
           bind:this={searchTextInput}
           type='search'
-          class='form-control bg-dark-light text-capitalize pl-35 rounded-1 text-truncate'
+          class='form-control bg-dark-light text-capitalize pl-35 rounded-1 text-truncate title-input'
           autocomplete='off'
           spellcheck='false'
           bind:value={search.search}
           data-option='search'
           disabled={search.disableSearch}
-          placeholder='Any'/>
+          placeholder='Search anime…'/>
       </div>
     </div>
-    <div class='col-lg col-4 p-10 z-4 d-flex {advancedSearch} flex-column justify-content-end'>
+    <div class='col-lg col-sm-4 col-6 p-10 z-4 d-flex {advancedSearch} flex-column justify-content-end'>
       <div class='pb-10 font-weight-semi-bold d-flex align-items-center font-scale-24'>
         <Hash class='mr-10 block-scale-30'/>
         <div>Genres</div>
       </div>
       <div class='input-group' title={(!Helper.isAniAuth() && Helper.isUserSort(search)) ? 'Cannot use with sort: ' + sortOptions[search.sort] : ''}>
-        <CustomDropdown id={`tags-input`} bind:form headers={searchTags.headers} options={[...toArray(genreList), ...toArray(tagList)]} bind:value={searchTags.tags} bind:altValue={searchTags.tags_not} constrainAlt={false} disabled={search.disableSearch || (!Helper.isAniAuth() && Helper.isUserSort(search))}/>
+        <CustomDropdown id={`tags-input`} bind:form headers={searchTags.headers} options={[...toArray(genreList), ...toArray(tagList)]} bind:value={searchTags.tags} bind:altValue={searchTags.tags_not} constrainAlt={false} placeholder='Any genre' disabled={search.disableSearch || (!Helper.isAniAuth() && Helper.isUserSort(search))}/>
       </div>
     </div>
-    <div class='col-lg col-4 p-10 z-4 d-none {advancedSearch} flex-column justify-content-end' class:d-flex={!search.scheduleList}>
+    <div class='col-lg col-sm-4 col-12 p-10 z-4 d-none {advancedSearch} flex-column justify-content-end' class:d-flex={!search.scheduleList}>
       <div class='pb-10 font-weight-semi-bold d-flex align-items-center font-scale-24'>
         <CalendarRange class='mr-10 block-scale-30'/>
         <div>Season</div>
       </div>
       <div class='d-flex align-items-center'>
         <div class='input-group'>
-          <select class='form-control bg-dark-light border-right-dark radius-right-0' required bind:value={search.season} disabled={search.disableSearch}>
-            <option value selected>Any</option>
-            <option value='WINTER'>Winter</option>
-            <option value='SPRING'>Spring</option>
-            <option value='SUMMER'>Summer</option>
-            <option value='FALL'>Fall</option>
-          </select>
+          <SelectMenu
+            variant='control'
+            class='bg-dark-light border-right-dark radius-right-0'
+            label='Season'
+            placeholder='Season'
+            options={SEASON_OPTIONS}
+            value={search.season || ''}
+            disabled={search.disableSearch}
+            on:change={(event) => {
+              search.season = event.detail
+              form?.dispatchEvent(new Event('input', { bubbles: true }))
+            }}
+          />
         </div>
         <div class='input-group'>
-          <CustomDropdown id={`year-input`} class='radius-left-0' bind:form options={Array.from({ length: currentYear - 1940 + 2 }, (_, i) => currentYear + 1 - i)} bind:value={search.year} arrayValue={false} displaySize={40} bind:disabled={search.disableSearch}/>
+          <CustomDropdown id={`year-input`} class='radius-left-0' bind:form options={Array.from({ length: currentYear - 1940 + 2 }, (_, i) => currentYear + 1 - i)} bind:value={search.year} arrayValue={false} displaySize={40} placeholder='Year' bind:disabled={search.disableSearch}/>
         </div>
       </div>
     </div>
-    <div class='col p-10 z-3 d-flex {advancedSearch} flex-column justify-content-end'>
+    <div class='col-sm col-6 p-10 z-3 d-flex {advancedSearch} flex-column justify-content-end'>
       <div class='pb-10 font-weight-semi-bold d-flex align-items-center font-scale-24'>
         <Tv class='mr-10 block-scale-30'/>
         <div>Format</div>
       </div>
       <div class='input-group'>
-        <CustomDropdown id={`format-input`} bind:form options={{ TV: 'TV Show', MOVIE: 'Movie', TV_SHORT: 'TV Short', SPECIAL: 'Special', OVA: 'OVA', ONA: 'ONA' }} bind:value={search.format} bind:altValue={search.format_not} bind:disabled={search.disableSearch}/>
+        <CustomDropdown id={`format-input`} bind:form options={{ TV: 'TV Show', MOVIE: 'Movie', TV_SHORT: 'TV Short', SPECIAL: 'Special', OVA: 'OVA', ONA: 'ONA' }} bind:value={search.format} bind:altValue={search.format_not} placeholder='Any format' bind:disabled={search.disableSearch}/>
       </div>
     </div>
-    <div class='col p-10 z-2 d-none {advancedSearch} flex-column justify-content-end' class:d-flex={!search.scheduleList}>
+    <div class='col-sm col-6 p-10 z-2 d-none {advancedSearch} flex-column justify-content-end' class:d-flex={!search.scheduleList}>
       <div class='pb-10 font-weight-semi-bold d-flex align-items-center font-scale-24'>
         <MonitorPlay class='mr-10 block-scale-30'/>
         <div>Status</div>
       </div>
       <div class='input-group'>
-        <CustomDropdown id={`status-input`} bind:form options={{ RELEASING: 'Releasing', FINISHED: 'Finished', NOT_YET_RELEASED: 'Not Yet Released', CANCELLED: 'Cancelled' }} bind:value={search.status} bind:altValue={search.status_not} bind:disabled={search.disableSearch}/>
+        <CustomDropdown id={`status-input`} bind:form options={{ RELEASING: 'Releasing', FINISHED: 'Finished', NOT_YET_RELEASED: 'Not Yet Released', CANCELLED: 'Cancelled' }} bind:value={search.status} bind:altValue={search.status_not} placeholder='Any status' bind:disabled={search.disableSearch}/>
       </div>
     </div>
-    <div class='col p-10 d-none {advancedSearch} flex-column justify-content-end' class:d-flex={!search.scheduleList}>
+    <div class='col-sm col-12 p-10 d-none {advancedSearch} flex-column justify-content-end' class:d-flex={!search.scheduleList}>
       <div class='pb-10 font-weight-semi-bold d-flex align-items-center font-scale-24'>
         <ArrowDownWideNarrow class='mr-10 block-scale-30'/>
         <div>Sort</div>
       </div>
       <div class='input-group'>
-        <select class='form-control bg-dark-light' required bind:value={search.sort} on:change={clearTags} disabled={search.disableSearch}>
-          {#if search.sort !== 'TRENDING_DESC'}
-            <option value selected>Trending</option>
-          {:else}
-            <option value='TRENDING_DESC' selected>Trending</option>
-          {/if}
-          <option value='POPULARITY_DESC'>Popularity</option>
-          <option value='TITLE_ROMAJI'>Title</option>
-          <option value='SCORE_DESC'>Score</option>
-          <option value='SEARCH_MATCH'>Relevance</option>
-          <option value='START_DATE_DESC'>Release Date</option>
-          {#if search.userList && search.title && !search.missedList}
-            {#if search.completedList}
-              <option value='FINISHED_ON_DESC'>Completed Date</option>
-            {/if}
-            {#if !search.planningList}
-              <option value='STARTED_ON_DESC'>Start Date</option>
-            {/if}
-            <option value='UPDATED_TIME_DESC'>Last Updated</option>
-            {#if !search.completedList && !search.planningList}
-              <option value='PROGRESS_DESC'>Your Progress</option>
-            {/if}
-            {#if search.completedList || search.droppedList}
-              <option value='USER_SCORE_DESC'>Your Score</option>
-            {/if}
-          {/if}
-        </select>
+        <SelectMenu
+          variant='control'
+          class='bg-dark-light'
+          label='Sort'
+          options={sortMenuOptions}
+          value={search.sort || ''}
+          disabled={search.disableSearch}
+          on:change={(event) => {
+            search.sort = event.detail
+            clearTags()
+            form?.dispatchEvent(new Event('input', { bubbles: true }))
+          }}
+        />
       </div>
     </div>
     <div class='col-auto p-10 d-none d-advanced-search-toggle'>
@@ -378,7 +396,8 @@
        jump when the first tag appears (owner 2026-11-02). -->
   <div class='w-full px-10 d-flex align-items-center search-tags-row'>
     <form class='min-w-0'>
-      <div class='not-reactive' role='button' tabindex='0'>
+      <!-- Not a stop for the remote: this wrapper does nothing itself, and Left from a filter tag landed on it (review of 3 Dec). -->
+      <div class='not-reactive'>
         {#if sanitisedSearch?.length}
           {@const filteredBadges = sanitisedSearch.filter(badge => badge.key !== 'hideStatus' && badge.key !== 'showStatus' && (search.userList || badge.key !== 'title'))}
           <div class='d-flex flex-wrap flex-row align-items-center'>
@@ -389,10 +408,10 @@
             {@const matchingBadges = filteredBadges.filter(badge => badge.key === key)}
             {#each matchingBadges as badge}
               {#if badge.key === key && (badge.key !== 'hideStatus' && badge.key !== 'showStatus' && (search.userList || badge.key !== 'title')) && !(badge.key === 'sort' && badge.value === 'TRENDING_DESC')}
-                <div use:click={() => removeBadge(badge)} class='badge border-0 py-5 px-10 text-capitalize mr-10 text-white text-nowrap d-flex align-items-center my-2' style='max-width: 60vw' class:bg-dark-light={!badge.key.includes('_not')} class:bg-danger-very-dim={badge.key.includes('_not')}>
+                <div use:click={() => removeBadge(badge)} title='Remove Filter' class='badge border-0 py-5 px-10 text-capitalize mr-10 text-white text-nowrap d-flex align-items-center my-2' style='max-width: 60vw' class:bg-dark-light={!badge.key.includes('_not')} class:bg-danger-very-dim={badge.key.includes('_not')}>
                   <svelte:component this={badge.key === 'genre' ? genreIcons[badge.value] || badgeDisplayNames[badge.key] : badgeDisplayNames[badge.key]} class='mr-5 square-scale-18'/>
                   <span class='text-truncate'>{badge.key === 'sort' ? getSortDisplayName(badge.value) : (badge.key === 'format' || badge.key === 'format_not') ? getFormatDisplayName(badge.value) : (badge.key === 'hideMyAnime' ? 'Hide My Anime' : badge.key === 'showMyAnime' ? 'Show My Anime' : badge.key === 'hideSubs' ? 'Dubbed' : ('' + badge.value).replace(/_/g, ' ').toLowerCase())}</span>
-                  <button on:click={() => removeBadge(badge)} class='pointer bg-transparent border-0 icon text-white position-relative pl-0 pr-0 pt-0 x-filter d-flex align-items-center z-1' type='button' title='Remove Filter'><X size='1.3rem' strokeWidth='3'/></button>
+                  <button on:click={() => removeBadge(badge)} class='pointer bg-transparent border-0 icon text-white position-relative pl-0 pr-0 pt-0 x-filter d-flex align-items-center z-1' type='button' tabindex='-1'><X size='1.3rem' strokeWidth='3'/></button>
                 </div>
               {/if}
             {/each}
@@ -434,6 +453,20 @@
     max-width: 2rem;
     margin-left: 1.5rem;
   }
+  /* A touch screen: a filter tag is a finger's height and always shows its remove cross, as a finger has no hover to
+     reveal it (they were 21 px tall on a phone with no visible way to remove them; review of 3 Dec). */
+  @media (pointer: coarse) {
+    .badge {
+      min-height: 4rem;
+      /* The filter tag text was 10 pixels on a phone (review of 4 Dec). */
+      font-size: 1.3rem;
+    }
+    .badge .x-filter {
+      opacity: 0.85;
+      max-width: 2rem;
+      margin-left: 0.8rem;
+    }
+  }
 
   form.search-container::after {
     content: '';
@@ -447,14 +480,15 @@
     z-index: 1;
   }
 
+  .title-input::placeholder {
+    text-transform: none;
+  }
+
   input:not(:focus):invalid {
     box-shadow: 0 0 0 0.2rem var(--danger-color) !important;
   }
-  select.form-control:invalid {
-    color: var(--dm-input-placeholder-text-color);
-  }
 
-  @media (max-width: 768px), (max-height: 450px), (max-width: 1000px) and (max-height: 540px) {
+  @media (max-width: 768px), (max-height: 450px), (max-width: 1000px) and (max-height: 540px), (hover: none) and (pointer: none) {
     .d-advanced-title {
       flex-basis: 0;
       flex-grow: 1;
@@ -466,6 +500,51 @@
     }
     .d-advanced-search-toggle {
       display: flex !important;
+    }
+  }
+  /* A TV folds the filters behind their button as a narrow window does: at 1920 pixels its page still holds only a narrow
+     window's worth of rem (css.css :root.tv), and the six filters were cut to "Se..." (TV look of 3 Dec). */
+  :global(:root.tv) .d-advanced-title { flex-basis: 0; flex-grow: 1; max-width: 100%; min-width: 20rem !important; }
+  :global(:root.tv) .d-advanced-search { display: none !important; }
+  :global(:root.tv) .d-advanced-search-toggle { display: flex !important; }
+  /* A TV: the search bar scrolls away with the page, so it never covers the poster the remote is on (it hid its top and ring). */
+  :global(:root.tv) .search-container { position: static !important; }
+  /* A TV: no shade under the search bar, since nothing scrolls beneath it there; it hung as a dark band across the posters
+     with Advanced Search open (review of 3 Dec). */
+  :global(:root.tv) form.search-container::after { display: none; }
+  /* A TV with Advanced Search open: three filters to a row, so each keeps room for its words (all six on one row cut Year
+     down to its arrow; look of 3 Dec). */
+  :global(:root.tv) .search-container > .row > .col-lg:not(.d-advanced-title),
+  :global(:root.tv) .search-container > .row > .col-sm {
+    flex: 0 0 33.333%;
+    max-width: 33.333%;
+    min-width: 0;
+  }
+  @media (hover: none) and (pointer: none) {
+    .search-container > .row > .col-lg:not(.d-advanced-title),
+    .search-container > .row > .col-sm {
+      flex: 0 0 33.333%;
+      max-width: 33.333%;
+      min-width: 0;
+    }
+  }
+  /* A phone: the field and its five buttons stay on one row (the last button went to a row of its own at a phone's text size). */
+  @media (max-width: 575px) {
+    .col-auto {
+      padding-left: 0.2rem !important;
+      padding-right: 0.2rem !important;
+    }
+    /* The row keeps the page's side margin: its last button touched the screen's edge. */
+    .search-container > .row {
+      margin-left: 0;
+      margin-right: 0;
+    }
+    /* The last button ends as far from the right edge as the field starts from the left (it was 2 pixels; review of 4 Dec). */
+    .search-container > .row > .col-auto:last-child {
+      padding-right: 1rem !important;
+    }
+    .d-advanced-title {
+      min-width: 14rem !important;
     }
   }
 </style>

@@ -9,12 +9,20 @@ export function storedVolume (stored) {
   return stored != null && stored !== '' && Number.isFinite(value) ? value : 1
 }
 
+const pendingVolumeFlushers = new Set()
+
+/** Immediately flushes any pending debounced volume persistence before app close. */
+export function flushVolumeSettings () {
+  for (const flush of [...pendingVolumeFlushers]) flush()
+}
+
 export default class Volume {
   #store
   #audioCtx = null
   #source = null
   #gainNode = null
   #volumeTimeout
+  #settingsSyncTimer = null
   #boostResetTimer = null
 
   constructor() {
@@ -27,7 +35,7 @@ export default class Volume {
     this.wheelAccumulator = 0
     this.boostCount = 0
     this.#store = writable(this.#snapshot())
-    this.#syncSettings()
+    settings.value.volume = String(this.level || 0)
   }
 
   #snapshot() {
@@ -46,9 +54,21 @@ export default class Volume {
     this.#store.set(this.#snapshot())
   }
 
+  #flushPendingSettings = () => {
+    if (!this.#settingsSyncTimer) return
+    clearTimeout(this.#settingsSyncTimer)
+    this.#settingsSyncTimer = null
+    pendingVolumeFlushers.delete(this.#flushPendingSettings)
+    settings.set(settings.value)
+  }
+
   #syncSettings() {
     settings.value.volume = String(this.level || 0)
-    settings.set(settings.value)
+    // Debounce global settings store notification so volume drags/wheel ticks do not wake all $settings subscribers every step.
+    clearTimeout(this.#settingsSyncTimer)
+    pendingVolumeFlushers.add(this.#flushPendingSettings)
+    this.#settingsSyncTimer = setTimeout(this.#flushPendingSettings, 300)
+    this.#settingsSyncTimer.unref?.()
   }
 
   #historyKey(media) {

@@ -34,6 +34,12 @@
 
 <style>
   .placed-link {
+    display: inline-flex;
+    align-items: center;
+    height: auto;
+    font-size: inherit;
+    line-height: inherit;
+    border: 0;
     text-decoration: underline;
     text-underline-offset: 0.2em;
   }

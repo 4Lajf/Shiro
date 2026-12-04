@@ -19,6 +19,28 @@ const NOTES = [
   '- Showcase fix, made up for the UI Kit'
 ].join('\n')
 
+const LONG_NOTES = [
+  '## Features',
+  '- Faster episode search and release ranking on startup',
+  '- Redesigned poster reason pop-ups with viewport clamping',
+  '- Danger action buttons on file deletion confirmations',
+  '- Live scene filter and grouped navigation in the UI Kit',
+  '- Improved Watch Together host transfer handling',
+  '',
+  '## Fixes',
+  '- Fixed sidebar navigation items stretching to full height',
+  '- Fixed release card headers wrapping on narrow viewports',
+  '- Fixed keyboard focus rings showing on mouse clicks',
+  '- Fixed stale download badges lingering after watching',
+  '- Fixed temporary folder warning spacing on compact screens',
+  '- Fixed episode list scroll position on long-running shows',
+  '',
+  '## New Contributors',
+  '- @example made their first contribution in #999',
+  '',
+  '**Full Changelog**: https://github.com/4Lajf/Shiru/compare/v9.0.0...v9.1.0'
+].join('\n')
+
 /** The release notes of one made-up update. @param {string} version @param {Record<string, any>} [o] */
 const notes = (version, o = {}) => ({ entry: release(version, NOTES), preVersion: null, nightlies: [], ...o })
 
@@ -31,6 +53,7 @@ const never = () => new Promise(() => {})
  */
 export const UPDATE_WINDOW_STATES = [
   { id: 'stable', label: 'Stable update', kit: () => ({ version: '9.1.0', current: '9.0.0', changelog: notes('9.1.0') }) },
+  { id: 'long-notes', label: 'Long release notes', kit: () => ({ version: '9.1.0', current: '9.0.0', changelog: { entry: release('9.1.0', LONG_NOTES), preVersion: null, nightlies: [] } }) },
   {
     id: 'nightly',
     label: 'Nightly from stable',

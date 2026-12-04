@@ -122,7 +122,7 @@
     </div>
     <p class='font-size-12 my-0 mr-40' class:mr-80={notification.hash || resolvedHash}>{notification.message}</p>
     <div class='d-flex justify-content-between align-items-center mt-5'>
-      <p class='font-size-10 text-muted my-0'>{since(new Date(notification.timestamp * 1_000))}</p>
+      <p class='font-size-10 text-muted my-0 text-nowrap'>{since(new Date(notification.timestamp * 1_000))}</p>
       <div class='badge-container'>
         {#if announcement}
           <span class='badge text-dark bg-duodenary mr-5'>Announcement</span>
@@ -171,7 +171,6 @@
   }
   .scale {
     transition: transform .2s ease;
-    will-change: transform;
   }
   .scale:hover {
     transform: scale(1.02);

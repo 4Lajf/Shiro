@@ -1,0 +1,257 @@
+<script>
+  import { createEventDispatcher, tick } from 'svelte'
+  import { Clock, ChevronDown } from 'lucide-svelte'
+  import { popover } from '@/modules/lib/popover.js'
+
+  /** A 24-hour time field (`HH:MM`) with Shiru's own popover picker, replacing the native OS `<input type="time">`. */
+  export let value = '00:00'
+  export let id = undefined
+  export let label = 'Time'
+  export let disabled = false
+  let className = ''
+  export { className as class }
+
+  const dispatch = createEventDispatcher()
+  const HOURS = Array.from({ length: 24 }, (_, i) => i)
+  const MINUTES = Array.from({ length: 60 }, (_, i) => i)
+  const pad = (n) => String(n).padStart(2, '0')
+
+  function parse (str) {
+    const match = /^(\d{1,2}):(\d{2})$/.exec(String(str || '').trim())
+    if (!match) return { hour: 0, minute: 0 }
+    const hour = Math.max(0, Math.min(23, Number(match[1]) || 0))
+    const minute = Math.max(0, Math.min(59, Number(match[2]) || 0))
+    return { hour, minute }
+  }
+
+  let open = false
+  /** @type {HTMLButtonElement} */
+  let main
+  /** @type {HTMLElement} */
+  let hourList
+  /** @type {HTMLElement} */
+  let minuteList
+
+  $: parsed = parse(value)
+  $: formatted = `${pad(parsed.hour)}:${pad(parsed.minute)}`
+
+  async function openPicker () {
+    if (disabled) return
+    open = true
+    await tick()
+    hourList?.querySelector('.chosen')?.scrollIntoView({ block: 'center' })
+    minuteList?.querySelector('.chosen')?.scrollIntoView({ block: 'center' })
+    // The keyboard or a TV remote starts on the chosen hour, inside the picker, as the other menus do (look of 3 Dec).
+    const hour = /** @type {HTMLElement | null} */ (hourList?.querySelector('.chosen'))
+    hour?.focus({ preventScroll: true })
+  }
+
+  function close ({ outside = false } = {}) {
+    if (!open) return
+    open = false
+    if (!outside) main?.focus({ preventScroll: true })
+  }
+
+  function setTime (hour, minute) {
+    const next = `${pad(hour)}:${pad(minute)}`
+    if (next !== value) {
+      value = next
+      dispatch('change', next)
+    }
+  }
+</script>
+
+<button
+  bind:this={main}
+  type='button'
+  {id}
+  {disabled}
+  class='time-main not-reactive d-flex align-items-center {className}'
+  class:pointer={!disabled}
+  class:open
+  aria-haspopup='dialog'
+  aria-expanded={open}
+  aria-label='{label}: {formatted}'
+  on:click={() => (open ? close() : openPicker())}
+>
+  <span class='time-icon d-flex flex-shrink-0' aria-hidden='true'><Clock size='1.5rem' /></span>
+  <span class='time-value text-truncate'>{formatted}</span>
+  <span class='time-chevron d-flex flex-shrink-0' aria-hidden='true'><ChevronDown size='1.5rem' /></span>
+</button>
+{#if open}
+  <div class='time-panel' role='dialog' aria-label='{label}: choose a time' use:popover={{ anchor: main, close }}>
+    <div class='time-cols'>
+      <div class='time-col'>
+        <div class='time-head'>Hour</div>
+        <div class='time-list' bind:this={hourList}>
+          {#each HOURS as h (h)}
+            <button
+              type='button'
+              class='time-opt not-reactive pointer'
+              class:chosen={parsed.hour === h}
+              aria-pressed={parsed.hour === h}
+              on:click={() => setTime(h, parsed.minute)}
+            >{pad(h)}</button>
+          {/each}
+        </div>
+      </div>
+      <div class='time-col'>
+        <div class='time-head'>Min</div>
+        <div class='time-list' bind:this={minuteList}>
+          {#each MINUTES as m (m)}
+            <button
+              type='button'
+              class='time-opt not-reactive pointer'
+              class:chosen={parsed.minute === m}
+              aria-pressed={parsed.minute === m}
+              on:click={() => setTime(parsed.hour, m)}
+            >{pad(m)}</button>
+          {/each}
+        </div>
+      </div>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .time-main {
+    gap: .7rem;
+    width: 100%;
+    min-width: 0;
+    height: var(--input-height, 3.2rem);
+    margin: 0;
+    padding: 0 var(--input-horizontal-padding, .8rem);
+    border: 0;
+    border-radius: var(--input-border-radius, .4rem);
+    background-color: var(--dark-color);
+    color: var(--dm-input-text-color, hsl(var(--white-color-hsl)));
+    font-family: inherit;
+    font-size: 1.4rem;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.4;
+    text-align: left;
+    transition: box-shadow .15s ease;
+  }
+  .time-main:not(:disabled):hover {
+    scale: 1;
+    box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.14);
+  }
+  .time-main.open {
+    box-shadow: inset 0 0 0 1px hsla(var(--white-color-hsl), 0.28);
+  }
+  .time-main:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    scale: 1;
+  }
+  .time-icon, .time-chevron {
+    color: hsla(var(--white-color-hsl), 0.48);
+    transition: color .15s ease, rotate .15s ease;
+  }
+  .time-main:not(:disabled):hover .time-icon,
+  .time-main:not(:disabled):hover .time-chevron,
+  .time-main.open .time-icon,
+  .time-main.open .time-chevron {
+    color: hsla(var(--white-color-hsl), 0.9);
+  }
+  .time-main.open .time-chevron {
+    rotate: 180deg;
+  }
+  .time-value {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .time-panel {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 100002;
+    padding: .8rem;
+    border: var(--tip-border);
+    border-color: hsla(var(--white-color-hsl), 0.1);
+    border-radius: .75rem;
+    background: var(--tip-bg);
+    box-shadow: var(--tip-shadow);
+    cursor: auto;
+    user-select: none;
+    transform-origin: top left;
+    animation: time-in .14s cubic-bezier(.2, .8, .2, 1);
+  }
+  .time-panel:global([data-side='top']) {
+    transform-origin: bottom left;
+    animation-name: time-in-up;
+  }
+  @keyframes time-in {
+    from { opacity: 0; transform: translateY(-.4rem) scale(.98); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes time-in-up {
+    from { opacity: 0; transform: translateY(.4rem) scale(.98); }
+    to { opacity: 1; transform: none; }
+  }
+  .time-cols {
+    display: grid;
+    grid-template-columns: 6.4rem 6.4rem;
+    gap: .6rem;
+  }
+  .time-col {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .time-head {
+    padding: .2rem 0 .5rem;
+    font-size: 1.05rem;
+    font-weight: 700;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    text-align: center;
+    color: hsla(var(--white-color-hsl), 0.45);
+  }
+  .time-list {
+    display: flex;
+    flex-direction: column;
+    gap: .2rem;
+    height: 22rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: .2rem;
+  }
+  .time-opt {
+    flex-shrink: 0;
+    height: 3.1rem;
+    padding: 0;
+    border: 0;
+    border-radius: .45rem;
+    background: transparent;
+    color: hsla(var(--white-color-hsl), 0.82);
+    font-family: inherit;
+    font-size: 1.35rem;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    transition: background-color .1s ease, color .1s ease;
+  }
+  .time-opt:hover {
+    scale: 1;
+    background: hsla(var(--white-color-hsl), 0.1);
+    color: hsl(var(--white-color-hsl));
+  }
+  .time-opt.chosen, .time-opt.chosen:hover {
+    background: hsl(var(--white-color-hsl));
+    color: hsl(var(--dark-color-hsl));
+    font-weight: 700;
+  }
+  /* On a touch screen each hour and minute is a full finger's height, so a thumb picks the one it means (review of 4 Dec). */
+  @media (pointer: coarse) {
+    .time-opt {
+      height: var(--button-height);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .time-panel {
+      animation: none;
+    }
+  }
+</style>

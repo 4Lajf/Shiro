@@ -1,0 +1,602 @@
+/**
+ * Pure Node.js streaming seed importer and O(1) byte-offset lookup store for Shiru's embedded
+ * local index server. Uses Node 22+/24+ native `zlib.createZstdDecompress` and a minimal
+ * streaming USTAR/GNU/PAX tar reader — zero external binaries, zero hardcoded remote URLs.
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import zlib from 'node:zlib'
+import crypto from 'node:crypto'
+import { Readable } from 'node:stream'
+
+const HEX40 = /^[0-9a-f]{40}$/i
+const ANSWERS_REL = 'live/serve/live/episode-answers.jsonl'
+
+/**
+ * Validate a remote manifest/seed URL. Allows `https:` always, and `http:` only for loopback
+ * (used by local tests or self-hosted mirrors).
+ * @param {string} raw
+ * @returns {string}
+ */
+export function normalizeSeedUrl (raw) {
+  const text = String(raw || '').trim()
+  if (!text) return ''
+  try {
+    const u = new URL(text)
+    if (u.protocol === 'https:') return u.toString()
+    if (u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '::1')) {
+      return u.toString()
+    }
+    return ''
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * Minimal pure-JS streaming POSIX/USTAR/GNU/PAX tar extractor.
+ * Extracts only whitelisted relative paths inside `outDir`, rejecting any path traversal.
+ * @param {AsyncIterable<Buffer>} stream
+ * @param {string} outDir
+ * @param {Set<string>} [wanted]
+ * @param {{ signal?: AbortSignal }} [opts]
+ */
+export async function extractTarStream (stream, outDir, wanted = new Set([ANSWERS_REL]), opts = {}) {
+  const rootDir = path.resolve(outDir)
+  let buf = Buffer.alloc(0)
+  let currentFile = null
+  let remaining = 0
+  let pad = 0
+  let nextLongName = null
+  let nextPaxPath = null
+  const extracted = []
+  const tempFiles = new Set()
+
+  const normalizeRel = (p) => String(p || '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '')
+
+  const openTarget = (rel) => {
+    const segments = rel.split('/').filter(Boolean)
+    if (!segments.length || segments.some((s) => s === '..' || s === '.')) {
+      throw new Error(`Refusing unsafe archive path: ${rel}`)
+    }
+    const dest = path.resolve(rootDir, ...segments)
+    if (!dest.startsWith(rootDir + path.sep) && dest !== rootDir) {
+      throw new Error(`Refusing archive path outside target directory: ${rel}`)
+    }
+    fs.mkdirSync(path.dirname(dest), { recursive: true })
+    const tmp = `${dest}.tmp.${process.pid}.${Date.now()}`
+    tempFiles.add(tmp)
+    return { rel, dest, tmp, ws: fs.createWriteStream(tmp) }
+  }
+
+  const closeTarget = async (target) => {
+    if (!target) return
+    await new Promise((resolve, reject) => {
+      target.ws.on('error', reject)
+      target.ws.end(resolve)
+    })
+    fs.renameSync(target.tmp, target.dest)
+    tempFiles.delete(target.tmp)
+    extracted.push(target.rel)
+  }
+
+  try {
+    for await (const chunk of stream) {
+      if (opts.signal?.aborted) throw new Error('Seed import cancelled')
+      buf = buf.length ? Buffer.concat([buf, chunk]) : chunk
+
+      while (buf.length > 0) {
+        if (remaining > 0) {
+          const take = Math.min(remaining, buf.length)
+          const slice = buf.subarray(0, take)
+          buf = buf.subarray(take)
+          remaining -= take
+          if (currentFile?.kind === 'file') {
+            if (!currentFile.ws.write(slice)) {
+              await new Promise((r) => currentFile.ws.once('drain', r))
+            }
+          } else if (currentFile?.kind === 'meta') {
+            currentFile.chunks.push(Buffer.from(slice))
+          }
+          if (remaining === 0) {
+            if (currentFile?.kind === 'file') {
+              await closeTarget(currentFile)
+            } else if (currentFile?.kind === 'meta') {
+              const raw = Buffer.concat(currentFile.chunks).toString('utf8')
+              if (currentFile.type === 'L') {
+                nextLongName = raw.replace(/\0+$/, '')
+              } else if (currentFile.type === 'x') {
+                const m = /\d+ path=([^\n]+)\n/.exec(raw)
+                if (m) nextPaxPath = m[1]
+              }
+            }
+            currentFile = null
+          }
+          continue
+        }
+
+        if (pad > 0) {
+          if (buf.length < pad) break
+          buf = buf.subarray(pad)
+          pad = 0
+          continue
+        }
+
+        if (buf.length < 512) break
+        const header = buf.subarray(0, 512)
+        buf = buf.subarray(512)
+
+        let allZero = true
+        for (let i = 0; i < 512; i++) {
+          if (header[i] !== 0) { allZero = false; break }
+        }
+        if (allZero) continue
+
+        const typeByte = header[156]
+        const type = typeByte === 0 ? '0' : String.fromCharCode(typeByte)
+        const sizeStr = header.subarray(124, 136).toString('ascii').replace(/\0.*$/, '').trim()
+        const size = sizeStr ? parseInt(sizeStr, 8) : 0
+        const nameRaw = header.subarray(0, 100).toString('utf8').replace(/\0.*$/, '')
+        const prefixRaw = header.subarray(345, 500).toString('utf8').replace(/\0.*$/, '')
+        const defaultName = prefixRaw ? `${prefixRaw}/${nameRaw}` : nameRaw
+        const rel = normalizeRel(nextPaxPath || nextLongName || defaultName)
+
+        if (type === 'L' || type === 'x') {
+          currentFile = { kind: 'meta', type, chunks: [] }
+          remaining = size
+          pad = (512 - (size % 512)) % 512
+          continue
+        }
+
+        nextLongName = null
+        nextPaxPath = null
+
+        if ((type === '0' || type === '\0') && wanted.has(rel)) {
+          const target = openTarget(rel)
+          currentFile = { kind: 'file', ...target }
+          if (size === 0) {
+            await closeTarget(target)
+            currentFile = null
+          }
+        } else {
+          currentFile = null
+        }
+        remaining = size
+        pad = (512 - (size % 512)) % 512
+      }
+    }
+    return extracted
+  } catch (err) {
+    if (currentFile?.kind === 'file') {
+      try { currentFile.ws.destroy() } catch {}
+    }
+    for (const tmp of tempFiles) {
+      try { fs.rmSync(tmp, { force: true }) } catch {}
+    }
+    throw err
+  }
+}
+
+/**
+ * Scan `episode-answers.jsonl` in one streaming pass and write an O(1) byte-offset index:
+ * `{ "<anilistId>:<episode>": [offset, byteLength] }` (latest record with rows wins).
+ */
+export async function buildAnswersIndex (answersPath, indexPath, { onProgress = null, signal = null } = {}) {
+  const map = Object.create(null)
+  const hasRows = new Set()
+  const totalBytes = (() => { try { return fs.statSync(answersPath).size } catch { return 0 } })()
+  let offset = 0
+  let leftover = Buffer.alloc(0)
+  let lines = 0
+  let lastEmit = 0
+
+  const indexLine = (lineBuf, lineOffset) => {
+    if (!lineBuf.length) return
+    lines++
+    const head = lineBuf.subarray(0, Math.min(256, lineBuf.length)).toString('utf8')
+    const idM = /"anilistId":(\d+)/.exec(head)
+    const epM = /"episode":(\d+)/.exec(head)
+    if (!idM || !epM) return
+    const key = `${idM[1]}:${epM[1]}`
+    const emptyRows = head.includes('"rows":[]')
+    if (!emptyRows || !hasRows.has(key)) {
+      map[key] = [lineOffset, lineBuf.length]
+      if (!emptyRows) hasRows.add(key)
+    }
+  }
+
+  for await (const chunk of fs.createReadStream(answersPath, { highWaterMark: 1024 * 1024 })) {
+    if (signal?.aborted) throw new Error('Seed indexing cancelled')
+    const combined = leftover.length ? Buffer.concat([leftover, chunk]) : chunk
+    let start = 0
+    while (true) {
+      const nl = combined.indexOf(10, start)
+      if (nl < 0) break
+      let end = nl
+      if (end > start && combined[end - 1] === 13) end--
+      indexLine(combined.subarray(start, end), offset + start)
+      start = nl + 1
+    }
+    offset += start
+    leftover = start < combined.length ? Buffer.from(combined.subarray(start)) : Buffer.alloc(0)
+    const now = Date.now()
+    if (onProgress && now - lastEmit >= 150) {
+      lastEmit = now
+      const pct = totalBytes > 0 ? Math.min(99, Math.round((offset / totalBytes) * 100)) : 0
+      onProgress({ phase: 'indexing', percent: pct, episodesIndexed: Object.keys(map).length })
+    }
+  }
+  if (leftover.length) indexLine(leftover, offset)
+
+  const keys = Object.keys(map)
+  const tmp = `${indexPath}.tmp.${process.pid}`
+  fs.mkdirSync(path.dirname(indexPath), { recursive: true })
+  fs.writeFileSync(tmp, JSON.stringify(map))
+  fs.renameSync(tmp, indexPath)
+  onProgress?.({ phase: 'indexing', percent: 100, episodesIndexed: keys.length })
+  return { lines, episodesIndexed: keys.length, withRows: hasRows.size }
+}
+
+/**
+ * Download, verify SHA-256, extract, and index a seed snapshot into `seedDir`.
+ * Emits throttled progress updates via `onProgress`.
+ */
+export async function importSeed ({
+  seedUrl,
+  seedMetaUrl = '',
+  seedDir,
+  force = false,
+  fetchImpl = fetch,
+  signal = null,
+  onProgress = null,
+  log = () => {}
+} = {}) {
+  const safeSeedUrl = normalizeSeedUrl(seedUrl)
+  if (!safeSeedUrl) throw new Error('A valid HTTPS seed URL is required')
+  const safeMetaUrl = seedMetaUrl ? normalizeSeedUrl(seedMetaUrl) : ''
+
+  const dir = path.resolve(seedDir)
+  fs.mkdirSync(dir, { recursive: true })
+  const metaFile = path.join(dir, 'seed-meta.json')
+  const indexFile = path.join(dir, 'answers.idx.json')
+  const answersFile = path.join(dir, ...ANSWERS_REL.split('/'))
+
+  onProgress?.({ phase: 'meta', percent: 0, downloadedBytes: 0, totalBytes: 0, message: 'Checking index version…' })
+
+  let remoteMeta = null
+  if (safeMetaUrl) {
+    try {
+      const r = await fetchImpl(safeMetaUrl, { signal: signal || AbortSignal.timeout(15000) })
+      if (r.ok) remoteMeta = await r.json()
+    } catch (err) {
+      if (signal?.aborted) throw new Error('Seed import cancelled')
+    }
+  }
+
+  if (!force && fs.existsSync(metaFile) && fs.existsSync(indexFile) && fs.existsSync(answersFile)) {
+    try {
+      const localMeta = JSON.parse(fs.readFileSync(metaFile, 'utf8'))
+      if (!remoteMeta?.sha256 || localMeta?.sha256 === remoteMeta.sha256) {
+        onProgress?.({
+          phase: 'ready',
+          percent: 100,
+          downloadedBytes: localMeta.bytes || 0,
+          totalBytes: localMeta.bytes || 0,
+          episodesIndexed: localMeta.episodesIndexed || 0,
+          message: 'Local index already up to date'
+        })
+        return { skipped: true, alreadyUpToDate: true, ...localMeta }
+      }
+    } catch {}
+  }
+
+  const t0 = Date.now()
+  log(`downloading seed from ${safeSeedUrl} ...`)
+  const res = await fetchImpl(safeSeedUrl, { signal: signal || AbortSignal.timeout(1800_000) })
+  if (!res.ok || !res.body) throw new Error(`Index download failed: HTTP ${res.status}`)
+
+  const headerLen = Number(res.headers?.get?.('content-length') || 0)
+  const totalBytes = headerLen > 0 ? headerLen : (Number(remoteMeta?.bytes) || 0)
+
+  const hash = crypto.createHash('sha256')
+  let bytes = 0
+  let lastEmit = 0
+  const nodeStream = Readable.fromWeb(res.body)
+  nodeStream.on('data', (chunk) => {
+    bytes += chunk.length
+    hash.update(chunk)
+    const now = Date.now()
+    if (onProgress && now - lastEmit >= 150) {
+      lastEmit = now
+      const pct = totalBytes > 0 ? Math.min(95, Math.round((bytes / totalBytes) * 95)) : 0
+      onProgress({
+        phase: 'downloading',
+        percent: pct,
+        downloadedBytes: bytes,
+        totalBytes,
+        message: totalBytes > 0
+          ? `Downloading index… ${(bytes / (1024 * 1024)).toFixed(1)} / ${(totalBytes / (1024 * 1024)).toFixed(0)} MB`
+          : `Downloading index… ${(bytes / (1024 * 1024)).toFixed(1)} MB`
+      })
+    }
+  })
+
+  if (typeof zlib.createZstdDecompress !== 'function') {
+    throw new Error('This runtime does not support zstd decompression')
+  }
+  const zstd = zlib.createZstdDecompress()
+  const extracted = await extractTarStream(nodeStream.pipe(zstd), dir, new Set([ANSWERS_REL]), { signal })
+  const sha256 = hash.digest('hex')
+
+  if (remoteMeta?.sha256 && remoteMeta.sha256 !== sha256) {
+    throw new Error(`Index integrity check failed (SHA-256 mismatch)`)
+  }
+  if (!extracted.includes(ANSWERS_REL) || !fs.existsSync(answersFile)) {
+    throw new Error(`Index archive did not contain ${ANSWERS_REL}`)
+  }
+
+  onProgress?.({
+    phase: 'indexing',
+    percent: 95,
+    downloadedBytes: bytes,
+    totalBytes: totalBytes || bytes,
+    message: 'Indexing episodes…'
+  })
+
+  const idx = await buildAnswersIndex(answersFile, indexFile, {
+    signal,
+    onProgress: (p) => {
+      onProgress?.({
+        phase: 'indexing',
+        percent: 95 + Math.round((p.percent || 0) * 0.05),
+        downloadedBytes: bytes,
+        totalBytes: totalBytes || bytes,
+        episodesIndexed: p.episodesIndexed,
+        message: `Indexing episodes… (${Number(p.episodesIndexed || 0).toLocaleString()})`
+      })
+    }
+  })
+
+  const meta = {
+    seedUrl: safeSeedUrl,
+    sha256,
+    bytes,
+    generatedAt: remoteMeta?.generatedAt || null,
+    importedAt: new Date().toISOString(),
+    elapsedSec: Math.round((Date.now() - t0) / 1000),
+    ...idx
+  }
+  const tmpMeta = `${metaFile}.tmp.${process.pid}`
+  fs.writeFileSync(tmpMeta, JSON.stringify(meta, null, 2) + '\n')
+  fs.renameSync(tmpMeta, metaFile)
+
+  onProgress?.({
+    phase: 'ready',
+    percent: 100,
+    downloadedBytes: bytes,
+    totalBytes: totalBytes || bytes,
+    episodesIndexed: idx.episodesIndexed,
+    message: `Ready · ${idx.episodesIndexed.toLocaleString()} episodes indexed`
+  })
+  log(`ready: ${idx.episodesIndexed} episodes indexed (${idx.withRows} with rows) in ${meta.elapsedSec}s`)
+  return { skipped: false, ...meta }
+}
+
+function appendTrackers (link, trackers = []) {
+  if (!link || !link.startsWith('magnet:') || !Array.isArray(trackers) || !trackers.length) return link
+  let out = link
+  for (const t of trackers) {
+    const enc = encodeURIComponent(t)
+    if (!out.includes(enc) && !out.includes(t)) out += `&tr=${enc}`
+  }
+  return out
+}
+
+function seedRowToRankRow (row, idx, winnerHash, trackers = []) {
+  const hash = String(row?.btih || row?.hash || '').toLowerCase()
+  const validHash = HEX40.test(hash) ? hash : ''
+  const title = String(row?.name || row?.title || '')
+  const kind = row?.kind === 'nzb' || (!validHash && row?.nzbUrl) ? 'nzb' : 'torrent'
+  const isWinner = (winnerHash && validHash && validHash === winnerHash) || (!winnerHash && idx === 0 && kind !== 'nzb')
+  const isSeadex = row?.seadex === true
+  const isSeadexBest = row?.seadexBest === true
+  const cardType = isWinner && !isSeadex ? 'best' : 'default'
+  const key = validHash ? `${kind}:${validHash}` : `${kind}:${title.toLowerCase().slice(0, 80)}`
+  const rawLink = row?.link || (validHash ? `magnet:?xt=urn:btih:${validHash}&dn=${encodeURIComponent(title)}` : '')
+  const link = appendTrackers(rawLink, trackers)
+  const group = String(row?.group || /^\[([^\]]+)\]/.exec(title)?.[1] || '')
+  const seeders = Number.isSafeInteger(row?.seeders) ? row.seeders : null
+  const downloads = Number.isSafeInteger(row?.downloads) ? row.downloads : null
+  const size = Number(row?.size) > 0 ? Number(row.size) : null
+  const uploaded = typeof row?.uploaded === 'string' && row.uploaded ? row.uploaded : null
+  const pageUrl = String(row?.pageUrl || '')
+
+  return {
+    key,
+    copyKey: null,
+    hash: validHash,
+    kind,
+    title,
+    displayName: title,
+    link,
+    nzbUrl: String(row?.nzbUrl || ''),
+    pageUrl,
+    host: String(row?.host || (row?.nyaa ? 'nyaa' : 'seed')),
+    size,
+    episodesCovered: 1,
+    seeders,
+    downloads,
+    uploaded,
+    group,
+    groupName: group,
+    type: isWinner && !isSeadex ? 'best' : 'alt',
+    cardType,
+    crown: isSeadexBest ? 'curatedBest' : (isWinner && !isSeadex ? 'best' : null),
+    ladderSection: row?.ladderSection || null,
+    sectionLabel: null,
+    labels: [],
+    terms: [],
+    packSize: null,
+    seedTier: null,
+    showSeeders: seeders != null,
+    scoreBreakdown: null,
+    seadex: row?.seadex === true,
+    seadexBest: row?.seadexBest === true,
+    trusted: row?.trusted === true || row?.nyaaTrusted === true,
+    trustedBy: null,
+    remake: row?.remake === true,
+    rawDisc: false,
+    possibleReason: null,
+    language: null,
+    adult: false
+  }
+}
+
+/**
+ * Open an indexed seed directory for sub-millisecond `(anilistId, episode)` lookups.
+ */
+export function openSeedStore (seedDir) {
+  const dir = path.resolve(seedDir)
+  const indexFile = path.join(dir, 'answers.idx.json')
+  const answersFile = path.join(dir, ...ANSWERS_REL.split('/'))
+  const metaFile = path.join(dir, 'seed-meta.json')
+
+  let index = null
+  let fd = null
+  let meta = null
+
+  function load () {
+    close()
+    if (!fs.existsSync(indexFile) || !fs.existsSync(answersFile)) return false
+    try {
+      const parsed = JSON.parse(fs.readFileSync(indexFile, 'utf8'))
+      index = new Map(Object.entries(parsed))
+      fd = fs.openSync(answersFile, 'r')
+      if (fs.existsSync(metaFile)) meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'))
+      return true
+    } catch {
+      close()
+      return false
+    }
+  }
+
+  function close () {
+    if (fd != null) {
+      try { fs.closeSync(fd) } catch {}
+      fd = null
+    }
+    index = null
+  }
+
+  function readRawRecord (anilistId, episode) {
+    if (!index || fd == null) return null
+    const loc = index.get(`${anilistId}:${episode}`)
+    if (!loc) return null
+    const [offset, length] = loc
+    if (!(length > 0)) return null
+    const buf = Buffer.allocUnsafe(length)
+    const n = fs.readSync(fd, buf, 0, length, offset)
+    if (n !== length) return null
+    try {
+      return JSON.parse(buf.toString('utf8'))
+    } catch {
+      return null
+    }
+  }
+
+  function getRankPayload (anilistId, episode, { trackers = [] } = {}) {
+    const rec = readRawRecord(anilistId, episode)
+    if (!rec) return null
+    const baseRows = Array.isArray(rec.rows) ? rec.rows : []
+    const pickRanked = Array.isArray(rec.answer?.pick?.ranked) ? rec.answer.pick.ranked : []
+    if (!baseRows.length && !pickRanked.length) return null
+
+    const byHash = new Map()
+    const merged = []
+    for (const r of baseRows) {
+      if (!r) continue
+      const h = String(r.btih || r.hash || '').toLowerCase()
+      const copy = { ...r }
+      if (HEX40.test(h)) byHash.set(h, copy)
+      merged.push(copy)
+    }
+    for (const r of pickRanked) {
+      if (!r) continue
+      const h = String(r.hash || r.btih || '').toLowerCase()
+      const existing = HEX40.test(h) ? byHash.get(h) : null
+      if (existing) {
+        if (existing.seeders == null && Number.isSafeInteger(r.seeders)) existing.seeders = r.seeders
+        if (r.trusted === true) existing.trusted = true
+        if (r.seadex === true) existing.seadex = true
+        if (r.group && !existing.group) existing.group = r.group
+        if (r.ladderSection && !existing.ladderSection) existing.ladderSection = r.ladderSection
+        if (!existing.name && r.title) existing.name = r.title
+      } else {
+        const entry = {
+          btih: HEX40.test(h) ? h : '',
+          name: String(r.title || r.name || ''),
+          group: String(r.group || ''),
+          seeders: Number.isSafeInteger(r.seeders) ? r.seeders : null,
+          trusted: r.trusted === true,
+          seadex: r.seadex === true,
+          seadexBest: r.seadexBest === true,
+          kind: r.kind === 'nzb' ? 'nzb' : 'torrent',
+          ladderSection: r.ladderSection || null,
+          size: Number(r.size) > 0 ? Number(r.size) : null
+        }
+        if (HEX40.test(h)) byHash.set(h, entry)
+        merged.push(entry)
+      }
+    }
+
+    const winnerHash = String(rec.answer?.pick?.winner?.hash || '').toLowerCase()
+    const mapped = merged.map((r, i) => seedRowToRankRow(r, i, winnerHash, trackers))
+    const torrents = mapped.filter((r) => r.kind !== 'nzb')
+    const usenet = mapped.filter((r) => r.kind === 'nzb')
+    const leadScore = (r) => (r.hash === winnerHash ? 3 : r.seadexBest ? 2 : r.cardType === 'best' ? 1 : 0)
+    torrents.sort((a, b) => leadScore(b) - leadScore(a))
+    const unseeded = torrents.filter((r) => r.seeders === 0)
+    const recommended = torrents.filter((r) => r.seeders !== 0)
+    if (!recommended.some((r) => r.type === 'best')) {
+      const topNonCurated = recommended.find((r) => !r.seadex)
+      if (topNonCurated) {
+        topNonCurated.type = 'best'
+        topNonCurated.cardType = 'best'
+        topNonCurated.crown = 'best'
+      }
+    }
+    const autoplayRow = recommended[0] || torrents[0] || null
+
+    return {
+      source: 'seed',
+      anilistId,
+      episode,
+      seededAt: rec.at || meta?.generatedAt || null,
+      sections: {
+        recommended,
+        unconfirmed: [],
+        usenet,
+        private: [],
+        foreign: [],
+        possible: [],
+        unseeded,
+        raw: mapped
+      },
+      autoplay: autoplayRow?.key || null,
+      hiddenRevisions: 0,
+      resolution: { relaxed: false, matched: recommended.length, wanted: '1080' }
+    }
+  }
+
+  load()
+
+  return {
+    get ready () { return !!(index && fd != null) },
+    get count () { return index ? index.size : 0 },
+    get meta () { return meta },
+    reload: load,
+    close,
+    readRawRecord,
+    getRankPayload
+  }
+}

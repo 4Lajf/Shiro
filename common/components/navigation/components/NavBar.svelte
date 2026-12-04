@@ -36,17 +36,21 @@
   /** @type {number} */
   let itemMinSize = 56
 
+  /** Whether a video is actively loaded in the player (excludes the unloaded "last watched" state). */
+  $: hasCurrent = !$nowPlaying?.display && !!($nowPlaying?.media || ($playPage && Object.keys($nowPlaying || {}).length > 0))
+
   /**
-   * All nav items in display order
+   * All nav items in display order.
+   * On the desktop sidebar, the Current slot stays statically reserved above Home so appearing/disappearing never shifts other items.
    *
    * @type {string[]}
    */
   $: items = (() => {
     const base = [
+      ...(sidebar || hasCurrent ? [modal.ANIME_DETAILS] : []),
       page.HOME,
       page.SEARCH,
       page.SCHEDULE,
-      ...($nowPlaying?.media || ($playPage && Object.keys($nowPlaying).length > 0)) ? [modal.ANIME_DETAILS] : [],
       ...($settings.syncplay || COMMON.getPlatformInfo().development) ? [page.WATCH_TOGETHER] : [],
       page.TORRENT_MANAGER,
       ...(COMMON.getPlatformInfo().development ? [page.UI_SHOWCASE] : []),
@@ -66,24 +70,32 @@
    * @type {string[]}
    */
   $: barItems = (() => {
-    const prioritized = [...items].sort((a, b) => PRIORITY[a] - PRIORITY[b])
-    let pad = !sidebar ? 48 : 0
-    let remaining = navbarSize - pad
-    if (!prioritized.some(() => { remaining -= itemMinSize; return remaining < 0 })) return items
-    remaining = navbarSize - pad - itemMinSize
+    // 16, was 48: the bar spaces its buttons evenly anyway, and at a phone's text size 48 sent Library into More on a 360-pixel phone.
+    const pad = !sidebar ? 16 : 0
+    const fits = (list) => {
+      let remaining = navbarSize - pad
+      return !list.some(() => { remaining -= itemMinSize; return remaining < 0 })
+    }
+    if (fits(items)) return items
+    const activeItems = hasCurrent ? items : items.filter(item => item !== modal.ANIME_DETAILS)
+    if (!hasCurrent && fits(activeItems)) return activeItems
+    const prioritized = [...activeItems].sort((a, b) => PRIORITY[a] - PRIORITY[b])
+    let remaining = navbarSize - pad - itemMinSize
     const visible = new Set()
     for (const item of prioritized) {
       if (remaining >= itemMinSize) { visible.add(item); remaining -= itemMinSize }
       else break
     }
-    return items.filter(item => visible.has(item))
+    return activeItems.filter(item => visible.has(item))
   })()
+  /** @type {string | undefined} */
+  $: firstTop = barItems.find(item => !bottomGroup.includes(item))
   /** @type {string | undefined} */
   $: firstBottom = barItems.find(item => bottomGroup.includes(item))
   /** @type {string[]} */
-  $: drawerItems = items.filter(item => !barItems.includes(item)).sort((a, b) => PRIORITY[b] - PRIORITY[a])
+  $: drawerItems = items.filter(item => !barItems.includes(item) && (item !== modal.ANIME_DETAILS || hasCurrent)).sort((a, b) => PRIORITY[b] - PRIORITY[a])
   /** @type {boolean} */
-  $: drawerActive = drawerOpen || drawerItems?.some(item => Object.values(page).includes(item) ? $page === item : $modal && item === modal.focused)
+  $: drawerActive = drawerOpen || drawerItems?.some(item => item === page.HOME ? ($page === page.HOME || $page === page.CONTINUE_WATCHING) : (Object.values(page).includes(item) ? $page === item : $modal && item === modal.focused))
   $: if (!drawerItems.length) closeDrawer()
 
   /**
@@ -123,10 +135,16 @@
 
 <div use:trackNavSize={sidebar && !$settings.expandingSidebar && $settings.showLabels !== undefined} class='nav-items h-full w-full overflow-hidden d-flex {$$restProps.class}'>
   {#each barItems as item (item)}
+    {@const hiddenSlot = sidebar && item === modal.ANIME_DETAILS && !hasCurrent}
     {#if sidebar && item === firstBottom}
       <div class='mt-md-h-auto' />
     {/if}
-    <NavItem {item} {sidebar} size='var(--nav-button-size)' class={sidebar ? `my-sm-h-auto ${item === page.HOME ? 'mt-md-h-auto' : ''}` : ''} {closeDrawer} />
+    <NavItem
+      {item}
+      {sidebar}
+      size='var(--nav-button-size)'
+      class={sidebar ? `my-sm-h-auto ${item === firstTop ? 'mt-md-h-auto' : ''}${item === modal.ANIME_DETAILS ? ' nav-current-slot' : ''}${hiddenSlot ? ' nav-slot-hidden' : ''}` : ''}
+      {closeDrawer} />
   {/each}
   {#if drawerItems.length}
     {#if sidebar && !firstBottom}
@@ -172,5 +190,13 @@
   }
   .more-icon.active span {
     background: var(--highlight-color);
+  }
+  :global(.nav-current-slot) {
+    transition: opacity .2s ease, visibility .2s ease;
+  }
+  :global(.nav-slot-hidden) {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
   }
 </style>

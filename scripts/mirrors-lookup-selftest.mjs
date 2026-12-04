@@ -111,7 +111,7 @@ try {
     for (const why of ['used-up', 'busy', 'tosho', 'still-asking', 'not-served', 'unreachable']) {
       const got = await mirrorsFor(row, { client: client({ status: 'failed', why }), sourceOn: true })
       assert.equal(got.failed, MIRROR_FAILURE_LINES[why], why)
-      assert.ok(got.failed && got.failed !== 'No website links found.', `${why} has its own words`)
+      assert.ok(got.failed && got.failed !== 'No direct downloads found.', `${why} has its own words`)
     }
     assert.equal(new Set(Object.values(MIRROR_FAILURE_LINES)).size, Object.keys(MIRROR_FAILURE_LINES).length, 'no two reasons share their words')
     assert.equal((await mirrorsFor(row, { client: client({ status: 'failed', why: 'new-kind' }), sourceOn: true })).failed, MIRROR_FAILURE_LINES.unreachable)

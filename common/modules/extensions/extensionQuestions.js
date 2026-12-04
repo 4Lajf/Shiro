@@ -15,6 +15,8 @@ export const waitingQuestions = writable([])
 
 export const extensionQuestions = createExtensionQuestions({
   publish: (waiting) => waitingQuestions.set(waiting),
-  show: ({ title, description, yes, no }, onYes) => toast(title, { description, duration: 120_000, class: QUESTION_TOAST_CLASS, action: { label: yes, onClick: onYes }, cancel: { label: no, onClick: () => {} } }),
+  // Routine extension updates use a brief, low-prominence toast (15 s) — less prominent than the full app update modal —
+  // while remaining answerable anytime in Settings > Extensions. Security warnings ('changed', 'loads') stay for 2 minutes.
+  show: ({ kind, title, description, yes, no }, onYes) => toast(title, { description, duration: kind === 'update' ? 15_000 : 120_000, class: QUESTION_TOAST_CLASS, action: { label: yes, onClick: onYes }, cancel: { label: no, onClick: () => {} } }),
   hide: (handle) => { if (handle != null) toast.dismiss?.(handle) }
 })

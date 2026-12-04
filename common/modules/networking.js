@@ -270,10 +270,11 @@ function newOutageChecker({ key, ping, detect, offlineEvent, onlineEvent, retryR
             }
             if (!stop) {
               const [min, max] = retryRange
-              setTimeout(checkLoop, getRandomInt(min, max) * 1_000)
+              setTimeout(checkLoop, getRandomInt(min, max) * 1_000).unref?.()
             }
           }
-          checkLoop()
+          const [min, max] = retryRange
+          setTimeout(checkLoop, getRandomInt(min, max) * 1_000).unref?.()
           return () => (stop = true)
         })()
       }
@@ -299,6 +300,7 @@ function newOutageChecker({ key, ping, detect, offlineEvent, onlineEvent, retryR
 
   return async function check(error) {
     if (status.value === offlineEvent) return true
+    if (!detect(error)) return false
     if (!promise) {
       promise = new Promise(resolve => { resolvePromise = resolve })
       promise.finally(() => {

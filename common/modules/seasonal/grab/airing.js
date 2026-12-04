@@ -29,8 +29,8 @@ export function latestAiredEpisode (media, now = Date.now()) {
     if (!last || node.airingAt > last.airingAt || (node.airingAt === last.airingAt && (node.episode || 0) > (last.episode || 0))) last = node
   }
   let aired = last?.episode ?? 0
-  if (!aired && media.status === 'FINISHED' && media.episodes) {
-    aired = media.episodes
+  if (media.status === 'FINISHED' && media.episodes) {
+    aired = Math.max(aired, Number(media.episodes) || 0)
   }
   return aired || 0
 }
@@ -216,9 +216,10 @@ export function airingWindowState (media, now = Date.now()) {
   // Nothing to grab yet, and a cancelled show never will have anything more.
   if (media.status !== 'FINISHED') return 'closed'
 
-  // Prefer a real airing timestamp when the show happens to carry schedule nodes; fall back
-  // to `endDate`, which is what a finished show actually has.
-  const lastDay = lastAiredAt(media.airingSchedule?.nodes, now) ??
+  // Prefer a real airing timestamp when the show carries complete schedule nodes; fall back
+  // to `endDate` when nodes are absent or truncated at page 1.
+  const nodesComplete = media.airingSchedule?.pageInfo?.hasNextPage !== true
+  const lastDay = (nodesComplete ? lastAiredAt(media.airingSchedule?.nodes, now) : null) ??
     localDayFromAniListDate(media.endDate)
   if (lastDay == null) return 'closed'
 

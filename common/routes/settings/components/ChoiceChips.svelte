@@ -84,4 +84,10 @@
     background-color: hsla(var(--white-color-hsl), 0.12);
     color: var(--white-color);
   }
+  /* A finger: each choice is as tall as the app's other touch buttons (28 pixels on a phone; look of 3 Dec). */
+  @media (pointer: coarse) {
+    .chip {
+      height: var(--button-height, 4.2rem);
+    }
+  }
 </style>

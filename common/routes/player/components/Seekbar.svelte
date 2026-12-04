@@ -93,8 +93,9 @@
    * @param {PointerEvent} event The pointerup event.
    */
   function stopSeeking(event) {
+    if (!seeking) return
     seeking = false
-    seekbar?.releasePointerCapture(event.pointerId)
+    try { seekbar?.releasePointerCapture(event.pointerId) } catch (_) {}
     dispatch('seeked', progress)
   }
 
@@ -156,6 +157,7 @@
     bind:this={seekbar}
     on:pointerdown={startSeeking}
     on:pointerup={stopSeeking}
+    on:pointercancel={stopSeeking}
     on:pointermove={updateSeekPosition}
     on:pointerleave={() => { if (!seeking) seek = 0 }}
     style:--accent={accentColor}>
@@ -200,6 +202,12 @@
 <style>
   .h-25px {
     height: 25px;
+  }
+  /* A finger: the bar is 4.2rem tall so it is easy to touch; the track keeps its place at the bottom (review of 3 Dec). */
+  @media (pointer: coarse) {
+    .seekbar.h-25px {
+      height: 4.2rem;
+    }
   }
   .seekbar {
     user-select: none;

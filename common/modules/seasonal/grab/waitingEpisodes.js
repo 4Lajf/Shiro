@@ -116,7 +116,7 @@ const statusOf = (entry) => entry?.status || entry?.media?.mediaListEntry?.statu
  *   asked?: (anilistId: number) => number | null }} o `asked`: the first episode the viewer asked a show for, or null
  * @returns {'opened' | 'asked' | 'list' | null}
  */
-export function waitedFor ({ anilistId, episode }, { stored, entries, latestAired, taken = () => false, asked = () => null, airing = () => true }) {
+export function waitedFor ({ anilistId, episode }, { stored, entries, latestAired, taken = () => false, asked = () => null, airing = () => true, minEpisode = () => 1 }) {
   if (!okId(anilistId) || !okId(episode)) return null
   const key = keyOf(anilistId, episode)
   if (stored.dropped.includes(key) || taken(Number(anilistId), Number(episode))) return null
@@ -132,7 +132,8 @@ export function waitedFor ({ anilistId, episode }, { stored, entries, latestAire
   // Only a show that is still airing (owner 2026-11-13, on how far back automatic downloads go by themselves: "only airing shows
   // that are not yet watched"). A finished show on Watching gets nothing by itself; its episode is waited for only when the viewer
   // opened its downloads window and found nothing ('opened') or asked for the show ('asked').
-  if (entry && status && FOLLOWED_STATUSES.has(status) && airing(entry.media) && Number(episode) <= Number(latestAired(entry.media) || 0)) return 'list'
+  const floor = Math.max(1, Math.floor(Number(minEpisode(Number(anilistId))) || 1))
+  if (entry && status && FOLLOWED_STATUSES.has(status) && airing(entry.media) && Number(episode) >= floor && Number(episode) <= Number(latestAired(entry.media) || 0)) return 'list'
   return null
 }
 
@@ -171,13 +172,13 @@ export async function actOnChange (ep, { waited, autoGrab, notified, check, noti
  *   asked?: (anilistId: number) => number | null, askedShows?: Array<{ anilistId: number, from: number, media: any }> }} o
  * @returns {Array<{ anilistId: number, episode: number }>}
  */
-export function catchUpEpisodes ({ stored, entries, latestAired, taken = () => false, now = Date.now(), asked = () => null, askedShows = [], airing = () => true }) {
+export function catchUpEpisodes ({ stored, entries, latestAired, taken = () => false, now = Date.now(), asked = () => null, askedShows = [], airing = () => true, minEpisode = () => 1 }) {
   /** @type {Map<string, { anilistId: number, episode: number }>} */
   const out = new Map()
   const consider = (anilistId, episode) => {
     const key = keyOf(anilistId, episode)
     if (out.has(key) || now - (Number(stored.readAt[key]) || -Infinity) < CATCH_UP_GAP_MS) return
-    if (waitedFor({ anilistId, episode }, { stored, entries, latestAired, taken, asked, airing })) out.set(key, { anilistId: Number(anilistId), episode: Number(episode) })
+    if (waitedFor({ anilistId, episode }, { stored, entries, latestAired, taken, asked, airing, minEpisode })) out.set(key, { anilistId: Number(anilistId), episode: Number(episode) })
   }
   for (const e of stored.episodes) consider(e.anilistId, e.episode)
   for (const show of askedShows) {
@@ -193,7 +194,7 @@ export function catchUpEpisodes ({ stored, entries, latestAired, taken = () => f
     if (!okId(entry?.media?.id) || !FOLLOWED_STATUSES.has(statusOf(entry) || '') || !airing(entry.media)) continue
     // The show's next episode in order, the one the automatic check would take (byItself.js): one already downloading or
     // downloaded, or removed by the viewer, is passed over.
-    const ep = nextInOrder({ anilistId: entry.media.id, progress: entry.progress, latestAired: latestAired(entry.media), taken: (id, e) => taken(id, e) || stored.dropped.includes(keyOf(id, e)) })
+    const ep = nextInOrder({ anilistId: entry.media.id, progress: entry.progress, latestAired: latestAired(entry.media), taken: (id, e) => taken(id, e) || stored.dropped.includes(keyOf(id, e)), minEpisode: minEpisode(entry.media.id) })
     if (ep != null) consider(entry.media.id, ep)
   }
   return [...out.values()]

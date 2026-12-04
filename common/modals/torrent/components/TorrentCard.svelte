@@ -475,9 +475,12 @@
 
 <script>
   import { tick } from 'svelte'
+  import { windowControls, windowFocusKeeper } from '@/modules/lib/windowFocus.js'
   import { effectivePreferredGroup, groupsMatch, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
   import { releaseCardFacts, releaseCardLabels } from '@/modules/seasonal/grab/modalCard.js'
   import { knownMirrorCount, lookedUpMirrors } from '@/modules/seasonal/grab/mirrorsLookup.js'
+  import { releaseIndexManifest } from '@/modules/seasonal/grab/releaseIndexClient.js'
+  import { SUPPORTS } from '@/modules/support.js'
   /** @type {Result & { parseObject: AnitomyResult }} */
   export let result
 
@@ -611,13 +614,17 @@
   let menuY = 0
   /** @type {HTMLElement | null} */
   let menuEl = null
-  $: clickAction = $settings.torrentClickAction || 'download'
+  // An Android TV streams and keeps nothing (owner rule R528, review of 4 Dec): a click there always plays, and only the episode
+  // watched is fetched from a download of several.
+  $: clickAction = SUPPORTS.isTV ? 'play' : ($settings.torrentClickAction || 'download')
   // A download of several episodes: the row says that only this one is downloaded (packWords.js).
-  $: packOnly = result?.batch && packSize ? packOnlyLine({ episode, streamed: $settings.torrentStreamedDownload !== false }) : ''
+  $: packOnly = result?.batch && packSize ? packOnlyLine({ episode, streamed: SUPPORTS.isTV || $settings.torrentStreamedDownload !== false }) : ''
   $: hasTorrent = result?.kind !== 'nzb' && !!result?.link
   $: hasNzb = result?.kind === 'nzb' || !!result?.nzbUrl
-  // Why the row is trusted (owner 2026-11-06: "SeaDex is trusted"): a group the user trusts, a SeaDex listing, or Nyaa's flag.
-  $: trustTip = result?.trustedBy === 'group' ? 'A group you trust' : result?.trustedBy === 'seadex' ? 'Listed on SeaDex, a site where fans pick the best version' : result?.kind === 'nzb' ? 'Trusted' : 'Trusted on Nyaa'
+  // Why the row is trusted: a group the user trusts, a curated pick, or a trusted uploader flag from the connected source.
+  $: curatedTip = $releaseIndexManifest?.copy?.curatedTip || 'Curated release'
+  $: trustedUploaderTip = $releaseIndexManifest?.copy?.trustedUploaderTip || 'Trusted uploader'
+  $: trustTip = result?.trustedBy === 'group' ? 'A group you trust' : result?.trustedBy === 'seadex' ? curatedTip : result?.kind === 'nzb' ? 'Trusted' : trustedUploaderTip
   /** @param {MouseEvent} e */
   async function openMenu (e) {
     // A private-tracker-only release has nothing the app can do with it (never downloaded: a session safety addition to
@@ -625,12 +632,31 @@
     if (type === 'error' || result?.privateTracker) return
     menuX = e.clientX
     menuY = e.clientY
+    menuByKeys = openedByKeys()
     menuOpen = true
     await tick()
     if (!menuEl) return
     const pad = 8
-    menuX = Math.min(Math.max(pad, menuX), window.innerWidth - menuEl.offsetWidth - pad)
-    menuY = Math.min(Math.max(pad, menuY), window.innerHeight - menuEl.offsetHeight - pad)
+    menuX = Math.min(Math.max(pad, menuX), Math.max(pad, window.innerWidth - menuEl.offsetWidth - pad))
+    menuY = Math.min(Math.max(pad, menuY), Math.max(pad, window.innerHeight - menuEl.offsetHeight - pad))
+  }
+  // A keyboard or a TV remote: the menu opens on its first item, and closed (Esc, Back, or a pick that stays on the page) it gives
+  // the focus back to what opened it; it fell to the page body, from where the remote had to find its way again (review of 3 Dec).
+  // Opened with a mouse, the focus stays where it was.
+  let menuByKeys = false
+  const menuFocus = windowFocusKeeper({
+    active: () => (document.activeElement === document.body ? null : document.activeElement),
+    frame: () => menuEl,
+    isOpen: () => menuOpen,
+    controls: (frame) => (menuByKeys ? windowControls(frame) : []),
+    later: (fn, ms) => tick().then(() => setTimeout(fn, ms))
+  })
+  $: menuFocus(menuOpen)
+  /** A TV, or a keyboard's focus on what opened the menu (a mouse's or a finger's focus is not :focus-visible). */
+  function openedByKeys () {
+    try {
+      return document.documentElement.classList.contains('tv') || matchMedia('(hover: none) and (pointer: none)').matches || !!document.activeElement?.matches(':focus-visible')
+    } catch { return false }
   }
   /** @param {() => void} action */
   function fromMenu (action) {
@@ -645,9 +671,10 @@
 
   function onCardActivate () {
     if (type === 'error' || result?.privateTracker) return
-    // The click action setting (owner 2026-11-01).
-    const action = settings.value?.torrentClickAction
+    // The click action setting (owner 2026-11-01). On an Android TV a click plays and never downloads (owner rule R528, review of 4 Dec).
+    const action = SUPPORTS.isTV ? 'play' : settings.value?.torrentClickAction
     if (action === 'play' && hasTorrent) return play(result)
+    if (SUPPORTS.isTV) return
     if (typeof queue === 'function') queue(result)
     else play(result)
   }
@@ -687,46 +714,47 @@
 
 <svelte:window on:keydown={onWindowKey} on:keyup={onWindowKey} />
 {#if menuOpen}
-  <div class='route-menu-layer' use:toBody>
-    <button type='button' class='route-menu-backdrop' aria-label='Close menu' on:click={() => { menuOpen = false }} on:contextmenu|preventDefault={() => { menuOpen = false }} />
-    <div bind:this={menuEl} class='route-menu' style='left: {menuX}px; top: {menuY}px;' role='menu'>
+  <div class='menu-layer' use:toBody>
+    <button type='button' class='menu-backdrop' aria-label='Close menu' on:click={() => { menuOpen = false }} on:contextmenu|preventDefault={() => { menuOpen = false }} />
+    <div bind:this={menuEl} class='card-menu' style='left: {menuX}px; top: {menuY}px;' role='menu'>
       {#if hasTorrent}
         <!-- Plays in Shiru's player right away, downloading as it plays. -->
-        <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => play(result))}>
-          <span class='flex-grow-1'>Play now</span>
-          {#if clickAction === 'play'}<span class='route-default'>default</span>{/if}
+        <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => play(result))}>
+          <span class='menu-item-text'>Play now</span>
+          {#if clickAction === 'play'}<span class='menu-gesture'>default</span>{/if}
         </button>
       {/if}
       <!-- A placeholder, back where it was until 10 Nov: after Play now, before the ways to download (owner 2026-11-13: "this
            would be opening the unoficial streams from other websites but isint implemented yet hence it should be a button
            placeholder disabled now"). Never enabled and no setting; why it cannot be pressed is said in the row itself. -->
-      <button type='button' class='route-menu-item' role='menuitem' disabled>
-        <span class='flex-grow-1'>Watch online</span>
-        <span class='route-default'>not available yet</span>
+      <button type='button' class='card-menu-item' role='menuitem' disabled>
+        <span class='menu-item-text'>Watch online</span>
+        <span class='menu-gesture'>not available yet</span>
       </button>
-      <div class='route-menu-sep' />
-      {#if hasTorrent}
-        <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => queue?.(result, 'torrent'))}>
-          <span class='flex-grow-1'>Download (torrent)</span>
-          {#if clickAction === 'download' && defaultRoute === 'torrent'}<span class='route-default'>default</span>{/if}
+      <div class='menu-sep' />
+      <!-- An Android TV offers no downloads (owner rule R528, review of 4 Dec). -->
+      {#if hasTorrent && !SUPPORTS.isTV}
+        <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => queue?.(result, 'torrent'))}>
+          <span class='menu-item-text'>Download (torrent)</span>
+          {#if clickAction === 'download' && defaultRoute === 'torrent'}<span class='menu-gesture'>default</span>{/if}
         </button>
       {/if}
-      {#if hasNzb}
-        <button type='button' class='route-menu-item' role='menuitem' disabled={!usenetReady || !!blocked} title={usenetReady ? undefined : 'Set up Usenet in Settings → Seasonal'} on:click={() => fromMenu(() => queue?.(result, 'nzb'))}>
-          <span class='flex-grow-1'>Download (Usenet)</span>
-          {#if !usenetReady}<span class='route-default'>not set up</span>{:else if blocked}<span class='route-default'>{blocked.label.charAt(0).toLowerCase() + blocked.label.slice(1)}</span>{:else if clickAction === 'download' && defaultRoute === 'nzb'}<span class='route-default'>default</span>{/if}
+      {#if hasNzb && !SUPPORTS.isTV}
+        <button type='button' class='card-menu-item' role='menuitem' disabled={!usenetReady || !!blocked} title={usenetReady ? undefined : 'Set up Usenet in Settings → Seasonal'} on:click={() => fromMenu(() => queue?.(result, 'nzb'))}>
+          <span class='menu-item-text'>Download (Usenet)</span>
+          {#if !usenetReady}<span class='menu-gesture'>not set up</span>{:else if blocked}<span class='menu-gesture'>{blocked.label.charAt(0).toLowerCase() + blocked.label.slice(1)}</span>{:else if clickAction === 'download' && defaultRoute === 'nzb'}<span class='menu-gesture'>default</span>{/if}
         </button>
       {/if}
-      {#if hasNzb && postOf(result) && media?.id && Number(episode) > 0}<button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => notThisPost({ post: postOf(result), mediaId: media.id, episode: Number(episode) }))}>{NOT_THIS_POST}</button>{/if}
-      <div class='route-menu-sep' />
-      {#if openMirrors && (hasTorrent || result.toshoUrl || result.mirrors?.length || pageUrl)}
-        <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => openMirrors?.(result))}>Download from a website…</button>
+      {#if hasNzb && postOf(result) && media?.id && Number(episode) > 0}<button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => notThisPost({ post: postOf(result), mediaId: media.id, episode: Number(episode) }))}><span class='menu-item-text'>{NOT_THIS_POST}</span></button>{/if}
+      <div class='menu-sep' />
+      {#if openMirrors && !SUPPORTS.isTV && (hasTorrent || result.toshoUrl || result.mirrors?.length || pageUrl)}
+        <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => openMirrors?.(result))}><span class='menu-item-text'>Download from a website…</span></button>
       {/if}
       {#if pageUrl}
-        <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(openListing)}>Open its page on the site</button>
+        <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(openListing)}><span class='menu-item-text'>Open its page on the site</span></button>
       {/if}
       {#if hasTorrent}
-        <button type='button' class='route-menu-item' role='menuitem' on:click={() => fromMenu(() => copyToClipboard(result.link, 'download link'))}>Copy download link</button>
+        <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => copyToClipboard(result.link, 'download link'))}><span class='menu-item-text'>Copy download link</span></button>
       {/if}
     </div>
   </div>
@@ -758,7 +786,6 @@
   on:pointermove={onCardPointerMove}
   on:pointerleave={onCardPointerLeave}
   class:score-peeking={scorePeek}
-  title={type === 'error' ? result.title : undefined}
 >
   {#if scorePeek && scoreTable.rows.length}
     <div class='score-peek' role='tooltip'>
@@ -803,7 +830,7 @@
           <svelte:component this={errorType === 'warning' ? AlertCircle : TriangleAlert} size='2.5rem' />
         </div>
       {:else if result.seadex}
-        <div class='d-flex align-items-center justify-content-center mr-10 z-1 seadex-mark' title='Listed on SeaDex, a site where fans pick the best version'>
+        <div class='d-flex align-items-center justify-content-center mr-10 z-1 seadex-mark' title={curatedTip}>
           <Award size='2.5rem' />
         </div>
       {:else if result.trusted}
@@ -839,13 +866,14 @@
           {/if}
           <!-- The button only when the row has mirrors (owner 2026-11-09: "Display only Mirrors button when there are mirrors");
                the right-click menu's Mirrors… still looks a release up. -->
-          {#if openMirrors && (knownMirrorCount(result, $lookedUpMirrors) || 0) > 0}
+          <!-- Not on an Android TV, which offers no downloads (owner rule R528, review of 4 Dec). -->
+          {#if openMirrors && !SUPPORTS.isTV && (knownMirrorCount(result, $lookedUpMirrors) || 0) > 0}
             <button
               type='button'
               class='torrent-button rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip action-btn mirror-btn'
               on:click|stopPropagation={() => openMirrors(result)}
             >
-              Website links
+              Direct download
             </button>
           {/if}
         </div>
@@ -866,7 +894,7 @@
       class:text-muted={type !== 'error'}
     >
       {#if type === 'error'}
-        <span class='overflow-hidden text-truncate'>{result.title}</span>
+        <span class='overflow-hidden text-truncate' title={result.title} data-tip-overflow>{result.title}</span>
       {:else if result.served}
         <span class='overflow-hidden text-truncate'>{result.served.displayName || '–'}</span>
       {:else}
@@ -917,6 +945,7 @@
             </svelte:element>
           {/if}
           <div class='text-light d-flex align-items-center text-nowrap meta-dot'>&nbsp;•&nbsp;</div>
+          <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
           <div class='text-light d-flex align-items-center text-nowrap' title={result.dateKnown === false ? undefined : humanDayTime(result.date) || undefined} tabindex={result.dateKnown === false || !humanDayTime(result.date) ? undefined : 0}>{result.dateKnown === false || !Number.isFinite(new Date(result.date).getTime()) ? '–' : since(new Date(result.date))}</div>
           <ProgramFilesNote files={result.dangerousFiles} />
         </div>
@@ -929,6 +958,7 @@
                SeaDex chip never meet on one card. -->
           {#each labels as label}
             <!-- A chip with an explanation takes focus, so a keyboard or a TV remote can read it (hoverTip.js shows a hover text on focus). -->
+            <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
             <div class='rounded px-10 py-5 text-nowrap font-weight-bold d-flex align-items-center chip {label.cls}' title={label.title} tabindex={label.title ? 0 : undefined}>{label.text}</div>
           {/each}
           {#if result.served}
@@ -1103,33 +1133,6 @@
   .section-ripper { --chip: #a78bfa; }
   .action-btn { --chip: #d1d5db; background: color-mix(in srgb, var(--chip) 28%, transparent); color: #ffffff; cursor: pointer; }
   .action-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--chip) 40%, transparent); }
-  :global(.route-menu-layer) { position: fixed; inset: 0; z-index: 100000; }
-  :global(.route-menu-backdrop) { position: fixed; inset: 0; background: transparent; border: 0; padding: 0; }
-  :global(.route-menu) {
-    position: fixed;
-    min-width: 24rem;
-    padding: 0.4rem 0;
-    background: var(--tip-bg);
-    border: var(--tip-border);
-    border-radius: var(--tip-radius);
-    box-shadow: var(--tip-shadow);
-  }
-  :global(.route-menu-item) {
-    display: flex;
-    align-items: center;
-    width: 100%;
-    border: 0;
-    background: transparent;
-    color: inherit;
-    text-align: left;
-    padding: 0.6rem 1.2rem;
-    font-size: 1.35rem;
-    cursor: pointer;
-  }
-  :global(.route-menu-item:hover:not(:disabled)) { background: rgba(255, 255, 255, 0.08); }
-  :global(.route-menu-item:disabled) { opacity: 0.45; cursor: default; }
-  :global(.route-menu-sep) { height: 1px; margin: 0.35rem 0; background: rgba(255, 255, 255, 0.1); }
-  :global(.route-default) { margin-left: 1.2rem; font-size: 1.1rem; color: rgba(255, 255, 255, 0.5); }
   /* Size, seeders and age stay on one line; the chips wrap beside them instead (owner 2026-11-01: the age fell to a second line). */
   .primary-metadata {
     flex-shrink: 0;
@@ -1198,8 +1201,7 @@
   .glow {
     border: .1rem solid;
     animation: glowPulse 1s ease-in-out infinite alternate;
-    will-change: drop-shadow;
-    transition: border-color 0.5s, drop-shadow 0.5s, transform 0.2s ease;
+    transition: border-color 0.5s, filter 0.5s, transform 0.2s ease;
   }
   @keyframes glowPulse {
     from {

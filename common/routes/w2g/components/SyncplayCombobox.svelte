@@ -1,5 +1,5 @@
 <script>
-  import { click } from '@/modules/lib/click.js'
+  import { onDestroy } from 'svelte'
   import { ChevronDown, Trash2 } from 'lucide-svelte'
 
   /** @type {string} */
@@ -60,8 +60,11 @@
     e?.stopPropagation?.()
     e?.preventDefault?.()
     onDelete(optValue)
-    if (value === optValue) value = ''
   }
+
+  onDestroy(() => {
+    clearBlurTimer()
+  })
 
   function onWindowClick (e) {
     if (!open) return
@@ -85,7 +88,6 @@
       return
     }
     if (e.key === 'Enter') {
-      e.preventDefault()
       commit()
       clearBlurTimer()
       open = false
@@ -115,7 +117,7 @@
       type="button"
       class="btn btn-square bg-dark-very-light border d-flex align-items-center justify-content-center h-40 sp-combo-toggle"
       title="Show saved options"
-      use:click={toggleOpen}
+      on:click={toggleOpen}
       aria-expanded={open}
     >
       <ChevronDown size="1.5rem" />
@@ -133,7 +135,7 @@
     >
       {#each options as opt (`${opt.value}:${opt.custom ? 'c' : 'b'}`)}
         <div class="sp-combo-item">
-          <button type="button" class="sp-combo-pick text-truncate" use:click={() => select(opt)}>
+          <button type="button" class="sp-combo-pick text-truncate" on:click={() => select(opt)}>
             {opt.label}
             {#if !opt.custom && opt.label !== opt.value}
               <span class="text-muted font-size-11 ml-5">default</span>
@@ -145,7 +147,6 @@
               class="sp-combo-del flex-shrink-0"
               title="Remove from history"
               on:mousedown|stopPropagation|preventDefault={(e) => remove(e, opt.value)}
-              on:click|stopPropagation|preventDefault={(e) => remove(e, opt.value)}
             >
               <Trash2 size="1.25rem" />
             </button>

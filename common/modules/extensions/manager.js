@@ -78,6 +78,32 @@ function getEsmModuleUrl(url) {
 }
 
 /**
+ * Resolves an unpinned `gh:owner/repo[/path]` URL to `raw.githubusercontent.com/.../HEAD/...`
+ * so update checks bypass esm.sh's immutable edge cache. Returns null for pinned `@ref` or non-`gh:` URLs.
+ *
+ * @param {string} url
+ * @param {boolean} [isManifest=false]
+ * @returns {string|null}
+ */
+function getRawGithubUrl(url, isManifest = false) {
+  try {
+    const { protocol, pathname } = new URL(url)
+    if (protocol !== 'gh:') return null
+    const parts = pathname.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean)
+    if (parts.length < 2) return null
+    const [owner, repo, ...rest] = parts
+    if (repo.includes('@')) return null
+    const file = rest.length
+      ? (isManifest && !/\.json$/i.test(rest[rest.length - 1]) ? `${rest.join('/')}/index.json` : rest.join('/'))
+      : (isManifest ? 'index.json' : '')
+    if (!file) return null
+    return `https://raw.githubusercontent.com/${owner}/${repo}/HEAD/${file}`
+  } catch {
+    return null
+  }
+}
+
+/**
  * Gets the unique cache key for a source.
  *
  * @param {object} source The source object.
@@ -236,19 +262,27 @@ function resolveUrl(manifest, sourceUrl) {
  * @param {boolean} updateCheck If the reason for getting the manifest is to check for updates.
  * @returns {Promise<object[]|null>} A parsed manifest array or null on error.
  */
+const HAS_MODULE_IMPORT_RX = /(?:^|[;}\n])\s*(?:import\b|export\s*(?:\*|\{)[^'"]*from\s*['"])|\bimport\s*\(/
+
 async function getManifest(urls, updateCheck = false) {
+  let lastError = null
+  let lastUrl = null
   for (const url of [urls].flat()) {
     try {
       if (url.startsWith('http')) {
-        const response = await fetch(url, { cache: 'reload' })
-        if (!response.ok) throw new Error(`Unable to load manifest for ${url}: ${response.status} ${response.statusText}`)
+        const response = await fetch(url, { cache: 'reload', signal: AbortSignal.timeout(15_000) })
+        if (!response.ok) {
+          const error = new Error(`Unable to load manifest for ${url}: ${response.status} ${response.statusText}`)
+          error.status = response.status
+          throw error
+        }
         const manifest = await response.json()
         if (!Array.isArray(manifest)) throw new Error(`Invalid manifest from ${url}`)
         return resolveUrl(manifest, url)
       }
       if (isLocalPath(url) || url.startsWith('file:') || url.startsWith('extension:')) {
         const localeURL = (url.startsWith('extension:') ? url.replace(/^extension:/, 'file:') : url.startsWith('file:') ? url.replace(/^file:(?!\/{3})/, 'file:///') : `file:///${url.replace(/\\/g, '/')}`).replace(/^file:\/+/, 'file:///')
-        const manifest = await (await fetch(localeURL + (!/\.json(\?|$)/i.test(localeURL) ? `${localeURL.endsWith('/') ? '' : '/'}index.json` : ''))).json()
+        const manifest = await (await fetch(localeURL + (!/\.json(\?|$)/i.test(localeURL) ? `${localeURL.endsWith('/') ? '' : '/'}index.json` : ''), { signal: AbortSignal.timeout(15_000) })).json()
         const basePath = url.replace(/^extension:/, '').replace(/^file:(?!\/{3})/, '').replace(/^file:\/+/, '').replace(/\\/g, '/').replace(/^\/+/, '').replace(/[^/]+\.json$/, '')
         for (const source of manifest) {
           if (source?.id) source.locale = `extension://${basePath.endsWith('/') ? basePath.slice(0, -1) : basePath}`
@@ -257,7 +291,17 @@ async function getManifest(urls, updateCheck = false) {
       }
       const { protocol } = new URL(url)
       if (protocol !== 'gh:' && protocol !== 'npm:') throw new Error(`Unknown protocol for source, expected: 'gh:', 'npm:', 'file:', 'extension:', or 'http(s)'`)
-      const response = await fetch(getEsmManifestUrl(url), { cache: 'reload' })
+      const rawGhUrl = protocol === 'gh:' ? getRawGithubUrl(url, true) : null
+      if (rawGhUrl) {
+        try {
+          const rawRes = await fetch(rawGhUrl, { cache: 'no-cache', signal: AbortSignal.timeout(15_000) })
+          if (rawRes.ok) {
+            const manifest = await rawRes.json()
+            if (Array.isArray(manifest)) return resolveUrl(manifest, url)
+          }
+        } catch {}
+      }
+      const response = await fetch(getEsmManifestUrl(url), { cache: 'reload', signal: AbortSignal.timeout(15_000) })
       if (!response.ok) {
         const error = new Error(`Unable to load manifest due to a connection issue ${response.status} ${response.statusText}`)
         error.status = response.status
@@ -265,8 +309,13 @@ async function getManifest(urls, updateCheck = false) {
       }
       return resolveUrl(await response.json(), url)
     } catch (error) {
-      if (!updateCheck || !(error?.status === 429 || error?.status === 404 || error?.status === 500 || error?.status === 503)) await printError('Failed to fetch Source', `Unable to load manifest for: ${url}`, error)
+      lastError = error
+      lastUrl = url
+      debug(`Failed to load manifest for ${url}:`, error)
     }
+  }
+  if (lastError && !updateCheck) {
+    await printError('Failed to fetch Source', `Unable to load manifest for: ${lastUrl}`, lastError)
   }
   return null
 }
@@ -276,14 +325,23 @@ async function getManifest(urls, updateCheck = false) {
  *
  * @param {string} name The extension name or ID.
  * @param {string|string[]} urls The source URLs in fallback order.
+ * @param {boolean} [updateCheck=false] Quiet during background update checks.
  * @returns {Promise<string|null>} The fetched extension code or null on failure.
  */
-async function getExtension(name, urls) {
+async function getExtension(name, urls, updateCheck = false) {
+  let lastError = null
+  let lastUrl = null
+  let lastTitle = 'Failed to fetch Extension'
+  let lastDesc = ''
   for (const url of [urls].flat()) {
     try {
       if (url.startsWith('http')) {
-        const response = await fetch(url, { cache: 'reload' })
-        if (!response.ok) throw new Error(`Failed to load extension code for url ${url} ${response.status} ${response.statusText}`)
+        const response = await fetch(url, { cache: 'reload', signal: AbortSignal.timeout(15_000) })
+        if (!response.ok) {
+          const error = new Error(`Failed to load extension code for url ${url} ${response.status} ${response.statusText}`)
+          error.status = response.status
+          throw error
+        }
         const code = await response.text()
         if (!code?.trim()) throw new Error(`Failed to load extension code for url ${url}, extension code is empty`)
         return code
@@ -293,7 +351,19 @@ async function getExtension(name, urls) {
       const ghProtocol = parsedUrl.protocol === 'gh:'
       if (ghProtocol || parsedUrl.protocol === 'npm:') {
         try {
-          const response = await fetch(getEsmModuleUrl(url), { cache: 'reload' })
+          // For unpinned gh: URLs, prefer raw.githubusercontent.com when the module is already self-contained
+          // (no static/dynamic import statements), bypassing esm.sh's stale immutable edge cache.
+          const rawGhUrl = ghProtocol ? getRawGithubUrl(url, false) : null
+          if (rawGhUrl) {
+            try {
+              const rawRes = await fetch(rawGhUrl, { cache: 'no-cache', signal: AbortSignal.timeout(15_000) })
+              if (rawRes.ok) {
+                const rawCode = await rawRes.text()
+                if (rawCode?.trim() && !HAS_MODULE_IMPORT_RX.test(rawCode)) return rawCode
+              }
+            } catch {}
+          }
+          const response = await fetch(getEsmModuleUrl(url), { cache: 'reload', signal: AbortSignal.timeout(15_000) })
           if (!response.ok) {
             const error = new Error(`Failed to load extension code for url ${url} ${response.status} ${response.statusText}`)
             error.status = response.status
@@ -303,7 +373,7 @@ async function getExtension(name, urls) {
           if (code.includes('export * from') && code.includes('export { default } from')) {
             const match = code.match(/from\s+["']([^"']+)["']/)
             if (match && match[1]) {
-              const moduleResponse = await fetch(`https://esm.sh${match[1]}`, { cache: 'reload' })
+              const moduleResponse = await fetch(`https://esm.sh${match[1]}`, { cache: 'reload', signal: AbortSignal.timeout(15_000) })
               if (!moduleResponse.ok) throw new Error(`Failed to resolve module ${match[1]}`)
               code = await moduleResponse.text()
             }
@@ -311,14 +381,25 @@ async function getExtension(name, urls) {
           if (!code || code.trim().length === 0) throw new Error(`Failed to load extension code for url ${url}, extension code is empty`)
           return code
         } catch (error) {
-          await printError(`Failed to load extension ${name}`, 'Unable to fetch extension code', error)
+          lastError = error
+          lastUrl = url
+          lastTitle = `Failed to load extension ${name}`
+          lastDesc = 'Unable to fetch extension code'
+          debug(`Failed to load extension ${name} from ${url}:`, error)
           continue
         }
       }
       throw new Error(`Unknown protocol for extension, expected: 'gh:', 'npm:', 'file:', 'extension:', or 'http(s)'`)
     } catch (error) {
-      await printError('Failed to fetch Extension', `Unable to load extension for: ${name} ${url}`, error)
+      lastError = error
+      lastUrl = url
+      lastTitle = 'Failed to fetch Extension'
+      lastDesc = `Unable to load extension for: ${name} ${url}`
+      debug(`Failed to fetch extension ${name} from ${url}:`, error)
     }
+  }
+  if (lastError && !updateCheck) {
+    await printError(lastTitle, lastDesc || `Unable to load extension for: ${name} ${lastUrl}`, lastError)
   }
   return null
 }
@@ -335,6 +416,18 @@ class ExtensionManager {
   inactiveWorkers = writable({})
   /** @type {boolean} */
   #skipSourceUpdateCheck = false
+  /** @type {number} */
+  #lastUpdateCheckAt = 0
+  /** @type {boolean} */
+  #checkingUpdates = false
+  /** @type {Promise<boolean> | null} */
+  #updateInFlight = null
+  /** @type {string | null} */
+  #updateInFlightKey = null
+  /** @type {Promise<boolean> | null} */
+  #updateQueued = null
+  /** @type {[any, any] | null} */
+  #updateQueuedArgs = null
   /** @type {{promise: Promise<boolean>, resolve: (function(boolean): void)}} */
   whenReady = createDeferred()
   /** @type {Map<string, Promise<void>>} */
@@ -417,7 +510,58 @@ class ExtensionManager {
         await Promise.all(tasks)
       }
       if (value === 'offline' || value === 'online') _status = value
+      if (status.value === 'online') {
+        const elapsed = Date.now() - this.#lastUpdateCheckAt
+        if (elapsed >= 4 * 60 * 60 * 1_000) this.checkForUpdates().catch(() => {})
+      }
     })
+
+    // Quiet periodic extension self-update check (every 4 hours + on window focus when stale).
+    const UPDATE_INTERVAL_MS = 4 * 60 * 60 * 1_000
+    const runQuietCheck = () => {
+      if (status.value === 'offline') return
+      if (Date.now() - this.#lastUpdateCheckAt < UPDATE_INTERVAL_MS) return
+      const extSources = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
+      const repoSources = cache.getEntry(caches.EXTENSIONS, 'repositorySources') || {}
+      if (!Object.keys(extSources).length && !Object.keys(repoSources).length) return
+      this.checkForUpdates().catch(() => {})
+    }
+    if (typeof setInterval === 'function') setInterval(runQuietCheck, UPDATE_INTERVAL_MS).unref?.()
+    if (typeof globalThis.window?.addEventListener === 'function') {
+      globalThis.window.addEventListener('focus', runQuietCheck)
+    }
+  }
+
+  /**
+   * Checks installed extensions and source repositories for updates.
+   * Routine updates prompt subtly via `extensionQuestions` (never a full-screen app update modal).
+   *
+   * @param {{ manual?: boolean }} [opts]
+   * @returns {Promise<boolean>}
+   */
+  async checkForUpdates({ manual = false } = {}) {
+    if (this.#checkingUpdates || status.value === 'offline') return false
+    const currentExtensions = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
+    const repositorySources = cache.getEntry(caches.EXTENSIONS, 'repositorySources') || {}
+    if (!Object.keys(currentExtensions).length && !Object.keys(repositorySources).length) {
+      if (manual) toast('No extensions installed', { duration: 4_000 })
+      return false
+    }
+    this.#checkingUpdates = true
+    this.#lastUpdateCheckAt = Date.now()
+    try {
+      const { waitingQuestions } = await import('@/modules/extensions/extensionQuestions.js')
+      const waitingBefore = waitingQuestions.value.length
+      const updated = await this.updateExtensions(currentExtensions, repositorySources)
+      if (updated) {
+        await this.loadExtensions(cache.getEntry(caches.EXTENSIONS, 'extensionSources') ?? currentExtensions)
+      } else if (manual && waitingQuestions.value.length <= waitingBefore) {
+        toast('Extensions are up to date', { duration: 4_000 })
+      }
+      return updated
+    } finally {
+      this.#checkingUpdates = false
+    }
   }
 
   /**
@@ -767,7 +911,8 @@ class ExtensionManager {
           try {
             const extension = extensions[key]
             const worker = createWorker(extension)
-            if (SUPPORTS.isAndroid) worker.onmessage = async (event) => this.portMessage(event, worker) // hacky Android workaround for Access-Control-Allow-Origin error.
+            const hasDesktopFetch = typeof window !== 'undefined' && typeof window.common?.extensionFetch === 'function'
+            if (SUPPORTS.isAndroid || hasDesktopFetch) worker.onmessage = async (event) => this.portMessage(event, worker) // Android + packaged Electron CORS-free fetch bridge
             try {
               remoteWorker = await wrap(worker)
               if (this.whenReady !== generation) {
@@ -775,7 +920,7 @@ class ExtensionManager {
                 return
               }
               this.#pendingWorkers.set(key, remoteWorker)
-              const initialize = await remoteWorker.initialize(key, extension.type, modules[key], { settings: settings.value.extensionsNew[key]?.settings ?? {}, bypassCORS: SUPPORTS.isAndroid })
+              const initialize = await remoteWorker.initialize(key, extension.type, modules[key], { settings: settings.value.extensionsNew[key]?.settings ?? {}, bypassCORS: SUPPORTS.isAndroid, desktopFetchBridge: hasDesktopFetch })
               if (this.whenReady !== generation) {
                 remoteWorker.terminate()
                 return
@@ -871,6 +1016,35 @@ class ExtensionManager {
    * @returns {Promise<boolean>} True if updates were found, false otherwise.
    */
   async updateExtensions(currentExtensions, repositorySources) {
+    const argsKey = JSON.stringify([Object.keys(currentExtensions || {}).sort(), Object.keys(repositorySources || {}).sort()])
+    if (this.#updateInFlight) {
+      if (argsKey === this.#updateInFlightKey && !this.#updateQueued) return this.#updateInFlight
+      this.#updateQueuedArgs = [currentExtensions, repositorySources]
+      if (!this.#updateQueued) {
+        this.#updateQueued = this.#updateInFlight.catch(() => false).then(() => {
+          const nextArgs = this.#updateQueuedArgs
+          this.#updateQueued = null
+          this.#updateQueuedArgs = null
+          return nextArgs ? this.updateExtensions(nextArgs[0], nextArgs[1]) : false
+        })
+      }
+      return this.#updateQueued
+    }
+    const run = this.#runUpdateExtensions(currentExtensions, repositorySources)
+    this.#updateInFlight = run
+    this.#updateInFlightKey = argsKey
+    try {
+      return await run
+    } finally {
+      if (this.#updateInFlight === run) {
+        this.#updateInFlight = null
+        this.#updateInFlightKey = null
+      }
+    }
+  }
+
+  async #runUpdateExtensions(currentExtensions, repositorySources) {
+    this.#lastUpdateCheckAt = Date.now()
     const extensionIds = Object.keys(currentExtensions || {})
     await migrateLegacyCode(currentExtensions)
     if (status.value === 'offline') return false
@@ -962,7 +1136,15 @@ class ExtensionManager {
           let alreadyCached = !!code
           const hasUnchangedUpdateCode = (current, latest, previousCode, nextCode) => latest.version !== current.version && typeof previousCode === 'string' && comparableCode(previousCode) === comparableCode(nextCode)
           if (!code || hasUnchangedUpdateCode(current, latest, previousCode, code)) {
-            code = await getExtension(latest.name || latest.id, getMainUrls(latest))
+            code = await getExtension(latest.name || latest.id, getMainUrls(latest), true)
+            if (hasUnchangedUpdateCode(current, latest, previousCode, code)) {
+              // esm.sh can lag behind GitHub main; fall back to raw GitHub when a version bump returns stale esm.sh bytes.
+              const rawUrls = getMainUrls(latest).map(u => getRawGithubUrl(u, false)).filter(Boolean)
+              if (rawUrls.length) {
+                const freshRaw = await getExtension(latest.name || latest.id, rawUrls, true)
+                if (freshRaw?.trim() && !HAS_MODULE_IMPORT_RX.test(freshRaw)) code = freshRaw
+              }
+            }
             code = await extensionPins.checkedCode(getKey(latest), latest, code, this) // the approved version's code is pinned as it comes (extensionPins.js)
             if (!code?.trim()) return { update, failed: true }
             alreadyCached = false
@@ -1099,6 +1281,34 @@ class ExtensionManager {
         requestId,
         error: 'Access denied: requests to private or local network addresses are not permitted.'
       })
+      return
+    }
+
+    const desktopFetch = typeof window !== 'undefined' && typeof window.common?.extensionFetch === 'function'
+      ? window.common.extensionFetch
+      : null
+    if (desktopFetch) {
+      try {
+        const res = await desktopFetch(url, options)
+        if (!res || res.error) {
+          worker.postMessage({ type: 'RESULT', requestId, error: res?.error || 'Fetch failed' })
+          return
+        }
+        const body = res.body instanceof Uint8Array ? res.body : (res.body ? new Uint8Array(res.body) : new Uint8Array(0))
+        const transfer = body.buffer instanceof ArrayBuffer ? [body.buffer] : []
+        worker.postMessage({
+          type: 'RESULT',
+          requestId,
+          ok: res.ok,
+          status: res.status,
+          statusText: res.statusText || '',
+          url: res.url || url,
+          headers: Array.isArray(res.headers) ? res.headers : [],
+          body
+        }, transfer)
+      } catch (error) {
+        worker.postMessage({ type: 'RESULT', requestId, error: error?.message || 'unknown error' })
+      }
       return
     }
 

@@ -78,8 +78,19 @@ export default class Discord {
     this.debouncedDiscordRPC = debounce((status, clearActivity) => this.setDiscordRPC(status, clearActivity), 4_500)
   }
 
+  loginRetryTimer = null
+
   loginRPC () {
-    this.discord.login().catch(() => setTimeout(() => this.loginRPC(), 5_000).unref?.())
+    if (this.enableRPC === 'disabled' || this.discord?.isConnected) return
+    clearTimeout(this.loginRetryTimer)
+    this.discord.login().catch(() => {
+      if (this.enableRPC === 'disabled') return
+      this.loginRetryTimer = setTimeout(() => {
+        this.loginRetryTimer = null
+        this.loginRPC()
+      }, 5_000)
+      this.loginRetryTimer.unref?.()
+    })
   }
 
   setDiscordRPC (data = this.defaultStatus, clearActivity = false) {

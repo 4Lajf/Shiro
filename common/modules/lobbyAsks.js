@@ -33,7 +33,7 @@ export function lobbyCode (text) {
  */
 export function typedLobbyCode (text) {
   const value = typeof text === 'string' ? text.trim() : ''
-  const link = value.match(/shiru:\/\/w2g\/([a-z0-9]+)\/?$/i)
+  const link = value.match(/(?:shiru:\/\/w2g\/|(?:https?:\/\/[^\s#]+)?#\/watch\/)([a-z0-9]+)\/?$/i)
   const code = link ? lobbyCode(link[1]) : value
   if (creatorOf(code)) return code.toLowerCase()
   return link ? code : ''

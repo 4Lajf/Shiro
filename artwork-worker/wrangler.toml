@@ -1,0 +1,7 @@
+name = "anithing-artwork"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+routes = [
+  { pattern = "artwork.anithing.moe", custom_domain = true }
+]

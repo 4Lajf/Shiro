@@ -102,10 +102,12 @@ export default class Subtitles {
         if (!this.tracksReady) this.pendingSubtitles.push({ subtitle, trackNumber })
         return
       }
-      const string = JSON.stringify(subtitle)
-      if (track.seen.has(string)) return
+      const key = subtitle.readOrder != null
+        ? `${subtitle.time}|${subtitle.duration}|${subtitle.readOrder}`
+        : `${subtitle.time}|${subtitle.duration}|${subtitle.layer ?? ''}|${subtitle.style ?? ''}|${subtitle.name ?? ''}|${subtitle.effect ?? ''}|${subtitle.marginL ?? ''}|${subtitle.marginR ?? ''}|${subtitle.marginV ?? ''}|${subtitle.text ?? ''}`
+      if (track.seen.has(key)) return
       const event = this.constructSub(subtitle, track)
-      track.seen.add(string)
+      track.seen.add(key)
       track.events.push(event)
       if (this.current === track.number) this._runOnRenderer(target => target.createEvent?.(event))
     }
@@ -235,12 +237,14 @@ export default class Subtitles {
 
   initSubtitleRenderer () {
     if (!this.renderer) {
+      const lowMem = (typeof navigator !== 'undefined' && Number(navigator.deviceMemory) > 0 && Number(navigator.deviceMemory) <= 4)
       const options = {
         video: this.video,
         subContent: defaultHeader,
         fonts: [...this.fonts],
-        libassMemoryLimit: 1024,
-        libassGlyphLimit: 80000,
+        // Keep libass WASM bitmap/glyph caches bounded (4x below 1 GiB / 80k) while giving heavy typesetting headroom.
+        libassMemoryLimit: lowMem ? 128 : 256,
+        libassGlyphLimit: lowMem ? 12000 : 30000,
         maxRenderHeight: parseInt(settings.value.subtitleRenderHeight) || 0,
         defaultFont: (settings.value.font?.name || 'roboto medium').toLowerCase(),
         availableFonts: fallbackFonts(), // (Shiru: as full addresses; the worker read './Roboto.ttf' against the drive's root)
@@ -334,6 +338,8 @@ export default class Subtitles {
     this.video = null
     this.selected = null
     this.pendingSubtitles = []
+    this.subtitleFiles = []
+    this.fonts = []
     this.tracksReady = false
     this.embeddedTracks.clear()
     this.headers = null

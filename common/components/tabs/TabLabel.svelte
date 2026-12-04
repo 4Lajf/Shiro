@@ -16,7 +16,8 @@
   $: if (select) selectTab(tab)
 </script>
 
-<div class='tab-label pointer mx-auto pl-lg-20 w-lg-full {sidebar ? `d-none d-lg-block` : ``} {substitute ? `d-sm-h-block d-sm-none` : ``}' aria-label={name} use:click={() => (action ?? (() => selectTab(tab)))()}>
+<!-- The open tab is marked, so an arrow move into the tab row lands on it (dpadChoice.js openTabFor, review of 4 Dec). -->
+<div data-dpad-active={$selectedTab === tab ? '' : undefined} class='tab-label pointer mx-auto pl-lg-20 w-lg-full {sidebar ? `d-none d-lg-block` : ``} {substitute ? `d-sm-h-block d-sm-none` : ``}' aria-label={name} use:click={() => (action ?? (() => selectTab(tab)))()}>
   <span class='d-flex align-items-center rounded'>
     <slot active={$selectedTab === tab}/>
   </span>
@@ -48,6 +49,20 @@
   .tab-label:focus-visible {
     outline: none !important;
     box-shadow: none !important;
+  }
+  /* On a TV the focused tab gets the app's focus ring on a light fill: the white pill turned the dim names of the other tabs grey on
+     white (TV look of 3 Dec). */
+  :global(:root.tv) .tab-label:focus-visible > span {
+    background: hsla(var(--white-color-hsl), 0.08);
+    color: var(--highlight-color);
+    box-shadow: inset 0 0 0 .4rem var(--tertiary-color);
+  }
+  @media (hover: none) and (pointer: none) {
+    .tab-label:focus-visible > span {
+      background: hsla(var(--white-color-hsl), 0.08);
+      color: var(--highlight-color);
+      box-shadow: inset 0 0 0 .4rem var(--tertiary-color);
+    }
   }
   .tab-label {
     font-size: 1.4rem;

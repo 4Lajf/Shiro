@@ -212,6 +212,12 @@ export function plainSyncplayError (raw) {
   const text = String(raw || '')
   if (/Host is required/i.test(text)) return 'Enter the server address.'
   if (/Room is required/i.test(text)) return 'Enter a room name.'
+  if (/desktop-only/i.test(text)) return 'Syncplay is only available in the desktop app.'
+  if (/password|incorrect|wrong password/i.test(text)) return 'The room or server password is incorrect.'
+  if (/username|already in use|taken/i.test(text)) return 'That nickname is already in use on this server.'
+  if (/TLS|certificate|CERT_/i.test(text)) return 'Could not establish a secure connection to that server.'
+  if (/Connection refused|ECONNREFUSED/i.test(text)) return 'That server refused the connection.'
+  if (/not found|ENOTFOUND/i.test(text)) return 'Could not find that server address.'
   if (/Connection closed/i.test(text)) return 'The server closed the connection.'
   if (/reach|blocked|ETIMEDOUT|ENETUNREACH|timed out|handshake/i.test(text)) return 'Could not connect to that server. Check the address, or try another server or network.'
   return text ? 'Could not connect to that server.' : ''

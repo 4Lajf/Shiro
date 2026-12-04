@@ -1,3 +1,5 @@
+if (process.env.NODE_ENV === 'development') window.ELECTRON_DISABLE_SECURITY_WARNINGS = true
+
 import 'quartermoon/css/quartermoon-variables.css'
 import '@fontsource-variable/nunito'
 import { cache, cacheReady, migrationStatus } from '@/modules/cache.js'
@@ -25,8 +27,14 @@ const unsubscribe = migrationStatus.subscribe(value => {
 })
 
 await cacheReady()
+// Pause CSS animations while the window is minimized/hidden without throttling PiP video frames or background timers.
+ELECTRON.onMinimize?.((visible) => {
+  document.body?.classList.toggle('window-minimized', !visible)
+})
 ELECTRON.onFlushCache(async () => {
   try {
+    const { flushVolumeSettings } = await import('@/modules/player/volume.js')
+    flushVolumeSettings()
     await cache.flush()
   } finally {
     ELECTRON.cacheFlushed()

@@ -76,7 +76,7 @@ for (const [name, call] of Object.entries(bridge)) if (/^on[A-Z]/.test(name)) br
 await import('../common/modules/torrent.js')
 for (let waited = 0; waited < 5000 && !registered.includes('onNotify'); waited += 20) await new Promise((resolve) => setTimeout(resolve, 20))
 assert.deepEqual(globalThis.__android.asked, ['torrent:portRequest'], 'the page asked the phone for the engine once')
-assert.deepEqual(registered, ['onCrash', 'onRequest', 'onStats', 'onFiles', 'onSeasonalFileMappings', 'onLoaded', 'onAway', 'onUntrack', 'onStage', 'onSeed', 'onComplete', 'onCompletedStats', 'onNotify'],
+assert.deepEqual(registered, ['onCrash', 'onRequest', 'onStats', 'onFiles', 'onSeasonalFileMappings', 'onLoaded', 'onAway', 'onUntrack', 'onUntrackMany', 'onStage', 'onSeed', 'onComplete', 'onCompletedStats', 'onNotify'],
   'every listener of the page\'s set-up is registered, the ones after the file-to-episode one too')
 assert.equal(bridge.isPortReady(), true)
 assert.equal(await bridge.whenPortReady(30), true)

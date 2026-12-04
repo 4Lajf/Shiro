@@ -2,7 +2,7 @@
   import { onMount, onDestroy } from 'svelte'
   import { listStatusName } from '@/modules/listStatusNames.js'
   import { airingAt, getAiringInfo, formatMap, statusColorMap, formatAiringWeekday, formatAiringClock } from '@/modules/anime/anime.js'
-  import { baseFontSize, resizeObserver } from '@/modules/util.js'
+  import { baseFontSize, resizeObserver, minuteClock } from '@/modules/util.js'
   import { hoverClick } from '@/modules/lib/click.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
@@ -11,7 +11,7 @@
   import { modal } from '@/modules/navigation.js'
   import ShowContextMenu from '@/components/ShowContextMenu.svelte'
   import { showCardFromMedia } from '@/modules/seasonal/showCard.js'
-  import { CalendarDays, Tv, Clock, ThumbsUp, ThumbsDown } from 'lucide-svelte'
+  import { CalendarDays, Tv, Clock } from 'lucide-svelte'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { resolveDelayNotice } from '@/modules/seasonal/delayNotice.js'
   import { posterBannerLabel } from '@/modules/seasonal/delayNoticeCore.js'
@@ -57,7 +57,7 @@
     imageWidth = width
   })
 
-  let airingInterval
+  let airingClockUnsub = null
   let _airingAt = null
   $: airingInfo = getAiringInfo(_airingAt)
   $: airingDate = (_variables?.scheduleList && _airingAt?.time instanceof Date) ? _airingAt.time : null
@@ -75,16 +75,27 @@
   onMount(() => {
     _airingAt = media && _variables?.scheduleList && airingAt(media, _variables)
     if (_airingAt) {
-      airingInterval = setInterval(() => { airingInfo = getAiringInfo(_airingAt); refreshDelay() }, 60_000)
-      airingInterval.unref?.()
+      let firstTick = true
+      airingClockUnsub = minuteClock.subscribe(() => {
+        if (firstTick) { firstTick = false; return }
+        airingInfo = getAiringInfo(_airingAt)
+        refreshDelay()
+      })
     }
     if (_variables?.scheduleList) {
       requestScheduleDelays()
-      delayUnsubs = [scheduleDelaysByMedia, animeSchedule.dubAiring, animeSchedule.subAiring].map((store) => store?.subscribe?.(() => refreshDelay())).filter(Boolean)
+      refreshDelay()
+      delayUnsubs = [scheduleDelaysByMedia, animeSchedule.dubAiring, animeSchedule.subAiring].map((store) => {
+        let first = true
+        return store?.subscribe?.(() => {
+          if (first) { first = false; return }
+          refreshDelay()
+        })
+      }).filter(Boolean)
     }
   })
   onDestroy(() => {
-    clearTimeout(airingInterval)
+    airingClockUnsub?.()
     for (const unsub of delayUnsubs) unsub()
   })
 </script>
@@ -103,21 +114,20 @@
       {#if delayNotice}
         <div class='delay-banner'>{posterBannerLabel(delayNotice, { lineEpisode: Number(airingInfo?.episode?.match(/\d+/)?.[0]), lineCountsDown: /airs in$/.test(airingInfo?.episode || '') })}</div>
       {/if}
+      {#if (type && !Number.isInteger(type)) || (Number.isInteger(type) && type !== 0)}
+        {@const isVotes = Number.isInteger(type)}
+        {@const votes = isVotes ? Math.abs(type) : 0}
+        <span
+          class='context-pill'
+          class:negative={isVotes && type < 0}
+          title={isVotes ? (type > 0 ? `${votes.toLocaleString()} ${votes === 1 ? 'person recommends' : 'people recommend'} it` : `${votes.toLocaleString()} ${votes === 1 ? 'person advises' : 'people advise'} against it`) : undefined}
+        ><span class='text-truncate'>{isVotes ? `${type > 0 ? '+' : '−'}${votes.toLocaleString()}` : type}</span></span>
+      {/if}
       {#if !_variables?.scheduleList}
         <AudioLabel {media} style='transform: scaleY(-1) scale({scale}) !important; transform-origin: right !important; width: {100 / scale}% !important; bottom: {.4 * scale}rem !important;' />
       {/if}
     </div>
-    {#if type || type === 0}
-      <div class='context-type d-flex align-items-center'>
-        {#if Number.isInteger(type) && type >= 0}
-          <ThumbsUp fill='currentColor' class='pr-5 pb-5 {type === 0 ? `text-muted` : `text-success`}' size='2rem' />
-        {:else if Number.isInteger(type) && type < 0}
-          <ThumbsDown fill='currentColor' class='text-danger pr-5 pb-5' size='2rem' />
-        {/if}
-        {(Number.isInteger(type) ? Math.abs(type).toLocaleString() + (type >= 0 ? ' like' : ' dislike') + ((type !== 1 && type !== -1) ? 's' : '') : type)}
-      </div>
-    {/if}
-    <div class='text-white font-weight-very-bold font-size-16 title overflow-hidden' class:mb-10={type || type === 0}>
+    <div class='text-white font-weight-very-bold font-size-16 title overflow-hidden'>
       {#if media.mediaListEntry?.status}
         <div style:--statusColor={statusColorMap[media.mediaListEntry.status]} class='list-status-circle d-inline-flex overflow-hidden mr-5' title={listStatusName(media.mediaListEntry.status)} />
       {/if}
@@ -142,20 +152,21 @@
 </div>
 
 <style>
+  /* Compositor-only transform/opacity pulse instead of animating box-shadow on the main thread every frame. */
   .airing::before {
     content: '';
     position: absolute;
     inset: -1.3rem;
     border-radius: .4rem;
     pointer-events: none;
+    box-shadow: 0 0 0 .5rem var(--success-color);
     animation: airing-pulse 3.5s infinite;
-    will-change: box-shadow, opacity;
   }
   @keyframes airing-pulse {
-    0%   { box-shadow: 0 0 0 0 var(--success-color); opacity: 0.9; }
-    25%  { box-shadow: 0 0 0 .7rem var(--dark-color); opacity: 0.6; }
-    40% { box-shadow: 0 0 0 0 var(--dark-color); opacity: 0.4; }
-    100% { box-shadow: 0 0 0 0 var(--dark-color); opacity: 0; }
+    0%   { transform: scale(0.96); opacity: 0.85; }
+    25%  { transform: scale(1.03); opacity: 0.45; }
+    45%  { transform: scale(1.05); opacity: 0; }
+    100% { transform: scale(1.05); opacity: 0; }
   }
   /* The Seasonal poster's delay banner (MissedPosterCard .delay-banner). */
   .delay-banner {
@@ -194,6 +205,37 @@
   .small-card-ct:hover {
     z-index: 30;
     /* fixes transform scaling on click causing z-index issues */
+  }
+  /* Matches the Home page poster episode-count badge (.behind-badge in MissedPosterCard.svelte). */
+  .context-pill {
+    position: absolute;
+    top: 0.45rem;
+    left: 0.45rem;
+    max-width: calc(100% - 0.9rem);
+    z-index: 5;
+    min-width: 2.2rem;
+    height: 2.2rem;
+    padding: 0 0.55rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 0.3rem;
+    font-size: 1.15rem;
+    font-weight: 700;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    color: rgba(255, 255, 255, 0.95);
+    background: rgba(0, 0, 0, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+  }
+  .context-pill.negative {
+    color: hsl(var(--danger-color-light-hsl, 0, 80%, 72%));
+    border-color: hsla(var(--danger-color-light-hsl, 0, 80%, 60%), 0.45);
+  }
+  /* A touch screen: the relation ("sequel", "side story") and the votes on a show page's card readable on a phone (11.2 pixels
+     instead of 9.9, review of 4 Dec). */
+  @media (pointer: coarse) {
+    .context-pill { font-size: 1.3rem; }
   }
   .title {
     display: -webkit-box;

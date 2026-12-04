@@ -11,6 +11,8 @@
    * 107 shows pushed the rest of Home fourteen rows down. Only the cards near the visible part are built; more as the row is scrolled.
    */
   export let row = false
+  /** Fade the right edge of a scrolling row; turned off for a snug non-overflowing Today strip. */
+  export let fade = true
 
   const CARD_REM = 20 // a card and its side padding
   const EXTRA = 4
@@ -48,14 +50,14 @@
 {#if cards.length}
   {#if row}
     <div class="position-relative">
-      <div class="seasonal-gallery seasonal-row d-flex flex-row justify-content-start pl-15 pl-sm-10 pl-md-0" use:fit use:dragScroll on:scroll={grow}>
+      <div class="seasonal-gallery seasonal-row d-flex flex-row justify-content-start pl-15 pl-sm-10 pl-md-0" class:no-fade={!fade} use:fit use:dragScroll on:scroll={grow}>
         {#each shown as card (`${card.media.id}-${card.nextEpisode ?? card.upcomingEpisode ?? 'x'}-${previewMode}`)}
           <MissedPosterCard {card} {previewMode} />
         {/each}
       </div>
     </div>
   {:else}
-    <div class="seasonal-gallery d-flex flex-row flex-wrap justify-content-start pl-15 pl-sm-10 pl-md-0">
+    <div class="seasonal-grid">
       {#each cards as card (`${card.media.id}-${card.nextEpisode ?? card.upcomingEpisode ?? 'x'}-${previewMode}`)}
         <MissedPosterCard {card} {previewMode} />
       {/each}
@@ -69,6 +71,22 @@
   }
   .seasonal-gallery :global(.item.small-card) {
     width: 19rem !important;
+  }
+  .seasonal-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 17.5rem), 1fr));
+    column-gap: 1.4rem;
+    row-gap: 1.4rem;
+    padding-top: 0.6rem;
+  }
+  .seasonal-grid :global(.seasonal-card-ct) {
+    width: 100%;
+    min-width: 0;
+    padding: 0 !important;
+  }
+  .seasonal-grid :global(.item.small-card) {
+    width: 100% !important;
+    max-width: none !important;
   }
   /* The look of Home's own rows (HomeSection.svelte): no scrollbar, cards in one line, the row's end fading out. */
   .seasonal-row {
@@ -84,11 +102,15 @@
   .seasonal-row::after {
     content: '';
     position: absolute;
-    right: 0;
-    height: 100%;
-    width: 8rem;
+    right: -0.5rem;
+    top: 0;
+    bottom: 0;
+    width: 8.5rem;
     z-index: 30;
     background: var(--section-end-gradient);
     pointer-events: none;
+  }
+  .seasonal-row.no-fade::after {
+    display: none;
   }
 </style>

@@ -1,4 +1,4 @@
-<div class='pl-20 pb-20 justify-content-end d-flex flex-column h-full w-600 mw-full banner'>
+<div class='banner-sk pb-20 justify-content-end d-flex flex-column h-full w-600 mw-full banner'>
   <div class='h-30 skeloader bg-ske w-500 mb-30 rounded'/>
   <div class='my-20 d-flex h-10 w-250 skeloader bg-ske rounded'/>
   <div class='h-10 w-450 skeloader bg-ske rounded mb-10'/>
@@ -9,3 +9,14 @@
   <div class='mb-20 h-30 w-200 skeloader bg-ske rounded'/>
   <div class='pb-15' />
 </div>
+
+<style>
+  .banner-sk {
+    padding-left: 2.4rem;
+  }
+  @media (min-width: 769px) {
+    .banner-sk {
+      padding-left: calc(var(--sidebar-minimised) + 2.8rem);
+    }
+  }
+</style>

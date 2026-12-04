@@ -78,6 +78,15 @@ public class MediaSession extends Plugin {
 
   @Override
   public void load() {
+    // A TV Android itself reports as one (TV mode) says so in the page's browser name before the page first loads, so the page's
+    // TV test (support.js isTV: no Download buttons, nothing kept, R528) agrees with Android even when the TV has a pointer or a
+    // browser name without "TV" (review of 4 Dec). Plugins load after the web view is set up and before the page is loaded.
+    android.app.UiModeManager uiMode = (android.app.UiModeManager) getContext().getSystemService(Context.UI_MODE_SERVICE);
+    if (uiMode != null && uiMode.getCurrentModeType() == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION) {
+      android.webkit.WebSettings web = getBridge().getWebView().getSettings();
+      String agent = web.getUserAgentString();
+      if (agent == null || !agent.contains("Leanback")) web.setUserAgentString((agent == null ? "" : agent) + " Leanback");
+    }
     instance = new WeakReference<>(this);
     notificationManager = (NotificationManager) getContext().getSystemService(Context.NOTIFICATION_SERVICE);
     createNotificationChannel();

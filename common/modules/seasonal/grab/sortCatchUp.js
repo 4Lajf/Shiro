@@ -1,6 +1,6 @@
 /**
  * Continue Watching wall sorting helpers.
- * @typedef {'recent' | 'behind' | 'title' | 'watched'} ContinueWatchSortMode
+ * @typedef {'recent' | 'ready' | 'behind' | 'title' | 'watched'} ContinueWatchSortMode
  */
 
 /**
@@ -38,7 +38,8 @@ function activityMs (card) {
 
 /**
  * Sort Continue Watching cards.
- * Default `recent`: on-disk next episode first, then last watch / list update.
+ * Default `recent`: latest list update / watch activity first (newest first).
+ * `ready`: on-disk next episode pinned first, then latest list update / watch activity.
  * @param {import('../types.js').MissedCard[]} cards
  * @param {{ mode?: ContinueWatchSortMode, grabQueue?: import('./types.js').GrabEvent[], diskMap?: Record<string, boolean> }} [opts]
  * @returns {import('../types.js').MissedCard[]}
@@ -68,8 +69,7 @@ export function sortCatchUpCards (cards, opts = {}) {
   }
 
   list.sort((a, b) => {
-    // Default (and only for recent): pin shows with next ep on disk
-    if (mode === 'recent') {
+    if (mode === 'ready') {
       const aReady = isNextEpisodeReady(a, queue, diskMap) ? 1 : 0
       const bReady = isNextEpisodeReady(b, queue, diskMap) ? 1 : 0
       if (aReady !== bReady) return bReady - aReady

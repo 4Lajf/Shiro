@@ -13,14 +13,16 @@
     weekStart,
     weekStatus,
     weekListMode,
+    selectedScheduleDay,
     refreshWeekSchedule,
     shiftWeek,
     goToThisWeek
   } from '@/modules/seasonal/scheduleStores.js'
-  import { startOfWeekMonday } from '@/modules/seasonal/weekSchedule.js'
+  import { startOfLocalDay, startOfWeekMonday } from '@/modules/seasonal/weekSchedule.js'
   import { requestScheduleDelays } from '@/modules/seasonal/scheduleDelays.js'
   import { scheduleCredited } from '@/modules/seasonal/delayNotice.js'
   import { COMMON } from '@/modules/bridge.js'
+  import { SUPPORTS } from '@/modules/support.js'
 
   /** The list filter as tabs, all three in view. */
   const LIST_MODES = [
@@ -59,13 +61,30 @@
     refreshWeekSchedule({ force: true, listMode: mode })
   }
 
-  // A narrow window scrolls the week sideways: bring today's column into view when the week loads.
-  $: if (frame && $weekColumns.length) revealToday()
-  async function revealToday () {
+  // A narrow window scrolls the week sideways: bring the selected day (or today) into view when the week loads.
+  $: if (frame && $weekColumns.length) revealFocus($selectedScheduleDay)
+  async function revealFocus (_selected) {
     await tick()
-    const today = frame?.querySelector('.week-col.today')
-    if (today && frame.scrollWidth > frame.clientWidth) today.scrollIntoView({ block: 'nearest', inline: 'center' })
+    const target = frame?.querySelector('.week-col.selected') || frame?.querySelector('.week-col.today')
+    if (target && frame.scrollWidth > frame.clientWidth) target.scrollIntoView({ block: 'nearest', inline: 'center' })
   }
+
+  function isColumnSelected (column, selectedMs) {
+    if (selectedMs == null || !column?.date) return false
+    return startOfLocalDay(column.date).getTime() === selectedMs
+  }
+
+  function selectDay (column) {
+    if (!column?.date) return
+    const ms = startOfLocalDay(column.date).getTime()
+    selectedScheduleDay.value = $selectedScheduleDay === ms ? null : ms
+  }
+
+  // On a TV the remote's first press lands on the day the page brings into view (the chosen day, else today), not on the
+  // previous-week arrow; Down from there went to Saturday instead of today (review of 4 Dec). A PC keeps its first press as it was.
+  $: entryDayKey = SUPPORTS.isTV
+    ? ($weekColumns.find(column => isColumnSelected(column, $selectedScheduleDay)) ?? $weekColumns.find(column => column.isToday))?.dayKey ?? null
+    : null
 
   $: loading = refreshing || $weekStatus === 'loading'
   $: isThisWeek = $weekStart && startOfWeekMonday(nowMs).getTime() === $weekStart.getTime()
@@ -140,7 +159,7 @@
       <div class='week-frame flex-1 min-h-0' class:loading bind:this={frame}>
         <div class='week-grid'>
           {#each $weekColumns as column (column.dayKey)}
-            <WeekColumn {column} {nowMs} />
+            <WeekColumn {column} {nowMs} selected={isColumnSelected(column, $selectedScheduleDay)} onSelect={selectDay} entry={entryDayKey != null && column.dayKey === entryDayKey} />
           {/each}
         </div>
         {#if emptyWeek}
@@ -226,8 +245,68 @@
   }
   .week-grid {
     display: grid;
-    grid-template-columns: repeat(7, minmax(16rem, 1fr));
+    grid-template-columns: repeat(7, minmax(19rem, 1fr));
     min-height: 100%;
+  }
+  /* A phone shows one day at a time, with the edge of the next one in view; a swipe moves a whole day. */
+  @media (max-width: 575px) {
+    /* The week's arrows, Today and Refresh go under the title when they do not fit beside it (a 360-pixel phone cut Refresh). */
+    .toolbar {
+      flex-wrap: wrap;
+      row-gap: 0.8rem;
+    }
+    .week-nav {
+      margin-left: auto;
+    }
+  }
+  /* A phone (touch only: a narrow PC window keeps its columns) shows one day at a time with the edge of the next one in view. */
+  @media (max-width: 575px) and (pointer: coarse) {
+    /* The week's controls and the days start in line with the title: they sat a second gutter further in, and a day was
+       254 of a 360-pixel phone's width (review of 4 Dec). */
+    .week-nav {
+      margin-left: 0;
+    }
+    .content {
+      margin-left: 0;
+      margin-right: 0;
+    }
+    .week-grid {
+      grid-template-columns: repeat(7, 88%);
+    }
+    .week-frame {
+      scroll-snap-type: x mandatory;
+    }
+    .week-grid > :global(*) {
+      scroll-snap-align: start;
+    }
+  }
+  /* A tablet or a phone held sideways: wider days than a desktop window that size (at a touch screen's text size they were 163
+     pixels, titles four lines deep); the week scrolls sideways. */
+  @media (pointer: coarse) and (min-width: 576px) {
+    .week-grid {
+      grid-template-columns: repeat(7, minmax(25rem, 1fr));
+    }
+  }
+  /* A TV shows four whole days at a time and the remote moves a day at a time: the week opened with a half day cut at each edge. */
+  :global(:root.tv) .week-grid {
+    grid-template-columns: repeat(7, 25%);
+  }
+  :global(:root.tv) .week-frame {
+    scroll-snap-type: x mandatory;
+  }
+  :global(:root.tv) .week-grid > :global(*) {
+    scroll-snap-align: start;
+  }
+  @media (hover: none) and (pointer: none) {
+    .week-grid {
+      grid-template-columns: repeat(7, 25%);
+    }
+    .week-frame {
+      scroll-snap-type: x mandatory;
+    }
+    .week-grid > :global(*) {
+      scroll-snap-align: start;
+    }
   }
   .week-empty {
     position: absolute;

@@ -93,7 +93,7 @@
           onClose={closeModal}
         />
       </SoftModal>
-      <div class='text-muted font-size-14'>Modal open — close it or pick another state.</div>
+      <div class='text-muted font-size-14'>Modal open. Close it or pick another state.</div>
     {:else}
       <div class='panel d-flex flex-column rounded bg-very-dark overflow-hidden w-full'>
         <NotificationsPanel

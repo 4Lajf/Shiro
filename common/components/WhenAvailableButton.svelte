@@ -1,7 +1,7 @@
 <script>
   /**
-   * "Download when available" / "Stop looking" for one show (modules/seasonal/grab/whenAvailableCore.js has the rules and the
-   * owner's words). One component for its places: the release window of an episode with nothing to download, and the show's page.
+   * "Auto-download episodes" / "Stop auto-downloading" for one show (modules/seasonal/grab/whenAvailableCore.js has the rules and
+   * wording). One component for its places: the release window of an episode with nothing to download, and the show's page.
    */
   import { createEventDispatcher } from 'svelte'
   import { settings } from '@/modules/settings.js'
@@ -45,8 +45,8 @@
 
 {#if media?.id && KEEPS_DOWNLOAD_RECORDS}
   {#if asked}
-    <button type='button' class='btn btn-sm btn-link text-muted' use:click={stop}>{WHEN_AVAILABLE_WORDS.stop}</button>
+    <button type='button' class='btn btn-sm btn-link text-muted' use:click={stop}><slot name='icon' {asked} />{WHEN_AVAILABLE_WORDS.stop}</button>
   {:else if offered}
-    <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' use:click={ask}>{WHEN_AVAILABLE_WORDS.ask}</button>
+    <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' use:click={ask}><slot name='icon' {asked} />{WHEN_AVAILABLE_WORDS.ask}</button>
   {/if}
 {/if}

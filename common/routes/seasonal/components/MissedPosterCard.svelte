@@ -1,12 +1,12 @@
 <script>
-  import { onMount, onDestroy } from 'svelte'
+  import { onMount, onDestroy, tick } from 'svelte'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
   import ShowContextMenu from '@/components/ShowContextMenu.svelte'
   import FitWords from '@/components/FitWords.svelte'
   import Spinner from '@/components/Spinner.svelte'
   import { formatMap, formatAiringWeekday, formatAiringClock, getEpisodeTitle } from '@/modules/anime/anime.js'
-  import { countdown } from '@/modules/util.js'
+  import { countdown, baseFontSize, resizeObserver, minuteClock, secondClock } from '@/modules/util.js'
   import { animeSchedule } from '@/modules/anime/animeschedule.js'
   import { resolveDelayNotice, resolveSubWait } from '@/modules/seasonal/delayNotice.js'
   import { posterBannerLabel } from '@/modules/seasonal/delayNoticeCore.js'
@@ -16,14 +16,17 @@
   import { airingLabel } from '@/modules/anime/airingEpisode.js'
   import { requestScheduleDelays, scheduleDelaysByMedia } from '@/modules/seasonal/scheduleDelays.js'
   import { anilistClient, currentYear } from '@/modules/providers/anilist/anilist.js'
-  import { baseFontSize, resizeObserver } from '@/modules/util.js'
   import { settings } from '@/modules/settings.js'
   import { mediaCache, fromCache } from '@/modules/cache.js'
-  import { CalendarDays, Tv, Clock, Download, RotateCcw, AlertTriangle, Pause, Lock } from 'lucide-svelte'
+  import { CalendarDays, Tv, Clock, Download, RotateCcw, AlertTriangle, Pause, Lock, Search, FolderOpen, Wrench } from 'lucide-svelte'
   import { privatelyAvailableNote } from '@/modules/seasonal/grab/privateAvailability.js'
+  import { SUPPORTS } from '@/modules/support.js'
 
   /** The longest note that fits one line across the poster (19rem card, 1rem letters). */
   const PRIVATE_NOTE_FITS = 30
+  // On a phone and a TV the mark's letters are drawn larger (review of 4 Dec): there only notes as long as the short words fit.
+  const PRIVATE_NOTE_FITS_LARGE = 25
+  const largeMarkText = SUPPORTS.isTV || !!globalThis.matchMedia?.('(pointer: coarse), (hover: none) and (pointer: none)')?.matches
   import { openAnimeDetails, canPlayOrGrabEpisode } from '@/modules/seasonal/hooks.js'
   import { modal } from '@/modules/navigation.js'
   import { grabQueue, retryGrab } from '@/modules/seasonal/grab/client.js'
@@ -63,9 +66,8 @@
   })
 
   let airingInfo = null
-  let airingInterval = null
-  /** Browser setInterval returns a number — keep period separately (can't set props on the id). */
-  let airingIntervalMs = 0
+  let airingClockUnsub = null
+  let airingClockPeriodMs = 0
   let delayNotice = null
   let dubUnsub = null
   let subUnsub = null
@@ -107,24 +109,29 @@
     }
 
     if (!card.airingAtInfo) {
-      if (airingInterval != null) {
-        clearInterval(airingInterval)
-        airingInterval = null
-        airingIntervalMs = 0
+      if (airingClockUnsub) {
+        airingClockUnsub()
+        airingClockUnsub = null
+        airingClockPeriodMs = 0
       }
       return
     }
 
     const needLive = !!(airingInfo?.live)
     const wantMs = needLive ? 1_000 : 60_000
-    if (airingInterval != null && airingIntervalMs !== wantMs) {
-      clearInterval(airingInterval)
-      airingInterval = null
-      airingIntervalMs = 0
+    if (airingClockUnsub && airingClockPeriodMs !== wantMs) {
+      airingClockUnsub()
+      airingClockUnsub = null
+      airingClockPeriodMs = 0
     }
-    if (airingInterval == null) {
-      airingInterval = setInterval(refreshAiringInfo, wantMs)
-      airingIntervalMs = wantMs
+    if (!airingClockUnsub) {
+      const clock = needLive ? secondClock : minuteClock
+      let firstTick = true
+      airingClockPeriodMs = wantMs
+      airingClockUnsub = clock.subscribe(() => {
+        if (firstTick) { firstTick = false; return }
+        refreshAiringInfo()
+      })
     }
   }
 
@@ -132,34 +139,44 @@
   async function loadEpisodeTitle (mediaRef, ep) {
     if (previewMode !== 'episode' || !mediaRef?.id || ep == null) {
       episodeTitle = null
+      titleKey = ''
       return
     }
     const key = `${mediaRef.id}:${ep}`
-    if (key === titleKey && episodeTitle != null) return
+    if (key === titleKey) return
     titleKey = key
     const title = await getEpisodeTitle(mediaRef, ep)
     if (titleKey === key) episodeTitle = title
   }
 
+  function subscribeAfterInitial (store, fn) {
+    let first = true
+    return store.subscribe(() => {
+      if (first) { first = false; return }
+      fn()
+    })
+  }
+
   onMount(() => {
     refreshAiringInfo()
-    dubUnsub = animeSchedule.dubAiring.subscribe(() => refreshAiringInfo())
-    subUnsub = animeSchedule.subAiring.subscribe(() => refreshAiringInfo())
+    dubUnsub = subscribeAfterInitial(animeSchedule.dubAiring, refreshAiringInfo)
+    subUnsub = subscribeAfterInitial(animeSchedule.subAiring, refreshAiringInfo)
     // Japanese TV listings for the breaks AniList missed (syoboi.js); the banner refreshes when they arrive.
     requestSyoboi(media)
-    syoboiUnsub = syoboiByMedia.subscribe(() => refreshAiringInfo())
+    syoboiUnsub = subscribeAfterInitial(syoboiByMedia, refreshAiringInfo)
     // The release history of its recent episodes, for "later than usual" (lateSubs.js).
     requestArrivals(media)
-    arrivalsUnsub = arrivalsByMedia.subscribe(() => refreshAiringInfo())
+    arrivalsUnsub = subscribeAfterInitial(arrivalsByMedia, refreshAiringInfo)
     // AnimeSchedule.net's delays, as the release index lists them (scheduleDelays.js; one read for every poster).
     requestScheduleDelays()
-    scheduleUnsub = scheduleDelaysByMedia.subscribe(() => refreshAiringInfo())
+    scheduleUnsub = subscribeAfterInitial(scheduleDelaysByMedia, refreshAiringInfo)
   })
   onDestroy(() => {
     clearTimeout(grabHoverTimer)
     clearTimeout(progressHoverTimer)
     clearTimeout(clickTimer)
-    clearInterval(airingInterval)
+    airingClockUnsub?.()
+    airingClockUnsub = null
     dubUnsub?.()
     subUnsub?.()
     syoboiUnsub?.()
@@ -220,6 +237,8 @@
   // On the poster the note keeps one line (R343: "dont wrap use shorter wording"): tracker names that would not fit give the
   // note's own shorter words, "Also on a private tracker"; the full note stays in the mark's title.
   $: privateNoteShort = privateNote.length > PRIVATE_NOTE_FITS ? privatelyAvailableNote([{}]) : privateNote
+  // With the larger letters of a phone or a TV a tracker's name has no room, so the short words show there (review of 4 Dec).
+  $: if (largeMarkText && privateNote.length > PRIVATE_NOTE_FITS_LARGE) privateNoteShort = privatelyAvailableNote([{}])
 
   // Progress bar: blue watched · yellow on-disk unwatched · red missing
   $: diskBehind = mergeDiskWithGrab(card, $localDiskMap, showEvents, waitClock)
@@ -289,6 +308,11 @@
   $: menuCard = { ...card, media }
   let grabbing = false
   let grabHover = false
+  let grabTriggerEl = null
+  let grabPopoverEl = null
+  let grabPopX = 0
+  let grabPopY = 0
+  let grabPopReady = false
   // The card's three lines of ours (the line above the poster, the delay banner, the words of the download mark) stay on one line
   // and are never cut off: where the full words have no room, shorter ones are shown ("Ep", "subs": FitWords.svelte, owner
   // 2026-11-13); the letters are never drawn smaller. The mark's box grows by what its shortest words still lack.
@@ -296,6 +320,61 @@
   let grabHoverTimer = null
   let progressHover = false
   let progressHoverTimer = null
+
+  /** Portal overlays to document.body so card scale/overflow never clips or blurs them. */
+  function portal (node) {
+    document.body.appendChild(node)
+    return {
+      destroy () {
+        if (node.parentNode) node.parentNode.removeChild(node)
+      }
+    }
+  }
+
+  function placeGrabPopover () {
+    if (!grabTriggerEl || !grabPopoverEl) return
+    const pad = 10
+    const gap = 8
+    const tr = grabTriggerEl.getBoundingClientRect()
+    const w = grabPopoverEl.offsetWidth || 250
+    const h = grabPopoverEl.offsetHeight || 160
+    let x = tr.right + gap
+    if (x + w > window.innerWidth - pad) {
+      const leftSide = tr.left - w - gap
+      x = leftSide >= pad ? leftSide : Math.max(pad, window.innerWidth - w - pad)
+    }
+    let y = tr.top
+    if (y + h > window.innerHeight - pad) {
+      y = Math.max(pad, window.innerHeight - h - pad)
+    }
+    if (y < pad) y = pad
+    grabPopX = Math.round(x)
+    grabPopY = Math.round(y)
+    grabPopReady = true
+  }
+
+  $: if (grabHover && grabPopoverEl) {
+    // Re-clamp if FitWords adjusts min-width after mount.
+    void grabTitleNeed
+    tick().then(placeGrabPopover)
+  }
+
+  function onPopoverWindowKey (e) {
+    if (e.key !== 'Escape') return
+    if (grabHover) {
+      e.stopPropagation()
+      grabHover = false
+    } else if (progressHover) {
+      e.stopPropagation()
+      progressHover = false
+    }
+  }
+
+  function onPopoverViewportChange (e) {
+    if (!grabHover) return
+    if (e?.type === 'scroll' && grabPopoverEl && e.target instanceof Node && grabPopoverEl.contains(e.target)) return
+    grabHover = false
+  }
 
   /** Episode to search / grab / watch for this card. */
   function targetEpisode () {
@@ -320,9 +399,8 @@
   let clickTimer = null
   const CLICK_DELAY_MS = 280
   // What each gesture on the poster does, named in its right-click menu (owner 2026-11-10: "as long as context menu documents this").
-  // The owner's clicks (R427, 14 Nov): one click opens the download search, a double click plays the first-choice download, a middle
-  // click plays it online (greyed while that is not available).
-  const POSTER_GESTURES = { search: 'Click, Enter', play: 'Double-click', online: 'Middle-click' }
+  // One click opens the download search, a double click plays the first-choice download, a middle click opens the show's details.
+  const POSTER_GESTURES = { search: 'Click', play: 'Double-click', details: 'Middle-click' }
 
   /** @param {MouseEvent} [e] */
   // A remote's OK can arrive as a key and then a click: the search opened by the key is not opened again by the click.
@@ -336,7 +414,9 @@
   // The AutoGrab mark opens its popover for keyboard and remote too (it opened on pointer hover only): focus opens it, focus
   // leaving the mark and its popover closes it, Enter or Space toggles it; its keys are never the poster's.
   function onGrabBadgeFocusOut (e) {
-    if (!e.currentTarget.contains(e.relatedTarget)) onGrabBadgeLeave()
+    const next = e.relatedTarget
+    if (grabTriggerEl?.contains(next) || grabPopoverEl?.contains(next)) return
+    onGrabBadgeLeave()
   }
   function onGrabBadgeKey (e) {
     if (e.key !== 'Enter' && e.key !== ' ') return
@@ -371,7 +451,7 @@
     if (e.button === 1) e.preventDefault()
   }
 
-  /** Middle-click: plays the episode online (R427), not available yet: it does nothing, as the menu's greyed "Watch online" row. */
+  /** Middle-click: opens the show's details page. */
   function handlePosterAuxClick (e) {
     if (e.button !== 1) return
     e.preventDefault()
@@ -379,6 +459,7 @@
       clearTimeout(clickTimer)
       clickTimer = null
     }
+    if (media) openAnimeDetails(media)
   }
 
   function streamBest () {
@@ -407,17 +488,23 @@
     openOverridesPanel({ anilistId: media?.id })
   }
 
-  function onGrabBadgeEnter () {
+  async function onGrabBadgeEnter () {
     clearTimeout(grabHoverTimer)
     // One popover at a time: not over an open menu or another card's popover, and a tip on screen gives way.
     if (!grabHover && document.querySelector('[role="menu"], [data-popover]')) return
     hideHoverTips()
-    grabHover = true
+    if (!grabHover) {
+      grabPopReady = false
+      grabHover = true
+      await tick()
+      placeGrabPopover()
+      requestAnimationFrame(placeGrabPopover)
+    }
   }
 
   function onGrabBadgeLeave () {
     clearTimeout(grabHoverTimer)
-    grabHoverTimer = setTimeout(() => { grabHover = false }, 120)
+    grabHoverTimer = setTimeout(() => { grabHover = false }, 180)
   }
 
   function onProgressEnter () {
@@ -455,11 +542,12 @@
   }
 </script>
 
+<svelte:window on:keydown={onPopoverWindowKey} on:scroll|capture={onPopoverViewportChange} on:resize={onPopoverViewportChange} />
 <ShowContextMenu bind:this={showMenu} bind:menuOpen bind:grabbing card={menuCard} gestures={POSTER_GESTURES} />
 
 <div
   class="d-flex px-md-10 px-sm-5 px-5 py-10 position-relative small-card-ct seasonal-card-ct"
-  class:zoom-hover={!menuOpen}
+  class:zoom-hover={!menuOpen && !grabHover}
 >
   <div class="item load-in small-card d-flex flex-column">
     {#if previewMode === 'episode'}
@@ -468,6 +556,7 @@
         class:text-white={!!episodeTitle}
         class:episode-title-empty={!episodeTitle}
         title={episodeTitle || undefined}
+        data-tip-overflow
       >
         {episodeTitle || '\u00a0'}
       </div>
@@ -518,6 +607,7 @@
       {#if showGrabBadge && grabEvent}
         <div
           class="grab-mark-wrap"
+          bind:this={grabTriggerEl}
           data-popover-trigger
           class:open={grabHover}
           role="button"
@@ -534,6 +624,7 @@
             class="grab-mark"
             class:down={grabTone === 'down' || grabTone === 'wait'}
             class:fail={grabTone === 'fail'}
+            class:paused={grabPaused}
           >
             {#if grabTone === 'fail'}
               <AlertTriangle size="1.35rem" />
@@ -550,57 +641,101 @@
           {#if grabHover}
             <div
               class="grab-hover"
+              class:ready={grabPopReady}
+              bind:this={grabPopoverEl}
+              use:portal
               data-popover
               on:pointerenter={onGrabBadgeEnter}
               on:pointerleave={onGrabBadgeLeave}
-              style:min-width={grabTitleNeed ? `calc(${grabTitleNeed}px + 1.3rem + 2px)` : null}
+              on:focusout={onGrabBadgeFocusOut}
+              style:left={`${grabPopX}px`}
+              style:top={`${grabPopY}px`}
+              style:min-width={grabTitleNeed ? `calc(${grabTitleNeed}px + 5.6rem)` : null}
             >
-              <!-- One line, never cut off: "With your Usenet app · Episode 1100" reads "Ep 1100" where it has no room. -->
-              <div class="grab-hover-title"><FitWords text={grabLabel} bind:need={grabTitleNeed} /></div>
-              {#if grabReason && showFailActions}
-                <!-- While the wait runs the title already says "Waiting for your group", and it is not a failure: no red line. -->
-                {#if !grabWaiting}
-                  <div class="grab-hover-fail text-danger">{grabReason.label}</div>
-                {/if}
-                <div class="grab-hover-summary">{grabReason.summary}</div>
-              {:else}
-                <!-- The group only when the file name doesn't already start with it (owner 2026-11-09: "Do not duplicate information"). -->
-                {#if grabEvent.group && !String(grabEvent.title || '').toLowerCase().includes(`[${String(grabEvent.group).toLowerCase()}]`)}
-                  <div class="grab-hover-meta text-muted">{grabEvent.group}</div>
-                {/if}
-              {/if}
-              {#if grabEvent.title}
-                <div class="grab-hover-file text-muted">{grabEvent.title}</div>
-              {/if}
-              {#if grabReason?.detailMessage && showFailActions}
-                <div class="grab-hover-meta text-muted">{grabReason.detailMessage}</div>
-              {/if}
-              {#if privateNote && !(grabReason?.code === 'private_tracker_only' && showFailActions)}
-                <div class="grab-hover-meta text-muted d-flex align-items-center">
-                  <Lock size="1.1rem" class="mr-5 flex-shrink-0" />{privateNote}
+              <div class="grab-hover-head">
+                <span
+                  class="grab-hover-icon"
+                  class:fail={grabTone === 'fail'}
+                  class:down={grabTone === 'down' || grabTone === 'wait'}
+                  class:paused={grabPaused}
+                >
+                  {#if grabTone === 'fail'}
+                    <AlertTriangle size="1.4rem" />
+                  {:else if grabTone === 'wait'}
+                    <Clock size="1.4rem" />
+                  {:else if grabPaused}
+                    <Pause size="1.4rem" />
+                  {:else if grabEvent.status === 'downloading'}
+                    <Spinner size="1.4rem" />
+                  {:else}
+                    <Download size="1.4rem" />
+                  {/if}
+                </span>
+                <!-- One line, never cut off: "With your Usenet app · Episode 1100" reads "Ep 1100" where it has no room. -->
+                <div class="grab-hover-title"><FitWords text={grabLabel} bind:need={grabTitleNeed} /></div>
+              </div>
+
+              {#if (grabReason && showFailActions) || (grabEvent.group && !String(grabEvent.title || '').toLowerCase().includes(`[${String(grabEvent.group).toLowerCase()}]`)) || grabEvent.title || (grabReason?.detailMessage && showFailActions) || (privateNote && !(grabReason?.code === 'private_tracker_only' && showFailActions))}
+                <div class="grab-hover-body">
+                  {#if grabReason && showFailActions}
+                    <!-- While the wait runs the title already says "Waiting for your group", and it is not a failure: no red line. -->
+                    {#if !grabWaiting}
+                      <div class="grab-hover-fail">{grabReason.label}</div>
+                    {/if}
+                    <div class="grab-hover-summary">{grabReason.summary}</div>
+                  {:else}
+                    <!-- The group only when the file name doesn't already start with it (owner 2026-11-09: "Do not duplicate information"). -->
+                    {#if grabEvent.group && !String(grabEvent.title || '').toLowerCase().includes(`[${String(grabEvent.group).toLowerCase()}]`)}
+                      <div class="grab-hover-meta">{grabEvent.group}</div>
+                    {/if}
+                  {/if}
+                  {#if grabEvent.title}
+                    <div class="grab-hover-file">{grabEvent.title}</div>
+                  {/if}
+                  {#if grabReason?.detailMessage && showFailActions}
+                    <div class="grab-hover-meta">{grabReason.detailMessage}</div>
+                  {/if}
+                  {#if privateNote && !(grabReason?.code === 'private_tracker_only' && showFailActions)}
+                    <div class="grab-hover-private">
+                      <Lock size="1.15rem" class="flex-shrink-0" />
+                      <span>{privateNote}</span>
+                    </div>
+                  {/if}
                 </div>
               {/if}
+
               {#if showFailActions}
                 <div class="grab-hover-actions">
                   {#if grabReason?.code === 'needs_download_folder'}
                     <!-- The episode waits for the viewer to say where downloads go (owner 2026-11-10); the question can be closed, so the line keeps its own way to answer. -->
                     <button type="button" class="grab-hover-btn primary" on:click|stopPropagation={() => pickDownloadFolder()}>
-                      Choose folder…
+                      <FolderOpen size="1.3rem" />
+                      <span>Choose folder…</span>
                     </button>
                   {/if}
-                  <button type="button" class="grab-hover-btn{grabReason?.code === 'needs_download_folder' ? '' : ' primary'}" on:click|stopPropagation={openFailReleases}>
-                    Choose a download yourself
+                  <button type="button" class="grab-hover-btn" class:primary={grabReason?.code !== 'needs_download_folder'} on:click|stopPropagation={openFailReleases}>
+                    <Search size="1.3rem" />
+                    <span>Choose a download yourself</span>
                   </button>
                   <!-- A running wait keeps only the viewer's own pick: nothing failed to fix or retry yet. -->
                   {#if !grabWaiting}
                     {#if showFixSearchHint(grabReason?.code)}
-                      <button type="button" class="grab-hover-btn" on:click|stopPropagation={openFailFixSearch}>
-                        Fix the search…
+                      <div class="grab-hover-row">
+                        <button type="button" class="grab-hover-btn" on:click|stopPropagation={openFailFixSearch}>
+                          <Wrench size="1.2rem" />
+                          <span>Fix the search…</span>
+                        </button>
+                        <button type="button" class="grab-hover-btn" on:click|stopPropagation={() => onRetryGrab(grabEvent)}>
+                          <RotateCcw size="1.2rem" />
+                          <span>Retry</span>
+                        </button>
+                      </div>
+                    {:else}
+                      <button type="button" class="grab-hover-btn" on:click|stopPropagation={() => onRetryGrab(grabEvent)}>
+                        <RotateCcw size="1.2rem" />
+                        <span>Retry</span>
                       </button>
                     {/if}
-                    <button type="button" class="grab-hover-btn" on:click|stopPropagation={() => onRetryGrab(grabEvent)}>
-                      <RotateCcw size="1.2rem" /> Retry
-                    </button>
                   {/if}
                 </div>
               {/if}
@@ -612,7 +747,7 @@
 
       <!-- A grab with no transient badge still says it has private copies, in words on the poster (no text only on hover: 9.22). -->
       {#if privateNote && !showGrabBadge}
-        <div class="private-mark" title={privateNote}>
+        <div class="private-mark" title={privateNote !== privateNoteShort ? privateNote : undefined}>
           <Lock size="1.2rem" class="flex-shrink-0" />
           <span class="private-mark-text">{privateNoteShort}</span>
         </div>
@@ -628,7 +763,7 @@
         class="progress-hit"
         role="button"
         tabindex="0"
-        aria-label="Watched, on disk and missing episodes"
+        aria-label="Watched, downloaded and missing episodes"
         aria-expanded={progressHover}
         data-popover-trigger
         class:open={progressHover}
@@ -637,6 +772,14 @@
         on:focusin={onProgressEnter}
         on:focusout={onProgressLeave}
         on:click|stopPropagation
+        on:keydown={(e) => {
+          // Arrow keys go on to the remote-control handler on the page (a TV remote stuck on the bar, 3 Dec); the rest stay here.
+          if (!e.key.startsWith('Arrow')) e.stopPropagation()
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            onProgressEnter()
+          }
+        }}
       >
         <div class="progress-track">
           {#if watchedRatio > 0}
@@ -658,7 +801,7 @@
             </div>
             <div class="progress-tip-row">
               <span class="progress-swatch ready"></span>
-              <span class="progress-tip-label">On disk</span>
+              <span class="progress-tip-label">Downloaded</span>
               <span class="progress-tip-val">{onDiskCount}</span>
             </div>
             <div class="progress-tip-row">
@@ -695,7 +838,7 @@
     <div class="d-flex flex-row mt-auto font-weight-medium justify-content-between w-full text-muted">
       <div class="d-flex align-items-center pr-5">
         <CalendarDays class="pr-5" size="2.6rem" />
-        <span class="line-height-1">{airingWeekday || media?.seasonYear || media?.startDate?.year || (media?.status === 'RELEASING' && currentYear) || '—'}</span>
+        <span class="line-height-1">{airingWeekday || media?.seasonYear || media?.startDate?.year || (media?.status === 'RELEASING' && currentYear) || '-'}</span>
       </div>
       <div class="d-flex align-items-center text-nowrap text-right">
         {#if airingClock}
@@ -833,108 +976,194 @@
     margin-top: 0.1rem;
   }
   .grab-mark {
-    width: 2.4rem;
-    height: 2.4rem;
+    width: 2.55rem;
+    height: 2.55rem;
     display: flex;
     align-items: center;
     justify-content: center;
-    border-radius: 0.35rem;
+    border-radius: 0.45rem;
     color: rgba(255, 255, 255, 0.95);
-    background: rgba(0, 0, 0, 0.55);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    backdrop-filter: blur(4px);
-    cursor: default;
+    background: rgba(18, 20, 24, 0.72);
+    border: 0.1rem solid rgba(255, 255, 255, 0.16);
+    backdrop-filter: blur(6px);
+    cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease, filter 0.14s ease;
+  }
+  .grab-mark-wrap:hover .grab-mark,
+  .grab-mark-wrap.open .grab-mark {
+    filter: brightness(1.14);
+  }
+  .grab-mark-wrap:focus:not(:focus-visible) {
+    outline: none;
+    box-shadow: none !important;
   }
   .grab-mark.down {
-    background: color-mix(in srgb, var(--primary-color, #3db4f2) 50%, rgba(0, 0, 0, 0.55));
-    border-color: color-mix(in srgb, var(--primary-color, #3db4f2) 40%, transparent);
+    background: hsla(204, 64%, 24%, 0.86);
+    border-color: hsla(204, 84%, 64%, 0.48);
+    color: #93d5ff;
   }
   .grab-mark.fail {
-    background: color-mix(in srgb, var(--danger-color, #e5204c) 45%, rgba(0, 0, 0, 0.55));
-    border-color: color-mix(in srgb, var(--danger-color, #e5204c) 40%, transparent);
+    background: hsla(352, 66%, 24%, 0.88);
+    border-color: hsla(352, 82%, 60%, 0.52);
+    color: hsl(352, 95%, 80%);
   }
+  .grab-mark.paused {
+    background: rgba(24, 27, 32, 0.86);
+    border-color: rgba(255, 255, 255, 0.22);
+    color: rgba(232, 232, 234, 0.9);
+  }
+  /* Portaled to document.body: every rule starts at .grab-hover so it never relies on an ancestor inside the card. */
   .grab-hover {
-    position: absolute;
-    top: 0;
-    left: calc(100% + 0.4rem);
-    z-index: 6;
-    width: 18.5rem;
-    padding: 0.55rem 0.65rem;
-    border-radius: var(--tip-radius);
-    background: var(--tip-bg);
-    border: var(--tip-border);
-    box-shadow: var(--tip-shadow);
+    position: fixed;
+    z-index: 100001;
+    width: 25rem;
+    max-width: calc(100vw - 2rem);
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+    padding: 1.05rem 1.15rem;
+    border-radius: 0.75rem;
+    background: var(--dark-color-light, #202327);
+    border: 0.1rem solid rgba(255, 255, 255, 0.1);
+    box-shadow: 0 1.2rem 3.4rem rgba(0, 0, 0, 0.58);
+    color: var(--dm-base-text-color, #e8e8ea);
     text-align: left;
+    overflow: hidden;
     pointer-events: auto;
+    visibility: hidden;
+    opacity: 0;
+    transition: opacity 0.12s ease;
+  }
+  .grab-hover.ready {
+    visibility: visible;
+    opacity: 1;
+  }
+  .grab-hover-head {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+  }
+  .grab-hover-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    color: rgba(255, 255, 255, 0.85);
+  }
+  .grab-hover-icon.fail {
+    color: hsl(352, 90%, 70%);
+  }
+  .grab-hover-icon.down {
+    color: #7ccbfa;
+  }
+  .grab-hover-icon.paused {
+    color: rgba(232, 232, 234, 0.72);
   }
   .grab-hover-title {
-    font-size: 1.15rem;
+    min-width: 0;
+    flex: 1;
+    font-size: 1.25rem;
     font-weight: 700;
+    color: #fff;
     line-height: 1.25;
-    margin-bottom: 0.2rem;
+  }
+  .grab-hover-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+  .grab-hover-fail {
+    font-size: 1.22rem;
+    font-weight: 700;
+    line-height: 1.3;
+    color: hsl(352, 88%, 76%);
+  }
+  .grab-hover-summary {
+    font-size: 1.18rem;
+    line-height: 1.45;
+    color: rgba(232, 232, 234, 0.78);
   }
   .grab-hover-meta {
-    font-size: 1.05rem;
-    line-height: 1.3;
-    margin-top: 0.25rem;
+    font-size: 1.12rem;
+    line-height: 1.38;
+    color: rgba(232, 232, 234, 0.58);
     display: -webkit-box;
-    -webkit-line-clamp: 2;
+    -webkit-line-clamp: 3;
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
   .grab-hover-file {
-    font-size: 1rem;
-    line-height: 1.3;
-    margin-top: 0.25rem;
+    font-size: 1.12rem;
+    line-height: 1.38;
+    color: rgba(232, 232, 234, 0.62);
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
     word-break: break-word;
   }
-  .grab-hover-fail {
-    font-size: 1.1rem;
-    font-weight: 700;
-    margin-top: 0.15rem;
-    line-height: 1.3;
-  }
-  .grab-hover-summary {
-    font-size: 1.05rem;
+  .grab-hover-private {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 1.12rem;
     line-height: 1.35;
-    margin-top: 0.2rem;
-    color: rgba(255, 255, 255, 0.78);
+    color: hsl(44, 88%, 72%);
   }
-
   .grab-hover-actions {
     display: flex;
     flex-direction: column;
-    gap: 0.35rem;
-    margin-top: 0.55rem;
+    gap: 0.45rem;
+    padding-top: 0.75rem;
+    border-top: 0.1rem solid rgba(255, 255, 255, 0.07);
+  }
+  .grab-hover-row {
+    display: flex;
+    gap: 0.45rem;
+  }
+  .grab-hover-row > .grab-hover-btn {
+    flex: 1 1 0;
+    min-width: 0;
   }
   .grab-hover-btn {
-    display: flex;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 0.35rem;
+    gap: 0.45rem;
     width: 100%;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    background: rgba(255, 255, 255, 0.08);
-    color: inherit;
-    border-radius: 0.3rem;
-    padding: 0.4rem 0.55rem;
-    font-size: 1.1rem;
+    height: 3.1rem;
+    padding: 0 0.9rem;
+    border-radius: 0.5rem;
+    border: 0.1rem solid rgba(255, 255, 255, 0.09);
+    background: rgba(255, 255, 255, 0.05);
+    color: rgba(232, 232, 234, 0.88);
+    font-size: 1.18rem;
     font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
     cursor: pointer;
+    scale: 1 !important;
+    transform: none !important;
+    transition: background-color 0.13s ease, border-color 0.13s ease, color 0.13s ease;
+  }
+  .grab-hover-btn:focus:not(:focus-visible) {
+    outline: none;
+    box-shadow: none !important;
   }
   .grab-hover-btn.primary {
-    background: color-mix(in srgb, var(--primary-color, #3db4f2) 28%, rgba(255, 255, 255, 0.06));
-    border-color: color-mix(in srgb, var(--primary-color, #3db4f2) 45%, transparent);
+    background: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.16);
+    color: #fff;
   }
   .grab-hover-btn:hover {
-    background: rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.11);
+    border-color: rgba(255, 255, 255, 0.16);
+    color: #fff;
   }
   .grab-hover-btn.primary:hover {
-    background: color-mix(in srgb, var(--primary-color, #3db4f2) 40%, rgba(255, 255, 255, 0.08));
+    background: rgba(255, 255, 255, 0.18);
+    border-color: rgba(255, 255, 255, 0.24);
+    color: #fff;
   }
   .progress-hit {
     position: absolute;
@@ -974,15 +1203,15 @@
   .progress-tip {
     position: absolute;
     left: 50%;
-    bottom: calc(100% + 0.35rem);
+    bottom: calc(100% + 0.45rem);
     transform: translateX(-50%);
     z-index: 8;
-    min-width: 11.5rem;
-    padding: 0.5rem 0.75rem;
-    border-radius: var(--tip-radius);
-    background: var(--tip-bg);
-    border: var(--tip-border);
-    box-shadow: var(--tip-shadow);
+    min-width: 13rem;
+    padding: 0.65rem 0.85rem;
+    border-radius: 0.65rem;
+    background: var(--dark-color-light, #202327);
+    border: 0.1rem solid rgba(255, 255, 255, 0.1);
+    box-shadow: 0 1rem 2.8rem rgba(0, 0, 0, 0.55);
     color: var(--dm-base-text-color);
     pointer-events: none;
   }
@@ -1044,5 +1273,63 @@
   }
   .airing-line-empty {
     visibility: hidden;
+  }
+  /* Read on a phone and from the sofa: the line above the poster, the delay banner and the private-tracker mark were 9 to 11
+     pixels. The line above the poster gives its extra height back below it, so the posters stay where they were; the mark
+     grows with its words (review of 4 Dec). */
+  @media (pointer: coarse) {
+    .airing-line {
+      font-size: 1.3rem;
+      padding-bottom: 0.88rem;
+    }
+    .airing-line.tight-top {
+      padding-bottom: 0.53rem;
+    }
+    .delay-banner {
+      font-size: 1.3rem;
+    }
+    .private-mark {
+      height: auto;
+      min-height: 2.2rem;
+      padding: 0.2rem 0.3rem;
+      gap: 0.3rem;
+      font-size: 1.3rem;
+    }
+  }
+  :global(:root.tv) .airing-line {
+    font-size: 1.4rem;
+    padding-bottom: 0.76rem;
+  }
+  :global(:root.tv) .airing-line.tight-top {
+    padding-bottom: 0.41rem;
+  }
+  :global(:root.tv) .delay-banner {
+    font-size: 1.4rem;
+  }
+  :global(:root.tv) .private-mark {
+    height: auto;
+    min-height: 2.2rem;
+    padding: 0.2rem 0.3rem;
+    gap: 0.3rem;
+    font-size: 1.4rem;
+  }
+  @media (hover: none) and (pointer: none) {
+    .airing-line {
+      font-size: 1.4rem;
+      padding-bottom: 0.76rem;
+    }
+    .airing-line.tight-top {
+      padding-bottom: 0.41rem;
+    }
+    .delay-banner {
+      font-size: 1.4rem;
+    }
+    .private-mark {
+      height: auto;
+      min-height: 2.2rem;
+      padding: 0.2rem 0.3rem;
+      gap: 0.3rem;
+      font-size: 1.4rem;
+    }
   }
 </style>

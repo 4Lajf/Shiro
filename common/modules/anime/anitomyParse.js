@@ -71,6 +71,39 @@ async function callAnitomy (args) {
 }
 
 /**
+ * Bounded LRU cache for parsed release/file names so repeated parses across RSS ticks,
+ * release cards, library scans, and torrent results bypass Emscripten WASM + regex work.
+ */
+const PARSE_CACHE_MAX = 2_000
+/** @type {Map<string, import('anitomyscript').AnitomyResult>} */
+const parseCache = new Map()
+
+function cloneParseObj (obj) {
+  if (!obj || typeof obj !== 'object') return obj
+  const copy = { ...obj }
+  for (const key in copy) {
+    if (Array.isArray(copy[key])) copy[key] = copy[key].slice()
+  }
+  return copy
+}
+
+function getCachedParse (key) {
+  const hit = parseCache.get(key)
+  if (!hit) return null
+  parseCache.delete(key)
+  parseCache.set(key, hit)
+  return cloneParseObj(hit)
+}
+
+function setCachedParse (key, obj) {
+  parseCache.delete(key)
+  parseCache.set(key, cloneParseObj(obj))
+  if (parseCache.size > PARSE_CACHE_MAX) {
+    parseCache.delete(parseCache.keys().next().value)
+  }
+}
+
+/**
  * @param  {...any} args
  * @returns {Promise<import('anitomyscript').AnitomyResult[]>}
  */
@@ -81,11 +114,40 @@ export async function anitomyscript (...args) {
   // (`S02 Part 2`) Anitomy reads the season.
   const unglue = (s) => typeof s === 'string' ? s.replace(/\[(\d{1,4}\s*[-~]\s*\d{1,4})TV((?:\s[^\]]*)?)\]/g, '[$1][TV$2]')
     .replace(/(^|[^A-Za-z0-9])S(\d{1,2})P(\d{1,2})(?![A-Za-z0-9])/g, (m, lead, season, part) => `${lead}S${season} Part ${Number(part)}`) : s
-  const res = await callAnitomy(Array.isArray(args[0]) ? [args[0].map(unglue), ...args.slice(1)] : [unglue(args[0]), ...args.slice(1)])
-  const parseObjs = Array.isArray(res) ? res : [res]
-  const inputs = Array.isArray(args[0]) ? args[0] : [args[0]]
+  const isArr = Array.isArray(args[0])
+  const inputs = isArr ? args[0] : [args[0]]
+  const canCache = args.length === 1 && inputs.every((v) => typeof v === 'string')
 
-  for (let i = 0; i < parseObjs.length; i++) {
+  let parseObjs
+  let missPositions = null
+  let missInputs = null
+  if (canCache) {
+    parseObjs = new Array(inputs.length)
+    missPositions = []
+    missInputs = []
+    for (let i = 0; i < inputs.length; i++) {
+      const hit = getCachedParse(inputs[i])
+      if (hit) parseObjs[i] = hit
+      else {
+        missPositions.push(i)
+        missInputs.push(inputs[i])
+      }
+    }
+    if (!missInputs.length) return parseObjs
+    const rawMisses = await callAnitomy(missInputs.length === 1 ? [unglue(missInputs[0])] : [missInputs.map(unglue)])
+    const missObjs = Array.isArray(rawMisses) ? rawMisses : [rawMisses]
+    for (let j = 0; j < missPositions.length; j++) {
+      parseObjs[missPositions[j]] = missObjs[j]
+    }
+  } else {
+    const res = await callAnitomy(isArr ? [inputs.map(unglue), ...args.slice(1)] : [unglue(args[0]), ...args.slice(1)])
+    parseObjs = Array.isArray(res) ? res : [res]
+  }
+
+  const indicesToProcess = missPositions || Array.from({ length: parseObjs.length }, (_, i) => i)
+  const currentYearPlusOne = new Date().getUTCFullYear() + 1
+  for (let idx = 0; idx < indicesToProcess.length; idx++) {
+    const i = indicesToProcess[idx]
     const obj = parseObjs[i]
     obj.anime_title ??= ''
     batchDashRange(obj, inputs[i] || obj.file_name || '')
@@ -113,7 +175,7 @@ export async function anitomyscript (...args) {
       obj.anime_season = obj.anime_season[0]
     }
     const yearMatch = obj.anime_title.match(/ (19[5-9]\d|20\d{2})/)
-    if (yearMatch && Number(yearMatch[1]) <= (new Date().getUTCFullYear() + 1)) {
+    if (yearMatch && Number(yearMatch[1]) <= currentYearPlusOne) {
       obj.anime_year = yearMatch[1]
       obj.anime_title = obj.anime_title.replace(/ (19[5-9]\d|20\d{2})/, '')
     }
@@ -133,6 +195,7 @@ export async function anitomyscript (...args) {
     applyInferredReleaseGroup(obj, sourceTitle)
     correctTitleNumberFalseEpisode(obj, sourceTitle)
     recoverBracketSoupTitle(obj, sourceTitle)
+    if (canCache) setCachedParse(inputs[i], obj)
   }
 
   return parseObjs

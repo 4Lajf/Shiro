@@ -1,6 +1,25 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { makePortGate } from './portGate.js'
 import { stageMessage } from '../../../common/modules/stageMessage.js'
+
+// Record OS-backed file paths from real trusted drop events inside preload's isolated world so
+// renderer code can open user-dropped videos without being able to forge arbitrary disk paths.
+let _lastTrustedDrop = { at: 0, paths: new Set() }
+if (typeof window !== 'undefined' && typeof webUtils?.getPathForFile === 'function') {
+  window.addEventListener('drop', (e) => {
+    if (!e?.isTrusted) return
+    const files = e.dataTransfer?.files
+    if (!files || !files.length) return
+    const paths = new Set()
+    for (const f of Array.from(files)) {
+      try {
+        const p = webUtils.getPathForFile(f)
+        if (p) paths.add(p)
+      } catch (_) {}
+    }
+    if (paths.size) _lastTrustedDrop = { at: Date.now(), paths }
+  }, true)
+}
 
 const listeners = {}
 let _port = null
@@ -160,6 +179,7 @@ contextBridge.exposeInMainWorld('torrent', {
   complete: (hash) => send('complete', hash),
   unload: (data) => send('unload', data),
   untrack: (hash) => send('untrack', hash),
+  untrackMany: (data) => send('untrack_many', data),
   pause: (hash) => send('pause', hash),
   resume: (hash) => send('resume', hash),
   setPriority: (hash, priority) => send('set_priority', { hash, priority }),
@@ -200,6 +220,7 @@ contextBridge.exposeInMainWorld('torrent', {
   onAndroidExternal: (callback) => listeners['androidExternal'] = [callback],
   onLoaded: (callback) => addListener('loaded', callback),
   onUntrack: (callback) => addListener('untrack', callback),
+  onUntrackMany: (callback) => addListener('untrack_many', callback),
   onAway: (callback) => addListener('away', callback),
   onStage: (callback) => addListener('staging', callback),
   onSeed: (callback) => addListener('seeding', callback),
@@ -250,9 +271,24 @@ contextBridge.exposeInMainWorld('common', {
   windowReady: () => ipcRenderer.send('common:windowReady'),
   openURI: (uri) => ipcRenderer.invoke('common:openURI', uri),
   malTrailers: (idMal) => ipcRenderer.invoke('common:malTrailers', idMal),
+  animeThemes: (idAnilist, idMal) => ipcRenderer.invoke('common:animeThemes', idAnilist, idMal),
   malEpisodes: (idMal, page) => ipcRenderer.invoke('common:malEpisodes', idMal, page),
   syoboiPrograms: (tids, fromMs, toMs) => ipcRenderer.invoke('common:syoboiPrograms', tids, fromMs, toMs),
+  extensionFetch: (url, options) => ipcRenderer.invoke('common:extensionFetch', url, options),
   pickFile: (title) => ipcRenderer.invoke('common:pickFile', title),
+  pickVideoFile: (title, defaultPath) => ipcRenderer.invoke('common:pickVideoFile', title, defaultPath),
+  openLocalVideo: (filePath) => ipcRenderer.invoke('common:openLocalVideo', filePath),
+  openDroppedVideo: (file) => {
+    if (!file || typeof webUtils?.getPathForFile !== 'function') {
+      return Promise.resolve({ ok: false, error: 'Could not read dropped video file' })
+    }
+    let filePath = ''
+    try { filePath = webUtils.getPathForFile(file) || '' } catch (_) {}
+    if (!filePath || (Date.now() - _lastTrustedDrop.at) > 5000 || !_lastTrustedDrop.paths.has(filePath)) {
+      return Promise.resolve({ ok: false, error: 'Could not verify dropped video file' })
+    }
+    return ipcRenderer.invoke('common:openDroppedVideo', filePath)
+  },
   pickFolder: (title) => ipcRenderer.invoke('common:pickFolder', title),
   listVideoFiles: (roots) => ipcRenderer.invoke('common:listVideoFiles', roots),
   // The Library's folders are watched by the main process; the page is told when a video appears or goes there.
@@ -296,7 +332,15 @@ contextBridge.exposeInMainWorld('syncplay', {
   disconnect: () => ipcRenderer.invoke('syncplay:disconnect'),
   getState: () => ipcRenderer.invoke('syncplay:getState'),
   setPlaystate: (state) => ipcRenderer.send('syncplay:setPlaystate', state),
+  updatePosition: (state) => ipcRenderer.send('syncplay:updatePosition', state),
   setFile: (file) => ipcRenderer.send('syncplay:setFile', file),
+  sendChat: (message) => ipcRenderer.invoke('syncplay:sendChat', message),
+  setReady: (isReady, manuallyInitiated = true) => ipcRenderer.invoke('syncplay:setReady', { isReady, manuallyInitiated }),
+  changeRoom: (room) => ipcRenderer.invoke('syncplay:changeRoom', room),
+  authenticateController: (password, room) => ipcRenderer.invoke('syncplay:authenticateController', { password, room }),
+  setPlaylist: (files) => ipcRenderer.invoke('syncplay:setPlaylist', files),
+  setPlaylistIndex: (index) => ipcRenderer.invoke('syncplay:setPlaylistIndex', index),
+  requestList: () => ipcRenderer.send('syncplay:requestList'),
   onEvent: (callback) => {
     const handler = (_event, data) => callback(data)
     ipcRenderer.on('syncplay:event', handler)
@@ -347,11 +391,41 @@ contextBridge.exposeInMainWorld('seasonal', {
   upsertGrab: (event) => ipcRenderer.invoke('seasonal:upsertGrab', event),
   dismissGrab: (opts) => ipcRenderer.invoke('seasonal:dismissGrab', opts),
   declineGrab: (opts) => ipcRenderer.invoke('seasonal:declineGrab', opts),
+  declineGrabs: (items) => ipcRenderer.invoke('seasonal:declineGrabs', items),
   undeclineGrab: (opts) => ipcRenderer.invoke('seasonal:undeclineGrab', opts),
   pruneByProgress: (map) => ipcRenderer.invoke('seasonal:pruneByProgress', map),
   onQueueUpdated: (callback) => {
     const handler = (_event, queue) => callback(queue)
     ipcRenderer.on('seasonal:queueUpdated', handler)
     return () => ipcRenderer.removeListener('seasonal:queueUpdated', handler)
+  }
+})
+
+contextBridge.exposeInMainWorld('localIndex', {
+  supported: true,
+  getStatus: () => ipcRenderer.invoke('localIndex:getStatus'),
+  detectNetwork: () => ipcRenderer.invoke('localIndex:detectNetwork'),
+  syncExtension: (payload) => ipcRenderer.invoke('localIndex:syncExtension', payload),
+  configure: (opts) => ipcRenderer.invoke('localIndex:configure', opts),
+  start: () => ipcRenderer.invoke('localIndex:start'),
+  stop: () => ipcRenderer.invoke('localIndex:stop'),
+  refreshSeed: (opts) => ipcRenderer.invoke('localIndex:refreshSeed', opts),
+  cancelImport: () => ipcRenderer.invoke('localIndex:cancelImport'),
+  sendBuildUpdate: (msg) => ipcRenderer.send('localIndex:buildUpdate', msg),
+  sendBuildResult: (msg) => ipcRenderer.send('localIndex:buildResult', msg),
+  onStatus: (callback) => {
+    const handler = (_event, status) => callback(status)
+    ipcRenderer.on('localIndex:status', handler)
+    return () => ipcRenderer.removeListener('localIndex:status', handler)
+  },
+  onProgress: (callback) => {
+    const handler = (_event, progress) => callback(progress)
+    ipcRenderer.on('localIndex:progress', handler)
+    return () => ipcRenderer.removeListener('localIndex:progress', handler)
+  },
+  onBuildRequest: (callback) => {
+    const handler = (_event, req) => callback(req)
+    ipcRenderer.on('localIndex:buildRequest', handler)
+    return () => ipcRenderer.removeListener('localIndex:buildRequest', handler)
   }
 })

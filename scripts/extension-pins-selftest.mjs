@@ -140,7 +140,7 @@ await ok('the address announces a new version: the copy the viewer has keeps run
   const asked = questions()
   assert.equal(asked.length, 1)
   assert.equal(asked[0].title, 'Update Sample?')
-  assert.match(asked[0].description, /^Sample 1\.0\.0 to 1\.1\.0\. /)
+  assert.equal(asked[0].description, '1.0.0 → 1.1.0')
   assert.deepEqual([asked[0].action.label, asked[0].cancel.label], ['Update', 'Not now'])
   assert.ok(!x.toasts.some((t) => /Updated/.test(t.title || '')), 'no "Updated" notice for an update that did not happen')
   // Not now: the next check in this run does not ask again, and still runs the stored copy.
@@ -415,7 +415,13 @@ await ok('what is asked and what is only noted: loads from another place are ask
   assert.ok(put.at(-1).description.endsWith(` ${CLOSING_SENTENCE}`), put.at(-1).description)
   await pins.approvedUpdates([{ oldId: 'k1', latest: { id: 'bundled', name: 'Bundled', version: '2.0.0' } }], { k1: { name: 'Bundled', version: '1.0.0' } }, {})
   assert.equal(put.at(-1).title, 'Update Bundled?')
-  assert.equal(put.at(-1).description, 'Bundled 1.0.0 to 2.0.0. An extension can fetch anything from the network while it runs. Update only if you trust where it comes from. Until then the version you have keeps running.')
+  assert.equal(put.at(-1).description, '1.0.0 → 2.0.0')
+  await pins.approvedUpdates([
+    { oldId: 'k1', latest: { id: 'bundled', name: 'Bundled', version: '2.1.0' } },
+    { oldId: 'k2', latest: { id: 'plain', name: 'Plain', version: '1.2.0' } }
+  ], { k1: { name: 'Bundled', version: '1.0.0' }, k2: { name: 'Plain', version: '1.0.0' } }, {})
+  assert.equal(put.at(-1).title, 'Update 2 extensions?')
+  assert.equal(put.at(-1).description, 'Bundled 1.0.0 → 2.1.0, Plain 1.0.0 → 1.2.0')
 })
 
 await ok('the rules alone: an extension from the viewer\'s own folder is not pinned; a yes covers one version only', async () => {
@@ -549,11 +555,11 @@ await ok('where the pins are out of an extension\'s reach: they are read from th
   }
 })
 
-await ok('the original\'s newer manager asks no site more often and removes nothing: no timer of its own; an extension its address no longer lists is kept', async () => {
+await ok('periodic extension self-update check is bounded and removes nothing: an extension its address no longer lists is kept', async () => {
   const { readFileSync } = await import('node:fs')
   const text = readFileSync(new URL('../common/modules/extensions/manager.js', import.meta.url), 'utf8')
-  assert.ok(!/\bset(?:Interval|Timeout)\s*\(/.test(text), 'no timer: updates are checked only where they were before')
-  assert.ok(!/checkForUpdates/.test(text), 'and no extra update check (after the network comes back, at start for repositories only)')
+  assert.ok(/UPDATE_INTERVAL_MS\s*=\s*4\s*\*\s*60\s*\*\s*60\s*\*\s*1_000/.test(text), 'periodic update check is bounded to 4 hours')
+  assert.ok(/async checkForUpdates\s*\(/.test(text), 'manual and periodic update checks go through checkForUpdates')
   // Back to one extension, installed and running.
   for (const key of Object.keys(store)) delete store[key]
   x.toasts.length = 0; x.runs.length = 0

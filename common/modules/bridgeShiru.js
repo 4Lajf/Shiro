@@ -15,6 +15,7 @@ const seasonalDefaults = {
   upsertGrab: noopAsyncVoid,
   dismissGrab: noopAsyncVoid,
   declineGrab: noopAsyncVoid,
+  declineGrabs: noopAsyncVoid,
   undeclineGrab: noopAsyncVoid,
   pruneByProgress: noopAsyncVoid,
   onQueueUpdated: () => noopVoid
@@ -24,7 +25,15 @@ const syncplayDefaults = {
   disconnect: async () => ({ ok: true }),
   getState: async () => ({ connected: false }),
   setPlaystate: noopVoid,
+  updatePosition: noopVoid,
   setFile: noopVoid,
+  sendChat: async () => ({ ok: false, error: 'Syncplay is desktop-only' }),
+  setReady: async () => ({ ok: false, error: 'Syncplay is desktop-only' }),
+  changeRoom: async () => ({ ok: false, error: 'Syncplay is desktop-only' }),
+  authenticateController: async () => ({ ok: false, error: 'Syncplay is desktop-only' }),
+  setPlaylist: async () => ({ ok: false, error: 'Syncplay is desktop-only' }),
+  setPlaylistIndex: async () => ({ ok: false, error: 'Syncplay is desktop-only' }),
+  requestList: noopVoid,
   onEvent: () => noopVoid
 }
 

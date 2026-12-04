@@ -9,7 +9,11 @@ async function getShell () {
   return _shell
 }
 
-const VIDEO_EXT = new Set(['.mkv', '.mp4', '.avi', '.mov', '.wmv', '.flv', '.webm', '.m4v', '.ts', '.m2ts'])
+export const VIDEO_EXT = new Set(['.mkv', '.mp4', '.avi', '.mov', '.wmv', '.flv', '.webm', '.m4v', '.ts', '.m2ts'])
+
+// Files explicitly chosen by the user through the native video picker (`common:pickVideoFile`).
+// Kept in-memory only and checked alongside `registeredRoots` for read-only local playback.
+const pickedVideoFiles = new Set()
 
 // Main-owned allowlist. The renderer's `allowedRoots` argument to deleteFiles is NOT
 // trusted for authorization (a compromised/malicious renderer could pass e.g. 'C:\\').
@@ -28,10 +32,17 @@ const ROOTS_KEY = 'libraryRoots'
 export const DEFAULT_DOWNLOAD_DIR = path.resolve(defaultDownloadDir())
 registeredRoots.add(DEFAULT_DOWNLOAD_DIR)
 
+function normalizeForCompare (p) {
+  const resolved = path.resolve(p)
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
 function isInsideRoot (filePath, root) {
-  const resolved = path.resolve(filePath)
-  const rootResolved = path.resolve(root)
-  return resolved === rootResolved || resolved.startsWith(rootResolved + path.sep)
+  const resolved = normalizeForCompare(filePath)
+  const rootResolved = normalizeForCompare(root)
+  if (resolved === rootResolved) return true
+  const prefix = rootResolved.endsWith(path.sep) ? rootResolved : rootResolved + path.sep
+  return resolved.startsWith(prefix)
 }
 
 /** Why a delete was refused, for the page to tell apart from a file the system would not let go of. */
@@ -79,25 +90,112 @@ export function getRegisteredRoots () {
   return [...registeredRoots]
 }
 
-async function walk (root, out, errors) {
-  let entries
+/**
+ * Remember one video file chosen through the native OS file picker so read-only local playback can stream it.
+ * Never grants delete access (that still requires `registeredRoots`).
+ * @param {string} filePath
+ */
+export function registerPickedVideoFile (filePath) {
+  if (!filePath || typeof filePath !== 'string') return ''
+  const resolved = path.resolve(filePath)
+  if (!VIDEO_EXT.has(path.extname(resolved).toLowerCase())) return ''
+  pickedVideoFiles.add(normalizeForCompare(resolved))
+  return resolved
+}
+
+/**
+ * Whether `filePath` is an allowed video file for local playback (inside a registered Library/download root,
+ * or explicitly chosen by the user via `common:pickVideoFile`).
+ * @param {string} filePath
+ */
+export function isAllowedVideoPath (filePath) {
+  if (!filePath || typeof filePath !== 'string') return false
+  const resolved = path.resolve(filePath)
+  if (!VIDEO_EXT.has(path.extname(resolved).toLowerCase())) return false
+  if (pickedVideoFiles.has(normalizeForCompare(resolved))) return true
+  return [...registeredRoots].some((root) => isInsideRoot(resolved, root))
+}
+
+/**
+ * Symlink/junction-safe async check for local video playback: resolves realpath of both the target
+ * file and each registered root so junctioned Library folders stay allowed while links pointing
+ * outside allowed roots are rejected.
+ * @param {string} filePath
+ * @returns {Promise<{ allowed: boolean, realPath?: string }>}
+ */
+export async function isAllowedVideoPathReal (filePath) {
+  if (!filePath || typeof filePath !== 'string') return { allowed: false }
+  const resolved = path.resolve(filePath)
+  if (!VIDEO_EXT.has(path.extname(resolved).toLowerCase())) return { allowed: false }
+  let real
   try {
-    entries = await fs.readdir(root, { withFileTypes: true })
-  } catch (e) {
-    errors.push({ root, message: e.message })
-    return
+    real = await fs.realpath(resolved)
+  } catch (err) {
+    // Distinguish missing files inside allowed roots from unauthorized paths without leaking existence outside roots.
+    if (err?.code === 'ENOENT' && isAllowedVideoPath(resolved)) {
+      return { allowed: false, notFound: true }
+    }
+    return { allowed: false }
   }
-  for (const ent of entries) {
-    const full = path.join(root, ent.name)
+  if (!VIDEO_EXT.has(path.extname(real).toLowerCase())) return { allowed: false }
+  if (pickedVideoFiles.has(normalizeForCompare(resolved)) || pickedVideoFiles.has(normalizeForCompare(real))) {
+    return { allowed: true, realPath: real }
+  }
+  for (const root of registeredRoots) {
+    if (isInsideRoot(real, root)) return { allowed: true, realPath: real }
     try {
-      if (ent.isDirectory()) await walk(full, out, errors)
-      else if (ent.isFile() && VIDEO_EXT.has(path.extname(ent.name).toLowerCase())) {
+      const realRoot = await fs.realpath(root)
+      if (isInsideRoot(real, realRoot)) return { allowed: true, realPath: real }
+    } catch {}
+  }
+  return { allowed: false }
+}
+
+const WALK_CONCURRENCY = 16
+
+async function walk (root, out, errors) {
+  const dirQueue = [root]
+  const fileQueue = []
+
+  const runPool = async (items, worker) => {
+    let idx = 0
+    const runners = Array.from({ length: Math.min(WALK_CONCURRENCY, items.length) }, async () => {
+      while (idx < items.length) {
+        const item = items[idx++]
+        await worker(item)
+      }
+    })
+    await Promise.all(runners)
+  }
+
+  // Breadth-first concurrent directory listing avoids serial I/O stalls on large libraries while bounding open handles.
+  while (dirQueue.length) {
+    const batch = dirQueue.splice(0, dirQueue.length)
+    await runPool(batch, async (dir) => {
+      let entries
+      try {
+        entries = await fs.readdir(dir, { withFileTypes: true })
+      } catch (e) {
+        errors.push({ root: dir, message: e.message })
+        return
+      }
+      for (const ent of entries) {
+        const full = path.join(dir, ent.name)
+        if (ent.isDirectory()) dirQueue.push(full)
+        else if (ent.isFile() && VIDEO_EXT.has(path.extname(ent.name).toLowerCase())) fileQueue.push(full)
+      }
+    })
+  }
+
+  if (fileQueue.length) {
+    await runPool(fileQueue, async (full) => {
+      try {
         const st = await fs.stat(full)
         out.push({ path: full, size: st.size, mtime: st.mtimeMs })
+      } catch (e) {
+        errors.push({ root: full, message: e.message })
       }
-    } catch (e) {
-      errors.push({ root: full, message: e.message })
-    }
+    })
   }
 }
 
@@ -119,17 +217,22 @@ export async function listVideoFiles (roots = []) {
  * own code (EBUSY, EPERM, ...).
  */
 export async function deleteFiles (paths = []) {
+  const list = Array.isArray(paths) ? paths : []
   const deleted = []
   const failed = []
-  for (const p of paths) {
-    try {
-      assertAllowed(p)
-      await fs.unlink(p)
-      deleted.push(p)
-    } catch (e) {
-      if (e.code === 'ENOENT') deleted.push(p)
-      else failed.push({ path: p, message: e.message, code: e.code || '' })
-    }
+  const CONCURRENCY = 16
+  for (let i = 0; i < list.length; i += CONCURRENCY) {
+    const chunk = list.slice(i, i + CONCURRENCY)
+    await Promise.all(chunk.map(async (p) => {
+      try {
+        assertAllowed(p)
+        await fs.unlink(p)
+        deleted.push(p)
+      } catch (e) {
+        if (e.code === 'ENOENT') deleted.push(p)
+        else failed.push({ path: p, message: e.message, code: e.code || '' })
+      }
+    }))
   }
   return { deleted, failed }
 }

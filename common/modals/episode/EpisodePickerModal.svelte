@@ -115,7 +115,7 @@
     <div class='d-flex align-items-start mt-10 mb-10'>
       <div class='ml-20 mw-0'>
         <h3 class='mb-0 font-weight-bold text-white font-size-20 line-height-1'>{target.heading || 'Which episode is this?'}</h3>
-        <p class='mb-0 mt-5 text-muted font-size-12 text-truncate' title={target.name}>{target.name}</p>
+        <p class='mb-0 mt-5 text-muted font-size-12 text-truncate' title={target.name} data-tip-overflow>{target.name}</p>
         {#if media}
           <p class='mb-0 text-muted font-size-12 text-truncate'>{anilistClient.title(media)}</p>
         {/if}
@@ -154,7 +154,7 @@
         </p>
       {/if}
       {#each choices.extras as extra (extra.mediaId)}
-        <p class='extra-heading mt-15 mb-5 text-muted font-size-12 text-truncate' title={extra.title}>{extra.format}: {extra.title}</p>
+        <p class='extra-heading mt-15 mb-5 text-muted font-size-12 text-truncate' title={`${extra.format}: ${extra.title}`} data-tip-overflow>{extra.format}: {extra.title}</p>
         <div class='episode-grid'>
           {#each extra.choices as choice (choice.key)}
             <button

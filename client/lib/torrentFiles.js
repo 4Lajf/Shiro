@@ -88,18 +88,29 @@ export async function removeTorrentFiles (folder, files) {
   const root = path.resolve(String(folder))
   const refused = new Set(dangerousTorrentFileIndexes(list))
   const folders = new Set()
-  for (const [index, file] of list.entries()) {
-    const target = diskPath(root, file?.path)
-    if (!target || !(await realFolders(root, path.dirname(target)))) continue
-    for (let dir = path.dirname(target); dir !== root && dir.startsWith(root + path.sep); dir = path.dirname(dir)) folders.add(dir)
-    if (refused.has(index)) continue
-    try {
-      if (!(await lstat(target)).isFile()) continue
-      await unlink(target)
-      result.removed++
-    } catch (error) {
-      if (error?.code !== 'ENOENT') result.failed.push(String(file.path))
-    }
+  const checkedDirs = new Map()
+  const checkRealDir = (dir) => {
+    if (!checkedDirs.has(dir)) checkedDirs.set(dir, realFolders(root, dir))
+    return checkedDirs.get(dir)
+  }
+  const CONCURRENCY = 16
+  for (let i = 0; i < list.length; i += CONCURRENCY) {
+    await Promise.all(list.slice(i, i + CONCURRENCY).map(async (file, offset) => {
+      const index = i + offset
+      const target = diskPath(root, file?.path)
+      if (!target) return
+      const dir = path.dirname(target)
+      if (!(await checkRealDir(dir))) return
+      for (let d = dir; d !== root && d.startsWith(root + path.sep); d = path.dirname(d)) folders.add(d)
+      if (refused.has(index)) return
+      try {
+        if (!(await lstat(target)).isFile()) return
+        await unlink(target)
+        result.removed++
+      } catch (error) {
+        if (error?.code !== 'ENOENT') result.failed.push(String(file.path))
+      }
+    }))
   }
   // Deepest first. `rmdir` removes an empty folder only, so anything else kept there keeps its folder.
   for (const dir of [...folders].sort((a, b) => b.length - a.length)) {

@@ -11,6 +11,16 @@
   import { pickEpisodeRules } from '@/modules/seasonal/grab/rankPrefs.js'
   import { toast } from 'svelte-sonner'
   import { lastGroupFor, clearGroup, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
+  import SelectMenu from '@/components/SelectMenu.svelte'
+  // Android's first release has no automatic downloads, and nothing offers them there (owner R322): its own flag, as in Settings.
+  import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
+
+  const NUMBERING_OPTIONS = [
+    { value: '', label: 'Automatic' },
+    { value: 'seasonal', label: "Counted from this season's first episode (01, 02…)" },
+    { value: 'absolute', label: "Counted from the show's very first episode (26, 27…)" },
+    { value: 'offset', label: 'Shifted by a number I set' }
+  ]
 
   /** @type {'modal' | 'soft' | 'embedded'} soft = inside SoftModal (torrent-sized shell) */
   export let mode = 'modal'
@@ -212,6 +222,18 @@
     }
   }
 
+  /** A show's fixes on one line, joined by " · ": on Android, without the automatic-download parts, it began with a stray " · ". */
+  function rowSummary (row) {
+    return [
+      KEEPS_DOWNLOAD_RECORDS ? (row.enabled ? 'automatic downloads on' : 'automatic downloads off') : '',
+      row.allowUntrusted ? 'untrusted downloads allowed' : '',
+      row.preferredGroup || '',
+      KEEPS_DOWNLOAD_RECORDS && row.autoGrabGroup ? `automatic: ${row.autoGrabGroup}` : '',
+      row.titleOverrides.length ? `${row.titleOverrides.length} name${row.titleOverrides.length === 1 ? '' : 's'}` : '',
+      row.episodeNumbering ? numberingLabel(row.episodeNumbering, row.episodeOffset) : ''
+    ].filter(Boolean).join(' · ')
+  }
+
   function numberingLabel (n, offset) {
     if (n === 'absolute') return "counted from the show's start"
     if (n === 'offset') return `shifted by ${offset >= 0 ? '+' : ''}${offset}`
@@ -234,7 +256,7 @@
     if (!learnedGroup) return
     draftGroup = learnedGroup.group
     showDetails = true
-    toast.message(`${learnedGroup.group} set as preferred group — Save to keep it`)
+    toast.message(`${learnedGroup.group} set as preferred group`, { description: 'Save to keep it.' })
   }
 
   function resetLearnedGroup () {
@@ -326,14 +348,7 @@
               <div class="min-w-0 flex-grow-1">
                 <div class="font-weight-semi-bold text-truncate">{displayName(row.id)}</div>
                 <div class="font-size-11 text-muted text-truncate">
-                  {row.enabled ? 'automatic downloads on' : 'automatic downloads off'}
-                  {#if row.allowUntrusted} · untrusted downloads allowed{/if}
-                  {#if row.preferredGroup} · {row.preferredGroup}{/if}
-                  {#if row.autoGrabGroup} · automatic: {row.autoGrabGroup}{/if}
-                  {#if row.titleOverrides.length} · {row.titleOverrides.length} name{row.titleOverrides.length === 1 ? '' : 's'}{/if}
-                  {#if row.episodeNumbering}
-                    · {numberingLabel(row.episodeNumbering, row.episodeOffset)}
-                  {/if}
+                  {rowSummary(row)}
                 </div>
               </div>
               <button type="button" class="btn btn-square btn-link text-muted p-5" aria-label="Edit" on:click={() => startEdit(row)}>
@@ -352,6 +367,7 @@
           <div class="ov-editor-title font-weight-semi-bold">New search fix</div>
         {/if}
 
+        {#if KEEPS_DOWNLOAD_RECORDS}
         <div class="ov-field ov-field-row">
           <div class="ov-field-copy min-w-0">
             <div class="ov-field-label">Automatic downloads</div>
@@ -361,6 +377,7 @@
             <label for="ov-enabled-{editingId}">{draftEnabled ? 'On' : 'Off'}</label>
           </div>
         </div>
+        {/if}
 
         <div class="ov-field ov-field-row">
           <div class="ov-field-copy min-w-0">
@@ -404,6 +421,7 @@
             <div class="font-size-12 text-muted mt-5">This group is listed first when you open an episode's downloads.</div>
           </div>
 
+          {#if KEEPS_DOWNLOAD_RECORDS}
           <div class="ov-field">
             <label class="ov-field-label" for="ov-ag-group-{editingId}">Group for automatic downloads</label>
             <input
@@ -418,6 +436,7 @@
               so one season is not a mix of groups.
             </div>
           </div>
+          {/if}
 
           <div class="ov-field">
             <label class="ov-field-label" for="ov-titles-{editingId}">Other names</label>
@@ -432,12 +451,14 @@
 
           <div class="ov-field">
             <label class="ov-field-label" for="ov-num-{editingId}">Episode numbering</label>
-            <select id="ov-num-{editingId}" class="form-control bg-dark w-full" bind:value={draftNumbering}>
-              <option value="">Automatic</option>
-              <option value="seasonal">Counted from this season's first episode (01, 02…)</option>
-              <option value="absolute">Counted from the show's very first episode (26, 27…)</option>
-              <option value="offset">Shifted by a number I set</option>
-            </select>
+            <SelectMenu
+              variant="control"
+              id="ov-num-{editingId}"
+              class="bg-dark w-full"
+              label="Episode numbering"
+              options={NUMBERING_OPTIONS}
+              bind:value={draftNumbering}
+            />
           </div>
 
           {#if draftNumbering === 'offset'}
@@ -465,10 +486,10 @@
               />
             </div>
           {/if}
-        {:else if draftGroup || draftAutoGrabGroup || draftNumbering}
+        {:else if draftGroup || (KEEPS_DOWNLOAD_RECORDS && draftAutoGrabGroup) || draftNumbering}
           <div class="font-size-12 text-muted">
             {#if draftGroup}<div>Group when you choose: {draftGroup}</div>{/if}
-            {#if draftAutoGrabGroup}<div>Group for automatic downloads: {draftAutoGrabGroup}</div>{/if}
+            {#if KEEPS_DOWNLOAD_RECORDS && draftAutoGrabGroup}<div>Group for automatic downloads: {draftAutoGrabGroup}</div>{/if}
             {#if draftNumbering}<div>Numbering: {numberingLabel(draftNumbering, Number(draftOffset)) || draftNumbering}</div>{/if}
           </div>
         {/if}
@@ -685,4 +706,33 @@
   .flex-grow-1 { flex-grow: 1; }
   .flex-shrink-0 { flex-shrink: 0; }
   .w-full { width: 100%; }
+  /* On a phone and a TV the field names, the saved fixes' one-line summaries and the editor's notes are at the smallest
+     text size read there (review of 4 Dec). The app's font-size-* classes are !important, so these are too. */
+  @media (pointer: coarse) {
+    .ov-field-label {
+      font-size: 1.3rem;
+    }
+    .ov-row .font-size-11,
+    .ov-editor .font-size-12 {
+      font-size: 1.3rem !important;
+    }
+  }
+  :global(:root.tv) .ov-field-label,
+  :global(:root.tv) .ov-panel.ov-embedded .ov-add-label {
+    font-size: 1.35rem;
+  }
+  :global(:root.tv) .ov-row .font-size-11,
+  :global(:root.tv) .ov-editor .font-size-12 {
+    font-size: 1.35rem !important;
+  }
+  @media (hover: none) and (pointer: none) {
+    .ov-field-label,
+    .ov-panel.ov-embedded .ov-add-label {
+      font-size: 1.35rem;
+    }
+    .ov-row .font-size-11,
+    .ov-editor .font-size-12 {
+      font-size: 1.35rem !important;
+    }
+  }
 </style>

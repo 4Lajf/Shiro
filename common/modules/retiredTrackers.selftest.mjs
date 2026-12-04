@@ -10,6 +10,7 @@ for (const url of [
   'http://open.acgnxtracker.com:80/announce', 'http://open.acgnxtracker.com/announce', 'http://tracker.acgnx.se/announce', 'http://anidex.moe:6969/announce',
   'wss://tracker.files.fm:7073/announce', 'wss://tracker.btorrent.xyz/', 'wss://TRACKER.BTORRENT.XYZ/'
 ]) assert.equal(isRetiredTracker(url, TODAY), true, url)
+assert.equal(isRetiredTracker('http://tracker.beeimg.com:6969/announce', Date.UTC(2026, 10, 26)), true, 'tracker.beeimg.com checked 2026-11-25')
 for (const url of ['http://nyaa.tracker.wf:7777/announce', 'udp://tracker.opentrackr.org:1337/announce', 'wss://tracker.webtorrent.dev', 'not a url', '', null]) {
   assert.equal(isRetiredTracker(url, TODAY), false, String(url))
 }
@@ -43,10 +44,11 @@ assert.deepEqual(withoutRetiredTrackers(['http://anidex.moe:6969/announce', 'wss
   assert.deepEqual(settingsTrackersAtStart(null, TODAY), [])
 }
 
-// The default list names none of them (its entries are written base64).
+// The default list contains only neutral public trackers, none retired.
 const util = readFileSync(new URL('./util.js', import.meta.url), 'utf8')
-const defaults = [...util.slice(util.indexOf('trackers: [')).split(']')[0].matchAll(/atob\('([^']+)'\)/g)].map((m) => Buffer.from(m[1], 'base64').toString())
-assert.equal(defaults.length, 11)
+const defaults = [...util.slice(util.indexOf('trackers: [')).split(']')[0].matchAll(/'((?:udp|https?|wss?):\/\/[^']+)'/g)].map((m) => m[1])
+assert.equal(defaults.length, 6)
 assert.deepEqual(defaults.filter((url) => isRetiredTracker(url, TODAY)), [])
+assert.deepEqual(defaults.filter((url) => /nyaa|rarbg|nekobt|anirena/i.test(url)), [])
 
 console.log('retiredTrackers selftest passed')

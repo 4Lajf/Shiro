@@ -18,8 +18,11 @@ t('a request with no answer (TypeError: Failed to fetch) waits on its own, 2 s t
   assert.deepEqual(retryWait(e, 1), { ms: 4_000, holdAll: false })
   assert.deepEqual(retryWait(e, 2), { ms: 6_000, holdAll: false })
 })
-t('a 500 waits on its own, 1 s more each try', () => {
+t('a 500/502/503/504 waits on its own, 1 s more each try', () => {
   assert.deepEqual(retryWait({ status: 500, statusText: '' }, 1), { ms: 2_000, holdAll: false })
+  assert.deepEqual(retryWait({ status: 502, statusText: '' }, 0), { ms: 1_000, holdAll: false })
+  assert.deepEqual(retryWait({ status: 503, statusText: '' }, 1), { ms: 2_000, holdAll: false })
+  assert.deepEqual(retryWait({ status: 504, statusText: '' }, 2), { ms: 3_000, holdAll: false })
 })
 t('after three tries a request is not tried again', () => {
   assert.equal(retryWait(refused('5'), 3), null)

@@ -53,7 +53,11 @@ class Worker {
       else {
         const blob = new Blob([module], { type: 'application/javascript' })
         const blobUrl = URL.createObjectURL(blob)
-        source = (await Promise.race([import(/* webpackIgnore: true */ blobUrl), this.#terminated()])).default
+        try {
+          source = (await Promise.race([import(/* webpackIgnore: true */ blobUrl), this.#terminated()])).default
+        } finally {
+          URL.revokeObjectURL(blobUrl)
+        }
       }
       source.anitomyscript = (await Promise.race([import('anitomyscript'), this.#terminated()])).default
       if (Object.keys(opts.settings ?? {}).length) source.settings = opts.settings
@@ -61,6 +65,9 @@ class Worker {
       this.source = source
 
       let validated = false
+      if (opts.desktopFetchBridge && !opts.bypassCORS) {
+        globalThis.fetch = createDesktopBridge(globalThis.fetch.bind(globalThis))
+      }
       if (opts.bypassCORS) {
         try { validated = await Promise.race([this.source.validate(), this.#terminated()]) } catch {}
         if (!validated) {
@@ -95,7 +102,20 @@ class Worker {
    * @returns {boolean} True if the module is missing a source and is a stub, otherwise false.
    */
   hasBadModule() {
-    return !this.source && isStubModule(this.module)
+    return !this.source
+  }
+
+  #setCache(cacheKey, query) {
+    const now = Date.now()
+    this.cache.delete(cacheKey)
+    this.cache.set(cacheKey, { query, timestamp: now })
+    // Prune expired or overflowing query results so worker memory stays bounded across long sessions.
+    if (this.cache.size > 100) {
+      for (const [k, entry] of this.cache) {
+        if (now - entry.timestamp > 90_000 || this.cache.size > 100) this.cache.delete(k)
+        if (this.cache.size <= 100) break
+      }
+    }
   }
 
   /**
@@ -125,7 +145,7 @@ class Worker {
       errors.push(...res.errors)
     }
     const noResults = (!online || (!results?.length && !errors?.length)) ? [{ message: 'Source ' + this.id + ' found no results.' + (!online ? ' Network is offline.' : '') }] : null
-    if (online && !errors?.length) this.cache.set(cacheKey, { query: { results, errors: noResults || errors }, timestamp: Date.now() })
+    if (online && !errors?.length) this.#setCache(cacheKey, { results, errors: noResults || errors })
     return { results, errors: noResults || errors }
   }
 
@@ -155,6 +175,79 @@ class Worker {
     }
 
     return { results, errors }
+  }
+
+  /**
+   * Whether the loaded extension implements the optional structured `list(options)` method
+   * (returning a `.list.json` v2 or `RankResponse` for Shiru's local client-side ranker).
+   *
+   * @returns {Promise<boolean>}
+   */
+  async hasList() {
+    return typeof this.source?.list === 'function'
+  }
+
+  /**
+   * Query the extension's optional structured `list(options)` method.
+   * Supports optional streaming callbacks via `onUpdate` (Comlink-proxied from the main thread) so slow
+   * multi-source extensions can stream partial results and an approximate progress bar while searching.
+   *
+   * @param {Options} options
+   * @param {boolean} online
+   * @param {{ enabled?: boolean, fresh?: boolean }} sourceOptions
+   * @param {((event: { type: 'progress', progress: number, stage?: string, found?: number } | { type: 'partial', list: any }) => void) | null} [onUpdate]
+   * @returns {Promise<{ list: any, errors: Array<{ message: string }> }>}
+   */
+  async queryList(options, online, sourceOptions = {}, onUpdate = null) {
+    if (!sourceOptions?.enabled) return { list: null, errors: [{ message: 'Extension is not enabled.. skipping...' }] }
+    if (typeof this.source?.list !== 'function') return { list: null, errors: [] }
+
+    const cacheKey = `list:${JSON.stringify(options)}`
+    const cached = !sourceOptions.fresh ? this.cache.get(cacheKey) : null
+    if (cached && (((Date.now() - cached.timestamp) <= 90000) || !online)) {
+      console.debug(`worker:${this.id} Returning cached structured list...`)
+      return cached.query
+    }
+
+    if (!online) return { list: null, errors: [{ message: 'Source ' + this.id + ' found no results. Network is offline.' }] }
+
+    let finished = false
+    const onProgress = typeof onUpdate === 'function'
+      ? (evt) => {
+          if (finished || this.#abortController.signal.aborted || !evt || typeof evt !== 'object') return
+          const raw = Number(evt.progress)
+          const progress = Number.isFinite(raw) ? Math.max(0, Math.min(1, raw > 1 ? raw / 100 : raw)) : 0
+          const stage = typeof evt.stage === 'string' ? evt.stage.slice(0, 120) : ''
+          const found = Number.isSafeInteger(evt.found) && evt.found >= 0 ? evt.found : undefined
+          Promise.resolve(onUpdate({ type: 'progress', progress, stage, ...(found !== undefined ? { found } : {}) })).catch(() => {})
+        }
+      : undefined
+    const onPartial = typeof onUpdate === 'function'
+      ? (partialList) => {
+          if (finished || this.#abortController.signal.aborted || !partialList || typeof partialList !== 'object') return
+          Promise.resolve(onUpdate({ type: 'partial', list: partialList })).catch(() => {})
+        }
+      : undefined
+
+    try {
+      const list = await Promise.race([
+        this.source.list(options, {
+          fresh: sourceOptions.fresh === true,
+          bypassIndex: sourceOptions.bypassIndex === true,
+          ...(onProgress ? { onProgress } : {}),
+          ...(onPartial ? { onPartial } : {})
+        }),
+        this.#terminated()
+      ])
+      finished = true
+      const out = { list: list && typeof list === 'object' ? list : null, errors: [] }
+      if (out.list) this.#setCache(cacheKey, out)
+      return out
+    } catch (error) {
+      finished = true
+      console.debug(error)
+      return { list: null, errors: [{ message: 'Source ' + this.id + ' failed to load results:\n' + (error?.message || String(error)) }] }
+    }
   }
 
   async validate() {
@@ -197,6 +290,123 @@ function createBridge() {
     const requestId = `fetch-${++counter}`
     postMessage({ type: 'FETCH', requestId, url, options })
     return new Promise((resolve, reject) => pending.set(requestId, { resolve, reject }))
+  }
+}
+
+/**
+ * Desktop Electron fetch wrapper for packaged production builds (`webSecurity: true`):
+ * - Uses native `fetch` directly for local/Tailscale/non-HTTP URLs (preserving live NDJSON streaming
+ *   on local index servers which send `Access-Control-Allow-Origin: *`) and for public CORS-enabled APIs.
+ * - Transparently falls back to Electron main's public-only `extensionFetch` proxy whenever a public
+ *   origin fails native `fetch` with a CORS `TypeError`, remembering that origin for the session.
+ * - Constructs a real Web Standard `Response` from the main-process bytes + headers.
+ *
+ * @param {typeof fetch} nativeFetch
+ */
+function createDesktopBridge(nativeFetch) {
+  const pending = new Map()
+  const proxiedOrigins = new Set()
+  let counter = 0
+
+  self.addEventListener('message', (event) => {
+    const { type, requestId, status, statusText, url, headers, body, error } = event.data || {}
+    if (type !== 'RESULT') return
+    if (!pending.has(requestId)) return
+    const { resolve, reject } = pending.get(requestId)
+    pending.delete(requestId)
+    if (error) {
+      reject(new Error(error))
+      return
+    }
+    const statusCode = Number(status) || 200
+    const noBodyStatus = statusCode === 204 || statusCode === 205 || statusCode === 304
+    const res = new Response(noBodyStatus ? null : (body || new Uint8Array(0)), {
+      status: statusCode,
+      statusText: statusText || '',
+      headers: Array.isArray(headers) ? headers : undefined
+    })
+    if (url) {
+      try { Object.defineProperty(res, 'url', { value: url }) } catch {}
+    }
+    resolve(res)
+  })
+
+  const isLocalHost = (hostname) => {
+    const h = String(hostname || '').replace(/^\[|\]$/g, '').toLowerCase()
+    if (!h || h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local')) return true
+    if (h === '::1' || h === '::' || /^fe80:/i.test(h) || /^f[cd]/i.test(h)) return true
+    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h)
+    if (!m) return !h.includes('.')
+    const a = Number(m[1]); const b = Number(m[2])
+    return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+  }
+
+  const serializeHeaders = (hdrs) => {
+    if (!hdrs) return {}
+    if (typeof Headers !== 'undefined' && hdrs instanceof Headers) {
+      return Object.fromEntries(hdrs.entries())
+    }
+    if (Array.isArray(hdrs)) return Object.fromEntries(hdrs)
+    if (typeof hdrs === 'object') return { ...hdrs }
+    return {}
+  }
+
+  const proxyFetch = (urlStr, init = {}) => {
+    const signal = init?.signal
+    if (signal?.aborted) return Promise.reject(new DOMException('The operation was aborted.', 'AbortError'))
+    const requestId = `dfetch-${++counter}`
+    const safeOpts = {
+      method: init?.method || 'GET',
+      headers: serializeHeaders(init?.headers),
+      body: typeof init?.body === 'string' || init?.body instanceof Uint8Array ? init.body : undefined
+    }
+    return new Promise((resolve, reject) => {
+      const onAbort = () => {
+        if (!pending.has(requestId)) return
+        pending.delete(requestId)
+        reject(new DOMException('The operation was aborted.', 'AbortError'))
+      }
+      if (signal) signal.addEventListener('abort', onAbort, { once: true })
+      pending.set(requestId, {
+        resolve: (val) => {
+          if (signal) signal.removeEventListener('abort', onAbort)
+          resolve(val)
+        },
+        reject: (err) => {
+          if (signal) signal.removeEventListener('abort', onAbort)
+          reject(err)
+        }
+      })
+      postMessage({ type: 'FETCH', requestId, url: urlStr, options: safeOpts })
+    })
+  }
+
+  return async function desktopFetch(input, init) {
+    const urlStr = typeof input === 'string' ? input : (input instanceof URL ? input.toString() : String(input?.url || ''))
+    let parsed
+    try { parsed = new URL(urlStr) } catch { return nativeFetch(input, init) }
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || isLocalHost(parsed.hostname)) {
+      return nativeFetch(input, init)
+    }
+
+    const reqInit = (typeof Request !== 'undefined' && input instanceof Request)
+      ? { method: init?.method || input.method, headers: init?.headers || input.headers, body: init?.body, signal: init?.signal || input.signal }
+      : (init || {})
+
+    if (proxiedOrigins.has(parsed.origin)) {
+      return proxyFetch(urlStr, reqInit)
+    }
+
+    try {
+      return await nativeFetch(input, init)
+    } catch (err) {
+      if (reqInit?.signal?.aborted || err?.name === 'AbortError' || err?.name === 'TimeoutError') throw err
+      if (err instanceof TypeError) {
+        proxiedOrigins.add(parsed.origin)
+        return proxyFetch(urlStr, reqInit)
+      }
+      throw err
+    }
   }
 }
 

@@ -1,17 +1,19 @@
 <script>
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import { humanDay } from '@/modules/humanDate.js'
-  import { RefreshCw, ChevronLeft, ChevronRight, Download } from 'lucide-svelte'
+  import { RefreshCw, ChevronLeft, ChevronRight, ChevronDown, Download } from 'lucide-svelte'
   import { click } from '@/modules/lib/click.js'
-  import { modal } from '@/modules/navigation.js'
+  import { page, modal } from '@/modules/navigation.js'
   import { status } from '@/modules/networking.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { KEEPS_DOWNLOAD_RECORDS } from '@/modules/bridgeShiru.js'
-  import { tick } from 'svelte'
   import Spinner from '@/components/Spinner.svelte'
   import Helper from '@/modules/providers/helper.js'
   import MissedPosterGrid from '@/routes/seasonal/components/MissedPosterGrid.svelte'
+  import TodayTimelineRow from './TodayTimelineRow.svelte'
   import { scheduleCredited } from '@/modules/seasonal/delayNotice.js'
+  import { openScheduleForDay } from '@/modules/seasonal/scheduleStores.js'
+  import { computeHomeSectionOrder } from '@/modules/homeLayout.js'
   import { COMMON } from '@/modules/bridge.js'
 
   import {
@@ -24,8 +26,6 @@
     todayDayStart,
     todayStatus,
     refreshTodayCards,
-    shiftTodayDay,
-    goToToday,
     seasonalSettings,
     updateSeasonalSettings
   } from '@/modules/seasonal/index.js'
@@ -33,26 +33,41 @@
     grabStatus,
     grabMeta,
     grabQueue,
+    backlogPause,
+    resumeBacklogDownloads,
     checkMissingNow,
     DOWNLOADS_PER_CHECK,
     refreshGrabQueue
   } from '@/modules/seasonal/grab/client.js'
+  import { backlogNoticeWords } from '@/modules/seasonal/grab/behindBacklog.js'
   import { missingCheckWords } from '@/modules/seasonal/grab/missingCheckWords.js'
   import { toast } from 'svelte-sonner'
   import { sortCatchUpCards } from '@/modules/seasonal/grab/sortCatchUp.js'
   import { localDiskMap } from '@/modules/seasonal/grab/localDisk.js'
 
+  /** True when the parent passes a `releases` slot (New episodes Sub/Dub) to participate in adaptive row ordering. */
+  export let hasReleases = false
+
   let refreshing = false
   let checking = false
-  /** The offer line removes itself when answered: a remote's focus moves to the day arrows instead of being lost. */
+  let backlogNoteOpen = false
+  /** @type {HTMLElement | null} */
+  let backlogSlotEl = null
+  /** The day-previous button (focus fallback when an action chip removes itself). */
   let prevDayButton
-  async function answerOffer (patch) {
-    updateSeasonalSettings(patch)
-    await tick()
-    prevDayButton?.focus()
+  /** The "Download missing episodes" button, for focus handoff when the off-button turns on and removes itself. */
+  let missingButton
+  async function turnAutoGrabOn (e) {
+    if (!KEEPS_DOWNLOAD_RECORDS || autoOn) return
+    const moveFocus = e?.type === 'keydown' || e?.detail === 0 || e?.currentTarget?.matches?.(':focus-visible')
+    updateSeasonalSettings({ autoGrab: true, autoGrabOffered: true })
+    toast.message('Automatic downloads on')
+    if (moveFocus) {
+      await tick()
+      ;(missingButton || prevDayButton)?.focus()
+    }
   }
-  /** The Airing and Continue Watching rows, for their scroll buttons. */
-  let airingRow
+  /** The Continue Watching row, for its scroll buttons. */
   let catchUpRow
   // Signed out these sections show what airs and what is popular now (owner 2026-11-10: the first screen works with no account).
   const signedIn = Helper.hasList()
@@ -91,7 +106,7 @@
    * @param {MouseEvent} [_e]
    */
   async function runGrabCheck (_e) {
-    if (grabBusy) return
+    if (grabBusy || SUPPORTS.isTV) return
     checking = true
     try {
       const said = missingCheckWords(await checkMissingNow(), { limit: DOWNLOADS_PER_CHECK })
@@ -102,15 +117,45 @@
     }
   }
 
+  function handleResumeBacklog () {
+    backlogNoteOpen = false
+    resumeBacklogDownloads()
+  }
+
+  function closeBacklogOutside (event) {
+    if (backlogNoteOpen && backlogSlotEl && !backlogSlotEl.contains(event.target)) {
+      backlogNoteOpen = false
+    }
+  }
+
+  /** Navigate to Schedule with the requested day offset from today pre-selected (-1 yesterday, 0 today, +1 tomorrow). */
+  function openDayInSchedule (deltaDays) {
+    const base = new Date($todayDayStart || Date.now())
+    base.setHours(0, 0, 0, 0)
+    base.setDate(base.getDate() + deltaDays)
+    openScheduleForDay(base)
+  }
+
   $: empty = !$airingCards.length && !$catchUpCards.length && !$todayCards.length
-  $: loadingEmpty = ($missedStatus === 'loading' || $todayStatus === 'loading') && empty
   $: listLoadError = $missedStatus === 'error' || $todayStatus === 'error'
+  $: seasonalLoaded = ($missedStatus === 'ready' || $missedStatus === 'error') && ($todayStatus === 'ready' || $todayStatus === 'error')
+
+  $: sectionOrder = computeHomeSectionOrder({
+    signedIn,
+    airingCount: $airingCards.length,
+    todayCount: $todayCards.length,
+    catchUpCount: $catchUpCards.length,
+    loaded: seasonalLoaded,
+    hasReleases
+  })
 
   $: dayLabel = formatDayLabel($todayDayStart)
   $: isToday = startOfDayMs($todayDayStart) === startOfDayMs(Date.now())
   $: autoOn = !!$seasonalSettings?.autoGrab
-  // Automatic downloads start off on a new install and are offered here once (coordinator decision #130, 2026-11-10).
-  $: offerAutoGrab = KEEPS_DOWNLOAD_RECORDS && !autoOn && !$seasonalSettings?.autoGrabOffered
+  $: backlogWords = $backlogPause?.paused ? backlogNoticeWords($backlogPause) : null
+  $: backlogSkippedCount = Math.max(0, Math.floor(Number($backlogPause?.missingCount) || 0))
+  $: backlogShowCount = Math.max(0, Math.floor(Number($backlogPause?.showCount) || 0))
+  $: if (!backlogWords) backlogNoteOpen = false
   $: grabBusy = checking || $grabStatus === 'running'
   $: refreshBusy = refreshing || $missedStatus === 'loading' || $todayStatus === 'loading'
 
@@ -122,8 +167,8 @@
     return sortCatchUpCards(cards || [], { mode, grabQueue: grabQueue.value || [], diskMap: localDiskMap.value || {} })
   }
 
-  function setCatchUpSort (mode) {
-    updateSeasonalSettings({ catchUpSort: mode })
+  function openContinueWatching () {
+    page.navigateTo(page.CONTINUE_WATCHING)
   }
 
   function startOfDayMs (d) {
@@ -133,16 +178,17 @@
   }
 
   function formatDayLabel (d) {
-    if (!d) return ''
-    // "Today", "Tomorrow", else the day as a person writes it (humanDate.js).
+    if (!d) return 'Today'
     return humanDay(new Date(d), { capital: true })
   }
 </script>
 
-<!-- The Seasonal sections at the top of Home, under the banner (owner 2026-11-10: one Home that works with no account; the
-     original's rows follow). Signed out they show the public schedule and what is popular now, with one line to sign in. -->
-<div class="seasonal-sections px-20 pt-20">
-    {#if signedIn && listLoadError && empty}
+<svelte:window on:pointerdown={closeBacklogOutside} on:keydown={(e) => { if (e.key === 'Escape') backlogNoteOpen = false }} />
+
+<!-- Adaptive top sections under the hero banner: Today, Continue Watching, and slotted New episodes reorder cleanly for seasonal vs non-airing viewers. -->
+<div class="seasonal-sections pt-20">
+  {#if signedIn && listLoadError && empty}
+    <div class="px-20">
       <div class="list-error py-20 text-center px-10">
         <div class="font-weight-semi-bold font-size-18 text-danger mb-5">Couldn’t load your anime list</div>
         <div class="text-muted font-size-14 mb-15">Your connection, AniList or MyAnimeList may be having trouble. Try again in a moment.</div>
@@ -155,188 +201,206 @@
           Try again
         </button>
       </div>
-    {:else}
-      {#if !signedIn}
+    </div>
+    {#if hasReleases}
+      <div class="releases-slot-wrap">
+        <slot name="releases" />
+      </div>
+    {/if}
+  {:else}
+    {#if !signedIn}
+      <div class="px-20">
         <div class="quiet-line d-flex align-items-center flex-wrap mb-20">
           <span>Sign in to see your own shows here.</span>
           <button type="button" class="btn btn-sm bg-dark-light shadow-none border-0" use:click={() => modal.open(modal.PROFILE)}>Sign in</button>
         </div>
-      {:else if offerAutoGrab}
-        <div class="quiet-line d-flex align-items-center flex-wrap mb-20">
-          <span>Download new episodes of the shows you are watching as they come out?</span>
-          <button type="button" class="btn btn-sm bg-dark-light shadow-none border-0" use:click={() => answerOffer({ autoGrab: true, autoGrabOffered: true })}>Turn on</button>
-          <button type="button" class="btn btn-sm btn-link text-muted" use:click={() => answerOffer({ autoGrabOffered: true })}>Not now</button>
-        </div>
-      {/if}
-      <section class="mb-30 day-section">
-        <div class="d-flex align-items-center justify-content-between mb-10 day-header">
-          <div class="d-flex align-items-center">
-            <button
-              type="button"
-              class="btn btn-square btn-link text-muted p-5"
-              bind:this={prevDayButton}
-              use:click={() => shiftTodayDay(-1)}
-              title="Previous day"
-            >
-              <ChevronLeft size="2rem" />
-            </button>
-            <button
-              type="button"
-              class="btn btn-link p-0 mx-5"
-              use:click={goToToday}
-              title={isToday ? undefined : 'Jump to today'}
-            >
-              <!-- Today is the brighter text, another day the muted one (owner 2026-11-02: plain highlights, no colour); it was the link's blue. -->
-              <h3 class="m-0 font-weight-semi-bold font-size-20" class:text-white={isToday} class:text-muted={!isToday}>{dayLabel}</h3>
-            </button>
-            <button
-              type="button"
-              class="btn btn-square btn-link text-muted p-5"
-              use:click={() => shiftTodayDay(1)}
-              title="Next day"
-            >
-              <ChevronRight size="2rem" />
-            </button>
-          </div>
-          <div class="d-flex align-items-center day-header-right">
-            {#if signedIn}
-              {#if !autoOn}
-                <!-- The feature's name in what the viewer reads is "automatic downloads" (the line above asks "Download new episodes ... as they come out?"). -->
-                <span class="status-chip text-muted">Automatic downloads off</span>
-              {:else if $grabMeta.quiet}
-                <span class="status-chip text-muted">Quiet hours</span>
-              {:else if grabBusy}
-                <span class="status-chip active">Searching…</span>
+      </div>
+    {/if}
+
+    {#each sectionOrder as key, idx (key)}
+      {#if key === 'today'}
+        <div class="px-20">
+          <TodayTimelineRow
+            todayCards={$todayCards}
+            airingCards={$airingCards}
+            {dayLabel}
+            {isToday}
+            todayLoading={$todayStatus === 'loading'}
+            airingLoading={$missedStatus === 'loading'}
+            {signedIn}
+            bind:prevDayButton
+            onPrevDay={() => openDayInSchedule(-1)}
+            onTodayClick={() => openDayInSchedule(0)}
+            onNextDay={() => openDayInSchedule(1)}
+          >
+            <svelte:fragment slot="actions">
+              {#if signedIn}
+                {#if !autoOn}
+                  {#if KEEPS_DOWNLOAD_RECORDS}
+                    <button
+                      type="button"
+                      class="toolbar-state toolbar-state-btn"
+                      use:click={turnAutoGrabOn}
+                      title="Turn on automatic downloads"
+                    >
+                      <span class="state-dot state-dot-off" aria-hidden="true" />
+                      <span>Auto-download off</span>
+                    </button>
+                  {:else}
+                    <span class="toolbar-state">
+                      <span class="state-dot state-dot-off" aria-hidden="true" />
+                      <span>Auto-download off</span>
+                    </span>
+                  {/if}
+                {:else if backlogWords}
+                  <div class="backlog-slot" bind:this={backlogSlotEl}>
+                    <button
+                      type="button"
+                      class="backlog-dot-btn"
+                      aria-expanded={backlogNoteOpen}
+                      title={backlogNoteOpen ? undefined : `${backlogWords.title}: ${backlogWords.message}`}
+                      use:click={() => { backlogNoteOpen = !backlogNoteOpen }}
+                    >
+                      <span class="backlog-dot" aria-hidden="true" />
+                      <span>Latest only</span>
+                      {#if backlogSkippedCount > 0}
+                        <span class="backlog-muted">{backlogSkippedCount} skipped</span>
+                      {/if}
+                      <ChevronDown size="1.4rem" class={backlogNoteOpen ? 'backlog-chev open' : 'backlog-chev'} />
+                    </button>
+                    {#if backlogNoteOpen}
+                      <div class="backlog-popover" role="dialog" data-popover aria-label={backlogWords.title}>
+                        <h4>{backlogWords.title}</h4>
+                        <p>
+                          {#if backlogSkippedCount > 0}
+                            <b>{backlogSkippedCount} older episode{backlogSkippedCount === 1 ? '' : 's'}</b>{#if backlogShowCount > 1} across {backlogShowCount} shows{/if} were left for manual download.
+                          {:else}
+                            {backlogWords.message}
+                          {/if}
+                        </p>
+                        <button type="button" class="backlog-solid-btn" use:click={handleResumeBacklog}>
+                          <Download size="1.4rem" />
+                          <span>{backlogWords.resumeLabel}</span>
+                        </button>
+                      </div>
+                    {/if}
+                  </div>
+                {:else if $grabMeta.quiet}
+                  <span class="toolbar-state">
+                    <span class="state-dot state-dot-off" aria-hidden="true" />
+                    <span>Quiet hours</span>
+                  </span>
+                {:else if grabBusy}
+                  <span class="toolbar-state active">
+                    <span class="state-dot state-dot-active" aria-hidden="true" />
+                    <span>Searching…</span>
+                  </span>
+                {/if}
+                <!-- A TV keeps nothing it plays, so it offers no downloads (R528, review of 4 Dec). -->
+                {#if !SUPPORTS.isTV}
+                <button
+                  type="button"
+                  class="btn btn-sm btn-link text-muted d-flex align-items-center px-5"
+                  bind:this={missingButton}
+                  on:click={runGrabCheck}
+                  aria-disabled={grabBusy}
+                >
+                  {#if grabBusy}
+                    <Spinner size="1.5rem" class="mr-5" />
+                  {:else}
+                    <Download size="1.5rem" class="mr-5" />
+                  {/if}
+                  <span class="font-size-12">Download missing episodes</span>
+                </button>
+                {/if}
               {/if}
               <button
                 type="button"
-                class="btn btn-sm btn-link text-muted d-flex align-items-center px-5"
-                on:click={runGrabCheck}
-                aria-disabled={grabBusy}
+                class="btn btn-square btn-link text-muted d-flex align-items-center p-5"
+                use:click={refresh}
+                aria-disabled={refreshBusy}
+                title="Refresh"
               >
-                {#if grabBusy}
-                  <Spinner size="1.5rem" class="mr-5" />
+                {#if refreshBusy}
+                  <Spinner size="1.8rem" />
                 {:else}
-                  <Download size="1.5rem" class="mr-5" />
+                  <RefreshCw size="1.8rem" />
                 {/if}
-                <span class="font-size-12">Download missing episodes</span>
               </button>
-            {/if}
-            <button
-              type="button"
-              class="btn btn-square btn-link text-muted d-flex align-items-center p-5"
-              use:click={refresh}
-              aria-disabled={refreshBusy}
-              title="Refresh"
-            >
-              {#if refreshBusy}
-                <Spinner size="1.8rem" />
-              {:else}
-                <RefreshCw size="1.8rem" />
+            </svelte:fragment>
+          </TodayTimelineRow>
+
+          {#if Object.keys($scheduleCredited).length}
+            <!-- AnimeSchedule.net's API terms ask for a visible credit where its data shows (some delay banners above). -->
+            <div class="text-muted font-size-12 mb-20 schedule-credit">
+              Some delay dates from <button type="button" class="btn btn-link p-0 font-size-12 align-baseline" on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>
+            </div>
+          {/if}
+        </div>
+      {:else if key === 'catchUp' && signedIn}
+        <div class="px-20">
+          <section class="mb-30">
+            <div class="d-flex align-items-center justify-content-between mb-10 flex-wrap catchup-head">
+              <div class="d-flex align-items-baseline">
+                <button type="button" class="btn btn-link p-0 catchup-title-btn" use:click={openContinueWatching}>
+                  <h3 class="m-0 font-weight-semi-bold font-size-20 text-white">Continue Watching</h3>
+                </button>
+              </div>
+              {#if $catchUpCards.length}
+                <div class="d-flex align-items-center catchup-controls">
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-link text-muted more-btn d-inline-flex align-items-center"
+                    use:click={openContinueWatching}
+                  >
+                    <span>More</span>
+                  </button>
+                  <button type="button" tabindex="-1" aria-hidden="true" class="btn btn-square btn-link text-muted p-5" class:d-none={SUPPORTS.isAndroid} on:click={() => catchUpRow?.scroll('left')} title="Scroll left"><ChevronLeft size="2rem" /></button>
+                  <button type="button" tabindex="-1" aria-hidden="true" class="btn btn-square btn-link text-muted p-5" class:d-none={SUPPORTS.isAndroid} on:click={() => catchUpRow?.scroll('right')} title="Scroll right"><ChevronRight size="2rem" /></button>
+                </div>
               {/if}
-            </button>
-          </div>
-        </div>
-        {#if $todayStatus === 'loading' && !$todayCards.length}
-          <div class="text-muted font-size-14 py-10">Loading…</div>
-        {:else if $todayCards.length}
-          <MissedPosterGrid cards={$todayCards} previewMode="episode" row />
-        {:else}
-          <div class="text-muted font-size-14 py-10">{signedIn ? 'Nothing on your list airs this day.' : 'Nothing airs this day.'}</div>
-        {/if}
-      </section>
-
-      <section class="mb-30">
-        <div class="d-flex align-items-baseline justify-content-between mb-10">
-          <h3 class="m-0 font-weight-semi-bold font-size-20">Airing</h3>
-          {#if $airingCards.length}
-            <div class="d-flex align-items-center row-arrows">
-              <button type="button" tabindex="-1" aria-hidden="true" class="btn btn-square btn-link text-muted p-5" class:d-none={SUPPORTS.isAndroid} on:click={() => airingRow?.scroll('left')} title="Scroll left"><ChevronLeft size="2rem" /></button>
-              <button type="button" tabindex="-1" aria-hidden="true" class="btn btn-square btn-link text-muted p-5" class:d-none={SUPPORTS.isAndroid} on:click={() => airingRow?.scroll('right')} title="Scroll right"><ChevronRight size="2rem" /></button>
             </div>
-          {/if}
+            {#if $catchUpCards.length}
+              <MissedPosterGrid cards={sortedCatchUp} row bind:this={catchUpRow} />
+            {:else}
+              <div class="text-muted font-size-14 py-10">You’re caught up on finished shows.</div>
+            {/if}
+          </section>
         </div>
-        {#if $missedStatus === 'loading' && !$airingCards.length}
-          <div class="text-muted font-size-14 py-10">Loading…</div>
-        {:else if $airingCards.length}
-          <MissedPosterGrid cards={$airingCards} row bind:this={airingRow} />
-        {:else}
-          <div class="text-muted font-size-14 py-10">No currently airing shows on your list.</div>
-        {/if}
-      </section>
-
-      {#if Object.keys($scheduleCredited).length}
-        <!-- AnimeSchedule.net's API terms ask for a visible credit where its data shows (some delay banners above). -->
-        <div class="text-muted font-size-12 mb-20 schedule-credit">
-          Some delay dates from <button type="button" class="btn btn-link p-0 font-size-12 align-baseline" on:click={() => COMMON.openURI('https://animeschedule.net')}>AnimeSchedule.net</button>
+      {:else if key === 'releases' && hasReleases}
+        <div class="releases-slot-wrap" class:mb-20={idx < sectionOrder.length - 1}>
+          <slot name="releases" />
         </div>
       {/if}
-
-      {#if signedIn}
-      <section class="mb-30">
-        <div class="d-flex align-items-center justify-content-between mb-10 flex-wrap catchup-head">
-          <div class="d-flex align-items-baseline">
-            <h3 class="m-0 font-weight-semi-bold font-size-20">Continue Watching</h3>
-          </div>
-          {#if $catchUpCards.length}
-            <div class="d-flex align-items-center catchup-controls">
-              <select
-                class="form-control bg-dark catchup-sort"
-                value={catchUpSort}
-                on:change={(e) => setCatchUpSort(/** @type {'recent' | 'behind' | 'title' | 'watched'} */ (e.currentTarget.value))}
-                aria-label="Sort"
-              >
-                <option value="recent">Recently downloaded</option>
-                <option value="behind">Most behind</option>
-                <option value="title">A–Z</option>
-                <option value="watched">Episodes watched</option>
-              </select>
-              <button type="button" tabindex="-1" aria-hidden="true" class="btn btn-square btn-link text-muted p-5" class:d-none={SUPPORTS.isAndroid} on:click={() => catchUpRow?.scroll('left')} title="Scroll left"><ChevronLeft size="2rem" /></button>
-              <button type="button" tabindex="-1" aria-hidden="true" class="btn btn-square btn-link text-muted p-5" class:d-none={SUPPORTS.isAndroid} on:click={() => catchUpRow?.scroll('right')} title="Scroll right"><ChevronRight size="2rem" /></button>
-            </div>
-          {/if}
-        </div>
-        {#if $catchUpCards.length}
-          <MissedPosterGrid cards={sortedCatchUp} row bind:this={catchUpRow} />
-        {:else}
-          <div class="text-muted font-size-14 py-10">You’re caught up on finished shows.</div>
-        {/if}
-      </section>
-      {/if}
-    {/if}
+    {/each}
+  {/if}
 </div>
 
-
 <style>
-  .mx-5 {
-    margin-left: 0.5rem;
-    margin-right: 0.5rem;
-  }
-  /* In a narrow window the buttons on the right go under the day, each one whole: no word of theirs is cut off by the window's
-     edge or broken over two lines (owner 2026-11-13). */
-  .day-header {
-    flex-wrap: wrap;
-    row-gap: 0.4rem;
-  }
-  .day-header-right {
-    gap: 0.45rem;
-    margin-left: auto;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    white-space: nowrap;
-  }
   .catchup-head {
     gap: 0.65rem;
+  }
+  .catchup-title-btn {
+    color: inherit;
+    text-decoration: none;
+  }
+  .catchup-title-btn:hover {
+    color: #fff;
   }
   .catchup-controls {
     gap: 0.5rem;
   }
-  .catchup-sort {
-    width: auto;
-    min-width: 13rem;
-    height: 2.6rem;
-    padding: 0.2rem 0.55rem;
-    font-size: 1.15rem;
+  .more-btn {
+    padding: 0.3rem 0.9rem;
+    border-radius: 0.45rem;
+    background: rgba(255, 255, 255, 0.06);
+    font-size: 1.25rem;
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .more-btn:hover {
+    background: rgba(255, 255, 255, 0.12);
+    color: #fff !important;
   }
   .quiet-line {
     gap: 0.5rem 1rem;
@@ -345,19 +409,178 @@
     background: rgba(255, 255, 255, 0.05);
     font-size: 1.4rem;
   }
-  .status-chip {
-    font-size: 1.1rem;
+  /* Sign in: a button a finger can hit on a phone (it was 22 pixels tall). */
+  @media (pointer: coarse) {
+    .quiet-line .btn {
+      /* A touch button's full height: 3.6rem came to only 31 pixels at a phone's text size (review of 3 Dec). */
+      height: max(3.6rem, var(--button-height, 3.6rem));
+      padding: 0 1.4rem;
+      /* The line's own text size: "Sign in" was 10.4 pixels on a phone (review of 4 Dec). */
+      font-size: inherit;
+    }
+  }
+  /* "Sign in" at the line's own text size from the sofa: it was 11.5 pixels on a TV (review of 4 Dec). */
+  :global(:root.tv) .quiet-line .btn {
+    font-size: inherit;
+  }
+  @media (hover: none) and (pointer: none) {
+    .quiet-line .btn {
+      font-size: inherit;
+    }
+  }
+  /* Unified rounded-rectangle toolbar status control (matches Backlog Guard & Shiru chrome, no 999px pills). */
+  .toolbar-state {
+    height: 2.8rem;
+    padding: 0 0.9rem;
+    margin-right: 0.4rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.7rem;
+    border-radius: 0.45rem;
+    background: rgba(255, 255, 255, 0.06);
+    color: #a7a8ac;
+    font-size: 1.2rem;
     font-weight: 600;
-    padding: 0.15rem 0.55rem;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.08);
-    color: rgba(255, 255, 255, 0.7);
+    line-height: 1;
     white-space: nowrap;
   }
-  /* A quiet chip takes the colour of the muted text beside it ("Download missing episodes"). Its class was "muted", which the app's own
-     sheet also uses (css.css: a darker grey, and the highlight colour on hover): with the chip's own 0.75 it was barely readable. */
-  .status-chip.active {
-    background: color-mix(in srgb, var(--primary-color, #3db4f2) 25%, transparent);
-    color: var(--primary-color, #3db4f2);
+  .toolbar-state-btn {
+    border: 0;
+    font-family: inherit;
+    cursor: pointer;
+    scale: 1 !important;
+    transform: none !important;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .toolbar-state-btn:hover {
+    background: rgba(255, 255, 255, 0.12);
+    color: #fff;
+  }
+  .toolbar-state-btn:focus:not(:focus-visible) {
+    outline: none;
+    box-shadow: none;
+  }
+  .toolbar-state.active {
+    color: #fff;
+  }
+  .state-dot {
+    flex: none;
+    width: 0.8rem;
+    height: 0.8rem;
+    border-radius: 50%;
+  }
+  .state-dot-off {
+    border: 0.15rem solid rgba(255, 255, 255, 0.36);
+  }
+  .toolbar-state-btn:hover .state-dot-off {
+    border-color: rgba(255, 255, 255, 0.65);
+  }
+  .state-dot-active {
+    background: var(--primary-color, #3db4f2);
+  }
+
+  /* Backlog guard (Option 3: calm status dot in Shiru's dark chrome + anchored note popover) */
+  .backlog-slot {
+    position: relative;
+    display: flex;
+    align-items: center;
+    margin-right: 0.4rem;
+  }
+  .backlog-dot-btn {
+    height: 2.8rem;
+    padding: 0 0.65rem 0 0.9rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.7rem;
+    border: 0;
+    border-radius: 0.45rem;
+    background: rgba(255, 255, 255, 0.06);
+    color: #fff;
+    font-size: 1.2rem;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    scale: 1 !important;
+    transform: none !important;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .backlog-dot-btn:hover,
+  .backlog-dot-btn[aria-expanded='true'] {
+    background: rgba(255, 255, 255, 0.12);
+  }
+  .backlog-dot-btn:focus:not(:focus-visible),
+  .backlog-solid-btn:focus:not(:focus-visible) {
+    outline: none;
+    box-shadow: none;
+  }
+  .backlog-dot {
+    flex: none;
+    width: 0.8rem;
+    height: 0.8rem;
+    border-radius: 50%;
+    background: #f6c443;
+  }
+  .backlog-muted {
+    color: #a7a8ac;
+    font-variant-numeric: tabular-nums;
+  }
+  .backlog-slot :global(.backlog-chev) {
+    color: #a7a8ac;
+    transition: rotate 0.15s ease;
+  }
+  .backlog-slot :global(.backlog-chev.open) {
+    rotate: 180deg;
+  }
+  .backlog-popover {
+    position: absolute;
+    top: calc(100% + 0.8rem);
+    right: 0;
+    z-index: 30;
+    width: 27.6rem;
+    padding: 1.2rem 1.2rem 1.2rem 1.3rem;
+    border-radius: 0.75rem;
+    background: var(--dark-color-light, #202327);
+    border: 0.1rem solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 1.2rem 3.4rem rgba(0, 0, 0, 0.58);
+    white-space: normal;
+  }
+  .backlog-popover h4 {
+    margin: 0;
+    font-size: 1.35rem;
+    font-weight: 700;
+    line-height: 1.25;
+    color: #fff;
+  }
+  .backlog-popover p {
+    margin: 0.5rem 0 1.2rem;
+    font-size: 1.2rem;
+    line-height: 1.45;
+    color: #a7a8ac;
+  }
+  .backlog-popover p b {
+    color: #fff;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .backlog-solid-btn {
+    height: 2.8rem;
+    padding: 0 1.2rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    border: 0;
+    border-radius: 0.45rem;
+    background: #fff;
+    color: #17191c;
+    font-size: 1.2rem;
+    font-weight: 800;
+    cursor: pointer;
+    scale: 1 !important;
+    transform: none !important;
+    transition: background 0.15s ease;
+  }
+  .backlog-solid-btn:hover {
+    background: #e6e7ea;
   }
 </style>

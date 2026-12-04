@@ -683,7 +683,9 @@ function rowPatchFor (entry, { ladderSection = null, isBest = false, usenetOn = 
   const crown = ladderSection === 'recent' ? 'lastUsed' : (r.seadexBest ? 'curatedBest' : (isBest ? 'best' : null))
   const groupPref = ctx.preferredKey && entry.groupFolded === ctx.preferredKey
     ? { source: 'override', episode: null }
-    : (ctx.lastUsedKey && entry.groupFolded === ctx.lastUsedKey ? { source: 'lastUsed', episode: ctx.lastUsedEpisode } : null)
+    : (ctx.lastUsedKey && entry.groupFolded === ctx.lastUsedKey && ladderSection === 'recent'
+      ? { source: 'lastUsed', episode: ctx.lastUsedEpisode }
+      : null)
   const preferredHit = !!groupPref
   const sectionLabel = ladderSectionLabel(ladderSection)
   const showSection = !!sectionLabel && ladderSection !== 'seadex' && !(ladderSection === 'recent' && preferredHit)

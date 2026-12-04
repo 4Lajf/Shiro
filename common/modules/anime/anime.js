@@ -187,17 +187,20 @@ function constructChapters (results, duration) {
 }
 
 export async function getChaptersAniSkip (file, duration) {
-  const resAccurate = await fetch(`https://api.aniskip.com/v2/skip-times/${file.media.media.idMal}/${file.media.episode}/?episodeLength=${duration}&types=op&types=ed&types=recap`)
+  const idMal = Number(file?.media?.media?.idMal)
+  const episode = Number(file?.media?.episode)
+  if (!Number.isSafeInteger(idMal) || idMal <= 0 || !Number.isFinite(episode) || episode <= 0) return []
+  const resAccurate = await fetch(`https://api.aniskip.com/v2/skip-times/${idMal}/${episode}/?episodeLength=${duration}&types=op&types=ed&types=recap`)
   if (!resAccurate?.ok) return []
   const jsonAccurate = await resAccurate.json()
   if (!jsonAccurate?.ok) return []
 
-  const resRough = await fetch(`https://api.aniskip.com/v2/skip-times/${file.media.media.idMal}/${file.media.episode}/?episodeLength=0&types=op&types=ed&types=recap`)
-  const jsonRough = await resRough.json()
+  const resRough = await fetch(`https://api.aniskip.com/v2/skip-times/${idMal}/${episode}/?episodeLength=0&types=op&types=ed&types=recap`)
+  const jsonRough = resRough?.ok ? await resRough.json() : null
 
   const map = {}
   if (jsonAccurate?.statusCode === 500 || jsonRough?.statusCode === 500) return []
-  for (const result of [...jsonAccurate.results, ...jsonRough.results]) {
+  for (const result of [...(jsonAccurate?.results || []), ...(jsonRough?.results || [])]) {
     map[result.skipType] ||= result
   }
 
@@ -208,7 +211,7 @@ export async function getChaptersAniSkip (file, duration) {
 
 export function getMediaMaxEp (media, playable) {
   if (!media) return 0
-  else if (playable) return media.nextAiringEpisode?.episode - 1 || lastAired(media.airingSchedule?.nodes)?.episode || (media.status === 'NOT_YET_RELEASED' ? 0 : media.episodes) || (media.status === 'RELEASING' ? (media.mediaListEntry?.progress ?? 1) : 0)
+  else if (playable) return (media.nextAiringEpisode?.episode - 1) || Math.max(lastAired(media.airingSchedule?.nodes)?.episode || 0, media.status === 'FINISHED' ? (media.episodes || 0) : 0) || (media.status === 'NOT_YET_RELEASED' ? 0 : media.episodes) || (media.status === 'RELEASING' ? (media.mediaListEntry?.progress ?? 1) : 0)
   else return Math.max(media.airingSchedule?.nodes?.[media.airingSchedule?.nodes?.length - 1]?.episode || 0, media.airingSchedule?.nodes?.length || 0, (!media.streamingEpisodes || (media.status === 'FINISHED' && media.episodes) ? 0 : media.streamingEpisodes?.filter((ep) => { const match = (/Episode (\d+(\.\d+)?) - /).exec(ep.title); return match ? Number.isInteger(parseFloat(match[1])) : false}).length), media.episodes || 0, media.nextAiringEpisode?.episode || 0) || (media.status === 'RELEASING' ? (media.mediaListEntry?.progress ?? 1) : 0)
 }
 
@@ -1008,7 +1011,7 @@ export async function getKitsuMappings(anilistID) {
       } catch (e) {
         if (!res || res.status !== 404) throw e
       }
-      if (!res.ok && (res.status === 429 || res.status === 500)) {
+      if (!res.ok && (res.status === 429 || (res.status >= 500 && res.status <= 504))) {
         throw res
       }
       let json = null
@@ -1051,6 +1054,7 @@ let aniRateLimitPromise = null
 /** @type {Map<string|number, number>} cooldown until timestamp after hard failures (TLS / fetch) */
 const aniFailUntil = new Map()
 const ANI_FAIL_COOLDOWN_MS = 5 * 60 * 1000
+const ANI_FAIL_MAX = 500
 const aniLimiter = new Bottleneck({
   reservoir: 200,
   reservoirRefreshAmount: 200,
@@ -1065,17 +1069,27 @@ aniLimiter.on('failed', async (error, jobInfo) => {
   if (/ERR_CERT|ERR_SSL|ERR_ECH|certificate|CERT_AUTHORITY_INVALID|CERT_COMMON_NAME_INVALID/i.test(msg)) {
     throw new Error(`api.ani.zip TLS error: ${msg}`)
   }
-  // Cap transient network retries so we don't spam generate_204 + mappings forever
-  if ((jobInfo?.retryCount ?? 0) >= 3) throw error
-  if (error.status === 500) return 1
-  if (!error.statusText) {
-    if (!aniRateLimitPromise) aniRateLimitPromise = sleep(10 * 1000).then(() => { aniRateLimitPromise = null })
-    return 10 * 1000
+  const hasStored = Boolean(jobInfo?.args?.[0]?.hasStored)
+  // Always record global 429 hold even when a caller has a stored copy to fall back to immediately.
+  if (error?.status === 429) {
+    const after = Number(error?.headers?.get?.('retry-after'))
+    const time = ((Number.isFinite(after) && after > 0 ? Math.min(after, 300) : 10) + 1) * 1_000
+    if (!aniRateLimitPromise) aniRateLimitPromise = sleep(time).then(() => { aniRateLimitPromise = null })
+    if (hasStored) throw error
+    const retryCount = jobInfo?.retryCount ?? 0
+    if (retryCount >= 3) throw error
+    return time
   }
-  const time = (Number((error.headers.get('retry-after') || 10)) + 1) * 1000
-  if (!aniRateLimitPromise) aniRateLimitPromise = sleep(time).then(() => { aniRateLimitPromise = null })
-  return time
+  // If a stored copy exists, return immediately so callers never stall on retry backoffs.
+  if (hasStored) throw error
+  // Cap transient network retries so we don't spam generate_204 + mappings forever
+  const retryCount = jobInfo?.retryCount ?? 0
+  if (retryCount >= 3) throw error
+  if (error?.status >= 500 && error?.status <= 504) return 1_000 * (retryCount + 1)
+  return 2_000 * (retryCount + 1)
 })
+
+const stripNotFound = (val) => (val?._notFound ? null : val)
 
 export async function getAniMappings(rawOpts) {
   const normalized = (typeof rawOpts === 'number' || typeof rawOpts === 'string') ? { id: rawOpts } : rawOpts
@@ -1084,67 +1098,81 @@ export async function getAniMappings(rawOpts) {
   if (!opts?.id && !opts?.idMal) return
   const cacheKey = opts.id ? `ani-${opts.id}` : `mal-${opts.idMal}`
   const cachedEntry = cache.cachedEntry(caches.QUERY_MAPPINGS, cacheKey, status.value === 'offline')
-  if (cachedEntry) return corrections.apply(await cachedEntry)
-  else if (status.value === 'offline') return
-  const failUntil = aniFailUntil.get(cacheKey) || 0
-  if (failUntil > Date.now()) {
-    debug(`Skipping api.ani.zip for ${cacheKey} — in failure cooldown`)
-    return corrections.apply(await cache.cachedEntry(caches.QUERY_MAPPINGS, cacheKey, true))
+  if (cachedEntry) {
+    return corrections.apply(stripNotFound(await cachedEntry))
   }
-  if (concurrentRequests.has(cacheKey)) return corrections.apply(await concurrentRequests.get(cacheKey))
-  const requestPromise = aniLimiter.wrap(async () => {
+  else if (status.value === 'offline') return
+  const hasStored = !!cache.peekEntry(caches.QUERY_MAPPINGS, cacheKey)
+  const failUntil = aniFailUntil.get(cacheKey) || 0
+  if (failUntil > Date.now() || (aniRateLimitPromise && hasStored)) {
+    debug(`Skipping api.ani.zip for ${cacheKey} — ${failUntil > Date.now() ? 'in failure cooldown' : 'holding back with stored copy'}`)
+    const stale = await cache.cachedEntry(caches.QUERY_MAPPINGS, cacheKey, true)
+    return corrections.apply(stripNotFound(stale))
+  }
+  if (concurrentRequests.has(cacheKey)) {
+    return corrections.apply(stripNotFound(await concurrentRequests.get(cacheKey)))
+  }
+  const requestPromise = aniLimiter.wrap(async (_meta) => {
+    if (aniRateLimitPromise && _meta?.hasStored) throw Object.assign(new Error('api.ani.zip is holding back; using stored answer'), { held: true })
     await aniRateLimitPromise
-    try {
-      let res = {}
-      try {
-        res = await fetch(`https://api.ani.zip/v1/episodes?${opts.id ? `anilist_id=${opts.id}` : `mal_id=${opts.idMal}`}`)
-        if (res?.status === 404 && opts.id && opts.idMal) res = await fetch(`https://api.ani.zip/v1/episodes?mal_id=${opts.idMal}`)
-      } catch (e) {
-        if (!res || res.status !== 404) throw e
-      }
-      if (!res.ok && (res.status === 429 || res.status === 500)) {
-        throw res
-      }
-      let json = null
-      try {
-        json = await res.json()
-      } catch (error) {
-        if (res.ok) checkError(error, 'ani')
-      }
-      if (!res.ok) {
-        if (json) {
-          for (const error of json?.errors || []) {
-            checkError(error, 'ani')
-          }
-        } else {
-          checkError(res, 'ani')
-        }
-      }
-      // An answer that is not the site's page (nor its own "not known") is not stored as the show's data (notFinal.js).
-      if (!storableAnswer(res, json)) return cache.cachedEntry(caches.QUERY_MAPPINGS, cacheKey, true) || json
-      aniFailUntil.delete(cacheKey)
-      const date = new Date()
-      const media = opts.id && cache.getMedia(opts.id)
-      const cacheDuration = media?.status === 'FINISHED' && media?.endDate && (date.getFullYear() - media.endDate.year) * 12 + (date.getMonth() + 1 - media.endDate.month) >= 12 ? getRandomInt(24, 72) * 60 * 60 * 1_000 : getRandomInt(2, 6) * 60 * 60 * 1_000
-      return cache.cacheEntry(caches.QUERY_MAPPINGS, cacheKey, {}, json, date.getTime() + cacheDuration) // caches currently airing series for 2 to 6 hours, or 24 to 72 hours for series that finished at least a year ago.
-    } catch (e) {
-      const msg = String(e?.message || e?.statusText || e || '')
-      if (!e?.status || /failed to fetch|ERR_CERT|ERR_SSL|ERR_ECH|certificate/i.test(msg)) {
-        aniFailUntil.set(cacheKey, Date.now() + ANI_FAIL_COOLDOWN_MS)
-      }
-      const cachedEntry = cache.cachedEntry(caches.QUERY_MAPPINGS, cacheKey, true)
-      if (cachedEntry) {
-        debug(`Failed to request Ani mappings for ${opts.id || opts.idMal}, this is likely due to an outage... falling back to cached data.`)
-        return cachedEntry
-      }
-      debug(`Failed to request Ani mappings for ${opts.id || opts.idMal}: ${msg}`)
-      return undefined
+    const fallbackMalId = opts.idMal || (opts.id ? cache.getMedia(opts.id)?.idMal : null)
+    let res = await fetch(`https://api.ani.zip/v1/episodes?${opts.id ? `anilist_id=${opts.id}` : `mal_id=${opts.idMal}`}`, { signal: AbortSignal.timeout(10_000) })
+    if (res?.status === 404 && opts.id && fallbackMalId) {
+      res = await fetch(`https://api.ani.zip/v1/episodes?mal_id=${fallbackMalId}`, { signal: AbortSignal.timeout(10_000) })
     }
-  })().finally(() => {
-    concurrentRequests.delete(cacheKey)
+    if (!res.ok && (res.status === 429 || (res.status >= 500 && res.status <= 504))) {
+      throw res
+    }
+    let json = null
+    try {
+      json = await res.json()
+    } catch (error) {
+      if (res.ok) checkError(error, 'ani')
+    }
+    if (!res.ok) {
+      if (json) {
+        for (const error of json?.errors || []) {
+          checkError(error, 'ani')
+        }
+      } else {
+        checkError(res, 'ani')
+      }
+    }
+    // An answer that is not the site's page (nor its own "not known") is not stored as the show's data (notFinal.js).
+    if (!storableAnswer(res, json)) {
+      const stale = await cache.cachedEntry(caches.QUERY_MAPPINGS, cacheKey, true)
+      return stripNotFound(stale) || (typeof json === 'object' ? json : null)
+    }
+    aniFailUntil.delete(cacheKey)
+    const date = new Date()
+    const media = opts.id && cache.getMedia(opts.id)
+    const isNotFound = res?.status === 404 || !json || typeof json !== 'object'
+    const cacheDuration = isNotFound
+      ? getRandomInt(2, 6) * 60 * 60 * 1_000
+      : (media?.status === 'FINISHED' && media?.endDate && (date.getFullYear() - media.endDate.year) * 12 + (date.getMonth() + 1 - media.endDate.month) >= 12 ? getRandomInt(24, 72) * 60 * 60 * 1_000 : getRandomInt(2, 6) * 60 * 60 * 1_000)
+    // api.ani.zip returns HTTP 404 with JSON string `"Not Found"`, so normalize 404/non-object bodies to `_notFound`.
+    const toCache = isNotFound ? { _notFound: true } : json
+    return cache.cacheEntry(caches.QUERY_MAPPINGS, cacheKey, { mappings: true }, toCache, date.getTime() + cacheDuration).then(stripNotFound) // caches currently airing series (and 404 misses) for 2 to 6 hours, or 24 to 72 hours for series that finished at least a year ago.
+  })({ hasStored }).catch(async (e) => {
+    const msg = String(e?.message || e?.statusText || e || '')
+    if (!e?.held && e?.status !== 429 && (!e?.status || e?.status >= 500 || /failed to fetch|ERR_CERT|ERR_SSL|ERR_ECH|certificate/i.test(msg))) {
+      aniFailUntil.delete(cacheKey)
+      aniFailUntil.set(cacheKey, Date.now() + ANI_FAIL_COOLDOWN_MS)
+      if (aniFailUntil.size > ANI_FAIL_MAX) aniFailUntil.delete(aniFailUntil.keys().next().value)
+    }
+    const cachedEntry = cache.cachedEntry(caches.QUERY_MAPPINGS, cacheKey, true)
+    if (cachedEntry) {
+      debug(`Failed to request Ani mappings for ${opts.id || opts.idMal}, this is likely due to an outage... falling back to cached data.`)
+      return stripNotFound(await cachedEntry)
+    }
+    debug(`Failed to request Ani mappings for ${opts.id || opts.idMal}: ${msg}`)
+    return undefined
   })
   concurrentRequests.set(cacheKey, requestPromise)
-  return corrections.apply(await requestPromise)
+  requestPromise.finally(() => {
+    if (concurrentRequests.get(cacheKey) === requestPromise) concurrentRequests.delete(cacheKey)
+  }).catch(() => {})
+  return corrections.apply(stripNotFound(await requestPromise))
 }
 
 function correctAniMappings (opts) {

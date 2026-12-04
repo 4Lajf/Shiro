@@ -4,7 +4,7 @@
 // Run: node --import ./scripts/shiru-node-hooks.mjs --experimental-default-type=module scripts/release-index-client-selftest.mjs
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createReleaseIndexClient, connectReleaseIndex, followShiruSource, shareMeasuredSeeders, releaseIndexBase, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL } from '../common/modules/seasonal/grab/releaseIndexClient.js'
+import { createReleaseIndexClient, connectReleaseIndex, followShiruSource, shareMeasuredSeeders, releaseIndexBase, releaseIndexClient, RELEASE_INDEX_DEFAULT_URL, METADATA_DEFAULT_URL, scheduleMetadataBase, releaseIndexManifest, connectedSourceTrackers } from '../common/modules/seasonal/grab/releaseIndexClient.js'
 import { releaseIndexSearchRows } from '../common/modules/seasonal/grab/releaseIndexSearch.js'
 import { applySeederCheck } from '../common/modules/seasonal/grab/modalView.js'
 
@@ -255,8 +255,9 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
 
 // 4. Connected: the search rows read the client's answer; the events stream is the same base; an empty url disconnects.
 {
-  assert.equal(new URL(RELEASE_INDEX_DEFAULT_URL).protocol, 'https:', 'the app talks to the index server over TLS (owner 2026-11-11)')
-  assert.equal(releaseIndexBase(RELEASE_INDEX_DEFAULT_URL), 'https://anime.anithing.moe', 'the address the client really uses')
+  assert.equal(RELEASE_INDEX_DEFAULT_URL, '', 'no release index is connected by default (BYO custom source URL)')
+  assert.equal(METADATA_DEFAULT_URL, '', 'no hardcoded metadata server is connected by default')
+  assert.equal(scheduleMetadataBase(), '', 'schedule metadata stays off while no release index is connected')
   assert.deepEqual(['', 'ftp://x', 'not a url', ' https://index.test/ '].map(releaseIndexBase), ['', '', '', 'https://index.test'])
   // Plain http is used only to this computer: anywhere else, whoever sits on the network in between could answer for the server.
   for (const local of ['http://localhost:8787', 'http://LOCALHOST:8787/', 'http://dev.localhost', 'http://127.0.0.1:8787', 'http://127.8.9.10', 'http://[::1]:8787']) {
@@ -278,13 +279,25 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   }
   assert.equal(connectReleaseIndex({ url: '' }), null)
   assert.equal(releaseIndexClient(), null)
-  const idx = fakeIndex({ [P5]: { status: 200, body: ep5 }, '/latest.json': { status: 503, body: {} } })
+  const idx = fakeIndex({
+    [P5]: { status: 200, body: ep5 },
+    '/latest.json': { status: 503, body: {} },
+    '/site.json': {
+      status: 200,
+      body: {
+        brand: { name: 'CustomIndex' },
+        copy: { curatedTip: 'Listed on SeaDex', trustedUploaderTip: 'Trusted on Nyaa' },
+        trackers: ['http://nyaa.tracker.wf:7777/announce', 'udp://tracker.example.org:6969/announce', 'javascript:alert(1)']
+      }
+    }
+  })
   const client = connectReleaseIndex({ url: 'https://index.test/', fetch: idx.fetch })
   assert.equal(releaseIndexClient(), client)
   const job = client.prefetch(T)
   assert.equal(client.status(T), 'pending')
   assert.deepEqual(releaseIndexSearchRows(T), [])
   await job
+  await settle(); await settle()
   assert.equal(client.status(T), 'ok')
   assert.deepEqual(releaseIndexSearchRows(T).map((r) => [r.infoHash[0], r.seeders]), [['a', null], ['b', null]], 'leads; the swarm is the walk\'s to measure')
   assert.ok(releaseIndexSearchRows(T).every((r) => !('idLead' in r)), 'no row carries the unread idLead flag')
@@ -292,9 +305,15 @@ for (const route of ['throw', { status: 503, body: {} }, 'hang']) {
   assert.deepEqual(releaseIndexSearchRows(T, { primary: true }).map((r) => [r.infoHash[0], r.seeders, r.animetoshoListed]),
     [['a', 14, true], ['b', null, undefined]])
   assert.ok(idx.calls.some((c) => c.url === 'https://index.test/latest.json'), 'the events file is read from the same base')
+  assert.ok(idx.calls.some((c) => c.url === 'https://index.test/site.json'), 'the site manifest is read from the connected base')
+  assert.equal(releaseIndexManifest.value?.brand?.name, 'CustomIndex', 'manifest brand is exposed')
+  assert.equal(releaseIndexManifest.value?.copy?.curatedTip, 'Listed on SeaDex', 'manifest tooltip copy is exposed')
+  assert.deepEqual(connectedSourceTrackers(), ['http://nyaa.tracker.wf:7777/announce', 'udp://tracker.example.org:6969/announce'], 'valid trackers from /site.json are kept; unsafe URLs rejected')
   connectReleaseIndex({ url: '' })
   assert.deepEqual(releaseIndexSearchRows(T), [])
   assert.equal(releaseIndexClient(), null)
+  assert.deepEqual(releaseIndexManifest.value, { brand: null, features: null, endpoints: null, trackers: [], copy: {} }, 'disconnecting clears manifest')
+  assert.deepEqual(connectedSourceTrackers(), [], 'disconnecting clears source trackers')
 }
 
 // 4b. One layout (owner 2026-11-03: no backwards compatibility): an episode is read from /anime/anilist/{id}/{ep}.json only, never a

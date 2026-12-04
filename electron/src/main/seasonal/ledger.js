@@ -292,6 +292,43 @@ export function declineGrab (anilistId, episode, reason = 'user') {
 }
 
 /**
+ * Decline many episodes or hashes in one pass with a single disk write (`saveLedger`).
+ * @param {Array<{ anilistId?: number, episode?: number, infoHash?: string, reason?: string }>} items
+ * @returns {number}
+ */
+export function declineGrabs (items = []) {
+  loadLedger()
+  if (!Array.isArray(items) || !items.length) return 0
+  const now = Date.now()
+  let count = 0
+  for (const item of items) {
+    if (!item) continue
+    const reason = item.reason || 'user'
+    if (item.infoHash) {
+      const wanted = String(item.infoHash).toLowerCase()
+      if (!wanted) continue
+      for (const [key, row] of Object.entries(cache.grabs)) {
+        if (String(row?.hash || '').toLowerCase() !== wanted || row.reason === 'dead_swarm') continue
+        if (item.episode != null && Number(row.episode) !== Number(item.episode)) continue
+        delete cache.grabs[key]
+        cache.declined[key] = { at: now, reason: item.reason || 'removed' }
+        forgetSeen(wanted, key)
+        count++
+      }
+    } else if (item.anilistId != null && item.episode != null) {
+      const key = `${item.anilistId}:${item.episode}`
+      const prev = cache.grabs[key]
+      if (prev?.hash) { forgetSeen(prev.hash, key); delete cache.stuckHashes?.[prev.hash] }
+      delete cache.grabs[key]
+      cache.declined[key] = { at: now, reason }
+      count++
+    }
+  }
+  if (count) saveLedger()
+  return count
+}
+
+/**
  * The viewer removed a torrent in Downloads: every episode AutoGrab took from it (or only `episode`) is recorded as not wanted,
  * as `declineGrab` records a file deleted in the Library, so the next check does not download it again. A release AutoGrab
  * already gave up for moving nothing is left alone: clearing the stuck torrent away must not stop the next release.

@@ -16,7 +16,24 @@
   import { click } from '@/modules/lib/click.js'
   import { toast } from 'svelte-sonner'
   import NestedDropdown from '@/components/overlays/NestedDropdown.svelte'
+  import SelectMenu from '@/components/SelectMenu.svelte'
   import { X, Search, EllipsisVertical, Timer, Clapperboard, MonitorCog, ArrowDownWideNarrow, Paintbrush, ListMusic, ChevronUp, ChevronDown, Radio, RefreshCw } from 'lucide-svelte'
+
+  const TORRENT_SORT_OPTIONS = [
+    { value: 'seeders', label: 'Seeders' },
+    { value: 'smallest', label: 'Smallest' },
+    { value: 'new', label: 'Newest' },
+    { value: 'old', label: 'Oldest' },
+    { value: 'batch', label: 'Batch' },
+    { value: 'best', label: 'Best' }
+  ]
+  const QUALITY_OPTIONS = [
+    { value: '1080', label: '1080p' },
+    { value: '720', label: '720p' },
+    { value: '540', label: '540p' },
+    { value: '480', label: '480p' },
+    { value: '', label: 'Any' }
+  ]
   import Debug from 'debug'
   const debug = Debug('ui:torrents')
 
@@ -453,7 +470,7 @@
     </div>
     <div class='row mt-10'>
       <div class='col-12 col-sm-6 d-flex align-items-center justify-content-center justify-content-sm-start'>
-        <div class='d-flex align-items-center mr-5' title='Toggle Autoplay'>
+        <div class='d-flex align-items-center mr-5'>
           <Timer size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' />
           <button type='button' class='form-control w-full bg-dark-very-light pointer control text-nowrap {!$settings.rssAutoplay ? `pl-15` : `px-25`}' use:click={() => autoPlayToggle()}>
           <span class:ml-20={!$settings.rssAutoplay} class:ml-10={$settings.rssAutoplay}>
@@ -471,32 +488,19 @@
         </div>
       </div>
       <div class='col-12 col-sm-6 d-flex align-items-center mt-5 justify-content-center mt-sm-0 justify-content-sm-end'>
-        <div class='d-flex align-items-center mr-5' data-toggle='tooltip' data-placement='top' data-title='Scrape Peer Data'>
+        <div class='d-flex align-items-center mr-5' title='Scrape Peer Data'>
           <button type='button' class='btn btn-square bg-dark-very-light ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0' use:click={handleScrape} disabled={!$results?.resolved || !$results?.torrents?.length || scraping}><Radio size='1.8rem' class={scraping ? 'pulsing' : ''} /></button>
         </div>
-        <div class='d-flex align-items-center mr-5' data-toggle='tooltip' data-placement='top' data-title='Refresh Search Results'>
+        <div class='d-flex align-items-center mr-5' title='Refresh Search Results'>
           <button type='button' class='btn btn-square bg-dark-very-light ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0' use:click={() => queries = queryExtensions({...search}, resolution)} disabled={!$results?.resolved}><RefreshCw size='1.8rem' class={!$results?.resolved ? 'spinning' : ''} /></button>
         </div>
-        <div class='d-flex align-items-center pr-5' title='Sorting Preference'>
+        <div class='d-flex align-items-center position-relative pr-5' title='Sorting Preference'>
           <ArrowDownWideNarrow size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' />
-          <select class='form-control w-full bg-dark-very-light pl-40 control' bind:value={$settings.torrentSort}>
-            <option value='seeders' selected>Seeders</option>
-            <option value='smallest' selected>Smallest</option>
-            <option value='new' selected>Newest</option>
-            <option value='old' selected>Oldest</option>
-            <option value='batch' selected>Batch</option>
-            <option value='best' selected>Best</option>
-          </select>
+          <SelectMenu variant='control' class='w-full bg-dark-very-light pl-40 control' label='Sorting Preference' options={TORRENT_SORT_OPTIONS} bind:value={$settings.torrentSort} />
         </div>
-        <div class='d-flex align-items-center' title='Video Quality'>
+        <div class='d-flex align-items-center position-relative' title='Video Quality'>
           <MonitorCog size='2.75rem' class='position-absolute z-10 text-dark-light pl-10 pointer-events-none' />
-          <select class='form-control w-full bg-dark-very-light pl-40 control' bind:value={$settings.rssQuality}>
-            <option value='1080' selected>1080p</option>
-            <option value='720'>720p</option>
-            <option value='540'>540p</option>
-            <option value='480'>480p</option>
-            <option value=''>Any</option>
-          </select>
+          <SelectMenu variant='control' class='w-full bg-dark-very-light pl-40 control' label='Video Quality' options={QUALITY_OPTIONS} bind:value={$settings.rssQuality} />
         </div>
       </div>
     </div>

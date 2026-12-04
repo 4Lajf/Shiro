@@ -10,10 +10,12 @@
  * A later check renews a host by giving it a new day here.
  */
 const CHECKED_2026_11_09 = Date.UTC(2026, 10, 9)
+const CHECKED_2026_11_25 = Date.UTC(2026, 10, 25)
 /** host -> when it was last found gone */
 const RETIRED_HOSTS = new Map([
   ['open.acgnxtracker.com', CHECKED_2026_11_09], ['tracker.acgnx.se', CHECKED_2026_11_09], ['anidex.moe', CHECKED_2026_11_09],
-  ['tracker.btorrent.xyz', CHECKED_2026_11_09], ['tracker.files.fm', CHECKED_2026_11_09]
+  ['tracker.btorrent.xyz', CHECKED_2026_11_09], ['tracker.files.fm', CHECKED_2026_11_09],
+  ['tracker.beeimg.com', CHECKED_2026_11_25]
 ])
 /** How long a "gone" check stands. */
 export const RETIRED_STANDS_MS = 180 * 24 * 60 * 60 * 1000

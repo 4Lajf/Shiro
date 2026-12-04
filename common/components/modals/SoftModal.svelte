@@ -16,7 +16,7 @@
   export let overflowY = 'scroll'
 
   function handleKeydown(event) {
-    if (!showModal || event.key !== 'Escape' || !modal.focused || modal.focused !== id) return
+    if (!showModal || event.key !== 'Escape' || document.fullscreenElement || !modal.focused || modal.focused !== id) return
     const target = event.target
     if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) {
       target.blur()

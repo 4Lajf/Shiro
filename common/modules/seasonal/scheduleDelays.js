@@ -6,7 +6,7 @@
  * while a banner uses it (their API terms).
  */
 import { writable } from 'simple-store-svelte'
-import { releaseIndexConnectedBase } from '@/modules/seasonal/grab/releaseIndexClient.js'
+import { scheduleMetadataBase } from '@/modules/seasonal/grab/releaseIndexClient.js'
 import Debug from 'debug'
 const debug = Debug('ui:scheduleDelays')
 
@@ -33,7 +33,7 @@ export function delaysByMedia (file) {
 
 /** Read the list when it is older than an hour (one read shared by every poster). */
 export function requestScheduleDelays () {
-  const base = releaseIndexConnectedBase()
+  const base = scheduleMetadataBase()
   if (!base || inFlight || Date.now() - askedAt < REFRESH) return
   askedAt = Date.now()
   inFlight = fetch(`${base}/schedule/delays.json`, { headers: { accept: 'application/json' } })

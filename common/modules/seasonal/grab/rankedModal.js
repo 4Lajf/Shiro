@@ -325,8 +325,30 @@ const LIST_REPLIES_KEPT = 60
 /** @type {WeakMap<object, Map<string, { body: any, at: number, version: string }>>} the kept replies, per server client */
 const keptByClient = new WeakMap()
 const keptFor = (client) => { let m = keptByClient.get(client); if (!m) { m = new Map(); keptByClient.set(client, m) } return m }
+/** @type {WeakMap<object, Map<string, Promise<{ got: any, version: string }>>>} concurrent `POST /rank` requests per server client */
+const inFlightByClient = new WeakMap()
+const inFlightFor = (client) => { let m = inFlightByClient.get(client); if (!m) { m = new Map(); inFlightByClient.set(client, m) } return m }
 /** The preferences as one text, whatever their key order. */
 const prefsKey = (prefs) => JSON.stringify(prefs || {}, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x))
+
+/**
+ * Whether `prefs` definitely differs from the server's single prebuilt `.rank.json` profile (remembered group, hand-picked hash,
+ * skipped releases, hand-pick mode, show override, or non-default resolution/language/size/Usenet). When true and no fresh kept
+ * reply exists yet, `.rank.json` (only needed for its `builtAt` version) runs concurrently with `POST /rank` instead of adding a
+ * sequential round-trip before `POST /rank` starts.
+ * @param {Record<string, any>} prefs
+ */
+export function cannotMatchDefaultRankFile (prefs) {
+  if (!prefs || typeof prefs !== 'object') return false
+  if (prefs.lastUsed || prefs.lastSelected || prefs.excludeHashes?.length || prefs.userInitiated || prefs.show) return true
+  if (prefs.resolution && prefs.resolution !== '1080') return true
+  if (prefs.preferDubs === true || prefs.usenet?.enabled === true) return true
+  if (prefs.audioLanguage && prefs.audioLanguage !== 'jpn') return true
+  if (prefs.subtitleLanguage && prefs.subtitleLanguage !== 'eng') return true
+  if (prefs.size && prefs.size !== 'standard') return true
+  if (prefs.untrustedDownloads && prefs.untrustedDownloads !== 'last') return true
+  return false
+}
 
 /**
  * Ask the server for the modal's list of one episode with this viewer's preferences.
@@ -371,18 +393,52 @@ export async function loadRankedModal ({ client, anilistId, episode, resolution 
       if (ordered) return { status: 'ok', view: rankedModalView(ordered, { episode, checks, allowAdult }), source: 'list' }
     }
   }
-  // Graceful fallback during rollout (`p4-4-13`): prebuilt `.rank.json` when profile matches, else `POST /rank`.
-  const file = typeof client.rankFile === 'function' ? await client.rankFile({ anilistId, episode }) : null
-  if (file && sameRankProfile(prefs, file.profile)) return { status: 'ok', view: rankedModalView(file, { episode, checks, allowAdult }), source: 'file' }
   const kept = keptFor(client)
   const keptKey = `${anilistId}:${episode}:${prefsKey(prefs)}`
-  const version = String(file?.builtAt ?? '')
   const hit = kept.get(keptKey)
-  if (hit && !fresh && hit.version === version && now - hit.at >= 0 && now - hit.at < LIST_REPLY_KEPT_MS) {
-    return { status: 'ok', view: rankedModalView(hit.body, { episode, checks, allowAdult }), source: 'kept' }
+  const hitFresh = Boolean(hit && !fresh && now - hit.at >= 0 && now - hit.at < LIST_REPLY_KEPT_MS)
+  const inFlight = inFlightFor(client)
+  let version = ''
+  let got = null
+
+  if (!fresh && inFlight.has(keptKey)) {
+    const shared = await inFlight.get(keptKey)
+    got = shared.got
+    version = shared.version
+  } else if (!hitFresh && cannotMatchDefaultRankFile(prefs)) {
+    // `.rank.json` cannot match non-default preferences, so kick off `.rank.json` (for its `builtAt` version) and `POST /rank`
+    // concurrently instead of waiting an extra round-trip before `POST /rank` starts.
+    kept.delete(keptKey)
+    const run = (async () => {
+      const filePromise = typeof client.rankFile === 'function' ? client.rankFile({ anilistId, episode }) : Promise.resolve(null)
+      const rankPromise = client.rank({ anilistId, episode }, prefs)
+      const [file, res] = await Promise.all([filePromise, rankPromise])
+      return { got: res, version: String(file?.builtAt ?? '') }
+    })()
+    if (!fresh) {
+      inFlight.set(keptKey, run)
+      run.finally(() => { if (inFlight.get(keptKey) === run) inFlight.delete(keptKey) })
+    }
+    const res = await run
+    got = res.got
+    version = res.version
+  } else {
+    // Graceful fallback during rollout (`p4-4-13`): prebuilt `.rank.json` when profile matches, else kept reply or `POST /rank`.
+    const file = typeof client.rankFile === 'function' ? await client.rankFile({ anilistId, episode }) : null
+    if (file && sameRankProfile(prefs, file.profile)) return { status: 'ok', view: rankedModalView(file, { episode, checks, allowAdult }), source: 'file' }
+    version = String(file?.builtAt ?? '')
+    if (hitFresh && hit.version === version) {
+      return { status: 'ok', view: rankedModalView(hit.body, { episode, checks, allowAdult }), source: 'kept' }
+    }
+    kept.delete(keptKey)
+    const run = (async () => ({ got: await client.rank({ anilistId, episode }, prefs), version }))()
+    if (!fresh) {
+      inFlight.set(keptKey, run)
+      run.finally(() => { if (inFlight.get(keptKey) === run) inFlight.delete(keptKey) })
+    }
+    got = (await run).got
   }
-  kept.delete(keptKey)
-  let got = await client.rank({ anilistId, episode }, prefs)
+
   // "Still looking": asked again by itself after the seconds the server states, while the window still wants this list.
   for (let asks = 1; got?.status === 'looking' && asks < LOOKING_MAX_ASKS && stillWanted(); asks++) {
     const stated = Number(got.retryAfterSeconds)
@@ -399,4 +455,31 @@ export async function loadRankedModal ({ client, anilistId, episode, resolution 
   }
   const status = got?.status === 'none' || got?.status === 'refused' || got?.status === 'busy' || got?.status === 'looking' ? got.status : 'unreachable'
   return { status, message: status === 'none' ? null : RANK_OUTAGE_MESSAGES[status], ...(got?.retryAfterSeconds ? { retryAfterSeconds: got.retryAfterSeconds } : {}), ...(typeof got?.error === 'string' ? { error: got.error } : {}) }
+}
+
+/**
+ * Warm an episode's release list in the background before the user clicks it:
+ * - `full: false` (episode-row hover): only fetches the cheap static `.list.json` (zero server `/rank` work; if 404, records the
+ *   miss briefly so clicking skips the 404 round-trip).
+ * - `full: true` (show Details open for the next unwatched episode): runs one `loadRankedModal` pass (never loops on `looking`)
+ *   so clicking the episode right away hits cache or shares the in-flight request.
+ * Never rejects.
+ */
+export function warmEpisodeReleases ({ client, anilistId, episode, resolution = null, seasonal = {}, app = {}, lastUsed = null, lastSelected = null, checks = {}, full = false } = {}) {
+  if (!client || !Number.isSafeInteger(Number(anilistId)) || Number(anilistId) <= 0 || !Number.isSafeInteger(Number(episode)) || Number(episode) <= 0) return Promise.resolve()
+  if (!full) {
+    return typeof client.listFile === 'function' ? Promise.resolve(client.listFile({ anilistId: Number(anilistId), episode: Number(episode) })).then(() => {}, () => {}) : Promise.resolve()
+  }
+  return loadRankedModal({
+    client,
+    anilistId: Number(anilistId),
+    episode: Number(episode),
+    resolution,
+    seasonal,
+    app,
+    lastUsed,
+    lastSelected,
+    checks,
+    stillWanted: () => false
+  }).then(() => {}, () => {})
 }

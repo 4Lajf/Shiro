@@ -1,26 +1,70 @@
 <script>
+  import { onDestroy } from 'svelte'
   import { click } from '@/modules/lib/click.js'
+  import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
-  import ShiruSourceCard from '@/routes/settings/components/ShiruSourceCard.svelte'
   import ExtensionQuestions from '@/routes/settings/components/ExtensionQuestions.svelte'
   import ExtensionCodeNote from '@/routes/settings/components/ExtensionCodeNote.svelte'
   import ConfirmButton from '@/components/inputs/ConfirmButton.svelte'
   import Spinner from '@/components/Spinner.svelte'
+  import SelectMenu from '@/components/SelectMenu.svelte'
+
+  const CLICK_ACTION_OPTIONS = [
+    { value: 'download', label: 'Download' },
+    { value: 'play', label: 'Play now' }
+  ]
+  const AUDIO_LANGUAGE_OPTIONS = [
+    { value: 'eng', label: 'English' },
+    { value: 'jpn', label: 'Japanese' },
+    { value: 'chi', label: 'Chinese' },
+    { value: 'por', label: 'Portuguese' },
+    { value: 'spa', label: 'Spanish (Spain)' },
+    { value: 'lat', label: 'Spanish (Latin America)' },
+    { value: 'ger', label: 'German' },
+    { value: 'pol', label: 'Polish' },
+    { value: 'cze', label: 'Czech' },
+    { value: 'dan', label: 'Danish' },
+    { value: 'gre', label: 'Greek' },
+    { value: 'fin', label: 'Finnish' },
+    { value: 'fre', label: 'French' },
+    { value: 'hun', label: 'Hungarian' },
+    { value: 'ita', label: 'Italian' },
+    { value: 'kor', label: 'Korean' },
+    { value: 'dut', label: 'Dutch' },
+    { value: 'nor', label: 'Norwegian' },
+    { value: 'rum', label: 'Romanian' },
+    { value: 'rus', label: 'Russian' },
+    { value: 'slo', label: 'Slovak' },
+    { value: 'swe', label: 'Swedish' },
+    { value: 'ara', label: 'Arabic' },
+    { value: 'idn', label: 'Indonesian' }
+  ]
   import { stringToHex, capitalize, debounce } from '@/modules/util.js'
   import { getKey, normalizeUrl, VALID_SCHEMES, extensionManager } from '@/modules/extensions/manager.js'
-  import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
-  import { canEnableSource } from '@/modules/extensions/sourceConflict.js'
-  import { toast } from 'svelte-sonner'
   import { cache, caches } from '@/modules/cache.js'
   import { status } from '@/modules/networking.js'
   import { slide } from 'svelte/transition'
   import { marked } from 'marked'
   import DOMPurify from 'dompurify'
-  import { TriangleAlert, CircleAlert, Github, Folder, FileQuestion, Trash2, CircleX, ChevronDown, ChevronUp, SquarePlus, Adult, Settings } from 'lucide-svelte'
+  import { TriangleAlert, CircleAlert, Github, Folder, FileQuestion, Trash2, CircleX, ChevronDown, ChevronUp, SquarePlus, Adult, Settings, RefreshCw, Copy, Check, Zap, SlidersHorizontal } from 'lucide-svelte'
+  import { getExtensionSetupSpec } from '@/modules/extensions/extensionSetup.js'
+  import { SUPPORTS } from '@/modules/support.js'
+  import { localIndexStatus, localIndexProgress, openExtensionSetup, stopLocalIndexAndUnwire } from '@/modules/extensions/localIndex.js'
   export let settings
 
   const activeWorkers = extensionManager.activeWorkers
   const inactiveWorkers = extensionManager.inactiveWorkers
+  let checkingUpdates = false
+  async function checkForExtensionUpdates() {
+    if (checkingUpdates) return
+    checkingUpdates = true
+    try {
+      await extensionManager.checkForUpdates({ manual: true })
+      updateAvailable()
+    } finally {
+      checkingUpdates = false
+    }
+  }
   const updateExtensionSettings = debounce((key) => extensionManager.updateExtensionSettings(key), 500)
   const npmIcon = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAAAcBAMAAACAI8KnAAAALVBMVEXLAADKAADMERHVSkrURkb////eeXnghITfgIDstrbFAADJAADhiorPJCTVSUliGH6+AAAAUklEQVR4AWMgETAKQoEAmKvsAgVGYEnTUCgIFmBgYmAQgOtiAHERACdXSNkBmevi/AGZyxrwAU3v4OJ+gLACGP7DA8dZgOGeixEi6ECUAIlhDgBoOA7wXH0RDQAAAABJRU5ErkJggg=='
 
@@ -95,6 +139,26 @@
     viewSettings = {}
     if (!visible) viewSettings[key] = true
   }
+
+  let copiedSource = ''
+  let copiedTimer = null
+  function sourceCopyValue(source) {
+    if (!source) return ''
+    if (source.startsWith('extension://')) {
+      const rest = source.slice('extension://'.length)
+      return /^[A-Za-z]:/.test(rest) ? rest : `/${rest}`
+    }
+    return source
+  }
+  function copySourcePath(source) {
+    const value = sourceCopyValue(source)
+    if (!value) return
+    copyToClipboard(value, 'source address')
+    copiedSource = source
+    clearTimeout(copiedTimer)
+    copiedTimer = setTimeout(() => { copiedSource = '' }, 1500)
+  }
+  onDestroy(() => clearTimeout(copiedTimer))
 </script>
 
 <h4 class='mb-10 font-weight-bold'>Choosing and playing</h4>
@@ -116,45 +180,20 @@
     <label for='rss-autoscrape'>{settings.torrentAutoScrape ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='What a click does' description="What happens when you click an entry in an episode's list: download it, or play it right away.">
-  <select class='form-control bg-dark mw-220 w-220 text-truncate' bind:value={settings.torrentClickAction}>
-    <option value='download' selected>Download</option>
-    <option value='play'>Play now</option>
-  </select>
-</SettingCard>
+<!-- An Android TV only plays (owner rule R528, review of 4 Dec): there is no choice to make. -->
+{#if !SUPPORTS.isTV}
+  <SettingCard title='What a click does' description="What happens when you click an entry in an episode's list: download it, or play it right away.">
+    <SelectMenu variant='control' class='bg-dark mw-220 w-220' label='What a click does' options={CLICK_ACTION_OPTIONS} bind:value={settings.torrentClickAction} />
+  </SettingCard>
+{/if}
 <SettingCard title='Preferred audio' description='Audio language preferred in results and picked when a video loads.'>
-  <select class='form-control bg-dark mw-220 w-220 text-truncate' bind:value={settings.audioLanguage}>
-    <option value='eng'>English</option>
-    <option value='jpn' selected>Japanese</option>
-    <option value='chi'>Chinese</option>
-    <option value='por'>Portuguese</option>
-    <option value='spa'>Spanish (Spain)</option>
-    <option value='lat'>Spanish (Latin America)</option>
-    <option value='ger'>German</option>
-    <option value='pol'>Polish</option>
-    <option value='cze'>Czech</option>
-    <option value='dan'>Danish</option>
-    <option value='gre'>Greek</option>
-    <option value='fin'>Finnish</option>
-    <option value='fre'>French</option>
-    <option value='hun'>Hungarian</option>
-    <option value='ita'>Italian</option>
-    <option value='kor'>Korean</option>
-    <option value='dut'>Dutch</option>
-    <option value='nor'>Norwegian</option>
-    <option value='rum'>Romanian</option>
-    <option value='rus'>Russian</option>
-    <option value='slo'>Slovak</option>
-    <option value='swe'>Swedish</option>
-    <option value='ara'>Arabic</option>
-    <option value='idn'>Indonesian</option>
-  </select>
+  <SelectMenu variant='control' class='bg-dark mw-220 w-220' label='Preferred audio' options={AUDIO_LANGUAGE_OPTIONS} bind:value={settings.audioLanguage} />
 </SettingCard>
 <SettingCard title='Preferred streaming services' description='Downloads taken from these services (for example Crunchyroll) are preferred when Shiru chooses the best one.'>
   <div>
     {#each settings.torrentProvider as _, i}
       <div class='input-group mb-10 w-200 mw-full'>
-        <input id='torrent-provider-{i}' type='text' list='torrent-provider-list-{i}' class='w-400 form-control mw-full bg-dark text-truncate' placeholder={'Crunchyroll'} autocomplete='off' bind:value={settings.torrentProvider[i]} />
+        <input id='torrent-provider-{i}' type='text' class='w-400 form-control mw-full bg-dark text-truncate' placeholder={'Crunchyroll'} autocomplete='off' bind:value={settings.torrentProvider[i]} />
         <div class='input-group-append'>
           <button type='button' aria-label='Remove service' use:click={() => { settings.torrentProvider.splice(i, 1); settings.torrentProvider = settings.torrentProvider }} class='btn btn-danger input-group-append px-10 d-flex align-items-center text-nowrap'><Trash2 size='1.8rem' /><span class='ml-5'>Remove</span></button>
         </div>
@@ -165,15 +204,22 @@
 </SettingCard>
 
 <h4 class='mb-10 font-weight-bold'>Extensions</h4>
-<div class='d-flex bg-dark-light rounded-3 p-4 mw-300 mb-20'>
-  <button type='button' class='btn w-150 rounded-3 shadow-none border-0 overflow-hidden text-truncate font-scale-16' class:bg-dark-very-light={mainTab} class:text-white={mainTab} class:bg-transparent={!mainTab} use:click={()=> { mainTab = true }}>Installed</button>
-  <button type='button' class='btn w-150 rounded-3 shadow-none border-0 overflow-hidden text-truncate font-scale-16' class:bg-dark-very-light={!mainTab} class:text-white={!mainTab} class:bg-transparent={mainTab} use:click={()=> { mainTab = false; viewSettings = {} }}>Sources</button>
+<div class='d-flex flex-wrap align-items-stretch gap-10 mb-20'>
+  <div class='ext-tabs d-flex bg-dark-light rounded-3 p-4'>
+    <button type='button' class='ext-tab btn rounded-2 shadow-none border-0 overflow-hidden text-truncate font-scale-16 d-flex align-items-center justify-content-center' class:bg-dark-very-light={mainTab} class:text-white={mainTab} class:bg-transparent={!mainTab} class:text-muted={!mainTab} use:click={()=> { mainTab = true }}>Installed</button>
+    <button type='button' class='ext-tab btn rounded-2 shadow-none border-0 overflow-hidden text-truncate font-scale-16 d-flex align-items-center justify-content-center' class:bg-dark-very-light={!mainTab} class:text-white={!mainTab} class:bg-transparent={mainTab} class:text-muted={mainTab} use:click={()=> { mainTab = false; viewSettings = {} }}>Sources</button>
+  </div>
+  {#if Object.keys(availableExtensions || {}).length}
+    <button type='button' class='ext-updates-btn btn bg-dark-light rounded-3 shadow-none border-0 d-inline-flex align-items-center justify-content-center font-scale-16' disabled={checkingUpdates || $status === 'offline'} use:click={checkForExtensionUpdates}>
+      <RefreshCw size='1.6rem' class={checkingUpdates ? 'ext-spin' : ''} />
+      <span>{checkingUpdates ? 'Checking…' : 'Check for updates'}</span>
+    </button>
+  {/if}
 </div>
 {#if mainTab}
   <div class='wm-1200 w-full'>
     <div class='w-full d-flex flex-column mb-10'>
       <ExtensionQuestions />
-      <ShiruSourceCard bind:settings />
       {#if Object.values(availableExtensions)?.length}
         {#each Object.values(availableExtensions).sort((a, b) => (settings.extensionsNew[getKey(b)]?.enabled ? 1 : 0) - (settings.extensionsNew[getKey(a)]?.enabled ? 1 : 0)) as extension (getKey(extension))}
           {#if !extension?.nsfw || (settings.adult !== 'none')}
@@ -204,6 +250,9 @@
                       {extensionName}
                     </div>
                     <div class='d-flex ml-auto pl-10 align-items-center gap-10 h-20'>
+                      {#if getExtensionSetupSpec(extension)}
+                        <button type='button' class='btn d-flex align-items-center justify-content-center bg-transparent shadow-none border-0 p-0 h-20' title='Run setup' use:click={() => openExtensionSetup(key, extension, { manual: true })}><SlidersHorizontal size='1.9rem'/></button>
+                      {/if}
                       {#if extension?.settings?.length}
                         <button type='button' class='btn d-flex align-items-center justify-content-center bg-transparent shadow-none border-0 p-0 h-20' class:text-white={viewSettings[key]} title='Settings' use:click={() => toggleSettings(key)}><Settings size='2rem'/></button>
                       {/if}
@@ -215,13 +264,6 @@
                           <input type='checkbox' id={`extension-${key}`} bind:checked={settings.extensionsNew[key].enabled}
                             on:change={(event) => {
                               viewSettings = {}
-                              // Never beside the built-in source (owner 2026-11-03): switching one on while Shiru is on is refused.
-                              const conflict = event.target.checked ? canEnableSource(key, settings) : { ok: true }
-                              if (!conflict.ok) {
-                                settings.extensionsNew[key].enabled = false
-                                toast.error(conflict.message, { duration: 5_000 })
-                                return
-                              }
                               if (event.target.checked) extensionManager.enableExtension(key)
                               else extensionManager.disableExtension(key)
                             }}
@@ -231,9 +273,6 @@
                       {/if}
                     </div>
                   </div>
-                  {#if enabled && shiruSourceEnabled(settings)}
-                    <div class='text-warning-dim font-size-12 mb-5'>Not used while Shiru's own search is on.</div>
-                  {/if}
                   <ExtensionCodeNote {key} />
                   {#if extension?.description}
                     <div class='text-muted pre-wrap text-break-word'>
@@ -246,9 +285,51 @@
                 <span class='badge border-0 bg-light pl-10 pr-10 mr-10 mt-10 font-scale-16'>{extension?.version}</span>
                 {#if extension?.type}<span class='badge border-0 bg-light pl-10 pr-10 mr-10 mt-10 font-scale-16'>{capitalize(extension?.type)}</span>{/if}
                 {#if extension?.speed}<span class='badge border-0 bg-light pl-10 pr-10 mr-10 mt-10 font-scale-16' title='Speed'>{capitalize(extension?.speed)}</span>{/if}
-                {#if extension?.accuracy}<span class='badge border-0 bg-light pl-10 pr-10 mr-10 mt-10 font-scale-16'  title='Accuracy'>{capitalize(extension?.accuracy)} Accuracy</span>{/if}
+                {#if extension?.accuracy}<span class='badge border-0 bg-light pl-10 pr-10 mr-10 mt-10 font-scale-16'>{capitalize(extension?.accuracy)} Accuracy</span>{/if}
                 {#if extension?.nsfw} <div class='d-flex align-items-center' title='Its results include adult content'><Adult class='mt-10' size='2.2rem' /></div>{/if}
               </div>
+              {#if getExtensionSetupSpec(extension)?.localIndex && $localIndexStatus?.supported && enabled}
+                {@const li = $localIndexStatus}
+                {@const liForExt = !li.config?.extensionKey || li.config.extensionKey === key}
+                {#if liForExt}
+                  <div class='local-index-bar mt-10'>
+                    <div class='local-index-main'>
+                      <Zap size='1.45rem' class={li.running ? 'local-index-icon-on' : 'text-muted'} />
+                      <span class='local-index-text'>
+                        {#if li.seedImporting}
+                          {$localIndexProgress?.message || 'Downloading local index…'}
+                        {:else if li.running && li.seedReady}
+                          Local index running · {Number(li.seedEpisodes || 0).toLocaleString()} episodes
+                        {:else if li.running}
+                          Local server running at {li.localUrl}
+                        {:else if li.portInUse}
+                          Port {li.port} is already in use
+                        {:else}
+                          Local index off (searching live ~10s)
+                        {/if}
+                      </span>
+                      {#if li.running && li.tailscaleAttached && li.tailscaleUrl}
+                        <button type='button' class='local-index-chip' title='Copy Tailscale URL' use:click={() => copySourcePath(li.tailscaleUrl)}>
+                          <span>Tailscale: {li.tailscaleUrl}</span>
+                          {#if copiedSource === li.tailscaleUrl}
+                            <Check size='1.25rem' />
+                          {:else}
+                            <Copy size='1.25rem' />
+                          {/if}
+                        </button>
+                      {/if}
+                    </div>
+                    <div class='local-index-actions'>
+                      <button type='button' class='local-index-btn' use:click={() => openExtensionSetup(key, extension, { manual: true })}>
+                        {li.running ? 'Configure' : 'Set up local index'}
+                      </button>
+                      {#if li.running}
+                        <button type='button' class='local-index-btn local-index-btn-muted' use:click={() => stopLocalIndexAndUnwire()}>Stop</button>
+                      {/if}
+                    </div>
+                  </div>
+                {/if}
+              {/if}
               {#if extension?.settings?.length && viewSettings[key]}
                 <div transition:slide={{ duration: 250, axis: 'y' }}>
                   <div class='pt-15'>
@@ -289,30 +370,33 @@
                               <label for='ext-setting-{key}-{fieldKey}'>{getSettingValue(key, fieldKey, fieldDefault ?? false) ? 'On' : 'Off'}</label>
                             </div>
                           {:else if field.type === 'dropdown'}
-                            <select
+                            <SelectMenu
+                                variant='control'
                                 id='ext-setting-{key}-{fieldKey}'
-                                class='form-control bg-dark text-truncate w-auto wm-300 align-self-start'
-                                on:change={event => setSettingValue(key, fieldKey, event.target.value)}>
-                              {#each field.options as option}
-                                <option value={option.value.slice(0, 100)} selected={getSettingValue(key, fieldKey, fieldDefault) === option.value.slice(0, 100)}>{option.label.slice(0, 50)}</option>
-                              {/each}
-                            </select>
+                                class='bg-dark w-auto wm-300 align-self-start'
+                                label={field.label.slice(0, 35)}
+                                options={(field.options ?? []).map(option => ({ value: option.value.slice(0, 100), label: option.label.slice(0, 50) }))}
+                                value={getSettingValue(key, fieldKey, fieldDefault)}
+                                on:change={event => setSettingValue(key, fieldKey, event.detail)}
+                            />
                           {:else if field.type === 'multiselect'}
                             {@const currentValues = (getSettingValue(key, fieldKey, fieldDefault ?? []) ?? [])}
                             <div class='d-flex flex-column align-self-start'>
                               {#each currentValues as selected, i}
                                 <div class='input-group mb-10'>
-                                  <select
+                                  <SelectMenu
+                                      variant='control'
                                       id='ext-setting-{key}-{fieldKey}-{i}'
-                                      class='form-control bg-dark text-truncate w-auto wm-300 align-self-start'
+                                      class='bg-dark w-auto wm-300 align-self-start'
+                                      label={field.label.slice(0, 35)}
+                                      options={(field.options ?? []).filter(option => { const value = option.value.slice(0, 100); return !currentValues.some((_v, _i) => _i !== i && _v === value) }).map(option => ({ value: option.value.slice(0, 100), label: option.label.slice(0, 50) }))}
+                                      value={selected}
                                       on:change={event => {
                                         const current = [...currentValues]
-                                        current[i] = event.target.value
-                                        setSettingValue(key, fieldKey, current)}}>
-                                    {#each (field.options ?? []).filter(option => { const value = option.value.slice(0, 100); return !currentValues.some((_v, _i) => _i !== i && _v === value) }) as option}
-                                      <option value={option.value.slice(0, 100)} selected={selected === option.value.slice(0, 100)}>{option.label.slice(0, 50)}</option>
-                                    {/each}
-                                  </select>
+                                        current[i] = event.detail
+                                        setSettingValue(key, fieldKey, current)
+                                      }}
+                                  />
                                   <div class='input-group-append'>
                                     <button
                                         type='button'
@@ -370,7 +454,8 @@
   <div class='wm-1200'>
     {#if Object.values(availableExtensions)?.length}
       {#each Object.entries(Object.values(availableExtensions).reduce((a, { update, locale }) => { if (!a[[update].flat()[0]]) a[[update].flat()[0]] = { count: 0, locale }; a[[update].flat()[0]].count += 1; return a }, {})).map(([host, { count, locale }]) => ({ host, count, locale })) as extension}
-        <div class='d-flex align-items-center bg-dark-light border rounded-2 p-10 mb-10' style='border-color: {stringToHex(extension?.locale || extension?.host)} !important'>
+        {@const sourcePath = extension.locale || extension.host}
+        <div class='d-flex align-items-center bg-dark-light border rounded-2 p-10 mb-10' style='border-color: {stringToHex(sourcePath)} !important'>
           <div class='d-flex align-items-center ml-10'>
             {#if extension.locale}
               <Folder size='2.2rem' />
@@ -382,7 +467,21 @@
               <FileQuestion size='2.2rem' />
             {/if}
           </div>
-          <span class='font-weight-semi-bold ml-10 overflow-hidden text-truncate mr-5 font-scale-18'>{(extension.locale || extension.host).replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
+          <button
+            type='button'
+            class='source-path-btn font-weight-semi-bold ml-5 mr-5 font-scale-18'
+            title={`Click to copy ${sourceCopyValue(sourcePath)}`}
+            use:click={() => copySourcePath(sourcePath)}
+          >
+            <span class='overflow-hidden text-truncate'>{sourcePath.replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
+            <span class='source-copy-icon flex-shrink-0' class:copied={copiedSource === sourcePath} aria-hidden='true'>
+              {#if copiedSource === sourcePath}
+                <Check size='1.6rem' />
+              {:else}
+                <Copy size='1.5rem' />
+              {/if}
+            </span>
+          </button>
           <span class='font-weight-semi-bold ml-auto text-muted text-nowrap text-truncate'>{extension.count} Extensions</span>
           <ConfirmButton click={() => removeSource(extension.host)} title='Remove Source' class='btn btn-square d-flex align-items-center justify-content-center bg-transparent shadow-none border-0 {pendingSource ? `cursor-wait` : ``} text-danger' disabled={pendingSource} primaryClass='ml-10' confirmText='' cancelText='' confirmClass='btn-square text-success w-auto' cancelClass='ml-10 text-muted w-auto' actionClass='d-inline-flex flex-row-reverse'>
             <Trash2 size='1.8rem' />
@@ -407,7 +506,21 @@
               <FileQuestion size='2.2rem' />
             {/if}
           </div>
-          <span class='font-weight-semi-bold ml-10 overflow-hidden text-truncate mr-5 font-scale-18'>{sourceUrl.replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
+          <button
+            type='button'
+            class='source-path-btn font-weight-semi-bold ml-5 mr-5 font-scale-18'
+            title={`Click to copy ${sourceCopyValue(sourceUrl)}`}
+            use:click={() => copySourcePath(sourceUrl)}
+          >
+            <span class='overflow-hidden text-truncate'>{sourceUrl.replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
+            <span class='source-copy-icon flex-shrink-0' class:copied={copiedSource === sourceUrl} aria-hidden='true'>
+              {#if copiedSource === sourceUrl}
+                <Check size='1.6rem' />
+              {:else}
+                <Copy size='1.5rem' />
+              {/if}
+            </span>
+          </button>
           <span class='font-weight-semi-bold ml-auto text-muted text-nowrap text-truncate'>{availableSources[sourceUrl].length} Sources</span>
           <ConfirmButton click={() => removeSource(sourceUrl, true)} title='Remove Repository' class='btn btn-square d-flex align-items-center justify-content-center bg-transparent shadow-none border-0 {pendingSource ? `cursor-wait` : ``} text-danger' disabled={pendingSource} primaryClass='ml-10' confirmText='' cancelText='' confirmClass='btn-square text-success w-auto' cancelClass='ml-10 text-muted w-auto' actionClass='d-inline-flex flex-row-reverse'>
             <Trash2 size='1.8rem' />
@@ -440,7 +553,21 @@
                   <FileQuestion size='2.2rem' />
                 {/if}
               </div>
-              <span class='font-weight-semi-bold ml-10 font-scale-18'>{source.replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
+              <button
+                type='button'
+                class='source-path-btn font-weight-semi-bold ml-5 mr-5 font-scale-18'
+                title={`Click to copy ${sourceCopyValue(source)}`}
+                use:click={() => copySourcePath(source)}
+              >
+                <span class='overflow-hidden text-truncate'>{source.replace(VALID_SCHEMES, '').replace(/^\/+/, '')}</span>
+                <span class='source-copy-icon flex-shrink-0' class:copied={copiedSource === source} aria-hidden='true'>
+                  {#if copiedSource === source}
+                    <Check size='1.6rem' />
+                  {:else}
+                    <Copy size='1.5rem' />
+                  {/if}
+                </span>
+              </button>
               <button type='button' use:click={() => { addSource(source); if (missingSources.length <= 1) viewSources = !viewSources }} class='btn btn-square d-flex align-items-center justify-content-center ml-10 bg-transparent shadow-none border-0 ml-auto' title='Add Source' style='color: var(--success-color)' disabled={pendingSource} class:cursor-wait={pendingSource}><SquarePlus size='1.8rem' /></button>
             </div>
           {/each}
@@ -457,8 +584,86 @@
   .h-43 {
     height: 4.3rem;
   }
-  .mw-300 {
-    max-width: 30rem;
+  .ext-tabs {
+    width: 31.2rem;
+    max-width: 100%;
+    height: 4rem;
+    gap: 0.4rem;
+  }
+  .ext-tab {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 3.2rem;
+    line-height: 1;
+    scale: 1 !important;
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+  .ext-tab:hover {
+    color: var(--white-color) !important;
+  }
+  /* A touch screen: Installed and Sources are as tall as the app's other buttons, so a finger hits them (review of 3 Dec). */
+  @media (pointer: coarse) {
+    .ext-tabs {
+      height: calc(var(--button-height) + .8rem);
+    }
+    .ext-tab {
+      height: var(--button-height);
+    }
+  }
+  .ext-updates-btn {
+    height: 4rem;
+    line-height: 1;
+    padding: 0 1.6rem;
+    gap: 0.75rem;
+    color: var(--dm-muted-text-color);
+    scale: 1 !important;
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+  .ext-updates-btn:not(:disabled):hover {
+    color: var(--white-color);
+  }
+  .ext-updates-btn :global(.ext-spin) {
+    animation: ext-spin 1s linear infinite;
+  }
+  @keyframes ext-spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+  .source-path-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.7rem;
+    min-width: 0;
+    max-width: 100%;
+    padding: 0.35rem 0.7rem;
+    border: 0;
+    border-radius: 0.5rem;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+    scale: 1 !important;
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+  .source-path-btn:hover {
+    background-color: hsla(var(--white-color-hsl), 0.08);
+    color: var(--white-color);
+  }
+  .source-copy-icon {
+    display: inline-flex;
+    align-items: center;
+    color: var(--dm-muted-text-color);
+    opacity: 0.45;
+    transition: opacity 0.15s ease, color 0.15s ease;
+  }
+  .source-path-btn:hover .source-copy-icon,
+  .source-path-btn:focus-visible .source-copy-icon {
+    opacity: 1;
+    color: var(--white-color);
+  }
+  .source-copy-icon.copied {
+    opacity: 1;
+    color: var(--success-color);
   }
   .sourceIcon {
     width: 2.2rem;
@@ -491,6 +696,75 @@
   }
   .error-indicator:active {
     transform: scale(0.85) rotate(0deg);
+  }
+  .local-index-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.8rem;
+    padding: 0.85rem 1.1rem;
+    border-radius: 0.5rem;
+    background: rgba(255, 255, 255, 0.04);
+    border: 0.1rem solid rgba(255, 255, 255, 0.08);
+  }
+  .local-index-main {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+    font-size: 1.25rem;
+    font-weight: 600;
+  }
+  :global(.local-index-icon-on) {
+    color: #5eead4;
+  }
+  .local-index-text {
+    color: #d5d6da;
+  }
+  .local-index-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.25rem 0.7rem;
+    border-radius: 0.4rem;
+    border: 0.1rem solid rgba(27, 208, 214, 0.3);
+    background: rgba(27, 208, 214, 0.12);
+    color: #5eead4;
+    font-size: 1.18rem;
+    font-weight: 700;
+    cursor: pointer;
+    scale: 1 !important;
+  }
+  .local-index-chip:hover {
+    background: rgba(27, 208, 214, 0.2);
+  }
+  .local-index-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+  }
+  .local-index-btn {
+    padding: 0.45rem 0.95rem;
+    border-radius: 0.45rem;
+    border: 0.1rem solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.08);
+    color: #fff;
+    font-size: 1.2rem;
+    font-weight: 700;
+    cursor: pointer;
+    scale: 1 !important;
+  }
+  .local-index-btn:hover {
+    background: rgba(255, 255, 255, 0.16);
+  }
+  .local-index-btn-muted {
+    background: transparent;
+    color: #a7a8ac;
+  }
+  .local-index-btn-muted:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: #fff;
   }
   @keyframes wiggle {
     0% { transform: rotate(0deg); }

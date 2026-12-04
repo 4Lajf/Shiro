@@ -13,13 +13,16 @@
  *
  * The base URL comes from the seasonal settings (`releaseIndex.url`); empty: nothing is connected.
  */
+import { writable } from 'simple-store-svelte'
 import { setReleaseIndexCandidateSource } from './releaseIndexSearch.js'
 import { connectReleaseIndexEvents } from './releaseIndexEvents.js'
 
-// The index server, by its own name over TLS (owner 2026-11-11, security audit row 4: "fix it"): picks, links and fingerprints
-// are no longer readable or changeable on the viewer's network path. No fallback to the old plain-http address (owner 2026-11-03:
-// no backwards compatibility). The `releaseIndexUrl` setting overrides it, '' disconnects.
-export const RELEASE_INDEX_DEFAULT_URL = 'https://anime.anithing.moe'
+// Default schedule/delay metadata origin: empty (decommissioned hosted server). Schedule/delay metadata
+// is only fetched when the viewer connects a custom server URL in Settings -> Extensions.
+export const METADATA_DEFAULT_URL = ''
+// Default custom release source URL: empty on a fresh install so Shiru connects to no release index
+// until the viewer explicitly sets `releaseIndexUrl` in Settings -> Extensions (HTTPS or localhost only).
+export const RELEASE_INDEX_DEFAULT_URL = ''
 // How long one read of the index waits (a per-episode file, an existence check) before it counts as an outage. Measured on the live
 // server 2026-11-06 (14:5xZ, .local/jobs/sa06-latency-2026-11-06.jsonl): episode files p90 0.22 s, max 0.27 s (n 40); existence
 // checks, each a live Nyaa recheck, p90 3.2 s, max 3.7 s (n 12).
@@ -70,6 +73,9 @@ export function releaseIndexBase (url) {
 // locally with zero network calls, while Refresh (`fresh: true`) or expiry revalidates with `If-None-Match` (ETag) instead of
 // keeping stale 10-minute `/rank` replies.
 export const LIST_FILE_CACHE_TTL_MS = 2 * 60 * 1000
+// A 404 on `.list.json` (an older catalog episode not yet converted on the server) is remembered briefly so opening it again
+// skips the wasted 404 round-trip before falling back; Refresh (`fresh: true`), `forget()`, or a later `POST /rank` clears it.
+export const LIST_FILE_MISS_TTL_MS = 5 * 60 * 1000
 const LIST_FILES_KEPT = 60
 
 /** The index's file of one episode. @param {string | number} id @param {string | number} ep */
@@ -95,6 +101,10 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
   const answers = new Map()
   /** @type {Map<string, { body: any, etag: string | null, at: number }>} cached `.list.json` files per `${id}:${ep}` */
   const listFiles = new Map()
+  /** @type {Map<string, number>} `${id}:${ep}` -> when `.list.json` returned 404 */
+  const listFileMisses = new Map()
+  /** @type {Map<string, Promise<any | null>>} `${id}:${ep}` -> in-flight `.list.json` read */
+  const listFileInFlight = new Map()
   /** @type {Map<string, Promise<void>>} by `${id}:${ep}`: the episode file being read */
   const inFlight = new Map()
   /** @type {Map<string, number>} `${id}:${ep}` -> when the episode was asked for */
@@ -339,7 +349,11 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       const stated = Number(body?.retryAfterSeconds)
       const after = (d) => (Number.isFinite(header) && header > 0 ? header : Number.isFinite(stated) && stated > 0 ? stated : d)
       if (res.status === 200) {
-        if (body && typeof body === 'object' && body.sections && typeof body.sections === 'object') return { status: 'ok', body }
+        if (body && typeof body === 'object' && body.sections && typeof body.sections === 'object') {
+          // A live `POST /rank` may trigger the server to materialize `.list.json` for this episode.
+          listFileMisses.delete(`${id}:${ep}`)
+          return { status: 'ok', body }
+        }
         return { status: 'unreachable' }
       }
       // The index's own "no grab target" is a 404 with its JSON body (`{ error }`). A 404 without one (a proxy's page while the
@@ -407,36 +421,54 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
     const key = `${id}:${ep}`
     const cached = listFiles.get(key)
     const t = now()
-    if (cached && !fresh && t - cached.at >= 0 && t - cached.at < LIST_FILE_CACHE_TTL_MS) {
-      return cached.body
-    }
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), timeoutMs)
-    try {
-      /** @type {Record<string, string>} */
-      const headers = { accept: 'application/json' }
-      if (cached?.etag) headers['if-none-match'] = cached.etag
-      const res = await fetchImpl(`${base}${listFilePath(id, ep)}`, { signal: controller.signal, headers })
-      if (res.status === 304 && cached) {
-        cached.at = now()
+    if (!fresh) {
+      if (cached && t - cached.at >= 0 && t - cached.at < LIST_FILE_CACHE_TTL_MS) {
         return cached.body
       }
-      if (res.status === 404) {
-        listFiles.delete(key)
+      const missedAt = listFileMisses.get(key)
+      if (missedAt != null && t - missedAt >= 0 && t - missedAt < LIST_FILE_MISS_TTL_MS) {
         return null
       }
-      if (!res.ok) return null
-      const body = await res.json()
-      if (!body || typeof body !== 'object' || !(Array.isArray(body.releases) || Array.isArray(body.sections?.raw))) return null
-      const etag = typeof res.headers?.get === 'function' ? (res.headers.get('etag') || null) : null
-      listFiles.set(key, { body, etag, at: now() })
-      if (listFiles.size > LIST_FILES_KEPT) listFiles.delete(listFiles.keys().next().value)
-      return body
-    } catch {
-      return null
-    } finally {
-      clearTimeout(timer)
+      if (listFileInFlight.has(key)) return listFileInFlight.get(key)
     }
+    const job = (async () => {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), timeoutMs)
+      try {
+        /** @type {Record<string, string>} */
+        const headers = { accept: 'application/json' }
+        if (cached?.etag) headers['if-none-match'] = cached.etag
+        const res = await fetchImpl(`${base}${listFilePath(id, ep)}`, { signal: controller.signal, headers })
+        if (res.status === 304 && cached) {
+          cached.at = now()
+          listFileMisses.delete(key)
+          return cached.body
+        }
+        if (res.status === 404) {
+          listFiles.delete(key)
+          listFileMisses.set(key, now())
+          if (listFileMisses.size > LIST_FILES_KEPT * 2) listFileMisses.delete(listFileMisses.keys().next().value)
+          return null
+        }
+        if (!res.ok) return null
+        const body = await res.json()
+        if (!body || typeof body !== 'object' || !(Array.isArray(body.releases) || Array.isArray(body.sections?.raw))) return null
+        const etag = typeof res.headers?.get === 'function' ? (res.headers.get('etag') || null) : null
+        listFileMisses.delete(key)
+        listFiles.set(key, { body, etag, at: now() })
+        if (listFiles.size > LIST_FILES_KEPT) listFiles.delete(listFiles.keys().next().value)
+        return body
+      } catch {
+        return null
+      } finally {
+        clearTimeout(timer)
+      }
+    })()
+    if (!fresh) {
+      listFileInFlight.set(key, job)
+      job.finally(() => { if (listFileInFlight.get(key) === job) listFileInFlight.delete(key) })
+    }
+    return job
   }
 
   return {
@@ -452,7 +484,7 @@ export function createReleaseIndexClient ({ base, fetch: fetchImpl = globalThis.
       const id = Number(target?.anilistId)
       const ep = Number(target?.episode ?? target?.nextEpisode)
       const key = Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(ep) && ep > 0 ? `${id}:${ep}` : null
-      if (key) { answers.delete(key); listFiles.delete(key) }
+      if (key) { answers.delete(key); listFiles.delete(key); listFileMisses.delete(key) }
     },
     rank,
     rankFile,
@@ -715,10 +747,77 @@ let connectedBase = ''
 /** @type {{ close: () => void } | null} */
 let events = null
 
+const EMPTY_MANIFEST = Object.freeze({ brand: null, features: null, endpoints: null, trackers: Object.freeze([]), copy: Object.freeze({}) })
+const MANIFEST_TRACKER_RX = /^(?:udp|https?|wss?):\/\/[^\s]{3,240}$/i
+const cleanManifestText = (v) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 500) : '')
+
+function parseSourceManifest (raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return EMPTY_MANIFEST
+  const trackers = []
+  const seen = new Set()
+  for (const t of Array.isArray(raw.trackers) ? raw.trackers : []) {
+    if (typeof t !== 'string') continue
+    const s = t.trim()
+    if (!MANIFEST_TRACKER_RX.test(s) || seen.has(s)) continue
+    seen.add(s)
+    trackers.push(s)
+    if (trackers.length >= 32) break
+  }
+  const copy = {}
+  if (raw.copy && typeof raw.copy === 'object') {
+    for (const [k, v] of Object.entries(raw.copy)) {
+      const s = cleanManifestText(v)
+      if (s) copy[k] = s
+    }
+  }
+  const brand = raw.brand && typeof raw.brand === 'object'
+    ? {
+        name: cleanManifestText(raw.brand.name),
+        shortName: cleanManifestText(raw.brand.shortName || raw.brand.name),
+        tagline: cleanManifestText(raw.brand.tagline),
+        description: cleanManifestText(raw.brand.description)
+      }
+    : null
+  return {
+    brand: brand?.name ? brand : null,
+    features: raw.features && typeof raw.features === 'object' ? { ...raw.features } : null,
+    endpoints: raw.endpoints && typeof raw.endpoints === 'object' ? { ...raw.endpoints } : null,
+    trackers,
+    copy
+  }
+}
+
+/** Reactive manifest fetched from `<connectedBase>/site.json` (empty when disconnected). */
+export const releaseIndexManifest = writable(/** @type {any} */ (EMPTY_MANIFEST))
+/** Validated tracker URLs advertised by the connected custom source's `/site.json` (empty when disconnected). */
+export const connectedSourceTrackers = () => (Array.isArray(releaseIndexManifest.value?.trackers) ? releaseIndexManifest.value.trackers : [])
+
+let manifestSeq = 0
+
+function refreshConnectedManifest (base, fetchImpl) {
+  const seq = ++manifestSeq
+  if (!base || typeof fetchImpl !== 'function') {
+    releaseIndexManifest.value = EMPTY_MANIFEST
+    return
+  }
+  releaseIndexManifest.value = EMPTY_MANIFEST
+  Promise.resolve()
+    .then(() => fetchImpl(`${base}/site.json`, { headers: { accept: 'application/json' } }))
+    .then(async (res) => {
+      if (seq !== manifestSeq || !res?.ok) return
+      const body = await res.json().catch(() => null)
+      if (seq !== manifestSeq) return
+      releaseIndexManifest.value = parseSourceManifest(body)
+    })
+    .catch(() => {})
+}
+
 /** The connected client, or null. */
 export const releaseIndexClient = () => connected
 /** The base URL of the connected index, '' when none (the poster's release-history reads, lateSubs.js). */
 export const releaseIndexConnectedBase = () => connectedBase
+/** The base URL for schedule/broadcast metadata (delays, Syoboi TV calendar): connected custom source if set, else '' (no default server). */
+export const scheduleMetadataBase = () => connectedBase || METADATA_DEFAULT_URL
 /** The leads the index's events brought (`createLeadStore`: the home feed reads `recent()`), or null when nothing is connected. */
 export const releaseIndexEventStore = () => events?.store || null
 
@@ -764,6 +863,7 @@ export function connectReleaseIndex ({ url, fetch: fetchImpl, wake, removed } = 
   connectedBase = ''
   const base = releaseIndexBase(url)
   if (!base) {
+    refreshConnectedManifest('', null)
     setReleaseIndexCandidateSource(null)
     // Disconnected: the seeder counts still queued go nowhere.
     if (shareTimer) clearTimeout(shareTimer)
@@ -777,6 +877,7 @@ export function connectReleaseIndex ({ url, fetch: fetchImpl, wake, removed } = 
   events = connectReleaseIndexEvents({ url: `${base}/latest.json`, fetch: fetchImpl, wake, removed })
   connected = client
   connectedBase = base
+  refreshConnectedManifest(base, fetchImpl ?? globalThis.fetch)
   return client
 }
 

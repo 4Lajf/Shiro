@@ -16,6 +16,7 @@
   import { status } from '@/modules/networking.js'
   import { COMMON } from '@/modules/bridge.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { CONTROL_SELECTOR } from '@/modules/lib/windowFocus.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import EpisodeBar from './EpisodeBar.svelte'
 
@@ -36,8 +37,13 @@
   export let checked = false
   /** @type {(card: any, on: boolean, e?: MouseEvent) => void} */
   export let onCheck = () => {}
+  /** Pre-measured progress strip width (CSS px) from LibraryPage's single ResizeObserver. */
+  export let barWidth = 0
+  /** Optional parent-supplied score format & bytes to avoid redundant per-row lookups. */
+  export let scoreFormat = undefined
+  export let cardBytes = undefined
 
-  $: bytes = showBytes(card)
+  $: bytes = cardBytes !== undefined ? cardBytes : showBytes(card)
 
   $: media = card?.media
   $: title = media ? anilistClient.title(media) : ''
@@ -45,9 +51,9 @@
   // A MyAnimeList show with no single AniList entry: a note in place of the details line, no menu, a read-only bar.
   $: unlinkedNote = media?.unlinked ? UNLINKED_NOTES[media.unlinked] || UNLINKED_NOTES.none : ''
   // An unknown total is a dash, never a guess.
-  $: episodeLabel = `${watched} / ${card?.total || '—'}`
-  $: scoreFormat = Helper.getUser()?.mediaListOptions?.scoreFormat
-  $: userScoreLabel = Helper.formatListScore(media?.mediaListEntry?.score, scoreFormat)
+  $: episodeLabel = `${watched} / ${card?.total || '-'}`
+  $: resolvedScoreFormat = scoreFormat !== undefined ? scoreFormat : Helper.getUser()?.mediaListOptions?.scoreFormat
+  $: userScoreLabel = Helper.formatListScore(media?.mediaListEntry?.score, resolvedScoreFormat)
   $: seasonLabel = formatMediaSeason(media)
   $: hasDownloads = (card?.onDisk || 0) > 0
   $: episodeAvailability = [...availableEpisodes(card)]
@@ -152,6 +158,16 @@
       e.preventDefault()
       onSelect(card)
     }
+    // A TV remote: Right from the row's last control ("Increase progress") stays in the row; it went up to the Score column's
+    // heading (review of 4 Dec).
+    if (SUPPORTS.isTV && e.key === 'ArrowRight' && e.target !== e.currentTarget) {
+      const row = e.currentTarget
+      const controls = [...row.querySelectorAll(CONTROL_SELECTOR)].filter((el) => row.contains(el.closest('.col')) && el.getClientRects().length)
+      if (controls[controls.length - 1] === e.target) {
+        e.preventDefault()
+        e.stopPropagation()
+      }
+    }
   }
 
   // The unattended pin, not the browsing one — this tooltip claims what AutoGrab will take.
@@ -178,21 +194,24 @@
       <svelte:fragment slot='extra'>
         <!-- What a click or Enter on the row does, named (owner 2026-11-10: gestures "as long as context menu documents this"). -->
         <button type='button' class='card-menu-item' on:click={runSelect}>
-          <PanelRight size='1.4rem' class='menu-icon' /><span class='menu-item-text'>Show episodes</span><span class='menu-gesture'>Click, Enter</span>
+          <PanelRight size='1.8rem' class='menu-icon' /><span class='menu-item-text'>Show episodes</span><span class='menu-gesture'>Click</span>
         </button>
         {#if hasDownloads}
           <button type='button' class='card-menu-item' on:click={runPlay}>
-            <Play size='1.4rem' class='menu-icon' /><span class='menu-item-text'>Play the downloaded file</span>
+            <Play size='1.8rem' class='menu-icon' /><span class='menu-item-text'>Play the downloaded file</span>
           </button>
         {/if}
         {#if card?.files?.length && !SUPPORTS.isAndroid}
           <button type='button' class='card-menu-item' on:click={revealInFolder}>
-            <FolderOpen size='1.4rem' class='menu-icon' /><span class='menu-item-text'>Show in folder</span>
+            <FolderOpen size='1.8rem' class='menu-icon' /><span class='menu-item-text'>Show in folder</span>
           </button>
         {/if}
-        <button type='button' class='card-menu-item' disabled={!hasFiles} on:click={runRemove}>
-          <Trash2 size='1.4rem' class='menu-icon' /><span class='menu-item-text'>Delete all files</span>
-        </button>
+        <!-- Not on a TV, which streams and keeps nothing (owner rule R528, review of 4 Dec). -->
+        {#if !SUPPORTS.isTV}
+          <button type='button' class='card-menu-item danger' disabled={!hasFiles} on:click={runRemove}>
+            <Trash2 size='1.8rem' class='menu-icon' /><span class='menu-item-text'>Delete all files</span>
+          </button>
+        {/if}
       </svelte:fragment>
     </ShowContextMenu>
   {/if}
@@ -204,13 +223,13 @@
              opened the panel instead); Shift and a click select a range (named in the page's Select bar). -->
         <input type='checkbox' class='row-check flex-shrink-0' checked={checked} disabled={!bytes} aria-label='Select {title}'
           on:click|stopPropagation={(e) => onCheck(card, e.currentTarget.checked, e)}
-          on:keydown|stopPropagation />
+          on:keydown={(e) => { if (!e.key.startsWith('Arrow')) e.stopPropagation() }} />
       {/if}
       <div class='poster-ct flex-shrink-0'>
         <SmartImage
           class='cover-img cover-ratio d-inline-block rounded w-full h-full'
           color={media?.coverImage?.color || 'var(--tertiary-color)'}
-          images={[media?.coverImage?.extraLarge, media?.coverImage?.medium, './no_image_cover.jpg']}
+          images={[media?.coverImage?.medium, media?.coverImage?.large, media?.coverImage?.extraLarge, './no_image_cover.jpg']}
         />
       </div>
       <div class='title-meta mw-0 flex-1'>
@@ -221,7 +240,7 @@
           <div class='meta unlinked-note text-muted'>{unlinkedNote}</div>
         {:else}
           <div class='meta text-muted text-truncate'>
-            <span>{formatMap[media?.format] || '—'}</span>
+            <span>{formatMap[media?.format] || '-'}</span>
             {#if seasonLabel}
               <span class='dot'>·</span>
               <span>{seasonLabel}</span>
@@ -238,6 +257,7 @@
   <div class='col col-progress'>
     <EpisodeBar
       {watched}
+      {barWidth}
       availableEpisodes={episodeAvailability}
       aired={card?.aired || 0}
       total={card?.total || 0}
@@ -248,18 +268,25 @@
   <div class='col col-episodes text-muted'>
     {episodeLabel}
   </div>
-  <div class='col col-size text-muted'>
-    {bytes ? formatBytes(bytes) : '—'}
-  </div>
+  <!-- No Size column on a TV (owner rule R528, review of 4 Dec). -->
+  {#if !SUPPORTS.isTV}
+    <div class='col col-size text-muted'>
+      {bytes ? formatBytes(bytes) : '-'}
+    </div>
+  {/if}
   <div class='col col-score text-muted'>
-    {userScoreLabel != null ? userScoreLabel : '—'}
+    {userScoreLabel != null ? userScoreLabel : '-'}
   </div>
 </div>
 
 <style>
-  /* The unlinked note wraps rather than being cut off: it is the row's only explanation. */
+  /* The unlinked note wraps up to two lines so row height stays uniform for virtual scrolling. */
   .unlinked-note {
     white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
   }
   /* Columns shared with the header in LibraryPage (.library-head). */
   .library-row {
@@ -267,14 +294,13 @@
     grid-template-columns: var(--library-cols);
     align-items: center;
     width: 100%;
+    height: 6.4rem;
+    box-sizing: border-box;
     cursor: pointer;
     border-bottom: 0.1rem solid hsla(0, 0%, 100%, 0.05);
     background: transparent;
     outline: none;
     transition: background 0.12s ease;
-    /* Rows off screen skip layout and paint: a tab of 568 rows spent seconds laying out rows nobody saw. */
-    content-visibility: auto;
-    contain-intrinsic-size: auto 6rem;
   }
   /* A show with downloaded episodes: a lighter fill, the same shows the list puts first (owner 2026-07-20: "shows with
      downloaded episodes highlighted and listed first"). Plain, like every highlight here; the selected row's fill is stronger. */
@@ -314,10 +340,34 @@
     text-align: right;
   }
   .row-check {
+    -webkit-appearance: none;
+    appearance: none;
+    position: relative;
     width: 1.6rem;
     height: 1.6rem;
+    margin: 0;
+    border: 1px solid hsla(var(--white-color-hsl), 0.28);
+    border-radius: 0.35rem;
+    background: var(--dark-color, #181a1f);
     cursor: pointer;
-    accent-color: var(--tertiary-color);
+    transition: background-color 0.12s ease, border-color 0.12s ease;
+  }
+  .row-check:not(:disabled):hover {
+    border-color: hsla(var(--white-color-hsl), 0.5);
+  }
+  .row-check:checked {
+    background: var(--tertiary-color, #3db4f2);
+    border-color: var(--tertiary-color, #3db4f2);
+  }
+  .row-check:checked::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.4 6.2l2.4 2.4 4.8-5' fill='none' stroke='%23ffffff' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 1.1rem no-repeat;
+  }
+  .row-check:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
   }
   .title-cell {
     gap: 1.1rem;
@@ -353,5 +403,30 @@
   }
   .dot {
     margin: 0 0.4rem;
+  }
+  /* A finger: the line under the title readable on a phone (it was 10 pixels; review of 4 Dec). */
+  @media (pointer: coarse) {
+    .meta {
+      font-size: 1.3rem;
+    }
+  }
+  /* A TV: the line under the title and the Episodes, Size and Score columns big enough to read from the sofa (review of 4 Dec). */
+  :global(:root.tv) .meta {
+    font-size: 1.4rem;
+  }
+  :global(:root.tv) .col-episodes,
+  :global(:root.tv) .col-size,
+  :global(:root.tv) .col-score {
+    font-size: 1.45rem;
+  }
+  @media (hover: none) and (pointer: none) {
+    .meta {
+      font-size: 1.4rem;
+    }
+    .col-episodes,
+    .col-size,
+    .col-score {
+      font-size: 1.45rem;
+    }
   }
 </style>

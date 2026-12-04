@@ -176,7 +176,7 @@ async function releaseSearch () {
   const answer = index.answer(target)
   const rows = releaseIndexSearchRows(target, { primary: true })
   const ranked = await index.rank(target, rankPrefsFor({ anilistId: target.anilistId, seasonal: {}, app: {} }))
-  const indexAsked = ALL.slice(from).filter((r) => r.host === 'index.test' && r.url !== 'https://index.test/latest.json')
+  const indexAsked = ALL.slice(from).filter((r) => r.host === 'index.test' && r.url !== 'https://index.test/latest.json' && r.url !== 'https://index.test/site.json')
     .map((r) => `${r.method} ${new URL(r.url).pathname} ${r.body ?? ''}`)
   connectReleaseIndex({ url: '' })
   return { media, modal, queue, answer, rows, ranked, indexAsked }

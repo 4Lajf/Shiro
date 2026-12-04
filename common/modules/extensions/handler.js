@@ -9,9 +9,11 @@ import { extensionManager } from '@/modules/extensions/manager.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { TORRENT } from '@/modules/bridge.js'
 import { parseExtensionResults } from './extensionResults.js'
+import { isStructuredListPayload, hashesMissingSeeders } from './extensionList.js'
 import { cache, caches } from '@/modules/cache.js'
 import { installedExtensionsMayRun } from './sourceConflict.js'
 import { atMostEvery } from '@/modules/notFinal.js'
+import { proxy } from 'comlink'
 import Debug from 'debug'
 const debug = Debug('ui:extensions')
 
@@ -39,15 +41,12 @@ if (!isDev) {
 video.remove()
 
 /**
- * The installed extensions' results for the torrent modal. They run only while the built-in Shiru source is off
- * (`installedExtensionsMayRun`, sourceConflict.js): the Shiru source's list is the index server's (`POST /rank`, rankedModal.js),
- * which the modal asks itself.
- * @param {{media: import('@/modules/providers/anilist/al.d.ts').Media, episode?: number, batch: boolean, movie: boolean, resolution: string}} opts
- * @returns {Promise<Map<string, { name: string, icon?: string, promise: Promise<any> }>>}
- * Returns a Map of extension results keyed by extension id, each containing metadata and a result promise.
+ * Build the rich episode/mapping `TorrentQuery` passed to both standard (`single`/`batch`/`movie`)
+ * and structured-list (`list`) extension workers.
+ * @param {{ media: import('@/modules/providers/anilist/al.d.ts').Media, episode?: number, resolution?: string }} opts
+ * @returns {Promise<Options>}
  */
-export async function getTorrentResults({ media, episode, batch, movie, resolution }) {
-  debug(`Fetching sources for ${media?.id}:${media?.title?.userPreferred} ${episode} ${batch} ${movie} ${resolution}`)
+export async function buildTorrentQueryOptions ({ media, episode, resolution = '' }) {
   const aniDBMeta = await resolveAniMappings(media)
   const { anidb_id: anidbAid, imdb_id: imdbAid, thetvdb_id: tvdbAid, themoviedb_id: mvdbAid } = aniDBMeta?.mappings || {}
   const mappingsE = ((anidbAid || tvdbAid) && (await ALtoAniDBEpisode({ media, episode }, aniDBMeta))) || {}
@@ -55,8 +54,7 @@ export async function getTorrentResults({ media, episode, batch, movie, resoluti
   const tvdbEid = tvdbAid && mappingsE?.tvdbId
   debug(`AniDB Mapping: ${anidbAid} ${anidbEid}`)
 
-  /** @type {Options} */
-  const options = {
+  return {
     anilistId: media.id,
     episodeCount: getMediaMaxEp(media),
     media,
@@ -80,6 +78,103 @@ export async function getTorrentResults({ media, episode, batch, movie, resoluti
     exclusions: settings.value.enableExternal ? [] : exclusions,
     isAndroid: SUPPORTS.isAndroid
   }
+}
+
+/**
+ * Query enabled installed extensions that implement the optional structured `list(query)` method
+ * (returning a `.list.json` v2 or `RankResponse` for Shiru's local client-side ranker).
+ * Supports streaming approximate progress (`onProgress`) and partial ranked lists (`onPartial`)
+ * while multi-source extensions are still fetching slower hosts.
+ * Automatically runs native `TORRENT.scrape` on returned torrent hashes missing seeder counts when Auto-scrape is enabled.
+ *
+ * @param {{ media: import('@/modules/providers/anilist/al.d.ts').Media, episode?: number, resolution?: string, fresh?: boolean,
+ *   onProgress?: ((event: { progress: number, stage?: string, found?: number, sourceKey: string, sourceName: string }) => void) | null,
+ *   onPartial?: ((event: { list: any, sourceKey: string, sourceName: string }) => void) | null }} opts
+ * @returns {Promise<{ hasListSource: boolean, list: any, scrapedChecks: Record<string, { seeders: number, at: number }>, sourceKey: string | null, sourceName: string | null, errors: Array<{ message: string }> }>}
+ */
+export async function getExtensionListResults ({ media, episode, resolution = '', fresh = false, onProgress = null, onPartial = null }) {
+  await extensionManager.whenReady.promise
+  const extensionSources = cache.getEntry(caches.EXTENSIONS, 'extensionSources') || {}
+  const allKeys = !installedExtensionsMayRun() ? [] : Object.keys(extensionSources)
+  const listWorkers = []
+  for (const key of allKeys) {
+    const source = extensionSources[key]
+    if ((source.type ?? 'torrent') !== 'torrent' || (source?.nsfw && settings.value.adult === 'none')) continue
+    if (!settings.value.extensionsNew?.[key]?.enabled) continue
+    const worker = await extensionManager.whenExtensionReady(key)
+    if (!worker || typeof worker.hasList !== 'function') continue
+    let supportsList = false
+    try { supportsList = await worker.hasList() } catch { supportsList = false }
+    if (supportsList) listWorkers.push({ key, source, worker })
+  }
+  if (!listWorkers.length) return { hasListSource: false, list: null, scrapedChecks: {}, sourceKey: null, sourceName: null, errors: [] }
+
+  const options = await buildTorrentQueryOptions({ media, episode, resolution })
+  const errors = []
+  for (const { key, source, worker } of listWorkers) {
+    const sourceName = source?.name || source?.id || key
+    const wantsStream = typeof onProgress === 'function' || typeof onPartial === 'function'
+    const onUpdate = wantsStream
+      ? proxy((evt) => {
+          if (!evt || typeof evt !== 'object') return
+          if (evt.type === 'progress' && typeof onProgress === 'function') {
+            onProgress({
+              progress: Number.isFinite(Number(evt.progress)) ? Math.max(0, Math.min(1, Number(evt.progress))) : 0,
+              stage: typeof evt.stage === 'string' ? evt.stage : '',
+              ...(Number.isSafeInteger(evt.found) ? { found: evt.found } : {}),
+              sourceKey: key,
+              sourceName
+            })
+          } else if (evt.type === 'partial' && typeof onPartial === 'function' && isStructuredListPayload(evt.list)) {
+            onPartial({ list: evt.list, sourceKey: key, sourceName })
+          }
+        })
+      : null
+    try {
+      const reply = await worker.queryList(options, status.value !== 'offline', { ...settings.value.extensionsNew?.[key], fresh }, onUpdate)
+      if (reply?.errors?.length) errors.push(...reply.errors)
+      if (isStructuredListPayload(reply?.list)) {
+        /** @type {Record<string, { seeders: number, at: number }>} */
+        const scrapedChecks = {}
+        const missing = settings.value.torrentAutoScrape ? hashesMissingSeeders(reply.list) : []
+        if (missing.length && status.value !== 'offline') {
+          try {
+            const id = Math.trunc(Math.random() * Number.MAX_SAFE_INTEGER).toString()
+            const scraped = await Promise.race([
+              TORRENT.scrape(id, missing),
+              sleep(5_000).then(() => null)
+            ])
+            const now = Date.now()
+            for (const row of scraped || []) {
+              const h = String(row?.hash || row?.infoHash || '').toLowerCase()
+              const complete = Number(row?.complete ?? row?.seeders)
+              if (h && Number.isSafeInteger(complete) && complete >= 0) scrapedChecks[h] = { seeders: complete, at: now }
+            }
+          } catch (error) {
+            debug('Extension list scrape failed:', error?.message || error)
+          }
+        }
+        return { hasListSource: true, list: reply.list, scrapedChecks, sourceKey: key, sourceName, errors }
+      }
+    } catch (error) {
+      debug(`Extension list ${key} failed:`, error)
+      errors.push({ message: error?.message || String(error) })
+    }
+  }
+  return { hasListSource: true, list: null, scrapedChecks: {}, sourceKey: listWorkers[0].key, sourceName: listWorkers[0].source?.name || listWorkers[0].source?.id || listWorkers[0].key, errors }
+}
+
+/**
+ * The installed extensions' results for the torrent modal. They run only while the built-in Shiru source is off
+ * (`installedExtensionsMayRun`, sourceConflict.js): the Shiru source's list is the index server's (`POST /rank`, rankedModal.js),
+ * which the modal asks itself.
+ * @param {{media: import('@/modules/providers/anilist/al.d.ts').Media, episode?: number, batch: boolean, movie: boolean, resolution: string}} opts
+ * @returns {Promise<Map<string, { name: string, icon?: string, promise: Promise<any> }>>}
+ * Returns a Map of extension results keyed by extension id, each containing metadata and a result promise.
+ */
+export async function getTorrentResults({ media, episode, batch, movie, resolution }) {
+  debug(`Fetching sources for ${media?.id}:${media?.title?.userPreferred} ${episode} ${batch} ${movie} ${resolution}`)
+  const options = await buildTorrentQueryOptions({ media, episode, resolution })
 
   return queryExtensions('torrent', options, { movie, batch }, async (results) => {
     // Deduped and parsed for the card (`extensionResults.js`).

@@ -7,6 +7,7 @@
     import { equalsIgnoreCase } from '@/modules/util.js'
     import { click } from '@/modules/lib/click.js'
     import { playServed, queueServed } from '@/modules/servedStart.js'
+    import { SUPPORTS } from '@/modules/support.js'
 
     export function playActive(hash, search, magnet, prompt = true) {
         const autoFile = settings.value.rssAutofile
@@ -47,6 +48,8 @@
     export let strokeWidth = '3'
     /** @type {'download' | 'watch'} download = queue; watch = stream / play online */
     export let action = 'download'
+    // An Android TV streams and keeps nothing (owner rule R528, review of 4 Dec): every one of these buttons plays there.
+    $: act = SUPPORTS.isTV ? 'watch' : action
     /** @type {(() => void) | null} */
     export let onWatch = null
     // No block at the Seeding Limit (owner 2026-11-11: "why the download block"): the engine starts a queued download whatever the
@@ -54,8 +57,8 @@
     const disabled = false
     $: activeHash = $loadedTorrent && $stagingTorrents && $seedingTorrents && $completedTorrents && (Array.isArray(hash) ? getActiveHash(hash) : hash)
     $: downloaded = ($completedTorrents.some(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)) && !$completedTorrents.find(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)).incomplete) || $seedingTorrents.some(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)) || $stagingTorrents.some(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)) || equalsIgnoreCase($loadedTorrent.infoHash, activeHash)
-    $: idleIcon = action === 'watch' ? Play : Download
-    $: idleTitle = action === 'watch'
+    $: idleIcon = act === 'watch' ? Play : Download
+    $: idleTitle = act === 'watch'
       ? 'Watch Online'
       : 'Download'
     $: statusTitle = $completedTorrents.some(torrent => equalsIgnoreCase(torrent.infoHash, activeHash))
@@ -69,7 +72,7 @@
             : idleTitle
 
     function activate () {
-      if (action === 'watch') {
+      if (act === 'watch') {
         if (onWatch) onWatch()
         else if (downloaded) playActive(activeHash, search, torrentID, false)
         // With the server's file choice when the episode's list has this release (servedStart.js).
@@ -79,6 +82,6 @@
       if (!disabled && !downloaded && torrentID) queueServed(torrentID, search, activeHash)
     }
 </script>
-<button type='button' class='torrent-button d-flex align-items-center justify-content-center {$$restProps.class}' class:not-allowed={action === 'download' && (downloaded || disabled)} class:not-reactive={action === 'download' && (downloaded || disabled)} disabled={action === 'download' && disabled && !downloaded} title={statusTitle} use:click={activate}>
+<button type='button' class='torrent-button d-flex align-items-center justify-content-center {$$restProps.class}' class:not-allowed={act === 'download' && (downloaded || disabled)} class:not-reactive={act === 'download' && (downloaded || disabled)} disabled={act === 'download' && disabled && !downloaded} title={statusTitle} use:click={activate}>
     <svelte:component this={$completedTorrents.some(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)) ? ($completedTorrents.find(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)).incomplete ? FolderX : FolderCheck) : $seedingTorrents.some(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)) ? CloudUpload : $stagingTorrents.some(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)) ? CloudDownload : equalsIgnoreCase($loadedTorrent.infoHash, activeHash) ? TvMinimalPlay : idleIcon} {size} {strokeWidth} style={downloaded ? (`color: ${$completedTorrents.some(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)) ? 'var(--quaternary-color)' : $seedingTorrents.some(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)) ? 'var(--tertiary-color)' : $stagingTorrents.some(torrent => equalsIgnoreCase(torrent.infoHash, activeHash)) ? 'var(--warning-color)' : 'var(--quaternary-color)'}`) : (($completedTorrents.find(torrent => equalsIgnoreCase(torrent.infoHash, activeHash))?.incomplete ? 'color: var(--error-color)' : ''))} />
 </button>

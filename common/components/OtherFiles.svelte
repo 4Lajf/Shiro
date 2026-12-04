@@ -37,9 +37,9 @@
       {#each files as file (file.index)}
         {@const words = otherFileWords(file)}
         <li class='other-row' class:left-out={words.muted}>
-          <span class='other-name' title={file.path || words.name}>{words.name}</span>
+          <span class='other-name' title={file.path || words.name} data-tip-overflow={!file.path || file.path === words.name ? '' : undefined}>{words.name}</span>
           <span class='other-kind'>{words.kind}</span>
-          <span class='other-size'>{file.size ? fastPrettyBytes(file.size) : '—'}</span>
+          <span class='other-size'>{file.size ? fastPrettyBytes(file.size) : '-'}</span>
           <span class='other-status'>{words.status}</span>
           {#if words.action}
             <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 other-action' use:click={() => press(file, words)}>{words.actionLabel}</button>

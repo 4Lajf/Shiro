@@ -15,11 +15,11 @@
 
 <div class='scene h-full w-full d-flex flex-column overflow-hidden'>
   <!-- Clears the window-control strip like the real pages' toolbars (LibraryPage, WeekSchedulePage): the state buttons ran under it. -->
-  <div class='scene-toolbar flex-shrink-0 d-flex align-items-center flex-wrap px-15 pb-10 status-transition' class:pt-28px={!$status.match(/offline/i)} class:pt-15={$status.match(/offline/i)}>
-    <div class='mr-auto min-w-0'>
-      <div class='font-weight-bold font-size-16'>{title}</div>
+  <div class='scene-toolbar flex-shrink-0 d-flex align-items-center flex-wrap status-transition' class:pt-28px={!$status.match(/offline/i)} class:pt-15={$status.match(/offline/i)}>
+    <div class='scene-head mr-auto min-w-0'>
+      <div class='scene-title font-weight-bold'>{title}</div>
       {#if hint}
-        <div class='text-muted font-size-12'>{hint}</div>
+        <div class='scene-hint'>{hint}</div>
       {/if}
     </div>
     {#if states.length}
@@ -29,6 +29,7 @@
             type='button'
             class='state-chip'
             class:active={state === s.id}
+            aria-pressed={state === s.id}
             on:click={() => onState(s.id)}
           >{s.label}</button>
         {/each}
@@ -42,27 +43,70 @@
 
 <style>
   .scene-toolbar {
-    gap: 0.8rem;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-    background: rgba(0, 0, 0, 0.2);
+    gap: 1rem 1.4rem;
+    padding-left: 2rem;
+    padding-right: 2rem;
+    padding-bottom: 1.2rem;
+    border-bottom: 0.1rem solid rgba(255, 255, 255, 0.07);
+    background: var(--dark-color, #17191c);
+  }
+  .scene-head {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+  .scene-title {
+    font-size: 1.75rem;
+    color: #fff;
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+  }
+  .scene-hint {
+    font-size: 1.22rem;
+    line-height: 1.35;
+    color: rgba(232, 232, 234, 0.52);
   }
   .state-row {
-    gap: 0.45rem;
+    gap: 0.4rem;
+    padding: 0.25rem;
+    border-radius: 0.6rem;
+    background: rgba(255, 255, 255, 0.03);
+    border: 0.1rem solid rgba(255, 255, 255, 0.06);
   }
   .state-chip {
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    background: rgba(255, 255, 255, 0.04);
-    color: inherit;
-    border-radius: 999px;
-    padding: 0.3rem 0.9rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 2.8rem;
+    border: 0.1rem solid transparent;
+    background: transparent;
+    color: rgba(232, 232, 234, 0.72);
+    border-radius: 0.45rem;
+    padding: 0 0.95rem;
     font-size: 1.2rem;
     font-weight: 600;
+    line-height: 1;
     cursor: pointer;
+    scale: 1 !important;
+    transform: none !important;
+    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  }
+  .state-chip:hover {
+    background: rgba(255, 255, 255, 0.07);
+    color: #fff;
   }
   .state-chip.active {
-    background: rgba(61, 180, 242, 0.2);
-    border-color: rgba(61, 180, 242, 0.45);
-    color: var(--primary-color-light, #3db4f2);
+    background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.16);
+    color: #fff;
+  }
+  .state-chip:focus:not(:focus-visible) {
+    outline: none;
+    box-shadow: none !important;
+  }
+  .state-chip:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 0.15rem rgba(255, 255, 255, 0.35) !important;
   }
   .min-h-0 {
     min-height: 0;

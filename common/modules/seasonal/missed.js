@@ -7,6 +7,9 @@ import { anilistClient, currentSeason, currentYear } from '@/modules/providers/a
 import Helper from '@/modules/providers/helper.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
+const FIVE_MIN_MS = 5 * 60 * 1000
+/** Signed-out Today timeline hides episodes that aired more than an hour ago so fresh/upcoming shows take the space. */
+export const SIGNED_OUT_PAST_KEEP_MS = 60 * 60 * 1000
 
 /**
  * Best-effort last watch / list-update timestamp (ms).
@@ -68,8 +71,8 @@ function resolveLatestAired (media) {
   }
   const last = lastAired(media?.airingSchedule?.nodes)
   let aired = last?.episode ?? 0
-  if (!aired && media.status === 'FINISHED' && media.episodes) {
-    aired = media.episodes
+  if (media.status === 'FINISHED' && media.episodes) {
+    aired = Math.max(aired, Number(media.episodes) || 0)
   }
   return aired || 0
 }
@@ -129,15 +132,34 @@ function sortByBehind (a, b) {
 }
 
 /**
- * Episodes from the user's list that air on the local calendar day of `dayAnchor`,
- * as MissedCards sorted by release time.
+ * Episodes from the user's list (or public airing pool when signed out) that air on the local
+ * calendar day of `dayAnchor`, as MissedCards sorted by release time.
  * @param {Date | number} [dayAnchor]
  * @returns {Promise<import('./types.js').MissedCard[]>}
  */
 export async function buildDayCards (dayAnchor = Date.now()) {
+  const now = Date.now()
   const dayStart = startOfLocalDay(dayAnchor).getTime()
   const dayEnd = dayStart + DAY_MS
-  const entries = await collectScheduleEntries(dayStart, dayEnd, { listOnly: true })
+  const signedIn = Helper.hasList()
+  let entries = await collectScheduleEntries(dayStart, dayEnd, { listOnly: true })
+
+  // Signed out: merge the season's public AniList RELEASING pool (the same pool publicAiringCards uses)
+  // so today's shows never leak past the "Airing next" divider when AnimeSchedule omits them.
+  if (!signedIn) {
+    const publicMedias = await publicAiringMedia().catch(() => [])
+    const byKey = new Map(entries.map((entry) => [`${entry.media?.id}:${entry.episode}`, entry]))
+    for (const extra of publicEntriesInWindow(publicMedias, dayStart, dayEnd)) {
+      const key = `${extra.media.id}:${extra.episode}`
+      if (!byKey.has(key)) byKey.set(key, extra)
+    }
+    entries = [...byKey.values()]
+    // On Today while signed out, hide episodes that came out more than an hour ago.
+    if (dayStart === startOfLocalDay(now).getTime()) {
+      const cutoff = now - SIGNED_OUT_PAST_KEEP_MS
+      entries = entries.filter((entry) => !Number.isFinite(entry.airsAtMs) || entry.airsAtMs >= cutoff)
+    }
+  }
 
   return entries
     .map((entry) => {
@@ -145,7 +167,7 @@ export async function buildDayCards (dayAnchor = Date.now()) {
       // A show not on the viewer's list (signed out: the public schedule) has no progress; nothing on it reads as "behind".
       const progress = entry.onList ? entry.progress : (aired || 0)
       const airTime = new Date(entry.airsAtMs)
-      const notYet = entry.airsAtMs > Date.now()
+      const notYet = entry.airsAtMs > now
       return {
         media: entry.media,
         progress,
@@ -163,6 +185,33 @@ export async function buildDayCards (dayAnchor = Date.now()) {
       }
     })
     .sort((a, b) => (a.airsAtMs ?? 0) - (b.airsAtMs ?? 0))
+}
+
+/**
+ * Extract airing entries from AniList media objects whose air time falls in [dayStart, dayEnd).
+ * Matches weekSchedule.js's 5-minute rounding so both pools bucket identically.
+ * @param {any[]} medias
+ * @param {number} dayStart
+ * @param {number} dayEnd
+ */
+function publicEntriesInWindow (medias, dayStart, dayEnd) {
+  /** @type {Array<{ media: any, episode: number, airsAtMs: number, onList: boolean, progress: number }>} */
+  const out = []
+  for (const media of medias || []) {
+    if (!media?.id || media.format === 'MUSIC') continue
+    const listed = media.airingSchedule?.nodes || []
+    const next = media.nextAiringEpisode
+    const nodes = next?.airingAt != null && !listed.some((n) => n.episode === next.episode) ? [...listed, next] : listed
+    for (const node of nodes) {
+      if (node?.airingAt == null) continue
+      const rawMs = node.airingAt > 1e12 ? node.airingAt : node.airingAt * 1000
+      if (!Number.isFinite(rawMs)) continue
+      const ms = Math.round(rawMs / FIVE_MIN_MS) * FIVE_MIN_MS
+      if (ms < dayStart || ms >= dayEnd) continue
+      out.push({ media, episode: node.episode, airsAtMs: ms, onList: false, progress: 0 })
+    }
+  }
+  return out
 }
 
 /**
@@ -204,14 +253,23 @@ export async function buildSeasonalHomeCards () {
 }
 
 /**
+ * This season's most popular shows that are airing (AniList's public search), cached by anilistClient.search.
+ * @returns {Promise<any[]>}
+ */
+async function publicAiringMedia () {
+  const res = await anilistClient.search({ method: 'Search', sort: 'POPULARITY_DESC', status: ['RELEASING'], season: currentSeason, year: currentYear, perPage: 30 })
+  return (res?.data?.Page?.media || []).filter((media) => media?.id && media.format !== 'MUSIC')
+}
+
+/**
  * This season's most popular shows that are airing (AniList's public search), as cards without progress: the signed-out Airing
- * section. Home hides its own "Popular This Season" row then (the same list).
+ * section, sorted chronologically by next air time so the "Today + Airing next" timeline stays in order.
  * @returns {Promise<import('./types.js').MissedCard[]>}
  */
 async function publicAiringCards () {
-  const res = await anilistClient.search({ method: 'Search', sort: 'POPULARITY_DESC', status: ['RELEASING'], season: currentSeason, year: currentYear, perPage: 30 })
-  return (res?.data?.Page?.media || [])
-    .filter((media) => media?.id && media.format !== 'MUSIC')
+  const medias = await publicAiringMedia()
+  return medias
     // No progress to count signed out: nothing reads as "behind".
     .map((media) => { const aired = resolveLatestAired(media); return toCard(media, aired, aired) })
+    .sort(sortByAirThenBehind)
 }

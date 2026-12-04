@@ -22,6 +22,7 @@ async function storageQuota (directory) {
 
 let heartbeatId
 let clientGeneration = 0
+let activeLocalFile = null
 function setHeartBeat() {
   clearInterval(heartbeatId)
   heartbeatId = setInterval(() => ipcRenderer.send('webtorrent-heartbeat'), 500)
@@ -40,6 +41,9 @@ ipcRenderer.on('main-heartbeat', async (event, settings) => {
   // newest request gets a worker; otherwise two live clients can both emit File#done events.
   if (generation !== clientGeneration) return
   globalThis.client = new TorrentClient(ipcRenderer, storageQuota, 'node', settings)
+  if (activeLocalFile) {
+    globalThis.client.openLocalFile?.(activeLocalFile)
+  }
 })
 ipcRenderer.on('torrent:reload', async () => {
   const generation = ++clientGeneration
@@ -52,4 +56,13 @@ ipcRenderer.on('torrent:reload', async () => {
   // settling. Its reload continuation must not restart a heartbeat for the obsolete client.
   if (generation !== clientGeneration) return
   setHeartBeat()
+})
+globalThis.clearActiveLocalFile = () => {
+  activeLocalFile = null
+}
+ipcRenderer.on('local:open', (_event, file) => {
+  activeLocalFile = file
+  if (globalThis.client && !globalThis.client.destroyed) {
+    globalThis.client.openLocalFile?.(file)
+  }
 })

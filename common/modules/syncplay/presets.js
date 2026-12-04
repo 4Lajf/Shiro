@@ -7,6 +7,18 @@ export const DEFAULT_SYNCPLAY_SERVERS = [
 ]
 
 /**
+ * Format host + port, re-bracketing bare IPv6 addresses so URLs and reconnect fields stay valid.
+ * @param {string} host
+ * @param {number} [port]
+ */
+export function formatServerAddress (host, port = 8997) {
+  const h = String(host || '').trim()
+  const p = Number(port) || 8997
+  if (!h) return ''
+  return h.includes(':') && !h.startsWith('[') ? `[${h}]:${p}` : `${h}:${p}`
+}
+
+/**
  * @param {string} raw
  * @returns {{ host: string, port: number, value: string } | null}
  */
@@ -15,11 +27,18 @@ export function parseServerAddress (raw) {
   if (!s) return null
   // host:port or [ipv6]:port
   let host = s
-  let port = 8999
+  let port = 8997
+  const ipv6 = s.match(/^\[([^\]]+)\](?::(\d{1,5}))?$/)
+  if (ipv6) {
+    host = ipv6[1].trim()
+    port = ipv6[2] ? Number(ipv6[2]) : 8997
+    if (!host) return null
+    return { host, port, value: `[${host}]:${port}` }
+  }
   const m = s.match(/^(.*?):(\d{1,5})$/)
   if (m) {
     host = m[1].trim()
-    port = Number(m[2]) || 8999
+    port = Number(m[2]) || 8997
   }
   if (!host) return null
   return { host, port, value: `${host}:${port}` }
@@ -48,7 +67,7 @@ export function mergeServerList (custom = []) {
 }
 
 /**
- * Saved history only — every entry is deletable.
+ * Saved history only; every entry is deletable.
  * @param {string[]} custom
  */
 export function mergeStringList (custom = []) {

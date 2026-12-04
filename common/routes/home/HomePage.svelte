@@ -1,16 +1,30 @@
 <script>
   import HomeSection from '@/routes/home/components/HomeSection.svelte'
+  import ReleasesHomeSection from '@/routes/home/components/ReleasesHomeSection.svelte'
   import Banner from '@/components/banner/Banner.svelte'
   import SeasonalSections from '@/routes/home/components/SeasonalSections.svelte'
   import Helper from '@/modules/providers/helper.js'
   import { anilistClient, currentSeason, currentYear } from '@/modules/providers/anilist/anilist.js'
   import { settings } from '@/modules/settings.js'
   import { manager as _manager } from '@/modules/sections.js'
+  import { homeHeroOverlay } from '@/modules/navigation.js'
   import { writable } from 'simple-store-svelte'
-  import { onDestroy } from 'svelte'
+  import { onMount, onDestroy } from 'svelte'
   import { status } from '@/modules/networking.js'
 
   const manager = _manager
+  let scroller = null
+
+  function syncHeroOverlay () {
+    homeHeroOverlay.set((scroller?.scrollTop || 0) < 48)
+  }
+
+  onMount(() => {
+    syncHeroOverlay()
+  })
+  onDestroy(() => {
+    homeHeroOverlay.set(false)
+  })
 
   const bannerData = writable(getTitles())
   // Refresh the banner every 5 minutes while Home is shown; the page is re-created on every visit, so the timer stops with it.
@@ -25,7 +39,7 @@
   }))
 
   async function getTitles(refresh) {
-    const res = anilistClient.search({ method: 'Search', ...(settings.value.adult === 'hentai' && settings.value.hentaiBanner ? { genre: ['Hentai'] } : {}), sort: 'TRENDING_DESC', perPage: 50, onList: false, ...(settings.value.adult !== 'hentai' || !settings.value.hentaiBanner ? { season: currentSeason } : {}), year: currentYear, status_not: 'NOT_YET_RELEASED' })
+    const res = anilistClient.search({ method: 'Search', ...(settings.value.adult === 'hentai' && settings.value.hentaiBanner ? { genre: ['Hentai'] } : {}), sort: 'TRENDING_DESC', perPage: 50, ...(settings.value.adult !== 'hentai' || !settings.value.hentaiBanner ? { season: currentSeason } : {}), year: currentYear, status_not: 'NOT_YET_RELEASED' })
     if (refresh) {
       const renderData = await res
       bannerData.set(Promise.resolve(renderData))
@@ -34,29 +48,46 @@
   }
 
   // Rows the Seasonal sections above already show: its Continue Watching (signed in), and signed out its Airing, which is the
-  // season's popular shows that are airing (no two rows with the same list).
-  const replaced = new Set(Helper.hasList() ? ['Continue Watching'] : ['Popular This Season'])
+  // season's popular shows that are airing (no two rows with the same list). All Time Popular is retired from Home.
+  const replaced = new Set(['All Time Popular', Helper.hasList() ? 'Continue Watching' : 'Popular This Season'])
 
-  const isPreviousRSS = (i) => {
-    let index = i - 1
-    while (index >= 0) {
-      if (!manager.sections[index]?.hide) return manager.sections[index]?.isRSS ?? false
-      else if ((index - 1 >= 0) && manager.sections[index - 1]?.isRSS) return true
-      index--
-    }
-    return false
-  }
+  // Merge Subbed Releases + Dubbed Releases into one row behind a remembered Sub/Dub switch when both are present.
+  $: subReleases = manager.sections.find((s) => s?.title === 'Subbed Releases' && !s.hide)
+  $: dubReleases = manager.sections.find((s) => s?.title === 'Dubbed Releases' && !s.hide)
+  $: mergeReleases = !!(subReleases && dubReleases)
+  $: singleRelease = !mergeReleases ? (subReleases || dubReleases || null) : null
+  $: hasSlottedReleases = !!(mergeReleases || singleRelease)
+
+  $: isSkipped = (section) => !section || section.hide || replaced.has(section.title) || (hasSlottedReleases && (section.title === 'Subbed Releases' || section.title === 'Dubbed Releases'))
 </script>
 
-<div class='h-full w-full overflow-y-scroll root overflow-x-hidden'>
+<div class='h-full w-full overflow-y-scroll root overflow-x-hidden' bind:this={scroller} on:scroll={syncHeroOverlay}>
   <Banner data={$bannerData} />
-  <!-- One Home for everyone (owner 2026-11-10): the banner, the Seasonal sections, then the original's rows. -->
-  <SeasonalSections />
-  <div class='d-flex flex-column h-full w-full mt-15'>
-    {#each manager.sections as section, i (i)}
-      {#if !section.hide && !replaced.has(section.title)}
-        <svelte:component this={section.component || HomeSection} bind:opts={section} index={i} lastEpisode={isPreviousRSS(i)}/>
-      {/if}
-    {/each}
+  <div class='home-body'>
+    <!-- One Home for everyone (owner 2026-11-10): the banner, adaptive top sections (Today / Continue Watching / New episodes), then discovery rows. -->
+    <SeasonalSections hasReleases={hasSlottedReleases}>
+      <svelte:fragment slot='releases'>
+        {#if mergeReleases}
+          <ReleasesHomeSection subSection={subReleases} dubSection={dubReleases} index={0} />
+        {:else if singleRelease}
+          <svelte:component this={singleRelease.component || HomeSection} bind:opts={singleRelease} index={0} />
+        {/if}
+      </svelte:fragment>
+    </SeasonalSections>
+    <div class='d-flex flex-column h-full w-full mt-15'>
+      {#each manager.sections as section, i (i)}
+        {#if !isSkipped(section)}
+          <svelte:component this={section.component || HomeSection} bind:opts={section} index={i} />
+        {/if}
+      {/each}
+    </div>
   </div>
 </div>
+
+<style>
+  @media (min-width: 769px) {
+    .home-body {
+      padding-left: var(--sidebar-minimised);
+    }
+  }
+</style>

@@ -6,31 +6,120 @@
   import { HOVER_TEXTS } from '../texts.generated.js'
 
   export let state = 'words'
+  let filter = ''
   const STATES = [
     { id: 'words', label: `With words (${HOVER_TEXTS.filter((h) => h.text).length})` },
     { id: 'made', label: `Made at run time (${HOVER_TEXTS.filter((h) => !h.text).length})` }
   ]
-  $: rows = HOVER_TEXTS.filter((h) => (state === 'words' ? !!h.text : !h.text))
+  $: baseRows = HOVER_TEXTS.filter((h) => (state === 'words' ? !!h.text : !h.text))
+  $: q = filter.trim().toLowerCase()
+  $: rows = q
+    ? baseRows.filter((h) => (h.text || h.madeBy || '').toLowerCase().includes(q) || (h.file || '').toLowerCase().includes(q))
+    : baseRows
 </script>
 
 <SceneShell title='Hover texts' hint='Every hover text in the app, with the file it is written in, as of the last run of collectTexts.mjs.' states={STATES} {state} onState={(id) => { state = id }}>
-  <div class='h-full overflow-y-auto px-15 pb-20'>
-    {#each rows as h, i (h.file + ':' + i)}
-      <div class='kit-row d-flex align-items-start'>
-        {#if h.text}
-          <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 mr-10 flex-shrink-0' use:hoverTip={h.text}>Open</button>
-        {/if}
-        <div class='min-w-0'>
-          <div>{h.text ?? `From ${h.madeBy}`}</div>
-          <div class='where'>{h.kind} · {h.file}</div>
+  <div class='kit-wrap h-full d-flex flex-column overflow-hidden'>
+    <div class='kit-bar d-flex align-items-center justify-content-between'>
+      <input type='search' class='kit-search' placeholder='Filter hover texts or files…' aria-label='Filter hover texts' bind:value={filter} />
+      <span class='kit-count'>{rows.length} of {baseRows.length}</span>
+    </div>
+    <div class='kit-frame flex-grow-1 overflow-y-auto'>
+      {#each rows as h, i (h.file + ':' + i)}
+        <div class='kit-row d-flex align-items-start'>
+          {#if h.text}
+            <button type='button' class='kit-action-btn flex-shrink-0' use:hoverTip={h.text}>Open</button>
+          {/if}
+          <div class='min-w-0 flex-grow-1'>
+            <div class='row-text'>{h.text ?? `From ${h.madeBy}`}</div>
+            <div class='where'>{h.kind} · {h.file}</div>
+          </div>
         </div>
-      </div>
-    {/each}
+      {/each}
+    </div>
   </div>
 </SceneShell>
 
 <style>
-  .kit-row { padding: 0.7rem 0; border-top: 0.1rem solid hsla(0, 0%, 100%, 0.06); font-size: 1.3rem; }
-  .where { font-family: monospace; font-size: 1.1rem; color: hsla(0, 0%, 100%, 0.45); }
+  .kit-wrap {
+    padding: 1.4rem 2rem 2rem;
+    gap: 1rem;
+  }
+  .kit-bar {
+    gap: 1rem;
+    flex-shrink: 0;
+  }
+  .kit-search {
+    width: min(32rem, 100%);
+    height: 3.2rem;
+    padding: 0 1.1rem;
+    border-radius: 0.5rem;
+    border: 0.1rem solid rgba(255, 255, 255, 0.09);
+    background: rgba(255, 255, 255, 0.04);
+    color: #fff;
+    font-size: 1.25rem;
+    outline: none;
+  }
+  .kit-search:focus {
+    background: rgba(255, 255, 255, 0.07);
+    border-color: rgba(255, 255, 255, 0.2);
+  }
+  .kit-count {
+    font-size: 1.2rem;
+    color: rgba(232, 232, 234, 0.5);
+    font-variant-numeric: tabular-nums;
+  }
+  .kit-frame {
+    min-height: 0;
+    border-radius: 0.65rem;
+    border: 0.1rem solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.02);
+  }
+  .kit-row {
+    gap: 1rem;
+    padding: 0.9rem 1.2rem;
+    border-top: 0.1rem solid rgba(255, 255, 255, 0.05);
+    font-size: 1.3rem;
+    transition: background-color 0.12s ease;
+  }
+  .kit-row:first-child {
+    border-top: 0;
+  }
+  .kit-row:hover {
+    background: rgba(255, 255, 255, 0.035);
+  }
+  .kit-action-btn {
+    height: 2.7rem;
+    padding: 0 1rem;
+    border-radius: 0.45rem;
+    border: 0.1rem solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.06);
+    color: rgba(232, 232, 234, 0.9);
+    font-size: 1.2rem;
+    font-weight: 600;
+    cursor: pointer;
+    scale: 1 !important;
+    transform: none !important;
+    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  }
+  .kit-action-btn:hover {
+    background: rgba(255, 255, 255, 0.13);
+    border-color: rgba(255, 255, 255, 0.18);
+    color: #fff;
+  }
+  .kit-action-btn:focus:not(:focus-visible) {
+    outline: none;
+    box-shadow: none !important;
+  }
+  .row-text {
+    color: rgba(232, 232, 234, 0.9);
+    line-height: 1.4;
+  }
+  .where {
+    margin-top: 0.3rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 1.1rem;
+    color: rgba(232, 232, 234, 0.42);
+  }
   .min-w-0 { min-width: 0; }
 </style>

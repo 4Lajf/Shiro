@@ -3,7 +3,7 @@
 // The weeks without an episode are the delay banner's own reading (delayNoticeCore.js), checked here against the banner itself.
 // Run: node --experimental-default-type=module scripts/air-dates-selftest.mjs
 import assert from 'node:assert/strict'
-import { airDateRows, airDateWords, rowToOpenOn } from '../common/modules/seasonal/airDates.js'
+import { airDateRows, airDateWords, rowToOpenOn, aniZipAirTimes } from '../common/modules/seasonal/airDates.js'
 import { breakNoticeFrom, isBreakGap, skippedWeeks, SPLIT_GAP_DAYS } from '../common/modules/seasonal/delayNoticeCore.js'
 
 const DAY = 86_400
@@ -69,6 +69,114 @@ for (const [weeks, days] of [[1, 0], [2, 0], [1, 2], [3, 0], [2, -1]]) {
   assert.equal(!!banner, gap, `weeks ${weeks}, days ${days}: the banner follows isBreakGap`)
   assert.equal(rows.filter((r) => r.kind === 'none').length, gap ? skippedWeeks(nodes[2].airingAt * 1000, nodes[3].airingAt * 1000).length : 0)
   if (rows.some((r) => r.kind === 'none')) assert.ok(banner, 'a week the list calls empty is a break to the banner')
+}
+
+// Syoboi overlay: when AniList missed a break week, Syoboi shifts the episode and attaches the reason + announcement link.
+{
+  // AniList thinks ep 4 aired on Oct 24 (week 3); Syoboi says 10/24 is 放送休止 with official notice link, and ep 4 airs Oct 31.
+  const nodes = [node(1, 0), node(2, 1), node(3, 2), node(4, 3)]
+  const now = node(3, 2).airingAt * 1000 + 3600_000
+  const syoboi = [
+    { chId: 15, st: node(1, 0).airingAt * 1000, count: 1, comment: '' },
+    { chId: 15, st: node(2, 1).airingAt * 1000, count: 2, comment: '' },
+    { chId: 15, st: node(3, 2).airingAt * 1000, count: 3, comment: '!10/24は放送休止 https://x.com/example_anime/status/123456' },
+    { chId: 15, st: node(4, 4).airingAt * 1000, count: 4, comment: '' }
+  ]
+  const rows = airDateRows(nodes, { now, syoboi })
+  assert.deepEqual(kinds(rows), ['1', '2', '3', 'none', '4*'])
+  assert.equal(rows[3].reason, 'Broadcast break')
+  assert.equal(rows[3].url, 'https://x.com/example_anime/status/123456')
+  assert.equal(rows[3].urlLabel, 'Announcement on X')
+}
+
+// Syoboi recap special on a break week AniList already knew about attaches "Recap special" + official notice link.
+{
+  const nodes = [node(1, 0), node(2, 1), node(3, 2), node(4, 4), node(5, 5)]
+  const syoboi = [
+    { chId: 19, st: node(3, 2).airingAt * 1000, count: 3, comment: '' },
+    { chId: 19, st: node(4, 3).airingAt * 1000, count: null, comment: '#1～#3総集編 https://example-anime.com/news/recap.html' },
+    { chId: 19, st: node(4, 4).airingAt * 1000, count: 4, comment: '' }
+  ]
+  const rows = airDateRows(nodes, { now: 0, syoboi })
+  assert.equal(rows[3].kind, 'none')
+  assert.equal(rows[3].reason, 'Recap special')
+  assert.equal(rows[3].url, 'https://example-anime.com/news/recap.html')
+  assert.equal(rows[3].urlLabel, 'Official notice')
+}
+
+// Syoboi unnumbered cast/MC special (no literal 特番 in comment, plus a YouTube stream link alongside the official notice).
+{
+  const nodes = [node(1, 0), node(2, 1), node(3, 2), node(4, 4), node(5, 5)]
+  const syoboi = [
+    { chId: 178, st: node(4, 3).airingAt * 1000, count: null, comment: 'https://www.youtube.com/@aniplex 出演：白石晴香、河野ひより MC：天津飯大郎 https://nama-anaru.com/news/?article_id=71767' }
+  ]
+  const rows = airDateRows(nodes, { now: 0, syoboi })
+  assert.equal(rows[3].kind, 'none')
+  assert.equal(rows[3].reason, 'Special broadcast')
+  assert.equal(rows[3].url, 'https://nama-anaru.com/news/?article_id=71767')
+  assert.equal(rows[3].urlLabel, 'Official notice')
+}
+
+// Syoboi sports preemption, intermediate-reason wording, and news-site link label.
+{
+  const nodes = [node(1, 0), node(2, 1), node(3, 2), node(4, 4)]
+  const syoboi = [
+    { chId: 15, st: node(3, 2).airingAt * 1000, count: 3, comment: '!10/24は野球中継のため放送休止 https://www.animatetimes.com/news/details.php?id=999' }
+  ]
+  const rows = airDateRows(nodes, { now: 0, syoboi })
+  assert.equal(rows[3].kind, 'none')
+  assert.equal(rows[3].reason, 'Sports broadcast')
+  assert.equal(rows[3].urlLabel, 'News article')
+}
+
+// Minor episode shifts on the first-run broadcast (sports overtime pushback, earlier slot with X notice); regional rebroadcast shifts ignored.
+{
+  const nodes = [node(1, 0), node(2, 1), node(3, 2), node(4, 3)]
+  const syoboi = [
+    { chId: 4, st: node(1, 0).airingAt * 1000, count: 1, comment: '' },
+    { chId: 4, st: node(2, 1).airingAt * 1000, count: 2, comment: '!サッカー中継延長のため15分の追加繰り下げ 地震情報テロップあり' },
+    { chId: 4, st: node(3, 2).airingAt * 1000, count: 3, comment: '!「ぱかライブTV\' #9」のため繰り上げ https://x.com/uma_musu/status/2123703272519401713' },
+    { chId: 4, st: node(4, 3).airingAt * 1000, count: 4, comment: '!地震速報テロップあり' },
+    // Secondary channel airing 3 days later with its own shift should not leak onto the first-run episode row.
+    { chId: 54, st: (node(4, 3).airingAt + 3 * DAY) * 1000, count: 4, comment: '!野球中継延長のため繰り下げ' }
+  ]
+  const rows = airDateRows(nodes, { now: 0, syoboi })
+  assert.equal(rows[1].reason, 'Pushed back 15m · soccer overtime')
+  assert.equal(rows[1].url, undefined)
+  assert.equal(rows[2].reason, 'Moved earlier')
+  assert.equal(rows[2].url, 'https://x.com/uma_musu/status/2123703272519401713')
+  assert.equal(rows[2].urlLabel, 'Announcement on X')
+  assert.equal(rows[3].reason, undefined, 'ticker-only comments and later regional rebroadcast shifts are ignored')
+}
+
+// AnimeSchedule fallback link (ignores generic "Delayed" text, keeps custom reason text if present).
+{
+  const nodes = [node(1, 0), node(2, 1), node(3, 2), node(4, 4)]
+  const delays = [{ episode: 4, route: 'psyren', text: 'Production delay' }]
+  const rows = airDateRows(nodes, { now: 0, delays })
+  assert.equal(rows[3].kind, 'none')
+  assert.equal(rows[3].reason, 'Production delay')
+  assert.equal(rows[3].url, 'https://animeschedule.net/anime/psyren')
+  assert.equal(rows[3].urlLabel, 'AnimeSchedule')
+}
+
+// ani.zip fallback air dates for older completed shows (preserves UTC time when present, marks YYYY-MM-DD as dateOnly).
+{
+  const mapped = aniZipAirTimes({
+    episodes: {
+      1: { airDateUtc: '2023-09-29T14:00:00Z', airDate: '2023-09-29' },
+      2: { airDate: '2023-10-06' },
+      S1: { airDate: '2023-09-29' }
+    }
+  })
+  assert.equal(mapped.length, 2)
+  assert.equal(mapped[0].episode, 1)
+  assert.equal(mapped[0].dateOnly, undefined)
+  assert.equal(mapped[1].episode, 2)
+  assert.equal(mapped[1].dateOnly, true)
+  const rows = airDateRows(mapped, { now: Date.now() })
+  assert.equal(rows[0].dateOnly, undefined)
+  assert.equal(rows[1].dateOnly, true)
 }
 
 console.log('air-dates selftest: PASS')

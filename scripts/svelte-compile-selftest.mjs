@@ -20,7 +20,7 @@ function * svelteFiles (dir) {
 
 const failed = []
 let count = 0
-for (const base of ['common', 'electron/src', 'capacitor/src', 'web/src']) {
+for (const base of ['common', 'electron/src', 'capacitor/src']) {
   let dir
   try { dir = statSync(join(root, base)).isDirectory() ? join(root, base) : null } catch { dir = null }
   if (!dir) continue

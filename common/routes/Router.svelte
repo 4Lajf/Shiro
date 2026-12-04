@@ -4,6 +4,7 @@
   import SettingsPage from '@/routes/settings/SettingsPage.svelte'
   import WatchTogether from '@/routes/w2g/WatchTogether.svelte'
   import WeekSchedulePage from '@/routes/seasonal/WeekSchedulePage.svelte'
+  import ContinueWatchingPage from '@/routes/seasonal/ContinueWatchingPage.svelte'
   import LibraryPage from '@/routes/library/LibraryPage.svelte'
   import Miniplayer from '@/components/Miniplayer.svelte'
   import SearchPage from '@/routes/search/SearchPage.svelte'
@@ -11,6 +12,8 @@
   import { search, key } from '@/modules/sections.js'
   import { page, modal, playPage } from '@/modules/navigation.js'
   import { pageFadeIn, pageFadeOut } from '@/modules/pageTransition.js'
+  import { syncplayState } from '@/modules/syncplay/session.js'
+  import { state as lobbyState } from '@/routes/w2g/WatchTogetherPage.svelte'
 
   export let statusTransition = false
 
@@ -21,12 +24,15 @@
   const playbackPaused = writable(true)
   const miniplayerShelved = writable(false)
 
+  $: hasMedia = !!($media && (Object.keys($media).length > 0))
+  $: hasWatchSession = !!($syncplayState?.connected || $syncplayState?.reconnecting || $lobbyState)
   $: visible = !$modal[modal.TORRENT_MENU] && !$modal[modal.NOTIFICATIONS] && !$modal[modal.PROFILE] && !$modal[modal.MINIMIZE_PROMPT] && !$modal[modal.TRAILER] && !$playPage && !$media?.display
-  $: miniplayer = ($media && (Object.keys($media).length > 0)) && (($page !== page.PLAYER && visible) || ($modal[modal.ANIME_DETAILS] && visible))
+  $: miniplayer = hasMedia && (($page !== page.PLAYER && visible) || ($modal[modal.ANIME_DETAILS] && visible))
+  $: showPlayerLayer = (hasMedia || (hasWatchSession && $page === page.PLAYER)) && !($playPage && $modal[modal.ANIME_DETAILS]) && (visible || ($page === page.PLAYER))
 </script>
 
 <div class='page-shell w-full h-full position-relative overflow-hidden'>
-  <div class='miniplayer-layer w-full h-full position-absolute overflow-hidden' class:invisible={!($media && (Object.keys($media).length > 0)) || ($playPage && $modal[modal.ANIME_DETAILS]) || (!visible && ($page !== page.PLAYER))}>
+  <div class='miniplayer-layer w-full h-full position-absolute overflow-hidden' class:invisible={!showPlayerLayer}>
     <Miniplayer active={miniplayer} bind:playbackPaused={$playbackPaused} bind:shelved={$miniplayerShelved} class='bg-dark-light rounded-10 {($page === page.PLAYER && !$modal[modal.ANIME_DETAILS]) ? `h-full` : ``}' >
       <MediaHandler {miniplayer} bind:playbackPaused={$playbackPaused} bind:miniplayerShelved={$miniplayerShelved} />
     </Miniplayer>
@@ -47,6 +53,8 @@
           <SearchPage search={search} key={key}/>
         {:else if $page === page.SCHEDULE}
           <WeekSchedulePage />
+        {:else if $page === page.CONTINUE_WATCHING}
+          <ContinueWatchingPage />
         {:else if $page === page.WATCH_TOGETHER}
           <WatchTogether />
         {:else if $page === page.TORRENT_MANAGER}

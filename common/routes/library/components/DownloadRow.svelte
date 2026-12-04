@@ -21,6 +21,7 @@
   import { eta, createListener } from '@/modules/util.js'
   import { notSharedWhy } from '@/modules/downloadCounts.js'
   import { noHover } from '@/modules/lib/noHover.js'
+  import { windowControls, windowFocusKeeper } from '@/modules/lib/windowFocus.js'
   import { WORDS } from '@/modules/plainWords.js'
   import { mediaCache } from '@/modules/cache.js'
   import { wrongEpisodeChanged, wrongMarksOf, markedWrong } from '@/modules/library/wrongEpisode.js'
@@ -33,6 +34,7 @@
   import { modal, page } from '@/modules/navigation.js'
   import { openEpisodePicker } from '@/modals/episode/EpisodePickerModal.svelte'
   import { declineRemovedTorrent, grabQueue } from '@/modules/seasonal/grab/client.js'
+  import { askConfirm } from '@/modules/confirmDialog.js'
   import { BESIDE_WORDS, besideRole } from '@/modules/seasonal/grab/besideRace.js'
   import { removedMarks, REMOVED_ROW_LINE, rowMarkedRemoved } from '@/modules/seasonal/grab/removedMarks.js'
 
@@ -42,6 +44,12 @@
   export let disableRescan = false
   /** Show seeders / ratio / up speed / etc. */
   export let showAdvanced = false
+  /** Whether this row is selected in the Downloads multi-selection. */
+  export let selected = false
+  /** Optional multi-select click handler: `(hash, event) => boolean` (true when click was handled as selection). */
+  export let onRowSelect = null
+  /** Optional bulk menu handler: `(hash, clientX, clientY) => boolean` (true when drawer opened a bulk menu). */
+  export let onBulkMenu = null
 
   $: infoHash = data?.infoHash
 
@@ -97,10 +105,16 @@
     untrack(infoHash, { destroyStore: false })
   }
 
-  function removeFromDisk () {
+  async function removeFromDisk () {
     if (!infoHash) return
     const label = data.name ? AnimeResolver.cleanFileName(data.name) : infoHash
-    if (typeof window !== 'undefined' && !window.confirm(`Delete the files of "${label}"? It is also removed from this list.`)) return
+    const confirmed = await askConfirm({
+      title: `Delete the files of "${label}"?`,
+      message: 'This also removes the download from this list.',
+      confirmLabel: 'Delete files',
+      danger: true
+    })
+    if (!confirmed) return
     declineRemovedTorrent(infoHash)
     untrack(infoHash, { destroyStore: true })
   }
@@ -145,12 +159,15 @@
 
   function onPointerDown (e) {
     if (e.button !== 0 || !infoHash || menuOpen) return
+    if (e.ctrlKey || e.metaKey || e.shiftKey) e.preventDefault()
     setPressed(true)
   }
 
-  /** Left-click unfolds the episodes (owner 2026-11-09: "Make clicking not pause but unfold the torrent"); pausing has its own button. */
-  function handleClick () {
-    if (!infoHash || menuOpen || !hasDetails) return
+  /** Left-click unfolds the episodes (owner 2026-11-09: "Make clicking not pause but unfold the torrent"); Ctrl/Shift selects rows. */
+  function handleClick (e) {
+    if (!infoHash || menuOpen) return
+    if (onRowSelect?.(infoHash, e)) return
+    if (!hasDetails) return
     episodesOpen = !episodesOpen
   }
 
@@ -166,6 +183,7 @@
   function openMenuFromButton (e) {
     if (!infoHash) return
     const rect = /** @type {HTMLElement} */ (e.currentTarget).getBoundingClientRect()
+    if (onBulkMenu?.(infoHash, rect.left, rect.bottom + 4)) return
     placeMenu(rect.left, rect.bottom + 4)
   }
 
@@ -203,6 +221,7 @@
     menuX = clientX
     menuY = clientY
     menuStack = [{ label: 'Options', items: menuItems }]
+    menuByKeys = openedByKeys()
     menuOpen = true
     await tick()
     ensureBody(menuLayerEl)
@@ -217,12 +236,39 @@
     e.preventDefault()
     e.stopPropagation()
     if (!infoHash) return
+    if (onBulkMenu?.(infoHash, e.clientX, e.clientY)) return
     placeMenu(e.clientX, e.clientY)
   }
 
   function closeMenu () {
     menuOpen = false
     menuStack = []
+  }
+
+  // A keyboard or a TV remote: the menu opens on its first item, and closed (Esc, Back, or a pick that stays on the page) it gives
+  // the focus back to what opened it; it fell to the page body, from where the remote had to find its way again (review of 3 Dec).
+  // Opened with a mouse, the focus stays where it was.
+  let menuByKeys = false
+  const menuFocus = windowFocusKeeper({
+    active: () => (document.activeElement === document.body ? null : document.activeElement),
+    frame: () => menuEl,
+    isOpen: () => menuOpen,
+    controls: (frame) => (menuByKeys ? windowControls(frame) : []),
+    later: (fn, ms) => tick().then(() => setTimeout(fn, ms))
+  })
+  $: menuFocus(menuOpen)
+
+  /** A TV, or a keyboard's focus on what opened the menu (a mouse's or a finger's focus is not :focus-visible). */
+  function openedByKeys () {
+    try {
+      return document.documentElement.classList.contains('tv') || matchMedia('(hover: none) and (pointer: none)').matches || !!document.activeElement?.matches(':focus-visible')
+    } catch { return false }
+  }
+
+  // Into or out of a submenu the focused item is drawn away: the focus goes to the first item now shown, not to the page body
+  // (review of 3 Dec).
+  function focusFirstItem () {
+    if (menuEl && !menuEl.contains(document.activeElement)) windowControls(menuEl)[0]?.focus({ preventScroll: true })
   }
 
   /** Esc closes the menu, as every other menu of the app does (owner 2026-11-01: "the context meni doesnt close on ESC"). Seen
@@ -237,8 +283,9 @@
   function runMenu (item) {
     if (item?.disabled || item?.type === 'separator') return
     if (item?.children?.length) {
+      const hadFocus = !!menuEl?.contains(document.activeElement)
       menuStack = [...menuStack, { label: item.label, items: item.children }]
-      tick().then(() => clampMenu(lastMenuX, lastMenuY))
+      tick().then(() => { clampMenu(lastMenuX, lastMenuY); if (hadFocus) focusFirstItem() })
       return
     }
     closeMenu()
@@ -250,8 +297,9 @@
       closeMenu()
       return
     }
+    const hadFocus = !!menuEl?.contains(document.activeElement)
     menuStack = menuStack.slice(0, -1)
-    tick().then(() => clampMenu(lastMenuX, lastMenuY))
+    tick().then(() => { clampMenu(lastMenuX, lastMenuY); if (hadFocus) focusFirstItem() })
   }
 
   // A paused or unfinished download can always be resumed: it is a download, and the seeding limit is about sharing. (Walk
@@ -287,7 +335,7 @@
     ...wrongMarks.map((mark) => ({ label: wrongMarks.length > 1 ? `${NOT_WRONG} (episode ${mark.episode})` : NOT_WRONG, close: true, onSelect: () => notWrongAfterAll({ ...mark, hash: infoHash }) })),
     { type: 'separator' },
     ...(infoHash ? [{ label: 'Remove from this list', close: true, onSelect: () => removeFromList() }] : []),
-    ...(infoHash ? [{ label: 'Delete the file', close: true, onSelect: () => removeFromDisk() }] : []),
+    ...(infoHash ? [{ label: 'Delete the file', danger: true, close: true, onSelect: () => removeFromDisk() }] : []),
     { type: 'separator' },
     ...(resolvedId && $mediaCache[resolvedId] ? [{ label: "Open the show's page", close: true, onSelect: () => viewMedia() }] : []),
     ...(!completed && !notLoaded && infoHash ? [{ label: WORDS.lookAgain, close: true, onSelect: () => reannounce(infoHash) }] : []),
@@ -309,7 +357,7 @@
   onDestroy(() => stopListener?.(false, true))
 
   $: progressPct = data.size && !data.missing_pieces ? Math.min(100, Math.max(0, (data.progress || 0) * 100)) : 0
-  $: progressLabel = data.size && !data.missing_pieces ? `${Math.floor(progressPct)}%` : '—'
+  $: progressLabel = data.size && !data.missing_pieces ? `${Math.floor(progressPct)}%` : '-'
   $: notShared = notSharedWhy(data, $settings.seedingLimit)
   // What this download is marked as not being ("Wrong episode"), read again when a mark changes.
   $: wrongMarks = ($wrongEpisodeChanged, infoHash ? wrongMarksOf(infoHash) : [])
@@ -335,20 +383,20 @@
           ? 'Downloading'
           : !(data.downloadSpeed || data.uploadSpeed) && data.eta > 1000 && data.eta < Infinity && data.progress < 1 && !settings.value.torrentStreamedDownload
             ? 'Looking for people who have it'
-            : data.name ? 'Stuck: nobody online has it' : '—'
+            : data.name ? 'Stuck: nobody online has it' : '-'
   $: fetching = !completed && (data.progress ?? 0) < 1
-  $: etaLabel = fetching && data.eta > 0 && data.eta < Infinity ? eta(new Date(Date.now() + data.eta)) : '—'
-  $: downLabel = fetching ? `${fastPrettyBytes(data.downloadSpeed || 0)}/s` : '—'
-  $: upLabel = completed ? '—' : `${fastPrettyBytes(data.uploadSpeed || 0)}/s`
+  $: etaLabel = fetching && data.eta > 0 && data.eta < Infinity ? eta(new Date(Date.now() + data.eta)) : '-'
+  $: downLabel = fetching ? `${fastPrettyBytes(data.downloadSpeed || 0)}/s` : '-'
+  $: upLabel = completed ? '-' : `${fastPrettyBytes(data.uploadSpeed || 0)}/s`
   /**
    * The trackers' seeder count, or a dash while it is not known (open work 3.15; owner R4: no made-up numbers). The engine gives 0
    * both before any tracker has answered and for a download no tracker lists, so 0 reads as a dash.
    * @param {unknown} total
    */
-  const trackerSeeders = (total) => (Number(total) > 0 ? String(Number(total)) : '—')
+  const trackerSeeders = (total) => (Number(total) > 0 ? String(Number(total)) : '-')
   $: ratioLabel = !completed && data.name
     ? `${(data.progress ? ((Math.ceil((data.ratio || 0) * 100) / 100)?.toFixed(2)) : '0.00')}`
-    : (data.incomplete && !data.missing_pieces ? '0.01' : '—')
+    : (data.incomplete && !data.missing_pieces ? '0.01' : '-')
   $: sizeLabel = fastPrettyBytes(data.size)
 
   /**
@@ -462,14 +510,19 @@
     }, infoHash)
   }
 
-  function dropRow (row) {
+  async function dropRow (row) {
     if (!infoHash) return
     const label = rowSaid(row)
     const last = wantedRows.length <= 1
-    const question = last
-      ? `Stop downloading ${label}? It is the last one left, so this download is removed from the list. Files already downloaded are kept.`
-      : `Stop downloading ${label}? Files already downloaded are kept.`
-    if (typeof window !== 'undefined' && !window.confirm(question)) return
+    const confirmed = await askConfirm({
+      title: `Stop downloading ${label}?`,
+      message: last
+        ? 'It is the last one left, so this download is removed from the list. Files already downloaded are kept.'
+        : 'Files already downloaded are kept.',
+      confirmLabel: 'Stop downloading',
+      danger: true
+    })
+    if (!confirmed) return
     if (last) declineRemovedTorrent(infoHash)
     // Every episode the file holds: a file of episodes 6 to 10 that is stopped is not fetched again for episode 7.
     else for (const episode of rowEpisodes(row)) declineRemovedTorrent(infoHash, { episode })
@@ -485,10 +538,12 @@
   tabindex='0'
   class='torrent-card'
   class:pressed={pressed}
+  class:selected={selected}
   class:not-reactive={menuOpen}
   class:current={current}
   class:option={!!infoHash}
   class:pointer={!!infoHash && hasDetails}
+  data-selected={selected ? 'true' : undefined}
   aria-expanded={hasDetails ? episodesOpen : undefined}
   use:click={handleClick}
   on:pointerdown={onPointerDown}
@@ -496,7 +551,7 @@
   on:keydown={(e) => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault()
-      handleClick()
+      handleClick(e)
     }
   }}
 >
@@ -530,7 +585,7 @@
         <span class='title-text'>{anilistClient.title($mediaCache[resolvedId])}</span>
         {#if data.name}<span class='file-text'>{AnimeResolver.cleanFileName(data.name)}</span>{/if}
       {:else}
-        <span class='title-text'>{(data.name && AnimeResolver.cleanFileName(data.name)) || '—'}</span>
+        <span class='title-text'>{(data.name && AnimeResolver.cleanFileName(data.name)) || '-'}</span>
       {/if}
     </span>
     {#if canSetPriority && currentPriority !== 'normal'}
@@ -545,11 +600,12 @@
     <!-- Focusable when it has a reason to tell, so a keyboard or a TV remote can read it (hoverTip.js shows a hover text on focus).
          And it answers its own click and Enter with that reason, on a PC too (owner 2026-11-13: "Shown on click or press
          everywhere, like the countdown line"): the row around it does not open or close for that click (tipPress.js). -->
+    <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
     <span class='row-stat status' class:tells={!!notShared} title={notShared || undefined} tabindex={notShared ? 0 : undefined} data-tip-own-click={notShared ? '' : undefined}>{statusLabel}</span>
     <span class='row-stat speed'>{downLabel}</span>
     <span class='row-stat eta'>{etaLabel}</span>
     <!-- Keeps a click or Enter on these buttons from also unfolding the row. -->
-    <div class='react-{infoHash} menu-slot' class:d-none={!infoHash} role='presentation' on:click|stopPropagation on:keydown|stopPropagation>
+    <div class='react-{infoHash} menu-slot' class:d-none={!infoHash} role='presentation' on:click|stopPropagation on:keydown={(e) => { if (!e.key.startsWith('Arrow')) e.stopPropagation() }}>
       {#if canPause || canResume}
         <button type='button' class='menu-btn' title={canPause ? 'Pause' : isPausedState ? 'Resume' : WORDS.startSharing} aria-label={canPause ? 'Pause' : 'Resume'} on:click={togglePaused}>
           <svelte:component this={canPause ? Pause : Play} size='1.5rem' />
@@ -583,7 +639,7 @@
   {/if}
 
   {#if wholePackFallback}
-    <div class='row-detail' on:click|stopPropagation on:keydown|stopPropagation role='presentation'>
+    <div class='row-detail' on:click|stopPropagation on:keydown={(e) => { if (!e.key.startsWith('Arrow')) e.stopPropagation() }} role='presentation'>
       <p class='episode-warning'>
         {OTHER_FILES_WORDS.couldNotTell}
       </p>
@@ -591,12 +647,12 @@
   {/if}
 
   {#if hasEpisodeList && episodesOpen}
-    <div class='row-detail' on:click|stopPropagation on:keydown|stopPropagation role='presentation'>
+    <div class='row-detail' on:click|stopPropagation on:keydown={(e) => { if (!e.key.startsWith('Arrow')) e.stopPropagation() }} role='presentation'>
       <ul class='episode-list'>
         {#each episodeRows as row (row.index != null ? `i${row.index}` : `h${row.fileHash}`)}
           <li class='episode-row' class:skipped={!row.wanted} title={row.name}>
             <span class='episode-name'>{epLabel(row)}</span>
-            <span class='episode-size text-muted'>{row.size ? fastPrettyBytes(row.size) : '—'}</span>
+            <span class='episode-size text-muted'>{row.size ? fastPrettyBytes(row.size) : '-'}</span>
             <span class='episode-track'>
               <span class='episode-fill' class:done={row.done} style='width: {Math.round((row.wanted ? row.progress : 0) * 100)}%'></span>
             </span>
@@ -656,7 +712,7 @@
   {/if}
 
   {#if otherFiles.length && episodesOpen}
-    <div class='row-detail' on:click|stopPropagation on:keydown|stopPropagation role='presentation'>
+    <div class='row-detail' on:click|stopPropagation on:keydown={(e) => { if (!e.key.startsWith('Arrow')) e.stopPropagation() }} role='presentation'>
       <OtherFiles files={otherFiles} more={data.otherFilesMore} bring={(index, confirmed) => bringFile(infoHash, index, confirmed === true)} leave={(index) => leaveFile(infoHash, index)} />
     </div>
   {/if}
@@ -666,7 +722,7 @@
       <span><span class='adv-label'>Size</span> {sizeLabel}</span>
       <span><span class='adv-label'>Sent back</span> {ratioLabel}{#if data.name && !completed}<span class='adv-label adv-after'>{ratioType(data.ratio || 0, data.progress)}</span>{/if}</span>
       <span><span class='adv-label'>Upload speed</span> {upLabel}</span>
-      <span><span class='adv-label'>Seeders</span> {completed ? '—' : `${data.numSeeders || 0}`}{#if !completed}<span class='adv-label adv-after'>of {trackerSeeders(data.totalSeeders)}</span>{/if}</span>
+      <span><span class='adv-label'>Seeders</span> {completed ? '-' : `${data.numSeeders || 0}`}{#if !completed}<span class='adv-label adv-after'>of {trackerSeeders(data.totalSeeders)}</span>{/if}</span>
     </div>
   {/if}
 </div>
@@ -682,7 +738,7 @@
     >
       {#if menuDepth > 1}
         <button type='button' class='card-menu-item menu-back' on:click={menuBack}>
-          <ChevronLeft size='1.4rem' class='mr-5' />
+          <ChevronLeft size='1.8rem' class='menu-icon' />
           {menuStack[menuDepth - 1]?.label || 'Back'}
         </button>
         <div class='menu-sep'></div>
@@ -691,13 +747,13 @@
         {#if item.type === 'separator'}
           <div class='menu-sep'></div>
         {:else}
-          <button type='button' class='card-menu-item' disabled={item.disabled} on:click={() => runMenu(item)}>
+          <button type='button' class='card-menu-item' class:danger={item.danger} disabled={item.disabled} on:click={() => runMenu(item)}>
             <span class='menu-item-label'>{item.label}</span>
             {#if item.value}
-              <span class='menu-item-value text-muted'>{item.value}</span>
+              <span class='menu-item-value'>{item.value}</span>
             {/if}
             {#if item.children?.length}
-              <ChevronRight size='1.4rem' class='menu-chevron' />
+              <ChevronRight size='1.8rem' class='menu-chevron' />
             {/if}
           </button>
         {/if}
@@ -728,12 +784,20 @@
   .torrent-card.current {
     background: rgba(255, 255, 255, 0.06);
   }
+  /* Plain lighter fill for selected rows (owner 2026-11-02: "prefer just plain highlights", no coloured bar or glow). */
+  .torrent-card.selected {
+    background: rgba(255, 255, 255, 0.13);
+  }
+  .torrent-card.selected:hover {
+    background: rgba(255, 255, 255, 0.17);
+  }
   .row-line {
     display: flex;
     align-items: center;
     gap: 0.8rem;
     min-height: 4rem;
     font-size: 1.3rem;
+    user-select: none;
   }
   .row-toggle,
   .row-toggle-spacer {
@@ -874,6 +938,22 @@
     background: rgba(255, 255, 255, 0.08);
     color: #fff;
   }
+  /* A finger: Pause, More and the fold arrow are as large as the app's other touch buttons (22 and 17 pixels on a phone; the fold
+     arrow was still 31 pixels, review of 3 Dec). A phone's row has the room: its name is on a line of its own. */
+  @media (pointer: coarse) {
+    .menu-btn {
+      width: 4.2rem;
+      height: 4.2rem;
+    }
+    .menu-slot {
+      gap: 0.4rem;
+    }
+    .row-toggle,
+    .row-toggle-spacer {
+      width: 4.2rem;
+      height: 4.2rem;
+    }
+  }
   .row-detail {
     display: flex;
     flex-direction: column;
@@ -982,82 +1062,61 @@
     background: rgba(255, 255, 255, 0.08);
     color: #fff;
   }
-  .menu-layer {
-    position: fixed;
-    inset: 0;
-    z-index: 100000;
-  }
-  .menu-backdrop {
-    position: absolute;
-    inset: 0;
-    border: 0;
-    background: transparent;
-    padding: 0;
-  }
-  .card-menu {
-    position: fixed;
-    z-index: 100001;
-    /* Its own width, as the episode menu's: opened at the ⋮ button by the window's right edge, a width left to the space beside it
-       shrank the menu to its minimum and kept it there once moved left, so a long row took two lines (8.75). Never wider than the
-       window less the 8 px clampMenu keeps each side. */
-    width: max-content;
-    min-width: 26rem;
-    max-width: min(34rem, calc(100vw - 16px));
-    padding: 0.4rem 0;
-    border-radius: var(--tip-radius);
-    background: var(--tip-bg);
-    border: var(--tip-border);
-    box-shadow: var(--tip-shadow);
-  }
-  .card-menu-item {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    width: 100%;
-    border: 0;
-    background: transparent;
-    color: #e8e8ea;
-    padding: 0.75rem 1.2rem;
-    font-size: 1.3rem;
-    text-align: left;
-    cursor: pointer;
-    scale: 1 !important;
-  }
-  .card-menu-item:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.08);
-    scale: 1 !important;
-  }
-  .card-menu-item:disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
-  }
-  .menu-item-label {
-    flex: 1;
-    min-width: 0;
-  }
-  .menu-item-value {
-    flex-shrink: 0;
-    font-size: 1.2rem;
-  }
-  .menu-chevron {
-    flex-shrink: 0;
-    opacity: 0.55;
-  }
-  .menu-back {
-    font-weight: 600;
-  }
-  .mr-5 {
-    margin-right: 0.35rem;
-  }
-  .menu-sep {
-    height: 0.1rem;
-    margin: 0.35rem 0;
-    background: var(--tip-divider);
-  }
   @media (max-width: 720px) {
     .row-track,
     .row-stat.status {
       display: none;
     }
   }
+  /* A phone: the name takes a line of its own, lined up with the row's other text, and the numbers and buttons go under it; on one
+     line with them it was cut to three letters (look of 3 Dec). */
+  @media (max-width: 575px) {
+    .row-line {
+      flex-wrap: wrap;
+      row-gap: 0.2rem;
+    }
+    .row-name {
+      order: -1;
+      flex: 1 0 100%;
+      padding-left: 2.8rem;
+    }
+  }
+  /* A phone: two even lines, the name with room above it, and under it the state, the numbers and the buttons at the right edge;
+     the fixed desktop columns pushed the buttons onto a third line and hid whether a row was paused or sharing (look of 3 Dec). */
+  @media (max-width: 575px) {
+    .row-line {
+      padding: 0.6rem 0;
+    }
+    .row-name {
+      padding-left: 0;
+    }
+    .row-toggle-spacer {
+      display: none;
+    }
+    .row-stat.pct,
+    .row-stat.speed,
+    .row-stat.eta {
+      width: auto;
+      text-align: left;
+    }
+    .row-stat.status {
+      display: block;
+      width: auto;
+      white-space: nowrap;
+    }
+    .menu-slot {
+      margin-left: auto;
+    }
+    /* A row with episodes: its fold arrow sits before the name on the first line, so the second holds only the numbers and
+       the buttons (the arrow there pushed Pause and More onto a third line; look of 3 Dec). */
+    .row-toggle {
+      order: -2;
+    }
+    /* The name takes the rest of the line beside the fold arrow and its gap (the larger touch arrow too; review of 3 Dec). */
+    .row-toggle ~ .row-name {
+      flex: 1 1 calc(100% - 5rem);
+    }
+  }
+  /* A TV: the download rows read from a sofa (12.5 pixels at 960). */
+  :global(:root.tv) .row-line { font-size: 1.45rem; }
 </style>

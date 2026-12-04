@@ -43,11 +43,13 @@ function world (routes) {
 const answerFile = { episodes: { 5: { count: 1, releases: [{ btih: hex('f'), name: '[G] Show - 05 (1080p)', size: 100, nyaa: 11, seeders: 7, source: ['nyaa', 'animetosho'] }] } } }
 
 try {
-  await ok('on unless turned off', () => {
+  await ok('off by default with no releaseIndexUrl; on only when releaseIndexUrl is configured and not turned off', () => {
     assert.equal(SHIRU_SOURCE_KEY, 'shiru')
-    assert.equal(shiruSourceEnabled({ extensionsNew: {} }), true)
-    assert.equal(shiruSourceEnabled({ extensionsNew: { shiru: { enabled: true } } }), true)
-    assert.equal(shiruSourceEnabled({ extensionsNew: { shiru: { enabled: false } } }), false)
+    assert.equal(shiruSourceEnabled({ extensionsNew: {} }), false)
+    assert.equal(shiruSourceEnabled({ releaseIndexUrl: '', extensionsNew: { shiru: { enabled: true } } }), false)
+    assert.equal(shiruSourceEnabled({ releaseIndexUrl: 'https://index.test', extensionsNew: {} }), true)
+    assert.equal(shiruSourceEnabled({ releaseIndexUrl: 'https://index.test', extensionsNew: { shiru: { enabled: true } } }), true)
+    assert.equal(shiruSourceEnabled({ releaseIndexUrl: 'https://index.test', extensionsNew: { shiru: { enabled: false } } }), false)
   })
 
   await ok('the index answered: its rows are the listing; the main process has no search to ask', async () => {
@@ -55,7 +57,7 @@ try {
     const got = await servedItems(T)
     assert.equal(got.via, 'index')
     assert.deepEqual(got.items.map((r) => [r.infoHash[0], r.seeders, r.animetoshoListed, r.trusted]), [['f', 7, true, false]])
-    assert.deepEqual(calls.index.filter((c) => c !== 'GET /latest.json'), ['GET /anime/anilist/70/5.json'], 'only the index is asked')
+    assert.deepEqual(calls.index.filter((c) => c !== 'GET /latest.json' && c !== 'GET /site.json'), ['GET /anime/anilist/70/5.json'], 'only the index is asked')
     assert.deepEqual([SEASONAL.searchNyaa, SEASONAL.searchAnimetosho], [undefined, undefined], 'no search channel on the bridge')
   })
 
@@ -179,9 +181,9 @@ try {
   await ok('extensions (owner 2026-11-03): never beside the built-in source, either way; with it off their rows come unranked', async () => {
     const { canEnableSource, installedExtensionsMayRun, enabledInstalledExtensions } = await import('../common/modules/extensions/sourceConflict.js')
     const { extensionModalView } = await import('../common/modules/extensions/extensionResults.js')
-    const on = { extensionsNew: { shiru: { enabled: true }, 'ext/one': { enabled: false } } }
-    const both = { extensionsNew: { shiru: { enabled: true }, 'ext/one': { enabled: true } } }
-    const off = { extensionsNew: { shiru: { enabled: false }, 'ext/one': { enabled: true } } }
+    const on = { releaseIndexUrl: 'https://index.test', extensionsNew: { shiru: { enabled: true }, 'ext/one': { enabled: false } } }
+    const both = { releaseIndexUrl: 'https://index.test', extensionsNew: { shiru: { enabled: true }, 'ext/one': { enabled: true } } }
+    const off = { releaseIndexUrl: 'https://index.test', extensionsNew: { shiru: { enabled: false }, 'ext/one': { enabled: true } } }
     assert.equal(canEnableSource('ext/one', on).ok, false, 'an extension is refused while Shiru is on')
     assert.equal(canEnableSource('ext/one', on).blockedBy, 'shiru')
     assert.equal(canEnableSource('shiru', off).ok, false, 'and Shiru is refused while an extension is on')
@@ -204,7 +206,7 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 0))
     assert.deepEqual([got.via, got.items.length], ['index', 0])
     assert.ok(calls.index.includes('POST /requests'), 'the miss request fired')
-    assert.deepEqual(calls.index.filter((c) => !c.startsWith('GET /anime/') && c !== 'POST /requests' && c !== 'GET /latest.json'), [], 'nothing else asked')
+    assert.deepEqual(calls.index.filter((c) => !c.startsWith('GET /anime/') && c !== 'POST /requests' && c !== 'GET /latest.json' && c !== 'GET /site.json'), [], 'nothing else asked')
   })
 
   await ok('the index unreachable: the status says outage and nothing is listed (the server\'s error, never a local search)', async () => {

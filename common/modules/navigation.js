@@ -9,9 +9,29 @@ const debug = Debug('ui:history')
 export const files = writable([])
 /** @type {import('simple-store-svelte').Writable<boolean>} */
 export const drawerOpen = writable(false)
+/** The close of a page's own side panel (Library's show panel on a phone or a TV), set by the page while the panel is open: Android's
+ * Back closes it before it leaves the page, as it closes the More menu (look of 3 Dec).
+ * @type {import('simple-store-svelte').Writable<null | (() => void)>} */
+export const sidePanelClose = writable(null)
+
+/** Callbacks returning true when the player route should remain reachable even without an open video (e.g. Syncplay / Watch Together). */
+const playerKeepAlives = new Set()
+/** @param {() => boolean} predicate */
+export function registerPlayerKeepAlive (predicate) {
+  playerKeepAlives.add(predicate)
+}
+function hasActivePlayerSession () {
+  if (files?.value?.length > 0) return true
+  for (const fn of playerKeepAlives) {
+    try { if (fn()) return true } catch {}
+  }
+  return false
+}
 
 /** The settings tab to open next (its name, e.g. 'Seasonal'); the settings page selects it and clears this. */
 export const requestedSettingsTab = writable('')
+/** True while Home is scrolled near the top so the desktop left sidebar goes transparent over the full-bleed hero. */
+export const homeHeroOverlay = writable(false)
 
 /**
  * @typedef {Object} PageStore
@@ -49,6 +69,7 @@ export const requestedSettingsTab = writable('')
  * @property {string} TORRENT_MENU
  * @property {string} TRAILER
  * @property {string} DELETE_FILES
+ * @property {string} CONFIRM_DIALOG
  * @property {string} EPISODE_PICKER
  * @property {string} ANIME_DETAILS
  */
@@ -69,6 +90,7 @@ export const page = (() => {
     HOME: 'home',
     SEARCH: 'search',
     SCHEDULE: 'schedule',
+    CONTINUE_WATCHING: 'continue_watching',
     SETTINGS: 'settings',
     PLAYER: 'player',
     TORRENT_MANAGER: 'torrent_manager',
@@ -175,6 +197,14 @@ export const modal = (() => {
       priority: 8,
       get siblings () {
         return []
+      }
+    },
+    /** App-wide confirmation dialog (`common/components/ConfirmDialog.svelte`). Keeps underlying modals open while confirming. */
+    CONFIRM_DIALOG: {
+      id: 'confirm_dialog',
+      priority: 1,
+      get siblings () {
+        return [MODALS.MINIMIZE_PROMPT, MODALS.UPDATE_PROMPT, MODALS.FILE_EDITOR, MODALS.FILE_MANAGER, MODALS.NOTIFICATIONS, MODALS.PROFILE, MODALS.TORRENT_MENU, MODALS.TRAILER, MODALS.DELETE_FILES, MODALS.EPISODE_PICKER, MODALS.ANIME_DETAILS]
       }
     },
     EPISODE_PICKER: {
@@ -324,6 +354,10 @@ class HistoryManager {
         return
       } else if (drawerOpen.value) {
         drawerOpen.set(false)
+        return
+      } else if (sidePanelClose.value && !modal.length) {
+        // Back closes Library's side panel before leaving the page; a window open over it (Delete files?) is closed first, by goBack.
+        sidePanelClose.value()
         return
       }
 
@@ -576,7 +610,7 @@ class HistoryManager {
    * @param {{parentPage?: string}} state Object containing optional parentPage to restore
    */
   restoreParents(state) {
-    if (state.parentPage && page.value !== state.parentPage && !(state.parentPage === 'player' && (!files?.value || files?.value?.length === 0))) {
+    if (state.parentPage && page.value !== state.parentPage && !(state.parentPage === 'player' && !hasActivePlayerSession())) {
       this.setIgnoreNext(() => page.set(state.parentPage))
       debug('Restoring parent page', state.parentPage)
     }
@@ -598,7 +632,7 @@ class HistoryManager {
    */
   restorePage(value, back = false) {
     debug('restorePage called', value, back)
-    if (value === 'player' && (!files?.value || files?.value?.length === 0)) back ? this.goBack(true) : this.goForward(true)
+    if (value === 'player' && !hasActivePlayerSession()) back ? this.goBack(true) : this.goForward(true)
     else {
       this.resetModals()
       this.setIgnoreNext(() => page.set(value))

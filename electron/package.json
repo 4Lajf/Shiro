@@ -13,7 +13,7 @@
     "dev": "pnpm run start",
     "web:watch": "webpack serve",
     "web:build": "cross-env NODE_ENV=production webpack build --module-parser-javascript-exports-presence error",
-    "electron:start": "electron ./build/main.js",
+    "electron:start": "cross-env ELECTRON_DISABLE_SECURITY_WARNINGS=true electron ./build/main.js",
     "build": "pnpm run web:build && electron-builder",
     "electron:build": "electron-builder",
     "publish": "pnpm run web:build && electron-builder -p always"

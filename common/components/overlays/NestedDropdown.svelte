@@ -1,5 +1,5 @@
 <script>
-  import { onDestroy } from 'svelte'
+  import { onDestroy, onMount, tick } from 'svelte'
   import { click } from '@/modules/lib/click.js'
   import { fadeIn, fadeOut, baseFontSize } from '@/modules/util.js'
   import { ChevronLeft, ChevronRight } from 'lucide-svelte'
@@ -28,6 +28,8 @@
   export let items = []
   /** Optional label shown in the root panel header. */
   export let title = ''
+  /** @type {string | undefined} The button's own hover text, so a TV remote that focuses the button shows its name like the buttons beside it (review of 4 Dec). */
+  export let triggerTitle = undefined
   /** @type {'auto'|'top'|'bottom'|'left'|'right'} */
   export let direction = 'auto'
   /** @type number */
@@ -52,15 +54,22 @@
   const CARET_GAP = .375
   const CARET_HEIGHT = 1
   const ANIMATION_MS = 200
-  $: HEADER_HEIGHT = compact ? 3.4 : 6
+  $: HEADER_HEIGHT = compact ? 4.4 : 6
 
   let isSliding = false
   let stack = []
   let depth = 0
+  let headerDepth = 0
   let panelEl
+  let portEl
   let trackEl
   let triggerWrapEl
+  let activeAnimation = null
+  let activeRaf = 0
+  let activeObserver = null
   let listHeight = 0
+  /** The whole height (rem) of the level shown, however tall: the list scrolls only when this is more than the panel gives it. */
+  let naturalHeight = 0
   let headerHeight = 0
   let renderPanelHeight = panelHeight
   let renderPanelWidth = panelWidth
@@ -77,6 +86,9 @@
   let caretVertical = true
 
   $: syncStack(isOpen, items)
+  // The list scrolls only when it is taller than the room it has. A list that fits never shows a scrollbar: a row height that is
+  // not a whole pixel made the measured height a fraction short, and the scrollbar then took its width from the rows.
+  $: listFits = !isSliding && naturalHeight - renderPanelHeight < .05
 
   /**
    * Rebuilds the navigation stack from the updated items prop, re-deriving each
@@ -94,16 +106,52 @@
       rebuilt.push({ ...stack[i], items: match.children })
     }
     stack = rebuilt
+    if (depth > stack.length - 1) depth = stack.length - 1
+    if (headerDepth > stack.length - 1) headerDepth = stack.length - 1
+    // Rows that arrive or change while the menu is open (a show's videos still loading) are measured again: the panel kept the
+    // width and height of the rows it opened with, so a new longer row was cut and a new row made the list scroll.
+    tick().then(remeasure)
   }
+
+  /** Measures the open levels again and places the panel, after its rows changed. */
+  function remeasure() {
+    if (!isOpen || !panelEl || isSliding) return
+    contentWidth = 0
+    scrollbarCounted = false
+    for (let i = 0; i < stack.length; i++) measureContentWidth(i)
+    listHeight = measureListHeight(depth)
+    position()
+  }
+
+  const onResize = () => requestAnimationFrame(() => requestAnimationFrame(position))
 
   /** Opens or closes the dropdown. */
   function toggle() { isOpen ? close() : open() }
 
+  function cancelPendingTransition() {
+    if (activeObserver) {
+      activeObserver.disconnect()
+      activeObserver = null
+    }
+    if (activeRaf) {
+      cancelAnimationFrame(activeRaf)
+      activeRaf = 0
+    }
+    if (activeAnimation) {
+      try { activeAnimation.cancel() } catch {}
+      activeAnimation = null
+    }
+    isSliding = false
+  }
+
   /** Resets navigation state and opens the panel, then positions it relative to the trigger. */
   function open() {
+    cancelPendingTransition()
     stack = [{ label: title, items }]
     depth = 0
+    headerDepth = 0
     listHeight = 0
+    naturalHeight = 0
     headerHeight = 0
     contentWidth = 0
     scrollbarCounted = false
@@ -113,24 +161,34 @@
     const observer = new MutationObserver(() => {
       if (!panelEl) return
       observer.disconnect()
+      if (activeObserver === observer) activeObserver = null
       measureContentWidth(0)
       listHeight = measureListHeight(0)
       headerHeight = targetHeaderHeight(0)
       position()
     })
+    activeObserver = observer
     observer.observe(document.body, { childList: true, subtree: true })
 
     window.addEventListener('pointerdown', onOutsideClick, true)
     window.addEventListener('keydown', onEscapeKey, true)
-    window.addEventListener('resize', () => requestAnimationFrame(() => requestAnimationFrame(position)), true)
+    window.addEventListener('resize', onResize, true)
   }
 
   /** Closes the panel and removes all global event listeners. */
   function close() {
+    cancelPendingTransition()
+    // A keyboard or TV remote in the menu goes back to what opened it, not to nothing (Back/Escape left it on the page body, 3 Dec).
+    const hadFocus = !!panelEl?.contains(document.activeElement)
     isOpen = false
+    if (hadFocus) {
+      /** @type {HTMLElement | null | undefined} */
+      const target = triggerWrapEl?.tabIndex === -1 ? triggerWrapEl.querySelector("button:not([tabindex='-1']), a[href], input, [tabindex]:not([tabindex='-1'])") : triggerWrapEl
+      target?.focus({ preventScroll: true })
+    }
     window.removeEventListener('pointerdown', onOutsideClick, true)
     window.removeEventListener('keydown', onEscapeKey, true)
-    window.removeEventListener('resize', position, true)
+    window.removeEventListener('resize', onResize, true)
   }
 
   /**
@@ -154,7 +212,9 @@
     if (!trackEl) return 0
     const panels = trackEl.querySelectorAll(':scope > .nd-slide')
     const list = panels[stackIndex]?.querySelector('.nd-list')
-    return list ? Math.min(toRem(list.scrollHeight), panelHeight) : 0
+    // `scrollHeight` is a whole number of pixels and rows are not always: one pixel more, so the last row is never cut short.
+    naturalHeight = list ? toRem(list.scrollHeight + 1) : 0
+    return Math.min(naturalHeight, panelHeight)
   }
 
   /**
@@ -191,7 +251,7 @@
    */
   function measureScrollbar(list) {
     const probe = document.createElement('div')
-    probe.className = list.className
+    probe.className = list.className.replace(/\bnd-fits\b/, '')
     probe.style.cssText = 'position: absolute; visibility: hidden; width: 5rem; height: 1rem; max-height: 1rem; padding: 0;'
     probe.appendChild(document.createElement('div')).style.height = '3rem'
     list.parentElement?.appendChild(probe)
@@ -242,7 +302,7 @@
     // A short window caps the panel below `panelHeight` too, and the list then scrolls: the scrollbar needs the same room, or the
     // longest rows lose their ends ("Character PV (Wirbel V…" in the info page's video menu, owner 2026-11-04).
     const widthCapFor = (/** @type {number} */ height) => contentWidth
-      ? Math.min(panelWidth, contentWidth + (compact && !scrollbarCounted && listHeight - height > .01 ? scrollbarWidth : 0))
+      ? Math.min(panelWidth, contentWidth + (compact && !scrollbarCounted && naturalHeight - height >= .05 ? scrollbarWidth : 0))
       : panelWidth
 
     let openLeft, openTop
@@ -298,7 +358,11 @@
       caretStyle = openTop ? `left:${caretX}rem; bottom:-${CARET_HEIGHT}rem;` : `left:${caretX}rem; top:-${CARET_HEIGHT}rem;`
     }
 
-    if (trackEl) trackEl.style.transform = `translateX(${-(depth * renderPanelWidth)}rem)`
+    if (portEl) {
+      portEl.scrollLeft = 0
+      portEl.scrollTop = 0
+    }
+    if (trackEl && !isSliding) trackEl.style.transform = `translateX(${-(depth * renderPanelWidth)}rem)`
   }
 
   /**
@@ -306,42 +370,56 @@
    *
    * @param {DropdownItem} item
    */
-  function drillIn(item) {
+  async function drillIn(item) {
     if (isSliding || !item.children?.length) return
     const previousDepth = depth
-    stack = [...stack, { label: item.label, items: item.children }]
+    // A TV remote or keyboard in the menu moves on to the submenu's first row, and Back returns to the row that opened it: focus
+    // stayed on the row slid away to the left, so Up/Down did nothing (TV walk of 3 Dec). Which row opened it is kept on the level.
+    const hadFocus = !!panelEl?.contains(document.activeElement)
+    const opener = hadFocus ? slideItems(previousDepth).indexOf(/** @type {HTMLElement} */ (document.activeElement)) : -1
+    stack = [...stack, { label: item.label, items: item.children, opener }]
     const newDepth = stack.length - 1
     isSliding = true
 
-    const observer = new MutationObserver(() => {
-      const newPanel = trackEl?.querySelectorAll(':scope > .nd-slide')[newDepth]
-      if (!newPanel) return
-      observer.disconnect()
-      depth = newDepth
-      if (compact) {
-        measureContentWidth(newDepth)
-        position()
-      }
+    await tick()
+    if (!isOpen || !trackEl) {
+      isSliding = false
+      return
+    }
+    depth = newDepth
+    headerDepth = newDepth
+    if (compact) {
+      measureContentWidth(newDepth)
+      position()
+    }
 
-      animateTransition({
-        fromX: -(previousDepth * renderPanelWidth),
-        toX: -(newDepth * renderPanelWidth),
-        fromListHeight: listHeight,
-        toListHeight: measureListHeight(newDepth),
-        fromHeaderHeight: headerHeight,
-        toHeaderHeight: targetHeaderHeight(newDepth),
-        onComplete: () => isSliding = false
-      })
+    animateTransition({
+      fromX: -(previousDepth * renderPanelWidth),
+      toX: -(newDepth * renderPanelWidth),
+      fromListHeight: listHeight,
+      toListHeight: measureListHeight(newDepth),
+      fromHeaderHeight: headerHeight,
+      toHeaderHeight: targetHeaderHeight(newDepth),
+      onComplete: () => {
+        isSliding = false
+        position()
+        if (hadFocus && isOpen && depth === newDepth) focusRow(newDepth)
+      }
     })
-    observer.observe(trackEl, { childList: true })
   }
 
-  /** Pops the current submenu off the stack and animates the panel sliding back. */
-  function drillBack() {
+  /**
+   * Pops the current submenu off the stack and animates the panel sliding back.
+   *
+   * @param {boolean} [hadFocus] Whether a remote or keyboard was in the menu, so focus goes back to the row that opened the submenu.
+   */
+  function drillBack(hadFocus = !!panelEl?.contains(document.activeElement)) {
     if (isSliding || depth === 0) return
     const previousDepth = depth
+    const opener = stack[previousDepth]?.opener ?? -1
     const newDepth = depth - 1
     depth = newDepth
+    if (newDepth > 0 || title) headerDepth = newDepth
     isSliding = true
 
     animateTransition({
@@ -352,10 +430,39 @@
       fromHeaderHeight: headerHeight,
       toHeaderHeight: targetHeaderHeight(newDepth),
       onComplete: () => {
+        headerDepth = newDepth
         stack = stack.slice(0, newDepth + 1)
         isSliding = false
+        position()
+        // Before the submenu's rows are removed, so focus never drops to the page behind the menu.
+        if (hadFocus && isOpen && depth === newDepth) focusRow(newDepth, opener)
       }
     })
+  }
+
+  /**
+   * The rows of the level at the given stack index, in order.
+   *
+   * @param {number} stackIndex
+   * @returns {HTMLElement[]}
+   */
+  function slideItems(stackIndex) {
+    const slide = trackEl?.querySelectorAll(':scope > .nd-slide')[stackIndex]
+    return slide ? [...slide.querySelectorAll('.nd-item')] : []
+  }
+
+  /**
+   * Focuses the row at `index` of the level at the given stack index if it can take focus, else that level's first enabled row,
+   * else the Back button.
+   *
+   * @param {number} stackIndex
+   * @param {number} [index]
+   */
+  function focusRow(stackIndex, index = -1) {
+    const rows = slideItems(stackIndex)
+    /** @type {HTMLElement | null | undefined} */
+    const target = (rows[index]?.tabIndex === 0 ? rows[index] : rows.find(row => row.tabIndex === 0)) ?? panelEl?.querySelector('.nd-back')
+    target?.focus({ preventScroll: true })
   }
 
   /**
@@ -366,28 +473,47 @@
    * @param {{ fromX: number, toX: number, fromListHeight: number, toListHeight: number, fromHeaderHeight: number, toHeaderHeight: number, onComplete: function }} options
    */
   function animateTransition({ fromX, toX, fromListHeight, toListHeight, fromHeaderHeight, toHeaderHeight, onComplete }) {
+    if (!trackEl) {
+      listHeight = toListHeight
+      headerHeight = toHeaderHeight
+      onComplete?.()
+      return
+    }
+    if (activeAnimation) {
+      try { activeAnimation.cancel() } catch {}
+      activeAnimation = null
+    }
+    if (activeRaf) {
+      cancelAnimationFrame(activeRaf)
+      activeRaf = 0
+    }
     const animate = trackEl.animate(
       [{ transform: `translateX(${fromX}rem)` }, { transform: `translateX(${toX}rem)` }],
       { duration: ANIMATION_MS, easing: 'cubic-bezier(.25, 1, .5, 1)', fill: 'forwards' })
+    activeAnimation = animate
 
     const start = performance.now()
     /** @param {DOMHighResTimeStamp} now */
     const frame = (now) => {
+      if (!isOpen || !trackEl || activeAnimation !== animate) return
       const elapsed = Math.min((now - start) / ANIMATION_MS, 1)
       const eased = 1 - Math.pow(1 - elapsed, 3) // cubic-out matching the WAAPI curve above
       listHeight = fromListHeight + (toListHeight - fromListHeight) * eased
       headerHeight = fromHeaderHeight + (toHeaderHeight - fromHeaderHeight) * eased
       position()
-      if (elapsed < 1) requestAnimationFrame(frame)
-      else {
+      if (elapsed < 1) {
+        activeRaf = requestAnimationFrame(frame)
+      } else {
+        activeRaf = 0
         listHeight = toListHeight
         headerHeight = toHeaderHeight
-        animate.commitStyles?.()
-        animate.cancel()
+        trackEl.style.transform = `translateX(${toX}rem)`
+        try { animate.cancel() } catch {}
+        if (activeAnimation === animate) activeAnimation = null
         onComplete?.()
       }
     }
-    requestAnimationFrame(frame)
+    activeRaf = requestAnimationFrame(frame)
   }
 
   /**
@@ -452,22 +578,32 @@
       event.preventDefault()
       pick(item)
     } else if (event.key === 'ArrowRight' && item.children?.length) {
+      // Kept from the page's arrow handling too, or the remote's focus also moved and skipped the submenu's first row (3 Dec).
       event.preventDefault()
+      event.stopPropagation()
       drillIn(item)
     } else if (event.key === 'ArrowLeft' && depth !== 0) {
       event.preventDefault()
+      event.stopPropagation()
       drillBack()
     }
   }
 
   onDestroy(close)
+
+  // A trigger that is itself a control (a button in the slot) is the one focus stop: the wrapping button was a second one, so a TV
+  // remote stopped twice on the same quality menu (TV walk of 3 Dec). Its click still reaches the wrapper and opens the menu.
+  onMount(() => {
+    if (triggerWrapEl?.querySelector("button:not([tabindex='-1']), a[href], input, [tabindex]:not([tabindex='-1'])")) triggerWrapEl.tabIndex = -1
+  })
 </script>
 
-<button bind:this={triggerWrapEl} class='nd-trigger-wrap d-inline-flex align-items-center bg-transparent border-0 p-0 pointer h-full' use:click={toggle}>
+<button type='button' bind:this={triggerWrapEl} class='nd-trigger-wrap d-inline-flex align-items-center bg-transparent border-0 p-0 pointer h-full' title={triggerTitle} use:click={toggle}>
   <slot {isOpen} {toggle} />
 </button>
 
 {#if isOpen}
+  <!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
   <div
       bind:this={panelEl}
       class='nd-panel position-absolute z-10 cursor-default not-reactive'
@@ -478,7 +614,10 @@
       aria-label={stack[depth]?.label ?? title}
       in:fadeIn={{ startScale: .95, duration: 150 }}
       out:fadeOut={{ endScale: 1, duration: 120 }}
-      use:click|stopPropagation
+      on:click|stopPropagation
+      on:pointerup|stopPropagation
+      on:pointerleave|stopPropagation
+      on:keydown={(e) => { if (e.key === 'Enter') e.stopPropagation() }}
       on:contextmenu|stopPropagation>
     <div
         class='nd-caret position-absolute w-0 h-0 pointer-events-none'
@@ -491,19 +630,20 @@
     />
     <div class='nd-card w-full rounded-5 overflow-hidden mw-0 {$$restProps.class}' class:nd-compact={compact}>
       <div class='nd-header d-flex align-items-center overflow-hidden flex-shrink-0 mw-0 {compact ? `pr-10 pl-5` : `pr-20 pl-10`}' style='height: {headerHeight}rem; opacity: {headerHeight / HEADER_HEIGHT};'>
-        {#if depth !== 0}
-          <button class='nd-back d-flex align-items-center justify-content-center border-0 rounded-circle bg-transparent pointer flex-shrink-0 p-0' use:click={drillBack} title='Back' aria-label='Back' style='transform: scale({headerHeight / HEADER_HEIGHT});'>
-            <ChevronLeft size={compact ? '1.6rem' : '2rem'} strokeWidth='2.5' />
+        {#if headerDepth !== 0}
+          <!-- Back pressed with a remote or keyboard puts focus on the row that opened the submenu; a mouse click moves no focus (3 Dec). -->
+          <button type='button' class='nd-back d-flex align-items-center justify-content-center border-0 rounded-circle bg-transparent pointer flex-shrink-0 p-0' use:click={(e) => { const keyed = !!e?.currentTarget?.matches?.(':focus-visible'); e?.currentTarget?.blur?.(); drillBack(keyed) }} title='Back' aria-label='Back' style='transform: scale({headerHeight / HEADER_HEIGHT});'>
+            <ChevronLeft size={compact ? '1.8rem' : '2rem'} strokeWidth='2.5' />
           </button>
         {/if}
-        <span class='nd-title {compact ? `ml-5` : `font-size-18 ml-10`} font-weight-medium text-dropdown text-truncate flex-1 mw-0' style='transform: scaleY({headerHeight / HEADER_HEIGHT}); transform-origin: center center;'>{stack[depth]?.label ?? title}</span>
+        <span class='nd-title {compact ? `ml-5` : `font-size-18 ml-10`} font-weight-medium text-dropdown text-truncate flex-1 mw-0' style='transform: scaleY({headerHeight / HEADER_HEIGHT}); transform-origin: center center;'>{stack[headerDepth]?.label ?? title}</span>
       </div>
       <div class='nd-rule flex-shrink-0' style='opacity: {headerHeight / HEADER_HEIGHT};' />
-      <div class='nd-port overflow-hidden mw-0' style='height: {listHeight > renderPanelHeight ? renderPanelHeight : listHeight}rem;'>
+      <div bind:this={portEl} class='nd-port mw-0' style='height: {listHeight > renderPanelHeight ? renderPanelHeight : listHeight}rem;'>
         <div bind:this={trackEl} class='nd-track d-flex align-items-start will-transform' style='width: {stack.length * renderPanelWidth}rem;'>
           {#each stack as panel, panelIndex (panelIndex)}
             <div class='nd-slide flex-shrink-0 mw-0' style='width: {renderPanelWidth}rem;' aria-hidden={panelIndex !== depth ? true : undefined}>
-              <ul role='menu' class='nd-list overflow-y-auto overflow-x-hidden mw-0 py-5 m-0' class:sliding={isSliding}>
+              <ul role='menu' class='nd-list overflow-y-auto overflow-x-hidden mw-0 py-5 m-0' class:sliding={isSliding} class:nd-fits={listFits}>
                 {#each filterItems(panel.items) as item, itemIndex (item.type === 'separator' ? `separator-${itemIndex}` : `${item.label ?? 'item'}-${itemIndex}`)}
                   {#if item.type === 'separator'}
                     <li class='nd-separator my-5 mx-0' role='separator' />
@@ -553,7 +693,7 @@
                       <span class='nd-item-left d-flex flex-1 align-items-center mw-0 {item.labelCSS ? item.labelCSS : ``}'>
                         {#if item.icon}
                           <span class='nd-icon d-flex align-items-center justify-content-center flex-shrink-0 {compact ? `` : `w-20 h-20`}' aria-hidden='true'>
-                              <svelte:component this={item.icon} size={compact ? '1.4rem' : '2rem'} strokeWidth='2' />
+                              <svelte:component this={item.icon} size={compact ? '1.8rem' : '2rem'} strokeWidth='2' />
                           </span>
                         {/if}
                         <span class='nd-label {compact ? `` : `font-size-17`} text-dropdown text-truncate mw-0'>{item.label}</span>
@@ -564,7 +704,7 @@
                         {/if}
                         {#if item.children?.length}
                           <span class='nd-chevron d-flex align-items-center {item.valueCSS ? item.valueCSS : ``}' class:text-muted={!item.valueCSS} aria-hidden='true'>
-                            <ChevronRight size='1.5rem' strokeWidth='2' />
+                            <ChevronRight size={compact ? '1.8rem' : '1.5rem'} strokeWidth='2' />
                           </span>
                         {/if}
                       </span>
@@ -635,9 +775,19 @@
     background: var(--dm-dropdown-divider-bg-color);
   }
 
+  /* `overflow: clip` prevents Chromium focus/scrollIntoView from shifting `.nd-port.scrollLeft`
+     when an item inside a translated `.nd-slide` receives focus (which otherwise blanks the menu). */
+  .nd-port {
+    overflow: clip;
+  }
+
   .nd-list {
     list-style: none;
     max-height: var(--list-max-height);
+  }
+  /* A list that fits has no scrollbar at all. */
+  .nd-list.nd-fits {
+    overflow-y: hidden !important;
   }
   .nd-list.sliding::-webkit-scrollbar-track,
   .nd-list.sliding::-webkit-scrollbar-thumb {
@@ -666,6 +816,15 @@
     box-shadow: none !important;
     background: var(--dm-dropdown-item-bg-color-hover, hsla(var(--white-color-hsl), .07));
   }
+  /* On a TV the focused row also gets the focus ring: the faint fill alone was hard to see from a sofa. */
+  :global(:root.tv) .nd-item:focus-visible {
+    box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
+  }
+  @media (hover: none) and (pointer: none) {
+    .nd-item:focus-visible {
+      box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
+    }
+  }
   .nd-item.disabled {
     opacity: .34;
     cursor: default;
@@ -678,33 +837,44 @@
     gap: .8rem;
   }
 
-  /* `compact`: the app's menu sizing (`ShowContextMenu.svelte`). */
+  /* `compact`: shares the app's context menu sizing (`common/shiru.css` --ctx-menu-*). */
   .nd-compact {
-    border-radius: var(--tip-radius) !important;
+    border-radius: var(--ctx-menu-radius) !important;
   }
   .nd-compact .nd-list {
-    padding: .4rem 0 !important;
+    padding: var(--ctx-menu-padding) !important;
+    display: flex;
+    flex-direction: column;
+    gap: var(--ctx-menu-gap);
   }
   .nd-compact .nd-item {
     height: auto;
-    padding: .55rem 1rem;
-    font-size: 1.3rem;
+    min-height: var(--ctx-menu-item-min-height);
+    padding: var(--ctx-menu-item-padding);
+    border-radius: var(--ctx-menu-item-radius);
+    font-size: var(--ctx-menu-font-size);
+    font-weight: 500;
+    line-height: 1.3;
   }
   .nd-compact .nd-item-left {
-    gap: .55rem;
+    gap: var(--ctx-menu-item-gap);
   }
   .nd-compact .nd-item-right {
-    gap: .4rem;
+    gap: 0.6rem;
+  }
+  .nd-compact .nd-value {
+    font-size: var(--ctx-menu-hint-size);
+    font-weight: 400;
   }
   .nd-compact .nd-title {
-    font-size: 1.3rem;
+    font-size: var(--ctx-menu-font-size);
   }
   .nd-compact .nd-back {
-    width: 2.6rem;
-    height: 2.6rem;
+    width: 3.4rem;
+    height: 3.4rem;
   }
   .nd-compact .nd-separator {
-    margin: .35rem 0 !important;
+    margin: 0.45rem 0.6rem !important;
   }
 
   .nd-header {

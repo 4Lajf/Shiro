@@ -2,7 +2,7 @@
   import { click } from '@/modules/lib/click.js'
   import { writable } from 'simple-store-svelte'
   import { version } from '@/routes/settings/SettingsPage.svelte'
-  import { TriangleAlert, CloudAlert, ExternalLink, Flame, Sparkles, Info } from 'lucide-svelte'
+  import { TriangleAlert, CloudAlert, ExternalLink, Flame, Download, Info, X, ChevronDown, ChevronUp } from 'lucide-svelte'
   import { SUPPORTS } from '@/modules/support.js'
   import UpdatelogSk from '@/components/skeletons/UpdatelogSk.svelte'
   import SoftModal from '@/components/modals/SoftModal.svelte'
@@ -13,7 +13,6 @@
   import { createDeferred, uniqueStore } from '@/modules/util.js'
   import { COMMON } from '@/modules/bridge.js'
   import { toast } from 'svelte-sonner'
-  import { donatePressed } from '@/modules/forkNotice.js'
   import semver from 'semver'
 
   export const updateState = writable('up-to-date')
@@ -25,6 +24,59 @@
 
   const platformInfo = COMMON.getPlatformInfo()
   const manualInstall = platformInfo.manualInstall ?? false
+
+  /**
+   * Distills a release body down to the most relevant highlights for the compact update popup:
+   * drops noisy trailing sections ("New Contributors", "Full Changelog", checksums) and trims
+   * long lists past the top highlights, returning `{ summary, trimmed }` so the user can expand
+   * everything inline if desired.
+   * @param {string} raw
+   */
+  function summarizeNotes (raw) {
+    const full = String(raw || '').trim()
+    if (!full) return { summary: '', trimmed: false }
+    const lines = full.split(/\r?\n/)
+    const kept = []
+    let bullets = 0
+    let trimmed = false
+    const MAX_BULLETS = 8
+    for (const line of lines) {
+      const t = line.trim()
+      if (/^#{1,4}\s+(new contributors|full changelog|contributors|checksums?|sha\d*)\b/i.test(t) ||
+        /^\*\*full changelog\*\*/i.test(t)) {
+        trimmed = true
+        break
+      }
+      if (/^[-*+]\s+/.test(t) || /^\d+\.\s+/.test(t)) {
+        if (bullets >= MAX_BULLETS) {
+          trimmed = true
+          break
+        }
+        bullets++
+      }
+      kept.push(line)
+    }
+    while (kept.length && (/^#{1,6}\s+/.test(kept[kept.length - 1].trim()) || !kept[kept.length - 1].trim())) {
+      kept.pop()
+    }
+    const summary = kept.join('\n').trim()
+    return { summary: summary || full, trimmed: trimmed && summary.length < full.length }
+  }
+
+  /** @param {{ progress?: number }} v */
+  function progressOf (v) {
+    return Math.max(0, Math.min(100, Math.round(Number(v?.progress) || 0)))
+  }
+
+  /** @param {{ manualInstall?: boolean, android?: boolean, state?: string, updating?: boolean, progress?: number }} v */
+  function actionLabelOf (v) {
+    const pct = progressOf(v)
+    if (v?.manualInstall) return 'Download update'
+    if (v?.android && v?.state !== 'aborted') {
+      return !v.updating ? 'Download update' : (pct > 0 ? `Downloading ${pct}%` : 'Downloading…')
+    }
+    return !v?.updating ? 'Update now' : (pct > 0 ? `Updating ${pct}%` : 'Updating…')
+  }
 
   /**
    * Retrieves changelog data for a specific update version.
@@ -121,6 +173,8 @@
   $: !kit && ($updateState === 'up-to-date' || $updateState === 'downloading') && close()
   $: updating = false
   $: isNightlyVersion = view.version && semver.prerelease(view.version)
+  $: if (notesVersion) showAllNotes = false
+  let showAllNotes = false
   let updatePromise = createDeferred()
 
   /**
@@ -174,155 +228,606 @@
     updatePromise.reject()
   })
 
-  const deliveryText = 'This update was delivered directly from the GitHub release. If you originally downloaded this app from F-Droid or IzzyOnDroid, note that updating through this method bypasses the extra review and screening normally conducted by those platforms.'
+  const deliveryText = 'Delivered directly from GitHub releases. If you installed Shiru via F-Droid or IzzyOnDroid, updating here bypasses their screening.'
 </script>
 
-<SoftModal class='m-0 d-flex flex-column bg-very-dark scrollbar-none vp-md-wh-4-3 border-md w-full h-full rounded-md-10 p-md-mwh-safe-area' css='z-105 m-0 p-0 modal-soft-ellipse' innerCss='m-0 p-0' showModal={kit ? true : $modal[modal.UPDATE_PROMPT]} close={() => {}} id={kit ? 'kit_update_prompt' : modal.UPDATE_PROMPT}>
-  <div class='update-header bg-very-dark px-20 px-md-40 mt-md-15 mb-1 pb-15 border-bottom' class:mt-15={!view.android}>
-    <div class='text-muted w-full mt-20 mt-md-0'>
-      <div class='d-flex align-items-center mb-10'>
-        <Sparkles class='mr-15 text-white' size='3.6rem' strokeWidth='2'/>
-        <div class='update-container'>
-          <h3 class='font-weight-bold text-white font-scale-34 mb-0 d-flex align-items-center'>Update Available</h3>
-          <div class='d-flex mt-5'>
-            <span class='font-scale-18 text-muted'>v{view.version}</span>
-            <span class='badge nightly-badge ml-15 d-none align-items-center justify-content-center font-weight-semi-bold text-white font-scale-12' class:d-flex={isNightlyVersion}>
-              <Flame size='1.4rem' class='mr-5'/>
-              <span class=''>NIGHTLY</span>
-            </span>
-          </div>
-        </div>
-      </div>
-      {#await notesOf(notesVersion)}
-        <div class='skeloader rounded w-120 h-20 bg-ske'/>
-      {:then changelog}
-        {#if changelog?.entry}
-          <div class='font-size-14 text-muted'>{windowsDate(changelog.entry.date) || new Date(changelog.entry.date).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</div>
+<SoftModal class='update-popup m-0 d-flex flex-column' overflowY='auto' css='z-105 m-0 p-0 update-scrim' innerCss='m-0 p-0' showModal={kit ? true : $modal[modal.UPDATE_PROMPT]} close={() => close(false)} id={kit ? 'kit_update_prompt' : modal.UPDATE_PROMPT}>
+  <div class='update-shell d-flex flex-column'>
+    <div class='update-head d-flex align-items-center'>
+      <span class='update-icon flex-shrink-0' class:nightly={isNightlyVersion}>
+        {#if isNightlyVersion}
+          <Flame size='1.8rem' />
+        {:else}
+          <Download size='1.8rem' />
         {/if}
-      {:catch}
-        <div class='skeloader rounded w-120 h-20 bg-ske'/>
-      {/await}
-    </div>
-  </div>
-  {#await notesOf(notesVersion)}
-    <UpdatelogSk {deliveryText} />
-  {:then changelog}
-    {@const isLesser = changelog?.preVersion && semver.lt(view.current, changelog.preVersion)}
-    <div class='pt-20 px-20 px-md-40 overflow-y-auto'>
-      {#if isNightlyVersion}
-        <div class='nightly-box mb-5 p-15 rounded-2 d-flex align-items-start'>
-          <TriangleAlert class='mr-10 flex-shrink-0' size='2rem' />
-          <div>
-            <strong class='d-block mb-5'>Nightly Build</strong>
-            <div>This pre-release version may contain experimental features and bugs, use at your own risk. {!semver.prerelease(view.current) ? 'You are currently on a stable release, once updated you will not be able to downgrade.' : ''}</div>
-            <div class='mt-10' class:d-none={!isLesser}>It looks like you're upgrading from an earlier version, consider checking out the <span class='custom-link' use:click={() => COMMON.openURI('https://github.com/4Lajf/Shiru/releases')}>previous release notes</span></div>
-          </div>
+      </span>
+      <div class='update-head-meta flex-1 min-w-0'>
+        <div class='d-flex align-items-center update-title-row'>
+          <h3 class='update-title mb-0'>Update available</h3>
+          {#if isNightlyVersion}
+            <span class='nightly-badge'>Nightly</span>
+          {/if}
         </div>
-      {/if}
-      <div class='info-box mb-5 p-15 rounded-2 d-none align-items-start' class:d-flex={!isNightlyVersion && isLesser}>
-        <Info class='mr-10 flex-shrink-0' size='2rem' />
-        <div class='upgrade-notice'>
-          <strong class='d-block mb-5'>Upgrade Notice</strong>
-          <span>It looks like you're upgrading from an earlier version, consider checking out the <span class='custom-link' use:click={() => COMMON.openURI('https://github.com/4Lajf/Shiru/releases')}>previous release notes</span>.</span>
+        <div class='update-sub d-flex align-items-center flex-wrap'>
+          <span class='version-flow'>
+            {#if view.current && view.current !== view.version}
+              v{view.current} <span class='version-arrow' aria-hidden='true'>→</span> <strong class='version-next'>v{view.version}</strong>
+            {:else}
+              <strong class='version-next'>v{view.version}</strong>
+            {/if}
+          </span>
+          {#await notesOf(notesVersion)}
+            <span class='sub-dot' aria-hidden='true'>·</span>
+            <span class='skeloader rounded date-sk bg-ske'></span>
+          {:then changelog}
+            {#if changelog?.entry?.date}
+              <span class='sub-dot' aria-hidden='true'>·</span>
+              <span>{windowsDate(changelog.entry.date) || new Date(changelog.entry.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+            {/if}
+          {/await}
         </div>
       </div>
-      {#if view.manualInstall}
-        <div class='manual-install-box p-15 rounded-2 d-flex align-items-start'>
-          <CloudAlert class='mr-10 flex-shrink-0' size='2rem' />
-          <div>
-            <strong class='d-block mb-5'>Manual Update Required</strong>
-            {#if view.platform.flatpak}
-              <div>This app is running as a Flatpak, automatic updates are not supported directly in the app. You can manually download and install the new version directly from the releases page.</div>
-            {:else if view.platform.platform === 'darwin'}
-              <div>Automatic updates are not supported on macOS at this time. You can manually download and install the new version directly from the releases page.</div>
+      {#if !kit}
+        <button type='button' class='update-close flex-shrink-0' aria-label='Close' title='Close' disabled={view.updating} on:click={() => close(false)}>
+          <X size='1.65rem' strokeWidth='2.3' />
+        </button>
+      {/if}
+    </div>
+
+    <div class='update-body flex-1 min-h-0 d-flex flex-column'>
+      {#await notesOf(notesVersion)}
+        <UpdatelogSk {deliveryText} />
+      {:then changelog}
+        {@const isLesser = changelog?.preVersion && semver.lt(view.current, changelog.preVersion)}
+        {@const parsed = summarizeNotes(changelog?.entry?.body)}
+
+        {#if isNightlyVersion}
+          <div class='notice-strip notice-warn d-flex align-items-start'>
+            <TriangleAlert class='notice-icon flex-shrink-0' size='1.55rem' />
+            <div class='min-w-0'>
+              <div class='notice-title'>Nightly pre-release</div>
+              <div class='notice-text'>
+                May contain experimental changes and bugs.{#if !semver.prerelease(view.current)}{' '}Once installed, you cannot downgrade back to stable.{/if}
+              </div>
+              {#if isLesser}
+                <div class='notice-text mt-4'>
+                  Upgrading from an earlier version — <button type='button' class='inline-link' on:click={() => COMMON.openURI('https://github.com/4Lajf/Shiru/releases')}>view previous releases</button>.
+                </div>
+              {/if}
+            </div>
+          </div>
+        {:else if isLesser}
+          <div class='notice-strip notice-info d-flex align-items-start'>
+            <Info class='notice-icon flex-shrink-0' size='1.55rem' />
+            <div class='min-w-0'>
+              <div class='notice-title'>Multiple versions behind</div>
+              <div class='notice-text'>
+                Some intermediate updates are skipped here. <button type='button' class='inline-link' on:click={() => COMMON.openURI('https://github.com/4Lajf/Shiru/releases')}>See all release notes</button>.
+              </div>
+            </div>
+          </div>
+        {/if}
+
+        {#if view.manualInstall}
+          <div class='notice-strip notice-manual d-flex align-items-start'>
+            <CloudAlert class='notice-icon flex-shrink-0' size='1.55rem' />
+            <div class='min-w-0'>
+              <div class='notice-title'>Manual download required</div>
+              <div class='notice-text'>
+                {#if view.platform.flatpak}
+                  Flatpak builds cannot self-update. Download and install the new release from GitHub.
+                {:else if view.platform.platform === 'darwin'}
+                  macOS builds cannot self-update yet. Download and install the new release from GitHub.
+                {:else}
+                  Download and install the new release directly from GitHub.
+                {/if}
+              </div>
+            </div>
+          </div>
+        {/if}
+
+        {#if parsed.summary || changelog?.nightlies?.length > 0}
+          <div class='notes-section d-flex flex-column min-h-0'>
+            <div class='notes-label-row d-flex align-items-center justify-content-between'>
+              <span class='notes-label'>What's new</span>
+              <!-- A TV cannot open a web page: the link is left out there, so it does not take a remote's first press (review of 4 Dec). -->
+              {#if changelog?.entry?.url && !SUPPORTS.isTV}
+                <button type='button' class='notes-ext-link d-inline-flex align-items-center' use:click={() => COMMON.openURI(changelog.entry.url)}>
+                  <span>Full changelog</span>
+                  <ExternalLink size='1.2rem' />
+                </button>
+              {/if}
+            </div>
+            <div class='notes-box'>
+              {#if parsed.summary}
+                <Changelog body={showAllNotes ? changelog.entry.body : parsed.summary} />
+              {/if}
+              {#if parsed.trimmed}
+                <button type='button' class='notes-more-btn d-inline-flex align-items-center' on:click={() => { showAllNotes = !showAllNotes }}>
+                  {#if showAllNotes}
+                    <ChevronUp size='1.3rem' />
+                    <span>Show highlights only</span>
+                  {:else}
+                    <ChevronDown size='1.3rem' />
+                    <span>Show all changes</span>
+                  {/if}
+                </button>
+              {/if}
+              {#if changelog?.nightlies?.length > 0}
+                <div class='nightly-divider'>Earlier nightly changes</div>
+                {#each changelog.nightlies as nightlyEntry}
+                  {#if nightlyEntry.body?.trim()}
+                    <Changelog body={nightlyEntry.body} />
+                  {/if}
+                {/each}
+              {/if}
+            </div>
+          </div>
+        {:else}
+          <div class='notes-empty d-flex align-items-center justify-content-between'>
+            <span>No release notes were included for v{view.version}.</span>
+            <!-- Left out on a TV, which cannot open a web page (review of 4 Dec). -->
+            {#if changelog?.entry?.url && !SUPPORTS.isTV}
+              <button type='button' class='notes-ext-link d-inline-flex align-items-center flex-shrink-0' use:click={() => COMMON.openURI(changelog.entry.url)}>
+                <span>View on GitHub</span>
+                <ExternalLink size='1.2rem' />
+              </button>
             {/if}
           </div>
-        </div>
-      {/if}
-      <hr class='my-20' class:d-none={!isNightlyVersion && !isLesser && !view.manualInstall}/>
-      <span>Consider <span class='custom-link' use:click={donatePressed}>donating on GitHub</span> to help support future Shiru development.</span>
-      <hr class='my-20'/>
-      {#if changelog?.entry?.body?.trim().length}
-        <div class='whats-new'>
-          <h4 class='font-weight-bold text-white mb-15'>What's New</h4>
-          <Changelog class='ml-10' body={changelog.entry.body} />
-        </div>
-      {/if}
-      {#if changelog?.nightlies?.length > 0}
-        <hr class='my-20'/>
-        <div class='nightly-changes'>
-          <h4 class='font-weight-bold text-white mb-15'>Nightly Changes</h4>
-          <div class='cumulative-changes ml-10'>
-            {#each changelog.nightlies as nightlyEntry}
-              {#if nightlyEntry.body?.trim()}
-                <Changelog body={nightlyEntry.body} />
-              {/if}
-            {/each}
-          </div>
-        </div>
-      {/if}
-      <div class='mt-10 mb-20'><span class='custom-link font-weight-bold d-flex' class:d-none={!changelog?.entry?.url} use:click={() => COMMON.openURI(changelog.entry.url)}>View on GitHub <ExternalLink class='ml-10' size='1.8rem' /></span></div>
-      <div class='mt-30 mb-20 font-italic' class:d-none={!view.android}>{deliveryText}</div>
+        {/if}
+
+        {#if view.android}
+          <div class='android-note'>{deliveryText}</div>
+        {/if}
+      {:catch}
+        <UpdatelogSk {deliveryText} />
+      {/await}
     </div>
-  {:catch}
-    <UpdatelogSk {deliveryText} />
-  {/await}
-  <div class='mt-auto border-top px-40'>
-    <div class='d-flex my-20 flex-column-reverse flex-md-row font-enlarge-14 gap-10'>
-      <button class='btn btn-close font-weight-bold rounded-2 w-full py-10 h-auto py-md-2 w-md-auto px-md-30' type='button' disabled={view.updating} on:click={() => close(true)}>Not now</button>
-      <button class='btn btn-secondary update-button position-relative overflow-hidden border-0 text-dark font-weight-bold ml-md-auto rounded-2 w-full py-10 h-auto py-md-2 w-md-auto px-md-30' type='button' disabled={view.updating} on:click={confirm} style={view.updating && view.progress > 0 ? `--update-progress: ${view.progress}%` : ''}>{view.manualInstall ? 'Manually Download' : view.android && view.state !== 'aborted' ? (!view.updating ? 'Download' : 'Downloading...') : (!view.updating ? 'Update' : 'Updating...')}</button>
+
+    <div class='update-foot d-flex align-items-center justify-content-between flex-wrap'>
+      <div class='foot-hint'>
+        {#if view.manualInstall}
+          Opens GitHub releases
+        {:else if view.android}
+          Downloads the APK installer
+        {:else if view.updating}
+          Shiru will restart when ready
+        {:else}
+          Ready to install on restart
+        {/if}
+      </div>
+      <div class='foot-actions d-flex align-items-center'>
+        <button class='dialog-btn dialog-btn-cancel' type='button' disabled={view.updating} on:click={() => close(true)}>Not now</button>
+        <!-- While an Android update downloads the close button and "Not now" are off (closing cannot stop the download), so the
+             progress button stays reachable and only marked as off: a remote's focus stays on it instead of on nothing; a press on it
+             does nothing then (review of 4 Dec). -->
+        <button
+          class='dialog-btn dialog-btn-primary position-relative overflow-hidden'
+          class:is-progress={view.updating && progressOf(view) > 0}
+          type='button'
+          disabled={view.updating && !view.android}
+          aria-disabled={view.updating && view.android ? 'true' : undefined}
+          on:click={confirm}
+          style={view.updating && progressOf(view) > 0 ? `--progress-pct: ${progressOf(view)}%` : ''}
+        >
+          <span class='btn-label'>{actionLabelOf(view)}</span>
+        </button>
+      </div>
     </div>
   </div>
 </SoftModal>
 
 <style>
-  @media (hover: hover) and (pointer: fine) {
-    .btn-close:hover {
-      background-color: var(--gray-color-light) !important;
-    }
+  :global(.update-scrim) {
+    background-color: hsla(0, 0%, 0%, 0.62) !important;
   }
-  .update-button::before {
-    content: '';
-    position: absolute;
-    z-index: -1;
-    top: 0;
-    left: 0;
-    height: 100%;
-    width: var(--update-progress, 0%);
-    border-radius: inherit;
-    background: var(--white-color-dim);
-    transition: width .3s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  :global(.update-popup) {
+    width: min(54rem, calc(100vw - 3.2rem));
+    max-height: min(76vh, 60rem);
+    border-radius: 0.75rem !important;
+    background: var(--dark-color-light, #202327) !important;
+    border: 0.1rem solid rgba(255, 255, 255, 0.1) !important;
+    box-shadow: 0 1.4rem 4rem rgba(0, 0, 0, 0.62);
+    overflow: hidden !important;
+  }
+  .update-shell {
+    max-height: min(76vh, 60rem);
+    min-height: 0;
+    white-space: normal;
+  }
+  .update-head {
+    gap: 1rem;
+    padding: 1.6rem 2rem 1.3rem;
+    border-bottom: 0.1rem solid rgba(255, 255, 255, 0.07);
+    flex-shrink: 0;
+  }
+  .update-icon {
+    color: #84d0ff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .update-icon.nightly {
+    color: #ffb067;
+  }
+  .update-title-row {
+    gap: 0.7rem;
+  }
+  .update-title {
+    font-size: 1.65rem;
+    font-weight: 700;
+    color: #fff;
+    line-height: 1.2;
   }
   .nightly-badge {
-    border: none;
-    letter-spacing: 0.08rem;
-    background: linear-gradient(135deg, var(--octonary-color), var(--nonary-color));
+    display: inline-flex;
+    align-items: center;
+    padding: 0.2rem 0.55rem;
+    border-radius: 0.35rem;
+    background: hsla(28, 86%, 54%, 0.16);
+    color: #ffb876;
+    font-size: 1rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    line-height: 1.1;
   }
-  .nightly-box {
-    background: color-mix(in srgb, var(--octonary-color) 10%, transparent);
-    border: 1px solid color-mix(in srgb, var(--octonary-color) 30%, transparent);
-    color: var(--quindenary-color);
+  .update-sub {
+    gap: 0.5rem;
+    margin-top: 0.3rem;
+    font-size: 1.22rem;
+    color: rgba(232, 232, 234, 0.58);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.3;
   }
-  .manual-install-box {
-    background: color-mix(in srgb, var(--quaternary-color) 10%, transparent);
-    border: 1px solid color-mix(in srgb, var(--quaternary-color) 30%, transparent);
+  .version-arrow {
+    padding: 0 0.25rem;
+    color: rgba(232, 232, 234, 0.36);
   }
-  .info-box {
-    background: color-mix(in srgb, var(--tertiary-color) 10%, transparent);
-    border: 1px solid color-mix(in srgb, var(--tertiary-color) 30%, transparent);
+  .version-next {
+    color: rgba(255, 255, 255, 0.92);
+    font-weight: 600;
   }
-  .update-header {
-    position: relative;
+  .sub-dot {
+    color: rgba(232, 232, 234, 0.3);
   }
-  .update-header::after {
+  .date-sk {
+    display: inline-block;
+    width: 7.5rem;
+    height: 1.2rem;
+  }
+  .update-close {
+    width: 3.2rem;
+    height: 3.2rem;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: rgba(232, 232, 234, 0.62);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    scale: 1 !important;
+    transform: none !important;
+    transition: background-color 0.14s ease, color 0.14s ease;
+  }
+  .update-close:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.09);
+    color: #fff;
+  }
+  .update-close:focus:not(:focus-visible) {
+    outline: none;
+    box-shadow: none !important;
+  }
+  .update-close:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+
+  .update-body {
+    padding: 1.5rem 2rem;
+    gap: 1.3rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .notice-strip {
+    gap: 0.85rem;
+    padding-bottom: 1.2rem;
+    border-bottom: 0.1rem solid rgba(255, 255, 255, 0.07);
+    font-size: 1.24rem;
+    line-height: 1.45;
+    flex-shrink: 0;
+  }
+  .notice-strip :global(.notice-icon) {
+    margin-top: 0.15rem;
+  }
+  .notice-title {
+    font-weight: 700;
+    color: #fff;
+    margin-bottom: 0.15rem;
+  }
+  .notice-text {
+    color: rgba(232, 232, 234, 0.72);
+  }
+  .notice-warn :global(.notice-icon) {
+    color: #ffb067;
+  }
+  .notice-info :global(.notice-icon) {
+    color: #7ccbfa;
+  }
+  .notice-manual :global(.notice-icon) {
+    color: #82d99b;
+  }
+  .inline-link {
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: #84d0ff;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    scale: 1 !important;
+    transform: none !important;
+  }
+  .inline-link:hover {
+    color: #b4e3ff;
+  }
+  .inline-link:focus:not(:focus-visible) {
+    outline: none;
+    box-shadow: none !important;
+  }
+
+  .notes-section {
+    gap: 0.75rem;
+    flex: 1 1 auto;
+  }
+  .notes-label-row {
+    gap: 1rem;
+    flex-shrink: 0;
+  }
+  .notes-label {
+    font-size: 1.12rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: rgba(232, 232, 234, 0.5);
+  }
+  .notes-ext-link {
+    gap: 0.4rem;
+    border: 0;
+    padding: 0.2rem 0.55rem;
+    margin: -0.2rem -0.55rem;
+    border-radius: 0.4rem;
+    background: transparent;
+    color: rgba(232, 232, 234, 0.65);
+    font-size: 1.18rem;
+    font-weight: 600;
+    cursor: pointer;
+    scale: 1 !important;
+    transform: none !important;
+    transition: background-color 0.12s ease, color 0.12s ease;
+  }
+  .notes-ext-link:hover {
+    background: rgba(255, 255, 255, 0.07);
+    color: #fff;
+  }
+  .notes-ext-link:focus:not(:focus-visible) {
+    outline: none;
+    box-shadow: none !important;
+  }
+  .notes-box {
+    max-height: 28rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 0.4rem;
+  }
+  .notes-box :global(.changelog) {
+    white-space: normal;
+    font-size: 1.28rem;
+    line-height: 1.48;
+    color: rgba(232, 232, 234, 0.84);
+  }
+  .notes-box :global(.changelog h1),
+  .notes-box :global(.changelog h2),
+  .notes-box :global(.changelog h3),
+  .notes-box :global(.changelog h4) {
+    font-size: 1.3rem;
+    font-weight: 700;
+    color: #fff;
+    margin: 1rem 0 0.35rem;
+    line-height: 1.3;
+  }
+  .notes-box :global(.changelog > :first-child) {
+    margin-top: 0;
+  }
+  .notes-box :global(.changelog ul),
+  .notes-box :global(.changelog ol) {
+    margin: 0 0 0.7rem;
+    padding-left: 1.7rem;
+  }
+  .notes-box :global(.changelog ul:last-child),
+  .notes-box :global(.changelog ol:last-child) {
+    margin-bottom: 0;
+  }
+  .notes-box :global(.changelog li) {
+    margin: 0 0 0.3rem;
+    padding: 0;
+  }
+  .notes-box :global(.changelog li:last-child) {
+    margin-bottom: 0;
+  }
+  .notes-box :global(.changelog p) {
+    margin: 0.35rem 0;
+  }
+  .notes-box :global(.changelog code) {
+    padding: 0.1rem 0.4rem;
+    border-radius: 0.3rem;
+    background: rgba(255, 255, 255, 0.07);
+    font-size: 1.15rem;
+  }
+  .notes-more-btn {
+    gap: 0.35rem;
+    margin-top: 0.8rem;
+    padding: 0.35rem 0.75rem;
+    border-radius: 0.45rem;
+    border: 0.1rem solid rgba(255, 255, 255, 0.09);
+    background: rgba(255, 255, 255, 0.045);
+    color: rgba(232, 232, 234, 0.78);
+    font-size: 1.18rem;
+    font-weight: 600;
+    cursor: pointer;
+    scale: 1 !important;
+    transform: none !important;
+    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  }
+  .notes-more-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+    border-color: rgba(255, 255, 255, 0.16);
+    color: #fff;
+  }
+  .notes-more-btn:focus:not(:focus-visible) {
+    outline: none;
+    box-shadow: none !important;
+  }
+  .nightly-divider {
+    margin: 1rem 0 0.5rem;
+    padding-top: 0.9rem;
+    border-top: 0.1rem solid rgba(255, 255, 255, 0.07);
+    font-size: 1.12rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: rgba(232, 232, 234, 0.5);
+  }
+  .notes-empty {
+    gap: 1rem;
+    padding: 0.2rem 0;
+    font-size: 1.26rem;
+    color: rgba(232, 232, 234, 0.62);
+  }
+  .android-note {
+    font-size: 1.15rem;
+    line-height: 1.4;
+    color: rgba(232, 232, 234, 0.5);
+  }
+
+  .update-foot {
+    gap: 0.8rem 1.2rem;
+    padding: 1.25rem 2rem;
+    border-top: 0.1rem solid rgba(255, 255, 255, 0.07);
+    flex-shrink: 0;
+  }
+  .foot-hint {
+    font-size: 1.18rem;
+    color: rgba(232, 232, 234, 0.5);
+  }
+  .foot-actions {
+    gap: 0.75rem;
+    margin-left: auto;
+  }
+  .dialog-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 3.4rem;
+    padding: 0 1.45rem;
+    border-radius: 0.5rem;
+    border: 0.1rem solid transparent;
+    font-size: 1.32rem;
+    font-weight: 600;
+    line-height: 1;
+    cursor: pointer;
+    scale: 1 !important;
+    transform: none !important;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
+  }
+  .dialog-btn:focus:not(:focus-visible) {
+    outline: none;
+    box-shadow: none !important;
+  }
+  .dialog-btn:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+  /* The Android progress button, reachable while it is off, looks as off as a disabled one (review of 4 Dec). */
+  .dialog-btn[aria-disabled='true'] {
+    opacity: 0.55;
+    cursor: default;
+  }
+  .dialog-btn-cancel {
+    background: rgba(255, 255, 255, 0.07);
+    border-color: rgba(255, 255, 255, 0.08);
+    color: rgba(232, 232, 234, 0.9);
+  }
+  .dialog-btn-cancel:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.13);
+    border-color: rgba(255, 255, 255, 0.15);
+    color: #fff;
+  }
+  .dialog-btn-primary {
+    background: hsl(204, 72%, 44%);
+    border-color: hsla(204, 88%, 68%, 0.35);
+    color: #fff;
+  }
+  /* No hover look on the Android progress button while it is off (review of 4 Dec). */
+  .dialog-btn-primary:hover:not(:disabled, [aria-disabled='true']) {
+    background: hsl(204, 76%, 50%);
+    border-color: hsla(204, 92%, 74%, 0.5);
+    color: #fff;
+  }
+  .dialog-btn-primary.is-progress {
+    background: hsla(204, 58%, 32%, 0.55);
+    opacity: 1;
+  }
+  .dialog-btn-primary.is-progress::before {
     content: '';
     position: absolute;
-    bottom: -12px;
-    left: 0;
-    right: 0;
-    height: 1.4rem;
-    background: linear-gradient(to bottom, var(--dark-color-dim), transparent);
-    pointer-events: none;
+    inset: 0 auto 0 0;
+    width: var(--progress-pct, 0%);
+    background: hsl(204, 74%, 46%);
+    transition: width 0.25s ease;
+  }
+  .btn-label {
+    position: relative;
     z-index: 1;
+    font-variant-numeric: tabular-nums;
+  }
+  .min-w-0 { min-width: 0; }
+  .min-h-0 { min-height: 0; }
+  /* A finger: the window's buttons as tall as the app's other touch buttons (29 pixels). */
+  @media (pointer: coarse) {
+    .dialog-btn { height: var(--button-height, 3.4rem); }
+    /* The "Full changelog" link tall enough for a thumb, its words still centred (review of 4 Dec). */
+    .notes-ext-link { min-height: 3.6rem; }
+    /* The version line, the notes' heading, the links, the delivery note and the closing line at the phone's reading size;
+       "Full changelog" and "Show all changes" as tall as the other touch buttons (review of 4 Dec). */
+    .update-sub, .notes-label, .notes-ext-link, .notes-more-btn, .android-note, .foot-hint { font-size: 1.3rem; }
+    .notes-ext-link, .notes-more-btn { min-height: var(--button-height, 3.6rem); }
+  }
+  /* On a TV the notes' heading and its link are read from the sofa: at the TV's reading size (review of 4 Dec). */
+  :global(:root.tv) .notes-label, :global(:root.tv) .notes-ext-link { font-size: 1.4rem; }
+  @media (hover: none) and (pointer: none) {
+    .notes-label, .notes-ext-link { font-size: 1.4rem; }
+  }
+  /* On a TV the notes themselves at the TV's body size, and the version line, the notices, the delivery note, "Show all changes"
+     and the closing line at its reading size (review of 4 Dec). */
+  :global(:root.tv) .notes-box :global(.changelog), :global(:root.tv) .notes-box :global(.changelog h1),
+  :global(:root.tv) .notes-box :global(.changelog h2), :global(:root.tv) .notes-box :global(.changelog h3),
+  :global(:root.tv) .notes-box :global(.changelog h4), :global(:root.tv) .notes-empty { font-size: 1.4rem; }
+  :global(:root.tv) .update-sub, :global(:root.tv) .notice-strip, :global(:root.tv) .android-note,
+  :global(:root.tv) .notes-more-btn, :global(:root.tv) .foot-hint { font-size: 1.35rem; }
+  @media (hover: none) and (pointer: none) {
+    .notes-box :global(.changelog), .notes-box :global(.changelog h1), .notes-box :global(.changelog h2),
+    .notes-box :global(.changelog h3), .notes-box :global(.changelog h4), .notes-empty { font-size: 1.4rem; }
+    .update-sub, .notice-strip, .android-note, .notes-more-btn, .foot-hint { font-size: 1.35rem; }
+  }
+  /* On a TV the Nightly badge, "Earlier nightly changes" and the window's buttons at its reading size, the buttons' words on one
+     line (review of 4 Dec). */
+  :global(:root.tv) .nightly-badge, :global(:root.tv) .nightly-divider, :global(:root.tv) .dialog-btn { font-size: 1.35rem; }
+  :global(:root.tv) .dialog-btn { white-space: nowrap; }
+  @media (hover: none) and (pointer: none) {
+    .nightly-badge, .nightly-divider, .dialog-btn { font-size: 1.35rem; }
+    .dialog-btn { white-space: nowrap; }
   }
 </style>

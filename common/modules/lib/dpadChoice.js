@@ -76,6 +76,38 @@ export function gapAlong (a, b, direction) {
   }
 }
 
+/** A window's close control (the Close in its top corner): Show details' ×, and the windows' Close buttons. Show details' Reverse
+ * Episodes button also wears the "close" look, so a bare `.close` counts only when it has no title or name of its own. */
+export const CLOSE_CONTROL_SELECTOR = '.details-close, [data-dismiss], [aria-label="Close" i], [title="Close" i], .close:not([title]):not([aria-label])'
+
+/** A row of tabs the arrows treat as one (Settings' tabs, data-dpad-tabs), and its open tab in it (TabLabel's data-dpad-active). */
+export const TAB_ROW_SELECTOR = '[data-dpad-tabs]'
+export const OPEN_TAB_SELECTOR = '[data-dpad-active]'
+
+/**
+ * The control a move lands on when its pick is in a row of tabs it comes into from outside: the row's open tab while that is in
+ * sight, else the pick. Up from the open Client tab's first setting took "Download choice", the tab nearest by place (TV Settings,
+ * review of 4 Dec). A move inside the row (Left and Right between the tabs) keeps its pick.
+ * @param {Element} current the focused control @param {Element} picked the control chosen by place
+ * @param {(el: Element) => boolean} inSight whether a control can take the focus and is in sight
+ * @returns {Element}
+ */
+export function openTabFor (current, picked, inSight) {
+  const row = picked.closest?.(TAB_ROW_SELECTOR)
+  if (!row || row.contains(current)) return picked
+  const open = row.querySelector(OPEN_TAB_SELECTOR)
+  return open && open !== picked && inSight(open) ? open : picked
+}
+
+/**
+ * Whether Down or Right from a window's close control goes straight to the window's main control (data-dpad-entry) below it: on
+ * Show details, Down from the Close in the top corner went past Watch Now and its icon buttons to "More details" (review of 4 Dec).
+ * @param {Box} close the focused close control's box @param {Box} entry the main control's box @param {Direction} direction
+ */
+export function closeLeadsToEntry (close, entry, direction) {
+  return (direction === 'down' || direction === 'right') && centreOf(entry).y > centreOf(close).y
+}
+
 /**
  * Whether an arrow key belongs to the focused control on desktop (moving the caret inside text, or changing a select/range)
  * rather than moving focus to the next control. Single-line text and number inputs release Up/Down and boundary Left/Right
@@ -114,10 +146,11 @@ export function keepsArrowKey (el, key) {
  * the Library's Downloads drawer bar), non-floating controls are chosen geometrically across layers so Up from the bar lands on
  * the Library list right above it rather than jumping past it to an unlayered button at the top (11.40).
  * @param {Box} current the focused control's box
- * @param {Array<{ box: Box, inViewport: boolean, visible: boolean, layer?: unknown, floating?: boolean }>} candidates every other control that takes
+ * @param {Array<{ box: Box, inViewport: boolean, visible: boolean, layer?: unknown, floating?: boolean, inOwnRow?: boolean }>} candidates every other control that takes
  *   the focus; `visible` is false for one that is not shown (its own or a parent's display or visibility hides it: the list-entry
  *   menu stays in the page while closed, 'invisible', and took presses from Home's day buttons and Show details' Videos, so the
- *   banner's buttons and the Copy link buttons were missed (check of 20 Nov 05:28)), on screen or off it
+ *   banner's buttons and the Copy link buttons were missed (check of 20 Nov 05:28)), on screen or off it; `inOwnRow` is true for one in
+ *   the same row that scrolls sideways as the focused control (taken to the right even off screen)
  * @param {Direction} direction
  * @param {unknown} [layer] the focused control's layer (dpadNavigate.js layerOf)
  */
@@ -125,18 +158,45 @@ export function chooseNext (current, candidates, direction, layer) {
   const usable = []
   candidates.forEach((c, i) => {
     if (!c.visible) return
-    // Off-screen controls are not taken to the right (rows that scroll sideways bring the next one in as they scroll).
-    if (!c.inViewport && direction === 'right') return
+    // Off-screen controls are not taken to the right (rows that scroll sideways bring the next one in as they scroll), except one in
+    // the focused control's own row that scrolls sideways: Home's "New episodes" puts its fourth card just past the screen's edge, so
+    // Right stuck on the third; the move scrolls the card into sight (review of 4 Dec).
+    if (!c.inViewport && direction === 'right' && !c.inOwnRow) return
     usable.push({ ...c, i })
   })
   if (layer !== undefined) {
     const preferred = layer !== null
       ? usable.filter((c) => c.layer === layer)
       : usable.filter((c) => !c.floating)
-    const own = pickAmong(current, preferred, direction)
+    const own = inSightFirst(current, usable, pickAmong(current, preferred, direction), direction)
     if (own !== -1) return own
+    // Up or down past the end of its layer, another layer's control is taken only when it is lined up that way: Down on Home's
+    // last row went to the side rail's More, and Down from More to a poster beside it; on a page that does not scroll (Watch
+    // Together) Up and Down went across to the rail (TV walks of 3 Dec).
+    if (direction === 'up' || direction === 'down') {
+      const lined = pickAmong(current, usable.filter((c) => linedUp(current, c.box, direction)), direction)
+      // A lined-up control out of sight (scrolled off in another list, so counted at that list's edge) gives way to the controls of
+      // its layer in sight: Down from the TV Settings' Client tab went to "Reset to Defaults" at the very bottom, and from the
+      // Interface tab to "Sort: Last Updated" far down, past every setting on screen. One in sight still wins (review of 4 Dec).
+      return inSightFirst(current, usable, lined, direction)
+    }
   }
   return pickAmong(current, usable, direction)
+}
+
+/**
+ * A pick out of sight (scrolled off in a list, so counted at that list's edge) gives way to the controls of its list in sight: Down
+ * from a TV Settings tab (page chrome, outside the list) went to "Reset to Defaults" at the very bottom of the Client tab, past every
+ * setting on screen (review of 4 Dec). A pick in sight stays.
+ * @param {Box} current @param {Array<{ box: Box, i: number, inViewport: boolean, layer?: unknown }>} usable @param {number} picked
+ * @param {Direction} direction
+ */
+function inSightFirst (current, usable, picked, direction) {
+  if (picked === -1) return picked
+  const far = usable.find((c) => c.i === picked)
+  if (!far || far.inViewport) return picked
+  const near = pickAmong(current, usable.filter((c) => c.inViewport && c.layer === far.layer), direction)
+  return near !== -1 ? near : picked
 }
 
 /** @param {Box} current @param {Array<{ box: Box, i: number }>} usable @param {Direction} direction */
@@ -157,6 +217,24 @@ function pickAmong (current, usable, direction) {
     }
   }
   if (best !== -1) return best
+  // Up or down with nothing lined up: the nearest row that way, and in it the control nearest across. The quarter turn below
+  // skipped every control further across than down: Down from a Settings tab passed the first six settings on the right, and
+  // Down in the list editor never reached Cancel (TV walk of 3 Dec).
+  if (direction === 'up' || direction === 'down') {
+    for (const c of usable) {
+      if (!liesToward(current, c.box, direction)) continue
+      // Only what starts past the focused control's edge is a row that way; its own row is Left and Right's.
+      if (direction === 'down' ? c.box.top < current.bottom - EDGE : c.box.bottom > current.top + EDGE) continue
+      const gap = gapAlong(current, c.box, direction)
+      const across = Math.abs(centreOf(c.box).x - from.x)
+      if (gap < bestGap - 0.5 || (Math.abs(gap - bestGap) <= 0.5 && across < bestAcross)) {
+        best = c.i
+        bestGap = gap
+        bestAcross = across
+      }
+    }
+    return best
+  }
   let bestDistance = Infinity
   for (const c of usable) {
     const to = centreOf(c.box)

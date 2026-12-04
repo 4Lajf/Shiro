@@ -117,19 +117,20 @@ export function officialStreams (media) {
 
 /**
  * Every video the info page can switch between, in order: AniList's trailer, MAL's trailers (one entry per video, a video AniList
- * already gave is not repeated), the related MUSIC entries' videos (`musicVideos`), then the official streams: a YouTube stream plays
- * in the page, any other opens in the browser.
+ * already gave is not repeated), AnimeThemes embeddable openings & endings, the related MUSIC entries' videos (`musicVideos`),
+ * then the official streams: a YouTube or AnimeThemes video plays in the page, any other opens in the browser.
  * @param {any} media an AniList media (`trailer`, `externalLinks`, `relations`)
  * @param {Array<{ id: string, title: string }>} [malTrailers]
  * @param {Parameters<typeof musicVideos>[1]} [musicOptions]
- * @returns {Array<{ key: string, label: string, youtubeId?: string, url?: string, mediaId?: number, source: 'anilist' | 'mal' | 'music' | 'stream' }>}
+ * @param {Array<any>} [animeThemes]
+ * @returns {Array<{ key: string, label: string, fullLabel?: string, youtubeId?: string, videoUrl?: string, url?: string, mediaId?: number, themeType?: 'OP' | 'ED', sequence?: number, tag?: string, songTitle?: string, artists?: string[], artistText?: string, episodes?: string, resolution?: number | null, nc?: boolean, spoiler?: boolean, pageUrl?: string | null, source: 'anilist' | 'mal' | 'animethemes' | 'music' | 'stream' }>}
  */
-export function showVideoSources (media, malTrailers = [], musicOptions = {}) {
-  /** @type {Array<{ key: string, label: string, youtubeId?: string, url?: string, mediaId?: number, source: 'anilist' | 'mal' | 'music' | 'stream' }>} */
+export function showVideoSources (media, malTrailers = [], musicOptions = {}, animeThemes = []) {
+  /** @type {Array<{ key: string, label: string, fullLabel?: string, youtubeId?: string, videoUrl?: string, url?: string, mediaId?: number, themeType?: 'OP' | 'ED', sequence?: number, tag?: string, songTitle?: string, artists?: string[], artistText?: string, episodes?: string, resolution?: number | null, nc?: boolean, spoiler?: boolean, pageUrl?: string | null, source: 'anilist' | 'mal' | 'animethemes' | 'music' | 'stream' }>} */
   const out = []
   const seen = new Set()
   const add = (entry) => {
-    const key = entry.youtubeId || entry.url
+    const key = entry.key || entry.youtubeId || entry.videoUrl || entry.url
     if (!key || seen.has(key)) return
     seen.add(key)
     out.push({ ...entry, key })
@@ -138,6 +139,29 @@ export function showVideoSources (media, malTrailers = [], musicOptions = {}) {
   if (trailer?.site === 'youtube' && YOUTUBE_ID.test(String(trailer.id || ''))) add({ label: 'Trailer', youtubeId: trailer.id, source: 'anilist' })
   for (const video of Array.isArray(malTrailers) ? malTrailers : []) {
     if (YOUTUBE_ID.test(String(video?.id || ''))) add({ label: String(video.title || 'Trailer'), youtubeId: video.id, source: 'mal' })
+  }
+  for (const theme of Array.isArray(animeThemes) ? animeThemes : []) {
+    if (!theme?.videoUrl || !/^https?:\/\//i.test(String(theme.videoUrl))) continue
+    add({
+      key: `at:${theme.videoUrl}`,
+      label: theme.shortLabel || theme.tag || 'Theme',
+      fullLabel: theme.fullLabel || theme.shortLabel || theme.tag || 'Theme',
+      tag: theme.tag || theme.shortLabel || 'Theme',
+      videoUrl: theme.videoUrl,
+      themeType: theme.type,
+      sequence: theme.sequence,
+      songTitle: theme.songTitle || '',
+      artists: Array.isArray(theme.artists) ? theme.artists : [],
+      artistText: theme.artistText || '',
+      episodes: theme.episodes || '',
+      notes: theme.notes || '',
+      resolution: theme.resolution || null,
+      nc: Boolean(theme.nc),
+      spoiler: Boolean(theme.spoiler),
+      nsfw: Boolean(theme.nsfw),
+      pageUrl: theme.pageUrl || null,
+      source: 'animethemes'
+    })
   }
   for (const video of musicVideos(media?.relations, musicOptions)) add({ ...video, source: 'music' })
   for (const link of Array.isArray(media?.externalLinks) ? media.externalLinks : []) {

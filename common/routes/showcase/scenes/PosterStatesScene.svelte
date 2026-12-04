@@ -84,11 +84,11 @@
   {state}
   onState={(id) => { state = id }}
 >
-  <div class='poster-widths h-full overflow-y-auto pb-20 px-10' style:--card-w={`${width}rem`} bind:this={area}>
+  <div class='poster-widths h-full overflow-y-auto px-20 pt-10 pb-30' style:--card-w={`${width}rem`} bind:this={area}>
     <div class='d-flex flex-row flex-wrap'>
       {#each cards as card (card.key)}
         <div class='poster-state d-flex flex-column' data-poster-state={card.key}>
-          <div class='poster-state-name text-muted font-size-12 px-10 pt-10'>{card.name}</div>
+          <div class='poster-state-name px-10 pt-10'>{card.name}</div>
           <MissedPosterGrid cards={[card]} previewMode={card.previewMode || 'show'} />
         </div>
       {/each}
@@ -103,5 +103,8 @@
   }
   .poster-state-name {
     max-width: calc(var(--card-w) + 2rem);
+    font-size: 1.2rem;
+    font-weight: 600;
+    color: rgba(232, 232, 234, 0.56);
   }
 </style>

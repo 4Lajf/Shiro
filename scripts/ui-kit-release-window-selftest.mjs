@@ -40,7 +40,7 @@ assert.equal(pending, 'pending')
 
 const win = readFileSync(new URL('../common/modals/torrent/components/ReleaseSearch.svelte', import.meta.url), 'utf8')
 assert.match(win, /export let indexClient = null/)
-assert.match(win, /client: indexClient \|\| releaseIndexClient\(\),/, 'the list is asked of the stand-in when given')
+assert.match(win, /(?:client:\s*|const activeClient\s*=\s*)indexClient \|\| releaseIndexClient\(\)/, 'the list is asked of the stand-in when given')
 const scene = readFileSync(new URL('../common/routes/showcase/scenes/ReleaseWindowScene.svelte', import.meta.url), 'utf8')
 assert.match(scene, /<ReleaseSearch \{search\} indexClient=\{client\}/, 'the scene mounts the real window')
 

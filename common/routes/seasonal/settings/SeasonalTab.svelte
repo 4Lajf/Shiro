@@ -5,6 +5,18 @@
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
   import ChoiceChips from '@/routes/settings/components/ChoiceChips.svelte'
   import PerShowOverridesPanel from '@/routes/seasonal/components/PerShowOverridesPanel.svelte'
+  import SelectMenu from '@/components/SelectMenu.svelte'
+  import TimePicker from '@/components/TimePicker.svelte'
+
+  const DELIVERY_OPTIONS = [
+    { value: 'auto', label: 'Automatic' },
+    { value: 'torrent', label: 'Torrent' },
+    { value: 'usenet', label: 'Usenet' }
+  ]
+  const USENET_APP_OPTIONS = [
+    { value: 'sabnzbd', label: 'SABnzbd' },
+    { value: 'nzbget', label: 'NZBGet' }
+  ]
   import { settings as settingsStore } from '@/modules/settings.js'
   import { DEFAULT_SEASONAL } from '@/modules/seasonal/defaults.js'
   import { COMMON } from '@/modules/bridge.js'
@@ -114,32 +126,32 @@
     </div>
     {#if quietEnabled}
       <div class="quiet-times">
-        <label class="field mb-0">
-          <span class="field-label">From</span>
-          <input
+        <div class="field mb-0">
+          <label class="field-label mb-0" for="seasonal-quiet-start">From</label>
+          <TimePicker
             id="seasonal-quiet-start"
-            class="form-control bg-dark w-full"
-            type="time"
+            class="bg-dark w-full"
+            label="Quiet hours start"
             value={quiet.start}
             on:change={(e) => {
-              settings.seasonal.quietHours = { ...quiet, start: e.currentTarget.value }
+              settings.seasonal.quietHours = { ...quiet, start: e.detail }
               persist()
             }}
           />
-        </label>
-        <label class="field mb-0">
-          <span class="field-label">To</span>
-          <input
+        </div>
+        <div class="field mb-0">
+          <label class="field-label mb-0" for="seasonal-quiet-end">To</label>
+          <TimePicker
             id="seasonal-quiet-end"
-            class="form-control bg-dark w-full"
-            type="time"
+            class="bg-dark w-full"
+            label="Quiet hours end"
             value={quiet.end}
             on:change={(e) => {
-              settings.seasonal.quietHours = { ...quiet, end: e.currentTarget.value }
+              settings.seasonal.quietHours = { ...quiet, end: e.detail }
               persist()
             }}
           />
-        </label>
+        </div>
       </div>
     {/if}
   </div>
@@ -176,7 +188,7 @@
 
 <SettingCard
   title="Fix the search"
-  description="Turn automatic downloads on or off, choose the group or correct the episode numbers, for one show. Also opens from a show's menu."
+  description={KEEPS_DOWNLOAD_RECORDS ? "Turn automatic downloads on or off, choose the group or correct the episode numbers, for one show. Also opens from a show's menu." : "Choose the group or correct the episode numbers, for one show. Also opens from a show's menu."}
   stacked={true}
   class="fix-search"
 >
@@ -221,21 +233,20 @@
     </SettingCard>
 
     <SettingCard title="Torrent or Usenet first" description="When an episode can be downloaded both ways: which one a click uses, and which one automatic downloads use when both are equally good. Automatic: the torrent when people are sharing it, Usenet when nobody is.">
-      <select
-        class="form-control bg-dark w-250 mw-full text-truncate"
+      <SelectMenu
+        variant="control"
+        class="bg-dark w-250 mw-full"
+        label="Torrent or Usenet first"
+        options={DELIVERY_OPTIONS}
         value={settings.seasonal.usenet.preferDelivery || 'auto'}
         on:change={(e) => {
           settings.seasonal.usenet = {
             ...settings.seasonal.usenet,
-            preferDelivery: /** @type {'auto'|'torrent'|'usenet'} */ (e.currentTarget.value)
+            preferDelivery: /** @type {'auto'|'torrent'|'usenet'} */ (e.detail)
           }
           persist()
         }}
-      >
-        <option value="auto">Automatic</option>
-        <option value="torrent">Torrent</option>
-        <option value="usenet">Usenet</option>
-      </select>
+      />
     </SettingCard>
 
     <!-- Owner 2026-11-01: "What is a news provider? it does not explain that and for what it is needed". The built-in downloader reads
@@ -287,23 +298,24 @@
     <SettingCard title="Usenet app" description="SABnzbd or NZBGet, on this computer or your network." stacked={true}>
       <div class="field-block field-rows">
         <div class="field-row app">
-          <label class="field mb-0">
-            <span class="field-label">App</span>
-            <select
-              class="form-control bg-dark w-full text-truncate"
+          <div class="field mb-0">
+            <label class="field-label mb-0" for="seasonal-usenet-app">App</label>
+            <SelectMenu
+              variant="control"
+              id="seasonal-usenet-app"
+              class="bg-dark w-full"
+              label="Usenet app"
+              options={USENET_APP_OPTIONS}
               value={settings.seasonal.usenet.client || 'sabnzbd'}
               on:change={(e) => {
                 settings.seasonal.usenet = {
                   ...settings.seasonal.usenet,
-                  client: /** @type {'sabnzbd'|'nzbget'} */ (e.currentTarget.value)
+                  client: /** @type {'sabnzbd'|'nzbget'} */ (e.detail)
                 }
                 persist()
               }}
-            >
-              <option value="sabnzbd">SABnzbd</option>
-              <option value="nzbget">NZBGet</option>
-            </select>
-          </label>
+            />
+          </div>
           <label class="field mb-0">
             <span class="field-label">Address</span>
             <input
@@ -473,6 +485,15 @@
   .field-label {
     font-size: 1.3rem;
     color: var(--dm-muted-text-color);
+  }
+  /* On a TV, read from the sofa, the labels at the TV's smallest text size (review of 4 Dec). */
+  :global(:root.tv) .field-label {
+    font-size: 1.35rem;
+  }
+  @media (hover: none) and (pointer: none) {
+    .field-label {
+      font-size: 1.35rem;
+    }
   }
   /* As high as the fields beside it, its switch and word in the middle of that height (they sat 5 px above it). */
   .switch-field {

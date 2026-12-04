@@ -15,8 +15,9 @@ export function retryWait (error, retryCount = 0) {
   const status = /** @type {any} */ (error)?.status
   if (status === 429) {
     const after = Number(/** @type {any} */ (error)?.headers?.get?.('retry-after'))
-    return { ms: ((after > 0 ? after : 60) + 1) * 1_000, holdAll: true }
+    const secs = Number.isFinite(after) && after > 0 ? Math.min(after, 300) : 60
+    return { ms: (secs + 1) * 1_000, holdAll: true }
   }
-  if (status === 500) return { ms: 1_000 * (retryCount + 1), holdAll: false }
+  if (status >= 500 && status <= 504) return { ms: 1_000 * (retryCount + 1), holdAll: false }
   return { ms: 2_000 * (retryCount + 1), holdAll: false }
 }

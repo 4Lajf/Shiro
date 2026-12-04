@@ -76,7 +76,7 @@ export default class Helper {
   static sanitiseObject (object = {}) {
     const safe = {}
     for (const [key, value] of Object.entries(object)) {
-      if (value) safe[key] = value
+      if (value && key !== 'homeRow') safe[key] = value
     }
     return safe
   }
@@ -104,6 +104,17 @@ export default class Helper {
 
   static getUserAvatar() {
     return this.getUser()?.avatar?.large || this.getUser()?.avatar?.medium || this.getUser()?.picture
+  }
+
+  /**
+   * Formats an AniList 0–100 community/mean score (e.g. `82`, `74.38`) as a 0–10 decimal string (`8.2`, `7.4`).
+   * @param {number | null | undefined} score
+   * @returns {string | null}
+   */
+  static formatScore (score) {
+    const n = Number(score)
+    if (!Number.isFinite(n) || n <= 0) return null
+    return (n / 10).toFixed(1)
   }
 
   /**
@@ -170,11 +181,11 @@ export default class Helper {
       // failed one (listRecovery.js). Each caller fetching for itself made 95 to 217 list requests in one to four minutes.
       if (variables?.force) {
         const forced = await this.listRecovery(client, defaultSort).recover({ force: true })
-        if (this.hasUserListData(forced)) client.userLists.value = Promise.resolve(forced)
+        if (this.hasUserListData(forced) && !forced?.fromStale) client.userLists.value = Promise.resolve(forced)
         return userListAnswer(forced)
       }
       const fresh = await this.listRecovery(client, defaultSort).recover()
-      if (this.hasUserListData(fresh)) client.userLists.value = Promise.resolve(fresh)
+      if (this.hasUserListData(fresh) && !fresh?.fromStale) client.userLists.value = Promise.resolve(fresh)
       return userListAnswer(fresh)
     })
   }
@@ -187,7 +198,7 @@ export default class Helper {
     const key = `${this.isAniAuth() ? 'anilist' : 'myanimelist'}:${client?.userID?.viewer?.data?.Viewer?.id ?? ''}`
     let recovery = this.listRecoveries.get(key)
     if (!recovery) {
-      recovery = createListRecovery({ fetchFresh: () => client.getUserLists({ sort: defaultSort }, true, true), hasData: (res) => this.hasUserListData(res) })
+      recovery = createListRecovery({ fetchFresh: () => client.getUserLists({ sort: defaultSort }, true, true), hasData: (res) => this.hasUserListData(res) && !res?.fromStale })
       this.listRecoveries.set(key, recovery)
     }
     return recovery

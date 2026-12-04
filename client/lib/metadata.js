@@ -36,6 +36,7 @@ export default class Metadata {
       if (this.destroyed) return
       debug('Tracks received: ' + tracks)
       if (!tracks.length) {
+        this.client.dispatch('tracks', [])
         this.parsed = true
         this.destroy()
       } else this.client.dispatch('tracks', tracks)
@@ -71,7 +72,7 @@ export default class Metadata {
       this.client.dispatch('subtitle', { subtitle, trackNumber })
     })
 
-    if (this.file.name.endsWith('.mkv') || this.file.name.endsWith('.webm')) {
+    if (/\.(mkv|webm)$/i.test(String(this.file?.name || ''))) {
       this.file.on('iterator', this.handleIterator)
     } else {
       debug('Unsupported file format: ' + this.file?.name)

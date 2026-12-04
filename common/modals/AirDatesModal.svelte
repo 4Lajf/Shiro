@@ -2,15 +2,26 @@
   /**
    * "Air dates": a show's episodes with the day each aired or airs, and the weeks that had none (owner 2026-11-11: "see the airing
    * dates of episodes so you can observe the week the episiode was delayed where there was no episodes"). Opened from the show's
-   * menu (ShowContextMenu.svelte). Rows and words: modules/seasonal/airDates.js.
+   * menu (ShowContextMenu.svelte). Rows and words: modules/seasonal/airDates.js; the day and the clock: modules/humanDate.js, in the
+   * viewer's own time and patterns.
+   *
+   * The look: the header (cover, title, the show's usual day and time) stays put while the list scrolls under it. Aired episodes are
+   * quieter, the next one sits on a lighter fill with its countdown inline, and a week without an episode is a dashed row of its own.
+   * Plain highlights only (R6): fills, never a coloured bar or glow.
    */
   import { tick } from 'svelte'
   import { readable } from 'svelte/store'
+  import { X, ExternalLink } from 'lucide-svelte'
   import SoftModal from '@/components/modals/SoftModal.svelte'
   import ErrorDetails from '@/components/ErrorDetails.svelte'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
-  import { airDatesMedia, closeAirDates, ownAirTimes, airTimesPage } from '@/modules/seasonal/airDatesPanel.js'
+  import { COMMON } from '@/modules/bridge.js'
+  import { noHover } from '@/modules/lib/noHover.js'
+  import { airDatesMedia, closeAirDates, ownAirTimes, airTimesPage, aniZipAirTimesFor } from '@/modules/seasonal/airDatesPanel.js'
   import { airDateRows, airDateWords, rowToOpenOn } from '@/modules/seasonal/airDates.js'
+  import { syoboiByMedia, requestSyoboi } from '@/modules/seasonal/syoboi.js'
+  import { scheduleDelaysByMedia, requestScheduleDelays } from '@/modules/seasonal/scheduleDelays.js'
+  import { humanMonthDay, humanTime, humanWeekday } from '@/modules/humanDate.js'
 
   /** The time now, moved on twice a minute: the next episode's countdown counts down. */
   const minute = readable(Date.now(), (set) => {
@@ -25,11 +36,46 @@
   let failed = null
   let shownFor = null
   let listEl = null
+  let coverFailed = false
 
   $: media = $airDatesMedia
   $: if ((media?.id ?? null) !== shownFor) start(media)
-  $: rows = airDateRows(times, { now: $minute })
+  $: rows = airDateRows(times, {
+    now: $minute,
+    syoboi: media?.id ? $syoboiByMedia?.[media.id] : null,
+    delays: media?.id ? $scheduleDelaysByMedia?.[media.id] : null
+  })
   $: openOn = rowToOpenOn(rows)
+  $: cover = coverFailed ? '' : (media?.coverImage?.medium || media?.coverImage?.large || media?.coverImage?.extraLarge || '')
+  $: episodes = rows.filter((r) => r.kind === 'episode')
+  $: summary = summaryLine(episodes)
+
+  /** A day short with its weekday ("Thu, 26 Nov"), the year added only when it is not this one. @param {number} at */
+  function dayShort (at) {
+    const d = new Date(at)
+    return `${humanWeekday(d)}, ${humanMonthDay(d, { year: d.getFullYear() !== new Date($minute).getFullYear() })}`
+  }
+
+  /**
+   * "Thursdays at 13:30 · 12 episodes": the day and time most of the show's episodes air on, in the viewer's own time; only the
+   * count when no day and time is shared by most of them (or dates come from ani.zip without exact clock times).
+   * @param {Array<{ at: number, dateOnly?: boolean }>} list
+   */
+  function summaryLine (list) {
+    if (!list.length) return 'Air dates'
+    const count = `${list.length} ${list.length === 1 ? 'episode' : 'episodes'}`
+    if (list.every((e) => e.dateOnly)) return count
+    const tally = new Map()
+    for (const e of list) {
+      const d = new Date(e.at)
+      const key = `${d.getDay()} ${humanTime(d)}`
+      tally.set(key, { n: (tally.get(key)?.n || 0) + 1, at: e.at })
+    }
+    const [best] = [...tally.values()].sort((a, b) => b.n - a.n)
+    if (list.length < 2 || best.n * 2 < list.length) return count
+    const weekday = new Intl.DateTimeFormat('en-GB', { weekday: 'long' }).format(new Date(best.at))
+    return `${weekday}s at ${humanTime(best.at)} · ${count}`
+  }
 
   async function start (show) {
     shownFor = show?.id ?? null
@@ -37,26 +83,35 @@
     page = 0
     more = false
     failed = null
+    coverFailed = false
     if (!show) return
-    await load(show.id, true)
+    requestSyoboi(show)
+    requestScheduleDelays()
+    await load(show.id, true, show)
   }
 
-  /** The next page of air times (the newest first); the first one also brings the list to this week. */
-  async function load (id, first = false) {
+  /** The next page of air times (the newest first); falls back to ani.zip when AniList holds no schedule for the show. */
+  async function load (id, first = false, show = media) {
     if (loading) return
     loading = true
     const got = await airTimesPage(id, page + 1)
-    loading = false
-    if (shownFor !== id) return
-    if (got.failed) failed = got.error || 'no answer'
-    else {
+    if (shownFor !== id) { loading = false; return }
+    if (got.failed) {
+      failed = got.error || 'no answer'
+    } else {
       failed = null
       page += 1
       more = got.more
-      // The first answer (the newest 50, upcoming ones included) replaces the show's own few: those are the OLDEST the show has,
-      // and a long show would list episodes 1-25 and then the newest with nothing between. Later answers add the ones before.
-      times = page === 1 ? [...got.times, ...(media?.nextAiringEpisode?.airingAt ? [media.nextAiringEpisode] : [])] : [...times, ...got.times]
+      const next = page === 1 ? [...got.times, ...(show?.nextAiringEpisode?.airingAt ? [show.nextAiringEpisode] : [])] : [...times, ...got.times]
+      if (page === 1 && !next.length && show) {
+        const fallback = await aniZipAirTimesFor(show)
+        if (shownFor !== id) { loading = false; return }
+        times = fallback
+      } else {
+        times = next
+      }
     }
+    loading = false
     if (first) {
       await tick()
       listEl?.querySelector('.open-on')?.scrollIntoView({ block: 'center' })
@@ -69,58 +124,356 @@
       closeAirDates()
     }
   }
+
+  const rowKey = (row) => (row.kind === 'episode' ? `e${row.episode}` : `${row.kind}${row.kind === 'none' ? row.at : row.from}`)
 </script>
 
 <svelte:window on:keydown|capture={onKey} />
 
-<SoftModal class='m-0 w-full wm-600 mh-full rounded bg-very-dark p-20 mx-20' overflowY='auto' showModal={!!media} close={closeAirDates} id='air_dates'>
+<SoftModal class='m-0 w-full wm-600 mh-full rounded bg-very-dark mx-20' overflowY='auto' showModal={!!media} close={closeAirDates} id='air_dates'>
   {#if media}
-    <div class='d-flex align-items-start mb-15'>
-      <div class='mw-0 flex-1'>
-        <div class='font-size-18 font-weight-semi-bold text-truncate'>{anilistClient.title(media) || 'Air dates'}</div>
-        <div class='text-muted font-size-14'>Air dates</div>
-      </div>
-      <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 flex-shrink-0 ml-15' on:click={closeAirDates}>Close</button>
-    </div>
-    {#if more}
-      <button type='button' class='btn btn-sm btn-link text-muted pl-0 mb-5' disabled={loading} on:click={() => load(media.id)}>Earlier episodes</button>
-    {/if}
-    <div class='air-list' bind:this={listEl}>
-      {#each rows as row, i (row.kind === 'episode' ? `e${row.episode}` : `${row.kind}${row.kind === 'none' ? row.at : row.from}`)}
-        {@const words = airDateWords(row, { now: $minute })}
-        <div class='air-row d-flex align-items-baseline' class:no-episode={row.kind !== 'episode'} class:is-next={row.kind === 'episode' && row.next} class:open-on={i === openOn}>
-          <span class='air-what flex-shrink-0'>{words.what}</span>
-          <span class='air-when flex-1 mw-0'>{words.when}</span>
-          {#if words.countdown}<span class='air-countdown flex-shrink-0 ml-10'>{words.countdown}</span>{/if}
+    <div class='air-shell d-flex flex-column'>
+      <div class='air-head d-flex align-items-center flex-shrink-0'>
+        <div class='air-cover flex-shrink-0 rounded overflow-hidden bg-dark-light'>
+          {#if cover}
+            <img src={cover} alt='' class='w-full h-full' on:error={() => { coverFailed = true }} />
+          {/if}
         </div>
-      {:else}
-        {#if !loading}<div class='text-muted'>No air dates are known for this show.</div>{/if}
-      {/each}
+        <div class='mw-0 flex-1 ml-15'>
+          <div class='font-size-18 font-weight-semi-bold text-truncate'>{anilistClient.title(media) || 'Air dates'}</div>
+          <div class='text-muted font-size-14 text-truncate'>
+            Air dates{#if summary !== 'Air dates'}<span class='air-dot'>·</span>{summary}{/if}
+          </div>
+        </div>
+        <button type='button' class='air-close btn btn-square bg-transparent shadow-none border-0 d-flex align-items-center justify-content-center flex-shrink-0 ml-10' aria-label='Close' title='Close' on:click={closeAirDates}>
+          <X size='1.8rem' strokeWidth='2.5' />
+        </button>
+      </div>
+
+      <div class='air-list flex-1' bind:this={listEl}>
+        {#if more}
+          <button type='button' class='air-earlier btn btn-sm shadow-none border-0 w-full mb-5' disabled={loading} on:click={() => load(media.id)}>
+            {loading ? 'Loading earlier episodes…' : 'Earlier episodes'}
+          </button>
+        {/if}
+        <div class='air-rows'>
+        {#each rows as row, i (rowKey(row))}
+          {@const words = airDateWords(row, { now: $minute })}
+          {#if row.kind === 'episode'}
+            {@const aired = row.at <= $minute}
+            <!-- Without a mouse (TV, touch) each row's date is a stop for the arrows, so a remote walks down a long timeline, the list scrolls with it and a cut date shows in full (review of 4 Dec). -->
+            <div class='air-row' class:aired class:is-next={row.next} class:has-note={!!(row.reason || row.url)} class:open-on={i === openOn}>
+              <div class='air-main d-flex align-items-center'>
+                <span class='air-node flex-shrink-0' aria-hidden='true'></span>
+                <span class='air-what flex-shrink-0'>{words.what}</span>
+                <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
+                <span class='air-day flex-1 mw-0 text-truncate' tabindex={$noHover ? 0 : undefined} title={words.countdown ? `${words.when} · ${words.countdown}` : words.when} data-tip-overflow>
+                  {dayShort(row.at)}{#if words.countdown}<span class='air-sep' aria-hidden='true'>·</span><span class='air-countdown'>{words.countdown}</span>{/if}
+                </span>
+                {#if !row.dateOnly}
+                  <span class='air-time flex-shrink-0'>{humanTime(row.at)}</span>
+                {/if}
+              </div>
+              {#if row.reason || row.url}
+                <div class='air-note d-flex align-items-center justify-content-between'>
+                  {#if row.reason}
+                    <span class='mw-0 text-truncate' title={row.reason} data-tip-overflow>{row.reason}</span>
+                  {:else}
+                    <span></span>
+                  {/if}
+                  {#if row.url}
+                    <button type='button' class='air-break-link d-inline-flex align-items-center flex-shrink-0 pointer' title={row.url} on:click={() => COMMON.openURI(row.url)}>
+                      <span>{row.urlLabel || 'Announcement'}</span>
+                      <ExternalLink size='1.15rem' class='ml-5 flex-shrink-0' />
+                    </button>
+                  {/if}
+                </div>
+              {/if}
+            </div>
+          {:else}
+            <div class='air-row air-break' class:open-on={i === openOn}>
+              <div class='air-main d-flex align-items-center'>
+                <span class='air-node flex-shrink-0' aria-hidden='true'></span>
+                <span class='air-what flex-shrink-0'>{words.what}</span>
+                <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
+                <span class='air-day flex-1 mw-0 text-truncate' tabindex={$noHover ? 0 : undefined} title={row.reason ? `${words.when} · ${row.reason}` : words.when} data-tip-overflow>
+                  {row.kind === 'none' ? dayShort(row.at) : words.when}{#if row.reason}<span class='air-break-sep' aria-hidden='true'>·</span><span class='air-break-reason'>{row.reason}</span>{/if}
+                </span>
+                {#if row.url}
+                  <button type='button' class='air-break-link d-inline-flex align-items-center flex-shrink-0 pointer' title={row.url} on:click={() => COMMON.openURI(row.url)}>
+                    <span>{row.urlLabel || 'Announcement'}</span>
+                    <ExternalLink size='1.15rem' class='ml-5 flex-shrink-0' />
+                  </button>
+                {/if}
+              </div>
+            </div>
+          {/if}
+        {:else}
+          {#if !loading}<div class='air-empty text-muted'>No air dates are known for this show.</div>{/if}
+        {/each}
+        </div>
+        {#if failed}
+          <div class='text-muted font-size-14 mt-10'>Newer air dates could not be loaded. Try again in a minute.</div>
+          <ErrorDetails raw={failed} line='Newer air dates could not be loaded. Try again in a minute.' />
+        {/if}
+      </div>
     </div>
-    {#if failed}
-      <div class='text-muted font-size-14 mt-10'>Newer air dates could not be loaded. Try again in a minute.</div>
-      <ErrorDetails raw={failed} line='Newer air dates could not be loaded. Try again in a minute.' />
-    {/if}
   {/if}
 </SoftModal>
 
 <style>
+  .air-shell {
+    max-height: min(78vh, 68rem);
+    min-height: 0;
+  }
+  .air-head {
+    padding: 1.8rem 1.8rem 1.4rem 1.8rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  .air-cover {
+    width: 4.4rem;
+    height: 6.2rem;
+  }
+  .air-cover img {
+    object-fit: cover;
+    display: block;
+  }
+  .air-dot {
+    padding: 0 0.6rem;
+  }
+  /* A plain lighter fill on focus, the same for a click and a key, not the app's blue ring (R6). */
+  .air-close {
+    color: rgba(255, 255, 255, 0.7);
+    border-radius: 50% !important;
+    width: 3.6rem;
+    height: 3.6rem;
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+  .air-close:hover,
+  .air-close:focus-visible {
+    background-color: rgba(255, 255, 255, 0.1) !important;
+    color: #fff;
+    box-shadow: none !important;
+  }
+  /* A finger: Close is as large as the app's other touch buttons (31 pixels on a phone; look of 3 Dec). */
+  @media (pointer: coarse) {
+    .air-close {
+      width: 4.2rem;
+      height: 4.2rem;
+    }
+  }
+
+  .air-list {
+    overflow-y: auto;
+    min-height: 0;
+    padding: 0.8rem 1rem 1.4rem 1rem;
+    overscroll-behavior: contain;
+  }
+  .air-earlier {
+    background: rgba(255, 255, 255, 0.04);
+    color: rgba(255, 255, 255, 0.6);
+    border-radius: 0.6rem;
+  }
+  .air-earlier:hover:not(:disabled),
+  .air-earlier:focus-visible {
+    background: rgba(255, 255, 255, 0.09);
+    color: #fff;
+    box-shadow: none !important;
+  }
+
   .air-row {
-    padding: 0.45rem 0;
-    font-size: 1.5rem;
+    position: relative;
+    padding: 0.75rem 1rem 0.75rem 2.6rem;
+    border-radius: 0.6rem;
+    font-size: 1.45rem;
     line-height: 1.3;
+    font-variant-numeric: tabular-nums;
+    border: 1px solid transparent;
+  }
+  /* The timeline: a thin neutral line through every row, a dot per episode. */
+  .air-row::before {
+    content: '';
+    position: absolute;
+    left: 1.15rem;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background: rgba(255, 255, 255, 0.08);
+  }
+  .air-rows > .air-row:first-child::before { top: 50%; }
+  .air-rows > .air-row:last-child::before { bottom: 50%; }
+  .air-rows > .air-row.has-note:first-child::before { top: 1.69rem; }
+  .air-rows > .air-row.has-note:last-child::before { bottom: calc(100% - 1.69rem); }
+  .air-main {
+    position: relative;
+  }
+  .air-node {
+    position: absolute;
+    left: calc(1.15rem - 0.35rem + 0.5px);
+    top: 50%;
+    width: 0.7rem;
+    height: 0.7rem;
+    margin-top: -0.35rem;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.55);
+  }
+  .air-main .air-node {
+    left: calc(-1.45rem - 0.35rem + 0.5px);
   }
   .air-what {
-    width: 12rem;
-  }
-  .no-episode {
-    color: rgba(255, 255, 255, 0.45);
-  }
-  .is-next {
+    width: 11rem;
     font-weight: 600;
   }
+  .air-day {
+    color: rgba(255, 255, 255, 0.85);
+  }
+  .air-time {
+    width: 7rem;
+    text-align: right;
+    color: rgba(255, 255, 255, 0.5);
+  }
+
+  .aired {
+    color: rgba(255, 255, 255, 0.5);
+  }
+  .aired .air-what { font-weight: 500; }
+  .aired .air-day { color: rgba(255, 255, 255, 0.45); }
+  .aired .air-time { color: rgba(255, 255, 255, 0.32); }
+  .aired .air-node { background: rgba(255, 255, 255, 0.22); }
+
+  .is-next {
+    background: rgba(255, 255, 255, 0.075);
+    border-color: rgba(255, 255, 255, 0.07);
+    margin: 0.3rem 0;
+  }
+  .is-next .air-what { color: #fff; }
+  .is-next .air-day { color: #fff; }
+  .is-next .air-time { color: rgba(255, 255, 255, 0.75); }
+  .is-next .air-main .air-node {
+    background: #fff;
+    width: 0.9rem;
+    height: 0.9rem;
+    margin-top: -0.45rem;
+    left: calc(-1.45rem - 0.45rem + 0.5px);
+  }
+  .air-sep {
+    padding: 0 0.6rem;
+    color: rgba(255, 255, 255, 0.3);
+  }
   .air-countdown {
-    color: rgba(255, 255, 255, 0.7);
+    color: rgba(255, 255, 255, 0.6);
     font-weight: 400;
+  }
+
+  .air-note {
+    gap: 1rem;
+    margin-top: 0.25rem;
+    padding-left: 11rem;
+    font-size: 1.2rem;
+    line-height: 1.3;
+    color: rgba(255, 255, 255, 0.45);
+  }
+  .aired .air-note { color: rgba(255, 255, 255, 0.36); }
+  .is-next .air-note {
+    margin-top: 0.4rem;
+    color: rgba(255, 255, 255, 0.62);
+  }
+
+  /* A week without an episode: its own dashed row, set in from the episodes, so the gap is seen at a glance. */
+  .air-break {
+    margin: 0.3rem 0 0.3rem 1.6rem;
+    padding-left: 1rem;
+    border: 1px dashed rgba(255, 255, 255, 0.16);
+    color: rgba(255, 255, 255, 0.55);
+    font-size: 1.35rem;
+  }
+  .air-break::before { left: -0.45rem; }
+  .air-break .air-main .air-node {
+    left: calc(-1.45rem - 0.35rem + 0.5px);
+    background: transparent;
+    border: 1px dashed rgba(255, 255, 255, 0.35);
+  }
+  .air-break .air-what {
+    font-weight: 500;
+    font-style: italic;
+  }
+  .air-break .air-day { color: rgba(255, 255, 255, 0.52); }
+  .air-break-sep {
+    padding: 0 0.6rem;
+    color: rgba(255, 255, 255, 0.28);
+  }
+  .air-break-reason {
+    color: rgba(255, 255, 255, 0.42);
+  }
+  .air-break-link {
+    background: transparent;
+    border: 0;
+    border-radius: 0.45rem;
+    padding: 0.2rem 0.6rem;
+    margin: -0.2rem -0.6rem -0.2rem 1rem;
+    color: rgba(255, 255, 255, 0.58);
+    font-size: 1.2rem;
+    font-weight: 500;
+    line-height: 1.3;
+    white-space: nowrap;
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+  .air-break-link:hover,
+  .air-break-link:focus-visible {
+    background: rgba(255, 255, 255, 0.08);
+    color: #fff;
+    box-shadow: none !important;
+  }
+  @media (max-width: 480px) {
+    .air-break .air-main {
+      flex-wrap: wrap;
+      row-gap: 0.35rem;
+    }
+    .air-break-link {
+      margin-left: auto;
+    }
+    .air-note {
+      padding-left: 0;
+      flex-wrap: wrap;
+      row-gap: 0.25rem;
+    }
+    /* Narrower episode and time columns, so the next episode's day and countdown fit beside them ("in 2d 0…" was cut);
+       a longer label or time widens its column instead of running into the day (look of 3 Dec). */
+    .air-what {
+      width: auto;
+      min-width: 8.5rem;
+      padding-right: 0.5rem;
+    }
+    .air-time {
+      width: auto;
+      min-width: 5.8rem;
+      padding-left: 0.5rem;
+    }
+  }
+
+  .air-empty {
+    padding: 2rem 1rem;
+    text-align: center;
+  }
+  /* On a TV the close, Earlier and break links also get the focus ring: the faint fill alone was hard to see from a sofa.
+     The remote stops on each row's date, so a long list scrolls and a cut date shows in full; its row gets the same plain ring
+     (review of 4 Dec). */
+  :global(:root.tv) .air-close:focus-visible,
+  :global(:root.tv) .air-earlier:focus-visible,
+  :global(:root.tv) .air-break-link:focus-visible,
+  :global(:root.tv) .air-row:has(.air-day:focus-visible) {
+    box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
+  }
+  @media (hover: none) and (pointer: none) {
+    .air-close:focus-visible,
+    .air-earlier:focus-visible,
+    .air-break-link:focus-visible,
+    .air-row:has(.air-day:focus-visible) {
+      box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
+    }
+  }
+  :global(:root.tv) .air-day:focus-visible { box-shadow: none !important; outline: none; }
+  @media (hover: none) and (pointer: none) {
+    .air-day:focus-visible { box-shadow: none !important; outline: none; }
   }
 </style>

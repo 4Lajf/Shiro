@@ -14,7 +14,7 @@ import { settings } from '@/modules/settings.js'
 export const SHIRU_SOURCE_KEY = 'shiru'
 export const SHIRU_SOURCE_NAME = 'Shiru'
 
-/** On unless the user turned it off. @param {any} [value] the app settings */
+/** Active only when a custom release index URL is explicitly configured and not turned off. @param {any} [value] the app settings */
 export function shiruSourceEnabled (value = settings.value) {
-  return value?.extensionsNew?.[SHIRU_SOURCE_KEY]?.enabled !== false
+  return Boolean(String(value?.releaseIndexUrl || '').trim()) && value?.extensionsNew?.[SHIRU_SOURCE_KEY]?.enabled !== false
 }

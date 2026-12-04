@@ -393,6 +393,7 @@ export default class FinishedShelf {
           downloadSpeed: 0,
           uploadSpeed: 0,
           magnetURI: `magnet:?xt=urn:btih:${hash}`,
+          addedAt: row.addedAt,
           date: new Date(row.addedAt).toUTCString(),
           ratio: 0,
           eta: 0,

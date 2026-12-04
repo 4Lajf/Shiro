@@ -124,9 +124,9 @@
     {:else if downloading}
       <span class='ep-note ep-note-warn flex-shrink-0'>{downloadLabel}</span>
     {:else if onDisk}
-      <span class='ep-dot flex-shrink-0' role='img' aria-label='On disk' title='On disk'></span>
+      <span class='ep-dot flex-shrink-0' role='img' aria-label='Downloaded' title='Downloaded'></span>
     {:else if missing}
-      <span class='ep-dot ep-dot-empty flex-shrink-0' role='img' aria-label='Not on disk' title='Not on disk'></span>
+      <span class='ep-dot ep-dot-empty flex-shrink-0' role='img' aria-label='Not downloaded' title='Not downloaded'></span>
     {/if}
   </button>
   {#if canDelete}
@@ -213,9 +213,21 @@
   .ep-delete {
     width: 2.8rem;
     height: 2.8rem;
+    color: hsl(352, 86%, 74%);
+  }
+  /* A finger: taller episode rows and a bigger delete button, easy to hit apart (phone look of 3 Dec; rows were 33 pixels). */
+  @media (pointer: coarse) {
+    .ep-card {
+      min-height: 4.4rem;
+    }
+    .ep-delete {
+      width: 3.8rem;
+      height: 3.8rem;
+    }
   }
   .ep-delete:hover {
-    color: #fca5a5;
+    background: hsla(352, 68%, 40%, 0.36) !important;
+    color: #fff;
   }
   .ep-progress {
     margin-top: 0.35rem;
@@ -250,5 +262,27 @@
   }
   .ep-note-warn {
     color: #fbbf24;
+  }
+  /* A finger: "Not aired" readable on a phone (it was 9.5 pixels; review of 4 Dec). */
+  @media (pointer: coarse) {
+    .ep-note {
+      font-size: 1.3rem;
+    }
+  }
+  /* A TV: episode titles and "Not aired" readable from the sofa, still on one line (they were 12.5 and 10.6 pixels on a 960-wide
+     TV; review of 4 Dec). */
+  :global(:root.tv) .ep-title {
+    font-size: 1.4rem;
+  }
+  :global(:root.tv) .ep-note {
+    font-size: 1.35rem;
+  }
+  @media (hover: none) and (pointer: none) {
+    .ep-title {
+      font-size: 1.4rem;
+    }
+    .ep-note {
+      font-size: 1.35rem;
+    }
   }
 </style>

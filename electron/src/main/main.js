@@ -1,3 +1,4 @@
+import './userDataInit.js'
 import { app, protocol } from 'electron'
 import App from './app.js'
 

@@ -39,24 +39,39 @@
   function updateRowMarkers() {
     if (!container || !keyContainer) return
     const cards = container.querySelectorAll('.small-card, .large-card, .episode-card')
+    if (!cards.length) return
+    // Phase 1 (read-only): measure all card positions before mutating any classList to prevent forced synchronous reflows.
     const containerRect = container.getBoundingClientRect()
+    const scrollTop = container.scrollTop
     const isGrid = getComputedStyle(keyContainer).display === 'grid'
-    let currentRow = []
+    const tops = new Array(cards.length)
+    for (let i = 0; i < cards.length; i++) {
+      tops[i] = cards[i].getBoundingClientRect().top - containerRect.top + scrollTop
+    }
+    // Phase 2 (write-only): compute row boundaries and toggle classes in one pass.
+    const firstFlags = new Uint8Array(cards.length)
+    const lastFlags = new Uint8Array(cards.length)
+    let rowStart = 0
     let prevTop = null
-    cards.forEach(card => card.classList.remove('first-in-row', 'last-in-row'))
-    cards.forEach((card, index) => {
-      const top = card.getBoundingClientRect().top - containerRect.top + container.scrollTop
-      if (prevTop !== null && !sameRow(top, prevTop) && currentRow.length > 0) {
-        currentRow[currentRow.length - 1].classList.add('last-in-row')
-        currentRow = []
+    for (let i = 0; i < cards.length; i++) {
+      const top = tops[i]
+      if (prevTop !== null && !sameRow(top, prevTop)) {
+        lastFlags[i - 1] = 1
+        rowStart = i
       }
       if (prevTop === null || !sameRow(top, prevTop)) {
-        card.classList.add('first-in-row')
-        currentRow.push(card)
-      } else currentRow.push(card)
+        firstFlags[i] = 1
+      }
       prevTop = top
-      if (index === cards.length - 1 && currentRow.length > 0 && !(isGrid && currentRow.length === 1)) currentRow[currentRow.length - 1].classList.add('last-in-row')
-    })
+    }
+    const lastRowLen = cards.length - rowStart
+    if (lastRowLen > 0 && !(isGrid && lastRowLen === 1)) {
+      lastFlags[cards.length - 1] = 1
+    }
+    for (let i = 0; i < cards.length; i++) {
+      cards[i].classList.toggle('first-in-row', Boolean(firstFlags[i]))
+      cards[i].classList.toggle('last-in-row', Boolean(lastFlags[i]))
+    }
   }
   /**
    * @param {number} a First vertical position
@@ -138,6 +153,7 @@
   /** Triggers initial load */
   onMount(() => loadTillFull($key))
 
+  $: searchVars = { ...$search }
   /** Resets search state if search was file-edit mode */
   onDestroy(() => {
     if ($search.disableSearch) $search = { format: [], format_not: [], status: [], status_not: [] }
@@ -149,7 +165,7 @@
   <div bind:this={keyContainer} class='w-full d-grid d-md-flex flex-wrap flex-row px-20 px-md-40 justify-content-center align-content-start pt-10'>
     {#key $key}
       {#each $items as card}
-        <Card {card} variables={{...$search}} />
+        <Card {card} variables={searchVars} />
       {/each}
       {#if $items?.length}
         <ErrorCard promise={$items[0].data} />

@@ -131,6 +131,19 @@ await pass(30)
 assert.deepEqual(verdicts(), [], 'paused is not stuck')
 assert.equal(rows.get('1:2').reason, 'paused')
 
+// Paused in staging (e.g. low disk space `noSpace: true`): stall clock stays held while paused, so resuming gets a fresh 12-minute window.
+await fresh({ status: 'queued' }, { staging: [idle({ paused: true, noSpace: true })] })
+await pass(30)
+assert.deepEqual(verdicts(), [], 'paused low-space staging download is never marked dead_swarm')
+assert.equal(rows.get('1:2').reason, 'paused')
+stores.staging.value = [idle({ paused: false, noSpace: false })]
+await settle()
+assert.deepEqual(verdicts(), [], 'resuming after a long noSpace pause does not immediately trip dead_swarm')
+await pass(10)
+assert.deepEqual(verdicts(), [], 'resumed download still gets its full wait')
+await pass(3)
+assert.deepEqual(verdicts(), [['failed', 1]], 'only given up after 12 active minutes with no bytes')
+
 // Queued behind higher-priority downloads: waiting, not stuck; once its turn comes it gets a full wait.
 await fresh({ status: 'queued' }, { staging: [idle({ priorityPaused: true })] })
 await pass(30)

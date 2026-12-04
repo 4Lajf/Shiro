@@ -1,13 +1,27 @@
 <script>
-  import { Building2, Earth, Adult, FolderKanban, Languages, CalendarRange, MonitorPlay, Type } from 'lucide-svelte'
-  import { currentYear } from '@/modules/providers/anilist/anilist.js'
+  import { anilistClient, currentYear } from '@/modules/providers/anilist/anilist.js'
+  import Helper from '@/modules/providers/helper.js'
+  import { settings } from '@/modules/settings.js'
+  import { formatMap, getMediaMaxEp } from '@/modules/anime/anime.js'
+  import { splitSynonyms } from '@/modules/anime/shortRomajiSynonyms.js'
+  import { click } from '@/modules/lib/click.js'
+  import { copyToClipboard } from '@/modules/lib/clipboard.js'
+  import { COMMON } from '@/modules/bridge.js'
+  import { slide } from 'svelte/transition'
+  import { EyeOff, ChevronDown, TrendingUp, Users } from 'lucide-svelte'
 
+  /** The show's facts, genres and tags in one panel under the hero: the facts as equal cells across its whole width (a small
+   * label over the value: season, status, studio, source, start date, short romaji synonym), then the genres and the tags in
+   * one wrapping line (genres first and filled, tags after them and only outlined). No scrollbars; a long tag list folds behind
+   * "N more". Under them, "More details" opens the remaining non-duplicate AniList facts: episode duration, end date, country,
+   * distinct mean score, favourites, hashtag, producers, other synonyms, rankings and official links. */
   export let media = null
   export let alt = null
+  export let hasSpoiler = false
+  /** The show's extra details (anilistClient.detailsExtra), still loading or loaded. */
+  export let extra = null
 
-  let scrollDetails
-  $: if (media && scrollDetails) scrollDetails.scrollLeft = 0
-
+  const TAGS_SHOWN = 12
   const countryMap = {
     JP: 'Japan',
     KR: 'South Korea',
@@ -16,79 +30,531 @@
     HK: 'Hong Kong',
     TW: 'Taiwan'
   }
-  const detailsMap = [
-    { property: 'season', label: 'Season', icon: CalendarRange, custom: 'property' },
-    { property: 'status', label: 'Status', icon: MonitorPlay },
-    { property: 'studios', label: 'Studio', icon: Building2, custom: 'property' },
-    { property: 'source', label: 'Source', icon: FolderKanban },
-    { property: 'countryOfOrigin', label: 'Country', icon: Earth, custom: 'property' },
-    { property: 'isAdult', label: 'Adult', icon: Adult },
-    { property: 'english', label: 'English', icon: Type },
-    { property: 'romaji', label: 'Romaji', icon: Languages },
-    { property: 'native', label: 'Native', icon: '語', custom: 'icon' }
-  ]
 
-  let studio
-  let seasonal
-  function getCustomProperty (property, media) {
-    if (property === 'averageScore') {
-      return media.averageScore + '%'
-    } else if (property === 'season') {
-      return seasonal
-    } else if (property === 'countryOfOrigin') {
-      return countryMap[media.countryOfOrigin]
-    } else if (property === 'studios') {
-      return studio
-    } else {
-      return media[property]
-    }
+  /** @param {string} value */
+  function words (value) {
+    const text = String(value).replace(/_/g, ' ').toLowerCase()
+    return text.charAt(0).toUpperCase() + text.slice(1)
   }
-  async function getProperty (property, media) {
-    if (property === 'episode') {
-      return media.nextAiringEpisode?.episode
-    } else if (property === 'english' || property === 'romaji' || property === 'native') {
-      return media.title[property]
-    } else if (property === 'isAdult') {
-      return (media.isAdult === true ? 'Rated 18+' : false)
-    } else if (property === 'countryOfOrigin') {
-      return countryMap[media.countryOfOrigin]
-    } else if (property === 'studios') { // has to be manually fetched as studios returned by user lists are broken.
-      studio = ((await alt)?.data?.Media || media)?.studios?.nodes?.map(node => node.name)?.[0] // sometimes this can still be wrong, so we just get the first studio in the list and assume that's correct.
-      return studio
-    } else if (property === 'season') {
-      const seasonYear = media.seasonYear || media.startDate?.year || (media.status === 'RELEASING' && currentYear)
-      const season = media.season?.toLowerCase()
-      seasonal = (season || seasonYear) ? [season, seasonYear].filter(s => s).join(' ') : (media.status === 'NOT_YET_RELEASED') ? 'In Production' : null
-      return seasonal
-    }
-    return media[property]
+
+  function seasonOf (media) {
+    const seasonYear = media?.seasonYear || media?.startDate?.year || (media?.status === 'RELEASING' && currentYear)
+    const season = media?.season ? words(media.season) : null
+    if (season || seasonYear) return [season, seasonYear].filter(Boolean).join(' ')
+    return media?.status === 'NOT_YET_RELEASED' ? 'In production' : null
   }
+
+  // Studios returned by user lists are broken, so the studio comes from the separately loaded whole show; the first one listed
+  // is taken as the main studio.
+  let studio = null
+  let studioFor = null
+  $: loadStudio(media, alt)
+  async function loadStudio (show, altPromise) {
+    const id = show?.id
+    if (studioFor !== id) studio = null
+    studioFor = id
+    let full = null
+    try { full = (await altPromise)?.data?.Media } catch { full = null }
+    if (studioFor !== id) return
+    studio = full?.studios?.nodes?.map(node => node.name)?.[0] || show?.studios?.nodes?.map(node => node.name)?.[0] || null
+  }
+
+  $: genres = media?.genres || []
+  $: spoilers = $settings.spoilers
+  $: completed = media?.mediaListEntry?.status === 'COMPLETED'
+  $: tags = (media?.tags || []).filter(tag => !(hasSpoiler && ((tag.isGeneralSpoiler && ['strict', 'hermit'].includes(spoilers)) || (tag.isMediaSpoiler && ['moderate', 'strict', 'hermit'].includes(spoilers)))))
+
+  let allTags = false
+  let revealedSpoilers = new Set()
+  let tagsFor = null
+  $: if (media?.id !== tagsFor) {
+    tagsFor = media?.id
+    allTags = false
+    revealedSpoilers = new Set()
+  }
+  $: shownTags = allTags ? tags : tags.slice(0, TAGS_SHOWN)
+
+  function revealSpoiler (name) {
+    revealedSpoilers = new Set([...revealedSpoilers, name])
+  }
+
+  // The rest of AniList's facts, behind "More details". What the page's copy of the show has is shown at once; the rest (mean
+  // score, favourites, producers, rankings, hashtag, links) joins it when the extra details arrive.
+  let more = false
+  let extraData = null
+  let extraFor = null
+  $: loadExtra(extra, media?.id)
+  async function loadExtra (promise, id) {
+    if (extraFor !== id) {
+      extraData = null
+      more = false
+    }
+    extraFor = id
+    let data = null
+    try { data = (await promise)?.data?.extra } catch { data = null }
+    if (extraFor === id) extraData = data || null
+  }
+
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+  /** A date AniList may know only in part: "Oct 4, 2026", "Oct 2026" or "2026". @param {{ year?: number, month?: number, day?: number } | null | undefined} date */
+  function dateWords (date) {
+    if (!date?.year) return null
+    if (!date.month) return String(date.year)
+    return date.day ? `${MONTHS[date.month - 1]} ${date.day}, ${date.year}` : `${MONTHS[date.month - 1]} ${date.year}`
+  }
+  /** @param {string} value */
+  const titleWords = (value) => String(value || '').replace(/_/g, ' ').toLowerCase().replace(/(^|\s)\S/g, (letter) => letter.toUpperCase())
+  /** "#42 Highest Rated Fall 2026". @param {any} ranking */
+  function rankingWords (ranking) {
+    const when = ranking.allTime ? [] : [ranking.season && titleWords(ranking.season), ranking.year].filter(Boolean)
+    return [`#${ranking.rank}`, titleWords(ranking.context), ...when].join(' ')
+  }
+
+  // Score, format, episodes or length, and popularity on one headline bar at the top of the metadata panel; spoiler settings
+  // hide the score (strict, hermit) and, on popularity hover, how many people scored the show (moderate, strict, hermit).
+  $: stats = statsFor(media, hasSpoiler, spoilers)
+  function statsFor (show, spoiler, level) {
+    if (!show) return []
+    const list = []
+    if (show.averageScore && (!spoiler || !['strict', 'hermit'].includes(level))) {
+      list.push({ key: 'score', icon: TrendingUp, text: Helper.formatScore(show.averageScore), title: 'Average score', strong: true })
+    }
+    if (show.format) list.push({ key: 'format', text: formatMap[show.format] })
+    if (show.episodes !== 1) {
+      const maxEp = getMediaMaxEp(show)
+      list.push({ key: 'episodes', text: maxEp ? `${maxEp} episode${maxEp === 1 ? '' : 's'}` : 'Episodes unknown' })
+    } else if (show.duration) {
+      list.push({ key: 'length', text: `${show.duration} min` })
+    }
+    if (show.popularity != null) {
+      const scorers = show.averageScore && show.stats?.scoreDistribution && (!spoiler || !['moderate', 'strict', 'hermit'].includes(level))
+      list.push({ key: 'popularity', icon: Users, text: Number(show.popularity).toLocaleString(), title: scorers ? `Popularity\n${anilistClient.reviews(show)} people scored it` : 'Popularity' })
+    }
+    return list
+  }
+
+  // The scores, and the rankings made from them, are hidden exactly where the page hides the show's score.
+  $: scoreHidden = hasSpoiler && ['strict', 'hermit'].includes(spoilers)
+  $: season = seasonOf(media)
+  $: startDate = dateWords(media?.startDate)
+  $: endDate = dateWords(media?.endDate)
+  $: studioEdges = extraData?.studios?.edges || []
+  $: mainStudios = [...new Set(studioEdges.filter(edge => edge?.isMain && edge.node?.name).map(edge => edge.node.name))]
+  $: topStudios = mainStudios.length ? mainStudios : (studio ? [studio] : [])
+  $: producers = [...new Set(studioEdges.filter(edge => !edge?.isMain && edge?.node?.name && !topStudios.includes(edge.node.name)).map(edge => edge.node.name))]
+  $: ({ shortRomaji: shortSynonyms, other: otherSynonyms } = splitSynonyms(media))
+
+  $: facts = [
+    { label: 'Season', value: season },
+    { label: 'Status', value: media?.status && words(media.status), airing: media?.status === 'RELEASING' },
+    { label: topStudios.length > 1 ? 'Studios' : 'Studio', value: topStudios.join(', ') },
+    { label: 'Source', value: media?.source && words(media.source) },
+    { label: 'Start Date', value: startDate && startDate !== season ? startDate : null },
+    { label: shortSynonyms.length > 1 ? 'Synonyms' : 'Synonym', value: shortSynonyms.join(' · ') },
+    { label: 'Rated', value: media?.isAdult === true ? '18+' : null }
+  ].filter(fact => fact.value)
+
+  $: moreFacts = [
+    { label: 'Episode Duration', value: media?.episodes !== 1 && media?.duration ? `${media.duration} min` : null },
+    { label: 'End Date', value: endDate && endDate !== startDate ? endDate : null },
+    { label: 'Country', value: countryMap[media?.countryOfOrigin] },
+    { label: 'Mean Score', value: !scoreHidden && extraData?.meanScore && extraData.meanScore !== media?.averageScore ? Helper.formatScore(extraData.meanScore) : null },
+    { label: 'Favourites', value: extraData?.favourites != null ? Number(extraData.favourites).toLocaleString() : null },
+    { label: 'Hashtag', value: extraData?.hashtag }
+  ].filter(fact => fact.value)
+  $: rankings = (extraData?.rankings || []).filter(ranking => ranking?.rank && ranking.context && !(scoreHidden && ranking.type === 'RATED'))
+  $: links = infoLinks(extraData?.externalLinks || media?.externalLinks)
+  /** The show's external links (official, social, info, and official streams), one per URL. @param {any[] | undefined} list */
+  function infoLinks (list) {
+    const out = []
+    for (const link of Array.isArray(list) ? list : []) {
+      const url = String(link?.url || '')
+      const site = String(link?.site || '').trim()
+      if (!/^https?:\/\//i.test(url) || !site || out.some(kept => kept.url === url)) continue
+      out.push({ url, site, language: link.language || null })
+    }
+    // Two links to the same site are told apart by their language.
+    return out.map(link => ({ ...link, label: link.language && out.filter(other => other.site === link.site).length > 1 ? `${link.site} (${link.language})` : link.site }))
+  }
+  $: wideFacts = [
+    { label: producers.length > 1 ? 'Producers' : 'Producer', text: producers.join(', ') },
+    { label: shortSynonyms.length ? (otherSynonyms.length > 1 ? 'Other Synonyms' : 'Other Synonym') : (otherSynonyms.length > 1 ? 'Synonyms' : 'Synonym'), text: otherSynonyms.join(' · ') }
+  ].filter(fact => fact.text)
+  $: hasMore = !!(moreFacts.length || wideFacts.length || rankings.length || links.length)
+  $: hasTop = !!(stats.length || facts.length || genres.length || tags.length)
 </script>
 
-<div bind:this={scrollDetails} class='card m-0 px-20 pb-0 pt-10 d-flex flex-row overflow-x-scroll text-capitalize align-items-start bg-dark-light'>
-  {#each detailsMap as detail}
-    {#await getProperty(detail.property, media) then property}
-      {#if property}
-        <div class='d-flex flex-row mx-10 py-5 justify-content-center'>
-          {#if detail.custom !== 'icon'}
-            <svelte:component size='2rem' this={detail.icon} class='mr-10' />
+{#if hasTop || hasMore}
+  <div class='about bg-dark-light'>
+    {#if stats.length}
+      <ul class='stats d-flex flex-row flex-wrap align-items-center m-0'>
+        {#each stats as stat (stat.key)}
+          <li class='stat d-flex align-items-center' class:score={stat.key === 'score'} title={stat.title}>
+            {#if stat.icon}<svelte:component this={stat.icon} size='1.5rem' class='mr-5 stat-icon' />{/if}
+            <span class:text-white={stat.strong} class:font-weight-bold={stat.strong}>{stat.text}</span>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+    {#if facts.length}
+      <div class='facts-clip' class:split={stats.length}>
+        <dl class='facts'>
+          {#each facts as fact (fact.label)}
+            <div class='fact'>
+              <dt>{fact.label}</dt>
+              <dd class='select-all'>{#if fact.airing}<span class='airing-dot' aria-hidden='true'></span>{/if}{fact.value}</dd>
+            </div>
+          {/each}
+        </dl>
+      </div>
+    {/if}
+    {#if genres.length || tags.length}
+      <div class='chips' class:split={stats.length || facts.length}>
+        {#each genres as genre (genre)}
+          <span class='chip genre select-all'>{genre}</span>
+        {/each}
+        {#each shownTags as tag (tag.name)}
+          {@const spoiler = !!(tag.isGeneralSpoiler || tag.isMediaSpoiler)}
+          {@const blurred = spoiler && !completed && !revealedSpoilers.has(tag.name)}
+          {#if blurred}
+            <button type='button' class='chip tag spoiler pointer' title={'Spoiler tag\nClick to reveal'} aria-label='Reveal spoiler tag' on:click={() => revealSpoiler(tag.name)}>
+              <EyeOff size='1.3rem' class='spoiler-icon' />
+              <span class='text-spoiler'>{tag.name}{#if tag.rank != null} {tag.rank}%{/if}</span>
+            </button>
           {:else}
-            <div class='mr-10 d-flex align-items-center text-nowrap font-size-12 font-weight-bold line-height-normal'>
-              {detail.icon}
+            <span class='chip tag select-all' title={spoiler ? 'Spoiler tag' : undefined}><span class='tag-inner'>{tag.name}{#if tag.rank != null}<span class='tag-rank'>{tag.rank}%</span>{/if}</span></span>
+          {/if}
+        {/each}
+        {#if tags.length > TAGS_SHOWN}
+          <button type='button' class='chip more pointer' aria-expanded={allTags} on:click={() => { allTags = !allTags }}>
+            {allTags ? 'Fewer' : `${tags.length - TAGS_SHOWN} more`}
+          </button>
+        {/if}
+      </div>
+    {/if}
+    {#if hasMore}
+      {#if more}
+        <div id='about-more' class='more-panel' class:split={hasTop} transition:slide={{ duration: 180 }}>
+          {#if moreFacts.length}
+            <dl class='more-grid'>
+              {#each moreFacts as fact (fact.label)}
+                <div class='more-fact'>
+                  <dt>{fact.label}</dt>
+                  <dd class='select-all'>{fact.value}</dd>
+                </div>
+              {/each}
+            </dl>
+          {/if}
+          {#each wideFacts as fact (fact.label)}
+            <div class='more-row'>
+              <div class='row-label'>{fact.label}</div>
+              <div class='row-text select-all'>{fact.text}</div>
+            </div>
+          {/each}
+          {#if rankings.length}
+            <div class='more-row'>
+              <div class='row-label'>Rankings</div>
+              <div class='row-chips'>
+                {#each rankings as ranking (ranking.id)}
+                  <span class='rank select-all'>{rankingWords(ranking)}</span>
+                {/each}
+              </div>
             </div>
           {/if}
-          <div class='d-flex flex-column justify-content-center text-nowrap'>
-            <div class='font-weight-bold select-all line-height-normal'>
-              {#if detail.custom === 'property'}
-                {getCustomProperty(detail.property, media)}
-              {:else}
-                {property.toString().replace(/_/g, ' ').toLowerCase()}
-              {/if}
+          {#if links.length}
+            <div class='more-row'>
+              <div class='row-label'>Links</div>
+              <div class='row-chips'>
+                {#each links as link (link.url)}
+                  <button type='button' class='link pointer' title='Copy link (right-click opens the site)' use:click={() => copyToClipboard(link.url, 'the link')} on:contextmenu|preventDefault={() => COMMON.openURI(link.url)}>{link.label}</button>
+                {/each}
+              </div>
             </div>
-            <div />
-          </div>
+          {/if}
         </div>
       {/if}
-    {/await}
-  {/each}
-</div>
+      <button type='button' class='more-toggle not-reactive pointer d-flex align-items-center justify-content-center w-full' class:split={more || hasTop} aria-expanded={more} aria-controls='about-more' use:click={() => { more = !more }}>
+        <span>{more ? 'Less details' : 'More details'}</span>
+        <span class='chevron d-inline-flex' class:up={more} aria-hidden='true'><ChevronDown size='1.5rem' /></span>
+      </button>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  .about {
+    overflow: hidden;
+    border-radius: .8rem;
+  }
+  /* Headline stats bar: score in its own plate, followed by format, episodes/length and popularity parted by dots. */
+  .stats {
+    list-style: none;
+    row-gap: .6rem;
+    padding: 1.2rem 1.8rem;
+    font-size: 1.45rem;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    color: hsla(var(--white-color-hsl), 0.78);
+  }
+  .stat {
+    margin: 0;
+    min-height: 2.8rem;
+  }
+  .stat + .stat::before {
+    content: '';
+    width: .4rem;
+    height: .4rem;
+    margin: 0 1.2rem;
+    border-radius: 50%;
+    background: hsla(var(--white-color-hsl), 0.3);
+  }
+  .stat.score {
+    padding: 0 1rem;
+    border-radius: var(--base-border-radius, .4rem);
+    background: hsla(var(--white-color-hsl), 0.1);
+  }
+  .stat.score + .stat {
+    margin-left: 1.4rem;
+  }
+  .stat.score + .stat::before {
+    display: none;
+  }
+  .stats :global(.stat-icon) {
+    opacity: .72;
+  }
+  /* The facts share the panel's whole width as equal cells parted by hairlines. When they no longer fit on one line the last
+     line's cells widen to fill it, so no line ends in an empty half. The cells draw their own left and bottom hairlines; the
+     outermost ones are pushed one pixel out of sight. */
+  .facts-clip {
+    overflow: hidden;
+  }
+  .facts {
+    display: flex;
+    flex-wrap: wrap;
+    margin: 0 0 calc(var(--base-border-width, 1px) * -1) calc(var(--base-border-width, 1px) * -1);
+  }
+  .fact {
+    flex: 1 1 11.5rem;
+    min-width: 0;
+    padding: 1.4rem 1.6rem 1.5rem;
+    border-left: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
+    border-bottom: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
+  }
+  .fact dt, .more-fact dt, .row-label {
+    font-size: 1.1rem;
+    font-weight: 600;
+    letter-spacing: .08em;
+    line-height: 1.4;
+    text-transform: uppercase;
+    color: hsla(var(--white-color-hsl), 0.45);
+  }
+  .fact dd {
+    display: flex;
+    align-items: center;
+    margin: .3rem 0 0;
+    font-size: 1.5rem;
+    font-weight: 600;
+    line-height: 1.35;
+    color: hsl(var(--white-color-hsl));
+    overflow-wrap: anywhere;
+  }
+  /* A show that is airing now. */
+  .airing-dot {
+    flex: none;
+    width: .7rem;
+    height: .7rem;
+    margin-right: .7rem;
+    border-radius: 50%;
+    background: var(--success-color);
+  }
+  /* A hairline over a part of the panel that has another part above it. */
+  .split {
+    border-top: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
+  }
+  /* Genres and tags share one wrapping line: genres first, few and filled; tags after them, many and only outlined. */
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .6rem;
+    padding: 1.6rem 1.8rem;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: .5rem;
+    height: 3rem;
+    padding: 0 1.1rem;
+    border: var(--base-border-width, 1px) solid transparent;
+    border-radius: 99rem;
+    font-size: 1.3rem;
+    line-height: 1;
+    white-space: nowrap;
+    background: transparent;
+  }
+  .chip.genre {
+    padding: 0 1.3rem;
+    color: hsl(var(--white-color-hsl));
+    font-weight: 600;
+    background: hsla(var(--white-color-hsl), 0.1);
+  }
+  .chip.tag {
+    color: hsla(var(--white-color-hsl), 0.7);
+    border-color: hsla(var(--white-color-hsl), 0.1);
+  }
+  .tag-inner {
+    display: inline-flex;
+    align-items: baseline;
+    gap: .5rem;
+  }
+  .tag-rank {
+    font-size: 1.15rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    color: hsla(var(--white-color-hsl), 0.42);
+  }
+  /* A spoiler tag keeps its place and its length, unreadable until it is clicked. */
+  .chip.spoiler {
+    border-style: dashed;
+    border-color: hsla(var(--white-color-hsl), 0.16);
+  }
+  .chip.spoiler :global(.spoiler-icon) {
+    flex: none;
+    opacity: .55;
+  }
+  .chip.spoiler:hover, .chip.spoiler:focus-visible {
+    background: hsla(var(--white-color-hsl), 0.07);
+  }
+  .chip.more {
+    padding: 0 .9rem;
+    font-weight: 500;
+    color: hsla(var(--white-color-hsl), 0.6);
+  }
+  .chip.more:hover, .chip.more:focus-visible {
+    color: hsl(var(--white-color-hsl));
+    background: hsla(var(--white-color-hsl), 0.07);
+  }
+  /* The rest of the show's facts: the same small label over its value as the top line, in as many columns as fit; the longer
+     ones (studios, producers, other names, rankings, links) each on a line of their own. */
+  .more-panel {
+    display: grid;
+    gap: 1.8rem;
+    padding: 1.8rem;
+  }
+  .more-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+    gap: 1.6rem 1.8rem;
+    margin: 0;
+  }
+  .more-fact, .more-row {
+    min-width: 0;
+  }
+  .more-fact dd {
+    margin: .3rem 0 0;
+    font-size: 1.4rem;
+    font-weight: 600;
+    line-height: 1.35;
+    font-variant-numeric: tabular-nums;
+    color: hsl(var(--white-color-hsl));
+    overflow-wrap: anywhere;
+  }
+  .row-text {
+    margin-top: .3rem;
+    font-size: 1.4rem;
+    line-height: 1.5;
+    color: hsla(var(--white-color-hsl), 0.85);
+    overflow-wrap: anywhere;
+  }
+  .row-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .6rem;
+    margin-top: .7rem;
+  }
+  .rank, .link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.8rem;
+    padding: .4rem 1rem;
+    border: 0;
+    border-radius: var(--base-border-radius, .4rem);
+    background: hsla(var(--white-color-hsl), 0.06);
+    color: hsla(var(--white-color-hsl), 0.8);
+    font-size: 1.25rem;
+    line-height: 1.3;
+    font-variant-numeric: tabular-nums;
+  }
+  .link {
+    font-weight: 500;
+    transition: background-color .15s ease, color .15s ease;
+  }
+  .link:hover, .link:focus-visible {
+    color: hsl(var(--white-color-hsl));
+    background: hsla(var(--white-color-hsl), 0.12);
+  }
+  /* The fold's own line at the foot of the panel. */
+  .more-toggle {
+    gap: .6rem;
+    height: 3.8rem;
+    padding: 0;
+    border-width: 0;
+    background: transparent;
+    color: hsla(var(--white-color-hsl), 0.55);
+    font-size: 1.25rem;
+    font-weight: 500;
+    line-height: 1;
+    transition: background-color .15s ease, color .15s ease;
+  }
+  .more-toggle.split {
+    border-top: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.06);
+  }
+  .more-toggle:hover, .more-toggle:focus-visible {
+    color: hsl(var(--white-color-hsl));
+    background: hsla(var(--white-color-hsl), 0.04);
+  }
+  .chevron {
+    transition: rotate .2s ease;
+  }
+  .chevron.up {
+    rotate: 180deg;
+  }
+  /* A TV: the small capitals over each fact read from a sofa (10.6 pixels at 960). */
+  :global(:root.tv) .fact dt, :global(:root.tv) .more-fact dt, :global(:root.tv) .row-label { font-size: 1.3rem; }
+  /*
+   * A touch screen and a TV: the small capitals over each fact and a tag's share read at arm's length, each label still on one
+   * line (a cell is at least as wide as its label), and the spoiler and "more" chips are big enough for a thumb (review of 4 Dec).
+   */
+  @media (pointer: coarse) {
+    .fact dt, .more-fact dt, .row-label { font-size: 1.3rem; }
+    .fact { min-width: auto; }
+    .fact dt { white-space: nowrap; }
+    .more-grid { grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); }
+    .tag-rank { font-size: 1.3rem; }
+    button.chip { min-height: 3.8rem; }
+    /* The rankings, the site links and the "More details" switch readable on a phone, the links and the switch big enough for a thumb (review of 4 Dec). */
+    .rank, .link, .more-toggle { font-size: 1.3rem; }
+    .link, .more-toggle { height: auto; min-height: var(--button-height); }
+  }
+  :global(:root.tv) .fact { min-width: auto; }
+  :global(:root.tv) .fact dt { white-space: nowrap; }
+  :global(:root.tv) .more-grid { grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); }
+  :global(:root.tv) .tag-rank { font-size: 1.3rem; }
+  @media (hover: none) and (pointer: none) {
+    .fact dt, .more-fact dt, .row-label { font-size: 1.3rem; }
+    .fact { min-width: auto; }
+    .fact dt { white-space: nowrap; }
+    .more-grid { grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); }
+    .tag-rank { font-size: 1.3rem; }
+  }
+  /* A TV: the labels over the facts, the genre and tag chips and a tag's share at the TV's text size (13 pixels at 960), each
+     label still on one line ("Episode Duration" keeps a column wide enough; review of 4 Dec). The rankings, the site links and
+     the "More details" switch too (review of 4 Dec). */
+  :global(:root.tv) .fact dt, :global(:root.tv) .more-fact dt, :global(:root.tv) .row-label, :global(:root.tv) .chip, :global(:root.tv) .tag-rank, :global(:root.tv) .rank, :global(:root.tv) .link, :global(:root.tv) .more-toggle { font-size: 1.35rem; }
+  :global(:root.tv) .more-fact dt { white-space: nowrap; }
+  :global(:root.tv) .more-grid { grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); }
+  @media (hover: none) and (pointer: none) {
+    .fact dt, .more-fact dt, .row-label, .chip, .tag-rank, .rank, .link, .more-toggle { font-size: 1.35rem; }
+    .more-fact dt { white-space: nowrap; }
+    .more-grid { grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); }
+  }
+</style>

@@ -335,6 +335,33 @@
   max-height: 40rem;
 }
 
+/* A touch screen (phone either way up, tablet) is read at arm's length and worked with a finger: everything an eighth larger than a
+   desktop window that size, and the standard buttons and fields about 36 pixels tall (28 before, 25 on a tablet; look of 3 Dec). */
+@media (pointer: coarse) {
+  :root {
+    --default-html-font-size: 54%;
+    --default-html-font-size-1600: 56%;
+    --button-height: 4.2rem;
+    --input-height: 4.2rem;
+  }
+}
+
+/* A TV (no touch screen and no mouse: only a remote) is read from a sofa: everything is sized from the screen's width, the same
+   share of it at every TV resolution (on the usual TV page 960 wide: 9.6 px to the rem, where a window that wide has 7.7). */
+@media (hover: none) and (pointer: none) {
+  :root {
+    --default-html-font-size: 1vw;
+    --default-html-font-size-1600: 1vw;
+    --default-html-font-size-1920: 1vw;
+  }
+}
+/* The same for a TV the Android app recognises by its name (capacitor main.js). */
+:root.tv {
+  --default-html-font-size: 1vw;
+  --default-html-font-size-1600: 1vw;
+  --default-html-font-size-1920: 1vw;
+}
+
 @media (min-width: 769px) {
   :root {
     --sidebar-minimised: 7rem;
@@ -911,8 +938,29 @@ img[src=''], img[src=' '] {
     box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
   }
 }
+:root.tv input:focus-visible, :root.tv textarea:focus-visible, :root.tv select:focus-visible {
+  border-radius: .5rem;
+  box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
+}
 .btn-secondary:focus-visible {
   box-shadow: inset 0 0 0 1.5px var(--black-color) !important;
+}
+/* A switch or tick box hides its real box: the ring goes on the drawn one (a TV remote landing on a switch in Settings showed
+   nothing, 3 Dec). */
+.custom-switch input[type='checkbox']:focus-visible + label::before,
+.custom-checkbox input[type='checkbox']:focus-visible + label::before {
+  /* A dark gap between the switch and the ring: on a switch that is on (blue) the ring alone ran into it. */
+  box-shadow: 0 0 0 .2rem var(--dark-color), 0 0 0 .55rem var(--tertiary-color) !important;
+}
+/* On a TV the remote's focus is the only pointer: a white button (Watch Now) gets the same ring as every other control, where a
+   hairline could not be seen from a sofa. */
+@media (hover: none) and (pointer: none) {
+  .btn-secondary:focus-visible {
+    box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
+  }
+}
+:root.tv .btn-secondary:focus-visible {
+  box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
 }
 
 .modal-soft-ellipse {
@@ -943,7 +991,6 @@ img[src=''], img[src=' '] {
 
 .favourite {
   animation: favourite_glow 1s ease-in-out infinite alternate;
-  will-change: drop-shadow;
 }
 @keyframes favourite_glow {
   from { filter: drop-shadow(0 0 1.5rem var(--tertiary-color)) }
@@ -968,7 +1015,13 @@ img[src=''], img[src=' '] {
 
 .load-in {
   animation: .4s ease 0s 1 load-in;
-  will-change: transform;
+}
+/* Pause CSS animations while the window is minimized/hidden in the tray without throttling canvas PiP or timers. */
+body.window-minimized,
+body.window-minimized *,
+body.window-minimized *::before,
+body.window-minimized *::after {
+  animation-play-state: paused !important;
 }
 @keyframes load-in {
   0% { transform: translateY(1.5rem) scale(0.98) }

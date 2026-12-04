@@ -1,12 +1,14 @@
 <script>
   import { onMount, onDestroy } from 'svelte'
+  import { Star, Clock } from 'lucide-svelte'
   import { listStatusName } from '@/modules/listStatusNames.js'
   import { airingAt, getAiringInfo, formatMap, getMediaMaxEp, statusColorMap, formatAiringWeekday, formatAiringClock } from '@/modules/anime/anime.js'
   import { click } from '@/modules/lib/click.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
   import { anilistClient, currentYear } from '@/modules/providers/anilist/anilist.js'
-  import { baseFontSize, resizeObserver } from '@/modules/util.js'
+  import Helper from '@/modules/providers/helper.js'
+  import { baseFontSize, resizeObserver, minuteClock } from '@/modules/util.js'
   import { settings } from '@/modules/settings.js'
   import { mediaCache, fromCache } from '@/modules/cache.js'
   import { modal } from '@/modules/navigation.js'
@@ -19,9 +21,13 @@
   let _variables = variables
 
   let media
-  $: media = fromCache($mediaCache, media ?? mediaCache.value[data?.id])
+  $: media = fromCache($mediaCache, media ?? mediaCache.value[data?.id] ?? data)
+  $: titleText = media ? anilistClient.title(media) : ''
   $: maxEp = getMediaMaxEp(media)
   $: hasSpoiler = $settings.spoilerStatus.includes(media?.mediaListEntry?.status ?? 'NOTONLIST')
+  $: hideScore = hasSpoiler && ['strict', 'hermit'].includes($settings.spoilers)
+  $: hideDuration = hasSpoiler && ['hermit'].includes($settings.spoilers)
+  $: hideDesc = hasSpoiler && ['strict', 'hermit'].includes($settings.spoilers)
 
   function viewMedia () {
     if (_variables?.fileEdit) _variables.fileEdit(media)
@@ -48,169 +54,366 @@
     imageWidth = width
   })
 
-  let airingInterval
+  let descLines = null
+  const fitDescLines = resizeObserver((node, entry) => {
+    const p = node.firstElementChild
+    if (!p) return
+    const height = entry.contentRect.height
+    const lineHeight = parseFloat(getComputedStyle(p).lineHeight)
+    if (!height || !lineHeight) return
+    const lines = Math.max(1, Math.floor((height + 0.5) / lineHeight))
+    if (lines !== descLines) descLines = lines
+  })
+
+  let airingClockUnsub = null
   let _airingAt = null
   $: airingInfo = getAiringInfo(_airingAt)
+  $: isAiring = Boolean(airingInfo?.episode?.match(/came out/i))
   $: airingDate = (_variables?.scheduleList && _airingAt?.time instanceof Date) ? _airingAt.time : null
   $: airingWeekday = formatAiringWeekday(airingDate)
   $: airingClock = formatAiringClock(airingDate)
   onMount(() => {
     _airingAt = media && _variables?.scheduleList && airingAt(media, _variables)
-    if (_variables?.scheduleList) airingInterval = setInterval(() => airingInfo = getAiringInfo(_airingAt), 60_000)
+    if (_variables?.scheduleList && _airingAt) {
+      let firstTick = true
+      airingClockUnsub = minuteClock.subscribe(() => {
+        if (firstTick) { firstTick = false; return }
+        airingInfo = getAiringInfo(_airingAt)
+      })
+    }
   })
-  onDestroy(() => clearTimeout(airingInterval))
+  onDestroy(() => airingClockUnsub?.())
+
+  /** @param {string | null | undefined} value */
+  function sentenceWord (value) {
+    if (!value) return ''
+    const lower = String(value).replace(/_/g, ' ').toLowerCase()
+    return lower.charAt(0).toUpperCase() + lower.slice(1)
+  }
+
+  $: progress = ['CURRENT', 'REPEATING', 'PAUSED', 'DROPPED'].includes(media?.mediaListEntry?.status) && media?.mediaListEntry?.progress
+    ? media.mediaListEntry.progress
+    : null
+  $: episodesLabel = (maxEp > 1 || (maxEp !== 1 && progress))
+    ? `${progress ? `${progress} / ` : ''}${maxEp && maxEp !== 0 && !(progress > maxEp) ? maxEp : '-'} Episodes`
+    : (media?.duration && !hideDuration ? `${media.duration} min` : null)
+  $: seasonLabel = airingWeekday
+    || ((media?.season || media?.seasonYear || media?.startDate?.year || media?.status === 'RELEASING')
+      ? [sentenceWord(media?.season), (media?.seasonYear || media?.startDate?.year || currentYear)].filter(Boolean).join(' ')
+      : (media?.status === 'NOT_YET_RELEASED' ? 'Not Released' : null))
+  $: facts = [
+    airingClock ? { text: airingClock, strong: true } : (media?.format && formatMap[media.format] ? { text: formatMap[media.format] } : null),
+    episodesLabel ? { text: episodesLabel } : null,
+    seasonLabel ? { text: seasonLabel } : null
+  ].filter(Boolean)
+  $: cleanDescription = media?.description ? media.description.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim() : ''
+  $: genres = (media?.genres || []).slice(0, 3)
 </script>
 
 {#if menuCard}<ShowContextMenu bind:this={showMenu} card={menuCard} />{/if}
-<div class='d-flex px-md-20 px-sm-10 px-5 py-10 position-relative justify-content-center full-card-ct' use:click={viewMedia} on:contextmenu|preventDefault={openMenu} data-held-menu>
-  <div class='card load-in m-0 p-0 pointer full-card rounded' class:airing={airingInfo?.episode.match(/came out/i)} style:--color={media.coverImage?.color || 'var(--tertiary-color)'}>
-    <div class='row h-full'>
-      <div use:trackWidth class='img-col d-inline-block position-relative col-3 col-md-4'>
-        <span class='airing-badge rounded-10 font-weight-semi-bold text-light bg-success' class:d-none={!airingInfo?.episode?.match(/came out/i)}>AIRING</span>
-        <SmartImage class='cover-img w-full h-270' color={media.coverImage?.color || 'var(--tertiary-color)'} images={[media.coverImage.extraLarge, media.coverImage?.medium, './no_image_cover.jpg']}/>
-        {#if !_variables?.scheduleList}
-          <AudioLabel {media} style='transform: scaleY(-1) scale({scale}) !important; transform-origin: right !important; width: {100 / scale}% !important; bottom: {.4 * scale}rem !important;' />
-        {/if}
-      </div>
-      <div class='col h-full card-grid'>
-        <div class='px-15 py-10 bg-very-dark'>
-          <h5 class='m-0 text-white text-capitalize font-weight-bold title'>
-            {#if media.mediaListEntry?.status}
-              <div style:--statusColor={statusColorMap[media.mediaListEntry.status]} class='list-status-circle d-inline-flex overflow-hidden mr-5' title={listStatusName(media.mediaListEntry.status)} />
-            {/if}
-            {anilistClient.title(media)}
-          </h5>
-          <div class='details text-muted m-0 pt-5 text-capitalize d-flex flex-wrap'>
-              <span class='badge pl-5 pr-5' style='text-transform: none'>
-                {#if airingClock}
-                  {airingClock}
-                {:else if media.format}
-                  {formatMap[media.format]}
-                {/if}
-              </span>
-            {#if maxEp > 1 || (maxEp !== 1 && ['CURRENT', 'REPEATING', 'PAUSED', 'DROPPED'].includes(media.mediaListEntry?.status) && media.mediaListEntry?.progress)}
-                <span class='badge pl-5 pr-5'>
-                  {['CURRENT', 'REPEATING', 'PAUSED', 'DROPPED'].includes(media.mediaListEntry?.status) && media.mediaListEntry?.progress ? media.mediaListEntry.progress + ' / ' : ''}{maxEp && maxEp !== 0 && !(media.mediaListEntry?.progress > maxEp) ? maxEp : '—'} Episodes
+<div role='button' tabindex='0' class='d-flex px-md-15 px-sm-10 px-5 py-10 position-relative justify-content-center not-reactive full-card-ct' use:click={viewMedia} on:contextmenu|preventDefault={openMenu} data-held-menu>
+  <div class='card load-in m-0 p-0 pointer full-card' class:airing={isAiring}>
+    <div use:trackWidth class='poster-col position-relative flex-shrink-0'>
+      <SmartImage class='cover-img w-full h-full' color={media.coverImage?.color || 'var(--tertiary-color)'} images={[media.coverImage?.extraLarge, media.coverImage?.medium, './no_image_cover.jpg']} />
+      {#if !_variables?.scheduleList}
+        <AudioLabel {media} style='transform: scaleY(-1) scale({scale}) !important; transform-origin: right !important; width: {100 / scale}% !important; bottom: {.4 * scale}rem !important;' />
+      {/if}
+    </div>
+    <div class='card-body-col'>
+      <div class='card-head'>
+        <h5 class='m-0 title' title={titleText} data-tip-overflow>
+          {#if media.mediaListEntry?.status}
+            <span style:--statusColor={statusColorMap[media.mediaListEntry.status]} class='list-status-circle' title={listStatusName(media.mediaListEntry.status)} />
+          {/if}{titleText}
+        </h5>
+        {#if (media.averageScore && !hideScore) || facts.length || media.isAdult}
+          <div class='meta-row'>
+            {#if media.averageScore && !hideScore}
+              <span class='meta-item'>
+                <span class='score-plate' title='Average score'>
+                  <Star size='1.15rem' fill='currentColor' strokeWidth='0' class='score-star' />
+                  <span>{Helper.formatScore(media.averageScore)}</span>
                 </span>
-            {:else if media.duration && (!hasSpoiler || !['hermit'].includes($settings.spoilers))}
-                <span class='badge pl-5 pr-5'>
-                  {media.duration + ' Minutes'}
-                </span>
-            {/if}
-            {#if media.isAdult}
-                <span class='badge pl-5 pr-5'>
-                  Rated 18+
-                </span>
-            {/if}
-            {#if airingWeekday}
-              <span class='badge pl-5 pr-5'>
-                {airingWeekday}
-              </span>
-            {:else if media.season || media.seasonYear || media.startDate?.year || media.status === 'RELEASING'}
-              <span class='badge pl-5 pr-5'>
-                {[media.season?.toLowerCase(), (media.seasonYear || media.startDate?.year || currentYear)].filter(s => s).join(' ')}
-              </span>
-            {:else if media.status === 'NOT_YET_RELEASED'}
-              <span class='badge pl-5 pr-5'>
-                Not Released
               </span>
             {/if}
-            {#if media.averageScore}
-              {#if (!hasSpoiler || !['strict', 'hermit'].includes($settings.spoilers))}
-                <span class='badge pl-5 pr-5'>{media.averageScore + '%'} Rating</span>
-              {/if}
-            {/if}
-          </div>
-          {#if airingInfo}
-            <div class='d-flex align-items-center pt-5 text-white text-nowrap' title={airingInfo.date}>
-              {airingInfo.episode}&nbsp;<span class='font-weight-bold {airingInfo.episode.match(/came out/i) ? `text-success` : `text-light`} d-inline'>{airingInfo.time}</span>
-            </div>
-          {/if}
-        </div>
-        {#if media.description}
-          <div class='overflow-y-auto ml-15 pr-15 pb-5 bg-very-dark card-desc pre-wrap' class:text-spoiler={hasSpoiler && ['strict', 'hermit'].includes($settings.spoilers)}>
-            {media.description.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim()}
-          </div>
-        {/if}
-        {#if media.genres.length}
-          <div class='px-15 pb-5 genres bg-very-dark'>
-            {#each media.genres.slice(0, 3) as genre}
-              <span class='badge badge-color text-dark mt-5 mr-5 font-weight-bold'>{genre}</span>
+            {#each facts as fact, i}
+              <span class='meta-item' class:fact-strong={fact.strong} class:with-dot={i > 0}>{fact.text}</span>
             {/each}
+            {#if media.isAdult}
+              <span class='meta-item'><span class='adult-tag'>18+</span></span>
+            {/if}
           </div>
         {/if}
       </div>
+      {#if airingInfo}
+        <div class='airing-line' title={airingInfo.date}>
+          {#if isAiring}
+            <span class='live-dot' aria-hidden='true' />
+          {:else}
+            <Clock size='1.25rem' class='airing-clock-icon' />
+          {/if}
+          <span class='airing-ep'>{airingInfo.episode}</span>
+          <strong class='airing-time' class:live={isAiring}>{airingInfo.time}</strong>
+        </div>
+      {/if}
+      {#if cleanDescription}
+        <div class='card-desc-slot' use:fitDescLines={$baseFontSize}>
+          <p class='card-desc' style='--desc-lines: {descLines ?? (airingInfo ? 5 : 7)};' class:text-spoiler={hideDesc}>
+            {cleanDescription}
+          </p>
+        </div>
+      {/if}
+      {#if genres.length}
+        <div class='genres'>
+          {#each genres as genre (genre)}
+            <span class='genre-chip'>{genre}</span>
+          {/each}
+        </div>
+      {/if}
     </div>
   </div>
 </div>
 
 <style>
-  .airing::before {
-    content: '';
-    position: absolute;
-    inset: -0.4rem -1rem;
-    border-radius: .4rem;
-    pointer-events: none;
-    animation: airing-pulse 7.5s infinite;
-    will-change: box-shadow, opacity;
+  .full-card-ct {
+    outline: none;
   }
-  @keyframes airing-pulse {
-    0%   { box-shadow: 0 0 0 0 var(--success-color); opacity: 0.9; }
-    25%  { box-shadow: 0 0 0 .7rem var(--dark-color); opacity: 0.6; }
-    40% { box-shadow: 0 0 0 0 var(--dark-color); opacity: 0.4; }
-    100% { box-shadow: 0 0 0 0 var(--dark-color); opacity: 0; }
-  }
-  .airing-badge {
-    position: absolute;
-    top: -.3rem;
-    left: -.6rem;
-    font-size: 1rem;
-    padding: .35rem .9rem;
-    box-shadow: 0 .2rem .5rem hsla(var(--black-color-hsl), 0.2);
-  }
-  .title {
-    display: -webkit-box !important;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    line-height: 1.2;
-    overflow: hidden
-  }
-  .pre-wrap {
-    white-space: pre-wrap
-  }
-  .details {
-    font-size: 1.3rem;
-  }
-  .details > .badge {
-    display: inline-flex;
-    align-items: center;
-  }
-  .details > span:not(:last-child) {
-    margin-right: .2rem;
-    margin-bottom: .1rem;
-  }
-  .card {
+  .full-card {
+    display: flex;
+    flex-direction: row;
     width: min(52rem, 88vw) !important;
     height: 27rem !important;
-    box-shadow: hsla(var(--dark-color-very-light-hsl), 0.3) 0 7px 15px, hsla(var(--dark-color-very-light-hsl), 0.05) 0 4px 4px;
     contain-intrinsic-height: 27rem;
-    transition: transform 0.2s ease;
+    overflow: hidden;
+    border-radius: 0.8rem;
+    background: var(--dark-color-light);
+    border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.07);
+    box-shadow: none;
+    transition: background-color 0.16s ease, border-color 0.16s ease;
   }
-  .card:hover{
-    transform: scale(1.03);
+  @media (hover: hover) and (pointer: fine) {
+    .full-card-ct:hover .full-card {
+      background: var(--dark-color-very-light);
+      border-color: hsla(var(--white-color-hsl), 0.14);
+    }
+    .full-card-ct:hover .poster-col :global(img) {
+      transform: scale(1.04);
+    }
   }
-  .card-grid {
-    display: grid;
-    grid-template-rows: auto 1fr auto;
+  .full-card-ct:focus-visible .full-card {
+    background: var(--dark-color-very-light);
+    border-color: hsla(var(--white-color-hsl), 0.28);
   }
-  .badge-color {
-    background-color: var(--color) !important;
-    border-color: var(--color) !important;
+  .full-card-ct:active .full-card {
+    filter: brightness(0.96);
+  }
+  .poster-col {
+    flex: none;
+    height: 100%;
+    aspect-ratio: 230 / 331;
+    max-width: 38%;
+    overflow: hidden;
+    background: var(--dark-color-dim);
+  }
+  .poster-col :global(img) {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: transform 0.22s ease;
+  }
+  .card-body-col {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+    padding: 1.6rem 1.8rem 1.5rem;
+  }
+  .card-head {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    flex-shrink: 0;
+  }
+  .title {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    font-size: 1.75rem;
+    font-weight: 700;
+    line-height: 1.24;
+    letter-spacing: -0.01em;
+    color: hsl(var(--white-color-hsl));
   }
   .list-status-circle {
-    background: var(--statusColor);
-    height: 1.1rem;
-    width: 1.1rem;
+    display: inline-block;
+    vertical-align: 0.08em;
+    width: 0.95rem;
+    height: 0.95rem;
+    margin-right: 0.55rem;
     border-radius: 50%;
+    background: var(--statusColor);
+  }
+  /* Clipped left-padding separators (matching FullBanner.svelte): wrapped lines sit flush left with no orphaned dot. */
+  .meta-row {
+    --sep: 1.25rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    row-gap: 0.4rem;
+    margin-left: calc(-1 * var(--sep));
+    clip-path: inset(0 0 0 var(--sep));
+    font-size: 1.25rem;
+    font-weight: 500;
+    line-height: 1.3;
+    font-variant-numeric: tabular-nums;
+    color: hsla(var(--white-color-hsl), 0.72);
+  }
+  .meta-item {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    padding-left: var(--sep);
+    white-space: nowrap;
+  }
+  .meta-item.with-dot::before {
+    content: '';
+    position: absolute;
+    left: calc(var(--sep) / 2 - 0.15rem);
+    top: 50%;
+    width: 0.3rem;
+    height: 0.3rem;
+    margin-top: -0.15rem;
+    border-radius: 50%;
+    background: hsla(var(--white-color-hsl), 0.3);
+  }
+  .score-plate {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    height: 2.2rem;
+    padding: 0 0.7rem;
+    border-radius: var(--base-border-radius, 0.4rem);
+    background: hsla(var(--white-color-hsl), 0.1);
+    color: hsl(var(--white-color-hsl));
+    font-size: 1.2rem;
+    font-weight: 700;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+  .score-plate :global(.score-star) {
+    opacity: 0.65;
+  }
+  .fact-strong {
+    color: hsl(var(--white-color-hsl));
+    font-weight: 700;
+  }
+  .adult-tag {
+    display: inline-flex;
+    align-items: center;
+    height: 2rem;
+    padding: 0 0.5rem;
+    border-radius: 0.35rem;
+    font-size: 1.05rem;
+    font-weight: 800;
+    line-height: 1;
+    background: hsla(var(--danger-color-light-hsl, 0, 80%, 60%), 0.18);
+    color: hsl(var(--danger-color-light-hsl, 0, 80%, 75%));
+  }
+  .airing-line {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-shrink: 0;
+    font-size: 1.25rem;
+    line-height: 1.25;
+    font-variant-numeric: tabular-nums;
+    color: hsla(var(--white-color-hsl), 0.72);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .airing-line :global(.airing-clock-icon) {
+    flex: none;
+    opacity: 0.65;
+  }
+  .live-dot {
+    flex: none;
+    width: 0.7rem;
+    height: 0.7rem;
+    border-radius: 50%;
+    background: var(--success-color);
+  }
+  .airing-time {
+    font-weight: 700;
+    color: hsl(var(--white-color-hsl));
+  }
+  .airing-time.live {
+    color: var(--success-color);
+  }
+  .card-desc-slot {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .card-desc {
+    margin: 0;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: var(--desc-lines, 7);
+    overflow: hidden;
+    font-size: 1.35rem;
+    font-weight: 400;
+    line-height: 1.5;
+    color: hsla(var(--white-color-hsl), 0.62);
+  }
+  .genres {
+    margin-top: auto;
+    padding-top: 0.2rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.55rem;
+    max-height: 2.8rem;
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+  .genre-chip {
+    display: inline-flex;
+    align-items: center;
+    height: 2.5rem;
+    padding: 0 1rem;
+    border-radius: 99rem;
+    background: hsla(var(--white-color-hsl), 0.08);
+    color: hsla(var(--white-color-hsl), 0.84);
+    font-size: 1.2rem;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+  }
+  @media (max-width: 576px) {
+    .card-body-col {
+      padding: 1.3rem 1.4rem 1.2rem;
+      gap: 0.7rem;
+    }
+    .title {
+      font-size: 1.55rem;
+    }
+    .card-desc {
+      font-size: 1.25rem;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .full-card,
+    .poster-col :global(img) {
+      transition: none;
+    }
+    .full-card-ct:hover .poster-col :global(img) {
+      transform: none;
+    }
   }
 </style>

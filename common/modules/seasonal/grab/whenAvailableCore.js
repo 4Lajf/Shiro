@@ -74,7 +74,7 @@ export function coveredByList ({ status = null, automatic = false }) {
 }
 
 export const WHEN_AVAILABLE_WORDS = Object.freeze({
-  ask: 'Download when available',
-  stop: 'Stop looking',
-  stopShow: 'Stop looking for this show'
+  ask: 'Auto-download episodes',
+  stop: 'Stop auto-downloading',
+  stopShow: 'Stop auto-downloading this show'
 })

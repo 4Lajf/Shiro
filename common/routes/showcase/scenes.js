@@ -20,6 +20,8 @@ import ReasonPostersScene from './scenes/ReasonPostersScene.svelte'
 import PosterStatesScene from './scenes/PosterStatesScene.svelte'
 import PlayerScene from './scenes/PlayerScene.svelte'
 import UpdateWindowScene from './scenes/UpdateWindowScene.svelte'
+import ControlsScene from './scenes/ControlsScene.svelte'
+import InstallationScene from './scenes/InstallationScene.svelte'
 
 /** @type {Array<{ id: string, label: string, component: any }>} */
 export const SCENES = [
@@ -30,6 +32,7 @@ export const SCENES = [
   { id: 'badges', label: 'Torrent badges', component: TorrentBadgesScene },
   { id: 'downloads', label: 'Downloads', component: DownloadsScene },
   { id: 'home', label: 'Home cards', component: HomeCardsScene },
+  { id: 'controls', label: 'Controls', component: ControlsScene },
   { id: 'notifications', label: 'Notifications', component: NotificationsScene },
   { id: 'reasons', label: 'Why not downloaded', component: ReasonsScene },
   { id: 'reason-posters', label: 'Reasons on posters', component: ReasonPostersScene },
@@ -38,6 +41,7 @@ export const SCENES = [
   { id: 'hovers', label: 'Hover texts', component: HoverTextsScene },
   { id: 'settings', label: 'Settings', component: SettingsScene },
   { id: 'dialogs', label: 'Questions', component: DialogsScene },
+  { id: 'installation', label: 'Installation screens', component: InstallationScene },
   { id: 'update', label: 'Update window', component: UpdateWindowScene },
   { id: 'player', label: 'Player', component: PlayerScene }
 ]

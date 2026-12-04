@@ -4,12 +4,12 @@
   import { SUPPORTS } from '@/modules/support.js'
 
   // Both kinds of Watch Together (owner 2026-11-10: "we can have both actually becuase they serve different purposes"): the online
-  // lobby (upstream's, a code shared between Shiru users, the host's torrent) and Syncplay (a Syncplay server, each with own files).
+  // lobby (universal, streamed & downloaded episodes) and Syncplay (a Syncplay.pl server, pre-downloaded files).
   const KEY = 'watchTogetherKind'
   const remembered = (() => { try { return localStorage.getItem(KEY) } catch { return null } })()
   /** @type {import('simple-store-svelte').Writable<'online' | 'syncplay'>} */
-  // Syncplay runs on the desktop app only; on Android and TV the page is the online lobby, which works there.
-  export const lobbyKind = writable(SUPPORTS.isAndroid || remembered === 'online' ? 'online' : 'syncplay')
+  // Syncplay runs on the desktop app only; default to the universal online lobby unless Syncplay was picked before.
+  export const lobbyKind = writable(SUPPORTS.isAndroid || remembered !== 'syncplay' ? 'online' : 'syncplay')
   lobbyKind.subscribe((kind) => { try { localStorage.setItem(KEY, kind) } catch {} })
 
   // An invite opens its own kind: a Syncplay link carries { syncplay }, a lobby code or link is a string.
@@ -17,17 +17,25 @@
 </script>
 
 <script>
-  import WatchTogetherPage, { state as lobbyState } from '@/routes/w2g/WatchTogetherPage.svelte'
+  import WatchTogetherLobby from '@/components/w2g/WatchTogetherLobby.svelte'
+  import { state as lobbyState, joinLobby, leaveLobby, invite } from '@/routes/w2g/WatchTogetherPage.svelte'
   import SyncplayPage from '@/routes/w2g/SyncplayPage.svelte'
+  import { syncplayState } from '@/modules/syncplay/session.js'
+  import { page } from '@/modules/navigation.js'
   import { onDestroy, tick } from 'svelte'
   import { status } from '@/modules/networking.js'
-  import { click } from '@/modules/lib/click.js'
 
+  $: activeOnline = !!$lobbyState
+  $: activeSyncplay = !!$syncplayState?.connected || !!$syncplayState?.reconnecting
+  $: viewingActiveSession = ($lobbyKind === 'online' && activeOnline) || ($lobbyKind === 'syncplay' && activeSyncplay)
 
-  const KINDS = [['online', 'Online lobby'], ...(SUPPORTS.isAndroid ? [] : [['syncplay', 'Syncplay']])]
+  function openProfile (user) {
+    if (!user?.name) return
+    COMMON.openURI((user?.avatar?.medium ? 'https://anilist.co/user/' : 'https://myanimelist.net/profile/') + (user.saidName ?? user.name))
+  }
 
-  // Create Lobby and Join swap upstream's page for the lobby and take the pressed button with them: keyboard and remote focus goes
-  // to the lobby's first button instead of being lost (TV-remote audit 2026-11-10). Kept here, beside upstream's page, not in it.
+  // Create Lobby and Join swap the landing cards for the lobby and take the pressed button with them: keyboard and remote focus goes
+  // to the lobby's first button instead of being lost (TV-remote audit 2026-11-10).
   let pageRoot
   let hadLobby = !!lobbyState.value
   onDestroy(lobbyState.subscribe(async (value) => {
@@ -39,35 +47,21 @@
   }))
 </script>
 
-<div class='bg-dark d-flex flex-column h-full w-full overflow-hidden'>
-  <div class='w-full status-transition px-20 flex-shrink-0 d-flex align-items-center kind-row' class:pt-28px={!$status.match(/offline/i)} class:pt-15={$status.match(/offline/i)}>
-    <h2 class='m-0 font-weight-semi-bold font-size-24 flex-shrink-0'>Watch Together</h2>
-    <div class='d-flex kinds' role='tablist'>
-      {#each KINDS as [kind, label]}
-        <button type='button' role='tab' aria-selected={$lobbyKind === kind} class='btn btn-sm shadow-none border-0 kind' class:bg-dark-light={$lobbyKind === kind} class:text-muted={$lobbyKind !== kind} use:click={() => { lobbyKind.value = kind }}>{label}</button>
-      {/each}
-    </div>
-  </div>
-  <div class='flex-1 mh-0' bind:this={pageRoot}>
-    {#if $lobbyKind === 'online'}
-      <WatchTogetherPage />
-    {:else}
-      <SyncplayPage bare={true} />
-    {/if}
-  </div>
+<!-- The title-bar space of every page toolbar (.pt-28px, shiru.css), so the title never sits under the window buttons. -->
+<div class='bg-dark d-flex flex-column h-full w-full overflow-hidden status-transition' class:pt-28px={!$status.match(/offline/i)} class:pt-15={$status.match(/offline/i)} bind:this={pageRoot}>
+  <WatchTogetherLobby
+    mode='app'
+    client={$lobbyState}
+    showSyncplayTab={!SUPPORTS.isAndroid}
+    bind:activeKind={$lobbyKind}
+    syncplayActive={activeSyncplay}
+    onCreateLobby={() => joinLobby()}
+    onJoinLobby={(code) => joinLobby(code)}
+    onLeaveLobby={leaveLobby}
+    onCopyInvite={invite}
+    onOpenPlayer={() => page.navigateTo(page.PLAYER)}
+    onOpenProfile={openProfile}
+  >
+    <SyncplayPage slot='syncplay' bare={true} embedded={!viewingActiveSession} />
+  </WatchTogetherLobby>
 </div>
-
-<style>
-  .kind-row {
-    gap: 1.6rem;
-  }
-  .kinds {
-    gap: 0.4rem;
-  }
-  .kind {
-    font-size: 1.4rem;
-  }
-  .mh-0 {
-    min-height: 0;
-  }
-</style>

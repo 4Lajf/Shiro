@@ -9,7 +9,7 @@
   export let css = ''
   /** @type {string} */
   export let text = ''
-  /** @type {string | null} */
+  /** @type {string | string[] | null} */
   export let page = null
   /** @type {string | null} */
   export let modal = null
@@ -31,10 +31,14 @@
 
   /** @type {boolean} */
   $: expandableSidebar = sidebar && $settings.expandingSidebar
+  /** @type {boolean} */
+  $: stackedLabel = !!text && !drawer && !expandableSidebar && $settings.showLabels
   /** The label is on screen, so a tooltip would only repeat it (owner 2026-11-02: no labels that restate). */
   $: labelShown = !!text && (expandableSidebar || $settings.showLabels)
   /** @type {boolean} */
-  $: active = (!modal ? ((!$_modal || !_modal.length) && $_page === page) : modal === _modal.focused && (modal !== _modal.ANIME_DETAILS || ($_modal[_modal.ANIME_DETAILS]?.data?.id === $nowPlaying?.media?.id))) || $$restProps.class?.match('active')
+  $: pageMatch = Array.isArray(page) ? page.includes($_page) : $_page === page
+  /** @type {boolean} */
+  $: active = (!modal ? ((!$_modal || !_modal.length) && pageMatch) : modal === _modal.focused && (modal !== _modal.ANIME_DETAILS || ($_modal[_modal.ANIME_DETAILS]?.data?.id === $nowPlaying?.media?.id))) || $$restProps.class?.match('active')
 
   onMount(() => useHover = window.matchMedia('(hover: hover) and (pointer: fine)').matches)
 </script>
@@ -48,12 +52,13 @@
       role='button'
       tabindex='0'
       class='nav-link nav-link-with-icon pointer flex-shrink-0 h-auto align-items-center rounded {css}'
-      class:d-flex={drawer || expandableSidebar}
+      class:d-flex={drawer || expandableSidebar || stackedLabel}
+      class:flex-column={stackedLabel}
+      class:stacked-label={stackedLabel}
       class:my-5={drawer}
       class:drawer={drawer}
       class:flex-row-reverse={drawer}
       class:p-10={drawer && !$settings.showLabels}
-      class:pb-0={!drawer && $settings.showLabels && !expandableSidebar}
       class:w-full={drawer || (expandableSidebar && center)}
       title={labelShown ? undefined : text}
       on:mouseenter={() => { if (useHover) hovering = true }}
@@ -68,11 +73,10 @@
     </span>
     {#if text && ((drawer && $settings.showLabels) || expandableSidebar)}
       <span class='nav-link-text d-block font-size-14 text-nowrap text-right' class:ml-20={!drawer && expandableSidebar} class:active={active}>{text}</span>
+    {:else if stackedLabel}
+      <span class='nav-link-text d-block font-size-12 text-nowrap' class:active={active}>{text}</span>
     {/if}
   </div>
-  {#if text && !drawer && !expandableSidebar && $settings.showLabels}
-    <span class='nav-link-text d-block font-size-12 text-nowrap' class:active={active}>{text}</span>
-  {/if}
 </div>
 
 <style>
@@ -81,11 +85,11 @@
   }
   .nav-link:not(.drawer):active > span:not(.nav-link-text),
   .nav-link.drawer:active{
-    background: var(--highlight-color);
-    color: var(--dark-color);
+    background: var(--dark-color-very-light);
+    color: var(--highlight-color) !important;
   }
   .nav-link-text {
-    color: var(--gray-color-very-dim);
+    color: var(--nav-inactive-color, var(--gray-color-very-dim));
   }
   .nav-link-text.active {
     color: var(--highlight-color);
@@ -93,37 +97,61 @@
   @media (hover: hover) and (pointer: fine) {
     .nav-link:hover:not(.drawer) > span:not(.nav-link-text),
     .nav-link.drawer:hover {
-      background: var(--highlight-color);
-      color: var(--dark-color);
+      background: var(--gray-color-light);
+      color: var(--highlight-color) !important;
     }
     .nav-link.drawer:hover > span {
-      color: var(--dark-color);
+      color: var(--highlight-color) !important;
     }
   }
-  /* Keyboard focus is the app's focus ring (css.css), not the white fill the current page wears: with the fill, the focused item
-     looked like a second selected page (live check 2026-11-10). */
+  /* Keyboard focus is the app's focus ring (css.css), not a filled pill that looks like a second selected page (live check 2026-11-10). */
   .nav-link:focus-visible:not(.drawer) > span:not(.nav-link-text) {
     box-shadow: inset 0 0 0 .4rem var(--tertiary-color);
   }
   .nav-link.drawer:focus-visible {
-    background: var(--highlight-color);
-    color: var(--dark-color);
+    background: var(--gray-color-light);
+    color: var(--highlight-color) !important;
   }
   .nav-link.drawer:focus-visible > span {
-    color: var(--dark-color);
+    color: var(--highlight-color) !important;
+  }
+  /* On a TV the More menu's focused item also gets the focus ring every other control has: the lighter fill alone was hard to
+     see from a sofa. */
+  :global(:root.tv) .nav-link.drawer:focus-visible {
+    box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
+  }
+  /* The class twice outweighs the rule under it that clears the ring on focus, so a TV without the tv class keeps it too (review of
+     3 Dec). */
+  @media (hover: none) and (pointer: none) {
+    .nav-link.drawer.drawer:focus-visible {
+      box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
+    }
   }
   .nav-link:focus-visible:not(.nav-link-text) {
     outline: none !important;
     box-shadow: none !important;
   }
   .inactive {
-    color: var(--gray-color-very-dim) !important;
+    color: var(--nav-inactive-color, var(--gray-color-very-dim)) !important;
+  }
+  /* The More menu's items readable on a phone and a TV (the dim grey was 2.35:1 on its background, review of 4 Dec); the open
+     page, a press and the focused item keep their own colour. A PC keeps the dim grey. */
+  @media (pointer: coarse) {
+    .nav-link.drawer { --nav-inactive-color: hsla(var(--white-color-hsl), .8); }
+  }
+  :global(:root.tv) .nav-link.drawer { --nav-inactive-color: hsla(var(--white-color-hsl), .8); }
+  @media (hover: none) and (pointer: none) {
+    .nav-link.drawer { --nav-inactive-color: hsla(var(--white-color-hsl), .8); }
   }
 
   .nav-link {
     font-size: 1.4rem;
     padding: .75rem;
     height: 5.5rem;
+  }
+  .nav-link.stacked-label {
+    padding: .75rem 0 0;
+    min-width: calc(var(--nav-button-size) + 2.5rem);
   }
   .nav-link.drawer {
     gap: 1.2rem;
@@ -137,5 +165,13 @@
 
   .sidebar-center {
     margin-left: calc((var(--sidebar-width) - 2.4rem - var(--nav-button-size)) / 2);
+  }
+  /* A finger: the bottom bar's names under the icons are 11.7 px on a 360-px phone (10.4 before, review of 3 Dec). */
+  @media (pointer: coarse) {
+    .nav-link-text.font-size-12 { font-size: 1.35rem !important; }
+  }
+  :global(:root.tv) .nav-link-text { font-size: 1.4rem !important; }
+  @media (hover: none) and (pointer: none) {
+    .nav-link-text { font-size: 1.4rem !important; }
   }
 </style>

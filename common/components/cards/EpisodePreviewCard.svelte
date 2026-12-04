@@ -91,14 +91,14 @@
   <div class='w-full d-flex flex-column flex-grow-1 px-20 pb-15'>
     <div class='row pt-15'>
       <div class='col pr-10'>
-        <div class='text-white font-weight-very-bold font-size-16 title overflow-hidden' title={anilistClient.title(media) || data.parseObject.anime_title}>
+        <div class='text-white font-weight-very-bold font-size-16 title overflow-hidden' title={anilistClient.title(media) || data.parseObject.anime_title} data-tip-overflow>
           {#if media?.mediaListEntry?.status}
             <div style:--statusColor={statusColorMap[media.mediaListEntry.status]} class='list-status-circle d-inline-flex overflow-hidden mr-5' title={listStatusName(media.mediaListEntry.status)} />
           {/if}
           {anilistClient.title(media) || data.parseObject.anime_title}
         </div>
         {#if ep_title}
-          <div class='font-size-12 title overflow-hidden' title={ep_title} class:text-muted={!isSpoiler || !['strict', 'hermit'].includes($settings.spoilers)} class:text-spoiler={isSpoiler && ['strict', 'hermit'].includes($settings.spoilers)}>
+          <div class='font-size-12 title overflow-hidden' title={!(isSpoiler && ['strict', 'hermit'].includes($settings.spoilers)) ? ep_title : undefined} data-tip-overflow class:text-muted={!isSpoiler || !['strict', 'hermit'].includes($settings.spoilers)} class:text-spoiler={isSpoiler && ['strict', 'hermit'].includes($settings.spoilers)}>
             {ep_title}
           </div>
         {/if}
@@ -158,7 +158,7 @@
       <div class='d-flex flex-row pt-15 font-weight-medium justify-content-between w-full text-muted'>
         <div class='d-flex align-items-center' style='margin-left: -2px'>
           <CalendarDays class='pr-5' size='2.6rem' />
-          <span class='line-height-1'>{media.seasonYear || '—'}</span>
+          <span class='line-height-1'>{media.seasonYear || '-'}</span>
         </div>
         <div class='d-flex align-items-center'>
           <span class='line-height-1'>{formatMap[media.format]}</span>

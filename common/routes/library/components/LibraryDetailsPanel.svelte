@@ -1,11 +1,12 @@
 <script>
-  import { tick } from 'svelte'
+  import { tick, onDestroy } from 'svelte'
   import { Play, Download, Trash2, Info, X, Wrench, RotateCcw } from 'lucide-svelte'
   import { openOverridesPanel } from '@/modules/seasonal/overridesPanel.js'
   import { seasonalSettings } from '@/modules/seasonal/settings.js'
   import { effectivePreferredGroup, clearGroup, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
   import { describeAutoGrabGroup } from '@/modules/seasonal/grab/groupTip.js'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
+  import { SUPPORTS } from '@/modules/support.js'
   import { toast } from 'svelte-sonner'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import Helper from '@/modules/providers/helper.js'
@@ -13,7 +14,8 @@
   import { aniListEpisodeRows, episodeTitle } from '@/modules/anime/episodeTitle.js'
   import { loadTvmazeEpisodeTitles } from '@/modules/anime/tvmazeTitles.js'
   import { withTvmazeTitles } from '@/modules/anime/tvmazeEpisodes.js'
-  import { getHash, getId } from '@/modules/anime/animehash.js'
+  import { getId } from '@/modules/anime/animehash.js'
+  import { heldEpisodes } from '@/modules/anime/joinedFile.js'
   import { modal } from '@/modules/navigation.js'
   import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
   import { availableEpisodes, resolveBarTotal, UNKNOWN_EPISODE_TOTAL, episodeHasDownload, episodeRanges, nextEpisodeRange } from '@/modules/library/index.js'
@@ -22,6 +24,7 @@
   import { grabShow } from '@/modules/seasonal/grab/client.js'
   import { reasonLabel } from '@/modules/seasonal/grab/reasons.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
+  import SelectMenu from '@/components/SelectMenu.svelte'
   import LibraryEpisodeCard from './LibraryEpisodeCard.svelte'
   import EpisodeContextMenu from './EpisodeContextMenu.svelte'
   import { canCorrect, correctedByViewer, startWrongShow, matchAgain } from '@/modules/library/wrongShowFlow.js'
@@ -43,9 +46,15 @@
   /** TVmaze's titles for the selected show, by ani.zip key (`tvmazeTitles.js`). */
   let tvmazeTitles = null
   let metaForId = null
+  let metaFetchTimer = null
   let metaRetry = null
   /** @type {Set<number>} */
   let grabbingEps = new Set()
+
+  onDestroy(() => {
+    clearTimeout(metaFetchTimer)
+    clearTimeout(metaRetry)
+  })
 
   $: media = card?.media
   $: title = media ? anilistClient.title(media) : ''
@@ -57,12 +66,24 @@
     ? media.description.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim()
     : ''
   $: available = card ? availableEpisodes(card) : new Set()
+  $: deletableEpisodes = (() => {
+    const set = new Set()
+    for (const f of card?.files || []) {
+      if (!f?.path) continue
+      for (const ep of heldEpisodes(f)) set.add(ep)
+    }
+    for (const n of card?.torrentEpisodes || []) {
+      const ep = Number(n)
+      if (Number.isFinite(ep) && ep > 0) set.add(ep)
+    }
+    return set
+  })()
   $: hasDeletableFiles = !!(card?.files || []).some(f => f?.path)
     || !!(card?.torrentEpisodes || []).length
     || !!(card?.torrentHashes || []).length
   $: knownTotal = card?.total || 0
   // An unknown total is a dash, never a guess.
-  $: totalLabel = knownTotal || '—'
+  $: totalLabel = knownTotal || '-'
   // Slot count: known total, else assume 12 (still show ? in the episodes field)
   $: slotCount = resolveBarTotal({
     total: knownTotal,
@@ -143,30 +164,35 @@
       return `${item?.updatedAt || 0}:${item?.files?.length || 0}`
     })
   ].join('|')
-  $: hashByEp = episodeDownloads(media?.id, episodes, downloadsKey)
+  $: hashByEp = episodeDownloads(media?.id, episodes, fetching, downloadsKey)
   $: downloadByEp = buildDownloadMap(hashByEp, fetching, grabbingEps)
 
   // The id is captured: by the time the metadata arrives the selection may be gone (media undefined).
+  // Brief debounce avoids firing bursts of network lookups while clicking/arrowing rapidly across rows.
   $: if (media?.id && !media.unlinked && media.id !== metaForId) {
     const forId = media.id
+    const forMedia = media
     metaForId = forId
     epMeta = null
     grabbingEps = new Set()
     tvmazeTitles = null
-    getAniMappings(forId)
-      .then(mappings => mappings && loadTvmazeEpisodeTitles(forId, mappings))
-      .then(titles => { if (metaForId === forId) tvmazeTitles = titles || null })
-      .catch(() => {})
-    getEpisodeMetadataForMedia(media)
-      .then(meta => { if (metaForId === forId) epMeta = meta || null })
-      .catch(() => { if (metaForId === forId) epMeta = null })
-      // Nothing came (the lookup failed, or the site has nothing yet): asked again after a minute while this show stays open.
-      // It was asked once per selection, so empty titles stayed until another show was picked. The lookup keeps its own stored
-      // answer, so this costs no request while that is fresh.
-      .finally(() => {
-        clearTimeout(metaRetry)
-        metaRetry = setTimeout(retryEpisodeMeta, 60_000, forId)
-      })
+    clearTimeout(metaFetchTimer)
+    clearTimeout(metaRetry)
+    metaFetchTimer = setTimeout(() => {
+      if (metaForId !== forId) return
+      getAniMappings(forId)
+        .then(mappings => mappings && loadTvmazeEpisodeTitles(forId, mappings))
+        .then(titles => { if (metaForId === forId) tvmazeTitles = titles || null })
+        .catch(() => {})
+      getEpisodeMetadataForMedia(forMedia)
+        .then(meta => { if (metaForId === forId) epMeta = meta || null })
+        .catch(() => { if (metaForId === forId) epMeta = null })
+        // Nothing came (the lookup failed, or the site has nothing yet): asked again after a minute while this show stays open.
+        .finally(() => {
+          clearTimeout(metaRetry)
+          if (metaForId === forId) metaRetry = setTimeout(retryEpisodeMeta, 60_000, forId)
+        })
+    }, 80)
   }
   /** Asks for the open show's episode data again when the first ask brought nothing; only that, nothing else is reset. */
   function retryEpisodeMeta (forId) {
@@ -197,18 +223,38 @@
   }
 
   /**
-   * The download each listed episode comes from, when there is one. `key` is only what makes this run again.
+   * The download each listed episode comes from, when there is one. Single O(fetching.length) pass over
+   * active downloads instead of scanning the entire animehash cache per episode.
    * @param {number|undefined} mediaId
    * @param {number[]} epList
+   * @param {any[]} fetchingList
    * @param {string} key empty while nothing is being fetched: then nothing is looked up
    * @returns {Map<number, string>}
    */
-  function episodeDownloads (mediaId, epList, key) {
+  function episodeDownloads (mediaId, epList, fetchingList, key) {
     const map = new Map()
-    if (!mediaId || !key) return map
-    for (const ep of epList) {
-      const hash = getHash(mediaId, { episode: ep, client: true, batchGuess: true }, false, true)
-      if (hash) map.set(ep, hash)
+    if (!mediaId || !key || !fetchingList?.length) return map
+    for (const torrent of fetchingList) {
+      const hash = torrent?.infoHash
+      if (!hash) continue
+      const item = getId(hash, {}, true)
+      if (!item) continue
+      if (Array.isArray(item.files) && item.files.length) {
+        for (const f of item.files) {
+          if (f?.mediaId !== mediaId) continue
+          for (const ep of heldEpisodes(f)) {
+            if (!map.has(ep)) map.set(ep, hash)
+          }
+        }
+      } else if (item.mediaId === mediaId) {
+        const ep = Number(item.episode)
+        if (Number.isFinite(ep) && ep > 0) {
+          if (!map.has(ep)) map.set(ep, hash)
+        } else if (!item.episode && item.episode !== 0) {
+          // Unindexed batch torrent matching this media: show progress on listed episodes.
+          for (const listedEp of epList) if (!map.has(listedEp)) map.set(listedEp, hash)
+        }
+      }
     }
     return map
   }
@@ -334,7 +380,8 @@
   // Every gesture acts on the episode that was clicked (owner 2026-11-10: "double-click acts on the row that was clicked"), with one
   // fixed meaning each (the settings cut of 2026-11-10); the right-click menu names them.
   const clickAction = 'torrentSearch'
-  const dblClickAction = 'download'
+  // A TV streams and keeps nothing (owner rule R528): a double press plays the episode there instead of downloading it (review of 4 Dec).
+  const dblClickAction = SUPPORTS.isTV ? 'playOnline' : 'download'
   const middleClickAction = 'playOnline'
   // Which gesture does what, for the right-click menu (owner 2026-11-10: gestures are fine "as long as context menu documents this").
   const episodeGestures = [['Click', clickAction], ['Double-click', dblClickAction], ['Middle-click', middleClickAction]]
@@ -419,7 +466,7 @@
           <div class='hero-meta mw-0 flex-1'>
             <h3 class='title m-0 text-white font-weight-semi-bold font-size-20'>{title}</h3>
             <div class='stats text-muted'>
-              <span>{formatMap[media?.format] || '—'}</span>
+              <span>{formatMap[media?.format] || '-'}</span>
               {#if media?.status}
                 <span>·</span>
                 <span class='text-capitalize'>{media.status.replace(/_/g, ' ').toLowerCase()}</span>
@@ -438,23 +485,29 @@
         {:else}
         <!-- The torrent modal's controls: text actions as form controls, the rest as square icon buttons. -->
         <div class='actions d-flex align-items-center'>
-          <button type='button' class='btn btn-primary d-flex align-items-center justify-content-center action-main' on:click={() => onPlay(card)}>
+          <button type='button' class='btn btn-primary d-flex align-items-center justify-content-center action-main' data-dpad-entry={drawer ? '' : undefined} on:click={() => onPlay(card)}>
             <Play size='1.6rem' />
             <span>Continue</span>
           </button>
+          <!-- A TV streams and keeps nothing (owner rule R528): no Download there (review of 4 Dec). -->
+          {#if !SUPPORTS.isTV}
           <button type='button' class='form-control bg-dark-very-light control pointer d-flex align-items-center justify-content-center action-main' on:click={() => onDownload(card)}>
             <Download size='1.6rem' />
             <span>Download</span>
           </button>
+          {/if}
           <button type='button' class='btn btn-square bg-dark-very-light rounded-2 d-flex align-items-center justify-content-center flex-shrink-0' title='Details' aria-label='Details' on:click={viewDetails}>
             <Info size='1.8rem' />
           </button>
           <button type='button' class='btn btn-square bg-dark-very-light rounded-2 d-flex align-items-center justify-content-center flex-shrink-0' title='Fix the search' aria-label='Fix the search' on:click={openFixTheSearch}>
             <Wrench size='1.8rem' />
           </button>
+          <!-- Nothing is kept on a TV (owner rule R528), so nothing to delete there (review of 4 Dec). -->
+          {#if !SUPPORTS.isTV}
           <button type='button' class='btn btn-square bg-dark-very-light rounded-2 d-flex align-items-center justify-content-center flex-shrink-0 action-danger' disabled={!hasDeletableFiles} title='Delete downloaded files' aria-label='Delete downloaded files' on:click={remove}>
             <Trash2 size='1.8rem' />
           </button>
+          {/if}
         </div>
 
         {/if}
@@ -471,11 +524,14 @@
             <h4 class='m-0 font-weight-semi-bold font-size-16 text-white'>Episodes</h4>
             <span class='ep-count text-muted'>{card.watched || 0} / {totalLabel} watched</span>
             {#if ranges.length > 1}
-              <select class='form-control bg-dark-very-light range-select' aria-label='Episodes shown' bind:value={rangeIndex} on:change={showRangeFromTop}>
-                {#each ranges as r, i}
-                  <option value={i}>{r.start}–{r.end}</option>
-                {/each}
-              </select>
+              <SelectMenu
+                variant='control'
+                class='bg-dark-very-light range-select'
+                label='Episodes shown'
+                options={ranges.map((r, i) => ({ value: i, label: `${r.start}–${r.end}` }))}
+                bind:value={rangeIndex}
+                on:change={showRangeFromTop}
+              />
             {/if}
             <!-- The group every episode here comes from, on the header's free end instead of a line of its own (owner 2026-11-09:
                  "Downloads from ASW" is kinda wasting space). -->
@@ -493,7 +549,7 @@
           </div>
         </div>
         <div class='ep-list zoom-room d-flex flex-column flex-1 min-h-0 overflow-y-auto' style='--ep-num-width: {numWidth}' bind:this={listEl}>
-          {#each episodes as ep}
+          {#each episodes as ep (ep)}
             {@const dl = downloadByEp.get(ep)}
             <LibraryEpisodeCard
               episode={ep}
@@ -505,7 +561,7 @@
               downloading={!!dl}
               progress={dl?.progress || 0}
               statusText={dl?.statusText || ''}
-              canDelete={episodeHasDownload(card, ep)}
+              canDelete={deletableEpisodes.has(ep)}
               onSelect={() => onEpClick(ep)}
               onAutoGrab={() => onEpDblClick(ep)}
               onMiddleClick={() => onEpMiddleClick(ep)}
@@ -547,11 +603,10 @@
     border: 0;
     border-left: 0.1rem solid hsla(0, 0%, 100%, 0.08);
   }
-  /* Below the window's menu bar (Menubar.svelte, --navbar-height 28px), which spans the top of the drawer and takes
-     its clicks. */
+  /* Below the window's menu bar (Menubar.svelte), which spans the top of the drawer and takes its clicks. */
   .close-btn {
     position: absolute;
-    top: calc(28px + 0.8rem);
+    top: var(--titlebar-clearance, calc(32px + 1rem));
     right: 1rem;
     z-index: 5;
   }
@@ -628,6 +683,31 @@
     min-width: 3.6rem;
     padding: 0;
   }
+  /* A finger: every action the app's touch height, still one size for all (31 pixels on a phone). */
+  @media (pointer: coarse) {
+    .actions > button {
+      height: 4.2rem;
+      min-height: 4.2rem;
+    }
+    .actions > button.btn-square {
+      width: 4.2rem;
+      min-width: 4.2rem;
+    }
+  }
+  /* A finger: the show's details, the watched count, the group and the episode range readable on a phone (they were 10.8 pixels),
+     the count kept on one line (review of 4 Dec). */
+  @media (pointer: coarse) {
+    .stats,
+    .group-pref,
+    .synopsis,
+    .ep-count,
+    .episodes-head-row :global(.range-select) {
+      font-size: 1.3rem;
+    }
+    .ep-count {
+      white-space: nowrap;
+    }
+  }
   .action-main {
     flex: 1 1 0;
     min-width: 0;
@@ -639,8 +719,24 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  /* A phone: Continue and Download share the first line and the three square buttons follow on the next when there is no room,
+     so no label is cut short ("Downl…" on a 360-pixel phone, look of 3 Dec). */
+  @media (max-width: 575px) {
+    .actions {
+      flex-wrap: wrap;
+    }
+    .action-main {
+      flex: 1 1 11rem;
+      min-width: max-content;
+    }
+  }
+  .action-danger:not(:disabled) {
+    background: hsla(352, 68%, 34%, 0.28) !important;
+    color: hsl(352, 92%, 76%);
+  }
   .action-danger:not(:disabled):hover {
-    color: #fca5a5;
+    background: hsl(352, 68%, 42%) !important;
+    color: #fff;
   }
   .action-danger:disabled {
     opacity: 0.4;
@@ -689,11 +785,11 @@
     font-size: 1.25rem;
     font-variant-numeric: tabular-nums;
   }
-  .range-select {
+  .episodes-head-row :global(.range-select) {
     width: auto;
     height: 2.6rem;
     margin-left: 0.8rem;
-    padding: 0.2rem 0.55rem;
+    padding: 0 0.7rem;
     font-size: 1.15rem;
     font-variant-numeric: tabular-nums;
   }
@@ -722,6 +818,65 @@
     .episodes {
       min-height: 18rem;
       flex-basis: 55%;
+    }
+  }
+  /* A TV: title, buttons and episodes in one column that scrolls as the remote moves down; squeezed into the panel's height, the
+     episode list was drawn over the title and the buttons (960 wide) or hid them (1920 wide), TV look of 3 Dec. The whole panel
+     scrolls, not only the part under the picture, so Up from the buttons reaches Close above them (review of 4 Dec). */
+  :global(:root.tv) .details {
+    overflow-y: auto;
+  }
+  :global(:root.tv) .body {
+    flex: 0 0 auto;
+    overflow: visible;
+  }
+  :global(:root.tv) .static {
+    flex: 0 0 auto;
+    max-height: none;
+    overflow: visible;
+  }
+  :global(:root.tv) .episodes {
+    flex: 0 0 auto;
+    min-height: 0;
+  }
+  /* A TV: the show's details, the watched count, the group and the episode range readable from the sofa (they were 12 pixels on a
+     960-wide TV), the count kept on one line (review of 4 Dec). */
+  :global(:root.tv) .stats,
+  :global(:root.tv) .group-pref,
+  :global(:root.tv) .synopsis,
+  :global(:root.tv) .ep-count,
+  :global(:root.tv) .episodes-head-row :global(.range-select) {
+    font-size: 1.35rem;
+  }
+  :global(:root.tv) .ep-count {
+    white-space: nowrap;
+  }
+  @media (hover: none) and (pointer: none) {
+    .details {
+      overflow-y: auto;
+    }
+    .body {
+      flex: 0 0 auto;
+      overflow: visible;
+    }
+    .static {
+      flex: 0 0 auto;
+      max-height: none;
+      overflow: visible;
+    }
+    .episodes {
+      flex: 0 0 auto;
+      min-height: 0;
+    }
+    .stats,
+    .group-pref,
+    .synopsis,
+    .ep-count,
+    .episodes-head-row :global(.range-select) {
+      font-size: 1.35rem;
+    }
+    .ep-count {
+      white-space: nowrap;
     }
   }
 </style>

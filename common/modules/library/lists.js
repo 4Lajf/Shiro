@@ -137,6 +137,34 @@ export function flattenUserLists (res) {
   return buckets
 }
 
+/** Last flattened library lists in memory so re-entering the Library page renders instantly. */
+let cachedSourceRes = null
+/** @type {Record<string, any[]> | null} */
+let cachedLists = null
+/** @type {string | null} */
+let cachedAccountKey = null
+
+/**
+ * Returns the last loaded & flattened library lists for the current account (or null if none yet).
+ * @param {string | null} [accountKey]
+ * @returns {Record<string, any[]> | null}
+ */
+export function getCachedLibraryLists (accountKey = null) {
+  if (!cachedLists) return null
+  if (accountKey != null && cachedAccountKey != null && accountKey !== cachedAccountKey) return null
+  return cachedLists
+}
+
+/**
+ * Updates the in-memory cached library lists (e.g. after an inline progress update without a full refetch).
+ * @param {Record<string, any[]> | null} next
+ * @param {string | null} [accountKey]
+ */
+export function setCachedLibraryLists (next, accountKey = undefined) {
+  cachedLists = next || null
+  if (accountKey !== undefined) cachedAccountKey = accountKey
+}
+
 /**
  * Fetches the current user's lists (AniList or MyAnimeList, whichever is authorized) and
  * flattens them by status. Throws the first GraphQL/REST error when the fetch itself failed.
@@ -145,10 +173,19 @@ export function flattenUserLists (res) {
  */
 export async function loadLibraryLists ({ force = false } = {}) {
   const { default: Helper } = await import('@/modules/providers/helper.js')
+  const user = Helper.getUser?.()
+  const accountKey = `${Helper.isAniAuth() ? 'al' : 'mal'}:${user?.id ?? user?.name ?? ''}`
   const res = await Helper.userLists(force ? { force: true } : {})
   Helper.requireUserListBuckets(res)
-  const lists = flattenUserLists(res)
-  return res?.data?.MediaList ? aniListLibraryLists(lists) : lists
+  if (!force && cachedLists && cachedSourceRes === res && cachedAccountKey === accountKey) {
+    return cachedLists
+  }
+  const flattened = flattenUserLists(res)
+  const result = res?.data?.MediaList ? await aniListLibraryLists(flattened) : flattened
+  cachedSourceRes = res
+  cachedAccountKey = accountKey
+  cachedLists = result
+  return result
 }
 
 /**

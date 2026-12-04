@@ -244,15 +244,17 @@ export function createExtensionPins ({ read, write, ask, updated, changed, note,
       const fresh = waiting.filter(({ oldId, latest }) => !asked.has(`update:${oldId}:${stampOf(latest)}`))
       if (fresh.length) {
         for (const { oldId, latest } of fresh) asked.add(`update:${oldId}:${stampOf(latest)}`)
-        const names = fresh.map(({ oldId, latest }) => {
+        const label = ({ oldId, latest }, includeName) => {
           const name = current?.[oldId]?.name || latest?.name || latest?.id || oldId
           const from = current?.[oldId]?.version
-          return from && latest?.version && from !== latest.version ? `${name} ${from} to ${latest.version}` : name
-        })
+          const range = from && latest?.version && from !== latest.version ? `${from} → ${latest.version}` : ''
+          if (!includeName) return range || 'A new version is available.'
+          return range ? `${name} ${range}` : name
+        }
         ask({
           kind: 'update',
           title: fresh.length > 1 ? `Update ${fresh.length} extensions?` : `Update ${current?.[fresh[0].oldId]?.name || fresh[0].latest?.name || 'this extension'}?`,
-          description: `${names.join(', ')}. An extension can fetch anything from the network while it runs. Update only if you trust where it comes from. Until then the version you have keeps running.`,
+          description: fresh.length > 1 ? fresh.map((item) => label(item, true)).join(', ') : label(fresh[0], false),
           yes: 'Update',
           no: 'Not now',
           onYes: () => {

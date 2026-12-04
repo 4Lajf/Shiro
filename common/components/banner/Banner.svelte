@@ -21,7 +21,7 @@
   }
 </script>
 
-<div class='w-full h-400 position-relative'>
+<div class='w-full banner-shell position-relative'>
   {#await data}
     <BannerSk />
   {:then res}
@@ -34,3 +34,14 @@
     {/if}
   {/await}
 </div>
+
+<style>
+  .banner-shell {
+    height: 44rem;
+  }
+  @media (min-width: 769px) {
+    .banner-shell {
+      height: clamp(46rem, 56vh, 72rem);
+    }
+  }
+</style>

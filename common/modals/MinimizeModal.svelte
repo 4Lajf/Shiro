@@ -23,7 +23,7 @@
     modal.close(modal.MINIMIZE_PROMPT)
   }
   ELECTRON.onExitIntent(() => {
-    if ($settings.closeAction === 'Prompt') modal.toggle(modal.MINIMIZE_PROMPT, false)
+    if ($settings.closeAction === 'Prompt') modal.toggle(modal.MINIMIZE_PROMPT, true)
     else if ($settings.closeAction === 'Minimize') minimizeTray()
     else exitApp()
   })

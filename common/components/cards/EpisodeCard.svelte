@@ -1,12 +1,11 @@
 <script context='module'>
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
-  import EpisodePreviewCard from '@/components/cards/EpisodePreviewCard.svelte'
   import { Play, RefreshCwOff } from 'lucide-svelte'
   import { onDestroy, onMount } from 'svelte'
   import { writable } from 'simple-store-svelte'
   import { playActive } from '@/components/TorrentButton.svelte'
-  import { createListener, since, isValidNumber } from '@/modules/util.js'
+  import { createListener, since, isValidNumber, minuteClock } from '@/modules/util.js'
   const { reactive, init } = createListener(['torrent-button', 'cont-button', 'episode-safe-area'])
   init(true)
 </script>
@@ -16,7 +15,7 @@
   import { episodeTitle } from '@/modules/anime/episodeTitle.js'
   import { tvmazeEpisodeTitles } from '@/modules/anime/tvmazeTitles.js'
   import { episodesList } from '@/modules/episodes.js'
-  import { hoverClick } from '@/modules/lib/click.js'
+  import { click, hoverClick } from '@/modules/lib/click.js'
   import { liveAnimeEpisodeProgress } from '@/modules/anime/animeprogress.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { settings } from '@/modules/settings.js'
@@ -26,10 +25,7 @@
   import ShowContextMenu from '@/components/ShowContextMenu.svelte'
   import { showCardFromMedia } from '@/modules/seasonal/showCard.js'
   export let data
-  export let section = false
 
-  let preview = false
-  let ignoreFocus = false
   let zeroEpisode = null
   let prompt = writable(false)
   let clicked = writable(false)
@@ -52,6 +48,8 @@
   $: watched = media?.mediaListEntry?.status === 'COMPLETED'
   $: completed = !watched && media?.mediaListEntry?.progress >= lastEpisode
   $: progress = liveAnimeEpisodeProgress(media?.id, data?.episode, completed)
+  $: showTitle = anilistClient.title(media) || data.parseObject?.anime_title || ''
+  $: epTitleSpoiler = isSpoiler && ['strict', 'hermit'].includes($settings.spoilers)
   // Only titles already in hand (ani.zip's row, TVmaze's cached show list, MyAnimeList's cached page): a page of cards
   // never asks one request per show.
   $: epTitle = episodeTitle({ row: data.episodeData, tvmaze: isValidNumber(data?.episode) ? tvmazeEpisodeTitles(media?.id)?.[String(Number(data.episode))] : null, media, episode: isValidNumber(data?.episode) ? Number(data.episode) : null, mal: isValidNumber(data?.episode) ? cachedMalEpisode(media?.idMal, data.episode) : null })
@@ -68,14 +66,33 @@
     if (!menuCard) return viewMedia()
     showMenu?.open(e)
   }
+  function dismissPrompt () {
+    prompt.set(false)
+    document.removeEventListener('pointerup', handleOutsideClick)
+  }
+  function playEpisode () {
+    const episode = isValidNumber(data.episode) ? data.episode : (media?.episodes === 1 && media?.episodes)
+    if (isValidNumber(episode)) {
+      if (media) playActive(data.hash, { media, episode }, data.link, !data.link)
+      else data.onclick?.()
+    } else {
+      viewMedia()
+    }
+  }
+  function continueAnyway () {
+    dismissPrompt()
+    if (data.onclick) data.onclick()
+    else playEpisode()
+  }
   function setClickState() {
     const episode = isValidNumber(data.episode) ? data.episode : (media?.episodes === 1 && media?.episodes)
     if (!$prompt && !data.similarity && isValidNumber(episode) && !Array.isArray(episode) && (episode - 1) >= 1 && media?.mediaListEntry?.status !== 'COMPLETED' && (media?.mediaListEntry?.progress || -1) < (episode - 1)) {
-      // The "you have not watched the episodes before this one" prompt lives in the preview card: shown for it, on a click.
       prompt.set(true)
-      preview = true
       document.addEventListener('pointerup', handleOutsideClick)
-    } else isValidNumber(episode) ? (media ? playActive(data.hash, { media, episode: episode }, data.link, !data.link) : data.onclick()) : viewMedia()
+    } else {
+      dismissPrompt()
+      playEpisode()
+    }
     clicked.set(true)
     setTimeout(() => clicked.set(false)).unref?.()
   }
@@ -83,77 +100,57 @@
   // as a click. Leaving the card closes a prompt a click opened.
   function setHoverState (state, tapped) {
     if (state && tapped) return setClickState()
-    if (!state && preview) {
-      preview = false
-      setTimeout(() => {
-        if (!preview) prompt.set(false)
-      }).unref?.()
-    }
+    if (!state && $prompt) dismissPrompt()
   }
 
   let container
-  let previewCard
-  let focusTimeout
   let blurTimeout
-  function handleFocus() {
-    if (ignoreFocus || preview) return
-    clearTimeouts()
-    focusTimeout = setTimeout(() => {}, 800)
-    focusTimeout.unref?.()
-  }
   function handleBlur() {
-    clearTimeouts()
+    clearTimeout(blurTimeout)
     blurTimeout = setTimeout(() => {
       const focused = document.activeElement
-      const lostFocus = container && focused?.offsetParent != null && !container.contains(focused)
-      const lostPreviewFocus = previewCard && !previewCard.contains(focused)
-      if (lostFocus && lostPreviewFocus) {
-        preview = false
-        ignoreFocus = false
-        setTimeout(() => {
-          if (!preview) prompt.set(false)
-        }).unref?.()
-        document.removeEventListener('pointerup', handleOutsideClick)
-      } else if (lostFocus || (previewCard && previewCard.contains(focused))) ignoreFocus = false
+      if (container && focused?.offsetParent != null && !container.contains(focused)) {
+        dismissPrompt()
+      }
     })
     blurTimeout.unref?.()
   }
   function handleOutsideClick(event) {
-    if (container && previewCard && !container.contains(event.target) && !previewCard.contains(event.target)) {
-      preview = false
-      setTimeout(() => {
-        if (!preview) prompt.set(false)
-      }).unref?.()
-      document.removeEventListener('pointerup', handleOutsideClick)
+    if (container && !container.contains(event.target)) {
+      dismissPrompt()
     }
   }
-  function clearTimeouts() {
-    clearTimeout(focusTimeout)
-    clearTimeout(blurTimeout)
-  }
 
-  let sinceInterval
+  let sinceClockUnsub = null
   $: timeSince = data?.date && since(data?.date)
+  function syncSinceClock (hasDate) {
+    if (hasDate && !sinceClockUnsub) {
+      let first = true
+      sinceClockUnsub = minuteClock.subscribe(() => {
+        if (first) { first = false; return }
+        timeSince = data?.date && since(data?.date)
+      })
+    } else if (!hasDate && sinceClockUnsub) {
+      sinceClockUnsub()
+      sinceClockUnsub = null
+    }
+  }
+  $: syncSinceClock(Boolean(data?.date))
   onMount(() => {
     container.addEventListener('focusout', handleBlur)
-    sinceInterval = setInterval(() => timeSince = data?.date && since(data?.date), 60_000)
-    sinceInterval.unref?.()
   })
   onDestroy(() => {
     document.removeEventListener('pointerup', handleOutsideClick)
     container?.removeEventListener?.('focusout', handleBlur)
-    clearTimeouts()
-    clearInterval(sinceInterval)
+    clearTimeout(blurTimeout)
+    sinceClockUnsub?.()
+    sinceClockUnsub = null
   })
-  $: if (preview) clearTimeout(focusTimeout)
-  $: if (!preview) document.removeEventListener('pointerup', handleOutsideClick)
+  $: if (!$prompt) document.removeEventListener('pointerup', handleOutsideClick)
 </script>
 
 {#if menuCard}<ShowContextMenu bind:this={showMenu} card={menuCard} />{/if}
-<div bind:this={container} class='d-flex p-20 pb-10 position-relative episode-card zoom-hover' class:mb-150={section} class:not-reactive={!$reactive} use:hoverClick={[setClickState, setHoverState, openMenu]} data-held-menu on:focus={handleFocus}>
-  {#if preview}
-    <EpisodePreviewCard {data} {zeroEpisode} bind:prompt={$prompt} bind:element={previewCard} />
-  {/if}
+<div bind:this={container} class='d-flex p-20 pb-10 position-relative episode-card zoom-hover' class:not-reactive={!$reactive} use:hoverClick={[setClickState, setHoverState, openMenu]} data-held-menu>
   <div class='item load-in d-flex flex-column h-full pointer content-visibility-auto' class:opacity-half={completed}>
     <div class='image h-200 w-full position-relative rounded overflow-hidden d-flex justify-content-between align-items-end text-white'>
       <SmartImage class='cover-img w-full h-full position-absolute {!(data.episodeData?.image || media?.bannerImage) && media?.genres?.includes(`Hentai`) ? `cover-rotated cr-380` : ``}' color={media?.coverImage?.color || 'var(--tertiary-color)'} images={[episodeThumbnail, (!media ? './404_episode.jpg' : './no_image_episode.jpg')]}/>
@@ -183,16 +180,35 @@
           <div class='progress-bar' style='width: {$progress}%' />
         </div>
       {/if}
+      {#if $prompt}
+        <div class='prompt-overlay position-absolute top-0 left-0 w-full h-full z-40 d-flex flex-column justify-content-center align-items-center px-15'>
+          <p class='m-0 font-size-20 text-white text-center'>
+            {#if !media?.mediaListEntry?.progress}
+              You haven't watched any episodes yet
+            {:else}
+              You're at <b>Episode {media?.mediaListEntry?.progress - (zeroEpisode ? 1 : 0)}</b>
+            {/if}
+          </p>
+          <button
+            type='button'
+            class='cont-button btn btn-lg btn-secondary w-250 text-dark font-weight-bold shadow-none border-0 d-flex align-items-center justify-content-center mt-10'
+            use:click={continueAnyway}
+          >
+            <Play class='mr-10' fill='currentColor' size='1.6rem' />
+            Continue anyway
+          </button>
+        </div>
+      {/if}
     </div>
     <div class='row pt-15'>
       <div class='col pr-10'>
-        <div class='text-white font-weight-very-bold font-size-16 title overflow-hidden'>
+        <div class='text-white font-weight-very-bold font-size-16 title overflow-hidden' title={showTitle || undefined} data-tip-overflow>
           {#if media?.mediaListEntry?.status}
             <div style:--statusColor={statusColorMap[media.mediaListEntry.status]} class='list-status-circle d-inline-flex overflow-hidden mr-5' title={listStatusName(media.mediaListEntry.status)} />
           {/if}
-          {anilistClient.title(media) || data.parseObject?.anime_title}
+          {showTitle}
         </div>
-        <div class='font-size-12 title overflow-hidden' class:text-muted={!isSpoiler || !['strict', 'hermit'].includes($settings.spoilers)} class:text-spoiler={isSpoiler && ['strict', 'hermit'].includes($settings.spoilers)}>
+        <div class='font-size-12 title overflow-hidden' title={epTitle && !epTitleSpoiler ? epTitle : undefined} data-tip-overflow class:text-muted={!epTitleSpoiler} class:text-spoiler={epTitleSpoiler}>
           {#if epTitle}
             {epTitle}
           {/if}
@@ -261,8 +277,8 @@
   .mt-3 {
     margin-top: 0.3rem;
   }
-  .mb-150 {
-    margin-bottom: 15rem !important;
+  .prompt-overlay {
+    background-color: hsla(var(--black-color-hsl), 0.88);
   }
   .opacity-half {
     opacity: 30%;
@@ -291,5 +307,20 @@
     height: 1.1rem;
     width: 1.1rem;
     border-radius: 50%;
+  }
+  /* The episode's title and its line ("9 minutes ago") read on a phone and from the sofa: they were 10 to 11 pixels. The
+     helper size is forced, so these are too (review of 4 Dec). */
+  @media (pointer: coarse) {
+    .item .font-size-12.title {
+      font-size: 1.3rem !important;
+    }
+  }
+  :global(:root.tv) .item .font-size-12.title {
+    font-size: 1.4rem !important;
+  }
+  @media (hover: none) and (pointer: none) {
+    .item .font-size-12.title {
+      font-size: 1.4rem !important;
+    }
   }
 </style>

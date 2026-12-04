@@ -1,23 +1,37 @@
 <script context='module'>
-  import { onDestroy } from 'svelte'
+  import { onDestroy, tick } from 'svelte'
+  import { writable } from 'simple-store-svelte'
   import { toast } from 'svelte-sonner'
   import { click } from '@/modules/lib/click.js'
   import { matchPhrase } from '@/modules/util.js'
   import { settings } from '@/modules/settings.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { TORRENT, COMMON } from '@/modules/bridge.js'
-  import { loadingSession, loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents } from '@/modules/torrent.js'
+  import { loadingSession, loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents, stagedTargetMemory, pause, resume, complete, reannounce, untrackMany, setDownloadPriority } from '@/modules/torrent.js'
   import { scanLibraryFolders, verifyDiskMap } from '@/modules/library/index.js'
   import { downloadCounts, downloadsHeading, seedingLimitReached } from '@/modules/downloadCounts.js'
+  import { DOWNLOAD_SORT_OPTIONS, normalizeDownloadSort, sortDownloads } from '@/modules/downloadSort.js'
   import { WORDS } from '@/modules/plainWords.js'
   import { drawerRequest } from '@/modules/library/drawerRequest.js'
+  import { applyRowSelection, pruneSelection } from '@/modules/library/downloadSelection.js'
+  import { askConfirm } from '@/modules/confirmDialog.js'
   import { page } from '@/modules/navigation.js'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
   import TorrentCard from '@/routes/library/components/DownloadRow.svelte'
-  import { Search, RefreshCw, TriangleAlert, ChevronUp, ChevronDown } from 'lucide-svelte'
-  import { cache } from '@/modules/cache.js'
+  import DecisionBanner from '@/components/banner/DecisionBanner.svelte'
+  import SelectMenu from '@/components/SelectMenu.svelte'
+  import { Search, RefreshCw, TriangleAlert, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Pause, Play, X, ArrowDownWideNarrow } from 'lucide-svelte'
+  import { cache, mediaCache } from '@/modules/cache.js'
+  import { getId } from '@/modules/anime/animehash.js'
+  import AnimeResolver from '@/modules/anime/animeresolver.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { waitingShows, removeWaitingShow } from '@/modules/seasonal/grab/waitingForRelease.js'
+  import { declineGrabs } from '@/modules/seasonal/grab/client.js'
+  import { copyToClipboard } from '@/modules/lib/clipboard.js'
+  import { windowControls, windowFocusKeeper } from '@/modules/lib/windowFocus.js'
+
+  /** Whether the app-level bottom Downloads bar is currently visible (used so DecisionBanner sits inline instead of stacking a second bar). */
+  export const downloadDrawerVisible = writable(false)
 
   /** "episode 4", "episodes 3-5, 9": a waiting row's episodes in short. @param {number[]} eps */
   function episodesText (eps) {
@@ -37,6 +51,9 @@
   const fetchedTitle = (row) => Promise.resolve(cache.requestMedia(row.anilistId)).then((media) => anilistClient.title(media) || 'A show (title not loaded)', () => 'A show (title not loaded)')
 </script>
 <script>
+  /** True only for the single app-level drawer mounted in App.svelte (not UI Kit copies). */
+  export let appLevel = false
+
   let containerEl
   let searchText = ''
   let open = false
@@ -47,32 +64,50 @@
   let scanning = false
   let scanErrors = []
 
-  const PRIORITY_RANK = { high: 0, normal: 1, low: 2 }
-
-  // Opened from the Library's "Other downloads" figure: the biggest first, until the bar is folded again (space tools).
-  let sortBySize = false
-  const bySize = (list, on) => on ? [...list].sort((a, b) => (Number(b.size) || 0) - (Number(a.size) || 0)) : list
+  // Opened from the Library's "Other downloads" figure: temporarily sort biggest first until the bar is folded again (or the user picks another sort).
+  let overrideSort = null
   $: if ($drawerRequest) {
-    sortBySize = $drawerRequest.sort === 'size'
+    overrideSort = $drawerRequest.sort ? normalizeDownloadSort($drawerRequest.sort) : null
     if (onLibrary) libraryOpen = true
     else open = true
     drawerRequest.value = null
   }
-  $: if (!expanded) sortBySize = false
+  $: if (!expanded) overrideSort = null
+  $: activeSort = overrideSort || normalizeDownloadSort($settings.downloadSort)
 
-  function filterResults (results, searchText) {
-    const dedupe = results.filter((torrent, index, arr) => arr.findIndex(_torrent => _torrent.infoHash === torrent.infoHash) === index)
-    if (!searchText?.length) return dedupe
-    return dedupe.filter(({ name }) => matchPhrase(searchText, name, 0.4, false, true)) || []
+  function onSortChange (e) {
+    const next = normalizeDownloadSort(e.detail)
+    overrideSort = null
+    $settings.downloadSort = next
   }
 
-  function sortByPriority (results) {
-    return [...(results || [])].sort((a, b) => {
-      const pa = PRIORITY_RANK[a.priority || 'normal'] ?? 1
-      const pb = PRIORITY_RANK[b.priority || 'normal'] ?? 1
-      if (pa !== pb) return pa - pb
-      return (b.progress || 0) - (a.progress || 0)
-    })
+  /** Display label matching DownloadRow, used when sorting alphabetically. */
+  function downloadDisplayName (torrent, mediaById) {
+    if (!torrent) return ''
+    const hash = torrent.infoHash
+    const resolved = hash ? getId(hash, { client: true }, true) : null
+    const stagedTarget = hash ? stagedTargetMemory.recall(hash) : null
+    const resolvedId = resolved?.mediaId ?? stagedTarget?.mediaId
+    const media = resolvedId ? mediaById?.[resolvedId] : null
+    if (media) {
+      const title = anilistClient.title(media)
+      if (title) return title
+    }
+    return (torrent.name && AnimeResolver.cleanFileName(torrent.name)) || torrent.name || ''
+  }
+
+  function filterResults (results, searchText) {
+    const seen = new Set()
+    const dedupe = []
+    for (let i = 0; i < results.length; i++) {
+      const torrent = results[i]
+      if (!seen.has(torrent.infoHash)) {
+        seen.add(torrent.infoHash)
+        dedupe.push(torrent)
+      }
+    }
+    if (!searchText?.length) return dedupe
+    return dedupe.filter(({ name }) => matchPhrase(searchText, name, 0.4, false, true)) || []
   }
 
   async function rescan () {
@@ -133,9 +168,10 @@
   $: disableRescan = seedingLimitReached(counts, $settings)
   $: hasLoaded = !!$loadedTorrent?.infoHash
   $: filteredLoaded = hasLoaded && matchPhrase(searchText, $loadedTorrent?.name, 0.4, false, true)
-  $: filteredStaging = bySize(sortByPriority(filterResults($stagingTorrents, searchText) || []), sortBySize)
-  $: filteredSeeding = bySize(filterResults($seedingTorrents, searchText) || [], sortBySize)
-  $: filteredCompleted = bySize(filterResults($completedTorrents, searchText) || [], sortBySize)
+  $: sortOpts = activeSort === 'name-asc' ? { labelOf: (t) => downloadDisplayName(t, $mediaCache) } : {}
+  $: filteredStaging = sortDownloads(filterResults($stagingTorrents, searchText) || [], activeSort, sortOpts)
+  $: filteredSeeding = sortDownloads(filterResults($seedingTorrents, searchText) || [], activeSort, sortOpts)
+  $: filteredCompleted = sortDownloads(filterResults($completedTorrents, searchText) || [], activeSort, sortOpts)
   $: foundResults = !(searchText?.length && !filteredLoaded && !filteredStaging.length && !filteredSeeding.length && !filteredCompleted.length)
 
   // The heading says what the rows say (downloadCounts.js): downloading, paused, seeding, and completed for a finished row the
@@ -148,31 +184,327 @@
   // a quiet PC, 2-15 s on a busy one). At most 30 s, so an engine that never answers does not leave it reading Loading.
   let startWait = true
   const startWaitTimer = setTimeout(() => { startWait = false }, 30_000)
-  onDestroy(() => clearTimeout(startWaitTimer))
+  onDestroy(() => {
+    clearTimeout(startWaitTimer)
+    if (appLevel) downloadDrawerVisible.value = false
+  })
   $: heading = downloadsHeading(counts) === 'No downloads' && $loadingSession && startWait && !scanning ? 'Loading downloads…' : downloadsHeading(counts)
   // Always docked on the Library page; elsewhere only while something is actively downloading — seeding alone never opens the bar.
   $: onLibrary = $page === page.TORRENT_MANAGER
   $: visible = onLibrary || activeDownloads > 0
+  $: if (appLevel) downloadDrawerVisible.value = visible
   $: expanded = onLibrary ? libraryOpen : open
+
+  // --- Multi-select (Ctrl/Cmd toggle, Shift range, Ctrl+A, Esc) ---
+  /** @type {Set<string>} */
+  let selectedHashes = new Set()
+  /** @type {string | null} */
+  let anchorHash = null
+
+  $: visibleEntries = [
+    ...(hasLoaded && (!searchText?.length || filteredLoaded) ? [{ data: $loadedTorrent, current: true, completed: false }] : []),
+    ...filteredStaging.map((data) => ({ data, current: false, completed: false })),
+    ...filteredSeeding.map((data) => ({ data, current: false, completed: false })),
+    ...filteredCompleted.map((data) => ({ data, current: false, completed: true }))
+  ]
+  $: visibleHashes = visibleEntries.map((entry) => entry.data?.infoHash).filter(Boolean)
+  $: {
+    const pruned = pruneSelection({ selected: selectedHashes, anchor: anchorHash }, visibleHashes)
+    if (pruned.selected !== selectedHashes) selectedHashes = pruned.selected
+    if (pruned.anchor !== anchorHash) anchorHash = pruned.anchor
+  }
+  $: if (!expanded && selectedHashes.size > 0) {
+    selectedHashes = new Set()
+    anchorHash = null
+    closeBulkMenu()
+  }
+  $: selectedEntries = visibleEntries.filter((entry) => selectedHashes.has(entry.data?.infoHash))
+
+  function clearSelection () {
+    selectedHashes = new Set()
+    anchorHash = null
+    closeBulkMenu()
+  }
+
+  function handleRowSelect (hash, e) {
+    const ctrl = !!(e?.ctrlKey || e?.metaKey)
+    const shift = !!e?.shiftKey
+    const next = applyRowSelection(
+      { selected: selectedHashes, anchor: anchorHash },
+      { hash, orderedHashes: visibleHashes, ctrl, shift }
+    )
+    selectedHashes = next.selected
+    anchorHash = next.anchor
+    return next.handled
+  }
+
+  function canPauseEntry ({ data, completed }) {
+    return !completed && !!data?.infoHash && !data.paused && !data.stopped
+  }
+  function canResumeEntry ({ data, completed }) {
+    return !!data?.infoHash && (completed ? (data.incomplete || data.paused) || (!disableRescan && settings.value.seedingLimit !== 1) : !!data.paused)
+  }
+  function canStopSharingEntry ({ data, current, completed }) {
+    return !completed && !current && !data?.stopped && data?.progress === 1 && settings.value.torrentPersist && !!data?.infoHash
+  }
+  function canSetPriorityEntry ({ data, completed }) {
+    return !completed && !!data?.infoHash && (data.progress ?? 0) < 1
+  }
+  function canReannounceEntry ({ data, completed }) {
+    return !completed && !data?.stopped && !!data?.infoHash
+  }
+
+  $: pausableSelected = selectedEntries.filter(canPauseEntry)
+  $: resumableSelected = selectedEntries.filter(canResumeEntry)
+  $: stoppableShareSelected = selectedEntries.filter(canStopSharingEntry)
+  $: prioritizableSelected = selectedEntries.filter(canSetPriorityEntry)
+  $: reannounceableSelected = selectedEntries.filter(canReannounceEntry)
+  $: magnetSelected = selectedEntries.filter(({ data }) => !!data?.magnetURI)
+
+  function bulkPause () {
+    for (const { data } of pausableSelected) pause(data.infoHash)
+  }
+  function bulkResume () {
+    for (const { data } of resumableSelected) resume(data.infoHash)
+  }
+  function bulkStopSharing () {
+    for (const { data } of stoppableShareSelected) complete(data.infoHash)
+  }
+  function bulkPriority (level) {
+    for (const { data } of prioritizableSelected) setDownloadPriority(data.infoHash, level)
+  }
+  function bulkReannounce () {
+    for (const { data } of reannounceableSelected) reannounce(data.infoHash)
+  }
+  function bulkCopyLinks () {
+    const uris = magnetSelected.map(({ data }) => data.magnetURI).filter(Boolean)
+    if (!uris.length) return
+    copyToClipboard(uris.join('\n'), uris.length === 1 ? 'download link' : `${uris.length} download links`)
+  }
+  function bulkRemoveFromList () {
+    const targets = selectedEntries.map(({ data }) => data?.infoHash).filter(Boolean)
+    if (!targets.length) return
+    clearSelection()
+    declineGrabs(targets.map((infoHash) => ({ infoHash, reason: 'removed' }))).catch(() => {})
+    untrackMany(targets, { destroyStore: false })
+  }
+  async function bulkDeleteFiles () {
+    const targets = selectedEntries.map(({ data }) => data?.infoHash).filter(Boolean)
+    if (!targets.length) return
+    const ok = await askConfirm({
+      title: targets.length === 1
+        ? 'Delete the files of this download?'
+        : `Delete the files of ${targets.length} downloads?`,
+      message: targets.length === 1
+        ? 'It is also removed from this list.'
+        : 'They are also removed from this list.',
+      confirmLabel: 'Delete files',
+      danger: true
+    })
+    if (!ok) return
+    clearSelection()
+    declineGrabs(targets.map((infoHash) => ({ infoHash, reason: 'removed' }))).catch(() => {})
+    untrackMany(targets, { destroyStore: true })
+  }
+
+  // --- Bulk right-click context menu ---
+  let bulkMenuOpen = false
+  let bulkMenuX = 0
+  let bulkMenuY = 0
+  let bulkMenuEl = null
+  let bulkMenuLayerEl = null
+  /** @type {{ label: string, items: any[] }[]} */
+  let bulkMenuStack = []
+
+  function ensureBody (node) {
+    if (node && node.parentNode !== document.body) document.body.appendChild(node)
+  }
+  function portal (node) {
+    ensureBody(node)
+    return {
+      update () { ensureBody(node) },
+      destroy () { if (node.parentNode) node.parentNode.removeChild(node) }
+    }
+  }
+  function clampBulkMenu (clientX, clientY) {
+    if (!bulkMenuEl) return
+    const pad = 8
+    const w = bulkMenuEl.offsetWidth || 240
+    const h = bulkMenuEl.offsetHeight || 200
+    let x = Math.min(Math.max(pad, clientX), Math.max(pad, window.innerWidth - w - pad))
+    let y = Math.min(Math.max(pad, clientY), Math.max(pad, window.innerHeight - h - pad))
+    bulkMenuEl.style.position = 'fixed'
+    bulkMenuEl.style.left = `${x}px`
+    bulkMenuEl.style.top = `${y}px`
+    bulkMenuX = x
+    bulkMenuY = y
+  }
+  function closeBulkMenu () {
+    bulkMenuOpen = false
+    bulkMenuStack = []
+  }
+  // A keyboard or a TV remote: the menu opens on its first item, and closed (Esc, Back, or a pick that stays on the page) it gives
+  // the focus back to what opened it; it fell to the page body, from where the remote had to find its way again (review of 3 Dec).
+  // Opened with a mouse, the focus stays where it was.
+  let bulkMenuByKeys = false
+  const bulkMenuFocus = windowFocusKeeper({
+    active: () => (document.activeElement === document.body ? null : document.activeElement),
+    frame: () => bulkMenuEl,
+    isOpen: () => bulkMenuOpen,
+    controls: (frame) => (bulkMenuByKeys ? windowControls(frame) : []),
+    later: (fn, ms) => tick().then(() => setTimeout(fn, ms))
+  })
+  $: bulkMenuFocus(bulkMenuOpen)
+  /** A TV, or a keyboard's focus on what opened the menu (a mouse's or a finger's focus is not :focus-visible). */
+  function openedByKeys () {
+    try {
+      return document.documentElement.classList.contains('tv') || matchMedia('(hover: none) and (pointer: none)').matches || !!document.activeElement?.matches(':focus-visible')
+    } catch { return false }
+  }
+  // Into or out of a submenu the focused item is drawn away: the focus goes to the first item now shown, not to the page body
+  // (review of 3 Dec).
+  function focusFirstBulkItem () {
+    if (bulkMenuEl && !bulkMenuEl.contains(document.activeElement)) windowControls(bulkMenuEl)[0]?.focus({ preventScroll: true })
+  }
+  $: bulkMenuItems = (() => {
+    const n = selectedEntries.length
+    return [
+      ...(pausableSelected.length ? [{ label: `Pause ${pausableSelected.length} ${pausableSelected.length === 1 ? 'download' : 'downloads'}`, onSelect: bulkPause }] : []),
+      ...(resumableSelected.length ? [{ label: `Resume ${resumableSelected.length} ${resumableSelected.length === 1 ? 'download' : 'downloads'}`, onSelect: bulkResume }] : []),
+      ...(stoppableShareSelected.length ? [{ label: `${WORDS.stopSharing} (${stoppableShareSelected.length})`, onSelect: bulkStopSharing }] : []),
+      ...(prioritizableSelected.length ? [
+        { type: 'separator' },
+        {
+          label: `Priority (${prioritizableSelected.length})`,
+          children: [
+            { label: 'Low', onSelect: () => bulkPriority('low') },
+            { label: 'Normal', onSelect: () => bulkPriority('normal') },
+            { label: 'High', onSelect: () => bulkPriority('high') }
+          ]
+        }
+      ] : []),
+      { type: 'separator' },
+      { label: `Remove ${n} downloads from this list`, onSelect: bulkRemoveFromList },
+      { label: `Delete files of ${n} downloads`, danger: true, onSelect: bulkDeleteFiles },
+      { type: 'separator' },
+      ...(reannounceableSelected.length ? [{ label: `${WORDS.lookAgain} (${reannounceableSelected.length})`, onSelect: bulkReannounce }] : []),
+      ...(magnetSelected.length ? [{ label: `Copy ${magnetSelected.length} download links`, onSelect: bulkCopyLinks }] : []),
+      { type: 'separator' },
+      { label: 'Clear selection', onSelect: clearSelection }
+    ].filter((item, i, arr) => !(item.type === 'separator' && (i === 0 || i === arr.length - 1 || arr[i - 1]?.type === 'separator')))
+  })()
+  $: activeBulkItems = bulkMenuStack[bulkMenuStack.length - 1]?.items || bulkMenuItems
+  $: bulkMenuDepth = bulkMenuStack.length
+
+  function handleBulkMenu (hash, clientX, clientY) {
+    if (!selectedHashes.has(hash)) {
+      if (selectedHashes.size > 0) clearSelection()
+      return false
+    }
+    if (selectedEntries.length <= 1) return false
+    bulkMenuX = clientX
+    bulkMenuY = clientY
+    bulkMenuStack = [{ label: 'Options', items: bulkMenuItems }]
+    bulkMenuByKeys = openedByKeys()
+    bulkMenuOpen = true
+    tick().then(() => {
+      ensureBody(bulkMenuLayerEl)
+      clampBulkMenu(clientX, clientY)
+    })
+    return true
+  }
+
+  function runBulkMenuItem (item) {
+    if (item?.disabled || item?.type === 'separator') return
+    if (item?.children?.length) {
+      const hadFocus = !!bulkMenuEl?.contains(document.activeElement)
+      bulkMenuStack = [...bulkMenuStack, { label: item.label, items: item.children }]
+      tick().then(() => { clampBulkMenu(bulkMenuX, bulkMenuY); if (hadFocus) focusFirstBulkItem() })
+      return
+    }
+    closeBulkMenu()
+    item?.onSelect?.()
+  }
+
+  function bulkMenuBack () {
+    if (bulkMenuStack.length <= 1) {
+      closeBulkMenu()
+      return
+    }
+    const hadFocus = !!bulkMenuEl?.contains(document.activeElement)
+    bulkMenuStack = bulkMenuStack.slice(0, -1)
+    tick().then(() => { clampBulkMenu(bulkMenuX, bulkMenuY); if (hadFocus) focusFirstBulkItem() })
+  }
+
+  function onDrawerKey (e) {
+    if (!visible || !expanded) return
+    if (bulkMenuOpen && e.key === 'Escape') {
+      e.stopPropagation()
+      closeBulkMenu()
+      return
+    }
+    const activeEl = document.activeElement
+    const inText = activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.isContentEditable)
+    if (inText) return
+    if (e.key === 'Escape' && selectedHashes.size > 0) {
+      e.stopPropagation()
+      clearSelection()
+      return
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && visibleHashes.length > 0) {
+      // Only hijack Ctrl+A when focus is inside the drawer or rows are already selected.
+      if (selectedHashes.size > 0 || containerEl?.contains(activeEl)) {
+        e.preventDefault()
+        selectedHashes = new Set(visibleHashes)
+        anchorHash = visibleHashes[0] ?? null
+      }
+    }
+  }
+
+  // Escape folds the open drawer and leaves the keyboard on its bar, so a keyboard viewer gets out of the list without a mouse
+  // (review of 4 Dec). Heard after everything else (not in the capture phase): an open menu, a dropdown or a selection that took
+  // Escape stops it before it comes here. Only while the focus is in the drawer, so Escape in a window over the page is left alone.
+  let drawerEl
+  let barEl
+  function onDrawerEscape (e) {
+    if (e.key !== 'Escape' || e.defaultPrevented || !visible || !expanded || bulkMenuOpen || selectedHashes.size > 0) return
+    const activeEl = document.activeElement
+    if (!activeEl || !drawerEl?.contains(activeEl)) return
+    // Not from a text field (Escape there belongs to the typing), nor from the decision banner beside the bar (its own Escape closes it).
+    if (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.isContentEditable || activeEl.closest('.drawer-bar-extra')) return
+    e.preventDefault()
+    toggleOpen()
+    barEl?.focus({ preventScroll: true })
+  }
 </script>
 
+<svelte:window on:keydown|capture={onDrawerKey} on:keydown={onDrawerEscape} />
+
 {#if visible}
-  <div class='download-drawer bg-dark-light border-top d-flex flex-column flex-shrink-0 w-full z-30' class:expanded class:global={!onLibrary}>
-    <button
-      type='button'
-      class='drawer-bar d-flex align-items-center w-full text-start bg-transparent border-0 px-20 py-10 flex-shrink-0'
-      class:pressed={barPressed}
-      use:click={toggleOpen}
-      on:pointerdown={onBarPointerDown}
-      on:pointerup={onBarPointerUp}
-      on:pointerleave={onBarPointerUp}
-      on:pointercancel={onBarPointerUp}
-    >
-      <svelte:component this={expanded ? ChevronDown : ChevronUp} size='1.8rem' class='drawer-chevron mr-10 flex-shrink-0 text-muted' />
-      <span class='drawer-label flex-1 font-weight-bold text-truncate'>
-        {heading}
-      </span>
-    </button>
+  <div bind:this={drawerEl} class='download-drawer bg-dark-light border-top d-flex flex-column flex-shrink-0 w-full z-30' class:expanded class:global={!onLibrary}>
+    <div class='drawer-bar-row d-flex align-items-center w-full flex-shrink-0'>
+      <button
+        type='button'
+        class='drawer-bar d-flex align-items-center flex-1 mw-0 text-start bg-transparent border-0 px-20 py-10'
+        bind:this={barEl}
+        class:pressed={barPressed}
+        use:click={toggleOpen}
+        on:pointerdown={onBarPointerDown}
+        on:pointerup={onBarPointerUp}
+        on:pointerleave={onBarPointerUp}
+        on:pointercancel={onBarPointerUp}
+      >
+        <svelte:component this={expanded ? ChevronDown : ChevronUp} size='1.8rem' class='drawer-chevron mr-10 flex-shrink-0 text-muted' />
+        <span class='drawer-label flex-1 font-weight-bold text-truncate'>
+          {heading}
+        </span>
+      </button>
+      {#if appLevel}
+        <div class='drawer-bar-extra flex-shrink-0 pr-15'>
+          <DecisionBanner mode='inline' />
+        </div>
+      {/if}
+    </div>
     <div class='drawer-panel' class:open={expanded} aria-hidden={!expanded}>
       <div class='drawer-panel-inner'>
         <div class='drawer-body overflow-y-auto overflow-x-hidden px-20 pb-20' bind:this={containerEl}>
@@ -190,7 +522,18 @@
                 bind:value={searchText}
               />
             </div>
-            <div class='toolbar-actions d-flex align-items-center flex-shrink-0 ml-15'>
+            <div class='toolbar-actions d-flex align-items-center flex-wrap'>
+              <div class='sort-wrap d-flex align-items-center' title='Sort downloads'>
+                <ArrowDownWideNarrow size='1.5rem' strokeWidth='2.25' class='sort-icon' />
+                <SelectMenu
+                  variant='control'
+                  class='toolbar-btn sort-select'
+                  label='Sort downloads'
+                  options={DOWNLOAD_SORT_OPTIONS.map((option) => ({ value: option.id, label: option.label }))}
+                  value={activeSort}
+                  on:change={onSortChange}
+                />
+              </div>
               <label class='toolbar-btn advanced-toggle' class:on={showAdvanced}>
                 <input type='checkbox' bind:checked={showAdvanced} />
                 <span class='toggle-track' aria-hidden='true'><span class='toggle-thumb'></span></span>
@@ -208,33 +551,61 @@
               </button>
             </div>
           </div>
-          <div class='d-none' class:d-inline-block={disableRescan}>
-            <div class='alert bg-warning border-warning-dim text-warning-very-dim p-10 pl-15 mb-15 d-flex'>
-              <TriangleAlert class='flex-shrink-0' size='1.8rem' />
-              <span class='ml-10'>You are sharing as many downloads as your Seeding limit allows. Stop sharing some, raise the Seeding limit, or turn on Persist files, both in Settings → Client.</span>
+          {#if disableRescan}
+            <div class='drawer-notice d-flex align-items-center mb-10'>
+              <TriangleAlert class='drawer-notice-icon flex-shrink-0' size='1.6rem' />
+              <span>You are sharing as many downloads as your Seeding limit allows. Stop sharing some, raise the Seeding limit, or turn on Persist files, both in Settings → Client.</span>
             </div>
-          </div>
+          {/if}
           {#if scanErrors?.length}
-            <div class='alert bg-warning border-warning-dim text-warning-very-dim p-10 pl-15 mb-15 d-flex'>
-              <TriangleAlert class='flex-shrink-0' size='1.8rem' />
-              <span class='ml-10' title={scanErrors.map(err => err.root).filter(Boolean).join('\n')}>{scanErrors.length} folder{scanErrors.length === 1 ? '' : 's'} could not be read. Check that {scanErrors.length === 1 ? 'it is' : 'they are'} still there.</span>
+            <div class='drawer-notice d-flex align-items-center mb-10'>
+              <TriangleAlert class='drawer-notice-icon flex-shrink-0' size='1.6rem' />
+              <span title={scanErrors.map(err => err.root).filter(Boolean).join('\n')}>{scanErrors.length} folder{scanErrors.length === 1 ? '' : 's'} could not be read. Check that {scanErrors.length === 1 ? 'it is' : 'they are'} still there.</span>
+            </div>
+          {/if}
+          {#if selectedEntries.length > 0}
+            <div class='selection-bar d-flex align-items-center flex-wrap mb-10'>
+              <span class='selection-count font-weight-semi-bold'>{selectedEntries.length} selected</span>
+              <div class='selection-actions d-flex align-items-center flex-wrap ml-auto'>
+                {#if pausableSelected.length}
+                  <button type='button' class='toolbar-btn muted-btn d-flex align-items-center' use:click={bulkPause}>
+                    <Pause size='1.4rem' />
+                    <span>Pause</span>
+                  </button>
+                {/if}
+                {#if resumableSelected.length}
+                  <button type='button' class='toolbar-btn muted-btn d-flex align-items-center' use:click={bulkResume}>
+                    <Play size='1.4rem' />
+                    <span>Resume</span>
+                  </button>
+                {/if}
+                <button type='button' class='toolbar-btn muted-btn d-flex align-items-center' use:click={bulkRemoveFromList}>
+                  <span>Remove from this list</span>
+                </button>
+                <button type='button' class='toolbar-btn danger-btn d-flex align-items-center' use:click={bulkDeleteFiles}>
+                  <span>Delete files</span>
+                </button>
+                <button type='button' class='toolbar-btn muted-btn d-flex align-items-center' title='Clear selection (Esc)' aria-label='Clear selection' use:click={clearSelection}>
+                  <X size='1.4rem' />
+                </button>
+              </div>
             </div>
           {/if}
           <div class='torrent-list'>
             {#if foundResults}
               {#if hasLoaded && (!searchText?.length || filteredLoaded)}
                 {#key $loadedTorrent.infoHash}
-                  <TorrentCard data={$loadedTorrent} current={true} {disableRescan} {showAdvanced} />
+                  <TorrentCard data={$loadedTorrent} current={true} {disableRescan} {showAdvanced} selected={selectedHashes.has($loadedTorrent.infoHash)} onRowSelect={handleRowSelect} onBulkMenu={handleBulkMenu} />
                 {/key}
               {/if}
               {#each filteredStaging as torrent (torrent.infoHash)}
-                <TorrentCard data={torrent} {disableRescan} {showAdvanced} />
+                <TorrentCard data={torrent} {disableRescan} {showAdvanced} selected={selectedHashes.has(torrent.infoHash)} onRowSelect={handleRowSelect} onBulkMenu={handleBulkMenu} />
               {/each}
               {#each filteredSeeding as torrent (torrent.infoHash)}
-                <TorrentCard data={torrent} {disableRescan} {showAdvanced} />
+                <TorrentCard data={torrent} {disableRescan} {showAdvanced} selected={selectedHashes.has(torrent.infoHash)} onRowSelect={handleRowSelect} onBulkMenu={handleBulkMenu} />
               {/each}
               {#each filteredCompleted as torrent (torrent.infoHash)}
-                <TorrentCard data={torrent} completed={true} {disableRescan} {showAdvanced} />
+                <TorrentCard data={torrent} completed={true} {disableRescan} {showAdvanced} selected={selectedHashes.has(torrent.infoHash)} onRowSelect={handleRowSelect} onBulkMenu={handleBulkMenu} />
               {/each}
             {:else}
               <ErrorCard promise={{ errors: [{ message: 'found no results' }] }} />
@@ -259,10 +630,48 @@
   </div>
 {/if}
 
+{#if bulkMenuOpen}
+  <div class='menu-layer' bind:this={bulkMenuLayerEl} use:portal>
+    <button type='button' class='menu-backdrop' aria-label='Close menu' on:click={closeBulkMenu} on:contextmenu|preventDefault={closeBulkMenu}></button>
+    <div
+      bind:this={bulkMenuEl}
+      class='card-menu'
+      style='position: fixed; left: {bulkMenuX}px; top: {bulkMenuY}px; z-index: 100001;'
+      role='menu'
+    >
+      {#if bulkMenuDepth > 1}
+        <button type='button' class='card-menu-item menu-back' on:click={bulkMenuBack}>
+          <ChevronLeft size='1.8rem' class='menu-icon' />
+          {bulkMenuStack[bulkMenuDepth - 1]?.label || 'Back'}
+        </button>
+        <div class='menu-sep'></div>
+      {/if}
+      {#each activeBulkItems as item, i (item.type === 'separator' ? `sep-${i}` : item.label)}
+        {#if item.type === 'separator'}
+          <div class='menu-sep'></div>
+        {:else}
+          <button type='button' class='card-menu-item' class:danger={item.danger} disabled={item.disabled} on:click={() => runBulkMenuItem(item)}>
+            <span class='menu-item-label'>{item.label}</span>
+            {#if item.children?.length}
+              <ChevronRight size='1.8rem' class='menu-chevron' />
+            {/if}
+          </button>
+        {/if}
+      {/each}
+    </div>
+  </div>
+{/if}
+
 <style>
   .download-drawer.global {
     position: relative;
     box-shadow: 0 -0.4rem 1.6rem rgba(0, 0, 0, 0.25);
+  }
+  .drawer-bar-row {
+    gap: 0.6rem;
+  }
+  .drawer-bar-extra:empty {
+    display: none;
   }
   .drawer-bar {
     cursor: pointer;
@@ -316,8 +725,16 @@
     opacity: 1;
     transition-delay: 0.06s;
   }
+  /* Folded, its rows are out of reach too: the arrow keys skip hidden controls, and walked into rows below the screen (TV walk of
+     3 Dec). */
+  .drawer-panel:not(.open) .drawer-body {
+    visibility: hidden;
+    transition: opacity 0.22s ease, visibility 0s linear 0.38s;
+  }
+  /* The column gap holds the old space before the buttons (ml-15): when they wrap under the filter on a phone they start at the
+     edge and stay inside the drawer ("Check files again" ran past a 360-pixel screen, 3 Dec). */
   .toolbar {
-    gap: 0.75rem;
+    gap: 0.75rem 2.25rem;
   }
   .filter-input {
     height: 3.2rem;
@@ -329,6 +746,17 @@
   }
   .toolbar-actions {
     gap: 0.75rem;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .sort-wrap {
+    position: relative;
+  }
+  .sort-wrap :global(.sort-icon) {
+    position: absolute;
+    left: 1rem;
+    color: rgba(232, 232, 234, 0.72);
+    pointer-events: none;
   }
   .toolbar-btn {
     box-sizing: border-box;
@@ -346,6 +774,42 @@
     scale: 1 !important;
     transform: none !important;
     transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, filter 0.12s ease;
+  }
+  .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select) {
+    box-sizing: border-box;
+    width: auto;
+    height: 3.2rem;
+    margin: 0;
+    padding: 0 1rem 0 3.1rem;
+    border: 0.1rem solid rgba(255, 255, 255, 0.12);
+    border-radius: 0.55rem;
+    background: rgba(255, 255, 255, 0.05);
+    color: rgba(232, 232, 234, 0.88);
+    font-size: 1.25rem;
+    font-weight: 600;
+    line-height: 1.2;
+    box-shadow: none;
+  }
+  .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select:not(:disabled):hover),
+  .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select.open),
+  .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select:focus-visible) {
+    background: rgba(255, 255, 255, 0.09);
+    border-color: rgba(255, 255, 255, 0.18);
+    color: #fff;
+    box-shadow: none;
+    outline: none;
+  }
+  .drawer-notice {
+    gap: 0.8rem;
+    padding: 0.75rem 1.1rem;
+    border-radius: 0.5rem;
+    background: hsla(42, 74%, 48%, 0.1);
+    color: rgba(232, 232, 234, 0.86);
+    font-size: 1.25rem;
+    line-height: 1.4;
+  }
+  .drawer-notice :global(.drawer-notice-icon) {
+    color: hsl(42, 88%, 68%);
   }
   .toolbar-btn:active:not(:disabled) {
     scale: 1 !important;
@@ -368,6 +832,14 @@
     position: absolute;
     opacity: 0;
     pointer-events: none;
+  }
+  /* Its box is hidden: a keyboard or TV remote on it rings the whole button, as on every other control. */
+  .advanced-toggle:has(input:focus-visible) {
+    box-shadow: inset 0 0 0 .4rem var(--tertiary-color);
+  }
+  /* The sort menu keeps its plain highlight, plus the ring when a keyboard or TV remote is on it. */
+  .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select:focus-visible) {
+    box-shadow: inset 0 0 0 .4rem var(--tertiary-color);
   }
   .toggle-track {
     position: relative;
@@ -408,8 +880,70 @@
     opacity: 0.4;
     cursor: default;
   }
+  .danger-btn {
+    gap: 0.45rem;
+    background: hsl(352, 68%, 42%);
+    border-color: hsla(352, 85%, 64%, 0.35);
+    color: #fff;
+  }
+  .danger-btn:hover:not(:disabled) {
+    background: hsl(352, 74%, 48%);
+    border-color: hsla(352, 88%, 70%, 0.5);
+    color: #fff;
+  }
+  .danger-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
   .torrent-list {
     display: flex;
     flex-direction: column;
+  }
+  .selection-bar {
+    gap: 0.75rem;
+    padding: 0.55rem 0.9rem;
+    border-radius: 0.55rem;
+    background: rgba(255, 255, 255, 0.06);
+  }
+  .selection-count {
+    font-size: 1.25rem;
+    color: rgba(255, 255, 255, 0.9);
+  }
+  .selection-actions {
+    gap: 0.6rem;
+  }
+  /* A touch screen: the filter, sort, Advanced and Check files again are as tall as the app's other touch buttons (28 pixels). */
+  @media (pointer: coarse) {
+    .filter-input,
+    .toolbar-btn,
+    .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select) {
+      height: var(--button-height, 3.2rem);
+    }
+  }
+  /* A touch screen: the folded Downloads bar is as tall as the app's other touch buttons (it was 33 pixels on a phone; review of 3 Dec). */
+  @media (pointer: coarse) {
+    .drawer-bar {
+      min-height: 4.2rem;
+    }
+  }
+  /* A touch screen: the sort, Advanced and Check files again words readable on a phone (11.2 pixels instead of 10.8), each kept
+     on one line; a button that no longer fits goes to the next row (review of 4 Dec). */
+  @media (pointer: coarse) {
+    .toolbar-actions .toolbar-btn,
+    .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select) {
+      font-size: 1.3rem;
+      white-space: nowrap;
+    }
+  }
+  /* A TV: the sort, Advanced and Check files again words read from a sofa (12 pixels at 960; look of 3 Dec). */
+  :global(:root.tv) .toolbar-actions .toolbar-btn,
+  :global(:root.tv) .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select) {
+    font-size: 1.4rem;
+  }
+  @media (hover: none) and (pointer: none) {
+    .toolbar-actions .toolbar-btn,
+    .sort-wrap :global(.menu-main.menu-control.toolbar-btn.sort-select) {
+      font-size: 1.4rem;
+    }
   }
 </style>

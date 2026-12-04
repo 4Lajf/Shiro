@@ -72,6 +72,7 @@ export const completedTorrents = store([])
 export const loadedTorrent = store(null)
 export const loadingSession = store(false)
 export const awayTorrents = store([])
+export const stagedTargetMemory = { recall: () => null, remember () {}, forget () {}, forgetMany () {} }
 export async function pause () {}
 export async function untrack () {}`)
 }
@@ -111,6 +112,7 @@ const json = (status, body, headers = {}) => new Response(JSON.stringify(body), 
 const everyRankAsk = []
 const indexFetch = async (url, init = {}) => {
   const path = new URL(url).pathname
+  if (path === '/site.json') return json(404, { error: 'not found' })
   index.requests++
   // The server's Nyaa check of a release: `index.existence` per hash; unset: the index does not serve it (404).
   const exists = /^\/releases\/([a-f0-9]{40})\/existence$/.exec(path)
@@ -222,12 +224,18 @@ Object.assign(seasonal, {
 })
 
 await import('fake-indexeddb/auto')
+globalThis.window.addEventListener ||= () => {}
+globalThis.window.removeEventListener ||= () => {}
+const { cache } = await import('../common/modules/cache.js')
+await cache.isReady
 const electron = await import(electronStub)
 const client = await import('../common/modules/seasonal/grab/client.js')
 const { connectReleaseIndex } = await import('../common/modules/seasonal/grab/releaseIndexClient.js')
 const { updateSeasonalSettings, getSeasonalSettings } = await import('../common/modules/seasonal/settings.js')
 const { rememberGroup, clearGroup } = await import('../common/modules/seasonal/grab/groupAffinity.js')
 const { reasonInfo } = await import('../common/modules/seasonal/grab/reasons.js')
+const { settings } = await import('@/modules/settings.js')
+settings.value = { ...settings.value, releaseIndexUrl: 'https://index.test' }
 // Automatic downloads start off on a new install (coordinator decision #130): this viewer turned them on.
 updateSeasonalSettings({ enabled: true, autoGrab: true })
 

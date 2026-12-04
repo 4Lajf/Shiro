@@ -1,5 +1,5 @@
 <script>
-  import { Home, Search, Users, Library, CalendarSearch, Settings, Bell, BellDot, ListVideo, LogIn, CloudDownload, Heart, TvMinimalPlay, History, LayoutTemplate } from 'lucide-svelte'
+  import { Home, Search, Users, Library, CalendarSearch, Settings, Bell, BellDot, ListVideo, LogIn, CloudDownload, Heart, TvMinimalPlay, LayoutTemplate } from 'lucide-svelte'
   import NavLink from '@/components/navigation/components/NavLink.svelte'
   import { page, modal, playPage } from '@/modules/navigation.js'
   import { unreadCount } from '@/modules/notification/manager.js'
@@ -54,19 +54,20 @@
     } else if (item === modal.ANIME_DETAILS) {
       return () => {
         closeDrawer()
+        if ($nowPlaying?.display) return
         if ($playPage && ($page === page.PLAYER) && !($modal && modal.length)) playPage.set(false)
         if ($playPage) {
           page.navigateTo(page.PLAYER)
         } else if ($modal[modal.ANIME_DETAILS]?.data?.id === $nowPlaying?.media?.id && modal.focused === modal.ANIME_DETAILS) {
           modal.close(modal.ANIME_DETAILS)
-        } else {
-          modal.open(modal.ANIME_DETAILS, $nowPlaying?.media)
+        } else if ($nowPlaying?.media) {
+          modal.open(modal.ANIME_DETAILS, $nowPlaying.media)
         }
       }
     } else if (item === 'ANIME_DETAILS_ALT') {
       return () => {
         closeDrawer()
-        if (!$nowPlaying?.media) return
+        if ($nowPlaying?.display || !$nowPlaying?.media) return
         if ($modal[modal.ANIME_DETAILS]?.data?.id === $nowPlaying?.media?.id && modal.focused === modal.ANIME_DETAILS) {
           modal.close(modal.ANIME_DETAILS)
         } else {
@@ -79,7 +80,7 @@
 </script>
 
 {#if item === page.HOME}
-  <NavLink click={getClick(item)} page={page.HOME} text='Home' class={$$restProps.class} {drawer} {sidebar}>
+  <NavLink click={getClick(item)} page={[page.HOME, page.CONTINUE_WATCHING]} text='Home' class={$$restProps.class} {drawer} {sidebar}>
     <Home class={iconCss} style='height: {size}; width: {size};' strokeWidth='2.5' />
   </NavLink>
 {:else if item === page.SEARCH}
@@ -96,19 +97,19 @@
       altClick={getClick('ANIME_DETAILS_ALT')}
       page={$playPage ? page.PLAYER : null}
       modal={modal.ANIME_DETAILS}
-      text={$nowPlaying?.display ? `${drawer || expandableSidebar ? 'Last ' : ''}Watched` : `${drawer || expandableSidebar ? 'Now ' : ''}Playing`}
+      text={drawer || expandableSidebar ? 'Now Playing' : 'Current'}
       class={$$restProps.class} {drawer} {sidebar}>
-    <svelte:component this={$playPage ? TvMinimalPlay : $nowPlaying?.display ? History : ListVideo} class={iconCss} style='height: {size}; width: {size};' strokeWidth='2.5' />
+    <svelte:component this={$playPage ? TvMinimalPlay : ListVideo} class={iconCss} style='height: {size}; width: {size};' strokeWidth='2.5' />
   </NavLink>
 {:else if item === page.WATCH_TOGETHER}
   <NavLink click={getClick(item)} page={page.WATCH_TOGETHER} text={drawer || expandableSidebar ? 'Watch Together' : 'Lobby'} class={$$restProps.class} {drawer} {sidebar}>
     <Users class={iconCss} style='height: {size}; width: {size};' strokeWidth='2.5' />
   </NavLink>
 {:else if item === page.TORRENT_MANAGER}
-  <NavLink click={getClick(item)} page={page.TORRENT_MANAGER} text='Library' class={$$restProps.class} {drawer} {sidebar} let:hovering let:active>
+  <NavLink click={getClick(item)} page={page.TORRENT_MANAGER} text='Library' class={$$restProps.class} {drawer} {sidebar} let:active>
     {#if downloadActive}
       <div class='d-flex align-items-center noselect-transition' class:noselect={!active}>
-        <Library class='{iconCss} fill-1' strokeWidth='2.5' style='height: {size}; width: {size}; --fill-button-color: { hovering ? `var(--gray-color-very-dim)` : `var(--primary-color-light)` }' />
+        <Library class='{iconCss} fill-1' strokeWidth='2.5' style='height: {size}; width: {size}; --fill-button-color: var(--primary-color-light)' />
       </div>
     {:else}
       <Library class={iconCss} style='height: {size}; width: {size};' strokeWidth='2.5' />
@@ -119,18 +120,18 @@
     <LayoutTemplate class={iconCss} style='height: {size}; width: {size};' strokeWidth='2.5' />
   </NavLink>
 {:else if item === 'UPDATE_DOWNLOADING'}
-  <NavLink click={getClick(item)} modal={modal.UPDATE_PROMPT} text='Updating' class={$$restProps.class} {drawer} {sidebar} let:hovering>
-    <CloudDownload class='{iconCss} fill-1' strokeWidth='2.5' style='height: {size}; width: {size}; --fill-button-color: { hovering ? `var(--gray-color-very-dim)` : `var(--tertiary-color-light)` }' />
+  <NavLink click={getClick(item)} modal={modal.UPDATE_PROMPT} text='Updating' class={$$restProps.class} {drawer} {sidebar}>
+    <CloudDownload class='{iconCss} fill-1' strokeWidth='2.5' style='height: {size}; width: {size}; --fill-button-color: var(--tertiary-color-light)' />
   </NavLink>
 {:else if item === 'UPDATE_READY'}
-  <NavLink click={getClick(item)} modal={modal.UPDATE_PROMPT} text='Upgrade' class={$$restProps.class} {drawer} {sidebar} let:hovering>
-    <CloudDownload class='{iconCss} fill-1' strokeWidth='2.5' style='height: {size}; width: {size}; --fill-button-color: { hovering ? `var(--gray-color-very-dim)` : `var(--success-color-light)` }' />
+  <NavLink click={getClick(item)} modal={modal.UPDATE_PROMPT} text='Upgrade' class={$$restProps.class} {drawer} {sidebar}>
+    <CloudDownload class='{iconCss} fill-1' strokeWidth='2.5' style='height: {size}; width: {size}; --fill-button-color: var(--success-color-light)' />
   </NavLink>
 {:else if item === modal.NOTIFICATIONS}
-  <NavLink click={getClick(item)} modal={modal.NOTIFICATIONS} text='Inbox' class={$$restProps.class} {drawer} {sidebar} let:hovering let:active>
+  <NavLink click={getClick(item)} modal={modal.NOTIFICATIONS} text='Inbox' class={$$restProps.class} {drawer} {sidebar} let:active>
     {#if $unreadCount && $unreadCount > 0}
       <div class='d-flex align-items-center noselect-transition' class:noselect={!active}>
-        <BellDot class='{iconCss} fill-1 notify' strokeWidth='2.5' style='height: {size}; width: {size}; --fill-button-color: { hovering ? `var(--gray-color-very-dim)` : `var(--notify-color)` }' />
+        <BellDot class='{iconCss} fill-1 notify' strokeWidth='2.5' style='height: {size}; width: {size}; --fill-button-color: var(--notify-color)' />
       </div>
     {:else}
       <Bell class={iconCss} style='height: {size}; width: {size};' strokeWidth='2.5' />
@@ -149,9 +150,9 @@
     {/if}
   </NavLink>
 {:else if item === 'DONATE'}
-  <NavLink click={getClick(item)} text='Donate' class={$$restProps.class} {drawer} {sidebar} let:hovering>
+  <NavLink click={getClick(item)} text='Donate' class={$$restProps.class} {drawer} {sidebar}>
     <div class='d-flex align-items-center noselect'>
-      <Heart class='{iconCss} fill-1 donate' strokeWidth='2.5' fill='currentColor' style='height: {size}; width: {size}; --fill-button-color: { hovering ? `var(--gray-color-very-dim)` : `var(--quattuordenary-color)` }' />
+      <Heart class='{iconCss} fill-1 donate' strokeWidth='2.5' fill='currentColor' style='height: {size}; width: {size}; --fill-button-color: var(--quattuordenary-color)' />
     </div>
   </NavLink>
 {/if}
@@ -165,10 +166,8 @@
   }
   :global(.donate) {
     animation: pink_glow 1s ease-in-out infinite alternate;
-    will-change: drop-shadow;
   }
   :global(.notify) {
-    will-change: drop-shadow;
     animation: purple_glow 1s ease-in-out infinite alternate, bell_shake 10s infinite;
   }
   :global(.fill-1) {

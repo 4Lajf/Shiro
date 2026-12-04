@@ -35,12 +35,20 @@ class Episodes {
             const info = (typeof error?.json === 'function' ? await error.json().catch(() => null) : null) || error
             if (await isOffline(info)) throw new Error('Failed making episode request, network is offline... not retrying.')
             // At most three retries per request: without a cap a failing request is retried forever.
-            if ((jobInfo?.retryCount ?? 0) >= 3) return
-            if (info.status === 500) return 1_000 * ((jobInfo?.retryCount ?? 0) + 1)
-
-            const time = ((Number(error?.headers?.get?.('retry-after')) || 2) + 1) * 1000
-            if (!this.rateLimitPromise) this.rateLimitPromise = sleep(time).then(() => { this.rateLimitPromise = null })
-            return time
+            const hasStored = Boolean(jobInfo?.args?.[0]?.hasStored)
+            const retryCount = jobInfo?.retryCount ?? 0
+            const errStatus = error?.status ?? info?.status
+            if (errStatus === 429) {
+                const after = Number(error?.headers?.get?.('retry-after'))
+                const time = ((Number.isFinite(after) && after > 0 ? Math.min(after, 300) : 2) + 1) * 1000
+                if (!this.rateLimitPromise) this.rateLimitPromise = sleep(time).then(() => { this.rateLimitPromise = null })
+                if (hasStored || retryCount >= 3) return
+                return time
+            }
+            // When a stored copy exists, fall back immediately instead of stalling behind 6 s of retries.
+            if (hasStored || retryCount >= 3) return
+            if (errStatus >= 500 && errStatus <= 504) return 1_000 * (retryCount + 1)
+            return 2_000 * (retryCount + 1)
         })
     }
 
@@ -109,18 +117,21 @@ class Episodes {
         const cachedEntry = cache.cachedEntry(caches.QUERY_EPISODES, `${id}:${page}:${root}`, status.value === 'offline')
         if (cachedEntry) return cachedEntry
         else if (status.value === 'offline') return
+        const hasStored = !!cache.peekEntry(caches.QUERY_EPISODES, `${id}:${page}:${root}`)
+        if (this.rateLimitPromise && hasStored) return cache.cachedEntry(caches.QUERY_EPISODES, `${id}:${page}:${root}`, true)
         if (this.concurrentRequests.has(`${id}:${page}:${root}`)) return this.concurrentRequests.get(`${id}:${page}:${root}`)
-        const requestPromise = malPageFirst({ id, page, root }, () => this.limiter.wrap(async () => { // eslint-disable-line indent
+        const requestPromise = malPageFirst({ id, page, root }, () => this.limiter.wrap(async (_meta) => { // eslint-disable-line indent
+            if (this.rateLimitPromise && _meta?.hasStored) throw Object.assign(new Error('Episode API is holding back; using stored answer'), { held: true })
             await this.rateLimitPromise
             debug(`Fetching Episode ${episode} for ${id} with Page ${page}`)
             let res = {}
             try {
-                res = await jikanHold(() => fetch(`https://api.tenrai.org/v4/anime/${id}${!root ? `/episodes?page=${page}` : ``}`)) // eslint-disable-line indent, quotes
+                res = await jikanHold(() => fetch(`https://api.tenrai.org/v4/anime/${id}${!root ? `/episodes?page=${page}` : ``}`, { signal: AbortSignal.timeout(25_000) })) // eslint-disable-line indent, quotes
                 // res = await fetch(jikan ? `https://api.jikan.moe/v4/anime/${id}${!root ? `/episodes?page=${page}` : ``}` : `https://kitsu.app/api/edge/anime/${id}/episodes`)
             } catch (e) {
                 if (!res || res.status !== 404) throw e
             }
-            if (!res.ok && (res.status === 429 || res.status === 500)) {
+            if (!res.ok && (res.status === 429 || (res.status >= 500 && res.status <= 504))) {
                 throw res
             }
             let json = null
@@ -141,12 +152,13 @@ class Episodes {
             // Only a page (or the site's own "not known") is stored as the show's episode page: an error was kept 1 to 3 days (notFinal.js).
             if (!storableAnswer(res, json, { needs: (page) => page.data != null })) return cache.cachedEntry(caches.QUERY_EPISODES, `${id}:${page}:${root}`, true) || json
             return cache.cacheEntry(caches.QUERY_EPISODES, `${id}:${page}:${root}`, {}, json, Date.now() + getRandomInt(1, 3) * 24 * 60 * 60 * 1000)
-        })().catch((error) => {
-            if (status.value === 'offline') {
-                debug(`Network offline, returning cached episode data if available`, error)
-                const cachedEntry = cache.cachedEntry(caches.QUERY_EPISODES, `${id}:${page}:${root}`, true)
-                if (cachedEntry) return cachedEntry
-            } else throw new Error(error)
+        })({ hasStored }).catch((error) => {
+            const cachedEntry = cache.cachedEntry(caches.QUERY_EPISODES, `${id}:${page}:${root}`, true)
+            if (cachedEntry) {
+                debug(`Failed to request episode data, returning cached episode data if available`, error)
+                return cachedEntry
+            }
+            throw new Error(error)
         })).finally(() => { // eslint-disable-line indent
             this.concurrentRequests.delete(`${id}:${page}:${root}`)
         }) // eslint-disable-line indent

@@ -48,6 +48,15 @@
     else openAnimeDetails(entry.media)
   }
 
+  function onMouseDown (e) {
+    if (e.button === 1) e.preventDefault()
+  }
+  function onAuxClick (e) {
+    if (e.button !== 1) return
+    e.preventDefault()
+    if (entry?.media) openAnimeDetails(entry.media)
+  }
+
   $: past = entry.airsAtMs <= nowMs
   $: total = entry.media?.episodes || null
   $: watched = entry.onList && entry.progress >= entry.episode
@@ -59,61 +68,97 @@
     ? ($scheduleDelaysByMedia, $dubAiring, $subAiring, resolveDelayNotice(entry.media.id, entry.episode, null, { dub: !!$settings.preferDubs, media: entry.media }))
     : null
   $: delayed = !!delayNotice && (!delayNotice.episode || delayNotice.episode === entry.episode)
+  $: hasStatus = watched || delayed || !!soon
 </script>
 
-{#if menuCard}<ShowContextMenu bind:this={showMenu} card={menuCard} gestures={{ search: 'Click, Enter' }} />{/if}
+{#if menuCard}<ShowContextMenu bind:this={showMenu} card={menuCard} gestures={{ search: 'Click', details: 'Middle-click' }} />{/if}
 <button
   type='button'
   class='week-entry w-full text-left pointer'
   class:done={past && (watched || !entry.onList)}
   use:click={onPlay}
+  on:mousedown={onMouseDown}
+  on:auxclick={onAuxClick}
   on:contextmenu={onDetails} data-held-menu
 >
-  <div class='poster-ct flex-shrink-0'>
+  <div class='poster-ct'>
     <SmartImage
       class='cover-img d-inline-block rounded w-full h-full'
       color={entry.media?.coverImage?.color || 'var(--tertiary-color)'}
       images={[entry.cover, './no_image_cover.jpg']}
     />
   </div>
-  <div class='body'>
+  <div class='body' class:has-status={hasStatus}>
     <div class='meta'>
       <span class='clock'>{entry.clock}</span>
-      <span class='ep'>Episode {entry.episode}{#if total}<span class='total'>{` / ${total}`}</span>{/if}</span>
+      <span class='ep'>Ep {entry.episode}{#if total}<span class='total'>{` / ${total}`}</span>{/if}</span>
     </div>
-    <div class='title'>{entry.title}</div>
-    {#if watched}
-      <span class='chip chip-watched rounded'>Watched</span>
-    {:else if delayed}
-      <span class='chip chip-delayed rounded'>Delayed{soon ? ` · ${soon}` : ''}</span>
-    {:else if soon}
-      <div class='soon'>{soon}</div>
+    <div class='title' title={entry.title} data-tip-overflow>{entry.title}</div>
+    {#if hasStatus}
+      <div class='status'>
+        {#if watched}
+          <span class='chip chip-watched rounded'>Watched</span>
+        {:else if delayed}
+          <span class='chip chip-delayed rounded'>Delayed{soon ? ` · ${soon}` : ''}</span>
+        {:else if soon}
+          <div class='soon'>{soon}</div>
+        {/if}
+      </div>
     {/if}
   </div>
 </button>
 
 <style>
-  /* A Library row folded into a day column: thumbnail, dense text, a plain lighter fill on hover. */
+  /* Compact portrait poster row inside a day column: recognizable cover art on the left, time/episode, title, and status on the right. */
   .week-entry {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.9rem;
+    --poster-w: 6.6rem;
+    display: grid;
+    grid-template-columns: var(--poster-w) minmax(0, 1fr);
+    column-gap: 1rem;
+    align-items: stretch;
     width: 100%;
     min-width: 0;
     padding: 0.6rem;
     border: 0;
-    border-radius: 0.4rem;
-    background: transparent;
+    border-radius: 0.55rem;
+    background: hsla(0, 0%, 100%, 0.025);
     color: inherit;
     outline: none;
     transition: background 0.12s ease, opacity 0.12s ease;
   }
+  @container daycol (max-width: 21rem) {
+    .week-entry {
+      --poster-w: 5.6rem;
+      column-gap: 0.8rem;
+    }
+  }
+  /* A narrow day column on a phone held sideways, a tablet or a TV keeps the episode number whole and leaves out the
+     count after it: "10:30 AM Ep 10" instead of "10:30 AM Ep …" (look of 3 Dec). The count is a span, so its own rule hides it. */
+  @container daycol (max-width: 24rem) {
+    :global(:root.tv) .total {
+      display: none;
+    }
+    :global(:root.tv) .meta {
+      gap: 0.4rem;
+    }
+  }
+  /* Only on touch and TV: on a PC laptop the column is as narrow and the count still fits there (review of 3 Dec). */
+  @media (pointer: coarse), (hover: none) and (pointer: none) {
+    @container daycol (max-width: 24rem) {
+      .total {
+        display: none;
+      }
+      .meta {
+        gap: 0.4rem;
+      }
+    }
+  }
   .week-entry:hover {
-    background: hsla(0, 0%, 100%, 0.05);
+    background: hsla(0, 0%, 100%, 0.065);
   }
   /* Plain lighter fills only: no accent bar or ring (owner 2026-11-02). */
   .week-entry:focus-visible {
-    background: hsla(0, 0%, 100%, 0.07);
+    background: hsla(0, 0%, 100%, 0.085);
   }
   /* Aired and nothing left to do: watched, or not on the list. */
   .week-entry.done {
@@ -123,12 +168,16 @@
     opacity: 0.9;
   }
   .poster-ct {
-    width: 3.8rem;
-    border-radius: 0.3rem;
+    width: var(--poster-w);
+    aspect-ratio: 152 / 220;
+    border-radius: 0.4rem;
     overflow: hidden;
+    align-self: start;
+    flex-shrink: 0;
   }
   .poster-ct :global(img) {
-    aspect-ratio: 152 / 220;
+    width: 100%;
+    height: 100%;
     object-fit: cover;
     display: block;
     pointer-events: none;
@@ -136,56 +185,71 @@
   }
   /* The home page's hover: the poster zooms, nothing pops up. */
   .week-entry:hover .poster-ct :global(img) {
-    transform: scale(1.08);
+    transform: scale(1.06);
   }
   .body {
-    flex: 1 1 0;
     min-width: 0;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 0.25rem;
+    gap: 0.3rem;
+    padding-top: 0.1rem;
   }
   .meta {
     display: flex;
     align-items: baseline;
+    justify-content: flex-start;
     gap: 0.6rem;
-    font-size: 1.2rem;
+    width: 100%;
+    font-size: 1.25rem;
     line-height: 1.2;
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }
   .clock {
-    font-weight: 600;
+    font-size: 1.4rem;
+    font-weight: 700;
     color: #fff;
+    flex-shrink: 0;
   }
   .ep {
-    color: rgba(255, 255, 255, 0.6);
+    color: rgba(255, 255, 255, 0.62);
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .total {
     color: rgba(255, 255, 255, 0.4);
   }
   .title {
-    max-width: 100%;
+    width: 100%;
     font-size: 1.3rem;
     font-weight: 600;
-    line-height: 1.25;
-    color: #fff;
+    line-height: 1.3;
+    color: rgba(255, 255, 255, 0.94);
     display: -webkit-box;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
+    -webkit-line-clamp: 3;
     overflow: hidden;
     overflow-wrap: anywhere;
   }
+  /* Keep cards height-locked to the poster when a status chip or countdown is shown. */
+  .body.has-status .title {
+    -webkit-line-clamp: 2;
+  }
+  .status {
+    margin-top: auto;
+    display: flex;
+    align-items: center;
+  }
   .soon {
-    font-size: 1.15rem;
+    font-size: 1.2rem;
     line-height: 1.2;
-    color: rgba(255, 255, 255, 0.5);
+    color: rgba(255, 255, 255, 0.55);
     white-space: nowrap;
+    font-variant-numeric: tabular-nums;
   }
   /* The Library's episode chips (torrent modal TorrentCard .chip): a soft fill of its colour, a light tint as text. */
   .chip {
-    margin-top: 0.1rem;
     padding: 0.3rem 0.6rem;
     font-size: 1.1rem;
     font-weight: 700;
@@ -197,4 +261,26 @@
   .chip-watched { --chip: var(--current-color, #3DB4F2); }
   /* The poster's delay banner colour. */
   .chip-delayed { --chip: #c9a227; }
+  /* A TV: the card's text a little larger, read from a sofa. */
+  :global(:root.tv) .title { font-size: 1.45rem; }
+  :global(:root.tv) .meta { font-size: 1.35rem; }
+  :global(:root.tv) .clock { font-size: 1.5rem; }
+  /* The countdown and the Watched/Delayed chip readable from a sofa too (13-13.4 pixels at 960, review of 4 Dec). */
+  :global(:root.tv) .soon { font-size: 1.4rem; }
+  /* The chip at the TV's text size too (13 pixels at 960, review of 4 Dec). */
+  :global(:root.tv) .chip { font-size: 1.35rem; }
+  /* The same on a TV the app does not mark as one (review of 4 Dec). */
+  @media (hover: none) and (pointer: none) {
+    .title { font-size: 1.45rem; }
+    .meta { font-size: 1.35rem; }
+    .clock { font-size: 1.5rem; }
+    .soon { font-size: 1.4rem; }
+    .chip { font-size: 1.35rem; }
+  }
+  /* A finger: "Ep 10 / 26", the countdown and the chip readable on a phone (11.2 pixels instead of 9.5-10.8, review of 4 Dec). */
+  @media (pointer: coarse) {
+    .ep { font-size: 1.3rem; }
+    .soon { font-size: 1.3rem; }
+    .chip { font-size: 1.3rem; }
+  }
 </style>

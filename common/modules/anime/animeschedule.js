@@ -33,6 +33,7 @@ class AnimeSchedule {
     subAiredListsCache = writable({})
     dubAiredListsCache = writable({})
     hentaiAiredListsCache = writable({})
+    #hentaiLoaded = false
 
     constructor() {
         this.lastUpdated.value = cache.cachedEntry(caches.QUERY_RSS, 'anischedule-manifest', true)?.then(value => value || {}) || {}
@@ -45,7 +46,14 @@ class AnimeSchedule {
         this.dubAiringLists.value = logged(this.feedFromManifest('dub', true), 'dub schedule')
         this.subAiredLists.value = logged(this.feedFromManifest('sub'), 'sub episode feed')
         this.dubAiredLists.value = logged(this.feedFromManifest('dub'), 'dub episode feed')
-        this.hentaiAiredLists.value = logged(this.feedFromManifest('hentai'), 'hentai episode feed')
+        this.#hentaiLoaded = settings.value.adult === 'hentai'
+        this.hentaiAiredLists.value = this.#hentaiLoaded ? logged(this.feedFromManifest('hentai'), 'hentai episode feed') : Promise.resolve([])
+        settings.subscribe?.((val) => {
+            if (val?.adult === 'hentai' && !this.#hentaiLoaded) {
+                this.#hentaiLoaded = true
+                this.hentaiAiredLists.value = logged(this.feedFromManifest('hentai'), 'hentai episode feed')
+            }
+        })
 
         setTimeout(() => {
             this.findNewNotifications().catch((error) => debug('Failed to check for new schedule notifications.', error))
@@ -116,10 +124,14 @@ class AnimeSchedule {
         const delayedEpisodes = (await this.dubAiringLists.value)?.filter(entry => new Date(entry.delayedFrom) <= new Date() && new Date(entry.delayedUntil) > new Date()).flatMap(entry => Array.from({ length: entry.episodeNumber - (entry.subtractedEpisodeNumber || entry.episodeNumber) + 1 }, (_, i) => (entry.subtractedEpisodeNumber || entry.episodeNumber) + i)?.filter(episode => !cache.getEntry(caches.NOTIFICATIONS, 'delayedDubs').includes(`${entry?.media?.media?.id}:${episode}:${entry.delayedUntil}`))?.map(episode => ({ ...entry, episodeNumber: episode, subtractedEpisodeNumber: undefined })))
         debug(`Found ${delayedEpisodes?.length} new delayed episodes${delayedEpisodes?.length ? '.. notifying!' : ''}`)
         if (!delayedEpisodes?.length) return
-        await anilistClient.searchAllIDS({ id: delayedEpisodes.map(entry => entry?.media?.media.id).filter(Boolean) })
+        const canNotifyDub = (cache.getEntry(caches.NOTIFICATIONS, 'lastDub') > 0) && (settings.value.releasesNotify?.length > 0)
+        if (canNotifyDub) {
+            const missingIds = [...new Set(delayedEpisodes.map(entry => entry?.media?.media?.id).filter(id => id && !cache.getMedia(id)?.id))]
+            if (missingIds.length) await anilistClient.searchAllIDS({ id: missingIds })
+        }
         for (const entry of delayedEpisodes) {
             const media = entry?.media?.media
-            const cachedMedia = await cache.requestMedia(media?.id)
+            const cachedMedia = canNotifyDub ? await cache.requestMedia(media?.id) : null
             const notify = (cache.getEntry(caches.NOTIFICATIONS, `lastDub`) > 0) && ((!cachedMedia?.mediaListEntry && settings.value.releasesNotify?.includes('NOTONLIST')) || (cachedMedia?.mediaListEntry && settings.value.releasesNotify?.includes(cachedMedia?.mediaListEntry?.status)))
             if (notify && media.format !== 'MUSIC') {
                 queueNotification({
@@ -167,9 +179,13 @@ class AnimeSchedule {
             const toldNow = []
             const leftUntold = []
             if (!newNotifications?.length && !late.length) continue
-            if (newNotifications?.length) await anilistClient.searchAllIDS({ id: newNotifications.map(media => media.id).filter(Boolean) })
+            if (settings.value[key] === 'none') continue
+            if (newNotifications?.length) {
+                const missingIds = [...new Set(newNotifications.map(media => media.id).filter(id => id && !cache.getMedia(id)?.id))]
+                if (missingIds.length) await anilistClient.searchAllIDS({ id: missingIds })
+            }
             for (const media of [...(newNotifications || []), ...late]) {
-                const cachedMedia = media.seenBefore ? cache.getMedia(media.id) : await cache.requestMedia(media?.id)
+                const cachedMedia = media.seenBefore ? cache.getMedia(media.id) : (cache.getMedia(media?.id)?.id ? cache.getMedia(media.id) : await cache.requestMedia(media?.id))
                 if (settings.value[key] !== 'none' && media?.id) {
                     const res = await Helper.getClient().userLists.value
                     const isFollowing = () => {
@@ -212,11 +228,11 @@ class AnimeSchedule {
     async getFeed(feed) {
         let res = {}
         try {
-            res = await fetch(`${atob('aHR0cHM6Ly9yYXcuZ2l0aHVidXNlcmNvbnRlbnQuY29tL1JvY2tpbkNoYW9zL0FuaVNjaGVkdWxlL21hc3Rlci9yYXc=')}/${feed}.json?timestamp=${new Date().getTime()}`, { method: 'GET' })
+            res = await fetch(`${atob('aHR0cHM6Ly9yYXcuZ2l0aHVidXNlcmNvbnRlbnQuY29tL1JvY2tpbkNoYW9zL0FuaVNjaGVkdWxlL21hc3Rlci9yYXc=')}/${feed}.json`, { method: 'GET', cache: 'no-cache', signal: AbortSignal.timeout(10_000) })
         } catch (e) {
             if (!res || res.status !== 404) throw e
         }
-        if (!res.ok && (res.status === 429 || res.status === 500)) throw res
+        if (!res.ok && (res.status === 429 || (res.status >= 500 && res.status <= 504))) throw res
         let json = null
         try {
             json = await res.json()
@@ -261,7 +277,12 @@ class AnimeSchedule {
                     return { changed: true, force: true }
                 }
             }
-            if (!equal(previousManifest, lastUpdated)) {
+            const normalizeManifest = (m) => {
+                if (!m || settings.value.adult === 'hentai') return m
+                const { hentai, ...rest } = m
+                return rest
+            }
+            if (!equal(normalizeManifest(previousManifest), normalizeManifest(lastUpdated))) {
                 return { changed: true, previousManifest, currentManifest: lastUpdated  }
             }
             return { changed: false }
@@ -326,12 +347,27 @@ class AnimeSchedule {
 
     async _getMediaForRSS(page, perPage, type) {
         debug(`Getting media for schedule feed (${type}) page ${page} perPage ${perPage}`)
+        if (type === 'Hentai' && !this.#hentaiLoaded) {
+            this.#hentaiLoaded = true
+            const p = this.feedFromManifest('hentai')
+            p.catch((error) => debug('Failed to load the hentai episode feed, this is likely a temporary connection issue.', error))
+            this.hentaiAiredLists.value = p
+        }
         const currentTime = Math.floor(Date.now() / 1000)
         let res = (await this[`${type.toLowerCase()}AiredLists`].value) || []
         const section = settings.value.homeSections.find(s => s[0] === `${type}${type === `Hentai` ? `` : `bed`} Releases`)
         if (section && section[2].length > 0) res = res.filter(episode => section[2].includes(episode.format) && (section[2].includes('TV_SHORT') || !episode.duration || (episode.duration >= 12)))
-        const filteredRes = await Promise.all(res.map(async episode => !settings.value.preferDubs || ((await cache.requestMedia(episode.id))?.status === 'FINISHED' && !['CURRENT', 'REPEATING']?.includes((await cache.requestMedia(episode.id))?.mediaListEntry?.status)) || !(await malDubs.isDubMedia(episode)) || !(await cache.requestMedia(episode.id)) || (type === 'Dub' ? !(await isSubbedProgress(await cache.requestMedia(episode.id))) : (await isSubbedProgress(await cache.requestMedia(episode.id))))))
-        res = res.filter((_, index) => filteredRes[index])
+        if (settings.value.preferDubs) {
+            const filteredRes = await Promise.all(res.map(async episode => {
+                if (!(await malDubs.isDubMedia(episode))) return true
+                const cached = await cache.requestMedia(episode.id)
+                if (!cached) return true
+                if (cached.status === 'FINISHED' && !['CURRENT', 'REPEATING'].includes(cached.mediaListEntry?.status)) return true
+                const subbed = await isSubbedProgress(cached)
+                return type === 'Dub' ? !subbed : subbed
+            }))
+            res = res.filter((_, index) => filteredRes[index])
+        }
         const cachedAiredLists = this[`${type.toLowerCase()}AiredListsCache`].value[`${page}-${perPage}`]
         const paginatedLists = res.slice((page - 1) * perPage, page * perPage) || []
         const ids = paginatedLists.map(({ id }) => id).filter(Boolean)
@@ -342,22 +378,41 @@ class AnimeSchedule {
         if (cachedAiredLists && JSON.stringify(cachedAiredLists.airedLists) === JSON.stringify(res)) return cachedAiredLists.results
         debug(`Episode Feed (${type}) has changed, updating`)
 
-        const missedIDS = res.filter(media => cache.getEntry(caches.NOTIFICATIONS, `last${type}`) > 0 && ((Math.floor(new Date(media.episode.airedAt).getTime() / 1000) >= cache.getEntry(caches.NOTIFICATIONS, `last${type}`)) || (Math.floor(new Date(media.episode.addedAt).getTime() / 1000) >= cache.getEntry(caches.NOTIFICATIONS, `last${type}`)))).filter(media => !ids.includes(media.id)).sort((a, b) => new Date(b.episode.addedAt) - new Date(a.episode.addedAt)).slice(0, 300).map(media => media.id).filter(Boolean)
-        const medias = await anilistClient.searchAllIDS({ id: Array.from(new Set([...ids, ...missedIDS])) })
+        const lastNotifiedForMissed = cache.getEntry(caches.NOTIFICATIONS, `last${type}`)
+        const wantMissed = settings.value.releasesNotify?.length > 0 && lastNotifiedForMissed > 0
+        const missedIDS = wantMissed
+            ? res.filter(media => ((Math.floor(new Date(media.episode.airedAt).getTime() / 1000) >= lastNotifiedForMissed) || (Math.floor(new Date(media.episode.addedAt).getTime() / 1000) >= lastNotifiedForMissed))).filter(media => !ids.includes(media.id)).sort((a, b) => new Date(b.episode.addedAt) - new Date(a.episode.addedAt)).slice(0, 300).map(media => media.id).filter(Boolean)
+            : []
+        const cachedMissedById = new Map()
+        const uncachedMissedIDS = []
+        for (const id of new Set(missedIDS)) {
+            const cached = cache.getMedia(id)
+            if (cached?.id) {
+                const blockedAdult = settings.value.adult === 'none' && cached.isAdult
+                const blockedHentai = settings.value.adult !== 'hentai' && cached.genres?.includes('Hentai')
+                if (!blockedAdult && !blockedHentai) cachedMissedById.set(id, cached)
+            } else {
+                uncachedMissedIDS.push(id)
+            }
+        }
+        const medias = await anilistClient.searchAllIDS({ id: Array.from(new Set([...ids, ...uncachedMissedIDS])) })
         if (!medias?.data && medias?.errors) throw medias.errors[0]
 
+        const mediaById = new Map(cachedMissedById)
+        for (const media of (medias?.data?.Page?.media || [])) {
+            if (media?.id) mediaById.set(media.id, media)
+        }
+        const missedIdSet = new Set(missedIDS)
         const items = {
             ...medias,
             data: {
                 ...medias.data,
                 Page: {
                     ...medias.data.Page,
-                    media: paginatedLists.map(({ id, episode }) => {
-                        return {
-                            ...Object.fromEntries(medias?.data?.Page?.media.map(media => [media.id, media]))[id],
-                            episode: episode
-                        }
-                    })
+                    media: paginatedLists.map(({ id, episode }) => ({
+                        ...mediaById.get(id),
+                        episode
+                    }))
                 }
             }
         }
@@ -369,12 +424,11 @@ class AnimeSchedule {
                     ...medias.data.Page,
                     media: [
                         ...items.data.Page.media,
-                        ...res.filter(({id}) => missedIDS.includes(id)).filter(({ id, episode }) => !paginatedLists.some(item => item.id === id && item.episode === episode)).map(({id, episode}) => {
-                        return {
-                            ...Object.fromEntries(medias?.data?.Page?.media.map(media => [media.id, media]))[id],
-                            episode: episode
-                        }
-                    })]
+                        ...res.filter(({ id }) => missedIdSet.has(id)).filter(({ id, episode }) => !paginatedLists.some(item => item.id === id && item.episode === episode)).map(({ id, episode }) => ({
+                            ...mediaById.get(id),
+                            episode
+                        }))
+                    ]
                 }
             }
         }

@@ -133,10 +133,14 @@ export function filesByMedia () {
  */
 export async function verifyDiskMap (existsFn) {
   const map = libraryDiskMap.value
+  const paths = Object.keys(map)
   /** @type {Record<string, boolean>} */
   const existsResults = {}
-  for (const path of Object.keys(map)) {
-    existsResults[path] = await existsFn(path)
+  const CONCURRENCY = 32
+  for (let i = 0; i < paths.length; i += CONCURRENCY) {
+    const chunk = paths.slice(i, i + CONCURRENCY)
+    const results = await Promise.all(chunk.map((p) => existsFn(p)))
+    for (let j = 0; j < chunk.length; j++) existsResults[chunk[j]] = results[j]
   }
   const { removed } = verifyMapEntries(map, existsResults)
   if (removed.length) removeDiskPaths(removed)

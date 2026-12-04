@@ -51,6 +51,8 @@
   }
   .drawer-backdrop { background: hsla(var(--black-color-hsl), .45); }
   .drawer.open { transform: translateY(0); }
+  /* Closed, the drawer is out of reach too: the arrow keys skip hidden controls, and took the off-screen Settings (TV walk of 3 Dec). */
+  .drawer:not(.open) { visibility: hidden; transition: transform .38s cubic-bezier(.32, .72, 0, 1), visibility 0s linear .38s; }
 
   @media (max-width: 768px) {
     .navbar::after {

@@ -1,5 +1,5 @@
 import { createHold, HELD_TIP_MS } from './pressHold.js'
-import { actsOnClick, keyShowsTip, needsFocusStop, ownsItsClick } from './tipPress.js'
+import { actsOnClick, keyShowsTip, needsFocusStop, ownsItsClick, FOCUS_STOP, holdsControl } from './tipPress.js'
 import { hasNoHover } from './noHover.js'
 import { raiseMenu, dropNativeEcho } from './heldMenu.js'
 
@@ -21,11 +21,65 @@ import { raiseMenu, dropNativeEcho } from './heldMenu.js'
  */
 const FOCUS_RETRY_MS = 400
 
-/** Marks an element this file put in the focus order (it had no `tabindex` of its own). */
-const FOCUS_STOP = 'data-shiru-tip-stop'
+/** Whether the app runs on a TV (a remote, no keyboard): the `tv` class on the page, or a screen with neither hover nor a pointer. */
+function onTV () {
+  try {
+    if (document.documentElement?.classList?.contains('tv')) return true
+    return !!globalThis.matchMedia?.('(hover: none) and (pointer: none)')?.matches
+  } catch {
+    return false
+  }
+}
+
+/** A key hint at the end of a hover text ("Fullscreen [F]", "Seek [Shift+Right]"): key names only, so the tags at the end of a
+ * release name ("[1080p]", "[F02B9CEE]") stay (review of 4 Dec). */
+const KEY_HINT = /\s*\[(?:(?:Shift|Ctrl|Alt)\+)?(?:[A-Z0-9`]|Space|Left|Right|Up|Down|Enter|Esc)\]\s*$/
+
+/**
+ * The words a tip shows. A TV has a remote, not a keyboard, so a key letter at the end means nothing there and is left out; the
+ * hover text itself is kept as it is, and a PC shows it whole (review of 4 Dec).
+ * @param {string} text @param {boolean} [tv]
+ */
+export function shownTipText (text, tv = onTV()) {
+  const words = String(text || '')
+  if (!tv) return words
+  return words.replace(KEY_HINT, '') || words
+}
+
+/**
+ * Where a tip shown by focus goes: under the element, or above it when there is no room below, moved sideways only as far as it
+ * must to stay on screen. Never beside it on the same row, where it would cover the buttons next to it (on the TV player the
+ * focused Fullscreen button's tip covered Popout and More; review of 4 Dec).
+ * @param {{ width: number, height: number }} box the tip's size
+ * @param {{ left: number, top: number, bottom: number }} rect the element's box
+ * @param {{ width: number, height: number }} view the window's size
+ * @param {number} gap
+ * @returns {{ left: number, top: number }}
+ */
+export function focusTipSpot (box, rect, view, gap) {
+  const below = rect.bottom + gap
+  const top = below + box.height > view.height - gap ? rect.top - gap - box.height : below
+  const left = Math.min(rect.left, view.width - gap - box.width)
+  return { left: Math.max(gap, left), top: Math.max(gap, top) }
+}
+
+/** Puts a tip shown by focus at its spot under or above `rect`. @param {HTMLElement | null} tip @param {DOMRect} rect @param {number} gap */
+function placeForFocus (tip, rect, gap) {
+  if (!tip) return
+  const box = tip.getBoundingClientRect()
+  const spot = focusTipSpot(box, rect, { width: window.innerWidth, height: window.innerHeight }, gap)
+  tip.style.left = `${spot.left}px`
+  tip.style.top = `${spot.top}px`
+}
 
 /** Puts plain text with a hover text in the focus order where there is no hover. @param {Element} el */
 function giveFocusStop (el) {
+  // A stop given before its control showed up inside it is taken back: the remote goes to the control (review of 4 Dec).
+  if (el.hasAttribute(FOCUS_STOP) && holdsControl(el)) {
+    el.removeAttribute('tabindex')
+    el.removeAttribute(FOCUS_STOP)
+    return
+  }
   if (!needsFocusStop(el, { noHover: hasNoHover() })) return
   el.setAttribute('tabindex', '0')
   el.setAttribute(FOCUS_STOP, '')
@@ -59,11 +113,12 @@ function focusedByKeys (target) {
  * Usage:
  *   <div use:hoverTip={text}>            // default delay
  *   <div use:hoverTip={{ text, delay }}>
+ *   <div use:hoverTip={{ lines: [{ text, bold: true }, { text }], delay }}>
  *
- * Passing a falsy text disables it, so a card with nothing to say costs one comparison.
+ * Passing a falsy text (and no lines) disables it, so a card with nothing to say costs one comparison.
  *
  * @param {HTMLElement} node
- * @param {string | { text?: string, delay?: number } | null} [param]
+ * @param {string | { text?: string, lines?: Array<{ text: string, bold?: boolean }>, delay?: number } | null} [param]
  */
 /**
  * One popover at a time (owner 2026-11-09: "Do not trigger popover when another popover exists like hovering over the error
@@ -92,6 +147,8 @@ export function hoverTip (node, param) {
   const GAP = 8
 
   let text = ''
+  /** @type {Array<{ text: string, bold?: boolean }>} */
+  let lines = []
   let delay = DEFAULT_DELAY
   let timer = null
   /** Takes a tip away that a held press or focus put up. */
@@ -99,20 +156,49 @@ export function hoverTip (node, param) {
   /** @type {HTMLElement | null} */
   let tip = null
 
+  const hasContent = () => Boolean(text || lines.length)
+
+  /** @param {HTMLElement} target */
+  function fillTip (target) {
+    if (lines.length) {
+      target.textContent = ''
+      for (const line of lines) {
+        const row = document.createElement('div')
+        // On a TV a key letter at the end of a line is left out (review of 4 Dec).
+        if (line.bold) {
+          const strong = document.createElement('strong')
+          strong.textContent = shownTipText(line.text)
+          row.appendChild(strong)
+        } else {
+          row.textContent = shownTipText(line.text)
+        }
+        target.appendChild(row)
+      }
+    } else {
+      target.textContent = shownTipText(text)
+    }
+  }
+
   function apply (next) {
     if (typeof next === 'string' || next == null) {
       text = String(next || '')
+      lines = []
       delay = DEFAULT_DELAY
     } else {
       text = String(next.text || '')
+      lines = Array.isArray(next.lines)
+        ? next.lines
+          .map((l) => ({ text: String(l?.text || ''), bold: Boolean(l?.bold) }))
+          .filter((l) => l.text)
+        : []
       delay = Number(next.delay) > 0 ? Number(next.delay) : DEFAULT_DELAY
     }
-    if (text) giveFocusStop(node)
+    if (hasContent()) giveFocusStop(node)
     // Text can change while the tip is up (the preference was just reset from the menu
     // underneath it); an open tip showing the old value would be actively misleading.
     if (tip) {
-      if (!text) hide()
-      else tip.textContent = text
+      if (!hasContent()) hide()
+      else fillTip(tip)
     }
   }
 
@@ -127,13 +213,13 @@ export function hoverTip (node, param) {
   }
 
   function show (x, y) {
-    if (!text || tip || popoverOpen()) return
+    if (!hasContent() || tip || popoverOpen()) return
     // A title tip drawn by `installTitleTips` gives way to this one.
     for (const other of document.querySelectorAll('.shiru-hover-tip[data-shiru-global-tip]')) other.remove()
     tip = document.createElement('div')
     tip.className = 'shiru-hover-tip'
     tip.setAttribute('role', 'tooltip')
-    tip.textContent = text
+    fillTip(tip)
     document.body.appendChild(tip)
     place(x, y)
   }
@@ -161,26 +247,29 @@ export function hoverTip (node, param) {
   const hold = createHold({ onHold: (press) => { showFor(press.x, press.y); if (tip) swallowNextClick() } })
 
   function onFocusIn (e) {
-    if (!text || !focusedByKeys(e.target)) return
-    const showUnder = () => { const rect = node.getBoundingClientRect(); showFor(rect.left - GAP, rect.bottom) }
+    if (!hasContent() || !focusedByKeys(e.target)) return
+    // Under the element, or above it when there is no room below; never beside it over its neighbours (review of 4 Dec).
+    const showUnder = () => { const rect = node.getBoundingClientRect(); showFor(rect.left - GAP, rect.bottom); placeForFocus(tip, rect, GAP) }
     showUnder()
     if (!tip && popoverOpen()) timer = setTimeout(() => { timer = null; if (node.contains(document.activeElement)) showUnder() }, FOCUS_RETRY_MS)
   }
 
   // A click or a tap on plain text, or Enter on it: the tip at once. Where the click acts (a button inside, a clickable card), it keeps its job.
   function onClick (e) {
-    if (!text || actsOnClick(e.target)) return
+    if (!hasContent() || actsOnClick(e.target)) return
     showFor(e.clientX, e.clientY)
   }
   function onKey (e) {
-    if (!text || e.target !== node || !keyShowsTip(e.key, node)) return
+    if (!hasContent() || e.target !== node || !keyShowsTip(e.key, node)) return
     e.preventDefault()
     const rect = node.getBoundingClientRect()
     showFor(rect.left - GAP, rect.bottom)
+    // Shown by a key, like focus: under or above the element, not beside it (review of 4 Dec).
+    placeForFocus(tip, rect, GAP)
   }
 
   function onEnter (e) {
-    if (e.pointerType === 'touch' || !text) return
+    if (e.pointerType === 'touch' || !hasContent()) return
     clearTimeout(timer)
     clicked = false
     x = e.clientX
@@ -197,13 +286,13 @@ export function hoverTip (node, param) {
       return
     }
     if (tip) place(x, y)
-    else if (!timer && !clicked && text && e.pointerType !== 'touch') timer = setTimeout(() => show(x, y), delay)
+    else if (!timer && !clicked && hasContent() && e.pointerType !== 'touch') timer = setTimeout(() => show(x, y), delay)
   }
 
   function onDown (e) {
     clicked = true
     hide()
-    if (e.pointerType === 'touch' && text) hold.down(e.clientX, e.clientY, null)
+    if (e.pointerType === 'touch' && hasContent()) hold.down(e.clientX, e.clientY, null)
   }
   function onTouchMove (e) {
     if (e.pointerType === 'touch') hold.move(e.clientX, e.clientY)
@@ -255,16 +344,167 @@ export function hoverTip (node, param) {
 /** Marks a tip drawn by `installTitleTips`, so a `hoverTip` action's own tip can replace it. */
 const GLOBAL_TIP = 'data-shiru-global-tip'
 /** Where a `title` goes once the native tooltip is taken away from it. */
-const TITLE_STASH = 'data-shiru-tip'
+export const TITLE_STASH = 'data-shiru-tip'
+/** Marks a tip that only reveals truncated text: suppressed when the element's text already fits on screen. */
+export const OVERFLOW_TIP = 'data-tip-overflow'
+
+/**
+ * Whether an element's text is visibly clipped horizontally (`text-truncate`) or vertically (`-webkit-line-clamp`).
+ * Single-line `white-space: nowrap` elements check horizontal overflow only so font descenders never trigger false positives.
+ * @param {any} el
+ */
+export function isOverflowing (el) {
+  if (!el) return false
+  const sw = Number(el.scrollWidth) || 0
+  const cw = Number(el.clientWidth) || 0
+  const sh = Number(el.scrollHeight) || 0
+  const ch = Number(el.clientHeight) || 0
+  if (cw > 0 && sw > cw + 1) return true
+  let whiteSpace = ''
+  try {
+    whiteSpace = (typeof getComputedStyle === 'function' && el instanceof Element ? getComputedStyle(el).whiteSpace : el.style?.whiteSpace) || ''
+  } catch {
+    whiteSpace = ''
+  }
+  if (whiteSpace === 'nowrap') return false
+  if (ch > 0 && sh > ch + 2) return true
+  return false
+}
+
+/**
+ * Whether a tooltip merely repeats the element's own fully visible text (e.g. `<button title="Trailer">Trailer</button>`).
+ * Icon-only controls (no visible text), tips that add new words, and truncated elements are never treated as redundant.
+ * @param {any} el
+ * @param {string} text
+ * @param {(node: any) => boolean} checkOverflow
+ */
+export function isRedundantTip (el, text, checkOverflow = isOverflowing) {
+  if (!el || !text) return false
+  const visible = String(el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase()
+  if (!visible) return false
+  const normalized = String(text).replace(/\s+/g, ' ').trim().toLowerCase()
+  if (visible !== normalized) return false
+  if (checkOverflow(el)) return false
+  if (typeof el.querySelectorAll === 'function') {
+    for (const child of el.querySelectorAll('*')) {
+      if (checkOverflow(child)) return false
+    }
+  }
+  return true
+}
+
+/**
+ * Find the nearest ancestor (starting at `target`) that carries a non-empty tooltip and should currently display it.
+ * Elements marked `data-tip-overflow` are skipped when their text is not overflowing, and tips that merely repeat
+ * fully visible label text are suppressed so buttons never pop up useless echoes of their own label.
+ * @param {any} target
+ * @param {{ textOf?: (el: any) => string, checkOverflow?: (el: any) => boolean }} [opts]
+ */
+export function findTipOwner (target, { textOf, checkOverflow = isOverflowing } = {}) {
+  let cur = target
+  while (cur && typeof cur.getAttribute === 'function') {
+    const hasTip = cur.hasAttribute?.('title') || cur.hasAttribute?.(TITLE_STASH)
+    if (hasTip) {
+      const text = textOf ? textOf(cur) : (cur.getAttribute(TITLE_STASH) || cur.getAttribute('title') || '').trim()
+      if (text && (!cur.hasAttribute?.(OVERFLOW_TIP) || checkOverflow(cur)) && !isRedundantTip(cur, text, checkOverflow)) return cur
+    }
+    cur = cur.parentElement
+  }
+  return null
+}
+
+/**
+ * Strip a native `title` attribute (or `<svg><title>`) from an element so Chromium never renders an OS tooltip.
+ * Moves tooltip text into `data-shiru-tip` for Shiru's in-app tooltip (or `aria-label` on `<iframe>` so embedded
+ * frames do not pop a hover box over video content). Never touches `<head><title>`.
+ * @param {any} el
+ * @param {{ justStripped?: WeakSet<object> | null, onFocusStop?: ((el: any) => void) | null, fromAttributeMutation?: boolean }} [opts]
+ * @returns {{ changed: boolean, text: string, target: any }}
+ */
+export function absorbTitleElement (el, { justStripped = null, onFocusStop = null, fromAttributeMutation = false } = {}) {
+  if (!el || typeof el.getAttribute !== 'function') return { changed: false, text: '', target: null }
+  const tag = String(el.tagName || '').toUpperCase()
+  if (tag === 'TITLE') {
+    const parent = el.parentElement
+    if (parent && String(parent.tagName || '').toUpperCase() === 'SVG') {
+      const svgText = String(el.textContent || '').trim()
+      el.remove?.()
+      if (svgText) {
+        const prev = parent.getAttribute(TITLE_STASH) || ''
+        parent.setAttribute(TITLE_STASH, svgText)
+        if (onFocusStop) onFocusStop(parent)
+        return { changed: prev !== svgText, text: svgText, target: parent }
+      }
+      return { changed: false, text: '', target: parent }
+    }
+    return { changed: false, text: '', target: null }
+  }
+
+  const title = el.getAttribute('title')
+  if (title == null) {
+    if (justStripped?.has(el)) {
+      justStripped.delete(el)
+      return { changed: false, text: el.getAttribute(TITLE_STASH) || '', target: el }
+    }
+    if (fromAttributeMutation) {
+      const prev = el.getAttribute(TITLE_STASH) || ''
+      if (prev) {
+        el.removeAttribute(TITLE_STASH)
+        return { changed: true, text: '', target: el }
+      }
+    }
+    return { changed: false, text: el.getAttribute(TITLE_STASH) || '', target: el }
+  }
+
+  const trimmed = title.trim()
+  if (tag === 'IFRAME') {
+    if (trimmed && !el.getAttribute('aria-label')) el.setAttribute('aria-label', trimmed)
+    justStripped?.add(el)
+    el.removeAttribute('title')
+    return { changed: false, text: '', target: el }
+  }
+
+  const prev = el.getAttribute(TITLE_STASH) || ''
+  if (trimmed) {
+    el.setAttribute(TITLE_STASH, trimmed)
+    if (onFocusStop) onFocusStop(el)
+  } else {
+    el.removeAttribute(TITLE_STASH)
+  }
+  justStripped?.add(el)
+  el.removeAttribute('title')
+  return { changed: prev !== trimmed, text: trimmed, target: el }
+}
+
+/**
+ * Eagerly strip every native `title` attribute and `<svg><title>` child within `root`.
+ * @param {any} root
+ * @param {{ justStripped?: WeakSet<object> | null, onFocusStop?: ((el: any) => void) | null }} [opts]
+ * @returns {Array<{ changed: boolean, text: string, target: any }>}
+ */
+export function absorbTitlesInTree (root, opts = {}) {
+  const results = []
+  if (!root || typeof root.getAttribute !== 'function') return results
+  const tag = String(root.tagName || '').toUpperCase()
+  if (root.hasAttribute?.('title') || tag === 'TITLE') {
+    results.push(absorbTitleElement(root, opts))
+  }
+  if (typeof root.querySelectorAll === 'function') {
+    for (const el of root.querySelectorAll('[title], svg > title')) {
+      results.push(absorbTitleElement(el, opts))
+    }
+  }
+  return results
+}
 
 /**
  * Every native `title` tooltip in the app, drawn as the styled tip instead (owner 2026-11-01: "remove the native unstyled
  * tooltips from every point of the app").
  *
- * One delegated listener for the whole document rather than an action on each element: a `title` can come from any
- * component, including ones that set it later. On hover the element's `title` moves to `data-shiru-tip` (so Chromium never
- * draws its own box) and the same `.shiru-hover-tip` the `hoverTip` action uses appears after a short delay. A `title` a
- * component writes again later is picked up on the next hover. A `hoverTip` action's tip wins over this one.
+ * One delegated listener + MutationObserver for the whole document rather than an action on each element: every `title`
+ * attribute (and `<svg><title>`) is stripped eagerly into `data-shiru-tip` on initial mount, subtree insertion, and
+ * reactive updates so Chromium never sees a live `title` attribute even when a click mutates `title` or opens a modal
+ * underneath a stationary cursor. A `hoverTip` action's tip wins over this one.
  * @returns {() => void} uninstall
  */
 export function installTitleTips () {
@@ -276,17 +516,17 @@ export function installTitleTips () {
   let tip = null
   /** @type {Element | null} */
   let owner = null
+  /** Element clicked on last `pointerdown`: stays quiet until the cursor moves to another target or its tip text changes. */
+  /** @type {Element | null} */
+  let clickedOwner = null
   let x = 0
   let y = 0
+  let hasPointer = false
+  const justStripped = new WeakSet()
 
   /** @param {Element} el */
   function textOf (el) {
-    const title = el.getAttribute('title')
-    if (title != null) {
-      if (title.trim()) el.setAttribute(TITLE_STASH, title)
-      el.removeAttribute('title')
-    }
-    return el.getAttribute(TITLE_STASH) || ''
+    return absorbTitleElement(el, { justStripped, onFocusStop: giveFocusStop }).text
   }
 
   function place () {
@@ -309,7 +549,8 @@ export function installTitleTips () {
     tip.className = 'shiru-hover-tip'
     tip.setAttribute('role', 'tooltip')
     tip.setAttribute(GLOBAL_TIP, '')
-    tip.textContent = text
+    // On a TV a key letter at the end is left out (review of 4 Dec).
+    tip.textContent = shownTipText(text)
     document.body.appendChild(tip)
     place()
   }
@@ -327,10 +568,26 @@ export function installTitleTips () {
     owner = null
   }
 
+  /** @param {Element} el */
+  function arm (el) {
+    if (!el || !el.getAttribute(TITLE_STASH)) return
+    hide()
+    owner = el
+    timer = setTimeout(show, DELAY)
+  }
+
+  /** @param {Element | null} el */
+  function isHovered (el) {
+    try {
+      return !!el && el.isConnected && el.matches(':hover')
+    } catch {
+      return false
+    }
+  }
+
   /** The element whose `title` (taken off it, as on hover) an event is about, or null. @param {EventTarget | null} target */
   function titled (target) {
-    const el = target instanceof Element ? target.closest(`[title], [${TITLE_STASH}]`) : null
-    return el && textOf(el) ? el : null
+    return target instanceof Element ? findTipOwner(target, { textOf }) : null
   }
 
   /** No hover: the tip at once, at this spot, taken away by itself. @param {Element} el @param {number} atX @param {number} atY */
@@ -362,9 +619,17 @@ export function installTitleTips () {
 
   /** @param {PointerEvent} e */
   function onDown (e) {
+    lastMoveTarget = null
+    const target = e.target instanceof Element ? e.target : null
+    clickedOwner = target ? findTipOwner(target, { textOf }) : null
+    if (e.pointerType !== 'touch') {
+      x = e.clientX
+      y = e.clientY
+      hasPointer = true
+    }
     hide()
-    if (e.pointerType !== 'touch' || !(e.target instanceof Element)) return
-    hold.down(e.clientX, e.clientY, { el: titled(e.target), target: e.target })
+    if (e.pointerType !== 'touch' || !target) return
+    hold.down(e.clientX, e.clientY, { el: titled(target), target })
   }
   /** @param {PointerEvent} e */
   const onUp = (e) => { if (e.pointerType === 'touch') hold.up() }
@@ -378,7 +643,8 @@ export function installTitleTips () {
     if (!focusedByKeys(e.target)) return
     const el = titled(e.target)
     if (!el) return
-    const showUnder = () => { const rect = el.getBoundingClientRect(); showFor(el, rect.left - GAP, rect.bottom) }
+    // Under the element, or above it when there is no room below; never beside it over its neighbours (review of 4 Dec).
+    const showUnder = () => { const rect = el.getBoundingClientRect(); showFor(el, rect.left - GAP, rect.bottom); placeForFocus(tip, rect, GAP) }
     showUnder()
     if (!tip && popoverOpen()) timer = setTimeout(() => { timer = null; if (el.isConnected && el.contains(document.activeElement)) showUnder() }, FOCUS_RETRY_MS)
   }
@@ -400,44 +666,72 @@ export function installTitleTips () {
     const focused = document.activeElement
     if (!(focused instanceof Element) || !keyShowsTip(e.key, focused)) return
     if (!focused.matches(`[title], [${TITLE_STASH}]`) || !textOf(focused)) return
+    if (focused.hasAttribute(OVERFLOW_TIP) && !isOverflowing(focused)) return
+    if (isRedundantTip(focused, focused.getAttribute(TITLE_STASH) || '', isOverflowing)) return
     e.preventDefault()
     if (ownsItsClick(focused)) e.stopPropagation()
     const rect = focused.getBoundingClientRect()
     showFor(focused, rect.left - GAP, rect.bottom)
+    // Shown by a key, like focus: under or above the element, not beside it (review of 4 Dec).
+    placeForFocus(tip, rect, GAP)
   }
 
-  // Where there is no hover: every plain text with a hover text, now and as components add them, is put in the focus order.
-  /** @param {Node} root */
-  function giveStops (root) {
-    if (!(root instanceof Element) || !hasNoHover()) return
-    if (root.matches('[title]')) giveFocusStop(root)
-    for (const el of root.querySelectorAll('[title]')) giveFocusStop(el)
+  /** Sync an active or hovered tooltip after a `title` attribute is absorbed from a DOM mutation. */
+  function syncAfterAbsorb (res) {
+    const target = res?.target
+    if (!target) return
+    if (res.changed) lastMoveTarget = null
+    if (owner === target) {
+      if (!res.text) hide()
+      else if (tip) tip.textContent = shownTipText(res.text)
+      return
+    }
+    // If a click mutated the hovered element's tooltip text (e.g. toggling hero logo JP <-> EN or Favourite),
+    // re-arm the in-app tip so leaving the pointer over it shows the updated app tooltip (never a native one).
+    if (res.changed && res.text && hasPointer && isHovered(target) && (!target.hasAttribute?.(OVERFLOW_TIP) || isOverflowing(target)) && !isRedundantTip(target, res.text, isOverflowing)) {
+      if (clickedOwner === target) clickedOwner = null
+      arm(target)
+    }
   }
+
+  // Eagerly strip every native `title` attribute (and `<svg><title>`) on startup and on every DOM addition/update,
+  // so Chromium can never render an OS tooltip even when a modal mounts or `title` updates under a stationary pointer.
+  const absorbOpts = { justStripped, onFocusStop: giveFocusStop }
   const observer = typeof MutationObserver === 'function'
     ? new MutationObserver((records) => {
       for (const record of records) {
-        if (record.type === 'attributes') giveStops(record.target)
-        else for (const added of record.addedNodes) giveStops(added)
+        if (record.type === 'attributes') {
+          syncAfterAbsorb(absorbTitleElement(record.target, { ...absorbOpts, fromAttributeMutation: true }))
+        } else {
+          for (const added of record.addedNodes) {
+            for (const res of absorbTitlesInTree(added, absorbOpts)) syncAfterAbsorb(res)
+          }
+        }
       }
     })
     : null
   observer?.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['title'] })
-  giveStops(document.documentElement)
+  absorbTitlesInTree(document.documentElement, absorbOpts)
 
+  let lastMoveTarget = null
   /** @param {PointerEvent} e */
   function onOver (e) {
     if (e.pointerType === 'touch') return
+    lastMoveTarget = null
     const target = /** @type {Element | null} */ (e.target instanceof Element ? e.target : null)
-    // Always strip the native title first, even where no tip is shown, so Chromium has nothing to draw.
-    const el = target?.closest(`[title], [${TITLE_STASH}]`) || null
-    if (el && el.hasAttribute('title')) textOf(el)
+    // Strip every `title` along the hovered chain as a belt-and-suspenders guard in case a mutation queued synchronously.
+    for (let cur = target; cur; cur = cur.parentElement) {
+      if (cur.hasAttribute('title')) textOf(cur)
+    }
+    const el = target ? findTipOwner(target, { textOf }) : null
+    if (el !== clickedOwner) clickedOwner = null
     if (el === owner) return
     hide()
     if (!el || !el.getAttribute(TITLE_STASH)) return
-    owner = el
     x = e.clientX
     y = e.clientY
-    timer = setTimeout(show, DELAY)
+    hasPointer = true
+    arm(el)
   }
 
   /** @param {PointerEvent} e */
@@ -448,15 +742,30 @@ export function installTitleTips () {
     }
     x = e.clientX
     y = e.clientY
-    if (tip) place()
+    hasPointer = true
+    if (tip) {
+      place()
+      return
+    }
+    // If a new modal or element mounted under the pointer after a click, moving over it arms the in-app tip.
+    // Skip re-walking the ancestor chain on every mousemove pixel while still over the same checked element.
+    if (!owner && !timer && e.target instanceof Element && e.target !== lastMoveTarget) {
+      lastMoveTarget = e.target
+      const el = findTipOwner(e.target, { textOf })
+      if (el && el !== clickedOwner && el.getAttribute(TITLE_STASH)) {
+        clickedOwner = null
+        arm(el)
+      }
+    }
   }
 
   /** @param {PointerEvent} e */
   function onOut (e) {
     // A finger lifting is a "pointer out" too: a tip a hold put up stays for its few seconds.
     if (e.pointerType === 'touch') return
-    if (!owner) return
     const to = /** @type {Node | null} */ (e.relatedTarget)
+    if (clickedOwner && (!to || !clickedOwner.contains(to))) clickedOwner = null
+    if (!owner) return
     if (!to || !owner.contains(to)) hide()
   }
 

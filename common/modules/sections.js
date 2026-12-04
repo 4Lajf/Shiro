@@ -9,6 +9,7 @@ import { status } from '@/modules/networking.js'
 import { RSSManager } from '@/modules/rss.js'
 import { releaseFeedSection } from '@/modules/releaseFeed.js'
 import { debounce, uniqueStore } from '@/modules/util.js'
+import { SHUFFLED_HOME_SECTIONS, carouselRotation, shuffleForSection, shufflePageResponse } from '@/modules/homeCarouselOrder.js'
 import equal from 'fast-deep-equal/es6'
 import Helper from '@/modules/providers/helper.js'
 import Debug from 'debug'
@@ -172,9 +173,10 @@ function createSections () {
         if (!section.preview.value || globalThis.document?.hidden || Date.now() - lastRead < gapMs) return
         lastRead = Date.now()
         try {
-          if (await RSSManager.getContentChanged(1, 12, url)) {
+          const changed = await RSSManager.getContentChanged(1, 12, url)
+          if (changed) {
             gapMs = RSS_MIN_GAP_MS
-            section.preview.value = RSSManager.getMediaForRSS(1, 12, url, true)
+            section.preview.value = RSSManager.getMediaForRSS(1, 12, url, true, false, changed)
           } else gapMs = Math.min(gapMs * 2, RSS_MAX_GAP_MS)
         } catch (error) {
           gapMs = Math.min(gapMs * 2, RSS_MAX_GAP_MS)
@@ -208,11 +210,13 @@ function createSections () {
         const res = Helper.userLists(variables).then(res => {
           if (!res?.data && res?.errors) throw res.errors[0]
           const mediaList = (res.data.MediaListCollection?.lists || []).find(({ status }) => status === 'COMPLETED')?.entries
-          const excludeIds = (res.data.MediaListCollection?.lists || []).reduce((filtered, { status, entries }) => { return (['CURRENT', 'REPEATING', 'COMPLETED', 'DROPPED', 'PAUSED'].includes(status)) ? filtered.concat(entries) : filtered }, []).map(({ media }) => media.id).filter(Boolean) || []
+          const excludeSet = new Set((res.data.MediaListCollection?.lists || []).reduce((filtered, { status, entries }) => { return (['CURRENT', 'REPEATING', 'COMPLETED', 'DROPPED', 'PAUSED'].includes(status)) ? filtered.concat(entries) : filtered }, []).map(({ media }) => media.id).filter(Boolean))
           if (!mediaList) return {}
-          const ids = mediaList.flatMap(({ media }) => media.relations.edges.filter(edge => edge.relationType === 'SEQUEL')).map(({ node }) => node.id).filter(Boolean)
-          if (!ids.length) return {}
-          return anilistClient.searchIDS({ page, perPage, id: ids, id_not: excludeIds, ...SectionsManager.sanitiseObject(variables), status: ['FINISHED', 'RELEASING'] })
+          const rawIds = [...new Set(mediaList.flatMap(({ media }) => media.relations.edges.filter(edge => edge.relationType === 'SEQUEL')).map(({ node }) => node.id).filter(id => id && !excludeSet.has(id)))]
+          if (!rawIds.length) return {}
+          const ids = variables.homeRow ? shuffleForSection('Sequels You Missed', rawIds) : rawIds
+          const query = anilistClient.searchIDS({ page, perPage, id: ids, ...SectionsManager.sanitiseObject(variables), status: ['FINISHED', 'RELEASING'] })
+          return variables.homeRow ? shufflePageResponse(query, 'Sequels You Missed') : query
         })
         return SectionsManager.wrapResponse(res, perPage)
       } // disable this section when authenticated with MyAnimeList. API for userLists fail to return relations and likely will never be fixed on their end.
@@ -223,11 +227,11 @@ function createSections () {
         const res = Helper.userLists(variables).then(res => {
           if (!res?.data && res?.errors) throw res.errors[0]
           const mediaList = (res.data.MediaListCollection?.lists || []).find(({ status }) => status === 'COMPLETED')?.entries
-          const excludeIds = (res.data.MediaListCollection?.lists || []).reduce((filtered, { status, entries }) => { return (['CURRENT', 'REPEATING', 'COMPLETED', 'DROPPED', 'PAUSED'].includes(status)) ? filtered.concat(entries) : filtered }, []).map(({ media }) => media.id).filter(Boolean) || []
+          const excludeSet = new Set((res.data.MediaListCollection?.lists || []).reduce((filtered, { status, entries }) => { return (['CURRENT', 'REPEATING', 'COMPLETED', 'DROPPED', 'PAUSED'].includes(status)) ? filtered.concat(entries) : filtered }, []).map(({ media }) => media.id).filter(Boolean))
           if (!mediaList) return {}
-          const ids = mediaList.flatMap(({ media }) => media.relations.edges.filter(edge => !['SEQUEL', 'CHARACTER', 'OTHER'].includes(edge.relationType))).map(({ node }) => node.id).filter(Boolean)
+          const ids = [...new Set(mediaList.flatMap(({ media }) => media.relations.edges.filter(edge => !['SEQUEL', 'CHARACTER', 'OTHER'].includes(edge.relationType))).map(({ node }) => node.id).filter(id => id && !excludeSet.has(id)))]
           if (!ids.length) return {}
-          return anilistClient.searchIDS({ page, perPage, id: ids, id_not: excludeIds, ...SectionsManager.sanitiseObject(variables), status: ['FINISHED', 'RELEASING'] })
+          return anilistClient.searchIDS({ page, perPage, id: ids, ...SectionsManager.sanitiseObject(variables), status: ['FINISHED', 'RELEASING'] })
         })
         return SectionsManager.wrapResponse(res, perPage)
       } // disable this section when authenticated with MyAnimeList. API for userLists fail to return relations and likely will never be fixed on their end.
@@ -267,28 +271,27 @@ function createSections () {
               })
               mediaList = mediaList.filter(media => !ids.includes(media?.media?.id || media?.node?.id))
             }
+            if (!Helper.isMalAuth()) return Helper.getPaginatedMediaList(page, perPage, variables, mediaList)
             return Promise.all([animeSchedule.subAiringLists.value, animeSchedule.subAiredLists.value, animeSchedule.hentaiAiredLists.value]).then(([airing, subAired, hentaiAired]) => {
-              if (Helper.isMalAuth()) {
-                const ids = []
-                mediaList.forEach(watchMedia => {
-                  const media = watchMedia?.node
-                  const matchingAiring = airing?.find(item => item?.idMal === media?.id)
-                  const airedSubs = (subAired || []).filter(item => item?.idMal === media?.id)
-                  const airedEpisodes = airedSubs.length ? airedSubs : (hentaiAired || []).filter(item => item?.idMal === media?.id)
-                  if (matchingAiring && media?.my_list_status) {
-                    const now = Date.now() / 1000
-                    const episodes = matchingAiring?.airingSchedule?.nodes || []
-                    const closest = episodes.sort((a, b) => Math.abs(a.airingAt - now) - Math.abs(b.airingAt - now))[0]
-                    const closestEpisodes = episodes.filter(ep => ep.airingAt === closest?.airingAt).map(ep => ep.episode)
-                    const episodeNumber = closest ? closest.airingAt > now ? Math.min(...closestEpisodes) - 1 : Math.max(...closestEpisodes) : null
-                    if (media?.my_list_status?.num_episodes_watched >= (episodeNumber || media?.num_episodes)) ids.push(media?.id)
-                  } else if (media?.status === 'currently_airing' && airedEpisodes.length) {
-                    const latestEpisode = Math.max(...airedEpisodes.map(item => item?.episode?.aired ?? 0))
-                    if (media?.my_list_status?.num_episodes_watched === latestEpisode) ids.push(media?.id)
-                  }
-                })
-                mediaList = mediaList.filter(media => !ids.includes(media?.media?.id || media?.node?.id))
-              }
+              const ids = []
+              mediaList.forEach(watchMedia => {
+                const media = watchMedia?.node
+                const matchingAiring = airing?.find(item => item?.idMal === media?.id)
+                const airedSubs = (subAired || []).filter(item => item?.idMal === media?.id)
+                const airedEpisodes = airedSubs.length ? airedSubs : (hentaiAired || []).filter(item => item?.idMal === media?.id)
+                if (matchingAiring && media?.my_list_status) {
+                  const now = Date.now() / 1000
+                  const episodes = matchingAiring?.airingSchedule?.nodes || []
+                  const closest = episodes.sort((a, b) => Math.abs(a.airingAt - now) - Math.abs(b.airingAt - now))[0]
+                  const closestEpisodes = episodes.filter(ep => ep.airingAt === closest?.airingAt).map(ep => ep.episode)
+                  const episodeNumber = closest ? closest.airingAt > now ? Math.min(...closestEpisodes) - 1 : Math.max(...closestEpisodes) : null
+                  if (media?.my_list_status?.num_episodes_watched >= (episodeNumber || media?.num_episodes)) ids.push(media?.id)
+                } else if (media?.status === 'currently_airing' && airedEpisodes.length) {
+                  const latestEpisode = Math.max(...airedEpisodes.map(item => item?.episode?.aired ?? 0))
+                  if (media?.my_list_status?.num_episodes_watched === latestEpisode) ids.push(media?.id)
+                }
+              })
+              mediaList = mediaList.filter(media => !ids.includes(media?.media?.id || media?.node?.id))
               return Helper.getPaginatedMediaList(page, perPage, variables, mediaList)
             })
           })
@@ -339,11 +342,13 @@ function createSections () {
       load: (page = 1, perPage = 50, variables = {}) => {
         const res = Helper.userLists(variables).then(res => {
           if (!res?.data && res?.errors) throw res.errors[0]
-          const mediaList = Helper.isAniAuth()
+          const rawList = Helper.isAniAuth()
             ? (res.data.MediaListCollection?.lists || []).find(({ status }) => status === 'PLANNING')?.entries
             : (res.data.MediaList || []).filter(({ node }) => node.my_list_status.status === Helper.statusMap('PLANNING'))
-          if (!mediaList) return {}
-          return Helper.getPaginatedMediaList(page, perPage, variables, mediaList)
+          if (!rawList) return {}
+          const mediaList = variables.homeRow ? shuffleForSection('Planning List', rawList) : rawList
+          const paginated = Helper.getPaginatedMediaList(page, perPage, variables, mediaList)
+          return variables.homeRow ? shufflePageResponse(paginated, 'Planning List') : paginated
         })
         return SectionsManager.wrapResponse(res, perPage)
       }
@@ -378,7 +383,6 @@ function createSections () {
     createSection({ title: 'Popular This Season', sort: 'POPULARITY_DESC', format }, { season: currentSeason, year: currentYear, hideMyAnime: settings.value.hideMyAnime, hideStatus, status_not }, true),
     createSection({ title: 'Upcoming Next Season', sort: 'POPULARITY_DESC', format }, { season: seasons[(seasons.indexOf(currentSeason) + 1) % seasons.length], year: (currentYear + (currentSeason === 'FALL' ? 1 : 0)), hideMyAnime: settings.value.hideMyAnime, hideStatus, status: ['NOT_YET_RELEASED'], status_not: ['CANCELLED'] }),
     createSection({ title: 'Trending Now', sort: 'TRENDING_DESC', format }, { hideMyAnime: settings.value.hideMyAnime, hideStatus, status_not }, true),
-    createSection({ title: 'All Time Popular', sort: 'POPULARITY_DESC', format }, { hideMyAnime: settings.value.hideMyAnime, hideStatus, status_not }, true),
     ...settings.value.customSections.map(([title, genres, tags, genre_not, tag_not]) => createSection({ title, sort: 'TRENDING_DESC', format }, { ...(genres?.length > 0 ? { genre: genres } : {}), ...(tags?.length > 0 ? { tag: tags } : {}), hideMyAnime: settings.value.hideMyAnime, hideStatus, status_not }))
   ]
 }
@@ -420,7 +424,7 @@ function refreshSections(list, sections, schedule = false) {
       // remove preview value, to force UI to re-request data, which updates it once in viewport
       // A row not loaded yet (never on screen) is left alone: it loads fresh when it scrolls into view.
       if (sections.includes(section.title) && !section.hide && (!schedule || section.isSchedule) && section.preview.value) {
-        const loaded = section.load(1, 50, section.variables)
+        const loaded = section.load(1, 50, { ...section.variables, homeRow: true })
         if (section.preview.value && !equal(await resolveData(loaded), await resolveData(section.preview.value))) section.preview.value = loaded
       }
     }
@@ -435,13 +439,25 @@ status.subscribe((value) => {
   if (wasOffline && !offline) {
     for (const section of manager.sections) {
       try {
-        if (!section.hide && section.preview.value) section.preview.value = section.load(1, 50, section.variables)
+        if (!section.hide && section.preview.value) section.preview.value = section.load(1, 50, { ...section.variables, homeRow: true })
       } catch (error) {
         debug(`Failed to reload ${section.title} after coming back online:`, error)
       }
     }
   }
   wasOffline = offline
+})
+
+// Every 6 hours, reshuffle the discovery carousels (`Sequels You Missed`, `Planning List`) if already loaded.
+let lastRotation = carouselRotation.value
+carouselRotation.subscribe((tick) => {
+  if (tick === lastRotation) return
+  lastRotation = tick
+  for (const section of manager.sections) {
+    if (SHUFFLED_HOME_SECTIONS.has(section.title) && !section.hide && section.preview.value) {
+      section.preview.value = section.load(1, 50, { ...section.variables, homeRow: true })
+    }
+  }
 })
 
 // update AniSchedule 'Releases' feeds when a change is detected for the specified feed(s).

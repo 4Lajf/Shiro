@@ -1,16 +1,18 @@
 <script>
-  import { formatMap, playMedia } from '@/modules/anime/anime.js'
+  import { playMedia, getAniMappings } from '@/modules/anime/anime.js'
+  import { getHeroArtwork, buildHeroBackdropImages, prefersJapaneseTitle, computeLogoHeightRem, buildLogoTooltipLines, prepareReadableLogo } from '@/modules/anime/heroArtwork.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
-  import { settings } from '@/modules/settings.js'
+  import { settings, alToken } from '@/modules/settings.js'
   import { mediaCache, fromCache } from '@/modules/cache.js'
+  import { status as networkStatus } from '@/modules/networking.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { click, drag } from '@/modules/lib/click.js'
+  import { hoverTip } from '@/modules/lib/hoverTip.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
-  import Scoring from '@/components/Scoring.svelte'
   import { COMMON } from '@/modules/bridge.js'
   import Helper from '@/modules/providers/helper.js'
-  import { Play, Heart } from 'lucide-svelte'
+  import { Play, Star } from 'lucide-svelte'
   import { modal } from '@/modules/navigation.js'
   import { onDestroy } from 'svelte'
 
@@ -20,176 +22,1234 @@
   $: current = fromCache($mediaCache, current) ?? mediaList[0]
   $: if (current !== currentStatic) currentStatic = current
   $: hasSpoiler = $settings.spoilerStatus.includes(currentStatic?.mediaListEntry?.status ?? 'NOTONLIST')
+  $: preferJapanese = prefersJapaneseTitle(mediaList, {
+    signedIn: Helper.isAniAuth(),
+    titleLang: $settings.titleLang,
+    viewerTitleLang: alToken?.viewer?.data?.Viewer?.options?.titleLanguage
+  })
 
-  function toggleFavourite () {
-    current.isFavourite = anilistClient.favourite({ id: current.id, isFavourite: !current.isFavourite })
+  /** @type {Record<number, { logo: string | null, altLogo: string | null, logoLang: 'ja' | 'en' | null, altLogoLang: 'ja' | 'en' | null, backdrop: string | null, tmdbBackdrop: string | null, tvdbBackdrop: string | null }>} */
+  let artworkById = {}
+  /** @type {Record<number, boolean>} */
+  let logoToggledById = {}
+  /** @type {Map<number, string>} */
+  const lastShownLogoById = new Map()
+  let lastPreferJapanese = null
+  $: if (lastPreferJapanese !== preferJapanese) {
+    if (lastPreferJapanese !== null) logoToggledById = {}
+    lastPreferJapanese = preferJapanese
+  }
+  /** @type {Record<string, number>} */
+  let logoHeightRemByUrl = {}
+  /** @type {Record<string, string>} */
+  let logoSrcByUrl = {}
+  /** @type {Set<string>} */
+  let readyLogos = new Set()
+  /** @type {Set<string>} */
+  let failedLogos = new Set()
+  /** @type {Map<string, HTMLImageElement>} */
+  const preloadingLogos = new Map()
+  let destroyed = false
+  let timerNonce = 0
+
+  function preloadLogo (url, useCors = true) {
+    if (!url || readyLogos.has(url) || failedLogos.has(url) || preloadingLogos.has(url)) return
+    if (typeof Image === 'undefined') return
+    const img = new Image()
+    if (useCors) img.crossOrigin = 'anonymous'
+    img.referrerPolicy = 'no-referrer'
+    preloadingLogos.set(url, img)
+    const finish = () => {
+      preloadingLogos.delete(url)
+      if (destroyed) return
+      const fitRem = computeLogoHeightRem(img.naturalWidth, img.naturalHeight)
+      if (!fitRem) {
+        failedLogos = new Set([...failedLogos, url])
+        return
+      }
+      const preparedSrc = useCors ? prepareReadableLogo(img, url) : url
+      if (preparedSrc && logoSrcByUrl[url] !== preparedSrc) {
+        logoSrcByUrl = { ...logoSrcByUrl, [url]: preparedSrc }
+      }
+      if (logoHeightRemByUrl[url] !== fitRem) {
+        logoHeightRemByUrl = { ...logoHeightRemByUrl, [url]: fitRem }
+      }
+      if (!readyLogos.has(url)) {
+        readyLogos = new Set([...readyLogos, url])
+      }
+    }
+    img.onload = () => {
+      if (typeof img.decode === 'function') {
+        img.decode().then(finish, finish)
+      } else {
+        finish()
+      }
+    }
+    img.onerror = () => {
+      preloadingLogos.delete(url)
+      if (destroyed) return
+      if (useCors) {
+        preloadLogo(url, false)
+        return
+      }
+      failedLogos = new Set([...failedLogos, url])
+    }
+    img.src = url
+  }
+
+  const artworkLoadedKey = new Map()
+  $: reactiveOffline = /offline/i.test($networkStatus || '')
+  function loadArtworkFor (media, jp, offline) {
+    const id = media?.id
+    if (!id) return
+    const key = `${jp}:${offline}`
+    if (artworkLoadedKey.get(id) === key) return
+    artworkLoadedKey.set(id, key)
+    getHeroArtwork(media, { preferJapanese: jp, getMappings: getAniMappings, offline }).then((art) => {
+      if (destroyed || artworkLoadedKey.get(id) !== key) return
+      if (!art) {
+        artworkLoadedKey.delete(id)
+        return
+      }
+      artworkById = { ...artworkById, [id]: art }
+      if (art.logo) preloadLogo(art.logo)
+      if (!offline && !art.logo && !art.backdrop && !art.tmdbBackdrop && !art.tvdbBackdrop) {
+        artworkLoadedKey.delete(id)
+      }
+    }).catch(() => {
+      if (artworkLoadedKey.get(id) === key) artworkLoadedKey.delete(id)
+    })
+  }
+
+  // Load current show's TMDB/TVDB logo + 16:9 backdrops and pre-warm all featured spines.
+  $: if (Array.isArray(mediaList) && mediaList.length) {
+    for (const item of mediaList) loadArtworkFor(item, preferJapanese, reactiveOffline)
+  }
+
+  function resolveDisplayedLogo (id, target, primary, alt, ready, failed) {
+    if (target && ready.has(target) && !failed.has(target)) {
+      if (id) lastShownLogoById.set(id, target)
+      return target
+    }
+    const prev = id ? lastShownLogoById.get(id) : null
+    if (prev && (prev === primary || prev === alt) && ready.has(prev) && !failed.has(prev)) {
+      return prev
+    }
+    return null
+  }
+
+  $: currentId = currentStatic?.id ?? null
+  $: currentArt = currentId ? artworkById[currentId] : null
+  $: primaryLogoUrl = currentArt?.logo && !failedLogos.has(currentArt.logo) ? currentArt.logo : null
+  $: altLogoUrl = currentArt?.altLogo && !failedLogos.has(currentArt.altLogo) ? currentArt.altLogo : null
+  $: if (primaryLogoUrl) preloadLogo(primaryLogoUrl)
+  $: if (altLogoUrl) preloadLogo(altLogoUrl)
+  $: canToggleLogo = Boolean(primaryLogoUrl && altLogoUrl && primaryLogoUrl !== altLogoUrl)
+  $: isLogoToggled = Boolean(currentId && logoToggledById[currentId] && canToggleLogo)
+  $: targetLogoUrl = isLogoToggled ? altLogoUrl : (primaryLogoUrl || altLogoUrl)
+  // Hold the current ready logo in place until an uncached alternate logo finishes decoding & measuring,
+  // so toggling never flashes a default-height box above the metadata before snapping down.
+  $: logoUrl = resolveDisplayedLogo(currentId, targetLogoUrl, primaryLogoUrl, altLogoUrl, readyLogos, failedLogos)
+  $: displayLogoSrc = (logoUrl && logoSrcByUrl[logoUrl]) || logoUrl
+  $: nextLogoLang = isLogoToggled ? currentArt?.logoLang : currentArt?.altLogoLang
+  $: logoTooltipLines = buildLogoTooltipLines(currentStatic, anilistClient.title(currentStatic))
+  $: logoTooltip = logoTooltipLines.length ? { lines: logoTooltipLines, delay: 450 } : null
+  $: logoHeightRem = (logoUrl && logoHeightRemByUrl[logoUrl]) || 16.4
+  $: heroImages = buildHeroBackdropImages(currentStatic, currentArt)
+
+  $: statusLabel = currentStatic?.status ? ({
+    RELEASING: 'Releasing',
+    FINISHED: 'Finished',
+    NOT_YET_RELEASED: 'Upcoming',
+    HIATUS: 'Hiatus',
+    CANCELLED: 'Cancelled'
+  }[currentStatic.status] || null) : null
+  $: isReleasing = currentStatic?.status === 'RELEASING'
+  $: scoreNumber = currentStatic?.averageScore && (!hasSpoiler || !['strict', 'hermit'].includes($settings.spoilers)) ? Helper.formatScore(currentStatic.averageScore) : null
+  $: formatSub = (() => {
+    if (!currentStatic) return null
+    if (currentStatic.episodes && currentStatic.episodes !== 1) {
+      return `${currentStatic.episodes} Episodes`
+    }
+    if ((currentStatic.episodes === 1 || currentStatic.format === 'MOVIE') && currentStatic.duration && (!hasSpoiler || !['hermit'].includes($settings.spoilers))) {
+      return `${currentStatic.duration} Minutes`
+    }
+    if (!currentStatic.episodes && currentStatic.format !== 'MOVIE') {
+      return '? Episodes'
+    }
+    return null
+  })()
+  $: studioName = currentStatic?.studios?.nodes?.[0]?.name
+    || currentStatic?.studios?.edges?.find((e) => e?.isMain)?.node?.name
+    || currentStatic?.studios?.edges?.[0]?.node?.name
+    || null
+  $: cleanDescription = currentStatic?.description?.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim() || ''
+  $: heroGenres = (currentStatic?.genres || []).slice(0, 4)
+  $: activeIndex = Math.max(0, mediaList.findIndex((m) => m?.id === currentStatic?.id))
+  $: actionLabel = current?.mediaListEntry?.progress
+    ? (current?.mediaListEntry?.status === 'COMPLETED' ? 'Rewatch Now' : 'Continue Now')
+    : 'Watch Now'
+
+  // The remaining featured shows stand on the right edge like spines on a shelf, in next-up circular order.
+  $: spineItems = (() => {
+    if (!Array.isArray(mediaList) || mediaList.length <= 1) return []
+    const out = []
+    for (let k = 1; k < mediaList.length; k++) {
+      const idx = (activeIndex + k) % mediaList.length
+      const media = mediaList[idx]
+      if (!media) continue
+      const art = media.id ? artworkById[media.id] : null
+      out.push({
+        media,
+        index: idx,
+        isNext: k === 1,
+        num: pad2(idx + 1),
+        title: anilistClient.title(media),
+        images: buildHeroBackdropImages(media, art)
+      })
+    }
+    return out
+  })()
+
+  function pad2 (n) {
+    return String(n).padStart(2, '0')
+  }
+
+  function onLogoLoad (event, url) {
+    const img = event?.currentTarget
+    const fitRem = computeLogoHeightRem(img?.naturalWidth, img?.naturalHeight)
+    if (!url || !fitRem) return
+    if (logoHeightRemByUrl[url] !== fitRem) {
+      logoHeightRemByUrl = { ...logoHeightRemByUrl, [url]: fitRem }
+    }
+    if (!readyLogos.has(url)) {
+      readyLogos = new Set([...readyLogos, url])
+    }
+  }
+
+  function onLogoError (url) {
+    if (!url) return
+    failedLogos = new Set([...failedLogos, url])
+  }
+
+  const SLIDE_MS = 15000
+  const MOUSE_IDLE_MS = 500
+
+  function toggleLogoLang () {
+    const id = currentStatic?.id
+    if (!id || !canToggleLogo) return
+    logoToggledById = { ...logoToggledById, [id]: !logoToggledById[id] }
   }
 
   function currentIndex () {
-    return mediaList.findIndex(media => media?.id === currentStatic?.id)
+    return mediaList.findIndex((media) => media?.id === currentStatic?.id)
   }
 
-  let timeout = schedule(currentIndex() + 1)
-  function schedule (index) {
-    return setTimeout(() => {
+  // Keyboard or TV remote focus on the banner holds it on this show: moving on rebuilt the buttons under the focus and lost it (TV walk
+  // of 3 Dec). It moves on again, from a fresh 15 seconds, when the focus leaves the banner.
+  let heldByFocus = false
+  // Moving the mouse across the hero pauses the countdown in place; it resumes once the mouse stops moving or leaves.
+  let heldByMouse = false
+  let remainingMs = SLIDE_MS
+  let timerStartedAt = 0
+  let timeout = null
+  let mouseIdleTimer = null
+  let lastPointerX = null
+  let lastPointerY = null
+
+  function isHeld () {
+    return heldByFocus || heldByMouse
+  }
+
+  function schedule (index, delay = SLIDE_MS) {
+    clearTimeout(timeout)
+    timeout = null
+    if (destroyed || isHeld()) return null
+    const ms = Math.max(0, Math.round(delay))
+    remainingMs = ms
+    timerStartedAt = Date.now()
+    timeout = setTimeout(() => {
+      timeout = null
+      if (destroyed || isHeld()) return
       current = mediaCache.value[mediaList[index % mediaList.length]?.id] || mediaList[index % mediaList.length]
       currentStatic = current
-      timeout = schedule(index + 1)
-    }, 15000)
+      timerNonce += 1
+      remainingMs = SLIDE_MS
+      schedule(index + 1, SLIDE_MS)
+    }, ms)
+    return timeout
+  }
+
+  function pauseCountdown () {
+    if (timeout == null) return
+    clearTimeout(timeout)
+    timeout = null
+    if (timerStartedAt > 0) {
+      remainingMs = Math.max(0, remainingMs - (Date.now() - timerStartedAt))
+    }
+    timerStartedAt = 0
+  }
+
+  function resumeCountdown () {
+    if (destroyed || isHeld() || timeout != null) return
+    schedule(currentIndex() + 1, remainingMs)
+  }
+
+  function resetTimer () {
+    clearTimeout(timeout)
+    timeout = null
+    timerStartedAt = 0
+    remainingMs = SLIDE_MS
+    timerNonce += 1
+    if (!isHeld()) schedule(currentIndex() + 1, SLIDE_MS)
+  }
+
+  /** @param {PointerEvent} e */
+  function onPointerMove (e) {
+    if (e.pointerType && e.pointerType !== 'mouse') return
+    if (e.clientX === lastPointerX && e.clientY === lastPointerY) return
+    lastPointerX = e.clientX
+    lastPointerY = e.clientY
+    if (!heldByMouse) {
+      heldByMouse = true
+      pauseCountdown()
+    }
+    clearTimeout(mouseIdleTimer)
+    mouseIdleTimer = setTimeout(releaseMouseHold, MOUSE_IDLE_MS)
+  }
+
+  function releaseMouseHold () {
+    clearTimeout(mouseIdleTimer)
+    mouseIdleTimer = null
+    if (!heldByMouse) return
+    heldByMouse = false
+    resumeCountdown()
+  }
+
+  /** @param {PointerEvent} e */
+  function onPointerLeave (e) {
+    if (e.pointerType && e.pointerType !== 'mouse') return
+    lastPointerX = null
+    lastPointerY = null
+    releaseMouseHold()
+  }
+
+  schedule(currentIndex() + 1, SLIDE_MS)
+
+  /** Keyboard or remote focus only: a mouse press or a tap focuses a button too, and must not stop the banner (review of 3 Dec).
+   * @param {FocusEvent} e */
+  function holdForFocus (e) {
+    heldForWindow = false
+    if (heldByFocus) return
+    let keys = true
+    try { keys = /** @type {Element} */ (e.target).matches(':focus-visible') } catch {}
+    if (!keys) return
+    heldByFocus = true
+    pauseCountdown()
+  }
+  /** @param {FocusEvent} e */
+  function releaseForFocus (e) {
+    // Only a banner that was held: a mouse press that left elsewhere must not restart the countdown.
+    if (!heldByFocus || /** @type {HTMLElement} */ (e.currentTarget).contains(/** @type {Node | null} */ (e.relatedTarget))) return
+    // The focus going into a window opened from the banner (View Details) keeps it on this show while the window is open, so Back
+    // returns to the same button instead of one the banner rebuilt behind the window (review of 4 Dec).
+    let intoWindow = false
+    try { intoWindow = !!/** @type {Element | null} */ (e.relatedTarget)?.closest?.('.modal, .modal-soft, [role=dialog]') } catch {}
+    if (intoWindow) {
+      heldForWindow = true
+      return
+    }
+    heldByFocus = false
+    resetTimer()
+  }
+  // Once every window is closed and the focus did not come back to the banner (a mouse closed it, or it went elsewhere), the banner
+  // moves on again, so it never stays stuck on one show (review of 4 Dec).
+  let heldForWindow = false
+  /** @type {HTMLElement | null} */
+  let heroEl = null
+  $: if (heldForWindow && !Object.keys($modal || {}).length) {
+    setTimeout(() => {
+      if (!heldForWindow || destroyed || Object.keys(modal.value || {}).length) return
+      heldForWindow = false
+      if (heroEl?.contains(document.activeElement)) return
+      heldByFocus = false
+      resetTimer()
+    })
   }
 
   function setCurrent (media) {
-    if (current?.id === media?.id) return
-    clearTimeout(timeout)
+    if (!media || current?.id === media?.id) return
     current = mediaCache.value[media?.id] || media
     currentStatic = current
-    timeout = schedule(currentIndex() + 1)
+    resetTimer()
   }
 
-  function swipeMedia(deltaX) {
-    if (deltaX < 0) setCurrent(mediaList[(currentIndex() + 1) % mediaList.length])
-    else setCurrent(mediaList[(currentIndex() - 1 + mediaList.length) % mediaList.length])
+  function stepSlide (delta) {
+    if (!mediaList?.length) return
+    const next = (currentIndex() + delta + mediaList.length) % mediaList.length
+    setCurrent(mediaList[next])
   }
 
-  onDestroy(() => clearTimeout(timeout))
+  function swipeMedia (deltaX) {
+    if (deltaX < 0) stepSlide(1)
+    else stepSlide(-1)
+  }
+
+  onDestroy(() => {
+    destroyed = true
+    clearTimeout(timeout)
+    clearTimeout(mouseIdleTimer)
+    for (const img of preloadingLogos.values()) {
+      img.onload = null
+      img.onerror = null
+    }
+    preloadingLogos.clear()
+  })
 </script>
 
-{#key currentStatic}
-  <div class='position-absolute h-full w-full overflow-hidden z--1'>
-    <SmartImage class={`img-cover position-absolute h-full w-full ${(!(currentStatic.bannerImage || currentStatic.trailer?.id) && settings.value.adult === 'hentai' && settings.value.hentaiBanner) ? 'banner-rotated' : ''}`} images={[currentStatic.bannerImage, ...(currentStatic.trailer?.id ? [`https://i.ytimg.com/vi/${currentStatic.trailer.id}/maxresdefault.jpg`, `https://i.ytimg.com/vi/${currentStatic.trailer.id}/hqdefault.jpg`] : []), currentStatic.coverImage?.extraLarge, './no_image_banner.jpg']}/>
-  </div>
-{/key}
-<div class='gradient-bottom z--1 h-full position-absolute top-0 w-full' />
-<div class='gradient-left z--1 h-full position-absolute top-0 w-800' />
-<img src='./icon_filled.png' class='position-absolute z--1 m-10 p-0 {SUPPORTS.isAndroid || COMMON.getPlatformInfo().platform === `darwin` ? `right-0 mr-20 ${!SUPPORTS.isAndroid ? `d-md-none d-sm-h-block` : ``}` : `left-0 ml-20 d-md-none d-sm-h-block`}' style='width: 4rem; height: 4rem' alt='ico' />
-<div class='pl-20 pb-20 justify-content-end d-flex flex-column h-full banner mw-full grab' use:drag={swipeMedia}>
-  <div class='text-white font-weight-bold font-scale-40'>
-    <span class='cursor-default title overflow-hidden d-inline-block pr-5'>{anilistClient.title(currentStatic)}</span>
-  </div>
-  <div class='details text-white text-capitalize pt-10 pb-10 d-flex w-600 mw-full cursor-default'>
-    <span class='text-nowrap d-flex align-items-center'>
-      {#if currentStatic.format}
-        {formatMap[currentStatic.format]}
-      {/if}
-    </span>
-    {#if currentStatic.episodes && currentStatic.episodes !== 1}
-      <span class='text-nowrap d-flex align-items-center'>
-        {#if current.mediaListEntry?.status === 'CURRENT' && current.mediaListEntry?.progress }
-          {current.mediaListEntry.progress} / {currentStatic.episodes} Episodes
-        {:else}
-          {currentStatic.episodes} Episodes
-        {/if}
-      </span>
-    {:else if currentStatic.duration && (!hasSpoiler || !['hermit'].includes($settings.spoilers))}
-      <span class='text-nowrap d-flex align-items-center'>
-        {currentStatic.duration + ' Minutes'}
-      </span>
-    {/if}
-    {#if settings.value.cardAudio}
-      <span class='text-nowrap d-flex align-items-center'>
-        <AudioLabel bind:media={currentStatic} banner={true} />
-      </span>
-    {/if}
-    {#if currentStatic.isAdult}
-      <span class='text-nowrap d-flex align-items-center'>
-        Rated 18+
-      </span>
-    {/if}
-    {#if currentStatic.season || currentStatic.seasonYear}
-      <span class='text-nowrap d-flex align-items-center'>
-        {[currentStatic.season?.toLowerCase(), currentStatic.seasonYear].filter(s => s).join(' ')}
-      </span>
-    {/if}
-  </div>
-  <div class='h-100'>
-    <div class='line-4 overflow-hidden w-600 mw-full cursor-default' class:text-muted={!hasSpoiler || !['strict', 'hermit'].includes($settings.spoilers)} class:text-spoiler={hasSpoiler && ['strict', 'hermit'].includes($settings.spoilers)}>
-      {currentStatic.description?.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim() || ''}
+<!-- svelte-ignore a11y-no-static-element-interactions -->
+<div class='hero-split position-relative h-full w-full overflow-hidden grab' bind:this={heroEl} class:held={heldByFocus || heldByMouse} style='--spine-count: {spineItems.length};' use:drag={swipeMedia} on:focusin={holdForFocus} on:focusout={releaseForFocus} on:pointermove={onPointerMove} on:pointerleave={onPointerLeave}>
+  <!-- Subtle ambient colour wash from the active artwork so each show sets the stage mood -->
+  {#key currentStatic?.id}
+    <div class='hero-amb position-absolute z--1' aria-hidden='true'>
+      <SmartImage class='hero-amb-img' images={heroImages} />
     </div>
-  </div>
-  <div class='details text-white text-capitalize pt-15 pb-10 d-flex w-600 mw-full cursor-default'>
-    {#each currentStatic.genres as genre}
-      <span class='text-nowrap d-flex align-items-center'>
-        {genre}
-      </span>
-    {/each}
-  </div>
-  <div class='d-flex flex-row pb-10 w-600 mw-full cursor-default'>
-    <button class='btn bg-dark-light px-20 shadow-none border-0 d-flex align-items-center justify-content-center' title='Watch' use:click={() => playMedia(currentStatic)}>
-      <Play class='mr-10' size='1.7rem' />
-      <span>{current.mediaListEntry?.progress ? current.mediaListEntry?.status === 'COMPLETED' ? 'Rewatch Now' : 'Continue Now' : 'Watch Now'}</span>
-    </button>
-    <button class='btn bg-dark-light ml-10 px-20 shadow-none border-0 d-flex align-items-center justify-content-center' title='View Details' use:click={() => modal.open(modal.ANIME_DETAILS, current)}>
-      <span>View Details</span>
-    </button>
-    {#if Helper.keepsList()}
-      <Scoring media={current} />
-    {/if}
-    {#if Helper.isAniAuth()}
-      <button class='btn bg-dark-light btn-square ml-10 d-flex align-items-center justify-content-center shadow-none border-0' title={current.isFavourite ? 'Unfavourite' : 'Favourite'} use:click={toggleFavourite} disabled={!Helper.isAniAuth()}>
-        <div class='favourite d-flex align-items-center justify-content-center'>
-          <Heart color={current.isFavourite ? 'var(--tertiary-color)' : 'currentColor'} fill={current.isFavourite ? 'var(--tertiary-color)' : 'transparent'} size='1.7rem' />
-        </div>
-      </button>
-    {/if}
-  </div>
-  <div class='d-flex'>
-    {#each mediaList as media}
-      {@const active = (currentStatic?.id === media?.id)}
-      {@const disabled = active || null}
-      <div class='pt-10 pb-10 badge-wrapper' aria-hidden='true' {disabled} class:pointer={!active} class:cursor-default={active} use:click={() => setCurrent(media)}>
-        <div class='rounded bg-dark-light mr-10 progress-badge overflow-hidden progressive' {disabled} class:active style='height: 3px;' style:width={active ? '5rem' : '2.7rem'}>
-          <div class='progress-content h-full' class:bg-white={active} />
-        </div>
+  {/key}
+
+  <!-- Right side: undimmed 16:9 key visual (dissolving only at left & bottom edges) + clickable right-edge show spines -->
+  <div class='hero-picture position-absolute'>
+    {#key currentStatic?.id}
+      <div class='hero-art position-absolute'>
+        <SmartImage
+          class={`img-cover hero-backdrop position-absolute h-full w-full ${(!(currentArt?.tmdbBackdrop || currentArt?.tvdbBackdrop || currentStatic?.bannerImage || currentStatic?.trailer?.id) && settings.value.adult === 'hentai' && settings.value.hentaiBanner) ? 'banner-rotated' : ''}`}
+          images={heroImages}
+        />
       </div>
-    {/each}
+    {/key}
+
+    {#if spineItems.length}
+      <div class='hero-spines' role='tablist' aria-label='Other featured shows'>
+        {#each spineItems as item (item.media.id)}
+          <button
+            type='button'
+            class='hero-spine'
+            title={item.title}
+            aria-label={`Show ${item.num}: ${item.title}`}
+            use:click={() => setCurrent(item.media)}
+          >
+            <SmartImage class='hero-spine-img' images={item.images} />
+            <span class='hero-spine-shade' aria-hidden='true' />
+            <span class='hero-spine-num'>{item.num}</span>
+            {#if item.isNext}
+              {#key `${currentStatic?.id}-${timerNonce}`}
+                <span class='hero-spine-dash' aria-hidden='true'><i /></span>
+              {/key}
+            {/if}
+            <span class='hero-spine-name'><b>{item.title}</b></span>
+          </button>
+        {/each}
+      </div>
+    {/if}
   </div>
+
+  <!-- Mobile bottom scrim for readability when the split collapses vertically -->
+  <div class='hero-mobile-scrim' aria-hidden='true' />
+
+  <img src='./icon_filled.png' class='position-absolute z-1 m-10 p-0 {SUPPORTS.isAndroid || COMMON.getPlatformInfo().platform === `darwin` ? `right-0 mr-20 d-md-none ${!SUPPORTS.isAndroid ? `d-sm-h-block` : ``}` : `left-0 ml-20 d-md-none d-sm-h-block`}' style='width: 4rem; height: 4rem' alt='ico' />
+
+  <!-- Left side: calm #17191c editorial stage with logo, facts plate, genre-prefixed synopsis, and 2 plain buttons -->
+  {#key currentStatic?.id}
+    <div class='hero-stagecol cursor-default'>
+      {#if logoUrl}
+        <div class='hero-logo-slot'>
+          {#if canToggleLogo}
+            <button
+              type='button'
+              class='hero-logo-hit not-reactive'
+              aria-label={`Switch ${anilistClient.title(currentStatic)} logo to ${nextLogoLang === 'ja' ? 'Japanese' : 'English'}`}
+              use:hoverTip={logoTooltip}
+              use:click={toggleLogoLang}
+            >
+              {#key logoUrl}
+                <img
+                  class='hero-logo hero-logo-switchable'
+                  style='height: {logoHeightRem}rem;'
+                  src={displayLogoSrc}
+                  alt={anilistClient.title(currentStatic)}
+                  decoding='sync'
+                  draggable='false'
+                  referrerpolicy='no-referrer'
+                  on:load={(e) => onLogoLoad(e, logoUrl)}
+                  on:error={() => onLogoError(logoUrl)}
+                />
+              {/key}
+            </button>
+          {:else}
+            {#key logoUrl}
+              <img
+                class='hero-logo cursor-default'
+                style='height: {logoHeightRem}rem;'
+                src={displayLogoSrc}
+                alt={anilistClient.title(currentStatic)}
+                decoding='sync'
+                draggable='false'
+                referrerpolicy='no-referrer'
+                use:hoverTip={logoTooltip}
+                on:load={(e) => onLogoLoad(e, logoUrl)}
+                on:error={() => onLogoError(logoUrl)}
+              />
+            {/key}
+          {/if}
+        </div>
+      {:else}
+        <h1 class='hero-title-fallback text-white' title={anilistClient.title(currentStatic)} data-tip-overflow>
+          {anilistClient.title(currentStatic)}
+        </h1>
+      {/if}
+
+      {#if scoreNumber || studioName || formatSub || currentStatic?.isAdult || $settings.cardAudio || statusLabel || heroGenres.length}
+        <div class='hero-meta'>
+          {#if scoreNumber || studioName || formatSub || currentStatic?.isAdult || $settings.cardAudio || statusLabel}
+            <div class='hero-facts'>
+              {#if scoreNumber}
+                <span class='fact fact-strong fact-score' title='Average score'>
+                  <Star size='1.3rem' fill='currentColor' strokeWidth='0' />{scoreNumber}
+                </span>
+              {/if}
+              {#if studioName}
+                <span class='fact fact-strong' title='Studio'>{studioName}</span>
+              {/if}
+              {#if currentStatic?.isAdult}
+                <span class='fact'><b class='fact-tag'>18+</b></span>
+              {/if}
+              {#if formatSub}<span class='fact'>{formatSub}</span>{/if}
+              {#if $settings.cardAudio}
+                <span class='fact'><AudioLabel bind:media={currentStatic} banner={true} /></span>
+              {/if}
+              {#if statusLabel}
+                <span class='fact' class:fact-strong={isReleasing}>
+                  <span class:fact-live={isReleasing}>{statusLabel}</span>
+                </span>
+              {/if}
+            </div>
+          {/if}
+
+          {#if heroGenres.length}
+            <div class='hero-kicker'>
+              <!-- Each genre is its own piece, so on a phone the line breaks between genres, never inside one (review of 4 Dec). -->
+              <span class='fact'>
+                {#each heroGenres as genre, gi}<span class='hero-genre'>{#if gi > 0}<s>/</s>{/if}{genre}</span>{/each}
+              </span>
+            </div>
+          {/if}
+        </div>
+      {/if}
+
+      {#if cleanDescription}
+        <p class='hero-desc' class:text-spoiler={hasSpoiler && ['strict', 'hermit'].includes($settings.spoilers)}>
+          {cleanDescription}
+        </p>
+      {/if}
+
+      <div class='hero-actions'>
+        <button
+          type='button'
+          class='hero-btn hero-btn-primary'
+          data-dpad-entry
+          use:click={() => playMedia(currentStatic)}
+        >
+          <Play size='2rem' fill='currentColor' />
+          <span>{actionLabel}</span>
+        </button>
+        <button
+          type='button'
+          class='hero-btn hero-btn-secondary'
+          use:click={() => modal.open(modal.ANIME_DETAILS, current)}
+        >
+          <span>View Details</span>
+        </button>
+      </div>
+
+      {#if mediaList.length > 1}
+        <div class='hero-mobile-dashes'>
+          {#each mediaList as media, i}
+            {@const active = i === activeIndex}
+            <button
+              type='button'
+              class='mobile-dash'
+              class:on={active}
+              aria-label={`Show ${i + 1}`}
+              use:click={() => setCurrent(media)}
+            >
+              {#if active}
+                {#key `${currentStatic?.id}-${timerNonce}`}
+                  <i />
+                {/key}
+              {/if}
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  {/key}
 </div>
 
 <style>
-  .gradient-bottom {
-    background: var(--banner-gradient-bottom);
-  }
-  .gradient-left {
-    background: var(--banner-gradient-left);
-  }
-  .progress-badge {
-    transition: width .8s ease;
-  }
-  .progress-badge.active .progress-content {
-    animation: fill 15s linear;
-    will-change: width;
+  .hero-split {
+    background: var(--dark-color, #17191c);
+    --spine-w: 4.8rem;
+    --spine-gap: 0.4rem;
+    --spines-total: calc(var(--spine-count, 0) * var(--spine-w) + max(0, var(--spine-count, 0) - 1) * var(--spine-gap));
   }
 
-  @keyframes fill {
-    from {
-      width: 0;
-    }
-    to {
-      width: 100%;
+  /* Faint ambient wash from the active artwork */
+  .hero-amb {
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 34%, rgba(0, 0, 0, 0.45) 68%, transparent 100%);
+    mask-image: linear-gradient(180deg, #000 0%, #000 34%, rgba(0, 0, 0, 0.45) 68%, transparent 100%);
+    animation: heroFadeIn 0.65s ease;
+  }
+  .hero-amb :global(.hero-amb-img) {
+    position: absolute;
+    left: -12%;
+    top: -22%;
+    width: 124%;
+    height: 144%;
+    object-fit: cover;
+    filter: blur(72px) saturate(1.15);
+    opacity: 0.2;
+  }
+
+  /* Right side: undimmed 16:9 key visual + right-edge spines */
+  .hero-picture {
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: clamp(44rem, 36.5vw, 60rem);
+    -webkit-mask-image: linear-gradient(0deg, transparent 0, rgba(0, 0, 0, 0.2) 2.2rem, rgba(0, 0, 0, 0.62) 5.8rem, rgba(0, 0, 0, 0.9) 9.6rem, #000 13.2rem);
+    mask-image: linear-gradient(0deg, transparent 0, rgba(0, 0, 0, 0.2) 2.2rem, rgba(0, 0, 0, 0.62) 5.8rem, rgba(0, 0, 0, 0.9) 9.6rem, #000 13.2rem);
+  }
+  .hero-art {
+    top: 0;
+    bottom: 0;
+    left: 0;
+    right: calc(var(--spines-total) + 0.4rem);
+    -webkit-mask-image: linear-gradient(90deg, transparent 0, rgba(0, 0, 0, 0.1) 3rem, rgba(0, 0, 0, 0.42) 7.4rem, rgba(0, 0, 0, 0.8) 12.2rem, #000 17.2rem);
+    mask-image: linear-gradient(90deg, transparent 0, rgba(0, 0, 0, 0.1) 3rem, rgba(0, 0, 0, 0.42) 7.4rem, rgba(0, 0, 0, 0.8) 12.2rem, #000 17.2rem);
+    animation: heroFadeIn 0.55s ease;
+  }
+  .hero-art :global(.hero-backdrop) {
+    object-position: center 24%;
+  }
+  @media (min-width: 1441px) {
+    .hero-art :global(.hero-backdrop) {
+      object-position: center 20%;
     }
   }
-  .details span + span::before {
-    content: '•';
-    padding: 0 .5rem;
-    font-size: .6rem;
-    align-self: center;
-    white-space: normal;
-    color: var(--dm-muted-text-color) !important;
+
+  /* Right-edge featured show spines */
+  .hero-spines {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: var(--spines-total);
+    display: flex;
+    gap: var(--spine-gap);
+    z-index: 4;
   }
-  .title {
-    display: inline-block;
+  .hero-spine {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 0;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    background: var(--dark-color-light, #202327);
+    overflow: hidden;
+    cursor: pointer;
+    color: #fff;
+    scale: 1 !important;
+    transform: none !important;
+    animation: heroFadeIn 0.45s ease both;
+  }
+  .hero-spine :global(.hero-spine-img) {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 22%;
+    transition: transform 0.4s ease;
+  }
+  .hero-spine-shade {
+    position: absolute;
+    inset: 0;
+    background: var(--dark-color, #17191c);
+    opacity: 0.56;
+    transition: opacity 0.2s ease;
+  }
+  .hero-spine:hover .hero-spine-shade {
+    opacity: 0.14;
+  }
+  .hero-spine:hover :global(.hero-spine-img) {
+    transform: scale(1.04);
+  }
+  .hero-spine-num {
+    position: absolute;
+    top: 4.2rem;
+    left: 0;
+    right: 0;
+    text-align: center;
+    font-size: 1.45rem;
+    font-weight: 900;
+    letter-spacing: 0.04em;
+    font-variant-numeric: tabular-nums;
+    text-shadow: 0 0.1rem 0.6rem rgba(0, 0, 0, 0.8);
+  }
+  .hero-spine-dash {
+    position: absolute;
+    top: 6.8rem;
+    left: 1rem;
+    right: 1rem;
+    height: 0.3rem;
+    border-radius: 0.3rem;
+    background: rgba(255, 255, 255, 0.28);
+    overflow: hidden;
+  }
+  .hero-spine-dash i {
+    position: absolute;
+    inset: 0;
+    background: #fff;
+    transform-origin: left;
+    animation: spineFill 15s linear both;
+  }
+  .hero-spine-name {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 10.6rem;
+    top: 8.8rem;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    overflow: hidden;
+    font-size: 1.15rem;
+    font-weight: 800;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.9);
+    text-shadow: 0 0.1rem 0.6rem rgba(0, 0, 0, 0.85);
+  }
+  .hero-spine-name b {
+    font-weight: inherit;
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: 100%;
-    text-shadow: 2px 2px 4px hsla(var(--black-color-hsl), 1);
-  }
-  .banner, img {
-    animation: fadeIn ease .8s;
-    will-change: opacity;
+    max-height: 100%;
   }
 
-  @keyframes fadeIn {
+  /* Left stage column */
+  .hero-stagecol {
+    position: absolute;
+    top: calc(var(--titlebar-clearance, 4.2rem) + 0.8rem);
+    left: calc(var(--sidebar-minimised) + 3.4rem);
+    bottom: 3.6rem;
+    width: min(50rem, 42vw);
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: flex-start;
+    animation: heroRise 0.45s ease both;
+  }
+
+  .hero-logo-slot {
+    flex: 1 1 0;
+    min-height: 0;
+    width: 100%;
+    max-width: 47.6rem;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    margin-bottom: 2.4rem;
+  }
+  .hero-logo-hit {
+    flex: 0 1 auto;
+    min-height: 0;
+    max-width: 100%;
+    max-height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    overflow: visible;
+    cursor: pointer;
+    scale: 1 !important;
+    transform: none !important;
+  }
+  .hero-logo {
+    display: block;
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: min(20.4rem, 100%);
+    max-width: 100%;
+    width: auto;
+    object-fit: contain;
+    object-position: center bottom;
+    filter: drop-shadow(0 0.4rem 1.4rem rgba(0, 0, 0, 0.55));
+  }
+  .hero-logo-switchable {
+    transform: translateZ(0) scale(1);
+    transform-origin: center center;
+    backface-visibility: hidden;
+    will-change: transform;
+    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .hero-logo-hit:hover .hero-logo-switchable {
+      transform: translateZ(0) scale(1.025);
+    }
+  }
+  .hero-logo-hit:active .hero-logo-switchable {
+    transform: translateZ(0) scale(0.99);
+    transition-duration: 0.1s;
+  }
+  .hero-title-fallback {
+    flex-shrink: 0;
+    margin: 0 0 2.2rem;
+    font-size: clamp(3rem, 3.2vw, 4.6rem);
+    font-weight: 900;
+    line-height: 1.06;
+    max-width: 100%;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+
+  /* Byline metadata: single-baseline fact row + quiet uppercase kicker (genres) */
+  .hero-meta {
+    flex-shrink: 0;
+    width: 100%;
+    max-width: 47.6rem;
+    margin-bottom: 1.4rem;
+  }
+  /* Every item carries its separator in its own left padding; the row is pulled
+     left by that padding and clipped, so the first item of each wrapped line
+     never shows a separator. */
+  .hero-facts,
+  .hero-kicker {
+    --sep: 2.2rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    margin-left: calc(-1 * var(--sep));
+    clip-path: inset(0 0 0 var(--sep));
+  }
+  .fact {
+    position: relative;
+    padding-left: var(--sep);
+    white-space: nowrap;
+  }
+  .fact::before {
+    content: '';
+    position: absolute;
+    left: calc(var(--sep) / 2 - 0.15rem);
+    top: 50%;
+    width: 0.3rem;
+    height: 0.3rem;
+    margin-top: -0.15rem;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.28);
+  }
+  .hero-facts {
+    font-size: 1.55rem;
+    line-height: 2.6rem;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.66);
+  }
+  .fact-strong {
+    color: #fff;
+    font-weight: 700;
+  }
+  .fact-score {
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+  }
+  .fact-score :global(svg) {
+    margin-right: 0.5rem;
+    vertical-align: -0.08em;
+    color: rgba(255, 255, 255, 0.5);
+  }
+  .fact-tag {
+    display: inline-block;
+    padding: 0.25rem 0.5rem;
+    border-radius: 0.35rem;
+    font-size: 1.05rem;
+    font-weight: 800;
+    line-height: 1;
+    vertical-align: 0.15em;
+    background: rgba(255, 255, 255, 0.12);
+    color: rgba(255, 255, 255, 0.9);
+  }
+  .fact-live {
+    position: relative;
+    padding-left: 1.3rem;
+  }
+  .fact-live::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 50%;
+    width: 0.7rem;
+    height: 0.7rem;
+    margin-top: -0.35rem;
+    border-radius: 50%;
+    background: var(--success-color, #5dc648);
+  }
+  .hero-kicker {
+    font-size: 1.15rem;
+    line-height: 1.8rem;
+    font-weight: 800;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.5);
+  }
+  .hero-facts + .hero-kicker {
+    margin-top: 0.6rem;
+  }
+  .hero-kicker s {
+    text-decoration: none;
+    margin: 0 0.5em;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.3);
+  }
+
+  /* Synopsis */
+  .hero-desc {
+    flex-shrink: 0;
+    margin: 0 0 2.4rem;
+    max-width: 47.6rem;
+    font-size: 1.5rem;
+    line-height: 1.58;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.68);
+    display: -webkit-box;
+    -webkit-line-clamp: 4;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  /* Two plain actions, nothing else */
+  .hero-actions {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 1.3rem;
+  }
+  .hero-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 1.2rem;
+    height: 6rem;
+    padding: 0 3rem;
+    border: 0;
+    border-radius: 1rem;
+    cursor: pointer;
+    font-size: 1.85rem;
+    font-weight: 800;
+    line-height: 1;
+    letter-spacing: 0.005em;
+    white-space: nowrap;
+    scale: 1 !important;
+    transform: none !important;
+    transition: background 0.15s ease, opacity 0.15s ease;
+  }
+  .hero-btn-primary {
+    background: hsl(var(--white-color-hsl));
+    color: var(--dark-color, #17191c);
+    min-width: 22.8rem;
+  }
+  .hero-btn-primary:hover {
+    opacity: 0.9;
+  }
+  .hero-btn-secondary {
+    background: var(--dark-color-very-light, #25282d);
+    color: #fff;
+    min-width: 19.2rem;
+  }
+  .hero-btn-secondary:hover {
+    background: #2f333a;
+  }
+
+  .hero-btn:focus:not(:focus-visible),
+  .hero-spine:focus:not(:focus-visible),
+  .hero-logo-hit:focus:not(:focus-visible),
+  .mobile-dash:focus:not(:focus-visible) {
+    outline: none;
+    box-shadow: none;
+  }
+
+  .hero-mobile-scrim,
+  .hero-mobile-dashes {
+    display: none;
+  }
+
+  /* Medium desktop widths: tighten spine width and fact typography slightly */
+  @media (max-width: 1360px) {
+    .hero-split {
+      --spine-w: 4.2rem;
+    }
+    .hero-facts {
+      font-size: 1.45rem;
+      line-height: 2.4rem;
+    }
+    .hero-btn {
+      height: 5.4rem;
+      padding: 0 2.4rem;
+      font-size: 1.7rem;
+    }
+    .hero-btn-primary {
+      min-width: 20rem;
+    }
+    .hero-btn-secondary {
+      min-width: 17rem;
+    }
+  }
+  @media (max-width: 1080px) {
+    .hero-split {
+      --spine-w: 3.6rem;
+    }
+    .hero-picture {
+      left: 38vw;
+    }
+    .hero-stagecol {
+      left: calc(var(--sidebar-minimised) + 2.4rem);
+      width: min(44rem, 48vw);
+    }
+    .hero-spine-name {
+      font-size: 1rem;
+      letter-spacing: 0.12em;
+    }
+  }
+
+  /* Mobile / narrow viewports: full-bleed background + stacked bottom editorial block + dashes */
+  @media (max-width: 768px) {
+    .hero-picture {
+      left: 0;
+      -webkit-mask-image: none;
+      mask-image: none;
+    }
+    .hero-art {
+      right: 0;
+      -webkit-mask-image: none;
+      mask-image: none;
+    }
+    .hero-spines {
+      display: none;
+    }
+    .hero-mobile-scrim {
+      display: block;
+      position: absolute;
+      inset: 0;
+      z-index: 2;
+      pointer-events: none;
+      background: linear-gradient(
+        0deg,
+        var(--dark-color, #17191c) 0%,
+        rgba(23, 25, 28, 0.92) 34%,
+        rgba(23, 25, 28, 0.56) 62%,
+        rgba(23, 25, 28, 0.2) 100%
+      );
+    }
+    .hero-stagecol {
+      top: 6rem;
+      left: 1.8rem;
+      right: 1.8rem;
+      bottom: 1.8rem;
+      width: auto;
+    }
+    .hero-logo-slot {
+      max-width: 100%;
+      margin-bottom: 1.4rem;
+    }
+    .hero-logo {
+      max-height: min(11.6rem, 100%);
+    }
+    .hero-meta {
+      max-width: 100%;
+      margin-bottom: 1rem;
+    }
+    .hero-facts {
+      --sep: 1.8rem;
+      font-size: 1.35rem;
+      line-height: 2.2rem;
+      max-height: 4.4rem;
+      overflow: hidden;
+    }
+    .hero-kicker {
+      --sep: 1.8rem;
+      font-size: 1.05rem;
+      max-height: 1.8rem;
+      overflow: hidden;
+    }
+    .hero-facts + .hero-kicker {
+      margin-top: 0.4rem;
+    }
+    .hero-desc {
+      margin-bottom: 1.4rem;
+      font-size: 1.35rem;
+      -webkit-line-clamp: 3;
+    }
+    .hero-actions {
+      width: 100%;
+      gap: 1rem;
+    }
+    .hero-btn {
+      flex: 1 1 0;
+      min-width: 0;
+      height: 4.8rem;
+      padding: 0 1.4rem;
+      font-size: 1.5rem;
+    }
+    .hero-mobile-dashes {
+      flex-shrink: 0;
+      display: flex;
+      gap: 0.6rem;
+      width: 100%;
+      margin-top: 1.2rem;
+    }
+    /* The thin bar is drawn inside a taller button: a finger can hit it (a bare 0.3rem bar was 3 pixels tall on a phone). */
+    .mobile-dash {
+      position: relative;
+      flex: 1;
+      height: 2.4rem;
+      margin: -1.05rem 0;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      cursor: pointer;
+    }
+    .mobile-dash::before,
+    .mobile-dash.on i {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 1.05rem;
+      height: 0.3rem;
+      border-radius: 0.2rem;
+    }
+    .mobile-dash::before {
+      content: '';
+      background: rgba(255, 255, 255, 0.22);
+    }
+    .mobile-dash.on i {
+      background: #fff;
+      transform-origin: left;
+      animation: spineFill 15s linear both;
+    }
+  }
+  /* On a touch screen the slide bars take a finger-sized press (a touch button's 4.2rem) while the bar drawn stays the same: the
+     press area starts right under the buttons and reaches down. On a phone the bars sit 0.9rem higher, so that press area is
+     not cut off at the bottom of the banner (review of 4 Dec). */
+  @media (max-width: 768px) and (pointer: coarse) {
+    .mobile-dash {
+      height: var(--button-height, 4.2rem);
+      margin: -1.2rem 0 calc(1.5rem - var(--button-height, 4.2rem));
+    }
+    .mobile-dash::before,
+    .mobile-dash.on i {
+      top: 1.2rem;
+    }
+    .hero-mobile-dashes {
+      margin-bottom: calc(var(--button-height, 4.2rem) - 3.3rem);
+    }
+    /* On a phone the genre line may take a second line, breaking only between genres: each genre carries its "/" in its own
+       left padding, and the first genre of each line has it clipped off like the facts row above (review of 4 Dec). */
+    .hero-kicker {
+      max-height: 4rem;
+    }
+    .hero-kicker .fact {
+      display: flex;
+      flex-wrap: wrap;
+      padding-left: 0;
+    }
+    .hero-genre {
+      position: relative;
+      padding-left: var(--sep);
+    }
+    .hero-genre s {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: var(--sep);
+      margin: 0;
+      text-align: center;
+    }
+  }
+
+  /* The genre line and the side show names read on a phone and from the sofa: they were 9-10 pixels (review of 4 Dec). */
+  @media (pointer: coarse) {
+    .hero-kicker {
+      font-size: 1.3rem;
+      line-height: 2rem;
+    }
+    /* The side show names on a touch tablet or a sideways phone: 1.2rem was 10 pixels (review of 4 Dec). */
+    .hero-spine-name {
+      font-size: 1.3rem;
+    }
+  }
+  :global(:root.tv) .hero-kicker {
+    font-size: 1.35rem;
+    line-height: 2rem;
+  }
+  :global(:root.tv) .hero-spine-name {
+    font-size: 1.35rem;
+  }
+  @media (hover: none) and (pointer: none) {
+    .hero-kicker {
+      font-size: 1.35rem;
+      line-height: 2rem;
+    }
+    .hero-spine-name {
+      font-size: 1.35rem;
+    }
+  }
+
+  /* Held for the focus: the bars that count down to the next show stop too. */
+  .held .hero-spine-dash i,
+  .held .mobile-dash.on i {
+    animation-play-state: paused;
+  }
+  @keyframes spineFill {
+    from {
+      transform: scaleX(0);
+    }
+    to {
+      transform: scaleX(1);
+    }
+  }
+  @keyframes heroRise {
+    from {
+      opacity: 0;
+      transform: translateY(0.8rem);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes heroFadeIn {
     from {
       opacity: 0;
     }

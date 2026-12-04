@@ -3,8 +3,32 @@
   // of every download (by hand, from the release list, and AutoGrab's) and order the release list. Stored under settings.seasonal.
   import { toast } from 'svelte-sonner'
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
+  import SelectMenu from '@/components/SelectMenu.svelte'
   import { settings as settingsStore } from '@/modules/settings.js'
   import { DEFAULT_SEASONAL } from '@/modules/seasonal/defaults.js'
+
+  const RESOLUTION_OPTIONS = [
+    { value: '2160', label: '2160p' },
+    { value: '1080', label: '1080p' },
+    { value: '720', label: '720p' },
+    { value: '', label: 'Any' }
+  ]
+  const SIZE_OPTIONS = [
+    { value: 'standard', label: 'Standard, up to 1500 MB' },
+    { value: 'mini', label: 'Small, under 500 MB' },
+    { value: 'tiny', label: 'Tiny, under 300 MB' },
+    { value: 'huge', label: 'Highest quality, over 1500 MB' },
+    { value: '', label: 'No preference' }
+  ]
+  const GROUP_PRIORITY_OPTIONS = [
+    { value: 'ladder', label: 'Always wait' },
+    { value: 'equivalent', label: 'Prefer' }
+  ]
+  const UNTRUSTED_OPTIONS = [
+    { value: 'never', label: 'Never' },
+    { value: 'last', label: 'Only when nothing trusted exists' },
+    { value: 'allow', label: 'Allowed' }
+  ]
 
   /** @type {typeof import('@/modules/util.js').defaults & { seasonal?: import('@/modules/seasonal/types.js').SeasonalSettings }} */
   export let settings
@@ -42,36 +66,31 @@
 <h4 class="mb-10 font-weight-bold">Download choice</h4>
 <p class="text-muted mb-15 wm-1200">Which download of an episode Shiru takes, for you or automatically, and the order downloads are listed in.</p>
 <SettingCard title="Preferred resolution" description="The resolution automatic downloads look for first.">
-  <select
-    class="form-control bg-dark w-160 mw-full text-truncate"
+  <SelectMenu
+    variant="control"
+    class="bg-dark w-160 mw-full"
+    label="Preferred resolution"
+    options={RESOLUTION_OPTIONS}
     value={settings.seasonal.resolution}
     on:change={(e) => {
-      settings.seasonal.resolution = /** @type {any} */ (e.currentTarget.value)
+      settings.seasonal.resolution = /** @type {any} */ (e.detail)
       persist()
     }}
-  >
-    <option value="2160">2160p</option>
-    <option value="1080">1080p</option>
-    <option value="720">720p</option>
-    <option value="">Any</option>
-  </select>
+  />
 </SettingCard>
 
 <SettingCard title="Preferred download size" description="File size of one 24-minute episode. From a download that holds many episodes, only the episodes you take count. Other sizes are still downloaded when nothing else fits.">
-  <select
-    class="form-control bg-dark w-250 mw-full text-truncate"
+  <SelectMenu
+    variant="control"
+    class="bg-dark w-250 mw-full"
+    label="Preferred download size"
+    options={SIZE_OPTIONS}
     value={settings.seasonal.autoGrabSize || ''}
     on:change={(e) => {
-      settings.seasonal.autoGrabSize = /** @type {any} */ (e.currentTarget.value)
+      settings.seasonal.autoGrabSize = /** @type {any} */ (e.detail)
       persist()
     }}
-  >
-    <option value="standard">Standard, up to 1500 MB</option>
-    <option value="mini">Small, under 500 MB</option>
-    <option value="tiny">Tiny, under 300 MB</option>
-    <option value="huge">Highest quality, over 1500 MB</option>
-    <option value="">No preference</option>
-  </select>
+  />
 </SettingCard>
 
 <SettingCard
@@ -101,19 +120,18 @@
   <!-- Owner R334 / R495; "Group Order: One after another" folded in (R426): "Always wait" is the group ladder (only your groups),
        "Prefer" waits `lastGroupWaitMins` (default 1 hour) for the last group, then takes any good download. -->
   <div class="d-flex flex-wrap align-items-center">
-    <select
+    <SelectMenu
+      variant="control"
       id="group-priority-mode"
-      class="form-control bg-dark w-160 mw-full text-truncate"
-      aria-label="Last group"
+      class="bg-dark w-160 mw-full"
+      label="Last group"
+      options={GROUP_PRIORITY_OPTIONS}
       value={settings.seasonal.groupPriority || 'equivalent'}
       on:change={(e) => {
-        settings.seasonal.groupPriority = /** @type {any} */ (e.currentTarget.value)
+        settings.seasonal.groupPriority = /** @type {any} */ (e.detail)
         persist()
       }}
-    >
-      <option value="ladder">Always wait</option>
-      <option value="equivalent">Prefer</option>
-    </select>
+    />
     {#if (settings.seasonal.groupPriority || 'equivalent') !== 'ladder'}
       <label class="ml-15 mb-0 mr-10" for="last-group-wait">Wait</label>
       <div class="input-group w-150 mw-full">
@@ -214,19 +232,18 @@
     </div>
     <div class="field">
       <label class="field-label mb-0" for="seasonal-allow-untrusted">Untrusted downloads</label>
-      <select
-        class="form-control bg-dark w-full text-truncate"
+      <SelectMenu
+        variant="control"
+        class="bg-dark w-full"
         id="seasonal-allow-untrusted"
+        label="Untrusted downloads"
+        options={UNTRUSTED_OPTIONS}
         value={settings.seasonal.untrustedDownloads || 'last'}
         on:change={(e) => {
-          settings.seasonal.untrustedDownloads = /** @type {'allow' | 'last' | 'never'} */ (e.currentTarget.value)
+          settings.seasonal.untrustedDownloads = /** @type {'allow' | 'last' | 'never'} */ (e.detail)
           persist()
         }}
-      >
-        <option value="never">Never</option>
-        <option value="last">Only when nothing trusted exists</option>
-        <option value="allow">Allowed</option>
-      </select>
+      />
     </div>
   </div>
 </SettingCard>
@@ -268,5 +285,14 @@
   .field-label {
     font-size: 1.3rem;
     color: var(--dm-muted-text-color);
+  }
+  /* On a TV, read from the sofa, the labels at the TV's smallest text size (review of 4 Dec). */
+  :global(:root.tv) .field-label {
+    font-size: 1.35rem;
+  }
+  @media (hover: none) and (pointer: none) {
+    .field-label {
+      font-size: 1.35rem;
+    }
   }
 </style>

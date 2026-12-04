@@ -5,6 +5,26 @@
   import { homeRowTitle } from '@/modules/homeRowTitles.js'
   import { ArrowDownUp, Trash2 } from 'lucide-svelte'
   import CustomDropdown from '@/components/CustomDropdown.svelte'
+  import SelectMenu from '@/components/SelectMenu.svelte'
+
+  function getSortOptions (sectionTitle) {
+    const base = [
+      { value: 'N/A', label: '–', empty: true, hidden: true },
+      { value: 'TRENDING_DESC', label: 'Trending' },
+      { value: 'POPULARITY_DESC', label: 'Popularity' },
+      { value: 'TITLE_ROMAJI', label: 'Title' },
+      { value: 'SCORE_DESC', label: 'Score' },
+      { value: 'START_DATE_DESC', label: 'Release Date' }
+    ]
+    if (sectionTitle?.match(/(Continue Watching|(?:Re)?watching List|Completed List|Paused List|Planning List|Dropped List)/i)) {
+      if (sectionTitle.match(/Completed List/i)) base.push({ value: 'FINISHED_ON_DESC', label: 'Completed Date' })
+      if (!sectionTitle.match(/Planning List/i)) base.push({ value: 'STARTED_ON_DESC', label: 'Start Date' })
+      base.push({ value: 'UPDATED_TIME_DESC', label: 'Last Updated' })
+      if (!sectionTitle.match(/(Completed|Planning) List/i)) base.push({ value: 'PROGRESS_DESC', label: 'Your Progress' })
+      if (sectionTitle.match(/(Completed|Dropped) List/i)) base.push({ value: 'USER_SCORE_DESC', label: 'Your Score' })
+    }
+    return base
+  }
 
   $: allowedHomeSections = $sections.map(({ title, sort, format }) => [title, sort, format])
   export let homeSections
@@ -142,9 +162,9 @@
     <div class='input-group-prepend'>
       <span class='input-group-text d-flex align-items-center px-5'><ArrowDownUp size='1.8rem' /></span>
     </div>
-    <select class='form-control'></select>
-    <select class='form-control'></select>
-    <select class='form-control'></select>
+    <div class='form-control'></div>
+    <div class='form-control'></div>
+    <div class='form-control'></div>
     <div class='input-group-append'>
       <button type='button' class='btn btn-danger btn-square input-group-append px-5 d-flex align-items-center'><Trash2 size='1.8rem' /></button>
     </div>
@@ -152,14 +172,15 @@
 {/if}
 {#each homeSections as item, index}
   {#if index === 0}
-    <div class='d-flex mb-5 w-509 mw-full'>
+    <div class='d-flex mb-5 w-509 mw-full hs-head'>
       <div class='flex-shrink-1 w-150 font-size-16 text-center font-weight-bold' style='margin-left: 2.5rem'>Section</div>
       <div class='flex-shrink-1 w-150 font-size-16 text-center font-weight-bold'>Sort</div>
       <div class='flex-shrink-1 w-150 ml-10 font-size-16 text-center font-weight-bold'>Format</div>
       <div class='flex-shrink-1 font-size-16 text-center font-weight-bold' style='width: 3rem'>&nbsp;</div>
     </div>
   {/if}
-  <div class='d-flex mb-10 w-509 mw-full not-reactive' class:tp={draggingItem === item} role='menuitem' tabindex='-1'>
+  {#if allowedHomeSections.some(([title]) => title === item[0])}
+  <div class='d-flex mb-10 w-509 mw-full not-reactive hs-row' class:tp={draggingItem === item} role='menuitem' tabindex='-1'>
     <div class='input-group-prepend grab touch-none' class:tp={draggingItem === item} draggable='true' role='button' tabindex='0' data-drag-index={index} aria-label={controlDragging && draggingItemIndex === index ? 'Dragging. Use arrow keys to move, Space or Enter to drop, Escape to cancel' : 'Press Space or Enter to start dragging'}
          on:dragstart={({ clientY, target }) => { if (!SUPPORTS.isAndroid) { mouseYCoordinate = clientY; draggingItem = item; draggingItemIndex = index; distanceTopGrabbedVsPointer = target.offsetTop - clientY } }}
          on:drag={e => { if (e.clientY !== 0 && !SUPPORTS.isAndroid) { mouseYCoordinate = clampYCoordinate(e.clientY); hoveredItemIndex = calculateHoverIndexFromY(e.clientY) } }}
@@ -173,48 +194,36 @@
         <ArrowDownUp size='1.8rem' />
       </span>
     </div>
-    <div class='position-relative flex-shrink-1 w-170 mw-full'>
-      <select class='form-control flex-shrink-1 bg-dark fix-border text-truncate w-full' on:change={(event) => { if (event.target.value !== homeSections[index][0]) homeSections[index] = allowedHomeSections.find(([title]) => title === event.target.value) }} bind:value={homeSections[index][0]}>
-        {#each allowedHomeSections as section}
-          {#if !homeSections.some(([title]) => title === section[0]) || homeSections[index][0] === section[0]}
-            <option value={section[0]}>{homeRowTitle(section[0])}</option>
-          {/if}
-        {/each}
-      </select>
+    <div class='position-relative flex-shrink-1 w-170 mw-full hs-section'>
+      <SelectMenu
+        variant='control'
+        class='flex-shrink-1 bg-dark fix-border w-full'
+        label='Section'
+        options={allowedHomeSections.filter((section) => !homeSections.some(([title]) => title === section[0]) || homeSections[index][0] === section[0]).map((section) => ({ value: section[0], label: homeRowTitle(section[0]) }))}
+        value={homeSections[index][0]}
+        on:change={(event) => { if (event.detail !== homeSections[index][0]) homeSections[index] = allowedHomeSections.find(([title]) => title === event.detail) }}
+      />
     </div>
-    <div class='position-relative flex-shrink-1 w-150 bg-dark mw-full'>
+    <div class='position-relative flex-shrink-1 w-150 bg-dark mw-full hs-sort'>
       {(homeSections[index][1]?.includes('N/A') && homeSections[index][1] !== 'N/A') ? (homeSections[index][1] = 'N/A') : ''} <!-- hack because shit be weird sometimes -->
-      <select class='form-control bg-dark fix-border text-truncate' bind:value={homeSections[index][1]} disabled={homeSections[index][1]?.includes('N/A')}>
-        <option value='N/A' selected hidden>–</option>
-        <option value='TRENDING_DESC'>Trending</option>
-        <option value='POPULARITY_DESC'>Popularity</option>
-        <option value='TITLE_ROMAJI'>Title</option>
-        <option value='SCORE_DESC'>Score</option>
-        <option value='START_DATE_DESC'>Release Date</option>
-        {#if homeSections[index][0].match(/(Continue Watching|(?:Re)?watching List|Completed List|Paused List|Planning List|Dropped List)/i)}
-          {#if homeSections[index][0].match(/Completed List/i)}
-            <option value='FINISHED_ON_DESC'>Completed Date</option>
-          {/if}
-          {#if !homeSections[index][0].match(/Planning List/i)}
-            <option value='STARTED_ON_DESC'>Start Date</option>
-          {/if}
-          <option value='UPDATED_TIME_DESC'>Last Updated</option>
-          {#if !homeSections[index][0].match(/(Completed|Planning) List/i)}
-            <option value='PROGRESS_DESC'>Your Progress</option>
-          {/if}
-          {#if homeSections[index][0].match(/(Completed|Dropped) List/i)}
-            <option value='USER_SCORE_DESC'>Your Score</option>
-          {/if}
-        {/if}
-      </select>
+      <SelectMenu
+        variant='control'
+        class='bg-dark fix-border w-full'
+        label='Sort'
+        placeholder='–'
+        options={getSortOptions(homeSections[index][0])}
+        bind:value={homeSections[index][1]}
+        disabled={homeSections[index][1]?.includes('N/A')}
+      />
     </div>
-    <div class='position-relative flex-shrink-1 w-150 bg-dark'>
-      <CustomDropdown id={`format-hs-${index}`} options={{ TV: 'TV Show', MOVIE: 'Movie', TV_SHORT: 'TV Short', SPECIAL: 'Special', OVA: 'OVA', ONA: 'ONA' }} bind:value={homeSections[index][2]} disabled={homeSections[index][2]?.includes('N/A')}/>
+    <div class='position-relative flex-shrink-1 w-150 bg-dark hs-format'>
+      <CustomDropdown id={`format-hs-${index}`} options={{ TV: 'TV Show', MOVIE: 'Movie', TV_SHORT: 'TV Short', SPECIAL: 'Special', OVA: 'OVA', ONA: 'ONA' }} placeholder='Any format' bind:value={homeSections[index][2]} disabled={homeSections[index][2]?.includes('N/A')}/>
     </div>
-    <div class='input-group-append'>
+    <div class='input-group-append hs-del'>
       <button type='button' use:click={() => { homeSections.splice(index, 1); homeSections = homeSections }} class='btn btn-danger btn-square input-group-append px-5 d-flex align-items-center'><Trash2 size='1.8rem' /></button>
     </div>
   </div>
+  {/if}
 {/each}
 <button type='button' class='btn btn-primary d-flex align-items-center justify-content-center' disabled={allowedHomeSections.every(([title]) => homeSections.some(([existingTitle]) => existingTitle === title))} use:click={() => { const remainingSections = allowedHomeSections.filter(([title]) => !homeSections.some(([existingTitle]) => existingTitle === title)); if (remainingSections.length > 0) homeSections = [...homeSections, remainingSections[Math.floor(Math.random() * remainingSections.length)]] }}><span>Add Section</span></button>
 
@@ -222,7 +231,7 @@
   .w-509 {
     width: 50.9rem;
   }
-  .fix-border {
+  :global(.fix-border) {
     border-radius: 0 !important;
   }
   .ghost {
@@ -233,5 +242,35 @@
   }
   .tp {
     opacity: 0;
+  }
+  /* A phone: each section on two lines, the section and its delete button on the first, sort and format side by side on the second;
+     the desktop's four columns ran past a 360-pixel screen and cut Format to one letter (look of 3 Dec). The column names go, each
+     menu says what it is. */
+  @media (max-width: 575px) {
+    .hs-head {
+      display: none !important;
+    }
+    .hs-row {
+      flex-wrap: wrap;
+      row-gap: 0.4rem;
+    }
+    /* The section menu claims most of the first line, so sort and format wrap together to the second instead of all four
+       sharing one line and squeezing the section menu to nothing (review of 3 Dec). */
+    .hs-section {
+      order: 1;
+      flex: 1 1 65%;
+      width: auto !important;
+      min-width: 0;
+    }
+    .hs-del {
+      order: 2;
+    }
+    .hs-sort,
+    .hs-format {
+      order: 3;
+      flex: 1 1 40%;
+      width: auto !important;
+      min-width: 0;
+    }
   }
 </style>

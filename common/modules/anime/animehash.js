@@ -9,6 +9,8 @@ import { markedWrong } from '@/modules/library/wrongEpisode.js'
 
 // The cache is structured as an array of objects with the following properties: { hash, mediaId, episodeRange: { first, last }, episode, season, parseObject, files: [{ mediaId, episodeRange: { first, last }, episode, season, parseObject, fileHash, cachedAt, updatedAt, locked, failed, seasonalRuntimeVerified }], cachedAt, updatedAt, locked, failed }
 const hashes = writable(cache.getEntry(caches.HISTORY, 'animeResolvedHash') || [])
+/** Increments whenever animehash history changes so UI caches (e.g. EpisodeList) invalidate reliably. */
+export const animeHashVersion = writable(0)
 // Persisted seasonal rows describe a past proof.  Only this renderer session has received a
 // live worker `File#done` event, so strict AutoGrab lookups require this volatile witness (or
 // an explicit user lock) instead of trusting a stale cache after files were moved/deleted.
@@ -40,8 +42,121 @@ export function clearSeasonalRuntimeProofs (hash) {
   clearLiveSeasonalMappingsForHash(hash)
 }
 
-function write (data) {
+// Secondary O(1) indexes over `hashes.value` so getHash/getId/setHash/provenFileHash avoid
+// linear scans across the entire resolved-hash history.
+let indexedHashesRef = null
+let indexedHashesLen = -1
+/** @type {Map<string, any>} */
+let byHashIndex = new Map()
+/** @type {Map<string, any>} */
+let byFileHashIndex = new Map()
+/** @type {Map<any, Set<any>>} */
+let byMediaIndex = new Map()
+
+function indexMediaEntry (mediaId, entry) {
+  if (mediaId == null) return
+  let bucket = byMediaIndex.get(mediaId)
+  if (!bucket) {
+    bucket = new Set()
+    byMediaIndex.set(mediaId, bucket)
+  }
+  bucket.add(entry)
+}
+
+function rebuildHashIndexes (list = hashes.value) {
+  byHashIndex = new Map()
+  byFileHashIndex = new Map()
+  byMediaIndex = new Map()
+  if (Array.isArray(list)) {
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i]
+      if (!item) continue
+      const h = typeof item.hash === 'string' ? item.hash.toLowerCase() : ''
+      if (h && !byHashIndex.has(h)) byHashIndex.set(h, item)
+      indexMediaEntry(item.mediaId, item)
+      if (Array.isArray(item.files)) {
+        for (let j = 0; j < item.files.length; j++) {
+          const f = item.files[j]
+          if (!f) continue
+          const fh = typeof f.fileHash === 'string' ? f.fileHash.toLowerCase() : ''
+          if (fh && !byFileHashIndex.has(fh)) byFileHashIndex.set(fh, item)
+          indexMediaEntry(f.mediaId, item)
+        }
+      }
+    }
+  }
+  indexedHashesRef = list
+  indexedHashesLen = Array.isArray(list) ? list.length : -1
+}
+
+function ensureHashIndexes () {
+  const list = hashes.value
+  if (list !== indexedHashesRef || (Array.isArray(list) ? list.length : -1) !== indexedHashesLen) {
+    rebuildHashIndexes(list)
+  }
+}
+
+function unindexMediaEntryIfUnused (mediaId, entry) {
+  if (mediaId == null) return
+  if (entry.mediaId === mediaId) return
+  if (Array.isArray(entry.files) && entry.files.some(f => f && f.mediaId === mediaId)) return
+  const bucket = byMediaIndex.get(mediaId)
+  if (bucket) {
+    bucket.delete(entry)
+    if (bucket.size === 0) byMediaIndex.delete(mediaId)
+  }
+}
+
+function indexSingleEntry (entry) {
+  if (!entry) return
+  const h = typeof entry.hash === 'string' ? entry.hash.toLowerCase() : ''
+  if (h && !byHashIndex.has(h)) byHashIndex.set(h, entry)
+  indexMediaEntry(entry.mediaId, entry)
+  if (Array.isArray(entry.files)) {
+    for (let j = 0; j < entry.files.length; j++) {
+      const f = entry.files[j]
+      if (!f) continue
+      const fh = typeof f.fileHash === 'string' ? f.fileHash.toLowerCase() : ''
+      if (fh && !byFileHashIndex.has(fh)) byFileHashIndex.set(fh, entry)
+      indexMediaEntry(f.mediaId, entry)
+    }
+  }
+}
+
+function write (data, skipRebuild = false) {
+    if (!skipRebuild) rebuildHashIndexes(data)
+    else {
+      indexedHashesRef = data
+      indexedHashesLen = Array.isArray(data) ? data.length : -1
+    }
+    animeHashVersion.value = (animeHashVersion.value || 0) + 1
     cache.setEntry(caches.HISTORY, 'animeResolvedHash', data)
+}
+
+// Memoize the 4 active-torrent hash sets across getHash() calls when the torrent store references are unchanged.
+let cachedTorrentSets = null
+function getActiveTorrentHashSets () {
+  const loadedVal = loadedTorrent.value
+  const seedingVal = seedingTorrents.value
+  const stagingVal = stagingTorrents.value
+  const completedVal = completedTorrents.value
+  if (
+    cachedTorrentSets &&
+    cachedTorrentSets.loadedVal === loadedVal &&
+    cachedTorrentSets.seedingVal === seedingVal &&
+    cachedTorrentSets.stagingVal === stagingVal &&
+    cachedTorrentSets.completedVal === completedVal
+  ) {
+    return cachedTorrentSets
+  }
+  const lower = (hash) => typeof hash === 'string' ? hash.toLowerCase() : hash
+  const loadedHash = lower(loadedVal?.infoHash)
+  const seedingHashes = new Set((seedingVal || []).map(torrent => lower(torrent.infoHash)).filter(Boolean))
+  const stagingHashes = new Set((stagingVal || []).map(torrent => lower(torrent.infoHash)).filter(Boolean))
+  const completedHashes = new Set((completedVal || []).map(torrent => lower(torrent.infoHash)).filter(Boolean))
+  const availableHashes = new Set([...completedHashes, ...stagingHashes, ...seedingHashes, loadedHash].filter(Boolean))
+  cachedTorrentSets = { loadedVal, seedingVal, stagingVal, completedVal, loadedHash, seedingHashes, stagingHashes, completedHashes, availableHashes }
+  return cachedTorrentSets
 }
 
 function pushFiles(files, data) {
@@ -61,11 +176,18 @@ function pushFiles(files, data) {
 }
 
 export function setHash(hash, data) {
-    const existing = hashes.value.find(item => equalsIgnoreCase(item.hash, hash))
+    ensureHashIndexes()
+    const lowerHash = typeof hash === 'string' ? hash.toLowerCase() : ''
+    const existing = lowerHash ? byHashIndex.get(lowerHash) : hashes.value.find(item => equalsIgnoreCase(item.hash, hash))
     if (existing) {
+        const prevRootMediaId = existing.mediaId
+        let prevFileMediaId
+        let addedFileHash = null
+        let indexedFileMediaId
         if (data.fileHash) {
             const files = existing.files || []
             const existingFile = files.find(item => equalsIgnoreCase(item.fileHash, data.fileHash))
+            prevFileMediaId = existingFile?.mediaId
             const protectedRuntimeProof = !!(existingFile?.seasonalRuntimeVerified && !data.locked && !data.seasonalRuntimeVerified)
             // A runtime-verifed seasonal child is stricter evidence than the filename parser.
             // Keep it stable across MediaHandler rescans; a user-locked correction remains the
@@ -92,7 +214,12 @@ export function setHash(hash, data) {
                 if (!data.episode && existingFile.episode) delete existingFile.episode
                 if (!data.season && existingFile.season) delete existingFile.season
                 if (!data.episodeRange && existingFile.episodeRange) delete existingFile.episodeRange
-            } else pushFiles(files, data)
+                indexedFileMediaId = existingFile.mediaId
+            } else {
+                pushFiles(files, data)
+                addedFileHash = typeof data.fileHash === 'string' ? data.fileHash.toLowerCase() : ''
+                indexedFileMediaId = data.mediaId
+            }
             existing.files = files
             if (!protectedRuntimeProof && (!data.failed || data.locked)) {
                 // One file's mapping must not move the whole torrent: re-pointing a pack's file to
@@ -121,10 +248,15 @@ export function setHash(hash, data) {
             if (!data.season && existing.season) delete existing.season
             if (!data.episodeRange && existing.episodeRange) delete existing.episodeRange
         }
+        if (addedFileHash && !byFileHashIndex.has(addedFileHash)) byFileHashIndex.set(addedFileHash, existing)
+        indexMediaEntry(existing.mediaId, existing)
+        if (indexedFileMediaId !== undefined) indexMediaEntry(indexedFileMediaId, existing)
+        if (prevRootMediaId !== existing.mediaId) unindexMediaEntryIfUnused(prevRootMediaId, existing)
+        if (prevFileMediaId !== undefined && prevFileMediaId !== indexedFileMediaId) unindexMediaEntryIfUnused(prevFileMediaId, existing)
     } else {
         const files = []
         if (data.fileHash) pushFiles(files, data)
-        hashes.value.push({
+        const created = {
             hash,
             // A first file mapping on a staged pack (the user re-pointing one file to an OVA) must
             // not name the whole torrent after that file: its unmapped files keep the staged entry.
@@ -142,9 +274,11 @@ export function setHash(hash, data) {
             cachedAt: Date.now(),
             updatedAt: Date.now(),
             files
-        })
+        }
+        hashes.value.push(created)
+        indexSingleEntry(created)
     }
-    write(hashes.value)
+    write(hashes.value, true)
 }
 
 function normalizedSeasonalFileMapping (value) {
@@ -189,7 +323,8 @@ export function replaceSeasonalFileMappings (hash, mappings) {
   }
   for (const fileHash of conflicting) byFileHash.delete(fileHash)
 
-  let existing = hashes.value.find((item) => String(item?.hash || '').toLowerCase() === normalizedHash)
+  ensureHashIndexes()
+  let existing = byHashIndex.get(normalizedHash)
   const previousFiles = Array.isArray(existing?.files) ? existing.files : []
   const lockedFileHashes = new Set(previousFiles.filter((file) => file?.locked).map((file) => file.fileHash))
   const accepted = [...byFileHash.values()].filter((mapping) => !lockedFileHashes.has(mapping.fileHash))
@@ -246,7 +381,8 @@ export function replaceSeasonalFileMappings (hash, mappings) {
 export function provenFileHash (hash, mediaId, episode) {
   const wanted = String(hash || '').trim().toLowerCase()
   if (!wanted) return null
-  const item = hashes.value.find((entry) => String(entry?.hash || '').toLowerCase() === wanted)
+  ensureHashIndexes()
+  const item = byHashIndex.get(wanted)
   return provenFileOf(item?.files, mediaId, episode)?.fileHash || null
 }
 
@@ -266,26 +402,28 @@ export const provenFileAtPath = (diskPath) => provenFileLookup()(diskPath)
  * @returns {boolean} whether a guess was dropped
  */
 export function dropRefutedPlayGuess (hash, videoCount) {
-  const item = hashes.value.find((entry) => equalsIgnoreCase(entry.hash, hash))
+  ensureHashIndexes()
+  const lowerHash = typeof hash === 'string' ? hash.toLowerCase() : ''
+  const item = lowerHash ? byHashIndex.get(lowerHash) : hashes.value.find((entry) => equalsIgnoreCase(entry.hash, hash))
   if (!item || !playGuessRefuted(item, item.files, videoCount)) return false
   delete item.episode
   delete item.episodeRange
   item.updatedAt = Date.now()
-  write(hashes.value)
+  write(hashes.value, true)
   return true
 }
 
 export function getHash(mediaId, data, ignoreCached = false, ignoreExpiry = false, allHashes = false) {
+  ensureHashIndexes()
+  const candidates = byMediaIndex.get(mediaId)
+  if (!candidates || candidates.size === 0) return allHashes ? [] : null
   const fileOnly = !!data?.fileOnly
   const seasonalRuntimeVerifiedOnly = !!data?.seasonalRuntimeVerifiedOnly
   const requestedEpisode = Number.isFinite(Number(data?.episode)) ? Number(data.episode) : data?.episode
   // Hashes are compared without regard to the case of their letters (the original app's e248ea73).
   const lower = (hash) => typeof hash === 'string' ? hash.toLowerCase() : hash
-  const loadedHash = lower(loadedTorrent.value?.infoHash)
-  const seedingHashes = new Set(seedingTorrents.value.map(torrent => lower(torrent.infoHash)).filter(Boolean))
-  const stagingHashes = new Set(stagingTorrents.value.map(torrent => lower(torrent.infoHash)).filter(Boolean))
-  const completedHashes = new Set(completedTorrents.value.map(torrent => lower(torrent.infoHash)).filter(Boolean))
-  const availableHashes = ignoreCached ? null : new Set([...completedHashes, ...stagingHashes, ...seedingHashes, loadedHash].filter(Boolean))
+  const { loadedHash, seedingHashes, stagingHashes, completedHashes, availableHashes: activeHashes } = getActiveTorrentHashSets()
+  const availableHashes = ignoreCached ? null : activeHashes
   const getPriority = (hash) => {
     if (equalsIgnoreCase(hash, loadedHash)) return 0
     if (seedingHashes.has(lower(hash))) return 1
@@ -295,20 +433,26 @@ export function getHash(mediaId, data, ignoreCached = false, ignoreExpiry = fals
   }
 
   const foundHashes = []
+  const now = Date.now()
   const cacheDuration = cache.getMedia(mediaId)?.status === 'FINISHED' ? 7 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000
-  const filtered = ignoreCached ? hashes.value : hashes.value.filter(item => availableHashes.has(lower(item.hash)) || (item.files?.length && item.files.some(file => availableHashes.has(lower(file.fileHash)))))
+  const filtered = []
+  for (const item of candidates) {
+    if (ignoreCached || availableHashes.has(lower(item.hash)) || (item.files?.length && item.files.some(file => availableHashes.has(lower(file.fileHash))))) {
+      filtered.push(item)
+    }
+  }
   for (const item of filtered) {
     let matchFound = false
     // A torrent root and the historical "semi file" form only prove a swarm association.
     // AutoGrab's strict lookup must use an actual child record, optionally one verified by
     // the runtime oracle (or explicitly locked by the user), so a shared parent pack cannot
     // stand in for every episode it happens to contain.
-    if (!fileOnly && !seasonalRuntimeVerifiedOnly && item.mediaId === mediaId && item.episode === requestedEpisode && (item.parseObject || data?.client) && (ignoreExpiry || item.locked || (item.updatedAt >= Date.now() - cacheDuration))) matchFound = true // Root match
+    if (!fileOnly && !seasonalRuntimeVerifiedOnly && item.mediaId === mediaId && item.episode === requestedEpisode && (item.parseObject || data?.client) && (ignoreExpiry || item.locked || (item.updatedAt >= now - cacheDuration))) matchFound = true // Root match
     else if (Array.isArray(item.files) && item.files?.length) {
       const semiMatch = !fileOnly && !seasonalRuntimeVerifiedOnly
         ? item.files.find(file => item.mediaId === mediaId && file.episode === requestedEpisode && (item.parseObject || data?.client)) // Semi file-level match: item-level mediaId
         : null
-      if (semiMatch && (ignoreExpiry || item.locked || (item.updatedAt >= Date.now() - cacheDuration))) matchFound = true
+      if (semiMatch && (ignoreExpiry || item.locked || (item.updatedAt >= now - cacheDuration))) matchFound = true
       else {
         const fullMatch = item.files.find(file =>
           file.mediaId === mediaId &&
@@ -319,9 +463,9 @@ export function getHash(mediaId, data, ignoreCached = false, ignoreExpiry = fals
           ))
         ) // Full file-level match: file-level mediaId
         // A proven joined file's record does not go stale (`keptPastExpiry`).
-        if (fullMatch && (ignoreExpiry || fullMatch.locked || keptPastExpiry(fullMatch) || (fullMatch.updatedAt >= Date.now() - cacheDuration))) matchFound = true
+        if (fullMatch && (ignoreExpiry || fullMatch.locked || keptPastExpiry(fullMatch) || (fullMatch.updatedAt >= now - cacheDuration))) matchFound = true
       }
-    } else if (!fileOnly && !seasonalRuntimeVerifiedOnly && data?.batchGuess && item.mediaId === mediaId && !item.episode && item.episode !== 0 && (item.parseObject || data?.client) && (ignoreExpiry || item.locked || (item.updatedAt >= Date.now() - cacheDuration))) matchFound = true
+    } else if (!fileOnly && !seasonalRuntimeVerifiedOnly && data?.batchGuess && item.mediaId === mediaId && !item.episode && item.episode !== 0 && (item.parseObject || data?.client) && (ignoreExpiry || item.locked || (item.updatedAt >= now - cacheDuration))) matchFound = true
     // A download the viewer marked as not this episode ("Wrong episode", library/wrongEpisode.js) is not this episode's.
     if (matchFound && !markedWrong(item.hash, mediaId, requestedEpisode)) foundHashes.push(item.hash)
   }
@@ -332,7 +476,9 @@ export function getHash(mediaId, data, ignoreCached = false, ignoreExpiry = fals
 }
 
 export function getId(hash, data, ignoreExpiry = false) {
-    const item = hashes.value.find(entry => equalsIgnoreCase(entry.hash, hash) || entry.files?.some(file => equalsIgnoreCase(file.fileHash, hash)))
+    ensureHashIndexes()
+    const lowerHash = typeof hash === 'string' ? hash.toLowerCase() : ''
+    const item = lowerHash ? (byHashIndex.get(lowerHash) || byFileHashIndex.get(lowerHash)) : hashes.value.find(entry => equalsIgnoreCase(entry.hash, hash) || entry.files?.some(file => equalsIgnoreCase(file.fileHash, hash)))
     if (!item) return null
     if (!data.fileHash && (ignoreExpiry || item.locked || (item.updatedAt >= Date.now() - (cache.getMedia(item.mediaId)?.status === 'FINISHED' ? 7 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000)))) return item // No fileHash: use top-level match
     else if (Array.isArray(item.files)) { // fileHash exists: try to find matching file

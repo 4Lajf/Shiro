@@ -14,6 +14,7 @@ const torrentDefaults = {
   complete: noopVoid,
   unload: noopVoid,
   untrack: noopVoid,
+  untrackMany: noopVoid,
   pause: noopVoid,
   resume: noopVoid,
   setPriority: noopVoid,
@@ -37,6 +38,7 @@ const torrentDefaults = {
   onAndroidExternal: noopVoid,
   onLoaded: noopVoid,
   onUntrack: noopVoid,
+  onUntrackMany: noopVoid,
   onAway: noopVoid,
   onStage: noopVoid,
   onSeed: noopVoid,
@@ -63,11 +65,18 @@ const commonDefaults = {
   openURI: noopAsyncVoid,
   /** MyAnimeList's trailers for an anime (`showVideos.js` `parseMalTrailers`, read by the main process); none without one. */
   malTrailers: async () => [],
+  /** AnimeThemes openings & endings for an anime (`animeThemes.js`, read by the main process); none without one. */
+  animeThemes: async () => [],
   /** MyAnimeList's own episode page in Jikan's shape (`malEpisodePage.js`, read by the main process); none without one. */
   malEpisodes: async () => null,
   /** Syoboi Calendar's programmes for some titles (`syoboiPrograms.js`, read by the main process); none without one. */
   syoboiPrograms: async () => null,
+  /** Desktop Electron main-process CORS-free fetch proxy for extension workers (null on Android/web). */
+  extensionFetch: null,
   pickFile: noopAsyncString,
+  pickVideoFile: async () => ({ cancelled: true }),
+  openLocalVideo: async () => ({ ok: false, error: 'Desktop only' }),
+  openDroppedVideo: async () => ({ ok: false, error: 'Desktop only' }),
   pickFolder: noopAsyncString,
   listVideoFiles: async () => ({ files: [], errors: [] }),
   watchLibraryFolders: async () => 0,
@@ -140,6 +149,22 @@ const electronDefaults = {
   onSelectContextText: noopVoid,
   getYouTube: async () => 'https://www.youtube-nocookie.com'
 }
+const localIndexDefaults = {
+  supported: false,
+  getStatus: async () => ({ supported: false, running: false, seedReady: false, seedEpisodes: 0, config: { enabled: false } }),
+  detectNetwork: async () => ({ tailscaleIp: null, tailscaleInterface: null, lanIp: null, lanInterface: null }),
+  syncExtension: async () => false,
+  configure: async () => ({ supported: false, running: false, error: 'Desktop only' }),
+  start: async () => ({ supported: false, running: false, error: 'Desktop only' }),
+  stop: async () => ({ supported: false, running: false }),
+  refreshSeed: async () => ({ supported: false, running: false }),
+  cancelImport: async () => false,
+  sendBuildUpdate: noopVoid,
+  sendBuildResult: noopVoid,
+  onStatus: () => noopVoid,
+  onProgress: () => noopVoid,
+  onBuildRequest: () => noopVoid
+}
 /**
  * A system's bridge with every member the app calls: what the system does not expose is the stand-in from above (it does
  * nothing). The bridges were taken whole, so one member missing on one system was a call of `undefined`: on Android the
@@ -152,3 +177,4 @@ export const TORRENT = filled(window.torrent, torrentDefaults)
 export const COMMON = filled(window.common, commonDefaults)
 export const ANDROID = filled(window.android, androidDefaults)
 export const ELECTRON = filled(window.electron, electronDefaults)
+export const LOCAL_INDEX = filled(window.localIndex, localIndexDefaults)

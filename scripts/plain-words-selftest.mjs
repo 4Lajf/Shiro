@@ -90,7 +90,7 @@ for (const raw of ['amenzb daily NZB download limit reached; Shiru waits for 00:
   assert.equal(plainUsenetError(raw), "Today's limit for that Usenet site is used up. Try again tomorrow, or choose another download.")
 }
 assert.notEqual(plainUsenetError('SABnzbd rejected NZB'), plainUsenetError('amenzb daily NZB download limit reached; Shiru waits for 00:00 UTC'))
-for (const raw of ['Could not reach syncplay.pl:8997 — check firewall or try another server', 'Could not reach a:1 (ETIMEDOUT) — port may be blocked',
+for (const raw of ['Could not reach syncplay.pl:8997. Check firewall or try another server.', 'Could not reach a:1 (ETIMEDOUT). Port may be blocked.',
   'Syncplay handshake timed out (TLS/Hello)', 'Host is required', 'Room is required', 'Connection closed', 'read ECONNRESET']) {
   const line = plainSyncplayError(raw)
   assert.ok(line && !TECHNICAL.test(line) && !/tls|hello|handshake|econn|etimedout/i.test(line), `syncplay "${raw}" -> "${line}"`)

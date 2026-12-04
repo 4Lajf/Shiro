@@ -1,5 +1,6 @@
 package watch.shiru;
 
+import android.app.UiModeManager;
 import android.os.Bundle;
 import android.view.View;
 import android.webkit.WebSettings;
@@ -60,6 +61,9 @@ public class MainActivity extends BridgeActivity {
    * as CSS variables so the UI can respond to them appropriately.
    */
   private void setupWebViewInsets() {
+    // A TV (Android's own TV mode): the page is sized and ringed for a remote (css.css :root.tv).
+    UiModeManager uiModeManager = (UiModeManager) getSystemService(UI_MODE_SERVICE);
+    final boolean isTv = uiModeManager != null && uiModeManager.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION;
     ViewCompat.setOnApplyWindowInsetsListener((View) getBridge().getWebView().getParent(), (view, insets) -> {
       Insets imeInsets = insets.getInsets(WindowInsetsCompat.Type.ime());
       boolean keyboardVisible = insets.isVisible(WindowInsetsCompat.Type.ime());
@@ -80,6 +84,7 @@ public class MainActivity extends BridgeActivity {
               "  document.documentElement.style.setProperty('--navigation-inset-right', '" + navBarRight + "px');" +
               "  document.documentElement.style.setProperty('--navigation-inset-bottom', '" + bottom + "px');" +
               "  document.documentElement.style.setProperty('--gesture-inset-bottom', '" + gestureBottom + "px');" +
+              (isTv ? "  document.documentElement.classList.add('tv');" : "") +
           "}", null
       );
 

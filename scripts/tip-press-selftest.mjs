@@ -2,13 +2,14 @@
 // When a click, a tap or Enter shows a hover text (common/modules/lib/tipPress.js): plain text and icons yes, controls and
 // clickable rows no, and where there is no hover a plain one is put in the focus order.
 import assert from 'node:assert/strict'
-import { actsOnClick, keyShowsTip, needsFocusStop, ownsItsClick, CONTROLS } from '../common/modules/lib/tipPress.js'
+import { actsOnClick, keyShowsTip, needsFocusStop, ownsItsClick, holdsControl, CONTROLS, FOCUS_STOP } from '../common/modules/lib/tipPress.js'
+import { findTipOwner, focusTipSpot, shownTipText, TITLE_STASH } from '../common/modules/lib/hoverTip.js'
 
 /**
  * A stand-in element: its own tag and attributes, its ancestors, the cursor it shows. `closest` and `matches` answer for the
  * selector lists tipPress.js uses (tags, roles, contenteditable), which is all it asks of an element.
  */
-function el ({ tag = 'div', attrs = {}, parents = [], cursor = 'auto' } = {}) {
+function el ({ tag = 'div', attrs = {}, parents = [], children = [], cursor = 'auto' } = {}) {
   const one = (node, simple) => {
     const m = /^([a-z]+)?(?:\[([a-z-]+)(?:="([^"]*)")?\])?$/.exec(simple.trim())
     if (!m) throw new Error(`selector not understood by the stand-in: ${simple}`)
@@ -24,7 +25,10 @@ function el ({ tag = 'div', attrs = {}, parents = [], cursor = 'auto' } = {}) {
     cursor,
     matches: (selector) => matchesAny(self, selector),
     closest: (selector) => [self, ...parents].find((node) => matchesAny(node, selector)) || null,
-    hasAttribute: (name) => name in attrs
+    hasAttribute: (name) => name in attrs,
+    // What it holds, as the browser would answer: the matching ones, each with its tag and attributes.
+    querySelectorAll: (selector) => children.filter((node) => matchesAny(node, selector))
+      .map((node) => ({ tagName: node.tag.toUpperCase(), getAttribute: (name) => (name in node.attrs ? node.attrs[name] : null) }))
   }
 }
 const cursorOf = (node) => node.cursor
@@ -73,7 +77,61 @@ assert.equal(needsFocusStop(el({ tag: 'span', attrs: { title: 'x' }, parents: [p
 for (const tag of ['iframe', 'img', 'svg', 'video']) assert.equal(needsFocusStop(el({ tag, attrs: { title: 'x' } }), { noHover: true }), false, tag)
 assert.equal(needsFocusStop(null, { noHover: true }), false)
 
+// 4. A titled wrapper around a control is no stop of its own: the remote lands on the control and its Enter is the control's
+// (review of 4 Dec: Downloads "Sort downloads", the release window's "Episode" and "Refresh", "Stop preferring <group>").
+const wrapper = (...children) => el({ tag: 'div', attrs: { title: 'x' }, children })
+assert.equal(needsFocusStop(wrapper(p('button')), { noHover: true }), false, 'Refresh: the button inside is the stop')
+assert.equal(needsFocusStop(wrapper(p('svg'), p('input', { type: 'number' })), { noHover: true }), false, 'Episode: the number box is the stop')
+assert.equal(needsFocusStop(wrapper(p('svg'), p('div', { role: 'button', tabindex: '0' })), { noHover: true }), false, 'Sort downloads: the menu button is the stop')
+assert.equal(needsFocusStop(wrapper(p('a', { href: '#x' })), { noHover: true }), false)
+assert.equal(needsFocusStop(wrapper(p('select')), { noHover: true }), false)
+assert.equal(needsFocusStop(wrapper(p('textarea')), { noHover: true }), false)
+assert.equal(needsFocusStop(wrapper(p('div', { tabindex: '0' })), { noHover: true }), false, 'anything placed in the focus order')
+assert.equal(needsFocusStop(wrapper(p('span'), p('svg')), { noHover: true }), true, 'only words and an icon: still a stop')
+assert.equal(needsFocusStop(wrapper(p('button', { tabindex: '-1' })), { noHover: true }), true, 'a control out of the focus order does not count')
+assert.equal(needsFocusStop(wrapper(p('input', { type: 'hidden' })), { noHover: true }), true, 'a hidden input does not count')
+assert.equal(needsFocusStop(wrapper(p('label')), { noHover: true }), true, 'a label is only words')
+assert.equal(needsFocusStop(wrapper(p('span', { tabindex: '0', [FOCUS_STOP]: '' })), { noHover: true }), true, 'plain text given a stop by the tips does not count')
+assert.equal(needsFocusStop(wrapper(p('button')), { noHover: false }), false, 'a desktop: unchanged')
+assert.equal(holdsControl(wrapper(p('button'))), true)
+assert.equal(holdsControl(wrapper()), false)
+assert.equal(holdsControl(null), false)
+// Focus or a held press on the control inside finds the wrapper's words by walking up to it (installTitleTips).
+const node = (attrs, parentElement = null, text = '') => ({ attrs, parentElement, textContent: text, getAttribute: (n) => (n in attrs ? attrs[n] : null), hasAttribute: (n) => n in attrs, querySelectorAll: () => [] })
+const sortWrap = node({ [TITLE_STASH]: 'Sort downloads' }, null, 'Newest')
+assert.equal(findTipOwner(node({ type: 'button' }, sortWrap, 'Newest'), { checkOverflow: () => false }), sortWrap, 'the sort menu button shows "Sort downloads"')
+
+// 5. A tip shown by focus or a key: under the element, above it when there is no room below, never beside it on its row.
+const view = { width: 960, height: 540 }
+const box = { width: 120, height: 30 }
+assert.deepEqual(focusTipSpot(box, { left: 100, top: 100, bottom: 140 }, view, 8), { left: 100, top: 148 }, 'room below: under it, as before')
+// The TV player's Fullscreen button in the bottom-right corner: above it, kept on screen, not on its row over Popout and More.
+const full = { left: 900, top: 490, bottom: 530 }
+const spot = focusTipSpot(box, full, view, 8)
+assert.equal(spot.top, full.top - 8 - box.height, 'above the button')
+assert.ok(spot.top + box.height <= full.top, 'clear of the button row')
+assert.equal(spot.left, view.width - 8 - box.width, 'moved left only as far as the screen needs')
+assert.ok(spot.left >= 8)
+assert.equal(focusTipSpot({ width: 2000, height: 30 }, { left: 10, top: 10, bottom: 20 }, view, 8).left, 8, 'wider than the screen: from its left edge')
+
+// 6. A key letter at the end of a hover text is left out on a TV only; the words are kept everywhere else.
+assert.equal(shownTipText('Fullscreen [F]', true), 'Fullscreen')
+assert.equal(shownTipText('Popout Window [P]', true), 'Popout Window')
+assert.equal(shownTipText('Last [B]', true), 'Last')
+assert.equal(shownTipText('Fullscreen [F]', false), 'Fullscreen [F]', 'a PC shows it whole')
+assert.equal(shownTipText('Seek [Shift+Right]', true), 'Seek')
+assert.equal(shownTipText('Batch [1-12] of the season', true), 'Batch [1-12] of the season', 'only at the end')
+assert.equal(shownTipText('[F]', true), '[F]', 'nothing left: kept as it is')
+assert.equal(shownTipText('', true), '')
+// Only key names are dropped: a release name's tags at its end stay (review of 4 Dec).
+assert.equal(shownTipText('[SubsPlease] Sousou no Frieren - 01 (1080p) [F02B9CEE]', true), '[SubsPlease] Sousou no Frieren - 01 (1080p) [F02B9CEE]')
+assert.equal(shownTipText('[G] Show - 05 [NZB]', true), '[G] Show - 05 [NZB]')
+assert.equal(shownTipText('X - 05 [1080p][HEVC]', true), 'X - 05 [1080p][HEVC]')
+assert.equal(shownTipText('Show - 05 [V2]', true), 'Show - 05 [V2]')
+assert.equal(shownTipText('Play/Pause [Space]', true), 'Play/Pause')
+assert.equal(shownTipText('Keybinds [`]', true), 'Keybinds')
+
 // The stand-in understands every selector in the list (a new one must be added to it, or this test says nothing about it).
 for (const s of CONTROLS.split(',')) assert.doesNotThrow(() => el().matches(s), s)
 
-console.log('tip-press selftest: ok (click, keys, focus order)')
+console.log('tip-press selftest: ok (click, keys, focus order, wrappers, focus tip spot, TV key hints)')

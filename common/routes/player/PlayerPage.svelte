@@ -9,7 +9,7 @@
   import { malEpisode } from '@/modules/episodes.js'
   import { durationMap, getMediaMaxEp } from '@/modules/anime/anime.js'
   import { lastEpisodePlaying } from '@/modules/anime/joinedFile.js'
-  import { createEventDispatcher, onMount } from 'svelte'
+  import { createEventDispatcher, onDestroy, onMount } from 'svelte'
   import Subtitles from '@/modules/player/subtitles.js'
   import PiP from '@/modules/player/pip.js'
   import HoldSpeed from '@/modules/player/holdspeed.js'
@@ -28,34 +28,263 @@
   import Spinner from '@/components/Spinner.svelte'
   import Helper from '@/modules/providers/helper.js'
 
-  import { syncplayEmitter as w2gEmitter, syncplayState as state, reportLocalPlayer, reportFile, isLoadedTorrentComplete } from '@/modules/syncplay/session.js'
+  import { syncplayEmitter as w2gEmitter, syncplayState as state, syncplayGuard, reportLocalPlayer, forceReportPlaystate, reportPlayerPosition, reportFile, clearSyncplayFile, pushSyncplayOsd, setSyncplayReady, setSyncplayPlaylistIndex, playEpisodeInShiru, pickLocalVideoInShiru, openDroppedVideoInShiru, isLoadedTorrentComplete, setSyncplayPipActive, onSyncplayPlayerUnload } from '@/modules/syncplay/session.js'
+  import { collectLocalEpisodes, findBestLocalMatch, isSameEpisodeFile, decideNextPlaylistStep, decideMetadataSync } from '@/modules/syncplay/episodeMatch.js'
+  import { libraryDiskMap } from '@/modules/library/diskMap.js'
+  import SyncplayOverlay from '@/routes/player/components/SyncplayOverlay.svelte'
+  import OnlineLobbyPanel from '@/routes/player/components/OnlineLobbyPanel.svelte'
   // The online lobby (upstream's Watch Together, back beside Syncplay: owner 2026-11-10 "we can have both").
-  import { w2gEmitter as lobbyEmitter, state as lobbyState } from '@/routes/w2g/WatchTogetherPage.svelte'
+  import { w2gEmitter as lobbyEmitter, state as lobbyState, invite as inviteLobby } from '@/routes/w2g/WatchTogetherPage.svelte'
   import ManagerModal from '@/modals/manager/ManagerModal.svelte'
   import Keybinds, { loadWithDefaults, condition } from 'svelte-keybinds'
   import { SUPPORTS } from '@/modules/support.js'
   import 'rvfc-polyfill'
   import { ELECTRON, ANDROID, TORRENT } from '@/modules/bridge.js'
-  import { unload, loadedTorrent } from '@/modules/torrent.js'
-  import { Settings, Gauge, Timer, X, Minus, Captions, CaptionsOff, CircleHelp, Contrast, FastForward, Keyboard, EllipsisVertical, SquareArrowOutUpRight, List, Eye, FilePlus2, ListMusic, ListVideo, Maximize, Minimize, Pause, PictureInPicture, PictureInPicture2, Play, Proportions, RefreshCcw, Rewind, RotateCcw, RotateCw, ScreenShare, SkipBack, SkipForward, Volume1, Volume2, VolumeX, SlidersVertical, SquarePen, Milestone, ClockArrowDown, ClockArrowUp, Info } from 'lucide-svelte'
+  import { unload, loadedTorrent, completedTorrents, seedingTorrents } from '@/modules/torrent.js'
+  import { Settings, Gauge, Timer, X, Minus, Captions, CaptionsOff, CircleHelp, Contrast, FastForward, Keyboard, EllipsisVertical, SquareArrowOutUpRight, List, Eye, FilePlus2, ListMusic, ListVideo, Maximize, Minimize, Pause, PictureInPicture, PictureInPicture2, Play, Proportions, RefreshCcw, Rewind, RotateCcw, RotateCw, ScreenShare, SkipBack, SkipForward, Volume1, Volume2, VolumeX, SlidersVertical, SquarePen, Milestone, ClockArrowDown, ClockArrowUp, Info, Users, CheckCircle2, XCircle, FolderOpen, Library, PanelRight, Film, Search, UserPlus } from 'lucide-svelte'
   import Debug from 'debug'
   const debug = Debug('ui:player')
 
   const emit = createEventDispatcher()
 
-  w2gEmitter.addEventListener('playerupdate', ({ detail }) => {
-    if (detail.doSeek || Math.abs((Number(detail.time) || 0) - currentTime) > 0.5) {
-      currentTime = detail.time
+  let syncplayDrawerOpen = false
+  let syncplayUnread = 0
+  let prevSyncplayActive = false
+  let lobbyPanelOpen = false
+  let lobbyUnread = 0
+  let prevLobbyActive = false
+  let playerDragDepth = 0
+  let emptyLibraryOpen = false
+  let emptyLibraryQuery = ''
+  let openingEmptyFile = false
+  let metadataLoadedFor = null
+  let lastAnnouncedFileKey = ''
+  let lastSyncplayEpisodeName = ''
+  $: syncplayActive = !!$state?.connected || !!$state?.reconnecting
+  $: syncplayReady = $state?.isReady === true
+  $: lobbyActive = !!$lobbyState
+  $: emptyWatchStage = !miniplayer && !current && !src && (syncplayActive || lobbyActive)
+  $: if (syncplayActive && !prevSyncplayActive) {
+    syncplayDrawerOpen = true
+  }
+  $: prevSyncplayActive = syncplayActive
+  $: if (lobbyActive && !prevLobbyActive) {
+    lobbyPanelOpen = true
+  }
+  $: prevLobbyActive = lobbyActive
+  $: if (!syncplayActive) {
+    lastAnnouncedFileKey = ''
+    lastSyncplayEpisodeName = ''
+    emptyLibraryOpen = false
+    playerDragDepth = 0
+  }
+  $: if (syncplayActive && playbackRate !== 1) {
+    playbackRate = 1
+    if (video) video.defaultPlaybackRate = 1
+  }
+  $: emptyLocalEpisodes = emptyWatchStage && syncplayActive
+    ? collectLocalEpisodes({
+        diskMap: $libraryDiskMap,
+        completedTorrents: $completedTorrents,
+        seedingTorrents: $seedingTorrents,
+        mediaCache: $mediaCache
+      })
+    : []
+  $: filteredEmptyLibrary = (() => {
+    const q = emptyLibraryQuery.trim().toLowerCase()
+    const list = q
+      ? emptyLocalEpisodes.filter((item) => item.name.toLowerCase().includes(q) || (item.title && item.title.toLowerCase().includes(q)))
+      : emptyLocalEpisodes
+    return list.slice(0, 30)
+  })()
+  $: emptyPeerMatch = (() => {
+    if (!emptyWatchStage || !syncplayActive || !emptyLocalEpisodes.length) return null
+    for (const [name, info] of Object.entries($state?.users || {})) {
+      if (name === $state?.username) continue
+      const userRoom = typeof info?.room === 'string' ? info.room : info?.room?.name
+      if (userRoom && userRoom !== $state?.room) continue
+      const peerFile = info?.file?.name || ''
+      if (!peerFile) continue
+      const hit = findBestLocalMatch(peerFile, emptyLocalEpisodes, Number(info?.file?.size) || 0)
+      if (hit?.candidate) return { candidate: hit.candidate, label: `${name} is watching` }
+    }
+    return null
+  })()
+
+  async function toggleSyncplayReady () {
+    if (!$state?.connected) return
+    const res = await setSyncplayReady(!syncplayReady)
+    if (!res?.ok) toast.error(res?.error || 'Could not update readiness')
+  }
+
+  async function handleEmptyPickVideo () {
+    if (openingEmptyFile) return
+    openingEmptyFile = true
+    try {
+      const res = await pickLocalVideoInShiru({ navigate: false })
+      if (!res?.ok && !res?.cancelled) toast.error(res?.error || 'Could not open video file')
+    } finally {
+      openingEmptyFile = false
+    }
+  }
+
+  async function handleEmptyOpenCandidate (candidate) {
+    if (!candidate || openingEmptyFile) return
+    openingEmptyFile = true
+    try {
+      const res = await playEpisodeInShiru(candidate, { navigate: false })
+      if (!res?.ok) toast.error(res?.error || 'Could not open episode')
+      else emptyLibraryOpen = false
+    } finally {
+      openingEmptyFile = false
+    }
+  }
+
+  function formatSyncClock (sec) {
+    const total = Math.max(0, Math.floor(Number(sec) || 0))
+    const h = Math.floor(total / 3600)
+    const m = Math.floor((total % 3600) / 60)
+    const s = total % 60
+    return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`
+  }
+
+  let followingPlaylistSwitch = false
+  let queuedPlaylistDetail = null
+  let lastPlaylistSwitchAt = 0
+  let openingPlaylistTarget = ''
+
+  function applySyncplayPlaystate (detail) {
+    if (!detail || !current || !src || !video || video.readyState < 1) return
+    if (detail.driftOnly && (buffering || syncplayGuard.isBusy())) return
+    const rawTarget = Math.max(0, Number(detail.time) || 0)
+    const dur = Number.isFinite(video.duration) && video.duration > 1 ? video.duration : 0
+    const nextPaused = !!detail.paused
+
+    // Briefly ignore a faster peer's reset-to-0:00 pause right during a shared-playlist binge switch (~5s window)
+    // so our still-finishing old episode doesn't jump to 0:00 before we follow, without blocking later genuine restarts.
+    if (nextPaused && rawTarget <= 1 && detail.setBy && detail.setBy !== $state?.username) {
+      if (followingPlaylistSwitch || (lastPlaylistSwitchAt > 0 && (Date.now() - lastPlaylistSwitchAt) < 5_000)) {
+        return
+      }
+    }
+
+    // Read live video.currentTime directly so Syncplay drift thresholds stay exact even between 4Hz timeupdate ticks.
+    const liveTime = Number(video?.currentTime ?? currentTime) || 0
+
+    // If we are in the final ~1.5s of playback and a peer pauses at EOF without seeking,
+    // let our playback finish naturally so `ended` triggers `tryPlayNext` instead of trapping us before EOF.
+    if (!video.paused && nextPaused && !detail.doSeek && dur > 5 && liveTime >= dur - 1.5 && rawTarget >= dur - 2.5) {
+      return
+    }
+
+    const maxTarget = dur > 1 ? Math.max(0, dur - 0.5) : rawTarget
+    const target = Math.min(rawTarget, maxTarget)
+    const nearEndAtSameSpot = dur > 5 && liveTime >= dur - 1.5 && rawTarget >= dur - 1.5
+    const minGap = detail.doSeek ? 0.5 : 1.0
+    const willSeek = !nearEndAtSameSpot && Math.abs(target - liveTime) > minGap && syncplayGuard.shouldSeek(liveTime, target)
+    const pauseWillChange = video.paused !== nextPaused
+    syncplayGuard.noteRemoteApply({
+      willSeek,
+      targetTime: target,
+      ...(pauseWillChange ? { paused: nextPaused } : {})
+    })
+    if (willSeek) {
+      currentTime = target
+      targetTime = target
+      if (Number.isFinite(target)) {
+        try { video.currentTime = target } catch (_) {}
+      }
+    }
+    paused = nextPaused
+    if (paused) {
+      try { video.pause() } catch (_) {}
+    } else {
+      try { video.play()?.catch?.(() => {}) } catch (_) {}
+    }
+  }
+
+  function onSyncplayPlayerUpdate ({ detail }) {
+    applySyncplayPlaystate(detail)
+  }
+
+  async function onSyncplayPlaylistIndex ({ detail }) {
+    if (!detail || detail.isSelf || !detail.filename || !$state?.connected || !current) return
+    lastPlaylistSwitchAt = Date.now()
+    if (followingPlaylistSwitch) {
+      queuedPlaylistDetail = detail
+      return
+    }
+    if (current?.name && isSameEpisodeFile(detail.filename, current.name)) return
+    if (openingPlaylistTarget && isSameEpisodeFile(detail.filename, openingPlaylistTarget)) return
+    const catalog = collectLocalEpisodes({
+      diskMap: $libraryDiskMap,
+      completedTorrents: $completedTorrents,
+      seedingTorrents: $seedingTorrents,
+      mediaCache: $mediaCache
+    })
+    const matched = findBestLocalMatch(detail.filename, catalog, 0, { minScore: 80 })
+    if (!matched?.candidate) {
+      pushSyncplayOsd(`${detail.user} switched playlist to ${detail.filename}`, 'file')
+      return
+    }
+    followingPlaylistSwitch = true
+    openingPlaylistTarget = detail.filename
+    try {
+      const openRes = await playEpisodeInShiru(matched.candidate, { navigate: false, noPicker: true })
+      if (openRes?.ok) {
+        pushSyncplayOsd(`${detail.user} switched to ${matched.candidate.name}`, 'file')
+      } else {
+        openingPlaylistTarget = ''
+        pushSyncplayOsd(`${detail.user} switched playlist to ${detail.filename} (open it from Syncplay room)`, 'file')
+      }
+    } finally {
+      followingPlaylistSwitch = false
+      if (queuedPlaylistDetail) {
+        const next = queuedPlaylistDetail
+        queuedPlaylistDetail = null
+        onSyncplayPlaylistIndex({ detail: next })
+      }
+    }
+  }
+
+  const onLobbyPlayerUpdate = ({ detail }) => {
+    currentTime = detail.time
+    if (video && Number.isFinite(detail.time)) {
+      try { video.currentTime = detail.time } catch (_) {}
     }
     paused = detail.paused
-  })
-
-  lobbyEmitter.addEventListener('playerupdate', ({ detail }) => {
-    currentTime = detail.time
-    paused = detail.paused
-  })
-  lobbyEmitter.addEventListener('setindex', ({ detail }) => {
+  }
+  const onLobbySetIndex = ({ detail }) => {
     playFile(detail)
+  }
+  w2gEmitter.addEventListener('playerupdate', onSyncplayPlayerUpdate)
+  w2gEmitter.addEventListener('playlistindex', onSyncplayPlaylistIndex)
+  lobbyEmitter.addEventListener('playerupdate', onLobbyPlayerUpdate)
+  lobbyEmitter.addEventListener('setindex', onLobbySetIndex)
+  onDestroy(() => {
+    w2gEmitter.removeEventListener('playerupdate', onSyncplayPlayerUpdate)
+    w2gEmitter.removeEventListener('playlistindex', onSyncplayPlaylistIndex)
+    lobbyEmitter.removeEventListener('playerupdate', onLobbyPlayerUpdate)
+    lobbyEmitter.removeEventListener('setindex', onLobbySetIndex)
+    window.removeEventListener('fileEdit', onFileEdit)
+    document.removeEventListener('fullscreenchange', onFullscreenChange)
+    clearInterval(progressSaveInterval)
+    clearTimeout(immerseTimeout)
+    clearTimeout(immerseMicroTimer)
+    if (deband) {
+      deband.destroy()
+      deband.canvas?.remove()
+      deband = null
+    }
+    if (subs) {
+      subs.destroy()
+      subs = null
+    }
+    if (chapters) {
+      chapters.destroy()
+      chapters = null
+    }
+    thumbnails.clear()
   })
 
   export function playFile (file) {
@@ -63,21 +292,87 @@
     else handleCurrent(file)
   }
 
+  function syncplayAnnounceFile () {
+    if (!syncplayActive || !current || metadataLoadedFor !== current) return
+    const isLocalFile = !!current?.localFile
+    if (!isLocalFile && !isLoadedTorrentComplete()) return
+    const dur = Number.isFinite(video?.duration) && video.duration > 1 ? video.duration : (Number.isFinite(duration) && duration > 1 ? duration : 0)
+    if (!video || video.readyState < 1 || dur <= 1) return
+    const name = current?.name || media?.title || loadedTorrent.value?.name || 'episode'
+    const size = Number(current?.size) || Number(current?.length) || Number(loadedTorrent.value?.size) || Number(loadedTorrent.value?.length) || Number(loadedTorrent.value?.files?.[0]?.length) || 0
+    const key = `${name}|${Math.round(dur)}|${size}`
+    if (key === lastAnnouncedFileKey) return
+    lastAnnouncedFileKey = key
+    if (!lastSyncplayEpisodeName && current?.name) lastSyncplayEpisodeName = current.name
+    reportFile({ name, duration: dur, size }, { allowLocal: isLocalFile })
+  }
+
+  // Announce an already-open episode on connect/reconnect, or once a downloading torrent finishes (deduped via lastAnnouncedFileKey).
+  $: if (syncplayActive && current && metadataLoadedFor === current && ($loadedTorrent || $completedTorrents || $seedingTorrents)) {
+    syncplayAnnounceFile()
+  }
+
+  function syncplayOnMetadata () {
+    metadataLoadedFor = current
+    if (!syncplayActive) return
+    syncplayAnnounceFile()
+    const ps = $state?.playstate
+    const currentName = current?.name || ''
+    const dur = Number.isFinite(video?.duration) && video.duration > 1 ? video.duration : 0
+    const prevEpisode = lastSyncplayEpisodeName
+    lastSyncplayEpisodeName = currentName
+    const decision = decideMetadataSync({
+      currentName,
+      prevEpisode,
+      duration: dur,
+      playstate: ps,
+      users: $state?.users || {},
+      selfUsername: $state?.username || '',
+      room: $state?.room || ''
+    })
+    if (!decision) return
+
+    applySyncplayPlaystate({
+      time: decision.targetTime,
+      paused: decision.paused
+    })
+    if (decision.forceResetRoom) {
+      forceReportPlaystate({ time: 0, paused: true, doSeek: true })
+    }
+    if (decision.paused) {
+      pushSyncplayOsd(`Synced to room (paused at ${formatSyncClock(decision.targetTime)})`, 'sync')
+    }
+  }
+
+  function syncplayTimeTick () {
+    if (!$state?.connected || !current || metadataLoadedFor !== current || !video || video.readyState < 1 || buffering || syncplayGuard.isBusy()) return
+    reportPlayerPosition({ time: currentTime, paused })
+  }
+
   function updatew2g (e) {
     saveAnimeProgress()
     const doSeek = e?.type === 'seeked'
-    reportLocalPlayer({ time: currentTime, paused, doSeek })
-    lobbyEmitter.dispatchEvent(new CustomEvent('player', { detail: { time: Math.floor(currentTime), paused } }))
-    if (isLoadedTorrentComplete() && duration > 0) {
-      const name = media?.title || loadedTorrent.value?.name || 'episode'
-      const size = Number(loadedTorrent.value?.length) || Number(loadedTorrent.value?.files?.[0]?.length) || 0
-      reportFile({ name, duration, size })
+    const evtPaused = e?.type === 'pause' ? true : (e?.type === 'play' ? false : paused)
+    const isEofPause = e?.type === 'pause' && (video?.ended || (Number.isFinite(video?.duration) && video.duration > 5 && currentTime >= video.duration - 1.0))
+    if (current && src && metadataLoadedFor === current && !isEofPause) {
+      const reported = reportLocalPlayer({ type: e?.type, time: currentTime, paused: evtPaused, doSeek })
+      if (reported && e?.type === 'play' && $state?.connected) {
+        const unreadyPeer = Object.entries($state.users || {}).some(([name, info]) => {
+          if (name === $state.username) return false
+          const userRoom = typeof info?.room === 'string' ? info.room : info?.room?.name
+          return (!userRoom || userRoom === $state.room) && info?.isReady === false
+        })
+        if (unreadyPeer) pushSyncplayOsd('Not everyone is ready yet', 'unready')
+      }
     }
+    lobbyEmitter.dispatchEvent(new CustomEvent('player', { detail: { time: Math.floor(currentTime), paused } }))
+    syncplayAnnounceFile()
   }
 
   export let miniplayer = false
   $: viewAnime = $modal[modal.ANIME_DETAILS]
-  $condition = () => SUPPORTS.keybinds && $page === page.PLAYER && (((!miniplayer && (!$modal || !modal.length) && !document.querySelector('.modal.show') && (!SUPPORTS.isAndroid || immersed))) || viewAnime)
+  // Not while a Watch Together or Syncplay panel has focus: its arrow keys move between its controls, not seek (look of 3 Dec).
+  $condition = () => SUPPORTS.keybinds && $page === page.PLAYER && document.activeElement?.tagName !== 'INPUT' && document.activeElement?.tagName !== 'TEXTAREA' && !document.activeElement?.closest?.('.wt-side-panel') && (((!miniplayer && (!$modal || !modal.length) && !document.querySelector('.modal.show') && (!SUPPORTS.isAndroid || immersed))) || viewAnime)
 
   export let files = []
   export let playableFiles = []
@@ -106,7 +401,7 @@
   let playbackRate = 1
   let externalPlayerReady = false
   let launchedExternal = false
-  $: externalPlayback = ($settings.enableExternal || launchedExternal) && (SUPPORTS.isAndroid || $settings.playerPath)
+  $: externalPlayback = !syncplayActive && ($settings.enableExternal || launchedExternal) && (SUPPORTS.isAndroid || $settings.playerPath)
   $: safeduration = externalPlayback ? ((current?.media?.media?.duration || (current?.media?.media?.format && durationMap[current?.media?.media?.format]) || 24) * 60) : (isFinite(duration) ? duration : currentTime)
   $: {
     if (hidden) setDiscordRPC(media, video?.currentTime)
@@ -123,20 +418,22 @@
 
   let pip = false
   $: pip = $pictureInPicture
+  $: setSyncplayPipActive(pip)
   $: if (!pip && $pictureInPicture) pictureInPicture.setActive(false)
   function togglePopout () {
     pictureInPicture.togglePopout()
     pip = pictureInPicture.active
   }
 
-  window.addEventListener('fileEdit', () => {
+  function onFileEdit () {
     if (current) {
       debug('Detected a user update to the parsed file(s), now updating the media...')
       const index = videos.indexOf(current)
       updateCurrent({ detail: current })
       current = videos[index]
     }
-  })
+  }
+  window.addEventListener('fileEdit', onFileEdit)
 
   function dismissErrorToasts () {
     for (const id of errorToasts) toast.dismiss(id)
@@ -195,7 +492,7 @@
 
   // document.fullscreenElement isn't reactive
   let orientationLockable = true // might as well stop trying to lock the orientation when the device doesn't support it.
-  document.addEventListener('fullscreenchange', () => {
+  function onFullscreenChange () {
     isFullscreen = !!document.fullscreenElement
     if (document.fullscreenElement) {
       if (SUPPORTS.isAndroid) window.AndroidFullScreen?.immersiveMode()
@@ -207,7 +504,8 @@
       }
       if (orientationLockable) screen.orientation.unlock()
     }
-  })
+  }
+  document.addEventListener('fullscreenchange', onFullscreenChange)
 
   function handleHeaders (tracksChanged = false) {
     subHeaders = subs?.headers
@@ -226,11 +524,17 @@
     } else {
       dismissErrorToasts()
       holdSpeed.reset()
+      syncplayGuard.setScrubbing(false)
+      if (syncplayActive) syncplayGuard.suppressLocal(500)
       src = ''
       buffering = true
       current = null
+      metadataLoadedFor = null
+      lastAnnouncedFileKey = ''
+      duration = 0
       currentTime = 0
       targetTime = 0
+      clearSyncplayFile()
       if (subs) {
         subs.destroy()
         subs = null
@@ -239,6 +543,7 @@
         chapters.destroy()
         chapters = null
       }
+      thumbnails.clear()
     }
   }
 
@@ -259,18 +564,27 @@
       deband = null
     }
   }
-  $: loadDeband($settings.playerDeband, video)
+  // Only allocate the WebGL VideoDeband context while an in-app video stream is actually active.
+  $: loadDeband($settings.playerDeband && Boolean(src) && !externalPlayback, video)
 
   async function handleCurrent (file) {
     dismissErrorToasts()
     holdSpeed.reset()
+    if (syncplayActive) {
+      openingPlaylistTarget = ''
+      syncplayGuard.reset()
+      syncplayGuard.suppressLocal(800)
+    }
     paused = true
     canPlay = false
+    duration = 0
+    metadataLoadedFor = null
     video?.pause?.()
     externalPlayerReady = false
     showBuffering()
     if (file) {
       thumbnails.clear()
+      buffer = file.localFile ? 100 : 0
       currentTime = 0
       targetTime = 0
       skipNextProgress = false
@@ -293,26 +607,22 @@
 
   async function setCurrent (file, launchExternal = false) {
     if ((externalPlayback || launchExternal) && document.fullscreenElement) document.exitFullscreen()
-    if (!externalPlayback) {
+    const useExternal = !syncplayActive && (settings.value.enableExternal || launchExternal)
+    launchedExternal = !syncplayActive && launchExternal
+    if (!externalPlayback && !launchedExternal) {
+      // Attach chapters, subtitles, and worker Metadata BEFORE loading video bytes so local MKV opening cues are never dropped.
+      chapters = new Chapters()
+      subs = new Subtitles(video, files, current, handleHeaders)
+      TORRENT.setPlayback(file, useExternal)
       src = file.url
       if (!launchExternal) {
         video.load()
         await loadAnimeProgress()
       } else video.load()
-    } else externalPlaying = false
-    if (current !== file) return
-    emit('current', current) // #handleCurrent in MediaHandler TODO: Change this...
-    paused = true
-    if (!launchExternal) {
-      currentTime = 0
-      targetTime = 0
-    }
-    launchedExternal = launchExternal
-    if (!externalPlayback && !launchExternal) {
-      chapters = new Chapters()
+      if (current !== file) return
       if (video.readyState >= 1) chapters.load(current, safeduration)
-      subs = new Subtitles(video, files, current, handleHeaders)
     } else {
+      externalPlaying = false
       TORRENT.onExternalReady(() => {
         if (current !== file) return
         hideBuffering()
@@ -321,16 +631,65 @@
           if (current === file && externalPlayerReady && !externalPlaying) autoPlay()
         }, 1_500)
       })
+      TORRENT.setPlayback(file, useExternal)
     }
-    TORRENT.setPlayback(file, settings.value.enableExternal || launchExternal)
+    if (current !== file) return
+    emit('current', current) // #handleCurrent in MediaHandler TODO: Change this...
+    if (!syncplayActive && metadataLoadedFor !== file) {
+      paused = true
+      if (!launchExternal) {
+        currentTime = 0
+        targetTime = 0
+      }
+    }
   }
 
   export let media
 
-  $: checkAvail(media, current)
+  $: checkAvail(media, current, syncplayActive, $state?.playlist, $state?.playlistIndex)
+  const SYNCPLAY_DROP_VIDEO_RX = /\.(mkv|mp4|webm|avi|mov|m4v|ts|m2ts|wmv|flv)$/i
+  function onPlayerDragEnter (e) {
+    if (!syncplayActive || SUPPORTS.isAndroid) return
+    if (!Array.from(e?.dataTransfer?.types || []).includes('Files')) return
+    e.preventDefault()
+    playerDragDepth += 1
+  }
+  function onPlayerDragOver (e) {
+    if (!syncplayActive || SUPPORTS.isAndroid) return
+    if (!Array.from(e?.dataTransfer?.types || []).includes('Files')) return
+    e.preventDefault()
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+  }
+  function onPlayerDragLeave (e) {
+    if (!Array.from(e?.dataTransfer?.types || []).includes('Files')) return
+    playerDragDepth = Math.max(0, playerDragDepth - 1)
+  }
+  async function onPlayerDrop (e) {
+    playerDragDepth = 0
+    if (!syncplayActive || SUPPORTS.isAndroid) return
+    const files = Array.from(e?.dataTransfer?.files || [])
+    if (!files.length) return
+    e.preventDefault()
+    const videoFile = files.find((f) => SYNCPLAY_DROP_VIDEO_RX.test(f?.name || ''))
+    if (!videoFile) {
+      toast.error('Drop a video file (.mkv, .mp4, .webm, etc.).')
+      return
+    }
+    const res = await openDroppedVideoInShiru(videoFile, { navigate: false })
+    if (!res?.ok) {
+      toast.error(res?.error || 'Could not open dropped video file')
+    }
+  }
+
   let hasNext = false
   let hasLast = false
-  function checkAvail (media, current) {
+  function checkAvail (media, current, inSyncplay = syncplayActive, spPlaylist = $state?.playlist, spIndex = $state?.playlistIndex) {
+    if (inSyncplay) {
+      const step = decideNextPlaylistStep({ currentName: current?.name || '', playlist: spPlaylist || [], roomIndex: spIndex ?? null })
+      hasNext = step.action !== 'none'
+      hasLast = false
+      return
+    }
     if ((((media?.media?.nextAiringEpisode?.episode - 1 || getMediaMaxEp(media?.media)) - (media?.zeroEpisode ? 1 : 0)) > lastEpisodePlaying(media)) || ((media?.media && !media.media.nextAiringEpisode?.episode && !media.media.airingSchedule?.nodes?.[0]?.episode && !media.media.episodes))) hasNext = true
     else hasNext = videos.indexOf(current) !== videos.length - 1
     if (media?.media && (media?.episode > 1 || (media?.zeroEpisode && media?.episode === 1))) hasLast = true
@@ -338,6 +697,7 @@
   }
 
   async function loadAnimeProgress () {
+    if (syncplayActive) return
     let animeProgress
     if (!current?.media?.media?.id || !isValidNumber(current?.media?.episode) || current?.media?.failed || !media?.media?.id || !isValidNumber(media?.episode)) animeProgress = await getAnimeProgress({ name: current?.media?.parseObject?.anime_title ? (current?.media?.parseObject?.anime_title + ((media?.season || current?.media?.parseObject?.anime_season ? ` S${media?.season || current?.media?.parseObject?.anime_season}` : '') + ((media?.episode || current?.media?.parseObject?.episode_number ? ` E${media?.episode || current?.media?.parseObject?.episode_number}` : '')))) : current?.name })
     else animeProgress = await getAnimeProgress({ name: current?.media?.parseObject?.anime_title ? (current?.media?.parseObject?.anime_title + ((media?.season || current?.media?.parseObject?.anime_season ? ` S${media?.season || current?.media?.parseObject?.anime_season}` : '') + ((media?.episode || current?.media?.parseObject?.episode_number ? ` E${media?.episode || current?.media?.parseObject?.episode_number}` : '')))) : current?.name, mediaId: current.media.media.id, episode: current.media.episode })
@@ -356,6 +716,7 @@
       return
     }
     if (error) {
+      if (syncplayActive) syncplayGuard.suppressLocal(1000)
       currentTime = 0
       targetTime = 0
       video.currentTime = targetTime
@@ -363,7 +724,7 @@
     if (!current?.media?.media?.id || !isValidNumber(current?.media?.episode) || current?.media?.failed || !media?.media?.id || !isValidNumber(media?.episode)) setAnimeProgress({ name: current?.media?.parseObject?.anime_title ? (current?.media?.parseObject?.anime_title + ((media?.season || current?.media?.parseObject?.anime_season ? ` S${media?.season || current?.media?.parseObject?.anime_season}` : '') + ((media?.episode || current?.media?.parseObject?.episode_number ? ` E${media?.episode || current?.media?.parseObject?.episode_number}` : '')))) : current?.name, currentTime: video.currentTime, safeduration })
     else setAnimeProgress({ mediaId: current.media.media.id, episode: current.media.episode, currentTime: video.currentTime, safeduration })
   }
-  setInterval(() => {
+  const progressSaveInterval = setInterval(() => {
     if (!paused) saveAnimeProgress()
   }, 10_000)
 
@@ -408,19 +769,42 @@
   function handleMouseDown ({ detail }) {
     if (wasPaused == null) {
       wasPaused = paused
+      syncplayGuard.setScrubbing(true)
       paused = true
     }
     targetTime = detail / 100 * safeduration
   }
   function handleMouseUp () {
-    paused = wasPaused
+    const resumePaused = wasPaused
     wasPaused = null
+    const willSeek = Math.abs(targetTime - (video?.currentTime ?? currentTime)) > 0.05
+    paused = resumePaused
     currentTime = targetTime
+    if (willSeek && video && Number.isFinite(targetTime)) {
+      try { video.currentTime = targetTime } catch (_) {}
+    }
+    syncplayGuard.setScrubbing(false)
+    if (syncplayActive && current && src && metadataLoadedFor === current) {
+      forceReportPlaystate({ time: targetTime, paused: resumePaused, doSeek: true })
+      syncplayGuard.noteRemoteApply({
+        willSeek,
+        targetTime,
+        ...(resumePaused === false ? { paused: false } : {})
+      })
+      if (resumePaused === false) {
+        // Swallow any queued DOM `pause` macrotask from handleMouseDown on a fast single-click seek.
+        syncplayGuard.suppressLocal(250)
+      }
+    }
   }
   $: pagePause($page, $playPage, $modal)
   let pagePaused = 0
   function pagePause (_page, _playPage, _modal) {
     if (externalPlayback) return
+    if (syncplayActive) {
+      pagePaused = 0
+      return
+    }
     if (buffer === 0 && pagePaused) {
       pagePaused = 1
       return
@@ -455,10 +839,15 @@
     const fillerEpisode = media?.media?.idMal && Number(media?.episode) > 0 ? await malEpisode(media.media.idMal, Number(media.episode)) : null
     filler = fillerEpisode?.filler && 'Filler'
     recap = fillerEpisode?.recap && 'Recap'
-    resolvePrompt = current?.failed || current?.media?.failed || current?.parseObject?.failed
-    skipPrompt = filler || recap
+    resolvePrompt = !syncplayActive && !current?.localFile && (current?.failed || current?.media?.failed || current?.parseObject?.failed)
+    skipPrompt = !syncplayActive && (filler || recap)
   }
   async function autoPlay (promptSkip = false) {
+    if (syncplayActive) {
+      // Syncplay playstate is owned synchronously by syncplayOnMetadata; emit duration for ranged-episode detection only.
+      if (!promptSkip) emit('duration', { current, duration })
+      return
+    }
     if (!promptSkip) await promptFiller()
     if ((($page === page.PLAYER && modal.length === 0) || $pictureInPicture) && !resolvePrompt && !skipPrompt) {
       if (externalPlayback) playPause()
@@ -501,6 +890,7 @@
   let hidden = false
   let visibilityPaused = true
   const handleVisibility = visible => {
+    if (syncplayActive) return
     if ($settings.playerPause && !$pictureInPicture) {
       hidden = !visible
       if (!video?.ended) {
@@ -519,11 +909,59 @@
     handleVisibility(!isMinimized)
     ELECTRON.onMinimize(handleVisibility)
   })
-  function tryPlayNext () {
+  async function tryPlayNext () {
     currentSkippable = null
-    if ($settings.playerAutoplay && !state.value?.connected && !lobbyState.value) playNext()
+    if ($state?.connected) {
+      if (followingPlaylistSwitch) return
+      const step = decideNextPlaylistStep({
+        currentName: current?.name || '',
+        playlist: $state.playlist || [],
+        roomIndex: $state.playlistIndex ?? null
+      })
+      if (step.action !== 'none' && step.targetIndex != null && step.targetName) {
+        if (openingPlaylistTarget && isSameEpisodeFile(step.targetName, openingPlaylistTarget)) return
+        followingPlaylistSwitch = true
+        lastPlaylistSwitchAt = Date.now()
+        openingPlaylistTarget = step.targetName
+        try {
+          if (step.action === 'advance') {
+            await setSyncplayPlaylistIndex(step.targetIndex)
+          }
+          const catalog = collectLocalEpisodes({
+            diskMap: $libraryDiskMap,
+            completedTorrents: $completedTorrents,
+            seedingTorrents: $seedingTorrents,
+            mediaCache: $mediaCache
+          })
+          const matched = findBestLocalMatch(step.targetName, catalog, 0, { minScore: 80 })
+          if (matched?.candidate) {
+            const openRes = await playEpisodeInShiru(matched.candidate, { navigate: false, noPicker: true })
+            if (!openRes?.ok) {
+              openingPlaylistTarget = ''
+              pushSyncplayOsd(`Next playlist item: ${step.targetName} (open from Syncplay room)`, 'file')
+            }
+          } else {
+            openingPlaylistTarget = ''
+            pushSyncplayOsd(`Next playlist item: ${step.targetName}`, 'file')
+          }
+        } finally {
+          followingPlaylistSwitch = false
+          if (queuedPlaylistDetail) {
+            const next = queuedPlaylistDetail
+            queuedPlaylistDetail = null
+            onSyncplayPlaylistIndex({ detail: next })
+          }
+        }
+      }
+      return
+    }
+    if ($settings.playerAutoplay && !syncplayActive && !lobbyState.value) playNext()
   }
   function playNext () {
+    if (syncplayActive) {
+      tryPlayNext()
+      return
+    }
     if (hasNext) {
       const index = videos.indexOf(current)
       if (index + 1 < videos.length) {
@@ -537,6 +975,7 @@
     }
   }
   function playLast () {
+    if (syncplayActive) return
     if (hasLast) {
       const index = videos.indexOf(current)
       if (index > 0) {
@@ -566,7 +1005,7 @@
         currentTime = currentTime + 85
       } else {
         const endtime = current.end / 1_000
-        if ((safeduration - endtime | 0) === 0 && hasNext && settings.value.playerAutoplay) return playNext()
+        if (!syncplayActive && (safeduration - endtime | 0) === 0 && hasNext && settings.value.playerAutoplay) return playNext()
         currentTime = endtime
         currentSkippable = null
       }
@@ -582,7 +1021,8 @@
   }
   function seek (time) {
     if (externalPlayback) return
-    currentTime = currentTime + time
+    const liveTime = Number(video?.currentTime ?? currentTime) || 0
+    currentTime = Math.max(0, liveTime + time)
     targetTime = currentTime
     video.currentTime = targetTime
   }
@@ -596,7 +1036,14 @@
     if (id != null) {
       if (Array.from(video.audioTracks).find(track => track.enabled)?.id === id) return
       for (const track of video.audioTracks) track.enabled = track.id === id
-      seek(-0.2) // stupid fix because video freezes up when changing tracks
+      const curPos = Number(video?.currentTime ?? currentTime) || 0
+      if (curPos > 0.05) {
+        if (syncplayActive) {
+          syncplayGuard.noteRemoteApply({ willSeek: true, targetTime: Math.max(0, curPos - 0.2), windowMs: 10_000 })
+          syncplayGuard.suppressLocal(700)
+        }
+        seek(-0.2) // stupid fix because video freezes up when changing tracks
+      }
     }
   }
   function selectVideo (id) {
@@ -672,7 +1119,7 @@
       desc: 'Toggle Keybinds'
     },
     Space: {
-      fn: event => !viewAnime && holdSpeed.handleKeyDown(event),
+      fn: event => !viewAnime && (syncplayActive ? playPause() : holdSpeed.handleKeyDown(event)),
       id: 'play_arrow',
       icon: Play,
       type: 'icon',
@@ -795,21 +1242,21 @@
       desc: 'Volume Down'
     },
     BracketLeft: {
-      fn: () => !viewAnime && !externalPlayback && (playbackRate = (video.defaultPlaybackRate = Math.max(0.1, Number((video.defaultPlaybackRate - 0.1).toFixed(1))))),
+      fn: () => !viewAnime && !externalPlayback && !syncplayActive && (playbackRate = (video.defaultPlaybackRate = Math.max(0.1, Number((video.defaultPlaybackRate - 0.1).toFixed(1))))),
       id: 'history',
       icon: RotateCcw,
       type: 'icon',
       desc: 'Decrease Playback Rate'
     },
     BracketRight: {
-      fn: () => !viewAnime && !externalPlayback && (playbackRate = (video.defaultPlaybackRate = Math.min(16, Number((video.defaultPlaybackRate + 0.1).toFixed(1))))),
+      fn: () => !viewAnime && !externalPlayback && !syncplayActive && (playbackRate = (video.defaultPlaybackRate = Math.min(16, Number((video.defaultPlaybackRate + 0.1).toFixed(1))))),
       id: 'update',
       icon: RotateCw,
       type: 'icon',
       desc: 'Increase Playback Rate'
     },
     Backslash: {
-      fn: () => !viewAnime && !externalPlayback && (playbackRate = (video.defaultPlaybackRate = 1)),
+      fn: () => !viewAnime && !externalPlayback && !syncplayActive && (playbackRate = (video.defaultPlaybackRate = 1)),
       id: 'schedule',
       icon: RefreshCcw,
       type: 'icon',
@@ -832,6 +1279,7 @@
   })
 
   function immersePlayer () {
+    if (emptyWatchStage) return
     if ((safeduration - currentTime) !== 0) {
       immersed = true
       immerseTimeout = undefined
@@ -839,18 +1287,29 @@
   }
 
   let immerseToken = 0
+  let immerseMicroTimer = null
   function resetImmerse () {
     clearTimeout(immerseTimeout)
+    clearTimeout(immerseMicroTimer)
     const token = ++immerseToken
-    const wasImmersed = immersed
-    setTimeout(() => {
-      if (token !== immerseToken || wasImmersed !== immersed) return
-      immersed = false
+    const scheduleHide = () => {
       if (!paused || miniplayer) {
         immerseTimeout = setTimeout(() => {
           if (token === immerseToken) immersePlayer()
         }, (paused ? 5 : 1.5) * 1_000)
       }
+    }
+    // Fast path when controls are already shown: avoid allocating an extra 0ms setTimeout on every mousemove pixel.
+    if (!immersed) {
+      scheduleHide()
+      return
+    }
+    const wasImmersed = immersed
+    immerseMicroTimer = setTimeout(() => {
+      immerseMicroTimer = null
+      if (token !== immerseToken || wasImmersed !== immersed) return
+      immersed = false
+      scheduleHide()
     })
   }
 
@@ -881,11 +1340,30 @@
       }
     }, 150)
   }
-  $: navigator.mediaSession?.setPositionState({
-    duration: Math.max(0, safeduration || 0),
-    playbackRate: 1,
-    position: Math.max(0, Math.min(safeduration || 0, currentTime || 0))
-  })
+  function syncVideoTime () {
+    if (!video || externalPlayback) return
+    const next = video.currentTime
+    if (Number.isFinite(next) && next !== currentTime) currentTime = next
+  }
+
+  function syncMediaSessionPosition () {
+    if (!navigator.mediaSession?.setPositionState) return
+    const dur = Math.max(0, Number(safeduration) || 0)
+    const pos = Math.max(0, Math.min(dur, Number(video?.currentTime ?? currentTime) || 0))
+    const rate = paused ? 0 : (Number(playbackRate) || 1)
+    try {
+      navigator.mediaSession.setPositionState({ duration: dur, playbackRate: rate, position: pos })
+    } catch (_) {}
+  }
+
+  // Update OS media session state only when duration, play/pause, or rate changes (not 60-144x/sec).
+  $: if (safeduration >= 0) { void paused; void playbackRate; syncMediaSessionPosition() }
+
+  // Freeze seekbar progress while controls are hidden in fullscreen so Chromium skips Seekbar layout/paint during playback.
+  let seekbarProgress = 0
+  $: if (!immersed || miniplayer || paused || wasPaused != null) {
+    seekbarProgress = safeduration ? (currentTime / safeduration) * 100 : 0
+  }
   $: updateAndroidMediaSession(media, !!src && !externalPlayback && (((!$playPage || $page === page.PLAYER) && appActive) || $pictureInPicture), paused, safeduration, playbackRate, hasLast, hasNext)
 
   function updateAndroidMediaSession (np = media, active = !!src && !externalPlayback && (((!$playPage || $page === page.PLAYER) && appActive) || $pictureInPicture), isPaused = paused, mediaDuration = safeduration, rate = playbackRate, last = hasLast, next = hasNext) {
@@ -925,6 +1403,14 @@
     if (resolve) modal.open(modal.FILE_MANAGER)
     else autoPlay(true)
   }
+  // A prompt (the unknown-file or the skip question) covers Previous, Play and Next in the middle, so they hide under it; on a TV the
+  // focus left on the player is let go, so the remote's first press lands on the prompt's first button (review of 4 Dec).
+  $: promptCovers = (resolvePrompt || skipPrompt) && !miniplayer
+  $: if (promptCovers && SUPPORTS.isTV) releasePlayerFocus()
+  function releasePlayerFocus () {
+    const active = /** @type {HTMLElement | null} */ (document.activeElement)
+    if (active && container?.contains(active) && !active.closest('.player-prompt')) active.blur()
+  }
   let buffer = 0
   TORRENT.onProgress(progress => {
     buffer = progress * 100
@@ -934,7 +1420,7 @@
   })
 
   let currentSkippable = null
-  $: currentSkippable && $settings.playerSkip && skip()
+  $: currentSkippable && $settings.playerSkip && !syncplayActive && skip()
   function checkSkippableChapters () {
     const current = chapters?.findChapter(currentTime)
     currentSkippable = current ? chapters?.isChapterSkippable(current) : null
@@ -1031,7 +1517,11 @@
       e.stopPropagation()
       e.stopImmediatePropagation()
       e.preventDefault()
-      document.querySelector('[data-name=\'toggleFullscreen\']')?.focus()
+      // This player's own Fullscreen button: the first one in the page was the small player's, hidden (TV walk of 3 Dec).
+      let el = e.currentTarget
+      let target = null
+      while (el && !(target = el.querySelector?.('[data-name=\'toggleFullscreen\']'))) el = el.parentElement
+      target?.focus()
     }
   }
 
@@ -1082,15 +1572,16 @@
 </script>
 
 <svelte:window on:shiru-window-focus={(e) => autoPopout(e.detail)} />
+<div class='player-workspace w-full h-full d-flex overflow-hidden position-relative' class:miniplayer>
 <div
-  class='player w-full h-full d-flex flex-column overflow-hidden position-relative'
+  class='player flex-1 mw-0 h-full d-flex flex-column overflow-hidden position-relative'
   class:ratio-16-9={!canPlay || !src || externalPlayback}
   class:pointer={miniplayer}
   class:rounded-top-10={miniplayer}
   class:miniplayer
   class:pip={$pictureInPicture && !SUPPORTS.isAndroid}
-  class:immersed={immersed}
-  class:buffering={($page === page.PLAYER || miniplayer) && buffering}
+  class:immersed={immersed && !emptyWatchStage}
+  class:buffering={($page === page.PLAYER || miniplayer) && buffering && !emptyWatchStage}
   class:fitWidth
   bind:this={container}
   role='none'
@@ -1099,7 +1590,11 @@
   on:keypress={resetImmerse}
   on:keydown={resetImmerse}
   on:mouseleave={immersePlayer}
-  on:wheel={handleWheel}>
+  on:wheel={handleWheel}
+  on:dragenter={onPlayerDragEnter}
+  on:dragover={onPlayerDragOver}
+  on:dragleave={onPlayerDragLeave}
+  on:drop={onPlayerDrop}>
   {#if showKeybinds && !miniplayer}
     <div class='position-absolute bg-tp w-full h-full z-10 font-size-12 p-20 d-flex align-items-center justify-content-center' on:pointerup|self={() => (showKeybinds = false)} tabindex='-1' role='button'>
       <Keybinds let:prop={item} autosave={true} clickable={true}>
@@ -1122,11 +1617,10 @@
     {src}
     bind:this={video}
     use:pictureInPicture={{ subs, deband, container, paused }}
-    use:holdSpeed={{ src, externalPlayback, miniplayer }}
+    use:holdSpeed={{ src, externalPlayback: externalPlayback || syncplayActive, miniplayer }}
     use:thumbnails={{ current, safeduration, externalPlayback, buffer }}
     bind:volume={$volume.level}
     bind:duration
-    bind:currentTime
     bind:paused
     bind:ended
     bind:muted={$volume.muted}
@@ -1135,23 +1629,32 @@
     on:pause={updatew2g}
     on:pause={holdSpeed.stopHold}
     on:play={updatew2g}
+    on:seeked={syncVideoTime}
     on:seeked={updatew2g}
+    on:seeked={syncMediaSessionPosition}
     on:seeked={() => updateAndroidMediaSession()}
+    on:ratechange={syncMediaSessionPosition}
+    on:timeupdate={syncVideoTime}
     on:timeupdate={() => thumbnails.capture()}
     on:timeupdate={checkCompletion}
     on:timeupdate={checkSkippableChapters}
+    on:timeupdate={syncplayTimeTick}
     on:waiting={showBuffering}
     on:loadeddata={hideBuffering}
     on:pause={() => { immersed = false }}
     on:canplay={hideBuffering}
     on:playing={hideBuffering}
+    on:loadedmetadata={syncVideoTime}
+    on:loadedmetadata={syncMediaSessionPosition}
     on:loadedmetadata={hideBuffering}
+    on:loadedmetadata={checkAudio}
+    on:loadedmetadata={syncplayOnMetadata}
+    on:ended={syncVideoTime}
     on:ended={holdSpeed.stopHold}
     on:ended={tryPlayNext}
     on:loadedmetadata={thumbnails.start}
     on:loadedmetadata={() => chapters?.load(current, safeduration)}
     on:loadedmetadata={() => autoPlay()}
-    on:loadedmetadata={checkAudio}
     on:loadedmetadata={checkSubtitle}
     on:loadedmetadata={loadAnimeProgress}
   ><track kind='captions' src='' srclang='en' label='English'/></video>
@@ -1159,7 +1662,117 @@
     <div class='bufferingDisplay'><Spinner size='48px' /></div>
   </div>
   <Stats {video} {paused} {miniplayer} {current} {playableFiles} {playFile} />
+  <SyncplayOverlay mode='osd' bind:open={syncplayDrawerOpen} {miniplayer} {isFullscreen} bind:unreadCount={syncplayUnread} />
   <ManagerModal playing={current} files={playableFiles} {playFile} />
+  {#if emptyWatchStage}
+    <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
+    <div class='empty-stage' class:drop-active={playerDragDepth > 0 && syncplayActive} on:click|stopPropagation>
+      {#if syncplayActive}
+        <div
+          class='empty-drop-card'
+          role='button'
+          tabindex='0'
+          on:click={handleEmptyPickVideo}
+          on:keydown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); handleEmptyPickVideo() } }}
+        >
+          <div class='empty-drop-icon' aria-hidden='true'>
+            <Film size='3.4rem' strokeWidth='1.7' />
+          </div>
+          <h2 class='empty-drop-title'>
+            {playerDragDepth > 0 ? 'Drop video file to play' : 'Drop a video file here'}
+          </h2>
+          <p class='empty-drop-sub'>
+            or click anywhere here to choose a video file from your computer
+          </p>
+          <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
+          <div class='empty-drop-actions' on:click|stopPropagation>
+            <button type='button' class='btn btn-primary empty-btn' disabled={openingEmptyFile} on:click={handleEmptyPickVideo}>
+              <FolderOpen size='1.55rem' />
+              <span>{openingEmptyFile ? 'Opening…' : 'Choose video file'}</span>
+            </button>
+            <button type='button' class='empty-btn empty-btn-sec' class:active={emptyLibraryOpen} on:click={() => { emptyLibraryOpen = !emptyLibraryOpen }}>
+              <Library size='1.55rem' />
+              <span>Pick from Library</span>
+            </button>
+          </div>
+
+          {#if emptyPeerMatch}
+            <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
+            <div class='empty-peer-match' on:click|stopPropagation>
+              <div class='empty-peer-copy'>
+                <span class='empty-peer-label'>{emptyPeerMatch.label}</span>
+                <span class='empty-peer-name text-truncate' title={emptyPeerMatch.candidate.name}>{emptyPeerMatch.candidate.name}</span>
+              </div>
+              <button type='button' class='btn btn-primary empty-peer-btn' disabled={openingEmptyFile} on:click={() => handleEmptyOpenCandidate(emptyPeerMatch.candidate)}>
+                <Play size='1.35rem' /><span>Open</span>
+              </button>
+            </div>
+          {/if}
+
+          {#if emptyLibraryOpen}
+            <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
+            <div class='empty-library' on:click|stopPropagation>
+              <div class='empty-lib-search-row'>
+                <Search size='1.4rem' class='empty-lib-ico' />
+                <input
+                  type='text'
+                  class='form-control bg-dark-very-light empty-lib-input'
+                  placeholder='Filter downloaded episodes…'
+                  bind:value={emptyLibraryQuery}
+                  autocomplete='off'
+                />
+              </div>
+              <div class='empty-lib-list'>
+                {#if filteredEmptyLibrary.length}
+                  {#each filteredEmptyLibrary as item (item.id)}
+                    <button type='button' class='empty-lib-row' disabled={openingEmptyFile} on:click={() => handleEmptyOpenCandidate(item)}>
+                      <span class='empty-lib-title text-truncate'>
+                        {#if item.title}{item.title}{#if item.episode != null} · Ep {item.episode}{/if}{:else}{item.name}{/if}
+                      </span>
+                      {#if item.title}
+                        <span class='empty-lib-sub text-truncate'>{item.name}</span>
+                      {/if}
+                    </button>
+                  {/each}
+                {:else}
+                  <div class='empty-lib-empty'>{emptyLocalEpisodes.length ? 'No matching episodes.' : 'No downloaded episodes in Library yet.'}</div>
+                {/if}
+              </div>
+            </div>
+          {/if}
+        </div>
+      {:else if lobbyActive}
+        <div class='empty-drop-card empty-lobby-card'>
+          <div class='empty-drop-icon' aria-hidden='true'>
+            <Users size='3.2rem' strokeWidth='1.7' />
+          </div>
+          <h2 class='empty-drop-title'>
+            {$lobbyState?.isHost ? 'Pick an episode to watch together' : 'Waiting for the host to start'}
+          </h2>
+          <p class='empty-drop-sub'>
+            {#if $lobbyState?.isHost}
+              Start any anime from your Library or Search — playback will stay in sync for everyone in the lobby.
+            {:else}
+              Playback will start and sync automatically as soon as the host picks an episode.
+            {/if}
+          </p>
+          <div class='empty-drop-actions'>
+            {#if $lobbyState?.isHost}
+              <button type='button' class='btn btn-primary empty-btn' on:click={() => page.navigateTo(page.TORRENT_MANAGER)}>
+                <Library size='1.55rem' /><span>Browse Library</span>
+              </button>
+              <button type='button' class='empty-btn empty-btn-sec' on:click={() => page.navigateTo(page.SEARCH)}>
+                <Search size='1.55rem' /><span>Search anime</span>
+              </button>
+            {/if}
+            <button type='button' class='empty-btn empty-btn-sec' on:click={inviteLobby}>
+              <UserPlus size='1.55rem' /><span>Copy invite</span>
+            </button>
+          </div>
+        </div>
+      {/if}
+    </div>
+  {/if}
   <div class='top z-40 row d-title' class:justify-content-center={!$settings.playerTitleTop} class:align-items-center={!$settings.playerTitleTop}>
     {#if $settings.playerTitleTop && (!SUPPORTS.isAndroid || !$pictureInPicture)}
       <div class='stats pl-20 col-4 d-title'>
@@ -1186,59 +1799,68 @@
       </div>
     {/if}
     <div class='d-flex justify-content-center bottom-0 d-title d-filler' class:col-4={$settings.playerTitleTop}>
-      <TorrentStats visible={$settings.playerTorrentStats !== false && (!SUPPORTS.isAndroid || !$pictureInPicture)} />
+      <TorrentStats visible={!current?.localFile && $settings.playerTorrentStats !== false && (!SUPPORTS.isAndroid || !$pictureInPicture)} />
       {#if resolvePrompt}
-        <div class='position-absolute text-monospace rounded skipPrompt d-flex flex-column align-items-center text-center bg-dark-light p-20 z-50 mt-60' class:w-500={SUPPORTS.isAndroid}>
-          <div class='skipFont'>
-            Shiru could not tell which show this file is. Do you want to choose it?
+        <div class='player-prompt position-absolute z-50' role='dialog' aria-label='Unknown show'>
+          <div class='player-prompt-body'>
+            <div class='player-prompt-icon' aria-hidden='true'><CircleHelp size='1.7rem' /></div>
+            <div class='player-prompt-copy'>
+              <div class='player-prompt-title'>Couldn’t identify this file</div>
+              <div class='player-prompt-text'>Shiru couldn’t tell which show this file is. Choose it manually, or keep watching as-is.</div>
+            </div>
           </div>
-          <div class='d-flex justify-content-center mt-20'>
-            <button class='btn btn-primary mx-2 mr-20 d-flex align-items-center justify-content-center' type='button' use:click={() => resolveResponse(true)}>
-              <span>Yes</span>
-            </button>
-            <button class='btn btn-secondary mx-2 ml-20 d-flex align-items-center justify-content-center' type='button' use:click={() => resolveResponse(false)}>
-              <span>No</span>
-            </button>
+          <div class='player-prompt-actions'>
+            <!-- On a TV the remote's first press lands here, not on the player's controls (review of 4 Dec). -->
+            <button class='prompt-btn prompt-btn-quiet' type='button' data-dpad-entry={SUPPORTS.isTV ? '' : undefined} use:click={() => resolveResponse(false)}>Watch anyway</button>
+            <button class='prompt-btn prompt-btn-primary' type='button' use:click={() => resolveResponse(true)}>Choose show</button>
           </div>
         </div>
       {:else if skipPrompt}
-        <div class='position-absolute text-monospace rounded skipPrompt d-flex flex-column align-items-center text-center bg-dark-light p-20 z-50 mt-60' class:w-500={SUPPORTS.isAndroid}>
-          <div class='skipFont'>
-            {#if filler}This episode is a <b>filler</b> (not part of the main story). Skip it?{:else}This episode is a <b>recap</b>. Skip it?{/if}
+        <div class='player-prompt position-absolute z-50' role='dialog' aria-label={filler ? 'Filler episode' : 'Recap episode'}>
+          <div class='player-prompt-body'>
+            <div class='player-prompt-icon' aria-hidden='true'><SkipForward size='1.7rem' /></div>
+            <div class='player-prompt-copy'>
+              <div class='player-prompt-title'>{filler ? 'Filler episode' : 'Recap episode'}</div>
+              <div class='player-prompt-text'>
+                {#if filler}This episode isn’t part of the main story. Skip to the next one?{:else}This episode is a recap. Skip to the next one?{/if}
+              </div>
+            </div>
           </div>
-          <div class='d-flex justify-content-center mt-20'>
-            <button class='btn btn-primary mx-2 mr-20 d-flex align-items-center justify-content-center' type='button' use:click={() => skipResponse(true)}>
-              <span>Yes</span>
-            </button>
-            <button class='btn btn-secondary mx-2 ml-20 d-flex align-items-center justify-content-center' type='button' use:click={() => skipResponse(false)}>
-              <span>No</span>
-            </button>
+          <div class='player-prompt-actions'>
+            <!-- On a TV the remote's first press lands here, not on the player's controls (review of 4 Dec). -->
+            <button class='prompt-btn prompt-btn-quiet' type='button' data-dpad-entry={SUPPORTS.isTV ? '' : undefined} use:click={() => skipResponse(false)}>Keep watching</button>
+            <button class='prompt-btn prompt-btn-primary' type='button' use:click={() => skipResponse(true)}>Skip episode</button>
           </div>
         </div>
       {/if}
     </div>
   </div>
-  <div class='middle d-flex align-items-center justify-content-center flex-grow-1 position-relative'>
+  <div class='middle d-flex align-items-center justify-content-center flex-grow-1 position-relative' class:d-none={emptyWatchStage}>
     <div aria-hidden='true' class='w-full h-full position-absolute toggle-fullscreen' on:dblclick={toggleFullscreen} use:holdSpeed on:click|self={handlePlayerClick} />
     <div aria-hidden='true' class='w-full h-full position-absolute toggle-immerse d-none' on:dblclick={toggleFullscreen} use:holdSpeed on:click|self={handleMobilePlayerClick} />
     <div aria-hidden='true' class='w-full h-full position-absolute mobile-focus-target d-none' use:holdSpeed on:click|self={handleMiniplayerClick} />
-    <span aria-hidden='true' class='icon ctrl align-items-center justify-content-end w-150 mw-full mr-auto' class:hidden={externalPlayback || (SUPPORTS.isAndroid && $pictureInPicture)} class:mb-50={!miniplayer} on:click={rewind}><Rewind size='3rem' /></span>
+    <!-- The big Rewind and Fast Forward are buttons like Previous, Play and Next beside them, so a TV remote can reach them (it skipped
+         both, review of 3 Dec). A mouse never sees them: they show only on a TV or a touch screen. -->
+    <span class='icon ctrl align-items-center justify-content-end w-150 mw-full mr-auto' title='Rewind' class:hidden={externalPlayback || (SUPPORTS.isAndroid && $pictureInPicture)} class:mb-50={!miniplayer} use:click={rewind}><Rewind size='3rem' /></span>
     <!-- miniplayer buttons -->
     {#if miniplayer && !miniplayerShelved}
-      <span class='position-absolute rounded-10 top-0 right-0 m-10 btn-shadow button' class:ctrl={!SUPPORTS.isAndroid} class:mr-40={!SUPPORTS.isAndroid} class:mr-50={SUPPORTS.isAndroid} title='Minimize' data-name='playPause' use:click={() => (playPage.set(!playPage.value))}>
+      <span class='position-absolute rounded-10 top-0 right-0 m-10 btn-shadow button mini-minimize' class:ctrl={!SUPPORTS.isAndroid} class:mr-40={!SUPPORTS.isAndroid} class:mr-50={SUPPORTS.isAndroid} title='Minimize' data-name='playPause' use:click={() => (playPage.set(!playPage.value))}>
         <Minus size='1.9rem' strokeWidth='3'/>
       </span>
-      <span class='position-absolute rounded-10 top-0 right-0 m-10 btn-shadow button' class:ctrl={!SUPPORTS.isAndroid} title='Exit' data-name='playPause' use:click={() => { unload(null, null, true); if ($page === page.PLAYER) page.navigateTo(page.HOME) }}>
+      <span class='position-absolute rounded-10 top-0 right-0 m-10 btn-shadow button mini-exit' class:ctrl={!SUPPORTS.isAndroid} title='Exit' data-name='playPause' use:click={() => { unload(null, null, true); onSyncplayPlayerUnload(); if ($page === page.PLAYER) page.navigateTo(page.HOME) }}>
         <X size='1.9rem' strokeWidth='3'/>
       </span>
     {/if}
     {#if !miniplayer || !miniplayerShelved}
       <div class='d-flex align-items-center position-relative' class:mb-50={!miniplayer} style='width: 100%;'>
         <div class='position-absolute bufferingDisplay' style='left: 50%; margin-left: -2.5rem;' class:d-none={SUPPORTS.isAndroid && $pictureInPicture}><Spinner size='48px' /></div>
-        <span class='icon ctrl position-absolute rounded-10 text-white' style={externalPlayback ? `left: 5%` : `left: 15%`} title='{hasLast ? `Last` : `No Previous Episode`}' data-name='playPause' disabled={!hasLast} class:not-allowed={!hasLast} class:text-very-muted={!hasLast} class:hidden={SUPPORTS.isAndroid && $pictureInPicture} use:click={playLast}>
+        <!-- Previous, Play and Next hide under a prompt that covers them: the remote stopped on them unseen (review of 4 Dec). -->
+        <span class='icon ctrl position-absolute rounded-10 text-white' style={externalPlayback ? `left: 5%` : `left: 15%`} title='{hasLast ? `Last` : `No Previous Episode`}' data-name='playPause' disabled={!hasLast || null} class:not-allowed={!hasLast} class:text-very-muted={!hasLast} class:hidden={promptCovers || (SUPPORTS.isAndroid && $pictureInPicture)} use:click={playLast}>
           <SkipBack size='3rem' fill='currentColor' />
         </span>
-        <span class='icon ctrl position-absolute rounded-10 text-white' data-name='playPause' style='left: 50%; margin-left: -3rem;' class:hidden={SUPPORTS.isAndroid && $pictureInPicture} use:click={playPause}>
+        <!-- On a TV the big Play shows its name when the remote reaches it, like Last and Next beside it (review of 4 Dec); a mouse sees no
+             new hover text. -->
+        <span class='icon ctrl position-absolute rounded-10 text-white' data-name='playPause' style='left: 50%; margin-left: -3rem;' title={SUPPORTS.isTV ? 'Play/Pause' : undefined} class:hidden={promptCovers || (SUPPORTS.isAndroid && $pictureInPicture)} use:click={playPause}>
           {#if ended}
             <RotateCw size='3rem' />
           {:else}
@@ -1254,11 +1876,11 @@
           <span class='position-absolute z-10 font-weight-bold font-scale-40 text-white rounded-10 pointer-events-none bg-blur py-6px opacity-90 opacity-ts-3' style='left: 50%; margin-left: -3rem;' class:transparent={!subDelayVisible}>{subDelayText}</span>
         {/if}
         <span class='playback-rate-display position-absolute z-10 font-weight-bold font-scale-40 text-white rounded-10 pointer-events-none bg-blur py-6px opacity-90 opacity-ts-3' style='left: 50%; margin-left: -3rem;' class:transparent={!$holdSpeed}>{$holdSpeed}</span>
-        <span class='icon ctrl position-absolute rounded-10 text-white' style={externalPlayback ? `right: 5%` : `right: 15%`} title='{hasNext ? `Next` : `No Next Episode`}' data-name='playPause' disabled={!hasNext} class:not-allowed={!hasNext} class:text-very-muted={!hasNext} class:hidden={SUPPORTS.isAndroid && $pictureInPicture} use:click={playNext}>
+        <span class='icon ctrl position-absolute rounded-10 text-white' style={externalPlayback ? `right: 5%` : `right: 15%`} title='{hasNext ? `Next` : `No Next Episode`}' data-name='playPause' disabled={!hasNext || null} class:not-allowed={!hasNext} class:text-very-muted={!hasNext} class:hidden={promptCovers || (SUPPORTS.isAndroid && $pictureInPicture)} use:click={playNext}>
           <SkipForward size='3rem' fill='currentColor' />
         </span>
       </div>
-      <span aria-hidden='true' class='icon ctrl align-items-center w-150 mw-full ml-auto' class:hidden={externalPlayback || (SUPPORTS.isAndroid && $pictureInPicture)} class:mb-50={!miniplayer} on:click={forward}><FastForward size='3rem' /></span>
+      <span class='icon ctrl align-items-center w-150 mw-full ml-auto' title='Fast Forward' class:hidden={externalPlayback || (SUPPORTS.isAndroid && $pictureInPicture)} class:mb-50={!miniplayer} use:click={forward}><FastForward size='3rem' /></span>
       {#if currentSkippable}
         <button type='button' class='skip btn text-dark position-absolute bottom-0 right-0 mr-20 mb-5 font-weight-bold z-30 d-flex align-items-center justify-content-center' class:hidden={SUPPORTS.isAndroid && $pictureInPicture} use:click={skip}>
           <FastForward size='1.8rem' fill='currentColor' /><span class='ml-5'>Skip {currentSkippable}</span>
@@ -1291,13 +1913,15 @@
         </div>
       </div>
     {/if}
-    <div class='w-full d-flex align-items-center h-20 mb-5 seekbar' tabindex='0' role='button' on:keydown={handleSeekbarKey}>
+    <!-- The slider inside (Seekbar.svelte) is the one focus stop and its keys still reach this handler: two stops made a TV remote
+         press twice on the same bar (3 Dec). -->
+    <div class='w-full d-flex align-items-center h-20 mb-5 seekbar' role='presentation' on:keydown={handleSeekbarKey}>
       <Seekbar
         accentColor='{completed || (media?.media && ((($mediaCache[media.media.id] || media.media)?.mediaListEntry?.progress - (media?.zeroEpisode ? 1 : 0)) >= (media.episodeRange ? media.episodeRange.last : media.episode))) ? `var(--completed-color-dim)` : `var(--accent-color)`}'
         class='font-size-20'
         length={safeduration}
         {buffer}
-        progress={currentTime / safeduration * 100}
+        progress={seekbarProgress}
         on:seeking={handleMouseDown}
         on:seeked={handleMouseUp}
         chapters={chapters?.sanitise($chapters, safeduration) || []}
@@ -1346,8 +1970,9 @@
         <div class='ts mr-auto font-scale-20'>{playbackRate.toFixed(1)}x</div>
       {/if}
       <input type='file' class='d-none' id='search-subtitle' accept='.srt,.vtt,.ass,.ssa,.sub,.txt' on:input|preventDefault|stopPropagation={handleFile} bind:this={fileInput}/>
-      <NestedDropdown direction='top' panelHeightPadding={6} panelColor='var(--dark-color-glass)' containerEl={container} items={[
-          ...(!externalPlayback ? [{
+      <!-- The remote focuses the menu's button, not the icon inside it, so the button carries the name More too (review of 4 Dec). -->
+      <NestedDropdown direction='top' panelHeightPadding={6} panelColor='var(--dark-color-glass)' containerEl={container} triggerTitle='More' items={[
+          ...(!externalPlayback && !syncplayActive ? [{
             icon: Gauge,
             label: 'Playback speed',
             value: playbackRate === 1 ? 'Normal' : `${playbackRate.toFixed(1)}x`,
@@ -1413,7 +2038,7 @@
             close: true,
             onSelect: () => { resolvePrompt = false; modal.toggle(modal.FILE_MANAGER) }
           },
-          ...((!externalPlayback || launchedExternal) && (SUPPORTS.isAndroid || $settings.playerPath) ? [{
+          ...(!syncplayActive && (!externalPlayback || launchedExternal) && (SUPPORTS.isAndroid || $settings.playerPath) ? [{
             icon: SquareArrowOutUpRight,
             label: 'External Player',
             close: true,
@@ -1532,6 +2157,55 @@
           </span>
         </NestedDropdown>
       {/if}
+      {#if syncplayActive && !miniplayer}
+        <button
+          type='button'
+          class='sp-bar-ready-btn ctrl d-inline-flex align-items-center'
+          class:is-ready={syncplayReady}
+          class:not-ready={!syncplayReady}
+          disabled={!$state?.connected}
+          title={syncplayReady ? 'Ready to watch (click to mark not ready)' : 'Not ready (click to mark ready)'}
+          aria-label={syncplayReady ? 'Ready' : 'Not ready'}
+          on:click={(e) => { e.currentTarget?.blur?.(); toggleSyncplayReady() }}
+        >
+          {#if syncplayReady}
+            <CheckCircle2 size='1.65rem' />
+            <span>Ready</span>
+          {:else}
+            <XCircle size='1.65rem' />
+            <span>Not ready</span>
+          {/if}
+        </button>
+        <button
+          type='button'
+          class='icon text-white ctrl d-flex align-items-center bg-transparent border-0 position-relative sp-player-btn'
+          class:sp-active={syncplayDrawerOpen}
+          title='{syncplayDrawerOpen ? "Hide" : "Show"} Syncplay panel ({$state?.room || ""})'
+          aria-label='Toggle Syncplay room panel'
+          on:click={(e) => { syncplayDrawerOpen = !syncplayDrawerOpen; e.currentTarget?.blur?.() }}
+        >
+          <PanelRight size='2.3rem' strokeWidth={2.3} />
+          <span class='sp-btn-dot' class:sp-btn-ready={syncplayReady} class:sp-btn-unready={!syncplayReady} aria-hidden='true'></span>
+          {#if syncplayUnread > 0 && !syncplayDrawerOpen}
+            <span class='sp-btn-unread'>{syncplayUnread > 9 ? '9+' : syncplayUnread}</span>
+          {/if}
+        </button>
+      {:else if lobbyActive && !miniplayer}
+        <button
+          type='button'
+          class='icon text-white ctrl d-flex align-items-center bg-transparent border-0 position-relative sp-player-btn'
+          class:sp-active={lobbyPanelOpen}
+          title='{lobbyPanelOpen ? "Hide" : "Show"} Watch Together panel'
+          aria-label='Toggle Watch Together panel'
+          on:click={(e) => { lobbyPanelOpen = !lobbyPanelOpen; e.currentTarget?.blur?.() }}
+        >
+          <PanelRight size='2.3rem' strokeWidth={2.3} />
+          <span class='sp-btn-dot sp-btn-ready' aria-hidden='true'></span>
+          {#if lobbyUnread > 0 && !lobbyPanelOpen}
+            <span class='sp-btn-unread'>{lobbyUnread > 9 ? '9+' : lobbyUnread}</span>
+          {/if}
+        </button>
+      {/if}
       {#if 'pictureInPictureEnabled' in document}
         <span class='icon text-white ctrl d-none align-items-center' class:d-flex={!externalPlayback} title='Popout Window [P]' data-name='togglePopout' use:click={togglePopout}>
           {#if $pictureInPicture}
@@ -1550,6 +2224,9 @@
       </span>
     </div>
   </div>
+</div>
+<SyncplayOverlay mode='panel' bind:open={syncplayDrawerOpen} {miniplayer} {isFullscreen} bind:unreadCount={syncplayUnread} />
+<OnlineLobbyPanel bind:open={lobbyPanelOpen} {miniplayer} {isFullscreen} bind:unreadCount={lobbyUnread} />
 </div>
 
 <style>
@@ -1660,12 +2337,116 @@
     font-weight: 600;
     font-family: Roboto, Arial, Helvetica, sans-serif;
   }
-  .skipPrompt {
-    margin-top: 10rem;
-    font-family: Roboto, Arial, Helvetica, sans-serif;
+  .player-prompt {
+    top: 0;
+    margin-top: 7.4rem;
+    width: min(44rem, calc(100vw - 3.2rem));
+    padding: 1.5rem 1.7rem;
+    border-radius: 0.85rem;
+    background: rgba(24, 27, 31, 0.94);
+    backdrop-filter: blur(12px);
+    border: 0.1rem solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 1.4rem 3.4rem rgba(0, 0, 0, 0.6);
+    font-family: Nunito, 'Nunito Sans', Roboto, sans-serif;
+    text-align: left;
+    pointer-events: auto;
   }
-  .skipFont {
-    font-size: 1.8rem !important;
+  .player-prompt-body {
+    display: flex;
+    align-items: flex-start;
+    gap: 1rem;
+  }
+  .player-prompt-icon {
+    flex: 0 0 auto;
+    padding-top: 0.15rem;
+    color: rgba(255, 255, 255, 0.8);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .player-prompt-copy {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .player-prompt-title {
+    font-size: 1.48rem;
+    font-weight: 700;
+    color: var(--white-color);
+    line-height: 1.25;
+  }
+  .player-prompt-text {
+    margin-top: 0.35rem;
+    font-size: 1.28rem;
+    line-height: 1.45;
+    color: rgba(255, 255, 255, 0.72);
+  }
+  .player-prompt-actions {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 0.8rem;
+    margin-top: 1.4rem;
+  }
+  .prompt-btn {
+    height: 3.2rem;
+    padding: 0 1.35rem;
+    border-radius: 0.5rem;
+    font-size: 1.28rem;
+    font-weight: 600;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    scale: 1 !important;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  }
+  /* A finger: the prompt's buttons are 36 pixels tall (28 before, review of 4 Dec). */
+  @media (pointer: coarse) {
+    .prompt-btn {
+      height: max(3.2rem, var(--button-height));
+    }
+  }
+  /* On a TV the prompt's text and buttons read from the sofa: 1.28rem was 12 pixels (review of 4 Dec). */
+  :global(:root.tv) .player-prompt-text {
+    font-size: 1.35rem;
+  }
+  :global(:root.tv) .prompt-btn {
+    font-size: 1.35rem;
+    white-space: nowrap;
+  }
+  @media (hover: none) and (pointer: none) {
+    .player-prompt-text {
+      font-size: 1.35rem;
+    }
+    .prompt-btn {
+      font-size: 1.35rem;
+      white-space: nowrap;
+    }
+  }
+  .prompt-btn:focus:not(:focus-visible) {
+    outline: none;
+    box-shadow: none !important;
+  }
+  .prompt-btn-quiet {
+    background: rgba(255, 255, 255, 0.07);
+    border: 0.1rem solid rgba(255, 255, 255, 0.11);
+    color: rgba(255, 255, 255, 0.88);
+  }
+  .prompt-btn-quiet:hover {
+    background: rgba(255, 255, 255, 0.13);
+    border-color: rgba(255, 255, 255, 0.18);
+    color: #fff;
+  }
+  .prompt-btn-primary {
+    background: hsl(213, 72%, 46%);
+    border: 0.1rem solid rgba(255, 255, 255, 0.14);
+    color: #fff;
+  }
+  .prompt-btn-primary:hover {
+    background: hsl(213, 76%, 52%);
+    border-color: rgba(255, 255, 255, 0.22);
+    color: #fff;
   }
   .miniplayer {
     height: auto !important;
@@ -1867,6 +2648,321 @@
   .seekbar {
     font-size: 2rem !important;
   }
+  /* A finger: the seekbar takes touches over 4.2rem instead of 25 pixels. It grows upward and its track stays the same distance
+     above the time and buttons (review of 3 Dec). */
+  @media (pointer: coarse) {
+    .h-20.seekbar {
+      height: 4.2rem !important;
+      align-items: flex-end !important;
+    }
+    .h-20.seekbar > :global(.seekbar) {
+      margin-bottom: calc((2rem - 25px) / 2);
+    }
+  }
+  .player-workspace {
+    background: var(--black-color);
+  }
+  .player-workspace.miniplayer {
+    height: auto !important;
+  }
+  /* While an episode loads (or plays in another app) the full player keeps its 16:9 shape only up to the screen's height, so on a
+     wide phone held sideways the seekbar, time and buttons stay on screen (they were pushed 51 to 85 pixels below it, review of
+     3 Dec). The small player keeps its shape as before. */
+  .player.ratio-16-9:not(.miniplayer) {
+    max-height: 100%;
+  }
+  /* On a narrow upright screen the Watch Together and Syncplay panels sit under the video instead of beside it (look of 3 Dec). */
+  @media (max-width: 767px) and (orientation: portrait) {
+    .player-workspace:not(.miniplayer) {
+      flex-direction: column;
+    }
+  }
+  /* Empty player dropzone when connected to Syncplay / Online Lobby without a loaded episode */
+  .empty-stage {
+    position: absolute;
+    inset: 0;
+    z-index: 35;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 5.5rem 2.4rem 9.5rem;
+    background: radial-gradient(circle at 50% 42%, rgba(255, 255, 255, 0.035), rgba(14, 15, 18, 0.96) 72%);
+    font-family: Nunito, 'Nunito Sans', Roboto, sans-serif;
+  }
+  .empty-drop-card {
+    width: min(50rem, 100%);
+    max-height: 100%;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 1.1rem;
+    padding: 3.6rem 3rem 3.2rem;
+    border-radius: 1rem;
+    background: color-mix(in srgb, var(--dark-color, #17191c) 92%, transparent);
+    border: 0.15rem dashed hsla(0, 0%, 100%, 0.16);
+    cursor: pointer;
+    transition: border-color 0.16s ease, background-color 0.16s ease;
+  }
+  .empty-drop-card:hover {
+    border-color: hsla(0, 0%, 100%, 0.3);
+    background: color-mix(in srgb, var(--dark-color-light, #1e2024) 94%, transparent);
+  }
+  .empty-stage.drop-active .empty-drop-card {
+    border-color: color-mix(in srgb, var(--primary-color, #2563eb) 80%, #fff 15%);
+    background: color-mix(in srgb, var(--primary-color, #2563eb) 10%, var(--dark-color, #17191c));
+  }
+  .empty-lobby-card {
+    border-style: solid;
+    border-color: hsla(0, 0%, 100%, 0.1);
+    cursor: default;
+  }
+  .empty-lobby-card:hover {
+    border-color: hsla(0, 0%, 100%, 0.14);
+    background: color-mix(in srgb, var(--dark-color, #17191c) 92%, transparent);
+  }
+  .empty-drop-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 6.4rem;
+    height: 6.4rem;
+    border-radius: 1.2rem;
+    background: hsla(0, 0%, 100%, 0.05);
+    border: 0.1rem solid hsla(0, 0%, 100%, 0.08);
+    color: rgba(255, 255, 255, 0.88);
+    margin-bottom: 0.4rem;
+  }
+  .empty-drop-title {
+    margin: 0;
+    font-size: 2.1rem;
+    font-weight: 700;
+    color: #fff;
+    line-height: 1.25;
+  }
+  .empty-drop-sub {
+    margin: 0;
+    max-width: 38rem;
+    font-size: 1.38rem;
+    line-height: 1.45;
+    color: hsla(0, 0%, 100%, 0.6);
+  }
+  .empty-drop-actions {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 0.85rem;
+    margin-top: 0.7rem;
+  }
+  .empty-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.6rem;
+    height: 3.8rem;
+    padding: 0 1.6rem;
+    border-radius: 0.5rem;
+    font-size: 1.35rem;
+    font-weight: 600;
+    cursor: pointer;
+    scale: 1 !important;
+  }
+  .empty-btn-sec {
+    background: var(--dark-color-very-light, #26282e);
+    border: 0.1rem solid hsla(0, 0%, 100%, 0.12);
+    color: rgba(255, 255, 255, 0.9);
+    transition: background-color 0.14s ease, border-color 0.14s ease;
+  }
+  .empty-btn-sec:hover,
+  .empty-btn-sec.active {
+    background: var(--gray-color-light, #3a3d44);
+    border-color: hsla(0, 0%, 100%, 0.22);
+    color: #fff;
+  }
+  .empty-peer-match {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    margin-top: 0.8rem;
+    padding: 1rem 1.2rem;
+    border-radius: 0.55rem;
+    background: color-mix(in srgb, var(--primary-color, #2563eb) 14%, transparent);
+    border: 0.1rem solid color-mix(in srgb, var(--primary-color, #2563eb) 36%, transparent);
+    text-align: left;
+  }
+  .empty-peer-copy {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+  .empty-peer-label {
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: #93c5fd;
+  }
+  .empty-peer-name {
+    font-size: 1.28rem;
+    color: #fff;
+  }
+  .empty-peer-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    height: 3.1rem;
+    padding: 0 1.1rem;
+    font-size: 1.25rem;
+    font-weight: 600;
+    flex-shrink: 0;
+    scale: 1 !important;
+  }
+  .empty-library {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+    margin-top: 0.6rem;
+    padding-top: 1.1rem;
+    border-top: 0.1rem solid hsla(0, 0%, 100%, 0.08);
+    text-align: left;
+  }
+  .empty-lib-search-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  .empty-lib-search-row :global(.empty-lib-ico) {
+    position: absolute;
+    left: 1rem;
+    color: hsla(0, 0%, 100%, 0.45);
+    pointer-events: none;
+  }
+  .empty-lib-input {
+    width: 100%;
+    height: 3.4rem;
+    padding-left: 3.2rem;
+    font-size: 1.28rem;
+  }
+  .empty-lib-list {
+    max-height: 18rem;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  .empty-lib-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.12rem;
+    padding: 0.6rem 0.85rem;
+    border: 0;
+    border-radius: 0.45rem;
+    background: transparent;
+    color: #fff;
+    text-align: left;
+    cursor: pointer;
+    scale: 1 !important;
+  }
+  .empty-lib-row:hover {
+    background: hsla(0, 0%, 100%, 0.08);
+  }
+  .empty-lib-title {
+    font-size: 1.28rem;
+    font-weight: 600;
+  }
+  .empty-lib-sub {
+    font-size: 1.12rem;
+    color: hsla(0, 0%, 100%, 0.5);
+  }
+  .empty-lib-empty {
+    padding: 1rem 0.5rem;
+    text-align: center;
+    font-size: 1.25rem;
+    color: hsla(0, 0%, 100%, 0.48);
+  }
+
+  /* Player bar Syncplay Ready / Not ready toggle pill */
+  .sp-bar-ready-btn {
+    align-self: center;
+    gap: 0.55rem;
+    height: 3.2rem;
+    margin: 0 0.5rem;
+    padding: 0 1.15rem;
+    border-radius: 0.5rem;
+    border: 0.1rem solid transparent;
+    font-size: 1.28rem;
+    font-weight: 700;
+    white-space: nowrap;
+    scale: 1 !important;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  }
+  .sp-bar-ready-btn.not-ready {
+    background: rgba(248, 113, 113, 0.18);
+    border-color: rgba(248, 113, 113, 0.44);
+    color: #fca5a5;
+  }
+  .sp-bar-ready-btn.not-ready:hover:not(:disabled) {
+    background: rgba(248, 113, 113, 0.28);
+    border-color: rgba(248, 113, 113, 0.62);
+    color: #fecaca;
+  }
+  .sp-bar-ready-btn.is-ready {
+    background: rgba(74, 222, 128, 0.18);
+    border-color: rgba(74, 222, 128, 0.46);
+    color: #86efac;
+  }
+  .sp-bar-ready-btn.is-ready:hover:not(:disabled) {
+    background: rgba(74, 222, 128, 0.28);
+    border-color: rgba(74, 222, 128, 0.62);
+    color: #bbf7d0;
+  }
+  .sp-bar-ready-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  .sp-player-btn {
+    padding: 1.5rem 1.4rem;
+    scale: 1 !important;
+  }
+  .sp-player-btn.sp-active {
+    color: var(--accent-color) !important;
+  }
+  .sp-btn-dot {
+    position: absolute;
+    top: 1.2rem;
+    right: 1rem;
+    width: 0.75rem;
+    height: 0.75rem;
+    border-radius: 50%;
+    background: hsla(0, 0%, 100%, 0.45);
+    border: 0.15rem solid rgba(0, 0, 0, 0.8);
+  }
+  .sp-btn-dot.sp-btn-ready {
+    background: #4ade80;
+  }
+  .sp-btn-dot.sp-btn-unready {
+    background: #f87171;
+  }
+  .sp-btn-unread {
+    position: absolute;
+    bottom: 1rem;
+    right: 0.6rem;
+    min-width: 1.6rem;
+    height: 1.6rem;
+    padding: 0 0.35rem;
+    border-radius: 0.4rem;
+    background: var(--primary-color, #2563eb);
+    color: #fff;
+    font-size: 1rem;
+    font-weight: 700;
+    line-height: 1.6rem;
+    text-align: center;
+  }
   .miniplayer .mobile-focus-target {
     display: block !important;
   }
@@ -1890,8 +2986,8 @@
     .d-filler {
       display: flex !important;
     }
-    .mt-60 {
-      margin-top: 6rem !important;
+    .player-prompt {
+      margin-top: 5.8rem;
     }
   }
 
@@ -1899,6 +2995,11 @@
     .bottom .ctrl[data-name='playPause'],
     .bottom .volume,
     .bottom .keybinds {
+      display: none !important;
+    }
+    /* Previous and Next show once, big in the middle: the small pair beside the time was the same two buttons again (review of
+       3 Dec). */
+    .player:not(.miniplayer) .bottom .d-btn {
       display: none !important;
     }
     @media (orientation: portrait) {
@@ -1918,5 +3019,68 @@
     .toggle-fullscreen {
       display: none !important;
     }
+  }
+  /* A phone held upright: the rewind and forward areas at the sides are narrower, so Previous, Play and Next in the middle do not
+     overlap (they did by 10 pixels at 360, 3 Dec). */
+  @media (max-width: 575px) {
+    .middle > .icon.ctrl.w-150 {
+      width: 6rem !important;
+    }
+  }
+  /* The big Previous and Next are spans: an enabled one has no disabled attribute at all (`|| null`), or the remote's list of
+     controls skipped them (it read disabled="false"), 3 Dec. A finger: the small player's Minimize and Exit are 36 pixels
+     (16 by 21 before). */
+  @media (pointer: coarse) {
+    .mini-minimize, .mini-exit {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 4.2rem;
+      min-height: 4.2rem;
+    }
+    .mini-minimize {
+      margin-right: 5.8rem !important;
+    }
+  }
+  /* A TV: the small player's Minimize and Exit get the same size as for a finger (they were 18 by 23 pixels, review of 3 Dec). */
+  :global(:root.tv) .mini-minimize, :global(:root.tv) .mini-exit {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 4.2rem;
+    min-height: 4.2rem;
+  }
+  :global(:root.tv) .mini-minimize {
+    margin-right: 5.8rem !important;
+  }
+  @media (hover: none) and (pointer: none) {
+    .mini-minimize, .mini-exit {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 4.2rem;
+      min-height: 4.2rem;
+    }
+    .mini-minimize {
+      margin-right: 5.8rem !important;
+    }
+  }
+  /* A TV the Android app recognises by its name (css.css :root.tv) gets the remote's layout of a TV that reports no pointer: the big
+     controls in the middle, no keyboard-shortcuts button and no volume (a TV remote opened the desktop keyboard map, 3 Dec). */
+  :global(:root.tv) .middle .ctrl {
+    display: flex !important;
+  }
+  :global(:root.tv) .miniplayer .middle .ctrl {
+    display: none !important;
+  }
+  :global(:root.tv) .bottom .ctrl[data-name='playPause'],
+  :global(:root.tv) .player:not(.miniplayer) .bottom .d-btn,
+  :global(:root.tv) .bottom .volume,
+  :global(:root.tv) .bottom .keybinds,
+  :global(:root.tv) .toggle-fullscreen {
+    display: none !important;
+  }
+  :global(:root.tv) .toggle-immerse {
+    display: block !important;
   }
 </style>

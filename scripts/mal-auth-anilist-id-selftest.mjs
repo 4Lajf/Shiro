@@ -164,7 +164,7 @@ const { rankPrefsFor } = await import('../common/modules/seasonal/grab/rankPrefs
 let passed = 0
 async function ok (name, fn) { await fn(); passed++; console.log(`  ok ${name}`) }
 /** The index requests since `from`, as `METHOD path body`. */
-const indexAsked = (from) => ALL.slice(from).filter((r) => r.host === 'index.test' && !r.url.endsWith('/latest.json'))
+const indexAsked = (from) => ALL.slice(from).filter((r) => r.host === 'index.test' && !r.url.endsWith('/latest.json') && !r.url.endsWith('/site.json'))
   .map((r) => `${r.method} ${new URL(r.url).pathname} ${r.body ?? ''}`.trim())
 /** Every AniList id the index was asked about: the episode-file path's id and each POST body's `anilistId`. */
 const idsAsked = (asked) => asked.map((s) => {

@@ -12,7 +12,7 @@
   const isSuperSmall = readable(!smql.matches, set => {
     const check = ({ matches }) => set(!matches)
     smql.addEventListener('change', check)
-    return () => mql.removeEventListener('change', check)
+    return () => smql.removeEventListener('change', check)
   })
 
   const lgmql = matchMedia('(min-width: 993px)')

@@ -58,6 +58,9 @@ class MALClient {
 
   #listPromise = Promise.resolve()
 
+  /** In-flight getUserLists promises keyed by sort — prevents duplicate full-list fetches. */
+  #userListsInflight = new Map()
+
   /** @type {import('simple-store-svelte').Writable<ReturnType<MALClient['getUserLists']>>} */
   userLists = writable()
 
@@ -68,19 +71,25 @@ class MALClient {
   constructor () {
     debug('Initializing MyAnimeList Client for ID ' + this.userID?.viewer?.data?.Viewer?.id)
     this.limiter.on('failed', async (error, jobInfo) => {
-      printError('Search Failed', 'Failed making request to MyAnimeList!\nTry again in a minute.\n', error)
-
+      if (status.value.match(/offline/i)) throw new Error('Failed making request to MyAnimeList, network is offline... not retrying')
       // At most three retries per request: without a cap a failing request is retried forever.
-      if ((jobInfo?.retryCount ?? 0) >= 3) return
-      if (error.status === 500) return 1_000 * ((jobInfo?.retryCount ?? 0) + 1)
-
-      if (!error.statusText) {
-        if (!this.rateLimitPromise) this.rateLimitPromise = sleep(5 * 1_000).then(() => { this.rateLimitPromise = null })
-        return 5 * 1_000
+      const retryCount = jobInfo?.retryCount ?? 0
+      if (error?.status === 429) {
+        const after = Number(error?.headers?.get?.('retry-after'))
+        const time = ((Number.isFinite(after) && after > 0 ? Math.min(after, 300) : 5) + 1) * 1_000
+        if (!this.rateLimitPromise) this.rateLimitPromise = sleep(time).then(() => { this.rateLimitPromise = null })
+        if (retryCount >= 3) {
+          printError('Search Failed', 'Failed making request to MyAnimeList!\nTry again in a minute.\n', error)
+          return
+        }
+        return time
       }
-      const time = ((error.headers.get('retry-after') || 5) + 1) * 1_000
-      if (!this.rateLimitPromise) this.rateLimitPromise = sleep(time).then(() => { this.rateLimitPromise = null })
-      return time
+      if (retryCount >= 3) {
+        printError('Search Failed', 'Failed making request to MyAnimeList!\nTry again in a minute.\n', error)
+        return
+      }
+      if (error?.status >= 500 && error?.status <= 504) return 1_000 * (retryCount + 1)
+      return 2_000 * (retryCount + 1)
     })
 
     if (this.userID?.viewer?.data?.Viewer) {
@@ -144,73 +153,80 @@ class MALClient {
    * @returns {Promise<import('../myanimelist/mal.d.ts').Query<any>>}
    */
   handleRequest = this.limiter.wrap(async (query, options) => {
-    await this.rateLimitPromise
-    trace(`[${this.numberOfQueries}] requesting`, `query: ${JSON.stringify({ ...query, token: query.token ? '[redacted]' : undefined })}`, `options: ${JSON.stringify({ ...options, headers: { ...options.headers, Authorization: options.headers?.Authorization ? '[redacted]' : undefined } })}`)
-    this.numberOfQueries++
-    let res = {}
-    const signIn = query.token ? query.token : this.userID.token
-    if (!query.eToken && this.failedRefresh.includes(signIn)) return {}
-    // A sign-in marked "sign in again": nothing is sent with it, except one more refresh per start (a minute apart while
-    // MyAnimeList gives no answer). MyAnimeList takes the refresh: the mark is gone (settings.js refreshMalToken).
-    const marked = !query.eToken && !query.token && !!this.userID.reauth
-    if (marked && (this.secondLooks.has(signIn) || !this.userID.refresh || this.refreshAgain.waiting(signIn))) return {}
-    try {
-      const due = marked || (!query.eToken && (Math.floor(Date.now() / 1_000) >= ((query.token ? query.refresh_in : this.userID.refresh_in) || 0)))
-      if (due && !this.refreshAgain.waiting(signIn)) {
-        const oauth = await this.refreshToken(query)
-        if (oauth) {
-          options.headers = {
-            'Authorization': `Bearer ${oauth.access_token}`,
-            'Content-Type': 'application/x-www-form-urlencoded'
-          }
-        } else if (oauth !== null || marked) return {}
-        // else: MyAnimeList gave no answer about the sign-in; this request goes with the token it has.
-      }
-      res = await fetch(`https://api.myanimelist.net/v2/${query.path}`, options)
-    } catch (e) {
-      if (!res || res.status !== 404) throw e
-    }
-    if (!res?.ok && (res?.status === 429 || res?.status === 500)) {
-      throw res
-    }
-    let json = null
-    try {
-      json = await res.json()
-    } catch (error) {
-      if (res?.ok) printError('Search Failed', 'Failed making request to MyAnimeList!\nTry again in a minute.\n', error)
-    }
-    if (!res?.ok && res?.status !== 404) {
-      if (json) {
-        for (const error of json?.errors || [json?.error] || []) {
-          let code = error
-          switch (error) {
-            case 'forbidden':
-              code = 403
-              break
-            case 'invalid_token':
-              code = 401
-              if (this.refreshAgain.waiting(signIn)) return {}
-              const oauth = await this.refreshToken(query)
-              if (oauth) {
-                options.headers = {
-                  'Authorization': `Bearer ${oauth.access_token}`,
-                  'Content-Type': 'application/x-www-form-urlencoded'
-                }
-                return this.handleRequest(query, options)
-              } else return {}
-            case 'invalid_content':
-              code = 422
-              break
-            default:
-              code = res?.status
-          }
-          printError('Search Failed', 'Failed making request to MyAnimeList!\nTry again in a minute.\n', code)
+    for (let tokenAttempt = 0; tokenAttempt < 2; tokenAttempt++) {
+      await this.rateLimitPromise
+      trace(`[${this.numberOfQueries}] requesting`, `query: ${JSON.stringify({ ...query, token: query.token ? '[redacted]' : undefined })}`, `options: ${JSON.stringify({ ...options, headers: { ...options.headers, Authorization: options.headers?.Authorization ? '[redacted]' : undefined } })}`)
+      this.numberOfQueries++
+      let res = {}
+      const signIn = query.token ? query.token : this.userID.token
+      if (!query.eToken && this.failedRefresh.includes(signIn)) return {}
+      // A sign-in marked "sign in again": nothing is sent with it, except one more refresh per start (a minute apart while
+      // MyAnimeList gives no answer). MyAnimeList takes the refresh: the mark is gone (settings.js refreshMalToken).
+      const marked = !query.eToken && !query.token && !!this.userID.reauth
+      if (marked && (this.secondLooks.has(signIn) || !this.userID.refresh || this.refreshAgain.waiting(signIn))) return {}
+      try {
+        const due = tokenAttempt === 0 && (marked || (!query.eToken && (Math.floor(Date.now() / 1_000) >= ((query.token ? query.refresh_in : this.userID.refresh_in) || 0))))
+        if (due && !this.refreshAgain.waiting(signIn)) {
+          const oauth = await this.refreshToken(query)
+          if (oauth) {
+            options.headers = {
+              'Authorization': `Bearer ${oauth.access_token}`,
+              'Content-Type': 'application/x-www-form-urlencoded'
+            }
+          } else if (oauth !== null || marked) return {}
+          // else: MyAnimeList gave no answer about the sign-in; this request goes with the token it has.
         }
-      } else {
-        printError('Search Failed', 'Failed making request to MyAnimeList!\nTry again in a minute.\n', res)
+        res = await fetch(`https://api.myanimelist.net/v2/${query.path}`, { ...options, signal: options.signal || AbortSignal.timeout(45_000) })
+      } catch (e) {
+        if (!res || res.status !== 404) throw e
       }
+      if (!res?.ok && (res?.status === 429 || (res?.status >= 500 && res?.status <= 504))) {
+        throw res
+      }
+      let json = null
+      try {
+        json = await res.json()
+      } catch (error) {
+        if (res?.ok) printError('Search Failed', 'Failed making request to MyAnimeList!\nTry again in a minute.\n', error)
+      }
+      let retryWithNewToken = false
+      if (!res?.ok && res?.status !== 404) {
+        if (json) {
+          for (const error of json?.errors || [json?.error] || []) {
+            let code = error
+            switch (error) {
+              case 'forbidden':
+                code = 403
+                break
+              case 'invalid_token':
+                code = 401
+                if (tokenAttempt > 0 || this.refreshAgain.waiting(signIn)) return {}
+                const oauth = await this.refreshToken(query)
+                if (oauth) {
+                  options.headers = {
+                    'Authorization': `Bearer ${oauth.access_token}`,
+                    'Content-Type': 'application/x-www-form-urlencoded'
+                  }
+                  retryWithNewToken = true
+                  break
+                } else return {}
+              case 'invalid_content':
+                code = 422
+                break
+              default:
+                code = res?.status
+            }
+            if (retryWithNewToken) break
+            printError('Search Failed', 'Failed making request to MyAnimeList!\nTry again in a minute.\n', code)
+          }
+        } else {
+          printError('Search Failed', 'Failed making request to MyAnimeList!\nTry again in a minute.\n', res)
+        }
+      }
+      if (retryWithNewToken) continue
+      return json
     }
-    return json
+    return {}
   })
 
   async refreshToken(query) {
@@ -271,60 +287,73 @@ class MALClient {
     debug('Getting user lists')
     if (!skipList) await this.#listPromise
     const limit = 1_000 // max possible you can fetch
-    let offset = 0
-    let allMediaList = []
-    let hasNextPage = true
+    const vars = { ...variables }
 
     // Check and replace specific sort values
     const customSorts = ['list_start_date_nan', 'list_finish_date_nan', 'list_progress_nan']
-    if (customSorts.includes(variables.sort)) {
-      variables.originalSort = variables.sort
-      variables.sort = 'list_updated_at'
+    if (customSorts.includes(vars.sort)) {
+      vars.originalSort = vars.sort
+      vars.sort = 'list_updated_at'
     }
-    while (hasNextPage) {
-      const query = {
-        type: 'GET',
-        path: `users/@me/animelist?fields=${queryFields}&nsfw=true&limit=${limit}&offset=${offset}&sort=${variables.sort}`
-      }
-      const res = await this.malRequest(query)
-      // A later page failing would otherwise drop every row already fetched (the list would read as emptied): the refresh fails
-      // instead and the caller keeps the list it had.
-      if (!isMalListPage(res) && offset > 0) throw new Error(`MyAnimeList list page at offset ${offset} failed`)
-      // A first page that failed is a failed read, never an empty list (the viewer's list looked emptied, with no error): the answer
-      // says so, the callers keep the list they had, and the list is asked for again (helper.js userLists, listRecovery.js).
-      if (!isMalListPage(res)) return { errors: [{ message: LIST_NOT_LOADED }] }
-      allMediaList = allMediaList.concat(res.data)
+    const accountId = this.userID?.viewer?.data?.Viewer?.id ?? ''
+    const inflightKey = `${accountId}:${vars.sort || 'list_updated_at'}:${vars.originalSort || ''}`
+    if (!skipList && this.#userListsInflight.has(inflightKey)) return this.#userListsInflight.get(inflightKey)
 
-      if ((res?.data?.length < limit) || !res?.data) {
-        hasNextPage = false
-      } else {
-        offset += limit
-      }
-    }
-    // Custom sorting based on original variables.sort value
-    if (variables.originalSort === 'list_start_date_nan') {
-      allMediaList?.sort((a, b) => {
-        return new Date(b.node.my_list_status.start_date) - new Date(a.node.my_list_status.start_date)
-      })
-    } else if (variables.originalSort === 'list_finish_date_nan') {
-      allMediaList?.sort((a, b) => {
-        return new Date(b.node.my_list_status.finish_date) - new Date(a.node.my_list_status.finish_date)
-      })
-    } else if (variables.originalSort === 'list_progress_nan') {
-      allMediaList?.sort((a, b) => {
-        const getSortValue = (item) => {
-          const watched = item.node.my_list_status.num_episodes_watched ?? 0
-          if (watched === 0) return Infinity
-          if ((item.node.num_episodes ?? 0) === 0) return -watched
-          const distance = (item.node.num_episodes ?? 0) - watched
-          if (distance <= 0) return -Infinity - watched
-          return distance + watched / 100_000
+    const job = (async () => {
+      try {
+        let offset = 0
+        let allMediaList = []
+        let hasNextPage = true
+        while (hasNextPage) {
+          const query = {
+            type: 'GET',
+            path: `users/@me/animelist?fields=${queryFields}&nsfw=true&limit=${limit}&offset=${offset}&sort=${vars.sort}`
+          }
+          const res = await this.malRequest(query)
+          // A later page failing would otherwise drop every row already fetched (the list would read as emptied): the refresh fails
+          // instead and the caller keeps the list it had.
+          if (!isMalListPage(res) && offset > 0) throw new Error(`MyAnimeList list page at offset ${offset} failed`)
+          // A first page that failed is a failed read, never an empty list (the viewer's list looked emptied, with no error): the answer
+          // says so, the callers keep the list they had, and the list is asked for again (helper.js userLists, listRecovery.js).
+          if (!isMalListPage(res)) return { errors: [{ message: LIST_NOT_LOADED }] }
+          allMediaList = allMediaList.concat(res.data)
+
+          if ((res?.data?.length < limit) || !res?.data) {
+            hasNextPage = false
+          } else {
+            offset += limit
+          }
         }
-        return getSortValue(a) - getSortValue(b)
-      })
-    }
+        // Custom sorting based on original vars.sort value
+        if (vars.originalSort === 'list_start_date_nan') {
+          allMediaList?.sort((a, b) => {
+            return new Date(b.node.my_list_status.start_date) - new Date(a.node.my_list_status.start_date)
+          })
+        } else if (vars.originalSort === 'list_finish_date_nan') {
+          allMediaList?.sort((a, b) => {
+            return new Date(b.node.my_list_status.finish_date) - new Date(a.node.my_list_status.finish_date)
+          })
+        } else if (vars.originalSort === 'list_progress_nan') {
+          allMediaList?.sort((a, b) => {
+            const getSortValue = (item) => {
+              const watched = item.node.my_list_status.num_episodes_watched ?? 0
+              if (watched === 0) return Infinity
+              if ((item.node.num_episodes ?? 0) === 0) return -watched
+              const distance = (item.node.num_episodes ?? 0) - watched
+              if (distance <= 0) return -Infinity - watched
+              return distance + watched / 100_000
+            }
+            return getSortValue(a) - getSortValue(b)
+          })
+        }
 
-    return { data: { MediaList: allMediaList } }
+        return { data: { MediaList: allMediaList } }
+      } finally {
+        if (this.#userListsInflight.get(inflightKey) === job) this.#userListsInflight.delete(inflightKey)
+      }
+    })()
+    if (!skipList) this.#userListsInflight.set(inflightKey, job)
+    return job
   }
 
   /** @returns {Promise<import('../myanimelist/mal.d.ts').Query<{ Viewer: import('../myanimelist/mal.d.ts').Viewer }>>} */

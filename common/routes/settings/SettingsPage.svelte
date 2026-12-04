@@ -62,6 +62,7 @@
   import ReleasesTab from '@/routes/seasonal/settings/ReleasesTab.svelte'
   import { status } from '@/modules/networking.js'
   import { modal, requestedSettingsTab } from '@/modules/navigation.js'
+  import { waitingQuestions } from '@/modules/extensions/extensionQuestions.js'
   import semver from 'semver'
   import { AppWindow, Puzzle, User, Heart, Logs, Play, Rss, LayoutDashboard, CalendarDays, SlidersHorizontal } from 'lucide-svelte'
 
@@ -116,67 +117,84 @@
 
   $: debounceRPC($settings.enableRPC)
   $: if ($requestedSettingsTab) setTimeout(() => requestedSettingsTab.set(''), 0)
+  /** A mouse wheel scrolls the tab row sideways when it does not fit (a narrow window hides its scrollbar). @param {WheelEvent} event */
+  function scrollTabRow (event) {
+    const row = /** @type {HTMLElement} */ (event.currentTarget)
+    if (row.scrollWidth <= row.clientWidth || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return
+    event.preventDefault()
+    row.scrollLeft += event.deltaY
+  }
 </script>
 <!-- TODO: Remove usage of tabs in favor of native routing, add top navigation bar with search box for easily finding settings. -->
 
 <Tabs>
   <div class='d-flex w-full h-full position-relative settings root flex-md-row flex-column'>
     <div class='tab-container bg-dark position-absolute position-lg-relative h-lg-full w-full w-lg-300 br-10 z-10 pb-1' class:status-transition={statusTransition} class:pt-28px={!SUPPORTS.isAndroid && !$status.match(/offline/i)} class:pt-lg-28px={SUPPORTS.isAndroid && !$status.match(/offline/i)} class:pt-safe-area={SUPPORTS.isAndroid && !$status.match(/offline/i)}>
-      <div class='d-flex flex-column flex-lg-shrink-0 h-lg-full w-full w-lg-300 bb-10'>
-        <div class='px-20 py-5 font-size-24 font-weight-semi-bold position-absolute d-none d-lg-block'>Settings</div>
-        <div class='mt-lg-20 py-lg-20 py-10 d-flex flex-lg-column flex-row justify-content-center justify-content-lg-start align-items-center align-items-lg-start'>
+      <div class='d-flex flex-column flex-lg-shrink-0 h-lg-full w-full w-lg-300 bb-10 tab-column'>
+        <div class='px-20 py-5 font-size-24 font-weight-semi-bold position-absolute d-none d-lg-block settings-heading'>Settings</div>
+        <!-- An arrow move into the tab row from the settings lands on the open tab, not the one nearest by place (review of 4 Dec). -->
+        <div class='mt-lg-20 py-lg-20 py-10 d-flex flex-lg-column flex-row justify-content-center justify-content-lg-start align-items-center align-items-lg-start tab-row' data-dpad-tabs on:wheel|nonpassive={scrollTabRow}>
           {#each Object.values(groups) as group}
             <TabLabel name={group.name} action={group.action} sidebar={group.sidebar} substitute={group.substitute} select={$requestedSettingsTab === group.name} let:active>
               {@const isActive = ((!$modal || !modal.length) && active) || (group.name === 'Profiles' && modal.focused === modal.PROFILE)}
-              <svelte:component this={group.icon} size='3.6rem' stroke-width='2.5' class='flex-shrink-0 p-5 m-5 rounded' color={isActive ? 'currentColor' : 'var(--gray-color-very-dim)'} fill={group.icon === Play ? (isActive ? 'currentColor' : 'var(--gray-color-very-dim)') : 'transparent'} />
-              <div class='font-size-16 line-height-normal d-none d-sm-block mr-10' style='color: {isActive ? `currentColor` : `var(--gray-color-very-dim)`}'>{group.name}</div>
+              <!-- A tab that is not open is dimmed by a class instead of a fixed colour, so on a TV the one the remote is on can turn bright
+                   (review of 3 Dec). -->
+              <svelte:component this={group.icon} size='3.6rem' stroke-width='2.5' class='flex-shrink-0 p-5 m-5 rounded {isActive ? `` : `tab-dim`}' color='currentColor' fill={group.icon === Play ? 'currentColor' : 'transparent'} />
+              <div class='font-size-16 line-height-normal d-none d-sm-block mr-10 d-sm-flex align-items-center text-nowrap' class:tab-dim={!isActive}>
+                {group.name}
+                {#if group.name === 'Extensions' && $waitingQuestions.length}
+                  <span class='ext-update-dot ml-5' title='Extension update available' />
+                {/if}
+              </div>
             </TabLabel>
           {/each}
         </div>
-        <div class='d-none d-lg-block mt-auto'>
+        <div class='d-none d-lg-block mt-auto settings-foot'>
           <p class='text-muted px-20 py-10 m-0'>Not sure what a setting does? Leave it as default. Some settings require the app to be restarted to take effect.</p>
           <p class='text-muted px-20 m-0 mb-lg-20'>{version ? `v${version} ${semver.prerelease(version) ? `(Nightly)` : ``}` : ``} {platformMap[COMMON.getPlatformInfo().platform] || ''} {COMMON.getPlatformInfo().arch || ''} {capitalize(COMMON.getPlatformInfo().session) || ''}</p>
         </div>
       </div>
     </div>
-    <div class='mt-75 mt-lg-0 w-full overflow-y-auto overflow-y-md-hidden pr-notch-safe-area' class:status-transition={statusTransition} class:pt-28px={!SUPPORTS.isAndroid && !$status.match(/offline/i)} class:scroll-container={!SUPPORTS.isAndroid && !$status.match(/offline/i)} class:pt-safe-area={SUPPORTS.isAndroid && !$status.match(/offline/i)}>
+    <!-- Each tab scrolls by itself at every width, so a tab opened after scrolling another starts at its top with its heading in view
+         (on a phone they shared one scroller; review of 3 Dec). -->
+    <div class='mt-75 mt-lg-0 w-full overflow-y-hidden pr-notch-safe-area settings-pages' class:status-transition={statusTransition} class:pt-28px={!SUPPORTS.isAndroid && !$status.match(/offline/i)} class:scroll-container={!SUPPORTS.isAndroid && !$status.match(/offline/i)} class:pt-safe-area={SUPPORTS.isAndroid && !$status.match(/offline/i)}>
       <Tab>
-        <div class='root h-full w-full overflow-y-md-auto p-20 pt-5'>
+        <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
           <div class='page pb-100'>
             <PlayerTab bind:settings={$settings} />
           </div>
         </div>
       </Tab>
       <Tab>
-        <div class='root h-full w-full overflow-y-md-auto p-20 pt-5'>
+        <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
           <div class='page pb-100'>
             <ClientTab bind:settings={$settings} {requestFileAccess} />
           </div>
         </div>
       </Tab>
       <Tab>
-        <div class='root h-full w-full overflow-y-md-auto p-20 pt-5'>
+        <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
           <div class='page pb-100'>
             <InterfaceTab bind:settings={$settings} />
           </div>
         </div>
       </Tab>
       <Tab>
-        <div class='root h-full w-full overflow-y-md-auto p-20 pt-5'>
+        <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
           <div class='page pb-100'>
             <ExtensionTab bind:settings={$settings} />
           </div>
         </div>
       </Tab>
       <Tab>
-        <div class='root h-full w-full overflow-y-md-auto p-20 pt-5'>
+        <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
           <div class='page pb-100'>
             <ReleasesTab bind:settings={$settings} />
           </div>
         </div>
       </Tab>
       <Tab>
-        <div class='root h-full w-full overflow-y-md-auto p-20 pt-5'>
+        <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
           <div class='page pb-100'>
             <SeasonalTab bind:settings={$settings} {requestFileAccess} />
           </div>
@@ -184,14 +202,14 @@
       </Tab>
       <Tab/> <!-- Skip Profile Tab -->
       <Tab>
-        <div class='root h-full w-full overflow-y-md-auto p-20 pt-5'>
+        <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
           <div class='page pb-100'>
             <AppTab {version} {debugStore} bind:settings={$settings} />
           </div>
         </div>
       </Tab>
       <Tab>
-        <div class='root h-full w-full overflow-y-md-auto p-20 pt-5'>
+        <div class='root h-full w-full overflow-y-auto p-20 pt-5'>
           <div class='page pb-100'>
             <ChangelogTab {version} />
           </div>
@@ -209,19 +227,33 @@
   .pb-100 {
     padding-bottom: 10rem;
   }
+  .ext-update-dot {
+    display: inline-block;
+    width: 0.65rem;
+    height: 0.65rem;
+    border-radius: 50%;
+    background: var(--highlight-color, var(--accent-color, #8aa4ff));
+    opacity: 0.85;
+  }
   /* Settings cards switch between stacked and side-by-side by their container's width, not the viewport's (11.13). */
   .page {
     container-type: inline-size;
   }
   /* Buttons in Settings use the app's quiet fill (the Library panel's and Fix the search's look), not solid blue or red blocks
      (owner 2026-11-09: "irregular blinding buttons"). A destructive action keeps soft red text instead of a red block. */
+  /* Not while a keyboard or TV remote is on a button: then it keeps the app's focus ring (Settings' buttons showed no focus on a TV,
+     3 Dec). */
+  .page :global(.btn.btn-primary:not(:focus-visible)),
+  .page :global(.btn.btn-danger:not(:focus-visible)),
+  .page :global(.btn.btn-secondary:not(:focus-visible)) {
+    box-shadow: none !important;
+  }
   .page :global(.btn.btn-primary),
   .page :global(.btn.btn-danger),
   .page :global(.btn.btn-secondary) {
     background-color: hsla(var(--white-color-hsl), 0.07) !important;
     border-color: transparent !important;
     color: var(--dm-base-text-color) !important;
-    box-shadow: none !important;
   }
   .page :global(.btn.btn-danger) {
     color: hsl(0, 75%, 78%) !important;
@@ -238,9 +270,6 @@
   /* Every tab's section headings get the same room above them. */
   .page :global(h4:not(:first-child)) {
     margin-top: 3rem;
-  }
-  .settings :global(select.form-control:invalid) {
-    color: var(--dm-input-placeholder-text-color);
   }
   .settings :global(input:not(:focus):invalid) {
     box-shadow: 0 0 0 0.2rem var(--danger-color) !important;
@@ -278,5 +307,174 @@
   }
   .bb-10 {
     border-bottom: .10rem var(--border-color-sp) solid;
+  }
+  /* The tabs in one row above the settings (below the side-list width): every name stays on one line, and when they do not fit the
+     row scrolls sideways instead of wrapping "Download choice" (phone held sideways, tablet, TV; look of 3 Dec). */
+  @media (max-width: 991.98px) {
+    .tab-row {
+      /* The tabs' own auto margins centre them when they fit (every WebView understands that; "safe center" not all). */
+      justify-content: flex-start !important;
+      overflow-x: auto;
+      padding-left: 1rem;
+      padding-right: 1rem;
+    }
+    .tab-row > :global(.tab-label) {
+      flex-shrink: 0;
+    }
+  }
+  /* No scrollbar where there is no mouse (phone, tablet, TV); a narrow PC window keeps it, so its last tabs can be reached. */
+  @media (max-width: 991.98px) and (hover: none), (max-width: 991.98px) and (pointer: coarse) {
+    .tab-row { scrollbar-width: none; }
+    .tab-row::-webkit-scrollbar { display: none; }
+  }
+  @media (max-width: 991.98px) {
+    :global(:root.tv) .tab-row { scrollbar-width: none; }
+    :global(:root.tv) .tab-row::-webkit-scrollbar { display: none; }
+  }
+  /* A phone: the eight tab icons fit the screen without scrolling (the last one, App, was off it at 360 pixels). */
+  @media (max-width: 575px) {
+    .tab-row {
+      padding-left: 0.4rem;
+      padding-right: 0.4rem;
+    }
+    .tab-row > :global(.tab-label) {
+      flex: 1 1 0;
+      display: flex;
+      justify-content: center;
+      padding: 0.4rem 0 !important;
+    }
+    .tab-row > :global(.tab-label svg) {
+      width: 3.2rem;
+      height: 3.2rem;
+      padding: 0.3rem !important;
+      margin: 0 !important;
+    }
+  }
+  /* A phone (tabs above the settings): the settings fill the room under the tab row, so each tab is its own scroller there too
+     (review of 3 Dec). */
+  @media (max-width: 768px) {
+    .settings-pages {
+      flex: 1 1 0;
+      min-height: 0;
+    }
+  }
+  /* A tab that is not open shows its icon and name dim. */
+  .tab-row :global(.tab-dim) {
+    color: var(--gray-color-very-dim);
+  }
+  /* A TV: the tab the remote is on shows its icon and name bright inside the focus ring, not dim grey (review of 3 Dec). */
+  :global(:root.tv) .tab-row :global(.tab-label:focus-visible .tab-dim) {
+    color: var(--highlight-color);
+  }
+  @media (hover: none) and (pointer: none) {
+    .tab-row :global(.tab-label:focus-visible .tab-dim) {
+      color: var(--highlight-color);
+    }
+  }
+  /* A list of tabs that runs taller than the screen scrolls, so its last tabs stay in reach. */
+  :global(:root.tv) .tab-column {
+    overflow-y: auto;
+  }
+  /* A TV: the "Settings" heading stays at the top of that list on the page's dark background, so the tabs scroll under it
+     out of sight instead of showing through its words (look of 3 Dec). */
+  :global(:root.tv) .settings-heading {
+    position: sticky !important;
+    top: 0;
+    z-index: 2;
+    background-color: var(--dark-color);
+  }
+  @media (hover: none) and (pointer: none) {
+    /* The same list scrolls on a TV that is not marked as one (review of 3 Dec). */
+    .tab-column {
+      overflow-y: auto;
+    }
+    .settings-heading {
+      position: sticky !important;
+      top: 0;
+      z-index: 2;
+      background-color: var(--dark-color);
+    }
+  }
+  /* A TV keeps the tabs in one row above the settings at every width: at 1920 the wide-window side list made the tabs a narrow
+     column, wrapped the descriptions and ran off the screen, because a TV's sizes follow its width (review of 4 Dec). */
+  :global(:root.tv) .tab-container {
+    position: absolute !important;
+    width: 100% !important;
+    height: auto !important;
+    border-right: none !important;
+  }
+  :global(:root.tv) .tab-container.pt-safe-area {
+    padding-top: var(--safe-area-top) !important;
+  }
+  :global(:root.tv) .tab-column {
+    width: 100% !important;
+    height: auto !important;
+    border-bottom: .10rem var(--border-color-sp) solid !important;
+  }
+  :global(:root.tv) .settings-heading,
+  :global(:root.tv) .settings-foot,
+  :global(:root.tv) .tab-row > :global(.tab-label.d-none.d-lg-block) {
+    display: none !important;
+  }
+  :global(:root.tv) .tab-row {
+    flex-direction: row !important;
+    justify-content: flex-start !important;
+    align-items: center !important;
+    margin-top: 0 !important;
+    padding: 1rem !important;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  :global(:root.tv) .tab-row::-webkit-scrollbar {
+    display: none;
+  }
+  :global(:root.tv) .tab-row > :global(.tab-label) {
+    flex-shrink: 0;
+    width: auto !important;
+    padding-left: 0.75rem !important;
+  }
+  :global(:root.tv) .settings-pages {
+    margin-top: 7.5rem !important;
+  }
+  @media (hover: none) and (pointer: none) {
+    .tab-container {
+      position: absolute !important;
+      width: 100% !important;
+      height: auto !important;
+      border-right: none !important;
+    }
+    .tab-container.pt-safe-area {
+      padding-top: var(--safe-area-top) !important;
+    }
+    .tab-column {
+      width: 100% !important;
+      height: auto !important;
+      border-bottom: .10rem var(--border-color-sp) solid !important;
+    }
+    .settings-heading,
+    .settings-foot,
+    .tab-row > :global(.tab-label.d-none.d-lg-block) {
+      display: none !important;
+    }
+    .tab-row {
+      flex-direction: row !important;
+      justify-content: flex-start !important;
+      align-items: center !important;
+      margin-top: 0 !important;
+      padding: 1rem !important;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .tab-row::-webkit-scrollbar {
+      display: none;
+    }
+    .tab-row > :global(.tab-label) {
+      flex-shrink: 0;
+      width: auto !important;
+      padding-left: 0.75rem !important;
+    }
+    .settings-pages {
+      margin-top: 7.5rem !important;
+    }
   }
 </style>

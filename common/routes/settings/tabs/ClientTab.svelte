@@ -46,42 +46,49 @@
     })
   }
 </script>
-<h4 class='mb-10 font-weight-bold'>Downloads</h4>
-<SettingCard title='Download location' description={settings.torrentPathNew ? 'Where episodes are saved.' : `Where episodes are saved. No folder is chosen: downloads go to a temporary folder${$temporaryFolder ? ` (${$temporaryFolder})` : ''}, where your system or a clean-up tool can delete them. Choose your own folder to keep them.`}>
-  <div class='d-flex flex-column gap-10 mw-full w-400'>
-    <div class='input-group flex-nowrap'>
-      <div class='input-group-prepend'>
-        <button type='button' use:click={setTorrentPath} class='btn btn-primary input-group-append d-flex align-items-center justify-content-center'><span>Select Folder</span></button>
+<!-- An Android TV streams episodes and keeps none (owner rule R528, review of 4 Dec): where they are saved, whether they
+     are kept, and resuming the last download change nothing there, so the Downloads section is not shown. -->
+{#if !SUPPORTS.isTV}
+  <h4 class='mb-10 font-weight-bold'>Downloads</h4>
+  <SettingCard title='Download location' description={settings.torrentPathNew ? 'Where episodes are saved.' : `Where episodes are saved. No folder is chosen: downloads go to a temporary folder${$temporaryFolder ? ` (${$temporaryFolder})` : ''}, where your system or a clean-up tool can delete them. Choose your own folder to keep them.`}>
+    <div class='d-flex flex-column gap-10 mw-full w-400'>
+      <div class='input-group flex-nowrap'>
+        <div class='input-group-prepend'>
+          <button type='button' use:click={setTorrentPath} class='btn btn-primary input-group-append d-flex align-items-center justify-content-center'><span>Select Folder</span></button>
+        </div>
+        {#if !SUPPORTS.isAndroid}
+          <input type='url' class='form-control bg-dark mw-0 text-truncate' readonly bind:value={settings.torrentPathNew} placeholder="Temporary folder" />
+        {:else}
+          <input type='text' class='form-control bg-dark mw-0 text-truncate' bind:value={settings.torrentPathNew} disabled={true} placeholder="Temporary folder" />
+        {/if}
       </div>
-      {#if !SUPPORTS.isAndroid}
-        <input type='url' class='form-control bg-dark mw-0 text-truncate' readonly bind:value={settings.torrentPathNew} placeholder="Temporary folder" />
-      {:else}
-        <input type='text' class='form-control bg-dark mw-0 text-truncate' bind:value={settings.torrentPathNew} disabled={true} placeholder="Temporary folder" />
-      {/if}
+      <button type='button' use:click={() => { settings.torrentPathNew = undefined; if (SUPPORTS.isAndroid) toast.dismiss() }} disabled={!settings.torrentPathNew} class='btn btn-danger px-10 d-flex align-items-center justify-content-center text-nowrap'><Eraser size='1.8rem' /><span class='ml-5'>Use the default folder</span></button>
     </div>
-    <button type='button' use:click={() => { settings.torrentPathNew = undefined; if (SUPPORTS.isAndroid) toast.dismiss() }} disabled={!settings.torrentPathNew} class='btn btn-danger px-10 d-flex align-items-center justify-content-center text-nowrap'><Eraser size='1.8rem' /><span class='ml-5'>Use the default folder</span></button>
-  </div>
-</SettingCard>
-<SettingCard title='Persist files' description='Keep episodes you only played. When off, they are deleted once you play something else. Downloads you queued are always kept.'>
-  <div class='custom-switch fit-content'>
-    <input type='checkbox' id='torrent-persist' bind:checked={settings.torrentPersist} />
-    <label for='torrent-persist'>{settings.torrentPersist ? 'On' : 'Off'}</label>
-  </div>
-</SettingCard>
-<SettingCard title='Streamed download' description="From a download that holds many episodes, download only the episode you're watching.">
-  <div class='custom-switch fit-content'>
-    <input type='checkbox' id='torrent-streamed-download' bind:checked={settings.torrentStreamedDownload} />
-    <label for='torrent-streamed-download'>{settings.torrentStreamedDownload ? 'On' : 'Off'}</label>
-  </div>
-</SettingCard>
-<SettingCard title='Resume the last download at start' description='Carry on with the last download when the app starts.'>
-  <div class='custom-switch fit-content'>
-    <input type='checkbox' id='disable-torrent-autoload' checked={!settings.disableStartupTorrent} on:change={(e) => { settings.disableStartupTorrent = !e.currentTarget.checked }} />
-    <label for='disable-torrent-autoload'>{settings.disableStartupTorrent ? 'Off' : 'On'}</label>
-  </div>
-</SettingCard>
+  </SettingCard>
+  <SettingCard title='Persist files' description='Keep episodes you only played. When off, they are deleted once you play something else. Downloads you queued are always kept.'>
+    <div class='custom-switch fit-content'>
+      <input type='checkbox' id='torrent-persist' bind:checked={settings.torrentPersist} />
+      <label for='torrent-persist'>{settings.torrentPersist ? 'On' : 'Off'}</label>
+    </div>
+  </SettingCard>
+  <SettingCard title='Streamed download' description="From a download that holds many episodes, download only the episode you're watching.">
+    <div class='custom-switch fit-content'>
+      <input type='checkbox' id='torrent-streamed-download' bind:checked={settings.torrentStreamedDownload} />
+      <label for='torrent-streamed-download'>{settings.torrentStreamedDownload ? 'On' : 'Off'}</label>
+    </div>
+  </SettingCard>
+  <SettingCard title='Resume the last download at start' description='Carry on with the last download when the app starts.'>
+    <div class='custom-switch fit-content'>
+      <input type='checkbox' id='disable-torrent-autoload' checked={!settings.disableStartupTorrent} on:change={(e) => { settings.disableStartupTorrent = !e.currentTarget.checked }} />
+      <label for='disable-torrent-autoload'>{settings.disableStartupTorrent ? 'Off' : 'On'}</label>
+    </div>
+  </SettingCard>
+{/if}
 
-<LibraryFoldersSetting bind:settings />
+<!-- Extra library folders are read on the desktop only (review of 4 Dec), so phones and TVs do not show them. -->
+{#if !SUPPORTS.isAndroid}
+  <LibraryFoldersSetting bind:settings />
+{/if}
 
 <h4 class='mb-10 font-weight-bold'>Connection</h4>
 <SettingCard title='Transfer speed limit' description='Highest download and upload speed. 0 is no limit.'>
@@ -95,9 +102,12 @@
 <SettingCard title='Max connections' description="How many other people's computers to connect to per download. More is faster but can overload your router.">
   <ClampedNumber bind:bindTo={settings.maxConns} min={1} max={512} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
 </SettingCard>
-<SettingCard title={WORDS.seedingLimit} description='Share at most this many finished downloads. The ones the fewest other people share keep sharing; the rest stop uploading but stay on your disk. 0 is no limit.'>
-  <ClampedNumber bind:bindTo={settings.seedingLimit} min={0} max={SUPPORTS.maxSeeding} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
-</SettingCard>
+<!-- A TV keeps no finished downloads to share (owner rule R528, review of 4 Dec). -->
+{#if !SUPPORTS.isTV}
+  <SettingCard title={WORDS.seedingLimit} description='Share at most this many finished downloads. The ones the fewest other people share keep sharing; the rest stop uploading but stay on your disk. 0 is no limit.'>
+    <ClampedNumber bind:bindTo={settings.seedingLimit} min={0} max={SUPPORTS.maxSeeding} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
+  </SettingCard>
+{/if}
 <SettingCard title='Torrent port' description='Network port for downloads. 0 picks one by itself.'>
   <ClampedNumber bind:bindTo={settings.torrentPort} min={0} max={65536} class='form-control text-right bg-dark mw-100 w-100 mw-full'/>
 </SettingCard>

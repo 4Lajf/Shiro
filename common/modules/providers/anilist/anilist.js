@@ -172,6 +172,12 @@ class AnilistClient {
 
   /** In-flight getUserLists promises keyed by cache key — prevents duplicate full-list fetches. */
   #userListsInflight = new Map()
+  /** In-flight alSearchCompound promises keyed by cache key. */
+  #compoundInflight = new Map()
+  /** In-flight searchAllIDS promises keyed by cache key. */
+  #searchAllIdsInflight = new Map()
+  /** Short cooldown (5 min) for media IDs that AniList answered as absent (not final, R125). */
+  #missingMediaIds = new Map()
 
   /** @type {import('simple-store-svelte').Writable<ReturnType<AnilistClient['getUserLists']>>} */
   userLists = writable()
@@ -184,14 +190,24 @@ class AnilistClient {
     debug('Initializing Anilist Client for ID ' + this.userID?.viewer?.data?.Viewer?.id)
     this.limiter.on('failed', async (error, jobInfo) => {
       if (status.value.match(/offline/i)) throw new Error('Failed making request to Anilist, network is offline... not retrying')
-      else await printError('Search Failed', 'Failed making request to Anilist!\nTry again in a minute.', error)
       // At most three retries per request (as the ani.zip limiter): a run of failures otherwise retries forever, every 500 after 1 ms,
       // and spends the 90-a-minute allowance on the same failing query. Only AniList's 429 holds every request (retryWait.js).
+      const meta = jobInfo?.args?.[1]
       const wait = retryWait(error, jobInfo?.retryCount ?? 0)
-      if (!wait) return
-      if (wait.holdAll && !this.rateLimitPromise) this.rateLimitPromise = sleep(wait.ms).then(() => { this.rateLimitPromise = null })
+      if (wait?.holdAll && !this.rateLimitPromise) {
+        this.rateLimitPromise = sleep(wait.ms).then(() => { this.rateLimitPromise = null })
+      } else if (!wait && error?.status === 429 && !this.rateLimitPromise) {
+        // Even on the final exhausted attempt, record AniList's 429 hold so queued requests pause too.
+        const hold = retryWait(error, 0)
+        if (hold?.holdAll) this.rateLimitPromise = sleep(hold.ms).then(() => { this.rateLimitPromise = null })
+      }
+      const skipNonIdempotentRetry = Boolean(meta?.noRetry)
       // When a stored answer already exists, return it immediately instead of stalling UI behind 3x61s retries (11.29).
-      if (jobInfo?.args?.[1]?.hasStored) return
+      // Only show the error toast once retries are exhausted (or skipped on non-idempotent ToggleFavourite), never on every attempt.
+      if (!wait || meta?.hasStored || skipNonIdempotentRetry) {
+        if (!meta?.hasStored) await printError('Search Failed', 'Failed making request to Anilist!\nTry again in a minute.', error)
+        return
+      }
       return wait.ms
     })
 
@@ -201,7 +217,7 @@ class AnilistClient {
       this.userLists.value = this.getUserLists({ sort: 'UPDATED_TIME_DESC' }, true).then(initialLists => {
         setTimeout(() => {
           this.getUserLists({ sort: 'UPDATED_TIME_DESC' }).then(updatedLists => {
-            if (!this.#hasListData(updatedLists)) return // keep prior good value instead of poisoning the store
+            if (!this.#hasListData(updatedLists) || updatedLists?.fromStale) return // keep prior good value instead of poisoning the store or flushing on stale fallback
             this.userLists.value = Promise.resolve(updatedLists) // no need to have userLists await the whole query while we already have previous values (large lists take 15+ seconds)
             this.#flushMutationQueue()
           }).catch(error => debug('Failed to update user lists on init, this is likely a temporary connection issue:', error))
@@ -212,7 +228,7 @@ class AnilistClient {
       // update userLists every 15 mins
       setInterval(() => {
         this.getUserLists({ sort: 'UPDATED_TIME_DESC' }).then(updatedLists => {
-          if (!this.#hasListData(updatedLists)) return
+          if (!this.#hasListData(updatedLists) || updatedLists?.fromStale) return
           this.userLists.value = Promise.resolve(updatedLists) // no need to have userLists await the entire query process while we already have previous values, (it's awful to wait 15+ seconds for the query to succeed with large lists)
           this.#flushMutationQueue()
         }).catch(error => debug('Failed to update user lists at the scheduled interval, this is likely a temporary connection issue:', error))
@@ -224,7 +240,7 @@ class AnilistClient {
         if (value !== 'online') return
         debug(`Back online${this.mutationQueue.hasPending ? ' with pending mutations' : ''}, refreshing user lists`)
         this.getUserLists({ sort: 'UPDATED_TIME_DESC' }, false, true).then(updatedLists => {
-          if (!this.#hasListData(updatedLists)) return
+          if (!this.#hasListData(updatedLists) || updatedLists?.fromStale) return
           this.userLists.value = Promise.resolve(updatedLists)
           if (this.mutationQueue.hasPending) this.#flushMutationQueue()
         }).catch(error => debug('Failed to refresh user lists after coming online:', error))
@@ -251,11 +267,11 @@ class AnilistClient {
     this.numberOfQueries++
     let res = {}
     try {
-      res = await fetch('https://graphql.anilist.co', opts)
+      res = await fetch('https://graphql.anilist.co', { ...opts, signal: opts.signal || AbortSignal.timeout(45_000) })
     } catch (e) {
       if (!res || res.status !== 404) throw e
     }
-    if (!res.ok && (res.status === 429 || res.status === 500)) {
+    if (!res.ok && (res.status === 429 || (res.status >= 500 && res.status <= 504))) {
       throw res
     }
     let json = null
@@ -397,41 +413,30 @@ class AnilistClient {
     const query = /* js */`
     query($page: Int, $perPage: Int) {
       Page(page: $page, perPage: $perPage) {
-        notifications(resetNotificationCount: false, type_in: [AIRING, RELATED_MEDIA_ADDITION]) {
-          ...on&nbsp;AiringNotification {
-            id,
-            type,
-            episode,
-            createdAt,
-            media {
-              id,
-              idMal,
-              type,
-              format,
-              title {
-                userPreferred
-              },
-              coverImage {
-                medium
-              },
-              mediaListEntry {
-                status
-              }
-            }
-          },
+        notifications(resetNotificationCount: false, type_in: [RELATED_MEDIA_ADDITION]) {
           ...on&nbsp;RelatedMediaAdditionNotification {
             id,
             type,
             createdAt,
             media {
               id,
+              idMal,
               type,
               format,
+              status,
               title {
                 userPreferred
               },
               coverImage {
-                medium
+                medium,
+                extraLarge
+              },
+              bannerImage,
+              trailer {
+                id
+              },
+              mediaListEntry {
+                status
               }
             }
           }
@@ -484,8 +489,17 @@ class AnilistClient {
           }`
         let res
         for (let attempt = 1; attempt <= 3; attempt++) { // VERY large user lists can sometimes result in a timeout, typically trying again succeeds.
-          res = await this.alRequest(query, variables)
+          try {
+            res = await this.alRequest(query, variables)
+          } catch (error) {
+            res = { data: null, errors: [{ message: String(error?.message || error?.statusText || error), status: error?.status }] }
+            break
+          }
           if (this.#hasListData(res)) break
+          const nonRetryable = status.value.match(/offline/i) ||
+            res?.errors?.some(e => e?.status === 400 || e?.status === 401 || e?.status === 403 || e?.status === 429) ||
+            res?.status === 400 || res?.status === 401 || res?.status === 403 || res?.status === 429
+          if (nonRetryable) break
           if (attempt < 3) {
             debug(`Error fetching user lists, attempt ${attempt} failed. Retrying in 5 seconds...`)
             await new Promise(resolve => setTimeout(resolve, 5_000).unref?.())
@@ -499,7 +513,7 @@ class AnilistClient {
           const fallback = this.sortListEntries(userSort, await cache.cachedEntry(caches.USER_LISTS, cacheKey, true))
           if (this.#hasListData(fallback)) {
             debug('Using expired cached user lists after fetch failure')
-            return fallback
+            return { ...fallback, fromStale: true }
           }
           const statusHint = res?.status ? ` (HTTP ${res.status})` : ''
           return res?.errors?.length
@@ -509,8 +523,8 @@ class AnilistClient {
 
         return await cache.cacheEntry(caches.USER_LISTS, cacheKey, variables, await withLatestAirTimes(this, res), Date.now() + 14 * 60 * 1_000) // expire after 14 minutes as this will be re-cached by our 15-minute interval.
       } finally {
-        this.mutationQueue.isFetchingList = false
-        this.#userListsInflight.delete(cacheKey)
+        if (this.#userListsInflight.get(cacheKey) === fetchPromise) this.#userListsInflight.delete(cacheKey)
+        if (this.#userListsInflight.size === 0) this.mutationQueue.isFetchingList = false
       }
     })()
 
@@ -574,14 +588,21 @@ class AnilistClient {
       return { data: { SaveMediaListEntry: { ...(await this.#applyEntry(variables)) } } }
     }
 
+    // Notes, the private mark and the custom lists are sent only when the caller names them (the list editor): a variable left out
+    // leaves that part of the entry as it is on AniList. The answer keeps the score on 10 like every other read of an entry, with
+    // the exact one on 100 beside it.
     const query = /* js */`
-      mutation($id: Int, $status: MediaListStatus, $episode: Int, $repeat: Int, $score: Int, $startedAt: FuzzyDateInput, $completedAt: FuzzyDateInput) {
-        SaveMediaListEntry(mediaId: $id, status: $status, progress: $episode, repeat: $repeat, scoreRaw: $score, startedAt: $startedAt, completedAt: $completedAt) {
+      mutation($id: Int, $status: MediaListStatus, $episode: Int, $repeat: Int, $score: Int, $startedAt: FuzzyDateInput, $completedAt: FuzzyDateInput, $notes: String, $private: Boolean, $customLists: [String]) {
+        SaveMediaListEntry(mediaId: $id, status: $status, progress: $episode, repeat: $repeat, scoreRaw: $score, startedAt: $startedAt, completedAt: $completedAt, notes: $notes, private: $private, customLists: $customLists) {
           id,
           status,
           progress,
-          score,
+          score(format: POINT_10),
+          scoreRaw: score(format: POINT_100),
           repeat,
+          notes,
+          private,
+          customLists(asArray: true),
           updatedAt,
           startedAt {
             year,
@@ -595,7 +616,12 @@ class AnilistClient {
           }
         }
       }`
-    const res = await this.alRequest(query, variables)
+    let res
+    try {
+      res = await this.alRequest(query, variables)
+    } catch (error) {
+      return { data: null, errors: [{ message: String(error?.message || error?.statusText || error), status: error?.status }] }
+    }
     const listEntry = res?.data?.SaveMediaListEntry
     if (!variables.token) {
       this.mutationQueue.enqueue('entry', variables.id, variables, listEntry, progressBefore)
@@ -603,6 +629,51 @@ class AnilistClient {
     }
     //TODO: need to implement "else" for anilist syncing functionality. #updateListEntry
     return res
+  }
+
+  /**
+   * The signed-in viewer's own entry for one show, read fresh for the list editor: the notes, the private mark, the custom lists,
+   * both dates and the exact score on 100 (every other read of an entry rounds the score to 10). Not stored: it is asked for once
+   * when the editor opens on a show that is on the list.
+   * Asked as a page of one: AniList answers a single entry that does not exist with a "Not Found" error, while a page with
+   * nothing on it is an ordinary answer (both seen 2026-11-27).
+   * @param {{ id: number }} variables the show's AniList id
+   * @returns {Promise<any>} `{ data: { MediaList } }`, MediaList null when the show is not on the list
+   */
+  async listEntry (variables) {
+    const userId = this.userID?.viewer?.data?.Viewer?.id
+    if (!userId || !variables?.id) return null
+    debug(`Getting the viewer's list entry for ${variables.id}`)
+    const query = /* js */`
+      query($id: Int, $userId: Int) {
+        Page(page: 1, perPage: 1) {
+          mediaList(mediaId: $id, userId: $userId) {
+            id,
+            status,
+            progress,
+            repeat,
+            notes,
+            private,
+            score(format: POINT_10),
+            scoreRaw: score(format: POINT_100),
+            customLists(asArray: true),
+            updatedAt,
+            startedAt {
+              year,
+              month,
+              day
+            },
+            completedAt {
+              year,
+              month,
+              day
+            }
+          }
+        }
+      }`
+    const res = await this.alRequest(query, { id: variables.id, userId, sort: 'OMIT' })
+    if (!res?.data?.Page) return res
+    return { ...res, data: { MediaList: res.data.Page.mediaList?.[0] || null } }
   }
 
   async delete(variables) {
@@ -621,7 +692,12 @@ class AnilistClient {
           deleted
         }
       }`
-    const res = await this.alRequest(query, variables)
+    let res
+    try {
+      res = await this.alRequest(query, variables)
+    } catch (error) {
+      return { data: null, errors: [{ message: String(error?.message || error?.statusText || error), status: error?.status }] }
+    }
     if (!variables.token) {
       this.mutationQueue.enqueue('delete', variables.idAni, variables, null)
       await this.deleteListEntry(variables.idAni)
@@ -680,75 +756,73 @@ class AnilistClient {
    **/
   async alSearchCompound(flattenedTitles) {
     debug(`Searching for ${flattenedTitles?.length} titles via compound search`)
-    const cachedEntry = cache.cachedEntry(caches.QUERY_COMPOUND, JSON.stringify(flattenedTitles),  status.value.match(/offline/i))
+    const cacheKey = JSON.stringify(flattenedTitles)
+    const cachedEntry = cache.cachedEntry(caches.QUERY_COMPOUND, cacheKey, status.value.match(/offline/i))
     if (cachedEntry) return cachedEntry
 
     if (!flattenedTitles.length) return []
-    // isAdult doesn't need an extra variable, as the title is the same regardless of type, so we re-use the same variable for adult and non-adult requests
-    /** @type {Record<`v${number}`, string>} */
-    const requestVariables = flattenedTitles.reduce((obj, { title, isAdult }, i) => {
-      if (isAdult && i !== 0) return obj
-      obj[`v${i}`] = normalizeASCII(title) // stupid fix because AniList search sucks.
-      return obj
-    }, {})
+    if (this.#compoundInflight.has(cacheKey)) return this.#compoundInflight.get(cacheKey)
+    const job = (async () => {
+      // isAdult doesn't need an extra variable, as the title is the same regardless of type, so we re-use the same variable for adult and non-adult requests
+      /** @type {Record<`v${number}`, string>} */
+      const requestVariables = flattenedTitles.reduce((obj, { title, isAdult }, i) => {
+        if (isAdult && i !== 0) return obj
+        obj[`v${i}`] = normalizeASCII(title) // stupid fix because AniList search sucks.
+        return obj
+      }, {})
 
-    const queryVariables = flattenedTitles.reduce((arr, { isAdult }, i) => {
-      if (isAdult && i !== 0) return arr
-      arr.push(`$v${i}: String`)
-      return arr
-    }, []).join(', ')
-    const fragmentQueries = flattenedTitles.map(({ year, isAdult }, i) => /* js */`
-    v${i}: Page(perPage: 10) {
-      media(type: ANIME, search: $v${(isAdult && i !== 0) ? i - 1 : i}, status_not: CANCELLED, isAdult: ${!!isAdult} ${year ? `, seasonYear: ${year}` : ''}) {
-        ...med
+      const queryVariables = flattenedTitles.reduce((arr, { isAdult }, i) => {
+        if (isAdult && i !== 0) return arr
+        arr.push(`$v${i}: String`)
+        return arr
+      }, []).join(', ')
+      const fragmentQueries = flattenedTitles.map(({ year, isAdult }, i) => /* js */`
+      v${i}: Page(perPage: 10) {
+        media(type: ANIME, search: $v${(isAdult && i !== 0) ? i - 1 : i}, status_not: CANCELLED, isAdult: ${!!isAdult} ${year ? `, seasonYear: ${year}` : ''}) {
+          ...med
+        }
+      }`)
+
+      const query = /* js */`
+      query(${queryVariables}) {
+        ${fragmentQueries}
       }
-    }`)
+      
+      fragment&nbsp;med&nbsp;on&nbsp;Media {
+        id,
+        title {
+          romaji,
+          english,
+          native,
+          userPreferred
+        },
+        synonyms
+      }`
 
-    const query = /* js */`
-    query(${queryVariables}) {
-      ${fragmentQueries}
-    }
-    
-    fragment&nbsp;med&nbsp;on&nbsp;Media {
-      id,
-      title {
-        romaji,
-        english,
-        native,
-        userPreferred
-      },
-      synonyms
-    }`
+      /**
+       * @type {import('./al.d.ts').Query<Record<string, {media: import('./al.d.ts').Media[]}>>}
+       * @returns {Promise<[string, import('./al.d.ts').Media][]>}
+       * */
+      const res = await this.alRequest(query, requestVariables)
+      if (!res?.data || Object.values(res.data).every(({ media }) => !media.length)) return emptyCompoundAnswer({ answered: !!res?.data, kept: cache.cachedEntry(caches.QUERY_COMPOUND, cacheKey, true) }) // if the query failed just return the potential cache... better to have something than nothing. (an answer that holds no show is an answer: compoundAnswer.js)
 
-    /**
-     * @type {import('./al.d.ts').Query<Record<string, {media: import('./al.d.ts').Media[]}>>}
-     * @returns {Promise<[string, import('./al.d.ts').Media][]>}
-     * */
-    const res = await this.alRequest(query, requestVariables)
-    if (!res?.data || Object.values(res.data).every(({ media }) => !media.length)) return emptyCompoundAnswer({ answered: !!res?.data, kept: cache.cachedEntry(caches.QUERY_COMPOUND, JSON.stringify(flattenedTitles), true) }) // if the query failed just return the potential cache... better to have something than nothing. (an answer that holds no show is an answer: compoundAnswer.js)
+      /** @type {Record<string, number>} */
+      const searchResults = {}
+      for (const [variableName, { media }] of Object.entries(res.data)) {
+        if (!media.length) continue
+        const titleObject = flattenedTitles[Number(variableName.slice(1))]
+        if (searchResults[titleObject.key]) continue
+        searchResults[titleObject.key] = media.map(media => getDistanceFromTitle(media, titleObject.title)).reduce((prev, curr) => prev.lavenshtein <= curr.lavenshtein ? prev : curr).id
+      }
 
-    /** @type {Record<string, number>} */
-    const searchResults = {}
-    for (const [variableName, { media }] of Object.entries(res.data)) {
-      if (!media.length) continue
-      const titleObject = flattenedTitles[Number(variableName.slice(1))]
-      if (searchResults[titleObject.key]) continue
-      searchResults[titleObject.key] = media.map(media => getDistanceFromTitle(media, titleObject.title)).reduce((prev, curr) => prev.lavenshtein <= curr.lavenshtein ? prev : curr).id
-      // Convoluted and not as good as distance matching, better to return more than less.
-      //   if (searchResults[titleObject.key]) continue
-      //   for (const mediaItem of media) {
-      //     if (matchKeys(mediaItem, titleObject.title, ['title.userPreferred', 'title.english', 'title.romaji', 'title.native', 'synonyms'], titleObject.title.length > 15 ? 0.2 : titleObject.title.length > 9 ? 0.15 : 0.1)) {
-      //       searchResults[titleObject.key] = mediaItem.id
-      //       break
-      //     }
-      //   }
-      //   searchResults[titleObject.key] = !searchResults[titleObject.key] ? media.map(media => getDistanceFromTitle(media, titleObject.title)).reduce((prev, curr) => prev.lavenshtein <= curr.lavenshtein ? prev : curr).id : searchResults[titleObject.key]
-    }
-
-    const ids = Object.values(searchResults)
-    const search = await this.searchIDS({ id: ids, perPage: 50, sort: 'OMIT' })
-    const mappedResults = Object.entries(searchResults)?.map(([filename, id]) => [filename, search?.data?.Page?.media?.find(media => media.id === id)])
-    return mappedResults ? cache.cacheEntry(caches.QUERY_COMPOUND, JSON.stringify(flattenedTitles), { mappings: true, ...(malClient.userID ? { fillLists: malClient.userLists.value } : {}) }, mappedResults, Date.now() + getRandomInt(60, 90) * 60 * 1_000) : cache.cachedEntry(caches.COMPOUND, JSON.stringify(flattenedTitles), true)
+      const ids = Object.values(searchResults)
+      const search = await this.searchIDS({ id: ids, perPage: 50, sort: 'OMIT' })
+      const mappedResults = Object.entries(searchResults)?.map(([filename, id]) => [filename, search?.data?.Page?.media?.find(media => media.id === id)])
+      return mappedResults ? cache.cacheEntry(caches.QUERY_COMPOUND, cacheKey, { mappings: true, ...(malClient.userID ? { fillLists: malClient.userLists.value } : {}) }, mappedResults, Date.now() + getRandomInt(60, 90) * 60 * 1_000) : cache.cachedEntry(caches.QUERY_COMPOUND, cacheKey, true)
+    })()
+    this.#compoundInflight.set(cacheKey, job)
+    job.finally(() => { if (this.#compoundInflight.get(cacheKey) === job) this.#compoundInflight.delete(cacheKey) }).catch(() => {})
+    return job
   }
 
   search(variables = {}) {
@@ -785,12 +859,13 @@ class AnilistClient {
   }
 
   searchIDSingle(variables) {
-    variables.sort = variables.sort || 'OMIT'
-    debug(`Searching for ID: ${variables?.id || variables?.idMal}`)
-    const key = JSON.stringify(variables)
-    const cachedEntry = cache.cachedEntry(caches.QUERY_SEARCH_IDS, key, Boolean(status.value.match(/offline/i) || this.rateLimitPromise))
+    const { skipCache, ...queryVars } = variables || {}
+    queryVars.sort = queryVars.sort || 'OMIT'
+    debug(`Searching for ID: ${queryVars?.id || queryVars?.idMal}`)
+    const key = JSON.stringify(queryVars)
+    const cachedEntry = !skipCache && cache.cachedEntry(caches.QUERY_SEARCH_IDS, key, Boolean(status.value.match(/offline/i) || this.rateLimitPromise))
     if (cachedEntry) return cachedEntry
-    const hasStored = !!cache.peekEntry(caches.QUERY_SEARCH_IDS, key)
+    const hasStored = !skipCache && !!cache.peekEntry(caches.QUERY_SEARCH_IDS, key)
     const query = /* js */` 
     query($id: Int, $idMal: Int) { 
       Media(id: $id, idMal: $idMal, type: ANIME) {
@@ -800,28 +875,30 @@ class AnilistClient {
 
     const request = (async () => {
       try {
-        return await withLatestAirTimes(this, await this.alRequest(query, variables, { hasStored }))
+        return await withLatestAirTimes(this, await this.alRequest(query, queryVars, { hasStored }))
       } catch {
-        return this.fallbackSearch(variables, true)
+        return this.fallbackSearch(queryVars, true)
       }
     })()
 
-    return cache.cacheEntry(caches.QUERY_SEARCH_IDS, key, { ...variables, ...(malClient.userID ? { fillLists: malClient.userLists.value } : {}) }, request, Date.now() + getRandomInt(80, 100) * 60 * 1_000)
+    return cache.cacheEntry(caches.QUERY_SEARCH_IDS, key, { ...queryVars, ...(malClient.userID ? { fillLists: malClient.userLists.value } : {}) }, request, Date.now() + getRandomInt(80, 100) * 60 * 1_000)
   }
 
   /** returns {import('./al.d.ts').PagedQuery<{media: import('./al.d.ts').Media[]}>} */
   searchIDS(variables) {
     if (variables?.id?.length === 0) return
-    variables.sort = variables.sort || 'OMIT'
-    if (settings.value.adult === 'none') variables.isAdult = false
-    if (settings.value.adult !== 'hentai' && (!variables.genre_not || !variables.genre_not.includes('Hentai'))) variables.genre_not = [ ...(variables.genre_not ? variables.genre_not : []), 'Hentai' ]
-    if (variables.search) variables.search = normalizeASCII(variables.search) // stupid fix because AniList search sucks.
+    const queryVars = { ...variables, sort: variables?.sort || 'OMIT' }
+    if (settings.value.adult === 'none') queryVars.isAdult = false
+    if (settings.value.adult !== 'hentai' && (!queryVars.genre_not || !queryVars.genre_not.includes('Hentai'))) queryVars.genre_not = [ ...(queryVars.genre_not ? queryVars.genre_not : []), 'Hentai' ]
+    if (queryVars.search) queryVars.search = normalizeASCII(queryVars.search) // stupid fix because AniList search sucks.
+    if (Array.isArray(queryVars.id) && queryVars.id.length) queryVars.id = [...new Set(queryVars.id)].sort((a, b) => a - b)
+    if (Array.isArray(queryVars.idMal) && queryVars.idMal.length) queryVars.idMal = [...new Set(queryVars.idMal)].sort((a, b) => a - b)
 
-    debug(`Searching for IDs ${JSON.stringify(variables)}`)
-    const key = JSON.stringify(variables)
-    const cachedEntry = !variables.skipCache && cache.cachedEntry(caches.QUERY_SEARCH_IDS, key, Boolean(status.value.match(/offline/i) || this.rateLimitPromise))
+    debug(`Searching for IDs ${JSON.stringify(queryVars)}`)
+    const key = JSON.stringify(queryVars)
+    const cachedEntry = !queryVars.skipCache && cache.cachedEntry(caches.QUERY_SEARCH_IDS, key, Boolean(status.value.match(/offline/i) || this.rateLimitPromise))
     if (cachedEntry) return cachedEntry
-    const hasStored = !variables.skipCache && !!cache.peekEntry(caches.QUERY_SEARCH_IDS, key)
+    const hasStored = !queryVars.skipCache && !!cache.peekEntry(caches.QUERY_SEARCH_IDS, key)
     const query = /* js */` 
     query($id: [Int], $idMal: [Int], $id_not: [Int], $page: Int, $perPage: Int, $status: [MediaStatus], $onList: Boolean, $sort: [MediaSort], $search: String, $season: MediaSeason, $year: Int, $genre: [String], $genre_not: [String], $tag: [String], $tag_not: [String], $format: [MediaFormat], $isAdult: Boolean) { 
       Page(page: $page, perPage: $perPage) {
@@ -836,36 +913,48 @@ class AnilistClient {
 
     const request = (async () => {
       try {
-        return await withLatestAirTimes(this, await this.alRequest(query, variables, { hasStored }))
+        return await withLatestAirTimes(this, await this.alRequest(query, queryVars, { hasStored }))
       } catch {
-        return this.fallbackSearch(variables)
+        return this.fallbackSearch(queryVars)
       }
     })()
 
-    return cache.cacheEntry(caches.QUERY_SEARCH_IDS, key, { ...variables, ...(malClient.userID ? { fillLists: malClient.userLists.value } : {}) }, request, Date.now() + getRandomInt(24, 30) * 60 * 1_000)
+    return cache.cacheEntry(caches.QUERY_SEARCH_IDS, key, { ...queryVars, ...(malClient.userID ? { fillLists: malClient.userLists.value } : {}) }, request, Date.now() + getRandomInt(24, 30) * 60 * 1_000)
   }
 
   /** returns {import('./al.d.ts').PagedQuery<{media: import('./al.d.ts').Media[]}>} */
-  async searchAllIDS(variables) {
+  async searchAllIDS(variables = {}) {
+    if (!variables?.id?.length && !variables?.idMal?.length) return { data: { Page: { pageInfo: { hasNextPage: false }, media: [] } } }
     variables.sort = variables.sort || 'OMIT'
     if (settings.value.adult === 'none') variables.isAdult = false
     if (settings.value.adult !== 'hentai' && (!variables.genre_not || !variables.genre_not.includes('Hentai'))) variables.genre_not = [ ...(variables.genre_not ? variables.genre_not : []), 'Hentai' ]
-    debug(`Searching for (ALL) IDs ${JSON.stringify(variables)}`)
-    const cachedEntry = !variables.skipCache && cache.cachedEntry(caches.QUERY_SEARCH_IDS, JSON.stringify(variables), status.value.match(/offline/i))
+    if (Array.isArray(variables.id) && variables.id.length) variables.id = [...new Set(variables.id)].sort((a, b) => a - b)
+    if (Array.isArray(variables.idMal) && variables.idMal.length) variables.idMal = [...new Set(variables.idMal)].sort((a, b) => a - b)
+    const cacheKey = JSON.stringify(variables)
+    debug(`Searching for (ALL) IDs ${cacheKey}`)
+    const cachedEntry = !variables.skipCache && cache.cachedEntry(caches.QUERY_SEARCH_IDS, cacheKey, Boolean(status.value.match(/offline/i) || this.rateLimitPromise))
     if (cachedEntry) return cachedEntry
-    let fetchedIDS = []
-    let currentPage = 1
-    let failedRes
-    let fromFallback = false
-    while (true) { // cycle until all paged ids are resolved.
-      const res = await this.searchIDS({ ...variables, page: currentPage, perPage: 50, ...( variables?.id && variables?.id?.length !== 0 ? { id: [...new Set(variables.id)] } : { idMal: [...new Set(variables.idMal)] }) })
-      if (!res?.data && res?.errors) { failedRes = res }
-      if (res?.fromFallback) fromFallback = true
-      if (res?.data?.Page.media) fetchedIDS = fetchedIDS.concat(res?.data?.Page.media)
-      if (!res?.data?.Page.pageInfo.hasNextPage) break
-      currentPage++
+    if (!variables.skipCache && this.#searchAllIdsInflight.has(cacheKey)) return this.#searchAllIdsInflight.get(cacheKey)
+    const job = (async () => {
+      let fetchedIDS = []
+      let currentPage = 1
+      let failedRes
+      let fromFallback = false
+      while (true) { // cycle until all paged ids are resolved.
+        const res = await this.searchIDS({ ...variables, page: currentPage, perPage: 50, ...( variables?.id && variables?.id?.length !== 0 ? { id: variables.id } : { idMal: variables.idMal }) })
+        if (!res?.data && res?.errors) { failedRes = res }
+        if (res?.fromFallback) fromFallback = true
+        if (res?.data?.Page.media) fetchedIDS = fetchedIDS.concat(res?.data?.Page.media)
+        if (!res?.data?.Page.pageInfo.hasNextPage) break
+        currentPage++
+      }
+      return cache.cacheEntry(caches.QUERY_SEARCH_IDS, cacheKey, { ...variables, ...(malClient.userID ? { fillLists: malClient.userLists.value } : {}) }, ({ ...(failedRes || failedRes?.errors ? { errors: failedRes?.errors ? failedRes.errors : failedRes } : {}), data: { Page: { pageInfo: { hasNextPage: false }, media: fetchedIDS } }, ...(fromFallback ? { fromFallback } : {}) }), Date.now() + getRandomInt(34, 46) * 60 * 1_000)
+    })()
+    if (!variables.skipCache) {
+      this.#searchAllIdsInflight.set(cacheKey, job)
+      job.finally(() => { if (this.#searchAllIdsInflight.get(cacheKey) === job) this.#searchAllIdsInflight.delete(cacheKey) }).catch(() => {})
     }
-    return cache.cacheEntry(caches.QUERY_SEARCH_IDS, JSON.stringify(variables), { ...variables, ...(malClient.userID ? { fillLists: malClient.userLists.value } : {}) }, ({ ...(failedRes || failedRes?.errors ? { errors: failedRes?.errors ? failedRes.errors : failedRes } : {}), data: { Page: { pageInfo: { hasNextPage: false }, media: fetchedIDS } }, ...(fromFallback ? { fromFallback } : {}) }), Date.now() + getRandomInt(34, 46) * 60 * 1_000)
+    return job
   }
 
   /** @returns {Promise<import('./al.d.ts').PagedQuery<{ airingSchedules: { airingAt: number, episode: number }[]}>>} */
@@ -911,6 +1000,8 @@ class AnilistClient {
             score(format: POINT_10),
             status,
             progress,
+            repeat,
+            updatedAt,
             user {
               id,
               name,
@@ -945,15 +1036,128 @@ class AnilistClient {
     return cache.cacheEntry(caches.QUERY_FOLLOWING, JSON.stringify(variables), variables, this.alRequest(query, variables), Date.now() + getRandomInt(200, 300) * 60 * 1_000)
   }
 
+  /**
+   * What the people the viewer follows did with one show lately (AniList's "Social Activity" on a show's page): the newest twenty
+   * list updates. Kept with the following answers under its own key.
+   * @param {{ id: number }} variables the show's AniList id
+   * @returns {Promise<any>} `{ data: { Page: { activities } } }`
+   */
+  followingActivity (variables) {
+    debug(`Getting following activity for ${variables?.id}`)
+    const key = `activity:${variables.id}`
+    const cachedEntry = cache.cachedEntry(caches.QUERY_FOLLOWING, key, status.value.match(/offline/i))
+    if (cachedEntry) return cachedEntry
+    // No `type` filter: a show's activities are all list activities already, and AniList answers the filter together with the
+    // sort only after ten seconds, with an error (seen 2026-11-27; without the filter it answers at once).
+    const query = /* js */`
+      query($id: Int) {
+        Page(page: 1, perPage: 20) {
+          activities(mediaId: $id, isFollowing: true, sort: ID_DESC) {
+            ...on&nbsp;ListActivity {
+              id,
+              status,
+              progress,
+              createdAt,
+              siteUrl,
+              user {
+                id,
+                name,
+                siteUrl,
+                avatar {
+                  large,
+                  medium
+                }
+              }
+            }
+          }
+        }
+      }`
+    return cache.cacheEntry(caches.QUERY_FOLLOWING, key, { id: variables.id }, this.alRequest(query, { id: variables.id, sort: 'OMIT' }), Date.now() + getRandomInt(20, 30) * 60 * 1_000)
+  }
+
+  /**
+   * The rest of a show's page on AniList, in one request made when the show's page opens: its characters with their Japanese
+   * voices, its staff, and the facts the media queries leave out (mean score, favourites, rankings, hashtag, every studio and
+   * producer, and the links with their kind). Asked under the name `extra`, not `Media`, so the stored answer stays this small
+   * object and is never merged into the app's show data. Kept with the recommendations under its own key.
+   * @param {{ id: number }} variables the show's AniList id
+   * @returns {Promise<any>} `{ data: { extra } }`
+   */
+  detailsExtra (variables) {
+    debug(`Getting characters, staff and extra details for ${variables?.id}`)
+    const key = `details_extra:${variables.id}`
+    const cachedEntry = cache.cachedEntry(caches.QUERY_RECOMMENDATIONS, key, status.value.match(/offline/i))
+    if (cachedEntry) return cachedEntry
+    const person = /* js */`id, name { full, native }, image { medium, large }, siteUrl`
+    const query = /* js */`
+      query($id: Int) {
+        extra: Media(id: $id, type: ANIME) {
+          id,
+          meanScore,
+          favourites,
+          hashtag,
+          rankings {
+            id,
+            rank,
+            type,
+            format,
+            year,
+            season,
+            allTime,
+            context
+          },
+          studios {
+            edges {
+              isMain,
+              node {
+                id,
+                name,
+                siteUrl
+              }
+            }
+          },
+          externalLinks {
+            id,
+            site,
+            url,
+            type,
+            language
+          },
+          characters(sort: [ROLE, RELEVANCE, ID], page: 1, perPage: 18) {
+            edges {
+              role,
+              voiceActors(language: JAPANESE, sort: [RELEVANCE, ID]) {
+                ${person},
+                languageV2
+              },
+              node {
+                ${person}
+              }
+            }
+          },
+          staff(sort: [RELEVANCE, ID], page: 1, perPage: 16) {
+            edges {
+              role,
+              node {
+                ${person}
+              }
+            }
+          }
+        }
+      }`
+    return cache.cacheEntry(caches.QUERY_RECOMMENDATIONS, key, { id: variables.id }, this.alRequest(query, { id: variables.id, sort: 'OMIT' }), Date.now() + getRandomInt(1_500, 2_000) * 60 * 1_000)
+  }
+
   /** @returns {Promise<import('./al.d.ts').Query<{Media: import('./al.d.ts').Media}>>} */
   async recommendations(variables) {
     debug(`Getting recommendations for ${variables.id}`)
-    if (settings.value.queryComplexity === 'Complex' && await cache.requestMedia(variables?.id)) {
+    const cachedMedia = settings.value.queryComplexity === 'Complex' ? await cache.requestMedia(variables?.id) : null
+    if (cachedMedia?.studios && cachedMedia?.recommendations) {
       debug(`Complex queries are enabled, returning cached recommendations from media ${variables.id}`)
-      return { data: { Media: { ...(await cache.requestMedia(variables?.id)) } } }
+      return { data: { Media: { ...cachedMedia } } }
     }
-    const cachedEntry = cache.cachedEntry(caches.QUERY_RECOMMENDATIONS, variables.id, status.value.match(/offline/i))
-    if (cachedEntry) return cachedEntry
+    const cachedEntry = await cache.cachedEntry(caches.QUERY_RECOMMENDATIONS, variables.id, status.value.match(/offline/i))
+    if (cachedEntry && (status.value.match(/offline/i) || (cachedEntry.data?.Media?.studios && cachedEntry.data?.Media?.recommendations))) return cachedEntry
 
     const query = /* js */`
       query($id: Int) {
@@ -972,14 +1176,28 @@ class AnilistClient {
       mutation($id: Int) {
         ToggleFavourite(animeId: $id) { anime { nodes { id } } } 
       }`
-    const cachedMedia = cache.getMedia(variables.id)
-    if (cachedMedia) cachedMedia.isFavourite = variables.isFavourite
+    const setCachedFavourite = (val) => {
+      mediaCache.update((medias) => {
+        if (!medias?.[variables.id]) return medias
+        return { ...medias, [variables.id]: { ...medias[variables.id], isFavourite: val } }
+      })
+    }
+    setCachedFavourite(variables.isFavourite)
     if (status.value.match(/offline/i) && settings.value.offlineSync) {
       debug(`We are offline and offline syncing is enabled, queuing favourite for media ${variables.id}`)
       this.mutationQueue.enqueue('favourite', variables.id, variables, null, null, false)
       return variables.isFavourite
     }
-    this.alRequest(query, variables).then(() => this.mutationQueue.enqueue('favourite', variables.id, variables, variables.isFavourite))
+    this.alRequest(query, variables, { noRetry: true }).then((res) => {
+      if (res?.data?.ToggleFavourite) {
+        this.mutationQueue.enqueue('favourite', variables.id, variables, variables.isFavourite)
+      } else {
+        setCachedFavourite(!variables.isFavourite)
+      }
+    }).catch((error) => {
+      setCachedFavourite(!variables.isFavourite)
+      debug(`Failed to toggle favourite for ${variables.id}:`, error)
+    })
     return variables.isFavourite
   }
 
@@ -1035,9 +1253,17 @@ class AnilistClient {
       progress: variables.episode ?? existing.mediaListEntry?.progress,
       repeat: variables.repeat ?? existing.mediaListEntry?.repeat,
       score: variables.score ?? existing.mediaListEntry?.score,
+      notes: variables.notes ?? existing.mediaListEntry?.notes,
+      private: variables.private ?? existing.mediaListEntry?.private,
       updatedAt: Math.floor(Date.now() / 1_000)
     }
-    Object.assign(updatedEntry, Helper.getFuzzyDate(existing, variables.status))
+    // A date the caller names is the entry's date (the list editor; one with no year clears it). Otherwise today's where the new
+    // status asks for one, and what the entry already had is kept: a date is never dropped because this change did not name it.
+    const fuzzy = Helper.getFuzzyDate(existing, variables.status)
+    for (const key of ['startedAt', 'completedAt']) {
+      if (variables[key] !== undefined) updatedEntry[key] = variables[key]?.year ? variables[key] : null
+      else updatedEntry[key] = fuzzy[key] ?? existing.mediaListEntry?.[key]
+    }
     if (!variables.token) await this.updateListEntry(variables.id, updatedEntry)
     return updatedEntry
   }
@@ -1067,8 +1293,17 @@ class AnilistClient {
       return
     }
     const mediaMap = new Map((result?.data?.Page?.media || []).map(media => [media.id, media]))
+    const answered = !!result?.data && !result?.fromFallback && !(result?.errors?.length)
+    const adultScope = settings.value.adult || 'none'
     for (const id of ids) {
       const media = mediaMap.get(id) ?? null
+      const missKey = `${adultScope}:${id}`
+      if (media) this.#missingMediaIds.delete(missKey)
+      else if (answered) {
+        this.#missingMediaIds.delete(missKey)
+        this.#missingMediaIds.set(missKey, Date.now() + 5 * 60_000)
+        if (this.#missingMediaIds.size > 500) this.#missingMediaIds.delete(this.#missingMediaIds.keys().next().value)
+      }
       const handler = this.mediaIDHandlers.get(id) || {}
       handler?.resolve(media)
       this.mediaIDHandlers.delete(id)
@@ -1087,6 +1322,10 @@ class AnilistClient {
     debug(`Requesting media ID: ${id}`, `Current queue: ${Array.from(this.queuedMediaIDs)}`)
     // Offline or during an AniList outage there is nothing to ask: callers read what mediaCache already holds.
     if (status.value.match(/offline/i)) return Promise.resolve(null)
+    const missKey = `${settings.value.adult || 'none'}:${id}`
+    const missingUntil = this.#missingMediaIds.get(missKey)
+    if (missingUntil && missingUntil > Date.now()) return Promise.resolve(null)
+    if (missingUntil) this.#missingMediaIds.delete(missKey)
     if (this.mediaIDHandlers.get(id)?.promise) return this.mediaIDHandlers.get(id).promise
     let resolveFn, rejectFn
     const promise = new Promise((resolve, reject) => { resolveFn = resolve; rejectFn = reject })

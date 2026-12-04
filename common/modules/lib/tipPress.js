@@ -26,6 +26,29 @@ export const ownsItsClick = (target) => !!target && typeof target.closest === 'f
 /** Never a stop of their own: a frame takes focus itself, and a picture's title is its name. */
 const NO_STOP = 'iframe, img, svg, video'
 
+/** Marks an element hoverTip.js put in the focus order (it had no `tabindex` of its own). */
+export const FOCUS_STOP = 'data-shiru-tip-stop'
+
+/** What a remote can stop on inside a titled wrapper: the controls (a label is only words) and anything placed in the focus order. */
+const INNER_STOPS = CONTROLS.split(',').map((s) => s.trim()).filter((s) => s !== 'label').concat('[tabindex]').join(', ')
+
+/**
+ * Whether a titled wrapper holds something the remote stops on (the Downloads sort menu, the release window's Episode box and
+ * Refresh button): that control takes focus and Enter, and its wrapper's hover text shows while it has focus (review of 4 Dec).
+ * Not counted: one taken out of the focus order (`tabindex="-1"`), a hidden input, and plain text this file put in the order.
+ * @param {any} el
+ */
+export function holdsControl (el) {
+  if (!el || typeof el.querySelectorAll !== 'function') return false
+  for (const inner of el.querySelectorAll(INNER_STOPS)) {
+    const attr = (/** @type {string} */ name) => (typeof inner.getAttribute === 'function' ? inner.getAttribute(name) : null)
+    if (attr('tabindex') === '-1' || attr(FOCUS_STOP) != null) continue
+    if (String(inner.tagName || '').toUpperCase() === 'INPUT' && String(attr('type') || '').toLowerCase() === 'hidden') continue
+    return true
+  }
+  return false
+}
+
 /** @param {any} el @returns {string} the cursor the element shows */
 function cursorOfElement (el) {
   try {
@@ -63,7 +86,9 @@ export function keyShowsTip (key, focused, cursorOf = cursorOfElement) {
  */
 export function needsFocusStop (el, { noHover }) {
   if (!noHover || !el || typeof el.closest !== 'function') return false
-  if (typeof el.hasAttribute === 'function' && el.hasAttribute('tabindex')) return false
+  if (typeof el.hasAttribute === 'function' && (el.hasAttribute('tabindex') || el.hasAttribute('data-tip-overflow'))) return false
   if (typeof el.matches === 'function' && el.matches(NO_STOP)) return false
-  return !el.closest(CONTROLS)
+  if (el.closest(CONTROLS)) return false
+  // A wrapper around a control is no stop of its own: the remote lands on the control inside, not on an empty box around it (review of 4 Dec).
+  return !holdsControl(el)
 }

@@ -9,11 +9,12 @@
  */
 import assert from 'node:assert/strict'
 import { CONTROL_SELECTOR, OPEN_WINDOW_SELECTOR } from '../common/modules/lib/windowFocus.js'
+import { CLOSE_CONTROL_SELECTOR } from '../common/modules/lib/dpadChoice.js'
 
 // A stand-in page: just what dpadNavigate.js reads.
 class El {
-  constructor (name, { kind = 'box', box = [0, 0, 0, 0], classes = [], style = {}, scrollHeight = 0, clientHeight = 0 } = {}) {
-    Object.assign(this, { name, kind, classes, style, scrollHeight, clientHeight, children: [], parentElement: null, readOnly: false })
+  constructor (name, { kind = 'box', box = [0, 0, 0, 0], classes = [], style = {}, scrollHeight = 0, clientHeight = 0, scrollWidth = 0, clientWidth = 0, dataset = {}, close = false } = {}) {
+    Object.assign(this, { name, kind, classes, style, scrollHeight, clientHeight, scrollWidth, clientWidth, dataset, close, hidden: false, children: [], parentElement: null, readOnly: false })
     this.box = { left: box[0], top: box[1], right: box[0] + box[2], bottom: box[1] + box[3] }
   }
 
@@ -27,11 +28,16 @@ class El {
   }
 
   querySelector (sel) { return this.querySelectorAll(sel)[0] ?? null }
-  matches (sel) { return /modal-soft/.test(sel) ? this.kind === 'window' : false }
+  matches (sel) {
+    // A window's close control (the Close in its top corner) is marked `close` on the stand-in.
+    if (sel === CLOSE_CONTROL_SELECTOR) return this.close
+    return /modal-soft/.test(sel) ? this.kind === 'window' : false
+  }
+
   getAttribute () { return null }
   getBoundingClientRect () { const b = this.box; return { ...b, x: b.left, y: b.top, width: b.right - b.left, height: b.bottom - b.top } }
   // A closed window's controls are not shown (SoftModal hides the window when it is not open).
-  checkVisibility () { for (let p = this; p; p = p.parentElement) if (p.kind === 'window' && !p.classes.includes('show')) return false; return true }
+  checkVisibility () { for (let p = this; p; p = p.parentElement) if (p.hidden || (p.kind === 'window' && !p.classes.includes('show'))) return false; return true }
   focus () { globalThis.document.activeElement = this }
   scrollIntoView () {}
 }
@@ -44,7 +50,7 @@ globalThis.document = {
   querySelector: (sel) => body.querySelector(sel),
   querySelectorAll: (sel) => body.querySelectorAll(sel)
 }
-globalThis.getComputedStyle = (el) => ({ zIndex: el.style.zIndex ?? 'auto', position: el.style.position ?? 'static', overflowY: el.style.overflowY ?? 'visible' })
+globalThis.getComputedStyle = (el) => ({ zIndex: el.style.zIndex ?? 'auto', position: el.style.position ?? 'static', overflowY: el.style.overflowY ?? 'visible', overflowX: el.style.overflowX ?? 'visible' })
 
 const { navigateDPad } = await import('../common/modules/lib/dpadNavigate.js')
 const focused = () => globalThis.document.activeElement.name
@@ -101,4 +107,63 @@ drawerBar.focus()
 navigateDPad('up')
 assert.equal(focused(), 'Library row', 'Up from drawer bar lands on Library list above it')
 
-console.log('dpad-window selftest: 8 checks passed')
+// Show details (review of 4 Dec): Down or Right from the Close in the window's top corner goes to Watch Now (data-dpad-entry), not
+// past it and its icon buttons to "More details" lined up under Close; Up stays; with Watch Now hidden, Down is the normal move.
+body.children.length = 0
+const details = new El('Show details', { kind: 'window', classes: ['modal-soft', 'show'], style: { zIndex: '50', position: 'fixed' }, box: [0, 0, 1280, 800] })
+const closeButton = new El('Close', { kind: 'control', box: [1200, 20, 40, 40], close: true })
+const detailsWatchNow = new El('Watch Now (details)', { kind: 'control', box: [300, 300, 250, 50], dataset: { dpadEntry: '' } })
+const iconButton = new El('icon button', { kind: 'control', box: [560, 300, 50, 50] })
+const moreDetails = new El('More details', { kind: 'control', box: [1150, 100, 120, 30] })
+details.add(closeButton, detailsWatchNow, iconButton, moreDetails)
+body.add(details)
+closeButton.focus()
+navigateDPad('down')
+assert.equal(focused(), 'Watch Now (details)', 'Down from Close: Watch Now')
+closeButton.focus()
+navigateDPad('right')
+assert.equal(focused(), 'Watch Now (details)', 'Right from Close: Watch Now')
+closeButton.focus()
+navigateDPad('up')
+assert.equal(focused(), 'Close', 'Up from Close: nothing above')
+detailsWatchNow.hidden = true
+closeButton.focus()
+navigateDPad('down')
+assert.equal(focused(), 'More details', 'Watch Now hidden: the normal move')
+detailsWatchNow.hidden = false
+
+// Home on a 1280-wide TV (review of 4 Dec). Trending walked right, its first card scrolled off to the left behind the side rail:
+// Left from the rail's Schedule does not jump to it, and Right still reaches the card in sight. In "New episodes", the fourth card
+// sits just past the screen's edge: Right from the third reaches it; with it gone, Right takes nothing off screen in another row
+// or elsewhere.
+body.children.length = 0
+const rail = new El('side rail', { box: [0, 0, 67, 800], style: { position: 'fixed' } })
+const schedule = new El('Schedule', { kind: 'control', box: [5, 300, 58, 60] })
+rail.add(schedule)
+const homePage = new El('home page', { box: [0, 0, 1280, 800], style: { overflowY: 'auto', overflowX: 'hidden' }, scrollHeight: 2000, clientHeight: 800, scrollWidth: 1280, clientWidth: 1280 })
+const trendingRow = new El('Trending', { box: [67, 280, 1213, 240], style: { overflowX: 'scroll' }, scrollWidth: 3000, clientWidth: 1213 })
+const trending1 = new El('Trending card 1', { kind: 'control', box: [-150, 290, 182, 230] })
+const trending2 = new El('Trending card 2', { kind: 'control', box: [42, 290, 182, 230] })
+const trendingOff = new El('Trending card off screen', { kind: 'control', box: [1300, 280, 182, 240] })
+trendingRow.add(trending1, trending2, trendingOff)
+const newRow = new El('New episodes', { box: [67, 560, 1213, 200], style: { overflowX: 'scroll' }, scrollWidth: 2000, clientWidth: 1213 })
+const episode3 = new El('New episodes card 3', { kind: 'control', box: [1000, 570, 260, 180] })
+const episode4 = new El('New episodes card 4', { kind: 'control', box: [1290, 570, 260, 180] })
+newRow.add(episode3, episode4)
+const elsewhere = new El('off screen elsewhere', { kind: 'control', box: [1300, 600, 40, 40] })
+homePage.add(trendingRow, newRow, elsewhere)
+body.add(rail, homePage)
+schedule.focus()
+navigateDPad('left')
+assert.equal(focused(), 'Schedule', 'Left from Schedule: not the card hidden behind the rail')
+navigateDPad('right')
+assert.equal(focused(), 'Trending card 2', 'Right from Schedule: the card in sight')
+episode3.focus()
+navigateDPad('right')
+assert.equal(focused(), 'New episodes card 4', 'Right from card 3: card 4 just past the screen\'s edge')
+episode4.hidden = true
+episode3.focus()
+navigateDPad('right')
+assert.equal(focused(), 'New episodes card 3', 'nothing more in the row: not another row\'s card or a control off screen elsewhere')
+
+console.log('dpad-window selftest: 16 checks passed')

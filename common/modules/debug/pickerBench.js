@@ -78,7 +78,7 @@ export const BENCH_CASES = [
     id: 126890,
     category: 'OVA pack',
     label: 'Private Eye Dol',
-    expect: 'SPECIAL-format entry taking an OVA 01-03 line — the marker is its identity, not a lie.'
+    expect: 'SPECIAL-format entry taking an OVA 01-03 line: the marker is its identity, not a lie.'
   },
   {
     id: 159807,
@@ -90,13 +90,13 @@ export const BENCH_CASES = [
     id: 8663,
     category: 'Entity-encoded row',
     label: 'KISS KISS KISS',
-    expect: "Takes [Anonymoose] Yokoo's 3 Animation Films — matched through an apostrophe Nyaa entity-encodes."
+    expect: "Takes [Anonymoose] Yokoo's 3 Animation Films, matched through an apostrophe Nyaa entity-encodes."
   },
   {
     id: 143391,
     category: 'Entity-encoded row',
     label: 'Chiyuki no Fashion Check',
-    expect: 'Takes the Runway de Waratte Mini Anime SP1-42 & Chiyuki no Fashion Check SP1-9 pack — two works, one file, split on an encoded &.'
+    expect: 'Takes the Runway de Waratte Mini Anime SP1-42 & Chiyuki no Fashion Check SP1-9 pack: two works, one file, split on an encoded &.'
   },
   {
     id: 137698,
@@ -108,7 +108,7 @@ export const BENCH_CASES = [
     id: 168999,
     category: 'Extras vs parent',
     label: 'WataOshi Mini Anime',
-    expect: 'Must NOT take the I\'m in Love With the Villainess season 1 BD. Empty is correct — the parent pack does not contain the mini anime.'
+    expect: 'Must NOT take the I\'m in Love With the Villainess season 1 BD. Empty is correct: the parent pack does not contain the mini anime.'
   },
   {
     id: 127465,
@@ -138,19 +138,19 @@ export const BENCH_CASES = [
     id: 131732,
     category: 'Shared row',
     label: 'Xi Yangyang: Kuang Chu Shengli',
-    expect: 'Must not accept the Pleasant Goat 001-530 complete pack — one pack cannot be six named seasons.'
+    expect: 'Must not accept the Pleasant Goat 001-530 complete pack: one pack cannot be six named seasons.'
   },
   {
     id: 1034,
     category: 'Alt-spelling tail',
     label: 'Ouritsu Uchuugun: Honneamise no Tsubasa',
-    expect: 'Takes the BDRip whose bracket says [Royal Space Force Wings of the Honneamise] — its own English title, reworded.'
+    expect: 'Takes the BDRip whose bracket says [Royal Space Force Wings of the Honneamise]: its own English title, reworded.'
   },
   {
     id: 126835,
     category: 'Index gap',
     label: 'Zorori 2nd Season',
-    expect: 'Empty is correct and is not a matcher bug — no season 2 episode 1 exists on any index. Rejects should be Parasyte and S1/S3 files.'
+    expect: 'Empty is correct and is not a matcher bug: no season 2 episode 1 exists on any index. Rejects should be Parasyte and S1/S3 files.'
   }
 ]
 

@@ -5,6 +5,11 @@
   /** @type {import('@/modules/seasonal/types.js').WeekColumn} */
   export let column
   export let nowMs = Date.now()
+  export let selected = false
+  /** @type {((column: import('@/modules/seasonal/types.js').WeekColumn) => void) | null} */
+  export let onSelect = null
+  /** The day the remote's first press lands on (the page passes it only on a TV). */
+  export let entry = false
 
   $: showNow = column.isToday
   /** Split entries into before/after now for placing the marker */
@@ -15,12 +20,22 @@
 </script>
 
 <!-- One column of the framed week table: a sticky shaded head (as the Library's), the day's entries below. An empty
-     day stays empty: the date above it already says which day it is. -->
-<div class='week-col d-flex flex-column' class:today={column.isToday}>
-  <header class='col-head'>
-    <span class='label'>{column.label}</span>
-    <span class='date'>{column.dateLabel}</span>
-  </header>
+     day stays empty: the date above it already says which day it is. The arrows' Up and Down stay in the day (data-dpad-column):
+     Down at the end of a day went to another day's show (review of 4 Dec). -->
+<div class='week-col d-flex flex-column' class:today={column.isToday} class:selected data-dpad-column>
+  {#if onSelect}
+    <!-- On a TV the remote's first press lands on this day's head (today, or the chosen day), not on the previous-week arrow
+         (review of 4 Dec). -->
+    <button type='button' class='col-head col-head-btn' data-dpad-entry={entry ? '' : undefined} on:click={() => onSelect(column)}>
+      <span class='label'>{column.label}</span>
+      <span class='date'>{column.dateLabel}</span>
+    </button>
+  {:else}
+    <header class='col-head'>
+      <span class='label'>{column.label}</span>
+      <span class='date'>{column.dateLabel}</span>
+    </header>
+  {/if}
 
   <div class='col-body flex-grow-1'>
     {#each before as entry (entry.id)}
@@ -51,63 +66,96 @@
   .week-col.today {
     background: hsla(0, 0%, 100%, 0.025);
   }
+  /* Pre-selected day (e.g. navigated from Home's < Today > arrows or clicked column header): crisp plain highlight (R6). */
+  .week-col.selected {
+    background: hsla(0, 0%, 100%, 0.055);
+    box-shadow: inset 0 0 0 0.1rem hsla(0, 0%, 100%, 0.2);
+  }
   .col-head {
     position: sticky;
     top: 0;
     z-index: 2;
     display: flex;
     align-items: baseline;
-    gap: 0.6rem;
-    padding: 0.7rem 1rem;
+    gap: 0.7rem;
+    padding: 1rem 1.2rem;
     /* Opaque: the entries scroll under it. */
     background: var(--dark-color-light);
     border-bottom: 0.1rem solid hsla(0, 0%, 100%, 0.08);
     white-space: nowrap;
   }
+  .col-head-btn {
+    width: 100%;
+    border: 0;
+    border-bottom: 0.1rem solid hsla(0, 0%, 100%, 0.08);
+    text-align: left;
+    cursor: pointer;
+    scale: 1 !important;
+    transform: none !important;
+    transition: background 0.15s ease;
+  }
+  .col-head-btn:hover {
+    background: hsla(0, 0%, 100%, 0.08);
+  }
   .label {
-    font-size: 1.3rem;
+    font-size: 1.5rem;
     font-weight: 600;
-    color: rgba(255, 255, 255, 0.75);
+    color: rgba(255, 255, 255, 0.8);
   }
   .date {
-    font-size: 1.2rem;
-    color: rgba(255, 255, 255, 0.45);
+    font-size: 1.35rem;
+    color: rgba(255, 255, 255, 0.48);
   }
   .today .col-head {
     background: var(--gray-color-light);
   }
+  .selected .col-head {
+    background: color-mix(in srgb, var(--gray-color-light) 82%, #fff);
+  }
   .today .label,
-  .today .date {
+  .today .date,
+  .selected .label,
+  .selected .date {
     color: #fff;
   }
   .col-body {
     display: flex;
     flex-direction: column;
-    gap: 0.2rem;
-    padding: 0.4rem;
+    gap: 0.5rem;
+    padding: 0.6rem;
     min-width: 0;
+    container-type: inline-size;
+    container-name: daycol;
   }
   .now-marker {
-    margin: 0.3rem 0.2rem;
-    gap: 0.4rem;
+    margin: 0.2rem;
+    gap: 0.5rem;
     pointer-events: none;
   }
   .now-dot {
-    width: 0.55rem;
-    height: 0.55rem;
+    width: 0.7rem;
+    height: 0.7rem;
     border-radius: 50%;
     background: var(--danger-color, #e5204c);
     flex-shrink: 0;
   }
   .now-line {
-    height: 0.1rem;
+    height: 0.15rem;
     background: var(--danger-color, #e5204c);
     opacity: 0.85;
   }
   .now-clock {
-    font-size: 1.05rem;
+    font-size: 1.2rem;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
     color: var(--danger-color, #e5204c);
+  }
+  /* The now-line's clock readable on a phone and from a sofa (11.2 and 13.4 pixels, review of 4 Dec). */
+  @media (pointer: coarse) {
+    .now-clock { font-size: 1.3rem; }
+  }
+  :global(:root.tv) .now-clock { font-size: 1.4rem; }
+  @media (hover: none) and (pointer: none) {
+    .now-clock { font-size: 1.4rem; }
   }
 </style>

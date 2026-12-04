@@ -17,6 +17,7 @@ import { classifyNsfwMode } from './nsfwHosts.js'
 import { settings as appSettings } from '@/modules/settings.js'
 import { normalizeWaiting, waitedFor, actOnChange, catchUpEpisodes, waitingRows, withOpened, withoutShow, withAnswer, waitPromise, pruned, isTakenRow, isArrivedRow, waitingKey, withoutRemovals, afterCatchUpRead } from './waitingEpisodes.js'
 import { askedFrom, askedShows } from './whenAvailableCore.js'
+import { isBacklogPaused, minAutoEpisode, checkAndPauseBacklog } from './backlogGuard.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:seasonal:waiting')
@@ -164,14 +165,16 @@ export async function onWaitedChange (ep) {
   const stored = load()
   const entryOf = entries.find((e) => Number(e?.media?.id) === Number(ep.anilistId))
   // Nothing is done for a show the adult-content setting refuses: no check, no note.
-  const waited = adultRefused(ep.anilistId, entryOf?.media) ? null : waitedFor(ep, { stored, entries, latestAired: latestAiredEpisode, taken, asked, airing })
+  const waited = adultRefused(ep.anilistId, entryOf?.media) ? null : waitedFor(ep, { stored, entries, latestAired: latestAiredEpisode, taken, asked, airing, minEpisode: minAutoEpisode })
   // Asked for by hand ("Download when available"): downloaded like a Watching show's episode, with no list entry needed.
   const byHand = waited != null && asked(ep.anilistId) != null
   const key = waitingKey(ep.anilistId, ep.episode)
   // A copy exists now: the episode leaves the "no release" list whatever happens next.
   if (stored.none.includes(key)) save(withAnswer(load(), ep, false))
+  // Heavy-backlog pause holds automatic list downloads until resumed (hand-asked / opened waits still proceed).
+  const autoPaused = waited === 'list' && !byHand && isBacklogPaused()
   const result = await actOnChange(ep, {
-    waited,
+    waited: autoPaused ? null : waited,
     // Checked only for a show AutoGrab can download for; a show on no list gets the Inbox line it was promised (waitPromise).
     autoGrab: waitPromise({ status: entryOf?.status || entryOf?.media?.mediaListEntry?.status || null, autoGrab: automaticDownloads(), asked: byHand }) === 'arrives',
     notified: stored.notified.includes(key),
@@ -204,9 +207,26 @@ export function catchUpWaiting () {
     const client = releaseIndexClient()
     if (!deps || !client) return 0
     const entries = await listEntries()
+    if (automaticDownloads()) {
+      const settings = getSeasonalSettings()
+      const autoStatuses = Array.isArray(settings.listStatuses) && settings.listStatuses.length ? settings.listStatuses : ['CURRENT', 'REPEATING']
+      const autoEntries = entries.filter((e) => autoStatuses.includes(e?.status || e?.media?.mediaListEntry?.status))
+      const backlog = await checkAndPauseBacklog(autoEntries, {
+        taken: (id, ep) => passedOver(id, ep),
+        settings,
+        notify: async (info) => {
+          const { notifyBacklogPaused } = await import('./notify.js')
+          await notifyBacklogPaused(info)
+        }
+      })
+      if (backlog.paused) {
+        debug('catch-up paused: heavy backlog', backlog)
+        return 0
+      }
+    }
     let stored = load()
     const now = Date.now()
-    const episodes = catchUpEpisodes({ stored, entries, latestAired: latestAiredEpisode, taken, now, asked, airing, askedShows: askedShows(getSeasonalSettings().perShow, (id) => cache.getMedia(id)) })
+    const episodes = catchUpEpisodes({ stored, entries, latestAired: latestAiredEpisode, taken, now, asked, airing, minEpisode: minAutoEpisode, askedShows: askedShows(getSeasonalSettings().perShow, (id) => cache.getMedia(id)) })
     let acted = 0
     for (const ep of episodes) {
       const target = { anilistId: ep.anilistId, nextEpisode: ep.episode }

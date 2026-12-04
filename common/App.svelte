@@ -11,6 +11,10 @@
   import Sidebar from '@/components/navigation/Sidebar.svelte'
   import Router from '@/routes/Router.svelte'
   import DownloadFolderDialog from '@/components/DownloadFolderDialog.svelte'
+  import FirstLaunchSetupModal from '@/components/FirstLaunchSetupModal.svelte'
+  import ExtensionSetupModal from '@/components/ExtensionSetupModal.svelte'
+  import ConfirmDialog from '@/components/ConfirmDialog.svelte'
+  import BulkGrabConfirmDialog from '@/components/BulkGrabConfirmDialog.svelte'
   import DetailsModal from '@/modals/details/DetailsModal.svelte'
   import TorrentModal from '@/modals/torrent/TorrentModal.svelte'
   import OverridesModal from '@/modals/OverridesModal.svelte'
@@ -22,8 +26,10 @@
   import EpisodePickerModal from '@/modals/episode/EpisodePickerModal.svelte'
   import MinimizeModal from '@/modals/MinimizeModal.svelte'
   import Status from '@/components/Status.svelte'
-  import DownloadDrawer from '@/routes/library/components/DownloadDrawer.svelte'
+  import DownloadDrawer, { downloadDrawerVisible } from '@/routes/library/components/DownloadDrawer.svelte'
   import DecisionBanner from '@/components/banner/DecisionBanner.svelte'
+  import { SUPPORTS } from '@/modules/support.js'
+  import { startDecisionQueue } from '@/modules/seasonal/grab/decisionQueue.js'
   import { status } from '@/modules/networking.js'
   import { Toaster } from 'svelte-sonner'
   import { onMount, onDestroy } from 'svelte'
@@ -54,10 +60,13 @@
     enableHistory()
     COMMON.windowReady()
     document.addEventListener('fullscreenchange', updateFullscreen)
+    startDecisionQueue()
     // Seasonal feature pack (decoupled) — no-op until enabled in Settings
     import('@/modules/seasonal/index.js').then(({ registerSeasonal }) => registerSeasonal())
     // Library disk map: load cache, verify stale paths, optional full rescan on startup
     import('@/modules/library/index.js').then(({ initLibrary }) => initLibrary())
+    // Extension first-time setup & embedded local index server bridge
+    import('@/modules/extensions/localIndex.js').then(({ initLocalIndexBridge }) => initLocalIndexBridge())
   })
   onDestroy(() => {
     destroyHistory()
@@ -69,12 +78,16 @@
 
 <MinimizeModal />
 <UpdateModal />
-<div class='page-wrapper with-transitions bg-dark position-relative pl-safe-area pr-navigation-safe-area' data-sidebar-type='overlayed-all'>
+<div class='page-wrapper with-transitions bg-dark position-relative pl-safe-area pr-navigation-safe-area' class:home-bleed={$page === page.HOME} data-sidebar-type='overlayed-all'>
   <Status />
   <Menubar />
   <Sidebar />
   <Bottombar />
   <DownloadFolderDialog />
+  <FirstLaunchSetupModal />
+  <ExtensionSetupModal />
+  <ConfirmDialog />
+  <BulkGrabConfirmDialog />
   <div class='overflow-hidden content-wrapper h-full d-flex flex-column' class:status-transition={$statusTransition}>
     <Toaster visibleToasts={2} position='top-right' theme='dark' richColors duration={10_000} closeButton toastOptions={{class: `${$page === page.SETTINGS ? 'mt-70 mt-lg-0' : ''} ${$page === page.PLAYER && isFullscreen && (!$modal || !modal.length) ? 'd-none' : ''}`}} />
     <DetailsModal />
@@ -89,8 +102,16 @@
       <Router bind:statusTransition={$statusTransition} />
     </div>
     {#if !isFullscreen}
-      <DecisionBanner />
-      <DownloadDrawer />
+      <div class='app-bottom-dock'>
+        {#if !$downloadDrawerVisible}
+          <DecisionBanner mode='floating' />
+        {/if}
+        <!-- An Android TV keeps nothing and has no Downloads list (owner rule R528, review of 4 Dec). Without the drawer its
+             "visible" stays false, so the decision banner above still shows. -->
+        {#if !SUPPORTS.isTV}
+          <DownloadDrawer appLevel />
+        {/if}
+      </div>
     {/if}
   </div>
 </div>
@@ -100,7 +121,6 @@
     height: calc(100% - var(--bottombar-height) - max(0px, calc(var(--safe-area-navigation-bottom) - var(--safe-area-gesture-bottom)))) !important;
   }
   .content-wrapper {
-    will-change: width;
     white-space: pre-line;
     top: 0 !important;
   }
@@ -108,6 +128,21 @@
     margin-left: var(--sidebar-minimised) !important;
     width: calc(100% - var(--sidebar-minimised)) !important;
     height: calc(100% - var(--wrapper-offset, 0px)) !important;
+  }
+  /* On Home (desktop), let the hero backdrop bleed edge-to-edge behind the transparent left sidebar while keeping modals and bottom docks clear of it. */
+  @media (min-width: 769px) {
+    .page-wrapper.home-bleed > .content-wrapper {
+      margin-left: 0 !important;
+      width: 100% !important;
+    }
+    .page-wrapper.home-bleed > .content-wrapper > :global(.modal-soft),
+    .page-wrapper.home-bleed > .content-wrapper > :global(.modal-full) {
+      left: var(--sidebar-minimised) !important;
+      width: calc(100% - var(--sidebar-minimised)) !important;
+    }
+    .page-wrapper.home-bleed .app-bottom-dock {
+      padding-left: var(--sidebar-minimised);
+    }
   }
   .router-slot {
     min-height: 0;

@@ -16,6 +16,7 @@
   import { displayCardType, modalResolution, scrapeableHash, releasePageUrl, modalDeliveryRoute, readSeederChecks, saveSeederChecks, releaseHostLabel } from '@/modules/seasonal/grab/modalView.js'
   import { loadRankedModal, rankedViewIsEmpty, withLocalRows, forgetLastUsedInPlace, RANK_LOOKING_LINE, rankQueueLine } from '@/modules/seasonal/grab/rankedModal.js'
   import { extensionModalView } from '@/modules/extensions/extensionResults.js'
+  import { rankExtensionList } from '@/modules/extensions/extensionList.js'
   import { releaseIndexClient, shareMeasuredSeeders } from '@/modules/seasonal/grab/releaseIndexClient.js'
   import { mirrorsFor, rowMirrors } from '@/modules/seasonal/grab/mirrorsLookup.js'
   import { rowDeliveryStage, handQueueTorrentDelivery } from '@/modules/torrentDelivery.js'
@@ -31,7 +32,7 @@
   import { TORRENT } from '@/modules/bridge.js'
   import { anitomyscript, getMediaMaxEp, getKitsuMappings, getEpisodeMetadataForMedia, getAniMappings } from '@/modules/anime/anime.js'
   import { loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents } from '@/modules/torrent.js'
-  import { getTorrentResults } from '@/modules/extensions/handler.js'
+  import { getTorrentResults, getExtensionListResults } from '@/modules/extensions/handler.js'
   import { getId, getHash } from '@/modules/anime/animehash.js'
   import AnimeResolver from '@/modules/anime/animeresolver.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
@@ -121,6 +122,7 @@
   import { page, requestedSettingsTab, modal } from '@/modules/navigation.js'
   import { writable } from 'simple-store-svelte'
   import { SEASONAL } from '@/modules/bridgeShiru.js'
+  import { SUPPORTS } from '@/modules/support.js'
   import { officialStreams } from '@/modules/anime/showVideos.js'
   import { grabQueue } from '@/modules/seasonal/grab/client.js'
   import { privatelyAvailableFor, privatelyAvailableNote } from '@/modules/seasonal/grab/privateAvailability.js'
@@ -395,11 +397,14 @@
     results.set({})
     // The viewer's own copies, looked up while the server answers: shown as Shiru showed them, whatever the server says.
     const local = localRowsFor(request).catch((error) => { debug('local copies', error); return [] })
+    const activeClient = indexClient || releaseIndexClient()
     let got
     if ($status === 'offline') got = { status: 'unreachable', message: 'You are offline. Connect to the internet to look for episodes.' }
-    else {
+    else if (!activeClient && !String(settings.value?.releaseIndexUrl || '').trim()) {
+      got = { status: 'unreachable', message: 'No custom release source URL is configured. Set your own source URL in Settings → Extensions, or turn off the custom release source to use extensions.' }
+    } else {
       got = await loadRankedModal({
-        client: indexClient || releaseIndexClient(),
+        client: activeClient,
         anilistId: request.media.id,
         episode: Number(request.episode) || 1,
         resolution,
@@ -484,10 +489,143 @@
   }
   $: if (emptyEnding && promised && search?.media?.id && search?.episode) rememberEmptyWindow({ anilistId: search.media.id, episode: Number(search.episode), title: anilistClient.title(search.media) || null })
 
-  $: queries = rankMode ? null : queryExtensions({ ...search })
+  /** Structured-list extension state (extensions implementing optional `list(query)` for local `orderListFile` ranking). */
+  let extListRun = 0
+  let extListPayload = null
+  let extRanked = null
+  let extQueries = null
+  /** Approximate search progress streamed by an extension (`{ progress: 0..1, stage, found, sourceName }`), or null when done/idle. */
+  let extProgress = null
+  /** True while partial streamed results are shown before the extension finishes every source. */
+  let extStreaming = false
+  let extLastResolution = null
+  /** In-modal notice shown briefly when a stale-while-revalidate refresh updates the open list in place. */
+  let extRefreshedNotice = ''
+  let extRefreshedTimer = null
+
+  function showExtRefreshedNotice (message) {
+    clearTimeout(extRefreshedTimer)
+    extRefreshedNotice = message
+    extRefreshedTimer = setTimeout(() => { extRefreshedNotice = '' }, 5000)
+  }
+
+  function clearExtRefreshedNotice () {
+    clearTimeout(extRefreshedTimer)
+    extRefreshedNotice = ''
+  }
+
+  function buildExtRanked (payload, resolution) {
+    if (!payload?.list || !payload?.request?.media?.id) return null
+    const mergedChecks = { ...readSeederChecks(), ...(payload.scrapedChecks || {}) }
+    const got = rankExtensionList(payload.list, {
+      anilistId: payload.request.media.id,
+      episode: Number(payload.request.episode) || 1,
+      resolution,
+      seasonal: settings.value?.seasonal,
+      app: settings.value,
+      lastUsed: lastGroupFor(payload.request.media.id),
+      lastSelected: lastSelectedHash(payload.request),
+      checks: mergedChecks
+    })
+    if (!got) return null
+    return payload.localRows?.length ? { ...got, view: withLocalRows(got.view, payload.localRows) } : got
+  }
+
+  async function loadExtensionSearch (request, { fresh = false } = {}) {
+    const run = ++extListRun
+    const reqRes = wantRes
+    extLastResolution = reqRes
+    extRanked = null
+    extListPayload = null
+    extQueries = null
+    extProgress = null
+    extStreaming = false
+    clearExtRefreshedNotice()
+    results.set({})
+    let resolvedLocalRows = []
+    let hadSwrStale = false
+    let staleBuiltAt = ''
+    const local = localRowsFor(request)
+      .then((rows) => { resolvedLocalRows = rows || []; return resolvedLocalRows })
+      .catch((error) => { debug('local copies', error); return [] })
+    let listRes = null
+    try {
+      listRes = await getExtensionListResults({
+        ...request,
+        resolution: reqRes,
+        fresh,
+        onProgress: (evt) => {
+          if (run !== extListRun || search == null || hadSwrStale) return
+          const prev = extProgress?.progress ?? 0
+          const next = Number.isFinite(Number(evt?.progress)) ? Math.max(prev, Math.min(0.99, Number(evt.progress))) : prev
+          extProgress = {
+            progress: next,
+            stage: evt?.stage || extProgress?.stage || 'Searching sources…',
+            found: Number.isSafeInteger(evt?.found) ? evt.found : (extProgress?.found ?? null),
+            sourceName: evt?.sourceName || extProgress?.sourceName || ''
+          }
+        },
+        onPartial: (evt) => {
+          if (run !== extListRun || search == null || !evt?.list) return
+          const payload = { list: evt.list, scrapedChecks: {}, localRows: resolvedLocalRows, request, resolution: reqRes }
+          const built = buildExtRanked(payload, reqRes)
+          if (built && !rankedViewIsEmpty(built.view)) {
+            extListPayload = payload
+            extRanked = built
+            if (evt.list._swrStale) {
+              // Stale-while-revalidate: show cached list immediately as resolved (no blocking
+              // spinner or autoplay delay), then swap in the refreshed seeds/releases in one go
+              // when the background rebuild finishes if the user is still on this page.
+              hadSwrStale = true
+              staleBuiltAt = String(evt.list.builtAt || '')
+              extProgress = null
+              extStreaming = false
+              results.set({ resolved: true })
+              openTabFor = run
+            } else {
+              extStreaming = true
+            }
+          }
+        }
+      })
+    } catch (error) {
+      debug('extension list query failed', error)
+    }
+    if (run !== extListRun || search == null) return
+    extProgress = null
+    extStreaming = false
+    if (listRes?.hasListSource && listRes.list) {
+      const localRows = await local
+      if (run !== extListRun || search == null) return
+      const payload = { list: listRes.list, scrapedChecks: listRes.scrapedChecks || {}, localRows, request, resolution: reqRes }
+      const built = buildExtRanked(payload, wantRes)
+      if (built) {
+        extListPayload = payload
+        extRanked = built
+        results.set({ resolved: true })
+        if (!hadSwrStale) {
+          openTabFor = run
+        } else if (!staleBuiltAt || String(listRes.list.builtAt || '') !== staleBuiltAt) {
+          showExtRefreshedNotice('List refreshed with latest releases & seeders.')
+        }
+        return
+      }
+    }
+    extQueries = queryExtensions(request)
+  }
+
+  $: if (!rankMode && search) loadExtensionSearch({ ...search })
+  $: if (!rankMode && extListPayload) {
+    if (extRanked?.rawList) {
+      extRanked = buildExtRanked(extListPayload, wantRes)
+    } else if (search && extLastResolution !== wantRes && $results?.resolved) {
+      loadExtensionSearch({ ...search })
+    }
+  }
+  $: queries = rankMode ? null : extQueries
   $: if (rankMode && search) rankList({ ...search }, wantRes)
   // (`promised` is read by rankErrors: the card is worked out again once it is known.)
-  $: errors = rankMode ? (promised, rankErrors(ranked)) : getErrors({ ...search }, queries)
+  $: errors = rankMode ? (promised, rankErrors(ranked)) : (extRanked ? (promised, rankErrors(extRanked)) : getErrors({ ...search }, queries))
   $: streams = officialStreams(search?.media)
   /** The show's info page, opened on its videos (trailers and the official streams). */
   function openShowVideos () {
@@ -504,7 +642,8 @@
    * Reset group) writes onto the row in place; `rowsTouched` redraws the cards.
    */
   let rowsTouched = 0
-  $: queryResults = (rowsTouched, rankMode ? (ranked?.view || null) : extensionModalView($results?.torrents))
+  $: activeRanked = rankMode ? ranked : extRanked
+  $: queryResults = (rowsTouched, activeRanked ? (activeRanked.view || null) : (rankMode ? null : extensionModalView($results?.torrents)))
   $: lookup = queryResults?.results
   // Private-tracker copies AutoGrab recorded for this episode. Never offered for download; the row only says they exist.
   $: privateCopies = privatelyAvailableFor($grabQueue, search?.media?.id, search?.episode)
@@ -769,7 +908,7 @@
 
   function refreshSearch () {
     if (rankMode) rankList({ ...search }, wantRes, { fresh: true })
-    else queries = queryExtensions({ ...search })
+    else loadExtensionSearch({ ...search }, { fresh: true })
   }
 
   // What the list is currently pinning to the top, and why. Recomputed on every write to
@@ -797,7 +936,7 @@
     const was = learnedGroup?.group
     const had = clearGroup(search?.media?.id)
     if (!had) return
-    if (rankMode && forgetLastUsedInPlace(ranked?.view)) rowsTouched++
+    if (forgetLastUsedInPlace(activeRanked?.view)) rowsTouched++
     const pinned = $settings.seasonal?.perShow?.[search?.media?.id]?.preferredGroup
     // Short click feedback (owner 2026-11-02: "we want visual feedback for things user clicked").
     if (pinned) toast.message(`${pinned} stays first because you chose it in Fix the search`)
@@ -1077,10 +1216,11 @@
     const target = { mediaId: search?.media?.id, episode: search?.episode }
     const direct = rowDeliveryStage(result?.delivery, target)
     if (direct) return direct
-    if (!rankMode) return null
-    const pick = ranked?.view?.pick ?? null
+    if (!activeRanked) return null
+    const pick = activeRanked?.view?.pick ?? null
     const fromPick = rowDeliveryStage(handQueueTorrentDelivery({ result, pick, episode: search?.episode }), target)
     if (fromPick) return fromPick
+    if (!rankMode) return null
     const client = indexClient || releaseIndexClient()
     const ep = Number(search?.episode)
     if (!client || !result?.hash || !search?.media?.id || !Number.isInteger(ep) || ep < 0) return null
@@ -1177,10 +1317,16 @@
   onDestroy(() => {
     clearTimeout(timeoutHandle)
     clearTimeout(airDayTimer)
+    clearExtRefreshedNotice()
     $results = {}
     search = null
     best = null
     rankRun++
+    extListRun++
+    extListPayload = null
+    extRanked = null
+    extProgress = null
+    extStreaming = false
     errorCardOnly = false
   })
 </script>
@@ -1317,7 +1463,8 @@
               rel='noreferrer noopener'
             >Get SABnzbd</a>
           {/if}
-          {#if directFailure.torrent}
+          <!-- An Android TV offers no downloads (owner rule R528, review of 4 Dec). -->
+          {#if directFailure.torrent && !SUPPORTS.isTV}
             <button type='button' class='btn btn-sm d-flex align-items-center' use:click={() => queue(directFailure.torrent, 'torrent')}>Download the torrent instead</button>
           {/if}
         </div>
@@ -1333,7 +1480,7 @@
             <div class='p-20 d-flex align-items-center justify-content-center w-full h-410'>
               {#if airs.date}
                 <!-- The day is the hover text; with no hover (touch, a TV remote) a tap or Enter shows it in the line's place for a few seconds. -->
-                <div class='font-size-22 text-center text-muted airs-line' title={airs.date} role='button' tabindex='0' on:click={showAirDay} on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showAirDay() } }}>{airDayShown ? airs.date : airs.line}</div>
+                <div class='font-size-22 text-center text-muted airs-line' title={airDayShown ? undefined : airs.date} role='button' tabindex='0' on:click={showAirDay} on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showAirDay() } }}>{airDayShown ? airs.date : airs.line}</div>
               {:else}
                 <div class='font-size-22 text-center text-muted'>{airs.line}</div>
               {/if}
@@ -1368,6 +1515,38 @@
     {#if stillLooking && !$results?.resolved}
       <p class='section-note text-muted font-size-12 px-20 mb-10' role='status'>{RANK_LOOKING_LINE}{#if queueLine}<br />{queueLine}{/if}</p>
     {/if}
+    {#if extProgress && !$results?.resolved}
+      {@const pct = Math.max(5, Math.min(99, Math.round((extProgress.progress || 0) * 100)))}
+      {@const shownCount = rawRows?.length || 0}
+      <div class='ext-progress-banner mb-10 px-15 py-10 rounded-3' role='progressbar' aria-valuemin='0' aria-valuemax='100' aria-valuenow={pct} aria-label={extProgress.stage || 'Searching sources'}>
+        <div class='d-flex align-items-center justify-content-between font-size-13 mb-5'>
+          <span class='d-flex align-items-center text-white-80 text-truncate mr-10'>
+            <Spinner size='1.4rem' class='mr-8 flex-shrink-0' />
+            <span class='text-truncate'>{extProgress.stage || 'Searching sources…'}</span>
+          </span>
+          <span class='text-muted flex-shrink-0 ext-progress-meta'>
+            {#if shownCount > 0}
+              {shownCount} found so far ·
+            {:else if extProgress.found > 0}
+              {extProgress.found} checked ·
+            {/if}
+            ~{pct}%
+          </span>
+        </div>
+        <div class='ext-progress-track'>
+          <div class='ext-progress-fill' style='width: {pct}%' />
+        </div>
+      </div>
+    {/if}
+    {#if extRefreshedNotice && $results?.resolved}
+      <div class='swr-refresh-notice d-flex align-items-center mb-10 px-15 py-10 rounded-3 font-size-13' role='status' aria-live='polite'>
+        <RefreshCw size='1.45rem' class='mr-10 flex-shrink-0 swr-refresh-icon' />
+        <span class='flex-1'>{extRefreshedNotice}</span>
+        <button type='button' class='swr-refresh-dismiss btn bg-transparent border-0 shadow-none p-0 ml-10 d-flex align-items-center' aria-label='Dismiss notice' use:click={clearExtRefreshedNotice}>
+          <X size='1.45rem' />
+        </button>
+      </div>
+    {/if}
     {#if tab === 'main'}
     <!--
       Too few releases at the chosen resolution: every resolution is shown, ranked with the chosen one first, and the list says so
@@ -1383,9 +1562,9 @@
     {/if}
     <!-- AutoGrab's own record of private copies; the index's private rows have their own tab, so the note gives way to it. -->
     {#if privateNote && $results?.resolved && !lookupPrivate?.length}
-      <div class='relax-note d-flex align-items-center mb-10 px-15 py-10 rounded-3 font-size-13' title={privateCopies.map((r) => r.name).filter(Boolean).join('\n')}>
+      <div class='relax-note d-flex align-items-center mb-10 px-15 py-10 rounded-3 font-size-13' title={privateCopies.length > 1 ? privateCopies.map((r) => r.name).filter(Boolean).join('\n') : undefined}>
         <Lock size='1.6rem' class='mr-10 flex-shrink-0' />
-        <span class='text-truncate'>
+        <span class='text-truncate' title={privateCopies.length === 1 ? (privateCopies[0]?.name || undefined) : undefined} data-tip-overflow={privateCopies.length === 1 ? '' : undefined}>
           {privateNote}{privateCopies[0]?.name ? `: ${privateCopies[0].name}` : ''}{privateCopies.length > 1 ? ` and ${privateCopies.length - 1} more` : ''}.
         </span>
       </div>
@@ -1419,7 +1598,7 @@
         {/each}
       {/await}
     {/if}
-    {#if !$results?.resolved && tab === 'main'}
+    {#if !$results?.resolved && tab === 'main' && !extStreaming}
       {#each Array.from({ length: $results?.torrents?.length ? Math.max(15 - $results.torrents.length, 0) : 15 }) as _}
         <TorrentCardSk />
       {/each}
@@ -1520,11 +1699,11 @@
 {#if mirrorFor}
   <!-- On <body> (owner 2026-11-01: it scrolled with the list and its text broke at source line ends): the modal's scroller is
        transformed, which pins a fixed layer to it, and it inherits the app's pre-line. Esc closes it. -->
-  <div class='mirror-layer' role='dialog' aria-modal='true' aria-label='Website links' use:onBody={() => { mirrorFor = null }}>
+  <div class='mirror-layer' role='dialog' aria-modal='true' aria-label='Direct download' use:onBody={() => { mirrorFor = null }}>
     <button type='button' class='mirror-scrim' aria-label='Close' on:click={() => { mirrorFor = null }}></button>
     <div class='mirror-box bg-very-dark rounded-3 p-20'>
-      <h4 class='font-weight-bold mb-5'>Website links</h4>
-      <p class='font-size-12 text-white-50 mb-10 text-truncate' title={mirrorFor.title}>{mirrorFor.title}</p>
+      <h4 class='font-weight-bold mb-5'>Direct download</h4>
+      <p class='font-size-12 text-white-50 mb-10 text-truncate' title={mirrorFor.title} data-tip-overflow>{mirrorFor.title}</p>
       {#if mirrorsRemoved}
         <div class='mirror-warn rounded-2 px-15 py-10 font-size-13'>
           <div class='font-weight-bold mb-5 d-flex align-items-center'>
@@ -1542,9 +1721,9 @@
         <div class='text-white-50'>Third-party sites. Watch for fake download buttons and installers.</div>
       </div>
       {#if mirrorsLoading}
-        <p class='text-white-50 font-size-13'>Looking for website links…</p>
+        <p class='text-white-50 font-size-13'>Looking for direct downloads…</p>
       {:else if !mirrors.length}
-        <p class='text-white-50 font-size-13'>{mirrorsFailed || 'No website links found.'}</p>
+        <p class='text-white-50 font-size-13'>{mirrorsFailed || 'No direct downloads found.'}</p>
       {:else}
         <div class='mirror-list'>
           {#each mirrors as m}
@@ -1810,6 +1989,47 @@
     background: hsla(0, 0%, 100%, 0.05);
     border: 1px solid hsla(0, 0%, 100%, 0.14);
     color: hsla(0, 0%, 100%, 0.8);
+  }
+
+  .swr-refresh-notice {
+    background: rgba(27, 208, 214, 0.1);
+    border: 1px solid rgba(27, 208, 214, 0.32);
+    color: #d9fbfc;
+  }
+  :global(.swr-refresh-icon) {
+    color: #5eead4;
+  }
+  .swr-refresh-dismiss {
+    color: hsla(0, 0%, 100%, 0.65);
+    cursor: pointer;
+    scale: 1 !important;
+  }
+  .swr-refresh-dismiss:hover {
+    color: #fff;
+  }
+
+  .ext-progress-banner {
+    background: hsla(0, 0%, 100%, 0.05);
+    border: 1px solid hsla(0, 0%, 100%, 0.12);
+  }
+  .ext-progress-meta {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .ext-progress-track {
+    width: 100%;
+    height: 0.45rem;
+    border-radius: 999px;
+    background: hsla(213, 94%, 78%, 0.14);
+    overflow: hidden;
+  }
+  .ext-progress-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #93c5fd, #bfdbfe);
+    box-shadow: 0 0 8px rgba(147, 197, 253, 0.25);
+    transition: width 280ms ease-out;
   }
 
   .controls {

@@ -9,22 +9,66 @@
   import { Trash2, RotateCcw } from 'lucide-svelte'
   import { genreList, tagList } from '@/modules/anime/anime.js'
   import CustomDropdown from '@/components/CustomDropdown.svelte'
+  import SelectMenu from '@/components/SelectMenu.svelte'
   import Helper from '@/modules/providers/helper.js'
   export let settings
   const listStatus = [['Watching', 'CURRENT'], ['Planning', 'PLANNING'], ['Paused', 'PAUSED'], ['Completed', 'COMPLETED'], ['Dropped', 'DROPPED'], ['Rewatching', 'REPEATING'], ['Not on List', 'NOTONLIST']]
+
+  const THEME_OPTIONS = [
+    { value: 'default-dark', label: 'Default (Dark)' },
+    { value: 'default-amoled', label: 'Default (AMOLED)' }
+  ]
+  const CARD_OPTIONS = [
+    { value: 'small', label: 'Small' },
+    { value: 'full', label: 'Full' }
+  ]
+  const TITLE_LANG_OPTIONS = [
+    { value: 'romaji', label: 'Japanese (romaji)' },
+    { value: 'english', label: 'English' }
+  ]
+  const SPOILER_OPTIONS = [
+    { value: 'off', label: 'Off' },
+    { value: 'minimal', label: 'Minimal' },
+    { value: 'moderate', label: 'Moderate' },
+    { value: 'strict', label: 'Strict' },
+    { value: 'hermit', label: 'Hermit' }
+  ]
+  const ADULT_OPTIONS = [
+    { value: 'none', label: 'None' },
+    { value: 'adult', label: 'Adult' },
+    { value: 'hentai', label: 'Hentai' }
+  ]
+  const ANNOUNCE_OPTIONS = [
+    { value: 'all', label: 'All' },
+    { value: 'following', label: 'Only my list' },
+    { value: 'none', label: 'None' }
+  ]
+  const RPC_OPTIONS = [
+    { value: 'full', label: 'Full' },
+    { value: 'limited', label: 'Limited' },
+    { value: 'disabled', label: 'Off' }
+  ]
+  const ANGLE_OPTIONS = [
+    { value: 'default', label: 'Default' },
+    { value: 'd3d9', label: 'D3D9' },
+    { value: 'd3d11', label: 'D3D11' },
+    { value: 'warp', label: 'Warp [Software D3D11]' },
+    { value: 'gl', label: 'GL' },
+    { value: 'gles', label: 'GLES' },
+    { value: 'swiftshader', label: 'SwiftShader' },
+    { value: 'vulkan', label: 'Vulkan' },
+    { value: 'metal', label: 'Metal' }
+  ]
 </script>
 <h4 class='mb-10 font-weight-bold'>Interface</h4>
 
 <SettingCard title='Theme' description='How the app looks.'>
-  <select class='form-control bg-dark w-160 mw-full text-truncate' bind:value={settings.presetTheme} on:change={() => setStyle()}>
-    <option value='default-dark' selected>Default (Dark)</option>
-    <option value='default-amoled'>Default (AMOLED)</option>
-  </select>
+  <SelectMenu variant='control' class='bg-dark w-160 mw-full' label='Theme' options={THEME_OPTIONS} bind:value={settings.presetTheme} on:change={() => setStyle()} />
 </SettingCard>
 
 <SettingCard title='Scale' description='Size of text, buttons and everything else.'>
   <div class='form-group w-160 flex-shrink-0 my-auto'>
-    <input class='w-full p-2 bg-dark-light' type='range' id='ui-scale' min='0.5' max='2' step='0.05' bind:value={settings.uiScale} on:change={() => setScale()}/>
+    <input class='scale-slider w-full' type='range' id='ui-scale' min='0.5' max='2' step='0.05' bind:value={settings.uiScale} on:change={() => setScale()}/>
     <div class='d-flex align-items-center justify-content-center gap-2 position-relative'>
       <strong>{Math.round(settings.uiScale * 100)}%</strong>
       <button type='button' use:click={() => { settings.uiScale = 1; setScale() }} class='btn btn-danger px-10 d-flex align-items-center text-nowrap' disabled={settings.uiScale === 1}><RotateCcw size='1.8rem' /><span class='ml-5'>Reset</span></button>
@@ -33,10 +77,7 @@
 </SettingCard>
 
 <SettingCard title='Card type' description='Size of the show cards across the app.'>
-  <select class='form-control bg-dark w-100 mw-full text-truncate' bind:value={settings.cards}>
-    <option value='small' selected>Small</option>
-    <option value='full'>Full</option>
-  </select>
+  <SelectMenu variant='control' class='bg-dark w-100 mw-full' label='Card type' options={CARD_OPTIONS} bind:value={settings.cards} />
 </SettingCard>
 
 <SettingCard title='Card icons' description='Show sub, dub and age-rating icons on cards.'>
@@ -48,10 +89,7 @@
 
 {#if !Helper.isAniAuth()}
   <SettingCard title='Preferred title language' description='Which title each show is listed under.'>
-    <select class='form-control bg-dark mw-150 w-150' bind:value={settings.titleLang}>
-      <option value='romaji' selected>Japanese (romaji)</option>
-      <option value='english'>English</option>
-    </select>
+    <SelectMenu variant='control' class='bg-dark mw-150 w-150' label='Preferred title language' options={TITLE_LANG_OPTIONS} bind:value={settings.titleLang} />
   </SettingCard>
 {/if}
 
@@ -79,13 +117,7 @@
 </SettingCard>
 
 <SettingCard title='Spoiler control' description='Minimal hides images, Moderate also descriptions, Strict also titles and ratings, Hermit also durations.'>
-  <select class='form-control bg-dark w-150 mw-full text-truncate' bind:value={settings.spoilers} on:change={(event) => { if (event.target.value === 'off') settings.spoilerStatus = [] }}>
-    <option value='off' selected>Off</option>
-    <option value='minimal'>Minimal</option>
-    <option value='moderate'>Moderate</option>
-    <option value='strict'>Strict</option>
-    <option value='hermit'>Hermit</option>
-  </select>
+  <SelectMenu variant='control' class='bg-dark w-150 mw-full' label='Spoiler control' options={SPOILER_OPTIONS} bind:value={settings.spoilers} on:change={(event) => { if (event.detail === 'off') settings.spoilerStatus = [] }} />
 </SettingCard>
 {#if settings.spoilers !== 'off'}
   <SettingCard title='Spoiler status' description='List statuses where spoilers are hidden.'>
@@ -94,11 +126,7 @@
 {/if}
 
 <SettingCard title='Adult content' description='Adult adds 18+ anime, usually with nudity, to search. Hentai also adds hentai to search, genres, tags and the home page.'>
-  <select class='form-control bg-dark w-100 mw-full text-truncate' bind:value={settings.adult}>
-    <option value='none' selected>None</option>
-    <option value='adult'>Adult</option>
-    <option value='hentai'>Hentai</option>
-  </select>
+  <SelectMenu variant='control' class='bg-dark w-100 mw-full' label='Adult content' options={ADULT_OPTIONS} bind:value={settings.adult} />
 </SettingCard>
 {#if settings.adult === 'hentai'}
   <SettingCard title='Hentai banner' description='Show only hentai in the home page banner.'>
@@ -164,11 +192,7 @@
 {#each ['Sub', 'Dub', 'Hentai'] as type}
   {#if type !== 'Hentai' || settings.adult === 'hentai'}
     <SettingCard title='{type} announcements' description={`Notify when ${type === 'Dub' ? 'a dub' : type === 'Sub' ? 'a new show' : 'a new hentai'} gets an air date.`}>
-      <select class='form-control bg-dark w-120 mw-120 text-truncate' bind:value={settings[`${type.toLowerCase()}Announce`]}>
-        <option value='all' selected>All</option>
-        <option value='following'>Only my list</option>
-        <option value='none'>None</option>
-      </select>
+      <SelectMenu variant='control' class='bg-dark w-120 mw-120' label='{type} announcements' options={ANNOUNCE_OPTIONS} bind:value={settings[`${type.toLowerCase()}Announce`]} />
     </SettingCard>
   {/if}
 {/each}
@@ -189,7 +213,7 @@
     {#each settings.rssFeedsNew as _, i}
       <div class='input-group rss-row mb-10 w-500 mw-full'>
         <input type='text' class='form-control w-150 mw-full bg-dark text-truncate' placeholder='New Releases' autocomplete='off' bind:value={settings.rssFeedsNew[i][0]} />
-        <input id='rss-feed-{i}' type='text' list='rss-feed-list-{i}' class='w-400 form-control mw-full bg-dark text-truncate' placeholder='Feed address' autocomplete='off' bind:value={settings.rssFeedsNew[i][1]} />
+        <input id='rss-feed-{i}' type='text' class='w-400 form-control mw-full bg-dark text-truncate' placeholder='Feed address' autocomplete='off' bind:value={settings.rssFeedsNew[i][1]} />
         <div class='input-group-append'>
           <button type='button' aria-label='Remove feed' use:click={() => { settings.rssFeedsNew.splice(i, 1); settings.rssFeedsNew = settings.rssFeedsNew }} class='btn btn-danger input-group-append px-10 d-flex align-items-center text-nowrap'><Trash2 size='1.8rem' /><span class='ml-5'>Remove</span></button>
         </div>
@@ -221,10 +245,10 @@
           />
         </div>
         <div class='position-relative flex-shrink-1 w-150'>
-          <CustomDropdown id={`genre-is-${i}`} options={genreList} bind:value={settings.customSections[i][1]} disabled={settings.customSections[i][1]?.includes('N/A')}/>
+          <CustomDropdown id={`genre-is-${i}`} options={genreList} placeholder='Any genre' bind:value={settings.customSections[i][1]} disabled={settings.customSections[i][1]?.includes('N/A')}/>
         </div>
         <div class='position-relative flex-shrink-1 w-150'>
-          <CustomDropdown id={`tag-is-${i}`} options={tagList} bind:value={settings.customSections[i][2]} disabled={settings.customSections[i][2]?.includes('N/A')}/>
+          <CustomDropdown id={`tag-is-${i}`} options={tagList} placeholder='Any tag' bind:value={settings.customSections[i][2]} disabled={settings.customSections[i][2]?.includes('N/A')}/>
         </div>
         <div class='input-group-append'>
           <button type='button' aria-label='Remove section' use:click={() => { settings.customSections.splice(i, 1); settings.customSections = settings.customSections }} class='btn btn-danger input-group-append px-10 d-flex align-items-center text-nowrap'><Trash2 size='1.8rem' /><span class='ml-5'>Remove</span></button>
@@ -244,11 +268,7 @@
 {#if SUPPORTS.discord}
   <h4 class='mb-10 font-weight-bold'>Discord</h4>
   <SettingCard title='Discord rich presence' description="Show what you're watching on Discord. Limited hides the show and episode.">
-    <select class='form-control bg-dark w-100 mw-full text-truncate' bind:value={settings.enableRPC}>
-      <option value='full' selected>Full</option>
-      <option value='limited'>Limited</option>
-      <option value='disabled'>Off</option>
-    </select>
+    <SelectMenu variant='control' class='bg-dark w-100 mw-full' label='Discord rich presence' options={RPC_OPTIONS} bind:value={settings.enableRPC} />
   </SettingCard>
 {/if}
 
@@ -256,17 +276,7 @@
 
 {#if SUPPORTS.angle}
   <SettingCard title='Graphics backend' description='Leave on Default unless the app flickers. A wrong choice can stop the app from starting.'>
-    <select class='form-control bg-dark w-300 mw-full text-truncate' bind:value={settings.angle} on:change={() => ELECTRON.setAngle(settings.angle)}>
-      <option value='default' selected>Default</option>
-      <option value='d3d9'>D3D9</option>
-      <option value='d3d11'>D3D11</option>
-      <option value='warp'>Warp [Software D3D11]</option>
-      <option value='gl'>GL</option>
-      <option value='gles'>GLES</option>
-      <option value='swiftshader'>SwiftShader</option>
-      <option value='vulkan'>Vulkan</option>
-      <option value='metal'>Metal</option>
-    </select>
+    <SelectMenu variant='control' class='bg-dark w-300 mw-full' label='Graphics backend' options={ANGLE_OPTIONS} bind:value={settings.angle} on:change={() => ELECTRON.setAngle(settings.angle)} />
   </SettingCard>
 {/if}
 
@@ -278,8 +288,40 @@
 </SettingCard>
 
 <style>
-  .w-210 {
-    width: 21rem;
+  .scale-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 2.2rem;
+    margin-bottom: 0.4rem;
+    background: transparent;
+    cursor: pointer;
+  }
+  .scale-slider::-webkit-slider-runnable-track {
+    height: 0.45rem;
+    border-radius: 999px;
+    background: hsla(var(--white-color-hsl), 0.16);
+  }
+  .scale-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 1.5rem;
+    height: 1.5rem;
+    margin-top: -0.525rem;
+    border: 0;
+    border-radius: 50%;
+    background: hsl(var(--white-color-hsl));
+    box-shadow: 0 0.1rem 0.4rem hsla(var(--black-color-hsl), 0.5);
+    transition: transform 0.12s ease;
+  }
+  .scale-slider:hover::-webkit-slider-thumb {
+    transform: scale(1.12);
+  }
+  /* A touch screen: a taller strip a finger can grab, with the same thin line drawn in its middle (it was 19 pixels
+     tall on a phone; review of 3 Dec). */
+  @media (pointer: coarse) {
+    .scale-slider {
+      height: 4.2rem;
+    }
   }
   .w-480 {
     width: 48rem;

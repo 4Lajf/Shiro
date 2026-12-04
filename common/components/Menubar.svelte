@@ -8,14 +8,71 @@
   const debug = persisted('debug', '', { serializer: { parse: e => e, stringify: e => e } })
   let fullScreen = false
 
-  function tagScrollbarOffsets (root = document.body) {
-    root.querySelectorAll('*').forEach(el => {
-      if (!(el instanceof HTMLElement)) return
+  // Leaf / inline tags that cannot own a scroll container — skipping them avoids thousands of layout reads per DOM update.
+  const NON_SCROLL_TAGS = new Set([
+    'SVG', 'PATH', 'CIRCLE', 'RECT', 'LINE', 'POLYGON', 'POLYLINE', 'G', 'DEFS', 'USE', 'SYMBOL',
+    'IMG', 'PICTURE', 'SOURCE', 'TRACK', 'VIDEO', 'AUDIO', 'CANVAS', 'BR', 'HR',
+    'SPAN', 'B', 'I', 'STRONG', 'EM', 'SMALL', 'SUB', 'SUP', 'ABBR', 'TIME', 'LABEL',
+    'INPUT', 'OPTION', 'LINK', 'STYLE', 'SCRIPT', 'META'
+  ])
+
+  const knownScrollables = new Set()
+
+  function inspectScrollCandidates (candidates, barHeight, updates) {
+    for (let i = 0; i < candidates.length; i++) {
+      const el = candidates[i]
+      if (!(el instanceof HTMLElement) || !el.isConnected || NON_SCROLL_TAGS.has(el.tagName)) continue
       if (el.scrollHeight > el.clientHeight && getComputedStyle(el).overflowY !== 'visible') {
-        const offset = Math.max(0, 28 - el.getBoundingClientRect().top)
-        el.style.setProperty('--scrollbar-title-offset', offset ? `${offset}px` : '0px')
+        knownScrollables.add(el)
+        const offset = Math.max(0, barHeight - el.getBoundingClientRect().top)
+        const nextVal = offset ? `${offset}px` : '0px'
+        if (el.style.getPropertyValue('--scrollbar-title-offset') !== nextVal) {
+          updates.push([el, nextVal])
+        }
       }
-    })
+    }
+  }
+
+  function tagScrollbarOffsets (roots = null, ancestors = null) {
+    if (!document.body) return
+    const barHeight = Math.max(32, Math.ceil(document.querySelector('.navbar')?.getBoundingClientRect().height || 32))
+    const updates = []
+    if (!roots && !ancestors) {
+      knownScrollables.clear()
+      inspectScrollCandidates(document.body.getElementsByTagName('*'), barHeight, updates)
+    } else {
+      // Re-measure already-known connected scrollables + mutation target ancestors + newly added subtrees.
+      const toCheck = []
+      for (const el of knownScrollables) {
+        if (!el.isConnected) knownScrollables.delete(el)
+        else toCheck.push(el)
+      }
+      const seen = new Set(toCheck)
+      if (ancestors) {
+        for (const el of ancestors) {
+          if (el instanceof HTMLElement && el.isConnected && !seen.has(el)) {
+            seen.add(el)
+            toCheck.push(el)
+          }
+        }
+      }
+      if (roots) {
+        for (const root of roots) {
+          if (!(root instanceof HTMLElement) || !root.isConnected) continue
+          if (!seen.has(root)) { seen.add(root); toCheck.push(root) }
+          const descendants = root.getElementsByTagName('*')
+          for (let i = 0; i < descendants.length; i++) {
+            const el = descendants[i]
+            if (!seen.has(el)) { seen.add(el); toCheck.push(el) }
+          }
+        }
+      }
+      inspectScrollCandidates(toCheck, barHeight, updates)
+    }
+    // Phase 2 (write-only): apply changed custom properties in one batch.
+    for (let i = 0; i < updates.length; i++) {
+      updates[i][0].style.setProperty('--scrollbar-title-offset', updates[i][1])
+    }
   }
 
   onMount(() => {
@@ -24,14 +81,57 @@
       ELECTRON.onFullScreen((isFullScreen) => (fullScreen = isFullScreen))
     })
     if (!SUPPORTS.isAndroid) {
-      tagScrollbarOffsets()
-      const observer = new MutationObserver(() => tagScrollbarOffsets())
+      let pendingFrame = 0
+      let needsFullScan = false
+      const pendingRoots = new Set()
+      const pendingAncestors = new Set()
+      const flushTag = () => {
+        pendingFrame = 0
+        if (needsFullScan) {
+          needsFullScan = false
+          pendingRoots.clear()
+          pendingAncestors.clear()
+          tagScrollbarOffsets(null, null)
+        } else if (pendingRoots.size || pendingAncestors.size) {
+          const roots = [...pendingRoots]
+          const ancestors = [...pendingAncestors]
+          pendingRoots.clear()
+          pendingAncestors.clear()
+          tagScrollbarOffsets(roots, ancestors)
+        }
+      }
+      const scheduleFull = () => {
+        needsFullScan = true
+        if (!pendingFrame) pendingFrame = requestAnimationFrame(flushTag)
+      }
+      const onMutate = (records) => {
+        for (let i = 0; i < records.length; i++) {
+          const rec = records[i]
+          if (rec.addedNodes.length) {
+            // Ancestors of inserted content may newly overflow and become scrollable without being re-inserted.
+            for (let cur = rec.target; cur && cur !== document.documentElement; cur = cur.parentElement) {
+              if (cur instanceof HTMLElement && !NON_SCROLL_TAGS.has(cur.tagName)) pendingAncestors.add(cur)
+            }
+          }
+          const added = rec.addedNodes
+          for (let j = 0; j < added.length; j++) {
+            const node = added[j]
+            if (node instanceof HTMLElement && !NON_SCROLL_TAGS.has(node.tagName)) pendingRoots.add(node)
+          }
+        }
+        if ((needsFullScan || pendingRoots.size || pendingAncestors.size) && !pendingFrame) {
+          pendingFrame = requestAnimationFrame(flushTag)
+        }
+      }
+      tagScrollbarOffsets(null, null)
+      const observer = new MutationObserver(onMutate)
       observer.observe(document.body, { childList: true, subtree: true })
-      const onResize = () => tagScrollbarOffsets()
-      window.addEventListener('resize', onResize)
+      window.addEventListener('resize', scheduleFull)
       return () => {
+        if (pendingFrame) cancelAnimationFrame(pendingFrame)
+        knownScrollables.clear()
         observer.disconnect()
-        window.removeEventListener('resize', onResize)
+        window.removeEventListener('resize', scheduleFull)
       }
     }
   })
@@ -61,7 +161,7 @@
   }
   .navbar {
     left: unset !important;
-    --navbar-height: 28px !important;
+    --navbar-height: var(--titlebar-height, max(env(titlebar-area-height, 28px), 32px)) !important;
   }
   @media (pointer: none), (pointer: coarse) {
     .navbar {

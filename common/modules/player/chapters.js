@@ -58,22 +58,77 @@ function constructChapters (results, duration) {
   return chapters
 }
 
+/** @type {Map<string, { at: number, chapters: any[] }>} */
+const aniSkipCache = new Map()
+/** @type {Map<string, Promise<any[]>>} */
+const aniSkipInFlight = new Map()
+const ANISKIP_CACHE_TTL_MS = 6 * 60 * 60_000
+const ANISKIP_404_TTL_MS = 60 * 60_000
+const ANISKIP_CACHE_MAX = 100
+const cloneChapters = (list) => (Array.isArray(list) ? list.map((c) => ({ ...c })) : [])
+
 async function getChaptersAniSkip (file, duration) {
-  const resAccurate = await fetch(`https://api.aniskip.com/v2/skip-times/${file.media.media.idMal}/${file.media.episode}/?episodeLength=${duration}&types=op&types=ed&types=recap`)
-  if (!resAccurate?.ok) return []
-  const jsonAccurate = await resAccurate.json()
+  const idMal = Number(file?.media?.media?.idMal)
+  const episode = Number(file?.media?.episode)
+  if (!Number.isSafeInteger(idMal) || idMal <= 0 || !Number.isFinite(episode) || episode <= 0) return []
+  const roundedDur = Number.isFinite(Number(duration)) && Number(duration) > 0 ? Math.round(Number(duration)) : 0
+  const cacheKey = `${idMal}:${episode}:${roundedDur}`
+  const hit = aniSkipCache.get(cacheKey)
+  if (hit && Date.now() < hit.until) return cloneChapters(hit.chapters)
+  if (aniSkipInFlight.has(cacheKey)) return cloneChapters(await aniSkipInFlight.get(cacheKey))
 
-  const resRough = await fetch(`https://api.aniskip.com/v2/skip-times/${file.media.media.idMal}/${file.media.episode}/?episodeLength=0&types=op&types=ed&types=recap`)
-  const jsonRough = await resRough.json()
+  const job = (async () => {
+    try {
+      const resAccurate = await fetch(`https://api.aniskip.com/v2/skip-times/${idMal}/${episode}/?episodeLength=${duration}&types=op&types=ed&types=recap`, { signal: AbortSignal.timeout(10_000) })
+      if (!resAccurate?.ok) {
+        if (resAccurate?.status === 404) {
+          aniSkipCache.delete(cacheKey)
+          aniSkipCache.set(cacheKey, { until: Date.now() + ANISKIP_404_TTL_MS, chapters: [] })
+          if (aniSkipCache.size > ANISKIP_CACHE_MAX) aniSkipCache.delete(aniSkipCache.keys().next().value)
+        }
+        return []
+      }
+      const jsonAccurate = await resAccurate.json()
+      const accurateResults = Array.isArray(jsonAccurate?.results) ? jsonAccurate.results : []
 
-  const map = {}
-  for (const result of [...(jsonAccurate.results || []), ...(jsonRough.results || [])]) {
-    map[result.skipType] ||= result
-  }
+      const map = {}
+      for (const result of accurateResults) {
+        map[result.skipType] ||= result
+      }
 
-  const results = Object.values(map)
-  if (!results.length) return []
-  return constructChapters(results, duration)
+      let roughFailed = false
+      if (!map.op || !map.ed || !map.recap) {
+        try {
+          const resRough = await fetch(`https://api.aniskip.com/v2/skip-times/${idMal}/${episode}/?episodeLength=0&types=op&types=ed&types=recap`, { signal: AbortSignal.timeout(10_000) })
+          if (resRough?.ok) {
+            const jsonRough = await resRough.json()
+            for (const result of (jsonRough?.results || [])) {
+              map[result.skipType] ||= result
+            }
+          } else if (resRough?.status !== 404) {
+            roughFailed = true
+          }
+        } catch {
+          roughFailed = true
+        }
+      }
+
+      const results = Object.values(map)
+      const chapters = results.length ? constructChapters(results, duration) : []
+      if (!roughFailed) {
+        aniSkipCache.delete(cacheKey)
+        aniSkipCache.set(cacheKey, { until: Date.now() + (chapters.length ? ANISKIP_CACHE_TTL_MS : ANISKIP_404_TTL_MS), chapters })
+        if (aniSkipCache.size > ANISKIP_CACHE_MAX) aniSkipCache.delete(aniSkipCache.keys().next().value)
+      }
+      return chapters
+    } catch {
+      return []
+    } finally {
+      aniSkipInFlight.delete(cacheKey)
+    }
+  })()
+  aniSkipInFlight.set(cacheKey, job)
+  return cloneChapters(await job)
 }
 
 export default class Chapters {
@@ -192,7 +247,7 @@ export default class Chapters {
   }
 
   async load(current, safeduration) {
-    if ((!this.#data.length || settings.value.playerChapterSkip.match(/aniskip/i)) && current?.media?.media) {
+    if ((!this.#data.length || settings.value.playerChapterSkip?.match(/aniskip/i)) && current?.media?.media) {
       const source = settings.value.playerChapterSkip
       const _chapters = await getChaptersAniSkip(current, safeduration)
       if (!this.#destroyed && _chapters?.length && settings.value.playerChapterSkip === source && (source === 'aniskip' || !this.#embedded.length)) this.#set(_chapters)

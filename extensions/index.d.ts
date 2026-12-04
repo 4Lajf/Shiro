@@ -26,6 +26,24 @@ export interface SourceConfig {
     deprecated?: false // Completely optional but should be set to true once an extension is planned to no longer be maintained or the extension source has shutdown.
     description?: string // Max 500 characters. Supports some markdown/html tags.
     icon?: string // URL or base64 encoded image that represents your source, it is suggested to use base64 encoding
+    setup?: ExtensionSetupConfig // Optional first-time setup questions and local index acceleration metadata
+}
+
+export interface ExtensionLocalIndexConfig {
+    sourcesSetting?: string // Extension setting key holding the sources manifest URL (e.g. 'sourcesUrl')
+    indexSetting?: string // Extension setting key auto-pointed to the embedded local server (e.g. 'indexUrl')
+    defaultPort?: number // Default local HTTP server port (e.g. 8787)
+    sizeMb?: number // Approximate one-time snapshot download size in MB
+    episodeCount?: number // Approximate pre-indexed episode count
+    liveSeconds?: number // Ballpark unindexed search time in seconds (e.g. 10)
+    indexedSeconds?: number // Ballpark local-index search time in seconds (e.g. 0.5)
+}
+
+export interface ExtensionSetupConfig {
+    title?: string
+    subtitle?: string
+    fields?: string[] // Ordered extension setting keys shown during first-time setup
+    localIndex?: ExtensionLocalIndexConfig
 }
 
 export type SourceSetting = TextSetting | ToggleSetting | DropdownSetting | MultiSelectSetting
@@ -126,9 +144,60 @@ export type SearchFunction = (query: TorrentQuery, options?: {
     }
 }) => Promise<TorrentResult[]>
 
+/**
+ * Optional structured release-list payload returned by `list(query)` for Shiru's local client-side ranker
+ * (`common/modules/seasonal/grab/listOrderRules.js` / `rankedModal.js`).
+ * Either a `.list.json` v2 payload (`{ v: 2, anilistId, episode, releases, ... }`) that Shiru orders and filters
+ * locally for the viewer's preferences, or a pre-sectioned `RankResponse` (`{ sections: { recommended, ... } }`).
+ */
+export interface StructuredReleaseList {
+    v?: 2
+    anilistId?: number
+    episode?: number
+    releases?: Record<string, any>[]
+    facts?: Record<string, any>
+    proofs?: Record<string, any>
+    judgements?: Record<string, any>
+    downloadRows?: Record<string, any>[]
+    default?: Record<string, any>
+    sections?: {
+        recommended?: Record<string, any>[]
+        unconfirmed?: Record<string, any>[]
+        usenet?: Record<string, any>[]
+        private?: Record<string, any>[]
+        foreign?: Record<string, any>[]
+        possible?: Record<string, any>[]
+        unseeded?: Record<string, any>[]
+        raw?: Record<string, any>[]
+    }
+    autoplay?: string | null
+    hiddenRevisions?: number
+    resolution?: { relaxed?: boolean, matched?: number, wanted?: string } | null
+    pick?: Record<string, any> | null
+}
+
+export interface ListProgressEvent {
+    /** Approximate completion fraction between 0 and 1. */
+    progress?: number
+    /** Plain-words status label for the current search step. */
+    stage?: string
+    /** Optional count of candidate releases found so far. */
+    found?: number
+}
+
+export type ListFunction = (query: TorrentQuery, options?: {
+    fresh?: boolean
+    /** Optional callback for streaming approximate search progress to Shiru's release window. */
+    onProgress?: (event: ListProgressEvent) => void
+    /** Optional callback for streaming partial ranked results while remaining sources are still loading. */
+    onPartial?: (list: StructuredReleaseList) => void
+}) => Promise<StructuredReleaseList | null>
+
 export class TorrentSource {
     single: SearchFunction
     batch: SearchFunction
     movie: SearchFunction
+    /** Optional structured release list for local ranking, sectioning, crowns, and AutoGrab picking. */
+    list?: ListFunction
     validate: Promise<boolean>
 }

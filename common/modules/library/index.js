@@ -213,7 +213,7 @@ export async function scanLibraryOnOpen () {
 }
 
 export { getLibraryRoots, scanLibraryFolders } from './scan.js'
-export { loadLibraryLists, flattenUserLists, STATUSES, BUCKET_STATUSES, watchingMedia, mediaForLibraryTab, libraryTabCounts } from './lists.js'
+export { loadLibraryLists, getCachedLibraryLists, setCachedLibraryLists, flattenUserLists, STATUSES, BUCKET_STATUSES, watchingMedia, mediaForLibraryTab, libraryTabCounts } from './lists.js'
 export {
   libraryDiskMap,
   loadDiskMap,

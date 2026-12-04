@@ -1,12 +1,13 @@
-import { join } from 'node:path'
+import { join, resolve as resolvePath, basename } from 'node:path'
 import process from 'node:process'
 
 import { toXmlString } from 'powertoast'
 import { youtubeServer } from './youtube.js'
 import Jimp from 'jimp'
 import fs from 'fs'
+import * as libraryFs from './libraryFs.js'
 
-import { BrowserWindow, MessageChannelMain, Notification, Tray, Menu, nativeImage, app, dialog, ipcMain, powerMonitor, shell, session } from 'electron'
+import { BrowserWindow, MessageChannelMain, Notification, Tray, Menu, nativeImage, app, dialog, ipcMain, net as electronNet, powerMonitor, shell, session } from 'electron'
 import electronShutdownHandler from '@paymoapp/electron-shutdown-handler'
 
 import { development, windowBounds, getWindowState, saveWindowState, getDefaultBounds, openOutside, openNotificationLink } from './util.js'
@@ -21,8 +22,10 @@ import log from 'electron-log'
 import { createWorkerExitRecord, afterEngineCrash } from './workerExit.js'
 import { attachSeasonal } from './seasonal/index.js'
 import { attachSyncplay } from './syncplay/index.js'
+import { attachLocalIndex } from './localIndex/index.js'
 import { ownLinks } from './ownLinks.js'
 import { registerExtensionApprovals } from './extensionApprovals.js'
+import { registerExtensionFetch } from './extensionFetch.js'
 import { notificationImageName } from './notificationImage.js'
 import { tellPageClosing } from './closingWord.js'
 
@@ -121,7 +124,10 @@ export default class App {
     })
     ipcMain.on('electron:hideWindow', () => this.mainWindow.hide())
     // The viewer's answers about extensions: kept here, told to the app's own window only (extensionApprovals.js).
-    registerExtensionApprovals({ ipcMain, folder: app.getPath('userData'), fromApp: (event) => !!this.mainWindow && !this.mainWindow.isDestroyed() && event.sender === this.mainWindow.webContents && !!event.senderFrame && event.senderFrame.parent === null })
+    const fromMainApp = (event) => !!this.mainWindow && !this.mainWindow.isDestroyed() && event.sender === this.mainWindow.webContents && !!event.senderFrame && event.senderFrame.parent === null
+    registerExtensionApprovals({ ipcMain, folder: app.getPath('userData'), fromApp: fromMainApp })
+    // Public-only CORS-free fetch proxy for extension workers in packaged production builds (webSecurity: true).
+    registerExtensionFetch({ ipcMain, fromApp: fromMainApp, fetchImpl: (url, init) => electronNet.fetch(url, init) })
     ipcMain.on('electron:showAndFocus', () => this.showAndFocus())
     ipcMain.on('minimize', () => this.mainWindow?.minimize())
     ipcMain.on('maximize', () => this.mainWindow?.isMaximized() ? this.mainWindow.unmaximize() : this.mainWindow.maximize())
@@ -140,7 +146,9 @@ export default class App {
     })
     const minimize = (isMinimized) => {
       this.isMinimized = isMinimized
-      this.mainWindow.webContents.send('electron:onMinimize', !isMinimized)
+      if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+        this.mainWindow.webContents.send('electron:onMinimize', !isMinimized)
+      }
     }
     ipcMain.handle('electron:isMinimized', () => this.isMinimized)
     this.mainWindow.on('minimize', () => minimize(true))
@@ -204,6 +212,7 @@ export default class App {
     this.createTray()
     attachSeasonal(this)
     attachSyncplay(this)
+    attachLocalIndex(this)
 
     fs.rmSync(this.imageDir, { recursive: true, force: true })
     ipcMain.on('electron:setUnreadCount', async (e, notificationCount) => this.setTrayIcon(notificationCount))
@@ -352,7 +361,7 @@ export default class App {
             ipcMain.on('torrentRequest', onTorrentRequest)
             background.postMessage('main-heartbeat', settings)
           }
-          timeout = setTimeout(() => fail(new Error('WebTorrent heartbeat timeout — background window did not start')), 20_000)
+          timeout = setTimeout(() => fail(new Error('WebTorrent heartbeat timeout: background window did not start')), 20_000)
           timeout.unref?.()
           ipcMain.on('webtorrent-heartbeat', onHeartbeat)
           // Listener first, restart second: a reloaded worker may resume its heartbeat
@@ -378,6 +387,65 @@ export default class App {
     ipcMain.on('torrent:reload', () => {
       if (this.destroyed || this.mainWindow?.isDestroyed() || this.webtorrentWindow?.isDestroyed()) return
       this.webtorrentWindow.webContents.postMessage('torrent:reload', null)
+    })
+
+    const openAuthorizedLocalVideo = async (real) => {
+      let st
+      try {
+        st = await fs.promises.stat(real)
+        if (!st.isFile()) return { ok: false, error: 'Not a video file' }
+      } catch {
+        return { ok: false, code: 'not-found', error: 'Video file could not be found on disk' }
+      }
+      if (!this.webtorrentWindow || this.webtorrentWindow.isDestroyed()) {
+        this.setWebTorrentWindow()
+      }
+      if (this.torrentLoad) {
+        try { await this.torrentLoad } catch {}
+      }
+      if (!this.webtorrentWindow || this.webtorrentWindow.isDestroyed()) {
+        return { ok: false, error: 'Playback worker is unavailable' }
+      }
+      const payload = { path: real, name: basename(real), size: st.size }
+      this.webtorrentWindow.webContents.send('local:open', payload)
+      return { ok: true, ...payload }
+    }
+
+    // Stream an authorized local video file (Library folder or native video picker) through the background worker.
+    ipcMain.handle('common:openLocalVideo', async (event, filePath) => {
+      if (event.sender !== this.mainWindow?.webContents || !event.senderFrame || event.senderFrame.parent !== null) {
+        return { ok: false, error: 'Unauthorized sender' }
+      }
+      const check = await libraryFs.isAllowedVideoPathReal(filePath)
+      if (check.notFound) {
+        return { ok: false, code: 'not-found', error: 'Video file could not be found on disk' }
+      }
+      if (!check.allowed || !check.realPath) {
+        return { ok: false, code: 'not-allowed', error: 'That file is outside your Library folders. Use "Open video file" to pick it directly.' }
+      }
+      return openAuthorizedLocalVideo(check.realPath)
+    })
+
+    // Stream a video file dropped by the user onto the main window (path extracted from a trusted drop via preload webUtils).
+    ipcMain.handle('common:openDroppedVideo', async (event, filePath) => {
+      if (event.sender !== this.mainWindow?.webContents || !event.senderFrame || event.senderFrame.parent !== null) {
+        return { ok: false, error: 'Unauthorized sender' }
+      }
+      if (!filePath || typeof filePath !== 'string' || !filePath.trim()) {
+        return { ok: false, error: 'No video file dropped' }
+      }
+      let real
+      try {
+        real = await fs.promises.realpath(resolvePath(filePath))
+      } catch {
+        return { ok: false, code: 'not-found', error: 'Video file could not be found on disk' }
+      }
+      // Register on the read-only playback allowlist only (never widens delete roots) and validate video extension.
+      const registered = libraryFs.registerPickedVideoFile(real)
+      if (!registered) {
+        return { ok: false, error: 'Unsupported video file type' }
+      }
+      return openAuthorizedLocalVideo(registered)
     })
 
     let authWindow
@@ -567,6 +635,7 @@ export default class App {
     for (const timeout of this.timeouts) clearTimeout(timeout)
     this.timeouts.clear()
     youtubeServer?.close?.()
+    await this.localIndex?.destroy?.().catch(() => {})
     try {
       if (this.mainWindow && !this.mainWindow.isDestroyed() && this.mainWindow.webContents && !this.mainWindow.webContents.isDestroyed()) {
         let flushTimeout

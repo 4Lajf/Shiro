@@ -67,7 +67,7 @@ export async function todayAiringMediaIds (dayAnchor = Date.now()) {
  * `askedMedia`: for a forced episode of a show the viewer asked for by hand ("Download when available", whenAvailableCore.js), the
  * app's stored data of the show: it is a target with or without a list entry, signed in or not.
  * @param {{ forceEpisode?: Record<number, number>, todayOnly?: boolean, preferredGroup?: string, statuses?: string[], askedMedia?: Record<number, any>,
- *   alsoShows?: number[], taken?: (anilistId: number, episode: number) => boolean }} [opts]
+ *   alsoShows?: number[], taken?: (anilistId: number, episode: number) => boolean, minEpisode?: (anilistId: number) => number }} [opts]
  * @returns {Promise<import('./types.js').GrabTarget[]>}
  */
 export async function buildGrabWorkQueue (opts = {}) {
@@ -124,7 +124,8 @@ export async function buildGrabWorkQueue (opts = {}) {
       episodes.push(forced)
     } else {
       // In episode order: never a later episode while an earlier one is missing, never one the app already has.
-      const ep = nextInOrder({ anilistId: media.id, progress, latestAired, taken: opts.taken })
+      // When heavily behind (backlogGuard.js), `minEpisode` skips older backlog episodes so only the latest download automatically.
+      const ep = nextInOrder({ anilistId: media.id, progress, latestAired, taken: opts.taken, minEpisode: opts.minEpisode?.(media.id) })
       if (ep != null) episodes.push(ep)
     }
 

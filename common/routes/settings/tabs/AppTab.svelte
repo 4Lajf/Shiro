@@ -67,6 +67,36 @@
   import { platformMap } from '@/routes/settings/SettingsPage.svelte'
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
   import ForkCard from '@/routes/settings/components/ForkCard.svelte'
+  import SelectMenu from '@/components/SelectMenu.svelte'
+
+  const UPDATE_CHANNEL_OPTIONS = [
+    { value: 'stable', label: 'Stable' },
+    { value: 'nightly', label: 'Nightly (Beta)' }
+  ]
+  const CLOSE_ACTION_OPTIONS = [
+    { value: 'Prompt', label: 'Ask each time' },
+    { value: 'Minimize', label: 'Minimize' },
+    { value: 'Close', label: 'Exit' }
+  ]
+  const TOASTS_OPTIONS = [
+    { value: 'All', label: 'All' },
+    { value: 'Warnings / Successes', label: 'Warnings and successes' },
+    { value: 'Errors', label: 'Errors only' },
+    { value: 'None', label: 'None' }
+  ]
+  const QUERY_COMPLEXITY_OPTIONS = [
+    { value: 'Complex', label: 'Full (slower)' },
+    { value: 'Simple', label: 'Basic (faster)' }
+  ]
+  const DEBUG_OPTIONS = [
+    { value: '', label: 'None' },
+    { value: '*', label: 'All' },
+    { value: 'ui:*', label: 'Interface' },
+    { value: 'net:*', label: 'Network' },
+    { value: 'torrent:*', label: 'Downloads' },
+    { value: 'webtorrent:*,simple-peer,bittorrent-protocol,bittorrent-dht,bittorrent-lsd,torrent-discovery,bittorrent-tracker:*,ut_metadata,nat-pmp,nat-api', label: 'Downloads (detailed)' },
+    { value: 'ui:*,torrent:*,net:*', label: 'Interface, downloads and network' }
+  ]
   import { resetNotifications } from '@/modules/notification/manager.js'
   import ChangelogTab from '@/routes/settings/tabs/ChangelogTab.svelte'
   import ConfirmButton from '@/components/inputs/ConfirmButton.svelte'
@@ -132,21 +162,14 @@
 
 <SettingCard title='Update channel' description="Nightly gets early builds that may have bugs. You can't go back to an older stable version.">
   <div>
-    <select class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={settings.updateChannel}>
-      <option value='stable'>Stable</option>
-      <option value='nightly'>Nightly (Beta)</option>
-    </select>
+    <SelectMenu variant='control' class='bg-dark mw-150 w-150' label='Update channel' options={UPDATE_CHANNEL_OPTIONS} bind:value={settings.updateChannel} />
   </div>
 </SettingCard>
 
 {#if !SUPPORTS.isAndroid}
   <SettingCard title='Exit action' description='What the close button does.'>
     <div>
-      <select class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={settings.closeAction}>
-        <option value='Prompt'>Ask each time</option>
-        <option value='Minimize'>Minimize</option>
-        <option value='Close'>Exit</option>
-      </select>
+      <SelectMenu variant='control' class='bg-dark mw-150 w-150' label='Exit action' options={CLOSE_ACTION_OPTIONS} bind:value={settings.closeAction} />
     </div>
   </SettingCard>
 {/if}
@@ -161,20 +184,12 @@
 <LocalListCard />
 
 <SettingCard title='Pop-up messages' description='Which pop-up messages the app shows.'>
-  <select class='form-control bg-dark mw-220 w-220 text-truncate' bind:value={settings.toasts}>
-    <option value='All' selected>All</option>
-    <option value='Warnings / Successes'>Warnings and successes</option>
-    <option value='Errors'>Errors only</option>
-    <option value='None'>None</option>
-  </select>
+  <SelectMenu variant='control' class='bg-dark mw-220 w-220' label='Pop-up messages' options={TOASTS_OPTIONS} bind:value={settings.toasts} />
 </SettingCard>
 
 <SettingCard title='Show details' description='Full loads more about each show at once: pages load slower, but the app asks AniList less often later.'>
   <div>
-    <select class='form-control bg-dark mw-180 w-180 text-truncate' bind:value={settings.queryComplexity}>
-      <option value='Complex'>Full (slower)</option>
-      <option value='Simple'>Basic (faster)</option>
-    </select>
+    <SelectMenu variant='control' class='bg-dark mw-180 w-180' label='Show details' options={QUERY_COMPLEXITY_OPTIONS} bind:value={settings.queryComplexity} />
   </div>
 </SettingCard>
 
@@ -249,15 +264,7 @@
 </SettingCard>
 
 <SettingCard title='Logging levels' description='Choose which parts of the app write to the log.'>
-  <select class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={$debugStore}>
-    <option value='' selected>None</option>
-    <option value='*'>All</option>
-    <option value='ui:*'>Interface</option>
-    <option value='net:*'>Network</option>
-    <option value='torrent:*'>Downloads</option>
-    <option value='webtorrent:*,simple-peer,bittorrent-protocol,bittorrent-dht,bittorrent-lsd,torrent-discovery,bittorrent-tracker:*,ut_metadata,nat-pmp,nat-api'>Downloads (detailed)</option>
-    <option value='ui:*,torrent:*,net:*'>Interface, downloads and network</option>
-  </select>
+  <SelectMenu variant='control' class='bg-dark mw-150 w-150' label='Logging levels' options={DEBUG_OPTIONS} bind:value={$debugStore} />
 </SettingCard>
 
 <PickerBenchSetting bind:settings />

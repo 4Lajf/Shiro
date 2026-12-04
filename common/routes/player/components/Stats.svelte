@@ -84,7 +84,7 @@
 </script>
 
 {#if $stats && !miniplayer}
-  <div class='position-absolute top-0 bg-tp p-10 ml-20 mt-100 text-monospace rounded z-50'>
+  <div class='stats-box position-absolute top-0 bg-tp p-10 ml-20 mt-100 text-monospace rounded z-50'>
     <button class='close btn btn-square mt-5' type='button' use:click={toggle}>
       <X size='1.4rem' strokeWidth='3'/>
     </button>
@@ -113,6 +113,57 @@
 <style>
   .mt-100 {
     margin-top: 10rem !important;
+  }
+  /* The figures stay inside the player and scroll when they do not fit, instead of running off its bottom edge (review of 3 Dec). */
+  .stats-box {
+    max-width: calc(100% - 4rem);
+    max-height: calc(100% - 14rem);
+    overflow-y: auto;
+  }
+  /* A short screen, such as a phone held sideways: the box starts higher, under the title (its last rows were cut off, review of
+     3 Dec). */
+  @media (max-height: 450px) {
+    .stats-box.mt-100 {
+      margin-top: 5rem !important;
+    }
+    .stats-box {
+      max-height: calc(100% - 10rem);
+    }
+  }
+  /* A TV or a touch screen, where Rewind, Previous, Play and Next sit across the middle: type that stays readable (13 px on a TV), under the title, ending
+     above that row and scrolling for the rest (the box covered them, review of 3 Dec). It starts below both lines of the title,
+     which it covered at 6rem ("Episode 2 - The Road"), and still ends where it did (review of 4 Dec). */
+  @media (pointer: none), (pointer: coarse) {
+    .stats-box {
+      font-size: 1.4rem;
+      max-height: max(calc(50% - 17.5rem), 8.5rem);
+    }
+    .stats-box.mt-100 {
+      margin-top: 9.5rem !important;
+    }
+  }
+  :global(:root.tv) .stats-box {
+    font-size: 1.4rem;
+    max-height: max(calc(50% - 17.5rem), 8.5rem);
+  }
+  :global(:root.tv) .stats-box.mt-100 {
+    margin-top: 9.5rem !important;
+  }
+  /* A phone held upright: the title sits lower by the status bar, so the box does too (review of 4 Dec). */
+  @media (pointer: coarse) and (orientation: portrait) {
+    .stats-box.mt-100 {
+      margin-top: calc(9.5rem + var(--safe-area-top)) !important;
+    }
+  }
+  /* A phone held sideways: little height, so the box starts higher, as on a short computer screen, and still ends above the
+     middle row (review of 4 Dec). */
+  @media (pointer: coarse) and (max-height: 450px) {
+    .stats-box {
+      max-height: max(calc(50% - 13rem), 9rem);
+    }
+    .stats-box.mt-100 {
+      margin-top: 5rem !important;
+    }
   }
 
   .bg-tp {

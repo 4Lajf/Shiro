@@ -1,6 +1,6 @@
 <script>
   import SoftModal from '@/components/modals/SoftModal.svelte'
-  import { TvMinimalPlay, X, ExternalLink, ChevronDown } from 'lucide-svelte'
+  import { TvMinimalPlay, X, ExternalLink, ChevronDown, EyeOff } from 'lucide-svelte'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { click } from '@/modules/lib/click.js'
   import SmartImage from '@/components/visual/SmartImage.svelte'
@@ -8,48 +8,58 @@
   import { youTubeEmbedOrigin, youTubeFallback } from '@/modules/lib/youtube.js'
   import { modal } from '@/modules/navigation.js'
   import { COMMON } from '@/modules/bridge.js'
-  import { showVideoSources } from '@/modules/anime/showVideos.js'
-  import { settings } from '@/modules/settings.js'
+  import { showVideoExtras, videoSourcesFor } from '@/modules/anime/showVideoExtras.js'
   import { toast } from 'svelte-sonner'
 
-  // The info page's one video area (owner 2026-11-03): AniList's trailer, MyAnimeList's trailers, the related music entries' videos
-  // (owner 2026-11-05) and the official streams, with a switcher between them. A YouTube video plays here; any other stream opens in
-  // the browser.
+  // The info page's one video area (owner 2026-11-03): AniList's trailer, MyAnimeList's trailers, AnimeThemes openings & endings,
+  // the related music entries' videos (owner 2026-11-05) and the official streams, with a switcher between them. A YouTube or
+  // AnimeThemes video plays here; any other stream opens in the browser.
   export let staticMedia
+  export let hasSpoiler = false
 
-  /** @type {Array<{ id: string, title: string }>} */
-  let malTrailers = []
-  /** AniList's trailer, links and relations when the page's copy lacks them (it may come from the app's fallback provider, or from
-   * the lean list fetch, whose relations carry no trailers). */
-  let full = null
+  // The show's videos are loaded once and shared with the player on the page itself (showVideoExtras.js).
   let mediaId = null
   let selected = 0
   let loading = true
+  let lastOpenToken = null
+  let revealedSpoilers = new Set()
   $: if (staticMedia?.id !== mediaId) reset(staticMedia)
-  $: sources = showVideoSources({ trailer: staticMedia?.trailer?.id ? staticMedia.trailer : full?.trailer,
-    externalLinks: staticMedia?.externalLinks?.length ? staticMedia.externalLinks : full?.externalLinks,
-    relations: musicTrailersRead(staticMedia) || !full?.relations ? staticMedia?.relations : full.relations }, malTrailers,
-  { titleOf: (node) => anilistClient.title(node), hideAdult: settings.value.adult === 'none', hideHentai: settings.value.adult !== 'hentai' })
+  $: extras = showVideoExtras(staticMedia)
+  $: sources = videoSourcesFor(staticMedia, $extras)
   $: current = sources[Math.min(selected, Math.max(0, sources.length - 1))]
-  // One dropdown instead of a row of tabs, which ran off the header once MAL listed a handful of PVs (owner 2026-11-04). Trailers
-  // first, then the music videos, then the official streams; the menu keys its rows by label, so a repeated title gets a number.
-  $: videoMenuItems = menuItems(sources, selected)
-
-  /** Whether the copy's related MUSIC entries were read with their trailers (a lean copy's relations have no `trailer` key). @param {any} media */
-  function musicTrailersRead (media) {
-    return (media?.relations?.edges || []).every((edge) => edge?.node?.format !== 'MUSIC' || edge.node.trailer !== undefined)
+  $: completed = staticMedia?.mediaListEntry?.status === 'COMPLETED'
+  $: currentSpoiler = Boolean(current?.spoiler && !completed)
+  $: currentNsfw = Boolean(current?.nsfw)
+  $: currentLocked = Boolean((currentSpoiler || currentNsfw) && !revealedSpoilers.has(current.key))
+  $: trailerState = $modal[modal.TRAILER]
+  $: if (trailerState && trailerState.openedAt !== lastOpenToken) {
+    lastOpenToken = trailerState.openedAt
+    const wantKey = trailerState.data?.key
+    if (wantKey) {
+      if (trailerState.data?.revealed) revealedSpoilers = new Set([...revealedSpoilers, wantKey])
+      const idx = sources.findIndex((source) => source.key === wantKey)
+      if (idx >= 0) {
+        selected = idx
+        loading = Boolean(sources[idx]?.youtubeId)
+      }
+    }
   }
+  // One dropdown instead of a row of tabs, which ran off the header once MAL listed a handful of PVs (owner 2026-11-04). Trailers
+  // first, then AnimeThemes OP/EDs, music videos, then the official streams; the menu keys its rows by label, so a repeated title gets a number.
+  $: videoMenuItems = menuItems(sources, selected, completed)
 
-  /** @param {typeof sources} list @param {number} chosen */
-  function menuItems (list, chosen) {
+  /** @param {typeof sources} list @param {number} chosen @param {boolean} isCompleted */
+  function menuItems (list, chosen, isCompleted) {
     const seen = new Map()
     const row = (source, i) => {
-      const base = source.label || '–'
+      const raw = source.fullLabel || source.label || '–'
+      const flags = [source.spoiler && !isCompleted && 'Spoiler', source.nsfw && 'NSFW'].filter(Boolean)
+      const base = flags.length ? `${raw} · ${flags.join(' · ')}` : raw
       const count = (seen.get(base) || 0) + 1
       seen.set(base, count)
       return {
         label: count > 1 ? `${base} (${count})` : base,
-        icon: source.url ? ExternalLink : undefined,
+        icon: source.url ? ExternalLink : (flags.length ? EyeOff : undefined),
         value: i === chosen ? '✓' : undefined,
         valueCSS: 'text-primary font-weight-very-bold',
         close: true,
@@ -57,8 +67,8 @@
       }
     }
     const rows = list.map(row)
-    // A separator before the music videos and before the streams (rows are added from the end so the indexes hold).
-    const groupStarts = ['stream', 'music'].map((kind) => list.findIndex((source) => source.source === kind))
+    // A separator before AnimeThemes, music videos, and streams (rows are added from the end so the indexes hold).
+    const groupStarts = ['stream', 'music', 'animethemes'].map((kind) => list.findIndex((source) => source.source === kind))
     for (const at of groupStarts.sort((a, b) => b - a)) if (at > 0) rows.splice(at, 0, { type: 'separator' })
     return rows
   }
@@ -68,24 +78,16 @@
     mediaId = media?.id
     selected = 0
     loading = true
-    malTrailers = []
-    full = null
-    if (media?.id && (!media.trailer?.id || !media.externalLinks?.length || !musicTrailersRead(media))) {
-      // The page's copy may come from the fallback provider, which has neither field: the whole show through the app's AniList client
-      // (its limiter, sign-in, cache and outage fallback), as the details page loads a show missing its tags.
-      Promise.resolve(anilistClient.searchIDSingle({ id: media.id })).then((res) => {
-        if (mediaId === media.id) full = res?.data?.Media || null
-      }).catch(() => {})
-    }
-    const id = media?.idMal
-    if (!id) return
-    // One read of MAL's video page per opened info page (the main process keeps it 6 hours).
-    Promise.resolve(COMMON.malTrailers?.(id)).then((list) => {
-      if (mediaId === media?.id && Array.isArray(list)) malTrailers = list
-    }).catch(() => {})
+    revealedSpoilers = new Set()
+  }
+
+  function revealCurrent () {
+    if (!current?.key) return
+    revealedSpoilers = new Set([...revealedSpoilers, current.key])
   }
 
   function close () {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
     modal.close(modal.TRAILER)
   }
 
@@ -93,7 +95,7 @@
   function choose (index) {
     if (index === selected) return
     selected = index
-    loading = true
+    loading = Boolean(sources[index]?.youtubeId)
   }
 
   function openStream () {
@@ -110,9 +112,9 @@
     <span class='title ml-20 font-weight-very-bold text-muted select-all mr-10 font-scale-18 flex-shrink-1'>{anilistClient.title(staticMedia)}</span>
     {#if sources.length > 1}
       <div class='d-flex align-items-center ml-auto mr-5 mw-0 flex-shrink-0'>
-        <NestedDropdown direction='bottom' compact items={videoMenuItems}>
+        <NestedDropdown direction='bottom' compact panelWidth={46} items={videoMenuItems}>
           <span class='form-control video-select bg-dark-very-light d-flex align-items-center text-nowrap text-start pointer'>
-            <span class='text-truncate mw-0'>{current?.label || '–'}</span>
+            <span class='text-truncate mw-0'>{current?.fullLabel || current?.label || '–'}</span>
             <ChevronDown size='1.4rem' class='ml-5 flex-shrink-0 text-muted' />
           </span>
         </NestedDropdown>
@@ -130,8 +132,8 @@
               <iframe
                 class='position-absolute w-full h-full top-0 left-0 border-0 rounded-bottom-5'
                 class:d-none={loading}
-                title={current.label}
-                aria-label={current.label}
+                title={current.fullLabel || current.label}
+                aria-label={current.fullLabel || current.label}
                 allow='autoplay'
                 allowfullscreen
                 on:load={() => { loading = false }}
@@ -140,6 +142,38 @@
             </div>
           {/await}
         {/key}
+      {/if}
+    {:else if current?.videoUrl}
+      {#if $modal[modal.TRAILER]}
+        {#if currentLocked}
+          <div class='stream-panel w-full h-full d-flex flex-column align-items-center justify-content-center bg-dark-light text-center p-20'>
+            <SmartImage class='position-absolute w-full h-full img-cover stream-backdrop spoiler-backdrop' images={[staticMedia.bannerImage, staticMedia.coverImage?.extraLarge, './no_image_episode.jpg']} />
+            <div class='position-relative d-flex flex-column align-items-center spoiler-warning'>
+              <div class='d-inline-flex align-items-center font-weight-bold text-white spoiler-title'>
+                <EyeOff size='2rem' class='mr-10' />{currentSpoiler && currentNsfw ? 'This theme contains spoilers & NSFW content' : currentSpoiler ? 'This theme contains spoilers' : 'This theme is marked NSFW'}
+              </div>
+              {#if current.notes}
+                <div class='text-muted mt-5'>{current.notes}</div>
+              {/if}
+              {#if currentSpoiler && hasSpoiler && current.songTitle}
+                <div class='text-muted mt-5 text-spoiler'>{current.songTitle}</div>
+              {/if}
+              <button type='button' class='btn btn-lg d-flex align-items-center mt-15 pointer' use:click={revealCurrent}>
+                Watch anyway
+              </button>
+            </div>
+          </div>
+        {:else}
+          {#key current.key}
+            <!-- svelte-ignore a11y-media-has-caption -->
+            <video
+              class='theme-video position-absolute w-full h-full top-0 left-0 rounded-bottom-5'
+              controls
+              autoplay
+              playsinline
+              src={current.videoUrl} />
+          {/key}
+        {/if}
       {/if}
     {:else if current?.url}
       <div class='stream-panel w-full h-full d-flex flex-column align-items-center justify-content-center bg-dark-light'>
@@ -172,11 +206,22 @@
   .video-select {
     max-width: 28rem;
   }
+  .theme-video {
+    background: #000;
+    object-fit: contain;
+  }
   .stream-panel {
     position: relative;
   }
   .stream-panel :global(.stream-backdrop) {
     opacity: 0.25;
     filter: blur(2px);
+  }
+  .stream-panel :global(.spoiler-backdrop) {
+    opacity: 0.2;
+    filter: blur(1.8rem);
+  }
+  .spoiler-title {
+    font-size: 1.7rem;
   }
 </style>

@@ -62,7 +62,7 @@
   <div class='d-flex flex-row w-full load-in mw-0'>
     <div class='p-5 ml-20 name mw-150 flex-1 w-auto d-flex flex-column'>
       {#if resolvedId && $mediaCache[resolvedId]}
-        <div class='font-weight-bold line-2 overflow-hidden d-flex align-items-center justify-content-center' title={`${anilistClient.title($mediaCache[resolvedId])}${(episode || episode === 0) ? ` Episode ${episode}` : ``}`}>
+        <div class='font-weight-bold line-2 overflow-hidden d-flex align-items-center justify-content-center' title={`${anilistClient.title($mediaCache[resolvedId])}${(episode || episode === 0) ? ` Episode ${episode}` : ``}`} data-tip-overflow>
           {#if episodeRange || episode || episode === 0}
             <span class='mr-2 d-inline-flex align-items-center justify-content-center align-middle bg-primary-dim px-3 rounded mb-5' title={`Episode ${episodeRange || episode}`}><Clapperboard size='2rem' class='mr-5'/><span class='mt-2 mr-2'>{episodeRange || episode}</span></span>
           {:else if $mediaCache[resolvedId]?.format === 'MOVIE'}
@@ -73,16 +73,16 @@
           <span>{anilistClient.title($mediaCache[resolvedId])}</span>
         </div>
       {/if}
-      <div class='text-muted line-2 overflow-hidden' title={data.name && AnimeResolver.cleanFileName(data.name)}>{(data.name && AnimeResolver.cleanFileName(data.name)) || '—'}</div>
+      <div class='text-muted line-2 overflow-hidden' title={data.name && AnimeResolver.cleanFileName(data.name)} data-tip-overflow>{(data.name && AnimeResolver.cleanFileName(data.name)) || '-'}</div>
     </div>
     <div class='p-5 w-150 d-none d-md-block'>{fastPrettyBytes(data.size)}</div>
-    <div class='p-5 w-150'>{data.size && !data.missing_pieces ? `${((data.progress * 100) || 0).toFixed(1)}%` : (data.missing_pieces ? '—' : '0.0%')}</div>
-    <div class='p-5 w-150'>{completed ? (data.incomplete ? (data.missing_pieces ? 'Missing Pieces' : 'Incomplete') : 'Completed') : data.progress === 1 ? 'Seeding' : data.size && (data.downloadSpeed || data.uploadSpeed) ? 'Downloading' : !(data.downloadSpeed || data.uploadSpeed) && data.eta > 1000 && data.eta < Infinity && data.progress < 1 && !settings.value.torrentStreamedDownload ? 'Scanning' : data.name ? 'Stalled' : '—'}</div>
-    <div class='p-5 w-150 d-none d-md-block'>{!completed && data.name && (data.progress ? ((Math.ceil((data.ratio || 0) * 100) / 100)?.toFixed(2)) : '0.00') || (data.incomplete && !data.missing_pieces ? '0.01' : '—')}<span class='text-muted text-nowrap' class:d-none={(completed && (!data.incomplete || data.missing_pieces)) || !data.name}>{` (${ratioType(data.ratio || 0, data.progress)})`}</span></div>
-    <div class='p-5 w-150'>{completed ? '—' : `${fastPrettyBytes(data.downloadSpeed || 0)}/s`}</div>
-    <div class='p-5 w-150 d-none d-md-block'>{completed ? '—' : `${fastPrettyBytes(data.uploadSpeed || 0)}/s`}</div>
-    <div class='p-5 w-150'>{completed ? '—' : data.numSeeders || 0}<span class='text-muted text-nowrap' class:d-none={completed}>{` (${data.totalSeeders || 0})`}</span></div>
-    <div class='p-5 w-150 d-none d-md-block'>{completed ? '—' : data.numLeechers || 0}<span class='text-muted text-nowrap' class:d-none={completed}>{` (${data.numPeers || 0})`}</span></div>
+    <div class='p-5 w-150'>{data.size && !data.missing_pieces ? `${((data.progress * 100) || 0).toFixed(1)}%` : (data.missing_pieces ? '-' : '0.0%')}</div>
+    <div class='p-5 w-150'>{completed ? (data.incomplete ? (data.missing_pieces ? 'Missing Pieces' : 'Incomplete') : 'Completed') : data.progress === 1 ? 'Seeding' : data.size && (data.downloadSpeed || data.uploadSpeed) ? 'Downloading' : !(data.downloadSpeed || data.uploadSpeed) && data.eta > 1000 && data.eta < Infinity && data.progress < 1 && !settings.value.torrentStreamedDownload ? 'Scanning' : data.name ? 'Stalled' : '-'}</div>
+    <div class='p-5 w-150 d-none d-md-block'>{!completed && data.name && (data.progress ? ((Math.ceil((data.ratio || 0) * 100) / 100)?.toFixed(2)) : '0.00') || (data.incomplete && !data.missing_pieces ? '0.01' : '-')}<span class='text-muted text-nowrap' class:d-none={(completed && (!data.incomplete || data.missing_pieces)) || !data.name}>{` (${ratioType(data.ratio || 0, data.progress)})`}</span></div>
+    <div class='p-5 w-150'>{completed ? '-' : `${fastPrettyBytes(data.downloadSpeed || 0)}/s`}</div>
+    <div class='p-5 w-150 d-none d-md-block'>{completed ? '-' : `${fastPrettyBytes(data.uploadSpeed || 0)}/s`}</div>
+    <div class='p-5 w-150'>{completed ? '-' : data.numSeeders || 0}<span class='text-muted text-nowrap' class:d-none={completed}>{` (${data.totalSeeders || 0})`}</span></div>
+    <div class='p-5 w-150 d-none d-md-block'>{completed ? '-' : data.numLeechers || 0}<span class='text-muted text-nowrap' class:d-none={completed}>{` (${data.numPeers || 0})`}</span></div>
     <div class='p-5 w-115 d-none d-md-block'>{data.eta > 0 && data.progress < 1 ? eta(new Date(Date.now() + data.eta)) : '∞'}</div>
   </div>
   <div class='react-{infoHash} mr-5 mr-md-20 w-40 h-auto' class:d-none={!infoHash}>

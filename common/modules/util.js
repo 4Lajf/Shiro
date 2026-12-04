@@ -1,5 +1,5 @@
 import { SUPPORTS } from '@/modules/support.js'
-import { writable } from 'simple-store-svelte'
+import { writable, readable } from 'simple-store-svelte'
 import { cubicOut, cubicIn } from 'svelte/easing'
 import levenshtein from 'js-levenshtein'
 import Fuse from 'fuse.js'
@@ -130,6 +130,29 @@ export function mutationObserver(callback, options = {}) {
 }
 
 /**
+ * Shared ResizeObserver pool keyed by `options.box` so hundreds of mounted cards share
+ * one native Chromium ResizeObserver instead of allocating one observer per element.
+ */
+const sharedResizePools = new Map()
+function getResizePool (boxKey) {
+  let pool = sharedResizePools.get(boxKey)
+  if (!pool) {
+    const listeners = new WeakMap()
+    const observer = new ResizeObserver((entries) => {
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i]
+        const set = listeners.get(entry.target)
+        if (!set) continue
+        for (const cb of set) cb(entry.target, entry)
+      }
+    })
+    pool = { observer, listeners }
+    sharedResizePools.set(boxKey, pool)
+  }
+  return pool
+}
+
+/**
  * Creates a Svelte action that observes resize events on a node.
  *
  * @param {(node: HTMLElement, entry: ResizeObserverEntry) => void} callback Called on every resize and on settings update.
@@ -138,14 +161,59 @@ export function mutationObserver(callback, options = {}) {
  */
 export function resizeObserver(callback, options = {}) {
   return (node, _param) => {
-    const observer = new ResizeObserver(([entry]) => callback(node, entry))
-    observer.observe(node, options)
+    const boxKey = options?.box || 'content-box'
+    const pool = getResizePool(boxKey)
+    let set = pool.listeners.get(node)
+    if (!set) {
+      set = new Set()
+      pool.listeners.set(node, set)
+      pool.observer.observe(node, options)
+    }
+    set.add(callback)
+    let updateFrame = 0
     return {
-      update: () => requestAnimationFrame(() => callback(node, { contentRect: node.getBoundingClientRect() })),
-      destroy: () => observer.disconnect()
+      update: () => {
+        if (updateFrame) cancelAnimationFrame(updateFrame)
+        updateFrame = requestAnimationFrame(() => {
+          updateFrame = 0
+          callback(node, { contentRect: node.getBoundingClientRect() })
+        })
+      },
+      destroy: () => {
+        if (updateFrame) cancelAnimationFrame(updateFrame)
+        const active = pool.listeners.get(node)
+        if (!active) return
+        active.delete(callback)
+        if (active.size === 0) {
+          pool.listeners.delete(node)
+          pool.observer.unobserve(node)
+        }
+      }
     }
   }
 }
+
+/**
+ * Creates a lazy shared clock store that only runs a single interval while at least one
+ * subscriber is attached, collapsing hundreds of per-card timers into one shared tick.
+ *
+ * @param {number} intervalMs
+ * @returns {import('simple-store-svelte').Readable<number>}
+ */
+function createSharedClock (intervalMs) {
+  return readable(Date.now(), (set) => {
+    set(Date.now())
+    const id = setInterval(() => set(Date.now()), intervalMs)
+    id.unref?.()
+    return () => clearInterval(id)
+  })
+}
+
+/** Shared 60-second clock for card timestamps/countdowns; idle when nothing subscribes. */
+export const minuteClock = createSharedClock(60_000)
+
+/** Shared 1-second clock for live <1h countdowns; idle when nothing subscribes. */
+export const secondClock = createSharedClock(1_000)
 
 /**
  * Converts a number of seconds into a human-readable countdown string.
@@ -731,6 +799,8 @@ export const defaults = {
   hentaiBanner: false,
   rssAutoplay: false, // owner 2026-11-13: "off by default" (a new install played by itself 5 seconds after one click on a show)
   rssAutofile: true,
+  rssQuality: '1080',
+  torrentSort: 'seeders',
   rssFeedsNew: [],
   rssNotify: ['CURRENT', 'PLANNING'],
   systemNotify: true,
@@ -739,7 +809,7 @@ export const defaults = {
   subAnnounce: 'none',
   dubAnnounce: 'none',
   hentaiAnnounce: 'none',
-  customSections: [['Romance', ['Romance'], [], [], []], ['Isekai Comedy', ['Comedy'], ['Isekai'], [], []]],
+  customSections: [],
   torrentSpeed: 0, // MB/s, 0 = unlimited
   torrentPersist: true,
   torrentDHT: false,
@@ -754,6 +824,8 @@ export const defaults = {
    * release for every option (owner 2026-11-01).
    */
   torrentClickAction: 'download',
+  /** How the Downloads drawer orders its rows (`downloadSort.js`): newest-added first by default so rows never jump around. */
+  downloadSort: 'added-desc',
   /**
    * How many finished downloads share at once; 0 is no limit. 10 by default on every system, new installs included (owner
    * 2026-11-13: "Everyone gets a limit of 10."; from 10 Nov to then the default was no limit). An install that still holds that
@@ -785,6 +857,8 @@ export const defaults = {
   torrentPathNew: undefined,
   // The viewer answered where downloads go (a folder, or the temporary one for now): the question is not asked again.
   downloadFolderAsked: false,
+  // First-launch setup modal (download folder + automatic downloads) was completed or skipped.
+  firstLaunchDone: false,
   // Settings -> App -> Troubleshooting: the raw error under the app's own error lines, with a copy button (errorDetails.js).
   showErrorDetails: false,
   libraryFolders: [],
@@ -809,7 +883,7 @@ export const defaults = {
   spoilers: 'off',
   spoilerStatus: [],
   playerPath: '',
-  playerSeek: 2,
+  playerSeek: 5,
   playerSkip: false,
   playerTitleTop: true,
   playerTorrentStats: true,
@@ -817,17 +891,12 @@ export const defaults = {
   playerChapterSkip: 'embedded',
   configTrackers: false,
   trackers: [
-    atob('dWRwOi8vb3Blbi5zdGVhbHRoLnNpOjgwL2Fubm91bmNl'),
-    atob('dWRwOi8vdHJhY2tlci5vcGVudHJhY2tyLm9yZzoxMzM3L2Fubm91bmNl'),
-    atob('dWRwOi8vZXhvZHVzLmRlc3luYy5jb206Njk2OS9hbm5vdW5jZQ=='),
-    atob('dWRwOi8vdHJhY2tlci5jb3BwZXJzdXJmZXIudGs6Njk2OS9hbm5vdW5jZQ=='),
-    atob('dWRwOi8vOS5yYXJiZy50bzoyNzEwL2Fubm91bmNl'),
-    atob('dWRwOi8vdHJhY2tlci50b3JyZW50LmV1Lm9yZzo0NTEvYW5ub3VuY2U='),
-    atob('aHR0cDovL255YWEudHJhY2tlci53Zjo3Nzc3L2Fubm91bmNl'),
-    atob('aHR0cHM6Ly90cmFja2VyLm5la29idC50by9hcGkvdHJhY2tlci9wdWJsaWMvYW5ub3VuY2U='),
-    atob('aHR0cDovL3RyYWNrZXIuYW5pcmVuYS5jb206ODAvYW5ub3VuY2U='),
-    atob('d3NzOi8vdHJhY2tlci5vcGVud2VidG9ycmVudC5jb20='),
-    atob('d3NzOi8vdHJhY2tlci53ZWJ0b3JyZW50LmRldg==')
+    'udp://open.stealth.si:80/announce',
+    'udp://tracker.opentrackr.org:1337/announce',
+    'udp://exodus.desync.com:6969/announce',
+    'udp://tracker.torrent.eu.org:451/announce',
+    'wss://tracker.openwebtorrent.com',
+    'wss://tracker.webtorrent.dev'
   ]
 }
 

@@ -10,11 +10,30 @@
  * Kept free of the DOM's globals so it can be tested with stand-ins (scripts/window-focus-selftest.mjs).
  */
 
-/** The controls the arrow keys move between: the same list as click.js getKeyboardFocusableElements (the original's, kept there). */
-export const CONTROL_SELECTOR = 'a[href], button:not([disabled], [tabindex="-1"]), fieldset:not([disabled]), input:not([disabled]), optgroup:not([disabled]), option:not([disabled]), select:not([disabled]), textarea:not([disabled]), details, [tabindex]:not([tabindex="-1"], [disabled]), [contenteditable], [controls]'
+/** The controls the arrow keys move between: the list of click.js getKeyboardFocusableElements (the original's, kept there), except
+ * fields taken out of the focus order (tabindex -1: the player's folded volume slider took a TV remote's press, 3 Dec). */
+export const CONTROL_SELECTOR = 'a[href], button:not([disabled], [tabindex="-1"]), fieldset:not([disabled]), input:not([disabled], [tabindex="-1"]), optgroup:not([disabled]), option:not([disabled]), select:not([disabled], [tabindex="-1"]), textarea:not([disabled], [tabindex="-1"]), details, [tabindex]:not([tabindex="-1"], [disabled]), [contenteditable], [controls]'
 
-/** Every open window the arrows must stay inside. */
-export const OPEN_WINDOW_SELECTOR = '.modal.show, .modal-soft.show'
+/** Every open window the arrows must stay inside: the modals, the open More menu and Library's side panel, and every dialog that
+ * says it is modal (the download-folder, bulk-download and first-launch questions let the arrows walk the page behind them, TV walk
+ * of 3 Dec). */
+export const OPEN_WINDOW_SELECTOR = ".modal.show, .modal-soft.show, .drawer.open, .details-drawer-layer, [role='dialog'][aria-modal='true'], .card-menu"
+
+/**
+ * How high a window is stacked: the outermost z-index set on it or its parents, the one that decides which top-level layer paints
+ * over which (a dialog drawn inside a layer that carries the z-index; a ⋮ menu inside a menu layer). NaN when none is set.
+ * @param {Element} el @param {(el: Element) => string} zOf the computed z-index of one element
+ */
+export function stackZ (el, zOf) {
+  // The outermost one set decides which top-level layer paints over which: a ⋮ menu (z 1) inside a menu layer (z 100000) is above
+  // a window at 50 (review of 3 Dec).
+  let found = NaN
+  for (let p = el; p; p = p.parentElement) {
+    const z = parseInt(zOf(p), 10)
+    if (!Number.isNaN(z)) found = z
+  }
+  return found
+}
 
 /**
  * The window on top: the highest z-index, and of equal ones the last in the page (it is painted over the earlier ones).
@@ -49,7 +68,9 @@ export function entryControl (root, active, controls, isShown = () => true) {
   if (onControl) return null
   // Inside the window but on something the arrows do not list (a row the pointer clicked): the normal move starts from there.
   if (active && root.contains(active) && active !== root && !isFrame(active)) return null
-  return list.find((c) => isShown(c)) ?? null
+  // A window may name its main control (data-dpad-entry: Show details' Watch Now): the first press lands there, not on the close
+  // button in the top corner, from where Down passed the main control by (TV walk of 3 Dec).
+  return list.find((c) => c?.dataset?.dpadEntry !== undefined && isShown(c)) ?? list.find((c) => isShown(c)) ?? null
 }
 
 /**
@@ -59,8 +80,10 @@ export function entryControl (root, active, controls, isShown = () => true) {
  */
 export function windowControls (root) {
   if (!root) return []
+  // Hidden by visibility counts as hidden too (WebView 105-120 knows the option only as checkVisibilityCSS): an opening window
+  // put the focus on a control no one could see (review of 3 Dec).
   return /** @type {HTMLElement[]} */ ([...root.querySelectorAll(CONTROL_SELECTOR)])
-    .filter((el) => !el.getAttribute('aria-hidden') && el.checkVisibility())
+    .filter((el) => !el.getAttribute('aria-hidden') && el.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true }))
 }
 
 /**
@@ -86,7 +109,9 @@ export function windowFocusKeeper ({ active, frame, isOpen, controls, later, ret
       returnTo = a && !inside(a) ? a : null
       const into = () => {
         if (!isOpen() || !frame() || inside(active())) return
-        controls(frame())[0]?.focus({ preventScroll: true })
+        // The window's main control when it names one (data-dpad-entry), as on the first arrow press (entryControl).
+        const list = controls(frame())
+        ;(list.find((c) => c?.dataset?.dpadEntry !== undefined) ?? list[0])?.focus({ preventScroll: true })
       }
       for (const ms of retries) later(into, ms)
     } else {

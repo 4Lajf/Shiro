@@ -1,10 +1,18 @@
 <script>
-  import { formatMap, genreIcons, play, getEpisodeMetadataForMedia, getKitsuMappings, getMediaMaxEp } from '@/modules/anime/anime.js'
+  import { play, getEpisodeMetadataForMedia, getKitsuMappings, getMediaMaxEp } from '@/modules/anime/anime.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import { settings } from '@/modules/settings.js'
-  import { mediaCache, fromCache } from '@/modules/cache.js'
+  import { cache, caches, mediaCache, fromCache } from '@/modules/cache.js'
+  import { status as networkStatus } from '@/modules/networking.js'
+  import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
+  import { releaseIndexClient } from '@/modules/seasonal/grab/releaseIndexClient.js'
+  import { warmEpisodeReleases } from '@/modules/seasonal/grab/rankedModal.js'
+  import { modalResolution, readSeederChecks } from '@/modules/seasonal/grab/modalView.js'
+  import { lastGroupFor } from '@/modules/seasonal/grab/groupAffinity.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import { click } from '@/modules/lib/click.js'
+  import { windowControls } from '@/modules/lib/windowFocus.js'
+  import { SUPPORTS } from '@/modules/support.js'
   import Details from '@/modals/details/components/Details.svelte'
   import EpisodeList from '@/modals/details/components/EpisodeList.svelte'
   import ToggleList from '@/modals/details/components/ToggleList.svelte'
@@ -13,6 +21,10 @@
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import AudioLabel from '@/components/AudioLabel.svelte'
   import Following from '@/modals/details/components/Following.svelte'
+  import FollowingActivity from '@/modals/details/components/FollowingActivity.svelte'
+  import Videos from '@/modals/details/components/Videos.svelte'
+  import ThemeSongs from '@/modals/details/components/ThemeSongs.svelte'
+  import CastAndStaff from '@/modals/details/components/CastAndStaff.svelte'
   import WhenAvailableButton from '@/components/WhenAvailableButton.svelte'
   import { COMMON } from '@/modules/bridge.js'
   import SmallCard from '@/components/cards/SmallCard.svelte'
@@ -23,7 +35,7 @@
   import DOMPurify from 'dompurify'
   import { marked } from 'marked'
   import { DESCRIPTION_TAGS, DESCRIPTION_ATTR, webLinksOnly, clickedLink } from '@/modules/descriptionHtml.js'
-  import { Clapperboard, Users, Heart, Play, Timer, TrendingUp, Tv, Hash, ArrowDown01, ArrowUp10 } from 'lucide-svelte'
+  import { Heart, Play, ArrowDown01, ArrowUp10, Download } from 'lucide-svelte'
 
   $: view = $modal[modal.ANIME_DETAILS]?.data
   function close () {
@@ -39,16 +51,71 @@
     else if (!media && staticMedia) staticMedia = null
   }
   $: episodeOrder = !!staticMedia
-  // A show the user-list query loaded has no tags: opening it crashed the window and froze the app until a reload. Read only lists
-  // that are there, and load the show whole once so its tags and genres still show.
+  // A show from the lean user-list query (e.g. Home seasonal rows) lacks tags, description, score, popularity, stats, source,
+  // country and studios. Load the full media whenever any of those are absent, bypassing a stale lean query cache entry if needed.
+  function needsFullDetails (show) {
+    if (!show?.id) return false
+    return !Array.isArray(show.tags)
+      || !Array.isArray(show.genres)
+      || show.description === undefined
+      || show.source === undefined
+      || show.countryOfOrigin === undefined
+      || show.averageScore === undefined
+      || show.popularity === undefined
+      || show.stats === undefined
+  }
   let fullFor = null
-  $: if (staticMedia?.id && (!Array.isArray(staticMedia.tags) || !Array.isArray(staticMedia.genres)) && fullFor !== staticMedia.id) loadFull(staticMedia.id)
+  $: if (!staticMedia) fullFor = null
+  $: if (staticMedia?.id && needsFullDetails(staticMedia) && fullFor !== staticMedia.id) loadFull(staticMedia.id)
+  let warmedFor = null
+  $: if (!staticMedia) warmedFor = null
+  $: if (staticMedia?.id && warmedFor !== staticMedia.id) {
+    warmedFor = staticMedia.id
+    warmNextEpisode(staticMedia)
+  }
+  function warmNextEpisode (show) {
+    if (!show?.id || show.status === 'NOT_YET_RELEASED' || $networkStatus === 'offline' || !shiruSourceEnabled()) return
+    const client = releaseIndexClient()
+    if (!client) return
+    const maxAired = getMediaMaxEp(show, true)
+    if (show.status !== 'FINISHED' && maxAired <= 0) return
+    const prog = ['CURRENT', 'REPEATING', 'PAUSED', 'DROPPED'].includes(show.mediaListEntry?.status) ? (Number(show.mediaListEntry?.progress) || 0) : 0
+    const episode = prog > 0 && (!maxAired || prog < maxAired) ? prog + 1 : 1
+    if (show.status !== 'FINISHED' && maxAired > 0 && episode > maxAired) return
+    const byShow = cache.getEntry(caches.HISTORY, 'lastMagnet')?.[`${show.id}`]
+    const lastSelected = String((byShow?.[`${episode}`] || byShow?.batch)?.hash || '')
+    warmEpisodeReleases({
+      client,
+      anilistId: show.id,
+      episode,
+      resolution: modalResolution(settings.value),
+      seasonal: settings.value?.seasonal,
+      app: settings.value,
+      lastUsed: lastGroupFor(show.id),
+      lastSelected,
+      checks: readSeederChecks(),
+      full: true
+    })
+  }
   /** @param {number} id */
   async function loadFull (id) {
     fullFor = id
     try {
-      const full = (await anilistClient.searchIDSingle({ id }))?.data?.Media
-      if (full && staticMedia?.id === id) staticMedia = { ...full, ...staticMedia, tags: full.tags ?? staticMedia.tags, genres: full.genres ?? staticMedia.genres }
+      let full = (await anilistClient.searchIDSingle({ id }))?.data?.Media
+      // If QUERY_SEARCH_IDS held a previously-poisoned lean mediaCache entry, refetch fresh from AniList once.
+      if ((!full || needsFullDetails(full)) && $networkStatus !== 'offline') {
+        full = (await anilistClient.searchIDSingle({ id, skipCache: true }))?.data?.Media || full
+      }
+      if (full && staticMedia?.id === id) {
+        staticMedia = {
+          ...staticMedia,
+          ...full,
+          mediaListEntry: staticMedia.mediaListEntry ?? full.mediaListEntry,
+          isFavourite: staticMedia.isFavourite ?? full.isFavourite,
+          tags: full.tags ?? staticMedia.tags,
+          genres: full.genres ?? staticMedia.genres
+        }
+      }
     } catch (e) {
       console.warn('[details] could not load the whole show', e)
     }
@@ -58,6 +125,14 @@
   $: userProgress =  ['CURRENT', 'REPEATING', 'PAUSED', 'DROPPED'].includes(media?.mediaListEntry?.status) && media?.mediaListEntry?.progress
   $: missingIds = staticMedia && []
   $: recommendations = staticMedia && anilistClient.recommendations({ id: staticMedia.id })
+  // The rest of the show's page on AniList (characters, staff, and the facts behind "More details"): one request a show, asked
+  // again only when another show opens, not each time this one's copy is refreshed.
+  let detailsExtra = null
+  let extraFor = null
+  $: if (staticMedia?.id !== extraFor) {
+    extraFor = staticMedia?.id ?? null
+    detailsExtra = extraFor ? anilistClient.detailsExtra({ id: extraFor }) : null
+  }
   $: searchIDS = staticMedia && (async () => {
     const searchIDS = [...(staticMedia.relations?.edges?.filter(({ node }) => node.type === 'ANIME').map(({ node }) => node.id) || []), ...((await recommendations)?.data?.Media?.recommendations?.edges?.map(({ node }) => node.mediaRecommendation?.id) || [])]
     if (searchIDS.length === 0) {
@@ -77,6 +152,32 @@
       }
     })
   })()
+  // A keyboard or TV remote comes back to the poster or row that opened the show page when it closes, not to nothing (TV walk of
+  // 3 Dec). Taken before the page takes the focus itself (the line under this one).
+  /** @type {HTMLElement | null} */
+  let openedFrom = null
+  $: if (staticMedia && !openedFrom && document.activeElement && document.activeElement !== document.body && !_modal?.contains(document.activeElement)) openedFrom = /** @type {HTMLElement} */ (document.activeElement)
+  // The poster or row is gone (the list behind changed while the page was open): a TV remote lands on the page's main control, or
+  // its first control on screen, and elsewhere the focus leaves the closed page, where the arrows pick it up again; it was left
+  // on a hidden control of the closed page, from which the remote went nowhere (review of 4 Dec).
+  $: if (!staticMedia && openedFrom) {
+    const lost = !document.activeElement || document.activeElement === document.body || _modal?.contains(document.activeElement)
+    if (lost && openedFrom.isConnected) openedFrom.focus({ preventScroll: true })
+    else if (lost) {
+      const entry = SUPPORTS.isTV ? pageEntry() : null
+      if (entry) entry.focus({ preventScroll: true })
+      else if (_modal?.contains(document.activeElement)) document.activeElement.blur?.()
+    }
+    openedFrom = null
+  }
+  /** The page's main control (data-dpad-entry), else its first control on screen, for the remote to land on. */
+  function pageEntry () {
+    const slot = document.querySelector('.router-slot')
+    if (!slot) return null
+    const controls = windowControls(slot)
+    const onScreen = (el) => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth }
+    return controls.find((el) => el.dataset.dpadEntry !== undefined && onScreen(el)) ?? controls.find(onScreen) ?? null
+  }
   $: staticMedia && (_modal?.focus(), (container && container.scrollTo({top: 0, behavior: 'smooth'})))
   $: staticMedia && (modal.length === 1 && $modal[modal.ANIME_DETAILS] && _modal?.focus())
   function checkClose ({ keyCode }) {
@@ -86,7 +187,7 @@
   // 2026-11-10: document.activeElement was BODY and Escape did nothing). Keys inside the page reach checkClose; a text field keeps
   // its Escape; another modal on top takes it first.
   function windowEscape (event) {
-    if (event.key !== 'Escape' || !staticMedia || modal.focused !== modal.ANIME_DETAILS) return
+    if (event.key !== 'Escape' || document.fullscreenElement || !staticMedia || modal.focused !== modal.ANIME_DETAILS) return
     const target = event.target
     if (_modal?.contains(target) || target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable) return
     close()
@@ -106,7 +207,8 @@
   }
   $: playButtonText = getPlayButtonText(media)
   function toggleFavourite () {
-    media.isFavourite = anilistClient.favourite({ id: media.id, isFavourite: !media.isFavourite })
+    const next = anilistClient.favourite({ id: media.id, isFavourite: !media.isFavourite })
+    media = { ...media, isFavourite: next }
   }
 
   function sanitize(body) {
@@ -136,14 +238,10 @@
     if (link) COMMON.openURI(link)
   }
 
-  function resetScroll(node) {
-    node.scrollLeft = 0
-    return {
-      update() {
-        node.scrollLeft = 0
-      }
-    }
-  }
+  // The other names of the show, quietly under the title: every distinct English, Romaji or Native title that is not the one shown.
+  $: shownTitle = staticMedia ? anilistClient.title(staticMedia) : null
+  $: altTitles = [...new Set([staticMedia?.title?.english, staticMedia?.title?.romaji, staticMedia?.title?.native]
+    .filter(title => title && title !== shownTitle))]
 
   let episodeList = []
   let episodeLoad
@@ -154,6 +252,36 @@
       episodeList = episodes ?? []
     })
   }
+
+  // The "+N" overflow button in the following strip leads to the page's section on them.
+  let socialSection
+  function showSocial () {
+    socialSection?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  // The hairline between the site links and the people you follow is drawn only while both stand on one line: when the faces
+  // drop to a line of their own it would lead that line. It takes no room, so showing or hiding it never moves anything.
+  let footerWrapped = false
+  const watchFooter = resizeObserver((node) => {
+    const first = node.firstElementChild
+    const last = node.lastElementChild
+    const wrapped = !!first && last !== first && last.offsetTop - first.offsetTop > 8
+    if (wrapped !== footerWrapped) footerWrapped = wrapped
+  })
+
+  // The show's videos and the people you follow stand side by side when both are there and the column is wide enough for two
+  // (70rem, which fits 1440px+ windows cleanly); otherwise one under the other, each at its own tidy width. Measured on the
+  // column, not the window: beside the episode list the column is a little over half of it. (Not a container query: that would
+  // shut each person's card, which opens past the section's edge, inside the section.)
+  let hasVideos = false
+  let hasSocial = false
+  let pairWide = false
+  $: duo = pairWide && hasVideos && hasSocial
+  const watchPair = resizeObserver((node) => {
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10
+    const wide = node.clientWidth >= 70 * rem
+    if (wide !== pairWide) pairWide = wide
+  })
 
   let rightColumn
   const syncColumnHeights = resizeObserver((node) => {
@@ -170,7 +298,7 @@
 <div class='modal modal-full z-50' class:show={staticMedia} on:keydown={checkClose} tabindex='-1' role='button' bind:this={_modal}>
   <div class='h-full modal-content bg-dark p-0 overflow-y-auto position-relative overflow-x-hidden' bind:this={container}>
     {#if staticMedia}
-      <button class='close pointer z-30 bg-dark-light top-20 right-0 position-fixed mr-navigation-safe-area' type='button' use:click={() => close()}> &times; </button>
+      <button class='close pointer z-30 bg-dark-light top-20 right-0 position-fixed mr-navigation-safe-area details-close' type='button' use:click={() => close()}> &times; </button>
       <SmartImage class='w-full cover-img anime-details position-absolute' images={[
         staticMedia.bannerImage,
         ...(staticMedia.trailer?.id ? [
@@ -183,105 +311,75 @@
           metadata?.included?.[0]?.attributes?.coverImage?.tiny]),
         () => getEpisodeMetadataForMedia(staticMedia).then(metadata => metadata?.[1]?.image)]}/>
       <div class='row px-20'>
-        <div class='col-lg-7 col-12 pb-10'>
+        <div class='col-lg-7 col-12 pb-10 details-main'>
           <div use:syncColumnHeights>
-            <div class='d-flex flex-sm-row flex-column align-items-sm-end pb-20 mb-15'>
+            <div class='hero d-flex flex-sm-row flex-column align-items-sm-end pb-20 mb-15'>
               <div class='cover d-flex flex-row align-items-sm-end align-items-center justify-content-center mw-full mb-sm-0 mb-20 w-full' style='max-height: 50vh;'>
-                <div class='position-relative h-full'>
+                <div class='poster-frame position-relative h-full'>
                   <SmartImage class='rounded cover-img overflow-hidden h-full w-full' color={staticMedia?.coverImage?.color || 'var(--tertiary-color)'} images={[staticMedia.coverImage?.extraLarge, staticMedia.coverImage?.medium, './no_image_cover.jpg']}/>
                   <AudioLabel {media} viewAnime={true} />
                 </div>
               </div>
-              <div class='pl-sm-20 ml-sm-20'>
-                <h1 class='font-weight-very-bold text-white select-all mb-0 font-scale-40 details-title' class:long-title={anilistClient.title(staticMedia)?.length > 60} title={anilistClient.title(staticMedia)?.length > 60 ? anilistClient.title(staticMedia) : undefined}>{anilistClient.title(staticMedia)}</h1>
-                <div class='d-flex flex-row font-size-18 flex-wrap mt-5'>
-                  {#if staticMedia.averageScore && (!hasSpoiler || !['strict', 'hermit'].includes($settings.spoilers))}
-                    <div class='d-flex flex-row mt-10'>
-                      <TrendingUp class='mx-10' size='2.2rem' />
-                      <span class='mr-20'>
-                        Rating: {staticMedia.averageScore + '%'}
-                      </span>
-                    </div>
-                  {/if}
-                  {#if staticMedia.format}
-                    <div class='d-flex flex-row mt-10'>
-                      <Tv class='mx-10' size='2.2rem' />
-                      <span class='mr-20 text-capitalize'>
-                        Format: {formatMap[staticMedia.format]}
-                      </span>
-                    </div>
-                  {/if}
-                  {#if staticMedia.episodes !== 1}
-                    {@const maxEp = getMediaMaxEp(staticMedia)}
-                    <div class='d-flex flex-row mt-10'>
-                      <Clapperboard class='mx-10' size='2.2rem' />
-                      <span class='mr-20'>
-                      Episodes: {maxEp && maxEp !== 0 ? maxEp : '–'}
-                      </span>
-                    </div>
-                  {:else if staticMedia.duration}
-                    <div class='d-flex flex-row mt-10'>
-                      <Timer class='mx-10' size='2.2rem' />
-                      <span class='mr-20'>
-                        Length: {staticMedia.duration + ' min'}
-                      </span>
-                    </div>
-                  {/if}
-                  {#if staticMedia.averageScore && staticMedia.stats?.scoreDistribution && (!hasSpoiler || !['moderate', 'strict', 'hermit'].includes($settings.spoilers))}
-                    <div class='d-flex flex-row mt-10'>
-                      <Users class='mx-10' size='2.2rem' />
-                      <span class='mr-20'>
-                        Reviews: {anilistClient.reviews(staticMedia)}
-                      </span>
-                    </div>
+              <div class='hero-info pl-sm-20 ml-sm-20'>
+                <div class='identity'>
+                  <h1 class='font-weight-very-bold text-white select-all mb-0 font-scale-40 details-title' class:long-title={anilistClient.title(staticMedia)?.length > 60} title={anilistClient.title(staticMedia)} data-tip-overflow>{anilistClient.title(staticMedia)}</h1>
+                  {#if altTitles.length}
+                    <div class='alt-titles select-all' title={altTitles.join('\n')} data-tip-overflow>{altTitles.join(' · ')}</div>
                   {/if}
                 </div>
-                <div class='d-flex flex-row flex-wrap play'>
-                  <button class='btn btn-lg btn-secondary w-250 text-dark font-weight-bold shadow-none border-0 d-flex align-items-center justify-content-center mr-20 mt-20'
-                          use:click={() => play(media)}
-                          disabled={staticMedia.status === 'NOT_YET_RELEASED'}>
-                    <Play class='mr-10' fill='currentColor' size='1.6rem' />
-                    {playButtonText}
-                  </button>
-                  <div class='mt-20 d-flex'>
-                    {#if Helper.keepsList()}
-                      <Scoring class='mr-10 '{media} viewAnime={true} />
-                    {/if}
-                    {#if Helper.isAniAuth()}
-                      <button class='btn bg-dark-light btn-lg btn-square d-flex align-items-center justify-content-center shadow-none border-0 mr-10' title={media.isFavourite ? 'Unfavourite' : 'Favourite'} use:click={toggleFavourite} disabled={!Helper.isAniAuth()}>
-                        <div class='favourite d-flex align-items-center justify-content-center'>
-                          <Heart color={media.isFavourite ? 'var(--tertiary-color)' : 'currentColor'} fill={media.isFavourite ? 'var(--tertiary-color)' : 'transparent'} size='1.7rem' />
-                        </div>
-                      </button>
-                    {/if}
-                    <TrailerModal {staticMedia} />
-                    <button class='btn bg-dark-light btn-lg btn-square d-none align-items-center justify-content-center shadow-none border-0 mr-10' class:d-flex={staticMedia.id} title='Copy link (right-click opens the site)' use:click={() => copyToClipboard(`https://anilist.co/anime/${staticMedia.id}`, 'the link')} on:contextmenu|preventDefault={() => COMMON.openURI(`https://anilist.co/anime/${staticMedia.id}`)}>
-                      <img class='rounded w-20' src='./anilist_icon.png' alt='Anilist'>
+                <div class='hero-actions'>
+                  <div class='play d-flex flex-row flex-wrap align-items-center'>
+                    <button class='btn btn-lg btn-secondary cta w-250 text-dark font-weight-bold shadow-none border-0 d-flex align-items-center justify-content-center'
+                            data-dpad-entry
+                            use:click={() => play(media)}
+                            disabled={staticMedia.status === 'NOT_YET_RELEASED'}>
+                      <Play class='mr-10' fill='currentColor' size='1.6rem' />
+                      {playButtonText}
                     </button>
-                    <button class='btn bg-dark-light btn-lg btn-square d-none align-items-center justify-content-center shadow-none border-0' class:d-flex={staticMedia.idMal} title='Copy link (right-click opens the site)' use:click={() => copyToClipboard(`https://myanimelist.net/anime/${staticMedia.idMal}`, 'the link')} on:contextmenu|preventDefault={() => COMMON.openURI(`https://myanimelist.net/anime/${staticMedia.idMal}`)}>
-                      <img class='rounded w-20' src='./myanimelist_icon.png' alt='MyAnimeList'>
-                    </button>
+                    <div class='icon-tray'>
+                      {#if Helper.keepsList()}
+                        <Scoring class='tray-item' {media} viewAnime={true} />
+                      {/if}
+                      {#if Helper.isAniAuth()}
+                        <button class='btn btn-lg btn-square d-flex align-items-center justify-content-center shadow-none border-0' title={media.isFavourite ? 'Unfavourite' : 'Favourite'} use:click={toggleFavourite} disabled={!Helper.isAniAuth()}>
+                          <div class='favourite d-flex align-items-center justify-content-center'>
+                            <Heart color={media.isFavourite ? 'var(--tertiary-color)' : 'currentColor'} fill={media.isFavourite ? 'var(--tertiary-color)' : 'transparent'} size='1.7rem' />
+                          </div>
+                        </button>
+                      {/if}
+                      <TrailerModal {staticMedia} {hasSpoiler} />
+                    </div>
+                    <span class='wait-slot'>
+                      <WhenAvailableButton media={staticMedia}>
+                        <svelte:fragment slot='icon' let:asked>
+                          <Download size='1.6rem' class='wait-icon' color={asked ? 'var(--tertiary-color)' : 'currentColor'} />
+                        </svelte:fragment>
+                      </WhenAvailableButton>
+                    </span>
+                  </div>
+                  <div class='hero-footer d-flex flex-wrap align-items-center' class:wrapped={footerWrapped} use:watchFooter>
+                    {#if staticMedia.id || staticMedia.idMal}
+                      <span class='ext-links d-inline-flex flex-wrap align-items-center'>
+                        {#if staticMedia.id}
+                          <button type='button' class='ext-link-btn d-inline-flex align-items-center pointer' title='Copy link (right-click opens the site)' use:click={() => copyToClipboard(`https://anilist.co/anime/${staticMedia.id}`, 'the link')} on:contextmenu|preventDefault={() => COMMON.openURI(`https://anilist.co/anime/${staticMedia.id}`)}>
+                            <img class='ext-link-icon rounded' src='./anilist_icon.png' alt=''>
+                            <span>AniList</span>
+                          </button>
+                        {/if}
+                        {#if staticMedia.idMal}
+                          <button type='button' class='ext-link-btn d-inline-flex align-items-center pointer' title='Copy link (right-click opens the site)' use:click={() => copyToClipboard(`https://myanimelist.net/anime/${staticMedia.idMal}`, 'the link')} on:contextmenu|preventDefault={() => COMMON.openURI(`https://myanimelist.net/anime/${staticMedia.idMal}`)}>
+                            <img class='ext-link-icon rounded' src='./myanimelist_icon.png' alt=''>
+                            <span>MyAnimeList</span>
+                          </button>
+                        {/if}
+                      </span>
+                    {/if}
+                    <Following media={staticMedia} on:open={showSocial} />
                   </div>
                 </div>
-                <div class='mt-15'><WhenAvailableButton media={staticMedia} /></div>
-                <Following media={staticMedia} />
               </div>
             </div>
-            <Details media={staticMedia} alt={recommendations} />
-            <div use:resetScroll={staticMedia?.id} class='m-0 px-20 pb-0 pt-10 d-flex flex-row text-nowrap overflow-x-scroll text-capitalize align-items-start'>
-              {#each staticMedia.tags || [] as tag}
-                {#if !(hasSpoiler && ((tag.isGeneralSpoiler && ['strict', 'hermit'].includes($settings.spoilers)) || (tag.isMediaSpoiler && ['moderate', 'strict', 'hermit'].includes($settings.spoilers))))}
-                  <div class='bg-dark-light px-20 py-10 mr-10 rounded text-nowrap d-flex align-items-center'>
-                    <Hash class='mr-5' size='1.8rem' /><span class='font-weight-bolder select-all'>{tag.name}</span><span class='font-weight-light'>: {tag.rank}%</span>
-                  </div>
-                {/if}
-              {/each}
-            </div>
-            <div use:resetScroll={staticMedia?.id} class='m-0 px-20 pb-0 pt-10 d-flex flex-row text-nowrap overflow-x-scroll text-capitalize align-items-start'>
-              {#each staticMedia.genres || [] as genre}
-                <div class='bg-dark-light px-20 py-10 mr-10 rounded text-nowrap d-flex align-items-center select-all'><svelte:component this={genreIcons[genre]} class='mr-5' size='1.8rem' /> {genre}</div>
-              {/each}
-            </div>
+            <Details media={staticMedia} alt={recommendations} extra={detailsExtra} {hasSpoiler} />
             {#if staticMedia.description}
               <div class='w-full d-flex flex-row align-items-center pt-20 mt-10'>
                 <hr class='w-full' />
@@ -294,16 +392,28 @@
               </div>
             {/if}
             {#if episodeList?.length}
-              <div class='w-full d-flex d-lg-none flex-row align-items-center pt-20 mt-10 pointer' aria-hidden='true' use:click={() => { episodeOrder = !episodeOrder }}>
+              <div class='w-full d-flex d-lg-none flex-row align-items-center pt-20 mt-10 pointer ep-stack-head' aria-hidden='true' use:click={() => { episodeOrder = !episodeOrder }}>
                 <hr class='w-full' />
                 <div class='position-absolute font-size-18 font-weight-semi-bold px-20 text-white' style='left: 50%; transform: translateX(-50%);'>Episodes</div>
                 <hr class='w-full' />
                 <div class='ml-auto pl-20 font-size-12 more text-muted text-nowrap pr-20' use:click={() => { episodeOrder = !episodeOrder }}>Reverse</div>
               </div>
             {/if}
-            <div class='col-lg-5 col-12 d-lg-none flex-column mt-20'>
+            <div class='col-lg-5 col-12 d-lg-none flex-column mt-20 ep-stack'>
               <EpisodeList bind:episodeList={episodeList} mobileList={true} media={staticMedia} {episodeOrder} {userProgress} {watched} {hasSpoiler} episodeCount={getMediaMaxEp(media)} {play} class='h-600' />
             </div>
+            <div class='pair' class:duo use:watchPair>
+              <div class='pair-cell'>
+                <Videos media={staticMedia} paired={duo} {hasSpoiler} bind:present={hasVideos} />
+              </div>
+              {#if Helper.isAniAuth()}
+                <div class='pair-cell social-anchor' bind:this={socialSection}>
+                  <FollowingActivity media={staticMedia} paired={duo} bind:present={hasSocial} />
+                </div>
+              {/if}
+            </div>
+            <ThemeSongs media={staticMedia} {hasSpoiler} />
+            <CastAndStaff extra={detailsExtra} mediaId={staticMedia.id} />
             <div class='d-lg-block'>
               <ToggleList list={ staticMedia.relations?.edges?.filter(({ node, relationType }) => relationType !== 'CHARACTER' && node.type === 'ANIME' && node.format !== 'MUSIC' && !(settings.value.adult === 'none' && node.isAdult) && !(settings.value.adult !== 'hentai' && node.genres?.includes('Hentai')) && !missingIds.includes(node.id)).sort((a, b) => (a.node.seasonYear || Infinity) - (b.node.seasonYear || Infinity)) } promise={searchIDS} let:item let:promise title='Relations'>
                 {#await promise}
@@ -339,7 +449,7 @@
             </div>
           </div>
         </div>
-        <div class='col-lg-5 col-12 d-none d-lg-flex flex-column pl-lg-20' bind:this={rightColumn}>
+        <div class='col-lg-5 col-12 d-none d-lg-flex flex-column pl-lg-20 ep-side' bind:this={rightColumn}>
           <button class='close order pointer z-30 bg-dark-light position-absolute' class:d-none={!episodeList?.length} title='Reverse Episodes' use:click={()=> {episodeOrder = !episodeOrder}}>
             <svelte:component this={episodeOrder ? ArrowDown01 : ArrowUp10} size='2rem' />
           </button>
@@ -351,6 +461,24 @@
 </div>
 
 <style>
+  /* A TV keeps the one-column page with the episodes under the show at every resolution: a 1920-pixel TV holds as many rem as
+     a 960-pixel one (css.css :root.tv), and the desktop's side column squeezed the episodes to one word a line (TV look of 3 Dec). */
+  /* A phone, tablet or TV: Close sits at the top of the page and scrolls away with it, where it floated over the synopsis and the
+     episodes; Back closes the window from anywhere (look of 3 Dec). */
+  :global(:root.tv) .details-close { position: absolute !important; }
+  @media (pointer: coarse), (hover: none) and (pointer: none) {
+    .details-close { position: absolute !important; }
+  }
+  :global(:root.tv) .details-main { flex: 0 0 100%; max-width: 100%; }
+  :global(:root.tv) .ep-stack-head, :global(:root.tv) .ep-stack { display: flex !important; }
+  :global(:root.tv) .ep-stack { flex: 0 0 100%; max-width: 100%; }
+  :global(:root.tv) .ep-side { display: none !important; }
+  @media (hover: none) and (pointer: none) {
+    .details-main { flex: 0 0 100%; max-width: 100%; }
+    .ep-stack-head, .ep-stack { display: flex !important; }
+    .ep-stack { flex: 0 0 100%; max-width: 100%; }
+    .ep-side { display: none !important; }
+  }
   .close {
     top: 5rem !important;
     left: unset !important;
@@ -360,15 +488,9 @@
     top: 7rem !important;
     left: -5rem !important;
   }
-  .play {
-    justify-content: center;
-  }
   @media (min-width: 577px) {
     .cover {
       max-width: 35% !important;
-    }
-    .play {
-      justify-content: left;
     }
   }
   .row {
@@ -382,6 +504,20 @@
   .cover {
     aspect-ratio: 7/10;
   }
+  /* The banner melts into the page instead of ending on a hard edge: taller, at full strength along its top and gone at its foot,
+     so the poster, the title and the buttons share one backdrop, on the dark theme and on pure black alike. */
+  .modal-content :global(.anime-details) {
+    aspect-ratio: 4 / 1;
+    min-height: 32rem;
+    opacity: .6;
+    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 26%, rgba(0, 0, 0, .5) 60%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 0%, #000 26%, rgba(0, 0, 0, .5) 60%, transparent 100%);
+  }
+  /* The poster stands on the backdrop: a hairline edge that still reads on pure black, and a soft shadow under it. */
+  .poster-frame {
+    border-radius: var(--base-border-radius, .4rem);
+    box-shadow: 0 0 0 var(--base-border-width, 1px) hsla(var(--white-color-hsl), 0.07), 0 2.4rem 5rem -1.6rem hsla(var(--black-color-hsl), 0.75);
+  }
   /* A light-novel title runs to six lines over the banner (owner 2026-11-09: "DO something with text overflow"): long ones are
      smaller and stop at three lines; the whole title is on hover. */
   .details-title {
@@ -390,9 +526,194 @@
     -webkit-line-clamp: 3;
     overflow: hidden;
     overflow-wrap: anywhere;
+    line-height: 1.18;
+    letter-spacing: -.01em;
+    text-wrap: balance;
+    text-shadow: 0 .2rem 2.4rem hsla(var(--dark-color-hsl), 0.6);
   }
   .details-title.long-title {
     font-size: clamp(2.2rem, 2.4vw, 3.2rem) !important;
-    line-height: 1.2;
+    line-height: 1.22;
+  }
+  /* Other names of the show: one quiet line, cut at two lines; all of them on hover. */
+  .alt-titles {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    margin-top: .8rem;
+    font-size: 1.4rem;
+    line-height: 1.45;
+    color: hsla(var(--white-color-hsl), 0.55);
+  }
+  /* The column beside the poster hangs on one left edge, in three steps of falling weight: the show's name and numbers, the
+     watch and list controls, then one quiet line of the site links and the people you follow. Bottom-aligned with the poster.
+     Nothing here clips or transforms its children: the list entry and the profile cards open past its edges, and the videos
+     window is placed against the whole app window. */
+  .hero-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2.4rem;
+    min-width: 0;
+    text-align: center;
+  }
+  @media (min-width: 577px) {
+    .hero-info {
+      flex: 1 1 0;
+      text-align: left;
+    }
+  }
+  /* One row of controls at one height, in three falling weights: the watch button (solid), one tray holding the list entry, the
+     favourite and the videos (a soft plate), and "Download when available" (an outline only). */
+  .play {
+    gap: 1.2rem;
+    justify-content: center;
+  }
+  .wait-slot {
+    display: inline-flex;
+    max-width: 100%;
+  }
+  /* No gap left behind when the show needs no such button. */
+  .wait-slot:not(:has(.btn)) {
+    display: none;
+  }
+  .wait-slot :global(.btn) {
+    display: inline-flex;
+    align-items: center;
+    gap: .8rem;
+    height: 4.4rem;
+    padding: 0 1.6rem 0 1.3rem;
+    border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.16) !important;
+    border-radius: .6rem;
+    background: transparent !important;
+    box-shadow: none !important;
+    color: hsla(var(--white-color-hsl), 0.82) !important;
+    font-size: 1.4rem;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    text-decoration: none !important;
+    transition: scale .2s ease, background-color .15s ease, border-color .15s ease, color .15s ease;
+  }
+  .wait-slot :global(.btn:not([disabled]):hover), .wait-slot :global(.btn:focus-visible) {
+    border-color: hsla(var(--white-color-hsl), 0.32) !important;
+    background: hsla(var(--white-color-hsl), 0.07) !important;
+    color: hsl(var(--white-color-hsl)) !important;
+  }
+  .wait-slot :global(.wait-icon) {
+    flex: none;
+  }
+  .play .cta {
+    height: 4.4rem;
+    line-height: 1;
+    font-size: 1.6rem;
+    border-radius: .6rem;
+  }
+  .icon-tray {
+    display: inline-flex;
+    align-items: center;
+    gap: .2rem;
+    height: 4.4rem;
+    padding: .4rem;
+    border-radius: .6rem;
+    background: hsla(var(--white-color-hsl), 0.07);
+  }
+  /* No tray when it would hold nothing (signed out, and the show has no videos). */
+  .icon-tray:not(:has(> .btn.d-flex, > .score-dropdown)) {
+    display: none;
+  }
+  .icon-tray > :global(.score-dropdown) {
+    margin: 0 !important;
+  }
+  .icon-tray > :global(.btn), .icon-tray > :global(.score-dropdown) > :global(.scoring-btn) {
+    width: 3.6rem !important;
+    height: 3.6rem !important;
+    min-width: 0;
+    margin: 0 !important;
+    padding: 0 !important;
+    border-radius: var(--base-border-radius, .4rem);
+    background: transparent !important;
+    color: hsla(var(--white-color-hsl), 0.85);
+    transition: scale .2s ease, background-color .15s ease, color .15s ease;
+  }
+  .icon-tray > :global(.btn:not([disabled]):hover), .icon-tray > :global(.btn:focus-visible),
+  .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:not([disabled]):hover), .icon-tray > :global(.score-dropdown) > :global(.scoring-btn:focus-visible) {
+    background: hsla(var(--white-color-hsl), 0.12) !important;
+    color: hsl(var(--white-color-hsl));
+  }
+  /* Where the page stops when the "+N" following button is pressed: clear of the window's top edge. */
+  .social-anchor {
+    scroll-margin-top: 6rem;
+  }
+  /* The show's videos and the people you follow: side by side in a wide column (the videos' half never wider than 64rem, so
+     the player stays small), one under the other in a narrow one. */
+  .pair-cell {
+    min-width: 0;
+  }
+  .pair.duo {
+    display: grid;
+    grid-template-columns: min(52%, 64rem) minmax(0, 1fr);
+    column-gap: 2.8rem;
+    align-items: start;
+  }
+  /* The quiet line under the controls: plain words with no plates. The site links, a hairline, then the expanded faces of the
+     people you follow; every item the same height and weight, so it reads as one balanced row. */
+  .hero-footer {
+    margin-top: 1.8rem;
+    gap: .8rem 3.2rem;
+    justify-content: center;
+  }
+  @media (min-width: 577px) {
+    .play, .hero-footer {
+      justify-content: flex-start;
+    }
+  }
+  /* The hairline stands in the middle of the gap and takes no room of its own. */
+  .hero-footer:not(.wrapped) > .ext-links + :global(.friends)::before {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: -1.6rem;
+    width: var(--base-border-width, 1px);
+    height: 2.2rem;
+    translate: 0 -50%;
+    background: hsla(var(--white-color-hsl), 0.16);
+  }
+  .ext-links {
+    gap: .6rem 2rem;
+  }
+  .ext-link-btn {
+    height: 4.2rem;
+    gap: .85rem;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: hsla(var(--white-color-hsl), 0.72);
+    font-size: 1.45rem;
+    font-weight: 500;
+    line-height: 1;
+    transition: color .15s ease;
+  }
+  .ext-link-btn:hover, .ext-link-btn:focus-visible {
+    color: hsl(var(--white-color-hsl));
+  }
+  .ext-link-btn:hover span, .ext-link-btn:focus-visible span {
+    text-decoration: underline;
+    text-underline-offset: .3rem;
+  }
+  .ext-link-icon {
+    width: 2.4rem;
+    height: 2.4rem;
+    object-fit: contain;
+    opacity: .85;
+    transition: opacity .15s ease;
+  }
+  .ext-link-btn:hover .ext-link-icon, .ext-link-btn:focus-visible .ext-link-icon {
+    opacity: 1;
+  }
+  @media (pointer: coarse) {
+    .icon-tray { padding: 0; gap: .6rem; }
+    .icon-tray > :global(.btn), .icon-tray > :global(.score-dropdown) > :global(.scoring-btn) { width: 4.4rem !important; height: 4.4rem !important; }
   }
 </style>

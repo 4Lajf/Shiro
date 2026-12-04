@@ -252,4 +252,24 @@
     top: 0;
     background-color: hsla(var(--black-color-hsl), .85) !important;
   }
+  /* A TV: the message and its time read from a sofa (11.5 pixels at 960). */
+  :global(:root.tv) .notification-message { font-size: 1.4rem; }
+  /* The time and the Sub/Dub chip as readable as the message from a sofa (13 pixels at 960, review of 4 Dec). */
+  :global(:root.tv) .notification-time { font-size: 1.35rem; }
+  /* The chip at the TV's text size too (13 pixels at 960, review of 4 Dec). */
+  :global(:root.tv) .chip { font-size: 1.35rem; }
+  /* The same on a TV the app does not mark as one (review of 4 Dec). */
+  @media (hover: none) and (pointer: none) {
+    .notification-message { font-size: 1.4rem; }
+    .notification-time { font-size: 1.35rem; }
+    .chip { font-size: 1.35rem; }
+  }
+  /* A finger: the read and download buttons as large as the app's other touch buttons (30 pixels). */
+  @media (pointer: coarse) {
+    .read-button, .actions :global(.torrent-button) { width: 4.2rem !important; height: 4.2rem !important; }
+    /* The message, its time and the Sub/Dub chip readable on a phone (11-12 pixels instead of 9.5-10.4, review of 4 Dec). */
+    .notification-message { font-size: 1.35rem; }
+    .notification-time { font-size: 1.3rem; }
+    .chip { font-size: 1.3rem; }
+  }
 </style>

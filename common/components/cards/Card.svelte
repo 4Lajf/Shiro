@@ -10,19 +10,20 @@
   export let card
 
   export let variables = null
+  export let defaultType = null
   // Worked out again whenever the card changes: a Home row that loads when shown first draws placeholder cards with no kind, then
   // hands the same card its episodes; fixed once, the kind stayed the placeholder's (a show card) and drew an episode as a show:
   // "Cannot read properties of undefined (reading 'seasonYear')" (SmallCard.svelte), 2026-11-10/11.
-  $: type = card.type || $settings.cards
+  $: type = card.type || defaultType || $settings.cards
 </script>
 
 {#if type === 'episode'}
 
   {#await card.data}
-    <EpisodeCardSk section={variables?.section} />
+    <EpisodeCardSk />
   {:then data}
     {#if data}
-      <EpisodeCard {data} section={variables?.section} />
+      <EpisodeCard {data} />
     {/if}
   {:catch _failed}
     <!-- A card whose row could not be loaded draws nothing: the row's own card says so once (ErrorCard.svelte). Without this branch

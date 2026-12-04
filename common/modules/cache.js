@@ -30,7 +30,40 @@ const USER_MEDIA_FIELDS = new Set(['mediaListEntry', 'isFavourite'])
  * @param {import('./providers/anilist/al.d.ts').Media} media
  * @returns {import('./providers/anilist/al.d.ts').Media}
  */
-const stripUserFields = (media) => /** @type {import('./providers/anilist/al.d.ts').Media} */ Object.fromEntries(Object.entries(media).filter(([key]) => !USER_MEDIA_FIELDS.has(key)))
+const stripUserFields = (media) => {
+  if (!media || typeof media !== 'object') return media
+  const out = {}
+  for (const key in media) {
+    if (Object.prototype.hasOwnProperty.call(media, key) && !USER_MEDIA_FIELDS.has(key)) out[key] = media[key]
+  }
+  return /** @type {import('./providers/anilist/al.d.ts').Media} */ (out)
+}
+
+/**
+ * Compares two media objects ignoring user-specific fields (`mediaListEntry`, `isFavourite`)
+ * without allocating stripped copies.
+ *
+ * @param {any} a
+ * @param {any} b
+ * @returns {boolean}
+ */
+function equalIgnoringUserFields (a, b) {
+  if (a === b) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return equal(a, b)
+  let countA = 0
+  for (const key in a) {
+    if (!Object.prototype.hasOwnProperty.call(a, key) || USER_MEDIA_FIELDS.has(key)) continue
+    countA++
+    if (!Object.prototype.hasOwnProperty.call(b, key)) return false
+    if (a[key] !== b[key] && !equal(a[key], b[key])) return false
+  }
+  let countB = 0
+  for (const key in b) {
+    if (!Object.prototype.hasOwnProperty.call(b, key) || USER_MEDIA_FIELDS.has(key)) continue
+    countB++
+  }
+  return countA === countB
+}
 
 /**
  * Returns an object containing only the user-specific fields of a media object that have meaningful values.
@@ -38,7 +71,34 @@ const stripUserFields = (media) => /** @type {import('./providers/anilist/al.d.t
  * @param {import('./providers/anilist/al.d.ts').Media} media
  * @returns {{ mediaListEntry?: object, isFavourite?: boolean }}
  */
-const extractUserFields = (media) => ({ ...(media.mediaListEntry && { mediaListEntry: media.mediaListEntry }), ...(media.isFavourite && { isFavourite: media.isFavourite }) })
+const extractUserFields = (media) => ({ ...(media?.mediaListEntry && { mediaListEntry: media.mediaListEntry }), ...(media?.isFavourite && { isFavourite: media.isFavourite }) })
+
+/**
+ * Large read-mostly caches whose entries are always replaced by reference on update (never mutated in-place by Svelte bindings).
+ * Sharing references between the store and the change-tracking shadow halves RAM usage and avoids startup deep-cloning.
+ */
+const REFERENCE_REPLACED_CACHES = new Set([
+  'medias',
+  'query_notifications',
+  'query_following',
+  'query_recommendations',
+  'query_mappings',
+  'query_compound',
+  'query_episodes',
+  'query_search_ids',
+  'query_search',
+  'query_rss'
+])
+
+/**
+ * Large mutable history arrays (`animeEpisodeProgress`, `animeResolvedHash`) mutated in-place by their owning modules
+ * and persisted explicitly via `cache.setEntry`. Enqueuing directly on hinted writes avoids full O(N) deep-equal and
+ * deep-clone overhead and drops the duplicate in-memory shadow copy.
+ */
+const ALWAYS_ENQUEUE_HISTORY_KEYS = new Set([
+  'animeEpisodeProgress',
+  'animeResolvedHash'
+])
 
 /**
  * Map of user IDs to their corresponding batch writer instances.
@@ -343,13 +403,18 @@ function createBatchWriter(dbName, firstFlushDelay = 10_000, subsequentFlushDela
   let batchAt = null
   let initialFlush = true
 
+  let retryResetTimer = null
   /**
-   * Clears retry counts, allowing failed writes to retry again.
+   * Arms a one-shot timer to clear retry counts after a failure instead of polling forever when idle.
    */
-  function resetRetries() {
-    retryMap.clear()
+  function scheduleRetryReset() {
+    if (retryResetTimer) return
+    retryResetTimer = setTimeout(() => {
+      retryResetTimer = null
+      retryMap.clear()
+    }, resetDelay)
+    retryResetTimer?.unref?.()
   }
-  setInterval(resetRetries, resetDelay).unref?.()
 
   /**
    * Flushes all queued writes and deletions to IndexedDB in a single transaction.
@@ -386,6 +451,7 @@ function createBatchWriter(dbName, firstFlushDelay = 10_000, subsequentFlushDela
           const attempts = retryMap.get(mapKey) || 0
           if (attempts < 3) {
             retryMap.set(mapKey, attempts + 1)
+            scheduleRetryReset()
             getBatchWriter(dbName).enqueue({ key: cacheKey }, key, value)
           } else debug(`Max retries reached for ${mapKey}, dropping value`)
         }
@@ -467,9 +533,9 @@ export function fromCache(cache, current, key = 'id') {
   if (!cache || !current?.[key]) return current
   const updated = cache[current[key]]
   if (!updated?.[key]) return current
-  // The same object (an untouched entry): no need to serialise two whole shows for every visible card on every cache change.
+  // The same object (an untouched entry): no need to compare two whole shows for every visible card on every cache change.
   if (updated === current) return current
-  if (JSON.stringify(updated) === JSON.stringify(current)) return current
+  // Converge onto the canonical cache reference even when deep-equal so future updates hit O(1) reference identity.
   return updated
 }
 
@@ -509,6 +575,15 @@ class Cache {
   query_search_ids
   /** @type {Map<string, any>} */
   #pending = new Map()
+  /** O(1) lookup from MyAnimeList ID to AniList mediaCache key. @type {Map<number, string>} */
+  #malIdIndex = new Map()
+  /** Per-cache pending dirty/deleted key hints from Cache's own mutation methods, surviving queued nested Svelte notifications. @type {Map<string, { dirtyKeys: Set<string>, deletedKeys: Set<string> }>} */
+  #pendingHints = new Map()
+  /** Eviction scheduler handles, cleared on destroy(). */
+  #evictionStartup = null
+  #evictionInterval = null
+  #evictionRetry = null
+  #destroyed = false
   /** The stores that could not be read at this start (their names): started empty, which is not the same as being empty. */
   unreadStores = new Set()
   /** @type {import('simple-store-svelte').Writable<string>} */
@@ -525,6 +600,37 @@ class Cache {
 
   constructor() {
     this.isReady = this.#initialize()
+  }
+
+  /**
+   * Executes a synchronous store mutation while supplying exact dirty/deleted keys so the
+   * persistence subscriber only inspects changed entries instead of scanning the entire store.
+   *
+   * @template T
+   * @param {string} cacheKey
+   * @param {Iterable<string> | null} dirtyKeys
+   * @param {Iterable<string> | null} deletedKeys
+   * @param {() => T} fn
+   * @returns {T}
+   */
+  #runWithHint(cacheKey, dirtyKeys, deletedKeys, fn) {
+    let entry = this.#pendingHints.get(cacheKey)
+    if (!entry) {
+      entry = { dirtyKeys: new Set(), deletedKeys: new Set() }
+      this.#pendingHints.set(cacheKey, entry)
+    }
+    if (dirtyKeys) {
+      for (const k of dirtyKeys) entry.dirtyKeys.add(String(k))
+    }
+    if (deletedKeys) {
+      for (const k of deletedKeys) entry.deletedKeys.add(String(k))
+    }
+    try {
+      return fn()
+    } catch (error) {
+      this.#pendingHints.delete(cacheKey)
+      throw error
+    }
   }
 
   /**
@@ -552,15 +658,33 @@ class Cache {
 
     /** Selects expired entries from a store object, respecting the remaining budget. */
     const selectExpired = (storeEntries, expiryOffset, budget) => {
-      return Object.entries(storeEntries).filter(([, entry]) => entry && typeof entry === 'object' && entry.expiry != null && now > entry.expiry + expiryOffset).slice(0, budget).map(([key]) => key)
+      const expired = []
+      if (budget <= 0) return expired
+      for (const key in storeEntries) {
+        if (!Object.prototype.hasOwnProperty.call(storeEntries, key)) continue
+        const entry = storeEntries[key]
+        if (entry && typeof entry === 'object' && entry.expiry != null && now > entry.expiry + expiryOffset) {
+          expired.push(key)
+          if (expired.length >= budget) break
+        }
+      }
+      return expired
     }
 
-    /** Selects the oldest entries beyond maxEntries, respecting the remaining budget. */
-    const selectOverflow = (storeEntries, maxEntries, budget) => {
-      const entries = Object.entries(storeEntries)
-      if (entries.length <= maxEntries) return []
-      const overflow = entries.length - maxEntries
-      return entries.filter(([, entry]) => entry && typeof entry === 'object').sort(([, a], [, b]) => (a.cachedAt ?? 0) - (b.cachedAt ?? 0)).slice(0, Math.min(overflow, budget)).map(([key]) => key)
+    /** Selects the oldest entries beyond maxEntries, respecting the remaining budget and skipping already-expired keys. */
+    const selectOverflow = (storeEntries, expiredSet, maxEntries, budget) => {
+      const entries = []
+      let totalRemaining = 0
+      for (const key in storeEntries) {
+        if (!Object.prototype.hasOwnProperty.call(storeEntries, key) || expiredSet.has(key)) continue
+        totalRemaining++
+        const entry = storeEntries[key]
+        if (entry && typeof entry === 'object') entries.push([key, entry.cachedAt ?? 0])
+      }
+      if (totalRemaining <= maxEntries) return { overflow: [], before: totalRemaining }
+      const overflowCount = Math.min(totalRemaining - maxEntries, budget)
+      entries.sort((a, b) => a[1] - b[1])
+      return { overflow: entries.slice(0, overflowCount).map(([key]) => key), before: totalRemaining }
     }
 
     /**
@@ -579,27 +703,29 @@ class Cache {
 
       const expired = selectExpired(storeEntries, expiryOffset, EVICTION_MAX_PER_RUN - totalPurged)
       if (expired.length) {
-        store.update(value => {
-          for (const key of expired) delete value[key]
-          return value
+        this.#runWithHint(label, null, expired, () => {
+          store.update(value => {
+            for (const key of expired) delete value[key]
+            return value
+          })
         })
         purged += expired.length
         debug(`Eviction: Purged ${expired.length} expired entries from ${label}`)
-      } else {
+      } else if (debug.enabled) {
         debug(`Eviction: No expired entries for ${label} (${Object.keys(storeEntries).length} total)`)
       }
 
       const remainingBudget = EVICTION_MAX_PER_RUN - totalPurged - purged
       if (remainingBudget <= 0) return purged
 
-      const remaining = { ...storeEntries }
-      for (const key of expired) delete remaining[key]
-      const overflow = selectOverflow(remaining, maxEntries, remainingBudget)
+      const expiredSet = new Set(expired)
+      const { overflow, before } = selectOverflow(storeEntries, expiredSet, maxEntries, remainingBudget)
       if (overflow.length) {
-        const before = Object.keys(remaining).length
-        store.update(value => {
-          for (const key of overflow) delete value[key]
-          return value
+        this.#runWithHint(label, null, overflow, () => {
+          store.update(value => {
+            for (const key of overflow) delete value[key]
+            return value
+          })
         })
         purged += overflow.length
         debug(`Eviction: The ${label} cache overflowed by ${overflow.length} entries, purged oldest (was ${before}, limit ${maxEntries})`)
@@ -637,7 +763,6 @@ class Cache {
    */
   async #startEvictionScheduler(cacheMap) {
     let running = false
-    let timeout = null
     if (!this.status) {
       const { status } = await import('@/modules/networking.js')
       this.status = status
@@ -646,34 +771,40 @@ class Cache {
       const { page } = await import('@/modules/navigation.js')
       this.page = page
     }
+    if (this.#destroyed) return
 
     /**
      * Attempts a single eviction pass. Skips if one is already running or a retry is pending.
      * If conditions aren't met (offline or fullscreen player), schedules a single retry in 30s.
      */
     const run = async () => {
-      if (running || timeout) return
+      if (this.#destroyed || running || this.#evictionRetry) return
       if (this.status?.value?.match(/offline/i) || (this.page?.value === this.page?.PLAYER && document.fullscreenElement)) {
         debug('Eviction: Skipping run, offline or player is fullscreen, retrying in 30s')
-        timeout = setTimeout(() => {
-          timeout = null
+        this.#evictionRetry = setTimeout(() => {
+          this.#evictionRetry = null
           run()
         }, 30_000)
-        timeout.unref?.()
+        this.#evictionRetry.unref?.()
         return
       }
       running = true
-      await this.#runEviction(cacheMap)
-      running = false
+      try {
+        await this.#runEviction(cacheMap)
+      } finally {
+        running = false
+      }
     }
 
-    const startup = setTimeout(() => {
+    this.#evictionStartup = setTimeout(() => {
+      this.#evictionStartup = null
+      if (this.#destroyed) return
       run()
-      const interval = setInterval(run, EVICTION_INTERVAL)
-      interval.unref?.()
+      this.#evictionInterval = setInterval(run, EVICTION_INTERVAL)
+      this.#evictionInterval.unref?.()
     }, EVICTION_STARTUP_DELAY)
 
-    startup.unref?.()
+    this.#evictionStartup.unref?.()
   }
 
   /**
@@ -682,6 +813,7 @@ class Cache {
    */
   async #initialize() {
     debug(`Loading caches with id: ${this.cacheID}...`)
+    // Open shared DB first so any v1->v2 migration on the user DB finds it in openDBs.
     await open(SHARED_DB_NAME)
     await open(this.cacheID)
     const cacheTypes = [
@@ -690,29 +822,30 @@ class Cache {
       { key: caches.USER_LISTS, writable: (data) => this.user_lists = writable(deepClone(data)) },
       { key: caches.HISTORY, writable: (data) => this.history = writable({ ...historyDefaults, ...deepClone(data) }) },
       { key: caches.NOTIFICATIONS, writable: (data) => this.notifications = writable({ ...notifyDefaults, ...deepClone(data) }) },
-      { key: caches.QUERY_NOTIFICATIONS, writable: (data) => this.query_notifications = writable(deepClone(data)) },
-      { key: caches.QUERY_FOLLOWING, writable: (data) => this.query_following = writable(deepClone(data)) },
-      { key: caches.QUERY_RECOMMENDATIONS, writable: (data) => this.query_recommendations = writable(deepClone(data)) },
+      { key: caches.QUERY_NOTIFICATIONS, writable: (data) => this.query_notifications = writable(data) },
+      { key: caches.QUERY_FOLLOWING, writable: (data) => this.query_following = writable(data) },
+      { key: caches.QUERY_RECOMMENDATIONS, writable: (data) => this.query_recommendations = writable(data) },
       // SHARED DB
-      { key: caches.MEDIA_CACHE, writable: (data) => mediaCache = writable(deepClone(data)) },
+      { key: caches.MEDIA_CACHE, writable: (data) => mediaCache = writable(data) },
       { key: caches.EXTENSIONS, writable: (data) => this.extensions = writable({ ...extensionDefaults, ...deepClone(data) }) },
-      { key: caches.QUERY_MAPPINGS, writable: (data) => this.query_mappings = writable(deepClone(data)) },
-      { key: caches.QUERY_COMPOUND, writable: (data) => this.query_compound = writable(deepClone(data)) },
-      { key: caches.QUERY_EPISODES, writable: (data) => this.query_episodes = writable(deepClone(data)) },
-      { key: caches.QUERY_SEARCH_IDS, writable: (data) => this.query_search_ids = writable(deepClone(data)) },
-      { key: caches.QUERY_SEARCH, writable: (data) => this.query_search = writable(deepClone(data)) },
-      { key: caches.QUERY_RSS, writable: (data) => this.query_rss = writable(deepClone(data)) }
+      { key: caches.QUERY_MAPPINGS, writable: (data) => this.query_mappings = writable(data) },
+      { key: caches.QUERY_COMPOUND, writable: (data) => this.query_compound = writable(data) },
+      { key: caches.QUERY_EPISODES, writable: (data) => this.query_episodes = writable(data) },
+      { key: caches.QUERY_SEARCH_IDS, writable: (data) => this.query_search_ids = writable(data) },
+      { key: caches.QUERY_SEARCH, writable: (data) => this.query_search = writable(data) },
+      { key: caches.QUERY_RSS, writable: (data) => this.query_rss = writable(data) }
     ]
 
     /**
      * In-memory representation of all cache object stores.
-     * Each entry maps a cache key to an object containing its stored key-value pairs.
-     * This map is lazy-loaded on first access and kept in memory for fast lookups.
+     * For small mutable stores this holds a deep-cloned shadow; for large reference-replaced stores
+     * (`MEDIA_CACHE`, `QUERY_*`) this holds a shallow reference shadow to avoid duplicating RAM.
      *
      * @type {Map<string, Object>} cacheKey: { key: value }
      */
     const cacheMap = new Map()
-    for (const { key } of cacheTypes) {
+    // Load all 15 object stores concurrently across the two open IndexedDB connections.
+    await Promise.all(cacheTypes.map(async ({ key }) => {
       try {
         let data
         try {
@@ -735,14 +868,29 @@ class Cache {
           }
           data = recovered
         }
-        cacheMap.set(key.key, data)
+        cacheMap.set(key.key, REFERENCE_REPLACED_CACHES.has(key.key) ? { ...data } : data)
+        return { key, data }
       } catch (error) {
         debug(`Recovery: Critical error loading ${key.key}, using empty cache:`, error)
         this.unreadStores.add(key.key)
         cacheMap.set(key.key, {})
+        return { key, data: {} }
+      }
+    })).then((loaded) => {
+      for (let i = 0; i < cacheTypes.length; i++) {
+        cacheTypes[i].writable(loaded[i].data)
+      }
+    })
+    // Share the live array references for ALWAYS_ENQUEUE_HISTORY_KEYS so we drop duplicate startup copies
+    // and unhinted updates to other history keys skip re-writing unchanged large arrays.
+    const historyShadow = cacheMap.get(caches.HISTORY.key)
+    if (historyShadow && this.history?.value) {
+      for (const subKey of ALWAYS_ENQUEUE_HISTORY_KEYS) {
+        if (Object.prototype.hasOwnProperty.call(this.history.value, subKey)) {
+          historyShadow[subKey] = this.history.value[subKey]
+        }
       }
     }
-    cacheTypes.forEach(({ key, writable }) => writable(cacheMap.get(key.key)))
 
     // Merge user media entries (mediaListEntry, isFavourite) from user_lists into mediaCache
     const mediaEntry = this.user_lists.value['entries'] || {}
@@ -759,73 +907,166 @@ class Cache {
       })
       debug(`Merged ${merged}/${Object.keys(mediaEntry).length} user media entries from user_lists into mediaCache`)
     }
+    // Sync the shallow shadow and MAL->AniList index after merging user_lists into mediaCache.
+    cacheMap.set(caches.MEDIA_CACHE.key, { ...(mediaCache.value || {}) })
+    this.#malIdIndex.clear()
+    for (const [id, media] of Object.entries(mediaCache.value || {})) {
+      if (media?.idMal != null) this.#malIdIndex.set(Number(media.idMal), id)
+    }
 
     this.subscribers = cacheTypes.map(({ key }) => {
       const dbName = this.#getDatabase(key)
       const batchWriter = getBatchWriter(dbName)
       const store = key.key === caches.MEDIA_CACHE.key ? mediaCache : this[key.key]
+      const isRefReplaced = REFERENCE_REPLACED_CACHES.has(key.key)
       // A store's subscriber is called once at once with what was just loaded from the same database: comparing every loaded entry
       // with its own stored copy found nothing to write and cost the start ~0.35 s (speed climb, 2026-11-10). That first call is
-      // skipped; every later change still compares the whole store.
+      // skipped; later updates use dirty-key hints or pointer identity to avoid O(N) deep-equal scans.
       let first = true
       return store.subscribe(value => {
         if (first) { first = false; return }
         const storeEntries = cacheMap.get(key.key) || {}
+        const currentObj = value || {}
+        const hint = this.#pendingHints.get(key.key) || null
+        if (hint) this.#pendingHints.delete(key.key)
+        const deletedKeys = []
+
         // Sync user-specific fields into user_lists['entries'] when they change
         if (key.key === caches.MEDIA_CACHE.key) {
-          const updatedEntries = { ...this.user_lists.value['entries'] }
+          let updatedEntries = null
           let entriesChanged = false
-          for (const [subKey, subValue] of Object.entries(value || {})) {
-            const persistValue = stripUserFields(subValue)
+          const checkMediaKey = (subKey) => {
+            const subValue = currentObj[subKey]
             const prevSubValue = storeEntries[subKey]
-            if (!equal(prevSubValue, persistValue)) {
-              batchWriter.enqueue(key, subKey, persistValue)
-              storeEntries[subKey] = deepClone(persistValue)
+            if (subValue === prevSubValue) return
+            if (!equalIgnoringUserFields(prevSubValue, subValue)) {
+              batchWriter.enqueue(key, subKey, stripUserFields(subValue))
             }
+            if (prevSubValue?.idMal != null && prevSubValue.idMal !== subValue?.idMal) {
+              const prevMal = Number(prevSubValue.idMal)
+              if (this.#malIdIndex.get(prevMal) === subKey) this.#malIdIndex.delete(prevMal)
+            }
+            if (subValue?.idMal != null) this.#malIdIndex.set(Number(subValue.idMal), subKey)
+            storeEntries[subKey] = subValue
+
             const userFields = extractUserFields(subValue)
-            const hasEntry = userFields.mediaListEntry || userFields.isFavourite
-            if (hasEntry && !equal(updatedEntries[subKey], userFields)) {
+            const hasEntry = !!(userFields.mediaListEntry || userFields.isFavourite)
+            const baseEntries = updatedEntries || this.user_lists.value['entries'] || {}
+            if (hasEntry && !equal(baseEntries[subKey], userFields)) {
+              if (!updatedEntries) updatedEntries = { ...baseEntries }
               updatedEntries[subKey] = userFields
               entriesChanged = true
-            } else if (!hasEntry && updatedEntries[subKey]) {
+            } else if (!hasEntry && baseEntries[subKey]) {
+              if (!updatedEntries) updatedEntries = { ...baseEntries }
               delete updatedEntries[subKey]
               entriesChanged = true
             }
           }
-          if (entriesChanged) {
-            this.user_lists.update(lists => {
-              lists['entries'] = updatedEntries
-              return lists
+          if (hint) {
+            if (hint.dirtyKeys) {
+              for (const rawKey of hint.dirtyKeys) {
+                const subKey = String(rawKey)
+                if (Object.prototype.hasOwnProperty.call(currentObj, subKey)) checkMediaKey(subKey)
+              }
+            }
+            if (hint.deletedKeys) {
+              for (const rawKey of hint.deletedKeys) {
+                const subKey = String(rawKey)
+                if (!(subKey in currentObj) && Object.prototype.hasOwnProperty.call(storeEntries, subKey)) {
+                  const prevSubValue = storeEntries[subKey]
+                  if (prevSubValue?.idMal != null && this.#malIdIndex.get(Number(prevSubValue.idMal)) === subKey) {
+                    this.#malIdIndex.delete(Number(prevSubValue.idMal))
+                  }
+                  delete storeEntries[subKey]
+                  deletedKeys.push(subKey)
+                }
+              }
+            }
+          } else {
+            for (const subKey in currentObj) {
+              if (Object.prototype.hasOwnProperty.call(currentObj, subKey)) checkMediaKey(subKey)
+            }
+            for (const subKey in storeEntries) {
+              if (Object.prototype.hasOwnProperty.call(storeEntries, subKey) && !(subKey in currentObj)) {
+                const prevSubValue = storeEntries[subKey]
+                if (prevSubValue?.idMal != null && this.#malIdIndex.get(Number(prevSubValue.idMal)) === subKey) {
+                  this.#malIdIndex.delete(Number(prevSubValue.idMal))
+                }
+                delete storeEntries[subKey]
+                deletedKeys.push(subKey)
+              }
+            }
+          }
+          if (entriesChanged && updatedEntries) {
+            this.#runWithHint(caches.USER_LISTS.key, ['entries'], null, () => {
+              this.user_lists.update(lists => {
+                lists['entries'] = updatedEntries
+                return lists
+              })
             })
           }
         } else {
-          for (const [subKey, subValue] of Object.entries(value || {})) {
+          const checkKey = (subKey, fromHint = false) => {
+            const subValue = currentObj[subKey]
             const prevSubValue = storeEntries[subKey]
+            if (key.key === caches.HISTORY.key && ALWAYS_ENQUEUE_HISTORY_KEYS.has(subKey)) {
+              if (!fromHint && subValue === prevSubValue) return
+              batchWriter.enqueue(key, subKey, subValue)
+              storeEntries[subKey] = subValue
+              return
+            }
+            if (isRefReplaced && subValue === prevSubValue) return
             if (!equal(prevSubValue, subValue)) {
               batchWriter.enqueue(key, subKey, subValue)
-              storeEntries[subKey] = deepClone(subValue)
+              storeEntries[subKey] = isRefReplaced ? subValue : deepClone(subValue)
+            } else if (isRefReplaced) {
+              storeEntries[subKey] = subValue
+            }
+          }
+          if (hint) {
+            if (hint.dirtyKeys) {
+              for (const rawKey of hint.dirtyKeys) {
+                const subKey = String(rawKey)
+                if (Object.prototype.hasOwnProperty.call(currentObj, subKey)) checkKey(subKey, true)
+              }
+            }
+            if (hint.deletedKeys) {
+              for (const rawKey of hint.deletedKeys) {
+                const subKey = String(rawKey)
+                if (!(subKey in currentObj) && Object.prototype.hasOwnProperty.call(storeEntries, subKey)) {
+                  delete storeEntries[subKey]
+                  deletedKeys.push(subKey)
+                }
+              }
+            }
+          } else {
+            for (const subKey in currentObj) {
+              if (Object.prototype.hasOwnProperty.call(currentObj, subKey)) checkKey(subKey, false)
+            }
+            for (const subKey in storeEntries) {
+              if (Object.prototype.hasOwnProperty.call(storeEntries, subKey) && !(subKey in currentObj)) {
+                delete storeEntries[subKey]
+                deletedKeys.push(subKey)
+              }
             }
           }
         }
-        for (const subKey of Object.keys(storeEntries)) {
-          if (!(subKey in (value || {}))) {
-            delete storeEntries[subKey]
-            remove(dbName, key, [subKey]).catch(error => debug(`Failed to remove ${subKey} from ${key.key}`, error))
-          }
+        if (deletedKeys.length) {
+          remove(dbName, key, deletedKeys).catch(error => debug(`Failed to remove ${deletedKeys.length} key(s) from ${key.key}`, error))
         }
         cacheMap.set(key.key, storeEntries)
-        return () => {
-          cacheMap.delete(key.key)
-          debug('Unsubscribed from cache:', key.key)
-        }
       })
     })
+    this.#cacheMap = cacheMap
 
     if (migrationStatus.value) migrationStatus.set('Migration complete, loading your cached data...')
 
     this.#startEvictionScheduler(cacheMap)
     debug('Caches have successfully been loaded!')
   }
+
+  /** @type {Map<string, Object> | null} */
+  #cacheMap = null
 
   /**
    * Releases all resources held by this cache and marks it as inactive.
@@ -835,8 +1076,20 @@ class Cache {
    * After calling, this instance should not be used.
    */
   destroy() {
+    this.#destroyed = true
+    clearTimeout(this.#evictionStartup)
+    clearInterval(this.#evictionInterval)
+    clearTimeout(this.#evictionRetry)
+    this.#evictionStartup = null
+    this.#evictionInterval = null
+    this.#evictionRetry = null
     this.subscribers.forEach((unsubscribe) => unsubscribe())
+    this.subscribers = []
     this.#pending.clear()
+    this.#pendingHints.clear()
+    this.#malIdIndex.clear()
+    this.#cacheMap?.clear()
+    this.#cacheMap = null
     this.flush().finally(() => {
       openDBs.get(this.cacheID)?.then(database => database.close()).catch(() => {})
       openDBs.delete(this.cacheID)
@@ -883,10 +1136,12 @@ class Cache {
    */
   #update(cache, key, data) {
     const store = this[cache.key]
-    store.update((value) => {
-      const current = value[key]
-      value[key] = typeof data === 'function' ? data(current) : data
-      return value
+    this.#runWithHint(cache.key, [String(key)], null, () => {
+      store.update((value) => {
+        const current = value[key]
+        value[key] = typeof data === 'function' ? data(current) : data
+        return value
+      })
     })
   }
 
@@ -1028,10 +1283,12 @@ class Cache {
    * @param {Object} data The cache object to store.
    */
   setEntry(cache, key, data) {
-    this.#getStore(cache).update((query) => {
-      const current = query[key]
-      query[key] = typeof data === 'function' ? data(current) : data
-      return query
+    this.#runWithHint(cache.key, [String(key)], null, () => {
+      this.#getStore(cache).update((query) => {
+        const current = query[key]
+        query[key] = typeof data === 'function' ? data(current) : data
+        return query
+      })
     })
   }
 
@@ -1044,10 +1301,12 @@ class Cache {
    */
   async deleteEntry(cache, key) {
     const store = cache === caches.MEDIA_CACHE ? mediaCache : this[cache.key]
-    store.update((value) => {
-      const updated = { ...value }
-      delete updated[key]
-      return updated
+    this.#runWithHint(cache.key, null, [String(key)], () => {
+      store.update((value) => {
+        const updated = { ...value }
+        delete updated[key]
+        return updated
+      })
     })
     this.#pending.delete(`${cache.key}:${key}`)
     debug(`Deleted cache entry ${cache.key}:${key}`)
@@ -1064,11 +1323,18 @@ class Cache {
     const filledMedias = fillLists ? fillEntries(medias, fillLists) : medias /* attaches any alternative authorization userList information to the anilist media for tracking. */
     const mediaMap = new Map(filledMedias.map(media => [media.id, media]))
     const now = Date.now()
-    mediaCache.update(current => {
-      for (const [id, media] of mediaMap.entries()) {
-        if (media) current[id] = { ...media, cachedAt: Date.now(), expiry: media.status === 'FINISHED' ? now + getRandomInt(7, 14) * 24 * 60 * 60 * 1_000 : now + getRandomInt(12, 24) * 60 * 60 * 1_000 }
-      }
-      return current
+    const dirtyIds = []
+    for (const [id, media] of mediaMap.entries()) {
+      if (media) dirtyIds.push(String(id))
+    }
+    this.#runWithHint(caches.MEDIA_CACHE.key, dirtyIds, null, () => {
+      mediaCache.update(current => {
+        for (const [id, media] of mediaMap.entries()) {
+          // Merge onto any existing entry so lean queries (like userLists) never wipe rich fields (description, tags, stats, studios, etc.) fetched earlier.
+          if (media) current[id] = { ...(current[id] || {}), ...media, cachedAt: now, expiry: media.status === 'FINISHED' ? now + getRandomInt(7, 14) * 24 * 60 * 60 * 1_000 : now + getRandomInt(12, 24) * 24 * 60 * 60 * 1_000 }
+        }
+        return current
+      })
     })
   }
 
@@ -1082,12 +1348,19 @@ class Cache {
   async requestMedia(id, isMal = false) {
     if (!id || !isValidNumber(Number(id))) return null
     const exactId = Number(id)
-    const media = isMal ? Object.values(mediaCache.value).find(media => media.idMal === exactId) : mediaCache.value[id]
+    let media
+    if (isMal) {
+      const mappedId = this.#malIdIndex.get(exactId)
+      const candidate = mappedId != null ? mediaCache.value[mappedId] : null
+      media = candidate?.idMal === exactId ? candidate : null
+    } else {
+      media = mediaCache.value[id]
+    }
+    if (media) return media
     if (!this.anilistClient) {
       const { anilistClient } = await import('@/modules/providers/anilist/anilist.js')
       this.anilistClient = anilistClient
     }
-    if (media) return media
     if (isMal) return (await this.anilistClient.searchIDSingle({ idMal: exactId })).data.Media // TODO: need to add a requestMediaID in myanimelist.js...
     else return this.anilistClient.requestMediaID(exactId)
   }

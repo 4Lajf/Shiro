@@ -3,8 +3,15 @@
 // downloads off. The rules (whenAvailableCore.js) and what they change in the waiting rules (waitingEpisodes.js).
 // Run: node --experimental-default-type=module scripts/when-available-selftest.mjs
 import assert from 'node:assert/strict'
-import { askedFrom, isAskedEpisode, withAsked, withoutAsked, askedShows, coveredByList } from '../common/modules/seasonal/grab/whenAvailableCore.js'
+import { askedFrom, isAskedEpisode, withAsked, withoutAsked, askedShows, coveredByList, WHEN_AVAILABLE_WORDS } from '../common/modules/seasonal/grab/whenAvailableCore.js'
 import { normalizeWaiting, waitPromise, waitedFor, catchUpEpisodes, waitingRows, withOpened, withoutShow, withoutRemovals, pruned, actOnChange } from '../common/modules/seasonal/grab/waitingEpisodes.js'
+
+// ---- the wording ----
+assert.deepEqual(WHEN_AVAILABLE_WORDS, {
+  ask: 'Auto-download episodes',
+  stop: 'Stop auto-downloading',
+  stopShow: 'Stop auto-downloading this show'
+})
 
 // ---- the setting ----
 let perShow = { 7: { enabled: false, autoGrabGroup: 'Grp' } }

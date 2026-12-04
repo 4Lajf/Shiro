@@ -7,7 +7,8 @@ import assert from 'node:assert/strict'
 import { postOf } from './nzbJobRetry.js'
 import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
-import { rankedModalView, modalRowOf, privateModalRowOf, underTheirRelease, loadRankedModal, rankedViewIsEmpty, withLocalRows, forgetLastUsedInPlace, RANK_OUTAGE_MESSAGES, rankQueueLine } from './rankedModal.js'
+import { rankedModalView, modalRowOf, privateModalRowOf, underTheirRelease, loadRankedModal, warmEpisodeReleases, cannotMatchDefaultRankFile, rankedViewIsEmpty, withLocalRows, forgetLastUsedInPlace, RANK_OUTAGE_MESSAGES, rankQueueLine } from './rankedModal.js'
+import { createReleaseIndexClient, LIST_FILE_MISS_TTL_MS } from './releaseIndexClient.js'
 
 const fixture = JSON.parse(gunzipSync(readFileSync(new URL('../../../../scripts/rank-stub.fixture.json.gz', import.meta.url))).toString('utf8'))
 const hex = (c) => c.repeat(40)
@@ -251,5 +252,72 @@ assert.equal(rankQueueLine({ ahead: 0, waitSeconds: null }), "Your episode is ne
 assert.equal(rankQueueLine({ ahead: 1, waitSeconds: 30 }), "1 episode is ahead of yours at Shiru's search service. Less than a minute to go.")
 assert.equal(rankQueueLine({ ahead: 3, waitSeconds: 80 }), "3 episodes are ahead of yours at Shiru's search service. About 1 minute to go.")
 assert.equal(rankQueueLine({ ahead: 12, waitSeconds: 400 }), "12 episodes are ahead of yours at Shiru's search service. About 7 minutes to go.")
+
+// Episode-selection speedups: .list.json 404 negative caching + in-flight dedupe, concurrent .rank.json + POST /rank for
+// non-default prefs, and warmEpisodeReleases sharing in-flight POST /rank with a subsequent click.
+{
+  let now = 1_900_000_000_000
+  const calls = []
+  let listStatus = 404
+  let releaseRank
+  const rankGate = new Promise((resolve) => { releaseRank = resolve })
+  let rankCount = 0
+  let listCount = 0
+  const row = { key: `torrent:${hex('a')}`, hash: hex('a'), title: '[G] Show - 01', kind: 'torrent', group: 'G' }
+  const fetch = async (url, init = {}) => {
+    const u = new URL(url)
+    calls.push(`${init.method || 'GET'} ${u.pathname}`)
+    if (u.pathname.endsWith('.list.json')) {
+      listCount++
+      if (listStatus === 404) return { status: 404, ok: false, headers: { get: () => null }, json: async () => null }
+      return { status: 200, ok: true, headers: { get: () => null }, json: async () => ({ releases: [row], default: { sections: { recommended: [0], raw: [0] } } }) }
+    }
+    if (u.pathname.endsWith('.rank.json')) {
+      return { status: 200, ok: true, headers: { get: () => null }, json: async () => ({ sections: { recommended: [row], raw: [row] }, profile: { resolution: '1080' }, builtAt: '2026-11-25T10:00:00Z' }) }
+    }
+    if (u.pathname === '/rank') {
+      rankCount++
+      await rankGate
+      return { status: 200, ok: true, headers: { get: () => null }, json: async () => ({ sections: { recommended: [row], raw: [row] } }) }
+    }
+    return { status: 404, ok: false, headers: { get: () => null }, json: async () => null }
+  }
+  const client = createReleaseIndexClient({ base: 'https://idx.test', fetch, now: () => now })
+
+  // 1) Hover prefetch hits .list.json 404 once; a second listFile within LIST_FILE_MISS_TTL_MS skips the 404 round-trip.
+  await warmEpisodeReleases({ client, anilistId: 42, episode: 1, full: false })
+  assert.equal(listCount, 1)
+  assert.equal(await client.listFile({ anilistId: 42, episode: 1 }), null)
+  assert.equal(listCount, 1, '404 on .list.json remembered within LIST_FILE_MISS_TTL_MS')
+  // fresh: true bypasses the 404 miss cache
+  assert.equal(await client.listFile({ anilistId: 42, episode: 1 }, { fresh: true }), null)
+  assert.equal(listCount, 2, 'fresh: true bypasses 404 negative cache')
+
+  // 2) Full warm + user click share ONE in-flight POST /rank and kick off .rank.json + POST /rank concurrently.
+  assert.equal(cannotMatchDefaultRankFile({ lastUsed: { group: 'ASW' } }), true)
+  assert.equal(cannotMatchDefaultRankFile({ resolution: '1080' }), false)
+  const warmP = warmEpisodeReleases({ client, anilistId: 42, episode: 1, lastUsed: { group: 'ASW' }, full: true })
+  await Promise.resolve()
+  const clickP = loadRankedModal({ client, anilistId: 42, episode: 1, lastUsed: { group: 'ASW' }, now })
+  releaseRank()
+  const [_, clicked] = await Promise.all([warmP, clickP])
+  assert.equal(clicked.status, 'ok')
+  assert.equal(rankCount, 1, 'warm + click share a single in-flight POST /rank')
+
+  // 3) After POST /rank succeeds (which may materialize .list.json on the server), the 404 miss entry is cleared.
+  listStatus = 200
+  const gotList = await client.listFile({ anilistId: 42, episode: 1 })
+  assert.ok(gotList && Array.isArray(gotList.releases), 'successful POST /rank clears stale .list.json 404 miss')
+  assert.equal(listCount, 3)
+
+  // 4) Negative cache expires after LIST_FILE_MISS_TTL_MS
+  listStatus = 404
+  client.forget({ anilistId: 42, episode: 1 })
+  await client.listFile({ anilistId: 42, episode: 1 })
+  assert.equal(listCount, 4)
+  now += LIST_FILE_MISS_TTL_MS + 1
+  await client.listFile({ anilistId: 42, episode: 1 })
+  assert.equal(listCount, 5, '404 miss expires after LIST_FILE_MISS_TTL_MS')
+}
 
 console.log('rankedModal selftest: ok')

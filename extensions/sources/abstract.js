@@ -27,6 +27,15 @@ export default class AbstractSource {
   }
 
   /**
+   * Optional: return a structured release list (`.list.json` v2 or `RankResponse`) for Shiru's local ranker.
+   * Return `null` (or omit) to use standard `single()` / `batch()` / `movie()` results.
+   * @type {import('../').ListFunction}
+   */
+  list (options) {
+    return Promise.resolve(null)
+  }
+
+  /**
    * Validates the source url. If you require user configuration for settings, you should validate this.settings here.
    * @type {Promise<boolean>}
    */

@@ -11,7 +11,7 @@ export function resolveAiredCount (media) {
   const past = nodes.filter(n => n?.airingAt && n.airingAt * 1000 <= Date.now())
   let aired = 0
   for (const n of past) if (n.episode > aired) aired = n.episode
-  if (!aired && media.status === 'FINISHED' && media.episodes) aired = media.episodes
+  if (media.status === 'FINISHED' && media.episodes) aired = Math.max(aired, Number(media.episodes) || 0)
   return aired || 0
 }
 
@@ -151,10 +151,16 @@ export function episodeBarSlots ({ watched = 0, availableEpisodes = [], aired = 
  * @param {number} [gapShare] the gap as a share of one cell
  * @returns {{ width: number, cells: Array<{ x: number, w: number }> } | null} in screen pixels; null when it cannot be laid out
  */
+const pixelCellsCache = new Map()
+const PIXEL_CELLS_CACHE_MAX = 256
+
 export function pixelCells (count, cssWidth, dpr = 1, gapShare = 0.12) {
   const n = Math.floor(Number(count) || 0)
   const width = Math.round((Number(cssWidth) || 0) * (Number(dpr) || 1))
   if (n < 1 || width < n) return null
+  const key = `${n}|${width}|${gapShare}`
+  const hit = pixelCellsCache.get(key)
+  if (hit) return hit
   let gap = n > 1 ? Math.max(1, Math.round((width / n) * gapShare)) : 0
   if (width - gap * (n - 1) < n) gap = 0
   const room = width - gap * (n - 1)
@@ -167,7 +173,10 @@ export function pixelCells (count, cssWidth, dpr = 1, gapShare = 0.12) {
     cells.push({ x, w })
     x += w + gap
   }
-  return { width, cells }
+  const res = { width, cells }
+  if (pixelCellsCache.size >= PIXEL_CELLS_CACHE_MAX) pixelCellsCache.clear()
+  pixelCellsCache.set(key, res)
+  return res
 }
 
 /**

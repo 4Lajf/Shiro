@@ -2,7 +2,8 @@
   // The one right-click menu of a show, wherever a show is shown (owner 2026-11-02: "unify the context menus so they are
   // the same in the same places"): the seasonal poster's menu, item for item. A surface adds its own items only below,
   // in the `extra` slot. No mouse-button glyphs beside the items (owner 2026-11-03: usage hints removed).
-  import { tick } from 'svelte'
+  import { onDestroy, tick } from 'svelte'
+  import { windowControls, windowFocusKeeper } from '@/modules/lib/windowFocus.js'
   import { Search, Download, Play, MonitorPlay } from 'lucide-svelte'
   import { toast } from 'svelte-sonner'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
@@ -21,13 +22,14 @@
   import Helper from '@/modules/providers/helper.js'
   import { showMenuRows } from '@/modules/seasonal/showMenuRows.js'
   import { effectivePreferredGroup, clearGroup, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
+  import { SUPPORTS } from '@/modules/support.js'
 
   /** @type {import('@/modules/seasonal/types.js').MissedCard & { targetEpisode?: number | null }} */
   export let card
   /** True while a download this menu started is being looked for (the card can show it too). */
   export let grabbing = false
   export let menuOpen = false
-  /** The gestures the card answers to, by action ('search', 'download', 'play', 'online'), named beside those entries (owner 2026-11-10:
+  /** The gestures the card answers to, by action ('search', 'download', 'play', 'online', 'details'), named beside those entries (owner 2026-11-10:
    *  gestures are fine "as long as context menu documents this"). @type {Record<string, string>} */
   export let gestures = {}
 
@@ -42,10 +44,13 @@
   // 2026-11-10: the default view must work with no AniList sign-in; 2026-11-13: "Download" too). Whether the viewer is signed
   // in is read each time the menu opens.
   let signedIn = true
-  $: rows = showMenuRows({ behindEpisode: grabTargetEp, latestAired: card?.latestAired, behind: behindCount, signedIn })
-  $: showEnabled = $seasonalSettings.perShow?.[media?.id]?.enabled !== false
-  $: groupPref = ($groupAffinityVersion, effectivePreferredGroup(media?.id, $seasonalSettings.perShow?.[media?.id]?.preferredGroup))
-  $: hasLearnedGroup = ($groupAffinityVersion, !!groupPref && groupPref.source === 'learned')
+  // Compute menu-only derived state lazily while the menu is open so 200+ closed cards do zero work on store updates.
+  $: rows = menuOpen ? showMenuRows({ behindEpisode: grabTargetEp, latestAired: card?.latestAired, behind: behindCount, signedIn }) : null
+  $: showCfg = menuOpen ? ($seasonalSettings.perShow?.[media?.id] || null) : null
+  $: showEnabled = showCfg?.enabled !== false
+  $: hasShowOverride = !!(showCfg && (showCfg.preferredGroup || showCfg.autoGrabGroup || showCfg.allowUntrusted || showCfg.titleOverrides?.length || showCfg.episodeNumbering || showCfg.episodeOffset != null))
+  $: groupPref = menuOpen ? ($groupAffinityVersion, effectivePreferredGroup(media?.id, showCfg?.preferredGroup)) : null
+  $: hasLearnedGroup = !!(groupPref && groupPref.source === 'learned')
 
   let menuX = 0
   let menuY = 0
@@ -105,6 +110,7 @@
     menuX = clientX
     menuY = clientY
     try { signedIn = !!Helper.hasList() } catch { signedIn = true }
+    menuByKeys = openedByKeys()
     menuOpen = true
     await tick()
     ensureBody(menuLayerEl)
@@ -119,6 +125,26 @@
     menuOpen = false
   }
 
+  // A keyboard or a TV remote: the menu opens on its first item, and closed (Esc, Back, or a pick that stays on the page) it gives
+  // the focus back to what opened it; it fell to the page body, from where the remote had to find its way again (review of 3 Dec).
+  // Opened with a mouse, the focus stays where it was.
+  let menuByKeys = false
+  const menuFocus = windowFocusKeeper({
+    active: () => (document.activeElement === document.body ? null : document.activeElement),
+    frame: () => menuEl,
+    isOpen: () => menuOpen,
+    controls: (frame) => (menuByKeys ? windowControls(frame) : []),
+    later: (fn, ms) => tick().then(() => setTimeout(fn, ms))
+  })
+  $: menuFocus(menuOpen)
+
+  /** A TV, or a keyboard's focus on what opened the menu (a mouse's or a finger's focus is not :focus-visible). */
+  function openedByKeys () {
+    try {
+      return document.documentElement.classList.contains('tv') || matchMedia('(hover: none) and (pointer: none)').matches || !!document.activeElement?.matches(':focus-visible')
+    } catch { return false }
+  }
+
   /** Esc closes the menu, as the release card's menu does (owner 2026-11-01: "the context meni doesnt close on ESC"). */
   function onWindowKey (/** @type {KeyboardEvent} */ e) {
     if (menuOpen && e.key === 'Escape') {
@@ -126,6 +152,22 @@
       close()
     }
   }
+  let keyListening = false
+  $: if (typeof window !== 'undefined') {
+    if (menuOpen && !keyListening) {
+      keyListening = true
+      window.addEventListener('keydown', onWindowKey)
+    } else if (!menuOpen && keyListening) {
+      keyListening = false
+      window.removeEventListener('keydown', onWindowKey)
+    }
+  }
+  onDestroy(() => {
+    if (keyListening && typeof window !== 'undefined') {
+      keyListening = false
+      window.removeEventListener('keydown', onWindowKey)
+    }
+  })
 
   /** Episode to search / grab / watch for this card. */
   function targetEpisode () {
@@ -212,20 +254,20 @@
 
   // "Download when available" (owner 2026-11-11): for a show that is not downloaded for by itself, one click and its episodes
   // are downloaded when a release exists; a second click stops it.
-  $: askedShow = askedFrom($seasonalSettings.perShow, media?.id) != null
-  $: coveredShow = coveredByList({ status: media?.mediaListEntry?.status || null, automatic: !!$seasonalSettings.autoGrab })
+  $: askedShow = menuOpen ? (askedFrom($seasonalSettings.perShow, media?.id) != null) : false
+  $: coveredShow = menuOpen ? coveredByList({ status: media?.mediaListEntry?.status || null, automatic: !!$seasonalSettings.autoGrab }) : false
   // Not offered for a show the adult-content setting refuses: nothing would be done for it.
-  $: refusedShow = ($appSettings.adult, adultRefused(media?.id, media))
+  $: refusedShow = menuOpen ? ($appSettings.adult, adultRefused(media?.id, media)) : false
   function toggleWhenAvailable () {
     close()
     if (!media?.id) return
     if (askedShow) {
       stopWhenAvailable(media.id)
-      toast.message(showName(), { description: 'Shiru stopped looking for new episodes of this show.' })
+      toast.message(showName(), { description: 'Shiru stopped auto-downloading episodes of this show.' })
     } else {
       // From the next episode not watched, else the next one to air.
       askWhenAvailable({ anilistId: media.id, episode: grabTargetEp ?? ((Number(card?.latestAired) || 0) + 1), title: anilistClient.title(media) || null })
-      toast.message(showName(), { description: 'Shiru will download its episodes when they are there.' })
+      toast.message(showName(), { description: 'Shiru will automatically download episodes of this show as they become available.' })
     }
   }
 
@@ -258,7 +300,6 @@
   }
 </script>
 
-<svelte:window on:keydown={onWindowKey} />
 {#if menuOpen}
   <div class='menu-layer' bind:this={menuLayerEl} use:portal>
     <button type='button' class='menu-backdrop' aria-label='Close menu' on:click={close} on:contextmenu|preventDefault={close}></button>
@@ -267,36 +308,40 @@
       <!-- The owner's order (R433, 14 Nov): Play the best one, Download the best one, Download missing episodes, Watch online (greyed);
            "Find downloads", not in his list, stays below them (R445, answered for him). -->
       <button type='button' class='card-menu-item' on:click={streamBest} disabled={grabbing || rows.play.off}>
-        <Play size='1.4rem' class='menu-icon' />
+        <Play size='1.8rem' class='menu-icon' />
         <span class='menu-item-text'>{rows.openEpisode != null ? `Play episode ${rows.openEpisode}` : 'Play the best one'}</span>
         {#if rows.play.why}<span class='menu-gesture'>{rows.play.why}</span>{:else if gestures.play}<span class='menu-gesture'>{gestures.play}</span>{/if}
       </button>
-      <button type='button' class='card-menu-item' on:click={downloadBest} disabled={grabbing || rows.download.off}>
-        <Download size='1.4rem' class='menu-icon' />
-        <span class='menu-item-text'>{rows.downloadEpisode != null ? `Download episode ${rows.downloadEpisode}` : 'Download the best one'}</span>
-        {#if rows.download.why}<span class='menu-gesture'>{rows.download.why}</span>{:else if gestures.download}<span class='menu-gesture'>{gestures.download}</span>{/if}
-      </button>
-      <button type='button' class='card-menu-item' on:click={downloadMissing} disabled={grabbing || rows.missing.off}>
-        <Download size='1.4rem' class='menu-icon' />
-        <span class='menu-item-text'>Download missing episodes</span>
-        {#if rows.missing.why}<span class='menu-gesture'>{rows.missing.why}</span>{/if}
-      </button>
+      <!-- An Android TV streams and keeps nothing (owner rule R528, review of 4 Dec): it offers no downloads. -->
+      {#if !SUPPORTS.isTV}
+        <button type='button' class='card-menu-item' on:click={downloadBest} disabled={grabbing || rows.download.off}>
+          <Download size='1.8rem' class='menu-icon' />
+          <span class='menu-item-text'>{rows.downloadEpisode != null ? `Download episode ${rows.downloadEpisode}` : 'Download the best one'}</span>
+          {#if rows.download.why}<span class='menu-gesture'>{rows.download.why}</span>{:else if gestures.download}<span class='menu-gesture'>{gestures.download}</span>{/if}
+        </button>
+        <button type='button' class='card-menu-item' on:click={downloadMissing} disabled={grabbing || rows.missing.off}>
+          <Download size='1.8rem' class='menu-icon' />
+          <span class='menu-item-text'>Download missing episodes</span>
+          {#if rows.missing.why}<span class='menu-gesture'>{rows.missing.why}</span>{/if}
+        </button>
+      {/if}
       <!-- A placeholder, back beside Play where it was until 10 Nov (owner 2026-11-13: "this would be opening the unoficial
            streams from other websites but isint implemented yet hence it should be a button placeholder disabled now"). Never
            enabled and no setting; why it cannot be pressed is said in the row itself, not in a hover text. -->
       <button type='button' class='card-menu-item' disabled>
-        <MonitorPlay size='1.4rem' class='menu-icon' />
+        <MonitorPlay size='1.8rem' class='menu-icon' />
         <span class='menu-item-text'>Watch online</span>
         <span class='menu-gesture'>{gestures.online ? `${gestures.online} · Not available yet` : 'Not available yet'}</span>
       </button>
       <button type='button' class='card-menu-item' on:click={() => search()} disabled={grabbing || rows.find.off}>
-        <Search size='1.4rem' class='menu-icon' />
+        <Search size='1.8rem' class='menu-icon' />
         <span class='menu-item-text'>{rows.openEpisode != null ? `Find downloads for episode ${rows.openEpisode}` : 'Find downloads'}</span>
         {#if rows.find.why}<span class='menu-gesture'>{rows.find.why}</span>{:else if gestures.search}<span class='menu-gesture'>{gestures.search}</span>{/if}
       </button>
       <div class='menu-sep'></div>
       <button type='button' class='card-menu-item' on:click={openDetails}>
         <span class='menu-item-text'>Open details</span>
+        {#if gestures.details}<span class='menu-gesture'>{gestures.details}</span>{/if}
       </button>
       {#if hasAirDates(media)}
         <button type='button' class='card-menu-item' on:click={showAirDates}>
@@ -324,7 +369,9 @@
           Stop preferring {groupPref.group}
         </button>
       {/if}
-      <button type='button' class='card-menu-item' on:click={openFixTheSearch}>Fix the search…</button>
+      {#if hasShowOverride}
+        <button type='button' class='card-menu-item' on:click={openFixTheSearch}>Fix the search…</button>
+      {/if}
       {#if $$slots.extra}
         <div class='menu-sep'></div>
         <slot name='extra' {close} />
@@ -332,81 +379,3 @@
     </div>
   </div>
 {/if}
-
-<style>
-  /* Portaled to body — keep layer out of any transformed/filtered ancestors. */
-  .menu-layer {
-    position: fixed;
-    inset: 0;
-    z-index: 100000;
-    pointer-events: none;
-  }
-  .menu-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 0;
-    background: transparent;
-    border: none;
-    padding: 0;
-    pointer-events: auto;
-  }
-  .card-menu {
-    position: fixed;
-    z-index: 1;
-    /* As wide as its longest row: no row of the menu takes a second line (owner 2026-11-13: texts do not wrap). At 28rem
-       "Find downloads for episode 6" beside "Click, Enter" was broken over two lines. */
-    min-width: 22rem;
-    width: max-content;
-    max-width: calc(100vw - 1.6rem);
-    padding: 0.4rem 0;
-    /* The app's dropdown panel, the same surface as its tooltips and modal menus. */
-    background: var(--tip-bg);
-    border: var(--tip-border);
-    border-radius: var(--tip-radius);
-    box-shadow: var(--tip-shadow);
-    pointer-events: auto;
-  }
-  .card-menu :global(.card-menu-item) {
-    display: flex;
-    align-items: center;
-    gap: 0.55rem;
-    width: 100%;
-    border: none;
-    background: transparent;
-    color: inherit;
-    text-align: left;
-    padding: 0.55rem 1rem;
-    font-size: 1.3rem;
-    cursor: pointer;
-    scale: 1 !important;
-  }
-  .card-menu :global(.card-menu-item:hover:not(:disabled)) {
-    background: rgba(255, 255, 255, 0.08);
-  }
-  .card-menu :global(.card-menu-item:disabled) {
-    opacity: 0.45;
-    cursor: default;
-  }
-  .card-menu :global(.menu-icon) {
-    flex-shrink: 0;
-    opacity: 0.9;
-  }
-  .card-menu :global(.menu-item-text) {
-    flex: 1;
-    min-width: 0;
-    white-space: nowrap;
-  }
-  /* The gesture that does the same thing as the entry. */
-  .card-menu :global(.menu-gesture) {
-    flex-shrink: 0;
-    white-space: nowrap;
-    margin-left: 1.5rem;
-    font-size: 1.2rem;
-    color: var(--dm-muted-text-color);
-  }
-  .menu-sep {
-    height: 1px;
-    margin: 0.35rem 0;
-    background: var(--tip-divider);
-  }
-</style>

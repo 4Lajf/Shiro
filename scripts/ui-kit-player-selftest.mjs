@@ -66,7 +66,7 @@ assert.ok(playerFiles('blob:x', true).every(f => f.failed), 'the "show not known
 // state shared. One file, so the end is the end; and each state's player has its own address, freed only when the scene is left.
 const thumbnailsSource = () => readFileSync(new URL('../common/modules/player/thumbnails.js', import.meta.url), 'utf8')
 assert.equal(files.length, 1, 'one file: the player has no next file to move to at the end')
-assert.match(thumbnailsSource(), /URL\.revokeObjectURL\(this\.#data\.video\?\.src\)/, 'the player still frees its picture video\'s address on a new file (why each state needs its own)')
+assert.match(thumbnailsSource(), /#releaseVideo\s*\(|URL\.revokeObjectURL\(this\.#data\.video\?\.src\)/, 'the player still frees its picture video on a new file (why each state needs its own)')
 const made = []
 const freed = []
 let n = 0

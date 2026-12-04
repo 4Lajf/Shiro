@@ -164,7 +164,7 @@
         Mark all as read
       </button>
     {:else}
-      <div class='w-800 mw-0'>
+      <div class='w-800 mw-0 mw-full'>
         <ErrorCard promise={{ errors: [{ message: ['No notifications yet.', 'Choose what you are told about in Settings → Interface → Notifications.'] }] }} />
       </div>
     {/if}

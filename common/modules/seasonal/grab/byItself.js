@@ -28,12 +28,14 @@
 
 /**
  * The next episode a show gets by itself: the first aired one after the last watched that is not taken, or null.
- * @param {{ anilistId?: number, progress?: number, latestAired?: number, taken?: (anilistId: number, episode: number) => boolean }} o
+ * @param {{ anilistId?: number, progress?: number, latestAired?: number, taken?: (anilistId: number, episode: number) => boolean, minEpisode?: number }} o
  *   `taken`: the app has the episode (downloading, downloaded, handed to Usenet) or the viewer removed it from what is waited for
+ *   `minEpisode`: optional floor (heavy-backlog latest-only mode: older episodes below this are left for manual download)
  * @returns {number | null}
  */
-export function nextInOrder ({ anilistId, progress = 0, latestAired = 0, taken = () => false } = {}) {
-  const first = Math.max(0, Math.floor(Number(progress) || 0)) + 1
+export function nextInOrder ({ anilistId, progress = 0, latestAired = 0, taken = () => false, minEpisode = 1 } = {}) {
+  const floor = Math.max(1, Math.floor(Number(minEpisode) || 1))
+  const first = Math.max(floor, Math.max(0, Math.floor(Number(progress) || 0)) + 1)
   const last = Math.floor(Number(latestAired) || 0)
   for (let ep = first; ep <= last; ep++) if (!taken(Number(anilistId), ep)) return ep
   return null

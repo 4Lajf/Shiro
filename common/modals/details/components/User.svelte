@@ -5,8 +5,9 @@
 <script>
   import SmartImage from '@/components/visual/SmartImage.svelte'
   import Helper from '@/modules/providers/helper.js'
+  import { statusColorMap } from '@/modules/anime/anime.js'
   import { onDestroy } from 'svelte'
-  import { since, capitalize, fadeIn, fadeOut } from '@/modules/util.js'
+  import { since, capitalize, fadeIn, fadeOut, clampToViewport } from '@/modules/util.js'
   import { click, hover, focus } from '@/modules/lib/click.js'
   import { copyToClipboard } from '@/modules/lib/clipboard.js'
   import { getAvatar } from '@/modules/util.js'
@@ -16,6 +17,8 @@
   export let style = ''
 
   const avatar = user.avatar?.large || user.avatar?.medium
+  // Key activePopover per component instance so the same user in the hero strip and Following rows never opens two cards at once.
+  const instance = Symbol('user-popover')
   let hideTimeout
 
   function initials(name) {
@@ -29,129 +32,266 @@
         clearTimeout(hideTimeout)
         hideTimeout = null
       }
-      activePopover.set(user.id)
+      activePopover.set(instance)
     } else {
       hideTimeout = setTimeout(() => {
-        if ($activePopover === user.id) activePopover.set(null)
+        if ($activePopover === instance) activePopover.set(null)
         hideTimeout = null
       }, 100)
       hideTimeout.unref?.()
     }
   }
 
-  onDestroy(() => clearTimeout(hideTimeout))
+  /** The time spent watching, in the largest unit that reads well: "113.8 days", "7.5 hours". @param {number | null | undefined} minutes */
+  function watchedTime (minutes) {
+    if (minutes == null) return '–'
+    const days = minutes / 1_440
+    if (days >= 1) return `${days >= 100 ? Math.round(days).toLocaleString() : days.toFixed(1)} days`
+    const hours = minutes / 60
+    return hours >= 1 ? `${hours.toFixed(1)} hours` : `${minutes} min`
+  }
+  /** @param {number | null | undefined} value */
+  const count = (value) => value != null ? Number(value).toLocaleString() : '–'
+
+  $: statistics = user.statistics?.anime
+  $: figures = [
+    { label: 'Anime', value: count(statistics?.count) },
+    { label: 'Episodes', value: count(statistics?.episodesWatched) },
+    { label: 'Mean Score', value: Helper.formatScore(statistics?.meanScore) ?? '–' },
+    { label: 'Time Watched', value: watchedTime(statistics?.minutesWatched) }
+  ]
+  $: meta = [
+    user.updatedAt ? `Last activity ${since(new Date(user.updatedAt * 1000))}` : null,
+    user.isFollower ? 'Follows you' : null
+  ].filter(Boolean)
+  $: statusBadge = {
+    text: user.status ? Helper.statusName[user.status] : 'Not on List',
+    color: user.status ? statusColorMap[user.status] : null
+  }
+  $: extraBadges = [
+    user.status !== 'COMPLETED' && user.status !== 'PLANNING' && user.progress > 0 ? `Episode ${user.progress}` : null,
+    user.status !== 'CURRENT' && user.score > 0 ? `Score ${Helper.formatListScore(user.score) ?? user.score}` : null
+  ].filter(Boolean)
+
+  onDestroy(() => {
+    clearTimeout(hideTimeout)
+    if ($activePopover === instance) activePopover.set(null)
+  })
 </script>
-<div class='popover h-50 w-50 d-inline-block not-reactive rounded-circle {$$restProps.class}' style={style} use:hover={handleHover} use:focus={(state) => activePopover.set(state ? user.id : null)}>
-  <button class='avatar h-50 w-50 align-items-center justify-content-center p-0 rounded-circle bg-dark-light overflow-hidden pointer not-reactive flex-shrink-0' tabindex='-1' style='border: .3rem solid hsla(var(--dark-color-hsl), 0.9);'>
+<div class='popover face d-inline-block not-reactive rounded-circle {$$restProps.class}' style={style} use:hover={handleHover} use:focus={(state) => activePopover.set(state ? instance : null)}>
+  <button class='avatar face align-items-center justify-content-center p-0 rounded-circle bg-dark-light overflow-hidden pointer not-reactive flex-shrink-0' tabindex='-1' style='border: .2rem solid hsl(var(--dark-color-hsl));'>
     {#if avatar}
       <SmartImage class='w-full h-full cover-img' images={[avatar, `./${getAvatar(user.id)}`]}/>
     {:else}
-      <div class='align-items-center justify-content-center font-weight-bold text-white font-size-16'>{initials(user.name)}</div>
+      <div class='align-items-center justify-content-center font-weight-bold text-white font-size-12'>{initials(user.name)}</div>
     {/if}
     {#if user.isBlocked}
       <div class='position-absolute text-white font-size-8 font-weight-bold blocked-banner' style='top: 40%; left: -34%;'>BLOCKED</div>
     {/if}
   </button>
-  {#if $activePopover === user.id}
-    <div class='popover-container position-absolute top-100 left-0 mw-0 z-5 border rounded-10 overflow-hidden test-remove-later fade-change' style:--theme-base-color={user.options?.profileColor ?? `var(--dark-color)`} in:fadeIn={{ duration: 180 }} out:fadeOut={{ duration: 120 }}>
-      <div class='popover-card'>
-        <div class='position-relative h-140 p-5 d-flex align-items-end'>
+  {#if $activePopover === instance}
+    <!-- A long rectangle under the face: the banner with the person on it, then one line of four figures. It is moved sideways
+         just enough to stay inside the window. -->
+    <div class='popover-container position-absolute z-5' style:--theme-base-color={user.options?.profileColor ?? `var(--dark-color)`} use:clampToViewport={16} in:fadeIn={{ duration: 180 }} out:fadeOut={{ duration: 120 }}>
+      <div class='popover-card overflow-hidden cursor-default'>
+        <div class='head position-relative d-flex align-items-center'>
           {#if user.bannerImage}
-            <SmartImage class='position-absolute h-full w-full cover-img opacity-55 inset-0' images={[user.bannerImage]}/>
+            <SmartImage class='user-banner position-absolute w-full h-full cover-img' images={[user.bannerImage]}/>
           {/if}
-          <div class='top-inner d-flex align-items-end w-full z-2'>
-            <div role='button' class='rounded-circle' class:pointer={user.siteUrl} title={user.siteUrl ? 'Copy link (right-click opens the site)' : undefined} tabindex='-1' use:click={() => copyToClipboard(user.siteUrl, 'the link')} on:contextmenu|preventDefault={() => { if (user.siteUrl) COMMON.openURI(user.siteUrl) }}>
-              <div class='h-80 w-80 rounded-circle overflow-hidden flex-shrink-0' style='border: .4rem solid hsla(var(--gray-color-hsl), 0.15); clip-path: circle(50% at 50% 50%)'>
-                {#if avatar}
-                  <SmartImage class='w-full h-full cover-img' images={[avatar, `./${getAvatar(user.id)}`]}/>
-                {:else}
-                  <div class='w-full h-full d-flex align-items-center justify-content-center font-weight-bold text-white bg-dark-light font-size-22'>{initials(user.name)}</div>
-                {/if}
-                {#if user.isBlocked}
-                  <div class='position-absolute text-white font-size-12 font-weight-bold blocked-banner' style='top: 58%; left: 2%'>BLOCKED</div>
-                {/if}
-              </div>
-            </div>
-            <div class='d-flex flex-column justify-content-center flex-shrink-1 mw-0'>
-              <div class='font-weight-very-bold font-size-26 line-height-1 text-white text-break-word text-truncate'>{user.name}</div>
-              {#if user.isFollower}
-                <div class='font-size-16 text-muted text-break-word text-truncate'>Following You</div>
-              {/if}
-              {#if user.createdAt}
-                <div class='font-size-14 text-muted text-break-word text-truncate'>Joined {capitalize(since(new Date(user.createdAt * 1000)))}</div>
-              {/if}
-              <div class='d-flex flex-column justify-content-center'>
-                <div class='d-flex flex-wrap gap-5 align-items-center'>
-                  <div class='badge text-white px-8 py-2 text-break-word text-truncate'>
-                    {user.status ? Helper.statusName[user.status] : 'Not on List'}
-                  </div>
-                  {#if user.status !== 'COMPLETED' && user.status !== 'PLANNING' && user.progress > 0}
-                    <div class='badge text-white px-8 py-2 text-break-word text-truncate'>
-                      Progress: {user.progress}
-                    </div>
-                  {/if}
-                  {#if user.status !== 'CURRENT' && user.score > 0}
-                    <div class='badge text-white px-8 py-2 text-break-word text-truncate'>
-                      Score: {user.score}
-                    </div>
-                  {/if}
-                </div>
-                {#if user.moderatorRoles}
-                  <div class='d-flex flex-wrap gap-5 align-items-center mt-2'>
-                    {#each user.moderatorRoles as moderatorRole}
-                      <div class='badge text-white font-weight-bold px-8 py-2 text-break-word text-truncate' style='border-color: var(--theme-base-color); background-color: var(--theme-base-color)'>
-                        {capitalize(moderatorRole.replace('_', ' ').toLowerCase())}
-                      </div>
-                    {/each}
-                  </div>
-                {/if}
-              </div>
-            </div>
-            {#if user.donatorBadge && user.donatorBadge !== 'Donator'}
-              <div class='bubble position-absolute rounded-2 py-10 px-20 text-white font-weight-semi-bold font-size-16 text-break-word text-truncate'>
-                {capitalize(user.donatorBadge)}
-              </div>
+          <span class='scrim position-absolute' aria-hidden='true'></span>
+          <div role='button' class='portrait position-relative rounded-circle overflow-hidden flex-shrink-0' class:pointer={user.siteUrl} title={user.siteUrl ? 'Copy link (right-click opens the site)' : undefined} tabindex='-1' use:click={() => copyToClipboard(user.siteUrl, 'the link')} on:contextmenu|preventDefault={() => { if (user.siteUrl) COMMON.openURI(user.siteUrl) }}>
+            {#if avatar}
+              <SmartImage class='w-full h-full cover-img' images={[avatar, `./${getAvatar(user.id)}`]}/>
+            {:else}
+              <div class='w-full h-full d-flex align-items-center justify-content-center font-weight-bold text-white bg-dark-light font-size-22'>{initials(user.name)}</div>
+            {/if}
+            {#if user.isBlocked}
+              <div class='position-absolute text-white font-size-12 font-weight-bold blocked-banner' style='top: 58%; left: 2%'>BLOCKED</div>
             {/if}
           </div>
+          <div class='who position-relative d-flex flex-column mw-0'>
+            <div class='name text-white text-truncate'>{user.name}</div>
+            {#if meta.length}
+              <div class='meta text-truncate'>{meta.join(' · ')}</div>
+            {/if}
+            <div class='badges d-flex flex-wrap align-items-center'>
+              <span class='status-inline text-nowrap' class:tinted={!!statusBadge.color} style:--status-color={statusBadge.color}><span class='status-dot' aria-hidden='true'></span><span>{statusBadge.text}</span></span>
+              {#each extraBadges as badge}
+                <span class='sep' aria-hidden='true'>·</span>
+                <span class='extra text-nowrap'>{badge}</span>
+              {/each}
+              {#each user.moderatorRoles || [] as moderatorRole}
+                <span class='tag role text-nowrap'><span class='status-dot role-dot' aria-hidden='true'></span><span>{capitalize(moderatorRole.replace(/_/g, ' ').toLowerCase())}</span></span>
+              {/each}
+            </div>
+          </div>
+          {#if user.donatorBadge && user.donatorBadge !== 'Donator'}
+            <div class='bubble position-relative ml-auto flex-shrink-0 text-white font-weight-semi-bold text-truncate'>
+              {capitalize(user.donatorBadge)}
+            </div>
+          {/if}
         </div>
-<!--        < html={user.about ?? ''} class='text-white text-wrap pl-20 pr-10 pt-20 font-size-16 overflow-y-auto hm-250' />-->
-        <div class='stats d-flex flex-wrap font-scale-14 text-white w-full justify-content-between'>
-          <div class='text-nowrap'>{user.statistics?.anime?.count ?? '–'} Anime</div>
-          <div class='text-nowrap'>{user.statistics?.anime?.episodesWatched ?? '–'} Episodes</div>
-          <div class='text-nowrap'>{user.statistics?.anime?.meanScore ?? '–'} Mean Score</div>
-          <div class='text-nowrap'>{user.statistics?.anime?.minutesWatched != null ? capitalize(since(new Date(Date.now() - user.statistics.anime.minutesWatched * 60 * 1000)).replace('ago', 'watched')) : '– watched'}</div>
-        </div>
+        <dl class='figures'>
+          {#each figures as figure (figure.label)}
+            <div class='figure'>
+              <dd class='text-white text-nowrap'>{figure.value}</dd>
+              <dt class='text-nowrap'>{figure.label}</dt>
+            </div>
+          {/each}
+        </dl>
       </div>
     </div>
   {/if}
 </div>
 
 <style>
+  /* A friend's face: defaults to 3.2rem for compact rows, or scaled via --face-size in the hero strip. */
+  .face {
+    width: var(--face-size, 3.2rem);
+    height: var(--face-size, 3.2rem);
+  }
   .avatar {
     transition: transform 0.2s ease;
   }
   .avatar:hover {
     transform: translateY(-0.3rem);
   }
-  .popover-container {
-    width: 100%;
-    max-width: 50rem;
-  }
   .popover:focus-visible {
     box-shadow: 0 0 0 .4rem var(--tertiary-color) !important;
   }
+  /* The card hangs under the face with no gap the pointer could fall through on its way down. */
+  .popover-container {
+    top: 100%;
+    left: 0;
+    width: min(48rem, calc(100vw - 4rem));
+    padding-top: .8rem;
+    text-align: left;
+  }
   .popover-card {
-    box-shadow: 0 .8rem 3rem hsla(var(--dark-color-light-hsl), 0.7);
-    background: linear-gradient(var(--theme-base-color, var(--dark-color)), var(--dark-color-very-light));
+    border: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.1);
+    border-radius: 1rem;
+    background: var(--dark-color-light);
+    box-shadow: 0 1.6rem 4rem -1rem hsla(var(--black-color-hsl), 0.75);
   }
-  .top-inner {
-    gap: 1rem;
-    padding: .7rem;
+  /* The banner, darkened from the left where the name is written so the words read over any picture. */
+  .head {
+    gap: 1.6rem;
+    min-height: 11.6rem;
+    padding: 1.6rem 1.8rem;
+    background: var(--theme-base-color, var(--dark-color));
   }
-  .stats {
-    gap: 1.2rem;
-    padding: 1.2rem 1.8rem;
-    border-top: var(--base-border-width) solid hsla(var(--white-color-hsl), 0.04);
+  .head :global(.user-banner) {
+    top: 0;
+    left: 0;
+  }
+  .scrim {
+    inset: 0;
+    background:
+      linear-gradient(90deg, hsla(var(--dark-color-hsl), 0.92) 0%, hsla(var(--dark-color-hsl), 0.78) 45%, hsla(var(--dark-color-hsl), 0.45) 100%),
+      linear-gradient(to top, hsla(var(--dark-color-hsl), 0.55) 0%, transparent 60%);
+  }
+  .portrait {
+    width: 7.6rem;
+    height: 7.6rem;
+    box-shadow: 0 0 0 .3rem hsla(var(--white-color-hsl), 0.14);
+  }
+  .who {
+    flex: 1 1 0;
+    gap: .5rem;
+  }
+  .name {
+    font-size: 2.2rem;
+    font-weight: 800;
+    line-height: 1.15;
+  }
+  .meta {
+    font-size: 1.25rem;
+    line-height: 1.3;
+    color: hsla(var(--white-color-hsl), 0.7);
+  }
+  .badges {
+    gap: .55rem;
+    margin-top: .35rem;
+    font-size: 1.25rem;
+    line-height: 1.3;
+    font-variant-numeric: tabular-nums;
+  }
+  .status-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: .6rem;
+    color: hsla(var(--white-color-hsl), 0.92);
+    font-weight: 500;
+  }
+  .sep {
+    color: hsla(var(--white-color-hsl), 0.35);
+  }
+  .extra {
+    color: hsla(var(--white-color-hsl), 0.72);
+    font-weight: 500;
+  }
+  .status-dot {
+    width: .6rem;
+    height: .6rem;
+    border-radius: 50%;
+    flex: none;
+    background: hsla(var(--white-color-hsl), 0.42);
+  }
+  .status-inline.tinted .status-dot {
+    background: color-mix(in srgb, var(--status-color) 85%, var(--gray-color-light));
+  }
+  .tag.role {
+    display: inline-flex;
+    align-items: center;
+    gap: .5rem;
+    margin-left: .2rem;
+    padding: .2rem .7rem .2rem .55rem;
+    border-radius: var(--base-border-radius, .4rem);
+    background: hsla(var(--dark-color-hsl), 0.6);
+    color: hsla(var(--white-color-hsl), 0.85);
+    font-size: 1.1rem;
+    font-weight: 500;
+    line-height: 1.25;
+  }
+  .tag.role .role-dot {
+    width: .5rem;
+    height: .5rem;
+    background: color-mix(in srgb, var(--theme-base-color) 65%, var(--gray-color-light));
+  }
+  /* Four figures on one line, each a number over its name; they share the width equally and never wrap. */
+  .figures {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    margin: 0;
+    border-top: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.07);
+  }
+  .figure {
+    min-width: 0;
+    padding: 1.2rem 1.4rem 1.3rem;
+    text-align: center;
+  }
+  .figure + .figure {
+    border-left: var(--base-border-width, 1px) solid hsla(var(--white-color-hsl), 0.07);
+  }
+  .figure dd {
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 1.6rem;
+    font-weight: 700;
+    line-height: 1.25;
+    font-variant-numeric: tabular-nums;
+  }
+  .figure dt {
+    margin-top: .3rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 1.05rem;
+    font-weight: 600;
+    letter-spacing: .08em;
+    line-height: 1.3;
+    text-transform: uppercase;
+    color: hsla(var(--white-color-hsl), 0.5);
   }
   .blocked-banner {
     transform: rotate(-45deg);
@@ -160,8 +300,10 @@
     padding: 0.2rem 2rem;
   }
   .bubble {
-    top: 4rem;
-    right: 1.6rem;
+    max-width: 14rem;
+    padding: .7rem 1.4rem;
+    border-radius: .6rem;
+    font-size: 1.3rem;
     animation: bubble-animation 10s linear infinite;
   }
   @keyframes bubble-animation {

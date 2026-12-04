@@ -11,12 +11,14 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { mayLoadExtension } from '../common/modules/extensions/sourceConflict.js'
 
-const on = { extensionsNew: { shiru: { enabled: true }, old: { enabled: true } } }
-const unset = { extensionsNew: { old: { enabled: true } } }
+const on = { releaseIndexUrl: 'https://index.test', extensionsNew: { shiru: { enabled: true }, old: { enabled: true } } }
+const unset = { releaseIndexUrl: 'https://index.test', extensionsNew: { old: { enabled: true } } }
 const off = { extensionsNew: { shiru: { enabled: false }, old: { enabled: true } } }
+const noUrl = { extensionsNew: { old: { enabled: true } } }
 
 assert.equal(mayLoadExtension('old', on), false, 'Shiru on: an extension switched on from before is not loaded')
-assert.equal(mayLoadExtension('old', unset), false, 'Shiru on by default (never switched): not loaded either')
+assert.equal(mayLoadExtension('old', unset), false, 'Shiru on with configured URL: not loaded either')
+assert.equal(mayLoadExtension('old', noUrl), true, 'No built-in URL configured: installed extensions load cleanly')
 assert.equal(mayLoadExtension('old', off), true, 'Shiru off: the others may do what they want (R26)')
 assert.equal(mayLoadExtension('shiru', on), true, "Shiru's own key is not an installed extension")
 

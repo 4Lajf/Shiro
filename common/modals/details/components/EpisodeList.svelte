@@ -56,12 +56,17 @@
 
 <script>
   import { loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents } from '@/modules/torrent.js'
+  import { status as networkStatus } from '@/modules/networking.js'
+  import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
+  import { releaseIndexClient } from '@/modules/seasonal/grab/releaseIndexClient.js'
+  import { warmEpisodeReleases } from '@/modules/seasonal/grab/rankedModal.js'
   import { since, monthDay, matchPhrase, capitalize } from '@/modules/util.js'
   import { click } from '@/modules/lib/click.js'
   import { onMount, onDestroy } from 'svelte'
   import { episodeByAirDate } from '@/modules/extensions/handler.js'
   import { liveAnimeProgress } from '@/modules/anime/animeprogress.js'
-  import { getHash } from '@/modules/anime/animehash.js'
+  import { getHash, animeHashVersion } from '@/modules/anime/animehash.js'
+  import { wrongEpisodeChanged } from '@/modules/library/wrongEpisode.js'
   import { getAniMappings, getMappedEpisodeCount, hasZeroEpisode, durationMap, dueDateOf } from '@/modules/anime/anime.js'
   import { episodeTitle, pickEpisodeTitle, usableEpisodeTitle } from '@/modules/anime/episodeTitle.js'
   import { loadTvmazeEpisodeTitles, TVMAZE_CREDIT } from '@/modules/anime/tvmazeTitles.js'
@@ -340,17 +345,74 @@
     return mobileWaiting
   }
 
+  // Memoize duplicate-title checks per episodeList and episode-hash lookups per torrent membership set
+  // so 1-second download speed ticks do not redo O(N^2) title matching or full hash-history scans.
+  let dupListRef = null
+  let dupCache = new Map()
+  function isDuplicateEpisodeTitle (list, epNum, resolvedTitle) {
+    if (!resolvedTitle || !Array.isArray(list) || !list.length) return false
+    if (list !== dupListRef) {
+      dupListRef = list
+      dupCache = new Map()
+    }
+    const cacheKey = `${epNum}\u0000${resolvedTitle}`
+    if (dupCache.has(cacheKey)) return dupCache.get(cacheKey)
+    let matched = false
+    for (let i = 0; i < list.length; i++) {
+      const ep = list[i]
+      if (ep && ep.episode < epNum && typeof ep.title === 'string' && matchPhrase(ep.title, resolvedTitle, 0.1, true)) {
+        matched = true
+        break
+      }
+    }
+    dupCache.set(cacheKey, matched)
+    return matched
+  }
+
+  $: torrentSetKey = `${$loadedTorrent?.infoHash || ''}|${($stagingTorrents || []).map(t => t?.infoHash || '').join(',')}|${($seedingTorrents || []).map(t => t?.infoHash || '').join(',')}|${($completedTorrents || []).map(t => t?.infoHash || '').join(',')}|h${$animeHashVersion}|w${$wrongEpisodeChanged}`
+  let hashCacheKey = ''
+  let hashCacheMap = new Map()
+  function resolveEpisodeHash (showId, ep, setKey) {
+    if (!showId) return null
+    if (setKey !== hashCacheKey) {
+      hashCacheKey = setKey
+      hashCacheMap = new Map()
+    }
+    const cacheKey = `${showId}:${ep}`
+    if (hashCacheMap.has(cacheKey)) return hashCacheMap.get(cacheKey)
+    const found = getHash(showId, { episode: ep, client: true, batchGuess: true }, false, true)
+    hashCacheMap.set(cacheKey, found)
+    return found
+  }
+
   let renderTick = null
   onMount(() => {
     renderTick = setInterval(() => {
-      if (!mobileList && episodeList?.length > maxEpisodes) renderVisible()
+      if (mobileList || !episodeList?.length || episodeList.length <= maxEpisodes) return
+      if (currentEpisodes.length >= episodeList.length || (container && container.scrollHeight > container.clientHeight && container.clientHeight > 0)) return
+      renderVisible()
     }, 100)
   })
+
+  let hoverWarmTimer = null
+  function scheduleHoverWarm (episode, unreleased) {
+    clearTimeout(hoverWarmTimer)
+    if (unreleased || !media?.id || episode < 1 || $networkStatus === 'offline' || !shiruSourceEnabled()) return
+    const showId = media.id
+    hoverWarmTimer = setTimeout(() => {
+      warmEpisodeReleases({ client: releaseIndexClient(), anilistId: showId, episode, full: false })
+    }, 120)
+  }
+  function cancelHoverWarm () {
+    clearTimeout(hoverWarmTimer)
+    hoverWarmTimer = null
+  }
 
   onDestroy(() => {
     // The list is re-created on every show open: a timer left running keeps waking 10 times a second and holds the old list alive.
     clearInterval(renderTick)
     renderTick = null
+    cancelHoverWarm()
     mobileWaiting = null
     episodeList = []
     episodeLoad = null
@@ -381,11 +443,11 @@
             {@const target = userProgress + 1 === (episode + (zeroEpisode ? 1 : 0))}
             {@const hasFiller = filler?.filler || filler?.recap}
             {@const progress = !watched && ($animeProgress?.[episode] ?? 0)}
-            {@const resolvedTitle = (isSpoiler && ['strict', 'hermit'].includes($settings.spoilers)) || episodeList.filter((ep) => ep.episode < episode).some((ep) => matchPhrase(ep.title, title, 0.1, true)) ? null : title}
+            {@const resolvedTitle = (isSpoiler && ['strict', 'hermit'].includes($settings.spoilers)) || isDuplicateEpisodeTitle(episodeList, episode, title) ? null : title}
             {@const largeCard = image}
-            {@const resolvedHash = ($completedTorrents || $seedingTorrents || $stagingTorrents || $loadedTorrent) && getHash(media?.id, { episode, client: true, batchGuess: true }, false, true)}
+            {@const resolvedHash = resolveEpisodeHash(media?.id, episode, torrentSetKey)}
             <div class='w-full content-visibility-auto scale my-20' class:load-in={!loadScroll} class:opacity-half={completed} class:scale-target={target} class:px-20={!target} class:px-10={target} class:h-150={!SUPPORTS.isAndroid && largeCard} class:h-165={SUPPORTS.isAndroid && largeCard}>
-              <div role='button' tabindex='0' class='episode-card rounded-2 w-full h-full overflow-hidden d-flex flex-xsm-column flex-row position-relative {unreleased ? `unreleased not-allowed` : `pointer`}' class:not-reactive={!$reactive} class:smallCard={!largeCard} class:android={SUPPORTS.isAndroid}  class:border={hasFiller} class:bg-black={completed} class:border-secondary={hasFiller} class:bg-dark-light={!completed && !target} class:bg-dark-very-light={!completed && target} use:click={() => play(media, episode)} on:contextmenu|preventDefault={() => play(media, episode, true)}>
+              <div role='button' tabindex='0' class='episode-card rounded-2 w-full h-full overflow-hidden d-flex flex-xsm-column flex-row position-relative {unreleased ? `unreleased not-allowed` : `pointer`}' class:not-reactive={!$reactive} class:smallCard={!largeCard} class:android={SUPPORTS.isAndroid}  class:border={hasFiller} class:bg-black={completed} class:border-secondary={hasFiller} class:bg-dark-light={!completed && !target} class:bg-dark-very-light={!completed && target} use:click={() => play(media, episode)} on:contextmenu|preventDefault={() => play(media, episode, true)} on:pointerenter={() => scheduleHoverWarm(episode, unreleased)} on:pointerleave={cancelHoverWarm}>
                 <div class='unreleased-overlay position-absolute top-0 left-0 right-0 h-full pointer-events-none rounded-2' class:d-none={!unreleased}/>
                 {#if image}
                   <div class='d-flex'>
@@ -436,10 +498,10 @@
                       <div class='progress-bar' style='width: {progress}%'/>
                     </div>
                   {/if}
-                  <div class='font-size-12 overflow-hidden {(!completed && !progress) || !dubAiring ? `line-3 line-sm-4` : `line-2 line-sm-3`}' class:text-spoiler={!unreleased && isSpoiler && ['moderate', 'strict', 'hermit'].includes($settings.spoilers)} class:mb-10={!largeCard} class:summary={unreleased} class:font-weight-bold={unreleased}>
+                  <div class='ep-summary font-size-12 overflow-hidden {(!completed && !progress) || !dubAiring ? `line-3 line-sm-4` : `line-2 line-sm-3`}' class:text-spoiler={!unreleased && isSpoiler && ['moderate', 'strict', 'hermit'].includes($settings.spoilers)} class:mb-10={!largeCard} class:summary={unreleased} class:font-weight-bold={unreleased}>
                     {summary?.replace(/\s*\(?source:\s*[\s\S]+?\)?$/i, '') || ''}
                   </div>
-                  <div class='font-size-12 mt-auto' class:mb-5={dubAiring} class:mb-10={!dubAiring}>
+                  <div class='ep-date font-size-12 mt-auto' class:mb-5={dubAiring} class:mb-10={!dubAiring}>
                     {#if dubAiring}
                       <div class='d-flex flex-row date-row'>
                         <div class='mr-5 py-5 px-10 text-dark text-nowrap rounded-top rounded-left font-weight-bold' class:lg-label={image} class:bg-danger={dubAiring.delayed} class:bg-senary={!dubAiring.delayed}>
@@ -614,5 +676,17 @@
     .scale-target:hover, .scale-target:focus {
       transform: scale(1.005) !important;
     }
+  }
+  /*
+   * The summary and air-date line are readable on every touch screen (a phone held sideways, a tablet) and from the sofa on a TV,
+   * not only on a phone held upright; three summary lines still fit the card (review of 4 Dec).
+   */
+  @media (pointer: coarse) {
+    .ep-summary { font-size: 1.4rem !important; }
+    .ep-date { font-size: 1.3rem !important; }
+  }
+  :global(:root.tv) .ep-summary, :global(:root.tv) .ep-date { font-size: 1.4rem !important; }
+  @media (hover: none) and (pointer: none) {
+    .ep-summary, .ep-date { font-size: 1.4rem !important; }
   }
 </style>

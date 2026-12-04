@@ -14,20 +14,26 @@ export { TVMAZE_CREDIT } from '@/modules/anime/tvmazeEpisodes.js'
 
 // TVmaze allows 20 calls per 10 s per address.
 const limiter = new Bottleneck({ maxConcurrent: 2, minTime: 500 })
-const limitedFetch = (url) => limiter.schedule(() => fetch(url))
+const limitedFetch = (url) => limiter.schedule(() => fetch(url, { signal: AbortSignal.timeout(10_000) }))
 
 const HOUR = 60 * 60 * 1000
+const IN_HAND_MAX = 200
 const key = (anilistId) => `tvmaze:${anilistId}`
 /** Titles in hand, by AniList id: cards read these without a request or a cache copy. */
 const inHand = new Map()
 const pending = new Map()
+function setInHand (anilistId, titles) {
+  inHand.delete(anilistId)
+  inHand.set(anilistId, titles)
+  if (inHand.size > IN_HAND_MAX) inHand.delete(inHand.keys().next().value)
+}
 
 /** The titles in hand now, without a request: what cards read, so a page of cards never asks one show per card. */
 export function tvmazeEpisodeTitles (anilistId) {
   if (!anilistId) return null
   if (inHand.has(anilistId)) return inHand.get(anilistId)
   const titles = cache.peekEntry(caches.QUERY_EPISODES, key(anilistId))?.titles || null
-  if (titles) inHand.set(anilistId, titles)
+  if (titles) setInHand(anilistId, titles)
   return titles
 }
 
@@ -45,17 +51,29 @@ export async function loadTvmazeEpisodeTitles (anilistId, anizip, { waitMs = TVM
   // cachedEntry answers with a Promise (or null on a miss): awaited, so a miss is a miss and a hit carries its titles.
   const fresh = await cache.cachedEntry(caches.QUERY_EPISODES, key(anilistId), status.value === 'offline')
   if (fresh) {
-    inHand.set(anilistId, fresh.titles || {})
+    setInHand(anilistId, fresh.titles || {})
     return fresh.titles || {}
   }
   if (status.value === 'offline') return tvmazeEpisodeTitles(anilistId)
   if (!pending.has(anilistId)) {
     const stale = cache.peekEntry(caches.QUERY_EPISODES, key(anilistId))
     const airing = cache.getMedia?.(anilistId)?.status === 'RELEASING'
-    const read = fetchTvmazeTitles({ fetch: limitedFetch, anizip, show: stale?.show || null })
+    const fetchWithFallback = async () => {
+      try {
+        return await fetchTvmazeTitles({ fetch: limitedFetch, anizip, show: stale?.show || null })
+      } catch (err) {
+        // If a stored TVmaze show id started returning 404, drop it and re-look-up the show once.
+        if (stale?.show && /HTTP 404/.test(String(err?.message || ''))) {
+          return await fetchTvmazeTitles({ fetch: limitedFetch, anizip, show: null })
+        }
+        throw err
+      }
+    }
+    const read = fetchWithFallback()
       .then(async (doc) => {
-        await cache.cacheEntry(caches.QUERY_EPISODES, key(anilistId), {}, doc, Date.now() + (airing ? 12 : 7 * 24) * HOUR)
-        inHand.set(anilistId, doc.titles)
+        const ttl = !doc.show ? 6 * HOUR : (airing ? 12 : 7 * 24) * HOUR
+        await cache.cacheEntry(caches.QUERY_EPISODES, key(anilistId), { mappings: true }, doc, Date.now() + ttl)
+        setInHand(anilistId, doc.titles)
         return doc.titles
       })
       .catch((error) => {

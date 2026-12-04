@@ -3,11 +3,12 @@
   import NavItem from '@/components/navigation/components/NavItem.svelte'
   import NavLink from '@/components/navigation/components/NavLink.svelte'
   import NavBar from '@/components/navigation/components/NavBar.svelte'
-  import { page, drawerOpen } from '@/modules/navigation.js'
+  import { page, modal, drawerOpen, homeHeroOverlay } from '@/modules/navigation.js'
   import { ELECTRON, COMMON } from '@/modules/bridge.js'
   import { fadeIn, fadeOut } from '@/modules/util.js'
   import { ChevronLeft, ChevronRight } from 'lucide-svelte'
   import { settings } from '@/modules/settings.js'
+  import { SUPPORTS } from '@/modules/support.js'
   import { status } from '@/modules/networking.js'
   import { click } from '@/modules/lib/click.js'
   import { writable } from 'simple-store-svelte'
@@ -46,13 +47,26 @@
   function closeDrawer() {
     drawerOpen.set(false)
   }
+
+  /** @type {HTMLElement} */
+  let drawerEl
+  // The More menu closes with the focus inside it (Back, or an item picked with a TV remote): the focus goes back to More, not to
+  // nothing (TV walk of 3 Dec).
+  $: if (!$drawerOpen && drawerEl?.contains(document.activeElement)) /** @type {HTMLElement | null} */ (document.querySelector('.sidebar .more-button .nav-link'))?.focus({ preventScroll: true })
+
+  $: hasModal = !!($modal && Object.keys($modal).length)
+  $: transparentRail = $homeHeroOverlay && $page === page.HOME && !hasModal && !$drawerOpen
 </script>
 
-<div class='sidebar z-80 d-md-block' style='height: calc(100% - var(--safe-area-bottom)) !important' class:animated={$settings.expandingSidebar} class:open={$drawerOpen && $settings.expandingSidebar}>
-  <div class='z--1 pointer-events-none h-full bg-dark position-absolute' style='width: var(--sidebar-width)'/>
+<!-- Escape closes the More menu, as it closes every other window (a remote or keyboard whose Back sends Escape was kept in it). -->
+<svelte:window on:keydown|capture={(e) => { if ($drawerOpen && e.key === 'Escape') { e.stopImmediatePropagation(); closeDrawer() } }} />
+<div class='sidebar z-80 d-md-block' style='height: calc(100% - var(--safe-area-bottom)) !important' class:transparent-rail={transparentRail} class:animated={$settings.expandingSidebar} class:open={$drawerOpen && $settings.expandingSidebar}>
+  <div class='sidebar-solid-bg z--1 pointer-events-none h-full bg-dark position-absolute' style='width: var(--sidebar-width)'/>
   <div class='sidebar-overlay z--1 pointer-events-none h-full position-absolute' class:animated={$settings.expandingSidebar} />
-  <div class='sidebar-menu h-full d-flex flex-column m-0 pb-5 animate' class:br-10={!$settings.expandingSidebar}>
+  <div class='sidebar-menu h-full d-flex flex-column m-0 pb-5 animate' class:br-10={!$settings.expandingSidebar && !transparentRail}>
     <div class='w-50 top-0 flex-shrink-0 pointer-events-none {_status?.match(/offline/i) ? `h-25` : `${COMMON.getPlatformInfo().platform === `darwin` && !fullScreen ? `h-25` : `h-0`}`}' class:status-transition={statusTransition}/>
+    <!-- A phone, tablet or TV has its own Back key (navigation.js onBackButton): the window's history arrows are left out there. -->
+    {#if !SUPPORTS.isAndroid}
     <div class='d-flex justify-content-center z-102' style='width: var(--sidebar-width); margin-top: 1rem !important'>
       <NavLink sidebar={true} center={false} click={goBack} class={`h-auto w-30 ${$canGoBack ? 'active' : ''}`} css='rounded-left-block p-0 m-0'>
         <ChevronLeft size={'2.5rem'} class='flex-shrink-0 rounded m-0' strokeWidth='2.5' />
@@ -61,6 +75,7 @@
         <ChevronRight size={'2.5rem'} class='flex-shrink-0 rounded m-0' strokeWidth='2.5' />
       </NavLink>
     </div>
+    {/if}
     <div class='d-flex flex-column align-items-center' style='width: var(--sidebar-width)'>
       <img src='./icon_filled.png' tabindex='-1' class='w-50 h-50 m-10 pointer d-sm-h-none p-5' alt='ico' use:click={() => page.navigateTo(page.HOME)} />
     </div>
@@ -69,7 +84,7 @@
 </div>
 
 {#if $drawerOpen}<div class='drawer-backdrop position-fixed inset-0 z-100 pointer-events-none d-none d-md-block' class:z-79={!$settings.expandingSidebar} in:fadeIn={{ y: 0, startScale: 1, duration: 200 }} out:fadeOut={{ y: 0, endScale: 1, duration: 150 }} />{/if}
-<div class='drawer position-fixed left-0 bottom-0 mb-navigation-safe-area z-100 bg-very-dark d-none d-md-block' class:open={$drawerOpen} class:expanding={$settings.expandingSidebar} class:z-79={!$settings.expandingSidebar} class:bt-10={!$settings.expandingSidebar} class:br-10={!$settings.expandingSidebar} role='dialog' aria-label='More'>
+<div bind:this={drawerEl} class='drawer position-fixed left-0 bottom-0 mb-navigation-safe-area z-100 bg-very-dark d-none d-md-block' class:open={$drawerOpen} class:expanding={$settings.expandingSidebar} class:z-79={!$settings.expandingSidebar} class:bt-10={!$settings.expandingSidebar} class:br-10={!$settings.expandingSidebar} role='dialog' aria-label='More'>
   <div class='drawer-handle position-absolute pointer' tabindex='-1' class:d-none={$settings.expandingSidebar} use:click={closeDrawer} on:pointerdown={closeDrawer} />
   <div class='overflow-y-auto vh-60'>
     {#each $drawerItems as item (item)}
@@ -91,10 +106,33 @@
   .sidebar.animated:not(.open):hover {
     width: 22rem;
   }
+  .sidebar-solid-bg {
+    opacity: 1;
+    transition: opacity .24s ease;
+  }
+  .sidebar.transparent-rail .sidebar-solid-bg {
+    opacity: 0;
+  }
   .sidebar-overlay {
     width: var(--sidebar-width);
     background: var(--sidebar-gradient);
     backdrop-filter: blur(2px);
+    transition: background .24s ease;
+  }
+  .sidebar.transparent-rail:not(:hover) .sidebar-overlay {
+    background: linear-gradient(90deg, hsla(var(--dark-color-hsl), 0.64) 0%, hsla(var(--dark-color-hsl), 0.26) 76%, hsla(var(--dark-color-hsl), 0) 100%);
+    backdrop-filter: none;
+  }
+  .sidebar.transparent-rail :global(.nav-link-text),
+  .sidebar.transparent-rail :global(.nav-link > span:not(.nav-link-text)) {
+    text-shadow: 0 1px 6px hsla(var(--black-color-hsl), 0.78);
+  }
+  .sidebar :global(.nav-link-text:not(.active)),
+  .sidebar :global(.nav-link > .inactive) {
+    color: hsla(var(--white-color-hsl), 0.7) !important;
+  }
+  .sidebar :global(.more-icon:not(.active):not(.open) span) {
+    background: hsla(var(--white-color-hsl), 0.7);
   }
   .sidebar.animated:hover .sidebar-overlay,
   .sidebar.animated.open .sidebar-overlay {
@@ -125,6 +163,15 @@
   .drawer-backdrop { background: hsla(var(--black-color-hsl), .45); }
   .drawer.expanding.open { transform: translateY(0); }
   .drawer.open { transform: translateX(0); }
+  /* A TV remote closes the menu with Back: the grab handle, there for a finger, only looked like a scrollbar. */
+  :global(:root.tv) .drawer-handle { display: none; }
+  /* A TV: the More menu has its own dark fill, so its names stay clear over a bright banner behind it. */
+  :global(:root.tv) .drawer.expanding { background: hsla(var(--dark-color-very-dim-hsl), 0.94) !important; }
+  @media (hover: none) and (pointer: none) {
+    .drawer-handle { display: none; }
+  }
+  /* Closed, the drawer is out of reach too: the arrow keys skip hidden controls, and took the off-screen Settings (TV walk of 3 Dec). */
+  .drawer:not(.open) { visibility: hidden; transition: transform .38s cubic-bezier(.32, .72, 0, 1), visibility 0s linear .38s; }
 
   @media (min-width: 769px) {
     .sidebar::after {

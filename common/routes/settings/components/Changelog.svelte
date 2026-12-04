@@ -53,6 +53,17 @@
     }
   }
 
+  const releaseTagCache = new Map()
+  const releaseTagInFlight = new Map()
+  const RELEASE_TAG_TTL_MS = 15 * 60_000
+  const RELEASE_TAG_MISS_TTL_MS = 10 * 60_000
+  const RELEASE_TAG_CACHE_MAX = 50
+  function cacheReleaseTag(tag, entry) {
+    releaseTagCache.delete(tag)
+    releaseTagCache.set(tag, { at: Date.now(), entry })
+    if (releaseTagCache.size > RELEASE_TAG_CACHE_MAX) releaseTagCache.delete(releaseTagCache.keys().next().value)
+  }
+
   /**
    * Fetches a single release entry directly by its version tag.
    * Used as a fallback when the releases feed has not yet reflected the latest release.
@@ -61,15 +72,30 @@
    * @returns {Promise<Object|null>} Mapped release entry or null on failure
    */
   export async function getReleaseByTag(version) {
-    try {
-      const response = await fetch(`https://api.github.com/repos/4Lajf/Shiru/releases/tags/v${semver.valid(version)?.replace(/^v/, '') ?? version}`)
-      if (!response.ok) return null
-      const [entry] = mapLogs([await response.json()])
-      return entry
-    } catch (error) {
-      debug('Failed to fetch release by tag', error)
-      return null
-    }
+    const tag = `v${semver.valid(version)?.replace(/^v/, '') ?? version}`
+    const hit = releaseTagCache.get(tag)
+    if (hit && Date.now() - hit.at < (hit.entry ? RELEASE_TAG_TTL_MS : RELEASE_TAG_MISS_TTL_MS)) return hit.entry
+    if (releaseTagInFlight.has(tag)) return releaseTagInFlight.get(tag)
+    const job = (async () => {
+      try {
+        const response = await fetch(`https://api.github.com/repos/4Lajf/Shiru/releases/tags/${encodeURIComponent(tag)}`, { signal: AbortSignal.timeout(10_000) })
+        if (response.status === 404) {
+          cacheReleaseTag(tag, null)
+          return null
+        }
+        if (!response.ok) return null
+        const [entry] = mapLogs([await response.json()])
+        cacheReleaseTag(tag, entry || null)
+        return entry || null
+      } catch (error) {
+        debug('Failed to fetch release by tag', error)
+        return null
+      } finally {
+        releaseTagInFlight.delete(tag)
+      }
+    })()
+    releaseTagInFlight.set(tag, job)
+    return job
   }
 
   /**
@@ -163,6 +189,10 @@
 <div class='changelog {$$restProps.class}' tabindex='-1' use:click={hrefListener}>{@html sanitize(body)}</div>
 
 <style>
+  .changelog {
+    white-space: normal;
+  }
+
   .changelog :global(a) {
     -webkit-user-drag: none;
     color: var(--tertiary-color);

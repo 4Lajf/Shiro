@@ -1,0 +1,1159 @@
+/**
+ * Embedded local index HTTP server for Shiru (runs inside Electron's main process).
+ *
+ * - Serves pre-indexed seed episodes (< 5 ms via O(1) byte-offset lookup) and disk-cached builds.
+ * - Delegates cache misses to the installed extension's sandboxed Web Worker via `buildMiss`
+ *   so untrusted extension code never executes in the Electron main process.
+ * - Supports safe Tailscale exposure: binds to `127.0.0.1` + detected Tailscale IPv4 (100.64.0.0/10)
+ *   without exposing the port on public Wi-Fi, or `0.0.0.0` when `exposeMode === 'lan'`.
+ * - Contains zero hardcoded remote source or tracker domains; all seed/tracker URLs flow from
+ *   the installed extension's configured sources manifest.
+ */
+import http from 'node:http'
+import fs from 'node:fs'
+import path from 'node:path'
+import zlib from 'node:zlib'
+import { openSeedStore, importSeed, normalizeSeedUrl } from './seedStore.js'
+import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls } from './network.js'
+
+const ANILIST_ENDPOINT = 'https://graphql.anilist.co'
+const ANILIST_MEDIA_QUERY = `query ($id: Int) {
+  Media(id: $id, type: ANIME) {
+    id idMal episodes duration format status
+    title { romaji english native userPreferred }
+    synonyms
+    nextAiringEpisode { episode airingAt }
+    relations { edges { relationType node { id format episodes title { romaji english native userPreferred } } } }
+  }
+}`
+const ANILIST_AIRING_SCHEDULE_QUERY = `query ($page: Int, $perPage: Int, $from: Int, $to: Int) {
+  Page(page: $page, perPage: $perPage) {
+    pageInfo { hasNextPage }
+    airingSchedules(airingAt_greater: $from, airingAt_lesser: $to, sort: TIME) {
+      airingAt
+      episode
+      media {
+        id idMal episodes duration format status genres
+        title { romaji english native userPreferred }
+        synonyms
+        nextAiringEpisode { episode airingAt }
+        relations { edges { relationType node { id format episodes title { romaji english native userPreferred } } } }
+      }
+    }
+  }
+}`
+
+async function queryAniList (query, variables, fetchImpl = fetch, state = null, nowFn = Date.now) {
+  if (state && nowFn() < state.blockedUntil) {
+    const err = new Error('AniList HTTP 429 (cooldown)')
+    err.status = 429
+    throw err
+  }
+  const res = await fetchImpl(ANILIST_ENDPOINT, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({ query, variables }),
+    signal: AbortSignal.timeout(15_000)
+  })
+  if (res.status === 429 && state) {
+    const after = Number(res.headers?.get?.('retry-after'))
+    state.blockedUntil = nowFn() + ((Number.isFinite(after) && after > 0 ? Math.min(after, 300) : 60) + 1) * 1000
+  }
+  if (!res.ok) {
+    const err = new Error(`AniList HTTP ${res.status}`)
+    err.status = res.status
+    throw err
+  }
+  const body = await res.json()
+  if ((Array.isArray(body?.errors) && body.errors.length) || !body?.data) {
+    const err = new Error(body?.errors?.[0]?.message || 'AniList GraphQL error')
+    err.status = body?.errors?.[0]?.status || res.status
+    throw err
+  }
+  return body.data
+}
+
+/**
+ * Fetch remote `sources.json` metadata (`seedUrl`, `seedMetaUrl`, `trackers`) dynamically from
+ * the extension's configured `sourcesUrl`.
+ * @param {string} sourcesUrl
+ * @param {typeof fetch} [fetchImpl]
+ */
+export async function fetchManifestMetadata (sourcesUrl, fetchImpl = fetch) {
+  const safeUrl = normalizeSeedUrl(sourcesUrl)
+  if (!safeUrl) return { seedUrl: '', seedMetaUrl: '', trackers: [] }
+  const res = await fetchImpl(safeUrl, { signal: AbortSignal.timeout(15_000) })
+  if (!res.ok) throw new Error(`Sources manifest HTTP ${res.status}`)
+  const body = await res.json()
+  const seedUrl = normalizeSeedUrl(body?.seedUrl || '')
+  const seedMetaUrl = normalizeSeedUrl(body?.seedMetaUrl || '')
+  const trackers = Array.isArray(body?.trackers)
+    ? body.trackers.map((t) => String(t || '').trim()).filter((t) => /^(?:udp|https?|wss?):\/\/[^\s]{3,240}$/i.test(t))
+    : []
+  return { seedUrl, seedMetaUrl, trackers }
+}
+
+/**
+ * Create an embedded local index HTTP server.
+ * @param {{
+ *   dataDir: string,
+ *   seedDir: string,
+ *   port?: number,
+ *   exposeMode?: 'local' | 'tailscale' | 'lan',
+ *   sourcesUrl?: string,
+ *   siteName?: string,
+ *   autoCatchup?: boolean,
+ *   refreshMinutes?: number,
+ *   catchupMaxDays?: number,
+ *   catchupMaxPages?: number,
+ *   recheckWindowHours?: number,
+ *   recheckMinAgeHours?: number,
+ *   yieldMs?: number,
+ *   getExtensionSnapshot?: () => { manifest?: object | null, code?: string | null, indexSetting?: string } | null,
+ *   buildMiss?: (req: { anilistId: number, episode: number, media?: any, resolution?: string, fresh?: boolean, onProgress?: Function, onPartial?: Function }) => Promise<any>,
+ *   resolveMedia?: (id: number) => Promise<any>,
+ *   detectNetwork?: () => ReturnType<typeof detectNetworkAddresses>,
+ *   fetchImpl?: typeof fetch,
+ *   nowFn?: () => number,
+ *   onStatusChange?: (status: any) => void,
+ *   log?: (...args: any[]) => void
+ * }} opts
+ */
+export function createEmbeddedLocalIndexServer (opts) {
+  const dataDir = path.resolve(opts.dataDir)
+  const seedDir = path.resolve(opts.seedDir)
+  fs.mkdirSync(dataDir, { recursive: true })
+  fs.mkdirSync(seedDir, { recursive: true })
+
+  let port = sanitizePort(opts.port, 8787)
+  let exposeMode = sanitizeExposeMode(opts.exposeMode)
+  let sourcesUrl = normalizeSeedUrl(opts.sourcesUrl || '')
+  const siteName = String(opts.siteName || 'Shiru Local Index').trim()
+  const autoCatchup = opts.autoCatchup !== false
+  const refreshMinutes = opts.refreshMinutes !== undefined ? Number(opts.refreshMinutes) : 3
+  const catchupMaxDays = Math.max(1, Number(opts.catchupMaxDays ?? 30))
+  const catchupMaxPages = Math.max(1, Number(opts.catchupMaxPages ?? 20))
+  const hotWindowHours = Math.max(0, Number(opts.hotWindowHours ?? 4))
+  const emptyRetryMinutes = Math.max(1, Number(opts.emptyRetryMinutes ?? 5))
+  const hotRecheckMinutes = Math.max(5, Number(opts.hotRecheckMinutes ?? 45))
+  const recheckWindowHours = Math.max(0, Number(opts.recheckWindowHours ?? 48))
+  const recheckMinAgeHours = Math.max(1, Number(opts.recheckMinAgeHours ?? 6))
+  const staleAiringHours = Math.max(1, Number(opts.staleAiringHours ?? 24))
+  const staleFinishedDays = Math.max(1, Number(opts.staleFinishedDays ?? 14))
+  const yieldMs = opts.yieldMs !== undefined ? Math.max(0, Number(opts.yieldMs)) : 350
+  const fetchImpl = opts.fetchImpl || fetch
+  const nowFn = opts.nowFn || (() => Date.now())
+  const detectNetwork = opts.detectNetwork || detectNetworkAddresses
+  const log = opts.log || (() => {})
+
+  const seedStore = openSeedStore(seedDir)
+  let seedImporting = false
+  let importAbort = null
+  let importProgress = null
+  let manifestTrackers = []
+  let manifestTrackersAt = 0
+
+  const catchupStatePath = path.join(dataDir, 'catchup-state.json')
+  function loadCatchupState () {
+    try {
+      if (fs.existsSync(catchupStatePath)) {
+        const parsed = JSON.parse(fs.readFileSync(catchupStatePath, 'utf8'))
+        if (parsed && typeof parsed === 'object') {
+          return {
+            lastCatchupAt: Number(parsed.lastCatchupAt) || 0,
+            lastCatchupRunAt: parsed.lastCatchupRunAt || null,
+            caughtUpTotal: Number(parsed.caughtUpTotal) || 0
+          }
+        }
+      }
+    } catch {}
+    return { lastCatchupAt: 0, lastCatchupRunAt: null, caughtUpTotal: 0 }
+  }
+  function saveCatchupState (state) {
+    try {
+      const tmp = `${catchupStatePath}.tmp.${process.pid}`
+      fs.writeFileSync(tmp, JSON.stringify(state, null, 2) + '\n')
+      fs.renameSync(tmp, catchupStatePath)
+    } catch {}
+  }
+  const catchupState = loadCatchupState()
+  let catchupRunning = false
+  let catchupPending = 0
+
+  const mem = new Map()
+  const mediaCache = new Map()
+  const inflight = new Map()
+  const inflightSubs = new Map()
+  const lastRevalidateAt = new Map()
+  const anilistState = { blockedUntil: 0 }
+  /** @type {Map<string, { id: number, ep: number, airingAt: number, media: any }>} */
+  const recentScheduled = new Map()
+  let lastFullRecheckDiscoveryAt = 0
+  const FULL_RECHECK_DISCOVERY_MS = 30 * 60_000
+  const queue = []
+  let queueRunning = false
+  let catchupStartTimer = null
+  let catchupInterval = null
+  let tailscaleWatchTimer = null
+  const recentEvents = []
+
+  let running = false
+  let boundPort = port
+  let portInUse = false
+  let lastError = null
+  /** @type {http.Server[]} */
+  let servers = []
+  let tailscaleServer = null
+  let attachedTailscaleIp = null
+
+  const stats = {
+    startedAt: null,
+    cachedFiles: 0,
+    seedEpisodes: seedStore.count,
+    builtCount: 0,
+    memHits: 0,
+    diskHits: 0,
+    seedHits: 0,
+    misses: 0
+  }
+
+  function rankFilePath (id, ep) {
+    return path.join(dataDir, 'anilist', String(id), `${ep}.rank.json.gz`)
+  }
+
+  function countDiskFiles () {
+    let n = 0
+    const root = path.join(dataDir, 'anilist')
+    if (!fs.existsSync(root)) return 0
+    for (const d of fs.readdirSync(root, { withFileTypes: true })) {
+      if (!d.isDirectory()) continue
+      for (const f of fs.readdirSync(path.join(root, d.name))) {
+        if (f.endsWith('.rank.json.gz')) n++
+      }
+    }
+    return n
+  }
+  stats.cachedFiles = countDiskFiles()
+
+  async function refreshManifestTrackers () {
+    if (!sourcesUrl) return
+    if (Date.now() - manifestTrackersAt < 10 * 60_000) return
+    manifestTrackersAt = Date.now()
+    try {
+      const meta = await fetchManifestMetadata(sourcesUrl, fetchImpl)
+      if (meta.trackers.length) manifestTrackers = meta.trackers
+    } catch {}
+  }
+
+  function getStatus () {
+    const net = detectNetwork()
+    const tailscaleAttached = exposeMode === 'lan'
+      ? (running && !!net.tailscaleIp)
+      : (running && exposeMode === 'tailscale' && !!attachedTailscaleIp && attachedTailscaleIp === net.tailscaleIp)
+    const urls = buildServerUrls({
+      port: running ? boundPort : port,
+      tailscaleIp: net.tailscaleIp,
+      lanIp: net.lanIp,
+      exposeMode,
+      tailscaleAttached
+    })
+    return {
+      running,
+      port: running ? boundPort : port,
+      exposeMode,
+      localUrl: urls.localUrl,
+      tailscaleIp: net.tailscaleIp,
+      tailscaleInterface: net.tailscaleInterface,
+      tailscaleUrl: net.tailscaleIp ? `http://${net.tailscaleIp}:${running ? boundPort : port}` : null,
+      tailscaleAttached,
+      lanIp: net.lanIp,
+      lanUrl: urls.lanUrl,
+      seedReady: seedStore.ready,
+      seedImporting,
+      seedEpisodes: seedStore.count,
+      seedMeta: seedStore.meta || null,
+      importProgress,
+      cachedFiles: stats.cachedFiles,
+      builtCount: stats.builtCount,
+      memHits: stats.memHits,
+      diskHits: stats.diskHits,
+      seedHits: stats.seedHits,
+      misses: stats.misses,
+      portInUse,
+      lastError,
+      catchup: {
+        enabled: autoCatchup,
+        running: catchupRunning,
+        pending: catchupPending,
+        lastCatchupAt: catchupState.lastCatchupAt ? new Date(catchupState.lastCatchupAt * 1000).toISOString() : null,
+        lastCatchupRunAt: catchupState.lastCatchupRunAt,
+        caughtUpTotal: catchupState.caughtUpTotal
+      }
+    }
+  }
+
+  function emitStatus () {
+    try { opts.onStatusChange?.(getStatus()) } catch {}
+  }
+
+  function readCached (id, ep) {
+    const key = `${id}:${ep}`
+    const hit = mem.get(key)
+    if (hit) {
+      // Refresh LRU recency on hit so hot episodes are not evicted ahead of cold ones.
+      mem.delete(key)
+      mem.set(key, hit)
+      stats.memHits++
+      return hit
+    }
+    const file = rankFilePath(id, ep)
+    if (fs.existsSync(file)) {
+      try {
+        const gz = fs.readFileSync(file)
+        const json = zlib.gunzipSync(gz).toString('utf8')
+        const entry = { json, gz, builtAt: fs.statSync(file).mtime.toISOString(), cacheSource: 'hit' }
+        mem.set(key, entry)
+        if (mem.size > 500) mem.delete(mem.keys().next().value)
+        stats.diskHits++
+        return entry
+      } catch {}
+    }
+    if (seedStore.ready) {
+      const payload = seedStore.getRankPayload(id, ep, { trackers: manifestTrackers })
+      if (payload) {
+        const wrapped = { ...payload, anilistId: id, episode: ep, builtAt: payload.seededAt || new Date().toISOString() }
+        const json = JSON.stringify(wrapped)
+        const gz = zlib.gzipSync(Buffer.from(json, 'utf8'))
+        const entry = { json, gz, builtAt: wrapped.builtAt, cacheSource: 'seed' }
+        mem.set(key, entry)
+        if (mem.size > 500) mem.delete(mem.keys().next().value)
+        stats.seedHits++
+        return entry
+      }
+    }
+    stats.misses++
+    return null
+  }
+
+  function writeCached (id, ep, payload) {
+    const wrapped = {
+      ...payload,
+      anilistId: id,
+      episode: ep,
+      builtAt: new Date(nowFn()).toISOString()
+    }
+    const json = JSON.stringify(wrapped)
+    const gz = zlib.gzipSync(Buffer.from(json, 'utf8'))
+    const file = rankFilePath(id, ep)
+    const existed = fs.existsSync(file)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    const tmp = `${file}.tmp.${process.pid}`
+    fs.writeFileSync(tmp, gz)
+    fs.renameSync(tmp, file)
+    const entry = { json, gz, builtAt: wrapped.builtAt, cacheSource: 'built' }
+    const memKey = `${id}:${ep}`
+    mem.delete(memKey)
+    mem.set(memKey, entry)
+    if (mem.size > 500) mem.delete(mem.keys().next().value)
+    stats.builtCount++
+    if (!existed) stats.cachedFiles++
+    const top = wrapped?.sections?.recommended?.[0] || null
+    recentEvents.unshift({
+      anilistId: id,
+      episode: ep,
+      at: wrapped.builtAt,
+      count: wrapped?.sections?.raw?.length || 0,
+      topTitle: top?.displayName || top?.title || null
+    })
+    if (recentEvents.length > 100) recentEvents.length = 100
+    return entry
+  }
+
+  async function resolveMedia (id) {
+    const now = nowFn()
+    const hit = mediaCache.get(id)
+    if (hit && now - hit.at < 6 * 3600_000) return hit.media
+    if (typeof opts.resolveMedia === 'function') {
+      const m = await opts.resolveMedia(id)
+      if (m) {
+        mediaCache.delete(id)
+        mediaCache.set(id, { media: m, at: nowFn() })
+        if (mediaCache.size > 500) mediaCache.delete(mediaCache.keys().next().value)
+      }
+      return m
+    }
+    const data = await queryAniList(ANILIST_MEDIA_QUERY, { id }, fetchImpl, anilistState, nowFn)
+    const m = data?.Media || null
+    if (m) {
+      mediaCache.delete(id)
+      mediaCache.set(id, { media: m, at: nowFn() })
+      if (mediaCache.size > 500) mediaCache.delete(mediaCache.keys().next().value)
+    }
+    return m
+  }
+
+  async function buildEpisode (id, ep, { media = null, resolution = '1080', fresh = false, onProgress = null, onPartial = null } = {}) {
+    const key = `${id}:${ep}:${resolution}`
+    if (!fresh) {
+      const existing = readCached(id, ep)
+      if (existing) return existing
+    }
+    if (typeof opts.buildMiss !== 'function') return null
+
+    if (onProgress || onPartial) {
+      let subs = inflightSubs.get(key)
+      if (!subs) {
+        subs = new Set()
+        inflightSubs.set(key, subs)
+      }
+      subs.add({ onProgress, onPartial })
+    }
+    if (inflight.has(key)) return inflight.get(key)
+
+    const notify = (kind, payload) => {
+      const subs = inflightSubs.get(key)
+      if (!subs) return
+      for (const s of subs) {
+        try {
+          if (kind === 'progress' && typeof s.onProgress === 'function') s.onProgress(payload)
+          if (kind === 'partial' && typeof s.onPartial === 'function') s.onPartial(payload)
+        } catch {}
+      }
+    }
+
+    const job = (async () => {
+      notify('progress', { progress: 0.06, stage: 'Loading episode info…' })
+      const m = media || await resolveMedia(id)
+      if (!m) return null
+      const payload = await opts.buildMiss({
+        anilistId: id,
+        episode: ep,
+        media: m,
+        resolution,
+        fresh,
+        onProgress: (evt) => notify('progress', evt),
+        onPartial: (list) => notify('partial', list)
+      })
+      if (!payload || !payload.sections) return null
+      return writeCached(id, ep, payload)
+    })().finally(() => {
+      inflight.delete(key)
+      inflightSubs.delete(key)
+    })
+    inflight.set(key, job)
+    return job
+  }
+
+  function entryAgeMs (entry) {
+    const ts = Date.parse(String(entry?.builtAt || ''))
+    if (!Number.isFinite(ts) || ts <= 0) return Infinity
+    return Math.max(0, nowFn() - ts)
+  }
+
+  function isEntryStale (entry, mediaStatus = '') {
+    if (!entry) return false
+    const ageMs = entryAgeMs(entry)
+    const status = String(mediaStatus || '').toUpperCase()
+    const thresholdMs = status === 'RELEASING'
+      ? staleAiringHours * 3600_000
+      : staleFinishedDays * 86400_000
+    return ageMs >= thresholdMs
+  }
+
+  function enqueue (id, ep, { media = null, fresh = false } = {}) {
+    const key = `${id}:${ep}`
+    if (fresh) {
+      const now = nowFn()
+      const last = lastRevalidateAt.get(key) || 0
+      if (now - last < 10 * 60_000) return false
+      lastRevalidateAt.delete(key)
+      lastRevalidateAt.set(key, now)
+      if (lastRevalidateAt.size > 500) lastRevalidateAt.delete(lastRevalidateAt.keys().next().value)
+    }
+    if (queue.some((q) => q.id === id && q.ep === ep)) return false
+    queue.push({ id, ep, media, fresh })
+    drainQueue()
+    return true
+  }
+
+  async function drainQueue () {
+    if (queueRunning) return
+    queueRunning = true
+    try {
+      while (queue.length && running) {
+        const item = queue.shift()
+        try {
+          await buildEpisode(item.id, item.ep, { media: item.media, fresh: item.fresh === true })
+        } catch (err) {
+          lastError = String(err?.message || err)
+        }
+      }
+    } finally {
+      queueRunning = false
+    }
+  }
+
+  async function catchupSweep () {
+    if (!autoCatchup || typeof opts.buildMiss !== 'function') return { built: 0, discovered: 0, skipped: 'disabled' }
+    if (catchupRunning) return { built: 0, discovered: 0, skipped: 'already running' }
+    catchupRunning = true
+    catchupPending = 0
+    let built = 0
+    let discovered = 0
+    let discoveryOk = true
+
+    try {
+      const nowMs = nowFn()
+      const nowSec = Math.floor(nowMs / 1000)
+      const floorSec = nowSec - catchupMaxDays * 86400
+
+      let cursorSec = Number(catchupState.lastCatchupAt) || 0
+      if (!cursorSec) {
+        const seedTs = seedStore.meta?.generatedAt ? Math.floor(Date.parse(seedStore.meta.generatedAt) / 1000) : 0
+        cursorSec = seedTs > 0 ? Math.max(floorSec, Math.min(seedTs, nowSec)) : (nowSec - 48 * 3600)
+      } else if (cursorSec < floorSec) {
+        cursorSec = floorSec
+      }
+
+      const overlapSec = 6 * 3600
+      const recheckFromSec = recheckWindowHours > 0 ? (nowSec - recheckWindowHours * 3600) : nowSec
+      // Full 48h AniList discovery runs at most once per 30 min; intermediate 3-min sweeps only query newly aired
+      // episodes since cursorSec (with a 30-min overlap) and reuse cached recentScheduled rows for local rechecks.
+      const doFullDiscovery = !lastFullRecheckDiscoveryAt || (nowMs - lastFullRecheckDiscoveryAt >= FULL_RECHECK_DISCOVERY_MS) || recentScheduled.size === 0
+      const incrementalFromSec = Math.max(floorSec, cursorSec - 1800)
+      const fromSec = doFullDiscovery
+        ? Math.max(floorSec, Math.min(cursorSec - overlapSec, recheckFromSec))
+        : incrementalFromSec
+
+      const scheduled = []
+      const seen = new Set()
+      let discoveryTruncated = false
+      for (let page = 1; page <= catchupMaxPages; page++) {
+        if (!running) { discoveryTruncated = true; break }
+        try {
+          const data = await queryAniList(ANILIST_AIRING_SCHEDULE_QUERY, { page, perPage: 50, from: fromSec, to: nowSec }, fetchImpl, anilistState, nowFn)
+          const pageObj = data?.Page
+          if (!pageObj) {
+            discoveryOk = false
+            break
+          }
+          const rows = Array.isArray(pageObj?.airingSchedules) ? pageObj.airingSchedules : []
+          for (const row of rows) {
+            const m = row?.media
+            const id = Number(m?.id)
+            const ep = Number(row?.episode)
+            const airingAt = Number(row?.airingAt) || 0
+            if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(ep) || ep <= 0) continue
+            const k = `${id}:${ep}`
+            recentScheduled.set(k, { id, ep, airingAt, media: m })
+            if (seen.has(k)) continue
+            seen.add(k)
+            scheduled.push({ id, ep, airingAt, media: m })
+          }
+          if (!pageObj?.pageInfo?.hasNextPage || rows.length === 0) break
+          if (page === catchupMaxPages) { discoveryTruncated = true; break }
+          if (yieldMs > 0) await new Promise((r) => setTimeout(r, Math.max(yieldMs, 350)))
+        } catch (err) {
+          discoveryOk = false
+          log('catchup discovery error:', err?.message || err)
+          break
+        }
+      }
+      if (discoveryOk && doFullDiscovery) {
+        lastFullRecheckDiscoveryAt = nowMs
+        if (!discoveryTruncated) {
+          for (const [k, item] of recentScheduled) {
+            if (item.airingAt >= fromSec && item.airingAt <= nowSec && !seen.has(k)) {
+              recentScheduled.delete(k)
+            }
+          }
+        }
+      }
+      // Merge still-in-window cached schedule items so hot/recheck passes still run without re-querying 48h from AniList every 3 min.
+      for (const [k, item] of recentScheduled) {
+        if (item.airingAt < recheckFromSec) {
+          recentScheduled.delete(k)
+          continue
+        }
+        if (!seen.has(k)) {
+          seen.add(k)
+          scheduled.push(item)
+        }
+      }
+      scheduled.sort((a, b) => a.airingAt - b.airingAt)
+
+      discovered = scheduled.length
+      catchupPending = scheduled.length
+      const minFreshMs = Math.max(2, refreshMinutes || 3) * 60_000
+      const emptyRetryMs = emptyRetryMinutes * 60_000
+      const hotRecheckMs = hotRecheckMinutes * 60_000
+      const hotFromSec = hotWindowHours > 0 ? (nowSec - hotWindowHours * 3600) : nowSec
+      const recheckMinAgeMs = recheckMinAgeHours * 3600_000
+
+      const cachedHasReleases = (id, ep, file) => {
+        try {
+          const hit = mem.get(`${id}:${ep}`)
+          const raw = hit ? hit.json : zlib.gunzipSync(fs.readFileSync(file)).toString('utf8')
+          const parsed = JSON.parse(raw)
+          return (parsed?.sections?.recommended?.length || 0) > 0 || (parsed?.sections?.usenet?.length || 0) > 0
+        } catch {
+          return false
+        }
+      }
+
+      let allBuildsOk = true
+      for (const item of scheduled) {
+        if (!running) break
+        catchupPending = Math.max(0, catchupPending - 1)
+        const file = rankFilePath(item.id, item.ep)
+        const exists = fs.existsSync(file)
+        const ageMs = exists ? (nowFn() - fs.statSync(file).mtimeMs) : Infinity
+        const isNewSinceCursor = item.airingAt > cursorSec
+        const inHotWindow = item.airingAt >= hotFromSec
+        const inRecheckWindow = item.airingAt >= recheckFromSec
+
+        let shouldBuild = false
+        if (!exists) {
+          shouldBuild = true
+        } else if (isNewSinceCursor && ageMs >= minFreshMs) {
+          shouldBuild = true
+        } else if (inHotWindow) {
+          const hasRel = cachedHasReleases(item.id, item.ep, file)
+          if (!hasRel && ageMs >= emptyRetryMs) shouldBuild = true
+          else if (hasRel && ageMs >= hotRecheckMs) shouldBuild = true
+        } else if (inRecheckWindow && ageMs >= recheckMinAgeMs) {
+          shouldBuild = true
+        }
+
+        let itemOk = true
+        if (shouldBuild) {
+          itemOk = false
+          try {
+            const res = await buildEpisode(item.id, item.ep, { media: item.media, fresh: true })
+            if (res) {
+              built++
+              catchupState.caughtUpTotal++
+              itemOk = true
+            }
+          } catch {}
+          if (!itemOk) allBuildsOk = false
+          if (yieldMs > 0) await new Promise((r) => setTimeout(r, yieldMs))
+        }
+
+        // Advance cursor monotonically only while every preceding episode succeeded; if the
+        // worker wasn't ready yet, hold the cursor so the next sweep retries losslessly.
+        if (allBuildsOk && item.airingAt > catchupState.lastCatchupAt) {
+          catchupState.lastCatchupAt = item.airingAt
+          saveCatchupState(catchupState)
+        }
+      }
+
+      if (discoveryOk && !discoveryTruncated && allBuildsOk && running && nowSec > catchupState.lastCatchupAt) {
+        catchupState.lastCatchupAt = nowSec
+      }
+      catchupState.lastCatchupRunAt = new Date(nowFn()).toISOString()
+      saveCatchupState(catchupState)
+      emitStatus()
+      return { built, discovered, lastCatchupAt: catchupState.lastCatchupAt }
+    } finally {
+      catchupRunning = false
+      catchupPending = 0
+    }
+  }
+
+  function sendJson (req, res, status, obj, extraHeaders = {}) {
+    const body = typeof obj === 'string' ? obj : JSON.stringify(obj)
+    const wantsGz = /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))
+    const headers = {
+      'content-type': 'application/json; charset=utf-8',
+      'access-control-allow-origin': '*',
+      'access-control-allow-methods': 'GET, POST, OPTIONS',
+      'access-control-allow-headers': 'content-type',
+      'x-content-type-options': 'nosniff',
+      ...extraHeaders
+    }
+    if (wantsGz && body.length > 512) {
+      headers['content-encoding'] = 'gzip'
+      res.writeHead(status, headers)
+      return res.end(zlib.gzipSync(Buffer.from(body, 'utf8')))
+    }
+    res.writeHead(status, headers)
+    return res.end(body)
+  }
+
+  function sendCached (req, res, entry, extraHeaders = {}) {
+    const wantsGz = /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))
+    const headers = {
+      'content-type': 'application/json; charset=utf-8',
+      'access-control-allow-origin': '*',
+      'access-control-expose-headers': 'x-local-cache, x-local-stale, x-local-age-sec',
+      'cache-control': 'public, max-age=60',
+      'x-content-type-options': 'nosniff',
+      'x-local-cache': entry.cacheSource || 'hit',
+      ...extraHeaders
+    }
+    if (wantsGz) {
+      headers['content-encoding'] = 'gzip'
+      res.writeHead(200, headers)
+      return res.end(entry.gz)
+    }
+    res.writeHead(200, headers)
+    return res.end(entry.json)
+  }
+
+  async function readBody (req) {
+    const chunks = []
+    let bytes = 0
+    for await (const chunk of req) {
+      bytes += chunk.length
+      if (bytes > 65536) throw new Error('body too large')
+      chunks.push(chunk)
+    }
+    return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
+  }
+
+  function requestOrigin (req) {
+    const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() || 'http'
+    const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || `127.0.0.1:${boundPort}`).split(',')[0].trim()
+    return `${proto}://${reqHost}`
+  }
+
+  async function handleRequest (req, res) {
+    try {
+      const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`)
+      const parts = url.pathname.split('/').filter(Boolean)
+
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, {
+          'access-control-allow-origin': '*',
+          'access-control-allow-methods': 'GET, POST, OPTIONS',
+          'access-control-allow-headers': 'content-type'
+        })
+        return res.end()
+      }
+
+      if (req.method === 'GET' && parts.length === 1 && (parts[0] === 'health.json' || parts[0] === 'healthz')) {
+        return sendJson(req, res, 200, {
+          ok: true,
+          mode: 'shiru-embedded',
+          ...getStatus()
+        })
+      }
+
+      if (req.method === 'GET' && parts.length === 1 && parts[0] === 'site.json') {
+        await refreshManifestTrackers()
+        const origin = requestOrigin(req)
+        return sendJson(req, res, 200, {
+          brand: { name: siteName, origin },
+          features: {
+            releases: true,
+            listFiles: false,
+            rank: true,
+            rankStream: true,
+            requests: true,
+            recent: true
+          },
+          endpoints: {
+            rank: '/rank',
+            rankStream: '/rank/stream',
+            requests: '/requests',
+            latest: '/latest.json',
+            health: '/health.json',
+            episode: '/anime/anilist/{id}/{ep}.json'
+          },
+          trackers: manifestTrackers,
+          copy: {}
+        })
+      }
+
+      if (req.method === 'GET' && parts.length === 1 && parts[0] === 'index.json') {
+        const snap = opts.getExtensionSnapshot?.()
+        if (snap?.manifest) {
+          const origin = requestOrigin(req)
+          const indexSetting = snap.indexSetting || snap.manifest?.setup?.localIndex?.indexSetting || 'indexUrl'
+          const mainName = snap.code ? `sources/${snap.manifest.id || 'extension'}.js` : snap.manifest.main
+          const entry = {
+            ...snap.manifest,
+            main: mainName,
+            update: origin,
+            settings: Array.isArray(snap.manifest.settings)
+              ? snap.manifest.settings.map((s) => (s?.key === indexSetting ? { ...s, default: origin, placeholder: origin } : s))
+              : snap.manifest.settings
+          }
+          delete entry.locale
+          return sendJson(req, res, 200, [entry])
+        }
+      }
+
+      if (req.method === 'GET' && parts.length === 2 && parts[0] === 'sources') {
+        const snap = opts.getExtensionSnapshot?.()
+        const expected = `${snap?.manifest?.id || 'extension'}.js`
+        if (snap?.code && (parts[1] === expected || parts[1] === path.basename(String(snap?.manifest?.main || '')))) {
+          const buf = Buffer.from(snap.code, 'utf8')
+          res.writeHead(200, {
+            'content-type': 'application/javascript; charset=utf-8',
+            'cache-control': 'no-cache',
+            'access-control-allow-origin': '*',
+            'content-length': buf.length
+          })
+          return res.end(buf)
+        }
+      }
+
+      if (req.method === 'GET' && parts.length === 1 && parts[0] === 'latest.json') {
+        return sendJson(req, res, 200, { updatedAt: catchupState.lastCatchupRunAt || stats.startedAt, events: recentEvents })
+      }
+
+      if (req.method === 'GET' && parts[0] === 'anime' && parts[1] === 'anilist' && parts.length === 4) {
+        const id = Number(parts[2])
+        const m = /^(\d+)\.(rank\.json|json)$/.exec(parts[3])
+        if (Number.isSafeInteger(id) && id > 0 && m) {
+          const ep = Number(m[1])
+          const mediaStatus = url.searchParams.get('status') || ''
+          const cached = readCached(id, ep)
+          if (cached) {
+            const ageSec = Math.round(entryAgeMs(cached) / 1000)
+            const stale = isEntryStale(cached, mediaStatus)
+            if (stale && url.searchParams.get('cachedOnly') !== '1' && url.searchParams.get('noRevalidate') !== '1') {
+              enqueue(id, ep, { fresh: true })
+            }
+            return sendCached(req, res, cached, {
+              'x-local-stale': stale ? '1' : '0',
+              'x-local-age-sec': String(Number.isFinite(ageSec) ? ageSec : 0)
+            })
+          }
+          if (url.searchParams.get('cachedOnly') === '1') {
+            return sendJson(req, res, 404, { error: 'cache miss', cachedOnly: true })
+          }
+          const built = await buildEpisode(id, ep)
+          if (built) return sendCached(req, res, built, { 'x-local-stale': '0', 'x-local-age-sec': '0' })
+          return sendJson(req, res, 404, { error: 'not found' })
+        }
+      }
+
+      if (req.method === 'POST' && parts.length === 2 && parts[0] === 'rank' && parts[1] === 'stream') {
+        const body = await readBody(req)
+        const id = Number(body?.anilistId)
+        const ep = Number(body?.episode) || 1
+        const resolution = body?.prefs?.resolution === '' ? '' : String(body?.prefs?.resolution || '1080')
+        const fresh = body?.fresh === true
+        const swr = body?.swr !== false
+        const mediaStatus = body?.mediaStatus || body?.query?.media?.status || ''
+        if (!Number.isSafeInteger(id) || id <= 0) return sendJson(req, res, 400, { error: 'anilistId required' })
+        res.writeHead(200, {
+          'content-type': 'application/x-ndjson; charset=utf-8',
+          'cache-control': 'no-cache, no-transform',
+          'access-control-allow-origin': '*',
+          'access-control-allow-methods': 'GET, POST, OPTIONS',
+          'access-control-allow-headers': 'content-type',
+          'x-content-type-options': 'nosniff'
+        })
+        const writeLine = (obj) => {
+          if (!res.writableEnded && !res.destroyed) {
+            try { res.write(JSON.stringify(obj) + '\n') } catch {}
+          }
+        }
+        if (!fresh) {
+          const cached = readCached(id, ep)
+          if (cached) {
+            const cachedList = JSON.parse(cached.json)
+            const stale = swr && typeof opts.buildMiss === 'function' && isEntryStale(cached, mediaStatus)
+            if (!stale) {
+              writeLine({ type: 'done', list: cachedList })
+              return res.end()
+            }
+            // Stale-while-revalidate: deliver cached results immediately, then rebuild in the
+            // background and send the complete refreshed list in one atomic update if the client
+            // stays connected long enough (and always persist to disk for next time).
+            writeLine({ type: 'partial', list: { ...cachedList, _swrStale: true }, stale: true })
+            try {
+              const refreshed = await buildEpisode(id, ep, {
+                media: body?.query?.media || null,
+                resolution,
+                fresh: true
+              })
+              if (refreshed) writeLine({ type: 'done', list: JSON.parse(refreshed.json), updated: true })
+              else writeLine({ type: 'done', list: cachedList })
+            } catch {
+              writeLine({ type: 'done', list: cachedList })
+            }
+            return res.end()
+          }
+        }
+        try {
+          const built = await buildEpisode(id, ep, {
+            media: body?.query?.media || null,
+            resolution,
+            fresh,
+            onProgress: (evt) => writeLine({ type: 'progress', ...evt }),
+            onPartial: (list) => writeLine({ type: 'partial', list })
+          })
+          if (built) writeLine({ type: 'done', list: JSON.parse(built.json) })
+          else writeLine({ type: 'error', error: 'no results' })
+        } catch (err) {
+          writeLine({ type: 'error', error: String(err?.message || err) })
+        }
+        return res.end()
+      }
+
+      if (req.method === 'POST' && parts.length === 1 && parts[0] === 'rank') {
+        const body = await readBody(req)
+        const id = Number(body?.anilistId)
+        const ep = Number(body?.episode) || 1
+        const resolution = body?.prefs?.resolution === '' ? '' : String(body?.prefs?.resolution || '1080')
+        const mediaStatus = body?.mediaStatus || body?.query?.media?.status || ''
+        if (!Number.isSafeInteger(id) || id <= 0) return sendJson(req, res, 400, { error: 'anilistId required' })
+        const cached = readCached(id, ep)
+        if (cached) {
+          const stale = isEntryStale(cached, mediaStatus)
+          if (stale) enqueue(id, ep, { fresh: true })
+          return sendCached(req, res, cached, { 'x-local-stale': stale ? '1' : '0' })
+        }
+        const built = await buildEpisode(id, ep, { resolution })
+        if (built) return sendCached(req, res, built, { 'x-local-stale': '0' })
+        return sendJson(req, res, 404, { error: 'no results' })
+      }
+
+      if (req.method === 'POST' && parts.length === 1 && parts[0] === 'requests') {
+        const body = await readBody(req)
+        const id = Number(body?.anilistId)
+        const ep = Number(body?.episode) || 1
+        const fresh = body?.fresh === true
+        if (!Number.isSafeInteger(id) || id <= 0) return sendJson(req, res, 400, { error: 'anilistId required' })
+        if (!fresh) {
+          const cached = readCached(id, ep)
+          if (cached) return sendJson(req, res, 200, { cached: true, episode: JSON.parse(cached.json) })
+        }
+        enqueue(id, ep, { fresh })
+        return sendJson(req, res, 202, {
+          queued: true,
+          retryAfterSeconds: 5,
+          poll: `/anime/anilist/${id}/${ep}.rank.json`,
+          queue: { position: queue.length, estimatedWaitSeconds: queue.length * 3 }
+        })
+      }
+
+      return sendJson(req, res, 404, { error: 'not found', mode: 'shiru-embedded' })
+    } catch (err) {
+      return sendJson(req, res, 500, { error: String(err?.message || err) })
+    }
+  }
+
+  function listenOn (bindHost, targetPort) {
+    return new Promise((resolve, reject) => {
+      const srv = http.createServer(handleRequest)
+      const onError = (err) => {
+        srv.removeListener('listening', onListening)
+        reject(err)
+      }
+      const onListening = () => {
+        srv.removeListener('error', onError)
+        const addr = srv.address()
+        resolve({ server: srv, port: typeof addr === 'object' && addr ? addr.port : targetPort })
+      }
+      srv.once('error', onError)
+      srv.once('listening', onListening)
+      srv.listen(targetPort, bindHost)
+    })
+  }
+
+  async function closeServer (srv) {
+    if (!srv) return
+    await new Promise((resolve) => {
+      try {
+        srv.close(() => resolve())
+        srv.closeAllConnections?.()
+      } catch {
+        resolve()
+      }
+    })
+  }
+
+  async function syncTailscaleListener () {
+    if (!running || exposeMode !== 'tailscale') return
+    const { tailscaleIp } = detectNetwork()
+    if (tailscaleIp && attachedTailscaleIp === tailscaleIp && tailscaleServer) return
+
+    if (tailscaleServer) {
+      const old = tailscaleServer
+      tailscaleServer = null
+      attachedTailscaleIp = null
+      servers = servers.filter((s) => s !== old)
+      await closeServer(old)
+    }
+
+    if (tailscaleIp) {
+      try {
+        const res = await listenOn(tailscaleIp, boundPort)
+        tailscaleServer = res.server
+        attachedTailscaleIp = tailscaleIp
+        servers.push(res.server)
+        log(`attached Tailscale listener on http://${tailscaleIp}:${boundPort}`)
+        emitStatus()
+      } catch (err) {
+        log(`could not bind Tailscale IP ${tailscaleIp}:${boundPort}:`, err?.message || err)
+      }
+    }
+  }
+
+  async function downloadAndImportSeed ({ seedUrl: explicitSeedUrl = '', seedMetaUrl: explicitMetaUrl = '', force = false, onProgress = null } = {}) {
+    if (seedImporting) return { skipped: true, alreadyImporting: true }
+    seedImporting = true
+    importAbort = new AbortController()
+    lastError = null
+    const report = (p) => {
+      importProgress = p
+      onProgress?.(p)
+      emitStatus()
+    }
+    try {
+      let resolvedSeedUrl = normalizeSeedUrl(explicitSeedUrl)
+      let resolvedMetaUrl = normalizeSeedUrl(explicitMetaUrl)
+      if (!resolvedSeedUrl && sourcesUrl) {
+        report({ phase: 'meta', percent: 0, downloadedBytes: 0, totalBytes: 0, message: 'Reading index address from extension manifest…' })
+        const meta = await fetchManifestMetadata(sourcesUrl, fetchImpl)
+        resolvedSeedUrl = meta.seedUrl
+        if (!resolvedMetaUrl) resolvedMetaUrl = meta.seedMetaUrl
+        if (meta.trackers.length) manifestTrackers = meta.trackers
+      }
+      if (!resolvedSeedUrl) {
+        throw new Error('The extension manifest does not provide a downloadable index snapshot.')
+      }
+
+      // Close open seed file handle before replacing episode-answers.jsonl (avoids Windows EPERM).
+      seedStore.close()
+      const res = await importSeed({
+        seedUrl: resolvedSeedUrl,
+        seedMetaUrl: resolvedMetaUrl,
+        seedDir,
+        force,
+        fetchImpl,
+        signal: importAbort.signal,
+        onProgress: report,
+        log
+      })
+      seedStore.reload()
+      stats.seedEpisodes = seedStore.count
+      mem.clear()
+      emitStatus()
+      return res
+    } catch (err) {
+      // Re-open previous seed if import failed or was cancelled.
+      seedStore.reload()
+      stats.seedEpisodes = seedStore.count
+      lastError = String(err?.message || err)
+      report({ phase: 'error', percent: 0, message: lastError })
+      throw err
+    } finally {
+      seedImporting = false
+      importAbort = null
+      emitStatus()
+    }
+  }
+
+  function cancelSeedImport () {
+    if (importAbort) {
+      try { importAbort.abort() } catch {}
+    }
+  }
+
+  async function start (overrides = {}) {
+    if (overrides.port !== undefined) port = sanitizePort(overrides.port, port)
+    if (overrides.exposeMode !== undefined) exposeMode = sanitizeExposeMode(overrides.exposeMode)
+    if (overrides.sourcesUrl !== undefined) sourcesUrl = normalizeSeedUrl(overrides.sourcesUrl)
+
+    if (running) await stop()
+    portInUse = false
+    lastError = null
+
+    try {
+      if (exposeMode === 'lan') {
+        const res = await listenOn('0.0.0.0', port)
+        servers = [res.server]
+        boundPort = res.port
+      } else {
+        const local = await listenOn('127.0.0.1', port)
+        servers = [local.server]
+        boundPort = local.port
+        if (exposeMode === 'tailscale') {
+          const { tailscaleIp } = detectNetwork()
+          if (tailscaleIp) {
+            try {
+              const ts = await listenOn(tailscaleIp, boundPort)
+              tailscaleServer = ts.server
+              attachedTailscaleIp = tailscaleIp
+              servers.push(ts.server)
+            } catch (err) {
+              log(`Tailscale bind skipped (${tailscaleIp}:${boundPort}):`, err?.message || err)
+            }
+          }
+          tailscaleWatchTimer = setInterval(() => { syncTailscaleListener().catch(() => {}) }, 30_000)
+          tailscaleWatchTimer.unref?.()
+        }
+      }
+      running = true
+      stats.startedAt = new Date().toISOString()
+      if (sourcesUrl) refreshManifestTrackers().catch(() => {})
+      if (autoCatchup && refreshMinutes > 0 && typeof opts.buildMiss === 'function') {
+        catchupStartTimer = setTimeout(() => { catchupSweep().catch(() => {}) }, 15_000)
+        catchupStartTimer.unref?.()
+        catchupInterval = setInterval(() => { catchupSweep().catch(() => {}) }, refreshMinutes * 60_000)
+        catchupInterval.unref?.()
+      }
+      emitStatus()
+      return getStatus()
+    } catch (err) {
+      for (const s of servers) await closeServer(s)
+      servers = []
+      tailscaleServer = null
+      attachedTailscaleIp = null
+      running = false
+      if (err?.code === 'EADDRINUSE') {
+        portInUse = true
+        lastError = `Port ${port} is already in use by another process.`
+      } else {
+        lastError = String(err?.message || err)
+      }
+      emitStatus()
+      throw err
+    }
+  }
+
+  async function stop () {
+    running = false
+    if (catchupStartTimer) { clearTimeout(catchupStartTimer); catchupStartTimer = null }
+    if (catchupInterval) { clearInterval(catchupInterval); catchupInterval = null }
+    if (tailscaleWatchTimer) { clearInterval(tailscaleWatchTimer); tailscaleWatchTimer = null }
+    const active = servers
+    servers = []
+    tailscaleServer = null
+    attachedTailscaleIp = null
+    for (const s of active) await closeServer(s)
+    mem.clear()
+    emitStatus()
+  }
+
+  async function destroy () {
+    cancelSeedImport()
+    await stop()
+    seedStore.close()
+  }
+
+  return {
+    start,
+    stop,
+    destroy,
+    getStatus,
+    readCached,
+    writeCached,
+    buildEpisode,
+    catchupSweep,
+    downloadAndImportSeed,
+    cancelSeedImport,
+    syncTailscaleListener,
+    setSourcesUrl (next) {
+      sourcesUrl = normalizeSeedUrl(next)
+      manifestTrackersAt = 0
+    }
+  }
+}

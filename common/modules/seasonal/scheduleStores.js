@@ -1,5 +1,6 @@
 import { writable } from 'simple-store-svelte'
-import { buildWeekSchedule, startOfWeekMonday } from './weekSchedule.js'
+import { buildWeekSchedule, startOfLocalDay, startOfWeekMonday } from './weekSchedule.js'
+import { page } from '@/modules/navigation.js'
 import Helper from '@/modules/providers/helper.js'
 import Debug from 'debug'
 const debug = Debug('ui:seasonal:schedule')
@@ -11,6 +12,9 @@ export const weekColumns = writable([])
 
 /** @type {import('simple-store-svelte').Writable<Date>} */
 export const weekStart = writable(startOfWeekMonday(Date.now()))
+
+/** Local-midnight timestamp of the day pre-selected on the Schedule page, or null for none. @type {import('simple-store-svelte').Writable<number | null>} */
+export const selectedScheduleDay = writable(null)
 
 /** @type {import('simple-store-svelte').Writable<'idle' | 'loading' | 'ready' | 'error'>} */
 export const weekStatus = writable('idle')
@@ -68,9 +72,26 @@ export async function refreshWeekSchedule ({ force = false, weekAnchor, listMode
 export async function shiftWeek (deltaWeeks) {
   const next = new Date(weekStart.value)
   next.setDate(next.getDate() + deltaWeeks * 7)
+  selectedScheduleDay.value = null
   return refreshWeekSchedule({ force: true, weekAnchor: next })
 }
 
 export async function goToThisWeek () {
+  selectedScheduleDay.value = startOfLocalDay(Date.now()).getTime()
   return refreshWeekSchedule({ force: true, weekAnchor: Date.now() })
+}
+
+/**
+ * Open the Schedule page with a specific local calendar day pre-selected (and its week loaded).
+ * @param {Date | number} dateOrMs
+ */
+export function openScheduleForDay (dateOrMs) {
+  const target = startOfLocalDay(dateOrMs)
+  selectedScheduleDay.value = target.getTime()
+  weekStart.value = startOfWeekMonday(target)
+  if (page.value === page.SCHEDULE) {
+    refreshWeekSchedule({ force: true, weekAnchor: target })
+  } else {
+    page.navigateTo(page.SCHEDULE)
+  }
 }

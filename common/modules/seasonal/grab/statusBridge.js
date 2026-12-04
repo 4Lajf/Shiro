@@ -266,7 +266,9 @@ async function syncOnce () {
   const offline = stores.network?.value === 'offline'
   const staged = new Map((stores.stagingTorrents.value || []).map((t) => [String(t.infoHash || '').toLowerCase(), t]))
   // `waiting`: held back while an episode is being watched ("Streamed Download" gives the watched file the whole connection).
-  for (const [hash, t] of staged) stallClock.note(hash, t, now, { held: offline || !!t.priorityPaused || !!t.waiting })
+  // `paused` / `noSpace`: a paused staging download (by the user or for low disk space) is not actively fetching; holding its
+  // stall clock ensures it gets a fresh 12-minute window when resumed instead of tripping `dead_swarm` on the first tick.
+  for (const [hash, t] of staged) stallClock.note(hash, t, now, { held: offline || !!t.priorityPaused || !!t.waiting || !!t.paused || !!t.noSpace })
   stallClock.keepOnly(new Set(staged.keys()))
 
   const active = (queue || []).filter((ev) =>

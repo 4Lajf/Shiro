@@ -303,7 +303,9 @@
     return videoFiles
   }
 
+  let handleFilesSeq = 0
   async function handleFiles (files, targetFile) {
+    const seq = ++handleFilesSeq
     debug(`Got ${files?.length} files`, fileListToDebug(files))
     if (!files?.length) {
         processed.set(files)
@@ -364,34 +366,43 @@
 
     if (resolved?.length) {
         videoFiles.forEach((file) => {
-            const parseObject = resolved.find(({parseObject}) => AnimeResolver.cleanFileName(file.name).includes(parseObject.file_name))
+            const cleanedName = AnimeResolver.cleanFileName(file.name)
+            const parseObject = resolved.find(({parseObject}) => cleanedName.includes(parseObject.file_name))
             if (parseObject && !parseObject.failed) {
                 file.media = parseObject
-                 setHash(file.infoHash, {
-                     fileHash: file.fileHash,
-                     mediaId: parseObject.media?.id,
-                     episode: parseObject.episode,
-                     season: parseObject.season,
-                     parseObject: parseObject.parseObject,
-                     failed: parseObject.failed
-                 })
+                if (file.infoHash) {
+                  setHash(file.infoHash, {
+                      fileHash: file.fileHash,
+                      mediaId: parseObject.media?.id,
+                      episode: parseObject.episode,
+                      season: parseObject.season,
+                      parseObject: parseObject.parseObject,
+                      failed: parseObject.failed
+                  })
+                }
             }
         })
     }
 
     // Identify files that still need to be resolved, attempting again using the torrent name instead.
     let failedToResolve = videoFiles.filter(file => !file.media)
-    if (failedToResolve.length) {
+    const torrentName = [...new Set(torrentNames)][0] // temporary, may need to handle multiple torrents in the future.
+    if (failedToResolve.length && torrentName) {
       debug('Some media files failed to resolve using the file name, trying again using the torrent name...')
-      const torrentName = [...new Set(torrentNames)][0] // temporary, may need to handle multiple torrents in the future.
       let resolvedByName = []
       try {
         resolvedByName = await AnimeResolver.resolveFileAnime(failedToResolve.map(file => `${torrentName} ${file.name}`))
       } catch (e) { debug(e) }
+      const resolvedByCleanedFile = new Map()
+      for (const result of resolved || []) {
+        const cleaned = AnimeResolver.cleanFileName(result?.parseObject?.file_name)
+        if (cleaned && !resolvedByCleanedFile.has(cleaned)) resolvedByCleanedFile.set(cleaned, result)
+      }
       failedToResolve.forEach((file) => {
-        const parseObject = resolvedByName.find(({ parseObject }) => AnimeResolver.cleanFileName(`${torrentName} ${file.name}`).includes(parseObject.file_name))
+        const cleanedCombined = AnimeResolver.cleanFileName(`${torrentName} ${file.name}`)
+        const parseObject = resolvedByName.find(({ parseObject }) => cleanedCombined.includes(parseObject.file_name))
         if (Object.keys(parseObject ?? {}).length) {
-          const failedEntry = resolved.find(result => AnimeResolver.cleanFileName(result.parseObject.file_name) === AnimeResolver.cleanFileName(file.name))
+          const failedEntry = resolvedByCleanedFile.get(AnimeResolver.cleanFileName(file.name))
           const animeType = failedEntry?.parseObject?.anime_type
           if (animeType) parseObject.parseObject.anime_type = animeType
           const failedEpisode = failedEntry?.episode || failedEntry?.parseObject?.episode_number
@@ -409,19 +420,36 @@
             if (parseObject?.episode && (String(parseObject?.episode || '') === String(failedEntry?.parseObject?.video_resolution || '').replace('p', ''))) delete parseObject.episode
           }
           file.media = parseObject
-          setHash(file.infoHash, {
-            fileHash: file.fileHash,
-            mediaId: parseObject.media?.id,
-            episode: parseObject.episode,
-            season: parseObject.season,
-            parseObject: parseObject.parseObject,
-            failed: parseObject.failed
-          })
+          if (file.infoHash) {
+            setHash(file.infoHash, {
+              fileHash: file.fileHash,
+              mediaId: parseObject.media?.id,
+              episode: parseObject.episode,
+              season: parseObject.season,
+              parseObject: parseObject.parseObject,
+              failed: parseObject.failed
+            })
+          }
         }
       })
     }
 
     failedToResolve = videoFiles.filter(file => !file.media)
+    if (failedToResolve.length === 1 && failedToResolve[0]?.localFile && askedMedia?.id) {
+      // Preserve Library-known AniList metadata when a local file has a bare filename (e.g. "01.mkv").
+      const lf = failedToResolve[0]
+      lf.media = {
+        media: askedMedia,
+        episode: askedEpisode?.episode ?? null,
+        parseObject: {
+          file_name: lf.name,
+          anime_title: anilistClient.title(askedMedia),
+          ...(askedEpisode?.episode != null ? { episode_number: askedEpisode.episode } : {})
+        },
+        failed: false
+      }
+      failedToResolve = []
+    }
     if (failedToResolve.length) {
         resolved = await AnimeResolver.findAndCacheTitle(AnimeResolver.cleanFileName(videoFiles.map(file => file.name)), false)
         failedToResolve.forEach((file) => {
@@ -456,6 +484,7 @@
 
     const pinned = wantHash ? videoFiles.find((file) => file.fileHash === wantHash) : servedPinned
     const newPlaying = await findPreferredPlaybackMedia(videoFiles, pinned || targetFile)
+    if (seq !== handleFilesSeq) return
     debug(`Found preferred playback media: ${newPlaying?.media?.id}:${newPlaying?.media?.title?.userPreferred} ${newPlaying?.episode}`)
 
     const filtered = newPlaying?.media && videoFiles.filter(file => (file.media?.media?.id && file.media?.media?.id === newPlaying?.media?.id) || !file.media?.media?.id)
@@ -480,6 +509,7 @@
     processed.set([...result, ...otherFiles])
     processedFiles.set([...sortFiles(videoFiles, newPlaying)])
     await tick()
+    if (seq !== handleFilesSeq) return
     // A pinned fileHash wins over episode matching — the download list's "wrong episode?"
     // path exists precisely because the parser's number can disagree with the row you clicked.
     // Then the episode the viewer asked for (playbackPick.js); a pack without it is said, not swapped for another episode.

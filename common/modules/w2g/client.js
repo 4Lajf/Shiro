@@ -1,0 +1,568 @@
+/**
+ * Runtime-agnostic Watch Together lobby client (protocol v3).
+ *
+ * Wraps `p2pt` (serverless WebRTC DataChannels over WebSocket signaling trackers) and
+ * `lobbyHost.js` (cryptographically signed host authority, hand-overs, take-overs, and signed
+ * member messages) with zero Electron, torrent-engine, or toast-library imports — so Shiru
+ * desktop, Android, and `anithing.moe` web clients all join the exact same lobby room.
+ */
+import P2PT from 'p2pt'
+import { writable } from 'simple-store-svelte'
+import Event, { EventTypes } from '@/routes/w2g/components/events.js'
+import { makeLobbyDownloads } from '@/modules/lobbyAsks.js'
+import { makeMemberKey, makeLobbyHost, lobbyCodeFor, creatorOf } from '@/modules/lobbyHost.js'
+import { linkedMagnet } from '@/modules/linkDownload.js'
+import { hostChangeLine, NOT_DOWNLOADED_LINE, NOT_DOWNLOADED_BUTTON } from '@/modules/lobbyHostWords.js'
+import { shownNames } from '@/modules/lobbyNames.js'
+import { DEFAULT_W2G_TRACKERS } from './trackers.js'
+
+// 2: the host is known by its key (lobbyHost.js). 3: a member's name, chat lines and "you are turned away" are lines signed by
+// that member (lobbyHost.js `say`); the unsigned forms of version 2 count for nothing. A member of an earlier version cannot
+// be in such a lobby.
+export const W2G_PROTOCOL_VERSION = 3
+
+/** Most connections one lobby client meets (each costs a key exchange): four trackers for each of the most members, twice over. */
+const MOST_CONNECTIONS = 512
+
+/** Fallback random hex generator using standard WebCrypto (works in browser, Electron, and Node 20+). */
+function defaultRandomHex (len) {
+  const bytes = new Uint8Array(Math.ceil(len / 2))
+  globalThis.crypto.getRandomValues(bytes)
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('').slice(0, len)
+}
+
+/** A member key made ahead of time, so a lobby the viewer creates has its code (which ends in that key's fingerprint) at once. */
+let spareKey = null
+const makeSpareKey = () => {
+  if (typeof globalThis.crypto?.subtle?.generateKey !== 'function') return
+  makeMemberKey().then((key) => { spareKey = key }).catch(() => {})
+}
+makeSpareKey()
+
+/**
+ * @typedef {Record<string, { user: { id: string, name?: string, avatar?: { medium?: string }, picture?: string, saidName?: string }, peer?: import('p2pt').Peer<any> }>} PeerList
+ * @typedef {{
+ *   getUser?: () => ({ id: string, name?: string, avatar?: { medium?: string }, picture?: string } | null),
+ *   generateHex?: (len: number) => string,
+ *   announce?: string[],
+ *   inviteBaseUrl?: string,
+ *   onAddMagnet?: ((magnet: string) => void) | null,
+ *   showLinkQuestion?: any,
+ *   notify?: (line: string, opts?: any) => void,
+ *   dismissNotice?: (id: string) => void,
+ *   onHostPick?: (pick: { magnet: string, name: string, hash: string, hostId: string, hostName: string | null }) => void,
+ *   debug?: (...args: any[]) => void
+ * }} W2GAdapters
+ */
+
+export class W2GCoreClient extends EventTarget {
+  #listeners = []
+  #adapters
+  #announce
+
+  addEventListener (type, listener, options) {
+    this.#listeners.push({ type, listener, options })
+    super.addEventListener(type, listener, options)
+  }
+
+  removeAllListeners () {
+    for (const { type, listener, options } of this.#listeners) {
+      super.removeEventListener(type, listener, options)
+    }
+    this.#listeners = []
+  }
+
+  player = {
+    paused: true,
+    time: 0
+  }
+
+  index = 0
+  /** @type {{ magnet: string, hash: string } | null} */
+  magnet = null
+  /** Latest signed pick from the host, for UI (e.g., web clients showing what a Shiru host started). */
+  hostPick = writable(null)
+  isHost = false
+  /** The host's id: the fingerprint of the key it proved (lobbyHost.js), or null while this member knows of none. */
+  hostId = null
+  /** Whether that host is the one who created the lobby (the key its invite link names); false while no host is known. */
+  hostIsCreator = false
+  /** This member's own id in the lobby (the fingerprint of its key). */
+  memberId = null
+  /** The members on the host's list, as ids, in the order they joined: the next host is the first of them that is still here. */
+  memberOrder = []
+  /** Resolves once the lobby has its code and is looking for its members. */
+  ready = Promise.resolve()
+  #p2pt
+  #announceInterval
+  #tickInterval
+  /** @type {ReturnType<typeof makeLobbyHost> | null} */
+  #host = null
+  #downloads = null
+
+  /** Whether the lobby page is what the viewer is looking at (Lobby UI says so while drawn). */
+  inPage = false
+  /** @param {boolean} on */
+  shownInPage (on) {
+    this.inPage = on === true
+    if (this.inPage) this.#adapters.dismissNotice?.('lobby-not-downloaded')
+  }
+
+  /** @param {string} line */
+  #notice (line) {
+    this.messages.update(messages => [...messages, ({ message: line, user: { id: 'lobby-notice' }, type: 'notice', date: new Date() })])
+    if (!this.inPage) this.#adapters.notify?.(line, { duration: 10_000 })
+  }
+
+  /** The latest pick of a host the viewer said no to (`{ name, hash }`), or null. */
+  declinedPick = writable(null)
+  /** The present host's name as the member list shows it, kept for the line when it leaves. */
+  #hostName = null
+  code
+  /** @type {import('simple-store-svelte').Writable<{ message: string, user: any, type: 'incoming' | 'outgoing' | 'notice', date: Date }[]>} */
+  messages = writable([])
+
+  self
+  /** @type {import('simple-store-svelte').Writable<PeerList>} */
+  peers
+  #selfShown
+
+  get inviteLink () {
+    const base = this.#adapters.inviteBaseUrl ?? 'shiru://w2g/'
+    return this.code ? `${base}${this.code}` : ''
+  }
+
+  /** @param {number} index */
+  localMediaIndexChanged (index) {
+    this.index = index
+    this.mediaIndexChanged(index)
+  }
+
+  /** @param {{ payload: { paused: boolean, time: number } }} state */
+  localPlayerStateChanged ({ payload }) {
+    this.#debug(`localPlayerStateChanged: ${JSON.stringify(payload)}`)
+    this.player.paused = payload.paused
+    this.player.time = payload.time
+    this.playerStateChanged(this.player)
+  }
+
+  /**
+   * @param {string} [code] lobby code (omit to create a new lobby as host)
+   * @param {W2GAdapters} [adapters]
+   */
+  constructor (code, adapters = {}) {
+    super()
+    this.#adapters = adapters || {}
+    this.#announce = Array.isArray(adapters?.announce) && adapters.announce.length
+      ? adapters.announce
+      : DEFAULT_W2G_TRACKERS
+    const genHex = typeof this.#adapters.generateHex === 'function' ? this.#adapters.generateHex : defaultRandomHex
+    this.self = this.#adapters.getUser?.() || { id: genHex(16) }
+    this.#selfShown = this.self
+    this.peers = writable({ [this.self.id]: { user: this.self } })
+
+    if (typeof this.#adapters.onAddMagnet === 'function' && this.#adapters.showLinkQuestion) {
+      this.#downloads = makeLobbyDownloads({
+        add: (magnet) => this.#adapters.onAddMagnet(magnet),
+        show: this.#adapters.showLinkQuestion,
+        onDeclined: (pick) => {
+          this.declinedPick.set(pick)
+          if (pick && !this.inPage) {
+            this.#adapters.notify?.(NOT_DOWNLOADED_LINE, {
+              id: 'lobby-not-downloaded',
+              description: pick.name || undefined,
+              duration: 20_000,
+              action: { label: NOT_DOWNLOADED_BUTTON, onClick: () => this.downloadDeclined() }
+            })
+          } else {
+            this.#adapters.dismissNotice?.('lobby-not-downloaded')
+          }
+        }
+      })
+    }
+
+    // The creator of a lobby is its host; who joins learns the host from the lobby's signed chain.
+    this.isHost = !code
+    this.code = code ?? null
+    const key = spareKey
+    spareKey = null
+    makeSpareKey()
+    if (key) this.#begin(key, code)
+    else this.ready = makeMemberKey().then((made) => this.#begin(made, code)).catch((error) => this.#debug('lobby key failed: %o', error))
+  }
+
+  #debug (...args) {
+    this.#adapters.debug?.(...args)
+  }
+
+  /** @param {Awaited<ReturnType<typeof makeMemberKey>>} key @param {string | undefined} code */
+  #begin (key, code) {
+    if (this.#destroyed) return
+    const genHex = typeof this.#adapters.generateHex === 'function' ? this.#adapters.generateHex : defaultRandomHex
+    this.memberId = key.id
+    this.code = code ?? lobbyCodeFor(genHex(16), key.id)
+    this.#debug(`W2GCoreClient: ${this.code}, ${this.isHost}`)
+    if (!creatorOf(this.code)) {
+      setTimeout(() => {
+        this.dispatchEvent(new CustomEvent('reject', { detail: { peerId: null, peerVersion: 1, hostVersion: W2G_PROTOCOL_VERSION, isNewer: true } }))
+        this.destroy()
+      })
+      return
+    }
+    this.#host = makeLobbyHost({
+      code: this.code,
+      key,
+      send: (peer, message) => this.#sendEvent(peer, new Event('host', message)),
+      onHost: (host) => {
+        if (this.#destroyed) return
+        this.hostId = host.id
+        this.hostIsCreator = host.creator === true
+        this.isHost = host.mine
+        this.#downloads?.host(host.id)
+        const oldName = this.#hostName
+        this.peers.update(peers => this.#named(peers))
+        const name = this.nameOfMember(host.id)
+        const line = hostChangeLine({ why: host.why, mine: host.mine, newName: name, oldName })
+        this.#hostName = name
+        if (line) this.#notice(line)
+        this.dispatchEvent(new CustomEvent('host', { detail: host }))
+        if (host.mine) for (const { peer } of Object.values(this.peers.value)) if (peer) this.#sendInitialSessionState(peer)
+      },
+      onPick: (pick) => {
+        const link = linkedMagnet(pick.magnet)
+        if (!link || link.hash === this.magnet?.hash) return
+        this.magnet = { magnet: pick.magnet, hash: link.hash }
+        const hostName = this.nameOfMember(pick.hostId)
+        const info = { magnet: link.magnet, name: link.name || '', hash: link.hash, hostId: pick.hostId, hostName }
+        this.hostPick.set(info)
+        this.#adapters.onHostPick?.(info)
+        this.dispatchEvent(new CustomEvent('pick', { detail: info }))
+        this.#downloads?.offer(pick.magnet, {
+          hostId: pick.hostId,
+          hostName,
+          creator: pick.hostId === creatorOf(this.code),
+          wanted: () => this.magnet?.hash === link.hash
+        })
+      },
+      onMembers: (ids) => {
+        this.memberOrder = ids
+        this.peers.update(peers => this.#named(peers))
+        this.dispatchEvent(new CustomEvent('members', { detail: ids }))
+      },
+      onProven: (peer) => {
+        this.#host?.say(peer, 'init', { ...this.self, version: W2G_PROTOCOL_VERSION })
+        this.#admit(peer)
+      },
+      onSaid: (peer, id, what, words) => this.#said(peer, id, what, words)
+    })
+    this.#host.start()
+
+    this.#p2pt = new P2PT(this.#announce, this.code)
+
+    this.#wireEvents()
+    this.#p2pt.start().catch(err => this.#debug('p2pt start failed: %o', err))
+
+    // Re-announce to trackers periodically to discover peers that joined later
+    this.#announceInterval = setInterval(() => {
+      this.#p2pt?.requestMorePeers()
+    }, 15_000)
+    // A host that vanished without a word is followed by the next member in line after a wait (lobbyHost.js).
+    this.#tickInterval = setInterval(() => { this.#look() }, 1_000)
+    if (this.#queuedPick) this.magnetLink(this.#queuedPick)
+  }
+
+  #destroyed = false
+  #queuedPick = null
+
+  /** The viewer, as host, names what the lobby watches. */
+  magnetLink (magnet) {
+    this.#debug(`magnetLink: ${this.magnet?.hash} ${magnet?.hash}`)
+    if (!this.#host) { this.#queuedPick = magnet; return }
+    this.#queuedPick = null
+    if (!this.isHost || typeof magnet?.magnet !== 'string') return
+    this.magnet = magnet
+    this.#host.pick(magnet.magnet)
+  }
+
+  /** The viewer, as host, hands the role to a member. @param {string} id */
+  makeHost (id) {
+    return this.#host ? this.#host.handOver(id) : Promise.resolve(false)
+  }
+
+  /** A member's name as the member list shows it, by the id it proved. @param {string | null} id */
+  nameOfMember (id) {
+    if (!id) return null
+    if (id === this.memberId) return this.#selfShown?.name || null
+    for (const { peer, user } of Object.values(this.peers.value)) if (peer && this.#host?.idOf(peer) === id) return user?.name || null
+    return null
+  }
+
+  /** Whether the viewer, as host, can hand the role to this member now. @param {string | null} id */
+  canMakeHost (id) {
+    return this.isHost === true && !!id && id !== this.memberId && this.#host?.answering(id) === true
+  }
+
+  #answering = ''
+
+  /** The viewer pressed "Download" on the pick of a host they said no to. @returns {boolean} */
+  downloadDeclined () {
+    return this.#downloads ? this.#downloads.downloadDeclined() : false
+  }
+
+  /** @param {string} peerId */
+  memberIdOf (peerId) {
+    const peer = this.peers.value[peerId]?.peer
+    return peer && this.#host ? this.#host.idOf(peer) : null
+  }
+
+  /** @param {number} index */
+  mediaIndexChanged (index) {
+    this.#debug(`mediaIndexChanged: ${this.index} ${index}`)
+    if (this.index !== index) {
+      this.index = index
+      this.#sendToPeers(new Event('index', index))
+    }
+  }
+
+  _playerStateChanged (state) {
+    this.#debug(`_playerStateChanged: ${this.player?.paused} ${state?.paused} ${this.player?.time} ${state?.time}`)
+    if (!state) return false
+    if (this.player.paused !== state.paused || this.player.time !== state.time) {
+      this.player = state
+      return true
+    }
+  }
+
+  playerStateChanged (state) {
+    this.#debug(`playerStateChanged: ${JSON.stringify(state)}`)
+    if (this._playerStateChanged(state)) this.#sendToPeers(new Event('player', state))
+  }
+
+  message (message) {
+    this.#debug(`message: ${message}`)
+    this.messages.update(messages => [...messages, ({
+      message,
+      user: this.#selfShown,
+      type: 'outgoing',
+      date: new Date()
+    })])
+    this.#sayToMembers('message', message)
+  }
+
+  #wireEvents () {
+    this.#p2pt.on('peerconnect', this.#onPeerconnect.bind(this))
+    this.#p2pt.on('msg', this.#onMsg.bind(this))
+    this.#p2pt.on('peerclose', this.#onPeerclose.bind(this))
+    this.#p2pt.on('trackerwarning', (err) => {
+      this.#debug('tracker warning: %o', err)
+    })
+    this.#p2pt.on('trackerconnect', (tracker, stats) => {
+      this.#debug('tracker connected: %s (%d/%d)', tracker.announceUrl, stats.connected, stats.total)
+    })
+  }
+
+  #sendEvent (peer, event) {
+    this.#debug(`#sendEvent: ${peer.id} ${JSON.stringify(event)}`)
+    if (peer.connected === false) return
+    this.#p2pt?.send(peer, JSON.stringify(event))?.catch?.(() => {})
+  }
+
+  #sendInitialSessionState (peer) {
+    this.#sendEvent(peer, new Event('index', this.index))
+    this.#sendEvent(peer, new Event('player', this.player))
+  }
+
+  #met = new Map()
+
+  #named (peers) {
+    const mine = this.memberId || ''
+    const stated = new Map()
+    for (const [id, row] of Object.entries(peers)) if (row.peer) stated.set(id, row.said?.name)
+    const listed = this.memberOrder.filter((id) => id === mine || stated.has(id))
+    const joined = [...listed, ...[...stated.keys()].filter((id) => !listed.includes(id)), ...(listed.includes(mine) ? [] : [mine])]
+    const first = [creatorOf(this.code), this.hostId].filter((id, index, both) => id && joined.includes(id) && both.indexOf(id) === index)
+    const order = [...first, ...joined.filter((id) => !first.includes(id))]
+    const shown = shownNames(order.map((id) => ({ id, name: id === mine ? this.self?.name : stated.get(id) })))
+    const as = (said, name) => name && name !== said.name ? { ...said, name, saidName: said.name } : said
+    for (const [id, row] of Object.entries(peers)) if (row.peer) row.user = as(row.said, shown.get(id))
+    this.#selfShown = as(this.self, shown.get(mine))
+    if (peers[this.self.id] && !peers[this.self.id].peer) peers[this.self.id] = { user: this.#selfShown }
+    if (shown.get(this.hostId)) this.#hostName = shown.get(this.hostId)
+    if (this.hostId) this.#downloads?.hostNamed(this.hostId, shown.get(this.hostId) || null)
+    return peers
+  }
+
+  #meet (peer) {
+    if (this.#met.has(peer) || this.#destroyed || this.#met.size >= MOST_CONNECTIONS) return
+    this.#met.set(peer, { said: null, version: null })
+    this.#host?.connected(peer)
+  }
+
+  #admit (peer) {
+    const id = this.#host?.idOf(peer)
+    const met = this.#met.get(peer)
+    if (!id || !met?.said) return
+    if (met.version !== W2G_PROTOCOL_VERSION) {
+      if (this.isHost && !met.turnedAway) {
+        met.turnedAway = true
+        this.#host?.say(peer, 'reject', { reason: met.version > W2G_PROTOCOL_VERSION ? 'outdated_host' : 'outdated_peer', peerVersion: met.version, hostVersion: W2G_PROTOCOL_VERSION })
+      }
+      return
+    }
+    this.peers.update(peers => {
+      peers[id] = { peer, said: met.said, user: met.said }
+      return this.#named(peers)
+    })
+    if (this.isHost) this.#sendInitialSessionState(peer)
+  }
+
+  #gone (peer) {
+    if (!this.#met.has(peer)) return
+    this.#met.delete(peer)
+    const host = this.#host
+    const id = host?.idOf(peer)
+    Promise.resolve(host?.disconnected(peer)).then(() => {
+      if (!id || this.peers.value[id]?.peer !== peer) return
+      const other = host.connectionsOf(id).find((connection) => this.#met.get(connection)?.said)
+      this.peers.update(peers => {
+        if (other) peers[id] = { peer: other, said: this.#met.get(other).said, user: this.#met.get(other).said }
+        else delete peers[id]
+        return this.#named(peers)
+      })
+    }).catch(() => {})
+  }
+
+  #look () {
+    const listed = this.#p2pt?.peers
+    if (listed && typeof listed === 'object') {
+      const here = new Set()
+      for (const channels of Object.values(listed)) for (const peer of Object.values(channels || {})) if (peer && typeof peer === 'object') { here.add(peer); this.#meet(peer) }
+      for (const peer of [...this.#met.keys()]) if (!here.has(peer)) this.#gone(peer)
+    }
+    this.#host?.tick()
+    const answering = Object.keys(this.peers.value).filter((id) => this.#host?.answering(id)).join()
+    if (answering !== this.#answering) {
+      this.#answering = answering
+      this.dispatchEvent(new CustomEvent('reach', { detail: answering ? answering.split(',') : [] }))
+    }
+  }
+
+  async #onPeerconnect (peer) {
+    this.#debug(`#onPeerconnect: ${peer.id}`)
+    this.#meet(peer)
+  }
+
+  #onMsg (peer, data) {
+    this.#debug(`#onMsg: ${peer.id} ${JSON.stringify(data)}`)
+    data = typeof data === 'string' ? JSON.parse(data) : data
+    this.#meet(peer)
+
+    switch (data.type) {
+      case EventTypes.HostEvent: {
+        this.#host?.receive(peer, data.payload)
+        break
+      }
+      case EventTypes.SessionInitEvent:
+      case EventTypes.SessionRejectEvent:
+      case EventTypes.MessageEvent:
+      case EventTypes.MagnetLinkEvent: {
+        break
+      }
+      case EventTypes.MediaIndexEvent: {
+        if (data.payload == null || !this.#host?.idOf(peer)) break
+        if (this.index !== data.payload) {
+          this.index = data.payload
+          this.dispatchEvent(new CustomEvent('index', { detail: data.payload }))
+        }
+        break
+      }
+      case EventTypes.PlayerStateEvent: {
+        if (data.payload?.time == null || !this.#host?.idOf(peer)) break
+        if (this._playerStateChanged(data.payload)) this.dispatchEvent(new CustomEvent('player', { detail: data.payload }))
+        break
+      }
+      default:
+        this.#debug('Invalid message type', data)
+    }
+  }
+
+  async #said (peer, id, what, words) {
+    if (this.#destroyed) return
+    if (what === 'init') {
+      const { version: peerVersion, isHost: _said, saidName: _shown, ...user } = (words && typeof words === 'object') ? words : {}
+      const met = this.#met.get(peer)
+      if (!met) return
+      met.said = this.peers.value[id]?.said || user
+      met.version = peerVersion
+      this.#admit(peer)
+    } else if (what === 'message') {
+      const row = this.peers.value[id]
+      if (!row || typeof words !== 'string') return
+      this.messages.update(messages => [...messages, ({ message: words, user: row.user, type: 'incoming', date: new Date() })])
+    } else if (what === 'reject') {
+      const host = this.#host
+      if (!host || id !== await host.hostId() || this.#destroyed) return
+      const payload = (words && typeof words === 'object') ? words : {}
+      this.dispatchEvent(new CustomEvent('reject', {
+        detail: { peerId: id, peerVersion: payload.peerVersion, hostVersion: payload.hostVersion, isNewer: payload.reason === 'outdated_host' }
+      }))
+      this.destroy()
+    }
+  }
+
+  #onPeerclose (peer) {
+    this.#debug(`#onPeerclose: ${peer.id}`)
+    for (const met of [...this.#met.keys()]) if (met === peer || met.id === peer.id) this.#gone(met)
+  }
+
+  #sendToPeers (event) {
+    if (!this.#p2pt) return
+    for (const open of this.#openConnections()) this.#sendEvent(open, event)
+  }
+
+  #openConnections () {
+    const open = []
+    for (const [id, { peer }] of Object.entries(this.peers.value)) {
+      if (!peer) continue
+      const connection = peer.connected === false ? this.#host?.connectionsOf(id).find((other) => other.connected !== false) : peer
+      if (connection) open.push(connection)
+    }
+    return open
+  }
+
+  #sayToMembers (what, words) {
+    if (!this.#p2pt) return
+    for (const open of this.#openConnections()) this.#host?.say(open, what, words)
+  }
+
+  #left = Promise.resolve()
+
+  leave () {
+    this.destroy()
+    return this.#left
+  }
+
+  destroy () {
+    this.#debug('destroy')
+    if (this.#destroyed) return
+    this.#destroyed = true
+    clearInterval(this.#announceInterval)
+    clearInterval(this.#tickInterval)
+    const p2pt = this.#p2pt
+    const host = this.#host
+    this.#host = null
+    if (p2pt && host) this.#left = host.leaving().catch(() => {}).finally(() => { setTimeout(() => p2pt.destroy(), 250) })
+    else p2pt?.destroy()
+    this.#downloads?.close()
+    this.removeAllListeners()
+    this.magnet = null
+    this.hostPick.set(null)
+    this.hostId = null
+    this.hostIsCreator = false
+    this.isHost = false
+    this.peers.value = {}
+    this.#met.clear()
+    if (!host) this.#p2pt = null
+    else setTimeout(() => { this.#p2pt = null }, 250)
+  }
+}

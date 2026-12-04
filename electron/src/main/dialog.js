@@ -1,5 +1,6 @@
-import { ipcMain, dialog } from 'electron'
-import { writeFile } from 'fs/promises'
+import { ipcMain, dialog, BrowserWindow } from 'electron'
+import { writeFile, stat, realpath } from 'fs/promises'
+import path from 'path'
 import * as libraryFs from './libraryFs.js'
 import { serveLibraryWatch } from './libraryWatch.js'
 import { serveDatePatterns } from './datePatterns.js'
@@ -13,6 +14,35 @@ export default class Dialog {
       const { filePaths, canceled } = await dialog.showOpenDialog({ title, properties: ['openFile'] })
       if (canceled || !filePaths.length) return { cancelled: true }
       return { path: filePaths[0] }
+    })
+    ipcMain.handle('common:pickVideoFile', async (event, title = 'Choose a video file', defaultPath = undefined) => {
+      if (!event?.sender || event.senderFrame?.parent !== null || !BrowserWindow.fromWebContents(event.sender)) {
+        return { cancelled: true, error: 'Unauthorized sender' }
+      }
+      const dialogOpts = {
+        title,
+        properties: ['openFile'],
+        filters: [
+          { name: 'Video Files', extensions: ['mkv', 'mp4', 'webm', 'avi', 'mov', 'm4v', 'ts', 'm2ts', 'wmv', 'flv'] }
+        ]
+      }
+      if (typeof defaultPath === 'string' && defaultPath.trim()) {
+        dialogOpts.defaultPath = defaultPath
+      }
+      const { filePaths, canceled } = await dialog.showOpenDialog(dialogOpts)
+      if (canceled || !filePaths.length) return { cancelled: true }
+      const rawPath = filePaths[0]
+      try {
+        const real = await realpath(rawPath).catch(() => rawPath)
+        const info = await stat(real)
+        if (!info.isFile()) return { cancelled: true, error: 'Selected path is not a file' }
+        const registeredReal = libraryFs.registerPickedVideoFile(real)
+        if (!registeredReal) return { cancelled: true, error: 'Unsupported video file type' }
+        if (real !== rawPath) libraryFs.registerPickedVideoFile(rawPath)
+        return { path: registeredReal, name: path.basename(registeredReal), size: info.size }
+      } catch (e) {
+        return { cancelled: true, error: e?.message || 'Could not read that file' }
+      }
     })
     ipcMain.handle('common:pickFolder', async (event, title) => {
       const { filePaths, canceled } = await dialog.showOpenDialog({ title, properties: ['openDirectory'] })

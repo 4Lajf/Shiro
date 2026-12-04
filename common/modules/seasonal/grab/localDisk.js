@@ -142,7 +142,7 @@ export async function scanLocalDisk (cards = lastCards) {
       }
     }
     if (!targets.size) {
-      localDiskMap.value = {}
+      if (Object.keys(localDiskMap.value || {}).length) localDiskMap.value = {}
       return localDiskMap.value
     }
 
@@ -159,9 +159,18 @@ export async function scanLocalDisk (cards = lastCards) {
     for (const [k, ok] of results) {
       if (ok) next[k] = true
     }
-    localDiskMap.value = next
-    debug(`local disk scan: ${Object.keys(next).length}/${entries.length} on disk`)
-    return next
+    const prev = localDiskMap.value || {}
+    const nextKeys = Object.keys(next)
+    const prevKeys = Object.keys(prev)
+    let changed = nextKeys.length !== prevKeys.length
+    if (!changed) {
+      for (let i = 0; i < nextKeys.length; i++) {
+        if (!prev[nextKeys[i]]) { changed = true; break }
+      }
+    }
+    if (changed) localDiskMap.value = next
+    debug(`local disk scan: ${nextKeys.length}/${entries.length} on disk`)
+    return changed ? next : prev
   } finally {
     scanning = false
   }

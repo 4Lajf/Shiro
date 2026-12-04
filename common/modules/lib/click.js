@@ -629,8 +629,10 @@ queueMicrotask(() => {
     const activeEl = document.activeElement
     // With a keyboard, arrow keys move the caret inside text or change a chosen option, while single-line text and
     // number inputs release Up/Down and boundary Left/Right (11.40). A TV remote has only its arrows, so on Android
-    // they always move focus: otherwise it could never leave a field.
-    if (!SUPPORTS.isAndroid && keepsArrowKey(activeEl, e.key)) {
+    // they always move focus: otherwise it could never leave a field. A slider (Settings' Scale) keeps Left and Right there too, so
+    // the remote changes it; Up and Down still leave it (review of 3 Dec).
+    const isRangeArrows = activeEl?.tagName === 'INPUT' && activeEl.type === 'range' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+    if ((isRangeArrows || !SUPPORTS.isAndroid) && keepsArrowKey(activeEl, e.key)) {
       lastInteractionMethod = 'keyboard'
       return
     }

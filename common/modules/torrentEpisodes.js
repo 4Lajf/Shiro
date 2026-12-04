@@ -417,6 +417,22 @@ export function createEpisodeRowMemory (io = {}) {
         delete state[hash]
         store.write()
       }
+    },
+    /** @param {string[]} hashes */
+    forgetMany (hashes) {
+      if (!Array.isArray(hashes) || !hashes.length) return
+      const state = store.read()
+      let changed = false
+      for (const raw of hashes) {
+        const hash = String(raw || '').trim().toLowerCase()
+        if (!hash) continue
+        live.delete(hash)
+        if (hash in state) {
+          delete state[hash]
+          changed = true
+        }
+      }
+      if (changed) store.write()
     }
   }
 }
@@ -460,6 +476,20 @@ export function createStagedTargetMemory (io = {}) {
         delete state[hash]
         store.write()
       }
+    },
+    /** @param {string[]} hashes */
+    forgetMany (hashes) {
+      if (!Array.isArray(hashes) || !hashes.length) return
+      const state = store.read()
+      let changed = false
+      for (const raw of hashes) {
+        const hash = String(raw || '').trim().toLowerCase()
+        if (hash && hash in state) {
+          delete state[hash]
+          changed = true
+        }
+      }
+      if (changed) store.write()
     }
   }
 }

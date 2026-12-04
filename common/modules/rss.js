@@ -50,7 +50,7 @@ export async function getRSSContent (url) {
   if (!url?.trim()) return null
   let res = {}
   try {
-    res = await fetch(url)
+    res = await fetch(url, { signal: AbortSignal.timeout(15_000) })
   } catch (e) {
     if (!res || res.status !== 404) throw e
   }
@@ -66,8 +66,8 @@ class RSSMediaManager {
     this.resultMap = {}
   }
 
-  getMediaForRSS (page, perPage, url, ignoreErrors = false, ignoreChanged = false) {
-    const res = this._getMediaForRSS(page, perPage, url, ignoreChanged)
+  getMediaForRSS (page, perPage, url, ignoreErrors = false, ignoreChanged = false, prefetched = null) {
+    const res = this._getMediaForRSS(page, perPage, url, ignoreChanged, prefetched)
     if (!ignoreErrors) {
       res.catch(error => {
         if ((settings.value.toasts.includes('All') || settings.value.toasts.includes('Errors')) && !status.value.match(/offline/i)) {
@@ -108,9 +108,9 @@ class RSSMediaManager {
     return { content, pubDate, pullDate }
   }
 
-  async _getMediaForRSS (page, perPage, url, ignoreChanged = false) {
+  async _getMediaForRSS (page, perPage, url, ignoreChanged = false, prefetched = null) {
     debug(`Getting media for RSS feed ${url} page ${page} perPage ${perPage}`)
-    const changed = await this.getContentChanged(page, perPage, url, ignoreChanged)
+    const changed = prefetched || await this.getContentChanged(page, perPage, url, ignoreChanged)
     if (!changed) return this.resultMap[url]?.result || []
     debug(`Feed ${url} has changed, updating`)
 

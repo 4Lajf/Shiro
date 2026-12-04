@@ -2,19 +2,25 @@
   import { onMount, onDestroy, tick } from 'svelte'
   import { toast } from 'svelte-sonner'
   import { Search, ChevronUp, ChevronDown } from 'lucide-svelte'
-  import { matchPhrase } from '@/modules/util.js'
+  import Fuse from 'fuse.js'
   import { status } from '@/modules/networking.js'
   import { ensureAniListScoreFormat } from '@/modules/settings.js'
   import { COMMON } from '@/modules/bridge.js'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import Helper from '@/modules/providers/helper.js'
   import { playAnime } from '@/modals/torrent/TorrentModal.svelte'
-  import { modal } from '@/modules/navigation.js'
+  import { modal, sidePanelClose, page } from '@/modules/navigation.js'
+  import { overridesPanelOpen, overridesFocusId } from '@/modules/seasonal/overridesPanel.js'
+  import { openWindow } from '@/modules/lib/dpadNavigate.js'
+  import { SUPPORTS } from '@/modules/support.js'
   import Debug from 'debug'
-  import { loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents, untrack } from '@/modules/torrent.js'
-  import { declineGrab } from '@/modules/seasonal/grab/client.js'
+  import { loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents, untrackMany } from '@/modules/torrent.js'
+  import { declineGrabs } from '@/modules/seasonal/grab/client.js'
+  import { askConfirm } from '@/modules/confirmDialog.js'
   import {
     loadLibraryLists,
+    getCachedLibraryLists,
+    setCachedLibraryLists,
     STATUSES,
     mediaForLibraryTab,
     libraryTabCounts,
@@ -43,6 +49,11 @@
   import { deletedDescription, notAgainLine } from '@/modules/library/deletedWords.js'
 
   const debug = Debug('ui:library:page')
+  const TITLE_COLLATOR = new Intl.Collator(undefined, { sensitivity: 'base' })
+  const SEARCH_STRIP_RX = /[^a-z0-9\s]/g
+  /** Extra rows rendered above and below the visible viewport for smooth fast scrolling. */
+  const VIRTUAL_OVERSCAN = 6
+  const DEFAULT_ROW_HEIGHT = 64
 
   /** @typedef {'title' | 'progress' | 'episodes' | 'size' | 'score'} SortKey */
 
@@ -55,6 +66,8 @@
     { key: 'size', label: 'Size', align: 'end' },
     { key: 'score', label: 'Score', align: 'end' }
   ]
+  // A TV streams and keeps nothing (owner rule R528): no Size column there (review of 4 Dec).
+  const VISIBLE_COLUMNS = SUPPORTS.isTV ? SORT_COLUMNS.filter((column) => column.key !== 'size') : SORT_COLUMNS
 </script>
 <script>
   /**
@@ -64,9 +77,15 @@
    */
   export let listSource = null
   const hasList = () => (listSource ? listSource.hasList() : Helper.hasList())
+  function currentAccountKey () {
+    const user = Helper.getUser?.()
+    return `${Helper.isAniAuth() ? 'al' : 'mal'}:${user?.id ?? user?.name ?? ''}`
+  }
 
-  let lists = {}
-  let loadingLists = true
+  // Hydrate immediately from the in-memory list cache on re-entry so Library opens with zero loading flash.
+  const initialCached = !listSource && hasList() ? getCachedLibraryLists(currentAccountKey()) : null
+  let lists = initialCached || {}
+  let loadingLists = !initialCached
   let listsError = null
   let activeStatus = 'CURRENT'
   let activeInitialized = false
@@ -76,10 +95,17 @@
   let sortAsc = true
   /** @type {number | null} */
   let selectedMediaId = null
-  let narrow = false
+  let scoreFormat = Helper.getUser()?.mediaListOptions?.scoreFormat
 
+  // A TV counts as narrow: its page is sized from its width (css.css :root.tv), so 960 or 1920 pixels hold only a narrow
+  // window's worth of rem, and the list beside the panel cut every title to five letters (TV look of 3 Dec). Worked out at the
+  // start too, so a narrow screen never opens the side panel by itself.
+  function isNarrowNow () {
+    return typeof window !== 'undefined' && (window.innerWidth < 960 || document.documentElement.classList.contains('tv') || window.matchMedia('(hover: none) and (pointer: none)').matches)
+  }
+  let narrow = isNarrowNow()
   function updateNarrow () {
-    narrow = typeof window !== 'undefined' && window.innerWidth < 960
+    narrow = isNarrowNow()
   }
 
   async function refreshLists (force = false) {
@@ -87,18 +113,25 @@
       loadingLists = false
       return
     }
-    loadingLists = true
+    const hadLists = Object.keys(lists).length > 0
+    if (force || !hadLists) loadingLists = true
     listsError = null
     try {
       if (listSource) lists = await listSource.loadLists()
       else {
-        // Ensure scoreFormat is available before cards render (converts POINT_10 → user metric).
-        await ensureAniListScoreFormat()
-        lists = await loadLibraryLists({ force })
+        // Fetch scoreFormat and lists in parallel instead of blocking lists on a viewer request.
+        const [, loaded] = await Promise.all([
+          ensureAniListScoreFormat(),
+          loadLibraryLists({ force })
+        ])
+        scoreFormat = Helper.getUser()?.mediaListOptions?.scoreFormat
+        lists = loaded
       }
     } catch (err) {
-      listsError = err
-      lists = {}
+      if (!hadLists || force) {
+        listsError = err
+        lists = {}
+      }
     } finally {
       loadingLists = false
     }
@@ -129,51 +162,89 @@
     selectedMediaId = null
   }
 
-  function buildCards (mediaList) {
-    // Grouped once for all the rows: looking each show up on its own read the whole file list and download history per row.
+  function buildCardIndex (mediaList) {
+    // Build every show's card and sort/search metadata ONCE for all tabs instead of re-reading
+    // disk files and torrent history on every tab switch.
     const files = filesByMedia()
     const torrents = torrentInfoForAllMedia()
-    return (mediaList || []).map(media => {
+    /** @type {Map<number | string, any>} */
+    const byId = new Map()
+    /** @type {Map<number | string, { sortTitle: string, bytes: number, score: number, searchLower: string, titles: string[] }>} */
+    const metaById = new Map()
+    for (const media of mediaList || []) {
       const info = torrents.get(media.id)
-      return buildLibraryCard({ media, diskFiles: files.get(media.id) || [], torrentEpisodes: info?.episodes || [], torrentHashes: info?.hashes || [] })
-    })
+      const card = buildLibraryCard({ media, diskFiles: files.get(media.id) || [], torrentEpisodes: info?.episodes || [], torrentHashes: info?.hashes || [] })
+      byId.set(media.id, card)
+      const t = media?.title
+      const titles = [t?.userPreferred, t?.english, t?.romaji, t?.native].filter(Boolean)
+      metaById.set(media.id, {
+        sortTitle: mediaSortTitle(media),
+        bytes: showBytes(card),
+        score: Number(media?.mediaListEntry?.score) || 0,
+        searchLower: titles.map((s) => s.toLowerCase()).join('\n'),
+        titles
+      })
+    }
+    return { byId, metaById }
   }
 
+  // Every show on every tab, built once for totals, "Select watched and finished", and O(N) tab slicing.
+  $: allMedia = [...new Map(STATUSES.flatMap((st) => mediaForLibraryTab(st, lists)).map((m) => [m.id, m])).values()]
   $: activeMedia = mediaForLibraryTab(activeStatus, lists)
   // Which torrents the client has, not their progress: the torrent lists are rewritten every second with fresh speeds, and
   // rebuilding every row on each one froze the page for 1.7 s (owner 2026-11-09: "Switching views in library takes a long time").
   $: torrentSet = [$loadedTorrent?.infoHash || '', ...[$stagingTorrents, $seedingTorrents, $completedTorrents].map((list) => (list || []).map((t) => t?.infoHash).join(','))].join('|')
-  // Re-derive cards whenever the disk map or the set of torrents changes, not just when the active tab/lists change.
-  $: cards = buildCards(activeMedia, $libraryDiskMap, torrentSet)
+  $: cardIndex = buildCardIndex(allMedia, $libraryDiskMap, torrentSet)
+  $: cardById = cardIndex.byId
+  $: cardMeta = cardIndex.metaById
+  $: allCards = [...cardById.values()]
+  // Tab switches are a plain Map lookup — zero disk/torrent re-aggregation.
+  $: cards = activeMedia.map((m) => cardById.get(m.id)).filter(Boolean)
 
-  // Long tabs are drawn in batches, the first rows at once: drawing all 568 rows of Completed took 7 s before anything showed.
-  const FIRST_ROWS = 24
-  const MORE_ROWS = 40
-  let renderLimit = FIRST_ROWS
-  let growFrame = 0
-  $: resetRenderLimit(activeStatus, searchText)
-  function resetRenderLimit () {
-    renderLimit = FIRST_ROWS
-    cancelAnimationFrame(growFrame)
-    growFrame = requestAnimationFrame(grow)
+  // Lazily-built single Fuse index per tab array: avoids constructing hundreds of Fuse instances per keystroke.
+  /** @type {WeakMap<any[], Fuse<any>>} */
+  const fuseByCards = new WeakMap()
+  function filterCards (list, search, metaMap) {
+    const q = String(search || '').trim().toLowerCase()
+    if (!q) return list
+    const stripped = q.replace(SEARCH_STRIP_RX, '')
+    /** @type {any[]} */
+    const direct = []
+    /** @type {Set<number | string>} */
+    const matchedIds = new Set()
+    for (const card of list) {
+      const m = metaMap.get(card.media.id)
+      const hay = m?.searchLower || ''
+      if (hay.includes(q) || (stripped && hay.replace(SEARCH_STRIP_RX, '').includes(stripped))) {
+        direct.push(card)
+        matchedIds.add(card.media.id)
+      }
+    }
+    // Fall back to a single cached Fuse index for typo-tolerant queries (only when query >= 2 chars).
+    if (q.length >= 2) {
+      let fuse = fuseByCards.get(list)
+      if (!fuse) {
+        const docs = list.map((card) => ({ card, titles: metaMap.get(card.media.id)?.titles || [] }))
+        fuse = new Fuse(docs, { keys: ['titles'], threshold: 0.4, ignoreLocation: true, isCaseSensitive: false })
+        fuseByCards.set(list, fuse)
+      }
+      for (const hit of fuse.search(q)) {
+        const id = hit.item.card.media.id
+        if (!matchedIds.has(id)) {
+          matchedIds.add(id)
+          direct.push(hit.item.card)
+        }
+      }
+    }
+    return direct
   }
-  function grow () {
-    if (renderLimit >= filteredCards.length) return
-    renderLimit += MORE_ROWS
-    growFrame = requestAnimationFrame(grow)
-  }
-  onDestroy(() => cancelAnimationFrame(growFrame))
 
-  function cardMatches (card, search) {
-    if (!search?.length) return true
-    const title = card?.media?.title
-    return matchPhrase(search, [title?.userPreferred, title?.english, title?.romaji, title?.native].filter(Boolean), 0.4, false, true)
-  }
-
-  function compareCards (a, b, key, asc) {
+  function compareCards (a, b, key, asc, metaMap) {
+    const am = metaMap.get(a.media.id)
+    const bm = metaMap.get(b.media.id)
     let cmp = 0
     if (key === 'title') {
-      cmp = mediaSortTitle(a.media).localeCompare(mediaSortTitle(b.media))
+      cmp = TITLE_COLLATOR.compare(am?.sortTitle || '', bm?.sortTitle || '')
     } else if (key === 'progress') {
       const ap = (a.total || 0) > 0 ? a.watched / a.total : a.watched
       const bp = (b.total || 0) > 0 ? b.watched / b.total : b.watched
@@ -181,11 +252,11 @@
     } else if (key === 'episodes') {
       cmp = (a.total || 0) - (b.total || 0) || a.watched - b.watched
     } else if (key === 'size') {
-      cmp = showBytes(a) - showBytes(b)
+      cmp = (am?.bytes || 0) - (bm?.bytes || 0)
     } else if (key === 'score') {
-      cmp = (Number(a.media?.mediaListEntry?.score) || 0) - (Number(b.media?.mediaListEntry?.score) || 0)
+      cmp = (am?.score || 0) - (bm?.score || 0)
     }
-    if (cmp === 0) cmp = mediaSortTitle(a.media).localeCompare(mediaSortTitle(b.media))
+    if (cmp === 0) cmp = TITLE_COLLATOR.compare(am?.sortTitle || '', bm?.sortTitle || '')
     return asc ? cmp : -cmp
   }
 
@@ -196,11 +267,72 @@
       sortAsc = key === 'title'
     }
   }
+  // A TV has no Size column, so it is never sorted by it: back to the default order (review of 4 Dec).
+  $: if (SUPPORTS.isTV && sortKey === 'size') {
+    sortKey = 'title'
+    sortAsc = true
+  }
+
+  // ---- Virtual scrolling + single shared ResizeObserver for viewport & EpisodeBar strip width ----
+  /** @type {HTMLElement | null} */
+  let scrollEl = null
+  let viewportHeight = 800
+  let rowHeight = DEFAULT_ROW_HEIGHT
+  let barWidth = 0
+  let scrollTop = 0
+
+  function measureMetrics (container) {
+    if (!container) return
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10
+    const nextVh = container.clientHeight || 800
+    if (nextVh !== viewportHeight) viewportHeight = nextVh
+    const sampleRow = container.querySelector('.library-row')
+    const nextRh = sampleRow?.offsetHeight || Math.round(6.4 * rem)
+    if (nextRh > 0 && nextRh !== rowHeight) rowHeight = nextRh
+    const progHead = container.querySelector('.head-cell.col-progress')
+    if (progHead) {
+      // Subtract .col horizontal padding (2rem), two .ep-btn (2 * 2.6rem), and two .episode-bar gaps (2 * 0.6rem) = 8.4rem.
+      const nextBw = Math.max(0, progHead.clientWidth - 8.4 * rem)
+      if (Math.abs(nextBw - barWidth) >= 0.5) barWidth = nextBw
+    }
+  }
+
+  function observeList (node) {
+    scrollEl = node
+    measureMetrics(node)
+    if (typeof ResizeObserver === 'undefined') return { destroy () { if (scrollEl === node) scrollEl = null } }
+    const ro = new ResizeObserver(() => measureMetrics(node))
+    ro.observe(node)
+    const progHead = node.querySelector('.head-cell.col-progress')
+    if (progHead) ro.observe(progHead)
+    return {
+      destroy () {
+        ro.disconnect()
+        if (scrollEl === node) scrollEl = null
+      }
+    }
+  }
+
+  function onListScroll (e) {
+    const next = e.currentTarget.scrollTop
+    // Only update scrollTop when crossing into a new row or at top/bottom, avoiding Svelte work on every pixel.
+    if (Math.floor(next / rowHeight) !== Math.floor(scrollTop / rowHeight) || next === 0) {
+      scrollTop = next
+    }
+  }
+
+  // Reset scroll to the top when changing tab, search query, or sort order.
+  let lastViewKey = ''
+  $: {
+    const nextViewKey = `${activeStatus}|${searchText}|${sortKey}|${sortAsc}`
+    if (nextViewKey !== lastViewKey) {
+      lastViewKey = nextViewKey
+      scrollTop = 0
+      if (scrollEl) scrollEl.scrollTop = 0
+    }
+  }
 
   // ---- Space tools (owner 2026-11-10; .local/app-audit-2026-11-10/space-tools-spec.md, approved with the coordinator's changes) ----
-  // Every show on every tab, for the totals and "Select watched and finished".
-  $: allMedia = [...new Map(STATUSES.flatMap((st) => mediaForLibraryTab(st, lists)).map((m) => [m.id, m])).values()]
-  $: allCards = buildCards(allMedia, $libraryDiskMap, torrentSet)
   // Which shows have a card at all ("Wrong show…" tells the viewer when the show they pick has none).
   $: listedIds = new Set(allMedia.map((m) => Number(m.id)))
   const isListed = (mediaId) => listedIds.has(Number(mediaId))
@@ -209,10 +341,23 @@
   async function refreshDrives () {
     try { drives = driveUsage(await COMMON.diskSpace(), allCards) } catch { drives = [] }
   }
-  $: if (allCards) refreshDrives()
+  $: if (allCards.length) refreshDrives()
   $: usedBytes = libraryBytes(allCards)
   $: libraryHashes = allCards.flatMap((c) => c.torrentHashes || [])
-  $: otherBytes = otherDownloadBytes([$loadedTorrent, ...($stagingTorrents || []), ...($seedingTorrents || []), ...($completedTorrents || [])].filter(Boolean), libraryHashes)
+  // Memoized by rounded MB key so 1-second torrent speed/progress ticks do not recompute unless bytes actually changed.
+  $: otherTorrentsKey = [$loadedTorrent, ...($stagingTorrents || []), ...($seedingTorrents || []), ...($completedTorrents || [])]
+    .filter(Boolean)
+    .map((t) => `${t.infoHash}:${Math.round((Number(t.downloaded) || (Number(t.size) || 0) * (Number(t.progress) || 0)) / 1048576)}`)
+    .join(',')
+  function computeOtherBytes (_key, hashes) {
+    return otherDownloadBytes([
+      loadedTorrent.value,
+      ...(stagingTorrents.value || []),
+      ...(seedingTorrents.value || []),
+      ...(completedTorrents.value || [])
+    ].filter(Boolean), hashes)
+  }
+  $: otherBytes = computeOtherBytes(otherTorrentsKey, libraryHashes)
 
   let selectMode = false
   /** @type {Set<number>} */
@@ -234,22 +379,23 @@
   function selectWatchedFinished () {
     checked = new Set([...checked, ...watchedAndFinished(allCards)])
   }
-  // The Select bar and the storage line replace each other, taking the pressed button with them: keyboard and remote focus goes
-  // to the first button of the bar that appears instead of being lost.
+  // The Select bar and the storage line replace each other, taking the pressed button with them: when toggled from the
+  // keyboard or a remote, move focus to the matching button in the bar that appears instead of losing it (without
+  // putting a stray focus ring on "Other downloads" after a mouse click).
   let storageLine
-  async function focusBar () {
+  async function focusBar (selector = 'button:not([disabled])') {
     await tick()
-    storageLine?.querySelector('button:not([disabled])')?.focus()
+    ;(storageLine?.querySelector(selector) || storageLine?.querySelector('button:not([disabled])'))?.focus()
   }
-  function startSelect () {
+  function startSelect (e) {
     selectMode = true
-    focusBar()
+    if (e?.detail === 0) focusBar()
   }
-  function endSelect () {
+  function endSelect (e) {
     selectMode = false
     checked = new Set()
     lastChecked = null
-    focusBar()
+    if (e?.detail === 0) focusBar('.select-btn')
   }
 
   /** @type {null | { shows: Array<{ title: string, bytes: number }>, keptBytes: number, plans: Array<{ card: any, plan: any }> }} */
@@ -279,12 +425,35 @@
     let failedCount = 0
     let markedCount = 0
     try {
-      for (const { card, plan } of deleteAsk.plans) {
-        const { deleted, failed, marked } = await carryOutRemoval(card, plan, { quiet: true })
-        markedCount += marked || 0
-        freed += deleted.reduce((sum, p) => sum + (Number(card.files.find((f) => f.path === p)?.size) || 0), 0)
-        failedCount += failed.length
+      // Batched bulk removal: one file-delete IPC, one diskMap write, one worker untrackMany,
+      // and one ledger declineGrabs write instead of O(shows * episodes) sequential round-trips.
+      const plans = deleteAsk.plans
+      const allPaths = [...new Set(plans.flatMap(({ plan }) => plan.paths || []))]
+      const allHashes = [...new Set(plans.flatMap(({ plan }) => plan.removeHashes || []))]
+      let deleted = []
+      let failed = []
+      if (allPaths.length) {
+        ;({ deleted = [], failed = [] } = await COMMON.deleteFiles(allPaths))
+        if (deleted.length) removeDiskPaths(deleted)
       }
+      if (allHashes.length) await untrackMany(allHashes, { destroyStore: true })
+      const deletedSet = new Set(deleted)
+      const declineItems = []
+      const seenDecline = new Set()
+      for (const { card, plan } of plans) {
+        const cardDeleted = (plan.paths || []).filter((p) => deletedSet.has(p))
+        freed += cardDeleted.reduce((sum, p) => sum + (Number(card.files.find((f) => f.path === p)?.size) || 0), 0)
+        for (const raw of episodesGone({ plan, files: card.files, deleted: cardDeleted })) {
+          const ep = Number(raw)
+          const key = `${card.media.id}:${ep}`
+          if (!Number.isFinite(ep) || seenDecline.has(key)) continue
+          seenDecline.add(key)
+          declineItems.push({ anilistId: card.media.id, episode: ep, reason: 'deleted' })
+        }
+      }
+      markedCount = declineItems.length
+      if (declineItems.length) await declineGrabs(declineItems)
+      failedCount = failed.length
     } finally {
       deleting = false
       deleteAsk = null
@@ -297,16 +466,21 @@
     else toast.success(`Deleted ${formatBytes(freed)}`, { description: [free.trim(), notAgainLine(markedCount)].filter(Boolean).join(' ') || undefined, duration: markedCount ? 9000 : 6000 })
   }
 
-  $: filteredCards = cards
-    .filter(card => cardMatches(card, searchText))
+  $: filteredCards = filterCards(cards, searchText, cardMeta)
     .slice()
     .sort((a, b) => {
       // Shows with episodes on disk first in each tab (always, since the settings cut of 2026-11-10).
       const aDisk = (a.onDisk || 0) > 0 ? 0 : 1
       const bDisk = (b.onDisk || 0) > 0 ? 0 : 1
       if (aDisk !== bDisk) return aDisk - bDisk
-      return compareCards(a, b, sortKey, sortAsc)
+      return compareCards(a, b, sortKey, sortAsc, cardMeta)
     })
+
+  $: startIndex = Math.max(0, Math.floor(scrollTop / rowHeight) - VIRTUAL_OVERSCAN)
+  $: endIndex = Math.min(filteredCards.length, Math.ceil((scrollTop + viewportHeight) / rowHeight) + VIRTUAL_OVERSCAN + 1)
+  $: visibleCards = filteredCards.slice(startIndex, endIndex)
+  $: topPad = startIndex * rowHeight
+  $: bottomPad = Math.max(0, (filteredCards.length - endIndex) * rowHeight)
 
   $: if (filteredCards.length) {
     const stillThere = filteredCards.some(c => c.media.id === selectedMediaId)
@@ -320,15 +494,61 @@
   }
 
   $: selectedCard = filteredCards.find(c => c.media.id === selectedMediaId) || null
-  $: showDrawer = narrow && !!selectedCard
+  // The page this Library is on: the side panel, drawn over the whole app, goes the moment another page is chosen, not at the end of
+  // the page's fade, where it stayed over the next page for 220 ms and kept the arrows (review of 4 Dec).
+  const ownPage = $page
+  $: showDrawer = narrow && !!selectedCard && $page === ownPage
+
+  /** The list row that opened the side panel: closing the panel gives the focus back to it (remote and keyboard, look of 3 Dec). */
+  let panelOpener = null
+  /** @type {HTMLElement | null} */
+  let drawerLayerEl = null
 
   function selectCard (card) {
+    if (narrow) panelOpener = document.activeElement !== document.body ? document.activeElement : null
     selectedMediaId = card?.media?.id ?? null
   }
 
-  function closeDetails () {
+  async function closeDetails () {
+    const focusWasInside = !!drawerLayerEl?.contains(document.activeElement)
     selectedMediaId = null
+    // Back to the row the panel was opened from, when the focus was in the panel (it would fall to nothing when the panel goes).
+    if (!focusWasInside) return
+    await tick()
+    if (panelOpener?.isConnected) panelOpener.focus()
   }
+
+  // The side panel is drawn at the top of the document, as the download bar's menus are: inside the page it was painted under the
+  // bottom bar and the downloads bar although set above them (phone and TV look of 3 Dec). Left in place in the UI Kit, which shows
+  // the page inside its own frame.
+  function portal (node, enabled = true) {
+    if (!enabled) return {}
+    document.body.appendChild(node)
+    return { destroy () { node.parentNode?.removeChild(node) } }
+  }
+
+  // Escape closes the side panel, unless a window or menu is open over it (Delete files?, an episode's menu): that one closes first.
+  function onPanelKey (/** @type {KeyboardEvent} */ e) {
+    if (e.key !== 'Escape' || !showDrawer || deleteAsk || modal.length || e.defaultPrevented) return
+    if (document.querySelector('.menu-layer')) return
+    const top = openWindow()
+    if (top && top !== drawerLayerEl) return
+    closeDetails()
+  }
+
+  // Android's Back closes the side panel first (navigation.js), as it closes the More menu (look of 3 Dec); a "Fix the search" window
+  // opened from the panel is closed before the panel under it, as its own close does (review of 4 Dec).
+  function backFromPanel () {
+    if (overridesPanelOpen.value) {
+      overridesPanelOpen.value = false
+      overridesFocusId.value = null
+      return
+    }
+    closeDetails()
+  }
+  $: if (showDrawer) sidePanelClose.set(backFromPanel)
+  else if (sidePanelClose.value === backFromPanel) sidePanelClose.set(null)
+  onDestroy(() => { if (sidePanelClose.value === backFromPanel) sidePanelClose.set(null) })
 
   // A MyAnimeList show with no single AniList entry (`media.unlinked`, lists.js unlinkedMalMedia) is shown with a note and has
   // no release or file actions: its id is not an AniList id.
@@ -360,13 +580,15 @@
    */
   async function declineDeletedEpisodes (mediaId, episodes) {
     const seen = new Set()
+    const items = []
     // Returns how many episodes were marked, so the message can say so (deletedWords.js).
     for (const raw of episodes || []) {
       const episode = Number(raw)
       if (!Number.isFinite(episode) || seen.has(episode)) continue
       seen.add(episode)
-      await declineGrab({ anilistId: mediaId, episode, reason: 'deleted' })
+      items.push({ anilistId: mediaId, episode, reason: 'deleted' })
     }
+    if (items.length) await declineGrabs(items)
     return seen.size
   }
 
@@ -392,7 +614,7 @@
       ;({ deleted, failed } = await COMMON.deleteFiles(plan.paths))
       if (deleted?.length) removeDiskPaths(deleted)
     }
-    for (const hash of plan.removeHashes) await untrack(hash, { destroyStore: true })
+    if (plan.removeHashes.length) await untrackMany(plan.removeHashes, { destroyStore: true })
     const marked = await declineDeletedEpisodes(card.media.id, episodesGone({ plan, files: card.files, deleted, episode }))
 
     if (quiet) return { deleted: deleted || [], failed: failed || [], marked }
@@ -430,8 +652,14 @@
       } else toast.warning('Nothing to delete', { duration: 6000 })
       return
     }
-    const sharedNote = shared ? '\n\nEpisodes that were downloaded together with another show stay.' : ''
-    if (typeof window !== 'undefined' && !window.confirm(`Delete all downloaded files for "${title}"?${sharedNote}\n\nThis does not remove the anime from your list.`)) return
+    const confirmed = await askConfirm({
+      title: `Delete all downloaded files for "${title}"?`,
+      message: shared ? 'Episodes that were downloaded together with another show stay.' : '',
+      detail: 'This does not remove the anime from your list.',
+      confirmLabel: 'Delete files',
+      danger: true
+    })
+    if (!confirmed) return
     await carryOutRemoval(card, plan, { label: shared ? 'Episodes downloaded together with another show were kept.' : '' })
   }
 
@@ -448,12 +676,23 @@
       return
     }
 
-    let msg = `Delete downloaded file${plan.paths.length > 1 ? 's' : ''} for episode ${episode}?`
-    if (plan.alsoEpisodes.length) {
-      const others = episodeWords(plan.alsoEpisodes)
-      msg = `Episode ${episode} was downloaded together with ${others}. Deleting it deletes ${plan.alsoEpisodes.length === 1 ? 'that episode' : 'those episodes'} too.\n\nContinue?`
-    }
-    if (typeof window !== 'undefined' && !window.confirm(msg)) return
+    const others = plan.alsoEpisodes.length ? episodeWords(plan.alsoEpisodes) : ''
+    const confirmed = await askConfirm(
+      plan.alsoEpisodes.length
+        ? {
+            title: `Delete episode ${episode} and ${others}?`,
+            message: `Episode ${episode} was downloaded together with ${others}. Deleting it deletes ${plan.alsoEpisodes.length === 1 ? 'that episode' : 'those episodes'} too.`,
+            confirmLabel: 'Delete files',
+            danger: true
+          }
+        : {
+            title: `Delete downloaded file${plan.paths.length > 1 ? 's' : ''} for episode ${episode}?`,
+            detail: 'This does not remove the anime from your list.',
+            confirmLabel: 'Delete',
+            danger: true
+          }
+    )
+    if (!confirmed) return
     await carryOutRemoval(card, plan, { episode, label: `Episode ${episode} removed.` })
   }
 
@@ -498,6 +737,7 @@
           )
         ])
       )
+      if (!listSource) setCachedLibraryLists(lists)
     } catch (err) {
       console.error('progress update failed', err)
       toast.error('Your progress was not saved', {
@@ -507,9 +747,14 @@
       })
     }
   }
+  // A window the panel opens (Details, the release picker, Fix the search) goes over it: the panel steps back under the windows' layer
+  // while one is open, and the remote's arrows stay in that window (review of 3 Dec).
+  $: windowOver = Object.keys($modal || {}).length > 0 || $overridesPanelOpen
 </script>
 
-<div class='root library-page bg-dark d-flex flex-column h-full w-full overflow-hidden'>
+<svelte:window on:keydown={onPanelKey} />
+<!-- no-size: a TV's list has one column fewer (owner rule R528, review of 4 Dec). -->
+<div class='root library-page bg-dark d-flex flex-column h-full w-full overflow-hidden' class:no-size={SUPPORTS.isTV}>
   <!-- One toolbar row, as on the seasonal page's header: title, status tabs, filter. -->
   <div class='toolbar w-full status-transition px-20 pb-10 flex-shrink-0 d-flex align-items-center' class:pt-28px={!$status.match(/offline/i)} class:pt-15={$status.match(/offline/i)}>
     <h2 class='m-0 font-weight-semi-bold font-size-24 flex-shrink-0'>Library</h2>
@@ -551,42 +796,48 @@
       </div>
     {:else}
       <!-- Space on disk: what the Library's shows take (each file once), each drive's free space, and downloads no show claims
-           (opens the download bar, biggest first). In select mode the line is the selection's bar. -->
-      <div class='storage-line d-flex align-items-center flex-wrap text-muted font-size-13 mb-10' bind:this={storageLine}>
+           (opens the download bar, biggest first). In select mode the line is the selection's bar. Not on a TV, which streams and
+           keeps nothing (owner rule R528, review of 4 Dec). -->
+      {#if !SUPPORTS.isTV}
+      <div class='storage-line d-flex align-items-center flex-wrap text-muted mb-10' bind:this={storageLine}>
         {#if selectMode}
           <span class='text-white'>{checked.size} {checked.size === 1 ? 'show' : 'shows'} · {formatBytes(checkedBytes)}</span>
           <span class='storage-hint'>Hold Shift and click to select everything in between.</span>
           <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' on:click={selectWatchedFinished}>Select watched and finished</button>
-          <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0' disabled={!checked.size} on:click={askDelete}>Delete files…</button>
+          <button type='button' class='btn btn-sm delete-action-btn shadow-none' disabled={!checked.size} on:click={askDelete}>Delete files…</button>
           <button type='button' class='btn btn-sm btn-link text-muted' on:click={endSelect}>Cancel</button>
         {:else}
           <span>Library: {formatBytes(usedBytes)}</span>
           {#each drives as drive (drive.drive)}
             <span class='drive' title={`Library ${formatBytes(drive.library)} · other files ${formatBytes(Math.max(0, drive.total - drive.free - drive.library))} · free ${formatBytes(drive.free)}`}>
-              <span class='drive-bar' aria-hidden='true'>
-                <span class='drive-lib' style='width: {Math.min(100, (drive.library / drive.total) * 100)}%'></span><span class='drive-other' style='width: {Math.max(0, Math.min(100, ((drive.total - drive.free - drive.library) / drive.total) * 100))}%'></span>
-              </span>
-              Free on {drive.drive.replace(/\\$/, '')} {formatBytes(drive.free)} of {formatBytes(drive.total)}
+              <span class='drive-bar' aria-hidden='true'><span class='drive-lib' style='width: {Math.min(100, (drive.library / drive.total) * 100)}%'></span><span class='drive-other' style='width: {Math.max(0, Math.min(100, ((drive.total - drive.free - drive.library) / drive.total) * 100))}%'></span></span>
+              <span class='drive-text'>Free on {drive.drive.replace(/\\$/, '')} {formatBytes(drive.free)} of {formatBytes(drive.total)}</span>
             </span>
           {/each}
           {#if otherBytes > 0}
-            <button type='button' class='btn btn-link btn-sm text-muted p-0 other-link' on:click={() => { drawerRequest.value = { sort: 'size' } }}>Other downloads: {formatBytes(otherBytes)}</button>
+            <button
+              type='button'
+              class='btn btn-link btn-sm text-muted p-0 other-link'
+              title='Downloads in the Downloads bar not tied to a show in your Library (unfinished, paused, or not on your list). Click to open Downloads.'
+              on:click={() => { drawerRequest.value = { sort: 'size' } }}
+            >Other downloads: {formatBytes(otherBytes)}</button>
           {/if}
           <!-- The files the viewer placed under a show themselves ("Wrong show…"), with the way back for each. -->
           <PlacedFiles />
-          <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 ml-auto' disabled={!usedBytes} on:click={startSelect}>Select</button>
+          <button type='button' class='btn btn-sm bg-dark-light shadow-none border-0 select-btn' disabled={!usedBytes} on:click={startSelect}>Select</button>
         {/if}
       </div>
+      {/if}
       <div class='library-split flex-1 min-h-0 d-flex'>
         <!-- The torrent modal's Raw list table: one framed block, a sticky shaded header, dense rows. -->
         <div class='list-pane flex-1 min-h-0 d-flex flex-column overflow-hidden'>
           {#if !filteredCards.length}
             <div class='text-muted py-40 text-center'>{searchText?.length ? 'No shows match your search.' : 'Nothing here yet.'}</div>
           {:else}
-            <div class='list-scroll overflow-y-auto flex-1 min-h-0'>
+            <div class='list-scroll overflow-y-auto flex-1 min-h-0' use:observeList on:scroll={onListScroll}>
               <div class='library-list w-full'>
                 <div class='library-head' role='row'>
-                  {#each SORT_COLUMNS as column (column.key)}
+                  {#each VISIBLE_COLUMNS as column (column.key)}
                     <div class='head-cell col-{column.key}' class:sorted={sortKey === column.key}>
                       <button type='button' class='sort-btn sort-{column.align}' on:click={() => setSort(column.key)}>
                         <span>{column.label}</span>
@@ -597,9 +848,15 @@
                     </div>
                   {/each}
                 </div>
-                {#each filteredCards.slice(0, renderLimit) as card (card.media.id)}
+                {#if topPad > 0}
+                  <div class='virtual-spacer' style='height: {topPad}px' aria-hidden='true'></div>
+                {/if}
+                {#each visibleCards as card (card.media.id)}
                   <LibraryShowCard
                     {card}
+                    {barWidth}
+                    {scoreFormat}
+                    cardBytes={cardMeta.get(card.media.id)?.bytes}
                     selectable={selectMode}
                     checked={checked.has(card.media.id)}
                     {onCheck}
@@ -610,6 +867,9 @@
                     onEpisodeChange={handleEpisodeChange}
                   />
                 {/each}
+                {#if bottomPad > 0}
+                  <div class='virtual-spacer' style='height: {bottomPad}px' aria-hidden='true'></div>
+                {/if}
               </div>
             </div>
           {/if}
@@ -632,8 +892,8 @@
   </div>
 
   {#if showDrawer}
-    <div class='details-drawer-layer'>
-      <button type='button' class='drawer-scrim' aria-label='Close details' on:click={closeDetails}></button>
+    <div class='details-drawer-layer' class:under-window={windowOver} bind:this={drawerLayerEl} use:portal={!listSource}>
+      <button type='button' class='drawer-scrim' tabindex='-1' aria-label='Close details' on:click={closeDetails}></button>
       <div class='details-drawer'>
         <LibraryDetailsPanel
           card={selectedCard}
@@ -657,6 +917,10 @@
   /* Title / Progress / Episodes / Score, read by the header here and by each LibraryShowCard row. */
   .library-page {
     --library-cols: minmax(0, 1.25fr) minmax(12rem, 1fr) 9rem 8rem 7rem;
+  }
+  /* A TV: no Size column (owner rule R528), so one track fewer and the head and rows stay lined up (review of 4 Dec). */
+  .library-page.no-size {
+    --library-cols: minmax(0, 1.25fr) minmax(12rem, 1fr) 9rem 7rem;
   }
   .toolbar {
     gap: 1.6rem;
@@ -683,19 +947,32 @@
     flex: 1;
     min-height: 0;
   }
+  /* Over the bottom bar and the downloads bar (z 80), so its last episodes are not hidden under them. */
+  .details-drawer-layer.under-window {
+    z-index: 40;
+  }
   .details-drawer-layer {
     position: fixed;
     inset: 0;
-    z-index: 40;
+    z-index: 85;
     display: flex;
     justify-content: flex-end;
   }
+  /* A computer with a mouse: the panel stays under the sidebar and the mini player, as before it was drawn over the whole app
+     (review of 4 Dec). */
+  @media (hover: hover) and (pointer: fine) {
+    :global(:root:not(.tv)) .details-drawer-layer:not(.under-window) {
+      z-index: 54;
+    }
+  }
+  /* The backdrop fills the screen, so it does not grow on hover or press like the app's buttons (review of 4 Dec). */
   .drawer-scrim {
     position: absolute;
     inset: 0;
     border: 0;
     background: rgba(0, 0, 0, 0.45);
     padding: 0;
+    scale: 1 !important;
   }
   .details-drawer {
     position: relative;
@@ -703,6 +980,12 @@
     width: min(42rem, 92vw);
     height: 100%;
     box-shadow: -1.2rem 0 3.2rem rgba(0, 0, 0, 0.45);
+  }
+  /* A phone: the panel takes the whole width, so its buttons keep their whole labels (360-pixel phone look of 3 Dec). */
+  @media (max-width: 575px) {
+    .details-drawer {
+      width: 100%;
+    }
   }
   .min-h-0 {
     min-height: 0;
@@ -712,6 +995,10 @@
   }
   .library-list {
     min-width: 0;
+  }
+  .virtual-spacer {
+    grid-column: 1 / -1;
+    pointer-events: none;
   }
   .library-head {
     display: grid;
@@ -755,9 +1042,32 @@
   .sort-end {
     justify-content: flex-end;
   }
+  /* A finger: column names readable on a phone (they were 10.8 pixels) and the sort buttons tall enough to tap, as tall as a
+     button (they were 31 pixels; review of 4 Dec). */
+  @media (pointer: coarse) {
+    .head-cell {
+      font-size: 1.35rem;
+    }
+    .sort-btn {
+      min-height: 4.2rem;
+    }
+  }
+  /* A TV: column names big enough to read from the sofa (review of 4 Dec). */
+  :global(:root.tv) .head-cell {
+    font-size: 1.4rem;
+  }
+  @media (hover: none) and (pointer: none) {
+    .head-cell {
+      font-size: 1.4rem;
+    }
+  }
   @media (max-width: 1100px) {
     .library-page {
       --library-cols: minmax(0, 1.2fr) minmax(10rem, 1fr) 8rem 7rem 6rem;
+    }
+    /* A TV: no Size column (review of 4 Dec). */
+    .library-page.no-size {
+      --library-cols: minmax(0, 1.2fr) minmax(10rem, 1fr) 8rem 6rem;
     }
     .details-pane {
       width: min(44%, 40rem);
@@ -767,6 +1077,36 @@
   /* A narrow window (open work 9.26: at 320 pixels the "Completed" tab, the titles and the Episodes column were cut off). No word
      changes and nothing wraps inside a text: the tabs take their own row under the title and the search and fold onto a second row
      of tabs when they do not fit; the list keeps the width its columns need and scrolls sideways. */
+  /* A TV, a tablet or a phone held sideways: the status tabs take their own row under the title and the search, as in a narrow
+     window, so none is cut by the search ("Dropped" was, 3 Dec). */
+  :global(:root.tv) .toolbar {
+    flex-wrap: wrap;
+    row-gap: 1rem;
+  }
+  :global(:root.tv) .filter-input {
+    width: auto;
+    flex: 1 1 12rem;
+    min-width: 0;
+  }
+  :global(:root.tv) .tabs-slot {
+    order: 3;
+    flex: 1 0 100%;
+  }
+  @media (hover: none) and (pointer: none), (pointer: coarse) and (max-width: 960px) {
+    .toolbar {
+      flex-wrap: wrap;
+      row-gap: 1rem;
+    }
+    .filter-input {
+      width: auto;
+      flex: 1 1 12rem;
+      min-width: 0;
+    }
+    .tabs-slot {
+      order: 3;
+      flex: 1 0 100%;
+    }
+  }
   @media (max-width: 640px) {
     .toolbar {
       flex-wrap: wrap;
@@ -793,36 +1133,55 @@
     /* One grid for the head and every row (each a subgrid of it), its title column as wide as the longest title and the line
        under it: nothing ends in "..." (the look of 17 Nov 19:00); the list scrolls sideways instead. Rows are laid out even off
        screen here, so every title counts. */
+    /* !important: the list carries the helper class w-full (width 100% !important). The rows' own rule (LibraryShowCard) weighs
+       as much as one class plus the list's, so the list-scroll class is added to win over it. */
     .library-list {
       display: grid;
-      grid-template-columns: max-content minmax(10rem, 1fr) 8rem 7rem 6rem;
-      width: max-content;
+      /* A fixed Progress column: its bar is sized from the column (measureMetrics), so a column sized from its content would
+         only ever grow. */
+      grid-template-columns: minmax(max-content, 1fr) 18rem 8rem 7rem 6rem;
+      width: max-content !important;
       min-width: 100%;
     }
+    /* A TV: no Size column (review of 4 Dec). */
+    .no-size .library-list {
+      grid-template-columns: minmax(max-content, 1fr) 18rem 8rem 6rem;
+    }
     .library-head,
-    .library-list :global(.library-row) {
+    .list-scroll .library-list :global(.library-row) {
       grid-template-columns: subgrid;
       grid-column: 1 / -1;
     }
-    .library-list :global(.library-row) {
+    .list-scroll .library-list :global(.library-row) {
       content-visibility: visible;
     }
   }
   .storage-line {
     gap: 0.6rem 1.6rem;
-    min-height: 3rem;
+    min-height: 3.2rem;
+    font-size: 1.3rem;
+    line-height: 1.3;
+    /* App.svelte sets white-space: pre-line on .content-wrapper; keep inline stats on one level line. */
+    white-space: normal;
   }
   .temp-folder {
     gap: 0.6rem 1.2rem;
+    font-size: 1.3rem;
+    line-height: 1.3;
+    white-space: normal;
   }
   .drive {
     display: inline-flex;
     align-items: center;
     gap: 0.6rem;
   }
+  .drive-text {
+    line-height: 1.3;
+  }
   /* One flat bar per drive: the Library's part brighter, other files dim, free empty. */
   .drive-bar {
     display: inline-flex;
+    flex-shrink: 0;
     width: 8rem;
     height: 0.6rem;
     border-radius: 0.3rem;
@@ -839,6 +1198,69 @@
     font-size: 1.2rem;
   }
   .other-link {
+    display: inline-flex;
+    align-items: center;
+    height: auto;
+    font-size: inherit;
+    line-height: inherit;
+    border: 0;
     text-decoration: underline dotted;
+  }
+  .delete-action-btn {
+    background: hsl(352, 68%, 42%);
+    border: 0.1rem solid hsla(352, 85%, 64%, 0.35);
+    color: #fff;
+    font-weight: 600;
+  }
+  .delete-action-btn:hover:not(:disabled) {
+    background: hsl(352, 74%, 48%);
+    border-color: hsla(352, 88%, 70%, 0.5);
+    color: #fff;
+  }
+  @media (pointer: coarse) {
+    .storage-line .btn:not(.other-link) { height: 3.8rem; line-height: 3.8rem; }
+    .other-link { min-height: 3.8rem; }
+    /* Select as tall as a button and its word readable on a phone (it was 33 pixels with 10.4-pixel text; review of 4 Dec). */
+    .storage-line .btn.select-btn {
+      position: relative;
+      height: 4.2rem;
+      line-height: 4.2rem;
+      font-size: 1.3rem;
+    }
+  }
+  /* A phone held sideways: tighter toolbar and storage line, and no room kept for a window title bar a phone does not have, so
+     the list shows more than one or two shows (it had 82 to 140 pixels at 844 x 390; review of 4 Dec). !important: the toolbar
+     and the page carry padding helper classes that force theirs. */
+  @media (pointer: coarse) and (max-height: 500px) {
+    .toolbar {
+      padding-top: 0.8rem !important;
+      padding-bottom: 0.6rem !important;
+      row-gap: 0.6rem;
+    }
+    /* !important on the margin too: the content block's own class keeps 26 pixels above and below the list (review of 4 Dec). */
+    .content {
+      padding-bottom: 0.8rem !important;
+      margin-top: 0.6rem !important;
+      margin-bottom: 0 !important;
+    }
+    /* The column headings keep their smaller height here, so the list keeps its rows (review of 4 Dec). */
+    .sort-btn {
+      min-height: 3.6rem;
+    }
+    .storage-line {
+      min-height: 0;
+      margin-bottom: 0.6rem !important;
+    }
+    .temp-folder {
+      margin-bottom: 0.6rem !important;
+    }
+    .storage-line .btn:not(.other-link) { height: 3.2rem; line-height: 3.2rem; }
+    .other-link { min-height: 3.2rem; }
+    /* Select keeps the tighter height here, with an unseen area round it as tall as a button for the finger (review of 4 Dec). */
+    .storage-line .btn.select-btn::after {
+      content: '';
+      position: absolute;
+      inset: -0.5rem 0;
+    }
   }
 </style>

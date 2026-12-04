@@ -206,6 +206,13 @@ function buildFixtureFile () {
   assert.equal(lLast.sections.recommended[0].hash, hex('b'), 'lastUsed Erai-raws leads Recommended')
   assert.equal(lLast.sections.recommended[0].crown, 'lastUsed')
   assert.ok(lLast.sections.recommended[0].labels.some((l) => l.text === 'Last used'))
+  // When the lastUsed group has a second release lower in the list, only the promoted `recent` row carries "Last used" (never two separate "Last used" chips).
+  const dupFile = structuredClone(file)
+  dupFile.releases.push({ ...dupFile.releases[1], key: `torrent:${hex('e')}`, hash: hex('e'), title: '[Erai-raws] Sample - 01 [1080p][AMZN].mkv', seeders: 15 })
+  const lDupLast = orderedList(dupFile, vLast, orderListFile)
+  const lastUsedMarked = lDupLast.sections.recommended.filter((r) => r.labels.some((l) => l.text === 'Last used'))
+  assert.equal(lastUsedMarked.length, 1, 'only the single promoted recent row gets the Last used chip')
+  assert.equal(lastUsedMarked[0].hash, hex('b'))
   const dlLast = chosenDownload(file, vLast, chooseListFileDownload)
   assert.equal(dlLast.pick.btih, hex('b'), 'AutoGrab honors lastUsed Erai-raws')
 

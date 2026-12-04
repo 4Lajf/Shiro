@@ -41,8 +41,8 @@ try {
     const store = createLeadStore({ now: () => 1000 })
     store.add(eventLead({ anilistId: 1, episode: 3, release: { btih: 'a'.repeat(40), name: '[G] Show - 03', nyaa: 5, uploaded: '2026-11-05T10:00:00Z' } }))
     const leads = store.recent()
-    const on = { extensionsNew: {} }
-    const off = { extensionsNew: { shiru: { enabled: false } } }
+    const on = { releaseIndexUrl: 'http://127.0.0.1:8787', extensionsNew: {} }
+    const off = { releaseIndexUrl: 'http://127.0.0.1:8787', extensionsNew: { shiru: { enabled: false } } }
     assert.equal(releaseFeedShown(on, leads), true, 'source on, an episode in the feed: shown')
     assert.equal(releaseFeedShown(off, leads), false, 'Shiru source off: hidden, whatever the feed holds')
     assert.equal(releaseFeedShown(on, []), false, 'an empty feed: hidden (no empty header)')

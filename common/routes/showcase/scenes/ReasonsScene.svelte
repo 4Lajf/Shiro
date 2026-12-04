@@ -5,36 +5,125 @@
   import { REASON_CODES, ENQUEUE_CAUSE_CODES, reasonInfo, decisionReasonText, enqueueCauseInfo } from '@/modules/seasonal/grab/reasons.js'
 
   export let state = 'reasons'
+  let filter = ''
+
   const STATES = [
     { id: 'reasons', label: `Reasons (${REASON_CODES.length})` },
     { id: 'causes', label: `Did not start (${ENQUEUE_CAUSE_CODES.length})` }
   ]
-  $: rows = state === 'causes'
+  $: allRows = state === 'causes'
     ? ENQUEUE_CAUSE_CODES.map((code) => ({ code, ...enqueueCauseInfo(code), list: '' }))
     : REASON_CODES.map((code) => ({ code, ...reasonInfo(code), list: decisionReasonText(code) }))
+  $: q = filter.trim().toLowerCase()
+  $: rows = q
+    ? allRows.filter((r) => r.code.toLowerCase().includes(q) || (r.label || '').toLowerCase().includes(q) || (r.summary || '').toLowerCase().includes(q))
+    : allRows
 </script>
 
 <SceneShell title='Why an episode was not downloaded' hint='The words of the poster mark, its pop-over and the pending list, from reasons.js.' states={STATES} {state} onState={(id) => { state = id }}>
-  <div class='h-full overflow-y-auto px-15 pb-20'>
-    <table class='kit-table w-full'>
-      <thead><tr><th>Code</th><th>Line</th><th>Sentence</th>{#if state === 'reasons'}<th>Pending list</th>{/if}</tr></thead>
-      <tbody>
-        {#each rows as row (row.code)}
-          <tr>
-            <td class='code'>{row.code}</td>
-            <td class='font-weight-semi-bold'>{row.label}</td>
-            <td class='text-muted'>{row.summary}</td>
-            {#if state === 'reasons'}<td class='text-muted'>{row.list === row.label ? 'same' : row.list}</td>{/if}
-          </tr>
-        {/each}
-      </tbody>
-    </table>
+  <div class='kit-wrap h-full d-flex flex-column overflow-hidden'>
+    <div class='kit-bar d-flex align-items-center justify-content-between'>
+      <input type='search' class='kit-search' placeholder='Filter by code or wording…' aria-label='Filter reasons' bind:value={filter} />
+      <span class='kit-count'>{rows.length} of {allRows.length}</span>
+    </div>
+    <div class='kit-frame flex-grow-1 overflow-y-auto'>
+      <table class='kit-table w-full'>
+        <thead><tr><th>Code</th><th>Line</th><th>Sentence</th>{#if state === 'reasons'}<th>Pending list</th>{/if}</tr></thead>
+        <tbody>
+          {#each rows as row (row.code)}
+            <tr>
+              <td><span class='code'>{row.code}</span></td>
+              <td class='row-label'>{row.label}</td>
+              <td class='row-muted'>{row.summary}</td>
+              {#if state === 'reasons'}<td class='row-muted'>{row.list === row.label ? '—' : row.list}</td>{/if}
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
   </div>
 </SceneShell>
 
 <style>
-  .kit-table { border-collapse: collapse; font-size: 1.3rem; }
-  .kit-table th { position: sticky; top: 0; background: var(--dark-color-light); text-align: left; padding: 0.6rem 0.8rem; font-weight: 600; }
-  .kit-table td { padding: 0.6rem 0.8rem; border-top: 0.1rem solid hsla(0, 0%, 100%, 0.06); vertical-align: top; }
-  .code { font-family: monospace; font-size: 1.15rem; color: hsla(0, 0%, 100%, 0.6); white-space: nowrap; }
+  .kit-wrap {
+    padding: 1.4rem 2rem 2rem;
+    gap: 1rem;
+  }
+  .kit-bar {
+    gap: 1rem;
+    flex-shrink: 0;
+  }
+  .kit-search {
+    width: min(32rem, 100%);
+    height: 3.2rem;
+    padding: 0 1.1rem;
+    border-radius: 0.5rem;
+    border: 0.1rem solid rgba(255, 255, 255, 0.09);
+    background: rgba(255, 255, 255, 0.04);
+    color: #fff;
+    font-size: 1.25rem;
+    outline: none;
+  }
+  .kit-search:focus {
+    background: rgba(255, 255, 255, 0.07);
+    border-color: rgba(255, 255, 255, 0.2);
+  }
+  .kit-count {
+    font-size: 1.2rem;
+    color: rgba(232, 232, 234, 0.5);
+    font-variant-numeric: tabular-nums;
+  }
+  .kit-frame {
+    min-height: 0;
+    border-radius: 0.65rem;
+    border: 0.1rem solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.02);
+  }
+  .kit-table {
+    border-collapse: collapse;
+    font-size: 1.3rem;
+  }
+  .kit-table th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--dark-color-light, #202327);
+    border-bottom: 0.1rem solid rgba(255, 255, 255, 0.08);
+    text-align: left;
+    padding: 0.8rem 1.1rem;
+    font-size: 1.1rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: rgba(232, 232, 234, 0.56);
+  }
+  .kit-table td {
+    padding: 0.8rem 1.1rem;
+    border-top: 0.1rem solid rgba(255, 255, 255, 0.05);
+    vertical-align: top;
+    line-height: 1.4;
+  }
+  .kit-table tbody tr:first-child td {
+    border-top: 0;
+  }
+  .kit-table tbody tr:hover td {
+    background: rgba(255, 255, 255, 0.035);
+  }
+  .row-label {
+    font-weight: 600;
+    color: #fff;
+  }
+  .row-muted {
+    color: rgba(232, 232, 234, 0.66);
+  }
+  .code {
+    display: inline-block;
+    padding: 0.15rem 0.55rem;
+    border-radius: 0.35rem;
+    background: rgba(255, 255, 255, 0.06);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 1.12rem;
+    color: rgba(232, 232, 234, 0.78);
+    white-space: nowrap;
+  }
 </style>

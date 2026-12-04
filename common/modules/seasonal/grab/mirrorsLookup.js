@@ -12,14 +12,14 @@ import { writable } from 'simple-store-svelte'
 import { releaseIndexClient } from './releaseIndexClient.js'
 import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
 
-/** Why no website links came, in the dialog's words (releaseIndexClient `mirrors` `why`). */
+/** Why no direct download links came, in the dialog's words (releaseIndexClient `mirrors` `why`). */
 export const MIRROR_FAILURE_LINES = Object.freeze({
-  'used-up': 'Shiru has looked up as many website links as it may today. Try again tomorrow.',
-  busy: 'Too many website links were looked up just now. Try again in a minute.',
-  tosho: 'Anime Tosho, where Shiru looks up website links, did not answer. Try again in a few minutes.',
-  'still-asking': 'Anime Tosho has not answered yet. Open Website links again in a minute.',
-  'not-served': "Shiru's search service does not list this upload, so it cannot look up its website links.",
-  unreachable: 'Shiru could not connect to its search service, so no website links were looked up. Check your internet connection and try again.'
+  'used-up': 'Shiru has looked up as many direct downloads as it may today. Try again tomorrow.',
+  busy: 'Too many direct downloads were looked up just now. Try again in a minute.',
+  tosho: 'Anime Tosho, where Shiru looks up direct downloads, did not answer. Try again in a few minutes.',
+  'still-asking': 'Anime Tosho has not answered yet. Open Direct download again in a minute.',
+  'not-served': "Shiru's search service does not list this upload, so it cannot look up its direct downloads.",
+  unreachable: 'Shiru could not connect to its search service, so no direct downloads were looked up. Check your internet connection and try again.'
 })
 
 /** What a lookup this session found, by info hash: how many mirrors (0 when none). The Mirrors button reads it. */

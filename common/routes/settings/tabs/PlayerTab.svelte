@@ -1,5 +1,6 @@
 <script>
   import ClampedNumber from '@/components/inputs/ClampedNumber.svelte'
+  import SelectMenu from '@/components/SelectMenu.svelte'
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
   import { playPage } from '@/modules/navigation.js'
   import { SUPPORTS } from '@/modules/support.js'
@@ -12,6 +13,47 @@
   import Debug from 'debug'
   const debug = Debug('ui:playerTab')
 
+  const SUBTITLE_LANGUAGE_OPTIONS = [
+    { value: '', label: 'None' },
+    { value: 'eng', label: 'English' },
+    { value: 'jpn', label: 'Japanese' },
+    { value: 'chi', label: 'Chinese' },
+    { value: 'por', label: 'Portuguese' },
+    { value: 'spa', label: 'Spanish (Spain)' },
+    { value: 'lat', label: 'Spanish (Latin America)' },
+    { value: 'ger', label: 'German' },
+    { value: 'pol', label: 'Polish' },
+    { value: 'cze', label: 'Czech' },
+    { value: 'dan', label: 'Danish' },
+    { value: 'gre', label: 'Greek' },
+    { value: 'fin', label: 'Finnish' },
+    { value: 'fre', label: 'French' },
+    { value: 'hun', label: 'Hungarian' },
+    { value: 'ita', label: 'Italian' },
+    { value: 'kor', label: 'Korean' },
+    { value: 'dut', label: 'Dutch' },
+    { value: 'nor', label: 'Norwegian' },
+    { value: 'rum', label: 'Romanian' },
+    { value: 'rus', label: 'Russian' },
+    { value: 'slo', label: 'Slovak' },
+    { value: 'swe', label: 'Swedish' },
+    { value: 'ara', label: 'Arabic' },
+    { value: 'idn', label: 'Indonesian' }
+  ]
+
+  const SUBTITLE_HEIGHT_OPTIONS = [
+    { value: '0', label: 'None' },
+    { value: '1440', label: '1440p' },
+    { value: '1080', label: '1080p' },
+    { value: '720', label: '720p' },
+    { value: '480', label: '480p' }
+  ]
+
+  const CHAPTER_SKIP_OPTIONS = [
+    { value: 'embedded', label: 'Video file' },
+    { value: 'aniskip', label: 'AniSkip' }
+  ]
+
   export let settings
 
   const supportsLocalFonts = 'queryLocalFonts' in self
@@ -19,6 +61,21 @@
   let foundFonts = null
   let fontsLoaded = false
   let selectedFont = settings.font?.name ?? ''
+
+  $: fontMenuOptions = [
+    { value: '', label: 'Roboto Medium', group: 'Default', style: 'font-family: Roboto' },
+    ...(settings.font?.name && !Object.keys($fontFamilies).length
+      ? [{ value: settings.font.name, label: settings.font.name, group: settings.font.family ?? 'Current', style: `font-family: 'lfa-${settings.font.name}'` }]
+      : []),
+    ...Object.entries($fontFamilies).flatMap(([familyName, variants]) =>
+      variants.map(({ fullName }) => ({
+        value: fullName,
+        label: fullName,
+        group: familyName,
+        style: `font-family: 'lfa-${fullName}'`
+      }))
+    )
+  ]
 
   async function loadFonts() {
     if (!supportsLocalFonts || fontsLoaded) return
@@ -51,7 +108,7 @@
     fontFamilies.set(grouped)
   }
   async function changeFont(event) {
-    const selectedFullName = event.target.value
+    const selectedFullName = event.detail
     if (!selectedFullName) removeFont()
     if (!selectedFullName || !foundFonts) return
     const font = foundFonts.find(_font => _font.fullName === selectedFullName)
@@ -115,58 +172,27 @@
 {/if}
 <h4 class='mb-10 font-weight-bold'>Subtitles</h4>
 <SettingCard title='Preferred subtitle language' description='Subtitle language picked when a video has it.'>
-  <select class='form-control bg-dark mw-220 w-220 text-truncate' bind:value={settings.subtitleLanguage}>
-    <option value=''>None</option>
-    <option value='eng' selected>English</option>
-    <option value='jpn'>Japanese</option>
-    <option value='chi'>Chinese</option>
-    <option value='por'>Portuguese</option>
-    <option value='spa'>Spanish (Spain)</option>
-    <option value='lat'>Spanish (Latin America)</option>
-    <option value='ger'>German</option>
-    <option value='pol'>Polish</option>
-    <option value='cze'>Czech</option>
-    <option value='dan'>Danish</option>
-    <option value='gre'>Greek</option>
-    <option value='fin'>Finnish</option>
-    <option value='fre'>French</option>
-    <option value='hun'>Hungarian</option>
-    <option value='ita'>Italian</option>
-    <option value='kor'>Korean</option>
-    <option value='dut'>Dutch</option>
-    <option value='nor'>Norwegian</option>
-    <option value='rum'>Romanian</option>
-    <option value='rus'>Russian</option>
-    <option value='slo'>Slovak</option>
-    <option value='swe'>Swedish</option>
-    <option value='ara'>Arabic</option>
-    <option value='idn'>Indonesian</option>
-  </select>
+  <SelectMenu
+    variant='control'
+    class='bg-dark mw-220 w-220'
+    label='Preferred subtitle language'
+    options={SUBTITLE_LANGUAGE_OPTIONS}
+    bind:value={settings.subtitleLanguage}
+  />
 </SettingCard>
 {#if supportsLocalFonts}
   <SettingCard title='Default subtitle font' description="Font for subtitles that don't set their own. Uses the fonts installed on this computer.">
     <div class='input-group font-picker w-400 mw-full'>
-      <select class='form-control bg-dark mw-0' style={settings.font?.name ? `font-family: 'lfa-${settings.font.name}'` : `font-family: Roboto`} bind:value={selectedFont} on:click|once={loadFonts} on:change={changeFont}>
-        <!-- Placeholder shown when no font is selected -->
-        <optgroup label='Default' style='font-family: Roboto'>
-          <option value='' style='font-family: Roboto'>Roboto Medium</option>
-        </optgroup>
-        <!-- Placeholder shown when a font is selected but fonts have not been loaded -->
-        {#if settings.font?.name && !Object.keys($fontFamilies).length}
-          <optgroup label={settings.font.family ?? 'Current'}>
-            <option value={settings.font.name} style="font-family: 'lfa-{settings.font.name}'">{settings.font.name}</option>
-          </optgroup>
-        {/if}
-        {#each Object.entries($fontFamilies) as [familyName, variants]}
-          <optgroup label={familyName} style="font-family: 'lfa-{familyName}'">
-            {#each variants as { fullName }}
-              <option value={fullName} style="font-family: 'lfa-{fullName}'">
-                {fullName}
-              </option>
-            {/each}
-          </optgroup>
-        {/each}
-      </select>
+      <SelectMenu
+        variant='control'
+        class='bg-dark mw-0 radius-right-0'
+        style={settings.font?.name ? `font-family: 'lfa-${settings.font.name}'` : 'font-family: Roboto'}
+        label='Default subtitle font'
+        options={fontMenuOptions}
+        bind:value={selectedFont}
+        on:open={loadFonts}
+        on:change={changeFont}
+      />
       <div class='input-group-append'>
         <button type='button' use:click={removeFont} class='btn btn-danger input-group-append px-10 d-flex align-items-center text-nowrap' disabled={!settings.font}>
           <Eraser size='1.8rem' /><span class='ml-5'>Reset to default font</span>
@@ -188,13 +214,13 @@
   </div>
 </SettingCard>
 <SettingCard title='Subtitle resolution limit' description='Highest resolution subtitles are drawn at. Lower is faster on slow devices.'>
-  <select class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={settings.subtitleRenderHeight}>
-    <option value='0' selected>None</option>
-    <option value='1440'>1440p</option>
-    <option value='1080'>1080p</option>
-    <option value='720'>720p</option>
-    <option value='480'>480p</option>
-  </select>
+  <SelectMenu
+    variant='control'
+    class='bg-dark mw-150 w-150'
+    label='Subtitle resolution limit'
+    options={SUBTITLE_HEIGHT_OPTIONS}
+    bind:value={settings.subtitleRenderHeight}
+  />
 </SettingCard>
 
 <h4 class='mb-10 font-weight-bold'>Playback</h4>
@@ -205,7 +231,7 @@
   </div>
 </SettingCard>
 {#if !SUPPORTS.isAndroid}
-  <SettingCard title='Pause on lost focus' description='Pause when you switch to another window, and resume when you come back.'>
+  <SettingCard title='Pause when minimized' description='Pause when you minimize or hide the window, and resume when you bring it back. Switching to another window does not pause playback.'>
     <div class='custom-switch fit-content'>
       <input type='checkbox' id='player-pause' bind:checked={settings.playerPause} />
       <label for='player-pause'>{settings.playerPause ? 'On' : 'Off'}</label>
@@ -249,10 +275,13 @@
   </div>
 </SettingCard>
 <SettingCard title='Chapter source' description='Where intro and outro chapters come from. When it has none, the other one is used.'>
-  <select class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={settings.playerChapterSkip}>
-    <option value='embedded' selected>Video file</option>
-    <option value='aniskip'>AniSkip</option>
-  </select>
+  <SelectMenu
+    variant='control'
+    class='bg-dark mw-150 w-150'
+    label='Chapter source'
+    options={CHAPTER_SKIP_OPTIONS}
+    bind:value={settings.playerChapterSkip}
+  />
 </SettingCard>
 <SettingCard title='Auto-skip intro/outro' description='Skip intros and outros by themselves. Sometimes skips the wrong part, since some chapter data is made by fans.'>
   <div class='custom-switch fit-content'>
@@ -294,7 +323,9 @@
     flex-wrap: wrap;
     row-gap: 0.5rem;
   }
-  .font-picker > select,
+  /* The select's own classes are named too, so this always wins over its built-in sizes whatever order the styles load in (review of
+     4 Dec). */
+  .font-picker > :global(.menu-main.menu-control),
   .external-player-group > input {
     flex: 1 1 12rem;
     min-width: 0;

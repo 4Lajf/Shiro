@@ -1,5 +1,7 @@
 /**
- * Minimal Syncplay TCP client (JSON + CRLF framing) with startTLS.
+ * Full Syncplay TCP client (JSON + CRLF framing) with startTLS, chat, readiness,
+ * room logs, managed rooms, shared playlists, accurate ignoringOnTheFly sync, and reconnect.
+ *
  * @see https://syncplay.pl/about/protocol/
  * @see https://github.com/Syncplay/syncplay/blob/master/syncplay/protocols.py
  */
@@ -12,7 +14,9 @@ const debug = Debug('ui:syncplay:client')
 const PING_MS = 1500
 const CONNECT_MS = 15_000
 const PROTOCOL_VERSION = '1.2.255'
-const REAL_VERSION = '1.7.3'
+const REAL_VERSION = '1.7.5'
+const MAX_LOGS = 250
+const RECONNECT_DELAYS_MS = [3_000, 6_000, 12_000, 20_000, 30_000]
 
 /**
  * @param {string} password
@@ -26,6 +30,19 @@ export function hashPassword (password) {
  */
 export function encodeMessage (obj) {
   return JSON.stringify(obj) + '\r\n'
+}
+
+/**
+ * Format seconds as `mm:ss` or `h:mm:ss` for room activity logs.
+ * @param {number} seconds
+ */
+export function formatClock (seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0))
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = total % 60
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+  return `${m}:${String(s).padStart(2, '0')}`
 }
 
 /**
@@ -55,13 +72,24 @@ export class SyncplayClient {
   #socket = null
   #buffer = ''
   #pingTimer = null
+  #reconnectTimer = null
+  #reconnectAttempt = 0
+  #intentionalDisconnect = false
   #connected = false
   #helloOk = false
   #tlsUpgrading = false
+  #tlsActive = false
+  #receivedInitialState = false
+  #reconnectDirtyPlaystate = false
+  #lastPositionAt = 0
+  #lastDriftSeekAt = 0
+  #activePlaylistFile = ''
   #clientIgnoring = 0
+  #clientIgnoringAt = 0
   #serverIgnoring = 0
   #lastLatencyCalculation = null
   #clientRtt = 0
+  #logSeq = 0
   /** @type {(event: string, payload: any) => void} */
   #emit
 
@@ -73,18 +101,35 @@ export class SyncplayClient {
   host = ''
   port = 8999
   #password = ''
+  #autoReconnect = true
 
-  /** @type {{ paused: boolean, position: number, doSeek?: boolean }} */
-  playstate = { paused: true, position: 0, doSeek: false }
+  /** @type {{ paused: boolean, position: number, doSeek?: boolean, setBy?: string | null }} */
+  playstate = { paused: true, position: 0, doSeek: false, setBy: null }
 
   /** @type {{ duration: number, name: string, size: number } | null} */
   file = null
 
+  /** @type {boolean | null} */
+  isReady = null
+
   /** @type {Record<string, any>} */
   users = {}
 
+  /** @type {string[]} */
+  playlist = []
+  /** @type {number | null} */
+  playlistIndex = null
+
+  /** @type {Record<string, any>} */
+  serverFeatures = {}
+  serverVersion = ''
+
+  /** @type {Array<{ id: number, ts: number, kind: 'system' | 'chat' | 'sync' | 'file' | 'ready' | 'unready' | 'error' | 'motd', username?: string, text: string }>} */
+  logs = []
+
   motd = ''
   lastError = ''
+  reconnecting = false
 
   /**
    * @param {(event: string, payload: any) => void} emit
@@ -98,18 +143,54 @@ export class SyncplayClient {
   }
 
   /**
-   * @param {{ host: string, port?: number, room: string, username: string, password?: string }} opts
+   * Append a structured entry to the room log (capped at MAX_LOGS).
+   * @param {'system' | 'chat' | 'sync' | 'file' | 'ready' | 'unready' | 'error' | 'motd'} kind
+   * @param {string} text
+   * @param {string} [username]
+   * @param {{ noOsd?: boolean }} [opts]
+   */
+  #pushLog (kind, text, username = undefined, opts = undefined) {
+    const clean = String(text || '').trim()
+    if (!clean) return null
+    const entry = {
+      id: ++this.#logSeq,
+      ts: Date.now(),
+      kind,
+      ...(username ? { username } : {}),
+      ...(opts?.noOsd ? { noOsd: true } : {}),
+      text: clean
+    }
+    this.logs.push(entry)
+    if (this.logs.length > MAX_LOGS) {
+      this.logs.splice(0, this.logs.length - MAX_LOGS)
+    }
+    return entry
+  }
+
+  /**
+   * @param {{ host: string, port?: number, room: string, username: string, password?: string, autoReconnect?: boolean, _isReconnect?: boolean }} opts
    * @returns {Promise<{ ok: boolean, error?: string }>}
    */
   connect (opts) {
-    this.disconnect()
+    const isReconnect = !!opts?._isReconnect
+    if (!isReconnect) {
+      this.disconnect({ preserveLogs: false })
+      this.#reconnectAttempt = 0
+      this.logs = []
+    } else {
+      this.#teardownSocketOnly()
+    }
+    this.#intentionalDisconnect = false
+    this.#autoReconnect = opts?.autoReconnect !== false
+
     const host = String(opts.host || '').trim()
-    const port = Number(opts.port) || 8999
+    const port = opts.port == null || opts.port === '' ? 8997 : Number(opts.port)
     const room = String(opts.room || '').trim()
     const username = String(opts.username || 'Shiru').trim() || 'Shiru'
     const password = opts.password ? String(opts.password) : ''
 
     if (!host) return Promise.resolve({ ok: false, error: 'Host is required' })
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return Promise.resolve({ ok: false, error: 'Invalid port' })
     if (!room) return Promise.resolve({ ok: false, error: 'Room is required' })
 
     this.host = host
@@ -119,7 +200,25 @@ export class SyncplayClient {
     this.#password = password
     this.lastError = ''
     this.motd = ''
-    this.users = {}
+    if (!isReconnect) {
+      this.users = {}
+      this.playlist = []
+      this.playlistIndex = null
+      this.serverFeatures = {}
+      this.serverVersion = ''
+      this.isReady = null
+      this.file = null
+      this.playstate = { paused: true, position: 0, doSeek: false, setBy: null }
+      this.#reconnectDirtyPlaystate = false
+      this.#lastPositionAt = 0
+      this.#lastDriftSeekAt = 0
+      this.#activePlaylistFile = ''
+    }
+    this.#receivedInitialState = false
+    this.#clientIgnoring = 0
+    this.#clientIgnoringAt = 0
+    this.#serverIgnoring = 0
+    this.#tlsActive = false
 
     return new Promise((resolve) => {
       let settled = false
@@ -135,64 +234,130 @@ export class SyncplayClient {
         if (!this.#helloOk) {
           const err = this.#connected
             ? 'Syncplay handshake timed out (TLS/Hello)'
-            : `Could not reach ${host}:${port} — check firewall or try another server`
+            : `Could not reach ${host}:${port}. Check firewall or try another server.`
           this.lastError = err
-          this.disconnect()
+          this.#teardownSocketOnly()
           finish({ ok: false, error: err })
         }
       }, CONNECT_MS)
 
-      this.#pending = { finish, timeout, host, port, room, username, password, tryPlain: false }
+      this.#pending = { finish, timeout, host, port, room, username, password }
 
       const socket = net.createConnection({ host, port })
       this.#socket = socket
       socket.setKeepAlive(true)
 
-      socket.on('connect', () => {
+      const onConnect = () => {
         debug('tcp connected', host, port)
         this.#connected = true
         socket.setEncoding('utf8')
         // Public Syncplay servers require startTLS before Hello
         this.#send({ TLS: { startTLS: 'send' } })
-      })
+      }
 
-      this.#attachData(socket)
-
-      socket.on('error', (err) => {
+      const onError = (err) => {
+        if (this.#tlsUpgrading || socket !== this.#socket) return
         debug('socket error', err)
         const code = err?.code || ''
         let msg = err?.message || 'Socket error'
         if (code === 'ETIMEDOUT' || code === 'EHOSTUNREACH' || code === 'ENETUNREACH') {
-          msg = `Could not reach ${host}:${port} (${code}) — port may be blocked`
+          msg = `Could not reach ${host}:${port}. The port may be blocked.`
         } else if (code === 'ECONNREFUSED') {
           msg = `Connection refused by ${host}:${port}`
+        } else if (code === 'ENOTFOUND') {
+          msg = `Server not found: ${host}`
         }
         this.lastError = msg
+        this.#pushLog('error', msg)
         this.#emit('error', { message: this.lastError })
-        if (!settled) {
-          finish({ ok: false, error: this.lastError })
-        }
-        this.disconnect()
-      })
+        if (!settled) finish({ ok: false, error: this.lastError })
+      }
 
-      socket.on('close', () => {
-        debug('socket closed', { helloOk: this.#helloOk, upgrading: this.#tlsUpgrading })
-        if (this.#tlsUpgrading) return
-        if (this.#pending?.timeout) clearTimeout(this.#pending.timeout)
-        const wasHello = this.#helloOk
-        this.#cleanupSocket()
-        this.#emit('disconnected', { intentional: !wasHello ? false : undefined })
-        if (!settled) finish({ ok: false, error: this.lastError || 'Connection closed' })
-      })
+      const onClose = () => {
+        if (this.#tlsUpgrading || socket !== this.#socket) return
+        this.#handleSocketClosed(finish, settled)
+      }
+
+      socket.on('connect', onConnect)
+      socket.on('error', onError)
+      socket.on('close', onClose)
+      this.#attachData(socket)
     })
+  }
+
+  /**
+   * @param {(res: { ok: boolean, error?: string }) => void} finish
+   * @param {boolean} settled
+   */
+  #handleSocketClosed (finish, settled) {
+    debug('socket closed', { helloOk: this.#helloOk, reconnecting: this.reconnecting, intentional: this.#intentionalDisconnect })
+    if (this.#pending?.timeout) clearTimeout(this.#pending.timeout)
+    const wasHello = this.#helloOk
+    const wasReconnecting = this.reconnecting
+    const intentional = this.#intentionalDisconnect
+    this.#cleanupSocket()
+
+    if (!settled) {
+      finish?.({ ok: false, error: this.lastError || 'Connection closed' })
+    }
+
+    if ((wasHello || wasReconnecting) && !intentional && this.#autoReconnect) {
+      this.#scheduleNextReconnect()
+      return
+    }
+
+    this.reconnecting = false
+    this.#emit('disconnected', { intentional, error: intentional ? '' : this.lastError })
+  }
+
+  #scheduleNextReconnect () {
+    if (this.#reconnectTimer || this.#intentionalDisconnect) return
+    if (this.#reconnectAttempt >= RECONNECT_DELAYS_MS.length) {
+      this.reconnecting = false
+      this.#pushLog('error', 'Could not reconnect to Syncplay server.')
+      this.#emit('disconnected', { intentional: false, error: this.lastError || 'Could not reconnect' })
+      return
+    }
+    const delay = RECONNECT_DELAYS_MS[this.#reconnectAttempt++]
+    this.reconnecting = true
+    this.#pushLog('system', `Connection lost. Reconnecting in ${Math.round(delay / 1000)}s…`)
+    this.#emit('state', this.snapshot())
+    this.#reconnectTimer = setTimeout(() => {
+      this.#reconnectTimer = null
+      if (this.#intentionalDisconnect) return
+      this.connect({
+        host: this.host,
+        port: this.port,
+        room: this.room,
+        username: this.username,
+        password: this.#password,
+        autoReconnect: this.#autoReconnect,
+        _isReconnect: true
+      }).then((res) => {
+        // If connect failed via timeout (after #teardownSocketOnly detached onClose), continue the backoff chain.
+        if (!res?.ok && !this.#intentionalDisconnect && !this.#reconnectTimer && this.reconnecting) {
+          this.#scheduleNextReconnect()
+        }
+      })
+    }, delay)
   }
 
   /**
    * @param {import('node:net').Socket | import('node:tls').TLSSocket} socket
    */
   #attachData (socket) {
+    const MAX_BUFFER_BYTES = 1024 * 1024
     socket.on('data', (chunk) => {
+      if (socket !== this.#socket) return
       this.#buffer += chunk
+      if (this.#buffer.length > MAX_BUFFER_BYTES) {
+        this.#buffer = ''
+        this.lastError = 'Syncplay server sent an oversized message.'
+        this.#pushLog('error', this.lastError)
+        this.#emit('error', { message: this.lastError })
+        this.disconnect()
+        return
+      }
       const { messages, rest } = parseBuffer(this.#buffer)
       this.#buffer = rest
       for (const msg of messages) this.#handleMessage(msg)
@@ -207,11 +372,11 @@ export class SyncplayClient {
       version: PROTOCOL_VERSION,
       realversion: REAL_VERSION,
       features: {
-        sharedPlaylists: false,
-        chat: false,
+        sharedPlaylists: true,
+        chat: true,
         featureList: true,
-        readyness: true,
-        managedRooms: false
+        readiness: true,
+        managedRooms: true
       }
     }
     if (this.#password) hello.password = hashPassword(this.#password)
@@ -224,17 +389,21 @@ export class SyncplayClient {
     this.#tlsUpgrading = true
     this.#buffer = ''
 
+    // Detach all listeners from the underlying TCP socket so close/error events only come from the TLS wrapper.
     plain.removeAllListeners('data')
+    plain.removeAllListeners('error')
+    plain.removeAllListeners('close')
     plain.setEncoding(null)
 
     const secure = tls.connect({
       socket: plain,
-      servername: this.host,
+      servername: net.isIP(this.host) ? undefined : this.host,
       rejectUnauthorized: true,
       minVersion: 'TLSv1.2'
     }, () => {
       debug('tls established', secure.getProtocol?.())
       this.#tlsUpgrading = false
+      this.#tlsActive = true
       this.#socket = secure
       secure.setEncoding('utf8')
       this.#attachData(secure)
@@ -244,36 +413,63 @@ export class SyncplayClient {
     this.#socket = secure
 
     secure.on('error', (err) => {
+      if (secure !== this.#socket) return
       debug('tls error', err)
       this.#tlsUpgrading = false
       this.lastError = err?.message || 'TLS error'
+      this.#pushLog('error', `TLS error: ${this.lastError}`)
       this.#emit('error', { message: this.lastError })
       const finish = this.#pending?.finish
-      this.disconnect()
-      finish?.({ ok: false, error: this.lastError })
+      if (!this.#helloOk && !this.reconnecting) {
+        this.#teardownSocketOnly()
+        finish?.({ ok: false, error: this.lastError })
+        return
+      }
+      // Mid-session or reconnect TLS error: let `secure.on('close')` run `#handleSocketClosed`
+      // so auto-reconnect (or a clean disconnected event) fires instead of wedging the UI.
+      try { secure.destroy() } catch (_) {}
     })
 
     secure.on('close', () => {
-      if (this.#tlsUpgrading) return
-      debug('tls socket closed')
-      const wasHello = this.#helloOk
+      if (secure !== this.#socket) return
       const finish = this.#pending?.finish
-      if (this.#pending?.timeout) clearTimeout(this.#pending.timeout)
-      this.#cleanupSocket()
-      this.#emit('disconnected', { intentional: !wasHello ? false : undefined })
-      finish?.({ ok: false, error: this.lastError || 'Connection closed' })
+      this.#handleSocketClosed(finish, !finish)
     })
   }
 
-  disconnect () {
+  #teardownSocketOnly () {
     this.#stopPing()
     this.#tlsUpgrading = false
-    if (this.#pending?.timeout) clearTimeout(this.#pending.timeout)
+    const pending = this.#pending
     this.#pending = null
-    if (this.#socket) {
-      try { this.#socket.destroy() } catch (_) {}
+    if (pending?.timeout) clearTimeout(pending.timeout)
+    pending?.finish?.({ ok: false, error: 'Cancelled' })
+    const sock = this.#socket
+    this.#socket = null
+    if (sock) {
+      sock.removeAllListeners('data')
+      sock.removeAllListeners('error')
+      sock.removeAllListeners('close')
+      // Guard against asynchronous teardown errors (e.g. ECONNRESET on Windows) after removing handlers.
+      sock.on('error', () => {})
+      try { sock.destroy() } catch (_) {}
     }
     this.#cleanupSocket()
+  }
+
+  disconnect ({ preserveLogs = false } = {}) {
+    this.#intentionalDisconnect = true
+    this.reconnecting = false
+    if (this.#reconnectTimer) {
+      clearTimeout(this.#reconnectTimer)
+      this.#reconnectTimer = null
+    }
+    const wasConnected = this.#helloOk || this.#connected
+    this.#teardownSocketOnly()
+    if (!preserveLogs) this.logs = []
+    if (wasConnected) {
+      this.#emit('disconnected', { intentional: true })
+    }
   }
 
   #cleanupSocket () {
@@ -282,26 +478,70 @@ export class SyncplayClient {
     this.#connected = false
     this.#helloOk = false
     this.#tlsUpgrading = false
+    this.#tlsActive = false
+    this.#clientIgnoring = 0
+    this.#serverIgnoring = 0
     this.#stopPing()
   }
 
   /**
+   * Estimate the player's current playback position by advancing from the last observed sample while playing.
+   * Prevents 500ms heartbeat cadence from making the local clock look stale against real Syncplay servers.
+   */
+  #estimatedPosition () {
+    const base = Math.max(0, Number(this.playstate.position) || 0)
+    if (this.playstate.paused || !this.#lastPositionAt) return base
+    const elapsedSec = Math.max(0, Math.min(3, (Date.now() - this.#lastPositionAt) / 1000))
+    return base + elapsedSec
+  }
+
+  /**
+   * Silent continuous position update from the local player during playback.
+   * Keeps the heartbeat ping accurate without triggering `ignoringOnTheFly` state changes.
+   * @param {{ position: number, paused?: boolean }} state
+   */
+  updatePosition (state) {
+    if (!state) return
+    const pos = Math.max(0, Number(state.position) || 0)
+    const prevSec = Math.floor(this.playstate.position)
+    this.playstate.position = pos
+    this.#lastPositionAt = Date.now()
+    // Emit a lightweight position tick instead of shipping the full log history every second.
+    if (this.connected && Math.floor(pos) !== prevSec) {
+      this.#emit('position', { position: pos, paused: this.playstate.paused })
+    }
+  }
+
+  /**
+   * Explicit user-initiated play / pause / seek from the local player.
    * @param {{ paused: boolean, position: number, doSeek?: boolean }} state
    */
   setPlaystate (state) {
     const paused = !!state.paused
     const position = Math.max(0, Number(state.position) || 0)
     const doSeek = !!state.doSeek
-    const changed =
-      this.playstate.paused !== paused ||
-      Math.abs(this.playstate.position - position) > 0.35 ||
-      doSeek
+    const pausedChanged = this.playstate.paused !== paused
+    const posChanged = Math.abs(this.playstate.position - position) > 0.35
+    const changed = pausedChanged || posChanged || doSeek
 
-    this.playstate = { paused, position, doSeek }
-    if (!this.connected) return
+    this.playstate = { paused, position, doSeek, setBy: this.username }
+    this.#lastPositionAt = Date.now()
+    if (!this.connected) {
+      if (this.reconnecting && (doSeek || changed)) {
+        this.#reconnectDirtyPlaystate = true
+      }
+      return
+    }
     if (doSeek || changed) {
       this.#clientIgnoring += 1
+      this.#clientIgnoringAt = Date.now()
       this.#sendState({ ignoringClient: true })
+      if (doSeek) {
+        this.#pushLog('sync', `${this.username} seeked to ${formatClock(position)}`, undefined, { noOsd: true })
+      } else if (pausedChanged) {
+        this.#pushLog('sync', `${this.username} ${paused ? 'paused' : 'unpaused'} at ${formatClock(position)}`, undefined, { noOsd: true })
+      }
+      this.#emit('state', this.snapshot())
     }
   }
 
@@ -310,15 +550,35 @@ export class SyncplayClient {
    */
   setFile (file) {
     if (!file) {
+      const hadFile = !!this.file
       this.file = null
+      if (this.users[this.username]) {
+        this.users[this.username] = { ...this.users[this.username], file: null }
+      }
+      if (this.isReady === true) {
+        if (this.connected) {
+          this.setReady(false, false)
+          return
+        }
+        this.isReady = false
+      }
+      if (hadFile && this.connected) {
+        this.#emit('state', this.snapshot())
+      }
       return
     }
-    this.file = {
-      duration: Number(file.duration) || 0,
-      name: String(file.name || 'unknown'),
-      size: Number(file.size) || 0
+    const next = {
+      duration: Math.max(0, Number(file.duration) || 0),
+      name: String(file.name || 'unknown').slice(0, this.serverFeatures?.maxFilenameLength || 250),
+      size: Math.max(0, Number(file.size) || 0)
     }
-    if (!this.connected) return
+    const same =
+      this.file &&
+      this.file.name === next.name &&
+      Math.abs(this.file.duration - next.duration) < 1 &&
+      this.file.size === next.size
+    this.file = next
+    if (!this.connected || same) return
     this.#send({
       Set: {
         file: {
@@ -328,20 +588,147 @@ export class SyncplayClient {
         }
       }
     })
+    if (this.users[this.username]) {
+      this.users[this.username] = { ...this.users[this.username], file: { ...this.file } }
+    }
+    this.#emit('state', this.snapshot())
+  }
+
+  /**
+   * Send a Syncplay chat message to the current room.
+   * @param {string} message
+   * @returns {{ ok: boolean, error?: string }}
+   */
+  sendChat (message) {
+    if (!this.connected) return { ok: false, error: 'Not connected' }
+    if (this.serverFeatures?.chat === false) return { ok: false, error: 'Chat is disabled on this server' }
+    const maxLen = Number(this.serverFeatures?.maxChatMessageLength) || 150
+    const text = String(message || '').replace(/\r?\n/g, ' ').trim().slice(0, maxLen)
+    if (!text) return { ok: false, error: 'Empty message' }
+    this.#send({ Chat: text })
+    return { ok: true }
+  }
+
+  /**
+   * Set local readiness state ("Ready to watch").
+   * @param {boolean} isReady
+   * @param {boolean} [manuallyInitiated]
+   */
+  setReady (isReady, manuallyInitiated = true) {
+    this.isReady = !!isReady
+    if (this.users[this.username]) {
+      this.users[this.username] = { ...this.users[this.username], isReady: this.isReady }
+    }
+    if (!this.connected) return { ok: false, error: 'Not connected' }
+    this.#send({
+      Set: {
+        ready: {
+          isReady: this.isReady,
+          manuallyInitiated: !!manuallyInitiated
+        }
+      }
+    })
+    this.#emit('state', this.snapshot())
+    return { ok: true }
+  }
+
+  /**
+   * Switch to another room on the same server without disconnecting.
+   * @param {string} room
+   */
+  changeRoom (room) {
+    const nextRoom = String(room || '').trim()
+    if (!this.connected || !nextRoom) return { ok: false, error: 'Room is required' }
+    if (nextRoom === this.room) return { ok: true }
+    this.room = nextRoom
+    this.users = {}
+    this.playlist = []
+    this.playlistIndex = null
+    this.#activePlaylistFile = ''
+    this.#receivedInitialState = false
+    this.#send({ Set: { room: { name: nextRoom } } })
+    this.#send({ List: null })
+    if (this.file) {
+      this.#send({ Set: { file: { ...this.file } } })
+    }
+    this.#pushLog('system', `Switched to room "${nextRoom}".`)
+    this.#emit('state', this.snapshot())
+    return { ok: true }
+  }
+
+  /**
+   * Authenticate as operator for a managed (+room) room.
+   * @param {string} password
+   * @param {string} [room]
+   */
+  authenticateController (password, room = '') {
+    if (!this.connected) return { ok: false, error: 'Not connected' }
+    const pass = String(password || '').trim()
+    if (!pass) return { ok: false, error: 'Controller password is required' }
+    this.#send({
+      Set: {
+        controllerAuth: {
+          room: String(room || this.room).trim(),
+          password: pass
+        }
+      }
+    })
+    return { ok: true }
+  }
+
+  /**
+   * Update the shared playlist files list.
+   * @param {string[]} files
+   */
+  setPlaylist (files) {
+    if (!this.connected) return { ok: false, error: 'Not connected' }
+    const clean = (Array.isArray(files) ? files : []).map((f) => String(f || '').trim()).filter(Boolean)
+    this.playlist = clean
+    this.#send({ Set: { playlistChange: { files: clean } } })
+    this.#emit('state', this.snapshot())
+    return { ok: true }
+  }
+
+  /**
+   * Select an index in the shared playlist.
+   * @param {number} index
+   */
+  setPlaylistIndex (index) {
+    if (!this.connected) return { ok: false, error: 'Not connected' }
+    const idx = Math.floor(Number(index))
+    if (!Number.isFinite(idx) || idx < 0) return { ok: false, error: 'Invalid index' }
+    this.playlistIndex = idx
+    this.#send({ Set: { playlistIndex: { index: idx } } })
+    this.#emit('state', this.snapshot())
+    return { ok: true }
+  }
+
+  requestList () {
+    if (!this.connected) return
+    this.#send({ List: null })
   }
 
   snapshot () {
     return {
       connected: this.connected,
+      reconnecting: this.reconnecting,
+      tls: this.#tlsActive,
       host: this.host,
       port: this.port,
       room: this.room,
       username: this.username,
       motd: this.motd,
       lastError: this.lastError,
+      rttMs: Math.round(this.#clientRtt * 1000),
+      isReady: this.isReady,
+      serverVersion: this.serverVersion,
+      serverFeatures: { ...this.serverFeatures },
       users: { ...this.users },
       playstate: { ...this.playstate },
-      file: this.file ? { ...this.file } : null
+      file: this.file ? { ...this.file } : null,
+      playlist: [...this.playlist],
+      playlistIndex: this.playlistIndex,
+      logs: [...this.logs]
     }
   }
 
@@ -350,6 +737,7 @@ export class SyncplayClient {
     this.#pingTimer = setInterval(() => {
       if (this.connected) this.#sendState()
     }, PING_MS)
+    this.#pingTimer.unref?.()
   }
 
   #stopPing () {
@@ -382,12 +770,13 @@ export class SyncplayClient {
     }
     if (this.#lastLatencyCalculation != null) {
       ping.latencyCalculation = this.#lastLatencyCalculation
+      this.#lastLatencyCalculation = null
     }
 
     /** @type {Record<string, any>} */
     const playstate = {
       paused: this.playstate.paused,
-      position: this.playstate.position
+      position: this.playstate.doSeek ? this.playstate.position : this.#estimatedPosition()
     }
     if (this.playstate.doSeek) {
       playstate.doSeek = true
@@ -397,11 +786,16 @@ export class SyncplayClient {
     /** @type {Record<string, any>} */
     const state = { ping, playstate }
 
-    if (opts.ignoringClient) {
-      state.ignoringOnTheFly = { client: this.#clientIgnoring }
-    } else if (this.#serverIgnoring) {
-      state.ignoringOnTheFly = { server: this.#serverIgnoring }
+    const iotf = {}
+    if (opts.ignoringClient && this.#clientIgnoring > 0) {
+      iotf.client = this.#clientIgnoring
+    }
+    if (opts.acknowledgingServer && this.#serverIgnoring > 0) {
+      iotf.server = this.#serverIgnoring
       this.#serverIgnoring = 0
+    }
+    if (Object.keys(iotf).length > 0) {
+      state.ignoringOnTheFly = iotf
     }
 
     this.#send({ State: state })
@@ -425,10 +819,38 @@ export class SyncplayClient {
 
     if (msg.Hello) {
       if (msg.Hello.username) this.username = msg.Hello.username
-      if (msg.Hello.motd) this.motd = msg.Hello.motd
+      if (msg.Hello.motd) this.motd = String(msg.Hello.motd).trim()
       if (msg.Hello.room?.name) this.room = msg.Hello.room.name
+      if (msg.Hello.features && typeof msg.Hello.features === 'object') {
+        this.serverFeatures = { ...msg.Hello.features }
+      }
+      this.serverVersion = msg.Hello.realversion || msg.Hello.version || ''
       this.#helloOk = true
+      this.reconnecting = false
+      this.#reconnectAttempt = 0
       this.#startPing()
+
+      this.#pushLog('system', `Connected to ${this.host}:${this.port} (${this.#tlsActive ? 'TLS' : 'not encrypted'}) in room "${this.room}" as ${this.username}.`)
+      if (this.motd) {
+        this.#pushLog('motd', this.motd)
+      }
+
+      // Re-announce open file / readiness on connect or reconnect.
+      if (this.file) {
+        this.#send({ Set: { file: { ...this.file } } })
+      }
+      if (this.isReady != null) {
+        this.#send({ Set: { ready: { isReady: this.isReady, manuallyInitiated: false } } })
+      }
+      // If the user paused/unpaused/seeked during a reconnect blip, assert that state once reconnected.
+      if (this.#reconnectDirtyPlaystate) {
+        this.#reconnectDirtyPlaystate = false
+        this.#receivedInitialState = true
+        this.#clientIgnoring += 1
+        this.#clientIgnoringAt = Date.now()
+        this.#sendState({ ignoringClient: true })
+      }
+
       this.#emit('hello', msg.Hello)
       this.#emit('connected', this.snapshot())
       this.#send({ List: null })
@@ -445,24 +867,39 @@ export class SyncplayClient {
         return
       }
       this.lastError = err
+      this.#pushLog('error', err)
       this.#emit('error', { message: this.lastError })
       if (!this.#helloOk) {
         const finish = this.#pending?.finish
-        this.disconnect()
+        this.#teardownSocketOnly()
         finish?.({ ok: false, error: err })
+      } else {
+        this.#emit('state', this.snapshot())
+      }
+      return
+    }
+
+    if (msg.Chat) {
+      const sender = String(msg.Chat.username || 'Unknown')
+      const text = String(msg.Chat.message || '')
+      if (text) {
+        const entry = this.#pushLog('chat', text, sender)
+        if (this.#helloOk) {
+          this.#emit('chat', { entry, state: this.snapshot() })
+        }
       }
       return
     }
 
     if (msg.List) {
       this.#ingestList(msg.List)
-      this.#emit('list', this.snapshot())
+      if (this.#helloOk) this.#emit('list', this.snapshot())
       return
     }
 
     if (msg.Set) {
       this.#ingestSet(msg.Set)
-      this.#emit('set', this.snapshot())
+      if (this.#helloOk) this.#emit('set', this.snapshot())
       return
     }
 
@@ -480,6 +917,9 @@ export class SyncplayClient {
     for (const [roomName, roomUsers] of Object.entries(list || {})) {
       for (const [name, info] of Object.entries(roomUsers || {})) {
         users[name] = { ...info, room: roomName }
+        if (name === this.username && typeof info?.isReady === 'boolean') {
+          this.isReady = info.isReady
+        }
       }
     }
     this.users = users
@@ -491,10 +931,113 @@ export class SyncplayClient {
   #ingestSet (set) {
     if (set.user) {
       for (const [name, info] of Object.entries(set.user)) {
+        const prev = this.users[name]
+        const prevRoom = typeof prev?.room === 'object' ? prev.room?.name : prev?.room
+        const nextRoom = typeof info?.room === 'object' ? info.room?.name : info?.room
+        const targetRoom = nextRoom || prevRoom || ''
+        const inThisRoom = !targetRoom || targetRoom === this.room
         if (info?.event?.left) {
           delete this.users[name]
+          if (this.#helloOk && inThisRoom) this.#pushLog('system', `${name} left the room.`)
         } else {
-          this.users[name] = { ...(this.users[name] || {}), ...info }
+          const merged = { ...(prev || {}), ...info }
+          if (nextRoom) merged.room = nextRoom
+          this.users[name] = merged
+          if (this.#helloOk) {
+            if (prevRoom === this.room && nextRoom && nextRoom !== this.room) {
+              this.#pushLog('system', `${name} left the room.`)
+            } else if (inThisRoom) {
+              if (info?.event?.joined) {
+                this.#pushLog('system', `${name} joined the room.`)
+              }
+              if (info?.file?.name) {
+                const dur = Number(info.file.duration) > 0 ? ` (${formatClock(info.file.duration)})` : ''
+                this.#pushLog('file', `${name} opened ${info.file.name}${dur}.`)
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (set.ready && typeof set.ready === 'object') {
+      const targetUser = set.ready.username || this.username
+      const ready = !!set.ready.isReady
+      const userRoom = typeof this.users[targetUser]?.room === 'object' ? this.users[targetUser].room?.name : this.users[targetUser]?.room
+      const inThisRoom = !userRoom || userRoom === this.room
+      if (this.users[targetUser]) {
+        this.users[targetUser] = { ...this.users[targetUser], isReady: ready }
+      }
+      if (targetUser === this.username) {
+        this.isReady = ready
+      }
+      if (this.#helloOk && inThisRoom) {
+        const by = set.ready.setBy && set.ready.setBy !== targetUser ? ` (set by ${set.ready.setBy})` : ''
+        this.#pushLog(ready ? 'ready' : 'unready', `${targetUser} is ${ready ? 'ready' : 'not ready'}${by}.`, targetUser)
+      }
+    }
+
+    if (set.room?.name && set.room.name !== this.room) {
+      this.room = set.room.name
+      if (this.#helloOk) this.#pushLog('system', `Room changed to "${this.room}".`)
+    }
+
+    if (set.controllerAuth && typeof set.controllerAuth === 'object') {
+      const ok = !!set.controllerAuth.success
+      const user = set.controllerAuth.user || this.username
+      if (ok && this.users[user]) {
+        this.users[user] = { ...this.users[user], controller: true }
+      }
+      if (this.#helloOk) {
+        this.#pushLog(
+          ok ? 'system' : 'error',
+          ok ? `${user} authenticated as room operator.` : 'Room operator authentication failed.'
+        )
+      }
+    }
+
+    if (set.newControlledRoom && typeof set.newControlledRoom === 'object') {
+      const roomName = set.newControlledRoom.roomName || this.room
+      const pass = set.newControlledRoom.password || ''
+      if (this.#helloOk) {
+        // Keep operator password in the room log only (never flash it on the video OSD while screen-sharing).
+        this.#pushLog(
+          'system',
+          pass ? `Created managed room "${roomName}" (operator password: ${pass}).` : `Created managed room "${roomName}".`,
+          undefined,
+          pass ? { noOsd: true } : undefined
+        )
+      }
+    }
+
+    if (set.playlistChange && typeof set.playlistChange === 'object') {
+      const files = Array.isArray(set.playlistChange.files) ? set.playlistChange.files : []
+      this.playlist = files.map((f) => String(f))
+      if (this.#helloOk && set.playlistChange.user) {
+        this.#pushLog('file', `${set.playlistChange.user} updated the shared playlist (${this.playlist.length} items).`)
+      }
+    }
+
+    if (set.playlistIndex && typeof set.playlistIndex === 'object') {
+      const idx = set.playlistIndex.index
+      const prevIdx = this.playlistIndex
+      const prevFile = this.#activePlaylistFile
+      this.playlistIndex = typeof idx === 'number' && Number.isFinite(idx) ? idx : null
+      const filename = this.playlistIndex != null ? (this.playlist[this.playlistIndex] || '') : ''
+      this.#activePlaylistFile = filename
+      if (this.#helloOk && set.playlistIndex.user && this.playlistIndex != null) {
+        const label = filename || `#${this.playlistIndex + 1}`
+        this.#pushLog('file', `${set.playlistIndex.user} selected playlist item ${label}.`)
+        const isSelf = set.playlistIndex.user === this.username
+        // Only auto-follow live peer changes after initial room state has settled so joining never hijacks playback;
+        // compare both index AND filename so shifted/replaced playlists at the same numeric index still follow.
+        if (!isSelf && this.#receivedInitialState && filename && (prevIdx !== this.playlistIndex || prevFile !== filename)) {
+          this.#emit('playlistIndex', {
+            index: this.playlistIndex,
+            filename,
+            user: set.playlistIndex.user,
+            isSelf: false
+          })
         }
       }
     }
@@ -512,35 +1055,112 @@ export class SyncplayClient {
       this.#clientRtt = Math.max(0, (Date.now() / 1000) - ping.clientLatencyCalculation)
     }
 
-    const iotf = state.ignoringOnTheFly
-    if (iotf?.server) {
+    const iotf = state.ignoringOnTheFly || {}
+    let shouldAckServer = false
+
+    // Server acknowledged our local state change.
+    if (iotf.client && iotf.client === this.#clientIgnoring) {
+      this.#clientIgnoring = 0
+      this.#clientIgnoringAt = 0
+    }
+    // Safety valve: never wedge indefinitely if a server drops an ignoringOnTheFly ack.
+    if (this.#clientIgnoring > 0 && this.#clientIgnoringAt > 0 && (Date.now() - this.#clientIgnoringAt) > 6_000) {
+      this.#clientIgnoring = 0
+      this.#clientIgnoringAt = 0
+    }
+
+    // Server is forcing a state update (overrides pending clientIgnoring).
+    if (iotf.server) {
       this.#serverIgnoring = iotf.server
+      this.#clientIgnoring = 0
+      this.#clientIgnoringAt = 0
+      shouldAckServer = true
     }
 
     const ps = state.playstate
     if (!ps) {
-      this.#sendState(iotf?.server ? { acknowledgingServer: true } : undefined)
+      if (shouldAckServer) this.#sendState({ acknowledgingServer: true })
       return
     }
 
-    const setBy = ps.setBy
-    const fromOther = setBy && setBy !== this.username && setBy !== 'Nobody'
+    // Ignore stale in-flight server echoes while waiting for our local state change to be acknowledged.
+    if (this.#clientIgnoring > 0 && !shouldAckServer) {
+      return
+    }
+
+    const setBy = ps.setBy || null
     const doSeek = !!ps.doSeek
     const paused = !!ps.paused
-    const position = Number(ps.position) || 0
+    const rawPosition = Math.max(0, Number(ps.position) || 0)
+    // Compensate for half RTT when playing so everyone stays tightly aligned.
+    const latencyBoost = !paused ? Math.min(2, this.#clientRtt / 2) : 0
+    const position = rawPosition + latencyBoost
 
-    if (fromOther && (doSeek || paused !== this.playstate.paused || Math.abs(position - this.playstate.position) > 1.25)) {
-      this.playstate.paused = paused
-      this.playstate.position = position
+    const isInitial = !this.#receivedInitialState
+    this.#receivedInitialState = true
+
+    // Joining an empty fresh room (paused at 0:00, set by nobody) while already watching mid-episode:
+    // keep the viewer's current place and announce it instead of rewinding them to 0:00.
+    if (isInitial && (!setBy || setBy === 'Nobody') && rawPosition === 0 && paused && this.file && this.playstate.position > 1) {
+      this.#clientIgnoring += 1
+      this.#clientIgnoringAt = Date.now()
+      this.#sendState({ ignoringClient: true })
+      this.#emit('state', this.snapshot())
+      if (shouldAckServer) this.#sendState({ acknowledgingServer: true })
+      return
+    }
+
+    const fromOther = !!setBy && setBy !== this.username && setBy !== 'Nobody'
+    const pausedChanged = paused !== this.playstate.paused
+    const localEst = this.#estimatedPosition()
+    const aheadBy = localEst - position
+    const behindBy = position - localEst
+    const drift = Math.abs(localEst - position)
+    // Official Syncplay hard-seek thresholds while playing (4s ahead rewind / 5s behind fast-forward)
+    // prevent repetitive hard jumps from normal 1-2s slowest-viewer / RTT jitter with mpv/VLC peers.
+    const driftExceeded = paused ? (drift > 1.5) : (aheadBy > 4.0 || behindBy > 5.0)
+    const explicitRemote = fromOther && (doSeek || pausedChanged)
+    const isDriftOnly = !shouldAckServer && !isInitial && !explicitRemote && !!this.file && driftExceeded
+    // Match official Syncplay ~3s cooldown between automatic drift-only seeks so slow/buffering playback isn't hammered.
+    const driftAllowed = !isDriftOnly || (Date.now() - this.#lastDriftSeekAt) >= 3_000
+    const shouldApply =
+      shouldAckServer ||
+      isInitial ||
+      (this.file
+        ? (explicitRemote || (driftExceeded && driftAllowed))
+        : explicitRemote)
+
+    if (shouldApply) {
+      const prevPaused = this.playstate.paused
+      this.playstate = { paused, position, doSeek: false, setBy }
+      this.#lastPositionAt = Date.now()
+      if (isDriftOnly) this.#lastDriftSeekAt = this.#lastPositionAt
       this.#emit('remotePlaystate', {
         paused,
         position,
-        doSeek,
+        doSeek: doSeek || isInitial || driftExceeded,
+        driftOnly: isDriftOnly,
         setBy
       })
+      if (fromOther) {
+        if (doSeek) {
+          this.#pushLog('sync', `${setBy} seeked to ${formatClock(rawPosition)}`, setBy)
+        } else if (paused !== prevPaused) {
+          this.#pushLog('sync', `${setBy} ${paused ? 'paused' : 'unpaused'} at ${formatClock(rawPosition)}`, setBy)
+        }
+      } else if (isInitial && (rawPosition > 0 || !paused || !!this.file)) {
+        this.#pushLog('sync', `Synced to room (${paused ? 'paused' : 'playing'} at ${formatClock(rawPosition)})`)
+      }
+      this.#emit('state', this.snapshot())
+    } else if (!this.file) {
+      // No local video open yet: keep the room's live clock fresh so the UI and late-join sync see the exact timestamp.
+      const secChanged = Math.floor(this.playstate.position) !== Math.floor(position) || this.playstate.paused !== paused
+      this.playstate = { paused, position, doSeek: false, setBy }
+      this.#lastPositionAt = Date.now()
+      if (secChanged) this.#emit('position', { position, paused })
     }
 
-    if (iotf?.server) {
+    if (shouldAckServer) {
       this.#sendState({ acknowledgingServer: true })
     }
   }

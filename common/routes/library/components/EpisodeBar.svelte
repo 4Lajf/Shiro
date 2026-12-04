@@ -12,6 +12,8 @@
   export let availableEpisodes = []
   export let aired = 0
   export let total = 0
+  /** Optional pre-measured strip width in CSS px from the parent list's single ResizeObserver. */
+  export let barWidth = 0
   /** @type {(delta: number) => void} */
   export let onEpisodeDelta = () => {}
   export let disabled = false
@@ -20,19 +22,50 @@
   $: widths = barWidths({ watched, onDisk: 0, aired, total: barTotal })
   $: airedPct = widths.aired * 100
   $: watchedPct = widths.watched * 100
-  $: ({ runs: diskRuns } = episodeBarDiskRuns({ availableEpisodes, aired, total, watched }))
+  $: hasAvailable = Array.isArray(availableEpisodes) ? availableEpisodes.length > 0 : !!availableEpisodes?.size
+  $: diskRuns = hasAvailable ? episodeBarDiskRuns({ availableEpisodes, aired, total, watched }).runs : []
   $: segmented = barTotal <= SEGMENT_MAX
   $: slots = segmented ? episodeBarSlots({ watched, availableEpisodes, aired, total }).slots : []
-  // The strip's width, measured, so its cells sit on whole screen pixels (`pixelCells`).
-  let stripWidth = 0
+  // The strip's width, measured once by the parent table (zero per-row observers/iframes), or via a
+  // lightweight ResizeObserver fallback when EpisodeBar is rendered standalone.
+  let measuredWidth = 0
+  function observeWidth (node, active) {
+    /** @type {ResizeObserver | null} */
+    let ro = null
+    function start () {
+      if (ro || typeof ResizeObserver === 'undefined') return
+      measuredWidth = node.clientWidth
+      ro = new ResizeObserver((entries) => {
+        const w = entries[0]?.contentRect?.width ?? node.clientWidth
+        if (w !== measuredWidth) measuredWidth = w
+      })
+      ro.observe(node)
+    }
+    function stop () {
+      if (!ro) return
+      ro.disconnect()
+      ro = null
+    }
+    if (active) start()
+    return {
+      update (nextActive) {
+        if (nextActive) start()
+        else stop()
+      },
+      destroy () {
+        stop()
+      }
+    }
+  }
+  $: stripWidth = barWidth > 0 ? barWidth : measuredWidth
   $: cellLayout = segmented ? pixelCells(slots.length, stripWidth, typeof window !== 'undefined' ? window.devicePixelRatio : 1, CELL_GAP) : null
   $: maxEp = barTotal
   $: canDec = !disabled && watched > 0
   $: canInc = !disabled && watched < maxEp
   // What the bar's colours stand for; the watched count is already in the Episodes column.
   $: barTip = diskRuns.length
-    ? `On disk: ${diskRuns.map(r => r.start === r.end ? `${r.start}` : `${r.start}–${r.end}`).join(', ')}`
-    : 'Nothing on disk'
+    ? `Downloaded: ${diskRuns.map(r => r.start === r.end ? `${r.start}` : `${r.start}–${r.end}`).join(', ')}`
+    : 'Nothing downloaded'
 
   function bump (e, delta) {
     e?.stopPropagation?.()
@@ -65,7 +98,7 @@
              apart on long series (owner 2026-11-09: "In longer series the section are not equeal"). -->
         <!-- Laid out in whole screen pixels once the strip is measured (equal gaps, flush with the bar's ends); until then, the
              old even split. -->
-        <div class='lane-cells-wrap w-full' bind:clientWidth={stripWidth}>
+        <div class='lane-cells-wrap w-full' use:observeWidth={!(barWidth > 0)}>
           {#if cellLayout}
             <svg class='lane-disk lane-cells w-full' viewBox='0 0 {cellLayout.width} 1' preserveAspectRatio='none' shape-rendering='crispEdges' aria-hidden='true'>
               {#each slots as slot, i (slot.episode)}
@@ -123,6 +156,14 @@
   }
   .ep-btn:disabled {
     cursor: default;
+  }
+  /* A touch screen: the minus and plus are a finger's size, on the same row beside the bar (they were 22 pixels square on
+     a phone; review of 3 Dec). */
+  @media (pointer: coarse) {
+    .ep-btn {
+      width: 3.6rem;
+      height: 3.6rem;
+    }
   }
   /* Solid colours on a visible track, so the bar stands off the dark row (owner 2026-11-02: it was "blending in to the background"). */
   .bar-track {

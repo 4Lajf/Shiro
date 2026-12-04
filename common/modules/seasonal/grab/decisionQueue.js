@@ -53,10 +53,39 @@ function writeDismissed (keys) {
   }
 }
 
+let recomputeScheduled = false
+
+function sameDecisions (a, b) {
+  if (a === b) return true
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]
+    const y = b[i]
+    if (x === y) continue
+    if (
+      !x || !y ||
+      x.key !== y.key ||
+      x.reason !== y.reason ||
+      x.anilistId !== y.anilistId ||
+      x.episode !== y.episode ||
+      x.title !== y.title ||
+      x.cover !== y.cover ||
+      x.since !== y.since ||
+      x.event !== y.event
+    ) return false
+  }
+  return true
+}
+
 function recompute () {
+  recomputeScheduled = false
   const queue = grabQueue.value || []
+  if (!queue.length) {
+    if (decisionQueue.value?.length) decisionQueue.value = []
+    return
+  }
   const media = mediaCache?.value || {}
-  decisionQueue.value = pendingDecisions(queue, {
+  const next = pendingDecisions(queue, {
     now: Date.now(),
     // The AniList airing time, else the first attempt (`decisionClock`). Not the row's `updatedAt`: every sweep rewrites it, so a
     // still-airing show without a cached schedule node would push its own decision a day further out on every poll.
@@ -64,6 +93,15 @@ function recompute () {
     dismissed: dismissedDecisions.value,
     resolved: (ev) => decisionResolved(ev, media?.[ev.anilistId], { hasLocal: hasEpisodeLocally })
   })
+  if (!sameDecisions(decisionQueue.value, next)) {
+    decisionQueue.value = next
+  }
+}
+
+function scheduleRecompute () {
+  if (recomputeScheduled) return
+  recomputeScheduled = true
+  queueMicrotask(recompute)
 }
 
 /**
@@ -76,6 +114,19 @@ function recompute () {
 export function dismissDecision (anilistId, episode, reason) {
   const key = decisionKey(anilistId, episode, reason)
   const next = Array.from(new Set([...dismissedDecisions.value, key]))
+  dismissedDecisions.value = next
+  writeDismissed(next)
+  recompute()
+}
+
+/**
+ * Dismiss every pending decision currently in the queue in a single write.
+ */
+export function dismissAllDecisions () {
+  const current = decisionQueue.value || []
+  if (!current.length) return
+  const keys = current.map((d) => d.key || decisionKey(d.anilistId, d.episode, d.reason))
+  const next = Array.from(new Set([...dismissedDecisions.value, ...keys]))
   dismissedDecisions.value = next
   writeDismissed(next)
   recompute()
@@ -108,9 +159,9 @@ export function startDecisionQueue () {
     }
     recompute()
   })
-  if (mediaCache?.subscribe) mediaCache.subscribe(recompute)
+  if (mediaCache?.subscribe) mediaCache.subscribe(scheduleRecompute)
   // A download that lands, or one removed, settles or reopens a decision.
-  for (const store of [seedingTorrents, stagingTorrents, completedTorrents, loadedTorrent]) store.subscribe(recompute)
+  for (const store of [seedingTorrents, stagingTorrents, completedTorrents, loadedTorrent]) store.subscribe(scheduleRecompute)
   const tick = setInterval(recompute, CLOCK_TICK_MS)
   tick.unref?.()
   recompute()

@@ -3,7 +3,7 @@
 // windowFocus.js picks the window on top and, when the focus is not on one of its controls, the control the first press goes to.
 // Run: node --experimental-default-type=module scripts/window-focus-selftest.mjs
 import assert from 'node:assert/strict'
-import { OPEN_WINDOW_SELECTOR, topWindow, entryControl, windowFocusKeeper } from '../common/modules/lib/windowFocus.js'
+import { OPEN_WINDOW_SELECTOR, CONTROL_SELECTOR, topWindow, entryControl, windowFocusKeeper, stackZ, windowControls } from '../common/modules/lib/windowFocus.js'
 
 let passed = 0
 const ok = (name, fn) => { fn(); passed++; console.log(`  ok ${name}`) }
@@ -38,6 +38,25 @@ try {
     assert.equal(entryControl(win, watchNow, [close, filter, tab]), close)
     assert.equal(entryControl(win, watchNow, [close, filter, tab], (c) => c !== close), filter, 'a hidden first control is skipped')
     assert.equal(entryControl(win, null, [close, filter]), close, 'focus on nothing')
+  })
+
+  ok('a window is as high as the outermost z-index around it: a ⋮ menu (1) in a menu layer (100000) is over a window (50)', () => {
+    const z = (p) => p.z
+    const body = { z: 'auto', parentElement: null }
+    const menuLayer = { z: '100000', parentElement: body }; const menu = { z: '1', parentElement: menuLayer }
+    const content = { z: 'auto', parentElement: body }; const soft = { z: '50', parentElement: content }
+    const inner = { z: '1000', parentElement: soft }
+    assert.equal(stackZ(menu, z), 100000)
+    assert.equal(topWindow([soft, menu], (w) => stackZ(w, z)), menu)
+    assert.equal(topWindow([soft, inner], (w) => stackZ(w, z)), inner, 'a dialog inside a window, later in the page, is on top')
+  })
+
+  ok('a window that names its main control (data-dpad-entry, Show details\' Watch Now): the first press goes there, not to Close', () => {
+    const close = el('close'); const watch = el('watch'); watch.dataset = { dpadEntry: '' }; const tab = el('tab')
+    const win = el('window', ['modal', 'show'], [close, watch, tab])
+    assert.equal(entryControl(win, null, [close, watch, tab]), watch)
+    assert.equal(entryControl(win, null, [close, watch, tab], (c) => c !== watch), close, 'a hidden or disabled main control: the first shown one')
+    assert.equal(entryControl(win, tab, [close, watch, tab]), null, 'already on a control: the normal move')
   })
 
   ok('the focus on the window\'s own frame (a press on its backdrop): the first press goes to its first control', () => {
@@ -157,6 +176,19 @@ try {
     assert.equal(page.timers.length, 0)
     page.open = true; keep(true); const n = page.timers.length; keep(true)
     assert.equal(page.timers.length, n)
+  })
+
+  ok('an opening window\'s controls: one hidden by visibility (a parent\'s too) is not one of them (review of 3 Dec)', () => {
+    // A stand-in control: shown by display, hidden only by visibility, which the check sees only when asked to.
+    const control = (name, hiddenByVisibility = false, ariaHidden = false) => ({
+      name,
+      getAttribute: (a) => (a === 'aria-hidden' && ariaHidden ? 'true' : null),
+      checkVisibility: (o = {}) => !(hiddenByVisibility && (o.visibilityProperty || o.checkVisibilityCSS))
+    })
+    const shown = control('shown'); const invisible = control('invisible', true); const decor = control('decor', false, true)
+    const root = { querySelectorAll: (sel) => { assert.equal(sel, CONTROL_SELECTOR); return [invisible, decor, shown] } }
+    assert.deepEqual(windowControls(root).map((c) => c.name), ['shown'])
+    assert.deepEqual(windowControls(null), [])
   })
 } catch (e) {
   console.error(e)

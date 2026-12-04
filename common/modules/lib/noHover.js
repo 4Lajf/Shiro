@@ -11,7 +11,8 @@ const QUERY = '(hover: none), (pointer: coarse)'
 /** Read now (for code that runs on a tap). */
 export function hasNoHover () {
   try {
-    return globalThis.matchMedia?.(QUERY)?.matches === true
+    // A TV the Android app recognises by its name (capacitor main.js) has no hover even when it reports a pointer.
+    return globalThis.document?.documentElement?.classList?.contains('tv') === true || globalThis.matchMedia?.(QUERY)?.matches === true
   } catch {
     return false
   }
@@ -22,7 +23,7 @@ export const noHover = readable(hasNoHover(), (set) => {
   let media = null
   try { media = globalThis.matchMedia?.(QUERY) } catch {}
   if (!media?.addEventListener) return () => {}
-  const on = () => set(media.matches === true)
+  const on = () => set(hasNoHover())
   on()
   media.addEventListener('change', on)
   return () => media.removeEventListener('change', on)
