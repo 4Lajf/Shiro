@@ -557,6 +557,8 @@ export function installTitleTips () {
 
   /** @type {ReturnType<typeof setTimeout> | null} */
   let heldTimer = null
+  /** @type {Element | null} */
+  let lastMoveTarget = null
 
   function hide () {
     if (timer) clearTimeout(timer)
@@ -566,6 +568,7 @@ export function installTitleTips () {
     tip?.remove()
     tip = null
     owner = null
+    lastMoveTarget = null
   }
 
   /** @param {Element} el */
@@ -713,7 +716,6 @@ export function installTitleTips () {
   observer?.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['title'] })
   absorbTitlesInTree(document.documentElement, absorbOpts)
 
-  let lastMoveTarget = null
   /** @param {PointerEvent} e */
   function onOver (e) {
     if (e.pointerType === 'touch') return

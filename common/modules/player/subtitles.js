@@ -48,6 +48,19 @@ function formatCueText (text) {
   ).replace(/&(amp|lt|gt|nbsp);/g, (_entity, name) => cueEntities[name]).replace(/\r?\n/g, '\\N')
 }
 
+function hashSubtitleText (str) {
+  let h1 = 0xdeadbeef
+  let h2 = 0x41c6ce57
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i)
+    h1 = Math.imul(h1 ^ ch, 2654435761)
+    h2 = Math.imul(h2 ^ ch, 1597334677)
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
+  return 4294967296 * (2097151 & h2) + (h1 >>> 0)
+}
+
 export default class Subtitles {
   /**
    * Initializes subtitle delivery and loads tracks after playback is selected.
@@ -102,9 +115,8 @@ export default class Subtitles {
         if (!this.tracksReady) this.pendingSubtitles.push({ subtitle, trackNumber })
         return
       }
-      const key = subtitle.readOrder != null
-        ? `${subtitle.time}|${subtitle.duration}|${subtitle.readOrder}`
-        : `${subtitle.time}|${subtitle.duration}|${subtitle.layer ?? ''}|${subtitle.style ?? ''}|${subtitle.name ?? ''}|${subtitle.effect ?? ''}|${subtitle.marginL ?? ''}|${subtitle.marginR ?? ''}|${subtitle.marginV ?? ''}|${subtitle.text ?? ''}`
+      const text = String(subtitle.text ?? '')
+      const key = `${subtitle.time}|${subtitle.duration}|${subtitle.readOrder ?? ''}|${subtitle.layer ?? ''}|${subtitle.style ?? ''}|${subtitle.name ?? ''}|${subtitle.effect ?? ''}|${subtitle.marginL ?? ''}|${subtitle.marginR ?? ''}|${subtitle.marginV ?? ''}|${text.length}|${hashSubtitleText(text)}`
       if (track.seen.has(key)) return
       const event = this.constructSub(subtitle, track)
       track.seen.add(key)

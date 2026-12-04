@@ -7,6 +7,7 @@ export default class Thumbnails {
   #process = null
   #retryTimer = null
   #genToken = 0
+  #pendingCaptures = new Set()
   #destroyed = false
 
   constructor() {
@@ -185,9 +186,13 @@ export default class Thumbnails {
   capture(video = this.video) {
     if (video?.readyState >= 2 && this.#data.interval) {
       const index = Math.floor(video.currentTime / this.#data.interval)
-      if (!this.#data.thumbnails[index]) {
+      if (!this.#data.thumbnails[index] && !this.#pendingCaptures.has(index)) {
+        const token = this.#genToken
+        this.#pendingCaptures.add(index)
         this.#data.context.drawImage(video, 0, 0, 200, this.#data.canvas.height)
         this.#data.canvas.toBlob(blob => {
+          this.#pendingCaptures.delete(index)
+          if (this.#destroyed || token !== this.#genToken) return
           this.#setThumbnail(index, blob)
         }, 'image/jpeg', 0.7)
       }
@@ -200,6 +205,7 @@ export default class Thumbnails {
 
   clear() {
     this.#stopProcess()
+    this.#pendingCaptures.clear()
     if (this.#data.thumbnails?.length) {
       for (const url of this.#data.thumbnails) {
         if (url?.startsWith?.('blob:')) URL.revokeObjectURL(url)

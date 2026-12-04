@@ -161,8 +161,8 @@ async function walk (root, out, errors) {
     let idx = 0
     const runners = Array.from({ length: Math.min(WALK_CONCURRENCY, items.length) }, async () => {
       while (idx < items.length) {
-        const item = items[idx++]
-        await worker(item)
+        const current = idx++
+        await worker(items[current], current)
       }
     })
     await Promise.all(runners)
@@ -188,14 +188,20 @@ async function walk (root, out, errors) {
   }
 
   if (fileQueue.length) {
-    await runPool(fileQueue, async (full) => {
+    // Sort paths and place stat results by index so concurrent listing keeps deterministic output order.
+    fileQueue.sort()
+    const results = new Array(fileQueue.length)
+    await runPool(fileQueue, async (full, i) => {
       try {
         const st = await fs.stat(full)
-        out.push({ path: full, size: st.size, mtime: st.mtimeMs })
+        results[i] = { path: full, size: st.size, mtime: st.mtimeMs }
       } catch (e) {
         errors.push({ root: full, message: e.message })
       }
     })
+    for (let i = 0; i < results.length; i++) {
+      if (results[i]) out.push(results[i])
+    }
   }
 }
 

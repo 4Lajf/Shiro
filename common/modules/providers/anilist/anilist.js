@@ -1182,7 +1182,8 @@ class AnilistClient {
         return { ...medias, [variables.id]: { ...medias[variables.id], isFavourite: val } }
       })
     }
-    setCachedFavourite(variables.isFavourite)
+    const hasExplicitFav = typeof variables.isFavourite === 'boolean'
+    if (hasExplicitFav) setCachedFavourite(variables.isFavourite)
     if (status.value.match(/offline/i) && settings.value.offlineSync) {
       debug(`We are offline and offline syncing is enabled, queuing favourite for media ${variables.id}`)
       this.mutationQueue.enqueue('favourite', variables.id, variables, null, null, false)
@@ -1191,11 +1192,11 @@ class AnilistClient {
     this.alRequest(query, variables, { noRetry: true }).then((res) => {
       if (res?.data?.ToggleFavourite) {
         this.mutationQueue.enqueue('favourite', variables.id, variables, variables.isFavourite)
-      } else {
+      } else if (hasExplicitFav) {
         setCachedFavourite(!variables.isFavourite)
       }
     }).catch((error) => {
-      setCachedFavourite(!variables.isFavourite)
+      if (hasExplicitFav) setCachedFavourite(!variables.isFavourite)
       debug(`Failed to toggle favourite for ${variables.id}:`, error)
     })
     return variables.isFavourite

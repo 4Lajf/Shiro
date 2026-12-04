@@ -105,7 +105,12 @@ const mainConfig = {
 // During `webpack serve`, only serve renderer & background: webpack-dev-server injects browser HMR
 // code (`require("events")`) into every compiled target, which crashes Electron's sandboxed preload
 // and wipes out all `contextBridge` APIs (`window.syncplay`, `window.seasonal`, `window.common`, etc.).
-/** @type {import('webpack').WebpackOptionsNormalized[]} */
-module.exports = isServe
+const configs = isServe
   ? [backgroundConfig, rendererConfig]
   : [backgroundConfig, rendererConfig, preloadConfig, mainConfig]
+
+// Build targets sequentially in production so 4 concurrent Terser worker pools + source maps do not exceed Windows commit memory.
+if (!isServe) configs.parallelism = 1
+
+/** @type {import('webpack').WebpackOptionsNormalized[]} */
+module.exports = configs

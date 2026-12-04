@@ -1331,7 +1331,7 @@ class Cache {
       mediaCache.update(current => {
         for (const [id, media] of mediaMap.entries()) {
           // Merge onto any existing entry so lean queries (like userLists) never wipe rich fields (description, tags, stats, studios, etc.) fetched earlier.
-          if (media) current[id] = { ...(current[id] || {}), ...media, cachedAt: now, expiry: media.status === 'FINISHED' ? now + getRandomInt(7, 14) * 24 * 60 * 60 * 1_000 : now + getRandomInt(12, 24) * 24 * 60 * 60 * 1_000 }
+          if (media) current[id] = { ...(current[id] || {}), ...media, cachedAt: now, expiry: media.status === 'FINISHED' ? now + getRandomInt(7, 14) * 24 * 60 * 60 * 1_000 : now + getRandomInt(12, 24) * 60 * 60 * 1_000 }
         }
         return current
       })
@@ -1533,12 +1533,24 @@ export function mapStatus(status) {
  * @returns {Array<Object>} The updated array of AniList media objects with attached user list data.
  */
 function fillEntries(medias, userLists) {
+  // Never clear cached MAL list entries when the MAL list read itself failed (e.g., outage/429 returning `{ errors: [...] }`).
+  // Drop incoming `mediaListEntry: null` from AniList's unauthenticated query so the merge in updateMedia preserves cached status.
+  if (!Array.isArray(userLists?.data?.MediaList) || userLists?.errors?.length) {
+    return medias.map((media) => {
+      if (!media || !Object.prototype.hasOwnProperty.call(media, 'mediaListEntry')) return media
+      const { mediaListEntry: _ignored, ...rest } = media
+      return rest
+    })
+  }
   debug(`Filling MyAnimeList entry data for ${medias?.length} media(s)`)
-  const malEntries = userLists?.data?.MediaList || []
+  const malEntries = userLists.data.MediaList
   const malMap = new Map(malEntries.map(({ node }) => [node.id, node.my_list_status]))
   return medias.map(media => {
     const status = malMap.get(media.idMal)
-    if (!status) return media
+    if (!status) {
+      media.mediaListEntry = null
+      return media
+    }
 
     const startDate = status.start_date ? new Date(status.start_date) : undefined
     const finishDate = status.finish_date ? new Date(status.finish_date) : undefined

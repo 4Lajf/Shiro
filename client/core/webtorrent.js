@@ -366,6 +366,7 @@ export default class TorrentClient extends WebTorrent {
       return { numSeeders, numLeechers: wires.length - numSeeders }
     }
 
+    let lastStatsSentAt = 0
     const statsInterval = setInterval(() => {
       if (this.destroyed) return
       const currentTorrent = this.torrents.find(torrent => torrent.current)
@@ -373,8 +374,11 @@ export default class TorrentClient extends WebTorrent {
       const uploadSpeed = currentTorrent?.uploadSpeed || 0
       const downloadSpeed = currentTorrent?.downloadSpeed || 0
       const statsKey = `${numPeers}|${uploadSpeed}|${downloadSpeed}`
-      if (statsKey === lastStatsKey) return
+      const now = Date.now()
+      // Re-send at a slow 5s heartbeat so late-attaching listeners (e.g. TorrentStats) do not stay stuck on "–".
+      if (statsKey === lastStatsKey && now - lastStatsSentAt < 5_000) return
       lastStatsKey = statsKey
+      lastStatsSentAt = now
       this.dispatch('stats', { numPeers, uploadSpeed, downloadSpeed })
     }, 200)
     this.intervals.add(statsInterval)
@@ -389,17 +393,21 @@ export default class TorrentClient extends WebTorrent {
       this._reportTimer.unref?.()
     }
     /** Tell the app what every download is doing: every 5 s, and at once after a pause or a resume. */
+    let lastIdleActivitySentAt = 0
     this.reportActivity = (periodic = false) => {
       if (this.destroyed) return
       const currentTorrent = this.torrents.find(torrent => torrent.current)
-      // When completely idle on a periodic tick (no loaded/staging/active torrents), skip re-broadcasting identical shelf rows.
+      // When completely idle on a periodic tick (no loaded/staging/active torrents), skip identical shelf rows with a 20s heartbeat (matching RESUME_GRACE_MS).
       if (periodic && !currentTorrent && this.torrents.length === 0) {
         const shelfRows = this.finished.listRows(() => null)
-        const idleKey = shelfRows.map(r => `${r?.infoHash || ''}:${r?.stopped ? 1 : 0}:${r?.progress ?? 1}`).join('|')
-        if (idleKey === lastIdleActivityKey) return
+        const idleKey = JSON.stringify(shelfRows)
+        const now = Date.now()
+        if (idleKey === lastIdleActivityKey && now - lastIdleActivitySentAt < 20_000) return
         lastIdleActivityKey = idleKey
+        lastIdleActivitySentAt = now
       } else {
         lastIdleActivityKey = ''
+        lastIdleActivitySentAt = 0
       }
       if (currentTorrent?.pieces) this.dispatch('progress', this.currentFile?.progress)
       const currentWires = countWires(currentTorrent?.wires)
@@ -418,7 +426,7 @@ export default class TorrentClient extends WebTorrent {
           uploadSpeed: currentTorrent?.uploadSpeed || 0,
           magnetURI: currentTorrent?.magnetURI,
           addedAt: Number(currentTorrent?._cachedAt) || 0,
-          date: currentTorrent?._cachedAt ? new Date(currentTorrent._cachedAt).toUTCString() : (currentTorrent?.date ?? new Date(Date.now() - 1_000).toUTCString()),
+          date: currentTorrent?._cachedAt ? new Date(currentTorrent._cachedAt).toUTCString() : (currentTorrent?.date ?? (currentTorrent ? new Date(Date.now() - 1_000).toUTCString() : undefined)),
           ratio: currentTorrent?.ratio,
           episodes: currentTorrent ? this.episodeRows(currentTorrent) : [],
           ...this.otherFiles(currentTorrent),
@@ -1434,7 +1442,29 @@ export default class TorrentClient extends WebTorrent {
     // Skip expensive deselect+reselect piece scans across all peers when this torrent's selected file set is unchanged.
     const sortedSelected = [...selected].sort((a, b) => a - b)
     const selectionKey = `${torrent.pieces.length}:${sortedSelected.join(',')}`
-    if (selectionKey !== torrent._lastSelectionKey) {
+    // In WebTorrent 3.x, `torrent._selections` is an indexed `Selections` instance (not an Array); read via `.get(i)`
+    // (avoiding early generator break) and verify every unfinished selected file still has non-stream selection coverage.
+    const selections = torrent._selections
+    const hasFileCoverage = (file) => {
+      if (!selections) return false
+      const hasRange = typeof file._startPiece === 'number' && typeof file._endPiece === 'number'
+      const covers = (sel) => !sel?.isStreamSelection && (!hasRange || (sel.from <= file._startPiece && sel.to >= file._endPiece))
+      if (typeof selections.get === 'function') {
+        for (let i = 0; i < selections.length; i++) {
+          if (covers(selections.get(i))) return true
+        }
+        return false
+      }
+      for (const sel of selections) {
+        if (covers(sel)) return true
+      }
+      return false
+    }
+    const missingActiveSelection = sortedSelected.some((index) => {
+      const file = torrent.files[index]
+      return file && !file.done && !hasFileCoverage(file)
+    })
+    if (selectionKey !== torrent._lastSelectionKey || missingActiveSelection) {
       torrent._lastSelectionKey = selectionKey
       // Everything off, then the chosen files whole. Files share boundary pieces: deselecting a neighbour after selecting a
       // file takes that file's last piece with it, and the file never finishes.
@@ -2425,10 +2455,7 @@ export default class TorrentClient extends WebTorrent {
       this._onIpcDestroy = null
     }
     const errHandler = this._onUncaughtException
-    if (errHandler) {
-      process.removeListener('uncaughtException', errHandler)
-      this._onUncaughtException = null
-    }
+    this._onUncaughtException = null
     for (const id of this.intervals) clearInterval(id)
     for (const id of this.timeouts) clearTimeout(id)
     this.intervals.clear()
@@ -2444,11 +2471,23 @@ export default class TorrentClient extends WebTorrent {
     this.localFileServer?.close?.()
     this.attachmentServer?.close?.()
     this.server?.close?.()
-    super.destroy(() => {
-      if (errHandler) this.removeListener('error', errHandler)
-      this.ipc?.send('destroyed')
-      this.ipc?.emit('destroyed')
-    })
+    const cleanupErrorHandlers = () => {
+      if (errHandler) {
+        process.removeListener('uncaughtException', errHandler)
+        this.removeListener('error', errHandler)
+      }
+    }
+    try {
+      super.destroy(() => {
+        // Remove error & uncaughtException handlers only after async socket/DHT teardown finishes (important on Android reload).
+        cleanupErrorHandlers()
+        this.ipc?.send('destroyed')
+        this.ipc?.emit('destroyed')
+      })
+    } catch (error) {
+      cleanupErrorHandlers()
+      throw error
+    }
   }
 
   /**

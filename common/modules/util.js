@@ -143,7 +143,13 @@ function getResizePool (boxKey) {
         const entry = entries[i]
         const set = listeners.get(entry.target)
         if (!set) continue
-        for (const cb of set) cb(entry.target, entry)
+        for (const cb of [...set]) {
+          try {
+            cb(entry.target, entry)
+          } catch (error) {
+            queueMicrotask(() => { throw error })
+          }
+        }
       }
     })
     pool = { observer, listeners }
@@ -163,27 +169,46 @@ export function resizeObserver(callback, options = {}) {
   return (node, _param) => {
     const boxKey = options?.box || 'content-box'
     const pool = getResizePool(boxKey)
+    // Wrap per action instance so attaching the same callback twice to one node keeps independent lifecycles.
+    let updateFrame = 0
+    let destroyed = false
+    const handler = (target, entry) => { if (!destroyed) callback(target, entry) }
     let set = pool.listeners.get(node)
+    const alreadyObserved = !!set
     if (!set) {
       set = new Set()
       pool.listeners.set(node, set)
       pool.observer.observe(node, options)
     }
-    set.add(callback)
-    let updateFrame = 0
+    set.add(handler)
+    const measureContentRect = () => {
+      if (typeof node.clientWidth === 'number' && typeof node.clientHeight === 'number') {
+        const style = typeof getComputedStyle === 'function' ? getComputedStyle(node) : null
+        const padX = (parseFloat(style?.paddingLeft) || 0) + (parseFloat(style?.paddingRight) || 0)
+        const padY = (parseFloat(style?.paddingTop) || 0) + (parseFloat(style?.paddingBottom) || 0)
+        return { width: Math.max(0, node.clientWidth - padX), height: Math.max(0, node.clientHeight - padY) }
+      }
+      return node.getBoundingClientRect()
+    }
+    const scheduleMeasure = () => {
+      if (typeof requestAnimationFrame !== 'function') return
+      if (updateFrame) cancelAnimationFrame(updateFrame)
+      updateFrame = requestAnimationFrame(() => {
+        updateFrame = 0
+        if (!destroyed) handler(node, { contentRect: measureContentRect() })
+      })
+    }
+    // A second action joining an already-observed node will not receive the browser's initial observation callback.
+    if (alreadyObserved) scheduleMeasure()
     return {
-      update: () => {
-        if (updateFrame) cancelAnimationFrame(updateFrame)
-        updateFrame = requestAnimationFrame(() => {
-          updateFrame = 0
-          callback(node, { contentRect: node.getBoundingClientRect() })
-        })
-      },
+      update: scheduleMeasure,
       destroy: () => {
+        destroyed = true
         if (updateFrame) cancelAnimationFrame(updateFrame)
+        updateFrame = 0
         const active = pool.listeners.get(node)
         if (!active) return
-        active.delete(callback)
+        active.delete(handler)
         if (active.size === 0) {
           pool.listeners.delete(node)
           pool.observer.unobserve(node)

@@ -318,7 +318,7 @@ connectTorrentPort().then(() => {
     }
     const liveStaging = (detail.staging || []).filter((torrent) => !isUntracking(torrent?.infoHash))
     const liveSeeding = (detail.seeding || []).filter((torrent) => !isUntracking(torrent?.infoHash))
-    const liveCurrent = detail.current?.infoHash && isUntracking(detail.current.infoHash) ? {} : { ...detail.current }
+    const liveCurrent = (!detail.current?.infoHash || isUntracking(detail.current.infoHash)) ? {} : { ...detail.current }
     // Skip store updates when the incoming snapshot is identical so 5s reports do not cascade across statusBridge/localDisk/decisionQueue/UI.
     if (!equal(loadedTorrent.value, liveCurrent)) {
       loadedTorrent.update(() => liveCurrent)

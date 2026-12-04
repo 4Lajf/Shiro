@@ -60,7 +60,7 @@
   import { shiruSourceEnabled } from '@/modules/extensions/shiruSource.js'
   import { releaseIndexClient } from '@/modules/seasonal/grab/releaseIndexClient.js'
   import { warmEpisodeReleases } from '@/modules/seasonal/grab/rankedModal.js'
-  import { since, monthDay, matchPhrase, capitalize } from '@/modules/util.js'
+  import { since, monthDay, matchPhrase, capitalize, resizeObserver } from '@/modules/util.js'
   import { click } from '@/modules/lib/click.js'
   import { onMount, onDestroy } from 'svelte'
   import { episodeByAirDate } from '@/modules/extensions/handler.js'
@@ -386,12 +386,39 @@
   }
 
   let renderTick = null
-  onMount(() => {
+  function startRenderTick () {
+    if (mobileList || renderTick || !episodeList?.length || episodeList.length <= maxEpisodes || !container || container.clientHeight === 0) return
     renderTick = setInterval(() => {
-      if (mobileList || !episodeList?.length || episodeList.length <= maxEpisodes) return
-      if (currentEpisodes.length >= episodeList.length || (container && container.scrollHeight > container.clientHeight && container.clientHeight > 0)) return
+      if (
+        mobileList ||
+        !episodeList?.length ||
+        episodeList.length <= maxEpisodes ||
+        currentEpisodes.length >= episodeList.length ||
+        !container ||
+        container.clientHeight === 0 ||
+        container.scrollHeight > container.clientHeight
+      ) {
+        clearInterval(renderTick)
+        renderTick = null
+        return
+      }
       renderVisible()
     }, 100)
+  }
+  // Restart fill check when the episode list expands or reverses, and whenever the container resizes (e.g., left column grows).
+  $: if (media && container && episodeList?.length > maxEpisodes) {
+    void episodeOrder
+    startRenderTick()
+  }
+  const observeContainer = resizeObserver(() => {
+    if (mobileList) return
+    renderVisible()
+    if (episodeList?.length > maxEpisodes && currentEpisodes.length < episodeList.length && container && container.clientHeight > 0 && container.scrollHeight <= container.clientHeight) {
+      startRenderTick()
+    }
+  })
+  onMount(() => {
+    if (episodeList?.length > maxEpisodes) startRenderTick()
   })
 
   let hoverWarmTimer = null
@@ -419,7 +446,7 @@
   })
 </script>
 
-<div bind:this={container} class='episode-list overflow-y-auto overflow-x-hidden {$$restProps.class}' on:scroll={handleScroll}>
+<div bind:this={container} use:observeContainer class='episode-list overflow-y-auto overflow-x-hidden {$$restProps.class}' on:scroll={handleScroll}>
   {#await (episodeLoad || mobileWait(() => episodeList?.length > 0 || !episodeList)?.then(() => episodeList))}
     {#each Array.from({ length: media?.status !== 'NOT_YET_RELEASED' ? Math.max(Math.min(episodeCount || 0, maxEpisodes), 1) : 1 }) as _}
       <div class='w-full px-20 my-20 content-visibility-auto scale h-150' class:h-165={SUPPORTS.isAndroid}>

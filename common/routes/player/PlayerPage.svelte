@@ -346,16 +346,18 @@
 
   function syncplayTimeTick () {
     if (!$state?.connected || !current || metadataLoadedFor !== current || !video || video.readyState < 1 || buffering || syncplayGuard.isBusy()) return
-    reportPlayerPosition({ time: currentTime, paused })
+    const liveTime = Number(video?.currentTime ?? currentTime) || 0
+    reportPlayerPosition({ time: liveTime, paused })
   }
 
   function updatew2g (e) {
     saveAnimeProgress()
+    const liveTime = Number(video?.currentTime ?? currentTime) || 0
     const doSeek = e?.type === 'seeked'
     const evtPaused = e?.type === 'pause' ? true : (e?.type === 'play' ? false : paused)
-    const isEofPause = e?.type === 'pause' && (video?.ended || (Number.isFinite(video?.duration) && video.duration > 5 && currentTime >= video.duration - 1.0))
+    const isEofPause = e?.type === 'pause' && (video?.ended || (Number.isFinite(video?.duration) && video.duration > 5 && liveTime >= video.duration - 1.0))
     if (current && src && metadataLoadedFor === current && !isEofPause) {
-      const reported = reportLocalPlayer({ type: e?.type, time: currentTime, paused: evtPaused, doSeek })
+      const reported = reportLocalPlayer({ type: e?.type, time: liveTime, paused: evtPaused, doSeek })
       if (reported && e?.type === 'play' && $state?.connected) {
         const unreadyPeer = Object.entries($state.users || {}).some(([name, info]) => {
           if (name === $state.username) return false
@@ -365,7 +367,7 @@
         if (unreadyPeer) pushSyncplayOsd('Not everyone is ready yet', 'unready')
       }
     }
-    lobbyEmitter.dispatchEvent(new CustomEvent('player', { detail: { time: Math.floor(currentTime), paused } }))
+    lobbyEmitter.dispatchEvent(new CustomEvent('player', { detail: { time: Math.floor(liveTime), paused } }))
     syncplayAnnounceFile()
   }
 
@@ -999,22 +1001,23 @@
     if (!externalPlayback) document.fullscreenElement ? document.exitFullscreen() : document.querySelector('.content-wrapper').requestFullscreen()
   }
   function skip () {
-    const current = chapters?.findChapter(currentTime)
+    const liveTime = Number(video?.currentTime ?? currentTime) || 0
+    const current = chapters?.findChapter(liveTime)
     if (current) {
       if (!chapters?.isChapterSkippable(current) && ((current.end - current.start) / 1_000) > 100) {
-        currentTime = currentTime + 85
+        currentTime = liveTime + 85
       } else {
         const endtime = current.end / 1_000
         if (!syncplayActive && (safeduration - endtime | 0) === 0 && hasNext && settings.value.playerAutoplay) return playNext()
         currentTime = endtime
         currentSkippable = null
       }
-    } else if (currentTime < 10) {
+    } else if (liveTime < 10) {
       currentTime = 90
-    } else if (safeduration - currentTime < 90) {
+    } else if (safeduration - liveTime < 90) {
       currentTime = safeduration
     } else {
-      currentTime = currentTime + 85
+      currentTime = liveTime + 85
     }
     targetTime = currentTime
     video.currentTime = targetTime
@@ -1350,8 +1353,10 @@
     if (!navigator.mediaSession?.setPositionState) return
     const dur = Math.max(0, Number(safeduration) || 0)
     const pos = Math.max(0, Math.min(dur, Number(video?.currentTime ?? currentTime) || 0))
-    const rate = paused ? 0 : (Number(playbackRate) || 1)
+    // MediaSession.setPositionState rejects playbackRate === 0 with a TypeError; use playbackState for paused.
+    const rate = Math.max(0.01, Number(playbackRate) || 1)
     try {
+      navigator.mediaSession.playbackState = paused ? 'paused' : 'playing'
       navigator.mediaSession.setPositionState({ duration: dur, playbackRate: rate, position: pos })
     } catch (_) {}
   }
@@ -1367,13 +1372,14 @@
   $: updateAndroidMediaSession(media, !!src && !externalPlayback && (((!$playPage || $page === page.PLAYER) && appActive) || $pictureInPicture), paused, safeduration, playbackRate, hasLast, hasNext)
 
   function updateAndroidMediaSession (np = media, active = !!src && !externalPlayback && (((!$playPage || $page === page.PLAYER) && appActive) || $pictureInPicture), isPaused = paused, mediaDuration = safeduration, rate = playbackRate, last = hasLast, next = hasNext) {
+    const liveTime = Number(video?.currentTime ?? currentTime) || 0
     ANDROID.setMediaSession?.({
       active,
       playing: active && !isPaused,
       title: np?.title || 'Shiru',
       subtitle: np?.media?.format === 'MOVIE' && (np.media?.episodes ?? 0) <= 1 ? 'The Movie' : [np?.episode === 0 || np?.episode ? `Episode ${np.episode}${np.media?.episodes ? ` of ${np.media.episodes}` : ''}` : '', np?.episodeTitle].filter(Boolean).join(' - ') || 'Watching',
       artwork: np?.artwork || np?.thumbnail || '',
-      position: currentTime,
+      position: liveTime,
       duration: mediaDuration,
       playbackRate: rate || 1,
       hasLast: last,
@@ -1514,14 +1520,19 @@
       e.preventDefault()
       forward()
     } else if (e.key === 'ArrowDown') {
+      // This player's own Fullscreen button: the first one in the page was the small player's, hidden (TV walk of 3 Dec).
+      let el = e.currentTarget
+      let fullscreen = null
+      while (el && !(fullscreen = el.querySelector?.('[data-name=\'toggleFullscreen\']'))) el = el.parentElement
+      // Fullscreen is hidden while an external player is on, so Down goes to the More menu instead; with neither shown, the normal arrow move happens (review of 4 Dec).
+      const shown = node => !!node && (node.checkVisibility ? node.checkVisibility() : node.offsetParent !== null)
+      const more = el?.querySelector?.('.bottom .nd-trigger-wrap[title=\'More\']') || el?.querySelector?.('.bottom .nd-trigger-wrap')
+      const target = shown(fullscreen) ? fullscreen : shown(more) ? more : null
+      if (!target) return
       e.stopPropagation()
       e.stopImmediatePropagation()
       e.preventDefault()
-      // This player's own Fullscreen button: the first one in the page was the small player's, hidden (TV walk of 3 Dec).
-      let el = e.currentTarget
-      let target = null
-      while (el && !(target = el.querySelector?.('[data-name=\'toggleFullscreen\']'))) el = el.parentElement
-      target?.focus()
+      target.focus()
     }
   }
 
@@ -1626,8 +1637,10 @@
     bind:muted={$volume.muted}
     bind:playbackRate
     on:error={checkError}
+    on:pause={syncVideoTime}
     on:pause={updatew2g}
     on:pause={holdSpeed.stopHold}
+    on:play={syncVideoTime}
     on:play={updatew2g}
     on:seeked={syncVideoTime}
     on:seeked={updatew2g}
@@ -1644,6 +1657,7 @@
     on:pause={() => { immersed = false }}
     on:canplay={hideBuffering}
     on:playing={hideBuffering}
+    on:playing={syncMediaSessionPosition}
     on:loadedmetadata={syncVideoTime}
     on:loadedmetadata={syncMediaSessionPosition}
     on:loadedmetadata={hideBuffering}

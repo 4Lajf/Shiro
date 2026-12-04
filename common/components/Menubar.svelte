@@ -83,16 +83,20 @@
     if (!SUPPORTS.isAndroid) {
       let pendingFrame = 0
       let needsFullScan = false
+      let needsKnownRecheck = false
+      const MAX_PENDING_NODES = 500
       const pendingRoots = new Set()
       const pendingAncestors = new Set()
       const flushTag = () => {
         pendingFrame = 0
         if (needsFullScan) {
           needsFullScan = false
+          needsKnownRecheck = false
           pendingRoots.clear()
           pendingAncestors.clear()
           tagScrollbarOffsets(null, null)
-        } else if (pendingRoots.size || pendingAncestors.size) {
+        } else if (pendingRoots.size || pendingAncestors.size || needsKnownRecheck) {
+          needsKnownRecheck = false
           const roots = [...pendingRoots]
           const ancestors = [...pendingAncestors]
           pendingRoots.clear()
@@ -102,24 +106,37 @@
       }
       const scheduleFull = () => {
         needsFullScan = true
+        pendingRoots.clear()
+        pendingAncestors.clear()
         if (!pendingFrame) pendingFrame = requestAnimationFrame(flushTag)
       }
       const onMutate = (records) => {
-        for (let i = 0; i < records.length; i++) {
-          const rec = records[i]
-          if (rec.addedNodes.length) {
-            // Ancestors of inserted content may newly overflow and become scrollable without being re-inserted.
-            for (let cur = rec.target; cur && cur !== document.documentElement; cur = cur.parentElement) {
-              if (cur instanceof HTMLElement && !NON_SCROLL_TAGS.has(cur.tagName)) pendingAncestors.add(cur)
+        if (!needsFullScan) {
+          for (let i = 0; i < records.length; i++) {
+            const rec = records[i]
+            if (rec.removedNodes.length) needsKnownRecheck = true
+            if (rec.addedNodes.length) {
+              // Ancestors of inserted content may newly overflow and become scrollable without being re-inserted.
+              for (let cur = rec.target; cur && cur !== document.documentElement; cur = cur.parentElement) {
+                if (cur instanceof HTMLElement && !NON_SCROLL_TAGS.has(cur.tagName)) pendingAncestors.add(cur)
+              }
+            }
+            const added = rec.addedNodes
+            for (let j = 0; j < added.length; j++) {
+              const node = added[j]
+              // Queue any added HTMLElement so scrollable descendants inside inline wrappers (e.g. <span>) are still scanned.
+              if (node instanceof HTMLElement) pendingRoots.add(node)
+            }
+            if (pendingRoots.size + pendingAncestors.size > MAX_PENDING_NODES) {
+              // Cap retained DOM references when hidden to tray where rAF may pause.
+              needsFullScan = true
+              pendingRoots.clear()
+              pendingAncestors.clear()
+              break
             }
           }
-          const added = rec.addedNodes
-          for (let j = 0; j < added.length; j++) {
-            const node = added[j]
-            if (node instanceof HTMLElement && !NON_SCROLL_TAGS.has(node.tagName)) pendingRoots.add(node)
-          }
         }
-        if ((needsFullScan || pendingRoots.size || pendingAncestors.size) && !pendingFrame) {
+        if ((needsFullScan || needsKnownRecheck || pendingRoots.size || pendingAncestors.size) && !pendingFrame) {
           pendingFrame = requestAnimationFrame(flushTag)
         }
       }
