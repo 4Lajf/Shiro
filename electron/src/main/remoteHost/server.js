@@ -571,6 +571,7 @@ export function createRemoteHostServer (opts = {}) {
             download: typeof opts.onDownloadRequest === 'function',
             stream: true,
             pairing: true,
+            progress: true,
             delete: allowRemoteDelete && typeof opts.onDeleteEpisode === 'function'
           }
         })
@@ -651,6 +652,7 @@ export function createRemoteHostServer (opts = {}) {
             download: typeof opts.onDownloadRequest === 'function',
             stream: true,
             pairing: true,
+            progress: true,
             delete: allowRemoteDelete && typeof opts.onDeleteEpisode === 'function'
           },
           counts: {

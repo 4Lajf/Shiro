@@ -171,8 +171,10 @@ const debugPort = await freePort()
 profileDir = mkdtempSync(join(tmpdir(), 'shiru-smoke-'))
 const downloads = join(profileDir, 'downloads')
 mkdirSync(downloads)
+const smokeEnv = { ...process.env, NODE_ENV: 'production', NODE_PATH: [join(pkgRoot, 'electron/node_modules'), join(pkgRoot, 'node_modules')].join(process.platform === 'win32' ? ';' : ':') }
+delete smokeEnv.ELECTRON_RUN_AS_NODE
 electron = spawn(req('electron'), [join(buildDir, 'main.js'), `--remote-debugging-port=${debugPort}`, `--user-data-dir=${join(profileDir, 'profile')}`], {
-  env: { ...process.env, NODE_ENV: 'production', NODE_PATH: [join(pkgRoot, 'electron/node_modules'), join(pkgRoot, 'node_modules')].join(process.platform === 'win32' ? ';' : ':') },
+  env: smokeEnv,
   stdio: 'ignore'
 })
 children.push(electron)

@@ -51,40 +51,36 @@ public class MainActivity extends BridgeActivity {
     });
   }
 
+  private static String mediaActionForKeyCode(int keyCode) {
+    switch (keyCode) {
+      case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE: return "toggle";
+      case KeyEvent.KEYCODE_MEDIA_PLAY: return "play";
+      case KeyEvent.KEYCODE_MEDIA_PAUSE: return "pause";
+      case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD: return "forward";
+      case KeyEvent.KEYCODE_MEDIA_REWIND: return "rewind";
+      case KeyEvent.KEYCODE_MEDIA_NEXT: return "next";
+      case KeyEvent.KEYCODE_MEDIA_PREVIOUS: return "last";
+      case KeyEvent.KEYCODE_MEDIA_STOP: return "stop";
+      default: return null;
+    }
+  }
+
   @Override
   public boolean dispatchKeyEvent(KeyEvent event) {
-    if (event != null && event.getAction() == KeyEvent.ACTION_DOWN) {
-      String mediaAction = null;
-      switch (event.getKeyCode()) {
-        case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
-          mediaAction = "toggle";
-          break;
-        case KeyEvent.KEYCODE_MEDIA_PLAY:
-          mediaAction = "play";
-          break;
-        case KeyEvent.KEYCODE_MEDIA_PAUSE:
-          mediaAction = "pause";
-          break;
-        case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
-          mediaAction = "forward";
-          break;
-        case KeyEvent.KEYCODE_MEDIA_REWIND:
-          mediaAction = "rewind";
-          break;
-        case KeyEvent.KEYCODE_MEDIA_NEXT:
-          mediaAction = "next";
-          break;
-        case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
-          mediaAction = "last";
-          break;
-        case KeyEvent.KEYCODE_MEDIA_STOP:
-          mediaAction = "stop";
-          break;
-        default:
-          break;
-      }
-      if (mediaAction != null && MediaSession.dispatchHardwareMediaAction(mediaAction)) {
-        return true;
+    if (event != null) {
+      String mediaAction = mediaActionForKeyCode(event.getKeyCode());
+      if (mediaAction != null && MediaSession.isActiveSession()) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+          boolean allowRepeat = "forward".equals(mediaAction) || "rewind".equals(mediaAction);
+          if (event.getRepeatCount() == 0 || allowRepeat) {
+            MediaSession.dispatchHardwareMediaAction(mediaAction);
+          }
+          return true;
+        }
+        if (event.getAction() == KeyEvent.ACTION_UP) {
+          // Consume matching key-up so WebView/MediaSession cannot double-trigger Play/Pause on release.
+          return true;
+        }
       }
     }
     return super.dispatchKeyEvent(event);

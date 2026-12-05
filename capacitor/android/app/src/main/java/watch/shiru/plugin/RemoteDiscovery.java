@@ -79,12 +79,19 @@ public class RemoteDiscovery extends Plugin {
             String body = new String(rx.getData(), rx.getOffset(), rx.getLength(), StandardCharsets.UTF_8).trim();
             JSONObject obj = new JSONObject(body);
             if (!obj.optBoolean("ok", false)) continue;
+            int port = obj.optInt("port", 8789);
             String url = obj.optString("url", "").trim();
+            if (url.isEmpty() && rx.getAddress() != null && !rx.getAddress().isLoopbackAddress()) {
+              String host = rx.getAddress().getHostAddress();
+              if (host != null && !host.isEmpty() && !host.contains(":")) {
+                url = "http://" + host + ":" + port;
+              }
+            }
             if (url.isEmpty()) continue;
             JSObject entry = new JSObject();
             entry.put("serverName", obj.optString("serverName", "Shiru PC"));
             entry.put("serverKind", obj.optString("serverKind", "shiru-pc"));
-            entry.put("port", obj.optInt("port", 8789));
+            entry.put("port", port);
             entry.put("url", url);
             String tsUrl = obj.optString("tailscaleUrl", "").trim();
             if (!tsUrl.isEmpty()) entry.put("tailscaleUrl", tsUrl);

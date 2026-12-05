@@ -351,6 +351,11 @@ public class MediaSession extends Plugin {
     if (plugin != null && plugin.active) plugin.notifyMediaAction(action);
   }
 
+  public static boolean isActiveSession() {
+    MediaSession plugin = instance.get();
+    return plugin != null && plugin.active;
+  }
+
   /** Forward hardware TV remote media buttons (Play/Pause, Rewind, Fast Forward, Next/Prev) when playback is active. */
   public static boolean dispatchHardwareMediaAction(String action) {
     MediaSession plugin = instance.get();
