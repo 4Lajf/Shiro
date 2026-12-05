@@ -962,6 +962,25 @@ img[src=''], img[src=' '] {
 :root.tv .btn-secondary:focus-visible {
   box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
 }
+/* A blue button (Continue, Create Lobby, Update now, Choose show) is the ring's own blue, so on a TV its ring goes outside it with a
+   dark gap, as on a switch that is on; it is lifted over its neighbours so the field beside it does not cover the ring (review of
+   4 Dec). */
+@media (hover: none) and (pointer: none) {
+  .btn.btn-primary:focus-visible,
+  .dialog-btn.dialog-btn-primary:focus-visible,
+  .prompt-btn.prompt-btn-primary:focus-visible {
+    position: relative;
+    z-index: 1;
+    box-shadow: 0 0 0 .2rem var(--dark-color), 0 0 0 .55rem var(--tertiary-color) !important;
+  }
+}
+:root.tv .btn.btn-primary:focus-visible,
+:root.tv .dialog-btn.dialog-btn-primary:focus-visible,
+:root.tv .prompt-btn.prompt-btn-primary:focus-visible {
+  position: relative;
+  z-index: 1;
+  box-shadow: 0 0 0 .2rem var(--dark-color), 0 0 0 .55rem var(--tertiary-color) !important;
+}
 
 .modal-soft-ellipse {
   background: radial-gradient(ellipse at center, transparent 0%, hsla(var(--black-color-hsl), 0.85) 100%), hsla(var(--black-color-hsl), 0.65) !important;

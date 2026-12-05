@@ -170,6 +170,49 @@
         e.stopPropagation()
       }
     }
+    // A TV remote: Left from the row goes to the side menu's item for this page; the minus counted as left of the row, and
+    // Left from the minus came back to the row, so Left never left the list (review of 4 Dec).
+    if (SUPPORTS.isTV && e.key === 'ArrowLeft' && e.target === e.currentTarget) {
+      const railItem = [...document.querySelectorAll('.sidebar .nav-items .nav-link')].find((el) => !el.firstElementChild?.classList.contains('inactive') && el.getClientRects().length)
+      if (railItem instanceof HTMLElement) {
+        e.preventDefault()
+        e.stopPropagation()
+        railItem.focus()
+        return
+      }
+    }
+    // A TV remote: Right from the row goes to its first control (the minus), and Left from that control back to the row; Right
+    // skipped the minus for the plus, and Left from the minus went up to the Title column's heading (review of 4 Dec).
+    if (SUPPORTS.isTV && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+      const row = e.currentTarget
+      const first = [...row.querySelectorAll(CONTROL_SELECTOR)].find((el) => row.contains(el.closest('.col')) && el.getClientRects().length)
+      const target = e.key === 'ArrowRight' && e.target === row ? first : e.key === 'ArrowLeft' && first && e.target === first ? row : null
+      if (target) {
+        e.preventDefault()
+        e.stopPropagation()
+        target.focus()
+      }
+    }
+    // A TV remote: Down and Up from the row go to the next and previous row, and from the row's minus or plus back to the
+    // row; Down from the last row went to its own minus, and Up from there skipped the row (review of 4 Dec).
+    if (SUPPORTS.isTV && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      const row = e.currentTarget
+      let target = null
+      if (e.target === row) {
+        const sibling = e.key === 'ArrowDown' ? 'nextElementSibling' : 'previousElementSibling'
+        target = row[sibling]
+        while (target && !target.classList.contains('library-row')) target = target[sibling]
+        // Nothing comes after the last row, so Down stays on it.
+        if (!target && e.key === 'ArrowDown' && !row.nextElementSibling) target = row
+      } else if (e.target instanceof Element && row.contains(e.target.closest('.col'))) {
+        target = row
+      }
+      if (target instanceof HTMLElement) {
+        e.preventDefault()
+        e.stopPropagation()
+        if (target !== e.target) target.focus()
+      }
+    }
   }
 
   // The unattended pin, not the browsing one — this tooltip claims what AutoGrab will take.

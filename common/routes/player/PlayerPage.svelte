@@ -1526,7 +1526,7 @@
       while (el && !(fullscreen = el.querySelector?.('[data-name=\'toggleFullscreen\']'))) el = el.parentElement
       // Fullscreen is hidden while an external player is on, so Down goes to the More menu instead; with neither shown, the normal arrow move happens (review of 4 Dec).
       const shown = node => !!node && (node.checkVisibility ? node.checkVisibility() : node.offsetParent !== null)
-      const more = el?.querySelector?.('.bottom .nd-trigger-wrap[title=\'More\']') || el?.querySelector?.('.bottom .nd-trigger-wrap')
+      const more = el?.querySelector?.('.bottom .nd-trigger-wrap')
       const target = shown(fullscreen) ? fullscreen : shown(more) ? more : null
       if (!target) return
       e.stopPropagation()
@@ -1534,6 +1534,17 @@
       e.preventDefault()
       target.focus()
     }
+  }
+
+  // A TV remote's Left on the bottom row's first button stays there: it jumped up to the seek bar, and the next Left then moved the
+  // video back (review of 4 Dec).
+  function handleBottomRowKey (e) {
+    if (!SUPPORTS.isTV || miniplayer || e.key !== 'ArrowLeft') return
+    const shown = node => node.checkVisibility ? node.checkVisibility() : node.offsetParent !== null
+    const first = Array.from(e.currentTarget.querySelectorAll('a[href], button:not([disabled], [tabindex="-1"]), input:not([disabled], [tabindex="-1"]), [tabindex]:not([tabindex="-1"], [disabled])')).find(shown)
+    if (!first || e.target !== first) return
+    e.preventDefault()
+    e.stopPropagation()
   }
 
   let fileInput
@@ -1942,7 +1953,8 @@
         getThumbnail={thumbnails.get}
       />
     </div>
-    <div class='d-flex'>
+    <!-- On a TV, Left on the row's first button keeps it there (review of 4 Dec). -->
+    <div class='d-flex' role='presentation' on:keydown={handleBottomRowKey}>
       <span class='icon ctrl m-5 text-white' title='Play/Pause [Space]' data-name='playPause' use:click={playPause}>
         {#if ended}
           <RotateCw size='2rem' />
@@ -3096,5 +3108,45 @@
   }
   :global(:root.tv) .toggle-immerse {
     display: block !important;
+  }
+  /* A TV: the bottom row stands off the screen's edges, so the last button's ring is not cut off at the bottom and a TV that crops
+     its edges still shows the row; both sides alike keep the seek bar centred over the row (review of 4 Dec). */
+  :global(:root.tv) .player:not(.miniplayer) .bottom {
+    padding-bottom: 1.6rem !important;
+    padding-left: 3rem !important;
+    padding-right: 3rem !important;
+  }
+  @media (hover: none) and (pointer: none) {
+    .player:not(.miniplayer) .bottom {
+      padding-bottom: 1.6rem !important;
+      padding-left: 3rem !important;
+      padding-right: 3rem !important;
+    }
+  }
+  /* A TV: the big Rewind and Fast Forward get a square focus box like Previous, Play and Next (it was a wide box with the icon at
+     one side); the outer margin keeps each icon where it was, so the five controls keep their spacing (review of 4 Dec). */
+  :global(:root.tv) .middle > .icon.ctrl.w-150 {
+    flex-shrink: 0;
+    width: 6rem !important;
+    justify-content: center !important;
+  }
+  :global(:root.tv) .middle > .icon.ctrl.w-150.mr-auto {
+    margin-left: 5.5rem;
+  }
+  :global(:root.tv) .middle > .icon.ctrl.w-150.ml-auto {
+    margin-right: 5.5rem;
+  }
+  @media (hover: none) and (pointer: none) {
+    .middle > .icon.ctrl.w-150 {
+      flex-shrink: 0;
+      width: 6rem !important;
+      justify-content: center !important;
+    }
+    .middle > .icon.ctrl.w-150.mr-auto {
+      margin-left: 5.5rem;
+    }
+    .middle > .icon.ctrl.w-150.ml-auto {
+      margin-right: 5.5rem;
+    }
   }
 </style>

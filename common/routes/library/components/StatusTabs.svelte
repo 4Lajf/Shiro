@@ -9,7 +9,8 @@
 </script>
 
 <!-- The torrent modal's section tabs (ReleaseSearch .section-tab), so both toolbars read as one control family. -->
-<div class='status-tabs d-flex flex-nowrap align-items-center' role='tablist'>
+<!-- A remote's move into the row lands on the open tab, not the nearest one (data-dpad-tabs / data-dpad-active, review of 4 Dec). -->
+<div class='status-tabs d-flex flex-nowrap align-items-center' role='tablist' data-dpad-tabs>
   {#each STATUSES as statusKey (statusKey)}
     {@const count = buckets?.[statusKey] || 0}
     <button
@@ -20,6 +21,7 @@
       class:active={active === statusKey}
       class:empty={!count}
       aria-selected={active === statusKey}
+      data-dpad-active={active === statusKey ? '' : undefined}
       on:click={() => onSelect(statusKey)}
     >
       {Helper.statusName[statusKey] || statusKey}<span class='tab-count'>{count}</span>

@@ -273,4 +273,31 @@
       min-width: 0;
     }
   }
+  /* A touch screen: the drag handle as wide as a button, a thumb missed the narrow one (review of 4 Dec). */
+  @media (pointer: coarse) {
+    .grab .input-group-text {
+      min-width: var(--button-height);
+      justify-content: center;
+    }
+  }
+  /* A TV: the editor takes the pane's width and the section menu the room it gains, so the section names are not cut short while
+     the right of the pane stays empty; the Section heading widens with it (review of 4 Dec). */
+  :global(:root.tv) .w-509 {
+    width: 100%;
+    max-width: 72rem !important;
+  }
+  :global(:root.tv) .hs-section,
+  :global(:root.tv) .hs-head > :first-child {
+    flex: 1 1 24rem;
+  }
+  @media (hover: none) and (pointer: none) {
+    .w-509 {
+      width: 100%;
+      max-width: 72rem !important;
+    }
+    .hs-section,
+    .hs-head > :first-child {
+      flex: 1 1 24rem;
+    }
+  }
 </style>

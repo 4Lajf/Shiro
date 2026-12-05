@@ -78,7 +78,9 @@ export function gapAlong (a, b, direction) {
 
 /** A window's close control (the Close in its top corner): Show details' ×, and the windows' Close buttons. Show details' Reverse
  * Episodes button also wears the "close" look, so a bare `.close` counts only when it has no title or name of its own. */
-export const CLOSE_CONTROL_SELECTOR = '.details-close, [data-dismiss], [aria-label="Close" i], [title="Close" i], .close:not([title]):not([aria-label])'
+// The app moves every title into data-shiru-tip as soon as it is drawn (hoverTip.js installTitleTips), so a hover text is read
+// there too, and the Reverse Episodes button (class "close order") is left out by its own class (review of 4 Dec).
+export const CLOSE_CONTROL_SELECTOR = '.details-close, [data-dismiss], [aria-label="Close" i], [title="Close" i], [data-shiru-tip="Close" i], .close:not(.order):not([title]):not([data-shiru-tip]):not([aria-label])'
 
 /** A row of tabs the arrows treat as one (Settings' tabs, data-dpad-tabs), and its open tab in it (TabLabel's data-dpad-active). */
 export const TAB_ROW_SELECTOR = '[data-dpad-tabs]'
@@ -185,6 +187,12 @@ export function chooseNext (current, candidates, direction, layer, floating) {
       // its layer in sight: Down from the TV Settings' Client tab went to "Reset to Defaults" at the very bottom, and from the
       // Interface tab to "Sort: Last Updated" far down, past every setting on screen. One in sight still wins (review of 4 Dec).
       return inSightFirst(current, usable, next, direction)
+    }
+    // Right past the end of a row in a layer that does not float, another layer's control is taken only when it is lined up beside
+    // it, else the focus stays: Right from the Delete at the end of a row in Settings' sections and order went up and left out of
+    // the settings to the tabs on top (TV Settings, review of 4 Dec). The time picker (popover.js) gives no flag and is left as it was.
+    if (direction === 'right' && layer !== null && floating === false) {
+      return inSightFirst(current, usable, pickAmong(current, usable.filter((c) => linedUp(current, c.box, direction)), direction), direction)
     }
   }
   return pickAmong(current, usable, direction)

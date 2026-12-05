@@ -1062,6 +1062,32 @@
     background: rgba(255, 255, 255, 0.08);
     color: #fff;
   }
+  /* A finger: the episode lines, notes and numbers read at the app's touch text size, and Play, Change episode, Stop and
+     "Download this file too" are as large as its other touch buttons (9.5 pixel text and 17 pixel buttons on a phone;
+     review of 4 Dec). After the rules above, so it wins over them. */
+  @media (pointer: coarse) {
+    .episode-row,
+    .episode-warning,
+    .episode-bring,
+    .row-note,
+    .row-advanced {
+      font-size: 1.3rem;
+    }
+    .episode-row {
+      grid-template-columns: minmax(0, 8rem) minmax(0, 6rem) minmax(4rem, 1fr) minmax(4rem, max-content) 4.2rem 4.2rem 4.2rem auto;
+    }
+    .episode-bring {
+      height: auto;
+      min-height: var(--button-height);
+      padding: 0 1rem;
+    }
+    .episode-play,
+    .episode-fix,
+    .episode-drop {
+      min-width: 4.2rem;
+      min-height: 4.2rem;
+    }
+  }
   @media (max-width: 720px) {
     .row-track,
     .row-stat.status {
@@ -1115,6 +1141,40 @@
     /* The name takes the rest of the line beside the fold arrow and its gap (the larger touch arrow too; review of 3 Dec). */
     .row-toggle ~ .row-name {
       flex: 1 1 calc(100% - 5rem);
+    }
+    /* The lines under a row use the whole width, as the name does (review of 4 Dec). */
+    .row-detail,
+    .row-advanced {
+      padding-left: 0;
+    }
+    /* An episode line flows instead of the desktop columns: the name as long as it fits, its size and state beside it, the
+       buttons at the right edge, and "Download this file too" on a line of its own; in the columns the name was cut to one
+       letter and the size and state broke over two lines (review of 4 Dec). */
+    .episode-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.4rem 0.8rem;
+    }
+    .episode-track,
+    .episode-drop-spacer {
+      display: none;
+    }
+    .episode-name {
+      flex: 1 1 auto;
+      min-width: 6rem;
+    }
+    .episode-size,
+    .episode-pct {
+      white-space: nowrap;
+    }
+    /* The first button of the line: Play, or Stop when the file has no Play (its two spacers come before it). */
+    .episode-play,
+    .episode-drop-spacer + .episode-drop-spacer + .episode-drop {
+      margin-left: auto;
+    }
+    .episode-bring {
+      flex: 1 1 100%;
     }
   }
   /* A TV: the download rows read from a sofa (12.5 pixels at 960). */

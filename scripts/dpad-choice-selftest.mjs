@@ -303,7 +303,8 @@ assert.equal(closeLeadsToEntry(closeBox, box(300, 300, 250, 50), 'left'), false)
 assert.equal(closeLeadsToEntry(box(1200, 400, 40, 40), box(300, 300, 250, 50), 'down'), false, 'a main control above it is not taken')
 // Show details' Close (details-close) counts; its Reverse Episodes button wears the same "close" look but has a title, so it does not.
 assert.match(CLOSE_CONTROL_SELECTOR, /\.details-close/)
-assert.match(CLOSE_CONTROL_SELECTOR, /\.close:not\(\[title\]\):not\(\[aria-label\]\)/)
+assert.match(CLOSE_CONTROL_SELECTOR, /\.close:not\(\.order\):not\(\[title\]\):not\(\[data-shiru-tip\]\):not\(\[aria-label\]\)/, 'the hover text moved to data-shiru-tip still leaves Reverse Episodes out')
+assert.match(CLOSE_CONTROL_SELECTOR, /\[data-shiru-tip="Close" i\]/)
 assert.doesNotMatch(CLOSE_CONTROL_SELECTOR, /(^|, )\.close(,|$)/, 'a bare .close would also take Reverse Episodes')
 const detailsSrc = readFileSync(new URL('../common/modals/details/DetailsModal.svelte', import.meta.url), 'utf8')
 assert.match(detailsSrc, /<button class='close [^']*details-close'/)
@@ -457,4 +458,15 @@ assert.match(settingsPageSrc, /<div class='[^']*\btab-row' data-dpad-tabs /)
 const tabLabelSrc = readFileSync(new URL('../common/components/tabs/TabLabel.svelte', import.meta.url), 'utf8')
 assert.match(tabLabelSrc, /<div data-dpad-active=\{\$selectedTab === tab \? '' : undefined\} class='tab-label /)
 
-console.log('dpad-choice selftest: 177 checks passed')
+// TV Settings at 960 x 540, Interface > Sections and order (review of 4 Dec): Right from the Delete at the end of a row went up and
+// left out of the settings (a layer of their own) to the tabs on top (no layer). Now Right takes another layer's control only when it
+// is lined up beside the focused one, else the focus stays.
+const rowDelete = box(560, 150, 36, 36)
+const settingsTabs = { Interface: at(box(400, 30, 100, 40), { layer: null }), About: at(box(820, 30, 100, 40), { layer: null }) }
+const sectionsRows = { 'next row Delete': at(box(560, 196, 36, 36), { layer: 'settings' }), 'next row section': at(box(40, 196, 170, 36), { layer: 'settings' }) }
+assert.equal(pick(rowDelete, { ...settingsTabs, ...sectionsRows }, 'right'), 'About', 'without layers: Right went up to a tab')
+assert.equal(pickIn(rowDelete, { ...settingsTabs, ...sectionsRows }, 'right', 'settings', false), null, 'Delete at the end of a row: Right stays')
+assert.equal(pickIn(rowDelete, { ...settingsTabs, ...sectionsRows, beside: at(box(640, 150, 200, 36), { layer: 'other list' }) }, 'right', 'settings', false), 'beside', 'a control of another layer lined up beside it is still reached')
+assert.equal(pickIn(rowDelete, { ...settingsTabs, ...sectionsRows, 'own beside': at(box(620, 150, 40, 36), { layer: 'settings' }) }, 'right', 'settings', false), 'own beside', 'its own layer first, as before')
+
+console.log('dpad-choice selftest: 181 checks passed')

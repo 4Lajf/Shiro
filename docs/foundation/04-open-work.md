@@ -68,7 +68,7 @@ Written 2026-11-12 23:44 (your local time), after everything was stopped on 12 N
 | B. To build after your answer | 0 | 0 |
 | C. To read or measure | 3 | 4 |
 | D. Set-up before the weekend, not weekend work | - | 4 |
-| E. Found during the weekend, waiting for your pick | - | 1 |
+| E. Found during the weekend, waiting for your pick | - | 2 |
 | All | 3 (0 + 0 + 3) | 8 (0 + 0 + 4 + 4) |
 
 **From the old parts to the sections** (registry items; each old part's count = A + B + C + D):
@@ -163,11 +163,13 @@ The coordinator's own work on this PC before the weekend, and since his answers 
 - **9.48 Helper files of the coordinator: audit, then removal (your R372)** — Done on 13 Nov at 16:30 for 1,516 files (231 MB): scan scripts, hit lists, raw reads, one-off patch scripts, before-edit copies of pages, old check logs, a scratch copy of the app's source. They are in one archive, `.local/removed-helper-files-2026-11-13.zip` (67 MB, every packed file checked against its original before the original was deleted); the archive does not travel; say the word and it is deleted too. The audit's list is inside the archive. Left on this PC on purpose (129 files): the audits' result pages, the four chats' stop notes, your choice pages and exports, the tools the handbook names, the only full copy of your typed words from both Claude Code and Cursor (`audits/history-owner-words/all.jsonl`, 25 MB). Still to do: (1) the packing list drops what was removed and carries only the result pages of the audits (in work); (2) 26 files held back go when their users finish: 17 scratch files of running helpers, 5 of the waiting deploy, 4 in another chat's scratch folder (not the coordinator's to delete); (3) two notes the audit could not place are kept: `.local/coordinator-audit-2026-11-12/provider-ticket.md` (the unsent text for the server provider about the 1 to 2 second stops, part 2 item 3.11) and `.local/coordinator-audit-2026-11-12/cloudflare-rule-for-owner.md` (a change in your Cloudflare account, yours to make: add `/airing-arrivals.json` and `/scoreboard.json` to the rule that lets Cloudflare answer from its own copy; item 1.37 records the first as seen working on 13 Nov 05:35; whether the second was added is not checked). [was part 9h: where work stopped on 13 Nov]
   **[14 Nov 18:21, his answer: Z6 (R447): uploaded to your pixeldrain storage, read back equal, then deleted here (the coordinator's step). Not weekend work; was under task p9-9-48-cloudflare-archive.]**
 
-## E. Found during the weekend, waiting for your pick: 1 registry item
+## E. Found during the weekend, waiting for your pick: 2 registry items
 
 New work found on the way that no task of the weekend list covers is written here, one item each (`- **N.M Title** — ...`), and is not built until you pick it.
 
 - **2.51 A TV keeps episodes on the Shiru app of your PC** — Your rule of 4 Dec (R528): a TV streams and keeps nothing; keeping episodes from a TV means sending the download to the Shiru app on your PC (same home network) and streaming it back from there. Not built: no way yet for the TV to find the PC, hand it a download or play from it. Size: not known (a pairing step, a hand-over of the download, playback from the PC). Depends on: nothing. Sources: your note in the mobile/TV audit chat, 4 Dec.
+
+- **2.52 Small phone and TV points left after the mobile/TV audit (4 Dec)** — All three reviewers (Opus 5.5, Fable 5.2, Gemini 4 Neon) rated phones and TV 9/10 in round 13; these minor points were left, none keeps a score below 9: on a TV, Left into the side menu lands on the nearest item instead of the open page's; the first Right from the side menu into Schedule re-centres the week; Home's empty "Today" box and its "Tomorrow in Schedule" button are two remote stops for one action, and that button is 22px tall on a phone; Settings entered with no focus lands on the first tab, not the open one; the release window's sample show (no banner) shows a faint "NO" of its no-image placeholder behind the title. Size: small. Depends on: nothing. Sources: council round 13 reports in C:\tmp\mtv\council\r13-findings.md.
 
 ## What stood around the items in the old parts
 

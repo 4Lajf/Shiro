@@ -1,5 +1,6 @@
 <script>
   import { Trash2 } from 'lucide-svelte'
+  import { SUPPORTS } from '@/modules/support.js'
 
   export let episode = 1
   export let title = ''
@@ -86,7 +87,8 @@
   $: downloadLabel = statusText || (progressPct > 0 ? `Downloading ${progressPct.toFixed(0)}%` : 'Looking for it…')
   // Two cues, each always shown (owner 2026-11-03: not two badges; 2026-11-09: the dots came and went): the number turns blue when
   // watched; every aired episode has a dot, filled amber when its file is on disk, an empty ring when it is not.
-  $: missing = !notAired && !downloading && !onDisk
+  // A TV keeps nothing (R528): its episode rows show no downloaded or not-downloaded dot (review of 4 Dec).
+  $: missing = !SUPPORTS.isTV && !notAired && !downloading && !onDisk
 </script>
 
 <div
@@ -123,7 +125,7 @@
       <span class='ep-note flex-shrink-0'>Not aired</span>
     {:else if downloading}
       <span class='ep-note ep-note-warn flex-shrink-0'>{downloadLabel}</span>
-    {:else if onDisk}
+    {:else if onDisk && !SUPPORTS.isTV}
       <span class='ep-dot flex-shrink-0' role='img' aria-label='Downloaded' title='Downloaded'></span>
     {:else if missing}
       <span class='ep-dot ep-dot-empty flex-shrink-0' role='img' aria-label='Not downloaded' title='Not downloaded'></span>

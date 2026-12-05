@@ -430,6 +430,13 @@
       warmEpisodeReleases({ client: releaseIndexClient(), anilistId: showId, episode, full: false })
     }, 120)
   }
+  // Nothing stands right of an episode card in the TV list, so the remote's Right stays on it; it jumped up to Reverse
+  // (review of 4 Dec).
+  function stayOnCard (event) {
+    if (!SUPPORTS.isTV || event.key !== 'ArrowRight' || event.target !== event.currentTarget) return
+    event.preventDefault()
+    event.stopPropagation()
+  }
   function cancelHoverWarm () {
     clearTimeout(hoverWarmTimer)
     hoverWarmTimer = null
@@ -474,7 +481,7 @@
             {@const largeCard = image}
             {@const resolvedHash = resolveEpisodeHash(media?.id, episode, torrentSetKey)}
             <div class='w-full content-visibility-auto scale my-20' class:load-in={!loadScroll} class:opacity-half={completed} class:scale-target={target} class:px-20={!target} class:px-10={target} class:h-150={!SUPPORTS.isAndroid && largeCard} class:h-165={SUPPORTS.isAndroid && largeCard}>
-              <div role='button' tabindex='0' class='episode-card rounded-2 w-full h-full overflow-hidden d-flex flex-xsm-column flex-row position-relative {unreleased ? `unreleased not-allowed` : `pointer`}' class:not-reactive={!$reactive} class:smallCard={!largeCard} class:android={SUPPORTS.isAndroid}  class:border={hasFiller} class:bg-black={completed} class:border-secondary={hasFiller} class:bg-dark-light={!completed && !target} class:bg-dark-very-light={!completed && target} use:click={() => play(media, episode)} on:contextmenu|preventDefault={() => play(media, episode, true)} on:pointerenter={() => scheduleHoverWarm(episode, unreleased)} on:pointerleave={cancelHoverWarm}>
+              <div role='button' tabindex='0' class='episode-card rounded-2 w-full h-full overflow-hidden d-flex flex-xsm-column flex-row position-relative {unreleased ? `unreleased not-allowed` : `pointer`}' class:not-reactive={!$reactive} class:smallCard={!largeCard} class:android={SUPPORTS.isAndroid}  class:border={hasFiller} class:bg-black={completed} class:border-secondary={hasFiller} class:bg-dark-light={!completed && !target} class:bg-dark-very-light={!completed && target} use:click={() => play(media, episode)} on:contextmenu|preventDefault={() => play(media, episode, true)} on:keydown={stayOnCard} on:pointerenter={() => scheduleHoverWarm(episode, unreleased)} on:pointerleave={cancelHoverWarm}>
                 <div class='unreleased-overlay position-absolute top-0 left-0 right-0 h-full pointer-events-none rounded-2' class:d-none={!unreleased}/>
                 {#if image}
                   <div class='d-flex'>
@@ -632,6 +639,18 @@
   }
   .episode-card:hover .torrent-button-container {
     opacity: 1;
+  }
+  /*
+   * The focus ring is drawn above the episode picture, which otherwise covered its left side (review of 4 Dec).
+   */
+  .episode-card:focus-visible::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 .4rem var(--tertiary-color);
+    pointer-events: none;
+    z-index: 2;
   }
   .border {
     --dm-border-color: white;

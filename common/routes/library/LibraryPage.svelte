@@ -292,9 +292,10 @@
     const progHead = container.querySelector('.head-cell.col-progress')
     if (progHead) {
       // Subtract .col horizontal padding (2rem), two .ep-btn and two .episode-bar gaps (2 * 0.6rem). The buttons are measured: they
-      // are bigger on a touch screen (4.2rem, review of 4 Dec), 2.6rem elsewhere.
+      // are bigger on a touch screen (4.2rem) and a TV (3.2rem, review of 4 Dec), 2.6rem elsewhere.
       const epBtn = container.querySelector('.library-row .ep-btn')
-      const btnW = epBtn?.offsetWidth || 2.6 * rem
+      // Its laid-out width unrounded, so a PC gets exactly the 2.6rem the cells were measured for (review of 4 Dec).
+      const btnW = (epBtn && parseFloat(getComputedStyle(epBtn).width)) || 2.6 * rem
       const nextBw = Math.max(0, progHead.clientWidth - 3.2 * rem - 2 * btnW)
       if (Math.abs(nextBw - barWidth) >= 0.5) barWidth = nextBw
     }
@@ -1229,6 +1230,16 @@
       height: 4.2rem;
       line-height: 4.2rem;
       font-size: 1.3rem;
+    }
+    /* "Other downloads" with an unseen area above and below it for the finger, as Select has: it was 33 pixels tall on a phone
+       and 28 held sideways (review of 4 Dec). */
+    .other-link {
+      position: relative;
+    }
+    .other-link::after {
+      content: '';
+      position: absolute;
+      inset: -0.5rem 0;
     }
   }
   /* A phone held sideways: tighter toolbar and storage line, and no room kept for a window title bar a phone does not have, so

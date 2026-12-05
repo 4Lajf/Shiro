@@ -14,7 +14,7 @@
   import Helper from '@/modules/providers/helper.js'
   import { Play, Star } from 'lucide-svelte'
   import { modal } from '@/modules/navigation.js'
-  import { onDestroy } from 'svelte'
+  import { onDestroy, tick } from 'svelte'
 
   export let mediaList
 
@@ -384,6 +384,25 @@
     resetTimer()
   }
 
+  // OK on a side show with the remote or keyboard took that show's strip off the shelf and left nothing focused: the focus
+  // goes to the new show's Watch Now. A mouse click keeps the banner as it was (review of 4 Dec).
+  async function pickSpine (media, e) {
+    // Enter on a PC runs this from keydown: its keypress would otherwise press the Watch Now focused below and start the show
+    // the viewer only chose (review of 4 Dec). A mouse click or a tap is a click event and is left alone.
+    if (e?.type === 'keydown') e.preventDefault()
+    const active = document.activeElement
+    let keys = false
+    try { keys = !!heroEl?.contains(active) && (SUPPORTS.isTV || active.matches(':focus-visible')) } catch {}
+    setCurrent(media)
+    if (!keys) return
+    await tick()
+    // Not when the focus already went to another control of the banner meanwhile.
+    const now = document.activeElement
+    if (destroyed || (now && now !== active && now !== document.body && heroEl?.contains(now))) return
+    /** @type {HTMLElement | null | undefined} */ const watch = heroEl?.querySelector('.hero-btn-primary')
+    watch?.focus({ preventScroll: true })
+  }
+
   function stepSlide (delta) {
     if (!mediaList?.length) return
     const next = (currentIndex() + delta + mediaList.length) % mediaList.length
@@ -435,7 +454,7 @@
             class='hero-spine'
             title={item.title}
             aria-label={`Show ${item.num}: ${item.title}`}
-            use:click={() => setCurrent(item.media)}
+            use:click={(e) => pickSpine(item.media, e)}
           >
             <SmartImage class='hero-spine-img' images={item.images} />
             <span class='hero-spine-shade' aria-hidden='true' />
@@ -691,8 +710,20 @@
     opacity: 0.56;
     transition: opacity 0.2s ease;
   }
-  .hero-spine:hover .hero-spine-shade {
+  /* A side show reached with the remote or the keyboard lightens like one under the mouse (review of 4 Dec). */
+  .hero-spine:hover .hero-spine-shade,
+  .hero-spine:focus-visible .hero-spine-shade {
     opacity: 0.14;
+  }
+  /* Its picture covers the button's own focus ring, so the ring is drawn again above the picture (review of 4 Dec). */
+  .hero-spine:focus-visible::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow: inset 0 0 0 0.4rem var(--tertiary-color);
   }
   .hero-spine:hover :global(.hero-spine-img) {
     transform: scale(1.04);
@@ -1207,6 +1238,10 @@
     /* The side show names on a touch tablet or a sideways phone: 1.2rem was 10 pixels (review of 4 Dec). */
     .hero-spine-name {
       font-size: 1.3rem;
+    }
+    /* The side shows take a finger-sized press on a sideways phone or a tablet: they were 31 pixels wide (review of 4 Dec). */
+    .hero-split {
+      --spine-w: 5.6rem;
     }
   }
   :global(:root.tv) .hero-kicker {

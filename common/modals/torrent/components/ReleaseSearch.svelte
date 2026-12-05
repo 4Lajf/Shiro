@@ -2046,6 +2046,22 @@
   .mt-80 {
     margin-top: 8rem;
   }
+  /* A phone: the empty list's message right under the controls, its box only as tall as its lines, and the lines under it
+     right after them, instead of a tall box that left the message at the window's foot (review of 4 Dec). */
+  @media (pointer: coarse) and (max-width: 575px) {
+    .mt-80 { margin-top: 2rem; }
+    .mt-80 :global(.h-410) { height: auto; }
+    .official-streams, .when-available { margin-top: 1rem; }
+  }
+  /* A TV: the same, so the message is not left low under a tall empty box (review of 4 Dec). */
+  :global(:root.tv) .mt-80 { margin-top: 2rem; }
+  :global(:root.tv) .mt-80 :global(.h-410) { height: auto; }
+  :global(:root.tv) .official-streams, :global(:root.tv) .when-available { margin-top: 1rem; }
+  @media (hover: none) and (pointer: none) {
+    .mt-80 { margin-top: 2rem; }
+    .mt-80 :global(.h-410) { height: auto; }
+    .official-streams, .when-available { margin-top: 1rem; }
+  }
   .px-25 {
     padding-left: 2.5rem;
     padding-right: 2rem;

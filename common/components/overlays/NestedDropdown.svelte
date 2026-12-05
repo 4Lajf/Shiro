@@ -825,6 +825,16 @@
       box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
     }
   }
+  /* On a TV the rows stop short of the menu's right edge, so the focused row's ring is whole there ("External Player" lost its right
+     side, review of 4 Dec). */
+  :global(:root.tv) .nd-list {
+    padding-right: .4rem;
+  }
+  @media (hover: none) and (pointer: none) {
+    .nd-list {
+      padding-right: .4rem;
+    }
+  }
   .nd-item.disabled {
     opacity: .34;
     cursor: default;

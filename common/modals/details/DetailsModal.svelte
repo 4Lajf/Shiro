@@ -156,6 +156,17 @@
   // 3 Dec). Taken before the page takes the focus itself (the line under this one).
   /** @type {HTMLElement | null} */
   let openedFrom = null
+  // On a TV the remote comes back to the episode or button it left when a window over the page (the release window) closes,
+  // not to the page's frame, from which the next Down went to Watch Now (review of 4 Dec). Kept with the show it was on.
+  /** @type {HTMLElement | null} */
+  let innerFrom = null
+  let innerFor = null
+  $: if (!staticMedia) innerFrom = null
+  /** The page's last control the remote was on, while it is still on this show's page, else the page itself. */
+  function returnFocus () {
+    if (SUPPORTS.isTV && innerFrom?.isConnected && innerFor === staticMedia?.id && _modal?.contains(innerFrom)) innerFrom.focus({ preventScroll: true })
+    else _modal?.focus()
+  }
   $: if (staticMedia && !openedFrom && document.activeElement && document.activeElement !== document.body && !_modal?.contains(document.activeElement)) openedFrom = /** @type {HTMLElement} */ (document.activeElement)
   // The poster or row is gone (the list behind changed while the page was open): a TV remote lands on the page's main control, or
   // its first control on screen, and elsewhere the focus leaves the closed page, where the arrows pick it up again; it was left
@@ -169,6 +180,7 @@
       else if (_modal?.contains(document.activeElement)) document.activeElement.blur?.()
     }
     openedFrom = null
+    innerFrom = null
   }
   /** The page's main control (data-dpad-entry), else its first control on screen, for the remote to land on. */
   function pageEntry () {
@@ -179,7 +191,8 @@
     return controls.find((el) => el.dataset.dpadEntry !== undefined && onScreen(el)) ?? controls.find(onScreen) ?? null
   }
   $: staticMedia && (_modal?.focus(), (container && container.scrollTo({top: 0, behavior: 'smooth'})))
-  $: staticMedia && (modal.length === 1 && $modal[modal.ANIME_DETAILS] && _modal?.focus())
+  // Back on top again, a TV remote returns to where it was on the page (review of 4 Dec).
+  $: staticMedia && (modal.length === 1 && $modal[modal.ANIME_DETAILS] && returnFocus())
   function checkClose ({ keyCode }) {
     if (keyCode === 27) close()
   }
@@ -295,7 +308,8 @@
 </script>
 
 <svelte:window on:keydown={windowEscape} />
-<div class='modal modal-full z-50' class:show={staticMedia} on:keydown={checkClose} tabindex='-1' role='button' bind:this={_modal}>
+<!-- The control last focused inside the page, for returnFocus (review of 4 Dec). -->
+<div class='modal modal-full z-50' class:show={staticMedia} on:keydown={checkClose} on:focusin={(e) => { if (e.target !== _modal) { innerFrom = e.target; innerFor = staticMedia?.id } }} tabindex='-1' role='button' bind:this={_modal}>
   <div class='h-full modal-content bg-dark p-0 overflow-y-auto position-relative overflow-x-hidden' bind:this={container}>
     {#if staticMedia}
       <button class='close pointer z-30 bg-dark-light top-20 right-0 position-fixed mr-navigation-safe-area details-close' type='button' use:click={() => close()}> &times; </button>

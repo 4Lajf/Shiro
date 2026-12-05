@@ -259,10 +259,11 @@
   $: onDiskCount = card?.media?.id != null
     ? countOnDiskEpisodes(card.media.id, $localDiskMap)
     : 0
-  $: readyRatio = airedCount > 0
+  // On a TV nothing is kept (R528), so the bar shows only what was watched: no downloaded or missing part (review of 4 Dec).
+  $: readyRatio = !SUPPORTS.isTV && airedCount > 0
     ? Math.min(1 - watchedRatio, Math.max(0, diskBehind.ready / airedCount))
     : 0
-  $: missingRatio = airedCount > 0
+  $: missingRatio = !SUPPORTS.isTV && airedCount > 0
     ? Math.min(1 - watchedRatio - readyRatio, Math.max(0, diskBehind.missing / airedCount))
     : 0
 
@@ -763,7 +764,7 @@
         class="progress-hit"
         role="button"
         tabindex="0"
-        aria-label="Watched, downloaded and missing episodes"
+        aria-label={SUPPORTS.isTV ? 'Watched episodes' : 'Watched, downloaded and missing episodes'}
         aria-expanded={progressHover}
         data-popover-trigger
         class:open={progressHover}
@@ -799,6 +800,8 @@
               <span class="progress-tip-label">Watched</span>
               <span class="progress-tip-val">{watchedCount}</span>
             </div>
+            <!-- On a TV nothing is kept (R528): the box keeps only the watched count and the aired line (review of 4 Dec). -->
+            {#if !SUPPORTS.isTV}
             <div class="progress-tip-row">
               <span class="progress-swatch ready"></span>
               <span class="progress-tip-label">Downloaded</span>
@@ -815,6 +818,7 @@
                 <span class="progress-tip-label">Waiting for your group</span>
                 <span class="progress-tip-val">{diskBehind.waiting}</span>
               </div>
+            {/if}
             {/if}
             <div class="progress-tip-foot text-muted">
               {airedCount} aired

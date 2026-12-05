@@ -1,6 +1,7 @@
 import { writable } from 'simple-store-svelte'
 import { buildWeekSchedule, startOfLocalDay, startOfWeekMonday } from './weekSchedule.js'
 import { page } from '@/modules/navigation.js'
+import { SUPPORTS } from '@/modules/support.js'
 import Helper from '@/modules/providers/helper.js'
 import Debug from 'debug'
 const debug = Debug('ui:seasonal:schedule')
@@ -92,6 +93,30 @@ export function openScheduleForDay (dateOrMs) {
   if (page.value === page.SCHEDULE) {
     refreshWeekSchedule({ force: true, weekAnchor: target })
   } else {
+    const from = typeof document !== 'undefined' ? document.activeElement : null
     page.navigateTo(page.SCHEDULE)
+    if (SUPPORTS.isTV) focusScheduleDay(from)
   }
+}
+
+// On a TV the Schedule opened from Home with nothing focused: once the week is drawn, the remote lands on the day's head the page
+// marks (data-dpad-entry: the chosen day, else today), else the chosen day's head (review of 4 Dec).
+/** @param {Element | null} from the control the Schedule was opened from */
+function focusScheduleDay (from, tries = 0) {
+  setTimeout(() => {
+    if (page.value !== page.SCHEDULE) return
+    // Not when the focus already went somewhere on its own (a press of the remote while the week loads).
+    const now = document.activeElement
+    if (now && now !== document.body && now !== from && now.isConnected) return
+    if (weekStatus.value === 'ready') {
+      /** @type {HTMLElement | null} */
+      const head = document.querySelector('.week-schedule .col-head-btn[data-dpad-entry]') || document.querySelector('.week-schedule .week-col.selected .col-head-btn')
+      if (head) {
+        head.focus({ preventScroll: true })
+        return
+      }
+    } else if (weekStatus.value === 'error') return
+    // The week may still be loading: try again for up to about ten seconds.
+    if (tries < 100) focusScheduleDay(from, tries + 1)
+  }, tries ? 100 : 0)
 }

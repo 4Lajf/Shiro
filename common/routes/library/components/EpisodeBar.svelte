@@ -165,6 +165,17 @@
       height: var(--button-height);
     }
   }
+  /* A TV: the minus and plus were 25 pixels square, the smallest stops for the remote's focus (review of 4 Dec). */
+  :global(:root.tv) .ep-btn {
+    width: 3.2rem;
+    height: 3.2rem;
+  }
+  @media (hover: none) and (pointer: none) {
+    .ep-btn {
+      width: 3.2rem;
+      height: 3.2rem;
+    }
+  }
   /* Solid colours on a visible track, so the bar stands off the dark row (owner 2026-11-02: it was "blending in to the background"). */
   .bar-track {
     display: flex;
