@@ -1,4 +1,5 @@
 import { BasePlayerEngine } from '../baseEngine.js'
+import { getShaderPreset } from '../shaders.js'
 import { MPV } from '@/modules/bridge.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { normalizeMpvTrackList, normalizeMpvChapterList } from '../trackMatcher.js'
@@ -335,10 +336,17 @@ export class AndroidMpvAdapter extends BasePlayerEngine {
     await MPV.setProperty('deband', !!enabled)
   }
 
-  async setShaderPreset (preset = 'off') {
-    const clean = preset === 'sharpen' ? 'sharpen' : 'off'
-    this._shaderPreset = clean
-    await MPV.setProperty('shiru-shader-preset', clean)
+  async setShaderPreset (preset = 'off', customShaders = []) {
+    const def = getShaderPreset(preset)
+    const list = Array.isArray(customShaders) ? customShaders.filter((x) => typeof x === 'string' && x.trim()) : []
+    this._shaderPreset = def.id
+    await MPV.setProperty('shiru-shader-preset', {
+      preset: def.id,
+      sharpen: def.sharpen || 0,
+      builtinFiles: def.builtinFiles || [],
+      anime4kFiles: def.anime4kFiles || [],
+      customShaders: list
+    })
   }
 
   async setMatchFrameRate (enabled) {

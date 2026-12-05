@@ -80,6 +80,11 @@ export const MpvPlayer = {
     const bytes = base64ToBytes(res?.base64)
     return bytes ? { bytes } : null
   },
+  listShaders: () => MpvPlayerPlugin.listShaders(),
+  installAnime4K: () => MpvPlayerPlugin.installAnime4K(),
+  removeAnime4K: () => MpvPlayerPlugin.removeAnime4K(),
+  importShaderContent: (opts) => MpvPlayerPlugin.importShaderContent(opts),
+  deleteCustomShader: (name) => MpvPlayerPlugin.deleteCustomShader({ name }),
   enterPiP: (opts = {}) => MpvPlayerPlugin.enterPiP(opts),
   onEvent: (callback) => {
     let removed = false

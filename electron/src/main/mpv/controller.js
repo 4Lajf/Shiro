@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { app, sharedTexture } from 'electron'
 import Mpv from 'electron-libmpv'
 import * as libraryFs from '../libraryFs.js'
+import { createShaderManager } from './shaders.js'
 
 const MODULE_DIR = typeof __dirname !== 'undefined'
   ? __dirname
@@ -13,58 +14,6 @@ const MODULE_DIR = typeof __dirname !== 'undefined'
 
 const SUB_TMP_DIR = path.join(os.tmpdir(), 'shiru-mpv-subs')
 const SHOT_TMP_DIR = path.join(os.tmpdir(), 'shiru-mpv-shots')
-const SHADER_TMP_DIR = path.join(os.tmpdir(), 'shiru-mpv-shaders')
-
-// Lightweight zero-dependency mpv GLSL luma clarity / anime line-enhancement hooks.
-const ANIME_FAST_GLSL = `//!HOOK LUMA
-//!BIND HOOKED
-//!DESC Shiru Anime Clarity (Fast)
-vec4 hook() {
-  float c = HOOKED_texOff(0).x;
-  float n = HOOKED_texOff(vec2(0.0, -1.0)).x;
-  float s = HOOKED_texOff(vec2(0.0,  1.0)).x;
-  float e = HOOKED_texOff(vec2( 1.0, 0.0)).x;
-  float w = HOOKED_texOff(vec2(-1.0, 0.0)).x;
-  float blur = 0.25 * (n + s + e + w);
-  float edge = c - blur;
-  float strength = 0.42 * smoothstep(0.012, 0.06, abs(edge));
-  return vec4(clamp(c + edge * strength, 0.0, 1.0), 0.0, 0.0, 1.0);
-}
-`
-
-const ANIME_HQ_GLSL = `//!HOOK LUMA
-//!BIND HOOKED
-//!DESC Shiru Anime Line Darken & Restore (HQ)
-vec4 hook() {
-  float c  = HOOKED_texOff(0).x;
-  float n  = HOOKED_texOff(vec2(0.0, -1.0)).x;
-  float s  = HOOKED_texOff(vec2(0.0,  1.0)).x;
-  float e  = HOOKED_texOff(vec2( 1.0, 0.0)).x;
-  float w  = HOOKED_texOff(vec2(-1.0, 0.0)).x;
-  float ne = HOOKED_texOff(vec2( 1.0, -1.0)).x;
-  float nw = HOOKED_texOff(vec2(-1.0, -1.0)).x;
-  float se = HOOKED_texOff(vec2( 1.0,  1.0)).x;
-  float sw = HOOKED_texOff(vec2(-1.0,  1.0)).x;
-  float avg = (n + s + e + w) * 0.15 + (ne + nw + se + sw) * 0.10;
-  float diff = c - avg;
-  float sharp = clamp(c + diff * 0.65 * smoothstep(0.01, 0.055, abs(diff)), 0.0, 1.0);
-  // Subtle line-darkening on dark ink strokes surrounded by brighter cel regions.
-  float lineDark = max(0.0, avg - c);
-  float outLuma = clamp(sharp - lineDark * 0.14 * smoothstep(0.04, 0.16, lineDark), 0.0, 1.0);
-  return vec4(outLuma, 0.0, 0.0, 1.0);
-}
-`
-
-function ensureShaderFile (filename, source) {
-  try {
-    fs.mkdirSync(SHADER_TMP_DIR, { recursive: true })
-    const filePath = path.join(SHADER_TMP_DIR, filename)
-    if (!fs.existsSync(filePath)) fs.writeFileSync(filePath, source, 'utf8')
-    return filePath
-  } catch {
-    return ''
-  }
-}
 
 function platformLibName (platform = process.platform) {
   if (platform === 'win32') return 'libmpv-2.dll'
@@ -121,6 +70,13 @@ export class ElectronMpvController {
   constructor (mainWindow, log = console) {
     this.#win = mainWindow
     this.#log = log
+    let shaderRoot
+    try {
+      shaderRoot = path.join(app.getPath('userData'), 'shaders')
+    } catch {
+      shaderRoot = path.join(os.tmpdir(), 'shiru-mpv-shaders')
+    }
+    this.shaderManager = createShaderManager(shaderRoot)
   }
 
   setReceiverAttached (attached) {
@@ -367,34 +323,27 @@ export class ElectronMpvController {
   setProperty (name, value) {
     if (!this.#player || !this.#initialized || !name) return -1
     if (name === 'shiru-shader-preset') {
-      return this.#applyShaderPreset(String(value || 'off'))
+      if (value && typeof value === 'object') {
+        return this.#applyShaderPreset(String(value.preset || 'off'), Array.isArray(value.customShaders) ? value.customShaders : [])
+      }
+      return this.#applyShaderPreset(String(value || 'off'), [])
     }
     return this.#player.property(String(name), value)
   }
 
-  #applyShaderPreset (preset) {
+  #applyShaderPreset (preset, customShaders = []) {
     if (!this.#player || !this.#initialized) return -1
-    if (preset === 'sharpen') {
-      this.#player.property('glsl-shaders', '')
-      this.#player.property('sharpen', 0.45)
-      return 0
+    const resolved = this.shaderManager.resolveShaderChain(preset, customShaders)
+    if (resolved.missingAnime4K) {
+      this.#log?.warn?.(`[mpv] preset "${preset}" requires Anime4K v4; using built-in clarity fallback until installed`)
     }
-    if (preset === 'anime4k-fast') {
-      const file = ensureShaderFile('shiru-anime-fast.glsl', ANIME_FAST_GLSL)
-      this.#player.property('sharpen', 0.2)
-      this.#player.property('glsl-shaders', file || '')
-      return 0
+    this.#player.property('sharpen', Number(resolved.sharpen) || 0)
+    if (resolved.files.length) {
+      // mpv expects `;`-separated paths on Windows and `:`-separated paths on POSIX.
+      this.#player.command('change-list', 'glsl-shaders', 'set', resolved.files.join(path.delimiter))
+    } else {
+      this.#player.command('change-list', 'glsl-shaders', 'clr', '')
     }
-    if (preset === 'anime4k-hq') {
-      const file = ensureShaderFile('shiru-anime-hq.glsl', ANIME_HQ_GLSL)
-      this.#player.property('sharpen', 0.15)
-      this.#player.property('scale', 'ewa_lanczossharp')
-      this.#player.property('cscale', 'ewa_lanczossharp')
-      this.#player.property('glsl-shaders', file || '')
-      return 0
-    }
-    this.#player.property('glsl-shaders', '')
-    this.#player.property('sharpen', 0)
     return 0
   }
 

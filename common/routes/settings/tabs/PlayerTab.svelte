@@ -5,9 +5,10 @@
   import { playPage } from '@/modules/navigation.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { click } from '@/modules/lib/click.js'
-  import { COMMON } from '@/modules/bridge.js'
+  import { COMMON, MPV } from '@/modules/bridge.js'
+  import { SHADER_PRESETS, ANIME4K_RELEASE, getShaderPreset } from '@/modules/player/shaders.js'
   import { writable } from 'simple-store-svelte'
-  import { Eraser } from 'lucide-svelte'
+  import { Eraser, Download, FolderOpen, Upload, Trash2, ArrowUp, ArrowDown, Sparkles, CheckCircle2 } from 'lucide-svelte'
   import { toast } from 'svelte-sonner'
   import { onMount } from 'svelte'
   import Debug from 'debug'
@@ -54,17 +55,173 @@
     { value: 1.5, label: 'Extra Large (150%)' }
   ]
 
-  const SHADER_PRESET_OPTIONS = SUPPORTS.isAndroid
-    ? [
-        { value: 'off', label: 'Off' },
-        { value: 'sharpen', label: 'Crisp Sharpen' }
-      ]
-    : [
-        { value: 'off', label: 'Off' },
-        { value: 'sharpen', label: 'Crisp Sharpen' },
-        { value: 'anime4k-fast', label: 'Anime Clarity (Fast)' },
-        { value: 'anime4k-hq', label: 'Anime Line Restore (HQ)' }
-      ]
+  let shaderInventory = {
+    supported: false,
+    anime4kInstalled: false,
+    anime4kCount: 0,
+    anime4kVersion: ANIME4K_RELEASE.version,
+    customShaders: []
+  }
+  let shaderBusy = false
+  let glslFileInput = null
+
+  $: SHADER_PRESET_OPTIONS = SHADER_PRESETS.map((p) => ({
+    value: p.id,
+    label: p.requiresAnime4K && !shaderInventory.anime4kInstalled ? `${p.label} (needs Anime4K)` : p.label,
+    group: p.group
+  }))
+  $: activeShaderPreset = getShaderPreset(settings.playerShaderPreset)
+  $: activeCustomList = Array.isArray(settings.playerCustomShaders) ? settings.playerCustomShaders : []
+
+  async function refreshShaderInventory () {
+    try {
+      const res = await MPV.listShaders()
+      if (res && typeof res === 'object') {
+        shaderInventory = {
+          supported: !!res.supported,
+          anime4kInstalled: !!res.anime4kInstalled,
+          anime4kCount: Number(res.anime4kCount) || 0,
+          anime4kVersion: res.anime4kVersion || ANIME4K_RELEASE.version,
+          customShaders: Array.isArray(res.customShaders) ? res.customShaders : []
+        }
+      }
+    } catch {}
+  }
+
+  async function installAnime4KPack () {
+    if (shaderBusy) return
+    shaderBusy = true
+    try {
+      const res = await MPV.installAnime4K()
+      if (res?.ok && res?.anime4kInstalled) {
+        await refreshShaderInventory()
+        if (!settings.playerShaderPreset || settings.playerShaderPreset === 'off' || settings.playerShaderPreset === 'anime4k-fast') {
+          settings.playerShaderPreset = 'a4k-a-fast'
+        }
+        toast.success(`Anime4K v${res.anime4kVersion || ANIME4K_RELEASE.version} installed`, {
+          description: `${res.anime4kCount || 37} official GLSL shaders ready. Pick any Anime4K preset above.`,
+          duration: 6_000
+        })
+      } else {
+        toast.error('Could not install Anime4K', {
+          description: res?.error || 'Check your internet connection and try again.',
+          duration: 8_000
+        })
+      }
+    } finally {
+      shaderBusy = false
+    }
+  }
+
+  async function removeAnime4KPack () {
+    if (shaderBusy) return
+    shaderBusy = true
+    try {
+      await MPV.removeAnime4K()
+      await refreshShaderInventory()
+      if (getShaderPreset(settings.playerShaderPreset).requiresAnime4K) {
+        settings.playerShaderPreset = 'off'
+      }
+      toast.success('Anime4K shaders removed', { duration: 4_000 })
+    } finally {
+      shaderBusy = false
+    }
+  }
+
+  async function importCustomShadersDesktop () {
+    if (shaderBusy) return
+    shaderBusy = true
+    try {
+      const res = await MPV.importShaders()
+      if (res?.cancelled) return
+      await refreshShaderInventory()
+      const imported = Array.isArray(res?.imported) ? res.imported : []
+      const rejected = Array.isArray(res?.rejected) ? res.rejected : []
+      if (imported.length) {
+        const next = [...activeCustomList]
+        for (const name of imported) {
+          if (!next.includes(name)) next.push(name)
+        }
+        settings.playerCustomShaders = next
+        settings.playerShaderPreset = 'custom'
+        toast.success(`Imported ${imported.length} GLSL shader${imported.length === 1 ? '' : 's'}`, {
+          description: 'Switched Video enhancement to Custom GLSL Shader Chain.',
+          duration: 6_000
+        })
+      }
+      if (rejected.length) {
+        toast.warning(`Skipped ${rejected.length} file${rejected.length === 1 ? '' : 's'}`, {
+          description: rejected.map((r) => `${r.file}: ${r.reason}`).join(' · '),
+          duration: 8_000
+        })
+      }
+    } finally {
+      shaderBusy = false
+    }
+  }
+
+  async function handleAndroidGlslFiles (event) {
+    const files = Array.from(event?.currentTarget?.files || [])
+    if (!files.length) return
+    shaderBusy = true
+    const imported = []
+    const rejected = []
+    try {
+      for (const file of files) {
+        const content = await file.text()
+        const res = await MPV.importShaderContent({ name: file.name, content })
+        if (res?.ok && res?.importedName) imported.push(res.importedName)
+        else rejected.push(`${file.name}: ${res?.error || 'Invalid GLSL shader'}`)
+      }
+      await refreshShaderInventory()
+      if (imported.length) {
+        const next = [...activeCustomList]
+        for (const name of imported) {
+          if (!next.includes(name)) next.push(name)
+        }
+        settings.playerCustomShaders = next
+        settings.playerShaderPreset = 'custom'
+        toast.success(`Imported ${imported.length} GLSL shader${imported.length === 1 ? '' : 's'}`, { duration: 5_000 })
+      }
+      if (rejected.length) {
+        toast.warning('Some files were skipped', { description: rejected.join(' · '), duration: 8_000 })
+      }
+    } finally {
+      shaderBusy = false
+      if (event?.currentTarget) event.currentTarget.value = ''
+    }
+  }
+
+  function toggleCustomShader (name, enabled) {
+    const current = [...activeCustomList]
+    const idx = current.indexOf(name)
+    if (enabled && idx < 0) current.push(name)
+    else if (!enabled && idx >= 0) current.splice(idx, 1)
+    settings.playerCustomShaders = current
+  }
+
+  function moveCustomShader (name, delta) {
+    const current = [...activeCustomList]
+    const idx = current.indexOf(name)
+    const nextIdx = idx + delta
+    if (idx < 0 || nextIdx < 0 || nextIdx >= current.length) return
+    const [item] = current.splice(idx, 1)
+    current.splice(nextIdx, 0, item)
+    settings.playerCustomShaders = current
+  }
+
+  async function deleteCustomShaderFile (name) {
+    await MPV.deleteCustomShader(name)
+    settings.playerCustomShaders = activeCustomList.filter((n) => n !== name)
+    await refreshShaderInventory()
+  }
+
+  function gpuBadgeClass (load) {
+    if (load === 'Heavy') return 'badge-danger'
+    if (load === 'Medium') return 'badge-warning'
+    if (load === 'Light') return 'badge-success'
+    return 'badge-secondary'
+  }
 
   export let settings
 
@@ -158,6 +315,7 @@
   }
 
   onMount(() => {
+    refreshShaderInventory()
     if (!settings.missingFont || !supportsLocalFonts) removeFont()
     else if (settings.font?.name) {
       const style = document.createElement('style')
@@ -278,15 +436,105 @@
     <label for='player-deband'>{settings.playerDeband ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Video enhancement' description='Optional libmpv sharpening and anime line-clarity shaders.'>
-  <SelectMenu
-    variant='control'
-    class='bg-dark mw-220 w-220'
-    label='Video enhancement'
-    options={SHADER_PRESET_OPTIONS}
-    bind:value={settings.playerShaderPreset}
-  />
+<SettingCard title='Video enhancement' description='Real-time libmpv sharpening, Anime4K neural upscaling, and custom .glsl shaders. Also switchable live from the player menu.'>
+  <div class='d-flex flex-column gap-10 mw-full w-450'>
+    <SelectMenu
+      variant='control'
+      class='bg-dark mw-full w-full'
+      label='Video enhancement'
+      options={SHADER_PRESET_OPTIONS}
+      bind:value={settings.playerShaderPreset}
+    />
+    <div class='shader-guide rounded p-10 bg-dark-light border border-secondary'>
+      <div class='d-flex align-items-center justify-content-between gap-10 mb-5'>
+        <strong class='font-size-14'>{activeShaderPreset.label}</strong>
+        <span class='badge {gpuBadgeClass(activeShaderPreset.gpuLoad)} text-nowrap'>GPU load: {activeShaderPreset.gpuLoad}</span>
+      </div>
+      <div class='font-size-12 text-muted'>{activeShaderPreset.summary}</div>
+      <div class='font-size-12 mt-5'><span class='font-weight-semi-bold'>Best for:</span> <span class='text-muted'>{activeShaderPreset.bestFor}</span></div>
+      {#if activeShaderPreset.requiresAnime4K && !shaderInventory.anime4kInstalled && shaderInventory.supported}
+        <div class='mt-10 pt-10 border-top border-secondary d-flex flex-wrap align-items-center justify-content-between gap-10'>
+          <span class='font-size-12 text-warning'>Anime4K v{ANIME4K_RELEASE.version} is not installed yet — using Shiru's built-in clarity shader until you install it.</span>
+          <button type='button' class='btn btn-primary btn-sm d-flex align-items-center gap-5' disabled={shaderBusy} on:click={installAnime4KPack}>
+            <Download size='1.4rem' /><span>{shaderBusy ? 'Installing…' : `Install Anime4K v${ANIME4K_RELEASE.version} (${ANIME4K_RELEASE.sizeLabel})`}</span>
+          </button>
+        </div>
+      {/if}
+    </div>
+  </div>
 </SettingCard>
+{#if shaderInventory.supported}
+  <SettingCard title='Anime4K & custom GLSL shaders' description='One-click install for official Anime4K v4.0.1 shaders (SHA-256 verified) or import any mpv .glsl shader like FSRCNNX or KrigBilateral.'>
+    <div class='d-flex flex-column gap-10 mw-full w-450'>
+      <div class='d-flex flex-wrap align-items-center gap-10'>
+        {#if shaderInventory.anime4kInstalled}
+          <span class='badge badge-success d-inline-flex align-items-center gap-5 py-5 px-10'>
+            <CheckCircle2 size='1.4rem' />
+            <span>Anime4K v{shaderInventory.anime4kVersion} installed ({shaderInventory.anime4kCount} shaders)</span>
+          </span>
+          <button type='button' class='btn btn-danger btn-sm' disabled={shaderBusy} on:click={removeAnime4KPack}>Uninstall Anime4K</button>
+        {:else}
+          <button type='button' class='btn btn-primary d-flex align-items-center gap-5' disabled={shaderBusy} on:click={installAnime4KPack}>
+            <Sparkles size='1.6rem' />
+            <span>{shaderBusy ? 'Installing Anime4K…' : `Install Anime4K v${ANIME4K_RELEASE.version} (${ANIME4K_RELEASE.sizeLabel})`}</span>
+          </button>
+        {/if}
+      </div>
+
+      <div class='d-flex flex-wrap align-items-center gap-10'>
+        {#if SUPPORTS.isAndroid}
+          <input type='file' accept='.glsl,.hook,text/plain' multiple class='d-none' bind:this={glslFileInput} on:change={handleAndroidGlslFiles} />
+          <button type='button' class='btn btn-secondary btn-sm d-flex align-items-center gap-5' disabled={shaderBusy} on:click={() => glslFileInput?.click()}>
+            <Upload size='1.4rem' /><span>Import .glsl shader(s)</span>
+          </button>
+        {:else}
+          <button type='button' class='btn btn-secondary btn-sm d-flex align-items-center gap-5' disabled={shaderBusy} on:click={importCustomShadersDesktop}>
+            <Upload size='1.4rem' /><span>Import .glsl shader(s)</span>
+          </button>
+          <button type='button' class='btn btn-secondary btn-sm d-flex align-items-center gap-5' on:click={() => MPV.openShadersFolder()}>
+            <FolderOpen size='1.4rem' /><span>Open shaders folder</span>
+          </button>
+        {/if}
+      </div>
+
+      {#if shaderInventory.customShaders.length}
+        <div class='d-flex flex-column gap-5 mt-5'>
+          <div class='font-size-12 text-muted'>Custom GLSL chain (checked shaders run top-to-bottom when "Custom GLSL Shader Chain" is selected):</div>
+          {#each shaderInventory.customShaders as sh (sh.name)}
+            {@const enabled = activeCustomList.includes(sh.name)}
+            {@const orderIdx = activeCustomList.indexOf(sh.name)}
+            <div class='d-flex align-items-center justify-content-between gap-10 p-5 px-10 rounded bg-dark-light border border-secondary'>
+              <label class='d-flex align-items-center gap-10 mb-0 mw-0 flex-grow-1 pointer'>
+                <input type='checkbox' checked={enabled} on:change={(e) => toggleCustomShader(sh.name, e.currentTarget.checked)} />
+                <div class='mw-0 text-truncate'>
+                  <div class='font-size-12 font-weight-semi-bold text-truncate'>
+                    {#if enabled}<span class='text-primary mr-5'>#{orderIdx + 1}</span>{/if}{sh.name}
+                  </div>
+                  {#if sh.desc}
+                    <div class='font-size-11 text-muted text-truncate'>{sh.desc}</div>
+                  {/if}
+                </div>
+              </label>
+              <div class='d-flex align-items-center gap-5 flex-shrink-0'>
+                {#if enabled}
+                  <button type='button' class='btn btn-square btn-sm btn-secondary' title='Move up' disabled={orderIdx <= 0} on:click={() => moveCustomShader(sh.name, -1)}>
+                    <ArrowUp size='1.3rem' />
+                  </button>
+                  <button type='button' class='btn btn-square btn-sm btn-secondary' title='Move down' disabled={orderIdx >= activeCustomList.length - 1} on:click={() => moveCustomShader(sh.name, 1)}>
+                    <ArrowDown size='1.3rem' />
+                  </button>
+                {/if}
+                <button type='button' class='btn btn-square btn-sm btn-danger' title='Delete shader' on:click={() => deleteCustomShaderFile(sh.name)}>
+                  <Trash2 size='1.3rem' />
+                </button>
+              </div>
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  </SettingCard>
+{/if}
 {#if SUPPORTS.isAndroid}
   <SettingCard title='Match TV refresh rate' description='Switches compatible Android 11+ TV displays seamlessly to 23.976 / 24 fps to eliminate playback judder.'>
     <div class='custom-switch fit-content'>

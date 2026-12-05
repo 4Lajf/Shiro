@@ -171,6 +171,10 @@ assert.equal(engine.subPos, 92)
 
 await engine.setShaderPreset('anime4k-hq')
 assert.equal(engine.shaderPreset, 'anime4k-hq')
+await engine.setShaderPreset('a4k-a-fast')
+assert.equal(engine.shaderPreset, 'a4k-a-fast')
+await engine.setShaderPreset('custom', ['FSRCNNX.glsl'])
+assert.equal(engine.shaderPreset, 'custom')
 await engine.setShaderPreset('invalid')
 assert.equal(engine.shaderPreset, 'off')
 
@@ -213,5 +217,127 @@ assert.equal(engine.playbackRate, 1, 'stopping hold restores previous playbackRa
 assert.equal(toggled, 0)
 
 await engine.destroy()
+
+// 9. GLSL shader catalog, ZIP extractor, checksum enforcement & custom shader manager
+{
+  const fs = await import('node:fs')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const zlib = await import('node:zlib')
+  const { SHADER_PRESETS, getShaderPreset, parseGlslDescription, isValidGlslShaderText } = await import('../common/modules/player/shaders.js')
+  const { createShaderManager, extractGlslFilesFromZip } = await import('../electron/src/main/mpv/shaders.js')
+
+  for (const preset of SHADER_PRESETS) {
+    assert.ok(preset.id && preset.label && preset.shortLabel, `preset ${preset.id} has labels`)
+    assert.ok(preset.summary && preset.summary.length > 20, `preset ${preset.id} has plain-language summary`)
+    assert.ok(preset.bestFor && preset.bestFor.length > 10, `preset ${preset.id} has bestFor guidance`)
+    assert.ok(preset.gpuLoad, `preset ${preset.id} has GPU load badge`)
+  }
+  assert.equal(getShaderPreset('a4k-a-fast').anime4kFiles.length, 6)
+  assert.equal(getShaderPreset('nonexistent').id, 'off')
+
+  const sampleGlsl = '//!HOOK LUMA\n//!BIND HOOKED\n//!DESC Sample FSRCNNX Upscaler\nvec4 hook() { return HOOKED_tex(HOOKED_pos); }\n'
+  assert.equal(parseGlslDescription(sampleGlsl), 'Sample FSRCNNX Upscaler')
+  assert.equal(isValidGlslShaderText(sampleGlsl), true)
+  assert.equal(isValidGlslShaderText('not a shader at all'), false)
+
+  // Build a minimal real ZIP archive with DEFLATE entry + zip-slip name + ignored txt file
+  function buildZip (files) {
+    const locals = []
+    const centrals = []
+    let offset = 0
+    for (const { name, data } of files) {
+      const nameBuf = Buffer.from(name, 'utf8')
+      const rawBuf = Buffer.from(data, 'utf8')
+      const compBuf = zlib.deflateRawSync(rawBuf)
+      const local = Buffer.alloc(30 + nameBuf.length)
+      local.writeUInt32LE(0x04034b50, 0)
+      local.writeUInt16LE(20, 4)
+      local.writeUInt16LE(8, 8) // DEFLATE
+      local.writeUInt32LE(compBuf.length, 18)
+      local.writeUInt32LE(rawBuf.length, 22)
+      local.writeUInt16LE(nameBuf.length, 26)
+      nameBuf.copy(local, 30)
+      locals.push(local, compBuf)
+
+      const central = Buffer.alloc(46 + nameBuf.length)
+      central.writeUInt32LE(0x02014b50, 0)
+      central.writeUInt16LE(20, 4)
+      central.writeUInt16LE(20, 6)
+      central.writeUInt16LE(8, 10)
+      central.writeUInt32LE(compBuf.length, 20)
+      central.writeUInt32LE(rawBuf.length, 24)
+      central.writeUInt16LE(nameBuf.length, 28)
+      central.writeUInt32LE(offset, 42)
+      nameBuf.copy(central, 46)
+      centrals.push(central)
+      offset += local.length + compBuf.length
+    }
+    const cdBuf = Buffer.concat(centrals)
+    const eocd = Buffer.alloc(22)
+    eocd.writeUInt32LE(0x06054b50, 0)
+    eocd.writeUInt16LE(files.length, 8)
+    eocd.writeUInt16LE(files.length, 10)
+    eocd.writeUInt32LE(cdBuf.length, 12)
+    eocd.writeUInt32LE(offset, 16)
+    return Buffer.concat([...locals, cdBuf, eocd])
+  }
+
+  const zipBuf = buildZip([
+    { name: 'nested/../../Anime4K_Clamp_Highlights.glsl', data: sampleGlsl },
+    { name: 'README.txt', data: 'ignore me' }
+  ])
+  const extracted = extractGlslFilesFromZip(zipBuf)
+  assert.equal(extracted.length, 1, 'only .glsl entries extracted')
+  assert.equal(extracted[0].name, 'Anime4K_Clamp_Highlights.glsl', 'zip-slip traversal stripped to basename')
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiru-shaders-test-'))
+  try {
+    const mgr = createShaderManager(tmpDir)
+    assert.equal(mgr.listShaders().anime4kInstalled, false)
+
+    // Checksum mismatch must fail closed
+    const badInstall = await mgr.installAnime4K({ archiveBuffer: zipBuf })
+    assert.equal(badInstall.ok, false)
+    assert.match(badInstall.error, /checksum mismatch/i)
+
+    // Fallback before Anime4K is installed
+    const fallbackChain = mgr.resolveShaderChain('a4k-a-fast')
+    assert.equal(fallbackChain.missingAnime4K, true)
+    assert.equal(fallbackChain.files.length, 1)
+
+    // Populate Anime4K Mode A files and confirm full 6-file official chain resolves
+    const modeAFiles = getShaderPreset('a4k-a-fast').anime4kFiles
+    for (const f of modeAFiles) {
+      fs.writeFileSync(path.join(tmpDir, 'anime4k', f), sampleGlsl, 'utf8')
+    }
+    assert.equal(mgr.listShaders().anime4kInstalled, true)
+    const modeAChain = mgr.resolveShaderChain('a4k-a-fast')
+    assert.equal(modeAChain.missingAnime4K, false)
+    assert.equal(modeAChain.files.length, 6)
+
+    // Import valid & invalid custom shaders
+    const validSrc = path.join(tmpDir, 'FSRCNNX_x2_8-0-4-1.glsl')
+    const invalidSrc = path.join(tmpDir, 'bad.glsl')
+    fs.writeFileSync(validSrc, sampleGlsl, 'utf8')
+    fs.writeFileSync(invalidSrc, 'plain text without hooks', 'utf8')
+    const imp = mgr.importShaderFiles([validSrc, invalidSrc])
+    assert.deepEqual(imp.imported, ['FSRCNNX_x2_8-0-4-1.glsl'])
+    assert.equal(imp.rejected.length, 1)
+    assert.equal(imp.customShaders[0].desc, 'Sample FSRCNNX Upscaler')
+
+    const customChain = mgr.resolveShaderChain('custom', ['FSRCNNX_x2_8-0-4-1.glsl'])
+    assert.equal(customChain.files.length, 1)
+    assert.ok(customChain.files[0].endsWith('FSRCNNX_x2_8-0-4-1.glsl'))
+
+    mgr.deleteCustomShader('FSRCNNX_x2_8-0-4-1.glsl')
+    assert.equal(mgr.listShaders().customShaders.length, 0)
+    mgr.removeAnime4K()
+    assert.equal(mgr.listShaders().anime4kInstalled, false)
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+}
+
 console.log('mpv-engine-selftest: ok')
 process.exit(0)

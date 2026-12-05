@@ -144,7 +144,7 @@ export class BasePlayerEngine extends EventTarget {
   async setSubtitleStyle (_opts) {}
   async setVideoFit (_fit) {}
   async setDeband (_enabled) {}
-  async setShaderPreset (_preset) {}
+  async setShaderPreset (_preset, _customShaders = []) {}
   async setMatchFrameRate (_enabled) {}
   async screenshot (_opts = { includeSubs: true }) { return null }
   async getStats () {

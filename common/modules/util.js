@@ -928,6 +928,7 @@ export const defaults = {
   subtitleScale: SUPPORTS.isTV ? 1.15 : 1,
   subtitlePos: 100,
   playerShaderPreset: 'off',
+  playerCustomShaders: [],
   playerMatchFrameRate: SUPPORTS.isTV,
   playerSkip: false,
   playerTitleTop: true,

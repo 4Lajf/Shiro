@@ -1,4 +1,5 @@
 import { BasePlayerEngine } from '../baseEngine.js'
+import { getShaderPreset } from '../shaders.js'
 import { MPV } from '@/modules/bridge.js'
 import { normalizeMpvTrackList, normalizeMpvChapterList } from '../trackMatcher.js'
 
@@ -371,10 +372,11 @@ export class ElectronMpvAdapter extends BasePlayerEngine {
     await MPV.setProperty('deband', !!enabled)
   }
 
-  async setShaderPreset (preset = 'off') {
-    const clean = ['off', 'sharpen', 'anime4k-fast', 'anime4k-hq'].includes(preset) ? preset : 'off'
-    this._shaderPreset = clean
-    await MPV.setProperty('shiru-shader-preset', clean)
+  async setShaderPreset (preset = 'off', customShaders = []) {
+    const def = getShaderPreset(preset)
+    const list = Array.isArray(customShaders) ? customShaders.filter((x) => typeof x === 'string' && x.trim()) : []
+    this._shaderPreset = def.id
+    await MPV.setProperty('shiru-shader-preset', { preset: def.id, customShaders: list })
   }
 
   async setMatchFrameRate (enabled) {

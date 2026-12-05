@@ -36,10 +36,16 @@ import `is`.xyz.mpv.MPV
 import `is`.xyz.mpv.MPVNode
 import `is`.xyz.mpv.Utils
 import watch.shiru.R
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.ref.WeakReference
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.zip.ZipInputStream
 
 @CapacitorPlugin(name = "MpvPlayer")
 class MpvPlayer : Plugin(), MPV.EventObserver {
@@ -47,6 +53,45 @@ class MpvPlayer : Plugin(), MPV.EventObserver {
     companion object {
         private const val TAG = "ShiruMpv"
         private const val WEBVIEW_OPAQUE_BG = 0xFF17191C.toInt()
+        private const val ANIME4K_URL = "https://github.com/bloc97/Anime4K/releases/download/v4.0.1/Anime4K_v4.0.zip"
+        private const val ANIME4K_SHA256 = "139cd282086457c5adc79caf7b75b8b825091d71c9b54958c18745fea62d7ed7"
+        private const val MAX_SHADER_BYTES = 4 * 1024 * 1024
+        private const val BUILTIN_FAST_GLSL = """//!HOOK LUMA
+//!BIND HOOKED
+//!DESC Shiru Quick Line Clarity
+vec4 hook() {
+  float c = HOOKED_texOff(0).x;
+  float n = HOOKED_texOff(vec2(0.0, -1.0)).x;
+  float s = HOOKED_texOff(vec2(0.0,  1.0)).x;
+  float e = HOOKED_texOff(vec2( 1.0, 0.0)).x;
+  float w = HOOKED_texOff(vec2(-1.0, 0.0)).x;
+  float blur = 0.25 * (n + s + e + w);
+  float edge = c - blur;
+  float strength = 0.42 * smoothstep(0.012, 0.06, abs(edge));
+  return vec4(clamp(c + edge * strength, 0.0, 1.0), 0.0, 0.0, 1.0);
+}
+"""
+        private const val BUILTIN_HQ_GLSL = """//!HOOK LUMA
+//!BIND HOOKED
+//!DESC Shiru Quick Line Darken
+vec4 hook() {
+  float c  = HOOKED_texOff(0).x;
+  float n  = HOOKED_texOff(vec2(0.0, -1.0)).x;
+  float s  = HOOKED_texOff(vec2(0.0,  1.0)).x;
+  float e  = HOOKED_texOff(vec2( 1.0, 0.0)).x;
+  float w  = HOOKED_texOff(vec2(-1.0, 0.0)).x;
+  float ne = HOOKED_texOff(vec2( 1.0, -1.0)).x;
+  float nw = HOOKED_texOff(vec2(-1.0, -1.0)).x;
+  float se = HOOKED_texOff(vec2( 1.0,  1.0)).x;
+  float sw = HOOKED_texOff(vec2(-1.0,  1.0)).x;
+  float avg = (n + s + e + w) * 0.15 + (ne + nw + se + sw) * 0.10;
+  float diff = c - avg;
+  float sharp = clamp(c + diff * 0.65 * smoothstep(0.01, 0.055, abs(diff)), 0.0, 1.0);
+  float lineDark = max(0.0, avg - c);
+  float outLuma = clamp(sharp - lineDark * 0.14 * smoothstep(0.04, 0.16, lineDark), 0.0, 1.0);
+  return vec4(outLuma, 0.0, 0.0, 1.0);
+}
+"""
         private var instance: WeakReference<MpvPlayer> = WeakReference(null)
 
         @JvmStatic
@@ -591,8 +636,7 @@ class MpvPlayer : Plugin(), MPV.EventObserver {
             val player = mpv
             if (player != null) {
                 if (name == "shiru-shader-preset") {
-                    val preset = raw?.toString() ?: "off"
-                    player.setPropertyDouble("sharpen", if (preset == "sharpen") 0.35 else 0.0)
+                    applyAndroidShaderPreset(player, raw)
                     call.resolve()
                     return@post
                 }
@@ -951,6 +995,253 @@ class MpvPlayer : Plugin(), MPV.EventObserver {
             is MPVNode.MapNode -> JSObject().apply {
                 for ((k, v) in node.value) put(k, mpvNodeToJsonValue(v))
             }
+        }
+    }
+
+    private fun shaderRootDir(): File = File(context.filesDir, "shaders").apply { mkdirs() }
+    private fun shaderBuiltinDir(): File = File(shaderRootDir(), "builtin").apply { mkdirs() }
+    private fun shaderAnime4kDir(): File = File(shaderRootDir(), "anime4k").apply { mkdirs() }
+    private fun shaderCustomDir(): File = File(shaderRootDir(), "custom").apply { mkdirs() }
+
+    private fun sanitizeShaderName(raw: String?): String {
+        val base = File(raw ?: "").name.replace(Regex("[^\\w.\\-() ]+"), "_").trim()
+        if (base.isEmpty() || base == "." || base == "..") return ""
+        val lower = base.lowercase()
+        if (!lower.endsWith(".glsl") && !lower.endsWith(".hook")) return ""
+        return base.take(120)
+    }
+
+    private fun ensureBuiltinShaderFile(name: String): File? {
+        val src = when (name) {
+            "shiru-anime-fast.glsl" -> BUILTIN_FAST_GLSL
+            "shiru-anime-hq.glsl" -> BUILTIN_HQ_GLSL
+            else -> return null
+        }
+        return try {
+            val file = File(shaderBuiltinDir(), name)
+            if (!file.exists()) file.writeText(src, Charsets.UTF_8)
+            file
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun parseGlslDesc(content: String): String {
+        val m = Regex("^\\s*//!DESC\\s+(.+?)\\s*$", RegexOption.MULTILINE).find(content)
+        return m?.groupValues?.getOrNull(1)?.trim()?.take(120) ?: ""
+    }
+
+    private fun isValidGlsl(content: String): Boolean {
+        val trimmed = content.trim()
+        if (trimmed.length < 16 || trimmed.length > MAX_SHADER_BYTES || trimmed.indexOf('\u0000') >= 0) return false
+        return trimmed.contains("//!HOOK") || Regex("\\bvec4\\s+hook\\s*\\(").containsMatchIn(trimmed)
+    }
+
+    private fun buildShaderInventory(): JSObject {
+        val a4kDir = shaderAnime4kDir()
+        val customDir = shaderCustomDir()
+        val a4kList = (a4kDir.listFiles() ?: emptyArray())
+            .filter { it.isFile && (it.name.endsWith(".glsl", true) || it.name.endsWith(".hook", true)) }
+            .map { it.name }
+            .sorted()
+        val a4kInstalled = a4kList.contains("Anime4K_Clamp_Highlights.glsl") &&
+            a4kList.contains("Anime4K_Restore_CNN_M.glsl") &&
+            a4kList.contains("Anime4K_Upscale_CNN_x2_M.glsl")
+
+        val customArr = JSArray()
+        (customDir.listFiles() ?: emptyArray())
+            .filter { it.isFile && (it.name.endsWith(".glsl", true) || it.name.endsWith(".hook", true)) }
+            .sortedBy { it.name }
+            .forEach { f ->
+                val head = try { f.readText(Charsets.UTF_8).take(2048) } catch (_: Exception) { "" }
+                customArr.put(
+                    JSObject()
+                        .put("name", f.name)
+                        .put("size", f.length())
+                        .put("desc", parseGlslDesc(head))
+                )
+            }
+
+        val a4kArr = JSArray()
+        for (n in a4kList) a4kArr.put(n)
+
+        return JSObject()
+            .put("ok", true)
+            .put("supported", true)
+            .put("shaderDir", shaderRootDir().absolutePath)
+            .put("anime4kInstalled", a4kInstalled)
+            .put("anime4kCount", a4kList.size)
+            .put("anime4kVersion", "4.0.1")
+            .put("anime4kFiles", a4kArr)
+            .put("customShaders", customArr)
+    }
+
+    private fun applyAndroidShaderPreset(player: MPV, raw: Any?) {
+        val obj = raw as? org.json.JSONObject
+        val preset = obj?.optString("preset", "off") ?: raw?.toString() ?: "off"
+        val sharpen = obj?.optDouble("sharpen", if (preset == "sharpen") 0.35 else 0.0) ?: (if (preset == "sharpen") 0.35 else 0.0)
+
+        val resolvedPaths = mutableListOf<String>()
+        if (obj != null) {
+            val builtinArr = obj.optJSONArray("builtinFiles")
+            if (builtinArr != null) {
+                for (i in 0 until builtinArr.length()) {
+                    val f = ensureBuiltinShaderFile(builtinArr.optString(i, ""))
+                    if (f != null && f.exists()) resolvedPaths.add(f.absolutePath)
+                }
+            }
+            val a4kArr = obj.optJSONArray("anime4kFiles")
+            if (a4kArr != null && a4kArr.length() > 0) {
+                val a4kDir = shaderAnime4kDir()
+                val found = mutableListOf<String>()
+                for (i in 0 until a4kArr.length()) {
+                    val safe = sanitizeShaderName(a4kArr.optString(i, ""))
+                    if (safe.isNotEmpty()) {
+                        val f = File(a4kDir, safe)
+                        if (f.exists()) found.add(f.absolutePath)
+                    }
+                }
+                if (found.size == a4kArr.length()) {
+                    resolvedPaths.addAll(found)
+                } else {
+                    ensureBuiltinShaderFile("shiru-anime-fast.glsl")?.let { resolvedPaths.add(it.absolutePath) }
+                }
+            }
+            val customArr = obj.optJSONArray("customShaders")
+            if (preset == "custom" && customArr != null) {
+                val customDir = shaderCustomDir()
+                val a4kDir = shaderAnime4kDir()
+                for (i in 0 until customArr.length()) {
+                    val safe = sanitizeShaderName(customArr.optString(i, ""))
+                    if (safe.isEmpty()) continue
+                    val cf = File(customDir, safe)
+                    if (cf.exists()) resolvedPaths.add(cf.absolutePath)
+                    else {
+                        val af = File(a4kDir, safe)
+                        if (af.exists()) resolvedPaths.add(af.absolutePath)
+                    }
+                }
+            }
+        } else if (preset == "anime4k-fast") {
+            ensureBuiltinShaderFile("shiru-anime-fast.glsl")?.let { resolvedPaths.add(it.absolutePath) }
+        } else if (preset == "anime4k-hq") {
+            ensureBuiltinShaderFile("shiru-anime-hq.glsl")?.let { resolvedPaths.add(it.absolutePath) }
+        }
+
+        player.setPropertyDouble("sharpen", sharpen)
+        if (resolvedPaths.isNotEmpty()) {
+            player.command("change-list", "glsl-shaders", "set", resolvedPaths.joinToString(":"))
+        } else {
+            player.command("change-list", "glsl-shaders", "clr", "")
+        }
+    }
+
+    @PluginMethod
+    fun listShaders(call: PluginCall) {
+        thumbExecutor.execute {
+            call.resolve(buildShaderInventory())
+        }
+    }
+
+    @PluginMethod
+    fun installAnime4K(call: PluginCall) {
+        thumbExecutor.execute {
+            try {
+                val conn = (URL(ANIME4K_URL).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    connectTimeout = 15000
+                    readTimeout = 30000
+                    setRequestProperty("User-Agent", "Shiru-Android")
+                }
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    call.resolve(JSObject().put("ok", false).put("error", "Could not download Anime4K (HTTP $code)"))
+                    return@execute
+                }
+                val bytes = conn.inputStream.use { it.readBytes() }
+                conn.disconnect()
+                val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+                val shaHex = digest.joinToString("") { "%02x".format(it) }
+                if (shaHex != ANIME4K_SHA256) {
+                    call.resolve(JSObject().put("ok", false).put("error", "Anime4K checksum mismatch"))
+                    return@execute
+                }
+                val a4kDir = shaderAnime4kDir()
+                var written = 0
+                ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
+                    var entry = zis.nextEntry
+                    while (entry != null) {
+                        if (!entry.isDirectory) {
+                            val safe = sanitizeShaderName(entry.name)
+                            if (safe.isNotEmpty()) {
+                                val out = ByteArrayOutputStream()
+                                val buf = ByteArray(8192)
+                                var total = 0
+                                while (true) {
+                                    val r = zis.read(buf)
+                                    if (r <= 0) break
+                                    total += r
+                                    if (total > MAX_SHADER_BYTES) break
+                                    out.write(buf, 0, r)
+                                }
+                                if (total in 16..MAX_SHADER_BYTES) {
+                                    val text = out.toString("UTF-8")
+                                    if (isValidGlsl(text)) {
+                                        File(a4kDir, safe).writeBytes(out.toByteArray())
+                                        written++
+                                    }
+                                }
+                            }
+                        }
+                        zis.closeEntry()
+                        entry = zis.nextEntry
+                    }
+                }
+                call.resolve(buildShaderInventory().put("installedCount", written))
+            } catch (e: Exception) {
+                call.resolve(JSObject().put("ok", false).put("error", e.message ?: "Failed to install Anime4K"))
+            }
+        }
+    }
+
+    @PluginMethod
+    fun removeAnime4K(call: PluginCall) {
+        thumbExecutor.execute {
+            try { shaderAnime4kDir().deleteRecursively() } catch (_: Exception) {}
+            call.resolve(buildShaderInventory())
+        }
+    }
+
+    @PluginMethod
+    fun importShaderContent(call: PluginCall) {
+        val safe = sanitizeShaderName(call.getString("name", ""))
+        val content = call.getString("content", "") ?: ""
+        thumbExecutor.execute {
+            if (safe.isEmpty() || !isValidGlsl(content)) {
+                call.resolve(
+                    buildShaderInventory()
+                        .put("ok", false)
+                        .put("error", "File is not a valid mpv .glsl shader")
+                )
+                return@execute
+            }
+            try {
+                File(shaderCustomDir(), safe).writeText(content, Charsets.UTF_8)
+                call.resolve(buildShaderInventory().put("importedName", safe))
+            } catch (e: Exception) {
+                call.resolve(JSObject().put("ok", false).put("error", e.message ?: "Failed to save shader"))
+            }
+        }
+    }
+
+    @PluginMethod
+    fun deleteCustomShader(call: PluginCall) {
+        val safe = sanitizeShaderName(call.getString("name", ""))
+        thumbExecutor.execute {
+            if (safe.isNotEmpty()) {
+                try { File(shaderCustomDir(), safe).delete() } catch (_: Exception) {}
+            }
+            call.resolve(buildShaderInventory())
         }
     }
 

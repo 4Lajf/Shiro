@@ -587,6 +587,12 @@ contextBridge.exposeInMainWorld('mpv', {
   getStats: () => ipcRenderer.invoke('mpv:getStats'),
   screenshot: (opts) => ipcRenderer.invoke('mpv:screenshot', opts),
   getThumbnail: (opts) => ipcRenderer.invoke('mpv:getThumbnail', opts),
+  listShaders: () => ipcRenderer.invoke('mpv:listShaders'),
+  installAnime4K: () => ipcRenderer.invoke('mpv:installAnime4K'),
+  removeAnime4K: () => ipcRenderer.invoke('mpv:removeAnime4K'),
+  importShaders: () => ipcRenderer.invoke('mpv:importShaders'),
+  deleteCustomShader: (name) => ipcRenderer.invoke('mpv:deleteCustomShader', name),
+  openShadersFolder: () => ipcRenderer.invoke('mpv:openShadersFolder'),
   onEvent: (callback) => {
     const handler = (_event, data) => callback(data)
     ipcRenderer.on('mpv:event', handler)

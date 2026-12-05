@@ -1,4 +1,4 @@
-import { ipcMain } from 'electron'
+import { dialog, ipcMain, shell } from 'electron'
 import log from 'electron-log'
 import { ElectronMpvController } from './controller.js'
 import { ElectronMpvThumbnailer } from './thumbnailer.js'
@@ -79,6 +79,53 @@ export function attachMpv (appInstance) {
   ipcMain.handle('mpv:getThumbnail', (event, opts) => {
     if (!fromMainApp(event)) return null
     return thumbnailer.getThumbnail(opts)
+  })
+
+  ipcMain.handle('mpv:listShaders', (event) => {
+    if (!fromMainApp(event)) return { ok: false, supported: false }
+    return controller.shaderManager.listShaders()
+  })
+
+  ipcMain.handle('mpv:installAnime4K', async (event) => {
+    if (!fromMainApp(event)) return { ok: false, error: 'Unauthorized sender' }
+    try {
+      return await controller.shaderManager.installAnime4K()
+    } catch (err) {
+      log?.warn?.('[mpv] installAnime4K failed:', err?.message || err)
+      return { ok: false, error: err?.message || 'Could not install Anime4K' }
+    }
+  })
+
+  ipcMain.handle('mpv:removeAnime4K', (event) => {
+    if (!fromMainApp(event)) return { ok: false }
+    return controller.shaderManager.removeAnime4K()
+  })
+
+  ipcMain.handle('mpv:importShaders', async (event) => {
+    if (!fromMainApp(event)) return { ok: false, cancelled: true }
+    const picked = await dialog.showOpenDialog(appInstance.mainWindow, {
+      title: 'Import mpv GLSL Shader(s)',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        { name: 'mpv GLSL Shaders', extensions: ['glsl', 'hook'] }
+      ]
+    })
+    if (picked.canceled || !picked.filePaths?.length) {
+      return { ...controller.shaderManager.listShaders(), cancelled: true, imported: [], rejected: [] }
+    }
+    return controller.shaderManager.importShaderFiles(picked.filePaths)
+  })
+
+  ipcMain.handle('mpv:deleteCustomShader', (event, name) => {
+    if (!fromMainApp(event)) return { ok: false }
+    return controller.shaderManager.deleteCustomShader(name)
+  })
+
+  ipcMain.handle('mpv:openShadersFolder', async (event) => {
+    if (!fromMainApp(event)) return false
+    controller.shaderManager.listShaders()
+    const err = await shell.openPath(controller.shaderManager.shaderRoot)
+    return !err
   })
 
   appInstance.mpv = {

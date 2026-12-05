@@ -44,7 +44,8 @@
   import ManagerModal from '@/modals/manager/ManagerModal.svelte'
   import Keybinds, { loadWithDefaults, condition } from 'svelte-keybinds'
   import { SUPPORTS } from '@/modules/support.js'
-  import { ELECTRON, ANDROID, TORRENT } from '@/modules/bridge.js'
+  import { ELECTRON, ANDROID, TORRENT, MPV } from '@/modules/bridge.js'
+  import { SHADER_PRESETS, getShaderPreset } from '@/modules/player/shaders.js'
   import { unload, loadedTorrent, completedTorrents, seedingTorrents } from '@/modules/torrent.js'
   import { Settings, Gauge, Timer, X, Minus, Captions, CaptionsOff, CircleHelp, Contrast, FastForward, Keyboard, EllipsisVertical, SquareArrowOutUpRight, List, Eye, FilePlus2, ListMusic, ListVideo, Maximize, Minimize, Pause, PictureInPicture, PictureInPicture2, Play, Proportions, RefreshCcw, Rewind, RotateCcw, RotateCw, ScreenShare, SkipBack, SkipForward, Volume1, Volume2, VolumeX, SlidersVertical, SquarePen, Milestone, ClockArrowDown, ClockArrowUp, Info, Users, CheckCircle2, XCircle, FolderOpen, Library, PanelRight, Film, Search, UserPlus, Tv } from 'lucide-svelte'
   import Debug from 'debug'
@@ -467,7 +468,10 @@
     }).catch(() => {})
   }
   $: if (engineMounted) {
-    engine.setShaderPreset((Boolean(src) && !externalPlayback) ? ($settings.playerShaderPreset || 'off') : 'off').catch(() => {})
+    engine.setShaderPreset(
+      (Boolean(src) && !externalPlayback) ? ($settings.playerShaderPreset || 'off') : 'off',
+      Array.isArray($settings.playerCustomShaders) ? $settings.playerCustomShaders : []
+    ).catch(() => {})
   }
   $: if (engineMounted && SUPPORTS.isAndroid) {
     engine.setMatchFrameRate($settings.playerMatchFrameRate !== false).catch(() => {})
@@ -842,12 +846,20 @@
   let audioDelay = 0
   $: if (engineMounted) engine.setAudioDelay(audioDelay).catch(() => {})
 
-  const SHADER_PRESET_LABELS = {
-    off: 'Off',
-    sharpen: 'Crisp Sharpen',
-    'anime4k-fast': 'Anime Fast',
-    'anime4k-hq': 'Anime HQ'
+  let anime4kInstalled = false
+  let customShaderCount = 0
+  function refreshPlayerShaderInventory () {
+    MPV.listShaders().then((res) => {
+      anime4kInstalled = !!res?.anime4kInstalled
+      customShaderCount = Array.isArray(res?.customShaders) ? res.customShaders.length : 0
+    }).catch(() => {})
   }
+  $: if ($page === page.PLAYER) refreshPlayerShaderInventory()
+  $: playerShaderMenuPresets = SHADER_PRESETS.filter((p) => {
+    if (p.isCustom) return customShaderCount > 0 || ($settings.playerShaderPreset === 'custom')
+    if (p.requiresAnime4K) return anime4kInstalled || ($settings.playerShaderPreset === p.id)
+    return true
+  })
 
   let currentTime = 0
   let targetTime = 0
@@ -1760,6 +1772,7 @@
   }
 
   onMount(() => {
+    refreshPlayerShaderInventory()
     let destroyed = false
     let mediaActionListener
     let appStateListener
@@ -2441,12 +2454,12 @@
           ...(!externalPlayback ? [{
             icon: SlidersVertical,
             label: 'Enhancement',
-            value: SHADER_PRESET_LABELS[$settings.playerShaderPreset || 'off'] || 'Off',
-            children: (SUPPORTS.isAndroid ? ['off', 'sharpen'] : ['off', 'sharpen', 'anime4k-fast', 'anime4k-hq']).map((preset) => ({
-              label: SHADER_PRESET_LABELS[preset],
-              value: ($settings.playerShaderPreset || 'off') === preset ? '✓' : undefined,
-              valueCSS: 'text-primary font-size-18 font-weight-very-bold',
-              onSelect: () => { $settings.playerShaderPreset = preset }
+            value: getShaderPreset($settings.playerShaderPreset || 'off').shortLabel,
+            children: playerShaderMenuPresets.map((preset) => ({
+              label: preset.shortLabel,
+              value: ($settings.playerShaderPreset || 'off') === preset.id ? '✓' : preset.gpuLoad,
+              valueCSS: ($settings.playerShaderPreset || 'off') === preset.id ? 'text-primary font-size-18 font-weight-very-bold' : 'text-muted font-size-12',
+              onSelect: () => { $settings.playerShaderPreset = preset.id }
             }))
           }] : []),
           ...(!externalPlayback ? [{

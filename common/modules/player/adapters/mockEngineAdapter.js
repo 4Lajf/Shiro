@@ -1,4 +1,5 @@
 import { BasePlayerEngine } from '../baseEngine.js'
+import { getShaderPreset } from '../shaders.js'
 
 /**
  * Pure-JS synthetic `PlayerEngine` adapter used by:
@@ -258,8 +259,10 @@ export class MockEngineAdapter extends BasePlayerEngine {
     this.#deband = !!enabled
   }
 
-  async setShaderPreset (preset = 'off') {
-    this._shaderPreset = ['off', 'sharpen', 'anime4k-fast', 'anime4k-hq'].includes(preset) ? preset : 'off'
+  async setShaderPreset (preset = 'off', customShaders = []) {
+    const def = getShaderPreset(preset)
+    this._shaderPreset = def.id
+    this._customShaders = Array.isArray(customShaders) ? [...customShaders] : []
   }
 
   async setMatchFrameRate (enabled) {
