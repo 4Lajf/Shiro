@@ -887,6 +887,16 @@ export const defaults = {
   // Settings -> App -> Troubleshooting: the raw error under the app's own error lines, with a copy button (errorDetails.js).
   showErrorDetails: false,
   libraryFolders: [],
+  /** Remote companion server (Shiru PC or custom anime-release-index server) for TV offload & LAN streaming (R528 / item 2.51). */
+  remoteServer: {
+    enabled: false,
+    mode: 'pc',
+    url: '',
+    token: '',
+    serverName: '',
+    serverKind: '',
+    preferRemoteStream: true
+  },
   donate: true,
   /** Shows Lobby (Watch Together) in the sidebar. */
   syncplay: true,

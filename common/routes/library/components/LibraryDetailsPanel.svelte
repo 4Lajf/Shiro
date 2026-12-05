@@ -7,6 +7,8 @@
   import { describeAutoGrabGroup } from '@/modules/seasonal/grab/groupTip.js'
   import { hoverTip } from '@/modules/lib/hoverTip.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { remoteServerEnabled, remoteServerLabel, remoteEpisodesByMedia, tryPlayRemoteEpisode, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
+  import { buildRemoteDownloadPayload, remoteEpisodeMatches } from '@/modules/remoteServer/protocol.js'
   import { toast } from 'svelte-sonner'
   import { anilistClient } from '@/modules/providers/anilist/anilist.js'
   import Helper from '@/modules/providers/helper.js'
@@ -283,15 +285,19 @@
     return map
   }
 
+  $: remoteShowEpisodes = $remoteServerEnabled && media?.id ? ($remoteEpisodesByMedia.get(media.id) || []) : []
+  $: isRemoteAvailable = (ep) => remoteShowEpisodes.some((entry) => remoteEpisodeMatches(entry, ep))
+
   /** Single click / configured action: open torrent search for this episode */
   function openTorrentSearch (ep) {
     if (!media || isBlank(ep)) return
     playAnime(media, ep, true)
   }
 
-  /** Play episode in player (on-disk) or open search to stream */
+  /** Play episode in player (on-disk / remote server) or open search to stream */
   function playEpisodeOnline (ep) {
     if (!media || isBlank(ep)) return
+    if (tryPlayRemoteEpisode(media, ep)) return
     playAnime(media, ep, !available.has(ep))
   }
 
@@ -301,9 +307,17 @@
     return null
   }
 
-  /** Double click: AutoGrab best match when missing */
+  /** Double click: AutoGrab best match when missing (or send to remote server on TV) */
   async function autoGrabEpisode (ep) {
     if (!media || isBlank(ep)) return
+    if (SUPPORTS.isTV && remoteServerEnabled.value) {
+      if (isRemoteAvailable(ep)) {
+        tryPlayRemoteEpisode(media, ep)
+        return
+      }
+      await sendDownloadToRemote(buildRemoteDownloadPayload({ media, episode: ep }))
+      return
+    }
     if (available.has(ep) && !grabbingEps.has(ep)) {
       playAnime(media, ep, false)
       return
@@ -489,11 +503,12 @@
             <Play size='1.6rem' />
             <span>Continue</span>
           </button>
-          <!-- A TV streams and keeps nothing (owner rule R528): no Download there (review of 4 Dec). -->
-          {#if !SUPPORTS.isTV}
+          <!-- A TV streams and keeps nothing locally (owner rule R528); when paired with a PC or custom server (item 2.51),
+               this button sends the next missing episode there. -->
+          {#if !SUPPORTS.isTV || $remoteServerEnabled}
           <button type='button' class='form-control bg-dark-very-light control pointer d-flex align-items-center justify-content-center action-main' on:click={() => onDownload(card)}>
             <Download size='1.6rem' />
-            <span>Download</span>
+            <span>{SUPPORTS.isTV ? `Download on ${$remoteServerLabel}` : 'Download'}</span>
           </button>
           {/if}
           <button type='button' class='btn btn-square bg-dark-very-light rounded-2 d-flex align-items-center justify-content-center flex-shrink-0' title='Details' aria-label='Details' on:click={viewDetails}>
@@ -556,6 +571,8 @@
               title={episodeTitleOf(ep)}
               watched={ep <= (card.watched || 0)}
               onDisk={available.has(ep)}
+              remoteReady={isRemoteAvailable(ep)}
+              remoteLabel={$remoteServerLabel}
               aired={isAired(ep)}
               blank={isBlank(ep)}
               downloading={!!dl}

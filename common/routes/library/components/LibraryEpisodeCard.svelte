@@ -6,6 +6,8 @@
   export let title = ''
   export let watched = false
   export let onDisk = false
+  export let remoteReady = false
+  export let remoteLabel = 'PC'
   export let aired = true
   /** Placeholder slot for episodes that have not aired yet */
   export let blank = false
@@ -127,6 +129,8 @@
       <span class='ep-note ep-note-warn flex-shrink-0'>{downloadLabel}</span>
     {:else if onDisk && !SUPPORTS.isTV}
       <span class='ep-dot flex-shrink-0' role='img' aria-label='Downloaded' title='Downloaded'></span>
+    {:else if remoteReady}
+      <span class='ep-dot flex-shrink-0' role='img' aria-label='Saved on {remoteLabel}' title='Saved on {remoteLabel}'></span>
     {:else if missing}
       <span class='ep-dot ep-dot-empty flex-shrink-0' role='img' aria-label='Not downloaded' title='Not downloaded'></span>
     {/if}

@@ -7,6 +7,7 @@
   import { WRONG_SHOW, WRONG_SHOW_TIP, MATCH_AGAIN } from '@/modules/library/wrongShow.js'
   import { WRONG_EPISODE } from '@/modules/library/wrongEpisodeCore.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { remoteServerEnabled, remoteServerLabel } from '@/modules/remoteServer/client.js'
 
   /** @type {number | null} */
   export let episode = null
@@ -100,11 +101,12 @@
         <Search size='1.8rem' class='menu-icon' /><span class='menu-item-text'>Find downloads for episode {episode}</span>
         {#if label('torrentSearch')}<span class='menu-gesture'>{label('torrentSearch')}</span>{/if}
       </button>
-      <!-- An Android TV streams and keeps nothing (owner rule R528, review of 4 Dec): it offers no download. -->
-      {#if !SUPPORTS.isTV}
+      <!-- An Android TV streams and keeps nothing locally (owner rule R528); when a remote server is configured (item 2.51),
+           it offers downloading this episode to the PC or custom server. -->
+      {#if !SUPPORTS.isTV || $remoteServerEnabled}
         <button type='button' class='card-menu-item' on:click={() => run('download')}>
-          <Download size='1.8rem' class='menu-icon' /><span class='menu-item-text'>Download episode {episode}</span>
-          {#if label('download')}<span class='menu-gesture'>{label('download')}</span>{/if}
+          <Download size='1.8rem' class='menu-icon' /><span class='menu-item-text'>{SUPPORTS.isTV ? `Download episode ${episode} on ${$remoteServerLabel}` : `Download episode ${episode}`}</span>
+          {#if !SUPPORTS.isTV && label('download')}<span class='menu-gesture'>{label('download')}</span>{/if}
         </button>
       {/if}
       <button type='button' class='card-menu-item' on:click={() => run('playOnline')}>

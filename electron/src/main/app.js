@@ -23,6 +23,7 @@ import { createWorkerExitRecord, afterEngineCrash } from './workerExit.js'
 import { attachSeasonal } from './seasonal/index.js'
 import { attachSyncplay } from './syncplay/index.js'
 import { attachLocalIndex } from './localIndex/index.js'
+import { attachRemoteHost } from './remoteHost/index.js'
 import { ownLinks } from './ownLinks.js'
 import { registerExtensionApprovals } from './extensionApprovals.js'
 import { registerExtensionFetch } from './extensionFetch.js'
@@ -213,6 +214,7 @@ export default class App {
     attachSeasonal(this)
     attachSyncplay(this)
     attachLocalIndex(this)
+    attachRemoteHost(this)
 
     fs.rmSync(this.imageDir, { recursive: true, force: true })
     ipcMain.on('electron:setUnreadCount', async (e, notificationCount) => this.setTrayIcon(notificationCount))
@@ -636,6 +638,7 @@ export default class App {
     this.timeouts.clear()
     youtubeServer?.close?.()
     await this.localIndex?.destroy?.().catch(() => {})
+    await this.remoteHost?.destroy?.().catch(() => {})
     try {
       if (this.mainWindow && !this.mainWindow.isDestroyed() && this.mainWindow.webContents && !this.mainWindow.webContents.isDestroyed()) {
         let flushTimeout

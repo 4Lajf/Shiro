@@ -123,6 +123,8 @@
   import { writable } from 'simple-store-svelte'
   import { SEASONAL } from '@/modules/bridgeShiru.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { remoteServerEnabled, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
+  import { buildRemoteDownloadPayload } from '@/modules/remoteServer/protocol.js'
   import { officialStreams } from '@/modules/anime/showVideos.js'
   import { grabQueue } from '@/modules/seasonal/grab/client.js'
   import { privatelyAvailableFor, privatelyAvailableNote } from '@/modules/seasonal/grab/privateAvailability.js'
@@ -1009,6 +1011,34 @@
    */
   async function queue (result, route = routeOf(result)) {
     if (starting) return
+    // On Android TV with a configured remote server (Shiru PC or custom anime-release-index server),
+    // offload the download to the remote server instead of keeping files on the TV (R528 / item 2.51).
+    if (SUPPORTS.isTV && $remoteServerEnabled) {
+      if (result?.privateTracker) return
+      let served = null
+      starting = true
+      try { served = await handQueueDelivery(result) } catch { served = null }
+      let payloadId = result?.link || null
+      let payloadBase64 = null
+      if (route !== 'nzb' && result?.kind !== 'nzb') {
+        const fetched = await clickedRowPayload(result).catch(() => ({ id: result?.link || null }))
+        if (fetched?.id instanceof Uint8Array) payloadBase64 = bytesToBase64(fetched.id)
+        else if (typeof fetched?.id === 'string') payloadId = fetched.id
+      }
+      starting = false
+      const remotePayload = buildRemoteDownloadPayload({
+        media: search?.media,
+        episode: search?.episode,
+        result,
+        payloadId,
+        payloadBase64,
+        route: result?.kind === 'nzb' ? 'nzb' : route,
+        served
+      })
+      const res = await sendDownloadToRemote(remotePayload)
+      if (res.ok) close()
+      return
+    }
     if (route === 'nzb' && result?.kind !== 'nzb') {
       if (!usenetConfigured) {
         usenetNotSetUp()

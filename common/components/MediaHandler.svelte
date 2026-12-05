@@ -435,7 +435,7 @@
     }
 
     failedToResolve = videoFiles.filter(file => !file.media)
-    if (failedToResolve.length === 1 && failedToResolve[0]?.localFile && askedMedia?.id) {
+    if (failedToResolve.length === 1 && (failedToResolve[0]?.localFile || failedToResolve[0]?.remoteFile) && askedMedia?.id) {
       // Preserve Library-known AniList metadata when a local file has a bare filename (e.g. "01.mkv").
       const lf = failedToResolve[0]
       lf.media = {

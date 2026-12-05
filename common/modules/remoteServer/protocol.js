@@ -1,0 +1,268 @@
+/**
+ * Pure protocol and URL helpers for Shiru's Remote Companion API (`/remote/v1/...`).
+ *
+ * Shared by:
+ * - Shiru PC as a Remote Host (`electron/src/main/remoteHost/server.js`)
+ * - Custom servers built from `anime-release-index` (`src/live/remote-companion.mjs`)
+ * - Shiru clients (Android TV, phones, desktop) sending downloads and streaming saved episodes back.
+ *
+ * Zero browser/Electron imports so it can be unit-tested directly in plain Node.
+ */
+
+export const REMOTE_PROTOCOL_VERSION = 1
+export const DEFAULT_REMOTE_PORT = 8789
+
+export const DEFAULT_REMOTE_SERVER_SETTINGS = Object.freeze({
+  enabled: false,
+  /** @type {'pc' | 'custom'} */
+  mode: 'pc',
+  url: '',
+  token: '',
+  serverName: '',
+  serverKind: '',
+  preferRemoteStream: true
+})
+
+/**
+ * Normalize and validate a remote server base URL (`http://` or `https://`).
+ * Returns `''` for invalid or unsupported schemes.
+ * @param {unknown} raw
+ * @returns {string}
+ */
+export function normalizeServerUrl (raw) {
+  const text = String(raw || '').trim()
+  if (!text) return ''
+  try {
+    const u = new URL(text)
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return ''
+    if (!u.hostname) return ''
+    // Strip credentials, query, hash, and trailing slashes so paths compose cleanly.
+    u.username = ''
+    u.password = ''
+    u.search = ''
+    u.hash = ''
+    const pathname = u.pathname.replace(/\/+$/, '')
+    return `${u.origin}${pathname}`
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * Normalize the persisted `settings.remoteServer` object with safe defaults.
+ * @param {unknown} raw
+ */
+export function normalizeRemoteServerConfig (raw) {
+  const src = raw && typeof raw === 'object' ? raw : {}
+  const mode = src.mode === 'custom' ? 'custom' : 'pc'
+  const url = normalizeServerUrl(src.url)
+  const token = String(src.token || '').trim()
+  const serverName = String(src.serverName || '').trim().slice(0, 80)
+  const serverKind = src.serverKind === 'shiru-pc' || src.serverKind === 'anime-release-index' ? src.serverKind : ''
+  return {
+    enabled: src.enabled === true,
+    mode,
+    url,
+    token,
+    serverName,
+    serverKind,
+    preferRemoteStream: src.preferRemoteStream !== false
+  }
+}
+
+/**
+ * Whether a remote server is enabled and has both a valid URL and an auth token.
+ * @param {unknown} raw
+ * @returns {boolean}
+ */
+export function remoteServerConfigured (raw) {
+  const cfg = normalizeRemoteServerConfig(raw)
+  return cfg.enabled && !!cfg.url && !!cfg.token
+}
+
+/**
+ * Short display label for buttons & toasts ("PC" or the custom server name / "server").
+ * @param {unknown} rawCfg
+ * @param {{ serverName?: string, serverKind?: string } | null} [liveState]
+ * @returns {string}
+ */
+export function remoteServerDisplayLabel (rawCfg, liveState = null) {
+  const cfg = normalizeRemoteServerConfig(rawCfg)
+  const kind = liveState?.serverKind || cfg.serverKind || ''
+  const name = String(liveState?.serverName || cfg.serverName || '').trim()
+  if (kind === 'shiru-pc' || cfg.mode === 'pc') {
+    return name && !/^shiru\b/i.test(name) ? name : 'PC'
+  }
+  return name || 'server'
+}
+
+/**
+ * Build an authenticated video stream URL for HTML5 `<video>` or external players.
+ * HTML5 `<video>` cannot attach custom `Authorization` headers, so the stream route accepts `?token=`.
+ * @param {string} baseUrl
+ * @param {string} episodeId
+ * @param {string} token
+ * @returns {string}
+ */
+export function buildRemoteStreamUrl (baseUrl, episodeId, token) {
+  const base = normalizeServerUrl(baseUrl)
+  const id = encodeURIComponent(String(episodeId || '').trim())
+  const tok = encodeURIComponent(String(token || '').trim())
+  if (!base || !id || !tok) return ''
+  return `${base}/remote/v1/stream/${id}?token=${tok}`
+}
+
+/**
+ * Build an authenticated sidecar subtitle URL for a remote episode.
+ * @param {string} baseUrl
+ * @param {string} episodeId
+ * @param {number} subIndex
+ * @param {string} token
+ * @returns {string}
+ */
+export function buildRemoteSubtitleUrl (baseUrl, episodeId, subIndex, token) {
+  const base = normalizeServerUrl(baseUrl)
+  const id = encodeURIComponent(String(episodeId || '').trim())
+  const idx = Number(subIndex)
+  const tok = encodeURIComponent(String(token || '').trim())
+  if (!base || !id || !Number.isInteger(idx) || idx < 0 || !tok) return ''
+  return `${base}/remote/v1/stream/${id}/subtitles/${idx}?token=${tok}`
+}
+
+/**
+ * Build a JSON request body for `POST /remote/v1/downloads`.
+ * Supports both:
+ * - Specific release hand-over (magnet, torrent URL, base64 `.torrent`, hash, NZB URL, fileIndexHints)
+ * - Auto-pick episode hand-over (`anilistId` + `episode`, letting Shiru PC or `anime-release-index` pick the best release).
+ *
+ * @param {{
+ *   media?: any,
+ *   anilistId?: number,
+ *   episode?: number | null,
+ *   title?: string,
+ *   result?: any,
+ *   payloadId?: string | Uint8Array | null,
+ *   payloadBase64?: string | null,
+ *   route?: 'torrent' | 'nzb' | 'auto',
+ *   served?: { episodes?: number[], opts?: any } | null
+ * }} input
+ */
+export function buildRemoteDownloadPayload ({ media = null, anilistId = null, episode = null, title = '', result = null, payloadId = null, payloadBase64 = null, route = 'auto', served = null } = {}) {
+  const id = Number(anilistId ?? media?.id)
+  const ep = episode != null && Number.isFinite(Number(episode)) ? Number(episode) : null
+  const showTitle = String(
+    title ||
+    media?.title?.userPreferred ||
+    media?.title?.english ||
+    media?.title?.romaji ||
+    ''
+  ).trim()
+
+  const payload = {
+    ...(Number.isSafeInteger(id) && id > 0 ? { anilistId: id } : {}),
+    ...(ep != null && ep >= 0 ? { episode: ep } : {}),
+    ...(showTitle ? { title: showTitle } : {}),
+    route: route === 'nzb' || route === 'torrent' ? route : 'auto'
+  }
+
+  if (result && typeof result === 'object') {
+    const hash = String(result.hash || '').trim().toLowerCase()
+    if (/^[a-f0-9]{40}$/.test(hash)) payload.hash = hash
+    const releaseName = String(result.title || result.name || '').trim()
+    if (releaseName) payload.releaseName = releaseName
+    if (typeof result.nzbUrl === 'string' && /^https?:\/\//i.test(result.nzbUrl)) {
+      payload.nzbUrl = result.nzbUrl
+    }
+    if (typeof result.link === 'string') {
+      if (/^magnet:/i.test(result.link)) payload.magnet = result.link
+      else if (/^https?:\/\//i.test(result.link)) payload.torrentUrl = result.link
+    }
+  }
+
+  if (typeof payloadId === 'string') {
+    if (/^magnet:/i.test(payloadId)) payload.magnet = payloadId
+    else if (/^https?:\/\//i.test(payloadId)) payload.torrentUrl = payloadId
+  }
+  if (typeof payloadBase64 === 'string' && payloadBase64.trim()) {
+    payload.torrentBase64 = payloadBase64.trim()
+  }
+
+  if (Array.isArray(served?.episodes) && served.episodes.length) {
+    payload.episodes = served.episodes.map(Number).filter((n) => Number.isFinite(n) && n >= 0)
+  }
+  if (Array.isArray(served?.opts?.fileIndexHints) && served.opts.fileIndexHints.length) {
+    payload.fileIndexHints = served.opts.fileIndexHints
+  }
+  if (served?.opts?.extrasTarget) {
+    payload.extrasTarget = true
+    if (served.opts.extrasKind) payload.extrasKind = served.opts.extrasKind
+  }
+  if (Number.isFinite(Number(served?.opts?.seasonHint)) && Number(served.opts.seasonHint) > 0) {
+    payload.seasonHint = Number(served.opts.seasonHint)
+  }
+
+  return payload
+}
+
+/**
+ * Whether a remote episode entry covers `episode` (direct match or multi-episode `span`).
+ * @param {{ episode?: number, span?: { first?: number, last?: number } | null }} entry
+ * @param {number} episode
+ * @returns {boolean}
+ */
+export function remoteEpisodeMatches (entry, episode) {
+  const ep = Number(episode)
+  if (!entry || !Number.isFinite(ep) || ep < 0) return false
+  if (Number(entry.episode) === ep) return true
+  const first = Number(entry.span?.first)
+  const last = Number(entry.span?.last)
+  if (Number.isFinite(first) && Number.isFinite(last) && ep >= first && ep <= last) return true
+  return false
+}
+
+/**
+ * Group remote library episodes by AniList media ID.
+ * @param {Array<any>} episodes
+ * @returns {Map<number, Array<any>>}
+ */
+export function indexRemoteEpisodesByMedia (episodes = []) {
+  /** @type {Map<number, Array<any>>} */
+  const map = new Map()
+  for (const ep of episodes || []) {
+    const id = Number(ep?.anilistId)
+    if (!Number.isSafeInteger(id) || id <= 0) continue
+    let list = map.get(id)
+    if (!list) {
+      list = []
+      map.set(id, list)
+    }
+    list.push(ep)
+  }
+  for (const list of map.values()) {
+    list.sort((a, b) => (Number(a.episode) || 0) - (Number(b.episode) || 0) || (Number(b.mtime) || 0) - (Number(a.mtime) || 0))
+  }
+  return map
+}
+
+/**
+ * Find the best matching remote episode for `(anilistId, episode)`.
+ * Prefers exact episode match over a multi-episode span, and newest `mtime` on ties.
+ * @param {Array<any>} episodes
+ * @param {number} anilistId
+ * @param {number} episode
+ * @returns {any | null}
+ */
+export function findRemoteEpisode (episodes, anilistId, episode) {
+  const id = Number(anilistId)
+  const ep = Number(episode)
+  if (!Number.isSafeInteger(id) || id <= 0 || !Number.isFinite(ep) || ep < 0) return null
+  const hits = (episodes || []).filter((e) => Number(e?.anilistId) === id && remoteEpisodeMatches(e, ep))
+  if (!hits.length) return null
+  hits.sort((a, b) => {
+    const aExact = Number(a.episode) === ep && !a.span ? 0 : 1
+    const bExact = Number(b.episode) === ep && !b.span ? 0 : 1
+    if (aExact !== bExact) return aExact - bExact
+    return (Number(b.mtime) || 0) - (Number(a.mtime) || 0)
+  })
+  return hits[0]
+}

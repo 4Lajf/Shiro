@@ -13,6 +13,8 @@
   import { overridesPanelOpen, overridesFocusId } from '@/modules/seasonal/overridesPanel.js'
   import { openWindow } from '@/modules/lib/dpadNavigate.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { remoteServerEnabled, remoteEpisodesByMedia, tryPlayRemoteEpisode, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
+  import { buildRemoteDownloadPayload } from '@/modules/remoteServer/protocol.js'
   import Debug from 'debug'
   import { loadedTorrent, stagingTorrents, seedingTorrents, completedTorrents, untrackMany } from '@/modules/torrent.js'
   import { declineGrabs } from '@/modules/seasonal/grab/client.js'
@@ -559,6 +561,7 @@
   function handlePlay (card) {
     if (!card?.media || card.media.unlinked) return
     const episode = nextPlayEpisode(card)
+    if (tryPlayRemoteEpisode(card.media, episode)) return
     // Resume (force=false) when the episode is already available: a real on-disk file, or a torrent Shiru already knows about
     // (staging/seeding/completed; see `card.torrentEpisodes`), which playAnime resolves through findInCurrent or getHash. Force
     // straight to search only for a genuinely missing "next needed" episode.
@@ -570,6 +573,10 @@
     const episode = nextDownloadEpisode(card)
     if (!episode) {
       toast.info('No missing episodes', { duration: 5000 })
+      return
+    }
+    if (SUPPORTS.isTV && remoteServerEnabled.value) {
+      sendDownloadToRemote(buildRemoteDownloadPayload({ media: card.media, episode }))
       return
     }
     playAnime(card.media, episode, true)

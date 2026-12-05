@@ -23,6 +23,8 @@
   import { showMenuRows } from '@/modules/seasonal/showMenuRows.js'
   import { effectivePreferredGroup, clearGroup, groupAffinityVersion } from '@/modules/seasonal/grab/groupAffinity.js'
   import { SUPPORTS } from '@/modules/support.js'
+  import { remoteServerEnabled, remoteServerLabel, sendDownloadToRemote } from '@/modules/remoteServer/client.js'
+  import { buildRemoteDownloadPayload } from '@/modules/remoteServer/protocol.js'
 
   /** @type {import('@/modules/seasonal/types.js').MissedCard & { targetEpisode?: number | null }} */
   export let card
@@ -234,6 +236,10 @@
     try { signedInNow = !!Helper.hasList() } catch { signedInNow = true }
     const ep = showMenuRows({ behindEpisode: grabTargetEp, latestAired: card?.latestAired, behind: behindCount, signedIn: signedInNow }).downloadEpisode
     if (ep == null || !media?.id) return false
+    if (SUPPORTS.isTV && remoteServerEnabled.value) {
+      close()
+      return sendDownloadToRemote(buildRemoteDownloadPayload({ media, episode: ep }))
+    }
     // Signed out the show is on no list: the app's stored data of the show goes with the request (grab/client.js `grabShow`).
     return runGrab(() => grabShow({ anilistId: media.id, episode: ep, media }), `Episode ${ep} queued`)
   }
@@ -312,18 +318,21 @@
         <span class='menu-item-text'>{rows.openEpisode != null ? `Play episode ${rows.openEpisode}` : 'Play the best one'}</span>
         {#if rows.play.why}<span class='menu-gesture'>{rows.play.why}</span>{:else if gestures.play}<span class='menu-gesture'>{gestures.play}</span>{/if}
       </button>
-      <!-- An Android TV streams and keeps nothing (owner rule R528, review of 4 Dec): it offers no downloads. -->
-      {#if !SUPPORTS.isTV}
+      <!-- An Android TV streams and keeps nothing locally (owner rule R528); when a remote server is paired (item 2.51),
+           it offers sending the download there. -->
+      {#if !SUPPORTS.isTV || $remoteServerEnabled}
         <button type='button' class='card-menu-item' on:click={downloadBest} disabled={grabbing || rows.download.off}>
           <Download size='1.8rem' class='menu-icon' />
-          <span class='menu-item-text'>{rows.downloadEpisode != null ? `Download episode ${rows.downloadEpisode}` : 'Download the best one'}</span>
-          {#if rows.download.why}<span class='menu-gesture'>{rows.download.why}</span>{:else if gestures.download}<span class='menu-gesture'>{gestures.download}</span>{/if}
+          <span class='menu-item-text'>{SUPPORTS.isTV ? (rows.downloadEpisode != null ? `Download episode ${rows.downloadEpisode} on ${$remoteServerLabel}` : `Download on ${$remoteServerLabel}`) : (rows.downloadEpisode != null ? `Download episode ${rows.downloadEpisode}` : 'Download the best one')}</span>
+          {#if rows.download.why}<span class='menu-gesture'>{rows.download.why}</span>{:else if !SUPPORTS.isTV && gestures.download}<span class='menu-gesture'>{gestures.download}</span>{/if}
         </button>
-        <button type='button' class='card-menu-item' on:click={downloadMissing} disabled={grabbing || rows.missing.off}>
-          <Download size='1.8rem' class='menu-icon' />
-          <span class='menu-item-text'>Download missing episodes</span>
-          {#if rows.missing.why}<span class='menu-gesture'>{rows.missing.why}</span>{/if}
-        </button>
+        {#if !SUPPORTS.isTV}
+          <button type='button' class='card-menu-item' on:click={downloadMissing} disabled={grabbing || rows.missing.off}>
+            <Download size='1.8rem' class='menu-icon' />
+            <span class='menu-item-text'>Download missing episodes</span>
+            {#if rows.missing.why}<span class='menu-gesture'>{rows.missing.why}</span>{/if}
+          </button>
+        {/if}
       {/if}
       <!-- A placeholder, back beside Play where it was until 10 Nov (owner 2026-11-13: "this would be opening the unoficial
            streams from other websites but isint implemented yet hence it should be a button placeholder disabled now"). Never

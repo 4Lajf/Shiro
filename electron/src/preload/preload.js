@@ -429,3 +429,23 @@ contextBridge.exposeInMainWorld('localIndex', {
     return () => ipcRenderer.removeListener('localIndex:buildRequest', handler)
   }
 })
+
+contextBridge.exposeInMainWorld('remoteHost', {
+  supported: true,
+  getStatus: () => ipcRenderer.invoke('remoteHost:getStatus'),
+  configure: (opts) => ipcRenderer.invoke('remoteHost:configure', opts),
+  regenerateToken: () => ipcRenderer.invoke('remoteHost:regenerateToken'),
+  createPairingCode: () => ipcRenderer.invoke('remoteHost:createPairingCode'),
+  syncLibrary: (snapshot) => ipcRenderer.invoke('remoteHost:syncLibrary', snapshot),
+  sendDownloadResult: (msg) => ipcRenderer.send('remoteHost:downloadResult', msg),
+  onStatus: (callback) => {
+    const handler = (_event, status) => callback(status)
+    ipcRenderer.on('remoteHost:status', handler)
+    return () => ipcRenderer.removeListener('remoteHost:status', handler)
+  },
+  onDownloadRequest: (callback) => {
+    const handler = (_event, req) => callback(req)
+    ipcRenderer.on('remoteHost:downloadRequest', handler)
+    return () => ipcRenderer.removeListener('remoteHost:downloadRequest', handler)
+  }
+})

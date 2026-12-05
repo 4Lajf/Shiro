@@ -165,6 +165,17 @@ const localIndexDefaults = {
   onProgress: () => noopVoid,
   onBuildRequest: () => noopVoid
 }
+const remoteHostDefaults = {
+  supported: false,
+  getStatus: async () => ({ supported: false, running: false, config: { enabled: false } }),
+  configure: async () => ({ supported: false, running: false, error: 'Desktop only' }),
+  regenerateToken: async () => ({ supported: false, running: false }),
+  createPairingCode: async () => ({ supported: false, running: false }),
+  syncLibrary: async () => false,
+  sendDownloadResult: noopVoid,
+  onStatus: () => noopVoid,
+  onDownloadRequest: () => noopVoid
+}
 /**
  * A system's bridge with every member the app calls: what the system does not expose is the stand-in from above (it does
  * nothing). The bridges were taken whole, so one member missing on one system was a call of `undefined`: on Android the
@@ -178,3 +189,4 @@ export const COMMON = filled(window.common, commonDefaults)
 export const ANDROID = filled(window.android, androidDefaults)
 export const ELECTRON = filled(window.electron, electronDefaults)
 export const LOCAL_INDEX = filled(window.localIndex, localIndexDefaults)
+export const REMOTE_HOST = filled(window.remoteHost, remoteHostDefaults)

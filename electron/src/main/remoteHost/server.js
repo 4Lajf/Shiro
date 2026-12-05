@@ -1,0 +1,806 @@
+/**
+ * Embedded Remote Companion HTTP server for Shiru PC (runs inside Electron's main process).
+ *
+ * Implements the shared `/remote/v1/...` protocol so an Android TV (or phone) running Shiru can:
+ * - Discover & pair with this PC (one-time 6-digit pairing code or Bearer token)
+ * - Send downloads to this PC's Shiru download engine (`POST /remote/v1/downloads`)
+ * - Browse saved library episodes & active downloads (`GET /remote/v1/library`)
+ * - Stream saved episodes back over LAN or Tailscale with full HTTP Range seeking (`GET /remote/v1/stream/{id}`)
+ * - Fetch sidecar subtitles (`.ass`, `.ssa`, `.srt`, `.vtt`) beside a saved episode (`GET /remote/v1/stream/{id}/subtitles/{index}`)
+ *
+ * Security invariants:
+ * - Zero unauthenticated access to library files, streams, or downloads (only `/remote/v1/info` and `/remote/v1/pair` are unauthenticated).
+ * - Constant-time token & pairing-code verification; pairing is single-use, 5-minute TTL, rate-limited per IP.
+ * - Filesystem paths are NEVER exposed in JSON responses and NEVER accepted from HTTP requests; files are addressed only by opaque IDs from the synced library snapshot.
+ */
+import http from 'node:http'
+import fs from 'node:fs'
+import { readdir, readFile, stat } from 'node:fs/promises'
+import path from 'node:path'
+import crypto from 'node:crypto'
+import os from 'node:os'
+import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls } from '../localIndex/network.js'
+
+const PROTOCOL_VERSION = 1
+const MAX_JSON_BODY_BYTES = 8 * 1024 * 1024
+const MAX_SIDECAR_SUB_BYTES = 25 * 1024 * 1024
+const PAIR_FAIL_WINDOW_MS = 5 * 60_000
+const PAIR_MAX_FAILS = 5
+
+const MIME_BY_EXT = Object.freeze({
+  '.mkv': 'video/x-matroska',
+  '.webm': 'video/webm',
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.avi': 'video/x-msvideo',
+  '.ts': 'video/mp2t',
+  '.m2ts': 'video/mp2t',
+  '.wmv': 'video/x-ms-wmv',
+  '.flv': 'video/x-flv'
+})
+
+const SUB_EXTS = new Set(['.ass', '.ssa', '.srt', '.vtt'])
+
+/** @param {string} filename */
+export function videoMimeType (filename) {
+  return MIME_BY_EXT[path.extname(String(filename || '')).toLowerCase()] || 'application/octet-stream'
+}
+
+/** Generate a strong URL-safe Bearer token. */
+export function generateRemoteToken () {
+  return `shiru-${crypto.randomBytes(18).toString('base64url')}`
+}
+
+/**
+ * Constant-time UTF-8 string comparison. Empty strings never match.
+ * @param {string} a
+ * @param {string} b
+ * @returns {boolean}
+ */
+export function constantTimeEqual (a, b) {
+  const sA = String(a || '')
+  const sB = String(b || '')
+  if (!sA || !sB) return false
+  const bufA = Buffer.from(sA, 'utf8')
+  const bufB = Buffer.from(sB, 'utf8')
+  if (bufA.length !== bufB.length) return false
+  return crypto.timingSafeEqual(bufA, bufB)
+}
+
+/** Stable opaque episode ID derived from a file path (never leaks the path itself). */
+export function episodeIdForPath (filePath) {
+  return crypto.createHash('sha256').update(String(filePath || '')).digest('hex').slice(0, 24)
+}
+
+/**
+ * Find sibling sidecar subtitle files next to a video file on disk.
+ * @param {string} videoPath
+ * @returns {Promise<Array<{ index: number, name: string, ext: string, path: string, size: number }>>}
+ */
+export async function listSiblingSubtitles (videoPath) {
+  const dir = path.dirname(videoPath)
+  const extVideo = path.extname(videoPath)
+  const stem = path.basename(videoPath, extVideo).toLowerCase()
+  let entries
+  try {
+    entries = await readdir(dir, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  const found = []
+  for (const ent of entries) {
+    if (!ent.isFile()) continue
+    const ext = path.extname(ent.name).toLowerCase()
+    if (!SUB_EXTS.has(ext)) continue
+    const subStem = path.basename(ent.name, ext).toLowerCase()
+    if (subStem === stem || subStem.startsWith(stem + '.') || subStem.startsWith(stem + ' ') || subStem.startsWith(stem + '_')) {
+      try {
+        const subPath = path.join(dir, ent.name)
+        const info = await stat(subPath)
+        if (!info.isFile() || info.size > MAX_SIDECAR_SUB_BYTES) continue
+        found.push({ name: ent.name, ext: ext.slice(1), path: subPath, size: info.size })
+      } catch {}
+    }
+  }
+  found.sort((a, b) => a.name.localeCompare(b.name))
+  return found.map((s, index) => ({ index, ...s }))
+}
+
+/**
+ * Validate and sanitize an incoming `POST /remote/v1/downloads` JSON payload.
+ * @param {any} raw
+ */
+export function sanitizeDownloadRequest (raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { error: 'JSON object body required' }
+  }
+  const anilistId = Number(raw.anilistId)
+  const hasMediaId = Number.isSafeInteger(anilistId) && anilistId > 0
+  const episodeNum = raw.episode != null && raw.episode !== '' ? Number(raw.episode) : null
+  const hasEpisode = episodeNum != null && Number.isInteger(episodeNum) && episodeNum >= 0 && episodeNum <= 100000
+
+  const magnet = typeof raw.magnet === 'string' && /^magnet:\?xt=urn:btih:/i.test(raw.magnet.trim())
+    ? raw.magnet.trim().slice(0, 8192)
+    : ''
+  const torrentUrl = typeof raw.torrentUrl === 'string' && /^https?:\/\/[^\s]{4,4096}$/i.test(raw.torrentUrl.trim())
+    ? raw.torrentUrl.trim()
+    : ''
+  const nzbUrl = typeof raw.nzbUrl === 'string' && /^https?:\/\/[^\s]{4,4096}$/i.test(raw.nzbUrl.trim())
+    ? raw.nzbUrl.trim()
+    : ''
+  const torrentBase64 = typeof raw.torrentBase64 === 'string' && /^[A-Za-z0-9+/=\r\n]{16,}$/.test(raw.torrentBase64.trim())
+    ? raw.torrentBase64.replace(/\s+/g, '')
+    : ''
+  const hash = typeof raw.hash === 'string' && /^[a-fA-F0-9]{40}$/.test(raw.hash.trim())
+    ? raw.hash.trim().toLowerCase()
+    : ''
+
+  const hasDirectSource = !!(magnet || torrentUrl || torrentBase64 || nzbUrl || hash)
+  if (!hasDirectSource && !(hasMediaId && hasEpisode)) {
+    return { error: 'Provide a magnet/torrentUrl/hash or both anilistId and episode' }
+  }
+
+  const route = raw.route === 'nzb' || raw.route === 'torrent' ? raw.route : 'auto'
+  const title = typeof raw.title === 'string' ? raw.title.trim().slice(0, 240) : ''
+  const releaseName = typeof raw.releaseName === 'string' ? raw.releaseName.trim().slice(0, 400) : ''
+  const episodes = Array.isArray(raw.episodes)
+    ? [...new Set(raw.episodes.map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 100000))].slice(0, 200)
+    : undefined
+  const fileIndexHints = Array.isArray(raw.fileIndexHints)
+    ? raw.fileIndexHints
+      .filter((h) => h && typeof h === 'object' && Number.isInteger(Number(h.index)) && Number(h.index) >= 0)
+      .slice(0, 64)
+      .map((h) => ({
+        index: Number(h.index),
+        ...(typeof h.path === 'string' ? { path: h.path.slice(0, 500) } : {}),
+        ...(typeof h.source === 'string' ? { source: h.source.slice(0, 40) } : {}),
+        ...(h.span && typeof h.span === 'object' ? { span: h.span } : {})
+      }))
+    : undefined
+
+  return {
+    payload: {
+      ...(hasMediaId ? { anilistId } : {}),
+      ...(hasEpisode ? { episode: episodeNum } : {}),
+      ...(title ? { title } : {}),
+      ...(releaseName ? { releaseName } : {}),
+      ...(magnet ? { magnet } : {}),
+      ...(torrentUrl ? { torrentUrl } : {}),
+      ...(torrentBase64 ? { torrentBase64 } : {}),
+      ...(nzbUrl ? { nzbUrl } : {}),
+      ...(hash ? { hash } : {}),
+      route,
+      ...(episodes?.length ? { episodes } : {}),
+      ...(fileIndexHints?.length ? { fileIndexHints } : {}),
+      ...(raw.extrasTarget === true ? { extrasTarget: true, ...(typeof raw.extrasKind === 'string' ? { extrasKind: raw.extrasKind.slice(0, 40) } : {}) } : {}),
+      ...(Number.isInteger(Number(raw.seasonHint)) && Number(raw.seasonHint) > 0 ? { seasonHint: Number(raw.seasonHint) } : {})
+    }
+  }
+}
+
+/**
+ * Create Shiru PC's embedded Remote Companion HTTP server.
+ * @param {{
+ *   port?: number,
+ *   exposeMode?: 'local' | 'tailscale' | 'lan',
+ *   serverName?: string,
+ *   token?: string,
+ *   allowRemoteDelete?: boolean,
+ *   onDownloadRequest?: (payload: any) => Promise<{ ok: boolean, status?: string, message?: string, error?: string }>,
+ *   onDeleteEpisode?: (entry: { id: string, path: string, anilistId: number, episode: number }) => Promise<{ ok: boolean, error?: string }>,
+ *   detectNetwork?: () => ReturnType<typeof detectNetworkAddresses>,
+ *   nowFn?: () => number,
+ *   onStatusChange?: (status: any) => void,
+ *   log?: (...args: any[]) => void
+ * }} [opts]
+ */
+export function createRemoteHostServer (opts = {}) {
+  let port = sanitizePort(opts.port, 8789)
+  let exposeMode = sanitizeExposeMode(opts.exposeMode || 'lan')
+  let serverName = String(opts.serverName || os.hostname() || 'Shiru PC').trim().slice(0, 80)
+  let token = String(opts.token || '').trim() || generateRemoteToken()
+  let allowRemoteDelete = opts.allowRemoteDelete === true
+
+  const detectNetwork = opts.detectNetwork || detectNetworkAddresses
+  const nowFn = opts.nowFn || (() => Date.now())
+  const log = opts.log || (() => {})
+
+  let running = false
+  let boundPort = port
+  let portInUse = false
+  let lastError = null
+  /** @type {http.Server[]} */
+  let servers = []
+  let tailscaleServer = null
+  let attachedTailscaleIp = null
+  let tailscaleWatchTimer = null
+
+  /** @type {{ code: string, expiresAt: number } | null} */
+  let activePairing = null
+  /** @type {Map<string, { count: number, resetAt: number }>} */
+  const pairFailures = new Map()
+
+  /** @type {Map<string, { id: string, path: string, anilistId: number, episode: number, span: any, name: string, size: number, mtime: number, mimeType: string }>} */
+  let episodesById = new Map()
+  /** @type {Array<{ id: string, anilistId: number | null, episode: number | null, name: string, hash: string, progress: number, status: string, speed: number }>} */
+  let activeDownloads = []
+  let libraryUpdatedAt = 0
+
+  function getActivePairingCode () {
+    if (!activePairing) return null
+    if (nowFn() >= activePairing.expiresAt) {
+      activePairing = null
+      return null
+    }
+    return { ...activePairing }
+  }
+
+  function createPairingCode (ttlMs = 5 * 60_000) {
+    const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0')
+    activePairing = { code, expiresAt: nowFn() + Math.max(30_000, Number(ttlMs) || 300_000) }
+    emitStatus()
+    return { ...activePairing }
+  }
+
+  function clearPairingCode () {
+    activePairing = null
+    emitStatus()
+  }
+
+  function setToken (nextToken) {
+    token = String(nextToken || '').trim() || generateRemoteToken()
+    activePairing = null
+    emitStatus()
+    return token
+  }
+
+  /**
+   * Replace the authorized library & download snapshot synced from the desktop renderer.
+   * @param {{ episodes?: Array<any>, activeDownloads?: Array<any> }} snapshot
+   */
+  function setLibrarySnapshot (snapshot = {}) {
+    const nextMap = new Map()
+    for (const raw of snapshot.episodes || []) {
+      const filePath = typeof raw?.path === 'string' ? raw.path.trim() : ''
+      const anilistId = Number(raw?.anilistId ?? raw?.mediaId)
+      const episode = Number(raw?.episode)
+      if (!filePath || !Number.isSafeInteger(anilistId) || anilistId <= 0 || !Number.isFinite(episode) || episode < 0) continue
+      const ext = path.extname(filePath).toLowerCase()
+      if (!(ext in MIME_BY_EXT)) continue
+      const id = episodeIdForPath(filePath)
+      const name = path.basename(filePath)
+      const span = raw?.span && Number.isFinite(Number(raw.span.first)) && Number.isFinite(Number(raw.span.last))
+        ? { first: Number(raw.span.first), last: Number(raw.span.last) }
+        : null
+      nextMap.set(id, {
+        id,
+        path: filePath,
+        anilistId,
+        episode,
+        span,
+        name,
+        size: Math.max(0, Number(raw?.size) || 0),
+        mtime: Math.max(0, Number(raw?.mtime) || 0),
+        mimeType: videoMimeType(name)
+      })
+    }
+    episodesById = nextMap
+    activeDownloads = Array.isArray(snapshot.activeDownloads)
+      ? snapshot.activeDownloads.slice(0, 200).map((d) => ({
+          id: String(d?.hash || d?.id || ''),
+          anilistId: Number.isSafeInteger(Number(d?.anilistId)) ? Number(d.anilistId) : null,
+          episode: Number.isFinite(Number(d?.episode)) ? Number(d.episode) : null,
+          name: String(d?.name || '').slice(0, 300),
+          hash: String(d?.hash || '').toLowerCase(),
+          progress: Math.min(1, Math.max(0, Number(d?.progress) || 0)),
+          status: String(d?.status || 'downloading').slice(0, 40),
+          speed: Math.max(0, Number(d?.speed) || 0)
+        }))
+      : []
+    libraryUpdatedAt = nowFn()
+  }
+
+  function getStatus () {
+    const net = detectNetwork()
+    const tailscaleAttached = exposeMode === 'lan'
+      ? (running && !!net.tailscaleIp)
+      : (running && exposeMode === 'tailscale' && !!attachedTailscaleIp && attachedTailscaleIp === net.tailscaleIp)
+    const urls = buildServerUrls({
+      port: running ? boundPort : port,
+      tailscaleIp: net.tailscaleIp,
+      lanIp: net.lanIp,
+      exposeMode,
+      tailscaleAttached
+    })
+    return {
+      running,
+      port: running ? boundPort : port,
+      exposeMode,
+      serverName,
+      token,
+      allowRemoteDelete,
+      localUrl: urls.localUrl,
+      tailscaleIp: net.tailscaleIp,
+      tailscaleInterface: net.tailscaleInterface,
+      tailscaleUrl: net.tailscaleIp ? `http://${net.tailscaleIp}:${running ? boundPort : port}` : null,
+      tailscaleAttached,
+      lanIp: net.lanIp,
+      lanUrl: urls.lanUrl,
+      pairing: getActivePairingCode(),
+      episodesCount: episodesById.size,
+      activeDownloadsCount: activeDownloads.length,
+      portInUse,
+      lastError
+    }
+  }
+
+  function emitStatus () {
+    try { opts.onStatusChange?.(getStatus()) } catch {}
+  }
+
+  function setCorsHeaders (req, res) {
+    const origin = req.headers.origin
+    res.setHeader('Access-Control-Allow-Origin', origin || '*')
+    if (origin) res.setHeader('Vary', 'Origin')
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, DELETE, OPTIONS')
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type')
+    res.setHeader('Access-Control-Allow-Private-Network', 'true')
+    res.setHeader('Referrer-Policy', 'no-referrer')
+    res.setHeader('Cache-Control', 'no-store')
+  }
+
+  function sendJson (req, res, statusCode, body) {
+    setCorsHeaders(req, res)
+    const json = JSON.stringify(body)
+    res.writeHead(statusCode, {
+      'content-type': 'application/json; charset=utf-8',
+      'content-length': Buffer.byteLength(json)
+    })
+    if (req.method === 'HEAD') res.end()
+    else res.end(json)
+  }
+
+  function extractToken (req, urlObj, allowQueryToken = false) {
+    const auth = String(req.headers.authorization || '').trim()
+    if (/^Bearer\s+/i.test(auth)) return auth.replace(/^Bearer\s+/i, '').trim()
+    if (allowQueryToken) {
+      const q = urlObj.searchParams.get('token')
+      if (q) return q.trim()
+    }
+    return ''
+  }
+
+  function isAuthorized (req, urlObj, allowQueryToken = false) {
+    const provided = extractToken(req, urlObj, allowQueryToken)
+    return constantTimeEqual(provided, token)
+  }
+
+  function readJsonBody (req) {
+    return new Promise((resolve, reject) => {
+      const chunks = []
+      let total = 0
+      req.on('data', (chunk) => {
+        total += chunk.length
+        if (total > MAX_JSON_BODY_BYTES) {
+          const err = new Error('Payload too large')
+          err.status = 413
+          req.destroy()
+          reject(err)
+          return
+        }
+        chunks.push(chunk)
+      })
+      req.on('end', () => {
+        if (!chunks.length) return resolve({})
+        try {
+          resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+        } catch {
+          const err = new Error('Invalid JSON body')
+          err.status = 400
+          reject(err)
+        }
+      })
+      req.on('error', (err) => reject(err))
+    })
+  }
+
+  async function serveStream (req, res, entry) {
+    let info
+    try {
+      info = await stat(entry.path)
+      if (!info.isFile()) return sendJson(req, res, 404, { ok: false, error: 'File no longer available' })
+    } catch {
+      return sendJson(req, res, 404, { ok: false, error: 'File no longer available' })
+    }
+
+    const total = info.size
+    const rangeHeader = req.headers.range
+    let start = 0
+    let end = total > 0 ? total - 1 : 0
+    let statusCode = 200
+
+    setCorsHeaders(req, res)
+    res.setHeader('Accept-Ranges', 'bytes')
+    res.setHeader('Content-Type', entry.mimeType)
+    res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(entry.name)}`)
+
+    if (rangeHeader && total > 0) {
+      const match = /^bytes=(\d*)-(\d*)$/i.exec(String(rangeHeader).trim())
+      if (!match || (!match[1] && !match[2])) {
+        res.writeHead(416, { 'Content-Range': `bytes */${total}` })
+        res.end()
+        return
+      }
+      if (!match[1]) {
+        const suffix = Number(match[2])
+        if (!Number.isFinite(suffix) || suffix <= 0) {
+          res.writeHead(416, { 'Content-Range': `bytes */${total}` })
+          res.end()
+          return
+        }
+        start = Math.max(0, total - suffix)
+        end = total - 1
+      } else {
+        start = Number(match[1])
+        end = match[2] ? Math.min(total - 1, Number(match[2])) : total - 1
+        if (!Number.isFinite(start) || !Number.isFinite(end) || start >= total || start > end) {
+          res.writeHead(416, { 'Content-Range': `bytes */${total}` })
+          res.end()
+          return
+        }
+      }
+      statusCode = 206
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`)
+    }
+
+    const length = total > 0 ? (end - start + 1) : 0
+    res.setHeader('Content-Length', String(length))
+    res.writeHead(statusCode)
+    if (req.method === 'HEAD' || length === 0) {
+      res.end()
+      return
+    }
+
+    const rs = fs.createReadStream(entry.path, { start, end })
+    const cleanup = () => { try { rs.destroy() } catch {} }
+    req.on('close', cleanup)
+    res.on('close', cleanup)
+    rs.on('error', () => {
+      cleanup()
+      if (!res.headersSent) res.writeHead(500)
+      try { res.end() } catch {}
+    })
+    rs.pipe(res)
+  }
+
+  async function handleRequest (req, res) {
+    try {
+      setCorsHeaders(req, res)
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204)
+        res.end()
+        return
+      }
+
+      const urlObj = new URL(req.url || '/', 'http://127.0.0.1')
+      const parts = urlObj.pathname.split('/').filter(Boolean)
+
+      if (parts[0] !== 'remote' || parts[1] !== 'v1') {
+        return sendJson(req, res, 404, { ok: false, error: 'not found' })
+      }
+
+      // 1. Unauthenticated discovery / info
+      if ((req.method === 'GET' || req.method === 'HEAD') && parts.length === 3 && parts[2] === 'info') {
+        return sendJson(req, res, 200, {
+          ok: true,
+          protocol: PROTOCOL_VERSION,
+          serverKind: 'shiru-pc',
+          serverName,
+          capabilities: {
+            download: typeof opts.onDownloadRequest === 'function',
+            stream: true,
+            pairing: true,
+            delete: allowRemoteDelete && typeof opts.onDeleteEpisode === 'function'
+          }
+        })
+      }
+
+      // 2. Unauthenticated one-time 6-digit pairing exchange
+      if (req.method === 'POST' && parts.length === 3 && parts[2] === 'pair') {
+        const clientKey = String(req.socket?.remoteAddress || 'unknown')
+        const now = nowFn()
+        const rec = pairFailures.get(clientKey)
+        if (rec && now < rec.resetAt && rec.count >= PAIR_MAX_FAILS) {
+          return sendJson(req, res, 429, { ok: false, error: 'Too many pairing attempts. Try again in a few minutes.' })
+        }
+        const body = await readJsonBody(req)
+        const supplied = String(body?.code || '').replace(/\s+/g, '')
+        const current = getActivePairingCode()
+        if (!current || !constantTimeEqual(supplied, current.code)) {
+          const next = rec && now < rec.resetAt
+            ? { count: rec.count + 1, resetAt: rec.resetAt }
+            : { count: 1, resetAt: now + PAIR_FAIL_WINDOW_MS }
+          pairFailures.set(clientKey, next)
+          return sendJson(req, res, 401, { ok: false, error: 'Invalid or expired pairing code.' })
+        }
+        activePairing = null
+        pairFailures.delete(clientKey)
+        emitStatus()
+        return sendJson(req, res, 200, {
+          ok: true,
+          protocol: PROTOCOL_VERSION,
+          serverKind: 'shiru-pc',
+          serverName,
+          token
+        })
+      }
+
+      // 3. Stream & subtitle routes (accept Bearer header OR ?token= for HTML5 <video>)
+      if ((req.method === 'GET' || req.method === 'HEAD') && parts[2] === 'stream' && parts[3]) {
+        if (!isAuthorized(req, urlObj, true)) {
+          return sendJson(req, res, 401, { ok: false, error: 'Unauthorized' })
+        }
+        const entry = episodesById.get(parts[3])
+        if (!entry) return sendJson(req, res, 404, { ok: false, error: 'Episode not found' })
+
+        if (parts.length === 4) {
+          return await serveStream(req, res, entry)
+        }
+        if (parts.length === 6 && parts[4] === 'subtitles') {
+          const idx = Number(parts[5])
+          if (!Number.isInteger(idx) || idx < 0) return sendJson(req, res, 400, { ok: false, error: 'Invalid subtitle index' })
+          const subs = await listSiblingSubtitles(entry.path)
+          const sub = subs[idx]
+          if (!sub) return sendJson(req, res, 404, { ok: false, error: 'Subtitle not found' })
+          const buf = await readFile(sub.path)
+          setCorsHeaders(req, res)
+          res.writeHead(200, {
+            'content-type': 'text/plain; charset=utf-8',
+            'content-length': buf.length
+          })
+          if (req.method === 'HEAD') res.end()
+          else res.end(buf)
+          return
+        }
+        return sendJson(req, res, 404, { ok: false, error: 'not found' })
+      }
+
+      // 4. All other endpoints require Authorization: Bearer <token>
+      if (!isAuthorized(req, urlObj, false)) {
+        return sendJson(req, res, 401, { ok: false, error: 'Unauthorized' })
+      }
+
+      if ((req.method === 'GET' || req.method === 'HEAD') && parts.length === 3 && parts[2] === 'status') {
+        return sendJson(req, res, 200, {
+          ok: true,
+          protocol: PROTOCOL_VERSION,
+          serverKind: 'shiru-pc',
+          serverName,
+          capabilities: {
+            download: typeof opts.onDownloadRequest === 'function',
+            stream: true,
+            pairing: true,
+            delete: allowRemoteDelete && typeof opts.onDeleteEpisode === 'function'
+          },
+          counts: {
+            episodes: episodesById.size,
+            activeDownloads: activeDownloads.length
+          },
+          updatedAt: libraryUpdatedAt
+        })
+      }
+
+      if ((req.method === 'GET' || req.method === 'HEAD') && parts.length === 3 && parts[2] === 'library') {
+        const filterId = Number(urlObj.searchParams.get('anilistId'))
+        const hasFilter = Number.isSafeInteger(filterId) && filterId > 0
+        const episodes = []
+        for (const entry of episodesById.values()) {
+          if (hasFilter && entry.anilistId !== filterId) continue
+          const subs = await listSiblingSubtitles(entry.path)
+          episodes.push({
+            id: entry.id,
+            anilistId: entry.anilistId,
+            episode: entry.episode,
+            ...(entry.span ? { span: entry.span } : {}),
+            name: entry.name,
+            size: entry.size,
+            mtime: entry.mtime,
+            mimeType: entry.mimeType,
+            subtitles: subs.map((s) => ({ index: s.index, name: s.name, ext: s.ext }))
+          })
+        }
+        episodes.sort((a, b) => a.anilistId - b.anilistId || a.episode - b.episode)
+        const downloads = hasFilter
+          ? activeDownloads.filter((d) => d.anilistId === filterId)
+          : activeDownloads
+        return sendJson(req, res, 200, {
+          ok: true,
+          updatedAt: libraryUpdatedAt,
+          episodes,
+          activeDownloads: downloads
+        })
+      }
+
+      if (req.method === 'POST' && parts.length === 3 && parts[2] === 'downloads') {
+        if (typeof opts.onDownloadRequest !== 'function') {
+          return sendJson(req, res, 501, { ok: false, error: 'Remote downloads are not wired on this host' })
+        }
+        const body = await readJsonBody(req)
+        const checked = sanitizeDownloadRequest(body)
+        if (checked.error) return sendJson(req, res, 400, { ok: false, error: checked.error })
+        const result = await opts.onDownloadRequest(checked.payload)
+        if (!result?.ok) {
+          return sendJson(req, res, result?.statusCode || 422, {
+            ok: false,
+            error: result?.error || 'Could not queue download on host'
+          })
+        }
+        return sendJson(req, res, 202, {
+          ok: true,
+          status: result.status || 'queued',
+          ...(result.message ? { message: result.message } : {})
+        })
+      }
+
+      if (req.method === 'DELETE' && parts.length === 4 && parts[2] === 'library') {
+        if (!allowRemoteDelete || typeof opts.onDeleteEpisode !== 'function') {
+          return sendJson(req, res, 403, { ok: false, error: 'Remote delete is disabled on this host' })
+        }
+        const entry = episodesById.get(parts[3])
+        if (!entry) return sendJson(req, res, 404, { ok: false, error: 'Episode not found' })
+        const resDel = await opts.onDeleteEpisode(entry)
+        if (!resDel?.ok) return sendJson(req, res, 500, { ok: false, error: resDel?.error || 'Delete failed' })
+        episodesById.delete(parts[3])
+        return sendJson(req, res, 200, { ok: true })
+      }
+
+      return sendJson(req, res, 404, { ok: false, error: 'not found' })
+    } catch (err) {
+      const code = Number(err?.status) || 500
+      return sendJson(req, res, code, { ok: false, error: String(err?.message || err) })
+    }
+  }
+
+  function listenOn (bindHost, targetPort) {
+    return new Promise((resolve, reject) => {
+      const srv = http.createServer(handleRequest)
+      const onError = (err) => {
+        srv.removeListener('listening', onListening)
+        reject(err)
+      }
+      const onListening = () => {
+        srv.removeListener('error', onError)
+        const addr = srv.address()
+        resolve({ server: srv, port: typeof addr === 'object' && addr ? addr.port : targetPort })
+      }
+      srv.once('error', onError)
+      srv.once('listening', onListening)
+      srv.listen(targetPort, bindHost)
+    })
+  }
+
+  async function closeServer (srv) {
+    if (!srv) return
+    await new Promise((resolve) => {
+      try {
+        srv.close(() => resolve())
+        srv.closeAllConnections?.()
+      } catch {
+        resolve()
+      }
+    })
+  }
+
+  async function syncTailscaleListener () {
+    if (!running || exposeMode !== 'tailscale') return
+    const { tailscaleIp } = detectNetwork()
+    if (tailscaleIp && attachedTailscaleIp === tailscaleIp && tailscaleServer) return
+    if (tailscaleServer) {
+      const old = tailscaleServer
+      tailscaleServer = null
+      attachedTailscaleIp = null
+      servers = servers.filter((s) => s !== old)
+      await closeServer(old)
+    }
+    if (tailscaleIp) {
+      try {
+        const res = await listenOn(tailscaleIp, boundPort)
+        tailscaleServer = res.server
+        attachedTailscaleIp = tailscaleIp
+        servers.push(res.server)
+        log(`attached Tailscale listener on http://${tailscaleIp}:${boundPort}`)
+        emitStatus()
+      } catch (err) {
+        log(`could not bind Tailscale IP ${tailscaleIp}:${boundPort}:`, err?.message || err)
+      }
+    }
+  }
+
+  async function start (overrides = {}) {
+    if (overrides.port !== undefined) port = sanitizePort(overrides.port, port)
+    if (overrides.exposeMode !== undefined) exposeMode = sanitizeExposeMode(overrides.exposeMode)
+    if (typeof overrides.serverName === 'string' && overrides.serverName.trim()) {
+      serverName = overrides.serverName.trim().slice(0, 80)
+    }
+    if (typeof overrides.token === 'string' && overrides.token.trim()) token = overrides.token.trim()
+    if (typeof overrides.allowRemoteDelete === 'boolean') allowRemoteDelete = overrides.allowRemoteDelete
+
+    if (running) await stop()
+    portInUse = false
+    lastError = null
+
+    try {
+      if (exposeMode === 'lan') {
+        const res = await listenOn('0.0.0.0', port)
+        servers = [res.server]
+        boundPort = res.port
+      } else {
+        const local = await listenOn('127.0.0.1', port)
+        servers = [local.server]
+        boundPort = local.port
+        if (exposeMode === 'tailscale') {
+          const { tailscaleIp } = detectNetwork()
+          if (tailscaleIp) {
+            try {
+              const ts = await listenOn(tailscaleIp, boundPort)
+              tailscaleServer = ts.server
+              attachedTailscaleIp = tailscaleIp
+              servers.push(ts.server)
+            } catch (err) {
+              log(`Tailscale bind skipped (${tailscaleIp}:${boundPort}):`, err?.message || err)
+            }
+          }
+          tailscaleWatchTimer = setInterval(() => { syncTailscaleListener().catch(() => {}) }, 30_000)
+          tailscaleWatchTimer.unref?.()
+        }
+      }
+      running = true
+      emitStatus()
+      return getStatus()
+    } catch (err) {
+      for (const s of servers) await closeServer(s)
+      servers = []
+      tailscaleServer = null
+      attachedTailscaleIp = null
+      running = false
+      if (err?.code === 'EADDRINUSE') {
+        portInUse = true
+        lastError = `Port ${port} is already in use by another process.`
+      } else {
+        lastError = String(err?.message || err)
+      }
+      emitStatus()
+      throw err
+    }
+  }
+
+  async function stop () {
+    running = false
+    if (tailscaleWatchTimer) { clearInterval(tailscaleWatchTimer); tailscaleWatchTimer = null }
+    const active = servers
+    servers = []
+    tailscaleServer = null
+    attachedTailscaleIp = null
+    for (const s of active) await closeServer(s)
+    emitStatus()
+  }
+
+  async function destroy () {
+    activePairing = null
+    pairFailures.clear()
+    await stop()
+  }
+
+  return {
+    start,
+    stop,
+    destroy,
+    getStatus,
+    setToken,
+    createPairingCode,
+    clearPairingCode,
+    setLibrarySnapshot,
+    syncTailscaleListener
+  }
+}

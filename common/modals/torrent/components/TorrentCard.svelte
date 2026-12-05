@@ -9,6 +9,7 @@
   import { COMMON } from '@/modules/bridge.js'
   import { malDubs } from '@/modules/anime/animedubs.js'
   import { settings } from '@/modules/settings.js'
+  import { remoteServerEnabled, remoteServerLabel } from '@/modules/remoteServer/client.js'
   import { packOnlyLine, PACK_WHOLE_SIZE } from '@/modules/seasonal/grab/packWords.js'
   import ProgramFilesNote from './ProgramFilesNote.svelte'
   import { toast } from 'svelte-sonner'
@@ -732,17 +733,18 @@
         <span class='menu-gesture'>not available yet</span>
       </button>
       <div class='menu-sep' />
-      <!-- An Android TV offers no downloads (owner rule R528, review of 4 Dec). -->
-      {#if hasTorrent && !SUPPORTS.isTV}
+      <!-- An Android TV offers no local downloads (owner rule R528, review of 4 Dec); when paired with a PC or custom server (item 2.51),
+           the menu offers offloading the download there. -->
+      {#if hasTorrent && (!SUPPORTS.isTV || $remoteServerEnabled)}
         <button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => queue?.(result, 'torrent'))}>
-          <span class='menu-item-text'>Download (torrent)</span>
-          {#if clickAction === 'download' && defaultRoute === 'torrent'}<span class='menu-gesture'>default</span>{/if}
+          <span class='menu-item-text'>{SUPPORTS.isTV ? `Download on ${$remoteServerLabel}` : 'Download (torrent)'}</span>
+          {#if !SUPPORTS.isTV && clickAction === 'download' && defaultRoute === 'torrent'}<span class='menu-gesture'>default</span>{/if}
         </button>
       {/if}
-      {#if hasNzb && !SUPPORTS.isTV}
-        <button type='button' class='card-menu-item' role='menuitem' disabled={!usenetReady || !!blocked} title={usenetReady ? undefined : 'Set up Usenet in Settings → Seasonal'} on:click={() => fromMenu(() => queue?.(result, 'nzb'))}>
-          <span class='menu-item-text'>Download (Usenet)</span>
-          {#if !usenetReady}<span class='menu-gesture'>not set up</span>{:else if blocked}<span class='menu-gesture'>{blocked.label.charAt(0).toLowerCase() + blocked.label.slice(1)}</span>{:else if clickAction === 'download' && defaultRoute === 'nzb'}<span class='menu-gesture'>default</span>{/if}
+      {#if hasNzb && (!SUPPORTS.isTV || $remoteServerEnabled)}
+        <button type='button' class='card-menu-item' role='menuitem' disabled={!SUPPORTS.isTV && (!usenetReady || !!blocked)} title={!SUPPORTS.isTV && !usenetReady ? 'Set up Usenet in Settings → Seasonal' : undefined} on:click={() => fromMenu(() => queue?.(result, 'nzb'))}>
+          <span class='menu-item-text'>{SUPPORTS.isTV ? `Download on ${$remoteServerLabel} (Usenet)` : 'Download (Usenet)'}</span>
+          {#if !SUPPORTS.isTV}{#if !usenetReady}<span class='menu-gesture'>not set up</span>{:else if blocked}<span class='menu-gesture'>{blocked.label.charAt(0).toLowerCase() + blocked.label.slice(1)}</span>{:else if clickAction === 'download' && defaultRoute === 'nzb'}<span class='menu-gesture'>default</span>{/if}{/if}
         </button>
       {/if}
       {#if hasNzb && postOf(result) && media?.id && Number(episode) > 0}<button type='button' class='card-menu-item' role='menuitem' on:click={() => fromMenu(() => notThisPost({ post: postOf(result), mediaId: media.id, episode: Number(episode) }))}><span class='menu-item-text'>{NOT_THIS_POST}</span></button>{/if}

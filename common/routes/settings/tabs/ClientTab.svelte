@@ -9,6 +9,7 @@
   import ClampedNumber from '@/components/inputs/ClampedNumber.svelte'
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
   import LibraryFoldersSetting from '@/routes/settings/components/LibraryFoldersSetting.svelte'
+  import RemoteServerSettings from '@/routes/settings/components/RemoteServerSettings.svelte'
   import { loadedTorrent, completedTorrents, seedingTorrents, stagingTorrents } from '@/modules/torrent.js'
   import { SUPPORTS } from '@/modules/support.js'
   import { temporaryFolder } from '@/modules/downloadFolder.js'
@@ -89,6 +90,8 @@
 {#if !SUPPORTS.isAndroid}
   <LibraryFoldersSetting bind:settings />
 {/if}
+
+<RemoteServerSettings bind:settings />
 
 <h4 class='mb-10 font-weight-bold'>Connection</h4>
 <SettingCard title='Transfer speed limit' description='Highest download and upload speed. 0 is no limit.'>

@@ -1,0 +1,450 @@
+<script>
+  import { onMount, onDestroy } from 'svelte'
+  import { toast } from 'svelte-sonner'
+  import { Copy, Check, RefreshCw, KeyRound, Eye, EyeOff, Link2, Tv } from 'lucide-svelte'
+  import SettingCard from '@/routes/settings/components/SettingCard.svelte'
+  import SelectMenu from '@/components/SelectMenu.svelte'
+  import ClampedNumber from '@/components/inputs/ClampedNumber.svelte'
+  import { REMOTE_HOST } from '@/modules/bridge.js'
+  import { copyToClipboard } from '@/modules/lib/clipboard.js'
+  import {
+    remoteHostStatus,
+    refreshRemoteHostStatus,
+    configureRemoteHost,
+    createRemotePairingCode,
+    regenerateRemoteToken
+  } from '@/modules/remoteServer/hostBridge.js'
+  import {
+    remoteServerState,
+    pairWithRemoteServer,
+    testRemoteServerConnection,
+    refreshRemoteLibrary
+  } from '@/modules/remoteServer/client.js'
+  import { DEFAULT_REMOTE_SERVER_SETTINGS, normalizeServerUrl } from '@/modules/remoteServer/protocol.js'
+
+  export let settings
+
+  const EXPOSE_OPTIONS = [
+    { value: 'lan', label: 'Home network (LAN)' },
+    { value: 'tailscale', label: 'Tailscale' },
+    { value: 'local', label: 'This PC only' }
+  ]
+  const MODE_OPTIONS = [
+    { value: 'pc', label: 'Shiru on PC' },
+    { value: 'custom', label: 'Custom server (anime-release-index)' }
+  ]
+
+  // Ensure settings.remoteServer always exists before binding.
+  $: if (!settings.remoteServer || typeof settings.remoteServer !== 'object') {
+    settings.remoteServer = { ...DEFAULT_REMOTE_SERVER_SETTINGS }
+  }
+
+  let hostBusy = false
+  let hostPort = 8789
+  let hostExpose = 'lan'
+  let hostName = ''
+  let showHostToken = false
+  let copiedKey = ''
+  let copiedTimer = null
+
+  let pairingCodeInput = ''
+  let pairingBusy = false
+  let testingBusy = false
+  let refreshingBusy = false
+  let showClientToken = false
+  let nowTick = Date.now()
+  let tickTimer = null
+
+  $: host = $remoteHostStatus
+  $: clientState = $remoteServerState
+  $: pairRemainingSec = host?.pairing?.expiresAt ? Math.max(0, Math.ceil((host.pairing.expiresAt - nowTick) / 1000)) : 0
+  $: formattedPairingCode = host?.pairing?.code && pairRemainingSec > 0
+    ? `${host.pairing.code.slice(0, 3)} ${host.pairing.code.slice(3)}`
+    : ''
+
+  function markCopied (key, value, label) {
+    if (!value) return
+    copyToClipboard(value, label)
+    copiedKey = key
+    clearTimeout(copiedTimer)
+    copiedTimer = setTimeout(() => { copiedKey = '' }, 2000)
+  }
+
+  async function syncHostFromStatus () {
+    const st = await refreshRemoteHostStatus()
+    if (st) {
+      hostPort = Number(st.config?.port ?? st.port) || 8789
+      hostExpose = st.config?.exposeMode || st.exposeMode || 'lan'
+      hostName = st.config?.serverName || st.serverName || ''
+    }
+  }
+
+  async function toggleHost (enabled) {
+    if (hostBusy) return
+    hostBusy = true
+    try {
+      const res = await configureRemoteHost({
+        enabled,
+        port: hostPort,
+        exposeMode: hostExpose,
+        serverName: hostName
+      })
+      if (res?.error) toast.error('Remote host failed', { description: res.error })
+      else if (enabled) toast.success('Ready for TV connections', { description: res?.lanUrl || res?.tailscaleUrl || res?.localUrl || '' })
+    } finally {
+      hostBusy = false
+    }
+  }
+
+  async function applyHostConfig () {
+    if (hostBusy || !host?.config?.enabled) return
+    hostBusy = true
+    try {
+      const res = await configureRemoteHost({
+        enabled: true,
+        port: hostPort,
+        exposeMode: hostExpose,
+        serverName: hostName
+      })
+      if (res?.error) toast.error('Could not update server', { description: res.error })
+      else toast.success('Remote host updated')
+    } finally {
+      hostBusy = false
+    }
+  }
+
+  async function showNewPairingCode () {
+    if (hostBusy) return
+    hostBusy = true
+    try {
+      await createRemotePairingCode()
+      nowTick = Date.now()
+    } finally {
+      hostBusy = false
+    }
+  }
+
+  async function rotateHostToken () {
+    if (hostBusy) return
+    hostBusy = true
+    try {
+      await regenerateRemoteToken()
+      toast.success('Access token regenerated', { description: 'Paired TVs will need the new token or a fresh pairing code.' })
+    } finally {
+      hostBusy = false
+    }
+  }
+
+  async function handlePair () {
+    if (pairingBusy) return
+    pairingBusy = true
+    try {
+      const res = await pairWithRemoteServer(settings.remoteServer.url, pairingCodeInput)
+      if (res.ok) {
+        pairingCodeInput = ''
+        toast.success(`Paired with ${res.serverName || 'PC'}`)
+      } else {
+        toast.error('Pairing failed', { description: res.error })
+      }
+    } finally {
+      pairingBusy = false
+    }
+  }
+
+  async function handleTest () {
+    if (testingBusy) return
+    testingBusy = true
+    try {
+      const normalized = normalizeServerUrl(settings.remoteServer.url)
+      if (normalized && normalized !== settings.remoteServer.url) {
+        settings.remoteServer.url = normalized
+      }
+      const res = await testRemoteServerConnection(settings.remoteServer.url, settings.remoteServer.token)
+      if (res.ok) {
+        await refreshRemoteLibrary({ quiet: true })
+        toast.success('Connected', {
+          description: `${res.data?.serverName || 'Remote server'} · ${res.data?.counts?.episodes ?? 0} saved episode${(res.data?.counts?.episodes ?? 0) === 1 ? '' : 's'}`
+        })
+      } else {
+        toast.error('Connection failed', { description: res.error })
+      }
+    } finally {
+      testingBusy = false
+    }
+  }
+
+  async function handleRefresh () {
+    if (refreshingBusy) return
+    refreshingBusy = true
+    try {
+      const res = await refreshRemoteLibrary({ quiet: false })
+      if (res.ok) {
+        toast.success('Remote library updated', {
+          description: `${res.episodes.length} saved episode${res.episodes.length === 1 ? '' : 's'}`
+        })
+      }
+    } finally {
+      refreshingBusy = false
+    }
+  }
+
+  onMount(() => {
+    if (REMOTE_HOST.supported) syncHostFromStatus()
+    tickTimer = setInterval(() => {
+      if (host?.pairing?.expiresAt) nowTick = Date.now()
+    }, 1000)
+    tickTimer.unref?.()
+  })
+
+  onDestroy(() => {
+    clearTimeout(copiedTimer)
+    clearInterval(tickTimer)
+  })
+</script>
+
+{#if REMOTE_HOST.supported}
+  <h4 class='mb-10 font-weight-bold'>Share with TV & devices</h4>
+  <SettingCard title='Accept TV downloads & stream library' description='Let a TV running Shiru send downloads to this PC and stream your saved episodes back over your home network or Tailscale.'>
+    <div class='custom-switch fit-content'>
+      <input
+        type='checkbox'
+        id='remote-host-enabled'
+        checked={!!host?.config?.enabled}
+        disabled={hostBusy}
+        on:change={(e) => toggleHost(e.currentTarget.checked)}
+      />
+      <label for='remote-host-enabled'>{host?.config?.enabled ? 'On' : 'Off'}</label>
+    </div>
+  </SettingCard>
+
+  {#if host?.config?.enabled}
+    <SettingCard title='Network access' description='Home network lets any TV on your Wi-Fi or LAN connect. Tailscale limits access to your Tailnet.'>
+      <div class='d-flex flex-wrap align-items-center gap-10'>
+        <SelectMenu
+          variant='control'
+          class='bg-dark mw-220 w-220'
+          label='Network access'
+          options={EXPOSE_OPTIONS}
+          bind:value={hostExpose}
+          on:change={applyHostConfig}
+        />
+      </div>
+    </SettingCard>
+
+    <SettingCard title='Server name and port' description='Name shown on your TV and the port this PC listens on (default 8789).'>
+      <div class='d-flex flex-wrap align-items-center gap-10 mw-full'>
+        <input
+          type='text'
+          class='form-control bg-dark w-200 mw-full'
+          placeholder='Shiru PC'
+          bind:value={hostName}
+          on:blur={applyHostConfig}
+        />
+        <ClampedNumber
+          bind:bindTo={hostPort}
+          min={1024}
+          max={65535}
+          class='form-control text-right bg-dark w-100 mw-100'
+        />
+        <button type='button' class='btn btn-secondary' disabled={hostBusy} on:click={applyHostConfig}>Apply</button>
+      </div>
+    </SettingCard>
+
+    <SettingCard title='Address for your TV' description={host.running ? `Running · ${host.episodesCount} saved episode${host.episodesCount === 1 ? '' : 's'} ready to stream.` : (host.lastError || 'Not running.')}>
+      <div class='d-flex flex-column gap-10 mw-full w-400'>
+        {#if host.lanUrl}
+          <div class='remote-url-row'>
+            <span class='remote-badge'>LAN</span>
+            <code class='remote-code text-truncate'>{host.lanUrl}</code>
+            <button type='button' class='btn btn-square btn-secondary' aria-label='Copy LAN address' on:click={() => markCopied('lan', host.lanUrl, 'LAN address')}>
+              {#if copiedKey === 'lan'}<Check size='1.5rem' />{:else}<Copy size='1.5rem' />{/if}
+            </button>
+          </div>
+        {/if}
+        {#if host.tailscaleUrl && (host.tailscaleAttached || host.exposeMode === 'lan')}
+          <div class='remote-url-row'>
+            <span class='remote-badge'>Tailscale</span>
+            <code class='remote-code text-truncate'>{host.tailscaleUrl}</code>
+            <button type='button' class='btn btn-square btn-secondary' aria-label='Copy Tailscale address' on:click={() => markCopied('ts', host.tailscaleUrl, 'Tailscale address')}>
+              {#if copiedKey === 'ts'}<Check size='1.5rem' />{:else}<Copy size='1.5rem' />{/if}
+            </button>
+          </div>
+        {/if}
+        {#if !host.lanUrl && !(host.tailscaleUrl && host.tailscaleAttached)}
+          <div class='remote-url-row'>
+            <span class='remote-badge'>Local</span>
+            <code class='remote-code text-truncate'>{host.localUrl || `http://127.0.0.1:${hostPort}`}</code>
+            <button type='button' class='btn btn-square btn-secondary' aria-label='Copy local address' on:click={() => markCopied('local', host.localUrl, 'local address')}>
+              {#if copiedKey === 'local'}<Check size='1.5rem' />{:else}<Copy size='1.5rem' />{/if}
+            </button>
+          </div>
+        {/if}
+      </div>
+    </SettingCard>
+
+    <SettingCard title='Pair a TV' description='Create a one-time 6-digit code (valid 5 minutes) to pair your TV without typing the full access token.'>
+      <div class='d-flex flex-column gap-10 mw-full w-400'>
+        <div class='d-flex flex-wrap align-items-center gap-10'>
+          <button type='button' class='btn btn-primary d-flex align-items-center gap-5' disabled={hostBusy || !host.running} on:click={showNewPairingCode}>
+            <Tv size='1.6rem' />
+            <span>{formattedPairingCode ? 'New pairing code' : 'Show pairing code'}</span>
+          </button>
+          {#if formattedPairingCode}
+            <span class='pairing-code-pill' aria-live='polite'>{formattedPairingCode}</span>
+            <span class='text-muted font-size-12'>Expires in {Math.floor(pairRemainingSec / 60)}:{String(pairRemainingSec % 60).padStart(2, '0')}</span>
+          {/if}
+        </div>
+        <div class='remote-url-row'>
+          <code class='remote-code text-truncate'>{showHostToken ? host.token : '••••••••••••••••••••••••'}</code>
+          <button type='button' class='btn btn-square btn-secondary' aria-label={showHostToken ? 'Hide access token' : 'Show access token'} on:click={() => { showHostToken = !showHostToken }}>
+            {#if showHostToken}<EyeOff size='1.5rem' />{:else}<Eye size='1.5rem' />{/if}
+          </button>
+          <button type='button' class='btn btn-square btn-secondary' aria-label='Copy access token' on:click={() => markCopied('token', host.token, 'access token')}>
+            {#if copiedKey === 'token'}<Check size='1.5rem' />{:else}<Copy size='1.5rem' />{/if}
+          </button>
+          <button type='button' class='btn btn-square btn-secondary' title='Regenerate token' aria-label='Regenerate access token' disabled={hostBusy} on:click={rotateHostToken}>
+            <RefreshCw size='1.5rem' />
+          </button>
+        </div>
+      </div>
+    </SettingCard>
+  {/if}
+{/if}
+
+<h4 class='mb-10 font-weight-bold'>Remote download server</h4>
+<SettingCard title='Send downloads to a remote server' description='Keep episodes on Shiru running on your PC or on a custom server built from anime-release-index, and stream them back from there.'>
+  <div class='custom-switch fit-content'>
+    <input type='checkbox' id='remote-server-enabled' bind:checked={settings.remoteServer.enabled} />
+    <label for='remote-server-enabled'>{settings.remoteServer.enabled ? 'On' : 'Off'}</label>
+  </div>
+</SettingCard>
+
+{#if settings.remoteServer.enabled}
+  <SettingCard title='Server type' description='Choose Shiru on your PC (supports 6-digit pairing) or a custom server built from anime-release-index.'>
+    <div>
+      <SelectMenu
+        variant='control'
+        class='bg-dark mw-260 w-260'
+        label='Server type'
+        options={MODE_OPTIONS}
+        bind:value={settings.remoteServer.mode}
+      />
+    </div>
+  </SettingCard>
+
+  <SettingCard title='Server address' description={settings.remoteServer.mode === 'custom' ? 'Base URL of your anime-release-index server (for example https://index.example.com).' : 'Address shown in Settings → Client on your PC (for example http://192.168.1.50:8789).'}>
+    <input
+      type='url'
+      class='form-control bg-dark w-350 mw-full text-truncate'
+      placeholder={settings.remoteServer.mode === 'custom' ? 'https://index.example.com' : 'http://192.168.1.50:8789'}
+      bind:value={settings.remoteServer.url}
+    />
+  </SettingCard>
+
+  {#if settings.remoteServer.mode === 'pc'}
+    <SettingCard title='Pair with 6-digit code' description='Press "Show pairing code" on your PC, then enter the 6 digits here to connect automatically.'>
+      <div class='d-flex flex-wrap align-items-center gap-10 mw-full'>
+        <input
+          type='text'
+          inputmode='numeric'
+          maxlength='7'
+          class='form-control bg-dark w-150 mw-full pairing-input'
+          placeholder='123456'
+          bind:value={pairingCodeInput}
+        />
+        <button type='button' class='btn btn-primary d-flex align-items-center gap-5' disabled={pairingBusy || !settings.remoteServer.url} on:click={handlePair}>
+          <Link2 size='1.6rem' />
+          <span>{pairingBusy ? 'Pairing…' : 'Pair'}</span>
+        </button>
+      </div>
+    </SettingCard>
+  {/if}
+
+  <SettingCard title='Access token' description={settings.remoteServer.mode === 'custom' ? 'Bearer token matching RI_COMPANION_TOKEN on your custom anime-release-index server.' : 'Filled in automatically when you pair, or paste the access token from your PC.'}>
+    <div class='d-flex align-items-center gap-10 mw-full w-350'>
+      {#if showClientToken}
+        <input
+          type='text'
+          class='form-control bg-dark mw-0 flex-1 text-truncate'
+          placeholder='Access token'
+          autocomplete='off'
+          bind:value={settings.remoteServer.token}
+        />
+      {:else}
+        <input
+          type='password'
+          class='form-control bg-dark mw-0 flex-1 text-truncate'
+          placeholder='Access token'
+          autocomplete='off'
+          bind:value={settings.remoteServer.token}
+        />
+      {/if}
+      <button type='button' class='btn btn-square btn-secondary flex-shrink-0' aria-label={showClientToken ? 'Hide token' : 'Show token'} on:click={() => { showClientToken = !showClientToken }}>
+        {#if showClientToken}<EyeOff size='1.5rem' />{:else}<Eye size='1.5rem' />{/if}
+      </button>
+    </div>
+  </SettingCard>
+
+  <SettingCard title='Connection' description={clientState.status === 'connected' ? `Connected to ${clientState.serverName || 'remote server'} · ${clientState.counts.episodes} saved episode${clientState.counts.episodes === 1 ? '' : 's'}${clientState.counts.activeDownloads ? ` · ${clientState.counts.activeDownloads} downloading` : ''}.` : (clientState.error || 'Test the connection or refresh the saved episode list.')}>
+    <div class='d-flex flex-wrap align-items-center gap-10'>
+      <button type='button' class='btn btn-primary d-flex align-items-center gap-5' disabled={testingBusy} on:click={handleTest}>
+        <KeyRound size='1.6rem' />
+        <span>{testingBusy ? 'Testing…' : 'Test connection'}</span>
+      </button>
+      <button type='button' class='btn btn-secondary d-flex align-items-center gap-5' disabled={refreshingBusy || !settings.remoteServer.token} on:click={handleRefresh}>
+        <RefreshCw size='1.6rem' />
+        <span>{refreshingBusy ? 'Refreshing…' : 'Refresh library'}</span>
+      </button>
+    </div>
+  </SettingCard>
+
+  <SettingCard title='Stream saved episodes from server' description='When an episode is already saved on your PC or server, play it straight from there instead of streaming a new torrent.'>
+    <div class='custom-switch fit-content'>
+      <input type='checkbox' id='remote-prefer-stream' bind:checked={settings.remoteServer.preferRemoteStream} />
+      <label for='remote-prefer-stream'>{settings.remoteServer.preferRemoteStream ? 'On' : 'Off'}</label>
+    </div>
+  </SettingCard>
+{/if}
+
+<style>
+  .remote-url-row {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-width: 0;
+  }
+  .remote-badge {
+    font-size: 1.1rem;
+    font-weight: 600;
+    padding: 0.25rem 0.6rem;
+    border-radius: 0.4rem;
+    background: rgba(255, 255, 255, 0.08);
+    color: rgba(255, 255, 255, 0.85);
+    flex-shrink: 0;
+  }
+  .remote-code {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 0.5rem 0.8rem;
+    border-radius: 0.4rem;
+    background: rgba(0, 0, 0, 0.35);
+    color: rgba(255, 255, 255, 0.92);
+    font-size: 1.25rem;
+  }
+  .pairing-code-pill {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 1.9rem;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    padding: 0.35rem 1rem;
+    border-radius: 0.5rem;
+    background: rgba(var(--accent-color-rgb, 88, 101, 242), 0.22);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    color: #fff;
+  }
+  .pairing-input {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    letter-spacing: 0.18em;
+    text-align: center;
+  }
+</style>

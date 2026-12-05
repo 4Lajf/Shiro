@@ -3,12 +3,16 @@
   import TorrentResults from '@/modals/torrent/components/ReleaseSearch.svelte'
   import { findInCurrent } from '@/components/MediaHandler.svelte'
   import { page, modal } from '@/modules/navigation.js'
+  import { tryPlayRemoteEpisode } from '@/modules/remoteServer/client.js'
 
   export function playAnime (media, episode = 1, force = false) {
     episode = Number(episode)
     episode = isNaN(episode) ? 1 : episode
     if (!force && findInCurrent({ media, episode })) {
       page.navigateTo(page.PLAYER)
+      return
+    }
+    if (!force && tryPlayRemoteEpisode(media, episode)) {
       return
     }
     modal.open(modal.TORRENT_MENU, { media, episode })

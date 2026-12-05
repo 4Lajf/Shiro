@@ -586,7 +586,7 @@
     showBuffering()
     if (file) {
       thumbnails.clear()
-      buffer = file.localFile ? 100 : 0
+      buffer = (file.localFile || file.remoteFile) ? 100 : 0
       currentTime = 0
       targetTime = 0
       skipNextProgress = false
@@ -615,7 +615,20 @@
       // Attach chapters, subtitles, and worker Metadata BEFORE loading video bytes so local MKV opening cues are never dropped.
       chapters = new Chapters()
       subs = new Subtitles(video, files, current, handleHeaders)
-      TORRENT.setPlayback(file, useExternal)
+      if (!file.remoteFile) TORRENT.setPlayback(file, useExternal)
+      else if (Array.isArray(file.remoteSubtitles) && file.remoteSubtitles.length) {
+        const activeSubs = subs
+        Promise.all(file.remoteSubtitles.map(async (sub) => {
+          try {
+            const res = await fetch(sub.url)
+            if (!res.ok) return
+            const text = await res.text()
+            if (current === file && subs === activeSubs) {
+              await activeSubs.addSingleSubtitleFile(new File([text], sub.name), true)
+            }
+          } catch {}
+        })).catch(() => {})
+      }
       src = file.url
       if (!launchExternal) {
         video.load()
@@ -625,15 +638,21 @@
       if (video.readyState >= 1) chapters.load(current, safeduration)
     } else {
       externalPlaying = false
-      TORRENT.onExternalReady(() => {
-        if (current !== file) return
+      if (file.remoteFile && SUPPORTS.isAndroid && file.url) {
         hideBuffering()
         externalPlayerReady = true
-        setTimeout(() => {
-          if (current === file && externalPlayerReady && !externalPlaying) autoPlay()
-        }, 1_500)
-      })
-      TORRENT.setPlayback(file, useExternal)
+        ANDROID.launchExternal(file.url)
+      } else if (!file.remoteFile) {
+        TORRENT.onExternalReady(() => {
+          if (current !== file) return
+          hideBuffering()
+          externalPlayerReady = true
+          setTimeout(() => {
+            if (current === file && externalPlayerReady && !externalPlaying) autoPlay()
+          }, 1_500)
+        })
+        TORRENT.setPlayback(file, useExternal)
+      }
     }
     if (current !== file) return
     emit('current', current) // #handleCurrent in MediaHandler TODO: Change this...
