@@ -13,6 +13,8 @@ import { toast } from 'svelte-sonner'
 import { settings } from '@/modules/settings.js'
 import { page } from '@/modules/navigation.js'
 import { SUPPORTS } from '@/modules/support.js'
+import { ANDROID, REMOTE_HOST } from '@/modules/bridge.js'
+import { mergeRemoteAnimeProgress, onAnimeProgressSaved } from '@/modules/anime/animeprogress.js'
 import {
   normalizeServerUrl,
   normalizeRemoteServerConfig,
@@ -21,7 +23,9 @@ import {
   buildRemoteStreamUrl,
   buildRemoteSubtitleUrl,
   indexRemoteEpisodesByMedia,
-  findRemoteEpisode
+  findRemoteEpisode,
+  parsePairingUri,
+  sanitizeProgressEntry
 } from './protocol.js'
 import Debug from 'debug'
 
@@ -55,6 +59,136 @@ export const remoteEpisodesByMedia = derived(remoteLibraryEpisodes, ($eps) => in
 let pollTimer = null
 let initialized = false
 let inFlightLibrary = null
+let progressPushTimer = null
+let pendingProgress = new Map()
+let lastProgressSyncAt = 0
+
+/**
+ * Pull newer episode resume timestamps from the connected remote server (`GET /remote/v1/progress`)
+ * and merge them into local `animeEpisodeProgress` using last-write-wins.
+ * @param {{ mediaId?: number, episode?: number }} [filter]
+ */
+export async function syncRemoteProgress (filter = {}) {
+  const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+  if (!remoteServerConfigured(cfg)) return { ok: false, merged: 0 }
+  const params = new URLSearchParams()
+  if (filter.mediaId) params.set('mediaId', String(filter.mediaId))
+  if (filter.episode != null) params.set('episode', String(filter.episode))
+  if (!filter.mediaId && lastProgressSyncAt > 0) params.set('since', String(Math.max(0, lastProgressSyncAt - 5000)))
+  const qs = params.toString()
+  try {
+    const data = await fetchJson(`${cfg.url}/remote/v1/progress${qs ? `?${qs}` : ''}`, {
+      token: cfg.token,
+      timeoutMs: 6_000
+    })
+    const entries = Array.isArray(data?.entries) ? data.entries : []
+    const merged = mergeRemoteAnimeProgress(entries)
+    if (!filter.mediaId) lastProgressSyncAt = Date.now()
+    return { ok: true, merged }
+  } catch (err) {
+    debug('syncRemoteProgress failed:', err?.message || err)
+    return { ok: false, merged: 0 }
+  }
+}
+
+/**
+ * Queue a local playback timestamp update to be pushed to `POST /remote/v1/progress` (debounced).
+ * @param {any} rawEntry
+ */
+export function queueRemoteProgressPush (rawEntry) {
+  const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+  if (!remoteServerConfigured(cfg)) return
+  const entry = sanitizeProgressEntry(rawEntry)
+  if (!entry) return
+  const key = entry.mediaId != null && entry.episode != null ? `id:${entry.mediaId}:${entry.episode}` : `name:${entry.name}`
+  pendingProgress.set(key, entry)
+  if (progressPushTimer) clearTimeout(progressPushTimer)
+  progressPushTimer = setTimeout(() => {
+    progressPushTimer = null
+    flushRemoteProgressPush().catch(() => {})
+  }, 3000)
+  progressPushTimer.unref?.()
+}
+
+export async function flushRemoteProgressPush () {
+  if (!pendingProgress.size) return { ok: true, pushed: 0 }
+  const cfg = normalizeRemoteServerConfig(settings.value?.remoteServer)
+  if (!remoteServerConfigured(cfg)) {
+    pendingProgress.clear()
+    return { ok: false, pushed: 0 }
+  }
+  const entries = [...pendingProgress.values()]
+  pendingProgress.clear()
+  try {
+    await fetchJson(`${cfg.url}/remote/v1/progress`, {
+      method: 'POST',
+      token: cfg.token,
+      body: { entries },
+      timeoutMs: 6_000
+    })
+    return { ok: true, pushed: entries.length }
+  } catch (err) {
+    debug('flushRemoteProgressPush failed:', err?.message || err)
+    return { ok: false, pushed: 0 }
+  }
+}
+
+/**
+ * Discover Shiru PC Remote Hosts on the local Wi-Fi/LAN via native UDP broadcast (Android/Desktop)
+ * plus a quick localhost probe when testing on the same machine.
+ * @returns {Promise<Array<{ serverName: string, serverKind: string, port: number, url: string, tailscaleUrl?: string }>>}
+ */
+export async function discoverRemoteServers () {
+  const found = new Map()
+  const addHost = (item) => {
+    const url = normalizeServerUrl(item?.url)
+    if (!url) return
+    found.set(url, {
+      serverName: String(item.serverName || 'Shiru PC'),
+      serverKind: String(item.serverKind || 'shiru-pc'),
+      port: Number(item.port) || 8789,
+      url,
+      ...(item.tailscaleUrl ? { tailscaleUrl: normalizeServerUrl(item.tailscaleUrl) } : {})
+    })
+  }
+  try {
+    if (SUPPORTS.isAndroid && typeof ANDROID.discoverRemoteServers === 'function') {
+      const list = await ANDROID.discoverRemoteServers()
+      for (const item of Array.isArray(list) ? list : []) addHost(item)
+    } else if (REMOTE_HOST.supported && typeof REMOTE_HOST.discoverLan === 'function') {
+      const list = await REMOTE_HOST.discoverLan()
+      for (const item of Array.isArray(list) ? list : []) addHost(item)
+    }
+  } catch (err) {
+    debug('UDP discovery failed:', err?.message || err)
+  }
+  // Quick fallback probe on loopback for local dev/testing (times out fast if nothing is listening).
+  if (!found.size) {
+    const localProbe = await probeRemoteServer('http://127.0.0.1:8789').catch(() => null)
+    if (localProbe?.ok) {
+      addHost({
+        serverName: localProbe.serverName || 'This PC',
+        serverKind: localProbe.serverKind || 'shiru-pc',
+        port: 8789,
+        url: 'http://127.0.0.1:8789'
+      })
+    }
+  }
+  return [...found.values()]
+}
+
+/**
+ * Handle a `shiru://pair?url=...&code=...` URI (from QR code scan or clipboard paste).
+ * @param {string} uri
+ */
+export async function handlePairingLink (uri) {
+  const parsed = parsePairingUri(uri)
+  if (!parsed) return { ok: false, error: 'Invalid pairing link' }
+  const res = await pairWithRemoteServer(parsed.url, parsed.code)
+  if (res.ok) toast.success(`Paired with ${res.serverName || 'PC'}`)
+  else toast.error('Pairing failed', { description: res.error })
+  return res
+}
 
 async function fetchJson (url, { method = 'GET', token = '', body = null, timeoutMs = 10_000 } = {}) {
   const headers = { accept: 'application/json' }
@@ -387,11 +521,14 @@ export function initRemoteServerClient () {
       return
     }
     refreshRemoteLibrary({ quiet: true }).catch(() => {})
+    syncRemoteProgress().catch(() => {})
     pollTimer = setInterval(() => {
       refreshRemoteLibrary({ quiet: true }).catch(() => {})
+      syncRemoteProgress().catch(() => {})
     }, 90_000)
     pollTimer.unref?.()
   }
 
   remoteServerConfig.subscribe(syncTimer)
+  onAnimeProgressSaved((entry) => queueRemoteProgressPush(entry))
 }

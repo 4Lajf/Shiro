@@ -15,3 +15,15 @@ export const MediaSession = {
   setPlaybackState: (state) => MediaSessionPlugin.setPlaybackState(state),
   exitPiP: () => MediaSessionPlugin.exitPiP()
 }
+
+const RemoteDiscoveryPlugin = registerPlugin('RemoteDiscovery')
+export const RemoteDiscovery = {
+  discover: async (timeoutMs = 1400) => {
+    try {
+      const res = await RemoteDiscoveryPlugin.discover({ timeoutMs })
+      return Array.isArray(res?.servers) ? res.servers : []
+    } catch {
+      return []
+    }
+  }
+}

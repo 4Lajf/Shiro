@@ -22,10 +22,15 @@ import {
   buildRemoteSubtitleUrl,
   buildRemoteDownloadPayload,
   findRemoteEpisode,
-  indexRemoteEpisodesByMedia
+  indexRemoteEpisodesByMedia,
+  buildPairingUri,
+  parsePairingUri
 } from '../common/modules/remoteServer/protocol.js'
+import { encodeQrMatrix, qrSvgDataUri } from '../common/modules/remoteServer/qr.js'
+import { createTouchGestureHandler } from '../common/modules/player/touchGestures.js'
 import { hideSecrets, withoutSecrets, keepLocalSecrets } from '../common/modules/settingsSecrets.js'
 import { createRemoteHostServer } from '../electron/src/main/remoteHost/server.js'
+import { createLanDiscoveryResponder, probeLanDiscovery } from '../electron/src/main/remoteHost/discovery.js'
 
 let passed = 0
 async function check (name, fn) {
@@ -226,10 +231,137 @@ await check('live Shiru PC Remote Host server handles pairing, auth, library, Ra
     assert.equal(receivedDownloads.length, 1)
     assert.equal(receivedDownloads[0].anilistId, 154587)
     assert.equal(receivedDownloads[0].episode, 2)
+
+    // 8. Cross-device resume timestamp sync (/remote/v1/progress, last-write-wins)
+    host.setProgressSnapshot([
+      { name: 'Frieren E1', mediaId: 154587, episode: 1, currentTime: 300, safeduration: 1440, updatedAt: 1000 }
+    ])
+    const postProg = await fetch(`${base}/remote/v1/progress`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${paired.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        entries: [
+          { name: 'Frieren E1', mediaId: 154587, episode: 1, currentTime: 862, safeduration: 1440, updatedAt: 2000 },
+          { name: 'Frieren E1', mediaId: 154587, episode: 1, currentTime: 10, safeduration: 1440, updatedAt: 500 }
+        ]
+      })
+    })
+    assert.equal(postProg.status, 200)
+    const getProg = await (await fetch(`${base}/remote/v1/progress?mediaId=154587&episode=1`, {
+      headers: { authorization: `Bearer ${paired.token}` }
+    })).json()
+    assert.equal(getProg.entries.length, 1)
+    assert.equal(getProg.entries[0].currentTime, 862)
   } finally {
     await host.destroy()
     fs.rmSync(tmp, { recursive: true, force: true })
   }
+})
+
+await check('QR pairing URI round-trip and SVG matrix encoding', () => {
+  const uri = buildPairingUri('http://192.168.1.50:8789/', '482915')
+  assert.equal(uri, 'shiru://pair?url=http%3A%2F%2F192.168.1.50%3A8789&code=482915')
+  assert.deepEqual(parsePairingUri(uri), { url: 'http://192.168.1.50:8789', code: '482915' })
+  assert.equal(parsePairingUri('shiru://pair?url=ftp://bad&code=123456'), null)
+
+  const matrix = encodeQrMatrix(uri)
+  assert.ok(Array.isArray(matrix) && matrix.length >= 29 && matrix.length === matrix[0].length)
+  // Top-left 7x7 finder pattern outer ring is dark
+  assert.equal(matrix[0][0], true)
+  assert.equal(matrix[0][6], true)
+  assert.equal(matrix[1][1], false)
+  const svgUri = qrSvgDataUri(uri)
+  assert.ok(svgUri.startsWith('data:image/svg+xml;utf8,'))
+})
+
+await check('UDP LAN auto-discovery responder answers SHIRU-DISCOVER-V1 probes', async () => {
+  const testUdpPort = 41299
+  const responder = createLanDiscoveryResponder({
+    port: testUdpPort,
+    getAnnouncement: () => ({
+      serverName: 'Studio PC',
+      serverKind: 'shiru-pc',
+      port: 8789,
+      url: 'http://192.168.1.42:8789'
+    })
+  })
+  const started = await responder.start()
+  assert.equal(started, true)
+  try {
+    const found = await probeLanDiscovery({ port: testUdpPort, timeoutMs: 500, targetHost: '127.0.0.1' })
+    assert.equal(found.length, 1)
+    assert.equal(found[0].serverName, 'Studio PC')
+    assert.equal(found[0].url, 'http://192.168.1.42:8789')
+  } finally {
+    await responder.stop()
+  }
+})
+
+await check('mobile player touch gestures handle configurable double-tap seek (default 5s), brightness/volume swipes, and pinch fit', () => {
+  let now = 1000
+  let seekStep = 5
+  const seeks = []
+  const brightnessDeltas = []
+  const volumeDeltas = []
+  const pinches = []
+  let cancelledHold = 0
+
+  const g = createTouchGestureHandler({
+    getSeekSeconds: () => seekStep,
+    onSeek: (delta, total, side) => seeks.push({ delta, total, side }),
+    onBrightnessDelta: (d) => brightnessDeltas.push(d),
+    onVolumeDelta: (d) => volumeDeltas.push(d),
+    onPinchFit: (cover) => pinches.push(cover),
+    onCancelHold: () => { cancelledHold++ },
+    nowFn: () => now
+  })
+
+  const rect = { left: 0, width: 400, height: 800 }
+  // Double-tap right => +5s, third tap => +10s total
+  g.onTouchStart([{ clientX: 350, clientY: 400 }], rect)
+  g.onTouchEnd([{ clientX: 350, clientY: 400 }], 0, rect)
+  now += 150
+  g.onTouchStart([{ clientX: 355, clientY: 402 }], rect)
+  g.onTouchEnd([{ clientX: 355, clientY: 402 }], 0, rect)
+  now += 150
+  g.onTouchStart([{ clientX: 352, clientY: 400 }], rect)
+  g.onTouchEnd([{ clientX: 352, clientY: 400 }], 0, rect)
+  assert.deepEqual(seeks, [
+    { delta: 5, total: 5, side: 'right' },
+    { delta: 5, total: 10, side: 'right' }
+  ])
+
+  // Configurable seek (10s) double-tap left => -10s
+  seekStep = 10
+  now += 500
+  g.onTouchStart([{ clientX: 40, clientY: 400 }], rect)
+  g.onTouchEnd([{ clientX: 40, clientY: 400 }], 0, rect)
+  now += 120
+  g.onTouchStart([{ clientX: 42, clientY: 400 }], rect)
+  g.onTouchEnd([{ clientX: 42, clientY: 400 }], 0, rect)
+  assert.deepEqual(seeks[2], { delta: -10, total: -10, side: 'left' })
+
+  // Vertical swipe up on left half => brightness increase
+  g.onTouchStart([{ clientX: 80, clientY: 500 }], rect)
+  g.onTouchMove([{ clientX: 82, clientY: 450 }], rect)
+  g.onTouchMove([{ clientX: 82, clientY: 400 }], rect)
+  g.onTouchEnd([{ clientX: 82, clientY: 400 }], 0, rect)
+  assert.ok(brightnessDeltas.length > 0 && brightnessDeltas[0] > 0)
+
+  // Vertical swipe down on right half => volume decrease
+  g.onTouchStart([{ clientX: 320, clientY: 300 }], rect)
+  g.onTouchMove([{ clientX: 320, clientY: 360 }], rect)
+  g.onTouchMove([{ clientX: 320, clientY: 420 }], rect)
+  g.onTouchEnd([{ clientX: 320, clientY: 420 }], 0, rect)
+  assert.ok(volumeDeltas.length > 0 && volumeDeltas[0] < 0)
+
+  // Two-finger pinch out => cover=true
+  g.onTouchStart([{ clientX: 150, clientY: 400 }, { clientX: 250, clientY: 400 }], rect)
+  g.onTouchMove([{ clientX: 100, clientY: 400 }, { clientX: 300, clientY: 400 }], rect)
+  g.onTouchEnd([], 0, rect)
+  assert.deepEqual(pinches, [true])
+  assert.ok(cancelledHold >= 3)
+  g.destroy()
 })
 
 console.log(`remote-server selftest: ${passed}/${passed} passed`)

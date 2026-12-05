@@ -94,12 +94,81 @@ export function getAnimeProgress ({ name, mediaId, episode }) {
   return dataId || dataName
 }
 
+const saveListeners = new Set()
+
+/**
+ * Register a listener called whenever local episode playback progress is saved.
+ * Used by cross-device resume timestamp sync (`common/modules/remoteServer/client.js` & `hostBridge.js`).
+ * @param {(entry: { name: string, mediaId: any, episode: any, currentTime: number, safeduration: number, updatedAt: number }) => void} fn
+ */
+export function onAnimeProgressSaved (fn) {
+  if (typeof fn !== 'function') return () => {}
+  saveListeners.add(fn)
+  return () => saveListeners.delete(fn)
+}
+
+/** Return a shallow copy of all stored episode progress entries. */
+export function getAllAnimeProgress () {
+  return read().slice()
+}
+
+/**
+ * Merge remote episode progress entries using last-write-wins (`updatedAt`).
+ * Never overwrites a newer local timestamp and does not fire `onAnimeProgressSaved`.
+ * @param {Array<{ name?: string, mediaId?: number | null, episode?: number | null, currentTime: number, safeduration: number, updatedAt: number }>} entries
+ * @returns {number} count of entries inserted or updated
+ */
+export function mergeRemoteAnimeProgress (entries = []) {
+  if (!Array.isArray(entries) || !entries.length) return 0
+  const data = read()
+  ensureIndex(data)
+  let changed = 0
+  for (const raw of entries) {
+    if (!raw || typeof raw !== 'object') continue
+    const mediaId = raw.mediaId != null && Number.isSafeInteger(Number(raw.mediaId)) && Number(raw.mediaId) > 0 ? Number(raw.mediaId) : undefined
+    const episode = raw.episode != null && isValidNumber(Number(raw.episode)) ? Number(raw.episode) : undefined
+    const name = typeof raw.name === 'string' ? raw.name.trim() : ''
+    const currentTime = Number(raw.currentTime)
+    const safeduration = Number(raw.safeduration ?? raw.duration)
+    const updatedAt = Number(raw.updatedAt) || 0
+    if ((!name && (mediaId == null || episode == null)) || !Number.isFinite(currentTime) || currentTime < 0 || !Number.isFinite(safeduration) || safeduration <= 0 || updatedAt <= 0) {
+      continue
+    }
+    const existing = (mediaId != null && episode != null ? byMediaIndex.get(mediaId)?.get(episode) : undefined) || (name ? byNameIndex.get(name) : undefined)
+    if (existing) {
+      if (updatedAt <= (Number(existing.updatedAt) || 0)) continue
+      if (Math.abs((Number(existing.currentTime) || 0) - currentTime) < 0.5 && existing.safeduration === safeduration) {
+        existing.updatedAt = updatedAt
+        continue
+      }
+      existing.currentTime = currentTime
+      existing.safeduration = safeduration
+      existing.updatedAt = updatedAt
+      if (name && !existing.name) existing.name = name
+      if (mediaId != null && existing.mediaId == null) existing.mediaId = mediaId
+      if (episode != null && existing.episode == null) existing.episode = episode
+      changed++
+    } else {
+      const entry = { name, mediaId, episode, currentTime, safeduration, createdAt: updatedAt, updatedAt }
+      data.push(entry)
+      changed++
+    }
+  }
+  if (!changed) return 0
+  const next = data.length > maxEntries
+    ? [...data].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, maxEntries)
+    : data
+  write(next, true)
+  return changed
+}
+
 // Set an individual episode's progress
 export function setAnimeProgress ({ name, mediaId, episode, currentTime, safeduration }) {
   if ((!name && !mediaId) || (!name && !isValidNumber(episode)) || (!currentTime && currentTime !== 0) || !safeduration) return
   const data = read()
   ensureIndex(data)
   const now = Date.now()
+  let savedEntry
   // Update the existing entry or create a new one in O(1)
   const existing = mediaId ? byMediaIndex.get(mediaId)?.get(episode) : byNameIndex.get(name)
   if (existing) {
@@ -107,9 +176,11 @@ export function setAnimeProgress ({ name, mediaId, episode, currentTime, safedur
     existing.currentTime = currentTime
     existing.safeduration = safeduration
     existing.updatedAt = now
+    savedEntry = existing
   } else {
     const entry = { name, mediaId, episode, currentTime, safeduration, createdAt: now, updatedAt: now }
     data.push(entry)
+    savedEntry = entry
     if (mediaId != null) {
       let epMap = byMediaIndex.get(mediaId)
       if (!epMap) {
@@ -125,6 +196,9 @@ export function setAnimeProgress ({ name, mediaId, episode, currentTime, safedur
     write([...data].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, maxEntries), true)
   } else {
     write(data, false)
+  }
+  for (const fn of saveListeners) {
+    try { fn({ ...savedEntry }) } catch {}
   }
 }
 

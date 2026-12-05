@@ -5,6 +5,7 @@ import crypto from 'node:crypto'
 import { app, ipcMain } from 'electron'
 import log from 'electron-log'
 import { createRemoteHostServer, generateRemoteToken } from './server.js'
+import { probeLanDiscovery } from './discovery.js'
 import { sanitizePort, sanitizeExposeMode } from '../localIndex/network.js'
 
 const DEFAULT_CONFIG = Object.freeze({
@@ -102,6 +103,9 @@ export function attachRemoteHost (appCtx) {
     token: config.token,
     allowRemoteDelete: config.allowRemoteDelete === true,
     onDownloadRequest: forwardDownloadToRenderer,
+    onProgressUpdate: (entries) => {
+      sendToRenderer('remoteHost:progressUpdate', entries)
+    },
     onStatusChange: (status) => {
       sendToRenderer('remoteHost:status', { supported: true, config: { ...config }, ...status })
     },
@@ -190,6 +194,17 @@ export function attachRemoteHost (appCtx) {
     if (!fromApp(event)) return false
     server.setLibrarySnapshot(snapshot || {})
     return true
+  })
+
+  ipcMain.handle('remoteHost:syncProgress', (event, entries) => {
+    if (!fromApp(event)) return false
+    server.setProgressSnapshot(Array.isArray(entries) ? entries : [])
+    return true
+  })
+
+  ipcMain.handle('remoteHost:discoverLan', async (event) => {
+    if (!fromApp(event)) return []
+    return probeLanDiscovery({ timeoutMs: 1400 })
   })
 
   ipcMain.on('remoteHost:downloadResult', (event, msg) => {

@@ -16,6 +16,8 @@
   import Thumbnails from '@/modules/player/thumbnails.js'
   import Chapters from '@/modules/player/chapters.js'
   import Volume from '@/modules/player/volume.js'
+  import { createTouchGestureHandler } from '@/modules/player/touchGestures.js'
+  import { remoteServerEnabled, syncRemoteProgress, flushRemoteProgressPush } from '@/modules/remoteServer/client.js'
   import { updateDiscordRPC, screenshot, trackLabelAt } from '@/modules/player/util.js'
   import { toTS, capitalize, matchPhrase, videoRx, subRx, isValidNumber, debounce } from '@/modules/util.js'
   import { toast } from 'svelte-sonner'
@@ -719,6 +721,11 @@
 
   async function loadAnimeProgress () {
     if (syncplayActive) return
+    const pullMediaId = current?.media?.media?.id || media?.media?.id
+    const pullEp = isValidNumber(current?.media?.episode) ? current.media.episode : (isValidNumber(media?.episode) ? media.episode : null)
+    if (remoteServerEnabled.value && pullMediaId && pullEp != null) {
+      await syncRemoteProgress({ mediaId: pullMediaId, episode: pullEp }).catch(() => {})
+    }
     let animeProgress
     if (!current?.media?.media?.id || !isValidNumber(current?.media?.episode) || current?.media?.failed || !media?.media?.id || !isValidNumber(media?.episode)) animeProgress = await getAnimeProgress({ name: current?.media?.parseObject?.anime_title ? (current?.media?.parseObject?.anime_title + ((media?.season || current?.media?.parseObject?.anime_season ? ` S${media?.season || current?.media?.parseObject?.anime_season}` : '') + ((media?.episode || current?.media?.parseObject?.episode_number ? ` E${media?.episode || current?.media?.parseObject?.episode_number}` : '')))) : current?.name })
     else animeProgress = await getAnimeProgress({ name: current?.media?.parseObject?.anime_title ? (current?.media?.parseObject?.anime_title + ((media?.season || current?.media?.parseObject?.anime_season ? ` S${media?.season || current?.media?.parseObject?.anime_season}` : '') + ((media?.episode || current?.media?.parseObject?.episode_number ? ` E${media?.episode || current?.media?.parseObject?.episode_number}` : '')))) : current?.name, mediaId: current.media.media.id, episode: current.media.episode })
@@ -1088,7 +1095,74 @@
     else if (!miniplayerShelved) page.navigateTo(page.PLAYER)
   }
 
+  let playerBrightness = 1
+  let gestureOsdText = ''
+  let gestureOsdVisible = false
+  let gestureOsdTimer = null
+  let suppressMobileClickUntil = 0
+
+  function showGestureOsd (text) {
+    gestureOsdText = text
+    gestureOsdVisible = true
+    clearTimeout(gestureOsdTimer)
+    gestureOsdTimer = setTimeout(() => { gestureOsdVisible = false }, 900)
+  }
+
+  const touchGestures = createTouchGestureHandler({
+    getSeekSeconds: () => Number(settings.value?.playerSeek) || 5,
+    onSeek: (delta, total) => {
+      if (!src || externalPlayback) return
+      seek(delta)
+      const sign = total >= 0 ? '+' : ''
+      const rounded = Math.abs(total % 1) < 0.05 ? Math.round(total) : Number(total.toFixed(1))
+      showGestureOsd(`${sign}${rounded}s`)
+    },
+    onVolumeDelta: (delta) => {
+      volume.adjust(delta, media)
+    },
+    onBrightnessDelta: (delta) => {
+      playerBrightness = Math.min(1, Math.max(0.25, playerBrightness + delta))
+      showGestureOsd(`Brightness ${Math.round(playerBrightness * 100)}%`)
+    },
+    onPinchFit: (cover) => {
+      if (fitWidth !== cover) {
+        fitWidth = cover
+        $settings.playerCoverVideo = cover
+      }
+      showGestureOsd(cover ? 'Fill screen' : 'Fit video')
+    },
+    onSingleTap: () => {
+      toggleImmerse()
+    },
+    onCancelHold: () => {
+      holdSpeed.cancelHold()
+    }
+  })
+
+  function onMobileTouchStart (event) {
+    if (miniplayer || SUPPORTS.isTV || !src || externalPlayback) return
+    const rect = event.currentTarget.getBoundingClientRect()
+    const res = touchGestures.onTouchStart(event.touches, rect)
+    if (res.handled) event.preventDefault()
+  }
+
+  function onMobileTouchMove (event) {
+    if (miniplayer || SUPPORTS.isTV || !src || externalPlayback) return
+    const rect = event.currentTarget.getBoundingClientRect()
+    const res = touchGestures.onTouchMove(event.touches, rect)
+    if (res.handled) event.preventDefault()
+  }
+
+  function onMobileTouchEnd (event) {
+    if (miniplayer || SUPPORTS.isTV || !src || externalPlayback) return
+    const rect = event.currentTarget.getBoundingClientRect()
+    const res = touchGestures.onTouchEnd(event.changedTouches, event.touches.length, rect)
+    if (res.consumedClick) suppressMobileClickUntil = Date.now() + 450
+    if (res.handled) event.preventDefault()
+  }
+
   function handleMobilePlayerClick (event) {
+    if (Date.now() < suppressMobileClickUntil) return
     if (holdSpeed.consumeClick(event.currentTarget)) return
     toggleImmerse()
   }
@@ -1593,6 +1667,10 @@
       if (!src || externalPlayback) return
       if (action === 'last') playLast()
       else if (action === 'next') playNext()
+      else if (action === 'rewind') rewind()
+      else if (action === 'forward') forward()
+      else if (action === 'toggle') playPause()
+      else if (action === 'stop') { if (!paused) playPause() }
       else if (action === 'seek' && isValidNumber(position)) {
         currentTime = Math.max(0, Math.min(safeduration || position, position))
         targetTime = currentTime
@@ -1605,6 +1683,9 @@
     })
     return () => {
       destroyed = true
+      clearTimeout(gestureOsdTimer)
+      touchGestures.destroy()
+      flushRemoteProgressPush().catch(() => {})
       appStateListener?.remove()
       mediaActionListener?.remove()
       ANDROID.setMediaSession?.({ active: false })
@@ -1669,7 +1750,7 @@
     on:error={checkError}
     on:pause={syncVideoTime}
     on:pause={updatew2g}
-    on:pause={holdSpeed.stopHold}
+    on:pause={() => { holdSpeed.stopHold(); saveAnimeProgress(); flushRemoteProgressPush().catch(() => {}) }}
     on:play={syncVideoTime}
     on:play={updatew2g}
     on:seeked={syncVideoTime}
@@ -1880,8 +1961,11 @@
     </div>
   </div>
   <div class='middle d-flex align-items-center justify-content-center flex-grow-1 position-relative' class:d-none={emptyWatchStage}>
+    {#if playerBrightness < 0.99}
+      <div aria-hidden='true' class='position-absolute w-full h-full pointer-events-none' style='inset: 0; background: #000; opacity: {(1 - playerBrightness).toFixed(2)}; z-index: 2;' />
+    {/if}
     <div aria-hidden='true' class='w-full h-full position-absolute toggle-fullscreen' on:dblclick={toggleFullscreen} use:holdSpeed on:click|self={handlePlayerClick} />
-    <div aria-hidden='true' class='w-full h-full position-absolute toggle-immerse d-none' on:dblclick={toggleFullscreen} use:holdSpeed on:click|self={handleMobilePlayerClick} />
+    <div aria-hidden='true' class='w-full h-full position-absolute toggle-immerse d-none' on:dblclick={toggleFullscreen} use:holdSpeed on:touchstart|nonpassive={onMobileTouchStart} on:touchmove|nonpassive={onMobileTouchMove} on:touchend={onMobileTouchEnd} on:click|self={handleMobilePlayerClick} />
     <div aria-hidden='true' class='w-full h-full position-absolute mobile-focus-target d-none' use:holdSpeed on:click|self={handleMiniplayerClick} />
     <!-- The big Rewind and Fast Forward are buttons like Previous, Play and Next beside them, so a TV remote can reach them (it skipped
          both, review of 3 Dec). A mouse never sees them: they show only on a TV or a touch screen. -->
@@ -1920,6 +2004,9 @@
           <span class='position-absolute z-10 font-weight-bold font-scale-40 text-white rounded-10 pointer-events-none bg-blur py-6px opacity-90 opacity-ts-3' style='left: 50%; margin-left: -3rem;' class:transparent={!subDelayVisible}>{subDelayText}</span>
         {/if}
         <span class='playback-rate-display position-absolute z-10 font-weight-bold font-scale-40 text-white rounded-10 pointer-events-none bg-blur py-6px opacity-90 opacity-ts-3' style='left: 50%; margin-left: -3rem;' class:transparent={!$holdSpeed}>{$holdSpeed}</span>
+        {#if gestureOsdText}
+          <span class='position-absolute z-10 font-weight-bold font-scale-32 text-white rounded-10 pointer-events-none bg-blur px-15 py-6px opacity-90 opacity-ts-3' style='left: 50%; transform: translateX(-50%);' class:transparent={!gestureOsdVisible}>{gestureOsdText}</span>
+        {/if}
         <span class='icon ctrl position-absolute rounded-10 text-white' style={externalPlayback ? `right: 5%` : `right: 15%`} title='{hasNext ? `Next` : `No Next Episode`}' data-name='playPause' disabled={!hasNext || null} class:not-allowed={!hasNext} class:text-very-muted={!hasNext} class:hidden={promptCovers || (SUPPORTS.isAndroid && $pictureInPicture)} use:click={playNext}>
           <SkipForward size='3rem' fill='currentColor' />
         </span>

@@ -266,7 +266,7 @@
     <label for='player-deband'>{settings.playerDeband ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Seek duration' description='How far the skip buttons and arrow keys jump. Long jumps can make the video buffer.'>
+<SettingCard title='Seek duration' description='How far the skip buttons, arrow keys, and double-tap gestures jump (default 5 sec). Long jumps can make the video buffer.'>
   <div class='input-group w-100 mw-full'>
     <ClampedNumber bind:bindTo={settings.playerSeek} min={0.2} max={360} step={0.1} class='form-control text-right bg-dark'/>
     <div class='input-group-append'>

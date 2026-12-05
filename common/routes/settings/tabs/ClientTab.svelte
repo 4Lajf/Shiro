@@ -94,6 +94,14 @@
 <RemoteServerSettings bind:settings />
 
 <h4 class='mb-10 font-weight-bold'>Connection</h4>
+{#if SUPPORTS.isAndroid && !SUPPORTS.isTV}
+  <SettingCard title='Warn on mobile data' description='Ask before starting a video stream while on a cellular connection.'>
+    <div class='custom-switch fit-content'>
+      <input type='checkbox' id='warn-on-cellular' bind:checked={settings.warnOnCellular} />
+      <label for='warn-on-cellular'>{settings.warnOnCellular ? 'On' : 'Off'}</label>
+    </div>
+  </SettingCard>
+{/if}
 <SettingCard title='Transfer speed limit' description='Highest download and upload speed. 0 is no limit.'>
   <div class='input-group w-150 mw-full'>
     <ClampedNumber bind:bindTo={settings.torrentSpeed} min={0} max={500} step={1} class='form-control text-right bg-dark'/>

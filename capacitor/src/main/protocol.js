@@ -105,6 +105,13 @@ export default class Protocol {
       this.add(text, false, !fromApp)
       return
     }
+    // Handle QR/clipboard pairing links (`shiru://pair?url=...&code=123456`)
+    if (/^shiru:\/\/pair\b/i.test(String(text || '').trim())) {
+      import('@/modules/remoteServer/client.js')
+        .then(({ handlePairingLink }) => handlePairingLink(String(text).trim()))
+        .catch(() => {})
+      return
+    }
 
     // Handle shiru:// scheme
     const match = text.match(this.protocolRx)

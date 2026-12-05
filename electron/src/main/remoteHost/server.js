@@ -20,6 +20,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import os from 'node:os'
 import { detectNetworkAddresses, sanitizePort, sanitizeExposeMode, buildServerUrls } from '../localIndex/network.js'
+import { createLanDiscoveryResponder } from './discovery.js'
 
 const PROTOCOL_VERSION = 1
 const MAX_JSON_BODY_BYTES = 8 * 1024 * 1024
@@ -226,6 +227,75 @@ export function createRemoteHostServer (opts = {}) {
   /** @type {Array<{ id: string, anilistId: number | null, episode: number | null, name: string, hash: string, progress: number, status: string, speed: number }>} */
   let activeDownloads = []
   let libraryUpdatedAt = 0
+  /** @type {Map<string, { name: string, mediaId: number | null, episode: number | null, currentTime: number, safeduration: number, updatedAt: number }>} */
+  const progressByKey = new Map()
+  const MAX_PROGRESS_ENTRIES = 5000
+  const discoveryEnabled = opts.enableDiscovery !== false
+  const discoveryPort = Number(opts.discoveryPort) || 41235
+  const discovery = createLanDiscoveryResponder({
+    port: discoveryPort,
+    getAnnouncement: () => {
+      if (!running) return null
+      const st = getStatus()
+      return {
+        serverName: st.serverName,
+        serverKind: 'shiru-pc',
+        port: st.port,
+        url: st.lanUrl || st.tailscaleUrl || st.localUrl,
+        tailscaleUrl: st.tailscaleAttached ? st.tailscaleUrl : null
+      }
+    },
+    log
+  })
+
+  function normalizeProgress (raw) {
+    if (!raw || typeof raw !== 'object') return null
+    const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 300) : ''
+    const mNum = Number(raw.mediaId)
+    const mediaId = Number.isSafeInteger(mNum) && mNum > 0 ? mNum : null
+    const epNum = raw.episode != null && raw.episode !== '' ? Number(raw.episode) : null
+    const episode = epNum != null && Number.isFinite(epNum) && epNum >= 0 ? epNum : null
+    const currentTime = Number(raw.currentTime)
+    const safeduration = Number(raw.safeduration ?? raw.duration)
+    const updatedAt = Math.max(0, Math.floor(Number(raw.updatedAt) || nowFn()))
+    if ((!name && (mediaId == null || episode == null)) || !Number.isFinite(currentTime) || currentTime < 0 || !Number.isFinite(safeduration) || safeduration <= 0) {
+      return null
+    }
+    return { name, mediaId, episode, currentTime: Math.min(currentTime, safeduration), safeduration, updatedAt }
+  }
+
+  function progressKey (entry) {
+    if (entry.mediaId != null && entry.episode != null) return `id:${entry.mediaId}:${entry.episode}`
+    return entry.name ? `name:${entry.name}` : ''
+  }
+
+  function mergeProgressEntries (entries = [], notifyHost = false) {
+    const changed = []
+    for (const raw of entries || []) {
+      const entry = normalizeProgress(raw)
+      if (!entry) continue
+      const key = progressKey(entry)
+      if (!key) continue
+      const prev = progressByKey.get(key)
+      if (!prev || entry.updatedAt > prev.updatedAt) {
+        progressByKey.set(key, entry)
+        changed.push(entry)
+      }
+    }
+    if (progressByKey.size > MAX_PROGRESS_ENTRIES) {
+      const sorted = [...progressByKey.entries()].sort((a, b) => b[1].updatedAt - a[1].updatedAt).slice(0, MAX_PROGRESS_ENTRIES)
+      progressByKey.clear()
+      for (const [k, v] of sorted) progressByKey.set(k, v)
+    }
+    if (notifyHost && changed.length) {
+      try { opts.onProgressUpdate?.(changed) } catch {}
+    }
+    return changed
+  }
+
+  function setProgressSnapshot (entries = []) {
+    mergeProgressEntries(entries, false)
+  }
 
   function getActivePairingCode () {
     if (!activePairing) return null
@@ -643,6 +713,29 @@ export function createRemoteHostServer (opts = {}) {
         })
       }
 
+      if ((req.method === 'GET' || req.method === 'HEAD') && parts.length === 3 && parts[2] === 'progress') {
+        const filterMediaId = Number(urlObj.searchParams.get('mediaId'))
+        const filterEpRaw = urlObj.searchParams.get('episode')
+        const filterEp = filterEpRaw != null && filterEpRaw !== '' ? Number(filterEpRaw) : null
+        const since = Number(urlObj.searchParams.get('since')) || 0
+        const entries = []
+        for (const entry of progressByKey.values()) {
+          if (since > 0 && entry.updatedAt <= since) continue
+          if (Number.isSafeInteger(filterMediaId) && filterMediaId > 0 && entry.mediaId !== filterMediaId) continue
+          if (filterEp != null && Number.isFinite(filterEp) && entry.episode !== filterEp) continue
+          entries.push(entry)
+        }
+        entries.sort((a, b) => b.updatedAt - a.updatedAt)
+        return sendJson(req, res, 200, { ok: true, entries })
+      }
+
+      if (req.method === 'POST' && parts.length === 3 && parts[2] === 'progress') {
+        const body = await readJsonBody(req)
+        const list = Array.isArray(body?.entries) ? body.entries : [body]
+        const updated = mergeProgressEntries(list, true)
+        return sendJson(req, res, 200, { ok: true, updated: updated.length })
+      }
+
       if (req.method === 'DELETE' && parts.length === 4 && parts[2] === 'library') {
         if (!allowRemoteDelete || typeof opts.onDeleteEpisode !== 'function') {
           return sendJson(req, res, 403, { ok: false, error: 'Remote delete is disabled on this host' })
@@ -756,6 +849,9 @@ export function createRemoteHostServer (opts = {}) {
         }
       }
       running = true
+      if (discoveryEnabled && exposeMode === 'lan') {
+        discovery.start().catch(() => {})
+      }
       emitStatus()
       return getStatus()
     } catch (err) {
@@ -778,6 +874,7 @@ export function createRemoteHostServer (opts = {}) {
   async function stop () {
     running = false
     if (tailscaleWatchTimer) { clearInterval(tailscaleWatchTimer); tailscaleWatchTimer = null }
+    await discovery.stop().catch(() => {})
     const active = servers
     servers = []
     tailscaleServer = null
@@ -801,6 +898,7 @@ export function createRemoteHostServer (opts = {}) {
     createPairingCode,
     clearPairingCode,
     setLibrarySnapshot,
+    setProgressSnapshot,
     syncTailscaleListener
   }
 }

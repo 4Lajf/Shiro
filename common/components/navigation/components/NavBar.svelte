@@ -133,7 +133,7 @@
   })
 </script>
 
-<div use:trackNavSize={sidebar && !$settings.expandingSidebar && $settings.showLabels !== undefined} class='nav-items h-full w-full overflow-hidden d-flex {$$restProps.class}'>
+<div use:trackNavSize={sidebar && !$settings.expandingSidebar && $settings.showLabels !== undefined} class='nav-items h-full w-full overflow-hidden d-flex {$$restProps.class}' data-dpad-tabs={sidebar ? '' : undefined}>
   {#each barItems as item (item)}
     {@const hiddenSlot = sidebar && item === modal.ANIME_DETAILS && !hasCurrent}
     {#if sidebar && item === firstBottom}

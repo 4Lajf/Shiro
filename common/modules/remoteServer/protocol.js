@@ -266,3 +266,73 @@ export function findRemoteEpisode (episodes, anilistId, episode) {
   })
   return hits[0]
 }
+
+/**
+ * Build a `shiru://pair?url=...&code=...` pairing URI for QR codes and clipboard hand-off.
+ * @param {string} baseUrl
+ * @param {string} code
+ * @returns {string}
+ */
+export function buildPairingUri (baseUrl, code) {
+  const base = normalizeServerUrl(baseUrl)
+  const cleanCode = String(code || '').replace(/\s+/g, '')
+  if (!base || !/^\d{6}$/.test(cleanCode)) return ''
+  return `shiru://pair?url=${encodeURIComponent(base)}&code=${cleanCode}`
+}
+
+/**
+ * Parse a `shiru://pair?url=...&code=...` URI.
+ * @param {unknown} raw
+ * @returns {{ url: string, code: string } | null}
+ */
+export function parsePairingUri (raw) {
+  const text = String(raw || '').trim()
+  if (!/^shiru:\/\/pair\b/i.test(text)) return null
+  try {
+    const u = new URL(text)
+    const url = normalizeServerUrl(u.searchParams.get('url'))
+    const code = String(u.searchParams.get('code') || '').replace(/\s+/g, '')
+    if (!url || !/^\d{6}$/.test(code)) return null
+    return { url, code }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Validate and normalize a cross-device playback progress entry.
+ * @param {any} raw
+ * @returns {{ name: string, mediaId: number | null, episode: number | null, currentTime: number, safeduration: number, updatedAt: number } | null}
+ */
+export function sanitizeProgressEntry (raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 300) : ''
+  const mediaIdNum = Number(raw.mediaId)
+  const mediaId = Number.isSafeInteger(mediaIdNum) && mediaIdNum > 0 ? mediaIdNum : null
+  const epNum = raw.episode != null && raw.episode !== '' ? Number(raw.episode) : null
+  const episode = epNum != null && Number.isFinite(epNum) && epNum >= 0 ? epNum : null
+  const currentTime = Number(raw.currentTime)
+  const safeduration = Number(raw.safeduration ?? raw.duration)
+  const updatedAt = Number(raw.updatedAt) || Date.now()
+  if ((!name && (mediaId == null || episode == null)) || !Number.isFinite(currentTime) || currentTime < 0 || !Number.isFinite(safeduration) || safeduration <= 0) {
+    return null
+  }
+  return {
+    name,
+    mediaId,
+    episode,
+    currentTime: Math.min(currentTime, safeduration),
+    safeduration,
+    updatedAt: Math.max(0, Math.floor(updatedAt))
+  }
+}
+
+/**
+ * Stable lookup key for a playback progress entry.
+ * @param {{ mediaId?: number | null, episode?: number | null, name?: string }} entry
+ */
+export function progressEntryKey (entry) {
+  if (entry?.mediaId != null && entry?.episode != null) return `id:${entry.mediaId}:${entry.episode}`
+  if (entry?.name) return `name:${entry.name}`
+  return ''
+}

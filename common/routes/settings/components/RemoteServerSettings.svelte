@@ -1,7 +1,7 @@
 <script>
   import { onMount, onDestroy } from 'svelte'
   import { toast } from 'svelte-sonner'
-  import { Copy, Check, RefreshCw, KeyRound, Eye, EyeOff, Link2, Tv } from 'lucide-svelte'
+  import { Copy, Check, RefreshCw, KeyRound, Eye, EyeOff, Link2, Tv, Wifi } from 'lucide-svelte'
   import SettingCard from '@/routes/settings/components/SettingCard.svelte'
   import SelectMenu from '@/components/SelectMenu.svelte'
   import ClampedNumber from '@/components/inputs/ClampedNumber.svelte'
@@ -18,9 +18,11 @@
     remoteServerState,
     pairWithRemoteServer,
     testRemoteServerConnection,
-    refreshRemoteLibrary
+    refreshRemoteLibrary,
+    discoverRemoteServers
   } from '@/modules/remoteServer/client.js'
-  import { DEFAULT_REMOTE_SERVER_SETTINGS, normalizeServerUrl } from '@/modules/remoteServer/protocol.js'
+  import { DEFAULT_REMOTE_SERVER_SETTINGS, normalizeServerUrl, buildPairingUri } from '@/modules/remoteServer/protocol.js'
+  import { qrSvgDataUri } from '@/modules/remoteServer/qr.js'
 
   export let settings
 
@@ -51,6 +53,8 @@
   let pairingBusy = false
   let testingBusy = false
   let refreshingBusy = false
+  let discoveringBusy = false
+  let discoveredServers = []
   let showClientToken = false
   let nowTick = Date.now()
   let tickTimer = null
@@ -61,6 +65,33 @@
   $: formattedPairingCode = host?.pairing?.code && pairRemainingSec > 0
     ? `${host.pairing.code.slice(0, 3)} ${host.pairing.code.slice(3)}`
     : ''
+  $: pairingTargetUrl = host?.lanUrl || (host?.tailscaleAttached ? host?.tailscaleUrl : '') || host?.localUrl || ''
+  $: pairingUri = host?.pairing?.code && pairRemainingSec > 0 && pairingTargetUrl
+    ? buildPairingUri(pairingTargetUrl, host.pairing.code)
+    : ''
+  $: pairingQrSrc = pairingUri ? qrSvgDataUri(pairingUri) : ''
+
+  async function handleDiscover () {
+    if (discoveringBusy) return
+    discoveringBusy = true
+    try {
+      const list = await discoverRemoteServers()
+      discoveredServers = list
+      if (list.length === 1) {
+        settings.remoteServer.url = list[0].url
+        settings.remoteServer.mode = list[0].serverKind === 'anime-release-index' ? 'custom' : 'pc'
+        toast.success(`Found ${list[0].serverName}`, { description: list[0].url })
+      } else if (list.length > 1) {
+        toast.success(`Found ${list.length} Shiru servers on your network`)
+      } else {
+        toast.message('No Shiru PC found on Wi-Fi', {
+          description: 'Make sure "Share with TV & devices" is enabled in Home network (LAN) mode on your PC.'
+        })
+      }
+    } finally {
+      discoveringBusy = false
+    }
+  }
 
   function markCopied (key, value, label) {
     if (!value) return
@@ -294,6 +325,19 @@
             <span class='text-muted font-size-12'>Expires in {Math.floor(pairRemainingSec / 60)}:{String(pairRemainingSec % 60).padStart(2, '0')}</span>
           {/if}
         </div>
+        {#if pairingQrSrc}
+          <div class='pairing-qr-box'>
+            <img src={pairingQrSrc} alt='QR code to pair Shiru' class='pairing-qr-img' />
+            <div class='d-flex flex-column gap-5 mw-0 flex-1'>
+              <div class='font-size-13 font-weight-semi-bold'>Scan on phone or copy link</div>
+              <div class='text-muted font-size-12'>Opens Shiru and pairs with this PC in one tap.</div>
+              <button type='button' class='btn btn-secondary btn-sm align-self-start d-flex align-items-center gap-5' on:click={() => markCopied('pairUri', pairingUri, 'pairing link')}>
+                {#if copiedKey === 'pairUri'}<Check size='1.4rem' />{:else}<Copy size='1.4rem' />{/if}
+                <span>Copy pairing link</span>
+              </button>
+            </div>
+          </div>
+        {/if}
         <div class='remote-url-row'>
           <code class='remote-code text-truncate'>{showHostToken ? host.token : '••••••••••••••••••••••••'}</code>
           <button type='button' class='btn btn-square btn-secondary' aria-label={showHostToken ? 'Hide access token' : 'Show access token'} on:click={() => { showHostToken = !showHostToken }}>
@@ -332,13 +376,40 @@
     </div>
   </SettingCard>
 
-  <SettingCard title='Server address' description={settings.remoteServer.mode === 'custom' ? 'Base URL of your anime-release-index server (for example https://index.example.com).' : 'Address shown in Settings → Client on your PC (for example http://192.168.1.50:8789).'}>
-    <input
-      type='url'
-      class='form-control bg-dark w-350 mw-full text-truncate'
-      placeholder={settings.remoteServer.mode === 'custom' ? 'https://index.example.com' : 'http://192.168.1.50:8789'}
-      bind:value={settings.remoteServer.url}
-    />
+  <SettingCard title='Server address' description={settings.remoteServer.mode === 'custom' ? 'Base URL of your anime-release-index server (for example https://index.example.com).' : 'Find your PC automatically on Wi-Fi, or enter the address shown in Settings → Client on your PC.'}>
+    <div class='d-flex flex-column gap-10 mw-full w-400'>
+      <div class='d-flex flex-wrap align-items-center gap-10'>
+        <input
+          type='url'
+          class='form-control bg-dark flex-1 mw-0 text-truncate'
+          placeholder={settings.remoteServer.mode === 'custom' ? 'https://index.example.com' : 'http://192.168.1.50:8789'}
+          bind:value={settings.remoteServer.url}
+        />
+        {#if settings.remoteServer.mode === 'pc'}
+          <button type='button' class='btn btn-secondary d-flex align-items-center gap-5 flex-shrink-0' disabled={discoveringBusy} on:click={handleDiscover}>
+            <Wifi size='1.5rem' />
+            <span>{discoveringBusy ? 'Searching…' : 'Find PC on Wi-Fi'}</span>
+          </button>
+        {/if}
+      </div>
+      {#if discoveredServers.length}
+        <div class='d-flex flex-wrap gap-5'>
+          {#each discoveredServers as srv (srv.url)}
+            <button
+              type='button'
+              class='btn btn-sm btn-secondary discovered-chip'
+              on:click={() => {
+                settings.remoteServer.url = srv.url
+                settings.remoteServer.mode = srv.serverKind === 'anime-release-index' ? 'custom' : 'pc'
+              }}
+            >
+              <span>{srv.serverName}</span>
+              <span class='text-muted ml-5'>{srv.url.replace(/^https?:\/\//, '')}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </div>
   </SettingCard>
 
   {#if settings.remoteServer.mode === 'pc'}
@@ -446,5 +517,25 @@
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     letter-spacing: 0.18em;
     text-align: center;
+  }
+  .pairing-qr-box {
+    display: flex;
+    align-items: center;
+    gap: 1.2rem;
+    padding: 1rem;
+    border-radius: 0.6rem;
+    background: rgba(0, 0, 0, 0.28);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+  }
+  .pairing-qr-img {
+    width: 11.2rem;
+    height: 11.2rem;
+    border-radius: 0.4rem;
+    flex-shrink: 0;
+    image-rendering: pixelated;
+  }
+  .discovered-chip {
+    display: inline-flex;
+    align-items: center;
   }
 </style>

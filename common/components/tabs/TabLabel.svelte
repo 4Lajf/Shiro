@@ -16,8 +16,8 @@
   $: if (select) selectTab(tab)
 </script>
 
-<!-- The open tab is marked, so an arrow move into the tab row lands on it (dpadChoice.js openTabFor, review of 4 Dec). -->
-<div data-dpad-active={$selectedTab === tab ? '' : undefined} class='tab-label pointer mx-auto pl-lg-20 w-lg-full {sidebar ? `d-none d-lg-block` : ``} {substitute ? `d-sm-h-block d-sm-none` : ``}' aria-label={name} use:click={() => (action ?? (() => selectTab(tab)))()}>
+<!-- The open tab is marked, so an arrow move into the tab row or entering Settings with no focus lands on it (dpadChoice.js openTabFor, 2.52). -->
+<div data-dpad-active={$selectedTab === tab ? '' : undefined} class='tab-label pointer mx-auto pl-lg-20 w-lg-full {sidebar ? `d-none d-lg-block` : ``} {substitute ? `d-sm-h-block d-sm-none` : ``}' data-dpad-entry={$selectedTab === tab ? '' : undefined} aria-label={name} use:click={() => (action ?? (() => selectTab(tab)))()}>
   <span class='d-flex align-items-center rounded'>
     <slot active={$selectedTab === tab}/>
   </span>

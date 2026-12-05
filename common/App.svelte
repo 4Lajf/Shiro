@@ -27,6 +27,8 @@
   import MinimizeModal from '@/modals/MinimizeModal.svelte'
   import Status from '@/components/Status.svelte'
   import DownloadDrawer, { downloadDrawerVisible } from '@/routes/library/components/DownloadDrawer.svelte'
+  import RemoteDownloadsDrawer from '@/routes/library/components/RemoteDownloadsDrawer.svelte'
+  import { remoteServerEnabled } from '@/modules/remoteServer/client.js'
   import DecisionBanner from '@/components/banner/DecisionBanner.svelte'
   import { SUPPORTS } from '@/modules/support.js'
   import { startDecisionQueue } from '@/modules/seasonal/grab/decisionQueue.js'
@@ -109,10 +111,12 @@
         {#if !$downloadDrawerVisible}
           <DecisionBanner mode='floating' />
         {/if}
-        <!-- An Android TV keeps nothing and has no Downloads list (owner rule R528, review of 4 Dec). Without the drawer its
-             "visible" stays false, so the decision banner above still shows. -->
+        <!-- An Android TV keeps nothing locally (owner rule R528); when paired with a PC or custom server (item 2.51),
+             show a read-only remote downloads & saved-episodes drawer instead of a local DownloadDrawer. -->
         {#if !SUPPORTS.isTV}
           <DownloadDrawer appLevel />
+        {:else if $remoteServerEnabled}
+          <RemoteDownloadsDrawer />
         {/if}
       </div>
     {/if}

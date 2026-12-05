@@ -121,7 +121,8 @@ const androidDefaults = {
   /** @param {'LIGHT' | 'DARK'} style */
   setSystemStyle: (style = 'LIGHT') => {},
   requestFileAccess: async () => ({ granted: true }),
-  launchExternal: noopAsyncVoid
+  launchExternal: noopAsyncVoid,
+  discoverRemoteServers: async () => []
 }
 const electronDefaults = {
   exit: noopVoid,
@@ -172,9 +173,12 @@ const remoteHostDefaults = {
   regenerateToken: async () => ({ supported: false, running: false }),
   createPairingCode: async () => ({ supported: false, running: false }),
   syncLibrary: async () => false,
+  syncProgress: async () => false,
+  discoverLan: async () => [],
   sendDownloadResult: noopVoid,
   onStatus: () => noopVoid,
-  onDownloadRequest: () => noopVoid
+  onDownloadRequest: () => noopVoid,
+  onProgressUpdate: () => noopVoid
 }
 /**
  * A system's bridge with every member the app calls: what the system does not expose is the stand-in from above (it does

@@ -2,6 +2,7 @@ package watch.shiru;
 
 import android.app.UiModeManager;
 import android.os.Bundle;
+import android.view.KeyEvent;
 import android.view.View;
 import android.webkit.WebSettings;
 import androidx.core.graphics.Insets;
@@ -16,6 +17,7 @@ import com.getcapacitor.BridgeActivity;
 
 import watch.shiru.plugin.FileManager;
 import watch.shiru.plugin.MediaSession;
+import watch.shiru.plugin.RemoteDiscovery;
 
 public class MainActivity extends BridgeActivity {
 
@@ -23,6 +25,7 @@ public class MainActivity extends BridgeActivity {
   public void onCreate(Bundle savedInstanceState) {
     registerPlugin(FileManager.class);
     registerPlugin(MediaSession.class);
+    registerPlugin(RemoteDiscovery.class);
 
     super.onCreate(savedInstanceState);
 
@@ -46,6 +49,45 @@ public class MainActivity extends BridgeActivity {
         return bridge.getLocalServer().shouldInterceptRequest(request);
       }
     });
+  }
+
+  @Override
+  public boolean dispatchKeyEvent(KeyEvent event) {
+    if (event != null && event.getAction() == KeyEvent.ACTION_DOWN) {
+      String mediaAction = null;
+      switch (event.getKeyCode()) {
+        case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+          mediaAction = "toggle";
+          break;
+        case KeyEvent.KEYCODE_MEDIA_PLAY:
+          mediaAction = "play";
+          break;
+        case KeyEvent.KEYCODE_MEDIA_PAUSE:
+          mediaAction = "pause";
+          break;
+        case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+          mediaAction = "forward";
+          break;
+        case KeyEvent.KEYCODE_MEDIA_REWIND:
+          mediaAction = "rewind";
+          break;
+        case KeyEvent.KEYCODE_MEDIA_NEXT:
+          mediaAction = "next";
+          break;
+        case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
+          mediaAction = "last";
+          break;
+        case KeyEvent.KEYCODE_MEDIA_STOP:
+          mediaAction = "stop";
+          break;
+        default:
+          break;
+      }
+      if (mediaAction != null && MediaSession.dispatchHardwareMediaAction(mediaAction)) {
+        return true;
+      }
+    }
+    return super.dispatchKeyEvent(event);
   }
 
   @Override

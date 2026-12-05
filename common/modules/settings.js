@@ -123,6 +123,9 @@ window.addEventListener('paste', (event) => {
           event.preventDefault()
           handleMalToken(code, state)
         }
+      } else if (/^shiru:\/\/pair\b/i.test(text.trim())) {
+        event.preventDefault()
+        import('@/modules/remoteServer/client.js').then(({ handlePairingLink }) => handlePairingLink(text.trim()))
       } else {
         const anilistRegex = /(?:https?:\/\/)?anilist\.co\/anime\/(\d+)/
         const malRegex = /(?:https?:\/\/)?myanimelist\.net\/anime\/(\d+)/

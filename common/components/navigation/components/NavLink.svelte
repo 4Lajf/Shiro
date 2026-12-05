@@ -51,6 +51,7 @@
   <div
       role='button'
       tabindex='0'
+      data-dpad-active={sidebar && !drawer && active ? '' : undefined}
       class='nav-link nav-link-with-icon pointer flex-shrink-0 h-auto align-items-center rounded {css}'
       class:d-flex={drawer || expandableSidebar || stackedLabel}
       class:flex-column={stackedLabel}

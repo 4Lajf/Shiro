@@ -4,7 +4,7 @@ import { Browser } from '@capacitor/browser'
 import { IntentUri } from 'capacitor-intent-uri'
 import { Filesystem } from '@capacitor/filesystem'
 import { development, keyboardVisible } from '../main/util.js'
-import { FileManager, MediaSession } from '../main/plugin.js'
+import { FileManager, MediaSession, RemoteDiscovery } from '../main/plugin.js'
 import { ipcWire } from '../main/ipc.js'
 import { stageMessage } from '../../../common/modules/stageMessage.js'
 import { SystemBars, SystemBarsStyle, SystemBarType } from '@capacitor/core'
@@ -307,5 +307,6 @@ window.android = {
         resolve()
       })
     })
-  }
+  },
+  discoverRemoteServers: (timeoutMs = 1400) => RemoteDiscovery.discover(timeoutMs)
 }

@@ -13,6 +13,7 @@ import { libraryDiskMap } from '@/modules/library/diskMap.js'
 import { stagingTorrents, stage } from '@/modules/torrent.js'
 import { getId } from '@/modules/anime/animehash.js'
 import { mediaCache } from '@/modules/cache.js'
+import { getAllAnimeProgress, mergeRemoteAnimeProgress, onAnimeProgressSaved } from '@/modules/anime/animeprogress.js'
 import Debug from 'debug'
 
 const debug = Debug('ui:remote-host')
@@ -42,6 +43,21 @@ export const remoteHostStatus = writable({
 
 let initialized = false
 let syncTimer = null
+let progressSyncTimer = null
+
+function scheduleProgressSync (singleEntry = null) {
+  if (!REMOTE_HOST.supported) return
+  if (singleEntry) {
+    REMOTE_HOST.syncProgress([singleEntry]).catch(() => {})
+    return
+  }
+  if (progressSyncTimer) clearTimeout(progressSyncTimer)
+  progressSyncTimer = setTimeout(() => {
+    progressSyncTimer = null
+    REMOTE_HOST.syncProgress(getAllAnimeProgress()).catch(() => {})
+  }, 800)
+  progressSyncTimer.unref?.()
+}
 
 function base64ToUint8Array (b64) {
   const bin = atob(b64)
@@ -208,11 +224,20 @@ export function initRemoteHostBridge () {
   REMOTE_HOST.onDownloadRequest((req) => {
     if (req?.jobId) handleIncomingDownload(req)
   })
+  REMOTE_HOST.onProgressUpdate((entries) => {
+    if (Array.isArray(entries) && entries.length) {
+      mergeRemoteAnimeProgress(entries)
+    }
+  })
 
   libraryDiskMap.subscribe(() => scheduleSync())
   stagingTorrents.subscribe(() => scheduleSync())
+  onAnimeProgressSaved((entry) => scheduleProgressSync(entry))
 
   refreshRemoteHostStatus().then((st) => {
-    if (st?.running) scheduleSync()
+    if (st?.running) {
+      scheduleSync()
+      scheduleProgressSync()
+    }
   }).catch(() => {})
 }

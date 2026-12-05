@@ -1380,7 +1380,7 @@
               `https://i.ytimg.com/vi/${search.media.trailer.id}/maxresdefault.jpg`,
               `https://i.ytimg.com/vi/${search.media.trailer.id}/hqdefault.jpg`] : []),
             () => getEpisodeMetadataForMedia(search.media).then(metadata => metadata?.[1]?.image),
-            search.media.coverImage?.extraLarge]}
+            search.media.coverImage?.extraLarge && !/no_image|\/default\.jpg$/i.test(search.media.coverImage.extraLarge) ? search.media.coverImage.extraLarge : null]}
           />
         </div>
         <div class='position-absolute top-0 left-0 w-full h-full' style='background: var(--torrent-banner-gradient)' />

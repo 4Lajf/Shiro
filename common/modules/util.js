@@ -919,6 +919,7 @@ export const defaults = {
   spoilerStatus: [],
   playerPath: '',
   playerSeek: 5,
+  warnOnCellular: SUPPORTS.isAndroid && !SUPPORTS.isTV,
   playerSkip: false,
   playerTitleTop: true,
   playerTorrentStats: true,

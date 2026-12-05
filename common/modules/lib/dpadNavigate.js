@@ -278,12 +278,12 @@ export function navigateDPad (direction = 'up') {
   }
   if (index === -1) return
 
-  /** @type {HTMLElement} */
   const element = /** @type {HTMLElement} */ (pool[index])
-  // A move into a row of tabs from outside it lands on the open tab while that is in sight: Up from the open Client tab's first
-  // setting took "Download choice", the tab nearest by place (TV Settings, review of 4 Dec).
+  // A move into a row of tabs (or the side rail) from outside it lands on the open item while that is in sight: Up from the open
+  // Client tab's first setting took "Download choice" (TV Settings, review of 4 Dec), and Left into the side rail lands on the open page (2.52).
   const inSight = (el) => all.includes(el) && shownByStyle(el) && inViewport(el.getBoundingClientRect()) && !outOfSightAcross(el, current, rows)
   const target = /** @type {HTMLElement} */ (openTabFor(current, element, inSight))
   focusControl(target)
-  target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' })
+  // Schedule's week grid: keep the chosen day's column anchored rather than re-centring the week on the first Right from the rail (2.52).
+  target.scrollIntoView({ block: 'center', inline: target.closest?.('.week-grid') ? 'nearest' : 'center', behavior: 'smooth' })
 }

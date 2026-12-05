@@ -122,6 +122,21 @@ public class MediaSession extends Plugin {
       public void onSeekTo(long position) {
         notifyMediaAction("seek", position / 1_000d);
       }
+
+      @Override
+      public void onFastForward() {
+        notifyMediaAction("forward");
+      }
+
+      @Override
+      public void onRewind() {
+        notifyMediaAction("rewind");
+      }
+
+      @Override
+      public void onStop() {
+        notifyMediaAction("stop");
+      }
     });
   }
 
@@ -200,7 +215,9 @@ public class MediaSession extends Plugin {
     int state = playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED;
     float speed = playing ? playbackSpeed : 0f;
     long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
-        | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_SEEK_TO;
+        | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_SEEK_TO
+        | PlaybackState.ACTION_FAST_FORWARD | PlaybackState.ACTION_REWIND
+        | PlaybackState.ACTION_STOP;
     if (hasLast) actions |= PlaybackState.ACTION_SKIP_TO_PREVIOUS;
     if (hasNext) actions |= PlaybackState.ACTION_SKIP_TO_NEXT;
     mediaSession.setPlaybackState(
@@ -332,6 +349,14 @@ public class MediaSession extends Plugin {
   static void dispatchNotificationAction(String action) {
     MediaSession plugin = instance.get();
     if (plugin != null && plugin.active) plugin.notifyMediaAction(action);
+  }
+
+  /** Forward hardware TV remote media buttons (Play/Pause, Rewind, Fast Forward, Next/Prev) when playback is active. */
+  public static boolean dispatchHardwareMediaAction(String action) {
+    MediaSession plugin = instance.get();
+    if (plugin == null || !plugin.active) return false;
+    plugin.notifyMediaAction(action);
+    return true;
   }
 
   public static void dispatchPiPChanged(boolean isInPictureInPictureMode) {

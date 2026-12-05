@@ -452,6 +452,10 @@ connectTorrentPort().then(() => {
 
 export async function add(torrentID, search, hash, magnet, base64 = false) {
   if (torrentID) {
+    if (SUPPORTS.isAndroid && !SUPPORTS.isTV) {
+      const { confirmCellularStream } = await import('@/modules/cellularGuard.js')
+      if (!(await confirmCellularStream())) return
+    }
     // A play that names a link and an episode, with no file choice yet (a feed notification's click: rss.js is upstream's file
     // and calls this directly): the server's file choice is taken when the episode's list has the release (servedChoice.js).
     // A row played from the release window says so (`listed`) and is not asked about again.

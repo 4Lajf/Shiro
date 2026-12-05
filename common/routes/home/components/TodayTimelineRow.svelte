@@ -231,24 +231,19 @@
           <div class='d-flex px-md-10 px-sm-5 px-5 py-10 position-relative small-card-ct empty-today-card' class:clickable={!!onNextDay}>
             <div class='item small-card empty-today-item d-flex flex-column'>
               <div class='airing-line-spacer' aria-hidden='true'>&nbsp;</div>
-              <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
+              <!-- One remote stop for the empty Today card: the "Tomorrow in Schedule" button below takes focus; the illustration stays clickable for mouse/touch (2.52). -->
               <div
                 class='empty-today-box mb-5'
                 class:pointer={!!onNextDay}
-                role={onNextDay ? 'button' : undefined}
-                tabindex={onNextDay ? 0 : undefined}
+                aria-hidden='true'
                 use:click={() => onNextDay?.()}
-                on:keydown={(e) => { if (onNextDay && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onNextDay() } }}
               >
                 <img class='empty-sleep-img' src='./today_empty_sleep.png' alt='' draggable='false' />
               </div>
               <div
                 class='empty-today-title text-white font-weight-very-bold font-size-16 overflow-hidden'
                 class:pointer={!!onNextDay}
-                role={onNextDay ? 'button' : undefined}
-                tabindex='-1'
                 use:click={() => onNextDay?.()}
-                on:keydown={(e) => { if (onNextDay && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onNextDay() } }}
               >
                 Nothing is airing today
               </div>
@@ -511,8 +506,12 @@
     color: rgba(232, 232, 234, 0.62);
     white-space: nowrap;
   }
-  /* "Airing next" and the day under it read on a phone and from the sofa: they were 9 to 11 pixels (review of 4 Dec). */
+  /* "Airing next", the day under it, and "Tomorrow in Schedule" stay legible and easy to tap on phones (2.52). */
   @media (pointer: coarse) {
+    .empty-schedule-btn {
+      min-height: 3.6rem;
+      padding: 0.4rem 0;
+    }
     .divider-arrow-body,
     .divider-sub {
       font-size: 1.3rem;
